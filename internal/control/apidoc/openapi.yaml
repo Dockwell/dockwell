@@ -8619,8 +8619,8 @@ paths:
             tags:
                 - TerminalService
             description: |-
-                ListTerminals returns your terminals on a server that are still open, from
-                 this session, oldest first. No API token can call it.
+                ListTerminals returns your own and shared terminals on a server, oldest
+                 first, and any outstanding invitations. No API token can call it.
             operationId: TerminalService_ListTerminals
             parameters:
                 - name: serverId
@@ -11161,6 +11161,37 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/terminals/{terminalId}:accept:
+        post:
+            tags:
+                - TerminalService
+            description: AcceptTerminal accepts a personal invitation in this signed-in session.
+            operationId: TerminalService_AcceptTerminal
+            parameters:
+                - name: terminalId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/AcceptTerminalRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AcceptTerminalResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/terminals/{terminalId}:close:
         post:
             tags:
@@ -11195,14 +11226,107 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/terminals/{terminalId}:control:
+        post:
+            tags:
+                - TerminalService
+            description: UpdateTerminalControl requests control of a joined terminal, or changes who can type in one you opened.
+            operationId: TerminalService_UpdateTerminalControl
+            parameters:
+                - name: terminalId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/UpdateTerminalControlRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UpdateTerminalControlResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/terminals/{terminalId}:invite:
+        post:
+            tags:
+                - TerminalService
+            description: InviteTerminal invites an eligible member to watch or join a live shell you opened.
+            operationId: TerminalService_InviteTerminal
+            parameters:
+                - name: terminalId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/InviteTerminalRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InviteTerminalResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/terminals/{terminalId}:revokeShare:
+        post:
+            tags:
+                - TerminalService
+            description: RevokeTerminalShare removes an invitation or grant. A recipient may decline or leave their own share.
+            operationId: TerminalService_RevokeTerminalShare
+            parameters:
+                - name: terminalId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RevokeTerminalShareRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RevokeTerminalShareResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/terminals/{terminalId}:write:
         post:
             tags:
                 - TerminalService
             description: |-
                 WriteTerminal types into a terminal you're attached to, and changes its
-                 size. Each write says where it starts in all that's been typed, so one sent
-                 twice types nothing twice. A write the terminal hasn't room for is taken in
+                 size. Each write says where it starts in the writer's current generation, so
+                 one sent twice types nothing twice. A write the terminal hasn't room for is taken in
                  part, and offset in the response says how much: send the rest after. No API
                  token can call it.
             operationId: TerminalService_WriteTerminal
@@ -11878,6 +12002,23 @@ components:
                 artifactId:
                     type: string
             description: AbortDockerArtifactRequest cancels a selected lease.
+        AcceptTerminalRequest:
+            type: object
+            properties:
+                terminalId:
+                    type: string
+                invitationId:
+                    type: string
+                proof:
+                    type: string
+                    description: A fresh passkey proof for a join invite, bound to "terminal_id:invitation_id".
+            description: AcceptTerminalRequest identifies an unexpired invitation for this member.
+        AcceptTerminalResponse:
+            type: object
+            properties:
+                terminal:
+                    $ref: '#/components/schemas/Terminal'
+            description: AcceptTerminalResponse returns the terminal the recipient can now attach to.
         AccessStays:
             type: object
             properties:
@@ -13979,6 +14120,8 @@ components:
                         - STEP_UP_ACTION_ROTATE_GIT_DEPLOY_KEY
                         - STEP_UP_ACTION_DELETE_GIT_DEPLOY_KEY
                         - STEP_UP_ACTION_ACCEPT_GIT_HOST_KEY
+                        - STEP_UP_ACTION_INVITE_TERMINAL_JOIN
+                        - STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN
                     type: string
                     description: The action.
                     format: enum
@@ -23009,6 +23152,21 @@ components:
                 containerId:
                     type: string
                     description: That container's full ID.
+                participant:
+                    allOf:
+                        - $ref: '#/components/schemas/Actor'
+                    description: The recipient, participant losing access, or new controller of a shared terminal.
+                shareMode:
+                    enum:
+                        - TERMINAL_SHARE_MODE_UNSPECIFIED
+                        - TERMINAL_SHARE_MODE_VIEW
+                        - TERMINAL_SHARE_MODE_JOIN
+                    type: string
+                    description: The access offered, accepted, or revoked in a sharing event.
+                    format: enum
+                shareReason:
+                    type: string
+                    description: What happened to the invitation, access or terminal control.
             description: |-
                 EventTerminal is a terminal on a server, as its opening or closing tells of it.
                  What was typed and printed in it is never kept.
@@ -26699,6 +26857,28 @@ components:
                          install.
                     format: date-time
             description: Invite is an open invitation to sign in.
+        InviteTerminalRequest:
+            type: object
+            properties:
+                terminalId:
+                    type: string
+                userId:
+                    type: string
+                mode:
+                    enum:
+                        - TERMINAL_SHARE_MODE_UNSPECIFIED
+                        - TERMINAL_SHARE_MODE_VIEW
+                        - TERMINAL_SHARE_MODE_JOIN
+                    type: string
+                    format: enum
+                proof:
+                    type: string
+                    description: Join takes a fresh step-up proof bound to "terminal_id:user_id".
+            description: InviteTerminalRequest names the terminal, member and the access to offer.
+        InviteTerminalResponse:
+            type: object
+            properties: {}
+            description: InviteTerminalResponse acknowledges the new invitation.
         Jail:
             type: object
             properties:
@@ -27925,6 +28105,11 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Terminal'
+                invitations:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TerminalInvitation'
+                    description: Unaccepted invitations for the signed-in member on this server.
             description: ListTerminalsResponse is your open terminals there.
         ListTokensResponse:
             type: object
@@ -32961,6 +33146,21 @@ components:
             type: object
             properties: {}
             description: RevokeSessionResponse is empty.
+        RevokeTerminalShareRequest:
+            type: object
+            properties:
+                terminalId:
+                    type: string
+                userId:
+                    type: string
+                invitationId:
+                    type: string
+                    description: Required to decline an invitation. A stale notice can't decline its replacement.
+            description: RevokeTerminalShareRequest names the terminal and the member whose access is ending.
+        RevokeTerminalShareResponse:
+            type: object
+            properties: {}
+            description: RevokeTerminalShareResponse acknowledges the revoked share.
         RevokeTokenRequest:
             type: object
             properties:
@@ -37724,6 +37924,19 @@ components:
                 container:
                     type: string
                     description: The container it runs in, by name, for a shell in a container.
+                shareMode:
+                    enum:
+                        - TERMINAL_SHARE_MODE_UNSPECIFIED
+                        - TERMINAL_SHARE_MODE_VIEW
+                        - TERMINAL_SHARE_MODE_JOIN
+                    type: string
+                    description: The recipient's access. Unspecified for a terminal they opened.
+                    format: enum
+                shares:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TerminalShare'
+                    description: Pending or accepted shares, visible only to the terminal owner.
             description: Terminal is a shell on a server.
         TerminalEnd:
             type: object
@@ -37755,6 +37968,32 @@ components:
                     type: string
                     description: What happened, for people, such as "The shell exited with code 0".
             description: TerminalEnd says how a terminal ended.
+        TerminalInvitation:
+            type: object
+            properties:
+                terminalId:
+                    type: string
+                title:
+                    type: string
+                ownerName:
+                    type: string
+                mode:
+                    enum:
+                        - TERMINAL_SHARE_MODE_UNSPECIFIED
+                        - TERMINAL_SHARE_MODE_VIEW
+                        - TERMINAL_SHARE_MODE_JOIN
+                    type: string
+                    format: enum
+                expireTime:
+                    type: string
+                    format: date-time
+                invitationId:
+                    type: string
+                    description: Names this invitation, so accepting an older notice can't accept its replacement.
+                serverId:
+                    type: string
+                    description: The server whose Terminal page opens this session.
+            description: TerminalInvitation is what the recipient sees before opening the terminal.
         TerminalPreferences:
             type: object
             properties:
@@ -37796,6 +38035,32 @@ components:
             description: |-
                 TerminalPreferences holds a person's terminal display settings. Zero or unset
                  fields use Dockwell's defaults.
+        TerminalShare:
+            type: object
+            properties:
+                userId:
+                    type: string
+                name:
+                    type: string
+                mode:
+                    enum:
+                        - TERMINAL_SHARE_MODE_UNSPECIFIED
+                        - TERMINAL_SHARE_MODE_VIEW
+                        - TERMINAL_SHARE_MODE_JOIN
+                    type: string
+                    format: enum
+                expireTime:
+                    type: string
+                    description: When an unaccepted invitation expires. Absent once accepted.
+                    format: date-time
+                requestingControl:
+                    type: boolean
+                hasControl:
+                    type: boolean
+                connected:
+                    type: boolean
+                    description: Whether this member has a live attachment.
+            description: TerminalShare is what the owner sees of a member's access.
         TestAlertChannelRequest:
             type: object
             properties:
@@ -38382,6 +38647,29 @@ components:
                 user:
                     $ref: '#/components/schemas/User'
             description: UpdateProfileResponse is your account as it now is.
+        UpdateTerminalControlRequest:
+            type: object
+            properties:
+                terminalId:
+                    type: string
+                action:
+                    enum:
+                        - TERMINAL_CONTROL_ACTION_UNSPECIFIED
+                        - TERMINAL_CONTROL_ACTION_REQUEST
+                        - TERMINAL_CONTROL_ACTION_HAND_OFF
+                        - TERMINAL_CONTROL_ACTION_TAKE_BACK
+                        - TERMINAL_CONTROL_ACTION_CANCEL_REQUEST
+                        - TERMINAL_CONTROL_ACTION_DECLINE_REQUEST
+                    type: string
+                    format: enum
+                userId:
+                    type: string
+                    description: The requesting participant, when handing off control.
+            description: UpdateTerminalControlRequest names the terminal and how its control should change.
+        UpdateTerminalControlResponse:
+            type: object
+            properties: {}
+            description: UpdateTerminalControlResponse acknowledges the request or change.
         UpdateTerminalPreferencesRequest:
             type: object
             properties:
@@ -39481,6 +39769,12 @@ components:
                     type: integer
                     description: Its height, to change it. 0 leaves it.
                     format: uint32
+                attachmentId:
+                    type: string
+                    description: The attachment ID from AttachTerminal. Required for shared terminals.
+                generation:
+                    type: string
+                    description: The control generation that authorized these bytes or this resize.
             description: WriteTerminalRequest is what's typed, and the terminal's size.
         WriteTerminalResponse:
             type: object

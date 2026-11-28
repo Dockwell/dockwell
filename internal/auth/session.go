@@ -371,6 +371,19 @@ func (s *Service) Follow(ctx context.Context, client Client, p Principal, still 
 	return s.track(ctx, client, p, false, still...)
 }
 
+// FollowUserAccess ends when the member loses access. It can follow an offer
+// made to a member before they have a session. Check the member's grant after
+// registering, as Track does for a session, to cover a concurrent role change.
+func (s *Service) FollowUserAccess(ctx context.Context, userID string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	key := "access:" + userID
+	entry := s.streams.add(key, userID, false, cancel)
+	return ctx, func() {
+		s.streams.remove(key, entry)
+		cancel()
+	}
+}
+
 func (s *Service) track(ctx context.Context, client Client, p Principal, use bool, still ...func(context.Context) error) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	credential := p.credential()

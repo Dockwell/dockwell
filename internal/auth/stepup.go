@@ -118,6 +118,11 @@ const (
 	// StepUpOpenTerminal opens a root shell on a server. Its target is the
 	// server's ID. A proof opens one terminal (ADR 0037).
 	StepUpOpenTerminal StepUpAction = "terminal.open"
+	// StepUpInviteTerminalJoin authorizes a terminal's owner to offer control
+	// to a specific member. Its target is the terminal ID and member ID.
+	StepUpInviteTerminalJoin StepUpAction = "terminal.invite_join"
+	// StepUpAcceptTerminalJoin confirms the recipient of one join grant.
+	StepUpAcceptTerminalJoin StepUpAction = "terminal.accept_join"
 	// StepUpApproveChange applies someone else's change in a protected
 	// environment. Its target is the change's ID and its plan's fingerprint, as
 	// "chg_…:fingerprint".
@@ -242,6 +247,8 @@ var stepUpActions = map[StepUpAction]struct {
 	StepUpBanFail2banAddress:       {"banning a fail2ban address", true},
 	StepUpEndProcess:               {"ending process", true},
 	StepUpOpenTerminal:             {"opening a terminal on", true},
+	StepUpInviteTerminalJoin:       {"inviting someone to join terminal", true},
+	StepUpAcceptTerminalJoin:       {"accepting an invitation to join terminal", true},
 	StepUpApproveChange:            {"approving", true},
 	StepUpApplyHostToolbox:         {"applying host settings", true},
 	// A move's target has its two paths on two lines, which doing puts in words.

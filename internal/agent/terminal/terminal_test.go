@@ -112,11 +112,16 @@ type session struct {
 
 func attach(t *testing.T, m *Manager, offset uint64) *session {
 	t.Helper()
+	return attachParticipant(t, m, offset, "", false)
+}
+
+func attachParticipant(t *testing.T, m *Manager, offset uint64, participant string, readOnly bool) *session {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	s := &session{t: t, conn: newConn(ctx), cancel: cancel, result: make(chan *agentv1.AttachTerminalResult, 1), errs: make(chan error, 1)}
 	t.Cleanup(cancel)
 	go func() {
-		r, err := m.Attach(ctx, &agentv1.AttachTerminalCall{Id: "trm_1", Stream: 7, Offset: offset, Columns: 80, Rows: 24}, s.conn)
+		r, err := m.Attach(ctx, &agentv1.AttachTerminalCall{Id: "trm_1", Stream: 7, Offset: offset, Columns: 80, Rows: 24, Participant: participant, ReadOnly: readOnly}, s.conn)
 		s.errs <- err
 		s.result <- r
 		cancel()

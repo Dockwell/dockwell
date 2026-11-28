@@ -128,6 +128,39 @@ describe("a terminal's session", () => {
     s.stop();
   });
 
+  it("drops queued input after a handoff and starts the next writer tenure at zero", async () => {
+    const srv = server();
+    const { s } = session(srv.client);
+    s.start();
+    await vi.waitFor(() => expect(srv.streams).toHaveLength(1));
+    const stream = srv.last().stream;
+    const update = (generation: bigint, canWrite: boolean, attached = false) =>
+      create(AttachTerminalResponseSchema, {
+        attached,
+        control: { attachmentId: "first-window", generation, canWrite },
+      });
+    stream.push(update(0n, true, true));
+    await vi.waitFor(() => expect(s.current.kind).toBe("attached"));
+    s.type("before");
+    await vi.waitFor(() => expect(srv.taken).toBe(6n));
+    srv.room = 0;
+    s.type("unsent");
+    await vi.waitFor(() => expect(srv.writes.at(-1)?.data).toBe("unsent"));
+    stream.push(update(1n, false));
+    await vi.waitFor(() => expect(s.canWrite).toBe(false));
+    expect(s.unsent).toBe(0);
+    s.type("while viewing");
+    expect(s.unsent).toBe(0);
+    srv.room = Number.POSITIVE_INFINITY;
+    srv.taken = 0n;
+    stream.push(update(2n, true));
+    await vi.waitFor(() => expect(s.canWrite).toBe(true));
+    s.type("after");
+    await vi.waitFor(() => expect(srv.taken).toBe(5n));
+    expect(srv.writes.at(-1)).toMatchObject({ offset: 0n, data: "after" });
+    s.stop();
+  });
+
   it("gathers what's typed while a write is out into the next", async () => {
     const srv = server();
     const { s } = session(srv.client);

@@ -324,6 +324,40 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             icon: "terminal",
           };
         }
+        case "terminal.invite": {
+          const member = event.terminal?.participant?.name || event.terminal?.participant?.id || "";
+          return { title: t`Invited ${member} to a terminal on ${server}`, icon: "terminal" };
+        }
+        case "terminal.accept":
+          return { title: t`Accepted a terminal invitation on ${server}`, icon: "terminal" };
+        case "terminal.control": {
+          switch (event.terminal?.shareReason) {
+            case "took back":
+              return { title: t`Took back control of a terminal on ${server}`, icon: "terminal" };
+            case "participant access ended":
+            case "owner reconnected":
+              return { title: t`Returned control of a terminal on ${server} to its owner`, icon: "terminal" };
+          }
+          const member = event.terminal?.participant?.name || event.terminal?.participant?.id || "";
+          return { title: t`Gave ${member} control of a terminal on ${server}`, icon: "terminal" };
+        }
+        case "terminal.revoke": {
+          const member = event.terminal?.participant?.name || event.terminal?.participant?.id || "";
+          switch (event.terminal?.shareReason) {
+            case "invitation expired":
+              return { title: t`${member}'s terminal invitation on ${server} expired`, icon: "terminal" };
+            case "invitation revoked":
+              return { title: t`Revoked ${member}'s terminal invitation on ${server}`, icon: "terminal" };
+            case "invitation declined":
+              return { title: t`Declined a terminal invitation on ${server}`, icon: "terminal" };
+            case "left":
+              return { title: t`Left a shared terminal on ${server}`, icon: "terminal" };
+            case "session ended":
+              return { title: t`${member}'s terminal access on ${server} ended with their sign-in`, icon: "terminal" };
+            default:
+              return { title: t`Ended ${member}'s terminal access on ${server}`, icon: "terminal" };
+          }
+        }
         case "terminal.open_failed": {
           const container = event.terminal?.container ?? "";
           return {

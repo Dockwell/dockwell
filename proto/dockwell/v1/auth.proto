@@ -1188,6 +1188,10 @@ enum StepUpAction {
   // Accepting a changed SSH host key on an already-pinned deploy key
   // (ADR 0113). Requires an admin or owner. The target is the key's ID.
   STEP_UP_ACTION_ACCEPT_GIT_HOST_KEY = 273;
+  // Confirms a join invitation, bound to "terminal_id:user_id".
+  STEP_UP_ACTION_INVITE_TERMINAL_JOIN = 274;
+  // Confirms accepting a join invitation, bound to "terminal_id:invitation_id".
+  STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN = 275;
 }
 
 // StepUpPolicy is how often someone is asked for their passkey again, for

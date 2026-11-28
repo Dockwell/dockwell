@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient, type Transport } from "@connectrpc/connect";
-import { type Terminal, TerminalService } from "@dockwell/api";
+import { type Terminal, type TerminalControl, TerminalService } from "@dockwell/api";
 import type { ResolvedTheme } from "@dockwell/ui";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -130,6 +130,7 @@ export interface ScreenProps {
   /** Reports an OSC 7 working directory update when a shell emits one. */
   onOscCwd?: (path: string) => void;
   onStatus: (status: TerminalStatus) => void;
+  onControl?: (canWrite: boolean, control?: TerminalControl) => void;
   onSize: (columns: number, rows: number) => void;
   onSelection: (has: boolean) => void;
   /** Some of what it printed while nobody was attached is gone. */
@@ -189,6 +190,7 @@ export function TerminalScreen({
   onInput,
   onOscCwd,
   onStatus,
+  onControl,
   onSize,
   onSelection,
   onLost,
@@ -197,12 +199,13 @@ export function TerminalScreen({
   ref,
 }: ScreenProps) {
   const host = useRef<HTMLElement>(null);
-  const parts = useRef<{ term: XTerm; fit: FitAddon; search: SearchAddon; session: TerminalSession } | undefined>(
+  const parts = useRef<{ term: XTerm; fitNow: () => void; search: SearchAddon; session: TerminalSession } | undefined>(
     undefined,
   );
   const effectiveLineHeight = lineHeight > 0 ? lineHeight : lineHeightFor(fontSize, fontFamily);
   const handlers = useRef({
     onStatus,
+    onControl,
     onSize,
     onSelection,
     onLost,
@@ -217,6 +220,7 @@ export function TerminalScreen({
   });
   handlers.current = {
     onStatus,
+    onControl,
     onSize,
     onSelection,
     onLost,
@@ -246,6 +250,8 @@ export function TerminalScreen({
     const el = host.current;
     if (!el) return;
     const term = new XTerm({
+      cols: terminal.columns || 80,
+      rows: terminal.rows || 24,
       fontFamily: first.current.fontFamily,
       fontSize: first.current.fontSize,
       lineHeight: first.current.effectiveLineHeight,
@@ -256,6 +262,7 @@ export function TerminalScreen({
       cursorBlink: first.current.cursorBlink,
       scrollback: first.current.scrollback,
       allowProposedApi: true,
+      disableStdin: Boolean(terminal.shareMode),
       macOptionIsMeta: true,
       rightClickSelectsWord: true,
       // A link a program prints goes only to http(s), with Ctrl or Cmd held.
@@ -272,6 +279,7 @@ export function TerminalScreen({
       if (parsed) handlers.current.onOscCwd?.(parsed);
       return false;
     });
+    let knowsSize = false;
     const client = createClient(TerminalService, transport) as unknown as TerminalClient;
     const session = new TerminalSession(
       client,
@@ -280,18 +288,35 @@ export function TerminalScreen({
         onData: (data) => term.write(data),
         onLost: (bytes) => handlers.current.onLost(bytes),
         onStatus: (status) => handlers.current.onStatus(status),
+        onControl: (canWrite, control) => {
+          term.options.disableStdin = !canWrite;
+          handlers.current.onControl?.(canWrite, control);
+          if (canWrite) fitNow();
+        },
+        onPtySize: (cols, rows) => {
+          knowsSize = true;
+          // Put geometry between the same chunks it came between on the wire.
+          term.write("", () => {
+            if (parts.current?.term === term) term.resize(cols, rows);
+          });
+        },
       },
-      { columns: terminal.columns || term.cols, rows: terminal.rows || term.rows },
+      { columns: term.cols, rows: term.rows },
+      !terminal.shareMode,
     );
-    parts.current = { term, fit, search, session };
     const fitNow = () => {
-      if (!el.isConnected || el.clientWidth === 0 || el.clientHeight === 0) return;
+      if (!session.canWrite || !el.isConnected || el.clientWidth === 0 || el.clientHeight === 0) return;
       try {
-        fit.fit();
+        const size = fit.proposeDimensions();
+        if (!size) return;
+        session.resize(size.cols, size.rows);
+        // An older agent cannot report geometry. Private sessions can still fit locally.
+        if (!knowsSize) term.resize(size.cols, size.rows);
       } catch {
         // Not laid out yet; the next resize fits it.
       }
     };
+    parts.current = { term, fitNow, search, session };
     const onDomPaste = (e: ClipboardEvent) => {
       const text = e.clipboardData?.getData("text/plain");
       if (!text) return;
@@ -303,6 +328,7 @@ export function TerminalScreen({
     el.addEventListener("paste", onDomPaste, true);
 
     term.onData((data) => {
+      if (!session.canWrite) return;
       if (suppressMirror.current) {
         session.type(data);
         return;
@@ -336,12 +362,12 @@ export function TerminalScreen({
       }
     });
     term.onBinary((data) => {
+      if (!session.canWrite) return;
       const bytes = binaryBytes(data);
       session.type(bytes);
       handlers.current.onInput?.({ kind: "raw", data: bytes });
     });
     term.onResize(({ cols, rows }) => {
-      session.resize(cols, rows);
       handlers.current.onSize(cols, rows);
     });
     term.onSelectionChange(() => handlers.current.onSelection(term.hasSelection()));
@@ -389,7 +415,7 @@ export function TerminalScreen({
       unadopt();
       parts.current = undefined;
     };
-  }, [terminal.id, terminal.columns, terminal.rows, transport, letCtrlGo]);
+  }, [terminal.id, terminal.columns, terminal.rows, terminal.shareMode, transport, letCtrlGo]);
 
   useEffect(() => {
     const p = parts.current;
@@ -424,11 +450,7 @@ export function TerminalScreen({
     p.term.options.fontSize = fontSize;
     p.term.options.fontFamily = fontFamily;
     p.term.options.lineHeight = effectiveLineHeight;
-    try {
-      p.fit.fit();
-    } catch {
-      // Laid out later.
-    }
+    p.fitNow();
   }, [fontSize, fontFamily, effectiveLineHeight]);
 
   useEffect(() => {

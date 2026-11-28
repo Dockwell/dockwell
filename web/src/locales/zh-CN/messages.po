@@ -766,6 +766,9 @@ msgstr "某个计划任务在失败后成功了"
 msgid "A service"
 msgstr "某个服务"
 
+msgid "Accepted a terminal invitation on {server}"
+msgstr "接受了 {server} 上的终端邀请"
+
 msgid "Acknowledged the alert: {title}"
 msgstr "已确认告警：{title}"
 
@@ -1029,6 +1032,9 @@ msgstr "创建了 API 令牌"
 msgid "Created the API token {name}"
 msgstr "创建了 API 令牌 {name}"
 
+msgid "Declined a terminal invitation on {server}"
+msgstr "拒绝了 {server} 上的终端邀请"
+
 msgid "Deleted a backup of {volume}"
 msgstr "已删除 {volume} 的一份备份"
 
@@ -1077,6 +1083,9 @@ msgstr "结束了 {server} 告警的静音"
 msgid "Ended the sessions of a sign-in provider that stopped"
 msgstr "结束了已失效登录提供方的会话"
 
+msgid "Ended {member}'s terminal access on {server}"
+msgstr "撤销了 {member} 对 {server} 上终端的访问权限"
+
 msgid "Extracted {path} into {to} on {server}"
 msgstr "已将 {server} 上的 {path} 解压到 {to}"
 
@@ -1114,6 +1123,9 @@ msgstr "为 GitHub 应用 {name} 换了新私钥"
 msgid "Gave the GitHub App {name} a new webhook secret"
 msgstr "为 GitHub 应用 {name} 换了新的 Webhook 密钥"
 
+msgid "Gave {member} control of a terminal on {server}"
+msgstr "将 {server} 上的终端控制权交给了 {member}"
+
 msgid "Gave {name}'s deploy on push a new secret"
 msgstr "为 {name} 的推送时部署换了新密钥"
 
@@ -1128,6 +1140,9 @@ msgstr "GitHub 移除了 GitHub 应用 {name} 的一个安装"
 msgid "Invited {0} as {1}"
 msgstr "邀请 {0} 成为 {1}"
 
+msgid "Invited {member} to a terminal on {server}"
+msgstr "邀请了 {member} 使用 {server} 上的终端"
+
 msgid "Kept a copy of a record made in Cloudflare"
 msgstr "保留了一条在 Cloudflare 中创建的记录的副本"
 
@@ -1137,6 +1152,9 @@ msgstr "保留了 {0} 处在 Cloudflare 中手动创建的记录的副本，因�
 
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "已在 {server} 上强制结束 {what}（PID {pid}），因为它在 10 秒内没有停止"
+
+msgid "Left a shared terminal on {server}"
+msgstr "离开了 {server} 上的共享终端"
 
 msgid "Let everyone choose how often their passkey is asked for"
 msgstr "允许每个人自行选择多久验证一次通行密钥"
@@ -1339,6 +1357,9 @@ msgstr "已重试上报部署状态"
 msgid "Retried reporting deploy status for {name}"
 msgstr "已重试上报 {name} 的部署状态"
 
+msgid "Returned control of a terminal on {server} to its owner"
+msgstr "将 {server} 上的终端控制权交还给了会话所有者"
+
 msgid "Revealed a secret"
 msgstr "显示了一个密钥"
 
@@ -1372,6 +1393,9 @@ msgstr "撤销了 API 令牌 {name}"
 #. placeholder {0}: event.member?.email ?? ""
 msgid "Revoked the invite for {0}"
 msgstr "撤销了给 {0} 的邀请"
+
+msgid "Revoked {member}'s terminal invitation on {server}"
+msgstr "撤销了 {member} 在 {server} 上的终端邀请"
 
 msgid "Roll back: {reverted}"
 msgstr "回滚：{reverted}"
@@ -1541,6 +1565,9 @@ msgstr "{name} 在 {server} 上的健康状态发生了变化"
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "{subject} 最新检查过的备份无法恢复"
 
+msgid "Took back control of a terminal on {server}"
+msgstr "收回了 {server} 上的终端控制权"
+
 msgid "Took back the acknowledgement of the alert: {title}"
 msgstr "已撤回对告警的确认：{title}"
 
@@ -1691,6 +1718,12 @@ msgstr "{count, plural, other {{server} 的 agent 保留着 # 个控制平面在
 
 msgid "{destination} kept a backup of {volume} that was to go"
 msgstr "{destination} 保留了本应删除的 {volume} 备份"
+
+msgid "{member}'s terminal access on {server} ended with their sign-in"
+msgstr "{member} 在 {server} 上的终端访问权限随登录会话结束"
+
+msgid "{member}'s terminal invitation on {server} expired"
+msgstr "{member} 在 {server} 上的终端邀请已过期"
 
 msgid "{name} is healthy again on {server}"
 msgstr "{name} 在 {server} 上恢复健康"
@@ -27671,6 +27704,9 @@ msgstr "打开终端需要通行密钥，而此地址还没有"
 msgid "Add argument"
 msgstr "添加参数"
 
+msgid "Another member has control"
+msgstr "另一位成员正在控制终端"
+
 msgid "Another tab or window attached to it, so what you type there goes to it. It goes on running."
 msgstr "另一个标签页或窗口连接了它，所以你在那里输入的内容会发送给它。它会继续运行。"
 
@@ -27740,6 +27776,9 @@ msgstr "查找上一个"
 msgid "Fullscreen"
 msgstr "全屏"
 
+msgid "Manage control"
+msgstr "管理控制权"
+
 msgid "No console open in <0>{wanted}</0>"
 msgstr "<0>{wanted}</0> 中尚未打开控制台"
 
@@ -27804,6 +27843,15 @@ msgstr "将输入内容同时发送到选中的标签页"
 msgid "Session options"
 msgstr "会话选项"
 
+msgid "Share session"
+msgstr "共享此会话"
+
+msgid "Shared session"
+msgstr "共享会话"
+
+msgid "Shared terminal ended"
+msgstr "共享终端已结束"
+
 msgid "Show it here"
 msgstr "在这里显示"
 
@@ -27821,6 +27869,9 @@ msgstr "通行密钥提示已关闭，所以没有打开终端。准备好后再
 
 msgid "This command contains disallowed control characters and wasn't sent."
 msgstr "此命令包含不允许的控制字符，未发送。"
+
+msgid "This session closed or your access ended."
+msgstr "会话已关闭，或你的访问权限已结束。"
 
 msgid "This shell takes your passkey"
 msgstr "这个 shell 需要你的通行密钥"
@@ -27865,6 +27916,102 @@ msgstr "· 无需 SSH 端口 · <0>活动</0>只记录终端开启，不记录�
 #. placeholder {0}: formatBytes(lost, i18n.locale)
 msgid "· {0} it printed while you were away is gone"
 msgstr "· 你离开期间输出的 {0} 已丢失"
+
+msgid " · Expires in {expires}"
+msgstr " · {expires}后过期"
+
+msgid "Away · {access}"
+msgstr "已离线 · {access}"
+
+msgid "Can request control"
+msgstr "可请求控制权"
+
+msgid "Can view"
+msgstr "可查看"
+
+msgid "Cancel control request"
+msgstr "取消控制权请求"
+
+msgid "Choose an admin or the install owner"
+msgstr "选择管理员或安装所有者"
+
+msgid "Control requested"
+msgstr "已请求控制权"
+
+msgid "Couldn't answer the invitation"
+msgstr "无法处理邀请"
+
+msgid "Couldn't update sharing"
+msgstr "无法更新共享设置"
+
+msgid "Decline control request"
+msgstr "拒绝控制权请求"
+
+msgid "Decline invitation"
+msgstr "拒绝邀请"
+
+msgid "Focus terminal"
+msgstr "聚焦终端"
+
+msgid "Hand over control"
+msgstr "移交控制权"
+
+msgid "Has control · {access}"
+msgstr "拥有控制权 · {access}"
+
+msgid "Invitation pending · {access}"
+msgstr "等待接受邀请 · {access}"
+
+msgid "Join and request control"
+msgstr "加入并可请求控制权"
+
+msgid "Leave session"
+msgstr "离开会话"
+
+msgid "No eligible members to invite"
+msgstr "没有符合条件的成员可邀请"
+
+msgid "Open shared terminal"
+msgstr "打开共享终端"
+
+msgid "Request control"
+msgstr "请求控制权"
+
+msgid "Revoke access"
+msgstr "撤销访问权限"
+
+msgid "Revoke access for {name}"
+msgstr "撤销 {name} 的访问权限"
+
+msgid "Send invitation"
+msgstr "发送邀请"
+
+msgid "Shared now"
+msgstr "当前共享"
+
+msgid "Take back control"
+msgstr "收回控制权"
+
+msgid "View only"
+msgstr "仅查看"
+
+msgid "Watching live"
+msgstr "正在实时查看"
+
+msgid "Watching · {access}"
+msgstr "正在查看 · {access}"
+
+msgid "You have control"
+msgstr "你拥有控制权"
+
+msgid "{name} asked for control"
+msgstr "{name} 请求接管终端"
+
+msgid "{owner} invited you to join a terminal"
+msgstr "{owner} 邀请你加入终端"
+
+msgid "{owner} invited you to view a terminal"
+msgstr "{owner} 邀请你查看终端"
 
 msgid "It ended while this page wasn't attached to it."
 msgstr "它在这个页面未连接时结束了。"

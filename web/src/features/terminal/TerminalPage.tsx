@@ -10,6 +10,7 @@ import {
   type Server,
   StepUpAction,
   type Terminal,
+  type TerminalControl,
   type TerminalPreferences,
   TerminalPreferencesSchema,
   TerminalService,
@@ -56,6 +57,8 @@ import { TerminalSettingsControl } from "./SettingsPopover";
 import { commandLineCount, hasDisallowedControlChars, normalizeCommandBody } from "./secrets";
 import type { TerminalStatus } from "./session";
 import { type MirroredInput, type ScreenHandle, TerminalScreen } from "./TerminalScreen";
+import { SharedTerminalControl, TerminalControlRequests, TerminalSharingSheet } from "./TerminalSharing";
+import { useTerminalSharing } from "./TerminalSharingHub";
 import { useEndWords } from "./words";
 import "./TerminalPage.css";
 
@@ -120,6 +123,8 @@ export function TerminalPage({ serverId, search = {} }: { serverId: string; sear
   const phone = useMediaQuery(PHONE_QUERY);
   const { t } = useLingui();
   const [title, setTitle] = useState<string>();
+  const { opened } = useTerminalSharing();
+  const invitationKey = opened?.terminalId === search.terminalId ? opened?.invitationId : undefined;
   const key = search.containerId
     ? `${search.containerId}:${search.console ? "console" : "shell"}:${search.database ?? ""}`
     : search.console
@@ -149,7 +154,7 @@ export function TerminalPage({ serverId, search = {} }: { serverId: string; sear
     >
       {(server) => (
         <Terminals
-          key={key}
+          key={invitationKey ? `${key}:${invitationKey}` : key}
           terminalId={search.terminalId}
           server={server}
           phone={phone}
@@ -231,13 +236,11 @@ function Terminals({
   const serverId = server.id;
   const canOpenFiles = may(FileService.method.listFiles).allowed;
 
-  // What's open is this page's to know once it has looked: it opens and closes them itself, so
-  // nothing reads it again while the page is up. Each time the page comes back it asks again,
-  // as what it kept may have ended while it was away (#652).
+  const { snapshot } = useTerminalSharing();
   const listed = useQuery(
     TerminalService.method.listTerminals,
     { serverId },
-    { staleTime: Number.POSITIVE_INFINITY, refetchOnWindowFocus: false, refetchOnMount: "always" },
+    { staleTime: Infinity, refetchOnWindowFocus: false, refetchOnMount: "always" },
   );
   const prefsQuery = useQuery(TerminalService.method.getTerminalPreferences, {});
   const [optimisticPrefs, setOptimisticPrefs] = useState<TerminalPreferences>();
@@ -250,6 +253,8 @@ function Terminals({
   const [tabs, setTabs] = useState<Terminal[]>([]);
   const [active, setActive] = useState<string>();
   const [statuses, setStatuses] = useState<Record<string, TerminalStatus>>({});
+  const [controls, setControls] = useState<Record<string, { writable: boolean; info?: TerminalControl }>>({});
+  const [sharingOpen, setSharingOpen] = useState(false);
   const [size, setSize] = useState<{ columns: number; rows: number }>();
   const [selection, setSelection] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -427,7 +432,7 @@ function Terminals({
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (finding || menu || newMenu || settingsOpen || commandsOpen) return;
+      if (finding || menu || newMenu || settingsOpen || commandsOpen || sharingOpen) return;
       const isShiftEsc = e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
       if (isShiftEsc) {
         e.preventDefault();
@@ -445,11 +450,27 @@ function Terminals({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [fullscreen, finding, menu, newMenu, settingsOpen, commandsOpen]);
+  }, [fullscreen, finding, menu, newMenu, settingsOpen, commandsOpen, sharingOpen]);
 
+  const sharedIds = useMemo(
+    () =>
+      new Set(
+        (snapshot?.terminals ?? listed.data?.terminals)
+          ?.filter((tab) => tab.shareMode || tab.shares.length)
+          .map((tab) => tab.id),
+      ),
+    [snapshot, listed.data],
+  );
   const liveTabs = useMemo(
-    () => tabs.filter((tab) => statuses[tab.id]?.kind !== "ended" && statuses[tab.id]?.kind !== "moved"),
-    [tabs, statuses],
+    () =>
+      tabs.filter(
+        (tab) =>
+          !tab.shareMode &&
+          !sharedIds.has(tab.id) &&
+          statuses[tab.id]?.kind !== "ended" &&
+          statuses[tab.id]?.kind !== "moved",
+      ),
+    [tabs, statuses, sharedIds],
   );
   const liveSignature = useMemo(() => liveTabs.map((tab) => tab.id).join(","), [liveTabs]);
   const prevLiveSignature = useRef(liveSignature);
@@ -494,6 +515,17 @@ function Terminals({
   const current = tabs.find((tab) => tab.id === active);
   const currentDisplay = current ? displays.get(current.id) : undefined;
   const status = current ? statuses[current.id] : undefined;
+  const guest = Boolean(current?.shareMode);
+  const shares = (snapshot?.terminals ?? listed.data?.terminals)?.find((tab) => tab.id === active)?.shares ?? [];
+  const control = current ? controls[current.id] : undefined;
+  const currentWriter = current ? (control?.writable ?? !guest) : false;
+  const refreshShares = () => {
+    void listed.refetch();
+  };
+  const openSharing = () => {
+    refreshShares();
+    setSharingOpen(true);
+  };
   useEffect(() => onTitle(currentDisplay?.full ?? current?.title), [currentDisplay?.full, current?.title, onTitle]);
 
   const handle = () => (active ? handles.current.get(active) : undefined);
@@ -557,10 +589,31 @@ function Terminals({
       return rest;
     });
     setStatuses(({ [id]: _, ...rest }) => rest);
+    setControls(({ [id]: _, ...rest }) => rest);
+  };
+
+  const leave = async (id: string) => {
+    if (statuses[id]?.kind !== "ended") {
+      try {
+        await client.revokeTerminalShare({ terminalId: id });
+      } catch (err) {
+        if (reasonOf(err) !== "not_found") throw err;
+      }
+    }
+    unlist(id);
+    forget(id);
   };
 
   const close = async (id: string) => {
     setMenu(false);
+    if (tabs.find((tab) => tab.id === id)?.shareMode) {
+      try {
+        await leave(id);
+      } catch (err) {
+        setProblem(sentence(err));
+      }
+      return;
+    }
     if (statuses[id]?.kind !== "ended") {
       try {
         await client.closeTerminal({ terminalId: id });
@@ -610,6 +663,7 @@ function Terminals({
       setBroadcast(false);
       setBroadcastIds(new Set());
     }
+    setSharingOpen(false);
     setActive(tabId);
   };
 
@@ -637,7 +691,7 @@ function Terminals({
     });
   };
 
-  const canTypeCurrent = Boolean(current && (status?.kind === "attached" || status?.kind === "reconnecting"));
+  const canTypeCurrent = currentWriter && (status?.kind === "attached" || status?.kind === "reconnecting");
   const broadcastTargets = useMemo(() => liveTabs.filter((tab) => broadcastIds.has(tab.id)), [liveTabs, broadcastIds]);
   // One source of truth for both the Saved Commands target label and where Run/Insert sends.
   const commandTargets = useMemo(() => {
@@ -658,13 +712,13 @@ function Terminals({
   /** Mirrors input from the active terminal to all other opted-in broadcast targets using each target's own modes. */
   const mirrorInput = useCallback(
     (sourceId: string, input: MirroredInput) => {
-      if (!broadcast || !broadcastIds.has(sourceId) || broadcastTargets.length < 2) return;
+      if (!broadcast || !broadcastTargets.some((tab) => tab.id === sourceId) || broadcastTargets.length < 2) return;
       for (const target of broadcastTargets) {
         if (target.id === sourceId) continue;
         handles.current.get(target.id)?.receiveMirrored(input);
       }
     },
-    [broadcast, broadcastIds, broadcastTargets],
+    [broadcast, broadcastTargets],
   );
 
   /** Types a saved command into the exact target tabs named in the panel, with Enter only when run=true. */
@@ -765,6 +819,7 @@ function Terminals({
         }}
         label={t`${info?.full ?? tab.title} output`}
         onStatus={(s) => onStatus(tab.id, s)}
+        onControl={(writable, info) => setControls((now) => ({ ...now, [tab.id]: { writable, info } }))}
         onSize={(columns, rows) => isActive && setSize({ columns, rows })}
         onSelection={(has) => isActive && setSelection(has)}
         onLost={(bytes) => isActive && setLost(bytes)}
@@ -777,6 +832,7 @@ function Terminals({
     <Notice
       status={status}
       root={!current.container || current.title.startsWith("root@")}
+      shared={guest}
       onBringBack={() => handle()?.bringBack()}
       onOpen={() => {
         const savedTarget = tabTargets.current.get(current.id);
@@ -906,6 +962,17 @@ function Terminals({
   const find = (text: string, backwards = false) => handle()?.find(text, backwards);
   const commandsAsSheet = phone || narrowAside || fullscreen;
   const activeInBroadcast = Boolean(active && broadcastIds.has(active));
+  const sharingButton =
+    current && !guest && status?.kind !== "ended" ? (
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="users"
+        aria-label={t`Share session`}
+        title={t`Share session`}
+        onClick={openSharing}
+      />
+    ) : null;
 
   const broadcastBar = broadcast ? (
     <section className="terminal-broadcast-bar" aria-label={t`Type into several tabs`}>
@@ -1020,7 +1087,8 @@ function Terminals({
                 aria-pressed={commandsOpen}
                 onClick={() => setCommandsOpen((was) => !was)}
               />
-              {current && canOpenFiles ? (
+              {sharingButton}
+              {current && !guest && canOpenFiles ? (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1061,6 +1129,7 @@ function Terminals({
                         selected={tab.id === active}
                         broadcasting={broadcast && broadcastIds.has(tab.id)}
                         ended={statuses[tab.id]?.kind === "ended"}
+                        shared={Boolean(tab.shareMode || sharedIds.has(tab.id))}
                         onSelect={() => selectTab(tab.id)}
                         onClose={() => void close(tab.id)}
                       />
@@ -1106,7 +1175,8 @@ function Terminals({
                 >
                   <Trans>Commands</Trans>
                 </Button>
-                {current && canOpenFiles ? (
+                {sharingButton}
+                {current && !guest && canOpenFiles ? (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1184,6 +1254,30 @@ function Terminals({
             </div>
           )}
           {broadcastBar}
+          {current && !guest ? (
+            <TerminalControlRequests key={current.id} terminalId={current.id} shares={shares} />
+          ) : null}
+          {current && guest && (status?.kind === "attached" || status?.kind === "reconnecting") ? (
+            <SharedTerminalControl
+              key={current.id}
+              terminal={current}
+              canWrite={currentWriter}
+              connected={status.kind === "attached"}
+              requested={Boolean(control?.info?.requesting)}
+              changePending={Boolean(control?.info?.changePending)}
+              leave={() => leave(current.id)}
+              focus={() => handle()?.focus()}
+            />
+          ) : current && !guest && !currentWriter && status?.kind === "attached" ? (
+            <div className="terminal-shared-control">
+              <span role="status">
+                <Trans>Another member has control</Trans>
+              </span>
+              <Button size="sm" variant="ghost" onClick={openSharing}>
+                <Trans>Manage control</Trans>
+              </Button>
+            </div>
+          ) : null}
           <div className="terminal-body">
             {finding && current && !phone ? (
               <FindBar
@@ -1203,7 +1297,7 @@ function Terminals({
           </div>
           <div className="terminal-foot">
             <div className="terminal-foot-copy">
-              <Connection status={status} none={!current} />
+              <Connection status={status} none={!current} writable={currentWriter} />
               <span className="terminal-foot-note">
                 <Trans>
                   · no SSH port needed · <Link to="/activity">Activity</Link> records that you opened it, not what you
@@ -1222,7 +1316,7 @@ function Terminals({
               </span>
             ) : null}
           </div>
-          {phone && current && (status?.kind === "attached" || status?.kind === "reconnecting") ? (
+          {phone && current && canTypeCurrent ? (
             <KeyBar
               ctrl={ctrl}
               onCtrl={(on) => {
@@ -1248,6 +1342,16 @@ function Terminals({
           onRun={(cmd) => sendCommand(cmd, true)}
         />
       </div>
+      {sharingOpen && current && !guest ? (
+        <TerminalSharingSheet
+          key={current.id}
+          terminal={current}
+          shares={shares}
+          canWrite={currentWriter}
+          onClose={() => setSharingOpen(false)}
+          refresh={refreshShares}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1261,6 +1365,7 @@ interface TabProps {
   selected: boolean;
   broadcasting: boolean;
   ended: boolean;
+  shared: boolean;
   onSelect: () => void;
   onClose: () => void;
 }
@@ -1275,6 +1380,7 @@ function TerminalTab({
   selected,
   broadcasting,
   ended,
+  shared,
   onSelect,
   onClose,
 }: TabProps) {
@@ -1296,8 +1402,11 @@ function TerminalTab({
       onClick={onSelect}
       onKeyDown={keys}
       aria-keyshortcuts="Delete"
-      aria-description={ended ? t`Ended` : broadcasting ? t`Selected to type into` : undefined}
+      aria-description={
+        ended ? t`Ended` : broadcasting ? t`Selected to type into` : shared ? t`Shared session` : undefined
+      }
     >
+      {shared ? <Icon name="users" size={14} /> : null}
       <span className="terminal-tab-icon" aria-hidden="true">
         <Icon name={isContainer ? "service" : "server"} size={14} />
       </span>
@@ -1321,14 +1430,29 @@ function TerminalTab({
 }
 
 /** How the attachment stands, as the foot says it. */
-function Connection({ status, none }: { status: TerminalStatus | undefined; none: boolean }) {
+function Connection({
+  status,
+  none,
+  writable,
+}: {
+  status: TerminalStatus | undefined;
+  none: boolean;
+  writable: boolean;
+}) {
   const { t } = useLingui();
   if (none) return <StatusBadge status="stopped" label={t`No terminal open`} labelIsState />;
   switch (status?.kind) {
     case "attached":
       return <StatusBadge status="healthy" label={t`Connected through the agent`} labelIsState />;
     case "reconnecting":
-      return <StatusBadge status="deploying" label={t`Reconnecting`} labelIsState meta={t`what you type waits`} />;
+      return (
+        <StatusBadge
+          status="deploying"
+          label={t`Reconnecting`}
+          labelIsState
+          meta={writable ? t`what you type waits` : undefined}
+        />
+      );
     case "moved":
       return <StatusBadge status="stopped" label={t`Open somewhere else`} labelIsState />;
     case "ended":
@@ -1344,6 +1468,7 @@ interface NoticeProps {
   status: TerminalStatus | undefined;
   /** Whether its shell ran as root. */
   root: boolean;
+  shared: boolean;
   onBringBack: () => void;
   onOpen: () => void;
   onClose: () => void;
@@ -1351,7 +1476,7 @@ interface NoticeProps {
 }
 
 /** What the terminal on screen says over its output when it isn't there to type into. */
-function Notice({ status, root, onBringBack, onOpen, onClose, opening }: NoticeProps) {
+function Notice({ status, root, shared, onBringBack, onOpen, onClose, opening }: NoticeProps) {
   const words = useEndWords();
   let body: ReactNode = null;
   switch (status?.kind) {
@@ -1375,19 +1500,21 @@ function Notice({ status, root, onBringBack, onOpen, onClose, opening }: NoticeP
       body = (
         <Callout
           tone={said.tone}
-          title={said.title}
+          title={shared && !status.end ? <Trans>Shared terminal ended</Trans> : said.title}
           actions={
             <>
-              <Button size="sm" variant="primary" icon="terminal" loading={opening} onClick={onOpen}>
-                <Trans>Open a new terminal</Trans>
-              </Button>
+              {!shared ? (
+                <Button size="sm" variant="primary" icon="terminal" loading={opening} onClick={onOpen}>
+                  <Trans>Open a new terminal</Trans>
+                </Button>
+              ) : null}
               <Button size="sm" variant="ghost" onClick={onClose}>
                 <Trans>Close this tab</Trans>
               </Button>
             </>
           }
         >
-          {said.text}
+          {shared && !status.end ? <Trans>This session closed or your access ended.</Trans> : said.text}
         </Callout>
       );
       break;

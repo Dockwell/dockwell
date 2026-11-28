@@ -312,6 +312,14 @@ func testNoTokenReachesATerminal(t *testing.T, backend store.Backend) {
 		needsSession("typing", err)
 		_, err = script.CloseTerminal(t.Context(), connect.NewRequest(&dockwellv1.CloseTerminalRequest{TerminalId: term.GetId()}))
 		needsSession("closing", err)
+		_, err = script.InviteTerminal(t.Context(), connect.NewRequest(&dockwellv1.InviteTerminalRequest{TerminalId: term.GetId()}))
+		needsSession("inviting to a terminal", err)
+		_, err = script.AcceptTerminal(t.Context(), connect.NewRequest(&dockwellv1.AcceptTerminalRequest{TerminalId: term.GetId()}))
+		needsSession("accepting a terminal invitation", err)
+		_, err = script.UpdateTerminalControl(t.Context(), connect.NewRequest(&dockwellv1.UpdateTerminalControlRequest{TerminalId: term.GetId()}))
+		needsSession("changing terminal control", err)
+		_, err = script.RevokeTerminalShare(t.Context(), connect.NewRequest(&dockwellv1.RevokeTerminalShareRequest{TerminalId: term.GetId()}))
+		needsSession("revoking a terminal share", err)
 		stream, err := script.AttachTerminal(t.Context(), connect.NewRequest(&dockwellv1.AttachTerminalRequest{TerminalId: term.GetId()}))
 		if err == nil {
 			for stream.Receive() {
@@ -320,6 +328,14 @@ func testNoTokenReachesATerminal(t *testing.T, backend store.Backend) {
 			err = stream.Err()
 		}
 		needsSession("attaching", err)
+		shares, err := script.WatchTerminalSharing(t.Context(), connect.NewRequest(&dockwellv1.WatchTerminalSharingRequest{SnapshotOnly: true}))
+		if err == nil {
+			for shares.Receive() {
+				t.Errorf("%v watched terminal sharing", scope)
+			}
+			err = shares.Err()
+		}
+		needsSession("watching terminal sharing", err)
 		_, err = dockwellv1connect.NewAuthServiceClient(bearer{token: token, rt: b.client.Transport}, b.origin, connect.WithProtoJSON()).BeginStepUp(t.Context(),
 			connect.NewRequest(&dockwellv1.BeginStepUpRequest{Action: dockwellv1.StepUpAction_STEP_UP_ACTION_OPEN_TERMINAL, Target: id}))
 		if err == nil {

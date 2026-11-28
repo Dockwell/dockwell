@@ -47,8 +47,8 @@ service TerminalService {
     };
   }
 
-  // ListTerminals returns your terminals on a server that are still open, from
-  // this session, oldest first. No API token can call it.
+  // ListTerminals returns your own and shared terminals on a server, oldest
+  // first, and any outstanding invitations. No API token can call it.
   rpc ListTerminals(ListTerminalsRequest) returns (ListTerminalsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (dockwell.v1.effect) = EFFECT_READ;
@@ -65,8 +65,8 @@ service TerminalService {
 
   // AttachTerminal follows what a terminal prints, from a byte offset, then as it
   // comes, with a heartbeat every 10 s, until it ends or you attach to it from
-  // somewhere else. A terminal has one attachment at a time. No API token can
-  // call it.
+  // somewhere else. Each participant has one attachment at a time. No API
+  // token can call it.
   rpc AttachTerminal(AttachTerminalRequest) returns (stream AttachTerminalResponse) {
     option (dockwell.v1.effect) = EFFECT_READ;
     option (dockwell.v1.min_role) = NEEDS_ADMIN;
@@ -80,8 +80,8 @@ service TerminalService {
   }
 
   // WriteTerminal types into a terminal you're attached to, and changes its
-  // size. Each write says where it starts in all that's been typed, so one sent
-  // twice types nothing twice. A write the terminal hasn't room for is taken in
+  // size. Each write says where it starts in the writer's current generation, so
+  // one sent twice types nothing twice. A write the terminal hasn't room for is taken in
   // part, and offset in the response says how much: send the rest after. No API
   // token can call it.
   rpc WriteTerminal(WriteTerminalRequest) returns (WriteTerminalResponse) {
@@ -244,6 +244,86 @@ service TerminalService {
       body: "*"
     };
   }
+  // InviteTerminal invites an eligible member to watch or join a live shell you opened.
+  rpc InviteTerminal(InviteTerminalRequest) returns (InviteTerminalResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "terminals"
+      verb: "invite"
+    };
+    option (google.api.http) = {
+      post: "/v1/terminals/{terminal_id}:invite"
+      body: "*"
+    };
+  }
+
+  // AcceptTerminal accepts a personal invitation in this signed-in session.
+  rpc AcceptTerminal(AcceptTerminalRequest) returns (AcceptTerminalResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "terminals"
+      verb: "accept"
+    };
+    option (google.api.http) = {
+      post: "/v1/terminals/{terminal_id}:accept"
+      body: "*"
+    };
+  }
+
+  // UpdateTerminalControl requests control of a joined terminal, or changes who can type in one you opened.
+  rpc UpdateTerminalControl(UpdateTerminalControlRequest) returns (UpdateTerminalControlResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "terminals"
+      verb: "control"
+    };
+    option (google.api.http) = {
+      post: "/v1/terminals/{terminal_id}:control"
+      body: "*"
+    };
+  }
+
+  // RevokeTerminalShare removes an invitation or grant. A recipient may decline or leave their own share.
+  rpc RevokeTerminalShare(RevokeTerminalShareRequest) returns (RevokeTerminalShareResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "terminals"
+      verb: "revoke-share"
+    };
+    option (google.api.http) = {
+      post: "/v1/terminals/{terminal_id}:revokeShare"
+      body: "*"
+    };
+  }
+
+  // WatchTerminalSharing streams the signed-in person's pending invitations and shared terminals.
+  rpc WatchTerminalSharing(WatchTerminalSharingRequest) returns (stream WatchTerminalSharingResponse) {
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "terminals"
+      verb: "watch-sharing"
+    };
+  }
 }
 
 // Terminal is a shell on a server.
@@ -262,6 +342,10 @@ message Terminal {
   uint32 rows = 6;
   // The container it runs in, by name, for a shell in a container.
   string container = 7;
+  // The recipient's access. Unspecified for a terminal they opened.
+  TerminalShareMode share_mode = 8;
+  // Pending or accepted shares, visible only to the terminal owner.
+  repeated TerminalShare shares = 9;
 }
 
 // OpenTerminalRequest names a server.
@@ -311,6 +395,8 @@ message ListTerminalsRequest {
 // ListTerminalsResponse is your open terminals there.
 message ListTerminalsResponse {
   repeated Terminal terminals = 1;
+  // Unaccepted invitations for the signed-in member on this server.
+  repeated TerminalInvitation invitations = 2;
 }
 
 // AttachTerminalRequest names a terminal, and where to read it from.
@@ -347,6 +433,12 @@ message AttachTerminalResponse {
   bool moved = 6;
   // How the terminal ended, on the last message. It ended for good.
   TerminalEnd end = 7;
+  // The first message carries the attachment's permissions; later updates
+  // carry a new value when control changes.
+  TerminalControl control = 8;
+  // The live PTY's width and height. Sent before output using the new size.
+  uint32 columns = 9;
+  uint32 rows = 10;
 }
 
 // TerminalEnd says how a terminal ended.
@@ -396,6 +488,10 @@ message WriteTerminalRequest {
   uint32 columns = 4;
   // Its height, to change it. 0 leaves it.
   uint32 rows = 5;
+  // The attachment ID from AttachTerminal. Required for shared terminals.
+  string attachment_id = 6;
+  // The control generation that authorized these bytes or this resize.
+  uint64 generation = 7;
 }
 
 // WriteTerminalResponse says how much the terminal has taken.
@@ -581,4 +677,120 @@ message ImportSavedCommandsResponse {
   repeated SavedCommand commands = 1;
   // How many commands were added by this import.
   uint32 imported = 2;
+}
+
+// TerminalShareMode says how a member can participate in a live terminal.
+enum TerminalShareMode {
+  TERMINAL_SHARE_MODE_UNSPECIFIED = 0;
+  // Can see the terminal's output and scrollback.
+  TERMINAL_SHARE_MODE_VIEW = 1;
+  // Can also request control of the terminal.
+  TERMINAL_SHARE_MODE_JOIN = 2;
+}
+
+// TerminalShare is what the owner sees of a member's access.
+message TerminalShare {
+  string user_id = 1;
+  string name = 2;
+  TerminalShareMode mode = 3;
+  // When an unaccepted invitation expires. Absent once accepted.
+  google.protobuf.Timestamp expire_time = 4;
+  bool requesting_control = 5;
+  bool has_control = 6;
+  // Whether this member has a live attachment.
+  bool connected = 7;
+}
+
+// TerminalInvitation is what the recipient sees before opening the terminal.
+message TerminalInvitation {
+  string terminal_id = 1;
+  string title = 2;
+  string owner_name = 3;
+  TerminalShareMode mode = 4;
+  google.protobuf.Timestamp expire_time = 5;
+  // Names this invitation, so accepting an older notice can't accept its replacement.
+  string invitation_id = 6;
+  // The server whose Terminal page opens this session.
+  string server_id = 7;
+}
+
+// TerminalControl describes the caller's particular attachment and write permission.
+message TerminalControl {
+  string attachment_id = 1;
+  bool can_write = 2;
+  // Changes when the terminal's writer changes, starting at zero.
+  uint64 generation = 3;
+  // Whether this participant has requested control.
+  bool requesting = 4;
+  // True while a writer change may make this generation's writes fail.
+  bool change_pending = 5;
+}
+
+// InviteTerminalRequest names the terminal, member and the access to offer.
+message InviteTerminalRequest {
+  string terminal_id = 1;
+  string user_id = 2;
+  TerminalShareMode mode = 3;
+  // Join takes a fresh step-up proof bound to "terminal_id:user_id".
+  string proof = 4;
+}
+
+// InviteTerminalResponse acknowledges the new invitation.
+message InviteTerminalResponse {}
+
+// AcceptTerminalRequest identifies an unexpired invitation for this member.
+message AcceptTerminalRequest {
+  string terminal_id = 1;
+  string invitation_id = 2;
+  // A fresh passkey proof for a join invite, bound to "terminal_id:invitation_id".
+  string proof = 3;
+}
+
+// AcceptTerminalResponse returns the terminal the recipient can now attach to.
+message AcceptTerminalResponse {
+  Terminal terminal = 1;
+}
+
+// TerminalControlAction distinguishes a participant's request from the owner's choice.
+enum TerminalControlAction {
+  TERMINAL_CONTROL_ACTION_UNSPECIFIED = 0;
+  TERMINAL_CONTROL_ACTION_REQUEST = 1;
+  TERMINAL_CONTROL_ACTION_HAND_OFF = 2;
+  TERMINAL_CONTROL_ACTION_TAKE_BACK = 3;
+  TERMINAL_CONTROL_ACTION_CANCEL_REQUEST = 4;
+  TERMINAL_CONTROL_ACTION_DECLINE_REQUEST = 5;
+}
+
+// UpdateTerminalControlRequest names the terminal and how its control should change.
+message UpdateTerminalControlRequest {
+  string terminal_id = 1;
+  TerminalControlAction action = 2;
+  // The requesting participant, when handing off control.
+  string user_id = 3;
+}
+
+// UpdateTerminalControlResponse acknowledges the request or change.
+message UpdateTerminalControlResponse {}
+
+// RevokeTerminalShareRequest names the terminal and the member whose access is ending.
+message RevokeTerminalShareRequest {
+  string terminal_id = 1;
+  string user_id = 2;
+  // Required to decline an invitation. A stale notice can't decline its replacement.
+  string invitation_id = 3;
+}
+
+// RevokeTerminalShareResponse acknowledges the revoked share.
+message RevokeTerminalShareResponse {}
+
+// WatchTerminalSharingRequest subscribes to sharing across the install.
+message WatchTerminalSharingRequest {
+  // Return one snapshot, for transports with few simultaneous connections.
+  bool snapshot_only = 1;
+}
+
+// WatchTerminalSharingResponse is the complete snapshot of the caller's shares.
+message WatchTerminalSharingResponse {
+  repeated TerminalInvitation invitations = 1;
+  repeated Terminal terminals = 2;
 }

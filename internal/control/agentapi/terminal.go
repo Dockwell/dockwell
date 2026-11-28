@@ -27,8 +27,14 @@ const TerminalTimeout = 15 * time.Second
 // ErrNotAttached is a write to a terminal with no attachment to carry it.
 var ErrNotAttached = errors.New("the terminal isn't attached")
 
+// ErrNoTerminalControl reports an input the agent refused.
+var ErrNoTerminalControl = errors.New("you don't have control of this terminal. Ask its owner for control")
+
 // Terminals reports an agent that opens terminals.
 func (s *Session) Terminals() bool { return s.terminals }
+
+// SharesTerminals reports an agent that fences terminal writes and supports participants.
+func (s *Session) SharesTerminals() bool { return s.sharesTerminals }
 
 // ContainerTerminals reports an agent that opens shells in containers.
 func (s *Session) ContainerTerminals() bool { return s.containerTerminals }
@@ -96,6 +102,19 @@ func (s *Session) CloseTerminal(ctx context.Context, id string, reason dockwellv
 	return r.GetCloseTerminal().GetEnd(), nil
 }
 
+// SetTerminalWriter selects a new writer on a sharing-capable agent.
+func (s *Session) SetTerminalWriter(ctx context.Context, id, participant string, generation uint64) error {
+	call := &agentv1.SetTerminalWriterCall{Id: id, Participant: participant, Generation: generation}
+	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_SetTerminalWriter{SetTerminalWriter: call}}, TerminalTimeout, nil)
+	if err != nil {
+		return err
+	}
+	if r.GetSetTerminalWriter() == nil {
+		return errors.New("the agent didn't confirm who controls the terminal")
+	}
+	return nil
+}
+
 // TerminalCwd asks the agent for a host terminal's working directory and home fallback.
 func (s *Session) TerminalCwd(ctx context.Context, id string) (*agentv1.TerminalCwdResult, error) {
 	call := &agentv1.TerminalCwdCall{Id: id}
@@ -123,7 +142,7 @@ type TerminalLink struct {
 
 	sendMu sync.Mutex // one write at a time, each waiting for its answer
 	down   func(*agentv1.TerminalResponse) error
-	taken  chan uint64
+	taken  chan *agentv1.TerminalRequest
 	// gone is closed once the agent's stream has ended.
 	gone     chan struct{}
 	goneOnce sync.Once
@@ -141,7 +160,7 @@ func (a *Agents) openLink(server string) *TerminalLink {
 		}
 		l := &TerminalLink{
 			server: server, token: token, up: make(chan *agentv1.TerminalRequest), done: make(chan struct{}), ready: make(chan struct{}),
-			taken: make(chan uint64, 1), gone: make(chan struct{}),
+			taken: make(chan *agentv1.TerminalRequest, 1), gone: make(chan struct{}),
 		}
 		a.links[token] = l
 		return l
@@ -171,7 +190,7 @@ func (a *Agents) linkFor(server string, token uint64) *TerminalLink {
 // Write sends what's typed from offset, with the terminal's size if cols and rows
 // are set, and waits for how much the terminal has taken in all. A resize alone
 // has no answer, so it returns offset.
-func (l *TerminalLink) Write(ctx context.Context, offset uint64, data []byte, cols, rows uint32) (uint64, error) {
+func (l *TerminalLink) Write(ctx context.Context, generation, offset uint64, data []byte, cols, rows uint32) (uint64, error) {
 	select {
 	case <-l.ready:
 	case <-l.done:
@@ -185,21 +204,29 @@ func (l *TerminalLink) Write(ctx context.Context, offset uint64, data []byte, co
 	case <-l.taken: // an answer for a write that gave up waiting
 	default:
 	}
-	if err := l.down(&agentv1.TerminalResponse{Offset: offset, Data: data, Columns: cols, Rows: rows}); err != nil {
+	if err := l.down(&agentv1.TerminalResponse{Offset: offset, Data: data, Columns: cols, Rows: rows, Generation: generation}); err != nil {
 		return 0, ErrNotAttached
 	}
 	if len(data) == 0 {
 		return offset, nil
 	}
-	select {
-	case n := <-l.taken:
-		return n, nil
-	case <-l.gone:
-		return 0, ErrNotAttached
-	case <-l.done:
-		return 0, ErrNotAttached
-	case <-ctx.Done():
-		return 0, ctx.Err()
+	for {
+		select {
+		case ack := <-l.taken:
+			if ack.GetGeneration() != generation {
+				continue
+			}
+			if ack.GetRefused() {
+				return 0, ErrNoTerminalControl
+			}
+			return ack.GetInputOffset(), nil
+		case <-l.gone:
+			return 0, ErrNotAttached
+		case <-l.done:
+			return 0, ErrNotAttached
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
 	}
 }
 
@@ -357,7 +384,7 @@ func (h *Handler) Terminal(ctx context.Context, stream *connect.BidiStream[agent
 	deliver := func(m *agentv1.TerminalRequest) error {
 		if m.GetTaken() {
 			select {
-			case l.taken <- m.GetInputOffset():
+			case l.taken <- m:
 			default: // nobody waits for it
 			}
 			if len(m.GetData()) == 0 && m.GetStream() == 0 {

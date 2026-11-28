@@ -1218,6 +1218,15 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_CloseTerminal{CloseTerminal: &agentv1.CloseTerminalResult{End: end}}}
 	}
+	if writer := call.GetSetTerminalWriter(); writer != nil {
+		if c.cfg.Terminals == nil {
+			return fail(errNoTerminals)
+		}
+		if err := c.cfg.Terminals.SetWriter(ctx, writer); err != nil {
+			return fail(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_SetTerminalWriter{SetTerminalWriter: &agentv1.SetTerminalWriterResult{}}}
+	}
 	if cwd := call.GetTerminalCwd(); cwd != nil {
 		if c.cfg.Terminals == nil {
 			return fail(errNoTerminals)
