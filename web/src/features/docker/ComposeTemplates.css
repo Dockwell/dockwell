@@ -102,6 +102,8 @@
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-muted);
 }
 

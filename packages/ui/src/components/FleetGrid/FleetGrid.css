@@ -75,6 +75,13 @@
 .dw-tile:hover {
   transform: scale(1.12);
 }
+/* A picture of the fleet: its tiles take no taps or focus, as a list beside it reaches each server. */
+.dw-fleet.is-picture .dw-tile {
+  cursor: default;
+}
+.dw-fleet.is-picture .dw-tile:hover {
+  transform: none;
+}
 /* A calm grid means a calm fleet: healthy tiles stay a light tint. */
 .dw-tile-healthy {
   background: color-mix(in srgb, var(--healthy) 16%, var(--surface));

@@ -177,6 +177,17 @@
   white-space: nowrap;
 }
 
+/* On a phone an app's name wraps rather than lose its end. */
+@media (max-width: 639.98px) {
+  .start-app-name {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-align: center;
+    text-overflow: clip;
+    white-space: normal;
+  }
+}
+
 .start-app:hover .start-app-name {
   color: var(--ink);
 }

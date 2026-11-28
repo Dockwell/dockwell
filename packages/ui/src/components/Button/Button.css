@@ -129,3 +129,13 @@ a.dw-btn {
 .dw-btn-spinner {
   flex: none;
 }
+
+/* On a phone every button is a finger's size; a touch screen as wide as a tablet keeps the desktop's. */
+@media (max-width: 639.98px) {
+  .dw-btn,
+  .dw-btn-sm,
+  .dw-btn-lg {
+    --h: var(--touch-target);
+    min-width: var(--touch-target);
+  }
+}

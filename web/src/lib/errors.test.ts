@@ -29,6 +29,25 @@ describe("sentence", () => {
     expect(isRoleRefusal(refused(Code.PermissionDenied, "needs_session"))).toBe(false);
     expect(isRoleRefusal(new Error("network down"))).toBe(false);
   });
+
+  it("says a call that never reached the control plane in the panel's words", () => {
+    const unreachable = "Can't reach the control plane. Check your connection and try again.";
+    expect(sentence(new TypeError("Failed to fetch"))).toBe(unreachable);
+    expect(sentence(new TypeError("Load failed"))).toBe(unreachable);
+    expect(sentence(new TypeError("NetworkError when attempting to fetch resource."))).toBe(unreachable);
+    expect(sentence(new ConnectError("Failed to fetch", Code.Unknown))).toBe(unreachable);
+    expect(sentence(new ConnectError("", Code.Unavailable))).toBe(unreachable);
+  });
+
+  it("keeps the words of any other TypeError, and of a server's own unavailable", () => {
+    expect(sentence(new TypeError("Cannot read properties of undefined (reading 'name')"))).toBe(
+      "Cannot read properties of undefined (reading 'name').",
+    );
+    expect(sentence(new TypeError("Failed to construct 'URL': Invalid URL"))).toBe(
+      "Failed to construct 'URL': Invalid URL.",
+    );
+    expect(sentence(new ConnectError("zh-edge isn't connected", Code.Unavailable))).toBe("zh-edge isn't connected.");
+  });
 });
 
 describe("isSessionEnded", () => {

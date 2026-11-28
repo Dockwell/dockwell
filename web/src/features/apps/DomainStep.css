@@ -217,3 +217,14 @@
   border-radius: var(--radius-xs);
   box-shadow: var(--focus-ring);
 }
+
+/* On a phone each of its links is a finger's size. */
+@media (max-width: 639.98px) {
+  .domain-step-act,
+  .domain-step-change {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}

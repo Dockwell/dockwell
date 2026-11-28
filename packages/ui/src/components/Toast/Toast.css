@@ -64,10 +64,10 @@
 .dw-toast:focus-within .dw-toast-timer {
   animation-play-state: paused;
 }
-@media (max-width: 639px) {
+@media (max-width: 639.98px) {
   .dw-toaster {
     right: var(--space-4);
-    bottom: var(--space-4);
+    bottom: var(--toaster-bottom, var(--space-4));
     left: var(--space-4);
   }
   .dw-toaster .dw-toast {

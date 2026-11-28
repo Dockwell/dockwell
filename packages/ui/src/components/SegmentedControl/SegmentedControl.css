@@ -36,6 +36,21 @@
   padding: 0 10px;
   font-size: 12px;
 }
+/* On a phone it scrolls rather than widen the page (#738, #171), and each option is a finger's size. */
+@media (max-width: 639.98px) {
+  .dw-seg {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .dw-seg-item,
+  .dw-seg-sm .dw-seg-item {
+    flex: none;
+    justify-content: center;
+    height: var(--touch-target);
+    min-width: var(--touch-target);
+  }
+}
 .dw-seg-item:hover {
   color: var(--ink);
 }
@@ -44,9 +59,10 @@
   color: var(--ink);
   box-shadow: var(--shadow-float);
 }
+/* Inside the track, which scrolls on a phone and on screens that let it: a ring outside it would be cut off. */
 .dw-seg-item:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  box-shadow: var(--focus-ring-inset);
 }
 .dw-seg-count {
   font-size: 12px;

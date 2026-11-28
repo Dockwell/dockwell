@@ -1244,7 +1244,11 @@ describe("Servers", () => {
     const chosen = screen.getByRole("region", { name: "Chosen server" });
     expect(within(chosen).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/servers/srv_2");
 
-    await user.click(screen.getByRole("button", { name: "web-1, Healthy, CPU 23%" }));
+    // The map is a picture on a phone, too small for a finger: a server is chosen by its row.
+    expect(within(screen.getByRole("region", { name: "Servers at a glance" })).queryAllByRole("button")).toHaveLength(
+      0,
+    );
+    await user.click(within(others).getByRole("button", { name: /web-1/ }));
     expect(
       within(screen.getByRole("region", { name: "Chosen server" })).getByRole("link", { name: "Open" }),
     ).toHaveAttribute("href", "/servers/srv_1");

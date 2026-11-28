@@ -125,3 +125,40 @@
   font-size: 12px;
   color: var(--ink-muted);
 }
+/* On a phone a sheet takes the screen cleanly and wraps footer controls rather than clipping them, and its
+   heading takes the room beside its close button, breaking a long name anywhere rather than push it off. */
+@media (max-width: 639.98px) {
+  .dw-sheet-heading {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .dw-sheet-head > .dw-btn {
+    flex: none;
+  }
+  .dw-sheet-title,
+  .dw-sheet-sub {
+    overflow-wrap: anywhere;
+  }
+  .dw-sheet:not(.is-inline):not(.is-compact) {
+    inset: 0;
+    width: 100%;
+    min-width: 100%;
+    max-width: 100%;
+    border-radius: 0;
+    animation: dw-fade var(--motion-fast) var(--ease-out);
+  }
+  .dw-sheet-layer.is-leaving .dw-sheet:not(.is-inline):not(.is-compact) {
+    animation: dw-fade-out var(--motion-fast) var(--ease-out) forwards;
+  }
+  .dw-sheet-head {
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-2) var(--space-3) var(--space-4);
+  }
+  .dw-sheet-body {
+    padding: var(--space-4);
+  }
+  .dw-sheet-foot {
+    flex-wrap: wrap;
+    padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+  }
+}

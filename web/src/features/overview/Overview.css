@@ -189,6 +189,19 @@
   margin-top: auto;
 }
 
+/* On a phone the whole map is one target, opening Servers. */
+.overview-fleet-map-link {
+  display: block;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  text-decoration: none;
+}
+
+.overview-fleet-map-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 /* A small fleet keeps its named rows under the legend. */
 .overview-fleet-map:has(.overview-fleet-few) {
   align-self: start;

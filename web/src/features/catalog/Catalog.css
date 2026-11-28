@@ -1104,8 +1104,12 @@
   border-radius: 2px;
 }
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 639.98px) {
   .catalog-change {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--touch-target);
     min-height: 44px;
     padding: 0 var(--space-2);
   }

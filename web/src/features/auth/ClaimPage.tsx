@@ -86,7 +86,7 @@ export function ClaimPage() {
         <Logo variant="logotype" height={14} title="Dockwell" />
         {version.data?.build ? (
           // As every screen says a build's version, with the whole of it on hover.
-          <span className="claim-version" title={version.data.build.version}>
+          <span className="claim-version" title={version.data.build.version} translate="no">
             {shortVersion(version.data.build.version)}
           </span>
         ) : null}

@@ -99,6 +99,17 @@
   box-shadow: var(--focus-ring);
 }
 
+@media (max-width: 639.98px) {
+  .app-panel-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    padding: 0 var(--space-1);
+  }
+}
+
 .apps-new {
   text-decoration: none;
 }
@@ -1038,6 +1049,7 @@
 
 .apps-phone-sub {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-1);
   min-width: 0;
@@ -1061,10 +1073,16 @@
 }
 
 .apps-phone-image {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 12px;
   text-overflow: ellipsis;
+}
+
+.apps-phone-sub > .update-mark {
+  flex: none;
 }
 
 .apps-phone-chevron {
@@ -1765,7 +1783,7 @@
 }
 
 .new-app.is-phone .dw-code-input {
-  max-height: 40dvh;
+  max-height: 30dvh;
 }
 
 /* Why Review plan can't be pressed yet, and a way to what it needs. */
@@ -1792,7 +1810,7 @@
   box-shadow: var(--focus-ring);
 }
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 639.98px) {
   .app-why-not {
     min-height: 44px;
   }
@@ -1817,9 +1835,10 @@
   color: var(--cobalt);
 }
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 639.98px) {
   .app-reveal {
     width: 44px;
+    min-height: var(--touch-target);
   }
 }
 
@@ -2117,6 +2136,14 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+}
+
+/* On a phone it's a finger's height and keeps its triangle, which says whether it's open. */
+@media (max-width: 639.98px) {
+  .deploy-created > summary {
+    min-width: var(--touch-target);
+    padding-block: calc((var(--touch-target) - 20px) / 2);
+  }
 }
 
 .deploy-created[open] > summary {
@@ -3074,6 +3101,15 @@
   color: var(--ink-muted);
   font-size: 12px;
   line-height: 18px;
+}
+
+/* On a phone an entry's summary wraps rather than lose its end. */
+@media (max-width: 639.98px) {
+  .new-app-entry-summary {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }
 
 .new-app-entry-version {

@@ -24,6 +24,7 @@
   --control-sm: 28px; /* Small buttons, toolbar controls, inline actions in tables. */
   --control-md: 32px; /* Default height of buttons, inputs and segmented controls. */
   --control-lg: 40px; /* Onboarding and empty-state buttons; touch layouts. */
+  --touch-target: 44px; /* Smallest a control a finger taps gets on a phone or a coarse pointer, in both directions. */
   --rail-width: 232px; /* Left navigation rail on desktop. */
   --scopebar-height: 52px; /* Top bar holding the scope and command entry. */
   --sheet-width: 560px; /* Default width of a side sheet (plans, settings). */

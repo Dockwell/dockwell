@@ -262,3 +262,44 @@ h1[tabindex="-1"]:focus {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* On a phone the box is a finger's size and its square is drawn in its middle, so it takes no tap meant for a neighbour. */
+@media (max-width: 639.98px) {
+  .dw-checkbox,
+  .dw-checkbox:hover:not(:disabled),
+  .dw-checkbox:checked,
+  .dw-checkbox:indeterminate {
+    position: relative;
+    isolation: isolate;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    border-color: transparent;
+    background: transparent;
+  }
+  .dw-checkbox::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--touch-target) - 16px) / 2);
+    z-index: -1;
+    border: 1.5px solid var(--line-strong);
+    border-radius: var(--radius-xs);
+    background: var(--surface);
+    pointer-events: none;
+    transition:
+      background-color var(--motion-fast) var(--ease-out),
+      border-color var(--motion-fast) var(--ease-out);
+  }
+  .dw-checkbox:hover:not(:disabled)::after {
+    border-color: var(--ink);
+  }
+  .dw-checkbox:checked::after,
+  .dw-checkbox:indeterminate::after {
+    border-color: var(--action);
+    background: var(--action);
+  }
+  .dw-checkbox:focus-visible {
+    box-shadow: none;
+  }
+  .dw-checkbox:focus-visible::after {
+    box-shadow: var(--focus-ring);
+  }
+}

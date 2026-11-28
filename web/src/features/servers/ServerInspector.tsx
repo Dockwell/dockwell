@@ -159,7 +159,7 @@ function Facts({ server, unknown }: { server: Server; unknown: boolean }) {
     facts.push([
       t`Agent`,
       <span key="agent" className="servers-inspector-agent">
-        {shortVersion(version)}
+        <span translate="no">{shortVersion(version)}</span>
         {server.controlServer ? <Tag>{t`Control server`}</Tag> : null}
       </span>,
     ]);

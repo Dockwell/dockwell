@@ -34,3 +34,11 @@
 .dw-panel-body.is-flush {
   padding: 0;
 }
+@media (max-width: 639.98px) {
+  .dw-panel-head {
+    flex-wrap: wrap;
+  }
+  .dw-panel-actions {
+    flex-wrap: wrap;
+  }
+}

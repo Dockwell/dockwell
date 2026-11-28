@@ -257,7 +257,7 @@ export function RunsOnServers({ health, fleet }: { health: AppHealth; fleet: boo
                 className="app-runs-shell"
                 aria-label={t`Open a shell in ${server.container} on ${server.serverName}`}
               >
-                <Trans>Shell</Trans>
+                <Trans context="the button that opens a terminal in an app's container">Shell</Trans>
               </RouterButtonLink>
             ) : null}
             <p className="app-runs-said">

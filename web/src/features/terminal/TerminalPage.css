@@ -234,6 +234,9 @@
 
 /* In the well, on its surface, as on a wide screen, rather than a card of its own across a phone's well. */
 .terminal-body > .empty-state {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin: auto;
   border: 0;
   background: transparent;
@@ -865,6 +868,7 @@
 .terminal-phone-bar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: var(--space-1) var(--space-2);
@@ -884,6 +888,8 @@
 }
 
 .terminal-phone-select {
+  flex: 0 1 170px;
+  min-width: 64px;
   max-width: 170px;
   height: var(--control-sm);
   padding: 0 var(--space-2);
@@ -1044,6 +1050,7 @@
 }
 
 .terminal-exec {
+  width: 100%;
   min-width: 0;
   max-width: min(340px, 100%);
   margin: var(--space-4) auto 0;
@@ -1057,6 +1064,7 @@
 
 .terminal-exec form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin-top: var(--space-3);
 }

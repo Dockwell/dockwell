@@ -563,7 +563,8 @@ export function LogsPage({
     reading && chosen ? (
       <DeployLabel deploy={chosen} />
     ) : (
-      environment.charAt(0).toUpperCase() + environment.slice(1)
+      // A name, as it's written: the wide title shows it so too.
+      environment
     )
   ) : (
     <>

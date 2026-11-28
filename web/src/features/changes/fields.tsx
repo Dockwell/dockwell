@@ -165,6 +165,7 @@ export function useFieldRows(): FieldRows {
       // Which of its own values an app shows, which Dockwell keeps beside them (ADR 0081).
       shown_env: t`shows the values of`,
       projects: t`serves`,
+      value: t`value`,
     };
     // How a route signs people in (ADR 0087), apart from labels, as a route with them
     // never reads as one row.

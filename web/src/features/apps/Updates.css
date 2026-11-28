@@ -181,6 +181,18 @@ code.update-step,
   margin-inline-end: var(--space-2);
 }
 
+/* On a phone it's the shared checkbox's finger-sized box, with its square drawn in the middle. */
+@media (max-width: 639.98px) {
+  .update-pick {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+
+  .apps-phone-menurow > .update-pick {
+    margin-inline-end: 0;
+  }
+}
+
 .update-picks-bar {
   position: sticky;
   bottom: var(--space-4);

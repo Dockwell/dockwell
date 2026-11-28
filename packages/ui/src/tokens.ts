@@ -115,6 +115,7 @@ export const size = {
   "control-sm": 28,
   "control-md": 32,
   "control-lg": 40,
+  "touch-target": 44,
   "rail-width": 232,
   "scopebar-height": 52,
   "sheet-width": 560,

@@ -36,6 +36,17 @@ const groups: FleetGroup[] = [
 ];
 
 describe("FleetGrid", () => {
+  it("is a picture when asked, as on a phone: its tiles take no taps or focus, and its legend says what they show", () => {
+    const { container } = render(<FleetGrid groups={groups} picture onSelect={() => {}} />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(container.querySelector(".dw-fleet")).toHaveClass("is-picture");
+    for (const tiles of container.querySelectorAll(".dw-fleet-tiles")) {
+      expect(tiles).toHaveAttribute("aria-hidden", "true");
+    }
+    expect(container.querySelectorAll(".dw-tile")).toHaveLength(groups.flatMap((g) => g.servers).length);
+    expect(screen.getByText("1 degraded")).toBeVisible();
+  });
+
   it("counts servers per state in the legend, with shapes", async () => {
     const { container } = render(<FleetGrid groups={groups} />);
     const legend = container.querySelector(".dw-fleet-legend");
