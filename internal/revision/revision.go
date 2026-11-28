@@ -1474,6 +1474,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if p.Notes, err = e.controlOnlyNotes(ctx, plan, items, p.Notes); err != nil {
 		return nil, err
 	}
+	if p.Notes, err = e.meshNotes(ctx, plan, items, p.Notes); err != nil {
+		return nil, err
+	}
 	if plan.Places, err = e.places(ctx, items); err != nil {
 		return nil, err
 	}

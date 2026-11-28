@@ -1265,6 +1265,16 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		return "", nil, err
 	}
 	req, later, restored := d.createRequest(ctx, t, spec, old, kept)
+	if d.MeshBridge != nil && t.Scoped && !spec.GetHostNetwork() && req.HostConfig.NetworkMode == "" {
+		bridge, err := d.MeshBridge(ctx, t.Project)
+		if err != nil {
+			return "", nil, err
+		}
+		if bridge != "" {
+			req.HostConfig.NetworkMode = bridge
+			req.Labels[docker.LabelMeshDefault] = bridge
+		}
+	}
 	guard := dockerAttachment(ctx)
 	if guard != nil && guard.GetAction() == v1.DockerNetworkAttachmentAction_DOCKER_NETWORK_ATTACHMENT_ACTION_CONNECT {
 		name, id := guard.GetNetworkName(), guard.GetNetworkId()

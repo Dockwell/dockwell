@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/mesh"
 )
 
 // wg reads a WireGuard tunnel's port, where WireGuard's tools are installed.
@@ -34,6 +35,14 @@ func WireGuardTunnels(net fs.FS, tools *hosttool.Runner) func(ctx context.Contex
 			b, err := fs.ReadFile(net, e.Name()+"/uevent")
 			if err != nil || !slices.Contains(strings.Split(strings.TrimSpace(string(b)), "\n"), "DEVTYPE=wireguard") {
 				continue
+			}
+			// Management traffic never enters Dockwell's own tunnel, and
+			// its UDP permissions live in the mesh firewall.
+			if e.Name() == mesh.Interface {
+				alias, err := fs.ReadFile(net, e.Name()+"/ifalias")
+				if err == nil && strings.TrimSpace(string(alias)) == mesh.InterfaceAlias {
+					continue
+				}
 			}
 			t := Tunnel{Name: e.Name()}
 			if tools != nil {

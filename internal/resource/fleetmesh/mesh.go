@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package fleetmesh defines the install-wide, revisioned mesh configuration.
+package fleetmesh
+
+import (
+	"bytes"
+	"errors"
+	"net/netip"
+
+	"google.golang.org/protobuf/proto"
+
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/resource"
+)
+
+// Kind and Name identify the install's single mesh record.
+const (
+	Kind resource.Kind = "fleet.mesh"
+	Name string        = "mesh"
+)
+
+// Type is the control-plane-only mesh configuration kind.
+type Type struct{}
+
+// UsesDefaultBridge reports whether a service gets an implicit Docker bridge.
+func UsesDefaultBridge(service *spec.Service) bool {
+	app := service.GetApp()
+	return app != nil && !app.GetHostNetwork() && len(app.GetNetworks())+len(app.GetExternalNetworks()) == 0
+}
+
+// Kind identifies the mesh resource.
+func (Type) Kind() resource.Kind { return Kind }
+
+// Level places the mesh on the control plane, at install scope.
+func (Type) Level() resource.Level { return resource.LevelOrganization }
+
+// IDPrefix identifies a mesh record in the store.
+func (Type) IDPrefix() string { return "mesh" }
+
+// New returns an empty mesh spec.
+func (Type) New() proto.Message { return &spec.FleetMesh{} }
+
+// DecidesWhoGetsIn gives the configuration the same admin passkey gate as server access.
+func (Type) DecidesWhoGetsIn() {}
+
+// CheckName allows one mesh configuration per installation.
+func (Type) CheckName(name string) error {
+	if name != Name {
+		return errors.New("the fleet has one private network, named mesh")
+	}
+	return nil
+}
+
+// Validate checks address ranges, unique members and explicit links.
+func (Type) Validate(m proto.Message) error {
+	s := m.(*spec.FleetMesh)
+	overlay, pool, err := mesh.Ranges(s.GetOverlay(), s.GetContainerPool())
+	if err != nil {
+		return err
+	}
+	slots := map[uint32]bool{}
+	servers := map[string]bool{}
+	blocks := map[string]netip.Prefix{}
+	keys := map[string]bool{}
+	for _, member := range s.GetMembers() {
+		id, slot, key := member.GetServerId(), member.GetSlot(), member.GetPublicKey()
+		if id == "" || slot < 1 || slot > mesh.MaxServers || slots[slot] || servers[id] ||
+			len(key) != 32 || bytes.Equal(key, make([]byte, 32)) || keys[string(key)] {
+			return errors.New("each mesh server needs its own address and public key. Review the mesh plan again")
+		}
+		outer, err := netip.ParseAddr(member.GetOuterAddress())
+		if (member.GetEndpoint() != "" || member.GetOuterAddress() != "") &&
+			(err != nil || !outer.IsGlobalUnicast() || outer.Zone() != "" || outer.Is4In6()) {
+			return errors.New("a mesh server has no usable outer address. Set an endpoint override")
+		}
+		for _, raw := range []string{member.GetEndpoint(), member.GetOverride()} {
+			if raw != "" {
+				if _, err := mesh.Endpoint(raw); err != nil {
+					return err
+				}
+			}
+		}
+		servers[id], slots[slot], keys[string(key)] = true, true, true
+		_, blocks[id] = mesh.Server(overlay, pool, slot)
+	}
+	for server, endpoint := range s.GetEndpointOverrides() {
+		if server == "" {
+			return errors.New("each mesh endpoint override needs a server")
+		}
+		if _, err := mesh.Endpoint(endpoint); err != nil {
+			return err
+		}
+		if mesh.EndpointInRanges(endpoint, overlay, pool) {
+			return errors.New("use an endpoint outside the mesh address ranges")
+		}
+	}
+	for _, retired := range s.GetRetired() {
+		slot := retired.GetSlot()
+		if slot == 0 || slot > mesh.MaxServers || slots[slot] || retired.GetGeneration() == 0 {
+			return errors.New("a removed server's held slot conflicts with another mesh address")
+		}
+		slots[slot] = true
+	}
+	if len(s.GetLinks()) > 256 {
+		return errors.New("a mesh takes at most 256 explicit links")
+	}
+	for _, link := range s.GetLinks() {
+		_, first := mesh.NetworkPrefix(link.GetFirstSubnet(), blocks[link.GetFirstServer()])
+		_, second := mesh.NetworkPrefix(link.GetSecondSubnet(), blocks[link.GetSecondServer()])
+		if !first || !second || link.GetFirstServer() == link.GetSecondServer() ||
+			link.GetFirstScope() == "" || link.GetSecondScope() == "" || link.GetFirstScope() == link.GetSecondScope() {
+			return errors.New("an explicit link needs two managed subnets in different environments and on different servers")
+		}
+	}
+	return nil
+}

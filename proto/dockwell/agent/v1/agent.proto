@@ -157,6 +157,8 @@ message ConnectRequest {
     // An archive job (compress or extract) finished or failed on the agent.
     // Files handy uses 420 to 429.
     ArchiveJobEnded archive_job_ended = 420;
+    // Fleet mesh uses 530 to 539 (ADR 0117).
+    MeshReport mesh_report = 530;
   }
 }
 
@@ -689,6 +691,7 @@ message Hello {
   // Websites handy uses 500 to 509: Caddyfile validation, certificate renew/read,
   // route rate limits, custom certificates and website folder backups.
   bool website_handy = 500;
+  bool supports_mesh = 530;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -737,6 +740,7 @@ message ConnectResponse {
     Pace pace = 40;
     // Says the control plane has what the agent sent of what it did on its own.
     Heard heard = 164;
+    MeshDesired mesh_desired = 530;
   }
 }
 
@@ -3703,4 +3707,72 @@ message KeepControlBackupResult {
   bool kept = 2;
   string prune_problem = 3;
   string path = 4;
+}
+
+// MeshDesired replaces the entire mesh configuration. An empty configuration
+// tears down the tunnel. Probe requests only test local support.
+message MeshDesired {
+  bool probe = 1;
+  string address = 2;
+  string container_block = 3;
+  uint32 listen_port = 4;
+  repeated MeshPeer peers = 5;
+  bytes public_key = 6;
+  uint64 generation = 7;
+  string overlay_range = 8;
+  string container_pool = 9;
+  repeated MeshNetwork release_allocations = 10;
+}
+
+// MeshPeer is a reviewed WireGuard peer and its authorized container subnets.
+message MeshPeer {
+  string server_id = 1;
+  bytes public_key = 2;
+  string address = 3;
+  string container_block = 4;
+  string endpoint = 5;
+  string outer_address = 6;
+  bool keep_alive = 7;
+  repeated MeshNetwork networks = 8;
+  repeated MeshLink links = 9;
+  bool roaming = 10;
+}
+
+// MeshNetwork identifies an environment's routed subnet on one server.
+message MeshNetwork {
+  string scope = 1;
+  string subnet = 2;
+}
+
+// MeshReport carries the agent's public key, capability and observed mesh state.
+message MeshReport {
+  bytes public_key = 1;
+  string unavailable = 2;
+  repeated MeshHandshake peers = 3;
+  repeated MeshNetwork networks = 4;
+  bool running = 5;
+  // The actual directly connected routes which may conflict with a new block.
+  repeated string occupied = 6;
+  uint64 generation = 7;
+  bytes applied = 8;
+  repeated MeshNetwork allocations = 9;
+}
+
+// MeshHandshake reports one peer's latest handshake and lifetime device counters.
+message MeshHandshake {
+  string server_id = 1;
+  int64 last_handshake_unix = 2;
+  uint64 received_bytes = 3;
+  uint64 sent_bytes = 4;
+  string problem = 5;
+  string observed_endpoint = 6;
+  bool probe_passed = 7;
+}
+
+// MeshLink allows traffic between the two named environment subnets on these peers.
+message MeshLink {
+  string local_subnet = 1;
+  string local_scope = 2;
+  string remote_subnet = 3;
+  string remote_scope = 4;
 }

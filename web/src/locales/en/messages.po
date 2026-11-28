@@ -23159,6 +23159,85 @@ msgstr "Write a prefix before /, such as example.com/, or leave / out"
 msgid "{badText} can't be read, so no server matches. {badWords}"
 msgstr "{badText} can't be read, so no server matches. {badWords}"
 
+msgid "Addresses held after removal"
+msgstr "Addresses held after removal"
+
+msgid "Awaiting handshake"
+msgstr "Awaiting handshake"
+
+#. placeholder {0}: removal.server
+msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
+msgstr "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
+
+msgid "Choose a link"
+msgstr "Choose a link"
+
+msgid "Choose a subnet"
+msgstr "Choose a subnet"
+
+msgid "Configure mesh"
+msgstr "Configure mesh"
+
+msgid "Container address range"
+msgstr "Container address range"
+
+msgid "Container subnet"
+msgstr "Container subnet"
+
+msgid "Could not read mesh status"
+msgstr "Could not read mesh status"
+
+msgid "Endpoint override"
+msgstr "Endpoint override"
+
+msgid "Explicit links"
+msgstr "Explicit links"
+
+msgid "First subnet"
+msgstr "First subnet"
+
+msgid "Keep existing links"
+msgstr "Keep existing links"
+
+msgid "Link to remove"
+msgstr "Link to remove"
+
+msgid "Link two subnets"
+msgstr "Link two subnets"
+
+msgid "Observed endpoint"
+msgstr "Observed endpoint"
+
+msgid "Offline agents: {away}."
+msgstr "Offline agents: {away}."
+
+msgid "Private network"
+msgstr "Private network"
+
+msgid "Remove a link"
+msgstr "Remove a link"
+
+msgid "Review mesh plan"
+msgstr "Review mesh plan"
+
+msgid "Second subnet"
+msgstr "Second subnet"
+
+msgid "Server address range"
+msgstr "Server address range"
+
+msgid "Server to override"
+msgstr "Server to override"
+
+msgid "Set up mesh"
+msgstr "Set up mesh"
+
+msgid "Use detected endpoints"
+msgstr "Use detected endpoints"
+
+msgid "{received} received · {sent} sent"
+msgstr "{received} received · {sent} sent"
+
 msgid "All activity"
 msgstr "All activity"
 

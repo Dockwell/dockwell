@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/dockwell/dockwell/internal/lazyre"
+	"github.com/dockwell/dockwell/internal/mesh"
 )
 
 // The table Dockwell writes, and nothing else.
@@ -23,6 +24,14 @@ const (
 	Family = "inet"
 	Name   = "dockwell"
 )
+
+// MeshIngressMark is set by Dockwell's earlier mesh input hook after it
+// matches a WireGuard datagram or an authenticated tunnel health probe.
+const MeshIngressMark = 0x0100
+
+// MeshForwardMark carries Dockwell's forwarding decision into Docker's
+// protected NAT chains. The two mesh bits avoid Calico's default high mask.
+const MeshForwardMark = 0x0200
 
 // Rule is one rule of the table: a protocol's ports, from some sources or
 // from anywhere.
@@ -177,6 +186,10 @@ func (t Table) Script() (string, error) {
 	for _, line := range keepsReachable {
 		fmt.Fprintf(&b, "\t\t%s\n", line)
 	}
+	// Only the mesh input hook sets this bit on incoming WireGuard datagrams.
+	fmt.Fprintf(&b, "\t\tudp dport %d meta mark & %#x == %#x accept\n", mesh.Port, MeshIngressMark, MeshIngressMark)
+	fmt.Fprintf(&b, "\t\tiifname %q icmp type { echo-request, echo-reply } meta mark & %#x == %#x accept\n",
+		mesh.Interface, MeshIngressMark, MeshIngressMark)
 	// Containers reach the host, whatever the rules say.
 	if ifs := t.dockerSet(); ifs != "" {
 		fmt.Fprintf(&b, "\t\tiifname %s accept\n", ifs)

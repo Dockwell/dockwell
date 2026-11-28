@@ -44,6 +44,12 @@ func TargetOf(ref resource.Ref) Target {
 
 // Driver manages networks on the Docker Engine.
 type Driver struct {
+	Mesh interface {
+		ConfigureNetwork(context.Context, *docker.NetworkCreate, string) error
+		NetworkCreated(context.Context, *docker.NetworkCreate) error
+		NetworkRemoved(context.Context)
+	}
+
 	Client *docker.Client
 }
 
@@ -174,10 +180,10 @@ func MemberTarget(m *resourcev1.NetworkMember) (project, svc string) {
 	return docker.Project(m.GetEnvironment()), m.GetService()
 }
 
-// environmentOf is the environment an environment's Docker project is of: the project
+// EnvironmentOf is the environment an environment's Docker project is of: the project
 // is its ID in lowercase (docker.Project), and an ID is its lowercase prefix and an
 // uppercase ULID, so the ID comes back whole. Any other project is as it is.
-func environmentOf(project string) string {
+func EnvironmentOf(project string) string {
 	if rest, ok := strings.CutPrefix(project, "env_"); ok {
 		return "env_" + strings.ToUpper(rest)
 	}
@@ -376,7 +382,7 @@ func (d *Driver) members(ctx context.Context, t Target) ([]*resourcev1.NetworkMe
 			return nil, err
 		}
 		seen[project+"/"+svc] = true
-		out = append(out, &resourcev1.NetworkMember{Environment: environmentOf(project), Service: svc, Alias: aliasOn(full, t.Name)})
+		out = append(out, &resourcev1.NetworkMember{Environment: EnvironmentOf(project), Service: svc, Alias: aliasOn(full, t.Name)})
 	}
 	slices.SortFunc(out, func(a, b *resourcev1.NetworkMember) int {
 		return strings.Compare(a.GetEnvironment()+"/"+a.GetService(), b.GetEnvironment()+"/"+b.GetService())
@@ -469,6 +475,11 @@ func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Me
 		if guard != nil {
 			create.Labels[docker.LabelStorageCreation] = guard.GetCreationToken()
 		}
+		if d.Mesh != nil {
+			if err := d.Mesh.ConfigureNetwork(ctx, create, t.Project); err != nil {
+				return err
+			}
+		}
 		created, err := d.Client.CreateNetwork(ctx, create)
 		if err != nil {
 			return fmt.Errorf("docker can't create the network %s: %w", t.Name, err)
@@ -480,8 +491,16 @@ func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Me
 				return errors.New("the Engine did not confirm it created the reviewed network")
 			}
 		}
+		if d.Mesh != nil {
+			if err := d.Mesh.NetworkCreated(ctx, create); err != nil {
+				return errors.Join(err, d.Client.RemoveNetwork(ctx, created))
+			}
+		}
 		return d.join(ctx, t, nil, spec.GetMembers())
 	case resource.ActionDelete:
+		if d.Mesh != nil {
+			defer d.Mesh.NetworkRemoved(ctx)
+		}
 		n, err := d.Client.NetworkNamed(ctx, t.Name)
 		switch {
 		case docker.IsNotFound(err):

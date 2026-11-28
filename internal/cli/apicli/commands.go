@@ -262,6 +262,7 @@ var proposers = map[string]bool{
 	"dockwell.v1.ChangeService.PlanInstallUpdates":          true,
 	"dockwell.v1.ChangeService.PlanReboot":                  true,
 	"dockwell.v1.ChangeService.PlanAgentUpgrade":            true,
+	"dockwell.v1.ChangeService.PlanServerMesh":              true,
 	"dockwell.v1.ChangeService.PlanRemoveServer":            true,
 	"dockwell.v1.ChangeService.PlanHostToolbox":             true,
 	"dockwell.v1.ChangeService.PlanSystemServiceAction":     true,

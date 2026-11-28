@@ -56,6 +56,10 @@ func PeerFrom(ctx context.Context) (Peer, bool) {
 
 // Handler implements AgentService.
 type Handler struct {
+	mesh interface {
+		Connect(context.Context, string, func(*agentv1.MeshDesired) error) func(*agentv1.MeshReport)
+	}
+
 	auth          *identity.Authority
 	fleet         *fleet.Hub
 	agents        *Agents
@@ -91,6 +95,14 @@ type Option func(*Handler)
 // connected server's revocation is checked.
 func WithStreamTiming(silence, recheck time.Duration) Option {
 	return func(h *Handler) { h.silence, h.recheck = silence, recheck }
+}
+
+// WithMesh binds WireGuard reports and desired peers to authenticated agent streams.
+func WithMesh(mesh interface {
+	Connect(context.Context, string, func(*agentv1.MeshDesired) error) func(*agentv1.MeshReport)
+},
+) Option {
+	return func(h *Handler) { h.mesh = mesh }
 }
 
 // WithAgents makes each stream's agent reachable through agents, for the
@@ -270,6 +282,7 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	}
 	h.fleet.SeenConnecting(peer.ServerID, stream.Peer().Addr)
 	var session *Session
+	var meshReport func(*agentv1.MeshReport)
 	defer func() {
 		// An agent moving to a new stream, as each renewed certificate has it do,
 		// opens the next within a second, so its server doesn't read as gone in
@@ -314,6 +327,11 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 		session = h.agents.open(peer.ServerID, srv.Name, hello, stream.Send, sessionPeer{serial: peer.Serial, addr: at.Addr().WithZone("").Unmap()})
 		defer session.close()
 		go h.tellPublicAddress(ctx, peer.ServerID, session)
+		if h.mesh != nil && hello.GetSupportsMesh() {
+			meshReport = h.mesh.Connect(ctx, peer.ServerID, func(d *agentv1.MeshDesired) error {
+				return session.write(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_MeshDesired{MeshDesired: d}})
+			})
+		}
 	}
 
 	recheck := time.NewTicker(h.recheck)
@@ -346,6 +364,8 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				}
 				stats.Containers = h.placeContainers(ctx, peer.ServerID, stats.GetContainers())
 				h.fleet.Record(peer.ServerID, stats)
+			case msg.GetMeshReport() != nil && meshReport != nil:
+				meshReport(msg.GetMeshReport())
 			case msg.GetNetwork() != nil:
 				h.fleet.RecordNetwork(peer.ServerID, msg.GetNetwork())
 			case msg.GetResult() != nil && session != nil:

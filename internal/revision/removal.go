@@ -11,10 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -83,6 +87,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 	}
 	var name string
 	var edits []Edit
+	var meshNote *Note
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		srv, err := tx.GetServer(ctx, r.Server)
 		if errors.Is(err, store.ErrNotFound) || err == nil && srv.RevokedAt != nil {
@@ -113,6 +118,48 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 			}
 			edits = append(edits, removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised))
 		}
+		org, err := tx.Organization(ctx)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ref := resource.Ref{Kind: fleetmesh.Kind, Scope: org.ID, Name: fleetmesh.Name}
+		row, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
+		if errors.Is(err, store.ErrNotFound) || err == nil && len(row.Spec) == 0 {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		config := &resourcev1.FleetMesh{}
+		if err := proto.Unmarshal(row.Spec, config); err != nil {
+			return err
+		}
+		originalMembers := slices.Clone(config.Members)
+		before := len(config.Members)
+		_, hadOverride := config.EndpointOverrides[r.Server]
+		delete(config.EndpointOverrides, r.Server)
+		config.Members = slices.DeleteFunc(config.Members, func(m *resourcev1.FleetMeshMember) bool { return m.GetServerId() == r.Server })
+		if len(config.Members) != before {
+			index := slices.IndexFunc(originalMembers, func(m *resourcev1.FleetMeshMember) bool { return m.GetServerId() == r.Server })
+			retired := &resourcev1.FleetMeshRetired{
+				ServerId: r.Server, ServerName: name, Slot: originalMembers[index].GetSlot(),
+				Generation: uint64(row.Revision) + 1, //nolint:gosec // stored revisions are positive
+			}
+			for _, m := range config.GetMembers() {
+				retired.WaitFor = append(retired.WaitFor, m.GetServerId())
+			}
+			config.Retired = append(config.Retired, retired)
+		}
+		if len(config.Members) != before || hadOverride {
+			config.Links = slices.DeleteFunc(config.Links, func(l *resourcev1.FleetMeshLink) bool {
+				return l.GetFirstServer() == r.Server || l.GetSecondServer() == r.Server
+			})
+			edits = append(edits, Edit{Ref: ref, Spec: config, Base: row.Revision})
+			meshNote = &Note{Reason: "mesh_remove", Message: "Remove " + name + "'s WireGuard key from every peer and hold its addresses until remaining peers confirm removal"}
+		}
 		return nil
 	})
 	if err != nil {
@@ -126,6 +173,9 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		}
 	}
 	notes := slices.Clone(r.Notes)
+	if meshNote != nil {
+		notes = append(notes, *meshNote)
+	}
 	if stays := stayNames(edits); len(stays) > 0 {
 		notes = append(notes, Note{
 			Reason: "stays_on_server", Names: stays,

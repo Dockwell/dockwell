@@ -36,6 +36,7 @@ var agentPackages = []string{
 	"internal/agent/access",   // who reaches the server, under the firewall's timer (ADR 0052)
 	"internal/agent/artifact", // the private image archive spool (ADR 0107)
 	"internal/agent/collect",
+	"internal/agent/mesh",    // kernel WireGuard, encrypted keys and mesh firewall (ADR 0117)
 	"internal/agent/desired", // what the server should run, kept sealed (ADR 0054)
 	"internal/agent/enroll",
 	"internal/agent/files",      // a server's files, for a person (ADR 0032)
@@ -77,6 +78,8 @@ var agentPackages = []string{
 	"internal/logging",
 	"internal/mounts",    // what's mounted, to keep away from a mount that stopped answering
 	"internal/netguard",  // the one guarded way to an address a person names, for reading registries
+	"internal/mesh",      // mesh address arithmetic
+	"internal/seal",      // seals the agent's WireGuard key
 	"internal/netif",     // which network interfaces are physical, as sysfs says
 	"internal/oidc",      // a route's provider: its keys, codes and ID tokens, moved from internal/agent/signin (ADR 0095)
 	"internal/ownerstep", // the steps that make a catalog app's owner, which the agent runs in its container (ADR 0105)
@@ -107,12 +110,22 @@ var agentPackages = []string{
 var agentModules = []string{
 	"connectrpc.com/connect",                    // the agent's stream to the control plane
 	"github.com/docker/go-units",                // Docker's own parser for log sizes
+	"github.com/google/go-cmp",                  // wgctrl's generic netlink dependencies
+	"github.com/josharian/native",               // native netlink byte order
+	"github.com/mdlayher/genetlink",             // WireGuard generic netlink
+	"github.com/mdlayher/netlink",               // WireGuard generic netlink framing
+	"github.com/mdlayher/socket",                // WireGuard generic netlink socket
+	"github.com/vishvananda/netlink",            // WireGuard interface and routes
+	"github.com/vishvananda/netns",              // rtnetlink namespaces
+	"golang.zx2c4.com/wireguard/wgctrl",         // in-kernel WireGuard, ADR 0117
 	"github.com/kr/fs",                          // imported by the SFTP module
 	"github.com/moby/patternmatcher",            // Docker's .dockerignore rules for folder build contexts
 	"github.com/pkg/sftp",                       // sealed SFTP backups (ADR 0112). The pageout comparison peaked at 36.0 MB (ADR 0109).
 	"github.com/spf13/cobra",                    // the command line
 	"github.com/spf13/pflag",                    // its flags
 	"github.com/yeka/zip",                       // streams native ClickHouse ZIP entries with their per-run password (ADR 0115)
+	"golang.org/x/net",                          // generic netlink socket filters
+	"golang.org/x/sync",                         // generic netlink sockets
 	"golang.org/x/crypto",                       // pinned SSH sessions, OpenSSH key decoding and fingerprints, and forced HTTP-01 renewal
 	"golang.org/x/sys",                          // system calls, for x/term
 	"golang.org/x/term",                         // whether a person is at a terminal

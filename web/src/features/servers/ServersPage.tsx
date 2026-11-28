@@ -48,6 +48,7 @@ import {
   termText,
   withoutRegion,
 } from "./labels";
+import { MeshCard } from "./MeshCard";
 import { ServerInspector } from "./ServerInspector";
 import { byNeed, serverStatus } from "./server";
 import { useServerTiles } from "./tiles";
@@ -234,6 +235,9 @@ export function ServersPage({
     >
       {unread ? <FleetUnreadNote why={unread.why} heard={unread.heard} /> : null}
       <WaitingJoinTickets />
+      {fleetServers.length > 0 ? (
+        <MeshCard key={fleetServers.length > 1 ? "fleet" : "solo"} showSetup={fleetServers.length > 1} />
+      ) : null}
       {fleetServers.length > 0 ? <ListToolbar place={place} label={t`Filter servers`} /> : null}
       {used.size > 0 || terms.length > 0 || selector.bad.length > 0 ? (
         <ServersSelector

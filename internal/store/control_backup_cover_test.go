@@ -30,6 +30,7 @@ var noBackupTrigger = map[string]string{
 	"history_chunks":        "metric history omitted from bundles",
 	"server_history":        "metric history omitted from bundles",
 	"file_access_undo":      "short-lived undo records for filesystem operations",
+	"mesh_networks":         "runtime advertisements and acknowledgments rebuild from connected agents",
 }
 
 func TestEveryTableHasAControlBackupTriggerOrExclusion(t *testing.T) {

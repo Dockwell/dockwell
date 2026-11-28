@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+.mesh-server {
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.mesh-server + .mesh-server {
+  border-top: 1px solid var(--border);
+}
+
+.mesh-server summary > * {
+  margin-inline-end: var(--space-2);
+}
+
+.mesh-server > summary:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 639px) {
+  .mesh-server > summary {
+    min-block-size: var(--touch-target);
+    align-content: center;
+  }
+
+  .mesh-server > summary > strong {
+    display: block;
+  }
+}
+
+.mesh-peers,
+.mesh-form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.mesh-peers {
+  padding-inline-start: var(--space-4);
+}
+
+.mesh-peers li > * {
+  display: block;
+}
