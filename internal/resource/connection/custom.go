@@ -5,6 +5,7 @@ package connection
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/probe"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 )
 
 // MaxCustomFields bounds a Custom connection and its app mappings.
@@ -48,16 +50,31 @@ func DefaultEnv(name, field string) string {
 
 // CustomField returns the saved field by name.
 func CustomField(c *resourcev1.ConnectionSpec, name string) *resourcev1.ConnectionCustomField {
-	i := slices.IndexFunc(c.GetCustom().GetFields(), func(f *resourcev1.ConnectionCustomField) bool { return f.GetName() == name })
-	if i < 0 {
-		return nil
+	return customField(c.GetCustom(), name)
+}
+
+func customField(c *resourcev1.ConnectionCustom, name string) *resourcev1.ConnectionCustomField {
+	for _, field := range c.GetFields() {
+		if field.GetName() == name {
+			return field
+		}
 	}
-	return c.GetCustom().GetFields()[i]
+	return nil
 }
 
 // CustomSecret reports whether the field must be bound as a secret.
 func CustomSecret(f *resourcev1.ConnectionCustomField) bool {
 	return f.GetType() == resourcev1.ConnectionCustomType_CONNECTION_CUSTOM_TYPE_SECRET
+}
+
+// CustomFile reports whether a field is delivered through a read-only mount.
+func CustomFile(f *resourcev1.ConnectionCustomField) bool {
+	return f.GetType() == resourcev1.ConnectionCustomType_CONNECTION_CUSTOM_TYPE_FILE
+}
+
+// DefaultFilePath is the container destination suggested for a file field.
+func DefaultFilePath(name, field string) string {
+	return "/run/secrets/" + name + "/" + field
 }
 
 func validateCustom(c *resourcev1.ConnectionCustom) error {
@@ -83,6 +100,23 @@ func validateCustom(c *resourcev1.ConnectionCustom) error {
 			return err
 		}
 	}
+	if len(c.GetTemplates()) > MaxCustomFields {
+		return fmt.Errorf("keep up to %d templates on a Custom connection", MaxCustomFields)
+	}
+	if err := CheckTemplateEncodings(c.GetTemplates(), c.GetUrlPartTemplates()); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.GetTemplates())) {
+		if err := variable.CheckName("template's environment variable", name); err != nil {
+			return err
+		}
+		if _, _, err := CustomTemplate(c, c.GetTemplates()[name], slices.Contains(c.GetUrlPartTemplates(), name), false); err != nil {
+			return fmt.Errorf("the template for %s: %w", name, err)
+		}
+	}
+	if err := checkTemplateFieldValues(c); err != nil {
+		return err
+	}
 	if c.GetCheck() != nil {
 		if err := CustomProbe(c.GetCheck()).Validate(); err != nil {
 			return err
@@ -93,6 +127,18 @@ func validateCustom(c *resourcev1.ConnectionCustom) error {
 
 func validateCustomValue(f *resourcev1.ConnectionCustomField) error {
 	value := f.GetValue()
+	if CustomFile(f) {
+		if value != "" || f.SecretValue != nil {
+			return fmt.Errorf("give %s in its file value field", f.GetName())
+		}
+		if len(f.GetFileValue()) > resource.MaxSecretFileBytes {
+			return fmt.Errorf("%s needs a file up to %d KiB", f.GetName(), resource.MaxSecretFileBytes>>10)
+		}
+		return nil
+	}
+	if f.FileValue != nil {
+		return fmt.Errorf("only a file field takes a file value. Check %s", f.GetName())
+	}
 	if CustomSecret(f) {
 		if value != "" {
 			return fmt.Errorf("give %s in its secret value field", f.GetName())
@@ -139,6 +185,18 @@ func keepCustom(was, is *resourcev1.ConnectionSpec) resource.Kept {
 	restates := false
 	kept := false
 	for _, f := range is.GetCustom().GetFields() {
+		if CustomFile(f) {
+			if f.FileValue != nil {
+				restates = true
+				if len(f.FileValue) == 0 {
+					f.FileValue = nil
+				}
+			} else if prev := CustomField(was, f.GetName()); CustomFile(prev) && len(prev.GetFileValue()) != 0 {
+				f.FileValue = slices.Clone(prev.GetFileValue())
+				kept = true
+			}
+			continue
+		}
 		if !CustomSecret(f) {
 			continue
 		}

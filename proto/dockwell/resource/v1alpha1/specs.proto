@@ -298,6 +298,8 @@ message Mount {
     // reaches nothing on the server. Numbered in other stores' block, 90 to 99
     // (ADR 0085).
     MountFile file = 90;
+    // A connection file whose contents arrive with the service's sealed values.
+    SecretFileMount secret_file = 93;
   }
   // Where it appears in the container, as an absolute path.
   string target = 3;
@@ -331,6 +333,12 @@ message MountFile {
   // Its permissions, such as 0444 (292), the default when 0. It's always
   // read-only in the container, whatever these say.
   uint32 mode = 2;
+}
+
+// SecretFileMount names the backing secret and an optional variable with the path.
+message SecretFileMount {
+  string secret = 1;
+  string environment_name = 2;
 }
 
 // Relabel is how Docker labels a server path for SELinux when it mounts
@@ -1347,6 +1355,10 @@ message ConnectionRef {
   string link = 4;
   // Which named field it reads from a Custom connection.
   string custom_field = 5;
+  // A fixed template of fields from that same Custom connection.
+  string custom_template = 6;
+  // Percent-encode each field as a URL part before substituting it.
+  bool custom_url_parts = 7;
 }
 
 // ValueTemplate is a value written from the environment's other values, such as
@@ -2216,6 +2228,10 @@ message ConnectionCustom {
   string initial = 1;
   repeated ConnectionCustomField fields = 2;
   ConnectionCustomCheck check = 3;
+  // Suggested environment names and their templates for new app mappings.
+  map<string, string> templates = 4;
+  // Names of templates that encode each field as a URL part.
+  repeated string url_part_templates = 5;
 }
 
 // ConnectionCustomType is the format or secrecy of a named field.
@@ -2226,6 +2242,7 @@ enum ConnectionCustomType {
   CONNECTION_CUSTOM_TYPE_URL = 3;
   CONNECTION_CUSTOM_TYPE_PORT = 4;
   CONNECTION_CUSTOM_TYPE_NUMBER = 5;
+  CONNECTION_CUSTOM_TYPE_FILE = 6;
 }
 
 // ConnectionCustomField is one named value in a Custom connection.
@@ -2238,6 +2255,8 @@ message ConnectionCustomField {
   // A secret is supplied here, separately from the plain value. Omit it in an
   // edit to retain the saved value for the same field. Set it empty to clear it.
   optional string secret_value = 4 [(sensitive) = true];
+  // File contents, up to 64 KiB. Omit to keep the saved file, or empty to clear it.
+  optional bytes file_value = 5 [(sensitive) = true];
 }
 
 // ConnectionCustomCheck is a credential-free reachability check.
@@ -2877,6 +2896,11 @@ message LinkSet {
   string custom_field = 6;
   string custom_env = 7;
   bool custom_secret = 8;
+  string custom_template = 9;
+  string custom_file_path = 10;
+  string custom_file_env = 11;
+  // For a Custom template, encode each field as a URL part.
+  bool custom_url_parts = 12;
 }
 
 // LinkEngine is what runs a database, as Dockwell knows it (ADR 0038). Its numbers

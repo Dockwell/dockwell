@@ -5,6 +5,7 @@ package secrets
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -284,7 +285,7 @@ func (k *Keeper) written(ctx context.Context, tx *store.Tx, scopeID string, kind
 		}
 		if tr != nil {
 			switch {
-			case src.Connection.GetCustomField() != "":
+			case variable.IsCustomRead(src.Connection):
 				return "", errFromCustom
 			case tr.allowConnections:
 				return "", nil
@@ -318,14 +319,14 @@ func (k *Keeper) written(ctx context.Context, tx *store.Tx, scopeID string, kind
 				return l.GetPrefix(), nil
 			}
 		}
-		return k.connectionPart(ctx, tx, uses[0], part, src.Connection.GetCustomField())
+		return k.connectionPart(ctx, tx, uses[0], src.Connection)
 	}
 	return "", errors.New("a value says it comes from somewhere, and not where")
 }
 
 // connectionPart is one part of a connection's values, read at the revision a value
 // pins, opened as every sealed spec is (ADR 0099).
-func (k *Keeper) connectionPart(ctx context.Context, tx *store.Tx, u resource.Use, part resourcev1.LinkPart, custom string) (string, error) {
+func (k *Keeper) connectionPart(ctx context.Context, tx *store.Tx, u resource.Use, ref *resourcev1.ConnectionRef) (string, error) {
 	r, err := tx.GetResource(ctx, string(u.Kind), u.Scope, u.Name)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", fmt.Errorf("there's no connection %s for %s", u.Name, u.As)
@@ -351,16 +352,24 @@ func (k *Keeper) connectionPart(ctx context.Context, tx *store.Tx, u resource.Us
 	if !ok {
 		return "", fmt.Errorf("%s isn't a connection", u.Name)
 	}
-	if custom != "" {
+	if template := ref.GetCustomTemplate(); template != "" {
+		value, _, err := connection.CustomTemplate(c.GetCustom(), template, ref.GetCustomUrlParts(), true)
+		return value, err
+	}
+	if custom := ref.GetCustomField(); custom != "" {
 		field := connection.CustomField(c, custom)
 		if field == nil {
 			return "", fmt.Errorf("the connection %s has no field %s", u.Name, custom)
+		}
+		if connection.CustomFile(field) {
+			return base64.StdEncoding.EncodeToString(field.GetFileValue()), nil
 		}
 		if connection.CustomSecret(field) {
 			return field.GetSecretValue(), nil
 		}
 		return field.GetValue(), nil
 	}
+	part := ref.GetPart()
 	value, _, ok := connection.Part(c, part)
 	if !ok {
 		return "", fmt.Errorf("the connection %s holds no %s", u.Name, part)

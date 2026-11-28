@@ -78,9 +78,12 @@ func checkFrom(what string, from *resourcev1.ValueFrom, value string, secret boo
 		case ref.GetName() == "":
 			return fmt.Errorf("a %s's value from a connection names none", what)
 		}
-		if ref.GetCustomField() != "" {
-			if ref.GetPart() != resourcev1.LinkPart_LINK_PART_UNSPECIFIED {
-				return errors.New("a value from a Custom connection names one field")
+		if ref.GetCustomUrlParts() && ref.GetCustomTemplate() == "" {
+			return errors.New("choose URL part encoding on a Custom template")
+		}
+		if IsCustomRead(ref) {
+			if ref.GetPart() != resourcev1.LinkPart_LINK_PART_UNSPECIFIED || ref.GetCustomField() != "" && ref.GetCustomTemplate() != "" {
+				return errors.New("a value from a Custom connection reads one field or a template")
 			}
 			return nil
 		}
@@ -95,6 +98,11 @@ func checkFrom(what string, from *resourcev1.ValueFrom, value string, secret boo
 	default:
 		return fmt.Errorf("a %s's from says neither a template nor a value", what)
 	}
+}
+
+// IsCustomRead reports a reference to fields of a Custom connection.
+func IsCustomRead(ref *resourcev1.ConnectionRef) bool {
+	return ref.GetCustomField() != "" || ref.GetCustomTemplate() != ""
 }
 
 // connectionParts are the parts a value may take from a connection, each with

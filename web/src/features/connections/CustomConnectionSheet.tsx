@@ -24,6 +24,16 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useAllResources } from "../projects/useProjects";
 import { useFleetView } from "../servers/useFleet";
+import {
+  boundedTemplateFields,
+  CustomTemplates,
+  customFieldName,
+  maxCustomFileSize,
+  type Template,
+  templatesFrom,
+  templateValues,
+  validTemplates,
+} from "./CustomTemplates";
 import { freeConnectionName } from "./providers";
 import { checkServer, useCheckWords, useConnections } from "./useConnections";
 
@@ -34,18 +44,32 @@ type Field = {
   type: ConnectionCustomType;
   value: string;
   savedName?: string;
+  savedType?: ConnectionCustomType;
   set: boolean;
   clear?: boolean;
+  file?: File | undefined;
 };
 
-function renamedSecret(field: Field): boolean {
-  return field.type === fieldType.SECRET && field.set && field.name.trim() !== field.savedName;
+function renamedCredential(field: Field): boolean {
+  return (
+    (field.type === fieldType.SECRET || field.type === fieldType.FILE) &&
+    field.set &&
+    field.type === field.savedType &&
+    field.name.trim() !== field.savedName
+  );
 }
 
 const presets = {
   empty: [{ name: "", type: fieldType.TEXT }],
   api: [{ name: "api_key", type: fieldType.SECRET }],
-  database: [{ name: "database_url", type: fieldType.SECRET }],
+  database: [
+    { name: "host", type: fieldType.TEXT },
+    { name: "port", type: fieldType.PORT },
+    { name: "database", type: fieldType.TEXT },
+    { name: "user", type: fieldType.TEXT },
+    { name: "password", type: fieldType.SECRET },
+  ],
+  serviceAccount: [{ name: "service_account", type: fieldType.FILE }],
   mail: [
     { name: "host", type: fieldType.TEXT },
     { name: "port", type: fieldType.PORT },
@@ -63,6 +87,7 @@ export function useCustomTypeLabels() {
     [fieldType.URL]: t`URL`,
     [fieldType.PORT]: t`Port`,
     [fieldType.NUMBER]: t`Number`,
+    [fieldType.FILE]: t`File`,
   };
 }
 
@@ -72,12 +97,14 @@ export function CustomConnectionSheet({
   onClose,
   onSaved,
   project,
+  upload,
 }: {
   editing?: ConnectionInfo | undefined;
   existing: readonly ConnectionInfo[];
   onClose: () => void;
   onSaved?: (name: string) => void;
   project?: string | undefined;
+  upload?: { name: string; file: File };
 }) {
   const { t } = useLingui();
   const form = useId();
@@ -104,12 +131,19 @@ export function CustomConnectionSheet({
         id,
         name: f.name,
         savedName: f.name,
+        savedType: f.type,
         type: f.type,
         value: f.value,
         set: f.set,
+        file: upload?.name === f.name ? upload.file : undefined,
       })) ?? [{ id: 0, name: "", type: fieldType.TEXT, value: "", set: false }],
   );
   const nextID = useRef(fields.length);
+  const [templates, setTemplates] = useState<Template[]>(() =>
+    templatesFrom(editing?.custom?.templates, editing?.custom?.urlPartTemplates),
+  );
+  const [reading, setReading] = useState(false);
+  const [fileError, setFileError] = useState(false);
   const [reach, setReach] = useState(editing?.reach ?? (project ? ConnectionReach.PROJECTS : ConnectionReach.EVERY));
   const [picked, setPicked] = useState(editing?.projects ?? (project ? [project] : []));
   const [shared, setShared] = useState(editing?.shared ?? false);
@@ -141,11 +175,18 @@ export function CustomConnectionSheet({
     checkType === "httpsUrl"
       ? url.startsWith("https://")
       : host.trim() !== "" && /^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535;
+  const bounded = boundedTemplateFields(templates);
   const ready =
     label.trim() !== "" &&
     fields.length > 0 &&
-    fields.every((f) => !renamedSecret(f) || f.value !== "") &&
-    names.every((name) => /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name)) &&
+    !reading &&
+    fields.every(
+      (f) =>
+        (!renamedCredential(f) || !!(f.file || f.value)) &&
+        (!f.file || (f.file.size > 0 && f.file.size <= maxCustomFileSize)),
+    ) &&
+    names.every((name) => customFieldName.test(name)) &&
+    validTemplates(templates, fields, bounded) &&
     new Set(
       names.map((name) =>
         name
@@ -176,17 +217,38 @@ export function CustomConnectionSheet({
     }
   }
 
-  function review() {
+  async function review() {
     if (!ready) return;
-    const custom = create(ConnectionCustomSchema, {
-      initial: initial.trim(),
-      check,
-      fields: fields.map((f) => ({
-        name: f.name.trim(),
-        type: f.type,
-        ...(f.type === fieldType.SECRET ? { secretValue: f.clear ? "" : f.value || undefined } : { value: f.value }),
-      })),
-    });
+    setReading(true);
+    setFileError(false);
+    let custom: ReturnType<typeof create<typeof ConnectionCustomSchema>>;
+    try {
+      const payload = await Promise.all(
+        fields.map(async (f) => ({
+          name: f.name.trim(),
+          type: f.type,
+          ...(f.type === fieldType.FILE
+            ? {
+                fileValue: f.clear ? new Uint8Array() : f.file ? new Uint8Array(await f.file.arrayBuffer()) : undefined,
+              }
+            : f.type === fieldType.SECRET
+              ? { secretValue: f.clear ? "" : f.value || undefined }
+              : { value: f.value }),
+        })),
+      );
+      custom = create(ConnectionCustomSchema, {
+        initial: initial.trim(),
+        check,
+        fields: payload,
+        templates: templateValues(templates).values,
+        urlPartTemplates: templateValues(templates).urlParts,
+      });
+    } catch {
+      setFileError(true);
+      return;
+    } finally {
+      setReading(false);
+    }
     const spec = {
       displayName: label.trim(),
       shared,
@@ -240,7 +302,7 @@ export function CustomConnectionSheet({
         className="connection-sheet"
         onSubmit={(event) => {
           event.preventDefault();
-          review();
+          void review();
         }}
       >
         <TextField label={t`Name`} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} />
@@ -252,12 +314,20 @@ export function CustomConnectionSheet({
               { value: "empty", label: t`Empty form` },
               { value: "api", label: t`API key` },
               { value: "database", label: t`Database URL` },
+              { value: "serviceAccount", label: t`Service account file` },
               { value: "mail", label: t`SMTP-like service` },
             ]}
             onChange={(e) => {
               const next = e.target.value as keyof typeof presets;
               setTemplate(next);
               setFields(presets[next].map((f) => ({ ...f, id: nextID.current++, value: "", set: false })));
+              setTemplates(
+                next === "database"
+                  ? templatesFrom({ DATABASE_URL: "postgres://{user}:{password}@{host}:{port}/{database}" }, [
+                      "DATABASE_URL",
+                    ])
+                  : [],
+              );
             }}
           />
         ) : null}
@@ -279,29 +349,67 @@ export function CustomConnectionSheet({
                 options={Object.entries(types)
                   .slice(1)
                   .map(([value, label]) => ({ value, label }))}
-                onChange={(e) => updateField(f.id, { type: Number(e.target.value), value: "", clear: false })}
-              />
-              <TextField
-                label={t`Field ${i + 1} value`}
-                type={f.type === fieldType.SECRET ? "password" : "text"}
-                autoComplete={f.type === fieldType.SECRET ? "new-password" : "off"}
-                placeholder={
-                  f.type === fieldType.SECRET && f.set && !renamedSecret(f) && !f.clear ? t`Secret is set` : undefined
+                onChange={(e) =>
+                  updateField(f.id, { type: Number(e.target.value), value: "", file: undefined, clear: false })
                 }
-                hint={renamedSecret(f) ? t`Enter the secret again to save the field under its new name.` : undefined}
-                mono
-                value={f.value}
-                onChange={(e) => updateField(f.id, { value: e.target.value, clear: false })}
               />
+              {f.type === fieldType.FILE ? (
+                <TextField
+                  key={String(!!f.clear)}
+                  label={t`Field ${i + 1} file`}
+                  type="file"
+                  hint={
+                    renamedCredential(f) && !f.file
+                      ? t`Upload the file again to save it under its new name. Up to 64 KiB.`
+                      : f.file
+                        ? t`Selected ${f.file.name}. Up to 64 KiB.`
+                        : f.set && f.type === f.savedType && !f.clear
+                          ? t`File is set. Upload up to 64 KiB to replace it.`
+                          : t`Up to 64 KiB.`
+                  }
+                  error={
+                    f.file && (f.file.size === 0 || f.file.size > maxCustomFileSize)
+                      ? t`Choose a nonempty file up to 64 KiB.`
+                      : undefined
+                  }
+                  onChange={(e) => updateField(f.id, { file: e.target.files?.[0], clear: false })}
+                />
+              ) : (
+                <TextField
+                  label={t`Field ${i + 1} value`}
+                  type={f.type === fieldType.SECRET ? "password" : "text"}
+                  autoComplete={f.type === fieldType.SECRET ? "new-password" : "off"}
+                  placeholder={
+                    f.type === fieldType.SECRET && f.set && f.type === f.savedType && !renamedCredential(f) && !f.clear
+                      ? t`Secret is set`
+                      : undefined
+                  }
+                  hint={
+                    renamedCredential(f) ? t`Enter the secret again to save the field under its new name.` : undefined
+                  }
+                  mono
+                  value={f.value}
+                  onChange={(e) => updateField(f.id, { value: e.target.value, clear: false })}
+                />
+              )}
               <div className="custom-connection-actions">
-                {f.type === fieldType.SECRET && f.set && !renamedSecret(f) ? (
+                {(f.type === fieldType.SECRET || f.type === fieldType.FILE) &&
+                f.set &&
+                f.type === f.savedType &&
+                !renamedCredential(f) ? (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => updateField(f.id, { clear: !f.clear, value: "" })}
+                    onClick={() => updateField(f.id, { clear: !f.clear, value: "", file: undefined })}
                   >
-                    {f.clear ? t`Keep secret` : t`Clear secret`}
+                    {f.type === fieldType.FILE
+                      ? f.clear
+                        ? t`Keep file`
+                        : t`Clear file`
+                      : f.clear
+                        ? t`Keep secret`
+                        : t`Clear secret`}
                   </Button>
                 ) : null}
                 <Button
@@ -330,6 +438,15 @@ export function CustomConnectionSheet({
             <Trans>Add field</Trans>
           </Button>
         </fieldset>
+        {fileError ? <Callout tone="critical" title={t`The selected file couldn’t be read. Choose it again.`} /> : null}
+        <CustomTemplates
+          templates={templates}
+          fields={fields}
+          showPlain
+          bounded={bounded}
+          editing
+          onChange={setTemplates}
+        />
         <Advanced>
           <TextField label={t`Initials`} value={initial} onChange={(e) => setInitial(e.target.value)} maxLength={3} />
           <SelectField

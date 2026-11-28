@@ -16884,6 +16884,15 @@ components:
                     description: |-
                         The environment name for each named field. Omitted fields use their default,
                          a prefix from the connection's name followed by the field's name.
+                files:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/CustomFileMapping'
+                    description: File fields and their destinations. Omitted files use the default path.
+                templates:
+                    allOf:
+                        - $ref: '#/components/schemas/CustomTemplates'
+                    description: When omitted, uses the connection's suggested templates.
             description: ConnectCustomRequest maps a Custom connection into one app.
         ConnectCustomResponse:
             type: object
@@ -17074,6 +17083,16 @@ components:
                         $ref: '#/components/schemas/ConnectionCustomField'
                 check:
                     $ref: '#/components/schemas/ConnectionCustomCheck'
+                templates:
+                    type: object
+                    additionalProperties:
+                        type: string
+                    description: Suggested environment names and their templates for new app mappings.
+                urlPartTemplates:
+                    type: array
+                    items:
+                        type: string
+                    description: Names of templates that encode each field as a URL part.
             description: ConnectionCustom holds the source values of a Custom connection.
         ConnectionCustomCheck:
             type: object
@@ -17100,6 +17119,7 @@ components:
                         - CONNECTION_CUSTOM_TYPE_URL
                         - CONNECTION_CUSTOM_TYPE_PORT
                         - CONNECTION_CUSTOM_TYPE_NUMBER
+                        - CONNECTION_CUSTOM_TYPE_FILE
                     type: string
                     format: enum
                 value:
@@ -17110,6 +17130,10 @@ components:
                     description: |-
                         A secret is supplied here, separately from the plain value. Omit it in an
                          edit to retain the saved value for the same field. Set it empty to clear it.
+                fileValue:
+                    type: string
+                    description: File contents, up to 64 KiB. Omit to keep the saved file, or empty to clear it.
+                    format: bytes
             description: ConnectionCustomField is one named value in a Custom connection.
         ConnectionCustomFieldInfo:
             type: object
@@ -17124,6 +17148,7 @@ components:
                         - CONNECTION_CUSTOM_TYPE_URL
                         - CONNECTION_CUSTOM_TYPE_PORT
                         - CONNECTION_CUSTOM_TYPE_NUMBER
+                        - CONNECTION_CUSTOM_TYPE_FILE
                     type: string
                     format: enum
                 value:
@@ -17131,7 +17156,7 @@ components:
                     description: For a plain field, visible to install administrators.
                 set:
                     type: boolean
-                    description: Whether a secret field has a value.
+                    description: Whether a secret or file field has a value.
                 defaultEnv:
                     type: string
                     description: Suggested environment name for this field.
@@ -17154,6 +17179,16 @@ components:
                 inUse:
                     type: boolean
                     description: Whether the connection already serves an app. No project or app is named.
+                templates:
+                    type: object
+                    additionalProperties:
+                        type: string
+                    description: Templates suggested for new mappings, visible to projects that can link.
+                urlPartTemplates:
+                    type: array
+                    items:
+                        type: string
+                    description: Names of templates that encode each field as a URL part.
             description: ConnectionCustomInfo describes a Custom connection without its secret values.
         ConnectionCustomTCP:
             type: object
@@ -17313,6 +17348,11 @@ components:
                 customField:
                     type: string
                     description: The field it reads from a Custom connection.
+                customTemplate:
+                    type: string
+                    description: The fixed template it reads from a Custom connection.
+                customUrlParts:
+                    type: boolean
             description: |-
                 ConnectionRead is what a variable or a secret reads from a connection, through a
                  link (ADR 0099).
@@ -17358,6 +17398,12 @@ components:
                 customField:
                     type: string
                     description: Which named field it reads from a Custom connection.
+                customTemplate:
+                    type: string
+                    description: A fixed template of fields from that same Custom connection.
+                customUrlParts:
+                    type: boolean
+                    description: Percent-encode each field as a URL part before substituting it.
             description: |-
                 ConnectionRef is a part of a connection's values, read through the link in this
                  environment that names the connection.
@@ -17547,7 +17593,12 @@ components:
                     type: object
                     additionalProperties:
                         type: string
-                    description: Environment name to named field, for Custom connections.
+                    description: Environment name to named field or template, for Custom connections.
+                customFiles:
+                    type: object
+                    additionalProperties:
+                        type: string
+                    description: Mount path to named file field, for Custom connections.
             description: ConnectionUse is one link to a connection, and the apps that read it.
         Container:
             type: object
@@ -18546,6 +18597,29 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: CreateWebsiteResponse carries the planned change.
+        CustomFileMapping:
+            type: object
+            properties:
+                path:
+                    type: string
+                    description: Empty uses /run/secrets/<connection>/<field>.
+                environmentName:
+                    type: string
+                    description: When set, this environment variable receives the path.
+            description: CustomFileMapping gives the destination of a read-only file in an app.
+        CustomTemplates:
+            type: object
+            properties:
+                values:
+                    type: object
+                    additionalProperties:
+                        type: string
+                urlParts:
+                    type: array
+                    items:
+                        type: string
+                    description: Names of templates that encode each field as a URL part.
+            description: CustomTemplates maps environment names to fixed templates of connection fields.
         Database:
             type: object
             properties:
@@ -26997,6 +27071,15 @@ components:
                     type: string
                 customSecret:
                     type: boolean
+                customTemplate:
+                    type: string
+                customFilePath:
+                    type: string
+                customFileEnv:
+                    type: string
+                customUrlParts:
+                    type: boolean
+                    description: For a Custom template, encode each field as a URL part.
             description: LinkSet is a name a link sets in its environment, and what it holds.
         LinkStorage:
             type: object
@@ -28303,6 +28386,10 @@ components:
                          its Compose file, mounted read-only at target, as Compose's configs. It
                          reaches nothing on the server. Numbered in other stores' block, 90 to 99
                          (ADR 0085).
+                secretFile:
+                    allOf:
+                        - $ref: '#/components/schemas/SecretFileMount'
+                    description: A connection file whose contents arrive with the service's sealed values.
                 target:
                     type: string
                     description: Where it appears in the container, as an absolute path.
@@ -33944,6 +34031,14 @@ components:
                  encrypted, sends it only to the servers that run a service that uses it,
                  and never shows it in plans, history or logs. Revealing it takes a
                  passkey, and is audited.
+        SecretFileMount:
+            type: object
+            properties:
+                secret:
+                    type: string
+                environmentName:
+                    type: string
+            description: SecretFileMount names the backing secret and an optional variable with the path.
         Server:
             type: object
             properties:

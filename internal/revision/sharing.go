@@ -210,15 +210,8 @@ func (e *Engine) appsOf(ctx context.Context, tx *store.Tx, items []item, l *aLin
 		if err != nil {
 			return nil, err
 		}
-		svc, ok := spec.(*resourcev1.Service)
-		if !ok {
-			continue
-		}
 		reads := false
-		for _, from := range svc.GetVariables() {
-			reads = reads || sets[from]
-		}
-		for _, from := range svc.GetSecrets() {
+		for from := range serviceNamesRead(spec) {
 			reads = reads || sets[from]
 		}
 		if reads {

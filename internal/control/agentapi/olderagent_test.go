@@ -425,3 +425,24 @@ func TestAnOlderAgentIsRefusedAVolumesOwner(t *testing.T) {
 		t.Errorf("an agent that gives volumes owners = %v", err)
 	}
 }
+
+// An agent that can't mount secret files must refuse all delivery entry points.
+func TestAnOlderAgentIsRefusedASecretFile(t *testing.T) {
+	web := resource.Ref{Kind: service.Kind, Scope: "env_1", Name: "web"}
+	spec := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27", Mounts: []*resourcev1.Mount{
+		{Target: "/run/secrets/key", Source: &resourcev1.Mount_SecretFile{SecretFile: &resourcev1.SecretFileMount{Secret: "KEY"}}},
+	}}}}
+	a := NewAgents(resource.NewRegistry(&service.Driver{}), slog.New(slog.DiscardHandler))
+	a.CheckNaming(&naming{})
+	s := a.open("srv_1", "example", &agentv1.Hello{
+		Kinds: []string{string(service.Kind)}, WritesReferences: true, ReadsTakenReferences: true, WritesFiles: true,
+	}, func(*agentv1.ConnectResponse) error { return errors.New("no call should be sent") })
+	_, plan := s.Plan(t.Context(), []resource.Desired{{Ref: web, Spec: spec}})
+	apply := s.Apply(t.Context(), resource.Step{Ref: web}, spec)
+	_, fill := s.Remember(t.Context(), web, spec, 1, "", "")
+	for name, err := range map[string]error{"plan": plan, "apply": apply, "desired fill": fill} {
+		if !errors.Is(err, resource.ErrAgentTooOld) || !strings.Contains(err.Error(), "can't deploy it there. Update the agent") {
+			t.Errorf("%s refusal: %v", name, err)
+		}
+	}
+}

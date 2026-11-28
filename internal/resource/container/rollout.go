@@ -924,7 +924,7 @@ func (d *Docker) retire(ctx context.Context, t Target, o *instance, drain time.D
 	}
 	d.Points.Reach(PointStopped)
 	d.finishKeepingLogs(ctx, keep, o.Container)
-	if err := d.Client.RemoveContainer(ctx, o.ID, true); err != nil && !docker.IsNotFound(err) {
+	if err := d.removeMountedContainer(ctx, o.Container); err != nil {
 		return fmt.Errorf("can't remove the old %s: %w", t.Service, err)
 	}
 	d.Points.Reach(PointRemoved)
@@ -967,7 +967,7 @@ func (d *Docker) bringBack(ctx context.Context, t Target, keep *instance, planne
 	if err := d.Paths.LeadsAsMade(ctx, keep.Container, planned); err != nil {
 		return err
 	}
-	if err := d.Client.StartContainer(ctx, keep.ID); err != nil {
+	if err := d.StartMountedContainer(ctx, keep.Container); err != nil {
 		return fmt.Errorf("docker can't start the old %s: %w", t.Service, hideIn(err, valuesInContainer(keep.Container)))
 	}
 	// What was taken on goes back to the name it came with: what's on its network
@@ -992,7 +992,7 @@ func (d *Docker) startsAsPlanned(ctx context.Context, t Target, spec *resourcev1
 		}
 		return err
 	}
-	return nil
+	return d.mountSecretFiles(ctx, t, spec, nil)
 }
 
 // takeBack puts what ran back, after a step began to stop it and can't go on. The
@@ -1111,7 +1111,7 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 				if err := d.keep(ctx, t, imageVolumes(left)); err != nil {
 					return err
 				}
-				if err := d.Client.RemoveContainer(ctx, left.ID, true); err != nil && !docker.IsNotFound(err) {
+				if err := d.removeMountedContainer(ctx, left); err != nil {
 					return err
 				}
 				d.forgetRun(left.ID)
@@ -1151,7 +1151,7 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 			d.Points.Reach(PointSwapStopped)
 		}
 		d.finishKeepingLogs(ctx, keep, o.Container)
-		if err := d.Client.RemoveContainer(ctx, o.ID, true); err != nil && !docker.IsNotFound(err) {
+		if err := d.removeMountedContainer(ctx, o.Container); err != nil {
 			err = fmt.Errorf("can't remove the old %s: %w", t.Service, err)
 			if ran && canGoBack {
 				return d.takeBack(ctx, t, o, discard, err, dec.PlannedLeads)
@@ -1310,6 +1310,10 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		return "", nil, err
 	}
 	if err := d.writeFiles(spec); err != nil {
+		undo()
+		return "", nil, err
+	}
+	if err := d.mountSecretFiles(ctx, t, spec, req); err != nil {
 		undo()
 		return "", nil, err
 	}

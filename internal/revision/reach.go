@@ -2177,9 +2177,9 @@ func (e *Engine) checkConnectionValue(ctx context.Context, tx *store.Tx, items [
 		return fault.New(ErrInvalid, "%s %s takes its value from a connection, which only a link writes, and its environment has no link %s", it.ref.Kind, it.ref.Name, ref.GetLink())
 	case l.GetConnection() != ref.GetName():
 		return fault.New(ErrInvalid, "%s %s reads the connection %s through link %s, which names %s", it.ref.Kind, it.ref.Name, ref.GetName(), ref.GetLink(), cmp.Or(l.GetConnection(), "none"))
-	case ref.GetCustomField() != "" || l.GetKind() == resourcev1.LinkKind_LINK_KIND_CUSTOM:
+	case variable.IsCustomRead(ref) || l.GetKind() == resourcev1.LinkKind_LINK_KIND_CUSTOM:
 		if l.GetKind() != resourcev1.LinkKind_LINK_KIND_CUSTOM || !slices.ContainsFunc(l.GetSets(), func(set *resourcev1.LinkSet) bool {
-			return set.GetName() == it.ref.Name && set.GetCustomField() == ref.GetCustomField() &&
+			return set.GetName() == it.ref.Name && link.MatchesCustomRead(set, ref) &&
 				link.SecretIn(l, set) == (it.ref.Kind == variable.SecretKind)
 		}) {
 			return fault.New(ErrInvalid, "%s is not a field mapping owned by link %s", it.ref.Name, ref.GetLink())

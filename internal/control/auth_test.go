@@ -136,7 +136,8 @@ type fullServer struct {
 	// server is the control plane itself.
 	server *Server
 	// lastDocker is the server addDockerServer last added.
-	lastDocker *testServer
+	lastDocker        *testServer
+	keepDockerDesired bool
 	// cloudflare is Cloudflare's stand-in, which takes dnsToken for its zones.
 	cloudflare *cftest.API
 	// tunnels finds the tunnels cloudflared runs on the next server added (ADR 0104).

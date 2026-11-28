@@ -1425,6 +1425,17 @@ function MountsFacts({ app }: { app: Container }) {
             </li>
           );
         }
+        if (m.source.case === "secretFile") {
+          return (
+            <li key={m.target}>
+              <Icon name="file" size={14} />
+              <span>{t`Secret file from a connection`}</span>
+              <Icon name="arrow-right" size={12} />
+              <code>{m.target}</code>
+              <span className="app-muted">{t`Read-only`}</span>
+            </li>
+          );
+        }
         const source = m.source.case === "hostPath" || m.source.case === "volume" ? m.source.value : "";
         return (
           <li key={`${source}:${m.target}`}>
@@ -1462,9 +1473,9 @@ function MountsForm({ service, app, image, name, root, moving, plan, onCancel }:
   ).data?.resources.map((v) => v.resource?.name ?? "");
   // A file Dockwell writes isn't this form's to change: it stays as it is, and the
   // rows are the rest.
-  const files = app.mounts.filter((m) => m.source.case === "file");
+  const files = app.mounts.filter((m) => m.source.case === "file" || m.source.case === "secretFile");
   const first = app.mounts
-    .filter((m) => m.source.case !== "file")
+    .filter((m) => m.source.case === "volume" || m.source.case === "hostPath")
     .map(
       (m, i): MountRow => ({
         key: i,

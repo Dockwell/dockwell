@@ -69,7 +69,7 @@ func (Type) Validate(spec proto.Message) error {
 	l := spec.(*resourcev1.Link)
 	if l.GetKind() != resourcev1.LinkKind_LINK_KIND_CUSTOM {
 		usesCustom := l.GetCustomApp() != "" || slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
-			return s.GetCustomField() != "" || s.GetCustomEnv() != "" || s.GetCustomSecret()
+			return CustomSource(s) != "" || CustomDestination(s) != "" || s.GetCustomSecret() || s.GetCustomFileEnv() != "" || s.GetCustomUrlParts()
 		})
 		if usesCustom {
 			return errors.New("only a Custom link holds Custom field mappings")

@@ -3928,6 +3928,9 @@ msgstr "Runs with"
 msgid "Runtime"
 msgstr "Runtime"
 
+msgid "Secret file from a connection"
+msgstr "Secret file from a connection"
+
 msgid "See its logs"
 msgstr "See its logs"
 
@@ -12854,6 +12857,12 @@ msgstr "link"
 msgid "mounted at"
 msgstr "mounted at"
 
+msgid "mounts {field} read-only"
+msgstr "mounts {field} read-only"
+
+msgid "mounts {field} read-only and sets {env} to its path"
+msgstr "mounts {field} read-only and sets {env} to its path"
+
 msgid "names values in"
 msgstr "names values in"
 
@@ -12900,6 +12909,9 @@ msgstr "reads from {where}"
 
 msgid "reads {field}"
 msgstr "reads {field}"
+
+msgid "reads {field} with URL part encoding"
+msgstr "reads {field} with URL part encoding"
 
 msgid "reads {what}"
 msgstr "reads {what}"
@@ -13051,6 +13063,9 @@ msgstr "{label}, at the bucket's root"
 msgid "{label}, under {prefix}"
 msgstr "{label}, under {prefix}"
 
+msgid "{name} file"
+msgstr "{name} file"
+
 msgid "{name} secret"
 msgstr "{name} secret"
 
@@ -13083,6 +13098,9 @@ msgstr "{target}, up to {size}"
 
 msgid "{what} from {where}"
 msgstr "{what} from {where}"
+
+msgid "{what} from {where} with URL part encoding"
+msgstr "{what} from {where} with URL part encoding"
 
 msgid "1Panel still manages {container}"
 msgstr "1Panel still manages {container}"
@@ -14920,14 +14938,53 @@ msgstr "Connection"
 msgid "Dockwell can't read its connections"
 msgstr "Dockwell can't read its connections"
 
+msgid "Enter an absolute path such as /run/secrets/key."
+msgstr "Enter an absolute path such as /run/secrets/key."
+
+msgid "Enter an environment name such as APP_KEY."
+msgstr "Enter an environment name such as APP_KEY."
+
 msgid "Loading connections"
 msgstr "Loading connections"
+
+msgid "Mounted read-only."
+msgstr "Mounted read-only."
 
 msgid "No Custom connections available"
 msgstr "No Custom connections available"
 
-msgid "Use a different name for each environment variable"
-msgstr "Use a different name for each environment variable"
+msgid "No file uploaded"
+msgstr "No file uploaded"
+
+msgid "No file uploaded. An install admin can upload it."
+msgstr "No file uploaded. An install admin can upload it."
+
+msgid "Secret files"
+msgstr "Secret files"
+
+msgid "This name is in use. Choose another."
+msgstr "This name is in use. Choose another."
+
+msgid "This path overlaps another mount. Choose a separate path."
+msgstr "This path overlaps another mount. Choose a separate path."
+
+msgid "Upload"
+msgstr "Upload"
+
+msgid "Upload a secret file"
+msgstr "Upload a secret file"
+
+#. placeholder {0}: field.name
+msgid "Upload {0}"
+msgstr "Upload {0}"
+
+#. placeholder {0}: field.name
+msgid "{0} mount path"
+msgstr "{0} mount path"
+
+#. placeholder {0}: field.name
+msgid "{0} path variable"
+msgstr "{0} path variable"
 
 msgid "A bucket's keys, pasted once."
 msgstr "A bucket's keys, pasted once."
@@ -15054,6 +15111,12 @@ msgstr "Every project"
 
 msgid "Fields"
 msgstr "Fields"
+
+msgid "File is set"
+msgstr "File is set"
+
+msgid "File is unset"
+msgstr "File is unset"
 
 msgid "HTTPS GET"
 msgstr "HTTPS GET"
@@ -15411,6 +15474,12 @@ msgstr "Add field"
 msgid "Allow multiple apps"
 msgstr "Allow multiple apps"
 
+msgid "Choose a nonempty file up to 64 KiB."
+msgstr "Choose a nonempty file up to 64 KiB."
+
+msgid "Clear file"
+msgstr "Clear file"
+
 msgid "Clear secret"
 msgstr "Clear secret"
 
@@ -15430,6 +15499,10 @@ msgid "Field type"
 msgstr "Field type"
 
 #. placeholder {0}: i + 1
+msgid "Field {0} file"
+msgstr "Field {0} file"
+
+#. placeholder {0}: i + 1
 msgid "Field {0} name"
 msgstr "Field {0} name"
 
@@ -15441,11 +15514,20 @@ msgstr "Field {0} type"
 msgid "Field {0} value"
 msgstr "Field {0} value"
 
+msgid "File"
+msgstr "File"
+
+msgid "File is set. Upload up to 64 KiB to replace it."
+msgstr "File is set. Upload up to 64 KiB to replace it."
+
 msgid "HTTPS URL"
 msgstr "HTTPS URL"
 
 msgid "Initials"
 msgstr "Initials"
+
+msgid "Keep file"
+msgstr "Keep file"
 
 msgid "Keep secret"
 msgstr "Keep secret"
@@ -15472,6 +15554,13 @@ msgstr "SMTP-like service"
 msgid "Selected projects"
 msgstr "Selected projects"
 
+#. placeholder {0}: f.file.name
+msgid "Selected {0}. Up to 64 KiB."
+msgstr "Selected {0}. Up to 64 KiB."
+
+msgid "Service account file"
+msgstr "Service account file"
+
 msgid "Start with"
 msgstr "Start with"
 
@@ -15484,8 +15573,57 @@ msgstr "TCP port"
 msgid "Text"
 msgstr "Text"
 
+msgid "The selected file couldn’t be read. Choose it again."
+msgstr "The selected file couldn’t be read. Choose it again."
+
+msgid "Up to 64 KiB."
+msgstr "Up to 64 KiB."
+
+msgid "Upload the file again to save it under its new name. Up to 64 KiB."
+msgstr "Upload the file again to save it under its new name. Up to 64 KiB."
+
 msgid "Who may use it"
 msgstr "Who may use it"
+
+msgid "Add template"
+msgstr "Add template"
+
+msgid "Literal text is visible to every project that can link."
+msgstr "Literal text is visible to every project that can link."
+
+#. placeholder {0}: index + 1
+msgid "Remove template {0}"
+msgstr "Remove template {0}"
+
+msgid "Template preview"
+msgstr "Template preview"
+
+#. placeholder {0}: index + 1
+msgid "Template {0}"
+msgstr "Template {0}"
+
+#. placeholder {0}: index + 1
+msgid "Template {0} encoding"
+msgstr "Template {0} encoding"
+
+#. placeholder {0}: index + 1
+msgid "Template {0} environment name"
+msgstr "Template {0} environment name"
+
+msgid "Templates"
+msgstr "Templates"
+
+msgid "This template could be too large. Use fewer fields or save a template on the connection."
+msgstr "This template could be too large. Use fewer fields or save a template on the connection."
+
+msgid "URL part"
+msgstr "URL part"
+
+msgid "Use existing fields and pair the braces."
+msgstr "Use existing fields and pair the braces."
+
+msgid "Use {fieldExample} for a field and double braces for literal braces."
+msgstr "Use {fieldExample} for a field and double braces for literal braces."
 
 msgid "Fails from {server}"
 msgstr "Fails from {server}"
@@ -17610,9 +17748,6 @@ msgstr "Show all projects"
 msgid "Some Engine observations are unavailable"
 msgstr "Some Engine observations are unavailable"
 
-msgid "Templates"
-msgstr "Templates"
-
 msgid "Upload a file"
 msgstr "Upload a file"
 
@@ -19436,9 +19571,6 @@ msgstr "Extract"
 msgid "Extract {0}"
 msgstr "Extract {0}"
 
-msgid "File"
-msgstr "File"
-
 msgid "Full window"
 msgstr "Full window"
 
@@ -19928,9 +20060,6 @@ msgstr "Unpin folder"
 #. placeholder {0}: place.label
 msgid "Unpin {0}"
 msgstr "Unpin {0}"
-
-msgid "Upload"
-msgstr "Upload"
 
 msgid "Websites"
 msgstr "Websites"

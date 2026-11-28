@@ -399,7 +399,8 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	kept := &volume.Kept{Path: filepath.Join(dir.Agent(), "deleted-volumes.json")}
 	// What no container may mount, as this server has it: its data
 	// directory, Docker's, and where symlinks lead.
-	paths := &container.Paths{Client: client, DataDir: dir.Root, Files: filepath.Join(dir.Agent(), "files")}
+	secretFiles := container.NewSecretFiles(dir.Agent(), client)
+	paths := &container.Paths{Client: client, DataDir: dir.Root, Files: filepath.Join(dir.Agent(), "files"), SecretFiles: secretFiles.Dir}
 	proxy := &caddy.Container{Client: client, Dir: dir.Ingress(), Mirror: stdio.Getenv(envIngressImage)}
 	signIns := &signin.Keep{Dir: filepath.Join(dir.Agent(), "signin-keys")}
 	go serveSignIn(ctx, logger, dir, signIns)
@@ -416,8 +417,9 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	go keptImages.KeepPruned(ctx, logger)
 	mounted := &container.Files{Dir: paths.Files, Client: client}
 	go mounted.KeepPruned(ctx, logger)
+	go secretFiles.KeepPruned(ctx, logger)
 	runtime := &container.Docker{
-		Client: client, Deleted: kept, Logger: logger, Paths: paths, Folders: container.HostFolders{}, Files: mounted, Ingress: routes, Logs: archive, Devices: container.HostDevices,
+		Client: client, Deleted: kept, Logger: logger, Paths: paths, Folders: container.HostFolders{}, Files: mounted, SecretFiles: secretFiles, Ingress: routes, Logs: archive, Devices: container.HostDevices,
 		BeforeReplace: database.Reader{Client: client}.BeforeReplace, Room: dockerRoom(client), Kept: keptImages,
 		PullLogins:  &container.PullLogins{Path: filepath.Join(dir.Agent(), "pull-logins.json")},
 		RunStateDir: filepath.Join(dir.Agent(), "container-run-state"),

@@ -2253,6 +2253,8 @@ type Hello struct {
 	// The agent checks a connection from where an app is, in a container of its own
 	// binary (ADR 0099). Numbered in the block every kind holds, 370 to 379.
 	ProbesConnections bool `protobuf:"varint,371,opt,name=probes_connections,json=probesConnections,proto3" json:"probes_connections,omitempty"`
+	// The agent can bind a Custom connection's sealed file into an app.
+	MountsSecretFiles bool `protobuf:"varint,372,opt,name=mounts_secret_files,json=mountsSecretFiles,proto3" json:"mounts_secret_files,omitempty"`
 	// The agent reads the Cloudflare tunnels cloudflared runs on its server now, with
 	// each run's connector ID (ADR 0104). Numbered in the block ADR 0104 holds, 340 to
 	// 349.
@@ -2694,6 +2696,13 @@ func (x *Hello) GetUpgradesItself() bool {
 func (x *Hello) GetProbesConnections() bool {
 	if x != nil {
 		return x.ProbesConnections
+	}
+	return false
+}
+
+func (x *Hello) GetMountsSecretFiles() bool {
+	if x != nil {
+		return x.MountsSecretFiles
 	}
 	return false
 }
@@ -22316,7 +22325,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\xd6\x16\n" +
+	"\bDraining\"\x87\x17\n" +
 	"\x05Hello\x12\"\n" +
 	"\fsftp_backups\x18\x88\x04 \x01(\bR\vsftpBackups\x127\n" +
 	"\x17tests_sftp_destinations\x18\x89\x04 \x01(\bR\x15testsSftpDestinations\x12/\n" +
@@ -22371,7 +22380,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fvolume_moves\x18\xa9\x02 \x01(\bR\vvolumeMoves\x12.\n" +
 	"\x12loads_certificates\x18\xc1\x02 \x01(\bR\x11loadsCertificates\x12(\n" +
 	"\x0fupgrades_itself\x18\xde\x02 \x01(\bR\x0eupgradesItself\x12.\n" +
-	"\x12probes_connections\x18\xf3\x02 \x01(\bR\x11probesConnections\x12$\n" +
+	"\x12probes_connections\x18\xf3\x02 \x01(\bR\x11probesConnections\x12/\n" +
+	"\x13mounts_secret_files\x18\xf4\x02 \x01(\bR\x11mountsSecretFiles\x12$\n" +
 	"\rreads_tunnels\x18\xd4\x02 \x01(\bR\freadsTunnels\x12)\n" +
 	"\x10makes_app_owners\x18\x80\x03 \x01(\bR\x0emakesAppOwners\x12'\n" +
 	"\x0freads_app_ports\x18\x88\x03 \x01(\bR\rreadsAppPorts\x12W\n" +

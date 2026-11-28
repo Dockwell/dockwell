@@ -20,6 +20,7 @@ package binding
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -50,8 +51,8 @@ func Environment(ctx context.Context, svc *resourcev1.Service) (map[string]strin
 	}
 	values := resource.ValuesFrom(ctx)
 	for _, u := range uses {
-		if IsBuildUse(u.As) {
-			// A build's secret goes to its build alone, never into what runs.
+		if IsBuildUse(u.As) || IsFileUse(u.As) {
+			// Builds and file mounts read their own values.
 			continue
 		}
 		v, ok := values[u.As]
@@ -76,6 +77,10 @@ func Uses(svc *resourcev1.Service) []resource.Use {
 	}
 	add(variable.VariableKind, svc.GetVariables())
 	add(variable.SecretKind, svc.GetSecrets())
+	for _, mount := range SecretFileMounts(svc.GetApp()) {
+		as := FileUse(mount.GetTarget())
+		out = append(out, resource.Use{As: as, Kind: variable.SecretKind, Name: mount.GetSecretFile().GetSecret(), Revision: int(svc.GetRevisions()[as])})
+	}
 	for id, name := range svc.GetBuild().GetSecrets() {
 		if name == "" {
 			name = id
@@ -94,6 +99,26 @@ const BuildPrefix = "build:"
 
 // IsBuildUse reports the name of a use that is a build's secret.
 func IsBuildUse(as string) bool { return strings.HasPrefix(as, BuildPrefix) }
+
+// FileUse names a file delivery entry. Encoding the target keeps separators in
+// paths out of the label's grammar.
+func FileUse(target string) string {
+	return "file:" + base64.RawURLEncoding.EncodeToString([]byte(target))
+}
+
+// IsFileUse reports a value delivered as the contents of a mount.
+func IsFileUse(as string) bool { return strings.HasPrefix(as, "file:") }
+
+// SecretFileMounts returns an app's mounts that receive sealed values.
+func SecretFileMounts(app *resourcev1.Container) []*resourcev1.Mount {
+	var out []*resourcev1.Mount
+	for _, m := range app.GetMounts() {
+		if m.GetSecretFile() != nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 // BuildSecrets are the values of the secrets a service's build uses, by the ID a
 // Dockerfile names each by, from what the call brought. It fails, naming what is
@@ -143,7 +168,15 @@ func Label(svc *resourcev1.Service) string {
 // call that holds them.
 func App(svc *resourcev1.Service, env map[string]string) *resourcev1.Container {
 	app := proto.CloneOf(svc.GetApp())
-	app.Env = env
+	app.Env = maps.Clone(env)
+	for _, mount := range SecretFileMounts(app) {
+		if name := mount.GetSecretFile().GetEnvironmentName(); name != "" {
+			if app.Env == nil {
+				app.Env = map[string]string{}
+			}
+			app.Env[name] = mount.GetTarget()
+		}
+	}
 	if label := Label(svc); label != "" {
 		if app.Labels == nil {
 			app.Labels = map[string]string{}
@@ -283,6 +316,21 @@ func Restore(c *resourcev1.Container) (*resourcev1.Service, error) {
 		c.Labels = nil
 	}
 	for _, u := range uses {
+		if IsFileUse(u.As) {
+			for _, m := range SecretFileMounts(c) {
+				if FileUse(m.GetTarget()) == u.As && m.GetSecretFile().GetSecret() == u.Name {
+					if svc.Revisions == nil {
+						svc.Revisions = map[string]int64{}
+					}
+					svc.Revisions[u.As] = int64(u.Revision)
+					if name := m.GetSecretFile().GetEnvironmentName(); c.GetEnv()[name] == m.GetTarget() {
+						delete(c.Env, name)
+					}
+					break
+				}
+			}
+			continue
+		}
 		if id, ok := strings.CutPrefix(u.As, BuildPrefix); ok {
 			// What the build used never reached what runs, so the label alone says it.
 			if svc.Build == nil {

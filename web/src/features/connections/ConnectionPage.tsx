@@ -317,6 +317,12 @@ function CustomFields({ connection, admin }: { connection: ConnectionInfo; admin
                 ) : (
                   t`Secret is unset`
                 )
+              ) : field.type === ConnectionCustomType.FILE ? (
+                field.set ? (
+                  t`File is set`
+                ) : (
+                  t`File is unset`
+                )
               ) : admin && field.value ? (
                 <code>{field.value}</code>
               ) : (
@@ -736,7 +742,7 @@ function UsedBy({
   const sets = (u: ConnectionUse) => (
     <ul className="connection-sets">
       {(custom
-        ? Object.entries(u.customSets)
+        ? [...Object.entries(u.customSets), ...Object.entries(u.customFiles)]
         : Object.entries(u.sets).map(([n, part]) => [n, partWord[part] ?? ""] as const)
       )
         .sort(([a], [b]) => a.localeCompare(b))

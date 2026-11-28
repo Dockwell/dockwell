@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path"
+	"strings"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -28,6 +30,27 @@ func CustomValue(link, env string) string {
 	return fmt.Sprintf("%s%X", CustomValuePrefix, sum[:16])
 }
 
+// CustomDestination identifies a mapping by its app environment name or mount path.
+func CustomDestination(s *resourcev1.LinkSet) string {
+	if p := s.GetCustomFilePath(); p != "" {
+		return p
+	}
+	return s.GetCustomEnv()
+}
+
+// CustomSource describes the field or template a mapping uses.
+func CustomSource(s *resourcev1.LinkSet) string {
+	if s.GetCustomTemplate() != "" {
+		return s.GetCustomTemplate()
+	}
+	return s.GetCustomField()
+}
+
+// MatchesCustomRead verifies that a backing value reads exactly what its link sets.
+func MatchesCustomRead(s *resourcev1.LinkSet, ref *resourcev1.ConnectionRef) bool {
+	return ref != nil && s.GetCustomField() == ref.GetCustomField() && s.GetCustomTemplate() == ref.GetCustomTemplate() && s.GetCustomUrlParts() == ref.GetCustomUrlParts()
+}
+
 func validateToCustom(l *resourcev1.Link) error {
 	if err := resource.CheckLabel("app", l.GetCustomApp(), "site"); err != nil {
 		return err
@@ -38,23 +61,59 @@ func validateToCustom(l *resourcev1.Link) error {
 		return errors.New("a Custom link holds only its connection, app and field mappings")
 	}
 	sets := l.GetSets()
-	if len(sets) == 0 || len(sets) > connection.MaxCustomFields {
-		return fmt.Errorf("map 1 to %d fields from the Custom connection", connection.MaxCustomFields)
+	if len(sets) == 0 || len(sets) > 2*connection.MaxCustomFields {
+		return fmt.Errorf("map 1 to %d values from the Custom connection", 2*connection.MaxCustomFields)
 	}
 	names, fields := map[string]bool{}, map[string]bool{}
+	destinations := map[string]bool{}
+	var paths []string
 	linkName := CustomName(l.GetCustomApp(), l.GetConnection())
 	for _, s := range sets {
-		if err := variable.CheckName("environment variable", s.GetCustomEnv()); err != nil {
-			return err
+		to, field := CustomDestination(s), s.GetCustomField()
+		if destinations[to] {
+			return fmt.Errorf("map %s once", to)
 		}
-		if !connection.ValidCustomFieldName(s.GetCustomField()) || s.GetName() != CustomValue(linkName, s.GetCustomEnv()) ||
+		destinations[to] = true
+		if s.GetName() != CustomValue(linkName, to) ||
 			s.GetPart() != resourcev1.LinkPart_LINK_PART_UNSPECIFIED || s.GetTemplate() != "" || s.GetTlsOn() != "" || s.GetTlsOff() != "" {
-			return errors.New("map each Custom field directly to an environment variable")
+			return errors.New("use Add from a connection to map Custom fields")
 		}
-		if names[s.GetCustomEnv()] || fields[s.GetCustomField()] {
-			return fmt.Errorf("map %s and %s once each", s.GetCustomField(), s.GetCustomEnv())
+		env := s.GetCustomEnv()
+		switch {
+		case s.GetCustomFilePath() != "":
+			if !path.IsAbs(to) || path.Clean(to) != to || !s.GetCustomSecret() || s.GetCustomTemplate() != "" || env != "" {
+				return errors.New("map a file field to an absolute path in the app")
+			}
+			for _, other := range paths {
+				if strings.HasPrefix(to, other+"/") || strings.HasPrefix(other, to+"/") {
+					return fmt.Errorf("the secret file targets %s and %s overlap. Choose separate paths", to, other)
+				}
+			}
+			paths = append(paths, to)
+			env = s.GetCustomFileEnv()
+		case env == "" || s.GetCustomFileEnv() != "":
+			return errors.New("map the Custom value to an environment variable")
 		}
-		names[s.GetCustomEnv()], fields[s.GetCustomField()] = true, true
+		if env != "" {
+			if err := variable.CheckName("environment variable", env); err != nil {
+				return err
+			}
+			if names[env] {
+				return fmt.Errorf("map %s once", env)
+			}
+			names[env] = true
+		}
+		if s.GetCustomTemplate() == "" {
+			if s.GetCustomUrlParts() {
+				return errors.New("choose URL part encoding on a Custom template")
+			}
+			if !connection.ValidCustomFieldName(field) || fields[field] {
+				return fmt.Errorf("map each named field once. Check %s", field)
+			}
+			fields[field] = true
+		} else if field != "" {
+			return errors.New("a Custom mapping reads one field or a template")
+		}
 	}
 	return nil
 }

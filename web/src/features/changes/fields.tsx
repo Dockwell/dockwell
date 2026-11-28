@@ -477,9 +477,14 @@ export function useFieldRows(): FieldRows {
     ) => {
       const reads = (set: LinkSet, from?: LinkStorage): string => {
         const where = from ? from.connectionLabel || from.connection : "";
-        if (set.customField) {
+        if (set.customFilePath) {
           const field = set.customField;
-          return t`reads ${field}`;
+          const env = set.customFileEnv;
+          return env ? t`mounts ${field} read-only and sets ${env} to its path` : t`mounts ${field} read-only`;
+        }
+        if (set.customTemplate || set.customField) {
+          const field = set.customTemplate || set.customField;
+          return set.customUrlParts ? t`reads ${field} with URL part encoding` : t`reads ${field}`;
         }
         if (set.part === LinkPart.UNSPECIFIED) {
           return where
@@ -492,16 +497,28 @@ export function useFieldRows(): FieldRows {
       const out: PlanChange[] = [];
       for (const { was, now } of pairSets(setsBefore, sets)) {
         const path = `sets.${now?.name || was?.name}`;
-        const name = now?.customEnv || was?.customEnv || now?.name || was?.name || "";
+        const name =
+          now?.customFilePath ||
+          was?.customFilePath ||
+          now?.customEnv ||
+          was?.customEnv ||
+          now?.name ||
+          was?.name ||
+          "";
         if (now && !was) out.push({ path, label: name, to: reads(now, after) });
         else if (was && !now) out.push({ path, label: name, from: reads(was, before) });
         else if (
           now &&
           was &&
-          (now.name !== was.name || now.part !== was.part || now.customField !== was.customField)
+          (now.name !== was.name ||
+            now.part !== was.part ||
+            now.customField !== was.customField ||
+            now.customTemplate !== was.customTemplate ||
+            now.customUrlParts !== was.customUrlParts ||
+            now.customFileEnv !== was.customFileEnv)
         ) {
           const reading = reads(now, after);
-          const wasPart = was.customField || partOf(was.part);
+          const wasPart = was.customTemplate || was.customField || partOf(was.part);
           const wasName = was.name;
           // A part change reads as one (the slice 3 review, L1).
           const to =
@@ -529,9 +546,9 @@ export function useFieldRows(): FieldRows {
     /** What a value reads from a connection, as one row in place of its from.connection fields. */
     const readsRow = (after?: ConnectionRead, before?: ConnectionRead): PlanChange | undefined => {
       const words = (r: ConnectionRead, other?: ConnectionRead) => {
-        const what = r.customField || partOf(r.part);
+        const what = r.customTemplate || r.customField || partOf(r.part);
         const where = nameOf(r, other);
-        return t`${what} from ${where}`;
+        return r.customUrlParts ? t`${what} from ${where} with URL part encoding` : t`${what} from ${where}`;
       };
       if (!after && !before) return undefined;
       if (
@@ -540,6 +557,8 @@ export function useFieldRows(): FieldRows {
         after.connection === before.connection &&
         after.part === before.part &&
         after.customField === before.customField &&
+        after.customTemplate === before.customTemplate &&
+        after.customUrlParts === before.customUrlParts &&
         after.link === before.link
       ) {
         return undefined;
@@ -553,8 +572,10 @@ export function useFieldRows(): FieldRows {
         // Say what differs: the part, the connection, or both (the slice 3 review, L1).
         const was =
           after.connection === before.connection
-            ? before.customField || partOf(before.part)
-            : after.part === before.part && after.customField === before.customField
+            ? before.customTemplate || before.customField || partOf(before.part)
+            : after.part === before.part &&
+                after.customField === before.customField &&
+                after.customTemplate === before.customTemplate
               ? nameOf(before, after)
               : words(before, after);
         return { ...row, to: t`${now}, in place of ${was}`, tone: "change" };
@@ -761,7 +782,14 @@ export function useFieldRows(): FieldRows {
         if (custom) {
           const [, name = "", field] = custom;
           if (field === "name") continue;
-          const label = field === "type" ? t`${name} type` : field === "secret_value" ? t`${name} secret` : name;
+          const label =
+            field === "type"
+              ? t`${name} type`
+              : field === "secret_value"
+                ? t`${name} secret`
+                : field === "file_value"
+                  ? t`${name} file`
+                  : name;
           rows.push(plain(path, change, label, readers[path] ?? yesNo));
           continue;
         }
@@ -791,7 +819,7 @@ export function useFieldRows(): FieldRows {
 
 /** Where a route keeps what it has of its sign-in provider, which the control plane fills in. */
 const FILLED = "access.sign_in.filled.";
-const CUSTOM_FIELD = /^custom\.fields\[([A-Za-z][A-Za-z0-9_-]*)\]\.(name|type|value|secret_value)$/;
+const CUSTOM_FIELD = /^custom\.fields\[([A-Za-z][A-Za-z0-9_-]*)\]\.(name|type|value|secret_value|file_value)$/;
 
 /** The order a person reads a resource in: what puts it at risk, what it runs, how it is reached, what it keeps and knows. */
 function rank(row: PlanChange): number {

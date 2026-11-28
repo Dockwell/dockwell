@@ -28,19 +28,21 @@ type LinkStorage struct {
 // ConnectionRead is what a variable or a secret reads from a connection: the part,
 // through which link, from the connection by name and by what the panel calls it.
 type ConnectionRead struct {
-	Connection, Label, Link string
-	Part                    resourcev1.LinkPart
-	CustomField             string `json:",omitempty"`
+	Connection, Label, Link     string
+	Part                        resourcev1.LinkPart
+	CustomField, CustomTemplate string `json:",omitempty"`
+	CustomURLParts              bool   `json:",omitempty"`
 }
 
 // LinkSetWords is one of a link's sets, whole: the name, the part it reads, and a
 // URL's template and words for TLS.
 type LinkSetWords struct {
-	Name                    string
-	Part                    resourcev1.LinkPart
-	Template, TLSOn, TLSOff string `json:",omitempty"`
-	CustomField, CustomEnv  string `json:",omitempty"`
-	CustomSecret            bool   `json:",omitempty"`
+	Name                                                                  string
+	Part                                                                  resourcev1.LinkPart
+	Template, TLSOn, TLSOff                                               string `json:",omitempty"`
+	CustomField, CustomEnv, CustomTemplate, CustomFilePath, CustomFileEnv string `json:",omitempty"`
+	CustomSecret                                                          bool   `json:",omitempty"`
+	CustomURLParts                                                        bool   `json:",omitempty"`
 }
 
 // NeedStorage is where a catalog install's need comes from: a connection, with the
@@ -70,7 +72,7 @@ func (w *connectionWords) empty() bool {
 func setWords(l *resourcev1.Link) []LinkSetWords {
 	var out []LinkSetWords
 	for _, s := range l.GetSets() {
-		out = append(out, LinkSetWords{Name: s.GetName(), Part: s.GetPart(), Template: s.GetTemplate(), TLSOn: s.GetTlsOn(), TLSOff: s.GetTlsOff(), CustomField: s.GetCustomField(), CustomEnv: s.GetCustomEnv(), CustomSecret: s.GetCustomSecret()})
+		out = append(out, LinkSetWords{Name: s.GetName(), Part: s.GetPart(), Template: s.GetTemplate(), TLSOn: s.GetTlsOn(), TLSOff: s.GetTlsOff(), CustomField: s.GetCustomField(), CustomEnv: s.GetCustomEnv(), CustomSecret: s.GetCustomSecret(), CustomTemplate: s.GetCustomTemplate(), CustomFilePath: s.GetCustomFilePath(), CustomFileEnv: s.GetCustomFileEnv(), CustomURLParts: s.GetCustomUrlParts()})
 	}
 	return out
 }
@@ -134,7 +136,7 @@ func (e *Engine) linkStorages(ctx context.Context, items []item) (map[string]con
 						if err != nil {
 							return err
 						}
-						w.reads[side] = &ConnectionRead{Connection: c.GetName(), Label: named, Link: c.GetLink(), Part: c.GetPart(), CustomField: c.GetCustomField()}
+						w.reads[side] = &ConnectionRead{Connection: c.GetName(), Label: named, Link: c.GetLink(), Part: c.GetPart(), CustomField: c.GetCustomField(), CustomTemplate: c.GetCustomTemplate(), CustomURLParts: c.GetCustomUrlParts()}
 					}
 				}
 			}

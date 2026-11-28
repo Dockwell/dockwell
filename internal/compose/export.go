@@ -15,6 +15,7 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 
 	"go.yaml.in/yaml/v4"
+	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -211,7 +212,7 @@ func ExportWorkspace(project string, stack *Stack) (*Exported, error) {
 func export(project string, stack *Stack, comments bool) (*Exported, error) {
 	f := file{Name: project, Services: map[string]serviceEntry{}}
 	var omitted []string
-	volumesLeft, ownLabel, namesValues := false, false, false
+	volumesLeft, ownLabel, namesValues, filesLeft := false, false, false, false
 	for _, s := range stack.Services {
 		c := s.Spec.GetApp()
 		if c == nil {
@@ -248,6 +249,9 @@ func export(project string, stack *Stack, comments bool) (*Exported, error) {
 		named := binding.ReferencedNames(c)
 		namesValues = namesValues || len(named) > 0
 		for _, u := range binding.Uses(s.Spec) {
+			if binding.IsFileUse(u.As) {
+				continue
+			}
 			if entry.Environment == nil {
 				entry.Environment = map[string]*string{}
 			}
@@ -274,6 +278,11 @@ func export(project string, stack *Stack, comments bool) (*Exported, error) {
 			entry.Ports = append(entry.Ports, quoted(portString(p)))
 		}
 		for i, m := range c.GetMounts() {
+			if m.GetSecretFile() != nil {
+				filesLeft = true
+				omitted = append(omitted, s.Name+".mounts."+m.GetTarget())
+				continue
+			}
 			if fm := m.GetFile(); fm != nil {
 				name := s.Name + "-" + strconv.Itoa(i+1)
 				if f.Configs == nil {
@@ -438,9 +447,13 @@ func export(project string, stack *Stack, comments bool) (*Exported, error) {
 				names = map[string]string{}
 			}
 			for _, u := range binding.Uses(s.Spec) {
-				names[u.As] = ""
+				if !binding.IsFileUse(u.As) {
+					names[u.As] = ""
+				}
 			}
-			run := binding.App(s.Spec, names)
+			spec := proto.CloneOf(s.Spec)
+			spec.GetApp().Mounts = slices.DeleteFunc(spec.GetApp().Mounts, func(m *resourcev1.Mount) bool { return m.GetSecretFile() != nil })
+			run := binding.App(spec, names)
 			entry.Labels = maps.Clone(run.GetLabels())
 			if own := container.OwnLabels(run); len(own) > 0 {
 				if entry.Labels == nil {
@@ -521,6 +534,9 @@ func export(project string, stack *Stack, comments bool) (*Exported, error) {
 			buf.WriteString("# A ${NAME} in a command, an entrypoint or a health check is there on purpose too.\n" +
 				"# Dockwell keeps the value out of what it shows, and docker compose reads it from\n" +
 				"# your shell, or an .env file beside this one, so set it before docker compose up.\n")
+		}
+		if filesLeft {
+			buf.WriteString("# Secret file mounts are managed by Dockwell. Supply them separately when running outside Dockwell.\n")
 		}
 		if volumesLeft {
 			buf.WriteString("# A volume's driver options may hold secrets, so they are left out too. Docker\n" +

@@ -150,6 +150,25 @@ message ConnectCustomRequest {
   // The environment name for each named field. Omitted fields use their default,
   // a prefix from the connection's name followed by the field's name.
   map<string, string> fields = 5;
+  // File fields and their destinations. Omitted files use the default path.
+  map<string, CustomFileMapping> files = 6;
+  // When omitted, uses the connection's suggested templates.
+  CustomTemplates templates = 7;
+}
+
+// CustomFileMapping gives the destination of a read-only file in an app.
+message CustomFileMapping {
+  // Empty uses /run/secrets/<connection>/<field>.
+  string path = 1;
+  // When set, this environment variable receives the path.
+  string environment_name = 2;
+}
+
+// CustomTemplates maps environment names to fixed templates of connection fields.
+message CustomTemplates {
+  map<string, string> values = 1;
+  // Names of templates that encode each field as a URL part.
+  repeated string url_parts = 2;
 }
 
 // DisconnectCustomRequest names the app and connection whose mapping will be removed.
@@ -290,6 +309,10 @@ message ConnectionCustomInfo {
   bool has_check = 4;
   // Whether the connection already serves an app. No project or app is named.
   bool in_use = 5;
+  // Templates suggested for new mappings, visible to projects that can link.
+  map<string, string> templates = 6;
+  // Names of templates that encode each field as a URL part.
+  repeated string url_part_templates = 7;
 }
 
 // ConnectionCustomFieldInfo describes a named field and its default mapping.
@@ -298,7 +321,7 @@ message ConnectionCustomFieldInfo {
   dockwell.resource.v1alpha1.ConnectionCustomType type = 2;
   // For a plain field, visible to install administrators.
   string value = 3;
-  // Whether a secret field has a value.
+  // Whether a secret or file field has a value.
   bool set = 4;
   // Suggested environment name for this field.
   string default_env = 5;
@@ -318,8 +341,10 @@ message ConnectionUse {
   // The apps that read those names, by their services' IDs and names.
   repeated string app_ids = 7;
   repeated string apps = 8;
-  // Environment name to named field, for Custom connections.
+  // Environment name to named field or template, for Custom connections.
   map<string, string> custom_sets = 9;
+  // Mount path to named file field, for Custom connections.
+  map<string, string> custom_files = 10;
 }
 
 // CheckConnectionRequest is a connection to check, as typed, or a saved one again.

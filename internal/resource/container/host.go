@@ -691,6 +691,8 @@ type Paths struct {
 	// whose binds are Dockwell's own, made from a plan's spec, and never a path a
 	// person approved to lead somewhere (ADR 0085).
 	Files string
+	// SecretFiles is the private directory for sealed file mounts.
+	SecretFiles string
 }
 
 // LeadsAsMade checks where the server paths c mounts lead, before something starts
@@ -733,7 +735,8 @@ func (p *Paths) movedSince(ctx context.Context, c *docker.Container, planned map
 		source := m.Source
 		switch m.Type {
 		case "bind":
-			if p.Files != "" && path.Dir(path.Clean(source)) == path.Clean(p.Files) {
+			if dir := path.Dir(path.Clean(source)); p.Files != "" && dir == path.Clean(p.Files) ||
+				p.SecretFiles != "" && dir == path.Clean(p.SecretFiles) && !m.RW && c.Config.Labels[secretFileLabel] != "" {
 				continue
 			}
 		case "volume":

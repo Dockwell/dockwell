@@ -98,6 +98,7 @@ type Files struct {
 	// Client lists the containers on the server, whose mounts say which files are
 	// in use, for KeepPruned. Nil prunes nothing.
 	Client *docker.Client
+	secret bool
 }
 
 // fileName is the name a file is kept by: its mode and the hash of mode and content,
@@ -124,36 +125,44 @@ func (f *Files) Write(content string, mode uint32) (string, error) {
 		}
 		return p, nil
 	}
+	if err := f.write(p, []byte(content), mode); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+// write publishes a complete file before the Engine binds it.
+func (f *Files) write(p string, content []byte, mode uint32) error {
 	// Docker makes a folder where a bind's source is missing, which a file can't be
 	// renamed over: an empty one goes, so the file takes its name.
 	if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
 		if err := os.Remove(p); err != nil {
-			return "", fmt.Errorf("a folder holds the name of a file a container mounts, %s, and it isn't empty: %w. Remove it", p, err)
+			return fmt.Errorf("a folder holds the name of a file a container mounts, %s, and it isn't empty: %w. Remove it", p, err)
 		}
 	}
 	if err := os.MkdirAll(f.Dir, 0o700); err != nil {
-		return "", fmt.Errorf("can't make the folder the agent keeps files in: %w", err)
+		return fmt.Errorf("can't make the folder the agent keeps files in: %w", err)
 	}
 	tmp, err := os.CreateTemp(f.Dir, ".writing-*")
 	if err != nil {
-		return "", fmt.Errorf("can't write a file a container mounts: %w", err)
+		return fmt.Errorf("can't write a file a container mounts: %w", err)
 	}
 	defer os.Remove(tmp.Name()) // gone once renamed
-	if _, err := tmp.WriteString(content); err != nil {
+	if _, err := tmp.Write(content); err != nil {
 		tmp.Close() //nolint:gosec // it's removed
-		return "", fmt.Errorf("can't write a file a container mounts: %w", err)
+		return fmt.Errorf("can't write a file a container mounts: %w", err)
 	}
 	if err := tmp.Chmod(fs.FileMode(mode)); err != nil {
 		tmp.Close() //nolint:gosec // it's removed
-		return "", err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return err
 	}
 	if err := os.Rename(tmp.Name(), p); err != nil {
-		return "", fmt.Errorf("can't write a file a container mounts: %w", err)
+		return fmt.Errorf("can't write a file a container mounts: %w", err)
 	}
-	return p, nil
+	return nil
 }
 
 // Read reads back a file this keeps, by its path, as a mount says it, and false for
@@ -188,6 +197,15 @@ func (f *Files) Prune(ctx context.Context) error {
 	if f == nil || f.Client == nil || f.Dir == "" {
 		return nil
 	}
+	if f.secret {
+		err := openSecretFilesDir(f.Dir, false)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 	entries, err := os.ReadDir(f.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -195,37 +213,9 @@ func (f *Files) Prune(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	list, err := f.Client.ListContainers(ctx, nil)
+	used, err := f.used(ctx)
 	if err != nil {
 		return err
-	}
-	used := map[string]bool{}
-	mine := func(source string) {
-		if filepath.Dir(source) == filepath.Clean(f.Dir) {
-			used[filepath.Base(source)] = true
-		}
-	}
-	for i := range list {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		c, err := f.Client.InspectContainer(ctx, list[i].ID)
-		switch {
-		case docker.IsNotFound(err):
-			continue // gone since it was listed
-		case err != nil:
-			// What it mounts isn't known, so nothing is known to be unused.
-			return fmt.Errorf("can't read what container %s mounts, so no file is removed: %w", list[i].ID, err)
-		}
-		for _, b := range c.HostConfig.Binds {
-			source, _, _ := strings.Cut(b, ":")
-			mine(source)
-		}
-		for _, m := range c.HostConfig.Mounts {
-			if m.Type == "bind" {
-				mine(m.Source)
-			}
-		}
 	}
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
@@ -238,6 +228,43 @@ func (f *Files) Prune(ctx context.Context) error {
 		_ = os.Remove(filepath.Join(f.Dir, e.Name()))
 	}
 	return nil
+}
+
+// used reports what is still mounted, including by stopped containers.
+func (f *Files) used(ctx context.Context) (map[string]bool, error) {
+	list, err := f.Client.ListContainers(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	mine := func(source string) {
+		if filepath.Dir(source) == filepath.Clean(f.Dir) {
+			used[filepath.Base(source)] = true
+		}
+	}
+	for i := range list {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c, err := f.Client.InspectContainer(ctx, list[i].ID)
+		switch {
+		case docker.IsNotFound(err):
+			continue // gone since it was listed
+		case err != nil:
+			// What it mounts isn't known, so nothing is known to be unused.
+			return nil, fmt.Errorf("can't read what container %s mounts, so no file is removed: %w", list[i].ID, err)
+		}
+		for _, b := range c.HostConfig.Binds {
+			source, _, _ := strings.Cut(b, ":")
+			mine(source)
+		}
+		for _, m := range c.HostConfig.Mounts {
+			if m.Type == "bind" {
+				mine(m.Source)
+			}
+		}
+	}
+	return used, nil
 }
 
 // KeepPruned prunes the files nothing mounts every hour, until ctx is done.

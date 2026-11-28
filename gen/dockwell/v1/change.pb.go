@@ -11486,9 +11486,12 @@ type ConnectionRead struct {
 	// The link it reads through, by name.
 	Link string `protobuf:"bytes,4,opt,name=link,proto3" json:"link,omitempty"`
 	// The field it reads from a Custom connection.
-	CustomField   string `protobuf:"bytes,5,opt,name=custom_field,json=customField,proto3" json:"custom_field,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CustomField string `protobuf:"bytes,5,opt,name=custom_field,json=customField,proto3" json:"custom_field,omitempty"`
+	// The fixed template it reads from a Custom connection.
+	CustomTemplate string `protobuf:"bytes,6,opt,name=custom_template,json=customTemplate,proto3" json:"custom_template,omitempty"`
+	CustomUrlParts bool   `protobuf:"varint,7,opt,name=custom_url_parts,json=customUrlParts,proto3" json:"custom_url_parts,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ConnectionRead) Reset() {
@@ -11554,6 +11557,20 @@ func (x *ConnectionRead) GetCustomField() string {
 		return x.CustomField
 	}
 	return ""
+}
+
+func (x *ConnectionRead) GetCustomTemplate() string {
+	if x != nil {
+		return x.CustomTemplate
+	}
+	return ""
+}
+
+func (x *ConnectionRead) GetCustomUrlParts() bool {
+	if x != nil {
+		return x.CustomUrlParts
+	}
+	return false
 }
 
 // NeedStorage is where a catalog install's need comes from: a connection, with the
@@ -15982,7 +15999,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\vcarrier_nat\x18\a \x01(\bR\n" +
 	"carrierNat\x127\n" +
 	"\tread_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\breadTime\x12\x18\n" +
-	"\aproxied\x18\t \x01(\bR\aproxied\"\xcc\x01\n" +
+	"\aproxied\x18\t \x01(\bR\aproxied\"\x9f\x02\n" +
 	"\x0eConnectionRead\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\tR\n" +
@@ -15990,7 +16007,9 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x10connection_label\x18\x02 \x01(\tR\x0fconnectionLabel\x128\n" +
 	"\x04part\x18\x03 \x01(\x0e2$.dockwell.resource.v1alpha1.LinkPartR\x04part\x12\x12\n" +
 	"\x04link\x18\x04 \x01(\tR\x04link\x12!\n" +
-	"\fcustom_field\x18\x05 \x01(\tR\vcustomField\"g\n" +
+	"\fcustom_field\x18\x05 \x01(\tR\vcustomField\x12'\n" +
+	"\x0fcustom_template\x18\x06 \x01(\tR\x0ecustomTemplate\x12(\n" +
+	"\x10custom_url_parts\x18\a \x01(\bR\x0ecustomUrlParts\"g\n" +
 	"\vNeedStorage\x12\x12\n" +
 	"\x04need\x18\x01 \x01(\tR\x04need\x122\n" +
 	"\astorage\x18\x02 \x01(\v2\x18.dockwell.v1.LinkStorageR\astorage\x12\x10\n" +

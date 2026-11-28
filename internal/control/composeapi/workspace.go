@@ -211,6 +211,9 @@ func (b *workspaceBase) project(ref resource.Ref, spec proto.Message, stack *com
 			}
 			b.templateBindings[ref.Name] = refs
 		}
+		for _, mount := range binding.SecretFileMounts(s.GetApp()) {
+			keep("mounts."+mount.GetTarget(), true)
+		}
 		for _, name := range binding.ReferencedNames(s.GetApp()) {
 			b.vars[name] = ""
 		}

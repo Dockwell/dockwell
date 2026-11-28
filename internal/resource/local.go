@@ -168,6 +168,9 @@ func (e *ServerError) Error() string { return e.Server + ": " + e.Err.Error() }
 
 func (e *ServerError) Unwrap() error { return e.Err }
 
+// MaxSecretFileBytes bounds the binary payload delivered for one secret mount.
+const MaxSecretFileBytes = 64 << 10
+
 // Values finds what a desired spec's uses resolve to on one server: each
 // value by the name it is seen as. The control plane's keeper implements
 // it, and gives values only for a resource placed on that server. See
