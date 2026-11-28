@@ -496,6 +496,8 @@ message Hello {
   // take a call for a container as one for the server, so the control plane sends it
   // none.
   bool container_terminals = 52;
+  // Supports terminal participants and enforces terminal writer generations.
+  bool shares_terminals = 54;
   // True when the agent opens a database's interactive client inside its container
   // (OpenTerminalCall.database_console). Database tools use 470 to 479.
   bool database_console = 470;
@@ -930,6 +932,8 @@ message Call {
     AttachTerminalCall attach_terminal = 51;
     // Hang up a terminal's shell.
     CloseTerminalCall close_terminal = 52;
+    // Selects the terminal's sole writer, under a new generation.
+    SetTerminalWriterCall set_terminal_writer = 54;
     // Reads the scheduled tasks' runs since the last read (ADR 0053). Numbered in
     // the block scheduled tasks hold, as open work adds to this message.
     TaskRunsCall task_runs = 150;
@@ -1492,6 +1496,10 @@ message AttachTerminalCall {
   uint32 columns = 4;
   // Its height now. 0 leaves it.
   uint32 rows = 5;
+  // Identifies a grant for this terminal. Empty names the owner.
+  string participant = 6;
+  // A view-only participant cannot become the writer.
+  bool read_only = 7;
 }
 
 // AttachTerminalResult says why an attachment ended.
@@ -1501,6 +1509,18 @@ message AttachTerminalResult {
   // How the terminal ended, when it did.
   dockwell.v1.TerminalEnd end = 2;
 }
+
+// SetTerminalWriterCall changes the writer of a live terminal.
+message SetTerminalWriterCall {
+  string id = 1;
+  // Empty takes control back for the owner.
+  string participant = 2;
+  // Must be greater than the terminal's previous writer generation.
+  uint64 generation = 3;
+}
+
+// SetTerminalWriterResult acknowledges the selected writer generation.
+message SetTerminalWriterResult {}
 
 // CloseTerminalCall hangs up a terminal's shell.
 message CloseTerminalCall {
@@ -1569,6 +1589,15 @@ message TerminalRequest {
   uint64 input_offset = 4;
   // True when this answers a TerminalResponse, so input_offset is set.
   bool taken = 5;
+  // The write generation, echoed with the acknowledgement.
+  uint64 generation = 6;
+  // The input was refused because this attachment does not have control.
+  bool refused = 7;
+  // The actual PTY geometry, on attach and when it changes.
+  uint32 columns = 8;
+  uint32 rows = 9;
+  // The end follows the final output on this attachment's own stream.
+  dockwell.v1.TerminalEnd end = 10;
 }
 
 // TerminalResponse is one message of Terminal from the control plane.
@@ -1581,6 +1610,8 @@ message TerminalResponse {
   uint32 columns = 3;
   // Its height. 0 leaves it.
   uint32 rows = 4;
+  // The writer generation when the client submitted these bytes or this resize.
+  uint64 generation = 5;
 }
 
 // RememberCall gives an agent what one resource on its server should be, from
@@ -2884,6 +2915,7 @@ message CallResult {
     AttachTerminalResult attach_terminal = 51;
     // How the terminal ended.
     CloseTerminalResult close_terminal = 52;
+    SetTerminalWriterResult set_terminal_writer = 54;
     // What task_runs read. Numbered in the block scheduled tasks hold.
     TaskRunsResult task_runs = 150;
     // The run run_task started.

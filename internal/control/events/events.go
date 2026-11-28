@@ -120,7 +120,7 @@ var (
 		reconciled.ActionMade, reconciled.ActionStarted, reconciled.ActionPaused, reconciled.ActionWaiting, reconciled.ActionDropped,
 	},
 		// Who had a root shell on a server, and when (ADR 0037).
-		terminals.Actions, fileWrites, jailActions)
+		terminals.Actions, terminals.ShareActions, fileWrites, jailActions)
 	healthActions = []string{health.Action, publish.ActionGone, publish.ActionReplaced, publish.ActionKept}
 	// What a change wrote at Cloudflare is on its record, beside its steps (ADR 0104),
 	// and a CI status delivery failure is on the timeline alongside it (ADR 0111).
@@ -755,7 +755,7 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		Actor: look.Actor(a.Actor), Surface: changes.Surfaces[a.Surface],
 	}
 	if strings.HasPrefix(a.Action, "server.") || strings.HasPrefix(a.Action, "process.") || a.Action == fileSave || a.Action == fileSaveWayBackIn || a.Action == fileSaveFailed || a.Action == fileSaveUnknown || a.Action == fileSaveUnconfirmed ||
-		slices.Contains(terminals.Actions, a.Action) || slices.Contains(fileWrites, a.Action) || slices.Contains(jailActions, a.Action) {
+		slices.Contains(terminals.Actions, a.Action) || slices.Contains(terminals.ShareActions, a.Action) || slices.Contains(fileWrites, a.Action) || slices.Contains(jailActions, a.Action) {
 		e.Kind = dockwellv1.EventKind_EVENT_KIND_SERVER
 	}
 	if a.Action == firewall.EventFail2banUnconfirmed {
@@ -768,6 +768,14 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		// writes holds nothing typed or printed.
 		if told, ok := terminals.ReadTold(a.Detail); ok {
 			e.Terminal = told.Proto()
+		}
+	}
+	if slices.Contains(terminals.ShareActions, a.Action) {
+		e.Terminal = &dockwellv1.EventTerminal{Id: a.Subject}
+		var detail terminals.ShareEvent
+		if err := json.Unmarshal([]byte(a.Detail), &detail); err == nil {
+			e.Terminal.Participant = look.Actor("user:" + detail.UserID)
+			e.Terminal.ShareMode, e.Terminal.ShareReason = detail.Mode, detail.Reason
 		}
 	}
 	if a.Action == health.Action {

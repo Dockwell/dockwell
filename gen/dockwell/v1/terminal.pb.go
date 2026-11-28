@@ -162,6 +162,117 @@ func (TerminalCursorStyle) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{1}
 }
 
+// TerminalShareMode says how a member can participate in a live terminal.
+type TerminalShareMode int32
+
+const (
+	TerminalShareMode_TERMINAL_SHARE_MODE_UNSPECIFIED TerminalShareMode = 0
+	// Can see the terminal's output and scrollback.
+	TerminalShareMode_TERMINAL_SHARE_MODE_VIEW TerminalShareMode = 1
+	// Can also request control of the terminal.
+	TerminalShareMode_TERMINAL_SHARE_MODE_JOIN TerminalShareMode = 2
+)
+
+// Enum value maps for TerminalShareMode.
+var (
+	TerminalShareMode_name = map[int32]string{
+		0: "TERMINAL_SHARE_MODE_UNSPECIFIED",
+		1: "TERMINAL_SHARE_MODE_VIEW",
+		2: "TERMINAL_SHARE_MODE_JOIN",
+	}
+	TerminalShareMode_value = map[string]int32{
+		"TERMINAL_SHARE_MODE_UNSPECIFIED": 0,
+		"TERMINAL_SHARE_MODE_VIEW":        1,
+		"TERMINAL_SHARE_MODE_JOIN":        2,
+	}
+)
+
+func (x TerminalShareMode) Enum() *TerminalShareMode {
+	p := new(TerminalShareMode)
+	*p = x
+	return p
+}
+
+func (x TerminalShareMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TerminalShareMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_terminal_proto_enumTypes[2].Descriptor()
+}
+
+func (TerminalShareMode) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_terminal_proto_enumTypes[2]
+}
+
+func (x TerminalShareMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TerminalShareMode.Descriptor instead.
+func (TerminalShareMode) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{2}
+}
+
+// TerminalControlAction distinguishes a participant's request from the owner's choice.
+type TerminalControlAction int32
+
+const (
+	TerminalControlAction_TERMINAL_CONTROL_ACTION_UNSPECIFIED     TerminalControlAction = 0
+	TerminalControlAction_TERMINAL_CONTROL_ACTION_REQUEST         TerminalControlAction = 1
+	TerminalControlAction_TERMINAL_CONTROL_ACTION_HAND_OFF        TerminalControlAction = 2
+	TerminalControlAction_TERMINAL_CONTROL_ACTION_TAKE_BACK       TerminalControlAction = 3
+	TerminalControlAction_TERMINAL_CONTROL_ACTION_CANCEL_REQUEST  TerminalControlAction = 4
+	TerminalControlAction_TERMINAL_CONTROL_ACTION_DECLINE_REQUEST TerminalControlAction = 5
+)
+
+// Enum value maps for TerminalControlAction.
+var (
+	TerminalControlAction_name = map[int32]string{
+		0: "TERMINAL_CONTROL_ACTION_UNSPECIFIED",
+		1: "TERMINAL_CONTROL_ACTION_REQUEST",
+		2: "TERMINAL_CONTROL_ACTION_HAND_OFF",
+		3: "TERMINAL_CONTROL_ACTION_TAKE_BACK",
+		4: "TERMINAL_CONTROL_ACTION_CANCEL_REQUEST",
+		5: "TERMINAL_CONTROL_ACTION_DECLINE_REQUEST",
+	}
+	TerminalControlAction_value = map[string]int32{
+		"TERMINAL_CONTROL_ACTION_UNSPECIFIED":     0,
+		"TERMINAL_CONTROL_ACTION_REQUEST":         1,
+		"TERMINAL_CONTROL_ACTION_HAND_OFF":        2,
+		"TERMINAL_CONTROL_ACTION_TAKE_BACK":       3,
+		"TERMINAL_CONTROL_ACTION_CANCEL_REQUEST":  4,
+		"TERMINAL_CONTROL_ACTION_DECLINE_REQUEST": 5,
+	}
+)
+
+func (x TerminalControlAction) Enum() *TerminalControlAction {
+	p := new(TerminalControlAction)
+	*p = x
+	return p
+}
+
+func (x TerminalControlAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TerminalControlAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_terminal_proto_enumTypes[3].Descriptor()
+}
+
+func (TerminalControlAction) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_terminal_proto_enumTypes[3]
+}
+
+func (x TerminalControlAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TerminalControlAction.Descriptor instead.
+func (TerminalControlAction) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{3}
+}
+
 // Terminal is a shell on a server.
 type Terminal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -178,7 +289,11 @@ type Terminal struct {
 	// Its height, in lines.
 	Rows uint32 `protobuf:"varint,6,opt,name=rows,proto3" json:"rows,omitempty"`
 	// The container it runs in, by name, for a shell in a container.
-	Container     string `protobuf:"bytes,7,opt,name=container,proto3" json:"container,omitempty"`
+	Container string `protobuf:"bytes,7,opt,name=container,proto3" json:"container,omitempty"`
+	// The recipient's access. Unspecified for a terminal they opened.
+	ShareMode TerminalShareMode `protobuf:"varint,8,opt,name=share_mode,json=shareMode,proto3,enum=dockwell.v1.TerminalShareMode" json:"share_mode,omitempty"`
+	// Pending or accepted shares, visible only to the terminal owner.
+	Shares        []*TerminalShare `protobuf:"bytes,9,rep,name=shares,proto3" json:"shares,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -260,6 +375,20 @@ func (x *Terminal) GetContainer() string {
 		return x.Container
 	}
 	return ""
+}
+
+func (x *Terminal) GetShareMode() TerminalShareMode {
+	if x != nil {
+		return x.ShareMode
+	}
+	return TerminalShareMode_TERMINAL_SHARE_MODE_UNSPECIFIED
+}
+
+func (x *Terminal) GetShares() []*TerminalShare {
+	if x != nil {
+		return x.Shares
+	}
+	return nil
 }
 
 // OpenTerminalRequest names a server.
@@ -491,8 +620,10 @@ func (x *ListTerminalsRequest) GetServerId() string {
 
 // ListTerminalsResponse is your open terminals there.
 type ListTerminalsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Terminals     []*Terminal            `protobuf:"bytes,1,rep,name=terminals,proto3" json:"terminals,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Terminals []*Terminal            `protobuf:"bytes,1,rep,name=terminals,proto3" json:"terminals,omitempty"`
+	// Unaccepted invitations for the signed-in member on this server.
+	Invitations   []*TerminalInvitation `protobuf:"bytes,2,rep,name=invitations,proto3" json:"invitations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -530,6 +661,13 @@ func (*ListTerminalsResponse) Descriptor() ([]byte, []int) {
 func (x *ListTerminalsResponse) GetTerminals() []*Terminal {
 	if x != nil {
 		return x.Terminals
+	}
+	return nil
+}
+
+func (x *ListTerminalsResponse) GetInvitations() []*TerminalInvitation {
+	if x != nil {
+		return x.Invitations
 	}
 	return nil
 }
@@ -629,7 +767,13 @@ type AttachTerminalResponse struct {
 	// attachment. The terminal goes on.
 	Moved bool `protobuf:"varint,6,opt,name=moved,proto3" json:"moved,omitempty"`
 	// How the terminal ended, on the last message. It ended for good.
-	End           *TerminalEnd `protobuf:"bytes,7,opt,name=end,proto3" json:"end,omitempty"`
+	End *TerminalEnd `protobuf:"bytes,7,opt,name=end,proto3" json:"end,omitempty"`
+	// The first message carries the attachment's permissions; later updates
+	// carry a new value when control changes.
+	Control *TerminalControl `protobuf:"bytes,8,opt,name=control,proto3" json:"control,omitempty"`
+	// The live PTY's width and height. Sent before output using the new size.
+	Columns       uint32 `protobuf:"varint,9,opt,name=columns,proto3" json:"columns,omitempty"`
+	Rows          uint32 `protobuf:"varint,10,opt,name=rows,proto3" json:"rows,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -711,6 +855,27 @@ func (x *AttachTerminalResponse) GetEnd() *TerminalEnd {
 		return x.End
 	}
 	return nil
+}
+
+func (x *AttachTerminalResponse) GetControl() *TerminalControl {
+	if x != nil {
+		return x.Control
+	}
+	return nil
+}
+
+func (x *AttachTerminalResponse) GetColumns() uint32 {
+	if x != nil {
+		return x.Columns
+	}
+	return 0
+}
+
+func (x *AttachTerminalResponse) GetRows() uint32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
 }
 
 // TerminalEnd says how a terminal ended.
@@ -798,7 +963,11 @@ type WriteTerminalRequest struct {
 	// The terminal's width, to change it. 0 leaves it.
 	Columns uint32 `protobuf:"varint,4,opt,name=columns,proto3" json:"columns,omitempty"`
 	// Its height, to change it. 0 leaves it.
-	Rows          uint32 `protobuf:"varint,5,opt,name=rows,proto3" json:"rows,omitempty"`
+	Rows uint32 `protobuf:"varint,5,opt,name=rows,proto3" json:"rows,omitempty"`
+	// The attachment ID from AttachTerminal. Required for shared terminals.
+	AttachmentId string `protobuf:"bytes,6,opt,name=attachment_id,json=attachmentId,proto3" json:"attachment_id,omitempty"`
+	// The control generation that authorized these bytes or this resize.
+	Generation    uint64 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -864,6 +1033,20 @@ func (x *WriteTerminalRequest) GetColumns() uint32 {
 func (x *WriteTerminalRequest) GetRows() uint32 {
 	if x != nil {
 		return x.Rows
+	}
+	return 0
+}
+
+func (x *WriteTerminalRequest) GetAttachmentId() string {
+	if x != nil {
+		return x.AttachmentId
+	}
+	return ""
+}
+
+func (x *WriteTerminalRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
 	}
 	return 0
 }
@@ -2005,11 +2188,792 @@ func (x *ImportSavedCommandsResponse) GetImported() uint32 {
 	return 0
 }
 
+// TerminalShare is what the owner sees of a member's access.
+type TerminalShare struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	UserId string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Name   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Mode   TerminalShareMode      `protobuf:"varint,3,opt,name=mode,proto3,enum=dockwell.v1.TerminalShareMode" json:"mode,omitempty"`
+	// When an unaccepted invitation expires. Absent once accepted.
+	ExpireTime        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	RequestingControl bool                   `protobuf:"varint,5,opt,name=requesting_control,json=requestingControl,proto3" json:"requesting_control,omitempty"`
+	HasControl        bool                   `protobuf:"varint,6,opt,name=has_control,json=hasControl,proto3" json:"has_control,omitempty"`
+	// Whether this member has a live attachment.
+	Connected     bool `protobuf:"varint,7,opt,name=connected,proto3" json:"connected,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalShare) Reset() {
+	*x = TerminalShare{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalShare) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalShare) ProtoMessage() {}
+
+func (x *TerminalShare) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalShare.ProtoReflect.Descriptor instead.
+func (*TerminalShare) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *TerminalShare) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *TerminalShare) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *TerminalShare) GetMode() TerminalShareMode {
+	if x != nil {
+		return x.Mode
+	}
+	return TerminalShareMode_TERMINAL_SHARE_MODE_UNSPECIFIED
+}
+
+func (x *TerminalShare) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *TerminalShare) GetRequestingControl() bool {
+	if x != nil {
+		return x.RequestingControl
+	}
+	return false
+}
+
+func (x *TerminalShare) GetHasControl() bool {
+	if x != nil {
+		return x.HasControl
+	}
+	return false
+}
+
+func (x *TerminalShare) GetConnected() bool {
+	if x != nil {
+		return x.Connected
+	}
+	return false
+}
+
+// TerminalInvitation is what the recipient sees before opening the terminal.
+type TerminalInvitation struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Title      string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	OwnerName  string                 `protobuf:"bytes,3,opt,name=owner_name,json=ownerName,proto3" json:"owner_name,omitempty"`
+	Mode       TerminalShareMode      `protobuf:"varint,4,opt,name=mode,proto3,enum=dockwell.v1.TerminalShareMode" json:"mode,omitempty"`
+	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	// Names this invitation, so accepting an older notice can't accept its replacement.
+	InvitationId string `protobuf:"bytes,6,opt,name=invitation_id,json=invitationId,proto3" json:"invitation_id,omitempty"`
+	// The server whose Terminal page opens this session.
+	ServerId      string `protobuf:"bytes,7,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalInvitation) Reset() {
+	*x = TerminalInvitation{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalInvitation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalInvitation) ProtoMessage() {}
+
+func (x *TerminalInvitation) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalInvitation.ProtoReflect.Descriptor instead.
+func (*TerminalInvitation) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *TerminalInvitation) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *TerminalInvitation) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *TerminalInvitation) GetOwnerName() string {
+	if x != nil {
+		return x.OwnerName
+	}
+	return ""
+}
+
+func (x *TerminalInvitation) GetMode() TerminalShareMode {
+	if x != nil {
+		return x.Mode
+	}
+	return TerminalShareMode_TERMINAL_SHARE_MODE_UNSPECIFIED
+}
+
+func (x *TerminalInvitation) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *TerminalInvitation) GetInvitationId() string {
+	if x != nil {
+		return x.InvitationId
+	}
+	return ""
+}
+
+func (x *TerminalInvitation) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+// TerminalControl describes the caller's particular attachment and write permission.
+type TerminalControl struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	AttachmentId string                 `protobuf:"bytes,1,opt,name=attachment_id,json=attachmentId,proto3" json:"attachment_id,omitempty"`
+	CanWrite     bool                   `protobuf:"varint,2,opt,name=can_write,json=canWrite,proto3" json:"can_write,omitempty"`
+	// Changes when the terminal's writer changes, starting at zero.
+	Generation uint64 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
+	// Whether this participant has requested control.
+	Requesting bool `protobuf:"varint,4,opt,name=requesting,proto3" json:"requesting,omitempty"`
+	// True while a writer change may make this generation's writes fail.
+	ChangePending bool `protobuf:"varint,5,opt,name=change_pending,json=changePending,proto3" json:"change_pending,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalControl) Reset() {
+	*x = TerminalControl{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalControl) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalControl) ProtoMessage() {}
+
+func (x *TerminalControl) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalControl.ProtoReflect.Descriptor instead.
+func (*TerminalControl) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *TerminalControl) GetAttachmentId() string {
+	if x != nil {
+		return x.AttachmentId
+	}
+	return ""
+}
+
+func (x *TerminalControl) GetCanWrite() bool {
+	if x != nil {
+		return x.CanWrite
+	}
+	return false
+}
+
+func (x *TerminalControl) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *TerminalControl) GetRequesting() bool {
+	if x != nil {
+		return x.Requesting
+	}
+	return false
+}
+
+func (x *TerminalControl) GetChangePending() bool {
+	if x != nil {
+		return x.ChangePending
+	}
+	return false
+}
+
+// InviteTerminalRequest names the terminal, member and the access to offer.
+type InviteTerminalRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	UserId     string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Mode       TerminalShareMode      `protobuf:"varint,3,opt,name=mode,proto3,enum=dockwell.v1.TerminalShareMode" json:"mode,omitempty"`
+	// Join takes a fresh step-up proof bound to "terminal_id:user_id".
+	Proof         string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InviteTerminalRequest) Reset() {
+	*x = InviteTerminalRequest{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InviteTerminalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InviteTerminalRequest) ProtoMessage() {}
+
+func (x *InviteTerminalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InviteTerminalRequest.ProtoReflect.Descriptor instead.
+func (*InviteTerminalRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *InviteTerminalRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *InviteTerminalRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *InviteTerminalRequest) GetMode() TerminalShareMode {
+	if x != nil {
+		return x.Mode
+	}
+	return TerminalShareMode_TERMINAL_SHARE_MODE_UNSPECIFIED
+}
+
+func (x *InviteTerminalRequest) GetProof() string {
+	if x != nil {
+		return x.Proof
+	}
+	return ""
+}
+
+// InviteTerminalResponse acknowledges the new invitation.
+type InviteTerminalResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InviteTerminalResponse) Reset() {
+	*x = InviteTerminalResponse{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InviteTerminalResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InviteTerminalResponse) ProtoMessage() {}
+
+func (x *InviteTerminalResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InviteTerminalResponse.ProtoReflect.Descriptor instead.
+func (*InviteTerminalResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{33}
+}
+
+// AcceptTerminalRequest identifies an unexpired invitation for this member.
+type AcceptTerminalRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId   string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	InvitationId string                 `protobuf:"bytes,2,opt,name=invitation_id,json=invitationId,proto3" json:"invitation_id,omitempty"`
+	// A fresh passkey proof for a join invite, bound to "terminal_id:invitation_id".
+	Proof         string `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcceptTerminalRequest) Reset() {
+	*x = AcceptTerminalRequest{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcceptTerminalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcceptTerminalRequest) ProtoMessage() {}
+
+func (x *AcceptTerminalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcceptTerminalRequest.ProtoReflect.Descriptor instead.
+func (*AcceptTerminalRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *AcceptTerminalRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *AcceptTerminalRequest) GetInvitationId() string {
+	if x != nil {
+		return x.InvitationId
+	}
+	return ""
+}
+
+func (x *AcceptTerminalRequest) GetProof() string {
+	if x != nil {
+		return x.Proof
+	}
+	return ""
+}
+
+// AcceptTerminalResponse returns the terminal the recipient can now attach to.
+type AcceptTerminalResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Terminal      *Terminal              `protobuf:"bytes,1,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcceptTerminalResponse) Reset() {
+	*x = AcceptTerminalResponse{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcceptTerminalResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcceptTerminalResponse) ProtoMessage() {}
+
+func (x *AcceptTerminalResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcceptTerminalResponse.ProtoReflect.Descriptor instead.
+func (*AcceptTerminalResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *AcceptTerminalResponse) GetTerminal() *Terminal {
+	if x != nil {
+		return x.Terminal
+	}
+	return nil
+}
+
+// UpdateTerminalControlRequest names the terminal and how its control should change.
+type UpdateTerminalControlRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Action     TerminalControlAction  `protobuf:"varint,2,opt,name=action,proto3,enum=dockwell.v1.TerminalControlAction" json:"action,omitempty"`
+	// The requesting participant, when handing off control.
+	UserId        string `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateTerminalControlRequest) Reset() {
+	*x = UpdateTerminalControlRequest{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateTerminalControlRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateTerminalControlRequest) ProtoMessage() {}
+
+func (x *UpdateTerminalControlRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateTerminalControlRequest.ProtoReflect.Descriptor instead.
+func (*UpdateTerminalControlRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *UpdateTerminalControlRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *UpdateTerminalControlRequest) GetAction() TerminalControlAction {
+	if x != nil {
+		return x.Action
+	}
+	return TerminalControlAction_TERMINAL_CONTROL_ACTION_UNSPECIFIED
+}
+
+func (x *UpdateTerminalControlRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+// UpdateTerminalControlResponse acknowledges the request or change.
+type UpdateTerminalControlResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateTerminalControlResponse) Reset() {
+	*x = UpdateTerminalControlResponse{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateTerminalControlResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateTerminalControlResponse) ProtoMessage() {}
+
+func (x *UpdateTerminalControlResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateTerminalControlResponse.ProtoReflect.Descriptor instead.
+func (*UpdateTerminalControlResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{37}
+}
+
+// RevokeTerminalShareRequest names the terminal and the member whose access is ending.
+type RevokeTerminalShareRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	UserId     string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// Required to decline an invitation. A stale notice can't decline its replacement.
+	InvitationId  string `protobuf:"bytes,3,opt,name=invitation_id,json=invitationId,proto3" json:"invitation_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeTerminalShareRequest) Reset() {
+	*x = RevokeTerminalShareRequest{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeTerminalShareRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeTerminalShareRequest) ProtoMessage() {}
+
+func (x *RevokeTerminalShareRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeTerminalShareRequest.ProtoReflect.Descriptor instead.
+func (*RevokeTerminalShareRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *RevokeTerminalShareRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *RevokeTerminalShareRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *RevokeTerminalShareRequest) GetInvitationId() string {
+	if x != nil {
+		return x.InvitationId
+	}
+	return ""
+}
+
+// RevokeTerminalShareResponse acknowledges the revoked share.
+type RevokeTerminalShareResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeTerminalShareResponse) Reset() {
+	*x = RevokeTerminalShareResponse{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeTerminalShareResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeTerminalShareResponse) ProtoMessage() {}
+
+func (x *RevokeTerminalShareResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeTerminalShareResponse.ProtoReflect.Descriptor instead.
+func (*RevokeTerminalShareResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{39}
+}
+
+// WatchTerminalSharingRequest subscribes to sharing across the install.
+type WatchTerminalSharingRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Return one snapshot, for transports with few simultaneous connections.
+	SnapshotOnly  bool `protobuf:"varint,1,opt,name=snapshot_only,json=snapshotOnly,proto3" json:"snapshot_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchTerminalSharingRequest) Reset() {
+	*x = WatchTerminalSharingRequest{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchTerminalSharingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchTerminalSharingRequest) ProtoMessage() {}
+
+func (x *WatchTerminalSharingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchTerminalSharingRequest.ProtoReflect.Descriptor instead.
+func (*WatchTerminalSharingRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *WatchTerminalSharingRequest) GetSnapshotOnly() bool {
+	if x != nil {
+		return x.SnapshotOnly
+	}
+	return false
+}
+
+// WatchTerminalSharingResponse is the complete snapshot of the caller's shares.
+type WatchTerminalSharingResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Invitations   []*TerminalInvitation  `protobuf:"bytes,1,rep,name=invitations,proto3" json:"invitations,omitempty"`
+	Terminals     []*Terminal            `protobuf:"bytes,2,rep,name=terminals,proto3" json:"terminals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchTerminalSharingResponse) Reset() {
+	*x = WatchTerminalSharingResponse{}
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchTerminalSharingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchTerminalSharingResponse) ProtoMessage() {}
+
+func (x *WatchTerminalSharingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_terminal_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchTerminalSharingResponse.ProtoReflect.Descriptor instead.
+func (*WatchTerminalSharingResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_terminal_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *WatchTerminalSharingResponse) GetInvitations() []*TerminalInvitation {
+	if x != nil {
+		return x.Invitations
+	}
+	return nil
+}
+
+func (x *WatchTerminalSharingResponse) GetTerminals() []*Terminal {
+	if x != nil {
+		return x.Terminals
+	}
+	return nil
+}
+
 var File_dockwell_v1_terminal_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_terminal_proto_rawDesc = "" +
 	"\n" +
-	"\x1adockwell/v1/terminal.proto\x12\vdockwell.v1\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd2\x01\n" +
+	"\x1adockwell/v1/terminal.proto\x12\vdockwell.v1\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc5\x02\n" +
 	"\bTerminal\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x14\n" +
@@ -2017,7 +2981,10 @@ const file_dockwell_v1_terminal_proto_rawDesc = "" +
 	"\topen_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bopenTime\x12\x18\n" +
 	"\acolumns\x18\x05 \x01(\rR\acolumns\x12\x12\n" +
 	"\x04rows\x18\x06 \x01(\rR\x04rows\x12\x1c\n" +
-	"\tcontainer\x18\a \x01(\tR\tcontainer\"\xd4\x02\n" +
+	"\tcontainer\x18\a \x01(\tR\tcontainer\x12=\n" +
+	"\n" +
+	"share_mode\x18\b \x01(\x0e2\x1e.dockwell.v1.TerminalShareModeR\tshareMode\x122\n" +
+	"\x06shares\x18\t \x03(\v2\x1a.dockwell.v1.TerminalShareR\x06shares\"\xd4\x02\n" +
 	"\x13OpenTerminalRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
 	"\acolumns\x18\x02 \x01(\rR\acolumns\x12\x12\n" +
@@ -2032,15 +2999,16 @@ const file_dockwell_v1_terminal_proto_rawDesc = "" +
 	"\x14OpenTerminalResponse\x121\n" +
 	"\bterminal\x18\x01 \x01(\v2\x15.dockwell.v1.TerminalR\bterminal\"3\n" +
 	"\x14ListTerminalsRequest\x12\x1b\n" +
-	"\tserver_id\x18\x01 \x01(\tR\bserverId\"L\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\x8f\x01\n" +
 	"\x15ListTerminalsResponse\x123\n" +
-	"\tterminals\x18\x01 \x03(\v2\x15.dockwell.v1.TerminalR\tterminals\"~\n" +
+	"\tterminals\x18\x01 \x03(\v2\x15.dockwell.v1.TerminalR\tterminals\x12A\n" +
+	"\vinvitations\x18\x02 \x03(\v2\x1f.dockwell.v1.TerminalInvitationR\vinvitations\"~\n" +
 	"\x15AttachTerminalRequest\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x18\n" +
 	"\acolumns\x18\x03 \x01(\rR\acolumns\x12\x12\n" +
-	"\x04rows\x18\x04 \x01(\rR\x04rows\"\xe3\x01\n" +
+	"\x04rows\x18\x04 \x01(\rR\x04rows\"\xc9\x02\n" +
 	"\x16AttachTerminalResponse\x12\x16\n" +
 	"\x06offset\x18\x01 \x01(\x04R\x06offset\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12!\n" +
@@ -2048,19 +3016,27 @@ const file_dockwell_v1_terminal_proto_rawDesc = "" +
 	"\battached\x18\x04 \x01(\bR\battached\x12\x1c\n" +
 	"\theartbeat\x18\x05 \x01(\bR\theartbeat\x12\x14\n" +
 	"\x05moved\x18\x06 \x01(\bR\x05moved\x12*\n" +
-	"\x03end\x18\a \x01(\v2\x18.dockwell.v1.TerminalEndR\x03end\"\xac\x01\n" +
+	"\x03end\x18\a \x01(\v2\x18.dockwell.v1.TerminalEndR\x03end\x126\n" +
+	"\acontrol\x18\b \x01(\v2\x1c.dockwell.v1.TerminalControlR\acontrol\x12\x18\n" +
+	"\acolumns\x18\t \x01(\rR\acolumns\x12\x12\n" +
+	"\x04rows\x18\n" +
+	" \x01(\rR\x04rows\"\xac\x01\n" +
 	"\vTerminalEnd\x126\n" +
 	"\x06reason\x18\x01 \x01(\x0e2\x1e.dockwell.v1.TerminalEndReasonR\x06reason\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x05R\bexitCode\x12.\n" +
 	"\x04time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x18\n" +
-	"\amessage\x18\x04 \x01(\tR\amessage\"\x91\x01\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\"\xd6\x01\n" +
 	"\x14WriteTerminalRequest\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x18\n" +
 	"\acolumns\x18\x04 \x01(\rR\acolumns\x12\x12\n" +
-	"\x04rows\x18\x05 \x01(\rR\x04rows\"/\n" +
+	"\x04rows\x18\x05 \x01(\rR\x04rows\x12#\n" +
+	"\rattachment_id\x18\x06 \x01(\tR\fattachmentId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\a \x01(\x04R\n" +
+	"generation\"/\n" +
 	"\x15WriteTerminalResponse\x12\x16\n" +
 	"\x06offset\x18\x01 \x01(\x04R\x06offset\"7\n" +
 	"\x14CloseTerminalRequest\x12\x1f\n" +
@@ -2134,7 +3110,69 @@ const file_dockwell_v1_terminal_proto_rawDesc = "" +
 	"\x17allow_plain_text_secret\x18\x02 \x01(\bR\x14allowPlainTextSecret\"p\n" +
 	"\x1bImportSavedCommandsResponse\x125\n" +
 	"\bcommands\x18\x01 \x03(\v2\x19.dockwell.v1.SavedCommandR\bcommands\x12\x1a\n" +
-	"\bimported\x18\x02 \x01(\rR\bimported*\xfe\x02\n" +
+	"\bimported\x18\x02 \x01(\rR\bimported\"\x9b\x02\n" +
+	"\rTerminalShare\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x122\n" +
+	"\x04mode\x18\x03 \x01(\x0e2\x1e.dockwell.v1.TerminalShareModeR\x04mode\x12;\n" +
+	"\vexpire_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12-\n" +
+	"\x12requesting_control\x18\x05 \x01(\bR\x11requestingControl\x12\x1f\n" +
+	"\vhas_control\x18\x06 \x01(\bR\n" +
+	"hasControl\x12\x1c\n" +
+	"\tconnected\x18\a \x01(\bR\tconnected\"\x9d\x02\n" +
+	"\x12TerminalInvitation\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\tR\n" +
+	"terminalId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1d\n" +
+	"\n" +
+	"owner_name\x18\x03 \x01(\tR\townerName\x122\n" +
+	"\x04mode\x18\x04 \x01(\x0e2\x1e.dockwell.v1.TerminalShareModeR\x04mode\x12;\n" +
+	"\vexpire_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12#\n" +
+	"\rinvitation_id\x18\x06 \x01(\tR\finvitationId\x12\x1b\n" +
+	"\tserver_id\x18\a \x01(\tR\bserverId\"\xba\x01\n" +
+	"\x0fTerminalControl\x12#\n" +
+	"\rattachment_id\x18\x01 \x01(\tR\fattachmentId\x12\x1b\n" +
+	"\tcan_write\x18\x02 \x01(\bR\bcanWrite\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x03 \x01(\x04R\n" +
+	"generation\x12\x1e\n" +
+	"\n" +
+	"requesting\x18\x04 \x01(\bR\n" +
+	"requesting\x12%\n" +
+	"\x0echange_pending\x18\x05 \x01(\bR\rchangePending\"\x9b\x01\n" +
+	"\x15InviteTerminalRequest\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\tR\n" +
+	"terminalId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x122\n" +
+	"\x04mode\x18\x03 \x01(\x0e2\x1e.dockwell.v1.TerminalShareModeR\x04mode\x12\x14\n" +
+	"\x05proof\x18\x04 \x01(\tR\x05proof\"\x18\n" +
+	"\x16InviteTerminalResponse\"s\n" +
+	"\x15AcceptTerminalRequest\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\tR\n" +
+	"terminalId\x12#\n" +
+	"\rinvitation_id\x18\x02 \x01(\tR\finvitationId\x12\x14\n" +
+	"\x05proof\x18\x03 \x01(\tR\x05proof\"K\n" +
+	"\x16AcceptTerminalResponse\x121\n" +
+	"\bterminal\x18\x01 \x01(\v2\x15.dockwell.v1.TerminalR\bterminal\"\x94\x01\n" +
+	"\x1cUpdateTerminalControlRequest\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\tR\n" +
+	"terminalId\x12:\n" +
+	"\x06action\x18\x02 \x01(\x0e2\".dockwell.v1.TerminalControlActionR\x06action\x12\x17\n" +
+	"\auser_id\x18\x03 \x01(\tR\x06userId\"\x1f\n" +
+	"\x1dUpdateTerminalControlResponse\"{\n" +
+	"\x1aRevokeTerminalShareRequest\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\tR\n" +
+	"terminalId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12#\n" +
+	"\rinvitation_id\x18\x03 \x01(\tR\finvitationId\"\x1d\n" +
+	"\x1bRevokeTerminalShareResponse\"B\n" +
+	"\x1bWatchTerminalSharingRequest\x12#\n" +
+	"\rsnapshot_only\x18\x01 \x01(\bR\fsnapshotOnly\"\x96\x01\n" +
+	"\x1cWatchTerminalSharingResponse\x12A\n" +
+	"\vinvitations\x18\x01 \x03(\v2\x1f.dockwell.v1.TerminalInvitationR\vinvitations\x123\n" +
+	"\tterminals\x18\x02 \x03(\v2\x15.dockwell.v1.TerminalR\tterminals*\xfe\x02\n" +
 	"\x11TerminalEndReason\x12#\n" +
 	"\x1fTERMINAL_END_REASON_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aTERMINAL_END_REASON_EXITED\x10\x01\x12\x1e\n" +
@@ -2150,7 +3188,18 @@ const file_dockwell_v1_terminal_proto_rawDesc = "" +
 	"!TERMINAL_CURSOR_STYLE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTERMINAL_CURSOR_STYLE_BLOCK\x10\x01\x12#\n" +
 	"\x1fTERMINAL_CURSOR_STYLE_UNDERLINE\x10\x02\x12\x1d\n" +
-	"\x19TERMINAL_CURSOR_STYLE_BAR\x10\x032\xd2\x11\n" +
+	"\x19TERMINAL_CURSOR_STYLE_BAR\x10\x03*t\n" +
+	"\x11TerminalShareMode\x12#\n" +
+	"\x1fTERMINAL_SHARE_MODE_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18TERMINAL_SHARE_MODE_VIEW\x10\x01\x12\x1c\n" +
+	"\x18TERMINAL_SHARE_MODE_JOIN\x10\x02*\x8b\x02\n" +
+	"\x15TerminalControlAction\x12'\n" +
+	"#TERMINAL_CONTROL_ACTION_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fTERMINAL_CONTROL_ACTION_REQUEST\x10\x01\x12$\n" +
+	" TERMINAL_CONTROL_ACTION_HAND_OFF\x10\x02\x12%\n" +
+	"!TERMINAL_CONTROL_ACTION_TAKE_BACK\x10\x03\x12*\n" +
+	"&TERMINAL_CONTROL_ACTION_CANCEL_REQUEST\x10\x04\x12+\n" +
+	"'TERMINAL_CONTROL_ACTION_DECLINE_REQUEST\x10\x052\xff\x18\n" +
 	"\x0fTerminalService\x12\xaa\x01\n" +
 	"\fOpenTerminal\x12 .dockwell.v1.OpenTerminalRequest\x1a!.dockwell.v1.OpenTerminalResponse\"U\xa0\xbb\x18\x04\xaa\xbb\x18\x11\n" +
 	"\tterminals\x12\x04open\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/servers/{server_id}/terminals\x12\xad\x01\n" +
@@ -2175,7 +3224,17 @@ const file_dockwell_v1_terminal_proto_rawDesc = "" +
 	"\x12DeleteSavedCommand\x12&.dockwell.v1.DeleteSavedCommandRequest\x1a'.dockwell.v1.DeleteSavedCommandResponse\"_\xa0\xbb\x18\x04\xaa\xbb\x18\x1b\n" +
 	"\tterminals\x12\x0edelete-command\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/terminal/commands/{id}:delete\x12\xc5\x01\n" +
 	"\x13ImportSavedCommands\x12'.dockwell.v1.ImportSavedCommandsRequest\x1a(.dockwell.v1.ImportSavedCommandsResponse\"[\xa0\xbb\x18\x03\xaa\xbb\x18\x1c\n" +
-	"\tterminals\x12\x0fimport-commands\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/terminal/commands:importB\xa6\x01\n" +
+	"\tterminals\x12\x0fimport-commands\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/terminal/commands:import\x12\xb3\x01\n" +
+	"\x0eInviteTerminal\x12\".dockwell.v1.InviteTerminalRequest\x1a#.dockwell.v1.InviteTerminalResponse\"X\xa0\xbb\x18\x03\xaa\xbb\x18\x13\n" +
+	"\tterminals\x12\x06invite\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/terminals/{terminal_id}:invite\x12\xb3\x01\n" +
+	"\x0eAcceptTerminal\x12\".dockwell.v1.AcceptTerminalRequest\x1a#.dockwell.v1.AcceptTerminalResponse\"X\xa0\xbb\x18\x03\xaa\xbb\x18\x13\n" +
+	"\tterminals\x12\x06accept\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/terminals/{terminal_id}:accept\x12\xca\x01\n" +
+	"\x15UpdateTerminalControl\x12).dockwell.v1.UpdateTerminalControlRequest\x1a*.dockwell.v1.UpdateTerminalControlResponse\"Z\xa0\xbb\x18\x03\xaa\xbb\x18\x14\n" +
+	"\tterminals\x12\acontrol\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/terminals/{terminal_id}:control\x12\xcd\x01\n" +
+	"\x13RevokeTerminalShare\x12'.dockwell.v1.RevokeTerminalShareRequest\x1a(.dockwell.v1.RevokeTerminalShareResponse\"c\xa0\xbb\x18\x03\xaa\xbb\x18\x19\n" +
+	"\tterminals\x12\frevoke-share\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02,:\x01*\"'/v1/terminals/{terminal_id}:revokeShare\x12\xa1\x01\n" +
+	"\x14WatchTerminalSharing\x12(.dockwell.v1.WatchTerminalSharingRequest\x1a).dockwell.v1.WatchTerminalSharingResponse\"2\xa0\xbb\x18\x01\xaa\xbb\x18\x1a\n" +
+	"\tterminals\x12\rwatch-sharing\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x060\x01B\xa6\x01\n" +
 	"\x0fcom.dockwell.v1B\rTerminalProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"
 
 var (
@@ -2190,89 +3249,127 @@ func file_dockwell_v1_terminal_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_terminal_proto_rawDescData
 }
 
-var file_dockwell_v1_terminal_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_dockwell_v1_terminal_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_dockwell_v1_terminal_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_dockwell_v1_terminal_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_dockwell_v1_terminal_proto_goTypes = []any{
 	(TerminalEndReason)(0),                      // 0: dockwell.v1.TerminalEndReason
 	(TerminalCursorStyle)(0),                    // 1: dockwell.v1.TerminalCursorStyle
-	(*Terminal)(nil),                            // 2: dockwell.v1.Terminal
-	(*OpenTerminalRequest)(nil),                 // 3: dockwell.v1.OpenTerminalRequest
-	(*OpenTerminalResponse)(nil),                // 4: dockwell.v1.OpenTerminalResponse
-	(*ListTerminalsRequest)(nil),                // 5: dockwell.v1.ListTerminalsRequest
-	(*ListTerminalsResponse)(nil),               // 6: dockwell.v1.ListTerminalsResponse
-	(*AttachTerminalRequest)(nil),               // 7: dockwell.v1.AttachTerminalRequest
-	(*AttachTerminalResponse)(nil),              // 8: dockwell.v1.AttachTerminalResponse
-	(*TerminalEnd)(nil),                         // 9: dockwell.v1.TerminalEnd
-	(*WriteTerminalRequest)(nil),                // 10: dockwell.v1.WriteTerminalRequest
-	(*WriteTerminalResponse)(nil),               // 11: dockwell.v1.WriteTerminalResponse
-	(*CloseTerminalRequest)(nil),                // 12: dockwell.v1.CloseTerminalRequest
-	(*CloseTerminalResponse)(nil),               // 13: dockwell.v1.CloseTerminalResponse
-	(*GetTerminalWorkingDirectoryRequest)(nil),  // 14: dockwell.v1.GetTerminalWorkingDirectoryRequest
-	(*GetTerminalWorkingDirectoryResponse)(nil), // 15: dockwell.v1.GetTerminalWorkingDirectoryResponse
-	(*TerminalPreferences)(nil),                 // 16: dockwell.v1.TerminalPreferences
-	(*GetTerminalPreferencesRequest)(nil),       // 17: dockwell.v1.GetTerminalPreferencesRequest
-	(*GetTerminalPreferencesResponse)(nil),      // 18: dockwell.v1.GetTerminalPreferencesResponse
-	(*UpdateTerminalPreferencesRequest)(nil),    // 19: dockwell.v1.UpdateTerminalPreferencesRequest
-	(*UpdateTerminalPreferencesResponse)(nil),   // 20: dockwell.v1.UpdateTerminalPreferencesResponse
-	(*SavedCommand)(nil),                        // 21: dockwell.v1.SavedCommand
-	(*SavedCommandInput)(nil),                   // 22: dockwell.v1.SavedCommandInput
-	(*ListSavedCommandsRequest)(nil),            // 23: dockwell.v1.ListSavedCommandsRequest
-	(*ListSavedCommandsResponse)(nil),           // 24: dockwell.v1.ListSavedCommandsResponse
-	(*SaveCommandRequest)(nil),                  // 25: dockwell.v1.SaveCommandRequest
-	(*SaveCommandResponse)(nil),                 // 26: dockwell.v1.SaveCommandResponse
-	(*DeleteSavedCommandRequest)(nil),           // 27: dockwell.v1.DeleteSavedCommandRequest
-	(*DeleteSavedCommandResponse)(nil),          // 28: dockwell.v1.DeleteSavedCommandResponse
-	(*ImportSavedCommandsRequest)(nil),          // 29: dockwell.v1.ImportSavedCommandsRequest
-	(*ImportSavedCommandsResponse)(nil),         // 30: dockwell.v1.ImportSavedCommandsResponse
-	(*timestamppb.Timestamp)(nil),               // 31: google.protobuf.Timestamp
+	(TerminalShareMode)(0),                      // 2: dockwell.v1.TerminalShareMode
+	(TerminalControlAction)(0),                  // 3: dockwell.v1.TerminalControlAction
+	(*Terminal)(nil),                            // 4: dockwell.v1.Terminal
+	(*OpenTerminalRequest)(nil),                 // 5: dockwell.v1.OpenTerminalRequest
+	(*OpenTerminalResponse)(nil),                // 6: dockwell.v1.OpenTerminalResponse
+	(*ListTerminalsRequest)(nil),                // 7: dockwell.v1.ListTerminalsRequest
+	(*ListTerminalsResponse)(nil),               // 8: dockwell.v1.ListTerminalsResponse
+	(*AttachTerminalRequest)(nil),               // 9: dockwell.v1.AttachTerminalRequest
+	(*AttachTerminalResponse)(nil),              // 10: dockwell.v1.AttachTerminalResponse
+	(*TerminalEnd)(nil),                         // 11: dockwell.v1.TerminalEnd
+	(*WriteTerminalRequest)(nil),                // 12: dockwell.v1.WriteTerminalRequest
+	(*WriteTerminalResponse)(nil),               // 13: dockwell.v1.WriteTerminalResponse
+	(*CloseTerminalRequest)(nil),                // 14: dockwell.v1.CloseTerminalRequest
+	(*CloseTerminalResponse)(nil),               // 15: dockwell.v1.CloseTerminalResponse
+	(*GetTerminalWorkingDirectoryRequest)(nil),  // 16: dockwell.v1.GetTerminalWorkingDirectoryRequest
+	(*GetTerminalWorkingDirectoryResponse)(nil), // 17: dockwell.v1.GetTerminalWorkingDirectoryResponse
+	(*TerminalPreferences)(nil),                 // 18: dockwell.v1.TerminalPreferences
+	(*GetTerminalPreferencesRequest)(nil),       // 19: dockwell.v1.GetTerminalPreferencesRequest
+	(*GetTerminalPreferencesResponse)(nil),      // 20: dockwell.v1.GetTerminalPreferencesResponse
+	(*UpdateTerminalPreferencesRequest)(nil),    // 21: dockwell.v1.UpdateTerminalPreferencesRequest
+	(*UpdateTerminalPreferencesResponse)(nil),   // 22: dockwell.v1.UpdateTerminalPreferencesResponse
+	(*SavedCommand)(nil),                        // 23: dockwell.v1.SavedCommand
+	(*SavedCommandInput)(nil),                   // 24: dockwell.v1.SavedCommandInput
+	(*ListSavedCommandsRequest)(nil),            // 25: dockwell.v1.ListSavedCommandsRequest
+	(*ListSavedCommandsResponse)(nil),           // 26: dockwell.v1.ListSavedCommandsResponse
+	(*SaveCommandRequest)(nil),                  // 27: dockwell.v1.SaveCommandRequest
+	(*SaveCommandResponse)(nil),                 // 28: dockwell.v1.SaveCommandResponse
+	(*DeleteSavedCommandRequest)(nil),           // 29: dockwell.v1.DeleteSavedCommandRequest
+	(*DeleteSavedCommandResponse)(nil),          // 30: dockwell.v1.DeleteSavedCommandResponse
+	(*ImportSavedCommandsRequest)(nil),          // 31: dockwell.v1.ImportSavedCommandsRequest
+	(*ImportSavedCommandsResponse)(nil),         // 32: dockwell.v1.ImportSavedCommandsResponse
+	(*TerminalShare)(nil),                       // 33: dockwell.v1.TerminalShare
+	(*TerminalInvitation)(nil),                  // 34: dockwell.v1.TerminalInvitation
+	(*TerminalControl)(nil),                     // 35: dockwell.v1.TerminalControl
+	(*InviteTerminalRequest)(nil),               // 36: dockwell.v1.InviteTerminalRequest
+	(*InviteTerminalResponse)(nil),              // 37: dockwell.v1.InviteTerminalResponse
+	(*AcceptTerminalRequest)(nil),               // 38: dockwell.v1.AcceptTerminalRequest
+	(*AcceptTerminalResponse)(nil),              // 39: dockwell.v1.AcceptTerminalResponse
+	(*UpdateTerminalControlRequest)(nil),        // 40: dockwell.v1.UpdateTerminalControlRequest
+	(*UpdateTerminalControlResponse)(nil),       // 41: dockwell.v1.UpdateTerminalControlResponse
+	(*RevokeTerminalShareRequest)(nil),          // 42: dockwell.v1.RevokeTerminalShareRequest
+	(*RevokeTerminalShareResponse)(nil),         // 43: dockwell.v1.RevokeTerminalShareResponse
+	(*WatchTerminalSharingRequest)(nil),         // 44: dockwell.v1.WatchTerminalSharingRequest
+	(*WatchTerminalSharingResponse)(nil),        // 45: dockwell.v1.WatchTerminalSharingResponse
+	(*timestamppb.Timestamp)(nil),               // 46: google.protobuf.Timestamp
 }
 var file_dockwell_v1_terminal_proto_depIdxs = []int32{
-	31, // 0: dockwell.v1.Terminal.open_time:type_name -> google.protobuf.Timestamp
-	2,  // 1: dockwell.v1.OpenTerminalResponse.terminal:type_name -> dockwell.v1.Terminal
-	2,  // 2: dockwell.v1.ListTerminalsResponse.terminals:type_name -> dockwell.v1.Terminal
-	9,  // 3: dockwell.v1.AttachTerminalResponse.end:type_name -> dockwell.v1.TerminalEnd
-	0,  // 4: dockwell.v1.TerminalEnd.reason:type_name -> dockwell.v1.TerminalEndReason
-	31, // 5: dockwell.v1.TerminalEnd.time:type_name -> google.protobuf.Timestamp
-	9,  // 6: dockwell.v1.CloseTerminalResponse.end:type_name -> dockwell.v1.TerminalEnd
-	1,  // 7: dockwell.v1.TerminalPreferences.cursor_style:type_name -> dockwell.v1.TerminalCursorStyle
-	16, // 8: dockwell.v1.GetTerminalPreferencesResponse.preferences:type_name -> dockwell.v1.TerminalPreferences
-	16, // 9: dockwell.v1.UpdateTerminalPreferencesRequest.preferences:type_name -> dockwell.v1.TerminalPreferences
-	16, // 10: dockwell.v1.UpdateTerminalPreferencesResponse.preferences:type_name -> dockwell.v1.TerminalPreferences
-	31, // 11: dockwell.v1.SavedCommand.create_time:type_name -> google.protobuf.Timestamp
-	31, // 12: dockwell.v1.SavedCommand.update_time:type_name -> google.protobuf.Timestamp
-	21, // 13: dockwell.v1.ListSavedCommandsResponse.commands:type_name -> dockwell.v1.SavedCommand
-	21, // 14: dockwell.v1.SaveCommandResponse.command:type_name -> dockwell.v1.SavedCommand
-	22, // 15: dockwell.v1.ImportSavedCommandsRequest.commands:type_name -> dockwell.v1.SavedCommandInput
-	21, // 16: dockwell.v1.ImportSavedCommandsResponse.commands:type_name -> dockwell.v1.SavedCommand
-	3,  // 17: dockwell.v1.TerminalService.OpenTerminal:input_type -> dockwell.v1.OpenTerminalRequest
-	5,  // 18: dockwell.v1.TerminalService.ListTerminals:input_type -> dockwell.v1.ListTerminalsRequest
-	7,  // 19: dockwell.v1.TerminalService.AttachTerminal:input_type -> dockwell.v1.AttachTerminalRequest
-	10, // 20: dockwell.v1.TerminalService.WriteTerminal:input_type -> dockwell.v1.WriteTerminalRequest
-	12, // 21: dockwell.v1.TerminalService.CloseTerminal:input_type -> dockwell.v1.CloseTerminalRequest
-	14, // 22: dockwell.v1.TerminalService.GetTerminalWorkingDirectory:input_type -> dockwell.v1.GetTerminalWorkingDirectoryRequest
-	17, // 23: dockwell.v1.TerminalService.GetTerminalPreferences:input_type -> dockwell.v1.GetTerminalPreferencesRequest
-	19, // 24: dockwell.v1.TerminalService.UpdateTerminalPreferences:input_type -> dockwell.v1.UpdateTerminalPreferencesRequest
-	23, // 25: dockwell.v1.TerminalService.ListSavedCommands:input_type -> dockwell.v1.ListSavedCommandsRequest
-	25, // 26: dockwell.v1.TerminalService.SaveCommand:input_type -> dockwell.v1.SaveCommandRequest
-	27, // 27: dockwell.v1.TerminalService.DeleteSavedCommand:input_type -> dockwell.v1.DeleteSavedCommandRequest
-	29, // 28: dockwell.v1.TerminalService.ImportSavedCommands:input_type -> dockwell.v1.ImportSavedCommandsRequest
-	4,  // 29: dockwell.v1.TerminalService.OpenTerminal:output_type -> dockwell.v1.OpenTerminalResponse
-	6,  // 30: dockwell.v1.TerminalService.ListTerminals:output_type -> dockwell.v1.ListTerminalsResponse
-	8,  // 31: dockwell.v1.TerminalService.AttachTerminal:output_type -> dockwell.v1.AttachTerminalResponse
-	11, // 32: dockwell.v1.TerminalService.WriteTerminal:output_type -> dockwell.v1.WriteTerminalResponse
-	13, // 33: dockwell.v1.TerminalService.CloseTerminal:output_type -> dockwell.v1.CloseTerminalResponse
-	15, // 34: dockwell.v1.TerminalService.GetTerminalWorkingDirectory:output_type -> dockwell.v1.GetTerminalWorkingDirectoryResponse
-	18, // 35: dockwell.v1.TerminalService.GetTerminalPreferences:output_type -> dockwell.v1.GetTerminalPreferencesResponse
-	20, // 36: dockwell.v1.TerminalService.UpdateTerminalPreferences:output_type -> dockwell.v1.UpdateTerminalPreferencesResponse
-	24, // 37: dockwell.v1.TerminalService.ListSavedCommands:output_type -> dockwell.v1.ListSavedCommandsResponse
-	26, // 38: dockwell.v1.TerminalService.SaveCommand:output_type -> dockwell.v1.SaveCommandResponse
-	28, // 39: dockwell.v1.TerminalService.DeleteSavedCommand:output_type -> dockwell.v1.DeleteSavedCommandResponse
-	30, // 40: dockwell.v1.TerminalService.ImportSavedCommands:output_type -> dockwell.v1.ImportSavedCommandsResponse
-	29, // [29:41] is the sub-list for method output_type
-	17, // [17:29] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	46, // 0: dockwell.v1.Terminal.open_time:type_name -> google.protobuf.Timestamp
+	2,  // 1: dockwell.v1.Terminal.share_mode:type_name -> dockwell.v1.TerminalShareMode
+	33, // 2: dockwell.v1.Terminal.shares:type_name -> dockwell.v1.TerminalShare
+	4,  // 3: dockwell.v1.OpenTerminalResponse.terminal:type_name -> dockwell.v1.Terminal
+	4,  // 4: dockwell.v1.ListTerminalsResponse.terminals:type_name -> dockwell.v1.Terminal
+	34, // 5: dockwell.v1.ListTerminalsResponse.invitations:type_name -> dockwell.v1.TerminalInvitation
+	11, // 6: dockwell.v1.AttachTerminalResponse.end:type_name -> dockwell.v1.TerminalEnd
+	35, // 7: dockwell.v1.AttachTerminalResponse.control:type_name -> dockwell.v1.TerminalControl
+	0,  // 8: dockwell.v1.TerminalEnd.reason:type_name -> dockwell.v1.TerminalEndReason
+	46, // 9: dockwell.v1.TerminalEnd.time:type_name -> google.protobuf.Timestamp
+	11, // 10: dockwell.v1.CloseTerminalResponse.end:type_name -> dockwell.v1.TerminalEnd
+	1,  // 11: dockwell.v1.TerminalPreferences.cursor_style:type_name -> dockwell.v1.TerminalCursorStyle
+	18, // 12: dockwell.v1.GetTerminalPreferencesResponse.preferences:type_name -> dockwell.v1.TerminalPreferences
+	18, // 13: dockwell.v1.UpdateTerminalPreferencesRequest.preferences:type_name -> dockwell.v1.TerminalPreferences
+	18, // 14: dockwell.v1.UpdateTerminalPreferencesResponse.preferences:type_name -> dockwell.v1.TerminalPreferences
+	46, // 15: dockwell.v1.SavedCommand.create_time:type_name -> google.protobuf.Timestamp
+	46, // 16: dockwell.v1.SavedCommand.update_time:type_name -> google.protobuf.Timestamp
+	23, // 17: dockwell.v1.ListSavedCommandsResponse.commands:type_name -> dockwell.v1.SavedCommand
+	23, // 18: dockwell.v1.SaveCommandResponse.command:type_name -> dockwell.v1.SavedCommand
+	24, // 19: dockwell.v1.ImportSavedCommandsRequest.commands:type_name -> dockwell.v1.SavedCommandInput
+	23, // 20: dockwell.v1.ImportSavedCommandsResponse.commands:type_name -> dockwell.v1.SavedCommand
+	2,  // 21: dockwell.v1.TerminalShare.mode:type_name -> dockwell.v1.TerminalShareMode
+	46, // 22: dockwell.v1.TerminalShare.expire_time:type_name -> google.protobuf.Timestamp
+	2,  // 23: dockwell.v1.TerminalInvitation.mode:type_name -> dockwell.v1.TerminalShareMode
+	46, // 24: dockwell.v1.TerminalInvitation.expire_time:type_name -> google.protobuf.Timestamp
+	2,  // 25: dockwell.v1.InviteTerminalRequest.mode:type_name -> dockwell.v1.TerminalShareMode
+	4,  // 26: dockwell.v1.AcceptTerminalResponse.terminal:type_name -> dockwell.v1.Terminal
+	3,  // 27: dockwell.v1.UpdateTerminalControlRequest.action:type_name -> dockwell.v1.TerminalControlAction
+	34, // 28: dockwell.v1.WatchTerminalSharingResponse.invitations:type_name -> dockwell.v1.TerminalInvitation
+	4,  // 29: dockwell.v1.WatchTerminalSharingResponse.terminals:type_name -> dockwell.v1.Terminal
+	5,  // 30: dockwell.v1.TerminalService.OpenTerminal:input_type -> dockwell.v1.OpenTerminalRequest
+	7,  // 31: dockwell.v1.TerminalService.ListTerminals:input_type -> dockwell.v1.ListTerminalsRequest
+	9,  // 32: dockwell.v1.TerminalService.AttachTerminal:input_type -> dockwell.v1.AttachTerminalRequest
+	12, // 33: dockwell.v1.TerminalService.WriteTerminal:input_type -> dockwell.v1.WriteTerminalRequest
+	14, // 34: dockwell.v1.TerminalService.CloseTerminal:input_type -> dockwell.v1.CloseTerminalRequest
+	16, // 35: dockwell.v1.TerminalService.GetTerminalWorkingDirectory:input_type -> dockwell.v1.GetTerminalWorkingDirectoryRequest
+	19, // 36: dockwell.v1.TerminalService.GetTerminalPreferences:input_type -> dockwell.v1.GetTerminalPreferencesRequest
+	21, // 37: dockwell.v1.TerminalService.UpdateTerminalPreferences:input_type -> dockwell.v1.UpdateTerminalPreferencesRequest
+	25, // 38: dockwell.v1.TerminalService.ListSavedCommands:input_type -> dockwell.v1.ListSavedCommandsRequest
+	27, // 39: dockwell.v1.TerminalService.SaveCommand:input_type -> dockwell.v1.SaveCommandRequest
+	29, // 40: dockwell.v1.TerminalService.DeleteSavedCommand:input_type -> dockwell.v1.DeleteSavedCommandRequest
+	31, // 41: dockwell.v1.TerminalService.ImportSavedCommands:input_type -> dockwell.v1.ImportSavedCommandsRequest
+	36, // 42: dockwell.v1.TerminalService.InviteTerminal:input_type -> dockwell.v1.InviteTerminalRequest
+	38, // 43: dockwell.v1.TerminalService.AcceptTerminal:input_type -> dockwell.v1.AcceptTerminalRequest
+	40, // 44: dockwell.v1.TerminalService.UpdateTerminalControl:input_type -> dockwell.v1.UpdateTerminalControlRequest
+	42, // 45: dockwell.v1.TerminalService.RevokeTerminalShare:input_type -> dockwell.v1.RevokeTerminalShareRequest
+	44, // 46: dockwell.v1.TerminalService.WatchTerminalSharing:input_type -> dockwell.v1.WatchTerminalSharingRequest
+	6,  // 47: dockwell.v1.TerminalService.OpenTerminal:output_type -> dockwell.v1.OpenTerminalResponse
+	8,  // 48: dockwell.v1.TerminalService.ListTerminals:output_type -> dockwell.v1.ListTerminalsResponse
+	10, // 49: dockwell.v1.TerminalService.AttachTerminal:output_type -> dockwell.v1.AttachTerminalResponse
+	13, // 50: dockwell.v1.TerminalService.WriteTerminal:output_type -> dockwell.v1.WriteTerminalResponse
+	15, // 51: dockwell.v1.TerminalService.CloseTerminal:output_type -> dockwell.v1.CloseTerminalResponse
+	17, // 52: dockwell.v1.TerminalService.GetTerminalWorkingDirectory:output_type -> dockwell.v1.GetTerminalWorkingDirectoryResponse
+	20, // 53: dockwell.v1.TerminalService.GetTerminalPreferences:output_type -> dockwell.v1.GetTerminalPreferencesResponse
+	22, // 54: dockwell.v1.TerminalService.UpdateTerminalPreferences:output_type -> dockwell.v1.UpdateTerminalPreferencesResponse
+	26, // 55: dockwell.v1.TerminalService.ListSavedCommands:output_type -> dockwell.v1.ListSavedCommandsResponse
+	28, // 56: dockwell.v1.TerminalService.SaveCommand:output_type -> dockwell.v1.SaveCommandResponse
+	30, // 57: dockwell.v1.TerminalService.DeleteSavedCommand:output_type -> dockwell.v1.DeleteSavedCommandResponse
+	32, // 58: dockwell.v1.TerminalService.ImportSavedCommands:output_type -> dockwell.v1.ImportSavedCommandsResponse
+	37, // 59: dockwell.v1.TerminalService.InviteTerminal:output_type -> dockwell.v1.InviteTerminalResponse
+	39, // 60: dockwell.v1.TerminalService.AcceptTerminal:output_type -> dockwell.v1.AcceptTerminalResponse
+	41, // 61: dockwell.v1.TerminalService.UpdateTerminalControl:output_type -> dockwell.v1.UpdateTerminalControlResponse
+	43, // 62: dockwell.v1.TerminalService.RevokeTerminalShare:output_type -> dockwell.v1.RevokeTerminalShareResponse
+	45, // 63: dockwell.v1.TerminalService.WatchTerminalSharing:output_type -> dockwell.v1.WatchTerminalSharingResponse
+	47, // [47:64] is the sub-list for method output_type
+	30, // [30:47] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_terminal_proto_init() }
@@ -2287,8 +3384,8 @@ func file_dockwell_v1_terminal_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_terminal_proto_rawDesc), len(file_dockwell_v1_terminal_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   29,
+			NumEnums:      4,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

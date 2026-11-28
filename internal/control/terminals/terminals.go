@@ -2,8 +2,8 @@
 
 // Package terminals serves dockwell.v1.TerminalService: a person's shell on a
 // server, through its agent, which holds the shell apart from any stream. A
-// terminal belongs to the person and the session that opened it, and ends with
-// that session. Opening one takes a passkey. Its opening and closing go on record;
+// terminal ends with the session that opened it. Its owner can share its output
+// or hand off control. Opening one takes a passkey. Access goes on record;
 // what's typed and printed goes nowhere. Nothing here is a revision: a shell isn't
 // managed state. See docs/adr/0037-a-terminal-on-a-server.md and
 // docs/security/terminal.md.
@@ -12,6 +12,7 @@ package terminals
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,6 +129,9 @@ type Handler struct {
 
 	mu    sync.Mutex
 	terms map[string]*entry
+
+	watchMu        sync.Mutex
+	sharingChanged chan struct{}
 }
 
 var _ dockwellv1connect.TerminalServiceHandler = (*Handler)(nil)
@@ -137,15 +141,24 @@ type entry struct {
 	id, server     string
 	container      string // by name, for a shell in a container, as the agent found it
 	containerID    string // and its full ID
-	user, session  string // whose it is: no one else reaches it
+	user, session  string // the session that opened and owns the terminal
+	ownerName      string
 	actor, surface string
 	title          string
 	opened         time.Time
 	cols, rows     uint32
 	stop           func() // lets go of the session it's tied to
 
-	mu   sync.Mutex
-	link *agentapi.TerminalLink
+	mu                         sync.Mutex
+	closed, everShared         bool
+	ownerAttachment            *terminalAttachment
+	shares                     map[string]*share
+	writer                     *share // nil is the owner
+	generation, nextGeneration uint64
+	writerUnconfirmed          bool
+	writerPending              *writerMove
+	notifySharing              func()
+	changed                    chan struct{}
 }
 
 // New returns a handler that opens terminals through agents. people checks the
@@ -154,6 +167,7 @@ func New(hub *fleet.Hub, agents *agentapi.Agents, people *auth.Service, db *stor
 	h := &Handler{
 		fleet: hub, agents: agents, auth: people, db: db, logger: logger, now: time.Now, terms: map[string]*entry{},
 		heartbeatEvery: HeartbeatEvery, removedEvery: RemovedEvery,
+		sharingChanged: make(chan struct{}),
 	}
 	agents.OnTerminalEnded(h.ended)
 	agents.OnConnect(h.reconcile)
@@ -198,9 +212,8 @@ func (h *Handler) mine(p auth.Principal, terminalID string) (*entry, error) {
 	h.mu.Lock()
 	e := h.terms[terminalID]
 	h.mu.Unlock()
-	if e == nil || e.user != p.User.ID || e.session != p.Session.ID {
-		return nil, authapi.ReasonError(connect.CodeNotFound,
-			fmt.Errorf("you have no open terminal %s here. It may have ended; open another", terminalID), "not_found")
+	if e == nil || !e.owns(p) {
+		return nil, terminalNotFound(terminalID)
 	}
 	return e, nil
 }
@@ -219,6 +232,10 @@ func (e *entry) held() (title string, in where) {
 func (e *entry) proto() *dockwellv1.Terminal {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.protoLocked()
+}
+
+func (e *entry) protoLocked() *dockwellv1.Terminal {
 	return &dockwellv1.Terminal{
 		Id: e.id, ServerId: e.server, Title: e.title, OpenTime: timestamppb.New(e.opened), Columns: e.cols, Rows: e.rows, Container: e.container,
 	}
@@ -331,7 +348,7 @@ func (h *Handler) OpenTerminal(ctx context.Context, req *connect.Request[dockwel
 	termID := id.New(id.Terminal)
 	e := &entry{
 		id: termID, server: srv.GetId(), user: p.User.ID, session: p.Session.ID, actor: p.Actor(), surface: client.Surface(p),
-		opened: h.now(), cols: cols, rows: rows, container: container,
+		opened: h.now(), cols: cols, rows: rows, container: container, ownerName: p.User.Name, changed: make(chan struct{}), notifySharing: h.notifySharing,
 	}
 	// Its place is taken before the shell starts, so two can't both take the last,
 	// and a shell that ends at once finds what it ends.
@@ -476,7 +493,7 @@ func (h *Handler) ListTerminals(ctx context.Context, req *connect.Request[dockwe
 	h.mu.Lock()
 	var list []*entry
 	for _, e := range h.terms {
-		if e.server == srv.GetId() && e.user == p.User.ID && e.session == p.Session.ID {
+		if e.server == srv.GetId() {
 			list = append(list, e)
 		}
 	}
@@ -484,7 +501,7 @@ func (h *Handler) ListTerminals(ctx context.Context, req *connect.Request[dockwe
 	slices.SortFunc(list, func(a, b *entry) int { return a.opened.Compare(b.opened) })
 	out := &dockwellv1.ListTerminalsResponse{}
 	for _, e := range list {
-		out.Terminals = append(out.Terminals, e.proto())
+		h.listShared(e, p, out)
 	}
 	return connect.NewResponse(out), nil
 }
@@ -497,7 +514,7 @@ func (h *Handler) AttachTerminal(ctx context.Context, req *connect.Request[dockw
 	if err != nil {
 		return err
 	}
-	e, err := h.mine(p, req.Msg.GetTerminalId())
+	e, grant, err := h.reachable(p, req.Msg.GetTerminalId())
 	if err != nil {
 		return err
 	}
@@ -505,72 +522,178 @@ func (h *Handler) AttachTerminal(ctx context.Context, req *connect.Request[dockw
 	if err != nil {
 		return err
 	}
-	// The heartbeat stops before this returns, as the stream is the handler's alone
-	// once it does: a send under way as it closes would race with the closing.
+	participant, readOnly := "", false
+	if grant != nil {
+		participant, readOnly = grant.id, grant.mode == view
+		e.mu.Lock()
+		if e.closed || !grant.live(h.now()) || e.shares[grant.user] != grant {
+			e.mu.Unlock()
+			return terminalNotFound(e.id)
+		}
+		grant.readers++
+		e.mu.Unlock()
+		defer func() {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			grant.readers--
+			if grant.draining && grant.readers == 0 {
+				grant.stop()
+			}
+		}()
+	}
+	// Every attachment of a revoked grant stops, including a superseded one.
 	var beating sync.WaitGroup
 	defer beating.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if grant != nil {
+		defer interruptAttachment(ctx, grant.accepted, cancel)()
+	}
+	a := &terminalAttachment{id: rand.Text()}
 	var sendMu sync.Mutex
-	send := func(m *dockwellv1.AttachTerminalResponse) error {
+	var lastControl *dockwellv1.TerminalControl
+	send := func(m *dockwellv1.AttachTerminalResponse, generation uint64) error {
 		sendMu.Lock()
 		defer sendMu.Unlock()
+		if ctx.Err() != nil || (grant != nil && (grant.access.Err() != nil || grant.accepted.Err() != nil)) {
+			return context.Canceled
+		}
+		if m.GetAttached() {
+			e.mu.Lock()
+			m.Control = e.control(grant, a)
+			e.mu.Unlock()
+			if m.Control.GetGeneration() != generation {
+				m.InputOffset = 0
+			}
+			lastControl = m.Control
+		}
 		return stream.Send(m)
 	}
 	beating.Go(func() {
 		beat := time.NewTicker(h.heartbeatEvery)
 		defer beat.Stop()
-		for {
+		for ctx.Err() == nil {
+			sendMu.Lock()
+			e.mu.Lock()
+			changed := e.changed
+			control := e.control(grant, a)
+			current := e.attachment(grant) == a
+			e.mu.Unlock()
+			var err error
+			if lastControl != nil && current &&
+				(lastControl.GetGeneration() != control.GetGeneration() || lastControl.GetCanWrite() != control.GetCanWrite() ||
+					lastControl.GetRequesting() != control.GetRequesting() || lastControl.GetChangePending() != control.GetChangePending()) &&
+				ctx.Err() == nil && (grant == nil || (grant.access.Err() == nil && grant.accepted.Err() == nil)) {
+				err = stream.Send(&dockwellv1.AttachTerminalResponse{Control: control})
+				lastControl = control
+			}
+			sendMu.Unlock()
+			if err != nil {
+				cancel()
+				return
+			}
 			select {
 			case <-ctx.Done():
 				return
+			case <-changed:
 			case <-beat.C:
-				if send(&dockwellv1.AttachTerminalResponse{Heartbeat: true}) != nil {
+				if send(&dockwellv1.AttachTerminalResponse{Heartbeat: true}, 0) != nil {
 					cancel()
 					return
 				}
 			}
 		}
 	})
+	defer func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.attachment(grant) != a {
+			return
+		}
+		if grant == nil {
+			e.ownerAttachment = nil
+		} else {
+			grant.attachment = nil
+			grant.requesting = false
+			if !e.closed && e.shares[grant.user] == grant {
+				h.expireShare(e, grant, terminal.DetachedFor)
+				e.notify()
+			}
+		}
+	}()
 	offset, cols, rows := req.Msg.GetOffset(), req.Msg.GetColumns(), req.Msg.GetRows()
 	if cols > 0 && rows > 0 {
 		cols, rows = min(max(cols, 2), terminal.MaxColumns), min(max(rows, 1), terminal.MaxRows)
 	}
-	first := true
+	first, sentEnd := true, false
 	for {
 		session, err := h.session(ctx, srv)
 		if err != nil {
 			return err
 		}
-		var mine *agentapi.TerminalLink
-		attached := func(l *agentapi.TerminalLink) {
-			mine = l
-			e.mu.Lock()
-			e.link = l
-			e.mu.Unlock()
+		if grant != nil && !session.SharesTerminals() {
+			return terminalNotFound(e.id)
 		}
-		res, err := session.AttachTerminal(ctx, &agentv1.AttachTerminalCall{Id: e.id, Offset: offset, Columns: cols, Rows: rows}, attached,
+		attached := func(l *agentapi.TerminalLink) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.closed || ctx.Err() != nil {
+				return
+			}
+			if grant == nil {
+				e.ownerAttachment = a
+			} else {
+				if e.shares[grant.user] != grant || !grant.live(h.now()) {
+					cancel()
+					return
+				}
+				grant.attachment = a
+				h.expireShare(e, grant, 0)
+			}
+			a.link = l
+			if grant != nil {
+				e.notify()
+			}
+		}
+		res, err := session.AttachTerminal(ctx, &agentv1.AttachTerminalCall{
+			Id: e.id, Offset: offset, Columns: cols, Rows: rows, Participant: participant, ReadOnly: readOnly,
+		}, attached,
 			func(up *agentv1.TerminalRequest) error {
+				if up.GetEnd() != nil {
+					sentEnd = true
+					return send(&dockwellv1.AttachTerminalResponse{End: up.GetEnd()}, 0)
+				}
+				if up.GetColumns() > 0 && up.GetRows() > 0 {
+					e.mu.Lock()
+					e.cols, e.rows = up.GetColumns(), up.GetRows()
+					e.mu.Unlock()
+				}
+				down := &dockwellv1.AttachTerminalResponse{Columns: up.GetColumns(), Rows: up.GetRows()}
 				if up.GetStream() != 0 {
 					offset = up.GetOffset()
-					if !first {
-						return nil // carried on over a new stream, as if nothing happened
+					if first {
+						first = false
+						down.Attached, down.Offset, down.InputOffset = true, offset, up.GetInputOffset()
+						return send(down, up.GetGeneration())
 					}
-					first = false
-					return send(&dockwellv1.AttachTerminalResponse{Attached: true, Offset: up.GetOffset(), InputOffset: up.GetInputOffset()})
 				}
-				if len(up.GetData()) == 0 {
+				if len(up.GetData()) > 0 {
+					offset = up.GetOffset() + uint64(len(up.GetData()))
+					down.Offset, down.Data = up.GetOffset(), up.GetData()
+				} else if down.GetColumns() == 0 {
 					return nil
 				}
-				offset = up.GetOffset() + uint64(len(up.GetData()))
-				return send(&dockwellv1.AttachTerminalResponse{Offset: up.GetOffset(), Data: up.GetData()})
+				return send(down, 0)
 			})
 		e.mu.Lock()
-		if e.link == mine {
-			e.link = nil
+		a.link = nil
+		if grant != nil && !e.closed && e.attachment(grant) == a {
+			e.notify()
 		}
 		e.mu.Unlock()
 		switch {
+		case sentEnd:
+			return nil
 		case errors.Is(err, agentapi.ErrMoving):
 			cols, rows = 0, 0
 			continue // the agent is on its way back, and its terminal with it
@@ -579,9 +702,9 @@ func (h *Handler) AttachTerminal(ctx context.Context, req *connect.Request[dockw
 		case err != nil:
 			return h.rpcError(ctx, err)
 		case res.GetMoved():
-			return send(&dockwellv1.AttachTerminalResponse{Moved: true})
+			return send(&dockwellv1.AttachTerminalResponse{Moved: true}, 0)
 		case res.GetEnd() != nil:
-			return send(&dockwellv1.AttachTerminalResponse{End: res.GetEnd()})
+			return send(&dockwellv1.AttachTerminalResponse{End: res.GetEnd()}, 0)
 		}
 		// The agent let it go with no reason, as when its own stream ended.
 		return authapi.ReasonError(connect.CodeUnavailable,
@@ -603,14 +726,23 @@ func (h *Handler) WriteTerminal(ctx context.Context, req *connect.Request[dockwe
 	if (cols > 0 || rows > 0) && (cols < 2 || cols > terminal.MaxColumns || rows < 1 || rows > terminal.MaxRows) {
 		return nil, authapi.Invalid(fmt.Errorf("a terminal can be from 2 × 1 to %d × %d characters, not %d × %d", terminal.MaxColumns, terminal.MaxRows, cols, rows))
 	}
-	e, err := h.mine(p, req.Msg.GetTerminalId())
+	e, grant, err := h.reachable(p, req.Msg.GetTerminalId())
 	if err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
-	link := e.link
-	if cols > 0 {
-		e.cols, e.rows = cols, rows
+	a := e.attachment(grant)
+	var link *agentapi.TerminalLink
+	if a != nil && (a.id == req.Msg.GetAttachmentId() || (!e.everShared && req.Msg.GetAttachmentId() == "")) {
+		link = a.link
+	}
+	if e.closed || (grant != nil && (!grant.live(h.now()) || e.shares[grant.user] != grant)) {
+		e.mu.Unlock()
+		return nil, terminalNotFound(e.id)
+	}
+	if e.writerUnconfirmed || req.Msg.GetGeneration() > e.generation {
+		e.mu.Unlock()
+		return nil, noControl()
 	}
 	e.mu.Unlock()
 	if link == nil {
@@ -619,8 +751,10 @@ func (h *Handler) WriteTerminal(ctx context.Context, req *connect.Request[dockwe
 	}
 	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	taken, err := link.Write(wait, req.Msg.GetOffset(), data, cols, rows)
+	taken, err := link.Write(wait, req.Msg.GetGeneration(), req.Msg.GetOffset(), data, cols, rows)
 	switch {
+	case errors.Is(err, agentapi.ErrNoTerminalControl):
+		return nil, noControl()
 	case errors.Is(err, agentapi.ErrNotAttached):
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			errors.New("this terminal's attachment ended as you typed. Attach to it again, then send what it hasn't taken"), "not_attached")
@@ -631,6 +765,10 @@ func (h *Handler) WriteTerminal(ctx context.Context, req *connect.Request[dockwe
 		return nil, h.rpcError(ctx, err)
 	}
 	return connect.NewResponse(&dockwellv1.WriteTerminalResponse{Offset: taken}), nil
+}
+
+func noControl() error {
+	return authapi.ReasonError(connect.CodePermissionDenied, agentapi.ErrNoTerminalControl, "no_control")
 }
 
 // CloseTerminal hangs up a terminal's shell.
@@ -694,6 +832,10 @@ func (h *Handler) watch(tied context.Context, e *entry) {
 
 // forget drops a terminal the control plane knows of, and returns it if it was there.
 func (h *Handler) forget(terminalID string) *entry {
+	return h.forgetTerminal(terminalID, false)
+}
+
+func (h *Handler) forgetTerminal(terminalID string, drain bool) *entry {
 	h.mu.Lock()
 	e := h.terms[terminalID]
 	delete(h.terms, terminalID)
@@ -704,6 +846,25 @@ func (h *Handler) forget(terminalID string) *entry {
 	h.mu.Unlock()
 	if stop != nil {
 		stop()
+	}
+	if e != nil {
+		e.mu.Lock()
+		e.closed = true
+		for _, g := range e.shares {
+			if drain && g.readers > 0 {
+				g.draining = true
+				if g.timer != nil {
+					g.timer.Stop()
+				}
+			} else {
+				g.stop()
+			}
+		}
+		if len(e.shares) > 0 {
+			e.notify()
+		}
+		e.shares = nil
+		e.mu.Unlock()
 	}
 	return e
 }
@@ -728,14 +889,14 @@ func (h *Handler) closeFor(e *entry, reason dockwellv1.TerminalEndReason) {
 // it. An agent speaks for its own server alone, so it has to name a terminal there.
 func (h *Handler) ended(server string, msg *agentv1.TerminalEnded) {
 	ctx := context.Background()
-	e := h.forget(msg.GetId())
-	if e != nil && e.server != server {
+	h.mu.Lock()
+	found := h.terms[msg.GetId()]
+	h.mu.Unlock()
+	if found != nil && found.server != server {
 		h.logger.WarnContext(ctx, "an agent said a terminal on another server ended", slog.String("server", server), slog.String("terminal", msg.GetId()))
-		h.mu.Lock()
-		h.terms[e.id] = e
-		h.mu.Unlock()
 		return
 	}
+	e := h.forgetTerminal(msg.GetId(), true)
 	var actor, surface, title string
 	var in where
 	var opened time.Time

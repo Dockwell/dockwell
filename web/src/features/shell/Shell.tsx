@@ -14,6 +14,7 @@ import { Topbar } from "./Topbar";
 import "./Shell.css";
 import { EventsHubProvider } from "../activity/EventsHub";
 import { ServicesLive } from "../apps/ServicesLive";
+import { TerminalSharingProvider } from "../terminal/TerminalSharingHub";
 
 /**
  * The frame every screen sits in: the rail and the top bar on wide screens,
@@ -62,7 +63,7 @@ function Frame({ children }: { children: ReactNode }) {
       <div className="shell-column">
         {phone ? null : <Topbar view={view} />}
         <main id="main" ref={main} tabIndex={-1} className="shell-main">
-          {children}
+          <TerminalSharingProvider>{children}</TerminalSharingProvider>
         </main>
         {phone ? <TabBar view={view} /> : null}
       </div>

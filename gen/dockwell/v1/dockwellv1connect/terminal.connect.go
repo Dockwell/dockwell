@@ -71,6 +71,21 @@ const (
 	// TerminalServiceImportSavedCommandsProcedure is the fully-qualified name of the TerminalService's
 	// ImportSavedCommands RPC.
 	TerminalServiceImportSavedCommandsProcedure = "/dockwell.v1.TerminalService/ImportSavedCommands"
+	// TerminalServiceInviteTerminalProcedure is the fully-qualified name of the TerminalService's
+	// InviteTerminal RPC.
+	TerminalServiceInviteTerminalProcedure = "/dockwell.v1.TerminalService/InviteTerminal"
+	// TerminalServiceAcceptTerminalProcedure is the fully-qualified name of the TerminalService's
+	// AcceptTerminal RPC.
+	TerminalServiceAcceptTerminalProcedure = "/dockwell.v1.TerminalService/AcceptTerminal"
+	// TerminalServiceUpdateTerminalControlProcedure is the fully-qualified name of the
+	// TerminalService's UpdateTerminalControl RPC.
+	TerminalServiceUpdateTerminalControlProcedure = "/dockwell.v1.TerminalService/UpdateTerminalControl"
+	// TerminalServiceRevokeTerminalShareProcedure is the fully-qualified name of the TerminalService's
+	// RevokeTerminalShare RPC.
+	TerminalServiceRevokeTerminalShareProcedure = "/dockwell.v1.TerminalService/RevokeTerminalShare"
+	// TerminalServiceWatchTerminalSharingProcedure is the fully-qualified name of the TerminalService's
+	// WatchTerminalSharing RPC.
+	TerminalServiceWatchTerminalSharingProcedure = "/dockwell.v1.TerminalService/WatchTerminalSharing"
 )
 
 // TerminalServiceClient is a client for the dockwell.v1.TerminalService service.
@@ -83,17 +98,17 @@ type TerminalServiceClient interface {
 	// refuses with the reason needs_step_up. A server has room for 8 terminals. No API
 	// token can call it.
 	OpenTerminal(context.Context, *connect.Request[v1.OpenTerminalRequest]) (*connect.Response[v1.OpenTerminalResponse], error)
-	// ListTerminals returns your terminals on a server that are still open, from
-	// this session, oldest first. No API token can call it.
+	// ListTerminals returns your own and shared terminals on a server, oldest
+	// first, and any outstanding invitations. No API token can call it.
 	ListTerminals(context.Context, *connect.Request[v1.ListTerminalsRequest]) (*connect.Response[v1.ListTerminalsResponse], error)
 	// AttachTerminal follows what a terminal prints, from a byte offset, then as it
 	// comes, with a heartbeat every 10 s, until it ends or you attach to it from
-	// somewhere else. A terminal has one attachment at a time. No API token can
-	// call it.
+	// somewhere else. Each participant has one attachment at a time. No API
+	// token can call it.
 	AttachTerminal(context.Context, *connect.Request[v1.AttachTerminalRequest]) (*connect.ServerStreamForClient[v1.AttachTerminalResponse], error)
 	// WriteTerminal types into a terminal you're attached to, and changes its
-	// size. Each write says where it starts in all that's been typed, so one sent
-	// twice types nothing twice. A write the terminal hasn't room for is taken in
+	// size. Each write says where it starts in the writer's current generation, so
+	// one sent twice types nothing twice. A write the terminal hasn't room for is taken in
 	// part, and offset in the response says how much: send the rest after. No API
 	// token can call it.
 	WriteTerminal(context.Context, *connect.Request[v1.WriteTerminalRequest]) (*connect.Response[v1.WriteTerminalResponse], error)
@@ -128,6 +143,16 @@ type TerminalServiceClient interface {
 	// reason looks_like_secret unless allow_plain_text_secret is set. No API
 	// token can call it.
 	ImportSavedCommands(context.Context, *connect.Request[v1.ImportSavedCommandsRequest]) (*connect.Response[v1.ImportSavedCommandsResponse], error)
+	// InviteTerminal invites an eligible member to watch or join a live shell you opened.
+	InviteTerminal(context.Context, *connect.Request[v1.InviteTerminalRequest]) (*connect.Response[v1.InviteTerminalResponse], error)
+	// AcceptTerminal accepts a personal invitation in this signed-in session.
+	AcceptTerminal(context.Context, *connect.Request[v1.AcceptTerminalRequest]) (*connect.Response[v1.AcceptTerminalResponse], error)
+	// UpdateTerminalControl requests control of a joined terminal, or changes who can type in one you opened.
+	UpdateTerminalControl(context.Context, *connect.Request[v1.UpdateTerminalControlRequest]) (*connect.Response[v1.UpdateTerminalControlResponse], error)
+	// RevokeTerminalShare removes an invitation or grant. A recipient may decline or leave their own share.
+	RevokeTerminalShare(context.Context, *connect.Request[v1.RevokeTerminalShareRequest]) (*connect.Response[v1.RevokeTerminalShareResponse], error)
+	// WatchTerminalSharing streams the signed-in person's pending invitations and shared terminals.
+	WatchTerminalSharing(context.Context, *connect.Request[v1.WatchTerminalSharingRequest]) (*connect.ServerStreamForClient[v1.WatchTerminalSharingResponse], error)
 }
 
 // NewTerminalServiceClient constructs a client for the dockwell.v1.TerminalService service. By
@@ -217,6 +242,36 @@ func NewTerminalServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(terminalServiceMethods.ByName("ImportSavedCommands")),
 			connect.WithClientOptions(opts...),
 		),
+		inviteTerminal: connect.NewClient[v1.InviteTerminalRequest, v1.InviteTerminalResponse](
+			httpClient,
+			baseURL+TerminalServiceInviteTerminalProcedure,
+			connect.WithSchema(terminalServiceMethods.ByName("InviteTerminal")),
+			connect.WithClientOptions(opts...),
+		),
+		acceptTerminal: connect.NewClient[v1.AcceptTerminalRequest, v1.AcceptTerminalResponse](
+			httpClient,
+			baseURL+TerminalServiceAcceptTerminalProcedure,
+			connect.WithSchema(terminalServiceMethods.ByName("AcceptTerminal")),
+			connect.WithClientOptions(opts...),
+		),
+		updateTerminalControl: connect.NewClient[v1.UpdateTerminalControlRequest, v1.UpdateTerminalControlResponse](
+			httpClient,
+			baseURL+TerminalServiceUpdateTerminalControlProcedure,
+			connect.WithSchema(terminalServiceMethods.ByName("UpdateTerminalControl")),
+			connect.WithClientOptions(opts...),
+		),
+		revokeTerminalShare: connect.NewClient[v1.RevokeTerminalShareRequest, v1.RevokeTerminalShareResponse](
+			httpClient,
+			baseURL+TerminalServiceRevokeTerminalShareProcedure,
+			connect.WithSchema(terminalServiceMethods.ByName("RevokeTerminalShare")),
+			connect.WithClientOptions(opts...),
+		),
+		watchTerminalSharing: connect.NewClient[v1.WatchTerminalSharingRequest, v1.WatchTerminalSharingResponse](
+			httpClient,
+			baseURL+TerminalServiceWatchTerminalSharingProcedure,
+			connect.WithSchema(terminalServiceMethods.ByName("WatchTerminalSharing")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -234,6 +289,11 @@ type terminalServiceClient struct {
 	saveCommand                 *connect.Client[v1.SaveCommandRequest, v1.SaveCommandResponse]
 	deleteSavedCommand          *connect.Client[v1.DeleteSavedCommandRequest, v1.DeleteSavedCommandResponse]
 	importSavedCommands         *connect.Client[v1.ImportSavedCommandsRequest, v1.ImportSavedCommandsResponse]
+	inviteTerminal              *connect.Client[v1.InviteTerminalRequest, v1.InviteTerminalResponse]
+	acceptTerminal              *connect.Client[v1.AcceptTerminalRequest, v1.AcceptTerminalResponse]
+	updateTerminalControl       *connect.Client[v1.UpdateTerminalControlRequest, v1.UpdateTerminalControlResponse]
+	revokeTerminalShare         *connect.Client[v1.RevokeTerminalShareRequest, v1.RevokeTerminalShareResponse]
+	watchTerminalSharing        *connect.Client[v1.WatchTerminalSharingRequest, v1.WatchTerminalSharingResponse]
 }
 
 // OpenTerminal calls dockwell.v1.TerminalService.OpenTerminal.
@@ -296,6 +356,31 @@ func (c *terminalServiceClient) ImportSavedCommands(ctx context.Context, req *co
 	return c.importSavedCommands.CallUnary(ctx, req)
 }
 
+// InviteTerminal calls dockwell.v1.TerminalService.InviteTerminal.
+func (c *terminalServiceClient) InviteTerminal(ctx context.Context, req *connect.Request[v1.InviteTerminalRequest]) (*connect.Response[v1.InviteTerminalResponse], error) {
+	return c.inviteTerminal.CallUnary(ctx, req)
+}
+
+// AcceptTerminal calls dockwell.v1.TerminalService.AcceptTerminal.
+func (c *terminalServiceClient) AcceptTerminal(ctx context.Context, req *connect.Request[v1.AcceptTerminalRequest]) (*connect.Response[v1.AcceptTerminalResponse], error) {
+	return c.acceptTerminal.CallUnary(ctx, req)
+}
+
+// UpdateTerminalControl calls dockwell.v1.TerminalService.UpdateTerminalControl.
+func (c *terminalServiceClient) UpdateTerminalControl(ctx context.Context, req *connect.Request[v1.UpdateTerminalControlRequest]) (*connect.Response[v1.UpdateTerminalControlResponse], error) {
+	return c.updateTerminalControl.CallUnary(ctx, req)
+}
+
+// RevokeTerminalShare calls dockwell.v1.TerminalService.RevokeTerminalShare.
+func (c *terminalServiceClient) RevokeTerminalShare(ctx context.Context, req *connect.Request[v1.RevokeTerminalShareRequest]) (*connect.Response[v1.RevokeTerminalShareResponse], error) {
+	return c.revokeTerminalShare.CallUnary(ctx, req)
+}
+
+// WatchTerminalSharing calls dockwell.v1.TerminalService.WatchTerminalSharing.
+func (c *terminalServiceClient) WatchTerminalSharing(ctx context.Context, req *connect.Request[v1.WatchTerminalSharingRequest]) (*connect.ServerStreamForClient[v1.WatchTerminalSharingResponse], error) {
+	return c.watchTerminalSharing.CallServerStream(ctx, req)
+}
+
 // TerminalServiceHandler is an implementation of the dockwell.v1.TerminalService service.
 type TerminalServiceHandler interface {
 	// OpenTerminal starts root's login shell on a server, or the first of bash, ash
@@ -306,17 +391,17 @@ type TerminalServiceHandler interface {
 	// refuses with the reason needs_step_up. A server has room for 8 terminals. No API
 	// token can call it.
 	OpenTerminal(context.Context, *connect.Request[v1.OpenTerminalRequest]) (*connect.Response[v1.OpenTerminalResponse], error)
-	// ListTerminals returns your terminals on a server that are still open, from
-	// this session, oldest first. No API token can call it.
+	// ListTerminals returns your own and shared terminals on a server, oldest
+	// first, and any outstanding invitations. No API token can call it.
 	ListTerminals(context.Context, *connect.Request[v1.ListTerminalsRequest]) (*connect.Response[v1.ListTerminalsResponse], error)
 	// AttachTerminal follows what a terminal prints, from a byte offset, then as it
 	// comes, with a heartbeat every 10 s, until it ends or you attach to it from
-	// somewhere else. A terminal has one attachment at a time. No API token can
-	// call it.
+	// somewhere else. Each participant has one attachment at a time. No API
+	// token can call it.
 	AttachTerminal(context.Context, *connect.Request[v1.AttachTerminalRequest], *connect.ServerStream[v1.AttachTerminalResponse]) error
 	// WriteTerminal types into a terminal you're attached to, and changes its
-	// size. Each write says where it starts in all that's been typed, so one sent
-	// twice types nothing twice. A write the terminal hasn't room for is taken in
+	// size. Each write says where it starts in the writer's current generation, so
+	// one sent twice types nothing twice. A write the terminal hasn't room for is taken in
 	// part, and offset in the response says how much: send the rest after. No API
 	// token can call it.
 	WriteTerminal(context.Context, *connect.Request[v1.WriteTerminalRequest]) (*connect.Response[v1.WriteTerminalResponse], error)
@@ -351,6 +436,16 @@ type TerminalServiceHandler interface {
 	// reason looks_like_secret unless allow_plain_text_secret is set. No API
 	// token can call it.
 	ImportSavedCommands(context.Context, *connect.Request[v1.ImportSavedCommandsRequest]) (*connect.Response[v1.ImportSavedCommandsResponse], error)
+	// InviteTerminal invites an eligible member to watch or join a live shell you opened.
+	InviteTerminal(context.Context, *connect.Request[v1.InviteTerminalRequest]) (*connect.Response[v1.InviteTerminalResponse], error)
+	// AcceptTerminal accepts a personal invitation in this signed-in session.
+	AcceptTerminal(context.Context, *connect.Request[v1.AcceptTerminalRequest]) (*connect.Response[v1.AcceptTerminalResponse], error)
+	// UpdateTerminalControl requests control of a joined terminal, or changes who can type in one you opened.
+	UpdateTerminalControl(context.Context, *connect.Request[v1.UpdateTerminalControlRequest]) (*connect.Response[v1.UpdateTerminalControlResponse], error)
+	// RevokeTerminalShare removes an invitation or grant. A recipient may decline or leave their own share.
+	RevokeTerminalShare(context.Context, *connect.Request[v1.RevokeTerminalShareRequest]) (*connect.Response[v1.RevokeTerminalShareResponse], error)
+	// WatchTerminalSharing streams the signed-in person's pending invitations and shared terminals.
+	WatchTerminalSharing(context.Context, *connect.Request[v1.WatchTerminalSharingRequest], *connect.ServerStream[v1.WatchTerminalSharingResponse]) error
 }
 
 // NewTerminalServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -436,6 +531,36 @@ func NewTerminalServiceHandler(svc TerminalServiceHandler, opts ...connect.Handl
 		connect.WithSchema(terminalServiceMethods.ByName("ImportSavedCommands")),
 		connect.WithHandlerOptions(opts...),
 	)
+	terminalServiceInviteTerminalHandler := connect.NewUnaryHandler(
+		TerminalServiceInviteTerminalProcedure,
+		svc.InviteTerminal,
+		connect.WithSchema(terminalServiceMethods.ByName("InviteTerminal")),
+		connect.WithHandlerOptions(opts...),
+	)
+	terminalServiceAcceptTerminalHandler := connect.NewUnaryHandler(
+		TerminalServiceAcceptTerminalProcedure,
+		svc.AcceptTerminal,
+		connect.WithSchema(terminalServiceMethods.ByName("AcceptTerminal")),
+		connect.WithHandlerOptions(opts...),
+	)
+	terminalServiceUpdateTerminalControlHandler := connect.NewUnaryHandler(
+		TerminalServiceUpdateTerminalControlProcedure,
+		svc.UpdateTerminalControl,
+		connect.WithSchema(terminalServiceMethods.ByName("UpdateTerminalControl")),
+		connect.WithHandlerOptions(opts...),
+	)
+	terminalServiceRevokeTerminalShareHandler := connect.NewUnaryHandler(
+		TerminalServiceRevokeTerminalShareProcedure,
+		svc.RevokeTerminalShare,
+		connect.WithSchema(terminalServiceMethods.ByName("RevokeTerminalShare")),
+		connect.WithHandlerOptions(opts...),
+	)
+	terminalServiceWatchTerminalSharingHandler := connect.NewServerStreamHandler(
+		TerminalServiceWatchTerminalSharingProcedure,
+		svc.WatchTerminalSharing,
+		connect.WithSchema(terminalServiceMethods.ByName("WatchTerminalSharing")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dockwell.v1.TerminalService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case TerminalServiceOpenTerminalProcedure:
@@ -462,6 +587,16 @@ func NewTerminalServiceHandler(svc TerminalServiceHandler, opts ...connect.Handl
 			terminalServiceDeleteSavedCommandHandler.ServeHTTP(w, r)
 		case TerminalServiceImportSavedCommandsProcedure:
 			terminalServiceImportSavedCommandsHandler.ServeHTTP(w, r)
+		case TerminalServiceInviteTerminalProcedure:
+			terminalServiceInviteTerminalHandler.ServeHTTP(w, r)
+		case TerminalServiceAcceptTerminalProcedure:
+			terminalServiceAcceptTerminalHandler.ServeHTTP(w, r)
+		case TerminalServiceUpdateTerminalControlProcedure:
+			terminalServiceUpdateTerminalControlHandler.ServeHTTP(w, r)
+		case TerminalServiceRevokeTerminalShareProcedure:
+			terminalServiceRevokeTerminalShareHandler.ServeHTTP(w, r)
+		case TerminalServiceWatchTerminalSharingProcedure:
+			terminalServiceWatchTerminalSharingHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -517,4 +652,24 @@ func (UnimplementedTerminalServiceHandler) DeleteSavedCommand(context.Context, *
 
 func (UnimplementedTerminalServiceHandler) ImportSavedCommands(context.Context, *connect.Request[v1.ImportSavedCommandsRequest]) (*connect.Response[v1.ImportSavedCommandsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.TerminalService.ImportSavedCommands is not implemented"))
+}
+
+func (UnimplementedTerminalServiceHandler) InviteTerminal(context.Context, *connect.Request[v1.InviteTerminalRequest]) (*connect.Response[v1.InviteTerminalResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.TerminalService.InviteTerminal is not implemented"))
+}
+
+func (UnimplementedTerminalServiceHandler) AcceptTerminal(context.Context, *connect.Request[v1.AcceptTerminalRequest]) (*connect.Response[v1.AcceptTerminalResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.TerminalService.AcceptTerminal is not implemented"))
+}
+
+func (UnimplementedTerminalServiceHandler) UpdateTerminalControl(context.Context, *connect.Request[v1.UpdateTerminalControlRequest]) (*connect.Response[v1.UpdateTerminalControlResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.TerminalService.UpdateTerminalControl is not implemented"))
+}
+
+func (UnimplementedTerminalServiceHandler) RevokeTerminalShare(context.Context, *connect.Request[v1.RevokeTerminalShareRequest]) (*connect.Response[v1.RevokeTerminalShareResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.TerminalService.RevokeTerminalShare is not implemented"))
+}
+
+func (UnimplementedTerminalServiceHandler) WatchTerminalSharing(context.Context, *connect.Request[v1.WatchTerminalSharingRequest], *connect.ServerStream[v1.WatchTerminalSharingResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.TerminalService.WatchTerminalSharing is not implemented"))
 }

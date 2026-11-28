@@ -747,7 +747,8 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			filesHandler = h
 			// A person's too, as a command line can hold a password, and ending a process is root.
 			handle(dockwellv1connect.NewProcessServiceHandler(processes.New(cfg.Fleet, cfg.Agents, cfg.Auth, cfg.Store, cfg.Logger), opts...))
-			handle(dockwellv1connect.NewTerminalServiceHandler(terminals.New(cfg.Fleet, cfg.Agents, cfg.Auth, cfg.Store, cfg.Logger), opts...))
+			terminalPath, terminalHandler := dockwellv1connect.NewTerminalServiceHandler(terminals.New(cfg.Fleet, cfg.Agents, cfg.Auth, cfg.Store, cfg.Logger), opts...)
+			handle(terminalPath, terminals.GuardAttachment(terminalHandler))
 		}
 		// What another panel keeps on a server, read through its agent (ADR 0056).
 		if cfg.Fleet != nil {

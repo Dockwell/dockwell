@@ -86,6 +86,8 @@ func policyOf(u store.User) StepUpPolicy {
 // transferring ownership, which a stolen session would make for good, as only
 // the new owner can undo it (ADR 0049); and changing your email (#801).
 var alwaysAsks = map[StepUpAction]bool{
+	StepUpAcceptTerminalJoin:       true,
+	StepUpInviteTerminalJoin:       true,
 	StepUpControlBackupDestination: true,
 	StepUpControlBackupShow:        true,
 	StepUpControlBackupSet:         true,

@@ -457,6 +457,12 @@ message EventTerminal {
   string container = 6;
   // That container's full ID.
   string container_id = 7;
+  // The recipient, participant losing access, or new controller of a shared terminal.
+  Actor participant = 8;
+  // The access offered, accepted, or revoked in a sharing event.
+  TerminalShareMode share_mode = 9;
+  // What happened to the invitation, access or terminal control.
+  string share_reason = 10;
 }
 
 // EventBackup is what became of one backup.

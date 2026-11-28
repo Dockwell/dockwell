@@ -88,6 +88,8 @@ type Options struct {
 	// AsGoodAsRoot says whether a container, by its full ID, reaches as far as root
 	// on the server, so a shell in it takes a passkey. Nil counts every one so.
 	AsGoodAsRoot func(ctx context.Context, container string) (bool, error)
+	// BeforeSetWriter can delay writer decisions in integration tests.
+	BeforeSetWriter func(context.Context, *agentv1.SetTerminalWriterCall)
 	// Now is the clock. Nil is time.Now.
 	Now func() time.Time
 }
@@ -151,7 +153,8 @@ func (m *Manager) expire() {
 	now := m.now()
 	for _, t := range m.terminals() {
 		t.mu.Lock()
-		detached := t.att == nil && now.Sub(t.detachedSince) >= m.opts.DetachedFor
+		detached := (len(t.attachments) == 0 && now.Sub(t.detachedSince) >= m.opts.DetachedFor) ||
+			(t.shared && t.attachments[""] == nil && now.Sub(t.ownerDetachedSince) >= m.opts.DetachedFor)
 		idle := now.Sub(t.lastInput) >= m.opts.IdleFor
 		t.mu.Unlock()
 		switch {
@@ -319,7 +322,7 @@ func (m *Manager) Open(ctx context.Context, call *agentv1.OpenTerminalCall) (*ag
 		return nil, err
 	}
 	m.mu.Lock()
-	t := &Terminal{m: m, id: id, record: call.GetRecord(), out: newOutput(Keep), changed: make(chan struct{}), exited: make(chan struct{}), removed: make(chan struct{})}
+	t := &Terminal{m: m, id: id, record: call.GetRecord(), out: newOutput(Keep), changed: make(chan struct{}), exited: make(chan struct{}), removed: make(chan struct{}), columns: uint32(cols), rows: uint32(rows)}
 	t.begin(proc, title)
 	m.open[id] = t
 	m.mu.Unlock()
@@ -394,30 +397,36 @@ func (m *Manager) Attach(ctx context.Context, call *agentv1.AttachTerminalCall, 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	a, from, taken := t.attach(call.GetOffset(), conn, cancel)
+	a, from, taken, generation := t.attach(ctx, call, conn, cancel)
 	defer t.detach(a)
-	if cols, rows := call.GetColumns(), call.GetRows(); cols > 0 && rows > 0 {
-		t.resize(cols, rows)
-	}
-	// What runs in front draws itself again, so a full-screen program comes back whole.
-	t.proc.redraw()
-	if err := a.send(&agentv1.TerminalRequest{Stream: call.GetStream(), Offset: from, InputOffset: taken}); err != nil {
+	t.resizeFor(a, 0, call.GetColumns(), call.GetRows(), true)
+	t.mu.Lock()
+	a.columns, a.rows = t.columns, t.rows
+	t.mu.Unlock()
+	if err := a.send(&agentv1.TerminalRequest{
+		Stream: call.GetStream(), Offset: from, InputOffset: taken, Generation: generation, Columns: a.columns, Rows: a.rows,
+	}); err != nil {
 		return nil, err
 	}
 	received := make(chan error, 1)
 	go func() { received <- t.receive(ctx, a, conn) }()
 	for {
-		data, off, end, moved, wait := t.next(a)
+		frame, end, moved, wait := t.next(a)
 		switch {
 		case moved:
 			return &agentv1.AttachTerminalResult{Moved: true}, nil
-		case data != nil:
-			if err := a.send(&agentv1.TerminalRequest{Offset: off, Data: data}); err != nil {
+		case frame != nil:
+			if err := a.send(frame); err != nil {
 				return nil, err
 			}
-			t.sentTo(a, off+uint64(len(data)))
+			if len(frame.GetData()) > 0 {
+				t.sentTo(a, frame.GetOffset()+uint64(len(frame.GetData())))
+			}
 			continue
 		case end != nil:
+			if err := a.send(&agentv1.TerminalRequest{End: end}); err != nil {
+				return nil, err
+			}
 			return &agentv1.AttachTerminalResult{End: end}, nil
 		}
 		select {
@@ -446,15 +455,22 @@ type Terminal struct {
 	// to be told, so a hang-up returns only then, whoever finished it.
 	removed chan struct{}
 
-	mu            sync.Mutex
-	out           *output
-	changed       chan struct{} // closed and replaced whenever something here changes
-	att           *attachment
-	detachedSince time.Time
-	lastInput     time.Time
-	taken         uint64 // of all that's been typed
-	input         []byte // typed, not yet written to the shell
-	end           *dockwellv1.TerminalEnd
+	mu                 sync.Mutex
+	out                *output
+	changed            chan struct{} // closed and replaced whenever something here changes
+	attachments        map[string]*attachment
+	detachedSince      time.Time
+	ownerDetachedSince time.Time
+	shared             bool
+	writer             string
+	generation         uint64
+	resizing           sync.Mutex
+	resizeInProgress   bool
+	columns, rows      uint32
+	lastInput          time.Time
+	taken              uint64 // of all that's been typed
+	input              []byte // typed, not yet written to the shell
+	end                *dockwellv1.TerminalEnd
 }
 
 // notify wakes whatever waits on the terminal. Call it with mu held.
@@ -542,30 +558,31 @@ func (m *Manager) startOnServer(cols, rows uint16, directory string) (process, s
 func (t *Terminal) begin(proc process, title string) {
 	t.proc, t.title = proc, title
 	now := t.m.now()
-	t.opened, t.lastInput, t.detachedSince = now, now, now
+	t.opened, t.lastInput, t.detachedSince, t.ownerDetachedSince = now, now, now, now
 	read := make(chan struct{})
 	go t.readOutput(read)
 	go t.writeInput()
 	go t.wait(read)
 }
 
-// readOutput keeps what the shell prints, and waits while an attachment is Keep
-// behind, so a slow reader holds up the shell as it would over SSH. With nobody
-// attached it reads on, and keeps the newest.
+// readOutput keeps what the shell prints and waits if the writer falls behind,
+// like SSH. Other attachments read what remains in the ring at their own pace.
 func (t *Terminal) readOutput(done chan<- struct{}) {
 	defer close(done)
 	buf := make([]byte, chunk)
 	for {
 		t.mu.Lock()
-		for t.end == nil && t.att != nil && t.out.end-t.att.sent >= Keep {
+		writer := t.attachments[t.writer]
+		for t.end == nil && writer != nil && writer.sent >= t.out.start && t.out.end-writer.sent >= Keep {
 			wait := t.changed
 			t.mu.Unlock()
 			<-wait
 			t.mu.Lock()
+			writer = t.attachments[t.writer]
 		}
 		room := chunk
-		if t.att != nil {
-			room = min(room, Keep-int(t.out.end-t.att.sent)) //nolint:gosec // under Keep, as the wait above holds it there
+		if writer != nil && writer.sent >= t.out.start && t.end == nil {
+			room = min(room, Keep-int(t.out.end-writer.sent)) //nolint:gosec // bounded by the ring
 		}
 		ended := t.end != nil && t.end.GetReason() != dockwellv1.TerminalEndReason_TERMINAL_END_REASON_EXITED
 		t.mu.Unlock()
@@ -700,26 +717,69 @@ func (t *Terminal) finish() {
 
 // attachment is one stream a terminal's bytes go over.
 type attachment struct {
-	cancel context.CancelFunc
-	sendMu sync.Mutex
-	conn   Conn
-	sent   uint64 // what's gone, by the terminal's mu
-	moved  bool   // by the terminal's mu
+	cancel        context.CancelFunc
+	sendMu        sync.Mutex
+	conn          Conn
+	sent          uint64 // what's gone, by the terminal's mu
+	moved         bool   // by the terminal's mu
+	participant   string
+	columns, rows uint32 // geometry last sent on this attachment
+	readOnly      bool
+	ctx           context.Context //nolint:containedctx // this attachment stops with its stream
 }
 
-// attach makes conn the terminal's attachment, from off, moving whatever had it,
-// and returns where it starts and how much of what's typed the terminal has taken.
-func (t *Terminal) attach(off uint64, conn Conn, cancel context.CancelFunc) (a *attachment, from, taken uint64) {
+// SetWriter changes who can type. Delayed calls and delayed writes from older
+// tenures are fenced independently of the attachment's lifetime.
+func (m *Manager) SetWriter(ctx context.Context, call *agentv1.SetTerminalWriterCall) error {
+	if m.opts.BeforeSetWriter != nil {
+		m.opts.BeforeSetWriter(ctx, call)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t, err := m.get(call.GetId())
+	if err != nil {
+		return err
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if prev := t.att; prev != nil {
+	who := call.GetParticipant()
+	if t.end == nil && call.GetGeneration() == t.generation && who == t.writer {
+		return nil
+	}
+	if t.end != nil || call.GetGeneration() <= t.generation {
+		return errors.New("the terminal's control changed; try again")
+	}
+	if a := t.attachments[who]; who != "" && (a == nil || a.readOnly || a.ctx.Err() != nil) {
+		return errors.New("the requested writer must be connected with permission to join")
+	}
+	t.writer, t.generation, t.taken = who, call.GetGeneration(), 0
+	t.notify()
+	return nil
+}
+
+func (t *Terminal) attach(ctx context.Context, call *agentv1.AttachTerminalCall, conn Conn, cancel context.CancelFunc) (a *attachment, from, taken, generation uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.attachments == nil {
+		t.attachments = make(map[string]*attachment)
+	}
+	who := call.GetParticipant()
+	if prev := t.attachments[who]; prev != nil {
 		prev.moved = true
 		prev.cancel()
 	}
-	a = &attachment{cancel: cancel, conn: conn, sent: min(max(off, t.out.start), t.out.end)}
-	t.att = a
+	a = &attachment{
+		cancel: cancel, conn: conn, sent: min(max(call.GetOffset(), t.out.start), t.out.end),
+		participant: who, readOnly: call.GetReadOnly(), ctx: ctx,
+	}
+	t.attachments[who] = a
+	t.shared = t.shared || who != ""
 	t.notify()
-	return a, a.sent, t.taken
+	if who == t.writer {
+		taken = t.taken
+	}
+	return a, a.sent, taken, t.generation
 }
 
 // left is how an attachment that stopped before the terminal ended went.
@@ -737,9 +797,14 @@ func (t *Terminal) left(a *attachment, err error) (*agentv1.AttachTerminalResult
 func (t *Terminal) detach(a *attachment) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.att == a {
-		t.att = nil
-		t.detachedSince = t.m.now()
+	if t.attachments[a.participant] == a {
+		delete(t.attachments, a.participant)
+		if a.participant == "" {
+			t.ownerDetachedSince = t.m.now()
+		}
+		if len(t.attachments) == 0 {
+			t.detachedSince = t.m.now()
+		}
 		t.notify()
 	}
 }
@@ -752,23 +817,29 @@ func (a *attachment) send(m *agentv1.TerminalRequest) error {
 
 // next returns what a has yet to send, or how the terminal ended once a has sent
 // all it printed, or that another attachment took a's place, or what to wait on.
-func (t *Terminal) next(a *attachment) (data []byte, off uint64, end *dockwellv1.TerminalEnd, moved bool, wait <-chan struct{}) {
+func (t *Terminal) next(a *attachment) (frame *agentv1.TerminalRequest, end *dockwellv1.TerminalEnd, moved bool, wait <-chan struct{}) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if a.moved {
-		return nil, 0, nil, true, nil
+		return nil, nil, true, nil
+	}
+	if t.resizeInProgress && t.end == nil {
+		return nil, nil, false, t.changed
+	}
+	if a.columns != t.columns || a.rows != t.rows {
+		a.columns, a.rows = t.columns, t.rows
+		return &agentv1.TerminalRequest{Columns: a.columns, Rows: a.rows}, nil, false, nil
 	}
 	if a.sent < t.out.start {
-		a.sent = t.out.start // what came between is lost; the offset says so
+		a.sent = t.out.start
 	}
 	if a.sent < t.out.end {
-		return t.out.read(a.sent, chunk), a.sent, nil, false, nil
+		return &agentv1.TerminalRequest{Offset: a.sent, Data: t.out.read(a.sent, chunk)}, nil, false, nil
 	}
-	// Once the shell exits, what it wrote last is read before it counts as ended.
 	if t.end != nil && t.end.GetTime() != nil {
-		return nil, 0, t.end, false, nil
+		return nil, t.end, false, nil
 	}
-	return nil, 0, nil, false, t.changed
+	return nil, nil, false, t.changed
 }
 
 func (t *Terminal) sentTo(a *attachment, off uint64) {
@@ -789,29 +860,31 @@ func (t *Terminal) receive(ctx context.Context, a *attachment, conn Conn) error 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if cols, rows := down.GetColumns(), down.GetRows(); cols > 0 && rows > 0 {
-			t.resize(cols, rows)
-		}
+		t.resizeFor(a, down.GetGeneration(), down.GetColumns(), down.GetRows(), false)
 		if len(down.GetData()) == 0 {
 			continue // a resize alone has no answer
 		}
-		taken, ok := t.accept(a, down.GetOffset(), down.GetData())
-		if !ok {
-			return nil // moved
-		}
-		if err := a.send(&agentv1.TerminalRequest{InputOffset: taken, Taken: true}); err != nil {
+		taken, allowed := t.accept(a, down.GetGeneration(), down.GetOffset(), down.GetData())
+		if err := a.send(&agentv1.TerminalRequest{
+			InputOffset: taken, Taken: true, Generation: down.GetGeneration(), Refused: !allowed,
+		}); err != nil {
 			return err
 		}
 	}
 }
 
+// canWrite checks both the agent's current attachment and the current tenure.
+func (t *Terminal) canWrite(a *attachment) bool {
+	return t.end == nil && a.ctx.Err() == nil && t.attachments[a.participant] == a && a.participant == t.writer && !a.readOnly
+}
+
 // accept takes what's typed from off, skipping what the terminal has taken already,
-// as far as there's room, and reports how much it has taken in all.
-func (t *Terminal) accept(a *attachment, off uint64, data []byte) (uint64, bool) {
+// as far as there's room, and reports how much it has taken in this tenure.
+func (t *Terminal) accept(a *attachment, generation, off uint64, data []byte) (uint64, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.att != a {
-		return t.taken, false
+	if !t.canWrite(a) || generation != t.generation {
+		return 0, false
 	}
 	if off > t.taken || len(data) == 0 {
 		return t.taken, true // a gap: the client sends again from what it's told
@@ -832,9 +905,38 @@ func (t *Terminal) accept(a *attachment, off uint64, data []byte) (uint64, bool)
 	return t.taken, true
 }
 
-func (t *Terminal) resize(cols, rows uint32) {
-	if err := t.proc.resize(clampColumns(cols), clampRows(rows)); err != nil && !isHangUp(err) {
-		t.m.logger.Warn("can't resize a terminal", slog.String("terminal", t.id), slog.String("error", err.Error()))
+// resizeFor orders resizes without holding the terminal lock across Docker I/O.
+func (t *Terminal) resizeFor(a *attachment, generation uint64, cols, rows uint32, attaching bool) {
+	hasSize := cols > 0 && rows > 0
+	if !attaching && !hasSize {
+		return
+	}
+	t.resizing.Lock()
+	defer t.resizing.Unlock()
+	t.mu.Lock()
+	allowed := t.canWrite(a) && (attaching || generation == t.generation)
+	cols, rows = uint32(clampColumns(cols)), uint32(clampRows(rows))
+	resize := allowed && hasSize && (t.columns != cols || t.rows != rows)
+	if resize {
+		t.resizeInProgress = true
+	}
+	t.mu.Unlock()
+	if resize {
+		err := t.proc.resize(clampColumns(cols), clampRows(rows))
+		t.mu.Lock()
+		t.resizeInProgress = false
+		if err == nil {
+			t.columns, t.rows = cols, rows
+		}
+		t.notify()
+		t.mu.Unlock()
+		if err != nil && !isHangUp(err) {
+			t.m.logger.Warn("can't resize a terminal", slog.String("terminal", t.id), slog.String("error", err.Error()))
+		}
+	}
+	if allowed && attaching {
+		// A full-screen program redraws when a writer reconnects.
+		t.proc.redraw()
 	}
 }
 

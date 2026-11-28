@@ -766,6 +766,9 @@ msgstr "A scheduled task succeeded after a failure"
 msgid "A service"
 msgstr "A service"
 
+msgid "Accepted a terminal invitation on {server}"
+msgstr "Accepted a terminal invitation on {server}"
+
 msgid "Acknowledged the alert: {title}"
 msgstr "Acknowledged the alert: {title}"
 
@@ -1029,6 +1032,9 @@ msgstr "Created an API token"
 msgid "Created the API token {name}"
 msgstr "Created the API token {name}"
 
+msgid "Declined a terminal invitation on {server}"
+msgstr "Declined a terminal invitation on {server}"
+
 msgid "Deleted a backup of {volume}"
 msgstr "Deleted a backup of {volume}"
 
@@ -1077,6 +1083,9 @@ msgstr "Ended the mute of {server}'s alerts"
 msgid "Ended the sessions of a sign-in provider that stopped"
 msgstr "Ended the sessions of a sign-in provider that stopped"
 
+msgid "Ended {member}'s terminal access on {server}"
+msgstr "Ended {member}'s terminal access on {server}"
+
 msgid "Extracted {path} into {to} on {server}"
 msgstr "Extracted {path} into {to} on {server}"
 
@@ -1114,6 +1123,9 @@ msgstr "Gave the GitHub App {name} a new private key"
 msgid "Gave the GitHub App {name} a new webhook secret"
 msgstr "Gave the GitHub App {name} a new webhook secret"
 
+msgid "Gave {member} control of a terminal on {server}"
+msgstr "Gave {member} control of a terminal on {server}"
+
 msgid "Gave {name}'s deploy on push a new secret"
 msgstr "Gave {name}'s deploy on push a new secret"
 
@@ -1128,6 +1140,9 @@ msgstr "GitHub removed an installation of the GitHub App {name}"
 msgid "Invited {0} as {1}"
 msgstr "Invited {0} as {1}"
 
+msgid "Invited {member} to a terminal on {server}"
+msgstr "Invited {member} to a terminal on {server}"
+
 msgid "Kept a copy of a record made in Cloudflare"
 msgstr "Kept a copy of a record made in Cloudflare"
 
@@ -1137,6 +1152,9 @@ msgstr "Kept a copy of {0}'s record made in Cloudflare, as the name holds anothe
 
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
+
+msgid "Left a shared terminal on {server}"
+msgstr "Left a shared terminal on {server}"
 
 msgid "Let everyone choose how often their passkey is asked for"
 msgstr "Let everyone choose how often their passkey is asked for"
@@ -1339,6 +1357,9 @@ msgstr "Retried reporting deploy status"
 msgid "Retried reporting deploy status for {name}"
 msgstr "Retried reporting deploy status for {name}"
 
+msgid "Returned control of a terminal on {server} to its owner"
+msgstr "Returned control of a terminal on {server} to its owner"
+
 msgid "Revealed a secret"
 msgstr "Revealed a secret"
 
@@ -1372,6 +1393,9 @@ msgstr "Revoked the API token {name}"
 #. placeholder {0}: event.member?.email ?? ""
 msgid "Revoked the invite for {0}"
 msgstr "Revoked the invite for {0}"
+
+msgid "Revoked {member}'s terminal invitation on {server}"
+msgstr "Revoked {member}'s terminal invitation on {server}"
 
 msgid "Roll back: {reverted}"
 msgstr "Roll back: {reverted}"
@@ -1541,6 +1565,9 @@ msgstr "The health of {name} changed on {server}"
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "The newest checked backup of {subject} doesn't restore"
 
+msgid "Took back control of a terminal on {server}"
+msgstr "Took back control of a terminal on {server}"
+
 msgid "Took back the acknowledgement of the alert: {title}"
 msgstr "Took back the acknowledgement of the alert: {title}"
 
@@ -1691,6 +1718,12 @@ msgstr "{count, plural, one {{server}'s agent keeps # resource this control plan
 
 msgid "{destination} kept a backup of {volume} that was to go"
 msgstr "{destination} kept a backup of {volume} that was to go"
+
+msgid "{member}'s terminal access on {server} ended with their sign-in"
+msgstr "{member}'s terminal access on {server} ended with their sign-in"
+
+msgid "{member}'s terminal invitation on {server} expired"
+msgstr "{member}'s terminal invitation on {server} expired"
 
 msgid "{name} is healthy again on {server}"
 msgstr "{name} is healthy again on {server}"
@@ -27671,6 +27704,9 @@ msgstr "A terminal takes a passkey, and there's none for this address"
 msgid "Add argument"
 msgstr "Add argument"
 
+msgid "Another member has control"
+msgstr "Another member has control"
+
 msgid "Another tab or window attached to it, so what you type there goes to it. It goes on running."
 msgstr "Another tab or window attached to it, so what you type there goes to it. It goes on running."
 
@@ -27740,6 +27776,9 @@ msgstr "Find the one before"
 msgid "Fullscreen"
 msgstr "Fullscreen"
 
+msgid "Manage control"
+msgstr "Manage control"
+
 msgid "No console open in <0>{wanted}</0>"
 msgstr "No console open in <0>{wanted}</0>"
 
@@ -27804,6 +27843,15 @@ msgstr "Send what you type to selected tabs"
 msgid "Session options"
 msgstr "Session options"
 
+msgid "Share session"
+msgstr "Share session"
+
+msgid "Shared session"
+msgstr "Shared session"
+
+msgid "Shared terminal ended"
+msgstr "Shared terminal ended"
+
 msgid "Show it here"
 msgstr "Show it here"
 
@@ -27821,6 +27869,9 @@ msgstr "The passkey prompt closed, so no terminal opened. Open one when you're r
 
 msgid "This command contains disallowed control characters and wasn't sent."
 msgstr "This command contains disallowed control characters and wasn't sent."
+
+msgid "This session closed or your access ended."
+msgstr "This session closed or your access ended."
 
 msgid "This shell takes your passkey"
 msgstr "This shell takes your passkey"
@@ -27865,6 +27916,102 @@ msgstr "· no SSH port needed · <0>Activity</0> records that you opened it, not
 #. placeholder {0}: formatBytes(lost, i18n.locale)
 msgid "· {0} it printed while you were away is gone"
 msgstr "· {0} it printed while you were away is gone"
+
+msgid " · Expires in {expires}"
+msgstr " · Expires in {expires}"
+
+msgid "Away · {access}"
+msgstr "Away · {access}"
+
+msgid "Can request control"
+msgstr "Can request control"
+
+msgid "Can view"
+msgstr "Can view"
+
+msgid "Cancel control request"
+msgstr "Cancel control request"
+
+msgid "Choose an admin or the install owner"
+msgstr "Choose an admin or the install owner"
+
+msgid "Control requested"
+msgstr "Control requested"
+
+msgid "Couldn't answer the invitation"
+msgstr "Couldn't answer the invitation"
+
+msgid "Couldn't update sharing"
+msgstr "Couldn't update sharing"
+
+msgid "Decline control request"
+msgstr "Decline control request"
+
+msgid "Decline invitation"
+msgstr "Decline invitation"
+
+msgid "Focus terminal"
+msgstr "Focus terminal"
+
+msgid "Hand over control"
+msgstr "Hand over control"
+
+msgid "Has control · {access}"
+msgstr "Has control · {access}"
+
+msgid "Invitation pending · {access}"
+msgstr "Invitation pending · {access}"
+
+msgid "Join and request control"
+msgstr "Join and request control"
+
+msgid "Leave session"
+msgstr "Leave session"
+
+msgid "No eligible members to invite"
+msgstr "No eligible members to invite"
+
+msgid "Open shared terminal"
+msgstr "Open shared terminal"
+
+msgid "Request control"
+msgstr "Request control"
+
+msgid "Revoke access"
+msgstr "Revoke access"
+
+msgid "Revoke access for {name}"
+msgstr "Revoke access for {name}"
+
+msgid "Send invitation"
+msgstr "Send invitation"
+
+msgid "Shared now"
+msgstr "Shared now"
+
+msgid "Take back control"
+msgstr "Take back control"
+
+msgid "View only"
+msgstr "View only"
+
+msgid "Watching live"
+msgstr "Watching live"
+
+msgid "Watching · {access}"
+msgstr "Watching · {access}"
+
+msgid "You have control"
+msgstr "You have control"
+
+msgid "{name} asked for control"
+msgstr "{name} asked for control"
+
+msgid "{owner} invited you to join a terminal"
+msgstr "{owner} invited you to join a terminal"
+
+msgid "{owner} invited you to view a terminal"
+msgstr "{owner} invited you to view a terminal"
 
 msgid "It ended while this page wasn't attached to it."
 msgstr "It ended while this page wasn't attached to it."

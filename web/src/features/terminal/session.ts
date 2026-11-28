@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Code, ConnectError } from "@connectrpc/connect";
-import type { AttachTerminalResponse, TerminalEnd, WriteTerminalResponse } from "@dockwell/api";
+import type { AttachTerminalResponse, TerminalControl, TerminalEnd, WriteTerminalResponse } from "@dockwell/api";
 
 import { reasonOf } from "../../lib/errors";
 import { delay, keepTrying } from "../../lib/retry";
@@ -34,7 +34,15 @@ export interface TerminalClient {
     opts: { signal: AbortSignal },
   ): AsyncIterable<AttachTerminalResponse>;
   writeTerminal(
-    req: { terminalId: string; offset: bigint; data: Uint8Array; columns: number; rows: number },
+    req: {
+      terminalId: string;
+      offset: bigint;
+      data: Uint8Array;
+      columns: number;
+      rows: number;
+      attachmentId?: string;
+      generation?: bigint;
+    },
     opts: { signal: AbortSignal },
   ): Promise<WriteTerminalResponse>;
 }
@@ -45,6 +53,8 @@ export interface SessionHandlers {
   /** Some of what it printed was lost while the panel was away, as the server keeps only the newest. */
   onLost?: (bytes: bigint) => void;
   onStatus: (status: TerminalStatus) => void;
+  onControl?: (canWrite: boolean, control?: TerminalControl) => void;
+  onPtySize?: (columns: number, rows: number) => void;
 }
 
 const encoder = new TextEncoder();
@@ -88,18 +98,24 @@ export class TerminalSession {
   private sizeSent = true;
   private writes = new AbortController();
   private running = false;
+  private control: TerminalControl | undefined;
 
   constructor(
     private readonly client: TerminalClient,
     readonly terminalId: string,
     private readonly handlers: SessionHandlers,
     size: { columns: number; rows: number },
+    private writable = true,
   ) {
     this.size = size;
   }
 
   get current(): TerminalStatus {
     return this.status;
+  }
+
+  get canWrite(): boolean {
+    return this.writable;
   }
 
   private set(status: TerminalStatus) {
@@ -169,6 +185,9 @@ export class TerminalSession {
   }
 
   private take(msg: AttachTerminalResponse, connected: () => void): "done" | undefined {
+    if (msg.columns > 0 && msg.rows > 0) this.handlers.onPtySize?.(msg.columns, msg.rows);
+    if (msg.control) this.takeControl(msg.control);
+    if (msg.control && !msg.attached) this.flush();
     if (msg.attached) {
       connected();
       if (msg.offset > this.received) {
@@ -176,7 +195,7 @@ export class TerminalSession {
         if (this.received > 0n) this.handlers.onLost?.(msg.offset - this.received);
         this.received = msg.offset;
       }
-      this.taken(msg.inputOffset);
+      if (this.writable) this.taken(msg.inputOffset);
       this.sizeSent = false; // the attachment carried the size; a resize meanwhile goes again
       this.set({ kind: "attached" });
       this.flush();
@@ -205,6 +224,20 @@ export class TerminalSession {
     return undefined;
   }
 
+  private takeControl(control: TerminalControl) {
+    const oldGeneration = this.control?.generation ?? 0n;
+    this.control = control;
+    if (oldGeneration !== control.generation || this.writable !== control.canWrite) {
+      this.writes.abort();
+      this.writes = new AbortController();
+      this.typedFrom = 0n;
+      this.queue = new Uint8Array(0);
+      this.sizeSent = false;
+    }
+    this.writable = control.canWrite;
+    this.handlers.onControl?.(this.writable, control);
+  }
+
   /** The terminal has taken what's typed up to offset: it needn't go again. */
   private taken(offset: bigint) {
     if (offset <= this.typedFrom) return;
@@ -215,6 +248,7 @@ export class TerminalSession {
 
   /** Types text, or bytes as they are. */
   type(input: string | Uint8Array): void {
+    if (!this.writable) return;
     const bytes = typeof input === "string" ? encoder.encode(input) : input;
     if (bytes.length === 0) return;
     this.queue = concat(this.queue, bytes);
@@ -250,7 +284,14 @@ export class TerminalSession {
   }
 
   private flush(): void {
-    if (this.writing || this.status.kind !== "attached" || (this.queue.length === 0 && this.sizeSent)) return;
+    if (
+      !this.writable ||
+      this.writing ||
+      this.status.kind !== "attached" ||
+      (this.queue.length === 0 && this.sizeSent)
+    ) {
+      return;
+    }
     this.writing = true;
     void this.write().finally(() => {
       this.writing = false;
@@ -265,9 +306,17 @@ export class TerminalSession {
     const size = this.sizeSent ? { columns: 0, rows: 0 } : this.size;
     try {
       const res = await this.client.writeTerminal(
-        { terminalId: this.terminalId, offset: from, data, columns: size.columns, rows: size.rows },
+        {
+          terminalId: this.terminalId,
+          offset: from,
+          data,
+          columns: size.columns,
+          rows: size.rows,
+          ...(this.control ? { attachmentId: this.control.attachmentId, generation: this.control.generation } : {}),
+        },
         { signal },
       );
+      if (signal.aborted) return;
       if (size.columns > 0 && size === this.size) this.sizeSent = true;
       this.taken(res.offset);
       // The terminal hadn't room for all of it: what's left goes in a moment.
@@ -275,6 +324,13 @@ export class TerminalSession {
     } catch (err) {
       if (signal.aborted) return;
       const reason = reasonOf(err);
+      if (reason === "no_control") {
+        this.writable = false;
+        this.typedFrom = 0n;
+        this.queue = new Uint8Array(0);
+        this.handlers.onControl?.(false);
+        return;
+      }
       if (reason === "not_attached" || ConnectError.from(err).code === Code.NotFound) {
         // What's typed waits for the attachment that's coming, and goes then.
         this.attachment?.abort(err);

@@ -23,6 +23,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
+import { seedCertificate } from "./panel-certificate.ts";
 import { atWidth, LONG_HOSTNAME } from "./sheets.ts";
 
 // A real binary asks nothing beyond this machine in a test.
@@ -38,6 +39,8 @@ const bin = resolve(positionals[0] ?? "bin/dockwell");
 const shots = values.shots ? resolve(values.shots) : undefined;
 const port = 7360 + Math.floor(Math.random() * 280);
 const origin = `http://localhost:${port}`;
+const domain = "panel.example.com";
+const httpsPort = port + 1_000;
 const data = mkdtempSync(join(tmpdir(), "dockwell-terminal-"));
 
 let server: ChildProcess | undefined;
@@ -134,7 +137,21 @@ async function start(): Promise<string> {
   await fakeDocker();
   server = spawn(
     bin,
-    ["run", "--listen", `127.0.0.1:${port}`, "--agent-listen", "127.0.0.1:0", "--log-format", "json"],
+    [
+      "run",
+      "--listen",
+      `127.0.0.1:${port}`,
+      "--agent-listen",
+      "127.0.0.1:0",
+      "--domain",
+      domain,
+      "--https-listen",
+      `127.0.0.1:${httpsPort}`,
+      "--http-listen",
+      "127.0.0.1:0",
+      "--log-format",
+      "json",
+    ],
     { env: env(), stdio: ["ignore", "pipe", "pipe"] },
   );
   const take = (d: Buffer) => serverLog.push(d.toString());
@@ -150,9 +167,8 @@ async function start(): Promise<string> {
   await until("its agent to connect", () => serverLog.join("").includes("connected to the control plane"));
   await until("dockwell run to say how to claim it", () => serverLog.join("").includes("To claim it, run this"));
   const claimed = dockwell("claim", "--log-format", "json");
-  return (
-    claimed.match(/http:\/\/localhost:\d+\/claim#[A-Za-z0-9_-]+/)?.[0] ?? fail(`dockwell claim printed:\n${claimed}`)
-  );
+  const token = claimed.match(/\/claim#([A-Za-z0-9_-]+)/)?.[1] ?? fail(`dockwell claim printed:\n${claimed}`);
+  return `${origin}/claim#${token}`;
 }
 
 /** A platform authenticator that does user verification, as Touch ID does. */
@@ -220,9 +236,213 @@ async function noSidewaysScroll(page: Page, what: string) {
   await atWidth(page, { width: 1440, height: 930 });
 }
 
+async function shareTerminal(owner: Page, browser: Browser, serverId: string, asserted: () => Promise<number>) {
+  step("a teammate joins the install and sees their terminal invitations");
+  await owner.goto(`${origin}/settings/members`);
+  await owner.getByRole("button", { name: "Invite someone" }).click();
+  const members = owner.getByRole("region", { name: "Invite people" });
+  await members.getByLabel("Invite by email").fill("ada@example.com");
+  await members.getByLabel("Role").selectOption({ label: "Admin" });
+  await members.getByRole("button", { name: /^Confirm: \d+ protected, \d+ open$/ }).click();
+  await members.getByText(/^Protection confirmed by/).waitFor();
+  await members.getByRole("button", { name: "Invite", exact: true }).click();
+  const link = await owner.getByText(/\/invite#[A-Za-z0-9_-]{40,}$/).innerText();
+
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const teammate = await context.newPage();
+    const guestAuth = await withAuthenticator(context, teammate);
+    const guestAsserted = async () => {
+      const { credentials } = await guestAuth.cdp.send("WebAuthn.getCredentials", {
+        authenticatorId: guestAuth.authenticatorId,
+      });
+      return credentials[0]?.signCount ?? 0;
+    };
+    await teammate.goto(link);
+    await teammate.getByLabel("Your name").fill("Ada Park");
+    await teammate.getByRole("button", { name: "Create passkey and join" }).click();
+    await teammate.waitForURL((url) => url.pathname !== "/invite", { timeout: 20_000 });
+    const path = `/servers/${serverId}/terminal`;
+    const ownerURL = origin + path;
+    const teammateURL = `https://${domain}${path}`;
+    await teammate.goto(`https://${domain}/activity`);
+    await owner.goto(ownerURL);
+    await owner.getByRole("button", { name: "Open a terminal" }).click();
+    await owner.getByText("Connected through the agent").waitFor();
+
+    const outgoing = owner.waitForRequest(
+      (req) => req.url().endsWith("/WriteTerminal") && Boolean(req.postDataBuffer()?.includes("shared-history")),
+    );
+    await owner.locator(".terminal-screen:not([hidden]) .xterm").click();
+    await owner.keyboard.insertText("echo shared-history-$((2+3))");
+    await owner.keyboard.press("Enter");
+    await shows(owner, "shared-history-5");
+    const oldWrite = await outgoing;
+
+    const sharing = owner.getByRole("dialog", { name: "Share session" });
+    const openSharing = async () => {
+      await owner.getByRole("button", { name: "Share session", exact: true }).click();
+      await sharing.waitFor();
+    };
+    const closeSharing = () => sharing.getByRole("button", { name: "Close", exact: true }).click();
+    const invite = async (mode: string) => {
+      await openSharing();
+      await sharing.getByLabel("Member").selectOption({ label: "Ada Park" });
+      await sharing.getByLabel("Access").selectOption({ label: mode });
+      await sharing.getByRole("button", { name: "Send invitation" }).click();
+      await sharing.getByText(/Invitation pending/).waitFor();
+      await closeSharing();
+      await teammate.getByRole("button", { name: "Open shared terminal" }).click();
+      await teammate.getByText("Connected through the agent").waitFor();
+    };
+
+    step("view is read-only and starts at the same terminal's scrollback");
+    const beforeView = await asserted();
+    const guestBeforeView = await guestAsserted();
+    await invite("View only");
+    if ((await asserted()) !== beforeView || (await guestAsserted()) !== guestBeforeView)
+      fail("viewing required a passkey");
+    await teammate.getByText("View only", { exact: true }).waitFor();
+    await shows(teammate, "shared-history-5");
+    await typeLine(owner, "echo view-live-$((2+2))");
+    await shows(teammate, "view-live-4");
+    if (await teammate.getByRole("button", { name: "Request control" }).count()) fail("a viewer could request control");
+    step("a phone viewer keeps the writer's grid in top and vim");
+    const sameGrid = async () => {
+      await until("both screens to render the same PTY geometry", async () => {
+        const [a, b] = await Promise.all([
+          owner.locator(".terminal-size").innerText(),
+          teammate.locator(".terminal-size").innerText(),
+        ]);
+        return a === b;
+      });
+    };
+    await sameGrid();
+    const wideGrid = await owner.locator(".terminal-size").innerText();
+    const viewerWell = teammate.locator(".terminal-screen:not([hidden])");
+    await until("wide terminal output to scroll inside the well", () =>
+      viewerWell.evaluate((el) => el.scrollWidth > el.clientWidth),
+    );
+    await typeLine(owner, "top -d 1");
+    await shows(teammate, "Tasks:");
+    await sameGrid();
+    await owner.keyboard.press("Control+C");
+    await typeLine(
+      owner,
+      'testfile=$(mktemp); printf "viewer-vim-%s\\n" layout > "$testfile"; editor=$(command -v vim || command -v vi); "$editor" -Nu NONE -n "+set nowrap" "$testfile"; rm -f "$testfile"',
+    );
+    await until("vim's first line on the viewer", async () =>
+      (await screenText(teammate)).trimStart().startsWith("viewer-vim-layout"),
+    );
+    await sameGrid();
+    await owner.keyboard.press("Escape");
+    await owner.keyboard.type(":q!");
+    await owner.keyboard.press("Enter");
+    await openSharing();
+    await sharing.getByRole("button", { name: "Revoke access for Ada Park" }).click();
+    await teammate.getByText("Shared terminal ended").waitFor();
+    await closeSharing();
+
+    step("joining takes a fresh passkey and one participant can type after handoff");
+    const beforeJoin = await asserted();
+    const guestBeforeJoin = await guestAsserted();
+    await invite("Join and request control");
+    if ((await asserted()) <= beforeJoin || (await guestAsserted()) <= guestBeforeJoin)
+      fail("joining did not require both fresh passkeys");
+    const request = () => teammate.getByRole("button", { name: "Request control", exact: true }).click();
+    await request();
+    await owner.getByText("Ada Park asked for control").waitFor();
+    await teammate.getByRole("button", { name: "Cancel control request" }).click();
+    await owner.getByText("Ada Park asked for control").waitFor({ state: "hidden" });
+    await request();
+    await owner.getByRole("button", { name: "Decline control request" }).click();
+    await teammate.getByRole("button", { name: "Request control", exact: true }).waitFor();
+    const handOff = async () => {
+      await request();
+      await owner.getByRole("button", { name: "Hand over control" }).click();
+      await teammate.getByText("You have control").waitFor();
+    };
+    await handOff();
+    await noSidewaysScroll(teammate, "joined terminal on a phone");
+    await atWidth(teammate, { width: 390, height: 844 });
+    const keys = teammate.getByRole("toolbar", { name: "Terminal keys, scroll for more" });
+    await keys.getByRole("button", { name: "Pipe" }).waitFor();
+    await teammate.getByRole("button", { name: "Focus terminal" }).click();
+    await teammate.keyboard.type("echo phone-join-$((3*3)) ");
+    await keys.getByRole("button", { name: "Pipe" }).click();
+    await teammate.keyboard.type(" cat");
+    await teammate.keyboard.press("Enter");
+    await shows(owner, "phone-join-9");
+    await until(
+      "the phone writer to resize the real PTY",
+      async () => (await owner.locator(".terminal-size").innerText()) !== wideGrid,
+    );
+    await sameGrid();
+
+    // Replay a real request from the previous tenure through the signed-in owner's old attachment.
+    const reason = await owner.evaluate(
+      async ({ url, body, type }) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": type, "Connect-Protocol-Version": "1" },
+          body: new Uint8Array(body),
+        });
+        return response.headers.get("Dockwell-Error");
+      },
+      {
+        url: oldWrite.url(),
+        body: Array.from(oldWrite.postDataBuffer() ?? []),
+        type: oldWrite.headers()["content-type"] ?? "application/proto",
+      },
+    );
+    if (reason !== "no_control") fail(`the agent did not refuse a stale write: ${reason}`);
+
+    step("the owner can take back control, and both participants can reconnect");
+    await openSharing();
+    await sharing.getByRole("button", { name: "Take back control" }).click();
+    await teammate.getByRole("button", { name: "Request control" }).waitFor();
+    await closeSharing();
+    await teammate.goto(`https://${domain}/healthz`);
+    await atWidth(owner, { width: 390, height: 844 });
+    await typeLine(owner, "echo phone-owner-$((3*4))");
+    await shows(owner, "phone-owner-12");
+    await teammate.goto(teammateURL);
+    await shows(teammate, "phone-owner-12");
+    await handOff();
+    await owner.goto(`${origin}/healthz`);
+    await typeLine(teammate, "echo owner-away-$((2*8))");
+    await shows(teammate, "owner-away-16");
+    await owner.goto(ownerURL);
+    await shows(owner, "owner-away-16");
+    await teammate.getByText("You have control").waitFor();
+    await openSharing();
+    await sharing.getByRole("button", { name: "Take back control" }).click();
+    await teammate.getByRole("button", { name: "Request control", exact: true }).waitFor();
+    await closeSharing();
+    await typeLine(owner, "echo owner-returned-$((2*9))");
+    await shows(teammate, "owner-returned-18");
+
+    step("closing the shell ends the teammate's stream");
+    await typeLine(owner, "echo shared-last-$((4*6)); exit 7");
+    await shows(teammate, "shared-last-24");
+    await teammate.getByText("It exited with code 7.").waitFor();
+    await atWidth(owner, { width: 1440, height: 930 });
+  } finally {
+    await context.close();
+  }
+}
+
 async function main() {
+  const trusted = seedCertificate(data, domain);
   const claimLink = await start();
-  browser = await chromium.launch({ executablePath: process.env["CHROMIUM_PATH"] ?? "/usr/bin/chromium" });
+  browser = await chromium.launch({
+    executablePath: process.env["CHROMIUM_PATH"] ?? "/usr/bin/chromium",
+    args: [
+      "--disable-dev-shm-usage",
+      `--host-resolver-rules=MAP ${domain}:443 127.0.0.1:${httpsPort}`,
+      `--ignore-certificate-errors-spki-list=${trusted}`,
+    ],
+  });
   const context = await browser.newContext({ viewport: { width: 1440, height: 930 }, colorScheme: "light" });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   const page = await context.newPage();
@@ -636,6 +856,8 @@ async function main() {
   for (const typed of ["answer-42", "findable-42", "pasted-5", "typed-offline-9", "second-2", "colour red"]) {
     if (stored.includes(typed)) fail(`the database holds what was typed or printed: ${typed}`);
   }
+
+  await shareTerminal(page, browser, serverId, asserted);
 
   if (dockerSocket) {
     step("a shell in a container, from its page, with no passkey where it reaches no further than itself");

@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/terminal.proto.
  */
 export const file_dockwell_v1_terminal: GenFile = /*@__PURE__*/
-  fileDesc("Chpkb2Nrd2VsbC92MS90ZXJtaW5hbC5wcm90bxILZG9ja3dlbGwudjEimQEKCFRlcm1pbmFsEgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRItCglvcGVuX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB2NvbHVtbnMYBSABKA0SDAoEcm93cxgGIAEoDRIRCgljb250YWluZXIYByABKAki6QEKE09wZW5UZXJtaW5hbFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEg8KB2NvbHVtbnMYAiABKA0SDAoEcm93cxgDIAEoDRINCgVwcm9vZhgEIAEoCRIRCgljb250YWluZXIYBSABKAkSGAoQZGF0YWJhc2VfY29uc29sZRgGIAEoCBIjCghkYXRhYmFzZRgHIAEoCUIRorsYDWRhdGFiYXNlLW5hbWUSGQoRd29ya2luZ19kaXJlY3RvcnkYCCABKAkSFQoMY29udGFpbmVyX2lkGJADIAEoCRINCgRhcmd2GJEDIAMoCSI/ChRPcGVuVGVybWluYWxSZXNwb25zZRInCgh0ZXJtaW5hbBgBIAEoCzIVLmRvY2t3ZWxsLnYxLlRlcm1pbmFsIikKFExpc3RUZXJtaW5hbHNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCSJBChVMaXN0VGVybWluYWxzUmVzcG9uc2USKAoJdGVybWluYWxzGAEgAygLMhUuZG9ja3dlbGwudjEuVGVybWluYWwiWwoVQXR0YWNoVGVybWluYWxSZXF1ZXN0EhMKC3Rlcm1pbmFsX2lkGAEgASgJEg4KBm9mZnNldBgCIAEoBBIPCgdjb2x1bW5zGAMgASgNEgwKBHJvd3MYBCABKA0ipwEKFkF0dGFjaFRlcm1pbmFsUmVzcG9uc2USDgoGb2Zmc2V0GAEgASgEEgwKBGRhdGEYAiABKAwSFAoMaW5wdXRfb2Zmc2V0GAMgASgEEhAKCGF0dGFjaGVkGAQgASgIEhEKCWhlYXJ0YmVhdBgFIAEoCBINCgVtb3ZlZBgGIAEoCBIlCgNlbmQYByABKAsyGC5kb2Nrd2VsbC52MS5UZXJtaW5hbEVuZCKLAQoLVGVybWluYWxFbmQSLgoGcmVhc29uGAEgASgOMh4uZG9ja3dlbGwudjEuVGVybWluYWxFbmRSZWFzb24SEQoJZXhpdF9jb2RlGAIgASgFEigKBHRpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB21lc3NhZ2UYBCABKAkiaAoUV3JpdGVUZXJtaW5hbFJlcXVlc3QSEwoLdGVybWluYWxfaWQYASABKAkSDgoGb2Zmc2V0GAIgASgEEgwKBGRhdGEYAyABKAwSDwoHY29sdW1ucxgEIAEoDRIMCgRyb3dzGAUgASgNIicKFVdyaXRlVGVybWluYWxSZXNwb25zZRIOCgZvZmZzZXQYASABKAQiKwoUQ2xvc2VUZXJtaW5hbFJlcXVlc3QSEwoLdGVybWluYWxfaWQYASABKAkiPgoVQ2xvc2VUZXJtaW5hbFJlc3BvbnNlEiUKA2VuZBgBIAEoCzIYLmRvY2t3ZWxsLnYxLlRlcm1pbmFsRW5kIjkKIkdldFRlcm1pbmFsV29ya2luZ0RpcmVjdG9yeVJlcXVlc3QSEwoLdGVybWluYWxfaWQYASABKAkiUAojR2V0VGVybWluYWxXb3JraW5nRGlyZWN0b3J5UmVzcG9uc2USDAoEcGF0aBgBIAEoCRIMCgRob21lGAIgASgJEg0KBWtub3duGAMgASgIIsoBChNUZXJtaW5hbFByZWZlcmVuY2VzEhEKCWZvbnRfc2l6ZRgBIAEoARITCgtmb250X2ZhbWlseRgCIAEoCRITCgtsaW5lX2hlaWdodBgDIAEoARI2CgxjdXJzb3Jfc3R5bGUYBCABKA4yIC5kb2Nrd2VsbC52MS5UZXJtaW5hbEN1cnNvclN0eWxlEhkKDGN1cnNvcl9ibGluaxgFIAEoCEgAiAEBEhIKCnNjcm9sbGJhY2sYBiABKA1CDwoNX2N1cnNvcl9ibGluayIfCh1HZXRUZXJtaW5hbFByZWZlcmVuY2VzUmVxdWVzdCJXCh5HZXRUZXJtaW5hbFByZWZlcmVuY2VzUmVzcG9uc2USNQoLcHJlZmVyZW5jZXMYASABKAsyIC5kb2Nrd2VsbC52MS5UZXJtaW5hbFByZWZlcmVuY2VzIlkKIFVwZGF0ZVRlcm1pbmFsUHJlZmVyZW5jZXNSZXF1ZXN0EjUKC3ByZWZlcmVuY2VzGAEgASgLMiAuZG9ja3dlbGwudjEuVGVybWluYWxQcmVmZXJlbmNlcyJaCiFVcGRhdGVUZXJtaW5hbFByZWZlcmVuY2VzUmVzcG9uc2USNQoLcHJlZmVyZW5jZXMYASABKAsyIC5kb2Nrd2VsbC52MS5UZXJtaW5hbFByZWZlcmVuY2VzIuIBCgxTYXZlZENvbW1hbmQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdjb21tYW5kGAMgASgJEg0KBWdyb3VwGAQgASgJEg4KBnNoYXJlZBgFIAEoCBIvCgtjcmVhdGVfdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLdXBkYXRlX3RpbWUYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCmNyZWF0ZWRfYnkYCCABKAkSEgoKdXBkYXRlZF9ieRgJIAEoCSJRChFTYXZlZENvbW1hbmRJbnB1dBIMCgRuYW1lGAEgASgJEg8KB2NvbW1hbmQYAiABKAkSDQoFZ3JvdXAYAyABKAkSDgoGc2hhcmVkGAQgASgIIhoKGExpc3RTYXZlZENvbW1hbmRzUmVxdWVzdCJIChlMaXN0U2F2ZWRDb21tYW5kc1Jlc3BvbnNlEisKCGNvbW1hbmRzGAEgAygLMhkuZG9ja3dlbGwudjEuU2F2ZWRDb21tYW5kIn8KElNhdmVDb21tYW5kUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB2NvbW1hbmQYAyABKAkSDQoFZ3JvdXAYBCABKAkSDgoGc2hhcmVkGAUgASgIEh8KF2FsbG93X3BsYWluX3RleHRfc2VjcmV0GAYgASgIIkEKE1NhdmVDb21tYW5kUmVzcG9uc2USKgoHY29tbWFuZBgBIAEoCzIZLmRvY2t3ZWxsLnYxLlNhdmVkQ29tbWFuZCI3ChlEZWxldGVTYXZlZENvbW1hbmRSZXF1ZXN0EgoKAmlkGAEgASgJEg4KBnNoYXJlZBgCIAEoCCIcChpEZWxldGVTYXZlZENvbW1hbmRSZXNwb25zZSJvChpJbXBvcnRTYXZlZENvbW1hbmRzUmVxdWVzdBIwCghjb21tYW5kcxgBIAMoCzIeLmRvY2t3ZWxsLnYxLlNhdmVkQ29tbWFuZElucHV0Eh8KF2FsbG93X3BsYWluX3RleHRfc2VjcmV0GAIgASgIIlwKG0ltcG9ydFNhdmVkQ29tbWFuZHNSZXNwb25zZRIrCghjb21tYW5kcxgBIAMoCzIZLmRvY2t3ZWxsLnYxLlNhdmVkQ29tbWFuZBIQCghpbXBvcnRlZBgCIAEoDSr+AgoRVGVybWluYWxFbmRSZWFzb24SIwofVEVSTUlOQUxfRU5EX1JFQVNPTl9VTlNQRUNJRklFRBAAEh4KGlRFUk1JTkFMX0VORF9SRUFTT05fRVhJVEVEEAESHgoaVEVSTUlOQUxfRU5EX1JFQVNPTl9DTE9TRUQQAhIgChxURVJNSU5BTF9FTkRfUkVBU09OX0RFVEFDSEVEEAMSHAoYVEVSTUlOQUxfRU5EX1JFQVNPTl9JRExFEAQSIgoeVEVSTUlOQUxfRU5EX1JFQVNPTl9TSUdORURfT1VUEAUSJwojVEVSTUlOQUxfRU5EX1JFQVNPTl9BR0VOVF9SRVNUQVJURUQQBhIvCitURVJNSU5BTF9FTkRfUkVBU09OX0NPTlRST0xfUExBTkVfUkVTVEFSVEVEEAcSJgoiVEVSTUlOQUxfRU5EX1JFQVNPTl9TRVJWRVJfUkVNT1ZFRBAIEh4KGlRFUk1JTkFMX0VORF9SRUFTT05fRkFJTEVEEAkqoQEKE1Rlcm1pbmFsQ3Vyc29yU3R5bGUSJQohVEVSTUlOQUxfQ1VSU09SX1NUWUxFX1VOU1BFQ0lGSUVEEAASHwobVEVSTUlOQUxfQ1VSU09SX1NUWUxFX0JMT0NLEAESIwofVEVSTUlOQUxfQ1VSU09SX1NUWUxFX1VOREVSTElORRACEh0KGVRFUk1JTkFMX0NVUlNPUl9TVFlMRV9CQVIQAzLSEQoPVGVybWluYWxTZXJ2aWNlEqoBCgxPcGVuVGVybWluYWwSIC5kb2Nrd2VsbC52MS5PcGVuVGVybWluYWxSZXF1ZXN0GiEuZG9ja3dlbGwudjEuT3BlblRlcm1pbmFsUmVzcG9uc2UiVaC7GASquxgRCgl0ZXJtaW5hbHMSBG9wZW6wuxgBwLsYBMi7GATQuxgGgtPkkwImOgEqIiEvdjEvc2VydmVycy97c2VydmVyX2lkfS90ZXJtaW5hbHMSrQEKDUxpc3RUZXJtaW5hbHMSIS5kb2Nrd2VsbC52MS5MaXN0VGVybWluYWxzUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkxpc3RUZXJtaW5hbHNSZXNwb25zZSJVkAIBoLsYAaq7GBEKCXRlcm1pbmFscxIEbGlzdLC7GAHAuxgEyLsYBNC7GAaC0+STAiMSIS92MS9zZXJ2ZXJzL3tzZXJ2ZXJfaWR9L3Rlcm1pbmFscxKIAQoOQXR0YWNoVGVybWluYWwSIi5kb2Nrd2VsbC52MS5BdHRhY2hUZXJtaW5hbFJlcXVlc3QaIy5kb2Nrd2VsbC52MS5BdHRhY2hUZXJtaW5hbFJlc3BvbnNlIiuguxgBqrsYEwoJdGVybWluYWxzEgZhdHRhY2iwuxgBwLsYBMi7GATQuxgGMAESrgEKDVdyaXRlVGVybWluYWwSIS5kb2Nrd2VsbC52MS5Xcml0ZVRlcm1pbmFsUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLldyaXRlVGVybWluYWxSZXNwb25zZSJWoLsYBKq7GBIKCXRlcm1pbmFscxIFd3JpdGWwuxgBwLsYBMi7GATQuxgGgtPkkwImOgEqIiEvdjEvdGVybWluYWxzL3t0ZXJtaW5hbF9pZH06d3JpdGUSrgEKDUNsb3NlVGVybWluYWwSIS5kb2Nrd2VsbC52MS5DbG9zZVRlcm1pbmFsUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkNsb3NlVGVybWluYWxSZXNwb25zZSJWoLsYBKq7GBIKCXRlcm1pbmFscxIFY2xvc2WwuxgBwLsYBMi7GATQuxgGgtPkkwImOgEqIiEvdjEvdGVybWluYWxzL3t0ZXJtaW5hbF9pZH06Y2xvc2US4QEKG0dldFRlcm1pbmFsV29ya2luZ0RpcmVjdG9yeRIvLmRvY2t3ZWxsLnYxLkdldFRlcm1pbmFsV29ya2luZ0RpcmVjdG9yeVJlcXVlc3QaMC5kb2Nrd2VsbC52MS5HZXRUZXJtaW5hbFdvcmtpbmdEaXJlY3RvcnlSZXNwb25zZSJfkAIBoLsYAaq7GBAKCXRlcm1pbmFscxIDY3dksLsYAcC7GATIuxgE0LsYBoLT5JMCLhIsL3YxL3Rlcm1pbmFscy97dGVybWluYWxfaWR9L3dvcmtpbmdEaXJlY3RvcnkSygEKFkdldFRlcm1pbmFsUHJlZmVyZW5jZXMSKi5kb2Nrd2VsbC52MS5HZXRUZXJtaW5hbFByZWZlcmVuY2VzUmVxdWVzdBorLmRvY2t3ZWxsLnYxLkdldFRlcm1pbmFsUHJlZmVyZW5jZXNSZXNwb25zZSJXkAIBoLsYAaq7GBwKCXRlcm1pbmFscxIPZ2V0LXByZWZlcmVuY2VzsLsYAcC7GATIuxgE0LsYBoLT5JMCGhIYL3YxL3Rlcm1pbmFsL3ByZWZlcmVuY2VzEtMBChlVcGRhdGVUZXJtaW5hbFByZWZlcmVuY2VzEi0uZG9ja3dlbGwudjEuVXBkYXRlVGVybWluYWxQcmVmZXJlbmNlc1JlcXVlc3QaLi5kb2Nrd2VsbC52MS5VcGRhdGVUZXJtaW5hbFByZWZlcmVuY2VzUmVzcG9uc2UiV6C7GAOquxgcCgl0ZXJtaW5hbHMSD3NldC1wcmVmZXJlbmNlc7C7GAHAuxgEyLsYBNC7GAaC0+STAh06ASoiGC92MS90ZXJtaW5hbC9wcmVmZXJlbmNlcxK2AQoRTGlzdFNhdmVkQ29tbWFuZHMSJS5kb2Nrd2VsbC52MS5MaXN0U2F2ZWRDb21tYW5kc1JlcXVlc3QaJi5kb2Nrd2VsbC52MS5MaXN0U2F2ZWRDb21tYW5kc1Jlc3BvbnNlIlKQAgGguxgBqrsYGgoJdGVybWluYWxzEg1saXN0LWNvbW1hbmRzsLsYAcC7GATIuxgE0LsYBoLT5JMCFxIVL3YxL3Rlcm1pbmFsL2NvbW1hbmRzEqMBCgtTYXZlQ29tbWFuZBIfLmRvY2t3ZWxsLnYxLlNhdmVDb21tYW5kUmVxdWVzdBogLmRvY2t3ZWxsLnYxLlNhdmVDb21tYW5kUmVzcG9uc2UiUaC7GAOquxgZCgl0ZXJtaW5hbHMSDHNhdmUtY29tbWFuZLC7GAHAuxgEyLsYBNC7GAaC0+STAho6ASoiFS92MS90ZXJtaW5hbC9jb21tYW5kcxLGAQoSRGVsZXRlU2F2ZWRDb21tYW5kEiYuZG9ja3dlbGwudjEuRGVsZXRlU2F2ZWRDb21tYW5kUmVxdWVzdBonLmRvY2t3ZWxsLnYxLkRlbGV0ZVNhdmVkQ29tbWFuZFJlc3BvbnNlIl+guxgEqrsYGwoJdGVybWluYWxzEg5kZWxldGUtY29tbWFuZLC7GAHAuxgEyLsYBNC7GAaC0+STAiY6ASoiIS92MS90ZXJtaW5hbC9jb21tYW5kcy97aWR9OmRlbGV0ZRLFAQoTSW1wb3J0U2F2ZWRDb21tYW5kcxInLmRvY2t3ZWxsLnYxLkltcG9ydFNhdmVkQ29tbWFuZHNSZXF1ZXN0GiguZG9ja3dlbGwudjEuSW1wb3J0U2F2ZWRDb21tYW5kc1Jlc3BvbnNlIluguxgDqrsYHAoJdGVybWluYWxzEg9pbXBvcnQtY29tbWFuZHOwuxgBwLsYBMi7GATQuxgGgtPkkwIhOgEqIhwvdjEvdGVybWluYWwvY29tbWFuZHM6aW1wb3J0QqYBCg9jb20uZG9ja3dlbGwudjFCDVRlcm1pbmFsUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chpkb2Nrd2VsbC92MS90ZXJtaW5hbC5wcm90bxILZG9ja3dlbGwudjEi+QEKCFRlcm1pbmFsEgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRItCglvcGVuX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB2NvbHVtbnMYBSABKA0SDAoEcm93cxgGIAEoDRIRCgljb250YWluZXIYByABKAkSMgoKc2hhcmVfbW9kZRgIIAEoDjIeLmRvY2t3ZWxsLnYxLlRlcm1pbmFsU2hhcmVNb2RlEioKBnNoYXJlcxgJIAMoCzIaLmRvY2t3ZWxsLnYxLlRlcm1pbmFsU2hhcmUi6QEKE09wZW5UZXJtaW5hbFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEg8KB2NvbHVtbnMYAiABKA0SDAoEcm93cxgDIAEoDRINCgVwcm9vZhgEIAEoCRIRCgljb250YWluZXIYBSABKAkSGAoQZGF0YWJhc2VfY29uc29sZRgGIAEoCBIjCghkYXRhYmFzZRgHIAEoCUIRorsYDWRhdGFiYXNlLW5hbWUSGQoRd29ya2luZ19kaXJlY3RvcnkYCCABKAkSFQoMY29udGFpbmVyX2lkGJADIAEoCRINCgRhcmd2GJEDIAMoCSI/ChRPcGVuVGVybWluYWxSZXNwb25zZRInCgh0ZXJtaW5hbBgBIAEoCzIVLmRvY2t3ZWxsLnYxLlRlcm1pbmFsIikKFExpc3RUZXJtaW5hbHNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCSJ3ChVMaXN0VGVybWluYWxzUmVzcG9uc2USKAoJdGVybWluYWxzGAEgAygLMhUuZG9ja3dlbGwudjEuVGVybWluYWwSNAoLaW52aXRhdGlvbnMYAiADKAsyHy5kb2Nrd2VsbC52MS5UZXJtaW5hbEludml0YXRpb24iWwoVQXR0YWNoVGVybWluYWxSZXF1ZXN0EhMKC3Rlcm1pbmFsX2lkGAEgASgJEg4KBm9mZnNldBgCIAEoBBIPCgdjb2x1bW5zGAMgASgNEgwKBHJvd3MYBCABKA0i9QEKFkF0dGFjaFRlcm1pbmFsUmVzcG9uc2USDgoGb2Zmc2V0GAEgASgEEgwKBGRhdGEYAiABKAwSFAoMaW5wdXRfb2Zmc2V0GAMgASgEEhAKCGF0dGFjaGVkGAQgASgIEhEKCWhlYXJ0YmVhdBgFIAEoCBINCgVtb3ZlZBgGIAEoCBIlCgNlbmQYByABKAsyGC5kb2Nrd2VsbC52MS5UZXJtaW5hbEVuZBItCgdjb250cm9sGAggASgLMhwuZG9ja3dlbGwudjEuVGVybWluYWxDb250cm9sEg8KB2NvbHVtbnMYCSABKA0SDAoEcm93cxgKIAEoDSKLAQoLVGVybWluYWxFbmQSLgoGcmVhc29uGAEgASgOMh4uZG9ja3dlbGwudjEuVGVybWluYWxFbmRSZWFzb24SEQoJZXhpdF9jb2RlGAIgASgFEigKBHRpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB21lc3NhZ2UYBCABKAkikwEKFFdyaXRlVGVybWluYWxSZXF1ZXN0EhMKC3Rlcm1pbmFsX2lkGAEgASgJEg4KBm9mZnNldBgCIAEoBBIMCgRkYXRhGAMgASgMEg8KB2NvbHVtbnMYBCABKA0SDAoEcm93cxgFIAEoDRIVCg1hdHRhY2htZW50X2lkGAYgASgJEhIKCmdlbmVyYXRpb24YByABKAQiJwoVV3JpdGVUZXJtaW5hbFJlc3BvbnNlEg4KBm9mZnNldBgBIAEoBCIrChRDbG9zZVRlcm1pbmFsUmVxdWVzdBITCgt0ZXJtaW5hbF9pZBgBIAEoCSI+ChVDbG9zZVRlcm1pbmFsUmVzcG9uc2USJQoDZW5kGAEgASgLMhguZG9ja3dlbGwudjEuVGVybWluYWxFbmQiOQoiR2V0VGVybWluYWxXb3JraW5nRGlyZWN0b3J5UmVxdWVzdBITCgt0ZXJtaW5hbF9pZBgBIAEoCSJQCiNHZXRUZXJtaW5hbFdvcmtpbmdEaXJlY3RvcnlSZXNwb25zZRIMCgRwYXRoGAEgASgJEgwKBGhvbWUYAiABKAkSDQoFa25vd24YAyABKAgiygEKE1Rlcm1pbmFsUHJlZmVyZW5jZXMSEQoJZm9udF9zaXplGAEgASgBEhMKC2ZvbnRfZmFtaWx5GAIgASgJEhMKC2xpbmVfaGVpZ2h0GAMgASgBEjYKDGN1cnNvcl9zdHlsZRgEIAEoDjIgLmRvY2t3ZWxsLnYxLlRlcm1pbmFsQ3Vyc29yU3R5bGUSGQoMY3Vyc29yX2JsaW5rGAUgASgISACIAQESEgoKc2Nyb2xsYmFjaxgGIAEoDUIPCg1fY3Vyc29yX2JsaW5rIh8KHUdldFRlcm1pbmFsUHJlZmVyZW5jZXNSZXF1ZXN0IlcKHkdldFRlcm1pbmFsUHJlZmVyZW5jZXNSZXNwb25zZRI1CgtwcmVmZXJlbmNlcxgBIAEoCzIgLmRvY2t3ZWxsLnYxLlRlcm1pbmFsUHJlZmVyZW5jZXMiWQogVXBkYXRlVGVybWluYWxQcmVmZXJlbmNlc1JlcXVlc3QSNQoLcHJlZmVyZW5jZXMYASABKAsyIC5kb2Nrd2VsbC52MS5UZXJtaW5hbFByZWZlcmVuY2VzIloKIVVwZGF0ZVRlcm1pbmFsUHJlZmVyZW5jZXNSZXNwb25zZRI1CgtwcmVmZXJlbmNlcxgBIAEoCzIgLmRvY2t3ZWxsLnYxLlRlcm1pbmFsUHJlZmVyZW5jZXMi4gEKDFNhdmVkQ29tbWFuZBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB2NvbW1hbmQYAyABKAkSDQoFZ3JvdXAYBCABKAkSDgoGc2hhcmVkGAUgASgIEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgt1cGRhdGVfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKY3JlYXRlZF9ieRgIIAEoCRISCgp1cGRhdGVkX2J5GAkgASgJIlEKEVNhdmVkQ29tbWFuZElucHV0EgwKBG5hbWUYASABKAkSDwoHY29tbWFuZBgCIAEoCRINCgVncm91cBgDIAEoCRIOCgZzaGFyZWQYBCABKAgiGgoYTGlzdFNhdmVkQ29tbWFuZHNSZXF1ZXN0IkgKGUxpc3RTYXZlZENvbW1hbmRzUmVzcG9uc2USKwoIY29tbWFuZHMYASADKAsyGS5kb2Nrd2VsbC52MS5TYXZlZENvbW1hbmQifwoSU2F2ZUNvbW1hbmRSZXF1ZXN0EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHY29tbWFuZBgDIAEoCRINCgVncm91cBgEIAEoCRIOCgZzaGFyZWQYBSABKAgSHwoXYWxsb3dfcGxhaW5fdGV4dF9zZWNyZXQYBiABKAgiQQoTU2F2ZUNvbW1hbmRSZXNwb25zZRIqCgdjb21tYW5kGAEgASgLMhkuZG9ja3dlbGwudjEuU2F2ZWRDb21tYW5kIjcKGURlbGV0ZVNhdmVkQ29tbWFuZFJlcXVlc3QSCgoCaWQYASABKAkSDgoGc2hhcmVkGAIgASgIIhwKGkRlbGV0ZVNhdmVkQ29tbWFuZFJlc3BvbnNlIm8KGkltcG9ydFNhdmVkQ29tbWFuZHNSZXF1ZXN0EjAKCGNvbW1hbmRzGAEgAygLMh4uZG9ja3dlbGwudjEuU2F2ZWRDb21tYW5kSW5wdXQSHwoXYWxsb3dfcGxhaW5fdGV4dF9zZWNyZXQYAiABKAgiXAobSW1wb3J0U2F2ZWRDb21tYW5kc1Jlc3BvbnNlEisKCGNvbW1hbmRzGAEgAygLMhkuZG9ja3dlbGwudjEuU2F2ZWRDb21tYW5kEhAKCGltcG9ydGVkGAIgASgNItEBCg1UZXJtaW5hbFNoYXJlEg8KB3VzZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIsCgRtb2RlGAMgASgOMh4uZG9ja3dlbGwudjEuVGVybWluYWxTaGFyZU1vZGUSLwoLZXhwaXJlX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnJlcXVlc3RpbmdfY29udHJvbBgFIAEoCBITCgtoYXNfY29udHJvbBgGIAEoCBIRCgljb25uZWN0ZWQYByABKAgi1QEKElRlcm1pbmFsSW52aXRhdGlvbhITCgt0ZXJtaW5hbF9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRISCgpvd25lcl9uYW1lGAMgASgJEiwKBG1vZGUYBCABKA4yHi5kb2Nrd2VsbC52MS5UZXJtaW5hbFNoYXJlTW9kZRIvCgtleHBpcmVfdGltZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNaW52aXRhdGlvbl9pZBgGIAEoCRIRCglzZXJ2ZXJfaWQYByABKAkiewoPVGVybWluYWxDb250cm9sEhUKDWF0dGFjaG1lbnRfaWQYASABKAkSEQoJY2FuX3dyaXRlGAIgASgIEhIKCmdlbmVyYXRpb24YAyABKAQSEgoKcmVxdWVzdGluZxgEIAEoCBIWCg5jaGFuZ2VfcGVuZGluZxgFIAEoCCJ6ChVJbnZpdGVUZXJtaW5hbFJlcXVlc3QSEwoLdGVybWluYWxfaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIsCgRtb2RlGAMgASgOMh4uZG9ja3dlbGwudjEuVGVybWluYWxTaGFyZU1vZGUSDQoFcHJvb2YYBCABKAkiGAoWSW52aXRlVGVybWluYWxSZXNwb25zZSJSChVBY2NlcHRUZXJtaW5hbFJlcXVlc3QSEwoLdGVybWluYWxfaWQYASABKAkSFQoNaW52aXRhdGlvbl9pZBgCIAEoCRINCgVwcm9vZhgDIAEoCSJBChZBY2NlcHRUZXJtaW5hbFJlc3BvbnNlEicKCHRlcm1pbmFsGAEgASgLMhUuZG9ja3dlbGwudjEuVGVybWluYWwieAocVXBkYXRlVGVybWluYWxDb250cm9sUmVxdWVzdBITCgt0ZXJtaW5hbF9pZBgBIAEoCRIyCgZhY3Rpb24YAiABKA4yIi5kb2Nrd2VsbC52MS5UZXJtaW5hbENvbnRyb2xBY3Rpb24SDwoHdXNlcl9pZBgDIAEoCSIfCh1VcGRhdGVUZXJtaW5hbENvbnRyb2xSZXNwb25zZSJZChpSZXZva2VUZXJtaW5hbFNoYXJlUmVxdWVzdBITCgt0ZXJtaW5hbF9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJEhUKDWludml0YXRpb25faWQYAyABKAkiHQobUmV2b2tlVGVybWluYWxTaGFyZVJlc3BvbnNlIjQKG1dhdGNoVGVybWluYWxTaGFyaW5nUmVxdWVzdBIVCg1zbmFwc2hvdF9vbmx5GAEgASgIIn4KHFdhdGNoVGVybWluYWxTaGFyaW5nUmVzcG9uc2USNAoLaW52aXRhdGlvbnMYASADKAsyHy5kb2Nrd2VsbC52MS5UZXJtaW5hbEludml0YXRpb24SKAoJdGVybWluYWxzGAIgAygLMhUuZG9ja3dlbGwudjEuVGVybWluYWwq/gIKEVRlcm1pbmFsRW5kUmVhc29uEiMKH1RFUk1JTkFMX0VORF9SRUFTT05fVU5TUEVDSUZJRUQQABIeChpURVJNSU5BTF9FTkRfUkVBU09OX0VYSVRFRBABEh4KGlRFUk1JTkFMX0VORF9SRUFTT05fQ0xPU0VEEAISIAocVEVSTUlOQUxfRU5EX1JFQVNPTl9ERVRBQ0hFRBADEhwKGFRFUk1JTkFMX0VORF9SRUFTT05fSURMRRAEEiIKHlRFUk1JTkFMX0VORF9SRUFTT05fU0lHTkVEX09VVBAFEicKI1RFUk1JTkFMX0VORF9SRUFTT05fQUdFTlRfUkVTVEFSVEVEEAYSLworVEVSTUlOQUxfRU5EX1JFQVNPTl9DT05UUk9MX1BMQU5FX1JFU1RBUlRFRBAHEiYKIlRFUk1JTkFMX0VORF9SRUFTT05fU0VSVkVSX1JFTU9WRUQQCBIeChpURVJNSU5BTF9FTkRfUkVBU09OX0ZBSUxFRBAJKqEBChNUZXJtaW5hbEN1cnNvclN0eWxlEiUKIVRFUk1JTkFMX0NVUlNPUl9TVFlMRV9VTlNQRUNJRklFRBAAEh8KG1RFUk1JTkFMX0NVUlNPUl9TVFlMRV9CTE9DSxABEiMKH1RFUk1JTkFMX0NVUlNPUl9TVFlMRV9VTkRFUkxJTkUQAhIdChlURVJNSU5BTF9DVVJTT1JfU1RZTEVfQkFSEAMqdAoRVGVybWluYWxTaGFyZU1vZGUSIwofVEVSTUlOQUxfU0hBUkVfTU9ERV9VTlNQRUNJRklFRBAAEhwKGFRFUk1JTkFMX1NIQVJFX01PREVfVklFVxABEhwKGFRFUk1JTkFMX1NIQVJFX01PREVfSk9JThACKosCChVUZXJtaW5hbENvbnRyb2xBY3Rpb24SJwojVEVSTUlOQUxfQ09OVFJPTF9BQ1RJT05fVU5TUEVDSUZJRUQQABIjCh9URVJNSU5BTF9DT05UUk9MX0FDVElPTl9SRVFVRVNUEAESJAogVEVSTUlOQUxfQ09OVFJPTF9BQ1RJT05fSEFORF9PRkYQAhIlCiFURVJNSU5BTF9DT05UUk9MX0FDVElPTl9UQUtFX0JBQ0sQAxIqCiZURVJNSU5BTF9DT05UUk9MX0FDVElPTl9DQU5DRUxfUkVRVUVTVBAEEisKJ1RFUk1JTkFMX0NPTlRST0xfQUNUSU9OX0RFQ0xJTkVfUkVRVUVTVBAFMv8YCg9UZXJtaW5hbFNlcnZpY2USqgEKDE9wZW5UZXJtaW5hbBIgLmRvY2t3ZWxsLnYxLk9wZW5UZXJtaW5hbFJlcXVlc3QaIS5kb2Nrd2VsbC52MS5PcGVuVGVybWluYWxSZXNwb25zZSJVoLsYBKq7GBEKCXRlcm1pbmFscxIEb3BlbrC7GAHAuxgEyLsYBNC7GAaC0+STAiY6ASoiIS92MS9zZXJ2ZXJzL3tzZXJ2ZXJfaWR9L3Rlcm1pbmFscxKtAQoNTGlzdFRlcm1pbmFscxIhLmRvY2t3ZWxsLnYxLkxpc3RUZXJtaW5hbHNSZXF1ZXN0GiIuZG9ja3dlbGwudjEuTGlzdFRlcm1pbmFsc1Jlc3BvbnNlIlWQAgGguxgBqrsYEQoJdGVybWluYWxzEgRsaXN0sLsYAcC7GATIuxgE0LsYBoLT5JMCIxIhL3YxL3NlcnZlcnMve3NlcnZlcl9pZH0vdGVybWluYWxzEogBCg5BdHRhY2hUZXJtaW5hbBIiLmRvY2t3ZWxsLnYxLkF0dGFjaFRlcm1pbmFsUmVxdWVzdBojLmRvY2t3ZWxsLnYxLkF0dGFjaFRlcm1pbmFsUmVzcG9uc2UiK6C7GAGquxgTCgl0ZXJtaW5hbHMSBmF0dGFjaLC7GAHAuxgEyLsYBNC7GAYwARKuAQoNV3JpdGVUZXJtaW5hbBIhLmRvY2t3ZWxsLnYxLldyaXRlVGVybWluYWxSZXF1ZXN0GiIuZG9ja3dlbGwudjEuV3JpdGVUZXJtaW5hbFJlc3BvbnNlIlaguxgEqrsYEgoJdGVybWluYWxzEgV3cml0ZbC7GAHAuxgEyLsYBNC7GAaC0+STAiY6ASoiIS92MS90ZXJtaW5hbHMve3Rlcm1pbmFsX2lkfTp3cml0ZRKuAQoNQ2xvc2VUZXJtaW5hbBIhLmRvY2t3ZWxsLnYxLkNsb3NlVGVybWluYWxSZXF1ZXN0GiIuZG9ja3dlbGwudjEuQ2xvc2VUZXJtaW5hbFJlc3BvbnNlIlaguxgEqrsYEgoJdGVybWluYWxzEgVjbG9zZbC7GAHAuxgEyLsYBNC7GAaC0+STAiY6ASoiIS92MS90ZXJtaW5hbHMve3Rlcm1pbmFsX2lkfTpjbG9zZRLhAQobR2V0VGVybWluYWxXb3JraW5nRGlyZWN0b3J5Ei8uZG9ja3dlbGwudjEuR2V0VGVybWluYWxXb3JraW5nRGlyZWN0b3J5UmVxdWVzdBowLmRvY2t3ZWxsLnYxLkdldFRlcm1pbmFsV29ya2luZ0RpcmVjdG9yeVJlc3BvbnNlIl+QAgGguxgBqrsYEAoJdGVybWluYWxzEgNjd2SwuxgBwLsYBMi7GATQuxgGgtPkkwIuEiwvdjEvdGVybWluYWxzL3t0ZXJtaW5hbF9pZH0vd29ya2luZ0RpcmVjdG9yeRLKAQoWR2V0VGVybWluYWxQcmVmZXJlbmNlcxIqLmRvY2t3ZWxsLnYxLkdldFRlcm1pbmFsUHJlZmVyZW5jZXNSZXF1ZXN0GisuZG9ja3dlbGwudjEuR2V0VGVybWluYWxQcmVmZXJlbmNlc1Jlc3BvbnNlIleQAgGguxgBqrsYHAoJdGVybWluYWxzEg9nZXQtcHJlZmVyZW5jZXOwuxgBwLsYBMi7GATQuxgGgtPkkwIaEhgvdjEvdGVybWluYWwvcHJlZmVyZW5jZXMS0wEKGVVwZGF0ZVRlcm1pbmFsUHJlZmVyZW5jZXMSLS5kb2Nrd2VsbC52MS5VcGRhdGVUZXJtaW5hbFByZWZlcmVuY2VzUmVxdWVzdBouLmRvY2t3ZWxsLnYxLlVwZGF0ZVRlcm1pbmFsUHJlZmVyZW5jZXNSZXNwb25zZSJXoLsYA6q7GBwKCXRlcm1pbmFscxIPc2V0LXByZWZlcmVuY2VzsLsYAcC7GATIuxgE0LsYBoLT5JMCHToBKiIYL3YxL3Rlcm1pbmFsL3ByZWZlcmVuY2VzErYBChFMaXN0U2F2ZWRDb21tYW5kcxIlLmRvY2t3ZWxsLnYxLkxpc3RTYXZlZENvbW1hbmRzUmVxdWVzdBomLmRvY2t3ZWxsLnYxLkxpc3RTYXZlZENvbW1hbmRzUmVzcG9uc2UiUpACAaC7GAGquxgaCgl0ZXJtaW5hbHMSDWxpc3QtY29tbWFuZHOwuxgBwLsYBMi7GATQuxgGgtPkkwIXEhUvdjEvdGVybWluYWwvY29tbWFuZHMSowEKC1NhdmVDb21tYW5kEh8uZG9ja3dlbGwudjEuU2F2ZUNvbW1hbmRSZXF1ZXN0GiAuZG9ja3dlbGwudjEuU2F2ZUNvbW1hbmRSZXNwb25zZSJRoLsYA6q7GBkKCXRlcm1pbmFscxIMc2F2ZS1jb21tYW5ksLsYAcC7GATIuxgE0LsYBoLT5JMCGjoBKiIVL3YxL3Rlcm1pbmFsL2NvbW1hbmRzEsYBChJEZWxldGVTYXZlZENvbW1hbmQSJi5kb2Nrd2VsbC52MS5EZWxldGVTYXZlZENvbW1hbmRSZXF1ZXN0GicuZG9ja3dlbGwudjEuRGVsZXRlU2F2ZWRDb21tYW5kUmVzcG9uc2UiX6C7GASquxgbCgl0ZXJtaW5hbHMSDmRlbGV0ZS1jb21tYW5ksLsYAcC7GATIuxgE0LsYBoLT5JMCJjoBKiIhL3YxL3Rlcm1pbmFsL2NvbW1hbmRzL3tpZH06ZGVsZXRlEsUBChNJbXBvcnRTYXZlZENvbW1hbmRzEicuZG9ja3dlbGwudjEuSW1wb3J0U2F2ZWRDb21tYW5kc1JlcXVlc3QaKC5kb2Nrd2VsbC52MS5JbXBvcnRTYXZlZENvbW1hbmRzUmVzcG9uc2UiW6C7GAOquxgcCgl0ZXJtaW5hbHMSD2ltcG9ydC1jb21tYW5kc7C7GAHAuxgEyLsYBNC7GAaC0+STAiE6ASoiHC92MS90ZXJtaW5hbC9jb21tYW5kczppbXBvcnQSswEKDkludml0ZVRlcm1pbmFsEiIuZG9ja3dlbGwudjEuSW52aXRlVGVybWluYWxSZXF1ZXN0GiMuZG9ja3dlbGwudjEuSW52aXRlVGVybWluYWxSZXNwb25zZSJYoLsYA6q7GBMKCXRlcm1pbmFscxIGaW52aXRlsLsYAcC7GATIuxgE0LsYBoLT5JMCJzoBKiIiL3YxL3Rlcm1pbmFscy97dGVybWluYWxfaWR9Omludml0ZRKzAQoOQWNjZXB0VGVybWluYWwSIi5kb2Nrd2VsbC52MS5BY2NlcHRUZXJtaW5hbFJlcXVlc3QaIy5kb2Nrd2VsbC52MS5BY2NlcHRUZXJtaW5hbFJlc3BvbnNlIliguxgDqrsYEwoJdGVybWluYWxzEgZhY2NlcHSwuxgBwLsYBMi7GATQuxgGgtPkkwInOgEqIiIvdjEvdGVybWluYWxzL3t0ZXJtaW5hbF9pZH06YWNjZXB0EsoBChVVcGRhdGVUZXJtaW5hbENvbnRyb2wSKS5kb2Nrd2VsbC52MS5VcGRhdGVUZXJtaW5hbENvbnRyb2xSZXF1ZXN0GiouZG9ja3dlbGwudjEuVXBkYXRlVGVybWluYWxDb250cm9sUmVzcG9uc2UiWqC7GAOquxgUCgl0ZXJtaW5hbHMSB2NvbnRyb2ywuxgBwLsYBMi7GATQuxgGgtPkkwIoOgEqIiMvdjEvdGVybWluYWxzL3t0ZXJtaW5hbF9pZH06Y29udHJvbBLNAQoTUmV2b2tlVGVybWluYWxTaGFyZRInLmRvY2t3ZWxsLnYxLlJldm9rZVRlcm1pbmFsU2hhcmVSZXF1ZXN0GiguZG9ja3dlbGwudjEuUmV2b2tlVGVybWluYWxTaGFyZVJlc3BvbnNlImOguxgDqrsYGQoJdGVybWluYWxzEgxyZXZva2Utc2hhcmWwuxgBwLsYBMi7GATQuxgGgtPkkwIsOgEqIicvdjEvdGVybWluYWxzL3t0ZXJtaW5hbF9pZH06cmV2b2tlU2hhcmUSoQEKFFdhdGNoVGVybWluYWxTaGFyaW5nEiguZG9ja3dlbGwudjEuV2F0Y2hUZXJtaW5hbFNoYXJpbmdSZXF1ZXN0GikuZG9ja3dlbGwudjEuV2F0Y2hUZXJtaW5hbFNoYXJpbmdSZXNwb25zZSIyoLsYAaq7GBoKCXRlcm1pbmFscxINd2F0Y2gtc2hhcmluZ7C7GAHAuxgEyLsYBNC7GAYwAUKmAQoPY29tLmRvY2t3ZWxsLnYxQg1UZXJtaW5hbFByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Terminal is a shell on a server.
@@ -72,6 +72,20 @@ export type Terminal = Message<"dockwell.v1.Terminal"> & {
    * @generated from field: string container = 7;
    */
   container: string;
+
+  /**
+   * The recipient's access. Unspecified for a terminal they opened.
+   *
+   * @generated from field: dockwell.v1.TerminalShareMode share_mode = 8;
+   */
+  shareMode: TerminalShareMode;
+
+  /**
+   * Pending or accepted shares, visible only to the terminal owner.
+   *
+   * @generated from field: repeated dockwell.v1.TerminalShare shares = 9;
+   */
+  shares: TerminalShare[];
 };
 
 /**
@@ -224,6 +238,13 @@ export type ListTerminalsResponse = Message<"dockwell.v1.ListTerminalsResponse">
    * @generated from field: repeated dockwell.v1.Terminal terminals = 1;
    */
   terminals: Terminal[];
+
+  /**
+   * Unaccepted invitations for the signed-in member on this server.
+   *
+   * @generated from field: repeated dockwell.v1.TerminalInvitation invitations = 2;
+   */
+  invitations: TerminalInvitation[];
 };
 
 /**
@@ -335,6 +356,26 @@ export type AttachTerminalResponse = Message<"dockwell.v1.AttachTerminalResponse
    * @generated from field: dockwell.v1.TerminalEnd end = 7;
    */
   end?: TerminalEnd | undefined;
+
+  /**
+   * The first message carries the attachment's permissions; later updates
+   * carry a new value when control changes.
+   *
+   * @generated from field: dockwell.v1.TerminalControl control = 8;
+   */
+  control?: TerminalControl | undefined;
+
+  /**
+   * The live PTY's width and height. Sent before output using the new size.
+   *
+   * @generated from field: uint32 columns = 9;
+   */
+  columns: number;
+
+  /**
+   * @generated from field: uint32 rows = 10;
+   */
+  rows: number;
 };
 
 /**
@@ -426,6 +467,20 @@ export type WriteTerminalRequest = Message<"dockwell.v1.WriteTerminalRequest"> &
    * @generated from field: uint32 rows = 5;
    */
   rows: number;
+
+  /**
+   * The attachment ID from AttachTerminal. Required for shared terminals.
+   *
+   * @generated from field: string attachment_id = 6;
+   */
+  attachmentId: string;
+
+  /**
+   * The control generation that authorized these bytes or this resize.
+   *
+   * @generated from field: uint64 generation = 7;
+   */
+  generation: bigint;
 };
 
 /**
@@ -1029,6 +1084,395 @@ export const ImportSavedCommandsResponseSchema: GenMessage<ImportSavedCommandsRe
   messageDesc(file_dockwell_v1_terminal, 28);
 
 /**
+ * TerminalShare is what the owner sees of a member's access.
+ *
+ * @generated from message dockwell.v1.TerminalShare
+ */
+export type TerminalShare = Message<"dockwell.v1.TerminalShare"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: dockwell.v1.TerminalShareMode mode = 3;
+   */
+  mode: TerminalShareMode;
+
+  /**
+   * When an unaccepted invitation expires. Absent once accepted.
+   *
+   * @generated from field: google.protobuf.Timestamp expire_time = 4;
+   */
+  expireTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: bool requesting_control = 5;
+   */
+  requestingControl: boolean;
+
+  /**
+   * @generated from field: bool has_control = 6;
+   */
+  hasControl: boolean;
+
+  /**
+   * Whether this member has a live attachment.
+   *
+   * @generated from field: bool connected = 7;
+   */
+  connected: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.TerminalShare.
+ * Use `create(TerminalShareSchema)` to create a new message.
+ */
+export const TerminalShareSchema: GenMessage<TerminalShare> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 29);
+
+/**
+ * TerminalInvitation is what the recipient sees before opening the terminal.
+ *
+ * @generated from message dockwell.v1.TerminalInvitation
+ */
+export type TerminalInvitation = Message<"dockwell.v1.TerminalInvitation"> & {
+  /**
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+
+  /**
+   * @generated from field: string owner_name = 3;
+   */
+  ownerName: string;
+
+  /**
+   * @generated from field: dockwell.v1.TerminalShareMode mode = 4;
+   */
+  mode: TerminalShareMode;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expire_time = 5;
+   */
+  expireTime?: Timestamp | undefined;
+
+  /**
+   * Names this invitation, so accepting an older notice can't accept its replacement.
+   *
+   * @generated from field: string invitation_id = 6;
+   */
+  invitationId: string;
+
+  /**
+   * The server whose Terminal page opens this session.
+   *
+   * @generated from field: string server_id = 7;
+   */
+  serverId: string;
+};
+
+/**
+ * Describes the message dockwell.v1.TerminalInvitation.
+ * Use `create(TerminalInvitationSchema)` to create a new message.
+ */
+export const TerminalInvitationSchema: GenMessage<TerminalInvitation> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 30);
+
+/**
+ * TerminalControl describes the caller's particular attachment and write permission.
+ *
+ * @generated from message dockwell.v1.TerminalControl
+ */
+export type TerminalControl = Message<"dockwell.v1.TerminalControl"> & {
+  /**
+   * @generated from field: string attachment_id = 1;
+   */
+  attachmentId: string;
+
+  /**
+   * @generated from field: bool can_write = 2;
+   */
+  canWrite: boolean;
+
+  /**
+   * Changes when the terminal's writer changes, starting at zero.
+   *
+   * @generated from field: uint64 generation = 3;
+   */
+  generation: bigint;
+
+  /**
+   * Whether this participant has requested control.
+   *
+   * @generated from field: bool requesting = 4;
+   */
+  requesting: boolean;
+
+  /**
+   * True while a writer change may make this generation's writes fail.
+   *
+   * @generated from field: bool change_pending = 5;
+   */
+  changePending: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.TerminalControl.
+ * Use `create(TerminalControlSchema)` to create a new message.
+ */
+export const TerminalControlSchema: GenMessage<TerminalControl> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 31);
+
+/**
+ * InviteTerminalRequest names the terminal, member and the access to offer.
+ *
+ * @generated from message dockwell.v1.InviteTerminalRequest
+ */
+export type InviteTerminalRequest = Message<"dockwell.v1.InviteTerminalRequest"> & {
+  /**
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: dockwell.v1.TerminalShareMode mode = 3;
+   */
+  mode: TerminalShareMode;
+
+  /**
+   * Join takes a fresh step-up proof bound to "terminal_id:user_id".
+   *
+   * @generated from field: string proof = 4;
+   */
+  proof: string;
+};
+
+/**
+ * Describes the message dockwell.v1.InviteTerminalRequest.
+ * Use `create(InviteTerminalRequestSchema)` to create a new message.
+ */
+export const InviteTerminalRequestSchema: GenMessage<InviteTerminalRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 32);
+
+/**
+ * InviteTerminalResponse acknowledges the new invitation.
+ *
+ * @generated from message dockwell.v1.InviteTerminalResponse
+ */
+export type InviteTerminalResponse = Message<"dockwell.v1.InviteTerminalResponse"> & {
+};
+
+/**
+ * Describes the message dockwell.v1.InviteTerminalResponse.
+ * Use `create(InviteTerminalResponseSchema)` to create a new message.
+ */
+export const InviteTerminalResponseSchema: GenMessage<InviteTerminalResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 33);
+
+/**
+ * AcceptTerminalRequest identifies an unexpired invitation for this member.
+ *
+ * @generated from message dockwell.v1.AcceptTerminalRequest
+ */
+export type AcceptTerminalRequest = Message<"dockwell.v1.AcceptTerminalRequest"> & {
+  /**
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+
+  /**
+   * @generated from field: string invitation_id = 2;
+   */
+  invitationId: string;
+
+  /**
+   * A fresh passkey proof for a join invite, bound to "terminal_id:invitation_id".
+   *
+   * @generated from field: string proof = 3;
+   */
+  proof: string;
+};
+
+/**
+ * Describes the message dockwell.v1.AcceptTerminalRequest.
+ * Use `create(AcceptTerminalRequestSchema)` to create a new message.
+ */
+export const AcceptTerminalRequestSchema: GenMessage<AcceptTerminalRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 34);
+
+/**
+ * AcceptTerminalResponse returns the terminal the recipient can now attach to.
+ *
+ * @generated from message dockwell.v1.AcceptTerminalResponse
+ */
+export type AcceptTerminalResponse = Message<"dockwell.v1.AcceptTerminalResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Terminal terminal = 1;
+   */
+  terminal?: Terminal | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.AcceptTerminalResponse.
+ * Use `create(AcceptTerminalResponseSchema)` to create a new message.
+ */
+export const AcceptTerminalResponseSchema: GenMessage<AcceptTerminalResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 35);
+
+/**
+ * UpdateTerminalControlRequest names the terminal and how its control should change.
+ *
+ * @generated from message dockwell.v1.UpdateTerminalControlRequest
+ */
+export type UpdateTerminalControlRequest = Message<"dockwell.v1.UpdateTerminalControlRequest"> & {
+  /**
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+
+  /**
+   * @generated from field: dockwell.v1.TerminalControlAction action = 2;
+   */
+  action: TerminalControlAction;
+
+  /**
+   * The requesting participant, when handing off control.
+   *
+   * @generated from field: string user_id = 3;
+   */
+  userId: string;
+};
+
+/**
+ * Describes the message dockwell.v1.UpdateTerminalControlRequest.
+ * Use `create(UpdateTerminalControlRequestSchema)` to create a new message.
+ */
+export const UpdateTerminalControlRequestSchema: GenMessage<UpdateTerminalControlRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 36);
+
+/**
+ * UpdateTerminalControlResponse acknowledges the request or change.
+ *
+ * @generated from message dockwell.v1.UpdateTerminalControlResponse
+ */
+export type UpdateTerminalControlResponse = Message<"dockwell.v1.UpdateTerminalControlResponse"> & {
+};
+
+/**
+ * Describes the message dockwell.v1.UpdateTerminalControlResponse.
+ * Use `create(UpdateTerminalControlResponseSchema)` to create a new message.
+ */
+export const UpdateTerminalControlResponseSchema: GenMessage<UpdateTerminalControlResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 37);
+
+/**
+ * RevokeTerminalShareRequest names the terminal and the member whose access is ending.
+ *
+ * @generated from message dockwell.v1.RevokeTerminalShareRequest
+ */
+export type RevokeTerminalShareRequest = Message<"dockwell.v1.RevokeTerminalShareRequest"> & {
+  /**
+   * @generated from field: string terminal_id = 1;
+   */
+  terminalId: string;
+
+  /**
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * Required to decline an invitation. A stale notice can't decline its replacement.
+   *
+   * @generated from field: string invitation_id = 3;
+   */
+  invitationId: string;
+};
+
+/**
+ * Describes the message dockwell.v1.RevokeTerminalShareRequest.
+ * Use `create(RevokeTerminalShareRequestSchema)` to create a new message.
+ */
+export const RevokeTerminalShareRequestSchema: GenMessage<RevokeTerminalShareRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 38);
+
+/**
+ * RevokeTerminalShareResponse acknowledges the revoked share.
+ *
+ * @generated from message dockwell.v1.RevokeTerminalShareResponse
+ */
+export type RevokeTerminalShareResponse = Message<"dockwell.v1.RevokeTerminalShareResponse"> & {
+};
+
+/**
+ * Describes the message dockwell.v1.RevokeTerminalShareResponse.
+ * Use `create(RevokeTerminalShareResponseSchema)` to create a new message.
+ */
+export const RevokeTerminalShareResponseSchema: GenMessage<RevokeTerminalShareResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 39);
+
+/**
+ * WatchTerminalSharingRequest subscribes to sharing across the install.
+ *
+ * @generated from message dockwell.v1.WatchTerminalSharingRequest
+ */
+export type WatchTerminalSharingRequest = Message<"dockwell.v1.WatchTerminalSharingRequest"> & {
+  /**
+   * Return one snapshot, for transports with few simultaneous connections.
+   *
+   * @generated from field: bool snapshot_only = 1;
+   */
+  snapshotOnly: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.WatchTerminalSharingRequest.
+ * Use `create(WatchTerminalSharingRequestSchema)` to create a new message.
+ */
+export const WatchTerminalSharingRequestSchema: GenMessage<WatchTerminalSharingRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 40);
+
+/**
+ * WatchTerminalSharingResponse is the complete snapshot of the caller's shares.
+ *
+ * @generated from message dockwell.v1.WatchTerminalSharingResponse
+ */
+export type WatchTerminalSharingResponse = Message<"dockwell.v1.WatchTerminalSharingResponse"> & {
+  /**
+   * @generated from field: repeated dockwell.v1.TerminalInvitation invitations = 1;
+   */
+  invitations: TerminalInvitation[];
+
+  /**
+   * @generated from field: repeated dockwell.v1.Terminal terminals = 2;
+   */
+  terminals: Terminal[];
+};
+
+/**
+ * Describes the message dockwell.v1.WatchTerminalSharingResponse.
+ * Use `create(WatchTerminalSharingResponseSchema)` to create a new message.
+ */
+export const WatchTerminalSharingResponseSchema: GenMessage<WatchTerminalSharingResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_terminal, 41);
+
+/**
  * TerminalEndReason is why a terminal ended.
  *
  * @generated from enum dockwell.v1.TerminalEndReason
@@ -1151,6 +1595,81 @@ export const TerminalCursorStyleSchema: GenEnum<TerminalCursorStyle> = /*@__PURE
   enumDesc(file_dockwell_v1_terminal, 1);
 
 /**
+ * TerminalShareMode says how a member can participate in a live terminal.
+ *
+ * @generated from enum dockwell.v1.TerminalShareMode
+ */
+export enum TerminalShareMode {
+  /**
+   * @generated from enum value: TERMINAL_SHARE_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Can see the terminal's output and scrollback.
+   *
+   * @generated from enum value: TERMINAL_SHARE_MODE_VIEW = 1;
+   */
+  VIEW = 1,
+
+  /**
+   * Can also request control of the terminal.
+   *
+   * @generated from enum value: TERMINAL_SHARE_MODE_JOIN = 2;
+   */
+  JOIN = 2,
+}
+
+/**
+ * Describes the enum dockwell.v1.TerminalShareMode.
+ */
+export const TerminalShareModeSchema: GenEnum<TerminalShareMode> = /*@__PURE__*/
+  enumDesc(file_dockwell_v1_terminal, 2);
+
+/**
+ * TerminalControlAction distinguishes a participant's request from the owner's choice.
+ *
+ * @generated from enum dockwell.v1.TerminalControlAction
+ */
+export enum TerminalControlAction {
+  /**
+   * @generated from enum value: TERMINAL_CONTROL_ACTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: TERMINAL_CONTROL_ACTION_REQUEST = 1;
+   */
+  REQUEST = 1,
+
+  /**
+   * @generated from enum value: TERMINAL_CONTROL_ACTION_HAND_OFF = 2;
+   */
+  HAND_OFF = 2,
+
+  /**
+   * @generated from enum value: TERMINAL_CONTROL_ACTION_TAKE_BACK = 3;
+   */
+  TAKE_BACK = 3,
+
+  /**
+   * @generated from enum value: TERMINAL_CONTROL_ACTION_CANCEL_REQUEST = 4;
+   */
+  CANCEL_REQUEST = 4,
+
+  /**
+   * @generated from enum value: TERMINAL_CONTROL_ACTION_DECLINE_REQUEST = 5;
+   */
+  DECLINE_REQUEST = 5,
+}
+
+/**
+ * Describes the enum dockwell.v1.TerminalControlAction.
+ */
+export const TerminalControlActionSchema: GenEnum<TerminalControlAction> = /*@__PURE__*/
+  enumDesc(file_dockwell_v1_terminal, 3);
+
+/**
  * TerminalService opens a shell on a server, through its agent, and carries
  * what's typed and what it prints. A server's shell is root's, so it's as good
  * as root: see docs/adr/0037-a-terminal-on-a-server.md and
@@ -1187,8 +1706,8 @@ export const TerminalService: GenService<{
     output: typeof OpenTerminalResponseSchema;
   },
   /**
-   * ListTerminals returns your terminals on a server that are still open, from
-   * this session, oldest first. No API token can call it.
+   * ListTerminals returns your own and shared terminals on a server, oldest
+   * first, and any outstanding invitations. No API token can call it.
    *
    * @generated from rpc dockwell.v1.TerminalService.ListTerminals
    */
@@ -1200,8 +1719,8 @@ export const TerminalService: GenService<{
   /**
    * AttachTerminal follows what a terminal prints, from a byte offset, then as it
    * comes, with a heartbeat every 10 s, until it ends or you attach to it from
-   * somewhere else. A terminal has one attachment at a time. No API token can
-   * call it.
+   * somewhere else. Each participant has one attachment at a time. No API
+   * token can call it.
    *
    * @generated from rpc dockwell.v1.TerminalService.AttachTerminal
    */
@@ -1212,8 +1731,8 @@ export const TerminalService: GenService<{
   },
   /**
    * WriteTerminal types into a terminal you're attached to, and changes its
-   * size. Each write says where it starts in all that's been typed, so one sent
-   * twice types nothing twice. A write the terminal hasn't room for is taken in
+   * size. Each write says where it starts in the writer's current generation, so
+   * one sent twice types nothing twice. A write the terminal hasn't room for is taken in
    * part, and offset in the response says how much: send the rest after. No API
    * token can call it.
    *
@@ -1318,6 +1837,56 @@ export const TerminalService: GenService<{
     methodKind: "unary";
     input: typeof ImportSavedCommandsRequestSchema;
     output: typeof ImportSavedCommandsResponseSchema;
+  },
+  /**
+   * InviteTerminal invites an eligible member to watch or join a live shell you opened.
+   *
+   * @generated from rpc dockwell.v1.TerminalService.InviteTerminal
+   */
+  inviteTerminal: {
+    methodKind: "unary";
+    input: typeof InviteTerminalRequestSchema;
+    output: typeof InviteTerminalResponseSchema;
+  },
+  /**
+   * AcceptTerminal accepts a personal invitation in this signed-in session.
+   *
+   * @generated from rpc dockwell.v1.TerminalService.AcceptTerminal
+   */
+  acceptTerminal: {
+    methodKind: "unary";
+    input: typeof AcceptTerminalRequestSchema;
+    output: typeof AcceptTerminalResponseSchema;
+  },
+  /**
+   * UpdateTerminalControl requests control of a joined terminal, or changes who can type in one you opened.
+   *
+   * @generated from rpc dockwell.v1.TerminalService.UpdateTerminalControl
+   */
+  updateTerminalControl: {
+    methodKind: "unary";
+    input: typeof UpdateTerminalControlRequestSchema;
+    output: typeof UpdateTerminalControlResponseSchema;
+  },
+  /**
+   * RevokeTerminalShare removes an invitation or grant. A recipient may decline or leave their own share.
+   *
+   * @generated from rpc dockwell.v1.TerminalService.RevokeTerminalShare
+   */
+  revokeTerminalShare: {
+    methodKind: "unary";
+    input: typeof RevokeTerminalShareRequestSchema;
+    output: typeof RevokeTerminalShareResponseSchema;
+  },
+  /**
+   * WatchTerminalSharing streams the signed-in person's pending invitations and shared terminals.
+   *
+   * @generated from rpc dockwell.v1.TerminalService.WatchTerminalSharing
+   */
+  watchTerminalSharing: {
+    methodKind: "server_streaming";
+    input: typeof WatchTerminalSharingRequestSchema;
+    output: typeof WatchTerminalSharingResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_dockwell_v1_terminal, 0);

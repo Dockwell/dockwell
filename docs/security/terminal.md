@@ -78,10 +78,15 @@ A terminal hands a browser a root shell on a server, through an agent that runs 
 | Read the clipboard | It can't: OSC 52 and the like aren't wired to the browser's clipboard. Copying takes a person choosing text, and pasting takes the platform's paste |
 | Make a link that runs script or opens something else (OSC 8) | It can't: a printed link leads only to an http or https URL, shows where it leads on hover, opens only with Ctrl, or Cmd on an Apple keyboard, held, and opens in a new tab with `noopener` and `noreferrer`. Tested |
 
+### A participant in a shared terminal
+
+[ADR 0116](../adr/0116-sharing-a-live-terminal.md) allows a terminal's owner to invite another member whose install role can open terminals. The recipient opens their personal invitation in a signed-in browser. A join invitation requires a fresh passkey from the owner to send it and from the recipient to accept it. The agent drops input and resizes from viewers, superseded attachments and previous writers. A participant whose access is revoked loses their live attachment. A terminal ends with the sign-in that opened it.
+
 ## What's on record
 
 - `terminal.opening` in the audit log before a shell starts, and if it can't be written, nothing starts.
 - `terminal.open`, `terminal.open_failed`, `terminal.open_unconfirmed` and `terminal.close` on Activity and the server's timeline, with who, which server, as whom it ran, when it opened and closed, and why it ended.
+- `terminal.invite`, `terminal.accept`, `terminal.control` and `terminal.revoke` record changes to a shared terminal.
 - Nothing typed or printed, anywhere: not the audit log, not the control plane's log, not the agent's log, not the disk. The newest 256 KiB of output lives in the agent's memory for the next attachment, and goes with the terminal. Tested against the database's own bytes in the end-to-end flow.
 
 ## What this doesn't do
@@ -90,4 +95,4 @@ A terminal hands a browser a root shell on a server, through an agent that runs 
 - **It doesn't stop a person with their passkey.** A terminal is root on purpose.
 - **A terminal outlives a dropped connection,** for up to 10 minutes with nobody attached, and an hour with nothing typed. A laptop left open on a terminal is a root shell for that long, as an SSH session would be.
 - **Restarting Dockwell ends every terminal on that server,** as each shell is the agent's child, and what runs in front of it with it. What was started with `nohup` or in `tmux` carries on.
-- **A program that prints faster than the reader reads waits,** as over SSH. With nobody attached, it reads on and keeps the newest, so a long command finishes while you're away.
+- **A program that prints faster than the current writer reads waits,** as over SSH. Other readers catch up from what the agent retains. Without a writer attached, the agent reads on and keeps the newest output, so a long command finishes while you're away.

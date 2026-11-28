@@ -434,6 +434,8 @@ var stepUpActions = map[dockwellv1.StepUpAction]auth.StepUpAction{
 	dockwellv1.StepUpAction_STEP_UP_ACTION_BAN_FAIL2BAN_ADDRESS:                  auth.StepUpBanFail2banAddress,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_BAN_SSH_ADDRESS:                       auth.StepUpBanSSHAddress,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_END_PROCESS:                           auth.StepUpEndProcess,
+	dockwellv1.StepUpAction_STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN:                  auth.StepUpAcceptTerminalJoin,
+	dockwellv1.StepUpAction_STEP_UP_ACTION_INVITE_TERMINAL_JOIN:                  auth.StepUpInviteTerminalJoin,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_OPEN_TERMINAL:                         auth.StepUpOpenTerminal,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_HOST_TOOLBOX:                    auth.StepUpApplyHostToolbox,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE:                        auth.StepUpApproveChange,
