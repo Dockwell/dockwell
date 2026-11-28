@@ -1005,7 +1005,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			}
 			return out
 		}
-		handle(dockwellv1connect.NewAlertServiceHandler(alerts.New(*alertsOut, cfg.Logger), opts...))
+		handle(dockwellv1connect.NewAlertServiceHandler(alerts.New(*alertsOut, cfg.Logger).WithIncident(logs, events.FromAudit), opts...))
 		handle(dockwellv1connect.NewContainerServiceHandler(own, opts...))
 		handle(dockwellv1connect.NewDockerServiceHandler(own, opts...))
 		artifactHandler = own

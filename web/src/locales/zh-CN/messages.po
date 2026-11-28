@@ -1937,17 +1937,11 @@ msgstr "静默暂时拦住了它要发送的消息。"
 msgid "Acknowledged"
 msgstr "确认人"
 
-msgid "Alerts lists what's open and the newest that resolved. This one resolved before those, or was never there. Activity keeps what fired and resolved."
-msgstr "告警页列出未恢复的告警和最近恢复的告警。这一条在那之前已经恢复，或者从未存在。动态里保留了触发和恢复的记录。"
-
 msgid "Back to alerts"
 msgstr "返回告警"
 
-msgid "Can't load the alerts"
-msgstr "无法加载告警"
-
-msgid "Can't load what happened around it"
-msgstr "无法加载它前后发生的事情"
+msgid "Can't load the incident"
+msgstr "无法加载事件"
 
 msgid "Delivered"
 msgstr "已送达"
@@ -1958,30 +1952,24 @@ msgstr "失败"
 msgid "Fired"
 msgstr "触发时间"
 
+msgid "In use when it fired"
+msgstr "触发时的使用率"
+
 #. placeholder {0}: when(alert.resolveTime)
 msgid "It resolved {0}, after {lasted}."
 msgstr "它已于 {0} 恢复，持续了 {lasted}。"
 
-msgid "It's further back than this page reads."
-msgstr "更早的内容超出了本页读取的范围。"
-
-msgid "Its events are further back than this page reads."
-msgstr "它的事件超出了本页读取的范围。"
-
 msgid "Lasted"
 msgstr "持续时间"
-
-msgid "Likely trigger"
-msgstr "可能的起因"
 
 msgid "Loading the alert"
 msgstr "正在加载告警"
 
-msgid "Loading what changed before it fired"
-msgstr "正在加载告警触发前的变更"
-
 msgid "Messages about it"
 msgstr "与它有关的消息"
+
+msgid "Mount point"
+msgstr "挂载点"
 
 msgid "Nobody did"
 msgstr "无人确认"
@@ -1989,44 +1977,26 @@ msgstr "无人确认"
 msgid "Nobody yet"
 msgstr "尚无人确认"
 
-msgid "Nothing changed here in the hour before, and no check changed its answer."
-msgstr "此前一小时内这里没有变更，也没有检查改变结果。"
-
 msgid "Nothing more has happened to it."
 msgstr "它没有再发生别的事情。"
 
 msgid "Nothing was sent for it."
 msgstr "没有为它发送任何消息。"
 
+msgid "Open Activity"
+msgstr "打开动态"
+
 msgid "Open for"
 msgstr "已持续"
-
-msgid "See it on Activity"
-msgstr "在动态中查看"
-
-msgid "See them on Activity"
-msgstr "在动态中查看"
 
 msgid "Sending"
 msgstr "发送"
 
-msgid "The hour before {firedAt}"
-msgstr "{firedAt} 之前的一小时"
-
 msgid "This alert"
 msgstr "这条告警"
 
-msgid "This alert isn't among the newest"
-msgstr "这条告警不在最近的告警里"
-
-msgid "What changed before it fired"
-msgstr "触发之前有什么变更"
-
-msgid "What changed while it was open"
-msgstr "未恢复期间有什么变更"
-
-msgid "What has changed since"
-msgstr "此后有什么变更"
+msgid "This alert is no longer available"
+msgstr "此告警已不可用"
 
 msgid "What the rule saw"
 msgstr "规则看到了什么"
@@ -2469,8 +2439,116 @@ msgstr "{0}，耗时 {ms} 毫秒"
 msgid "{often} from {from}"
 msgstr "{often}，从{from}检查"
 
+msgid "Alert fired at {firedAt}"
+msgstr "告警于 {firedAt} 触发"
+
+msgid "App logs aren't available for this window"
+msgstr "这个时间段的应用日志不可用"
+
+msgid "App logs near firing"
+msgstr "触发前后的应用日志"
+
+msgid "Change at {changedAt}"
+msgstr "变更于 {changedAt} 发生"
+
+msgid "Check server"
+msgstr "查看服务器"
+
+msgid "Full deploy log"
+msgstr "完整部署日志"
+
+msgid "Fullest disk"
+msgstr "使用率最高的磁盘"
+
+msgid "Incident evidence"
+msgstr "事件线索"
+
+msgid "Logs at firing time"
+msgstr "查看触发时的日志"
+
+msgid "Measurement"
+msgstr "指标"
+
+msgid "Memory in use"
+msgstr "内存使用率"
+
+msgid "Metrics around firing"
+msgstr "触发前后的指标"
+
+msgid "No app logs were kept for this window"
+msgstr "未保留这个时间段的应用日志"
+
+msgid "No changes while the alert was open"
+msgstr "告警持续期间没有变更"
+
+msgid "No metrics were recorded in this window"
+msgstr "这个时间段没有指标记录"
+
+msgid "No report"
+msgstr "无上报"
+
+msgid "Nothing changed in the 30 minutes before"
+msgstr "触发前 30 分钟内没有变更"
+
+msgid "Passed"
+msgstr "已通过"
+
+msgid "Possible trigger"
+msgstr "可能的触发原因"
+
+msgid "Reading app logs requires the logs grant"
+msgstr "读取应用日志需要日志权限"
+
+msgid "Reading app logs timed out"
+msgstr "读取应用日志超时"
+
+msgid "Reporting"
+msgstr "正在上报"
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "Roll back to {target}"
+msgstr "回滚到 {target}"
+
+msgid "Server reporting"
+msgstr "服务器上报状态"
+
+msgid "Some metrics couldn't be loaded"
+msgstr "部分指标无法加载"
+
+msgid "The server is away"
+msgstr "服务器未连接"
+
+msgid "This is the change the alert reported as failed."
+msgstr "此告警报告了这项变更失败。"
+
+msgid "This was the latest change to the affected app before the alert fired."
+msgstr "这是告警触发前对受影响应用的最后一项变更。"
+
+msgid "This was the latest change to the affected server before the alert fired."
+msgstr "这是告警触发前对受影响服务器的最后一项变更。"
+
+msgid "Uptime check"
+msgstr "可用性监测"
+
+msgid "Use the left and right arrows to read values over time."
+msgstr "使用左右方向键按时间查看数值。"
+
+msgid "What changed before it fired"
+msgstr "触发之前有什么变更"
+
+msgid "What changed while it was open"
+msgstr "告警持续期间的变更"
+
+msgid "What has changed since it fired"
+msgstr "告警触发后的变更"
+
 msgid "Alert rules"
 msgstr "告警规则"
+
+msgid "Can't load the alerts"
+msgstr "无法加载告警"
 
 msgid "Can't load the rules"
 msgstr "无法加载规则"
@@ -2878,9 +2956,6 @@ msgstr "服务器离线"
 
 msgid "Update available"
 msgstr "有可用更新"
-
-msgid "Uptime check"
-msgstr "可用性监测"
 
 msgctxt "check state"
 msgid "Down"
@@ -5278,9 +5353,6 @@ msgstr "签发中"
 
 msgid "It answers anyone who can reach this server over plain HTTP, around whatever is in front."
 msgstr "它会通过明文 HTTP 响应任何能访问此服务器的人，绕过前面的任何代理。"
-
-msgid "No report"
-msgstr "无上报"
 
 msgid "No server"
 msgstr "无服务器"
@@ -7787,9 +7859,6 @@ msgstr "正在检查你的会话"
 msgid "Refused"
 msgstr "已拒绝"
 
-msgid "Retry"
-msgstr "重试"
-
 msgid "Retrying"
 msgstr "正在重试"
 
@@ -9555,9 +9624,6 @@ msgstr "未执行"
 
 msgid "Open folder"
 msgstr "打开文件夹"
-
-msgid "Passed"
-msgstr "已通过"
 
 msgid "Private key passphrase"
 msgstr "私钥口令"
@@ -23285,9 +23351,6 @@ msgstr "正在读取这里发生的事"
 msgid "Recent"
 msgstr "最近"
 
-msgid "Reporting"
-msgstr "正在上报"
-
 msgid "Runs here"
 msgstr "在此运行"
 
@@ -23737,9 +23800,6 @@ msgstr "控制平面离线"
 
 msgid "Throughput"
 msgstr "吞吐量"
-
-msgid "Use the left and right arrows to read values over time."
-msgstr "使用左右方向键按时间查看数值。"
 
 msgid "Close {name}"
 msgstr "关闭 {name}"
@@ -25745,9 +25805,6 @@ msgstr "在他们开启的地方关闭"
 
 msgid "Only {name} can"
 msgstr "只有 {name} 可以"
-
-msgid "Open Activity"
-msgstr "打开动态"
 
 msgid "Ownership didn't move"
 msgstr "所有权没有转让"

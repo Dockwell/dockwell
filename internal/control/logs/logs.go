@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -298,6 +299,10 @@ func (h *Handler) resolveAny(ctx context.Context, name, project, environment, on
 // rolled back. One that was deleted can't, by any name, on any server, whether or not
 // that server has heard, as nothing is asked of it.
 func (h *Handler) resolve(ctx context.Context, name, project, environment string) (*target, error) {
+	return h.resolveOn(ctx, name, project, environment, "")
+}
+
+func (h *Handler) resolveOn(ctx context.Context, name, project, environment, serverID string) (*target, error) {
 	if name == "" {
 		return nil, authapi.ReasonError(connect.CodeInvalidArgument, errors.New("name a service, by its name or its ID"), "invalid")
 	}
@@ -333,6 +338,9 @@ func (h *Handler) resolve(ctx context.Context, name, project, environment string
 		if env, err := tx.GetResourceByID(ctx, res.Scope); err == nil {
 			t.environment = env.Name
 		}
+		if serverID != "" {
+			return h.oneServer(ctx, tx, t, serverID)
+		}
 		return h.servers(ctx, tx, t, res)
 	})
 	switch {
@@ -349,6 +357,26 @@ func (h *Handler) resolve(ctx context.Context, name, project, environment string
 // deletedError refuses to read what a deleted service left.
 func deletedError(name string) error {
 	return authapi.ReasonError(connect.CodeNotFound, fmt.Errorf("%s was deleted, so what its servers kept can't be read. Undoing the deletion within 7 days brings it back", name), "not_found")
+}
+
+// oneServer reads only the named server and requires the same deployment and
+// enrollment that the ordinary service log reader requires.
+func (h *Handler) oneServer(ctx context.Context, tx *store.Tx, t *target, serverID string) error {
+	deployed, err := tx.HasDeploymentOn(ctx, t.id, serverID)
+	if err != nil || !deployed {
+		return err
+	}
+	s, err := tx.GetServer(ctx, serverID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if s.RevokedAt == nil {
+		t.servers = []server{{id: s.ID, name: s.Name}}
+	}
+	return nil
 }
 
 // servers finds where a service is and has been. A server that was removed from
@@ -599,6 +627,20 @@ func reader(ctx context.Context) string {
 func (h *Handler) takePage(ctx context.Context) error { return h.takePageFor(ctx, reader(ctx)) }
 
 func (h *Handler) takePageFor(ctx context.Context, who string) error {
+	release, err := h.holdPage(who)
+	if err != nil {
+		return err
+	}
+	if !holdUntilWritten(ctx, release) {
+		// Nothing outside says when it has been written, as in a test that calls
+		// the handler itself.
+		context.AfterFunc(ctx, release)
+	}
+	return nil
+}
+
+// holdPage reserves one of the bounded places for an active log read.
+func (h *Handler) holdPage(who string) (func(), error) {
 	h.pagesMu.Lock()
 	defer h.pagesMu.Unlock()
 	total := 0
@@ -607,25 +649,19 @@ func (h *Handler) takePageFor(ctx context.Context, who string) error {
 	}
 	switch {
 	case total >= maxPages:
-		return authapi.ReasonError(connect.CodeResourceExhausted, fmt.Errorf("the control plane is building %d pages of logs, the most it does at once. Try again in a moment", maxPages), "busy")
+		return nil, authapi.ReasonError(connect.CodeResourceExhausted, fmt.Errorf("the control plane is building %d pages of logs, the most it does at once. Try again in a moment", maxPages), "busy")
 	case h.pages[who] >= maxPagesPerReader:
-		return authapi.ReasonError(connect.CodeResourceExhausted, fmt.Errorf("you are reading %d pages of logs at once, the most one reader can. Read those first, then ask for more", maxPagesPerReader), "busy")
+		return nil, authapi.ReasonError(connect.CodeResourceExhausted, fmt.Errorf("you are reading %d pages of logs at once, the most one reader can. Read those first, then ask for more", maxPagesPerReader), "busy")
 	}
 	h.pages[who]++
-	release := func() {
+	return func() {
 		h.pagesMu.Lock()
 		defer h.pagesMu.Unlock()
 		h.pages[who]--
 		if h.pages[who] <= 0 {
 			delete(h.pages, who)
 		}
-	}
-	if !holdUntilWritten(ctx, release) {
-		// Nothing outside says when it has been written, as in a test that calls
-		// the handler itself.
-		context.AfterFunc(ctx, release)
-	}
-	return nil
+	}, nil
 }
 
 // ReadLogs returns a page of a service's log lines.
@@ -658,6 +694,80 @@ func (h *Handler) ReadLogs(ctx context.Context, req *connect.Request[dockwellv1.
 	if err := h.record(ctx, t, "read"); err != nil {
 		return nil, err
 	}
+	res := h.readAgentPage(ctx, t, m, before, size, pageBytes, agentv1.LogsCall_WINDOW_ORDER_UNSPECIFIED)
+	if err := ctx.Err(); err != nil {
+		return nil, connect.NewError(connect.CodeCanceled, err)
+	}
+	return connect.NewResponse(res), nil
+}
+
+// ReadIncident reads bounded pages on either side of firing. Admission and
+// audit are shared with ReadLogs. The transport gets its own deadline.
+func (h *Handler) ReadIncident(ctx context.Context, serviceID, serverID string, since, fired, until time.Time) (*dockwellv1.ReadLogsResponse, error) {
+	p, ok := authapi.PrincipalFrom(ctx)
+	if ok && !p.ReadsLogs() {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("this token needs the logs grant"))
+	}
+	if serverID == "" {
+		return nil, nil
+	}
+	t, err := h.resolveOn(ctx, serviceID, "", "", serverID)
+	if err != nil || len(t.servers) != 1 {
+		return nil, err
+	}
+	release, err := h.holdPage(reader(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err := h.record(ctx, t, "read"); err != nil {
+		release()
+		return nil, err
+	}
+	read, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	done := make(chan *dockwellv1.ReadLogsResponse, 2)
+	go func() {
+		// A send already in progress on the agent stream can outlast read.
+		// Keep its slot until the reader really stops.
+		defer release()
+		windows := []struct {
+			since, until time.Time
+			order        agentv1.LogsCall_WindowOrder
+		}{
+			{since, fired, agentv1.LogsCall_WINDOW_ORDER_LATEST_FIRST},
+			{fired.Add(time.Nanosecond), until, agentv1.LogsCall_WINDOW_ORDER_EARLIEST_FIRST},
+		}
+		for _, w := range windows {
+			page := h.readAgentPage(read, t, &dockwellv1.ReadLogsRequest{
+				Since: timestamppb.New(w.since), Until: timestamppb.New(w.until),
+			}, pageToken{}, 20, 32<<10, w.order)
+			done <- page
+			if len(page.GetServers()) > 0 || read.Err() != nil {
+				break
+			}
+		}
+		close(done)
+	}()
+	out := &dockwellv1.ReadLogsResponse{}
+	for range 2 {
+		select {
+		case page, ok := <-done:
+			if !ok {
+				return out, read.Err()
+			}
+			out.Sources = append(out.Sources, page.GetSources()...)
+			out.Chunks = append(out.Chunks, page.GetChunks()...)
+			out.Servers = append(out.Servers, page.GetServers()...)
+			out.SearchTimedOut = out.SearchTimedOut || page.GetSearchTimedOut()
+		case <-read.Done():
+			return out, read.Err()
+		}
+	}
+	return out, read.Err()
+}
+
+func (h *Handler) readAgentPage(ctx context.Context, t *target, m *dockwellv1.ReadLogsRequest, before pageToken, size, byteLimit int, order agentv1.LogsCall_WindowOrder) *dockwellv1.ReadLogsResponse {
+	earliest := order == agentv1.LogsCall_WINDOW_ORDER_EARLIEST_FIRST
 	who := reader(ctx)
 	// Each server is asked for what is its own, so what an agent is told stays within
 	// what it takes, however many servers a service is on. A next page reads only the
@@ -676,10 +786,11 @@ func (h *Handler) ReadLogs(ctx context.Context, req *connect.Request[dockwellv1.
 		return &agentv1.LogsCall{
 			Resource: resourceRef(t.ref), Since: m.GetSince(), Last: m.GetLast(), Until: m.GetUntil(), Tail: int32(size), //nolint:gosec // bounded by MaxPageSize
 			SourceIds: sources, Revision: m.GetRevision(), ChangeId: m.GetChangeId(), ForgottenUpTo: int64(t.forgotten.UpTo),
-			Levels: m.GetLevels(), Query: m.GetQuery(), IncludeKept: true, Before: before.cursors(server), Reader: who, Container: t.container,
+			Levels: m.GetLevels(), Query: m.GetQuery(), IncludeKept: true, Before: before.cursors(server), Reader: who, Container: t.container, WindowOrder: order,
 		}
 	}
 	page := newPage(size, before)
+	page.byteLimit, page.order = byteLimit, order
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	res := &dockwellv1.ReadLogsResponse{}
@@ -696,9 +807,18 @@ func (h *Handler) ReadLogs(ctx context.Context, req *connect.Request[dockwellv1.
 					mu.Unlock()
 					return
 				}
+				if earliest && !session.ReadsLogWindows() {
+					mu.Lock()
+					res.Servers = append(res.Servers, unavailable(s, errors.New("the agent cannot read the start of a log window")))
+					mu.Unlock()
+					return
+				}
 				c := call(s.id)
 				if c == nil {
 					return
+				}
+				if !session.ReadsLogWindows() {
+					c.WindowOrder = agentv1.LogsCall_WINDOW_ORDER_UNSPECIFIED
 				}
 				err := session.Logs(ctx, c, func(u *agentv1.SendLogsRequest) error {
 					mu.Lock()
@@ -729,17 +849,16 @@ func (h *Handler) ReadLogs(ctx context.Context, req *connect.Request[dockwellv1.
 		})
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return nil, connect.NewError(connect.CodeCanceled, err)
-	}
-	page.finish(res, m.GetQuery() != "" || len(m.GetLevels()) > 0)
+	page.finish(res, order != agentv1.LogsCall_WINDOW_ORDER_UNSPECIFIED || m.GetQuery() != "" || len(m.GetLevels()) > 0)
 	slices.SortFunc(res.Servers, func(a, b *dockwellv1.ServerLogStatus) int { return cmp.Compare(a.GetServerName(), b.GetServerName()) })
-	return connect.NewResponse(res), nil
+	return res
 }
 
 // page gathers what several servers send for one page, within pageBytes.
 type page struct {
-	size int
+	size      int
+	byteLimit int
+	order     agentv1.LogsCall_WindowOrder
 	// before is where each source's last page ended, and on which server each
 	// source is.
 	before  map[string][2]int64
@@ -758,7 +877,7 @@ type page struct {
 
 func newPage(size int, before pageToken) *page {
 	return &page{
-		size: size, before: before.flat(), on: map[string]string{}, lines: map[string][]*dockwellv1.LogLine{}, sources: map[string]*dockwellv1.LogSource{}, scans: map[string][]*agentv1.LogScan{},
+		size: size, byteLimit: pageBytes, before: before.flat(), on: map[string]string{}, lines: map[string][]*dockwellv1.LogLine{}, sources: map[string]*dockwellv1.LogSource{}, scans: map[string][]*agentv1.LogScan{},
 		gone: map[string]*dockwellv1.LogGap{}, cut: map[string]bool{},
 	}
 }
@@ -801,8 +920,8 @@ func (p *page) add(server string, u *agentv1.SendLogsRequest) {
 			p.bytes += lineCost(l)
 		}
 	}
-	if p.bytes > 2*pageBytes {
-		p.trim(pageBytes)
+	if p.bytes > 2*p.byteLimit {
+		p.trim(p.byteLimit)
 	}
 }
 
@@ -824,32 +943,65 @@ func (p *page) forget(server string) {
 	}
 }
 
-// trim drops the oldest lines, of whichever source, until what is left fits. Of
-// lines with one time it keeps a source's newest, as they come later in its log.
+// trim keeps the first or last lines across sources, within the page budget.
+// Lines with the same time keep their order within a source.
 func (p *page) trim(limit int) {
 	type at struct {
 		source string
 		line   *dockwellv1.LogLine
 	}
 	var all []at
+	earliest := p.order == agentv1.LogsCall_WINDOW_ORDER_EARLIEST_FIRST
+	windowed := p.order != agentv1.LogsCall_WINDOW_ORDER_UNSPECIFIED
 	for source, lines := range p.lines {
-		for _, l := range slices.Backward(lines) {
-			all = append(all, at{source, l})
+		if earliest {
+			for _, l := range lines {
+				all = append(all, at{source, l})
+			}
+		} else {
+			for _, l := range slices.Backward(lines) {
+				all = append(all, at{source, l})
+			}
 		}
 	}
-	slices.SortStableFunc(all, func(a, b at) int { return b.line.GetTime().AsTime().Compare(a.line.GetTime().AsTime()) })
+	slices.SortStableFunc(all, func(a, b at) int {
+		order := a.line.GetTime().AsTime().Compare(b.line.GetTime().AsTime())
+		if earliest {
+			return order
+		}
+		return -order
+	})
 	kept := map[string][]*dockwellv1.LogLine{}
 	bytes := 0
 	n := 0
 	for ; n < len(all) && n < p.size && bytes < limit; n++ {
-		kept[all[n].source] = append(kept[all[n].source], all[n].line)
-		bytes += lineCost(all[n].line)
+		l := all[n].line
+		cost := lineCost(l)
+		if windowed && bytes+cost > limit {
+			if n > 0 {
+				break
+			}
+			// Keep the nearest line even when its JSON escapes would fill
+			// the page on their own.
+			text := l.GetText()
+			cut := min(len(text), (limit-pageLineBytes)/6)
+			for cut < len(text) && !utf8.RuneStart(text[cut]) {
+				cut--
+			}
+			l.Text = text[:cut]
+			l.CutBytes = uint32(min(uint64(l.GetCutBytes())+uint64(len(text)-cut), math.MaxUint32)) //nolint:gosec // clamped
+			cost = lineCost(l)
+		}
+		kept[all[n].source] = append(kept[all[n].source], l)
+		bytes += cost
 	}
 	for _, a := range all[n:] {
 		p.cut[a.source] = true
 	}
-	for source := range kept {
-		slices.Reverse(kept[source])
+	if !earliest {
+		for source := range kept {
+			slices.Reverse(kept[source])
+		}
 	}
 	p.lines, p.bytes = kept, bytes
 }
@@ -862,7 +1014,7 @@ func (p *page) finish(res *dockwellv1.ReadLogsResponse, searching bool) {
 	for source, lines := range p.lines {
 		counts[source] = len(lines)
 	}
-	p.trim(pageBytes)
+	p.trim(p.byteLimit)
 	next := pageToken{}
 	oldest := time.Time{}
 	for _, lines := range p.lines {

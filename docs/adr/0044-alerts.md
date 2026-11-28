@@ -126,10 +126,20 @@ Alerts that closed, what they sent, and messages to channels are kept 90 days, a
 
 Evaluation keeps, for each rule and each thing that holds but hasn't fired yet, a key and since when: the worst case is every one of them pending at once. At 1,000 servers with 20 services each, that's 20,000 for apps and 1,000 each for unreachable servers, disks, memory and certificates, 24,000 in all, and `TestEvaluationAt1000Servers` measures 3.2 MB kept for them, judged in about 12 ms. What's firing is in the store, not in memory. Reading the signals costs no memory of its own, as the control plane holds them already, and a tick reads the store four times however many there are.
 
+### Evidence on an alert
+
+`GetAlertIncident` reads one retained alert by ID, with the same install admin access as `ListAlerts`. Its clock starts at the alert's firing time. It reads up to 30 changes that started applying in the previous 30 minutes, plus up to 30 that started while the alert was open. App changes match the affected resource, server changes match placement, and uptime checks use the managed apps behind the checked host's root routes. The change a failure reports is included regardless of when it started. The latest relevant change before firing is otherwise a possible trigger. While an alert is firing, if its app revision still stands and the server ran an earlier one, the panel offers that revision through `RollBackService` and the ordinary plan sheet.
+
+The metric window runs from 30 minutes before firing until 10 minutes after. It uses the stored history tiers, and uptime checks use their retained runs. Disk alerts keep their mount and value, and disk history shows the fullest disk on the server. Agent reachability history shows whether samples arrived. Container CPU and memory history follow IDs that health or retained log sources can place on the affected app and server. A metrics error is reported in that section and the rest of the incident remains available.
+
+The alert row holds the current acknowledgement. Firing, resolution and app health audit reads use subject and action indexes and a row limit, within the alert's open interval. Activity retains the full acknowledgement history. `BenchmarkLongOpenAlertIncident` measures the read with 400,000 later audit records over 92 days. The change time expression `COALESCE(applied_at, created_at)` still needs a scan over the affected app's change history. The review measured 3.7 ms with 1,000 older changes and 22 ms with 6,000 older changes on SQLite, for the whole incident read.
+
+App log excerpts use the service log reader's deployment, deletion, admission and audit checks and the same logs grant for API tokens. The affected server returns up to 20 lines immediately before or at firing and 20 immediately after, within five minutes on each side. The two pages share a transport deadline of two seconds that starts after the audit write. Older agents serve the before-firing page until upgraded. A server that is away, a window without retained lines, and a timed-out read have separate states and actions. The CLI reads the same RPC as `dockwell alerts show <id>` and summarizes each metric series on one line.
+
 ## Consequences
 
 - The rail's Alerts opens a screen of its own, and Activity has an Alerts kind of event, `EVENT_KIND_ALERT`, with what fired or resolved, beside the deploys and changes around it.
 - An install has nine resources it didn't before. Someone who wants no alerts deletes them or adds no channel; without a channel, alerts still open, close and go on Activity.
 - A channel's URL, token or password can't be read back, in the panel or the API. Changing a channel without them keeps what it has.
 - An open alert says who has it, on Alerts and on Activity, and offers to take it. Nothing about what's sent changes with that.
-- Not yet: push to the panel as a PWA, PagerDuty and Opsgenie, uptime checks of a URL from outside, an incident view, quiet hours, on-call rotations, and rules scoped to some servers or projects. Each fits beside these rules and channels.
+- Not yet: push to the panel as a PWA, PagerDuty and Opsgenie, uptime checks of a URL from outside, assistant-driven diagnosis, quiet hours, on-call rotations, and rules scoped to some servers or projects. Each fits beside these rules and channels.

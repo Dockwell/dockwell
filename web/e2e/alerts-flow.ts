@@ -8,13 +8,16 @@
 // has it: an app's check fails as the flow starts, so its alert has fired by the
 // end, and the card takes an acknowledgement, says who has it, and gives it back.
 
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import type { Page } from "playwright-core";
 
-import { type DockerProbe, dockerHealth } from "./docker-probe.ts";
+import { type DockerProbe, dockerHealth, dockerPrint } from "./docker-probe.ts";
 import type { Flow } from "./flows.ts";
 import { atWidth } from "./sheets.ts";
 
@@ -25,6 +28,7 @@ interface AlertsFlowOptions {
   /** Says what the fake Docker Engine runs, and its socket. */
   docker: DockerProbe;
   socket: string;
+  cgroups: string;
 }
 
 function fail(message: string): never {
@@ -84,13 +88,47 @@ function privateAddress(): string {
   return found?.address ?? fail("this machine has no address on a private network for the flow's webhook to listen on");
 }
 
-export async function alertsFlow(page: Page, { origin, step, shoot, docker, socket }: AlertsFlowOptions) {
+export async function alertsFlow(page: Page, { origin, step, shoot, docker, socket, cgroups }: AlertsFlowOptions) {
+  step("alerts: deploy a second revision before the app's check fails");
+  await atWidth(page, { width: 1440, height: 900 });
+  await page.goto(`${origin}/apps`);
+  const checked = page.getByRole("link", { name: "checked", exact: true }).first();
+  await checked.click();
+  await page.waitForURL("**/apps/svc_*");
+  const serviceId = new URL(page.url()).pathname.split("/")[2];
+  if (!serviceId?.startsWith("svc_")) fail("the checked app's page didn't name its service");
+  const summary = "Deploy checked before the incident";
+  const changeId = await page.evaluate(
+    async ({ serviceId, summary }) => {
+      const res = await fetch("/dockwell.v1.ServiceService/DeployService", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1" },
+        body: JSON.stringify({ id: serviceId, image: "nginx:1.28-alpine", summary }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return ((await res.json()) as { change: { id: string } }).change.id;
+    },
+    { serviceId, summary },
+  );
+  await page.goto(`${origin}/changes/${changeId}`);
+  const deploy = page.getByRole("dialog", { name: "Review plan" });
+  await deploy.getByRole("button", { name: /Apply plan/ }).click({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Done", exact: true }).click({ timeout: 90_000 });
+  const sick = (await docker()).find((c) => c.service === "checked" && c.running && c.image === "nginx:1.28-alpine");
+  if (!sick) fail("the second revision of checked isn't running");
+  const dir = join(cgroups, "system.slice", `docker-${sick.id}.scope`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "memory.current"), String(64 * 1024 * 1024));
+  writeFileSync(join(dir, "memory.max"), String(256 * 1024 * 1024));
+  let usec = 0;
+  const cpu = setInterval(() => {
+    usec += 250_000;
+    writeFileSync(join(dir, "cpu.stat"), `usage_usec ${usec}\n`);
+  }, 1_000);
   const far = await hook();
-  // An app whose check starts failing now: the app-down rule waits two minutes, which the steps below fill.
-  const sick = (await docker()).find((c) => c.service === "checked" && c.running);
-  if (!sick) fail(`Docker runs no checked app for an alert to be about: ${JSON.stringify(await docker())}`);
-  await dockerHealth(socket, sick.id, "unhealthy", "the database refuses connections");
   try {
+    // The app-down rule waits two minutes, which the channel steps below fill.
+    await dockerHealth(socket, sick.id, "unhealthy", "the database refuses connections");
     step("alerts: the rail leads to Alerts, whose rules came with the install");
     await atWidth(page, { width: 1440, height: 900 });
     await page.goto(`${origin}/`);
@@ -203,11 +241,33 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     await atWidth(page, { width: 1440, height: 900 });
 
     step("alerts: what's open is a card, which takes an acknowledgement with no plan and gives it back");
+    // Wait for evaluation before opening the list. The rule's two minutes
+    // and the next evaluation can outlast the channel steps above.
+    const deadline = Date.now() + 240_000;
+    let alertId: string;
+    for (;;) {
+      const { alerts } = await page.evaluate(async () => {
+        const res = await fetch("/dockwell.v1.AlertService/ListAlerts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1" },
+          body: JSON.stringify({ firingOnly: true }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        return (await res.json()) as { alerts?: { id: string; subjectId: string; ruleName: string }[] };
+      });
+      const firing = alerts?.find((a) => a.subjectId === serviceId && a.ruleName === "app-down");
+      if (firing) {
+        alertId = firing.id;
+        break;
+      }
+      if (Date.now() >= deadline) fail("the checked app's alert didn't fire");
+      await setTimeout(1_000);
+    }
     await page.goto(`${origin}/alerts`);
     const open = page.getByRole("region", { name: "Open", exact: true });
-    const card = open.getByRole("article").filter({ hasText: "checked fails its health check" });
-    // The rule's two minutes, an evaluation every 15 s, and a slow machine.
-    await card.waitFor({ timeout: 240_000 });
+    const incidentPath = `/alerts/${alertId}`;
+    const card = open.getByRole("article").filter({ has: page.locator(`a[href="${incidentPath}"]`) });
+    await card.waitFor();
     await card.getByText("Not acknowledged").waitFor();
     await card.getByRole("button", { name: /^Acknowledge: checked fails its health check/ }).click();
     await card.getByText(/^Acknowledged by you /).waitFor();
@@ -220,7 +280,44 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     await page.goto(`${origin}/alerts`);
     await card.getByRole("button", { name: /^Take back your acknowledgement of: checked/ }).click();
     await card.getByText("Not acknowledged").waitFor();
+
+    step("alerts: incident evidence and the rollback plan fit at 1440 and 390");
+    const evidenceLine = "ERROR database refused a connection";
+    await dockerPrint(socket, sick.id, evidenceLine);
+    for (const width of [1440, 390]) {
+      await atWidth(page, { width, height: 900 });
+      await page.goto(`${origin}${incidentPath}`);
+      const evidence = page.getByRole("region", { name: "Incident evidence" });
+      await evidence.getByRole("link", { name: summary }).waitFor();
+      await evidence.getByRole("heading", { name: "CPU", exact: true }).waitFor({ timeout: 45_000 });
+      await evidence
+        .locator(".incident-markers")
+        .filter({ hasText: /Change at / })
+        .waitFor();
+      await evidence.locator(".dw-ts-marker").first().waitFor({ state: "attached" });
+      await evidence.getByText(evidenceLine, { exact: true }).waitFor({ timeout: 45_000 });
+      await evidence.getByRole("link", { name: "Full deploy log" }).waitFor();
+      await evidence.getByRole("link", { name: "Logs at firing time" }).waitFor();
+      await evidence.getByRole("link", { name: "Activity" }).waitFor();
+      if ((await page.evaluate(() => document.documentElement.scrollWidth)) > width) {
+        fail(`the incident page is wider than ${width} px`);
+      }
+      await shoot(page, `alert-incident-${width}`);
+      await evidence.getByRole("button", { name: /^Roll back to r/ }).click();
+      const rollback = page.getByRole("dialog", { name: "Review plan" });
+      await rollback.getByRole("button", { name: /Apply plan/ }).waitFor({ timeout: 25_000 });
+      await rollback
+        .getByText(/^Roll back checked to r/)
+        .first()
+        .waitFor();
+      await shoot(page, `alert-rollback-${width}`);
+      await rollback.getByRole("button", { name: "Close", exact: true }).first().click();
+      if (!(await docker()).some((c) => c.id === sick.id && c.running))
+        fail("opening the rollback plan changed the app");
+    }
+    await atWidth(page, { width: 1440, height: 900 });
   } finally {
+    clearInterval(cpu);
     // The app is well again for the flows after this one, and its alert resolves.
     await dockerHealth(socket, sick.id, "healthy", "ok").catch(() => {});
     await far.close();

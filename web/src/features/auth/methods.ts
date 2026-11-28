@@ -22,6 +22,7 @@ export type PanelUse =
 
 export const PANEL_METHODS: Record<string, PanelUse> = {
   "AlertService.acknowledgeAlert": { within: "AlertService.listAlerts" },
+  "AlertService.getAlertIncident": { within: "AlertService.listAlerts" },
   "AlertService.listAlertChecks": "may",
   "AlertService.listAlertChannels": "may",
   "AlertService.listAlertDeliveries": { within: "AlertService.listAlerts" },

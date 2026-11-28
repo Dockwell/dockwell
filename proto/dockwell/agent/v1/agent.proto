@@ -442,6 +442,8 @@ message Hello {
   bool tests_sftp_destinations = 521;
   // The newest sealed archive format this agent can open. Omitted by v2 readers.
   uint32 backup_seal_version = 522;
+  // The agent supports reading the first or last lines of a bounded log window.
+  bool reads_log_windows = 523;
   // This agent can keep sealed control plane backups (ADR 0073).
   bool keeps_control_backups = 190;
   bool host_toolbox = 510;
@@ -2469,6 +2471,16 @@ message LogsCall {
   // comes to hold the name too, as docker compose up -d and docker rm then docker
   // run leave a new container under it.
   string container_name = 20;
+  // Take tail lines from within since and until. Only for a one-time read
+  // with a positive tail and no pagination or text filters.
+  WindowOrder window_order = 21;
+
+  // WindowOrder chooses which end of the time window supplies the lines.
+  enum WindowOrder {
+    WINDOW_ORDER_UNSPECIFIED = 0;
+    WINDOW_ORDER_LATEST_FIRST = 1;
+    WINDOW_ORDER_EARLIEST_FIRST = 2;
+  }
   // In place of a service, follows the server's system log (ADR 0067): one
   // journalctl for every follow of it, each narrowed here, within the same
   // places and the same share of the server's live rate as a service's follows.

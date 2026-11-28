@@ -202,6 +202,11 @@ export async function dockerHealth(socket: string, id: string, status: string, o
   await call(socket, "POST", `/containers/${id}/x-dockwell-health?${query}`);
 }
 
+/** Prints a line on the fake Engine, as a container writing to standard error. */
+export async function dockerPrint(socket: string, id: string, line: string): Promise<void> {
+  await call(socket, "POST", `/containers/${id}/x-dockwell-print?${new URLSearchParams({ line })}`);
+}
+
 /** Leaves a container restarting on the fake Engine until a test restarts it. */
 export async function dockerRestartLoop(socket: string, id: string): Promise<void> {
   await call(socket, "POST", `/containers/${id}/x-dockwell-restarting`);

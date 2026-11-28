@@ -37,6 +37,9 @@ const (
 const (
 	// AlertServiceListAlertsProcedure is the fully-qualified name of the AlertService's ListAlerts RPC.
 	AlertServiceListAlertsProcedure = "/dockwell.v1.AlertService/ListAlerts"
+	// AlertServiceGetAlertIncidentProcedure is the fully-qualified name of the AlertService's
+	// GetAlertIncident RPC.
+	AlertServiceGetAlertIncidentProcedure = "/dockwell.v1.AlertService/GetAlertIncident"
 	// AlertServiceListAlertRulesProcedure is the fully-qualified name of the AlertService's
 	// ListAlertRules RPC.
 	AlertServiceListAlertRulesProcedure = "/dockwell.v1.AlertService/ListAlertRules"
@@ -76,6 +79,9 @@ type AlertServiceClient interface {
 	// ListAlerts returns what's firing now, most severe and then newest first, and
 	// after it what fired and resolved, newest first, a page at a time.
 	ListAlerts(context.Context, *connect.Request[v1.ListAlertsRequest]) (*connect.Response[v1.ListAlertsResponse], error)
+	// GetAlertIncident returns the evidence around one alert's firing time.
+	// App logs are included only for a session or a token with the logs grant.
+	GetAlertIncident(context.Context, *connect.Request[v1.GetAlertIncidentRequest]) (*connect.Response[v1.GetAlertIncidentResponse], error)
 	// ListAlertRules returns every rule, in the order Dockwell lists them, with
 	// what each is firing on now.
 	ListAlertRules(context.Context, *connect.Request[v1.ListAlertRulesRequest]) (*connect.Response[v1.ListAlertRulesResponse], error)
@@ -132,6 +138,13 @@ func NewAlertServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			httpClient,
 			baseURL+AlertServiceListAlertsProcedure,
 			connect.WithSchema(alertServiceMethods.ByName("ListAlerts")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		getAlertIncident: connect.NewClient[v1.GetAlertIncidentRequest, v1.GetAlertIncidentResponse](
+			httpClient,
+			baseURL+AlertServiceGetAlertIncidentProcedure,
+			connect.WithSchema(alertServiceMethods.ByName("GetAlertIncident")),
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
@@ -212,6 +225,7 @@ func NewAlertServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 // alertServiceClient implements AlertServiceClient.
 type alertServiceClient struct {
 	listAlerts          *connect.Client[v1.ListAlertsRequest, v1.ListAlertsResponse]
+	getAlertIncident    *connect.Client[v1.GetAlertIncidentRequest, v1.GetAlertIncidentResponse]
 	listAlertRules      *connect.Client[v1.ListAlertRulesRequest, v1.ListAlertRulesResponse]
 	listAlertChecks     *connect.Client[v1.ListAlertChecksRequest, v1.ListAlertChecksResponse]
 	listAlertChannels   *connect.Client[v1.ListAlertChannelsRequest, v1.ListAlertChannelsResponse]
@@ -228,6 +242,11 @@ type alertServiceClient struct {
 // ListAlerts calls dockwell.v1.AlertService.ListAlerts.
 func (c *alertServiceClient) ListAlerts(ctx context.Context, req *connect.Request[v1.ListAlertsRequest]) (*connect.Response[v1.ListAlertsResponse], error) {
 	return c.listAlerts.CallUnary(ctx, req)
+}
+
+// GetAlertIncident calls dockwell.v1.AlertService.GetAlertIncident.
+func (c *alertServiceClient) GetAlertIncident(ctx context.Context, req *connect.Request[v1.GetAlertIncidentRequest]) (*connect.Response[v1.GetAlertIncidentResponse], error) {
+	return c.getAlertIncident.CallUnary(ctx, req)
 }
 
 // ListAlertRules calls dockwell.v1.AlertService.ListAlertRules.
@@ -290,6 +309,9 @@ type AlertServiceHandler interface {
 	// ListAlerts returns what's firing now, most severe and then newest first, and
 	// after it what fired and resolved, newest first, a page at a time.
 	ListAlerts(context.Context, *connect.Request[v1.ListAlertsRequest]) (*connect.Response[v1.ListAlertsResponse], error)
+	// GetAlertIncident returns the evidence around one alert's firing time.
+	// App logs are included only for a session or a token with the logs grant.
+	GetAlertIncident(context.Context, *connect.Request[v1.GetAlertIncidentRequest]) (*connect.Response[v1.GetAlertIncidentResponse], error)
 	// ListAlertRules returns every rule, in the order Dockwell lists them, with
 	// what each is firing on now.
 	ListAlertRules(context.Context, *connect.Request[v1.ListAlertRulesRequest]) (*connect.Response[v1.ListAlertRulesResponse], error)
@@ -342,6 +364,13 @@ func NewAlertServiceHandler(svc AlertServiceHandler, opts ...connect.HandlerOpti
 		AlertServiceListAlertsProcedure,
 		svc.ListAlerts,
 		connect.WithSchema(alertServiceMethods.ByName("ListAlerts")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	alertServiceGetAlertIncidentHandler := connect.NewUnaryHandler(
+		AlertServiceGetAlertIncidentProcedure,
+		svc.GetAlertIncident,
+		connect.WithSchema(alertServiceMethods.ByName("GetAlertIncident")),
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
@@ -420,6 +449,8 @@ func NewAlertServiceHandler(svc AlertServiceHandler, opts ...connect.HandlerOpti
 		switch r.URL.Path {
 		case AlertServiceListAlertsProcedure:
 			alertServiceListAlertsHandler.ServeHTTP(w, r)
+		case AlertServiceGetAlertIncidentProcedure:
+			alertServiceGetAlertIncidentHandler.ServeHTTP(w, r)
 		case AlertServiceListAlertRulesProcedure:
 			alertServiceListAlertRulesHandler.ServeHTTP(w, r)
 		case AlertServiceListAlertChecksProcedure:
@@ -453,6 +484,10 @@ type UnimplementedAlertServiceHandler struct{}
 
 func (UnimplementedAlertServiceHandler) ListAlerts(context.Context, *connect.Request[v1.ListAlertsRequest]) (*connect.Response[v1.ListAlertsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.AlertService.ListAlerts is not implemented"))
+}
+
+func (UnimplementedAlertServiceHandler) GetAlertIncident(context.Context, *connect.Request[v1.GetAlertIncidentRequest]) (*connect.Response[v1.GetAlertIncidentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.AlertService.GetAlertIncident is not implemented"))
 }
 
 func (UnimplementedAlertServiceHandler) ListAlertRules(context.Context, *connect.Request[v1.ListAlertRulesRequest]) (*connect.Response[v1.ListAlertRulesResponse], error) {

@@ -1263,6 +1263,10 @@ func (e *Engine) serveContainers(w http.ResponseWriter, r *http.Request, parts [
 		}
 		c.State.Health = h
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && action == "x-dockwell-print":
+		// Drives the fake Engine from the browser flows.
+		c.log.write(docker.Stderr, r.URL.Query().Get("line"))
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && action == "x-dockwell-restarting":
 		e.restarting(c, 1)
 		w.WriteHeader(http.StatusNoContent)

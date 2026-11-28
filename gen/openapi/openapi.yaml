@@ -273,6 +273,34 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/alerts/{id}/incident:
+        get:
+            tags:
+                - AlertService
+            description: |-
+                GetAlertIncident returns the evidence around one alert's firing time.
+                 App logs are included only for a session or a token with the logs grant.
+            operationId: AlertService_GetAlertIncident
+            parameters:
+                - name: id
+                  in: path
+                  description: The alert's ID, "alt_…".
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GetAlertIncidentResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/alerts/{id}:acknowledge:
         post:
             tags:
@@ -23968,6 +23996,69 @@ components:
                 FleetRollout says how a change runs over several servers (ADR 0094). Left unset,
                  one server goes first on its own, then the rest in waves of a quarter of the
                  servers each, with no pause, and the first step that fails stops the change.
+        GetAlertIncidentResponse:
+            type: object
+            properties:
+                alert:
+                    $ref: '#/components/schemas/Alert'
+                serviceId:
+                    type: string
+                    description: The affected app, when the alert identifies one.
+                windowStart:
+                    type: string
+                    description: The time axis for the changes and metrics. Logs use a shorter window.
+                    format: date-time
+                windowEnd:
+                    type: string
+                    format: date-time
+                changes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IncidentChange'
+                    description: Changes in the 30 minutes before firing, newest first, at most 30.
+                suspect:
+                    $ref: '#/components/schemas/IncidentSuspect'
+                metrics:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IncidentMetric'
+                logs:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IncidentLog'
+                    description: Up to 40 lines near firing, in time order.
+                logState:
+                    enum:
+                        - INCIDENT_LOG_STATE_UNSPECIFIED
+                        - INCIDENT_LOG_STATE_AVAILABLE
+                        - INCIDENT_LOG_STATE_UNAVAILABLE
+                        - INCIDENT_LOG_STATE_PERMISSION_REQUIRED
+                        - INCIDENT_LOG_STATE_NOT_APPLICABLE
+                        - INCIDENT_LOG_STATE_SERVER_AWAY
+                        - INCIDENT_LOG_STATE_NOT_KEPT
+                        - INCIDENT_LOG_STATE_TIMED_OUT
+                    type: string
+                    format: enum
+                events:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Event'
+                    description: Relevant health transitions and this alert's own history.
+                changesWhileOpen:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IncidentChange'
+                    description: Changes while the alert was open, newest first, at most 30.
+                changesApplicable:
+                    type: boolean
+                    description: An app, a server, or a failed change could be identified for the change read.
+                serviceEnvironmentId:
+                    type: string
+                    description: The environment of service_id, when it exists.
+                metricsUnavailable:
+                    type: boolean
+                    description: Some metrics couldn't be read. Other evidence is still included.
+            description: GetAlertIncidentResponse is the evidence held around when the alert fired.
         GetArchiveJobResponse:
             type: object
             properties:
@@ -26405,6 +26496,84 @@ components:
                          guessable_password is false.
                     format: enum
             description: ImportStep is one thing found, and what an import would do with it.
+        IncidentChange:
+            type: object
+            properties:
+                changeId:
+                    type: string
+                time:
+                    type: string
+                    format: date-time
+                actor:
+                    $ref: '#/components/schemas/Actor'
+                summary:
+                    type: string
+                revision:
+                    type: string
+                    description: The revision on the app or server, if the change made one.
+                resourceName:
+                    type: string
+                    description: The name of the resource this revision belongs to.
+            description: IncidentChange is a change that affected the alert's app or server.
+        IncidentLog:
+            type: object
+            properties:
+                container:
+                    type: string
+                line:
+                    $ref: '#/components/schemas/LogLine'
+            description: IncidentLog is one of an affected container's log lines.
+        IncidentMetric:
+            type: object
+            properties:
+                kind:
+                    enum:
+                        - INCIDENT_METRIC_KIND_UNSPECIFIED
+                        - INCIDENT_METRIC_KIND_CPU_PERCENT
+                        - INCIDENT_METRIC_KIND_MEMORY_BYTES
+                        - INCIDENT_METRIC_KIND_MEMORY_PERCENT
+                        - INCIDENT_METRIC_KIND_DISK_PERCENT
+                        - INCIDENT_METRIC_KIND_SERVER_REPORTING
+                        - INCIDENT_METRIC_KIND_UPTIME_CHECK
+                    type: string
+                    format: enum
+                source:
+                    type: string
+                    description: The container or server the points come from, when applicable.
+                points:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IncidentMetricPoint'
+            description: IncidentMetric holds the available points of one measurement.
+        IncidentMetricPoint:
+            type: object
+            properties:
+                time:
+                    type: string
+                    format: date-time
+                value:
+                    type: number
+                    format: double
+            description: IncidentMetricPoint is one observation in the incident window.
+        IncidentSuspect:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/IncidentChange'
+                reason:
+                    enum:
+                        - INCIDENT_SUSPECT_REASON_UNSPECIFIED
+                        - INCIDENT_SUSPECT_REASON_LATEST_APP_CHANGE
+                        - INCIDENT_SUSPECT_REASON_LATEST_SERVER_CHANGE
+                        - INCIDENT_SUSPECT_REASON_FAILED_CHANGE
+                    type: string
+                    format: enum
+                rollbackRevision:
+                    type: string
+                    description: |-
+                        A previous app revision to use with RollBackService. Zero when there is
+                         no rollback candidate.
+            description: IncidentSuspect points to the most recent relevant change before firing.
         IngressEffect:
             type: object
             properties:

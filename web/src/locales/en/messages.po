@@ -1937,17 +1937,11 @@ msgstr "A mute holds what it would send."
 msgid "Acknowledged"
 msgstr "Acknowledged"
 
-msgid "Alerts lists what's open and the newest that resolved. This one resolved before those, or was never there. Activity keeps what fired and resolved."
-msgstr "Alerts lists what's open and the newest that resolved. This one resolved before those, or was never there. Activity keeps what fired and resolved."
-
 msgid "Back to alerts"
 msgstr "Back to alerts"
 
-msgid "Can't load the alerts"
-msgstr "Can't load the alerts"
-
-msgid "Can't load what happened around it"
-msgstr "Can't load what happened around it"
+msgid "Can't load the incident"
+msgstr "Can't load the incident"
 
 msgid "Delivered"
 msgstr "Delivered"
@@ -1958,30 +1952,24 @@ msgstr "Failed"
 msgid "Fired"
 msgstr "Fired"
 
+msgid "In use when it fired"
+msgstr "In use when it fired"
+
 #. placeholder {0}: when(alert.resolveTime)
 msgid "It resolved {0}, after {lasted}."
 msgstr "It resolved {0}, after {lasted}."
 
-msgid "It's further back than this page reads."
-msgstr "It's further back than this page reads."
-
-msgid "Its events are further back than this page reads."
-msgstr "Its events are further back than this page reads."
-
 msgid "Lasted"
 msgstr "Lasted"
-
-msgid "Likely trigger"
-msgstr "Likely trigger"
 
 msgid "Loading the alert"
 msgstr "Loading the alert"
 
-msgid "Loading what changed before it fired"
-msgstr "Loading what changed before it fired"
-
 msgid "Messages about it"
 msgstr "Messages about it"
+
+msgid "Mount point"
+msgstr "Mount point"
 
 msgid "Nobody did"
 msgstr "Nobody did"
@@ -1989,44 +1977,26 @@ msgstr "Nobody did"
 msgid "Nobody yet"
 msgstr "Nobody yet"
 
-msgid "Nothing changed here in the hour before, and no check changed its answer."
-msgstr "Nothing changed here in the hour before, and no check changed its answer."
-
 msgid "Nothing more has happened to it."
 msgstr "Nothing more has happened to it."
 
 msgid "Nothing was sent for it."
 msgstr "Nothing was sent for it."
 
+msgid "Open Activity"
+msgstr "Open Activity"
+
 msgid "Open for"
 msgstr "Open for"
-
-msgid "See it on Activity"
-msgstr "See it on Activity"
-
-msgid "See them on Activity"
-msgstr "See them on Activity"
 
 msgid "Sending"
 msgstr "Sending"
 
-msgid "The hour before {firedAt}"
-msgstr "The hour before {firedAt}"
-
 msgid "This alert"
 msgstr "This alert"
 
-msgid "This alert isn't among the newest"
-msgstr "This alert isn't among the newest"
-
-msgid "What changed before it fired"
-msgstr "What changed before it fired"
-
-msgid "What changed while it was open"
-msgstr "What changed while it was open"
-
-msgid "What has changed since"
-msgstr "What has changed since"
+msgid "This alert is no longer available"
+msgstr "This alert is no longer available"
 
 msgid "What the rule saw"
 msgstr "What the rule saw"
@@ -2469,8 +2439,116 @@ msgstr "{0} in {ms} ms"
 msgid "{often} from {from}"
 msgstr "{often} from {from}"
 
+msgid "Alert fired at {firedAt}"
+msgstr "Alert fired at {firedAt}"
+
+msgid "App logs aren't available for this window"
+msgstr "App logs aren't available for this window"
+
+msgid "App logs near firing"
+msgstr "App logs near firing"
+
+msgid "Change at {changedAt}"
+msgstr "Change at {changedAt}"
+
+msgid "Check server"
+msgstr "Check server"
+
+msgid "Full deploy log"
+msgstr "Full deploy log"
+
+msgid "Fullest disk"
+msgstr "Fullest disk"
+
+msgid "Incident evidence"
+msgstr "Incident evidence"
+
+msgid "Logs at firing time"
+msgstr "Logs at firing time"
+
+msgid "Measurement"
+msgstr "Measurement"
+
+msgid "Memory in use"
+msgstr "Memory in use"
+
+msgid "Metrics around firing"
+msgstr "Metrics around firing"
+
+msgid "No app logs were kept for this window"
+msgstr "No app logs were kept for this window"
+
+msgid "No changes while the alert was open"
+msgstr "No changes while the alert was open"
+
+msgid "No metrics were recorded in this window"
+msgstr "No metrics were recorded in this window"
+
+msgid "No report"
+msgstr "No report"
+
+msgid "Nothing changed in the 30 minutes before"
+msgstr "Nothing changed in the 30 minutes before"
+
+msgid "Passed"
+msgstr "Passed"
+
+msgid "Possible trigger"
+msgstr "Possible trigger"
+
+msgid "Reading app logs requires the logs grant"
+msgstr "Reading app logs requires the logs grant"
+
+msgid "Reading app logs timed out"
+msgstr "Reading app logs timed out"
+
+msgid "Reporting"
+msgstr "Reporting"
+
+msgid "Retry"
+msgstr "Retry"
+
+msgid "Roll back to {target}"
+msgstr "Roll back to {target}"
+
+msgid "Server reporting"
+msgstr "Server reporting"
+
+msgid "Some metrics couldn't be loaded"
+msgstr "Some metrics couldn't be loaded"
+
+msgid "The server is away"
+msgstr "The server is away"
+
+msgid "This is the change the alert reported as failed."
+msgstr "This is the change the alert reported as failed."
+
+msgid "This was the latest change to the affected app before the alert fired."
+msgstr "This was the latest change to the affected app before the alert fired."
+
+msgid "This was the latest change to the affected server before the alert fired."
+msgstr "This was the latest change to the affected server before the alert fired."
+
+msgid "Uptime check"
+msgstr "Uptime check"
+
+msgid "Use the left and right arrows to read values over time."
+msgstr "Use the left and right arrows to read values over time."
+
+msgid "What changed before it fired"
+msgstr "What changed before it fired"
+
+msgid "What changed while it was open"
+msgstr "What changed while it was open"
+
+msgid "What has changed since it fired"
+msgstr "What has changed since it fired"
+
 msgid "Alert rules"
 msgstr "Alert rules"
+
+msgid "Can't load the alerts"
+msgstr "Can't load the alerts"
 
 msgid "Can't load the rules"
 msgstr "Can't load the rules"
@@ -2878,9 +2956,6 @@ msgstr "Server offline"
 
 msgid "Update available"
 msgstr "Update available"
-
-msgid "Uptime check"
-msgstr "Uptime check"
 
 msgctxt "check state"
 msgid "Down"
@@ -5278,9 +5353,6 @@ msgstr "Issuing"
 
 msgid "It answers anyone who can reach this server over plain HTTP, around whatever is in front."
 msgstr "It answers anyone who can reach this server over plain HTTP, around whatever is in front."
-
-msgid "No report"
-msgstr "No report"
 
 msgid "No server"
 msgstr "No server"
@@ -7787,9 +7859,6 @@ msgstr "Checking your session"
 msgid "Refused"
 msgstr "Refused"
 
-msgid "Retry"
-msgstr "Retry"
-
 msgid "Retrying"
 msgstr "Retrying"
 
@@ -9555,9 +9624,6 @@ msgstr "Not run"
 
 msgid "Open folder"
 msgstr "Open folder"
-
-msgid "Passed"
-msgstr "Passed"
 
 msgid "Private key passphrase"
 msgstr "Private key passphrase"
@@ -23285,9 +23351,6 @@ msgstr "Reading what happened here"
 msgid "Recent"
 msgstr "Recent"
 
-msgid "Reporting"
-msgstr "Reporting"
-
 msgid "Runs here"
 msgstr "Runs here"
 
@@ -23737,9 +23800,6 @@ msgstr "The control plane was offline"
 
 msgid "Throughput"
 msgstr "Throughput"
-
-msgid "Use the left and right arrows to read values over time."
-msgstr "Use the left and right arrows to read values over time."
 
 msgid "Close {name}"
 msgstr "Close {name}"
@@ -25745,9 +25805,6 @@ msgstr "Off where they turned it on"
 
 msgid "Only {name} can"
 msgstr "Only {name} can"
-
-msgid "Open Activity"
-msgstr "Open Activity"
 
 msgid "Ownership didn't move"
 msgstr "Ownership didn't move"

@@ -30,6 +30,8 @@ type TimelineFilter struct {
 	// ResourceActions are the Actions a ResourceID keeps, where an event's
 	// subject is a resource, as when a service's health changes.
 	ResourceActions []string
+	// ResourceIDs matches changes to any of these exact resources.
+	ResourceIDs []string
 	// Actor keeps what one actor did, as the store names actors, such as
 	// "user:usr_…". A change counts for whoever proposed it and whoever
 	// applied it.
@@ -70,6 +72,10 @@ type TimelineQuery struct {
 	// without an ID starts at its time. With neither, the newest.
 	Before *TimelineCursor
 	After  *TimelineCursor
+	// Since is an inclusive lower bound, independent of cursor and order.
+	Since time.Time
+	// Started keeps only changes that started applying.
+	Started bool
 	// ChangeIDs keeps only these changes, and no audit events.
 	ChangeIDs []string
 	// Discarded adds the changes the filter keeps that were discarded, each
@@ -192,6 +198,10 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 	var args []any
 	where := func(w []string) string { return strings.Join(w, " AND ") }
 	place := func(at, id string, w []string) []string {
+		if !q.Since.IsZero() {
+			w = append(w, at+" >= ?")
+			args = append(args, millis(q.Since))
+		}
 		switch {
 		case q.Before != nil:
 			ms := millis(q.Before.At)
@@ -238,6 +248,9 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 	changes := func(state string) []string {
 		w := []string{state, "NOT (c.actor = ? AND c.reverts IS NULL AND NOT EXISTS (SELECT 1 FROM change_items i WHERE i.change_id = c.id AND i.kind = ?))"}
 		args = append(args, ChangeDiscarded, systemActor, catalogSourceKind)
+		if q.Started {
+			w = append(w, "c.applied_at IS NOT NULL")
+		}
 		if f.ServerID != "" {
 			w = append(w, "c.id IN (SELECT change_id FROM change_servers WHERE server_id = ?)")
 			args = append(args, f.ServerID)
@@ -246,6 +259,12 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 			w = append(w, `c.id IN (SELECT change_id FROM change_items WHERE resource_id = ? OR scope = ?
 				OR scope IN (SELECT id FROM resources WHERE scope = ?))`)
 			args = append(args, f.ResourceID, f.ResourceID, f.ResourceID)
+		}
+		if len(f.ResourceIDs) > 0 {
+			w = append(w, "c.id IN (SELECT change_id FROM change_items WHERE resource_id IN ("+marks(len(f.ResourceIDs))+"))")
+			for _, id := range f.ResourceIDs {
+				args = append(args, id)
+			}
 		}
 		if len(q.ChangeIDs) > 0 {
 			w = append(w, "c.id IN ("+marks(len(q.ChangeIDs))+")")
