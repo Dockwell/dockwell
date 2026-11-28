@@ -4,7 +4,11 @@ package control
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +22,9 @@ import (
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/link"
+	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -28,6 +34,7 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		f := startFull(t, backend, nil)
+		f.keepDockerDesired = true
 		b := signedIn(t, f)
 		engine := f.addDockerServer(t)
 		pullsAnything(engine)
@@ -37,17 +44,26 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 		conn := dockwellv1connect.NewConnectionServiceClient(b, b.origin, connect.WithProtoJSON())
 		const (
 			first = "local-test-secret-first"
-			next  = "local-test-secret-next"
+			next  = "local-test-secret-next@:/?#%"
 			name  = "example-api"
 		)
+		const fileName, target, pathEnv = "credential", "/etc/example/credential", "CREDENTIAL_FILE"
+		const defaultTarget = "/run/secrets/example-api/credential"
+		firstFile := append([]byte("binary-file-first"), 0, 0xff)
+		nextFile := append([]byte("binary-file-next"), 0, 0xfe)
 		noSecret := func(message proto.Message) {
 			t.Helper()
 			raw, err := protojson.Marshal(message)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(raw), first) || strings.Contains(string(raw), next) {
-				t.Errorf("%T exposes a Custom secret", message)
+			for _, value := range []string{
+				first, next, "binary-file-first", "binary-file-next",
+				base64.StdEncoding.EncodeToString(firstFile), base64.StdEncoding.EncodeToString(nextFile),
+			} {
+				if bytes.Contains(raw, []byte(value)) {
+					t.Errorf("%T exposes a Custom secret", message)
+				}
 			}
 		}
 		for _, app := range []string{"reader", "worker"} {
@@ -64,7 +80,8 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 			{Name: "api_key", Type: resourcev1.ConnectionCustomType_CONNECTION_CUSTOM_TYPE_SECRET, SecretValue: proto.String(first)},
 			{Name: "endpoint", Type: resourcev1.ConnectionCustomType_CONNECTION_CUSTOM_TYPE_URL, Value: "https://api.example.com"},
 			{Name: "optional", Type: resourcev1.ConnectionCustomType_CONNECTION_CUSTOM_TYPE_SECRET},
-		}}
+			{Name: fileName, Type: resourcev1.ConnectionCustomType_CONNECTION_CUSTOM_TYPE_FILE, FileValue: firstFile},
+		}, Templates: map[string]string{"COMPOSED_URL": "{{{api_key}}}@{endpoint}", "PUBLIC_ENDPOINT": "{endpoint}/status", "URL_PASSWORD": "{api_key}"}, UrlPartTemplates: []string{"URL_PASSWORD"}}
 		create := &dockwellv1.CreateCustomConnectionRequest{
 			Name: name, DisplayName: "Example API", Custom: custom, Shared: true,
 			Reach: resourcev1.ConnectionReach_CONNECTION_REACH_PROJECTS, Projects: []string{project},
@@ -95,7 +112,7 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 		}
 		got := list()
 		fields := got.GetCustom().GetFields()
-		if len(fields) != 3 || !fields[0].GetSet() || fields[0].GetValue() != "" ||
+		if len(fields) != 4 || !fields[3].GetSet() || !fields[0].GetSet() || fields[0].GetValue() != "" ||
 			fields[0].GetDefaultEnv() != "EXAMPLE_API_API_KEY" || fields[2].GetSet() {
 			t.Fatalf("listing Custom fields: %v", fields)
 		}
@@ -105,7 +122,7 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if !secrets.Sealed(r.Spec) || bytes.Contains(r.Spec, []byte(first)) {
+			if !secrets.Sealed(r.Spec) || bytes.Contains(r.Spec, []byte(first)) || bytes.Contains(r.Spec, firstFile) {
 				t.Error("the connection spec was not sealed")
 			}
 			return nil
@@ -115,9 +132,13 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 
 		linkApp := func(app string) *dockwellv1.Change {
 			t.Helper()
-			r, err := conn.ConnectCustom(t.Context(), connect.NewRequest(&dockwellv1.ConnectCustomRequest{
+			req := &dockwellv1.ConnectCustomRequest{
 				Project: project, Environment: env, App: app, Connection: name, Fields: map[string]string{"api_key": "APP_TOKEN"},
-			}))
+			}
+			if app == "reader" {
+				req.Files = map[string]*dockwellv1.CustomFileMapping{fileName: {Path: target, EnvironmentName: pathEnv}}
+			}
+			r, err := conn.ConnectCustom(t.Context(), connect.NewRequest(req))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,6 +159,45 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 		}
 		assertCustomEnv(t, engine, env, "reader", first)
 		assertCustomEnv(t, engine, env, "worker", first)
+		assertCustomFile(t, engine, env, "reader", target, pathEnv, firstFile, first)
+		assertCustomFile(t, engine, env, "worker", defaultTarget, "", firstFile, first)
+		reader := engine.Newest(docker.Project(env), "reader")
+		dir := f.lastDocker.runControl.SecretFiles.Dir
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		engine.Edit(reader.Name, func(c *docker.Container) {
+			c.State.Status, c.State.Running, c.State.Error = "exited", false, "bind source path does not exist"
+		})
+		ref := resource.Ref{Kind: service.Kind, Scope: env, Name: "reader"}
+		if err := f.lastDocker.runControl.StartAt(t.Context(), service.Target(ref)); err != nil {
+			t.Fatalf("starting with a deleted secret directory: %v", err)
+		}
+		if actual := engine.Newest(docker.Project(env), "reader"); !actual.State.Running || actual.ID != reader.ID {
+			t.Fatal("the app did not start in the same container")
+		}
+		var oldSource string
+		for _, mount := range reader.HostConfig.Mounts {
+			if mount.Target == target {
+				oldSource = mount.Source
+				break
+			}
+		}
+		if err := os.Chmod(oldSource, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(oldSource, []byte("wrong bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.lastDocker.runControl.ApplyRestart(t.Context(), service.Target(ref), nil, "chg_test_restart", reader.ID); err != nil {
+			t.Fatalf("restarting with a wrong source file: %v", err)
+		}
+		assertCustomFile(t, engine, env, "reader", target, pathEnv, firstFile, first)
+		// After a restart, the newly written mount is still a private on-disk file.
+		fi, err := os.Stat(dir)
+		if err != nil || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("the secret file directory is not private: %v", err)
+		}
 		info := list()
 		if len(info.GetUses()) != 2 || info.GetUses()[0].GetCustomSets()["APP_TOKEN"] != "api_key" {
 			t.Errorf("connection uses: %v", info.GetUses())
@@ -163,6 +223,7 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 		}
 
 		custom.Fields[0].SecretValue = proto.String(next)
+		custom.Fields[3].FileValue = nextFile
 		spec := &resourcev1.ConnectionSpec{
 			DisplayName: create.GetDisplayName(), Kind: resourcev1.LinkKind_LINK_KIND_CUSTOM,
 			Reach: create.GetReach(), Projects: create.GetProjects(), Shared: true, Custom: custom,
@@ -183,6 +244,21 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 		requireCustomApplied(t, rotated)
 		assertCustomEnv(t, engine, env, "reader", next)
 		assertCustomEnv(t, engine, env, "worker", next)
+		assertCustomFile(t, engine, env, "reader", target, pathEnv, nextFile, next)
+		assertCustomFile(t, engine, env, "worker", defaultTarget, "", nextFile, next)
+		if _, err := os.Stat(oldSource); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rotation left the old file on disk: %v", err)
+		}
+
+		compose := dockwellv1connect.NewComposeServiceClient(b, b.origin, connect.WithProtoJSON())
+		exported, err := compose.ExportCompose(t.Context(), connect.NewRequest(&dockwellv1.ExportComposeRequest{Project: project}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		noSecret(exported.Msg)
+		if !strings.Contains(exported.Msg.GetCompose(), "Secret file mounts are managed by Dockwell") {
+			t.Error("Compose export does not account for omitted secret mounts")
+		}
 
 		audit := dockwellv1connect.NewAuditServiceClient(b, b.origin, connect.WithProtoJSON())
 		log, err := audit.ListAuditEvents(t.Context(), connect.NewRequest(&dockwellv1.ListAuditEventsRequest{PageSize: 100}))
@@ -196,6 +272,12 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 			t.Error("the applied rotation is absent from the audit log")
 		}
 
+		var disconnectedFile string
+		for _, mount := range engine.Newest(docker.Project(env), "reader").HostConfig.Mounts {
+			if mount.Target == target {
+				disconnectedFile = mount.Source
+			}
+		}
 		disconnected, err := conn.DisconnectCustom(t.Context(), connect.NewRequest(&dockwellv1.DisconnectCustomRequest{
 			Project: project, Environment: env, App: "reader", Connection: name,
 		}))
@@ -206,6 +288,23 @@ func TestCustomConnectionMapsAndRotatesAcrossApps(t *testing.T) {
 		requireCustomApplied(t, apply(t, changes, disconnected.Msg.GetChange()))
 		assertCustomEnv(t, engine, env, "reader", "")
 		assertCustomEnv(t, engine, env, "worker", next)
+		assertCustomFile(t, engine, env, "reader", target, pathEnv, nil, "")
+		if _, err := os.Stat(disconnectedFile); !errors.Is(err, os.ErrNotExist) || filepath.Dir(disconnectedFile) != dir {
+			t.Fatalf("disconnect left the file on disk: %v", err)
+		}
+		assertCustomFile(t, engine, env, "worker", defaultTarget, "", nextFile, next)
+		var removedFile string
+		for _, mount := range engine.Newest(docker.Project(env), "worker").HostConfig.Mounts {
+			if mount.Target == defaultTarget {
+				removedFile = mount.Source
+			}
+		}
+		requireCustomApplied(t, apply(t, changes, propose(t, changes, "Remove the worker", &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: "service", Scope: env, Name: "worker"}, Delete: true,
+		})))
+		if _, err := os.Stat(removedFile); !errors.Is(err, os.ErrNotExist) || filepath.Dir(removedFile) != dir {
+			t.Fatalf("app removal left the file on disk: %v", err)
+		}
 
 		hold := aMember(t, f)
 		hold(store.Grant{ProjectID: project, Role: store.RoleViewer})
@@ -245,6 +344,45 @@ func assertCustomEnv(t *testing.T, engine *dockertest.Engine, env, app, want str
 	})
 	if has != (want != "") {
 		t.Errorf("%s's Custom environment does not match its mapping", app)
+	}
+}
+
+func assertCustomFile(t *testing.T, engine *dockertest.Engine, env, app, target, pathEnv string, want []byte, token string) {
+	t.Helper()
+	got := engine.Newest(docker.Project(env), app)
+	if got == nil {
+		t.Fatalf("%s's container is absent", app)
+	}
+	mounts := got.HostConfig.Mounts
+	index := slices.IndexFunc(mounts, func(m docker.Mount) bool { return m.Target == target })
+	if want == nil {
+		if index >= 0 || slices.Contains(got.Config.Env, pathEnv+"="+target) {
+			t.Error("disconnect left the secret file mounted or kept its path variable")
+		}
+		return
+	}
+	if index < 0 || mounts[index].Type != "bind" || !mounts[index].ReadOnly {
+		t.Fatalf("%s's read-only file mount is absent", app)
+	}
+	data, err := os.ReadFile(mounts[index].Source)
+	if err != nil || !bytes.Equal(data, want) {
+		t.Errorf("%s's mount does not hold the expected bytes: %v", app, err)
+	}
+	inspect, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(inspect, []byte("binary-file-")) || bytes.Contains(inspect, []byte(base64.StdEncoding.EncodeToString(want))) {
+		t.Error("the file contents reached Docker inspect output")
+	}
+	if pathEnv != "" && !slices.Contains(got.Config.Env, pathEnv+"="+target) {
+		t.Error("the file's path variable is missing")
+	}
+	encoded := strings.NewReplacer("@", "%40", ":", "%3A", "/", "%2F", "?", "%3F", "#", "%23", "%", "%25").Replace(token)
+	if !slices.Contains(got.Config.Env, "COMPOSED_URL={"+token+"}@https://api.example.com") ||
+		!slices.Contains(got.Config.Env, "PUBLIC_ENDPOINT=https://api.example.com/status") ||
+		!slices.Contains(got.Config.Env, "URL_PASSWORD="+encoded) {
+		t.Error("a composed value did not reach the app")
 	}
 }
 

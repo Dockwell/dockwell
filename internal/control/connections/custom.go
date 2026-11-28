@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -63,59 +65,118 @@ func (s *Service) ConnectCustom(ctx context.Context, req *connect.Request[dockwe
 		return nil, authapi.ReasonError(connect.CodeNotFound, errors.New("this project has no Custom connection by that name. Pick one the project may use"), "not_found")
 	}
 	for name := range m.GetFields() {
-		if connection.CustomField(conn.Spec, name) == nil {
+		if field := connection.CustomField(conn.Spec, name); field == nil || connection.CustomFile(field) {
 			return nil, authapi.Invalid(errors.New("a mapped field has changed. Choose the connection again to load its current fields"))
 		}
 	}
 
+	for name := range m.GetFiles() {
+		if !connection.CustomFile(connection.CustomField(conn.Spec, name)) {
+			return nil, authapi.Invalid(errors.New("a mapped file has changed. Choose the connection again to load its current fields"))
+		}
+	}
+	sets, err := customSets(m, conn, a.service)
+	if err != nil {
+		return nil, authapi.Invalid(err)
+	}
+
 	name := link.CustomName(a.service, conn.Name)
 	label := cmp.Or(conn.Spec.GetDisplayName(), conn.Name)
-	l := &resourcev1.Link{Label: label, Kind: resourcev1.LinkKind_LINK_KIND_CUSTOM, CustomApp: a.service, Connection: conn.Name}
+	l := &resourcev1.Link{Label: label, Kind: resourcev1.LinkKind_LINK_KIND_CUSTOM, CustomApp: a.service, Connection: conn.Name, Sets: sets}
 	ref := resource.Ref{Kind: link.Kind, Scope: a.env, Name: name}
 	creates := map[resource.Ref]bool{ref: true}
 	edits := []*dockwellv1.Edit{{Resource: resourceRef(ref), Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Link{Link: l}}}}
 	app := proto.CloneOf(a.spec)
-	for _, field := range conn.Spec.GetCustom().GetFields() {
-		env, customized := m.GetFields()[field.GetName()]
-		if !customized {
-			env = connection.DefaultEnv(conn.Name, field.GetName())
+	for _, set := range sets {
+		env := cmp.Or(set.GetCustomEnv(), set.GetCustomFileEnv())
+		if env != "" {
+			if _, has := app.GetApp().GetEnv()[env]; has || usesEnv(app, env) {
+				return nil, authapi.Invalid(fmt.Errorf("%s already has %s. Give the mapping another environment name", a.service, env))
+			}
 		}
-		if err := variable.CheckName("environment variable", env); err != nil {
-			return nil, authapi.Invalid(err)
-		}
-		if _, has := app.GetApp().GetEnv()[env]; has || usesEnv(app, env) {
-			return nil, authapi.Invalid(fmt.Errorf("%s already has %s. Give the field another environment name", a.service, env))
-		}
-		backing := link.CustomValue(name, env)
-		secret := connection.CustomSecret(field)
-		l.Sets = append(l.Sets, &resourcev1.LinkSet{Name: backing, CustomEnv: env, CustomField: field.GetName(), CustomSecret: secret})
 		from := &resourcev1.ValueFrom{Source: &resourcev1.ValueFrom_Connection{Connection: &resourcev1.ConnectionRef{
-			Scope: a.orgID, Name: conn.Name, Link: name, CustomField: field.GetName(),
+			Scope: a.orgID, Name: conn.Name, Link: name, CustomField: set.GetCustomField(), CustomTemplate: set.GetCustomTemplate(), CustomUrlParts: set.GetCustomUrlParts(),
 		}}}
 		kind := variable.VariableKind
 		spec := &resourcev1.Spec{Kind: &resourcev1.Spec_Variable{Variable: &resourcev1.Variable{From: from}}}
-		if secret {
+		if set.GetCustomSecret() {
+			kind, spec = variable.SecretKind, &resourcev1.Spec{Kind: &resourcev1.Spec_Secret{Secret: &resourcev1.Secret{From: from}}}
+		}
+		if target := set.GetCustomFilePath(); target != "" {
+			app.GetApp().Mounts = append(app.GetApp().Mounts, &resourcev1.Mount{
+				Target: target, ReadOnly: true,
+				Source: &resourcev1.Mount_SecretFile{SecretFile: &resourcev1.SecretFileMount{Secret: set.GetName(), EnvironmentName: env}},
+			})
+		} else if set.GetCustomSecret() {
 			if app.Secrets == nil {
 				app.Secrets = map[string]string{}
 			}
-			app.Secrets[env] = backing
-			kind, spec = variable.SecretKind, &resourcev1.Spec{Kind: &resourcev1.Spec_Secret{Secret: &resourcev1.Secret{From: from}}}
+			app.Secrets[env] = set.GetName()
 		} else {
 			if app.Variables == nil {
 				app.Variables = map[string]string{}
 			}
-			app.Variables[env] = backing
+			app.Variables[env] = set.GetName()
 		}
-		value := resource.Ref{Kind: kind, Scope: a.env, Name: backing}
+		value := resource.Ref{Kind: kind, Scope: a.env, Name: set.GetName()}
 		creates[value] = true
 		edits = append(edits, &dockwellv1.Edit{Resource: resourceRef(value), Spec: spec})
 	}
+
 	edits = append(edits, customAppEdit(a, app))
 	change, err := s.changes.Propose(ctx, fmt.Sprintf("Connect %s to %s", a.service, label), edits, nil, changes.Also{MustCreate: creates})
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.ConnectCustomResponse{Change: change}), nil
+}
+
+// customSets builds both direct mappings and templates over the same connection.
+func customSets(req *dockwellv1.ConnectCustomRequest, conn Saved, app string) ([]*resourcev1.LinkSet, error) {
+	name := link.CustomName(app, conn.Name)
+	sets := make([]*resourcev1.LinkSet, 0, len(conn.Spec.GetCustom().GetFields()))
+	for _, field := range conn.Spec.GetCustom().GetFields() {
+		key := field.GetName()
+		set := &resourcev1.LinkSet{CustomField: key, CustomSecret: connection.CustomSecret(field)}
+		if connection.CustomFile(field) {
+			file := req.GetFiles()[key]
+			set.CustomFilePath = cmp.Or(file.GetPath(), connection.DefaultFilePath(conn.Name, key))
+			set.CustomFileEnv = file.GetEnvironmentName()
+			set.CustomSecret = true
+		} else {
+			env, customized := req.GetFields()[key]
+			if !customized {
+				env = connection.DefaultEnv(conn.Name, key)
+			}
+			set.CustomEnv = env
+		}
+		set.Name = link.CustomValue(name, link.CustomDestination(set))
+		sets = append(sets, set)
+	}
+	templates := conn.Spec.GetCustom().GetTemplates()
+	urlParts := conn.Spec.GetCustom().GetUrlPartTemplates()
+	if req.GetTemplates() != nil {
+		templates = req.GetTemplates().GetValues()
+		urlParts = req.GetTemplates().GetUrlParts()
+	}
+	if len(templates) > connection.MaxCustomFields {
+		return nil, fmt.Errorf("map up to %d templates from the Custom connection", connection.MaxCustomFields)
+	}
+	if err := connection.CheckTemplateEncodings(templates, urlParts); err != nil {
+		return nil, err
+	}
+	for _, env := range slices.Sorted(maps.Keys(templates)) {
+		template := templates[env]
+		encode := slices.Contains(urlParts, env)
+		_, secret, err := connection.CustomTemplate(conn.Spec.GetCustom(), template, encode, false)
+		if err != nil {
+			return nil, fmt.Errorf("the template for %s: %w", env, err)
+		}
+		sets = append(sets, &resourcev1.LinkSet{
+			Name: link.CustomValue(name, env), CustomEnv: env, CustomTemplate: template, CustomSecret: secret, CustomUrlParts: encode,
+		})
+	}
+	return sets, nil
 }
 
 // DisconnectCustom plans removal of a mapping and its app-specific values.
@@ -155,6 +216,11 @@ func (s *Service) DisconnectCustom(ctx context.Context, req *connect.Request[doc
 		}
 		delete(app.Variables, set.GetCustomEnv())
 		delete(app.Secrets, set.GetCustomEnv())
+		if set.GetCustomFilePath() != "" {
+			app.GetApp().Mounts = slices.DeleteFunc(app.GetApp().Mounts, func(m *resourcev1.Mount) bool {
+				return m.GetTarget() == set.GetCustomFilePath() && m.GetSecretFile().GetSecret() == set.GetName()
+			})
+		}
 		edits = append(edits, &dockwellv1.Edit{
 			Resource: resourceRef(resource.Ref{Kind: kind, Scope: a.env, Name: set.GetName()}), Delete: true,
 		})
@@ -177,7 +243,9 @@ func customAppEdit(a *app, spec *resourcev1.Service) *dockwellv1.Edit {
 func usesEnv(app *resourcev1.Service, env string) bool {
 	_, v := app.GetVariables()[env]
 	_, s := app.GetSecrets()[env]
-	return v || s
+	return v || s || slices.ContainsFunc(app.GetApp().GetMounts(), func(m *resourcev1.Mount) bool {
+		return m.GetSecretFile().GetEnvironmentName() == env
+	})
 }
 
 func resourceRef(r resource.Ref) *dockwellv1.ResourceRef {
@@ -189,7 +257,7 @@ func customInfo(c Saved, admin, inUse bool) *dockwellv1.ConnectionCustomInfo {
 	if spec == nil {
 		return nil
 	}
-	info := &dockwellv1.ConnectionCustomInfo{Initial: spec.GetInitial(), HasCheck: spec.GetCheck() != nil, InUse: inUse}
+	info := &dockwellv1.ConnectionCustomInfo{Initial: spec.GetInitial(), HasCheck: spec.GetCheck() != nil, InUse: inUse, Templates: spec.GetTemplates(), UrlPartTemplates: spec.GetUrlPartTemplates()}
 	if admin {
 		info.Check = spec.GetCheck()
 	}
@@ -197,9 +265,12 @@ func customInfo(c Saved, admin, inUse bool) *dockwellv1.ConnectionCustomInfo {
 		field := &dockwellv1.ConnectionCustomFieldInfo{
 			Name: f.GetName(), Type: f.GetType(), DefaultEnv: connection.DefaultEnv(c.Name, f.GetName()),
 		}
-		if connection.CustomSecret(f) {
+		switch {
+		case connection.CustomFile(f):
+			field.Set = len(f.GetFileValue()) != 0
+		case connection.CustomSecret(f):
 			field.Set = f.GetSecretValue() != ""
-		} else if admin {
+		case admin:
 			field.Value = f.GetValue()
 		}
 		info.Fields = append(info.Fields, field)

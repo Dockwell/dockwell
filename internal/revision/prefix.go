@@ -12,6 +12,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/binding"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -126,15 +127,8 @@ func (e *Engine) serviceReads(ctx context.Context, tx *store.Tx, items []item, e
 		if !ok {
 			continue
 		}
-		for _, from := range svc.GetVariables() {
-			if from == name {
-				return true, nil
-			}
-		}
-		for _, from := range svc.GetSecrets() {
-			if from == name {
-				return true, nil
-			}
+		if serviceNamesRead(svc)[name] {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -174,6 +168,9 @@ func serviceNamesRead(spec proto.Message) map[string]bool {
 	}
 	for _, from := range svc.GetSecrets() {
 		out[from] = true
+	}
+	for _, mount := range binding.SecretFileMounts(svc.GetApp()) {
+		out[mount.GetSecretFile().GetSecret()] = true
 	}
 	return out
 }

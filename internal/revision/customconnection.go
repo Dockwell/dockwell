@@ -12,6 +12,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/binding"
 	"github.com/dockwell/dockwell/internal/resource/connection"
 	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/variable"
@@ -21,10 +22,22 @@ import (
 // checkCustomFields keeps a linked field's secrecy stable while its value may rotate.
 func checkCustomFields(l *resourcev1.Link, c *resourcev1.ConnectionSpec) error {
 	for _, set := range l.GetSets() {
-		f := connection.CustomField(c, set.GetCustomField())
-		if f == nil || connection.CustomSecret(f) != set.GetCustomSecret() {
-			return fault.New(ErrInvalid, "%s on %s still uses %s from %s. Disconnect the app before removing the field or changing its secrecy",
-				set.GetCustomEnv(), l.GetCustomApp(), set.GetCustomField(), l.GetConnection())
+		if template := set.GetCustomTemplate(); template != "" {
+			_, secret, err := connection.CustomTemplate(c.GetCustom(), template, set.GetCustomUrlParts(), false)
+			if err == nil && secret == set.GetCustomSecret() {
+				continue
+			}
+			return fault.New(ErrInvalid, "%s on %s uses a template from %s. Disconnect the app before changing what the template can read",
+				set.GetCustomEnv(), l.GetCustomApp(), l.GetConnection())
+		}
+		field := connection.CustomField(c, set.GetCustomField())
+		file := set.GetCustomFilePath() != ""
+		if field == nil || connection.CustomFile(field) != file || !file && connection.CustomSecret(field) != set.GetCustomSecret() {
+			return fault.New(ErrInvalid, "%s on %s still uses %s from %s. Disconnect the app before removing the field or changing its secrecy or file type",
+				link.CustomDestination(set), l.GetCustomApp(), set.GetCustomField(), l.GetConnection())
+		}
+		if file && len(field.GetFileValue()) == 0 {
+			return fault.New(ErrInvalid, "upload a file for %s on %s before mounting it, or disconnect the app before clearing it", set.GetCustomField(), l.GetConnection())
 		}
 	}
 	return nil
@@ -75,13 +88,22 @@ func (e *Engine) checkCustomApp(ctx context.Context, tx *store.Tx, items []item,
 		if set.GetCustomSecret() {
 			kind, mapped = variable.SecretKind, app.GetSecrets()[set.GetCustomEnv()]
 		}
+		if target := set.GetCustomFilePath(); target != "" {
+			mapped = ""
+			for _, mount := range app.GetApp().GetMounts() {
+				if mount.GetTarget() == target && mount.GetSecretFile().GetEnvironmentName() == set.GetCustomFileEnv() {
+					mapped = mount.GetSecretFile().GetSecret()
+					break
+				}
+			}
+		}
 		v, err := e.specAfter(ctx, tx, items, resource.Ref{Kind: kind, Scope: env, Name: set.GetName()})
 		if err != nil {
 			return err
 		}
 		ref := variable.FromOf(v).GetConnection()
-		if mapped != set.GetName() || ref.GetLink() != name || ref.GetName() != l.GetConnection() || ref.GetCustomField() != set.GetCustomField() {
-			return fault.New(ErrInvalid, "%s on %s belongs to the Custom connection %s. Disconnect it and add it again under the new name", set.GetCustomEnv(), l.GetCustomApp(), l.GetConnection())
+		if mapped != set.GetName() || ref.GetLink() != name || ref.GetName() != l.GetConnection() || !link.MatchesCustomRead(set, ref) {
+			return fault.New(ErrInvalid, "%s on %s belongs to the Custom connection %s. Disconnect it and add it again under the new name", link.CustomDestination(set), l.GetCustomApp(), l.GetConnection())
 		}
 	}
 	return nil
@@ -120,7 +142,7 @@ func (e *Engine) checkCustomOwnership(ctx context.Context, tx *store.Tx, items [
 				return err
 			}
 			if v != nil {
-				return fault.New(ErrInvalid, "remove the value for %s with its Custom link", set.GetCustomEnv())
+				return fault.New(ErrInvalid, "remove the value for %s with its Custom link", link.CustomDestination(set))
 			}
 		}
 	case variable.VariableKind, variable.SecretKind:
@@ -128,7 +150,7 @@ func (e *Engine) checkCustomOwnership(ctx context.Context, tx *store.Tx, items [
 			return nil
 		}
 		before := variable.FromOf(it.current).GetConnection()
-		if before.GetCustomField() == "" {
+		if !variable.IsCustomRead(before) {
 			break
 		}
 		spec, err := e.specAfter(ctx, tx, items, resource.Ref{Kind: link.Kind, Scope: it.ref.Scope, Name: before.GetLink()})
@@ -142,7 +164,8 @@ func (e *Engine) checkCustomOwnership(ctx context.Context, tx *store.Tx, items [
 		}
 	}
 	for _, use := range e.usesOf(it, it.spec) {
-		if !strings.HasPrefix(use.Name, link.CustomValuePrefix) {
+		file := binding.IsFileUse(use.As)
+		if !file && !strings.HasPrefix(use.Name, link.CustomValuePrefix) {
 			continue
 		}
 		env := use.Scope
@@ -154,7 +177,10 @@ func (e *Engine) checkCustomOwnership(ctx context.Context, tx *store.Tx, items [
 			return err
 		}
 		ref := variable.FromOf(v).GetConnection()
-		if ref.GetCustomField() == "" {
+		if !variable.IsCustomRead(ref) {
+			if file {
+				return fault.New(ErrInvalid, "use Add from a connection to mount a Custom file")
+			}
 			continue
 		}
 		spec, err := e.specAfter(ctx, tx, items, resource.Ref{Kind: link.Kind, Scope: env, Name: ref.GetLink()})
@@ -164,7 +190,13 @@ func (e *Engine) checkCustomOwnership(ctx context.Context, tx *store.Tx, items [
 		l := linkOf(spec)
 		if it.ref.Kind != serviceKind || it.ref.Name != l.GetCustomApp() || env != it.ref.Scope ||
 			!slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
-				return s.GetName() == use.Name && s.GetCustomEnv() == use.As
+				if s.GetName() != use.Name {
+					return false
+				}
+				if target := s.GetCustomFilePath(); target != "" {
+					return file && binding.FileUse(target) == use.As
+				}
+				return s.GetCustomEnv() == use.As
 			}) {
 			return fault.New(ErrInvalid, "this value belongs to the app's Custom mapping. Add the connection to your app to use its fields")
 		}
@@ -181,5 +213,5 @@ func readsCustomValues(spec proto.Message) bool {
 			}
 		}
 	}
-	return len(app.GetBuild().GetSecrets()) > 0
+	return len(app.GetBuild().GetSecrets()) > 0 || len(binding.SecretFileMounts(app.GetApp())) > 0
 }

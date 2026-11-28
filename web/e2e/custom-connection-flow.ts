@@ -9,9 +9,18 @@ import type { Flow } from "./flows.ts";
 const connection = "e2e-custom-api";
 const before = "e2e-custom-private-first";
 const after = "e2e-custom-private-next";
+const fileBefore = Buffer.from("e2e-file-first\0");
+const fileAfter = Buffer.from("e2e-file-next\0");
+const mountPath = "/etc/example/credential.json";
+const defaultPath = `/run/secrets/${connection}/credential`;
 
 function assertRedacted(text: string) {
-  if (text.includes(before) || text.includes(after)) {
+  const values = [
+    before,
+    after,
+    ...[fileBefore, fileAfter].flatMap((file) => [file.toString().trimEnd().slice(0, -1), file.toString("base64")]),
+  ];
+  if (values.some((value) => text.includes(value))) {
     throw new Error("a Custom connection secret reached a page or command output");
   }
 }
@@ -92,8 +101,28 @@ export const flow: Flow = {
     await tile.click();
     const editor = page.getByRole("dialog", { name: "Add a Custom connection" });
     await editor.getByLabel("Name", { exact: true }).fill("E2E Custom API");
+    await editor.getByLabel("Start with").selectOption({ label: "Database URL" });
+    const databasePreview = editor.getByLabel("Template preview");
+    await databasePreview.waitFor();
+    if ((await databasePreview.textContent()) !== "postgres://:••••@:/") {
+      throw new Error("the Database URL preset has no composed URL");
+    }
+    await editor.getByLabel("Start with").selectOption({ label: "Service account file" });
+    await editor.getByLabel("Field 1 type").waitFor();
+    await editor.getByLabel("Field 1 file").waitFor();
     await editor.getByLabel("Start with").selectOption({ label: "API key" });
     await editor.getByLabel("Field 1 value").fill(before);
+    await editor.getByRole("button", { name: "Add field" }).click();
+    await editor.getByLabel("Field 2 name").fill("credential");
+    await editor.getByLabel("Field 2 type").selectOption({ label: "File" });
+    await editor.getByLabel("Field 2 file").setInputFiles({
+      name: "credential.json",
+      mimeType: "application/octet-stream",
+      buffer: fileBefore,
+    });
+    await editor.getByRole("button", { name: "Add template" }).click();
+    await editor.getByLabel("Template 1 environment name").fill("COMPOSED_KEY");
+    await editor.getByLabel("Template 1", { exact: true }).fill("ref:{{{api_key}}}");
     await editor.getByRole("button", { name: "Advanced" }).click();
     await editor.getByRole("switch", { name: "Allow multiple apps" }).click();
     await editor.getByRole("button", { name: "Review plan" }).click();
@@ -101,8 +130,9 @@ export const flow: Flow = {
     await applyPlan(plan, []);
     await page.getByRole("heading", { level: 1, name: connection }).waitFor({ timeout: 20_000 });
     await page.getByText("Secret is set", { exact: true }).waitFor();
+    await page.getByText("File is set", { exact: true }).waitFor();
 
-    step("custom connections: map the field from the app's Variables tab");
+    step("custom connections: map a field, a file and a template from Variables");
     const apps = JSON.parse(cli(["services", "list", "--json"])) as {
       services: { id: string; resource: { name: string } }[];
     };
@@ -116,8 +146,21 @@ export const flow: Flow = {
     if ((await alias.inputValue()) !== "E2E_CUSTOM_API_API_KEY")
       throw new Error("the field has no environment default");
     await alias.fill("APP_TOKEN");
+    const path = mapping.getByLabel("credential mount path");
+    if ((await path.inputValue()) !== defaultPath) throw new Error("the file's default mount path is missing");
+    await path.fill(mountPath);
+    await mapping.getByLabel("credential path variable").fill("CREDENTIAL_FILE");
+    const template = mapping.getByLabel("Template 1", { exact: true });
+    await template.fill("{missing}");
+    if (!(await mapping.getByRole("button", { name: "Review plan" }).isDisabled())) {
+      throw new Error("a template can read a missing field");
+    }
+    await template.fill("ref:{{{api_key}}}");
+    const preview = mapping.getByLabel("Template preview");
+    await preview.waitFor();
+    if ((await preview.textContent()) !== "ref:{••••}") throw new Error("the preview doesn't mask the secret");
     await mapping.getByRole("button", { name: "Review plan" }).click();
-    await applyPlan(plan, ["APP_TOKEN"]);
+    await applyPlan(plan, ["APP_TOKEN", "COMPOSED_KEY", mountPath]);
     const envRow = page.getByRole("row", { name: /APP_TOKEN/ });
     await envRow.getByRole("link", { name: `From ${connection}` }).waitFor();
     assertRedacted(await envRow.innerText());
@@ -138,21 +181,29 @@ export const flow: Flow = {
       ]),
     );
 
-    step("custom connections: rotating one value plans a restart of both apps");
+    step("custom connections: rotate the file and template credential in both apps");
     await page.goto(`${origin}/connections/${connection}`);
     await page.getByRole("button", { name: "Change", exact: true }).click();
     const editing = page.getByRole("dialog", { name: `Connection ${connection}` });
     if ((await editing.getByLabel("Field 1 value").inputValue()) !== "")
       throw new Error("the editor loaded a saved secret");
     await editing.getByLabel("Field 1 value").fill(after);
+    if ((await editing.getByLabel("Field 2 file").inputValue()) !== "") {
+      throw new Error("the editor loaded a saved file");
+    }
+    await editing.getByLabel("Field 2 file").setInputFiles({
+      name: "credential.json",
+      mimeType: "application/octet-stream",
+      buffer: fileAfter,
+    });
     await editing.getByRole("button", { name: "Review plan" }).click();
-    await applyPlan(plan, ["custom-reader", "custom-worker", "api_key secret"]);
+    await applyPlan(plan, ["custom-reader", "custom-worker", "api_key secret", "credential file"]);
     assertRedacted(await page.locator("main").innerText());
     assertRedacted(cli(["connections", "list", "--json"]));
 
     step("custom connections: disconnect removes the mapping through a plan");
     await page.getByRole("button", { name: "Disconnect custom-reader" }).click();
-    await applyPlan(plan, ["APP_TOKEN"]);
+    await applyPlan(plan, ["APP_TOKEN", mountPath]);
     await page.getByRole("link", { name: "custom-reader", exact: true }).waitFor({ state: "hidden" });
 
     step("custom connections: the editor and Variables picker fit a 390 px phone");
@@ -174,11 +225,18 @@ export const flow: Flow = {
     step("custom connections: the CLI can save and list a Custom connection");
     const listed = cli(
       ["connections", "create", "e2e-custom-cli", "--kind", "custom", "--custom-fields", "-", "-y"],
-      JSON.stringify({ name: "key", type: "CONNECTION_CUSTOM_TYPE_SECRET", secretValue: after }),
+      JSON.stringify({
+        name: "credential",
+        type: "CONNECTION_CUSTOM_TYPE_FILE",
+        fileValue: fileAfter.toString("base64"),
+      }),
     );
     assertRedacted(listed);
     const current = cli(["connections", "list", "--json"]);
     assertRedacted(current);
-    if (!current.includes("e2e-custom-cli")) throw new Error("the CLI's Custom connection is absent");
+    const custom = JSON.parse(current) as { connections: { name: string; custom?: { fields: { set?: boolean }[] } }[] };
+    if (!custom.connections.find((c) => c.name === "e2e-custom-cli")?.custom?.fields[0]?.set) {
+      throw new Error("the CLI's Custom connection file is absent");
+    }
   },
 };

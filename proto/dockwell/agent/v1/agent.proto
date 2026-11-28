@@ -652,6 +652,8 @@ message Hello {
   // The agent checks a connection from where an app is, in a container of its own
   // binary (ADR 0099). Numbered in the block every kind holds, 370 to 379.
   bool probes_connections = 371;
+  // The agent can bind a Custom connection's sealed file into an app.
+  bool mounts_secret_files = 372;
   // The agent reads the Cloudflare tunnels cloudflared runs on its server now, with
   // each run's connector ID (ADR 0104). Numbered in the block ADR 0104 holds, 340 to
   // 349.

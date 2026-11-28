@@ -194,7 +194,8 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 		return resource.Kept{}, nil
 	}
 	if was.GetCustom() != nil && is.GetCustom() != nil {
-		return keepCustom(was, is), nil
+		kept := keepCustom(was, is)
+		return kept, checkTemplateFieldValues(is.GetCustom())
 	}
 	if was.GetSmtp() != nil && is.GetSmtp() != nil {
 		return keepSMTP(was.GetSmtp(), is.GetSmtp())

@@ -179,11 +179,16 @@ func (c *Connections) Uses(ctx context.Context) (map[string][]*dockwellv1.Connec
 			}
 			names := make([]string, 0, len(l.GetSets()))
 			for _, set := range l.GetSets() {
-				if set.GetCustomField() != "" {
+				if target := set.GetCustomFilePath(); target != "" {
+					if use.CustomFiles == nil {
+						use.CustomFiles = map[string]string{}
+					}
+					use.CustomFiles[target] = set.GetCustomField()
+				} else if source := link.CustomSource(set); source != "" {
 					if use.CustomSets == nil {
 						use.CustomSets = map[string]string{}
 					}
-					use.CustomSets[set.GetCustomEnv()] = set.GetCustomField()
+					use.CustomSets[set.GetCustomEnv()] = source
 				} else {
 					use.Sets[set.GetName()] = set.GetPart()
 				}

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -219,6 +220,18 @@ func (d *Driver) Validate(spec proto.Message) error {
 			return fmt.Errorf("%s comes from a variable and a secret. Keep one", as)
 		}
 	}
+	files := map[string]bool{}
+	fileRevisions := map[string]bool{}
+	for _, mount := range binding.SecretFileMounts(app) {
+		fileRevisions[binding.FileUse(path.Clean(mount.GetTarget()))] = true
+		if name := mount.GetSecretFile().GetEnvironmentName(); name != "" {
+			_, existing := app.GetEnv()[name]
+			if existing || files[name] || svc.GetVariables()[name] != "" || svc.GetSecrets()[name] != "" || name == "PORT" && svc.GetRuntime() != nil {
+				return fmt.Errorf("%s already has an environment value. Give the file's path another environment name", name)
+			}
+			files[name] = true
+		}
+	}
 	for id, name := range svc.GetBuild().GetSecrets() {
 		if name == "" {
 			svc.Build.Secrets[id] = id
@@ -230,7 +243,7 @@ func (d *Driver) Validate(spec proto.Message) error {
 		_, s := svc.GetSecrets()[as]
 		secret, built := strings.CutPrefix(as, binding.BuildPrefix)
 		_, b := svc.GetBuild().GetSecrets()[secret]
-		return !v && !s && (!built || !b) || rev <= 0
+		return !v && !s && (!built || !b) && !fileRevisions[as] || rev <= 0
 	})
 	if len(svc.Revisions) == 0 {
 		svc.Revisions = nil
@@ -252,7 +265,7 @@ func (d *Driver) Validate(spec proto.Message) error {
 		_, inEnv := app.GetEnv()[name]
 		_, v := svc.GetVariables()[name]
 		_, s := svc.GetSecrets()[name]
-		return inEnv || v || s
+		return inEnv || v || s || files[name]
 	})
 }
 
@@ -345,7 +358,7 @@ func (*Driver) KeepEnv(current, desired proto.Message, names []string) (resource
 // (container.Driver.CheckName), so neither manages the other's.
 func Target(ref resource.Ref) container.Target {
 	p := docker.Project(ref.Scope)
-	return container.Target{Name: docker.ContainerName(p, ref.Name), Project: p, Service: ref.Name, Scoped: true}
+	return container.Target{Name: docker.ContainerName(p, ref.Name), Project: p, Service: ref.Name, Scope: ref.Scope, Scoped: true}
 }
 
 // TargetIn is Target for a call that says what people call the service's
@@ -596,11 +609,14 @@ func (*Driver) ConfinedAgain(current, desired proto.Message) string {
 // or the service's uses has.
 func (*Driver) NamedAsText(spec proto.Message) map[string][]string {
 	svc := spec.(*resourcev1.Service)
+	files := binding.SecretFileMounts(svc.GetApp())
 	return binding.NamedAsText(svc.GetApp(), func(name string) bool {
 		_, inEnv := svc.GetApp().GetEnv()[name]
 		_, v := svc.GetVariables()[name]
 		_, s := svc.GetSecrets()[name]
-		return inEnv || v || s
+		return inEnv || v || s || slices.ContainsFunc(files, func(m *resourcev1.Mount) bool {
+			return m.GetSecretFile().GetEnvironmentName() == name
+		})
 	})
 }
 

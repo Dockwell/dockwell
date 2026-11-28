@@ -25,6 +25,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"connectrpc.com/connect"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -53,6 +55,7 @@ import (
 	"github.com/dockwell/dockwell/internal/pki"
 	"github.com/dockwell/dockwell/internal/probe"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/binding"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/dockerdaemon"
 	networkkind "github.com/dockwell/dockwell/internal/resource/network"
@@ -366,6 +369,38 @@ type Desired interface {
 	Wipe() error
 }
 
+// mountsSecretFiles says whether this agent can keep an app's secret files: it
+// needs Docker, a data directory it can write, and the sealed desired store, so
+// that Start, Restart and a rollback can rewrite a missing file. Without the
+// store a deploy would work and every later start would be refused, so the
+// control plane refuses the plan up front instead.
+func (cfg *Config) mountsSecretFiles() bool {
+	return cfg.Docker != nil && cfg.RunControl != nil && cfg.RunControl.SecretFileValues != nil &&
+		cfg.RunControl.CheckSecretFiles() == nil
+}
+
+// keptSecretFileValues opens the service revision and exposes only its pinned
+// file bindings to the runtime, for the duration of one start.
+func keptSecretFileValues(held Desired) func(resource.Ref) (map[resource.Use]string, error) {
+	return func(ref resource.Ref) (map[resource.Use]string, error) {
+		rec, ok, err := held.Read(ref)
+		if err != nil || !ok || rec.Spec == nil {
+			return nil, err
+		}
+		spec := &resourcev1.Service{}
+		if err := proto.Unmarshal(rec.Spec, spec); err != nil {
+			return nil, err
+		}
+		pinned := map[resource.Use]string{}
+		for _, use := range binding.Uses(spec) {
+			if binding.IsFileUse(use.As) {
+				pinned[use] = rec.Values[use.As]
+			}
+		}
+		return pinned, nil
+	}
+}
+
 // outlook is what this server last found out of how the internet sees it. It belongs
 // to the server, not a stream: a link that flaps opens a stream every 30 s, and each
 // says what's known, where only the schedule asks a third party again.
@@ -539,6 +574,9 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.Drivers = resource.NewRegistry()
 	}
 	linkJoins(cfg.Drivers, cfg.Desired)
+	if cfg.RunControl != nil && cfg.Desired != nil {
+		cfg.RunControl.SecretFileValues = keptSecretFileValues(cfg.Desired)
+	}
 	cfg.unfinished = newUnfinished()
 	defer resource.OnPathBack(cfg.unfinished.wake)()
 	cfg.forwards = &forwardPool{}
@@ -764,7 +802,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	if cfg.Tunnels != nil {
 		inventory.Tunnels = cfg.Tunnels.Find(ctx)
 	}
-	hello := &agentv1.Hello{SftpBackups: cfg.Backups != nil, TestsSftpDestinations: cfg.Backups != nil, HostToolbox: cfg.toolbox != nil, Build: cfg.Build.Proto(), Inventory: inventory, ReadsTunnels: cfg.Tunnels != nil, DeliveryKey: key.Public(), WritesReferences: true, ServesRedirects: true, GuardsWaysIn: true, MakesFolders: true, OwnSettings: true, WritesFiles: true, OwnsVolumes: true, Updates: cfg.Updates != nil, FollowsPace: true, ReadsOnepanel: cfg.OnePanel != nil, ManagesFiles: true, TransfersFiles: true, ArchivesFiles: true, FilesRest: true, ManagesSsh: cfg.ssh != nil, ManagesFirewall: true, GuardsDockerUdp: true, PagesListings: true, FirstPasswords: true, Forwards: cfg.Docker != nil, Drills: cfg.Backups != nil, ClickhouseBackups: cfg.Backups != nil, ActsOnUnits: cfg.System != nil, RegistryLogins: true, BuildLogins: true, BuildGitAuth: true, BuildGitBundle: true, Links: cfg.Docker != nil, ReadsPanels: cfg.Panels != nil, StopsPanels: cfg.Docker != nil, RemakesSwarmApps: cfg.Docker != nil, RunsHostAccess: cfg.Docker != nil, ReadsTakenReferences: true, ChecksPanelDomains: cfg.Panels != nil, KeepsRoutesPrivate: true, SignsIn: true, OneDatabaseBackups: cfg.Backups != nil, VolumeMoves: cfg.Backups != nil, LoadsCertificates: cfg.Certificates != nil, UpgradesItself: cfg.UpgradesItself, ProbesConnections: cfg.Probes != nil, MakesAppOwners: cfg.Docker != nil, ReadsAppPorts: cfg.Docker != nil, ReadsSockets: true, WebsiteHandy: true}
+	hello := &agentv1.Hello{SftpBackups: cfg.Backups != nil, TestsSftpDestinations: cfg.Backups != nil, HostToolbox: cfg.toolbox != nil, Build: cfg.Build.Proto(), Inventory: inventory, ReadsTunnels: cfg.Tunnels != nil, DeliveryKey: key.Public(), WritesReferences: true, ServesRedirects: true, GuardsWaysIn: true, MakesFolders: true, OwnSettings: true, WritesFiles: true, MountsSecretFiles: cfg.mountsSecretFiles(), OwnsVolumes: true, Updates: cfg.Updates != nil, FollowsPace: true, ReadsOnepanel: cfg.OnePanel != nil, ManagesFiles: true, TransfersFiles: true, ArchivesFiles: true, FilesRest: true, ManagesSsh: cfg.ssh != nil, ManagesFirewall: true, GuardsDockerUdp: true, PagesListings: true, FirstPasswords: true, Forwards: cfg.Docker != nil, Drills: cfg.Backups != nil, ClickhouseBackups: cfg.Backups != nil, ActsOnUnits: cfg.System != nil, RegistryLogins: true, BuildLogins: true, BuildGitAuth: true, BuildGitBundle: true, Links: cfg.Docker != nil, ReadsPanels: cfg.Panels != nil, StopsPanels: cfg.Docker != nil, RemakesSwarmApps: cfg.Docker != nil, RunsHostAccess: cfg.Docker != nil, ReadsTakenReferences: true, ChecksPanelDomains: cfg.Panels != nil, KeepsRoutesPrivate: true, SignsIn: true, OneDatabaseBackups: cfg.Backups != nil, VolumeMoves: cfg.Backups != nil, LoadsCertificates: cfg.Certificates != nil, UpgradesItself: cfg.UpgradesItself, ProbesConnections: cfg.Probes != nil, MakesAppOwners: cfg.Docker != nil, ReadsAppPorts: cfg.Docker != nil, ReadsSockets: true, WebsiteHandy: true}
 	if cfg.Backups != nil {
 		hello.BackupSealVersion = backupseal.ArchiveVersion
 	}

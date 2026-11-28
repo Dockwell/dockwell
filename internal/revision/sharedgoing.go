@@ -219,7 +219,7 @@ func (e *Engine) writtenAfter(ctx context.Context, tx *store.Tx, items []item, r
 		return variable.Write(src.Template, values)
 	case *resourcev1.ValueFrom_Connection:
 		ref := src.Connection
-		if ref.GetCustomField() == "" {
+		if !variable.IsCustomRead(ref) {
 			break
 		}
 		spec, err := e.specAfter(ctx, tx, items, resource.Ref{Kind: connection.Kind, Scope: ref.GetScope(), Name: ref.GetName()})
@@ -227,9 +227,16 @@ func (e *Engine) writtenAfter(ctx context.Context, tx *store.Tx, items []item, r
 			return "", err
 		}
 		c, _ := spec.(*resourcev1.ConnectionSpec)
+		if template := ref.GetCustomTemplate(); template != "" {
+			value, _, err := connection.CustomTemplate(c.GetCustom(), template, ref.GetCustomUrlParts(), true)
+			return value, err
+		}
 		field := connection.CustomField(c, ref.GetCustomField())
 		if field == nil {
 			return "", fault.New(ErrInvalid, "the Custom connection %s has no field %s", ref.GetName(), ref.GetCustomField())
+		}
+		if connection.CustomFile(field) {
+			return "", fault.New(ErrInvalid, "a Custom file can only be mounted into its app")
 		}
 		if connection.CustomSecret(field) {
 			return field.GetSecretValue(), nil

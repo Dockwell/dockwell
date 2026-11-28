@@ -546,7 +546,7 @@ type sessionPeer struct {
 func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agentv1.ConnectResponse) error, peers ...sessionPeer) *Session {
 	s := &Session{
 		agents: a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: name, version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
-		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
+		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		loadsCertificates: hello.GetLoadsCertificates(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
 		kicked: make(chan struct{}),
@@ -706,7 +706,7 @@ type Session struct {
 	// ownSettings says the agent sets what a container asks of itself, and
 	// writesFiles that it writes the files a container mounts, and ownsVolumes that
 	// it gives a volume's empty folder its owner (ADR 0085).
-	ownSettings, writesFiles, ownsVolumes bool
+	ownSettings, writesFiles, ownsVolumes, mountsSecretFiles bool
 	// servesRedirects says the agent serves a route that answers with a redirect.
 	servesRedirects bool
 	// guardsWaysIn says the agent asks for a passkey before saving a way in.
@@ -1937,6 +1937,10 @@ func (s *Session) Remember(ctx context.Context, ref resource.Ref, spec proto.Mes
 	if err := s.checkRedirect(spec); err != nil {
 		return false, err
 	}
+	if err := s.checkSecretFiles(ref, spec); err != nil {
+		return false, err
+	}
+
 	if err := s.checkReads(ctx, []resource.Ref{ref}); err != nil {
 		return false, err
 	}
@@ -2266,9 +2270,20 @@ func (s *Session) checkHostAccess(ref resource.Ref, spec proto.Message) error {
 		resource.ErrAgentTooOld, s.name, ref.Name, s.name)
 }
 
-// checkFiles refuses a spec that mounts a file Dockwell writes, for an agent that
-// doesn't say it writes them: it would make the container without it (ADR 0085).
+// checkSecretFiles covers plans, apply and sealed desired-state fills.
+func (s *Session) checkSecretFiles(ref resource.Ref, spec proto.Message) error {
+	if spec != nil && !s.mountsSecretFiles && anyContainer(spec.ProtoReflect(), func(c *resourcev1.Container) bool {
+		return len(binding.SecretFileMounts(c)) > 0
+	}) {
+		return fmt.Errorf("%w: the agent on %s can't mount the secret files %s uses, so Dockwell can't deploy it there. Update the agent on %s or restore write access to its data directory", resource.ErrAgentTooOld, s.name, ref.Name, s.name)
+	}
+	return nil
+}
+
 func (s *Session) checkFiles(ref resource.Ref, spec proto.Message) error {
+	if err := s.checkSecretFiles(ref, spec); err != nil {
+		return err
+	}
 	if s.writesFiles || spec == nil || !mountsFile(spec.ProtoReflect()) {
 		return nil
 	}

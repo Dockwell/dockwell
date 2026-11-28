@@ -709,6 +709,9 @@ func (r *Runner) startContainer(ctx context.Context, id string) error {
 	if err := r.Paths.LeadsAsMade(ctx, c, nil); err != nil {
 		return err
 	}
+	if r.RunControl != nil {
+		return r.RunControl.StartMountedContainer(ctx, c)
+	}
 	return r.Client.StartContainer(ctx, id)
 }
 

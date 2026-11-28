@@ -2091,8 +2091,9 @@ func needStoragesProto(needs []revision.NeedStorage) []*dockwellv1.NeedStorage {
 // linkSetsProto are a link's sets whole, as the plan says them.
 func linkSetsProto(sets []revision.LinkSetWords) []*resourcev1.LinkSet {
 	out := make([]*resourcev1.LinkSet, 0, len(sets))
-	for _, s := range sets {
-		out = append(out, &resourcev1.LinkSet{Name: s.Name, Part: s.Part, Template: s.Template, TlsOn: s.TLSOn, TlsOff: s.TLSOff, CustomField: s.CustomField, CustomEnv: s.CustomEnv, CustomSecret: s.CustomSecret})
+	for i := range sets {
+		s := &sets[i]
+		out = append(out, &resourcev1.LinkSet{Name: s.Name, Part: s.Part, Template: s.Template, TlsOn: s.TLSOn, TlsOff: s.TLSOff, CustomField: s.CustomField, CustomEnv: s.CustomEnv, CustomSecret: s.CustomSecret, CustomTemplate: s.CustomTemplate, CustomFilePath: s.CustomFilePath, CustomFileEnv: s.CustomFileEnv, CustomUrlParts: s.CustomURLParts})
 	}
 	return out
 }
@@ -2102,7 +2103,7 @@ func connectionReadProto(r *revision.ConnectionRead) *dockwellv1.ConnectionRead 
 	if r == nil {
 		return nil
 	}
-	return &dockwellv1.ConnectionRead{Connection: r.Connection, ConnectionLabel: r.Label, Part: r.Part, Link: r.Link, CustomField: r.CustomField}
+	return &dockwellv1.ConnectionRead{Connection: r.Connection, ConnectionLabel: r.Label, Part: r.Part, Link: r.Link, CustomField: r.CustomField, CustomTemplate: r.CustomTemplate, CustomUrlParts: r.CustomURLParts}
 }
 
 var intentKinds = map[string]dockwellv1.IntentKind{

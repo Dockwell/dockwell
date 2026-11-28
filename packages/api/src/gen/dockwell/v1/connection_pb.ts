@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/connection.proto.
  */
 export const file_dockwell_v1_connection: GenFile = /*@__PURE__*/
-  fileDesc("Chxkb2Nrd2VsbC92MS9jb25uZWN0aW9uLnByb3RvEgtkb2Nrd2VsbC52MSLfAQodQ3JlYXRlQ3VzdG9tQ29ubmVjdGlvblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkSPAoGY3VzdG9tGAMgASgLMiwuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQ29ubmVjdGlvbkN1c3RvbRI6CgVyZWFjaBgEIAEoDjIrLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25SZWFjaBIQCghwcm9qZWN0cxgFIAMoCRIOCgZzaGFyZWQYBiABKAgiRQoeQ3JlYXRlQ3VzdG9tQ29ubmVjdGlvblJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSLLAQoUQ29ubmVjdEN1c3RvbVJlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRILCgNhcHAYAyABKAkSEgoKY29ubmVjdGlvbhgEIAEoCRI9CgZmaWVsZHMYBSADKAsyLS5kb2Nrd2VsbC52MS5Db25uZWN0Q3VzdG9tUmVxdWVzdC5GaWVsZHNFbnRyeRotCgtGaWVsZHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBImAKF0Rpc2Nvbm5lY3RDdXN0b21SZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSCwoDYXBwGAMgASgJEhIKCmNvbm5lY3Rpb24YBCABKAkiPAoVQ29ubmVjdEN1c3RvbVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSI/ChhEaXNjb25uZWN0Q3VzdG9tUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIqMCChVDb25uZWN0U3RvcmFnZVJlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRILCgNhcHAYAyABKAkSEgoKY29ubmVjdGlvbhgEIAEoCRIMCgRsaW5rGAUgASgJEg4KBnByZWZpeBgGIAEoCRI6CgRzZXRzGAcgAygLMiwuZG9ja3dlbGwudjEuQ29ubmVjdFN0b3JhZ2VSZXF1ZXN0LlNldHNFbnRyeRIWCg5wcmVzaWduZWRfdXJscxgIIAEoCBpRCglTZXRzRW50cnkSCwoDa2V5GAEgASgJEjMKBXZhbHVlGAIgASgOMiQuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuTGlua1BhcnQ6AjgBInIKFkNvbm5lY3RTdG9yYWdlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjMKBWNoZWNrGAIgASgLMiQuZG9ja3dlbGwudjEuQ2hlY2tDb25uZWN0aW9uUmVzcG9uc2UiTgoYRGlzY29ubmVjdFN0b3JhZ2VSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDAoEbGluaxgDIAEoCSJAChlEaXNjb25uZWN0U3RvcmFnZVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSI+ChZMaXN0Q29ubmVjdGlvbnNSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkiSwoXTGlzdENvbm5lY3Rpb25zUmVzcG9uc2USMAoLY29ubmVjdGlvbnMYASADKAsyGy5kb2Nrd2VsbC52MS5Db25uZWN0aW9uSW5mbyLcBAoOQ29ubmVjdGlvbkluZm8SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSMgoEa2luZBgEIAEoDjIkLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkxpbmtLaW5kEhAKCGVuZHBvaW50GAUgASgJEg4KBnJlZ2lvbhgGIAEoCRIOCgZidWNrZXQYByABKAkSEgoKcGF0aF9zdHlsZRgIIAEoCBISCgpwdWJsaWNfdXJsGAkgASgJEjoKBXJlYWNoGAogASgOMisuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQ29ubmVjdGlvblJlYWNoEhAKCHByb2plY3RzGAsgAygJEigKBHVzZXMYDCADKAsyGi5kb2Nrd2VsbC52MS5Db25uZWN0aW9uVXNlEgwKBGhlbGQYDSABKAgSDgoGc2hhcmVkGA4gASgIEgwKBGhvc3QYDyABKAkSDAoEcG9ydBgQIAEoDRI6CghzZWN1cml0eRgRIAEoDjIoLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlNtdHBTZWN1cml0eRIOCgZzZW5kZXIYEiABKAkSEwoLc2VuZGVyX25hbWUYEyABKAkSNAoGY2hlY2tzGBQgAygLMiQuZG9ja3dlbGwudjEuQ2hlY2tDb25uZWN0aW9uUmVzcG9uc2USMQoGY3VzdG9tGBUgASgLMiEuZG9ja3dlbGwudjEuQ29ubmVjdGlvbkN1c3RvbUluZm8SEAoIcmV2aXNpb24YFiABKAMixAEKFENvbm5lY3Rpb25DdXN0b21JbmZvEg8KB2luaXRpYWwYASABKAkSNgoGZmllbGRzGAIgAygLMiYuZG9ja3dlbGwudjEuQ29ubmVjdGlvbkN1c3RvbUZpZWxkSW5mbxJACgVjaGVjaxgDIAEoCzIxLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25DdXN0b21DaGVjaxIRCgloYXNfY2hlY2sYBCABKAgSDgoGaW5fdXNlGAUgASgIIpoBChlDb25uZWN0aW9uQ3VzdG9tRmllbGRJbmZvEgwKBG5hbWUYASABKAkSPgoEdHlwZRgCIAEoDjIwLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25DdXN0b21UeXBlEg0KBXZhbHVlGAMgASgJEgsKA3NldBgEIAEoCBITCgtkZWZhdWx0X2VudhgFIAEoCSL+AgoNQ29ubmVjdGlvblVzZRIPCgdsaW5rX2lkGAEgASgJEgwKBGxpbmsYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDwoHcHJvamVjdBgEIAEoCRIOCgZwcmVmaXgYBSABKAkSMgoEc2V0cxgGIAMoCzIkLmRvY2t3ZWxsLnYxLkNvbm5lY3Rpb25Vc2UuU2V0c0VudHJ5Eg8KB2FwcF9pZHMYByADKAkSDAoEYXBwcxgIIAMoCRI/CgtjdXN0b21fc2V0cxgJIAMoCzIqLmRvY2t3ZWxsLnYxLkNvbm5lY3Rpb25Vc2UuQ3VzdG9tU2V0c0VudHJ5GlEKCVNldHNFbnRyeRILCgNrZXkYASABKAkSMwoFdmFsdWUYAiABKA4yJC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5MaW5rUGFydDoCOAEaMQoPQ3VzdG9tU2V0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiuAIKFkNoZWNrQ29ubmVjdGlvblJlcXVlc3QSDAoEbmFtZRgBIAEoCRI6CgJzMxgCIAEoCzIoLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25TM0IEyPMYARIOCgZzZXJ2ZXIYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkSCwoDYXBwGAUgASgJEg8KB3ByZXNpZ24YBiABKAgSDgoGcHJlZml4GAcgASgJEj4KBHNtdHAYCCABKAsyKi5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5Db25uZWN0aW9uU210cEIEyPMYARJBCgZjdXN0b20YCSABKAsyMS5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5Db25uZWN0aW9uQ3VzdG9tQ2hlY2sivwEKF0NoZWNrQ29ubmVjdGlvblJlc3BvbnNlEg4KBnBhc3NlZBgBIAEoCBIMCgRzdGVwGAIgASgJEgwKBGNvZGUYAyABKAkSDgoGc3RhdHVzGAQgASgFEg8KB21lc3NhZ2UYBSABKAkSDQoFd29yZHMYBiABKAkSDgoGcmVnaW9uGAcgASgJEg4KBnNlcnZlchgIIAEoCRIoCgR0aW1lGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcDLUDAoRQ29ubmVjdGlvblNlcnZpY2USiAEKD0xpc3RDb25uZWN0aW9ucxIjLmRvY2t3ZWxsLnYxLkxpc3RDb25uZWN0aW9uc1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5MaXN0Q29ubmVjdGlvbnNSZXNwb25zZSIqkAIBoLsYAcC7GALIuxgC0LsYBYLT5JMCERIPL3YxL2Nvbm5lY3Rpb25zEpIBCg9DaGVja0Nvbm5lY3Rpb24SIy5kb2Nrd2VsbC52MS5DaGVja0Nvbm5lY3Rpb25SZXF1ZXN0GiQuZG9ja3dlbGwudjEuQ2hlY2tDb25uZWN0aW9uUmVzcG9uc2UiNKC7GAGwuxgBwLsYBMi7GATQuxgGgtPkkwIaOgEqIhUvdjEvY29ubmVjdGlvbnM6Y2hlY2sSvQEKFkNyZWF0ZUN1c3RvbUNvbm5lY3Rpb24SKi5kb2Nrd2VsbC52MS5DcmVhdGVDdXN0b21Db25uZWN0aW9uUmVxdWVzdBorLmRvY2t3ZWxsLnYxLkNyZWF0ZUN1c3RvbUNvbm5lY3Rpb25SZXNwb25zZSJKoLsYAqq7GA8SDWNyZWF0ZS1jdXN0b23AuxgEyLsYBNC7GAaC0+STAiE6ASoiHC92MS9jb25uZWN0aW9uczpjcmVhdGVDdXN0b20SpAEKDUNvbm5lY3RDdXN0b20SIS5kb2Nrd2VsbC52MS5Db25uZWN0Q3VzdG9tUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkNvbm5lY3RDdXN0b21SZXNwb25zZSJMoLsYAqq7GBASDmNvbm5lY3QtY3VzdG9twLsYA8i7GAPQuxgEgtPkkwIiOgEqIh0vdjEvY29ubmVjdGlvbnM6Y29ubmVjdEN1c3RvbRKzAQoQRGlzY29ubmVjdEN1c3RvbRIkLmRvY2t3ZWxsLnYxLkRpc2Nvbm5lY3RDdXN0b21SZXF1ZXN0GiUuZG9ja3dlbGwudjEuRGlzY29ubmVjdEN1c3RvbVJlc3BvbnNlIlKguxgCqrsYExIRZGlzY29ubmVjdC1jdXN0b23AuxgDyLsYA9C7GASC0+STAiU6ASoiIC92MS9jb25uZWN0aW9uczpkaXNjb25uZWN0Q3VzdG9tEqkBCg5Db25uZWN0U3RvcmFnZRIiLmRvY2t3ZWxsLnYxLkNvbm5lY3RTdG9yYWdlUmVxdWVzdBojLmRvY2t3ZWxsLnYxLkNvbm5lY3RTdG9yYWdlUmVzcG9uc2UiTqC7GAKquxgREg9jb25uZWN0LXN0b3JhZ2XAuxgDyLsYA9C7GASC0+STAiM6ASoiHi92MS9jb25uZWN0aW9uczpjb25uZWN0U3RvcmFnZRK4AQoRRGlzY29ubmVjdFN0b3JhZ2USJS5kb2Nrd2VsbC52MS5EaXNjb25uZWN0U3RvcmFnZVJlcXVlc3QaJi5kb2Nrd2VsbC52MS5EaXNjb25uZWN0U3RvcmFnZVJlc3BvbnNlIlSguxgCqrsYFBISZGlzY29ubmVjdC1zdG9yYWdlwLsYA8i7GAPQuxgEgtPkkwImOgEqIiEvdjEvY29ubmVjdGlvbnM6ZGlzY29ubmVjdFN0b3JhZ2UamgOiuxiVAwoLY29ubmVjdGlvbnMShQNDb25uZWN0aW9ucyBhcHBzIHVzZSwgc3VjaCBhcyBhIGJ1Y2tldCBvZiBTMy1jb21wYXRpYmxlIHN0b3JhZ2UgYW5kIHRoZSBrZXlzIHRoYXQgcmVhY2ggaXQuIEEgY29ubmVjdGlvbiBpcyBpbnN0YWxsLXdpZGU6IGFuIGFkbWluIHNhdmVzIGl0IGFzIGEgY2hhbmdlLCB3aXRoIGEgcGxhbiwgYW5kIHNheXMgd2hpY2ggcHJvamVjdHMgbWF5IHVzZSBpdC4gQ2hlY2tDb25uZWN0aW9uIGNoZWNrcyBvbmUgZnJvbSBhIHNlcnZlciwgaW4gYSBjb250YWluZXIgb2YgdGhlIGFnZW50J3Mgb3duIGJpbmFyeSwgd2l0aG91dCBzYXZpbmcgYW55dGhpbmcuIFNlZSBkb2NzL2Fkci8wMDk5LWV2ZXJ5LWtpbmQtb2YtdGhpbmctYW4tYXBwLW5lZWRzLW1ldC10aGUtc2FtZS10aHJlZS13YXlzLm1kLkKoAQoPY29tLmRvY2t3ZWxsLnYxQg9Db25uZWN0aW9uUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chxkb2Nrd2VsbC92MS9jb25uZWN0aW9uLnByb3RvEgtkb2Nrd2VsbC52MSLfAQodQ3JlYXRlQ3VzdG9tQ29ubmVjdGlvblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkSPAoGY3VzdG9tGAMgASgLMiwuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQ29ubmVjdGlvbkN1c3RvbRI6CgVyZWFjaBgEIAEoDjIrLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25SZWFjaBIQCghwcm9qZWN0cxgFIAMoCRIOCgZzaGFyZWQYBiABKAgiRQoeQ3JlYXRlQ3VzdG9tQ29ubmVjdGlvblJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSKHAwoUQ29ubmVjdEN1c3RvbVJlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRILCgNhcHAYAyABKAkSEgoKY29ubmVjdGlvbhgEIAEoCRI9CgZmaWVsZHMYBSADKAsyLS5kb2Nrd2VsbC52MS5Db25uZWN0Q3VzdG9tUmVxdWVzdC5GaWVsZHNFbnRyeRI7CgVmaWxlcxgGIAMoCzIsLmRvY2t3ZWxsLnYxLkNvbm5lY3RDdXN0b21SZXF1ZXN0LkZpbGVzRW50cnkSLwoJdGVtcGxhdGVzGAcgASgLMhwuZG9ja3dlbGwudjEuQ3VzdG9tVGVtcGxhdGVzGi0KC0ZpZWxkc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEaTAoKRmlsZXNFbnRyeRILCgNrZXkYASABKAkSLQoFdmFsdWUYAiABKAsyHi5kb2Nrd2VsbC52MS5DdXN0b21GaWxlTWFwcGluZzoCOAEiOwoRQ3VzdG9tRmlsZU1hcHBpbmcSDAoEcGF0aBgBIAEoCRIYChBlbnZpcm9ubWVudF9uYW1lGAIgASgJIo0BCg9DdXN0b21UZW1wbGF0ZXMSOAoGdmFsdWVzGAEgAygLMiguZG9ja3dlbGwudjEuQ3VzdG9tVGVtcGxhdGVzLlZhbHVlc0VudHJ5EhEKCXVybF9wYXJ0cxgCIAMoCRotCgtWYWx1ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBImAKF0Rpc2Nvbm5lY3RDdXN0b21SZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSCwoDYXBwGAMgASgJEhIKCmNvbm5lY3Rpb24YBCABKAkiPAoVQ29ubmVjdEN1c3RvbVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSI/ChhEaXNjb25uZWN0Q3VzdG9tUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIqMCChVDb25uZWN0U3RvcmFnZVJlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRILCgNhcHAYAyABKAkSEgoKY29ubmVjdGlvbhgEIAEoCRIMCgRsaW5rGAUgASgJEg4KBnByZWZpeBgGIAEoCRI6CgRzZXRzGAcgAygLMiwuZG9ja3dlbGwudjEuQ29ubmVjdFN0b3JhZ2VSZXF1ZXN0LlNldHNFbnRyeRIWCg5wcmVzaWduZWRfdXJscxgIIAEoCBpRCglTZXRzRW50cnkSCwoDa2V5GAEgASgJEjMKBXZhbHVlGAIgASgOMiQuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuTGlua1BhcnQ6AjgBInIKFkNvbm5lY3RTdG9yYWdlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjMKBWNoZWNrGAIgASgLMiQuZG9ja3dlbGwudjEuQ2hlY2tDb25uZWN0aW9uUmVzcG9uc2UiTgoYRGlzY29ubmVjdFN0b3JhZ2VSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDAoEbGluaxgDIAEoCSJAChlEaXNjb25uZWN0U3RvcmFnZVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSI+ChZMaXN0Q29ubmVjdGlvbnNSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkiSwoXTGlzdENvbm5lY3Rpb25zUmVzcG9uc2USMAoLY29ubmVjdGlvbnMYASADKAsyGy5kb2Nrd2VsbC52MS5Db25uZWN0aW9uSW5mbyLcBAoOQ29ubmVjdGlvbkluZm8SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSMgoEa2luZBgEIAEoDjIkLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkxpbmtLaW5kEhAKCGVuZHBvaW50GAUgASgJEg4KBnJlZ2lvbhgGIAEoCRIOCgZidWNrZXQYByABKAkSEgoKcGF0aF9zdHlsZRgIIAEoCBISCgpwdWJsaWNfdXJsGAkgASgJEjoKBXJlYWNoGAogASgOMisuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQ29ubmVjdGlvblJlYWNoEhAKCHByb2plY3RzGAsgAygJEigKBHVzZXMYDCADKAsyGi5kb2Nrd2VsbC52MS5Db25uZWN0aW9uVXNlEgwKBGhlbGQYDSABKAgSDgoGc2hhcmVkGA4gASgIEgwKBGhvc3QYDyABKAkSDAoEcG9ydBgQIAEoDRI6CghzZWN1cml0eRgRIAEoDjIoLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlNtdHBTZWN1cml0eRIOCgZzZW5kZXIYEiABKAkSEwoLc2VuZGVyX25hbWUYEyABKAkSNAoGY2hlY2tzGBQgAygLMiQuZG9ja3dlbGwudjEuQ2hlY2tDb25uZWN0aW9uUmVzcG9uc2USMQoGY3VzdG9tGBUgASgLMiEuZG9ja3dlbGwudjEuQ29ubmVjdGlvbkN1c3RvbUluZm8SEAoIcmV2aXNpb24YFiABKAMi1wIKFENvbm5lY3Rpb25DdXN0b21JbmZvEg8KB2luaXRpYWwYASABKAkSNgoGZmllbGRzGAIgAygLMiYuZG9ja3dlbGwudjEuQ29ubmVjdGlvbkN1c3RvbUZpZWxkSW5mbxJACgVjaGVjaxgDIAEoCzIxLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25DdXN0b21DaGVjaxIRCgloYXNfY2hlY2sYBCABKAgSDgoGaW5fdXNlGAUgASgIEkMKCXRlbXBsYXRlcxgGIAMoCzIwLmRvY2t3ZWxsLnYxLkNvbm5lY3Rpb25DdXN0b21JbmZvLlRlbXBsYXRlc0VudHJ5EhoKEnVybF9wYXJ0X3RlbXBsYXRlcxgHIAMoCRowCg5UZW1wbGF0ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIpoBChlDb25uZWN0aW9uQ3VzdG9tRmllbGRJbmZvEgwKBG5hbWUYASABKAkSPgoEdHlwZRgCIAEoDjIwLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25DdXN0b21UeXBlEg0KBXZhbHVlGAMgASgJEgsKA3NldBgEIAEoCBITCgtkZWZhdWx0X2VudhgFIAEoCSL1AwoNQ29ubmVjdGlvblVzZRIPCgdsaW5rX2lkGAEgASgJEgwKBGxpbmsYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDwoHcHJvamVjdBgEIAEoCRIOCgZwcmVmaXgYBSABKAkSMgoEc2V0cxgGIAMoCzIkLmRvY2t3ZWxsLnYxLkNvbm5lY3Rpb25Vc2UuU2V0c0VudHJ5Eg8KB2FwcF9pZHMYByADKAkSDAoEYXBwcxgIIAMoCRI/CgtjdXN0b21fc2V0cxgJIAMoCzIqLmRvY2t3ZWxsLnYxLkNvbm5lY3Rpb25Vc2UuQ3VzdG9tU2V0c0VudHJ5EkEKDGN1c3RvbV9maWxlcxgKIAMoCzIrLmRvY2t3ZWxsLnYxLkNvbm5lY3Rpb25Vc2UuQ3VzdG9tRmlsZXNFbnRyeRpRCglTZXRzRW50cnkSCwoDa2V5GAEgASgJEjMKBXZhbHVlGAIgASgOMiQuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuTGlua1BhcnQ6AjgBGjEKD0N1c3RvbVNldHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBGjIKEEN1c3RvbUZpbGVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASK4AgoWQ2hlY2tDb25uZWN0aW9uUmVxdWVzdBIMCgRuYW1lGAEgASgJEjoKAnMzGAIgASgLMiguZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQ29ubmVjdGlvblMzQgTI8xgBEg4KBnNlcnZlchgDIAEoCRITCgtlbnZpcm9ubWVudBgEIAEoCRILCgNhcHAYBSABKAkSDwoHcHJlc2lnbhgGIAEoCBIOCgZwcmVmaXgYByABKAkSPgoEc210cBgIIAEoCzIqLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25TbXRwQgTI8xgBEkEKBmN1c3RvbRgJIAEoCzIxLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkNvbm5lY3Rpb25DdXN0b21DaGVjayK/AQoXQ2hlY2tDb25uZWN0aW9uUmVzcG9uc2USDgoGcGFzc2VkGAEgASgIEgwKBHN0ZXAYAiABKAkSDAoEY29kZRgDIAEoCRIOCgZzdGF0dXMYBCABKAUSDwoHbWVzc2FnZRgFIAEoCRINCgV3b3JkcxgGIAEoCRIOCgZyZWdpb24YByABKAkSDgoGc2VydmVyGAggASgJEigKBHRpbWUYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wMtQMChFDb25uZWN0aW9uU2VydmljZRKIAQoPTGlzdENvbm5lY3Rpb25zEiMuZG9ja3dlbGwudjEuTGlzdENvbm5lY3Rpb25zUmVxdWVzdBokLmRvY2t3ZWxsLnYxLkxpc3RDb25uZWN0aW9uc1Jlc3BvbnNlIiqQAgGguxgBwLsYAsi7GALQuxgFgtPkkwIREg8vdjEvY29ubmVjdGlvbnMSkgEKD0NoZWNrQ29ubmVjdGlvbhIjLmRvY2t3ZWxsLnYxLkNoZWNrQ29ubmVjdGlvblJlcXVlc3QaJC5kb2Nrd2VsbC52MS5DaGVja0Nvbm5lY3Rpb25SZXNwb25zZSI0oLsYAbC7GAHAuxgEyLsYBNC7GAaC0+STAho6ASoiFS92MS9jb25uZWN0aW9uczpjaGVjaxK9AQoWQ3JlYXRlQ3VzdG9tQ29ubmVjdGlvbhIqLmRvY2t3ZWxsLnYxLkNyZWF0ZUN1c3RvbUNvbm5lY3Rpb25SZXF1ZXN0GisuZG9ja3dlbGwudjEuQ3JlYXRlQ3VzdG9tQ29ubmVjdGlvblJlc3BvbnNlIkqguxgCqrsYDxINY3JlYXRlLWN1c3RvbcC7GATIuxgE0LsYBoLT5JMCIToBKiIcL3YxL2Nvbm5lY3Rpb25zOmNyZWF0ZUN1c3RvbRKkAQoNQ29ubmVjdEN1c3RvbRIhLmRvY2t3ZWxsLnYxLkNvbm5lY3RDdXN0b21SZXF1ZXN0GiIuZG9ja3dlbGwudjEuQ29ubmVjdEN1c3RvbVJlc3BvbnNlIkyguxgCqrsYEBIOY29ubmVjdC1jdXN0b23AuxgDyLsYA9C7GASC0+STAiI6ASoiHS92MS9jb25uZWN0aW9uczpjb25uZWN0Q3VzdG9tErMBChBEaXNjb25uZWN0Q3VzdG9tEiQuZG9ja3dlbGwudjEuRGlzY29ubmVjdEN1c3RvbVJlcXVlc3QaJS5kb2Nrd2VsbC52MS5EaXNjb25uZWN0Q3VzdG9tUmVzcG9uc2UiUqC7GAKquxgTEhFkaXNjb25uZWN0LWN1c3RvbcC7GAPIuxgD0LsYBILT5JMCJToBKiIgL3YxL2Nvbm5lY3Rpb25zOmRpc2Nvbm5lY3RDdXN0b20SqQEKDkNvbm5lY3RTdG9yYWdlEiIuZG9ja3dlbGwudjEuQ29ubmVjdFN0b3JhZ2VSZXF1ZXN0GiMuZG9ja3dlbGwudjEuQ29ubmVjdFN0b3JhZ2VSZXNwb25zZSJOoLsYAqq7GBESD2Nvbm5lY3Qtc3RvcmFnZcC7GAPIuxgD0LsYBILT5JMCIzoBKiIeL3YxL2Nvbm5lY3Rpb25zOmNvbm5lY3RTdG9yYWdlErgBChFEaXNjb25uZWN0U3RvcmFnZRIlLmRvY2t3ZWxsLnYxLkRpc2Nvbm5lY3RTdG9yYWdlUmVxdWVzdBomLmRvY2t3ZWxsLnYxLkRpc2Nvbm5lY3RTdG9yYWdlUmVzcG9uc2UiVKC7GAKquxgUEhJkaXNjb25uZWN0LXN0b3JhZ2XAuxgDyLsYA9C7GASC0+STAiY6ASoiIS92MS9jb25uZWN0aW9uczpkaXNjb25uZWN0U3RvcmFnZRqaA6K7GJUDCgtjb25uZWN0aW9ucxKFA0Nvbm5lY3Rpb25zIGFwcHMgdXNlLCBzdWNoIGFzIGEgYnVja2V0IG9mIFMzLWNvbXBhdGlibGUgc3RvcmFnZSBhbmQgdGhlIGtleXMgdGhhdCByZWFjaCBpdC4gQSBjb25uZWN0aW9uIGlzIGluc3RhbGwtd2lkZTogYW4gYWRtaW4gc2F2ZXMgaXQgYXMgYSBjaGFuZ2UsIHdpdGggYSBwbGFuLCBhbmQgc2F5cyB3aGljaCBwcm9qZWN0cyBtYXkgdXNlIGl0LiBDaGVja0Nvbm5lY3Rpb24gY2hlY2tzIG9uZSBmcm9tIGEgc2VydmVyLCBpbiBhIGNvbnRhaW5lciBvZiB0aGUgYWdlbnQncyBvd24gYmluYXJ5LCB3aXRob3V0IHNhdmluZyBhbnl0aGluZy4gU2VlIGRvY3MvYWRyLzAwOTktZXZlcnkta2luZC1vZi10aGluZy1hbi1hcHAtbmVlZHMtbWV0LXRoZS1zYW1lLXRocmVlLXdheXMubWQuQqgBCg9jb20uZG9ja3dlbGwudjFCD0Nvbm5lY3Rpb25Qcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * CreateCustomConnectionRequest supplies the fields and reach of a new Custom connection.
@@ -128,6 +128,20 @@ export type ConnectCustomRequest = Message<"dockwell.v1.ConnectCustomRequest"> &
    * @generated from field: map<string, string> fields = 5;
    */
   fields: { [key: string]: string };
+
+  /**
+   * File fields and their destinations. Omitted files use the default path.
+   *
+   * @generated from field: map<string, dockwell.v1.CustomFileMapping> files = 6;
+   */
+  files: { [key: string]: CustomFileMapping };
+
+  /**
+   * When omitted, uses the connection's suggested templates.
+   *
+   * @generated from field: dockwell.v1.CustomTemplates templates = 7;
+   */
+  templates?: CustomTemplates | undefined;
 };
 
 /**
@@ -136,6 +150,60 @@ export type ConnectCustomRequest = Message<"dockwell.v1.ConnectCustomRequest"> &
  */
 export const ConnectCustomRequestSchema: GenMessage<ConnectCustomRequest> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_connection, 2);
+
+/**
+ * CustomFileMapping gives the destination of a read-only file in an app.
+ *
+ * @generated from message dockwell.v1.CustomFileMapping
+ */
+export type CustomFileMapping = Message<"dockwell.v1.CustomFileMapping"> & {
+  /**
+   * Empty uses /run/secrets/<connection>/<field>.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * When set, this environment variable receives the path.
+   *
+   * @generated from field: string environment_name = 2;
+   */
+  environmentName: string;
+};
+
+/**
+ * Describes the message dockwell.v1.CustomFileMapping.
+ * Use `create(CustomFileMappingSchema)` to create a new message.
+ */
+export const CustomFileMappingSchema: GenMessage<CustomFileMapping> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_connection, 3);
+
+/**
+ * CustomTemplates maps environment names to fixed templates of connection fields.
+ *
+ * @generated from message dockwell.v1.CustomTemplates
+ */
+export type CustomTemplates = Message<"dockwell.v1.CustomTemplates"> & {
+  /**
+   * @generated from field: map<string, string> values = 1;
+   */
+  values: { [key: string]: string };
+
+  /**
+   * Names of templates that encode each field as a URL part.
+   *
+   * @generated from field: repeated string url_parts = 2;
+   */
+  urlParts: string[];
+};
+
+/**
+ * Describes the message dockwell.v1.CustomTemplates.
+ * Use `create(CustomTemplatesSchema)` to create a new message.
+ */
+export const CustomTemplatesSchema: GenMessage<CustomTemplates> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_connection, 4);
 
 /**
  * DisconnectCustomRequest names the app and connection whose mapping will be removed.
@@ -169,7 +237,7 @@ export type DisconnectCustomRequest = Message<"dockwell.v1.DisconnectCustomReque
  * Use `create(DisconnectCustomRequestSchema)` to create a new message.
  */
 export const DisconnectCustomRequestSchema: GenMessage<DisconnectCustomRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 3);
+  messageDesc(file_dockwell_v1_connection, 5);
 
 /**
  * ConnectCustomResponse contains the proposed mapping.
@@ -188,7 +256,7 @@ export type ConnectCustomResponse = Message<"dockwell.v1.ConnectCustomResponse">
  * Use `create(ConnectCustomResponseSchema)` to create a new message.
  */
 export const ConnectCustomResponseSchema: GenMessage<ConnectCustomResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 4);
+  messageDesc(file_dockwell_v1_connection, 6);
 
 /**
  * DisconnectCustomResponse contains the proposed removal of the mapping.
@@ -207,7 +275,7 @@ export type DisconnectCustomResponse = Message<"dockwell.v1.DisconnectCustomResp
  * Use `create(DisconnectCustomResponseSchema)` to create a new message.
  */
 export const DisconnectCustomResponseSchema: GenMessage<DisconnectCustomResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 5);
+  messageDesc(file_dockwell_v1_connection, 7);
 
 /**
  * ConnectStorageRequest names an app, and the connection it reads its storage from.
@@ -279,7 +347,7 @@ export type ConnectStorageRequest = Message<"dockwell.v1.ConnectStorageRequest">
  * Use `create(ConnectStorageRequestSchema)` to create a new message.
  */
 export const ConnectStorageRequestSchema: GenMessage<ConnectStorageRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 6);
+  messageDesc(file_dockwell_v1_connection, 8);
 
 /**
  * ConnectStorageResponse is the change, planned, and the check it was planned on.
@@ -303,7 +371,7 @@ export type ConnectStorageResponse = Message<"dockwell.v1.ConnectStorageResponse
  * Use `create(ConnectStorageResponseSchema)` to create a new message.
  */
 export const ConnectStorageResponseSchema: GenMessage<ConnectStorageResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 7);
+  messageDesc(file_dockwell_v1_connection, 9);
 
 /**
  * DisconnectStorageRequest names a link to a connection in an environment.
@@ -337,7 +405,7 @@ export type DisconnectStorageRequest = Message<"dockwell.v1.DisconnectStorageReq
  * Use `create(DisconnectStorageRequestSchema)` to create a new message.
  */
 export const DisconnectStorageRequestSchema: GenMessage<DisconnectStorageRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 8);
+  messageDesc(file_dockwell_v1_connection, 10);
 
 /**
  * DisconnectStorageResponse is the change, planned.
@@ -356,7 +424,7 @@ export type DisconnectStorageResponse = Message<"dockwell.v1.DisconnectStorageRe
  * Use `create(DisconnectStorageResponseSchema)` to create a new message.
  */
 export const DisconnectStorageResponseSchema: GenMessage<DisconnectStorageResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 9);
+  messageDesc(file_dockwell_v1_connection, 11);
 
 /**
  * ListConnectionsRequest asks for the connections the caller may see.
@@ -385,7 +453,7 @@ export type ListConnectionsRequest = Message<"dockwell.v1.ListConnectionsRequest
  * Use `create(ListConnectionsRequestSchema)` to create a new message.
  */
 export const ListConnectionsRequestSchema: GenMessage<ListConnectionsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 10);
+  messageDesc(file_dockwell_v1_connection, 12);
 
 /**
  * ListConnectionsResponse lists connections.
@@ -404,7 +472,7 @@ export type ListConnectionsResponse = Message<"dockwell.v1.ListConnectionsRespon
  * Use `create(ListConnectionsResponseSchema)` to create a new message.
  */
 export const ListConnectionsResponseSchema: GenMessage<ListConnectionsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 11);
+  messageDesc(file_dockwell_v1_connection, 13);
 
 /**
  * ConnectionInfo is a connection as a caller may see it: never its keys. Below an
@@ -566,7 +634,7 @@ export type ConnectionInfo = Message<"dockwell.v1.ConnectionInfo"> & {
  * Use `create(ConnectionInfoSchema)` to create a new message.
  */
 export const ConnectionInfoSchema: GenMessage<ConnectionInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 12);
+  messageDesc(file_dockwell_v1_connection, 14);
 
 /**
  * ConnectionCustomInfo describes a Custom connection without its secret values.
@@ -602,6 +670,20 @@ export type ConnectionCustomInfo = Message<"dockwell.v1.ConnectionCustomInfo"> &
    * @generated from field: bool in_use = 5;
    */
   inUse: boolean;
+
+  /**
+   * Templates suggested for new mappings, visible to projects that can link.
+   *
+   * @generated from field: map<string, string> templates = 6;
+   */
+  templates: { [key: string]: string };
+
+  /**
+   * Names of templates that encode each field as a URL part.
+   *
+   * @generated from field: repeated string url_part_templates = 7;
+   */
+  urlPartTemplates: string[];
 };
 
 /**
@@ -609,7 +691,7 @@ export type ConnectionCustomInfo = Message<"dockwell.v1.ConnectionCustomInfo"> &
  * Use `create(ConnectionCustomInfoSchema)` to create a new message.
  */
 export const ConnectionCustomInfoSchema: GenMessage<ConnectionCustomInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 13);
+  messageDesc(file_dockwell_v1_connection, 15);
 
 /**
  * ConnectionCustomFieldInfo describes a named field and its default mapping.
@@ -635,7 +717,7 @@ export type ConnectionCustomFieldInfo = Message<"dockwell.v1.ConnectionCustomFie
   value: string;
 
   /**
-   * Whether a secret field has a value.
+   * Whether a secret or file field has a value.
    *
    * @generated from field: bool set = 4;
    */
@@ -654,7 +736,7 @@ export type ConnectionCustomFieldInfo = Message<"dockwell.v1.ConnectionCustomFie
  * Use `create(ConnectionCustomFieldInfoSchema)` to create a new message.
  */
 export const ConnectionCustomFieldInfoSchema: GenMessage<ConnectionCustomFieldInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 14);
+  messageDesc(file_dockwell_v1_connection, 16);
 
 /**
  * ConnectionUse is one link to a connection, and the apps that read it.
@@ -711,11 +793,18 @@ export type ConnectionUse = Message<"dockwell.v1.ConnectionUse"> & {
   apps: string[];
 
   /**
-   * Environment name to named field, for Custom connections.
+   * Environment name to named field or template, for Custom connections.
    *
    * @generated from field: map<string, string> custom_sets = 9;
    */
   customSets: { [key: string]: string };
+
+  /**
+   * Mount path to named file field, for Custom connections.
+   *
+   * @generated from field: map<string, string> custom_files = 10;
+   */
+  customFiles: { [key: string]: string };
 };
 
 /**
@@ -723,7 +812,7 @@ export type ConnectionUse = Message<"dockwell.v1.ConnectionUse"> & {
  * Use `create(ConnectionUseSchema)` to create a new message.
  */
 export const ConnectionUseSchema: GenMessage<ConnectionUse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 15);
+  messageDesc(file_dockwell_v1_connection, 17);
 
 /**
  * CheckConnectionRequest is a connection to check, as typed, or a saved one again.
@@ -804,7 +893,7 @@ export type CheckConnectionRequest = Message<"dockwell.v1.CheckConnectionRequest
  * Use `create(CheckConnectionRequestSchema)` to create a new message.
  */
 export const CheckConnectionRequestSchema: GenMessage<CheckConnectionRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 16);
+  messageDesc(file_dockwell_v1_connection, 18);
 
 /**
  * CheckConnectionResponse is what a check found: codes, never a body.
@@ -886,7 +975,7 @@ export type CheckConnectionResponse = Message<"dockwell.v1.CheckConnectionRespon
  * Use `create(CheckConnectionResponseSchema)` to create a new message.
  */
 export const CheckConnectionResponseSchema: GenMessage<CheckConnectionResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_connection, 17);
+  messageDesc(file_dockwell_v1_connection, 19);
 
 /**
  * ConnectionService reads the connections apps use, and checks one from where an

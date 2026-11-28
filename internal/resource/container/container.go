@@ -41,6 +41,8 @@ type Target struct {
 	Name string
 	// Project and Service are its Compose project and service.
 	Project, Service string
+	// Scope is the case-preserved environment ID used by the sealed desired store.
+	Scope string
 	// Number is the container's number among its service's, as a rollout gives
 	// it to the one it makes. Zero means the first.
 	Number int
@@ -216,6 +218,9 @@ func (*Driver) CheckNewName(name string) error {
 // as one that names no network does: Docker reads both back the same.
 func (*Driver) Validate(spec proto.Message) error {
 	c := spec.(*resourcev1.Container)
+	if len(binding.SecretFileMounts(c)) != 0 {
+		return errors.New("a secret file belongs to a service. Add the connection to an app")
+	}
 	if err := Validate(c); err != nil {
 		return err
 	}
@@ -668,6 +673,10 @@ func validateMounts(c *resourcev1.Container) error {
 			if err := validateFile(m, src.File); err != nil {
 				return err
 			}
+		case *resourcev1.Mount_SecretFile:
+			if err := validateSecretFile(m); err != nil {
+				return err
+			}
 		default:
 			return fmt.Errorf("the mount at %s needs a volume, a server path or a file to mount", m.Target)
 		}
@@ -675,6 +684,22 @@ func validateMounts(c *resourcev1.Container) error {
 			return fmt.Errorf("two mounts share the target %s; give each its own", m.Target)
 		}
 		seen[m.Target] = true
+	}
+	for _, file := range binding.SecretFileMounts(c) {
+		for _, mount := range c.GetMounts() {
+			if mount == file {
+				continue
+			}
+			if within(mount.GetTarget(), file.GetTarget()) ||
+				mount.GetFile() != nil && within(file.GetTarget(), mount.GetTarget()) {
+				return fmt.Errorf("the secret file target %s overlaps the file mount at %s. Choose separate paths", file.GetTarget(), mount.GetTarget())
+			}
+		}
+		for _, mount := range c.GetTmpfs() {
+			if within(path.Clean(mount.GetTarget()), file.GetTarget()) {
+				return fmt.Errorf("the tmpfs at %s overlaps the secret file at %s. Choose separate paths", mount.GetTarget(), file.GetTarget())
+			}
+		}
 	}
 	sortMounts(c)
 	return nil

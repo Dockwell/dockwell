@@ -2872,6 +2872,9 @@ message ConnectionRead {
   string link = 4;
   // The field it reads from a Custom connection.
   string custom_field = 5;
+  // The fixed template it reads from a Custom connection.
+  string custom_template = 6;
+  bool custom_url_parts = 7;
 }
 
 // NeedStorage is where a catalog install's need comes from: a connection, with the

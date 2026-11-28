@@ -548,3 +548,21 @@ func TestCustomConnectionSecretValuesComeFromFilesOrStdin(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomConnectionFileIsNeverAnInlineJSONValue(t *testing.T) {
+	const encoded = "Y3JlZGVudGlhbAD/"
+	const field = `{"name":"credential","type":"CONNECTION_CUSTOM_TYPE_FILE","fileValue":"` + encoded + `"}`
+	const payload = `{"fields":[` + field + `]}`
+	fields := []Field{{Path: "custom"}}
+	var req dockwellv1.CreateCustomConnectionRequest
+	err := parse(t, &Env{}, &req, fields, "--custom", payload)
+	if err == nil || !strings.Contains(err.Error(), "pass --custom @file") || strings.Contains(err.Error(), encoded) {
+		t.Fatalf("inline file contents should be refused without echoing them: %v", err)
+	}
+	if err := parse(t, &Env{In: strings.NewReader(payload)}, &req, fields, "--custom", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(req.GetCustom().GetFields()[0].GetFileValue()); got != "credential\x00\xff" {
+		t.Error("the uploaded file did not keep its binary contents")
+	}
+}

@@ -294,7 +294,7 @@ func (d *Docker) updateRun(ctx context.Context, t Target, c *instance, spec *res
 				return err
 			}
 		}
-		return d.pauseInstance(ctx, t, c)
+		return d.pauseInstance(ctx, t, c, spec)
 	}
 	if start {
 		if c.State.Paused {
@@ -302,7 +302,7 @@ func (d *Docker) updateRun(ctx context.Context, t Target, c *instance, spec *res
 				return hideIn(err, valuesInContainer(c.Container))
 			}
 		}
-		if err := d.startInstance(ctx, t, c); err != nil {
+		if err := d.startInstance(ctx, t, c, spec); err != nil {
 			return err
 		}
 	}
@@ -332,8 +332,11 @@ func (d *Docker) undoFailedStop(ctx context.Context, before *docker.Container, r
 	return d.rememberRun(before.ID, record)
 }
 
-func (d *Docker) pauseInstance(ctx context.Context, t Target, c *instance) error {
+func (d *Docker) pauseInstance(ctx context.Context, t Target, c *instance, spec *resourcev1.Container) error {
 	if !c.State.Running {
+		if err := d.mountSecretFiles(ctx, t, spec, nil); err != nil {
+			return err
+		}
 		if err := d.Client.StartContainer(ctx, c.ID); err != nil {
 			return hideIn(err, valuesInContainer(c.Container))
 		}
@@ -349,8 +352,11 @@ func (d *Docker) pauseInstance(ctx context.Context, t Target, c *instance) error
 	return nil
 }
 
-func (d *Docker) startInstance(ctx context.Context, t Target, c *instance) error {
+func (d *Docker) startInstance(ctx context.Context, t Target, c *instance, spec *resourcev1.Container) error {
 	if !c.State.Running {
+		if err := d.mountSecretFiles(ctx, t, spec, nil); err != nil {
+			return err
+		}
 		if err := d.Client.StartContainer(ctx, c.ID); err != nil {
 			return hideIn(err, valuesInContainer(c.Container))
 		}
@@ -464,6 +470,9 @@ func (d *Docker) ApplyRestart(ctx context.Context, t Target, spec proto.Message,
 			if err := d.rememberRun(id, record); err != nil {
 				return err
 			}
+		}
+		if err := d.restoreSecretFiles(i.Container); err != nil {
+			return err
 		}
 		if err := d.Client.RestartContainer(ctx, id, stopGrace(i.Container)); err != nil {
 			return hideIn(err, valuesInContainer(i.Container))

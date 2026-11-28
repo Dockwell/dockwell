@@ -172,7 +172,11 @@ type ConnectCustomRequest struct {
 	Connection string `protobuf:"bytes,4,opt,name=connection,proto3" json:"connection,omitempty"`
 	// The environment name for each named field. Omitted fields use their default,
 	// a prefix from the connection's name followed by the field's name.
-	Fields        map[string]string `protobuf:"bytes,5,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Fields map[string]string `protobuf:"bytes,5,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// File fields and their destinations. Omitted files use the default path.
+	Files map[string]*CustomFileMapping `protobuf:"bytes,6,rep,name=files,proto3" json:"files,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// When omitted, uses the connection's suggested templates.
+	Templates     *CustomTemplates `protobuf:"bytes,7,opt,name=templates,proto3" json:"templates,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -242,6 +246,129 @@ func (x *ConnectCustomRequest) GetFields() map[string]string {
 	return nil
 }
 
+func (x *ConnectCustomRequest) GetFiles() map[string]*CustomFileMapping {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *ConnectCustomRequest) GetTemplates() *CustomTemplates {
+	if x != nil {
+		return x.Templates
+	}
+	return nil
+}
+
+// CustomFileMapping gives the destination of a read-only file in an app.
+type CustomFileMapping struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Empty uses /run/secrets/<connection>/<field>.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// When set, this environment variable receives the path.
+	EnvironmentName string `protobuf:"bytes,2,opt,name=environment_name,json=environmentName,proto3" json:"environment_name,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CustomFileMapping) Reset() {
+	*x = CustomFileMapping{}
+	mi := &file_dockwell_v1_connection_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CustomFileMapping) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CustomFileMapping) ProtoMessage() {}
+
+func (x *CustomFileMapping) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_connection_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CustomFileMapping.ProtoReflect.Descriptor instead.
+func (*CustomFileMapping) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *CustomFileMapping) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *CustomFileMapping) GetEnvironmentName() string {
+	if x != nil {
+		return x.EnvironmentName
+	}
+	return ""
+}
+
+// CustomTemplates maps environment names to fixed templates of connection fields.
+type CustomTemplates struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Values map[string]string      `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Names of templates that encode each field as a URL part.
+	UrlParts      []string `protobuf:"bytes,2,rep,name=url_parts,json=urlParts,proto3" json:"url_parts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CustomTemplates) Reset() {
+	*x = CustomTemplates{}
+	mi := &file_dockwell_v1_connection_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CustomTemplates) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CustomTemplates) ProtoMessage() {}
+
+func (x *CustomTemplates) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_connection_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CustomTemplates.ProtoReflect.Descriptor instead.
+func (*CustomTemplates) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *CustomTemplates) GetValues() map[string]string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+func (x *CustomTemplates) GetUrlParts() []string {
+	if x != nil {
+		return x.UrlParts
+	}
+	return nil
+}
+
 // DisconnectCustomRequest names the app and connection whose mapping will be removed.
 type DisconnectCustomRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -255,7 +382,7 @@ type DisconnectCustomRequest struct {
 
 func (x *DisconnectCustomRequest) Reset() {
 	*x = DisconnectCustomRequest{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[3]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +394,7 @@ func (x *DisconnectCustomRequest) String() string {
 func (*DisconnectCustomRequest) ProtoMessage() {}
 
 func (x *DisconnectCustomRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[3]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +407,7 @@ func (x *DisconnectCustomRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisconnectCustomRequest.ProtoReflect.Descriptor instead.
 func (*DisconnectCustomRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{3}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *DisconnectCustomRequest) GetProject() string {
@@ -321,7 +448,7 @@ type ConnectCustomResponse struct {
 
 func (x *ConnectCustomResponse) Reset() {
 	*x = ConnectCustomResponse{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[4]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -333,7 +460,7 @@ func (x *ConnectCustomResponse) String() string {
 func (*ConnectCustomResponse) ProtoMessage() {}
 
 func (x *ConnectCustomResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[4]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -346,7 +473,7 @@ func (x *ConnectCustomResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectCustomResponse.ProtoReflect.Descriptor instead.
 func (*ConnectCustomResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{4}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ConnectCustomResponse) GetChange() *Change {
@@ -366,7 +493,7 @@ type DisconnectCustomResponse struct {
 
 func (x *DisconnectCustomResponse) Reset() {
 	*x = DisconnectCustomResponse{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[5]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -378,7 +505,7 @@ func (x *DisconnectCustomResponse) String() string {
 func (*DisconnectCustomResponse) ProtoMessage() {}
 
 func (x *DisconnectCustomResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[5]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -391,7 +518,7 @@ func (x *DisconnectCustomResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisconnectCustomResponse.ProtoReflect.Descriptor instead.
 func (*DisconnectCustomResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{5}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *DisconnectCustomResponse) GetChange() *Change {
@@ -429,7 +556,7 @@ type ConnectStorageRequest struct {
 
 func (x *ConnectStorageRequest) Reset() {
 	*x = ConnectStorageRequest{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[6]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -441,7 +568,7 @@ func (x *ConnectStorageRequest) String() string {
 func (*ConnectStorageRequest) ProtoMessage() {}
 
 func (x *ConnectStorageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[6]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -454,7 +581,7 @@ func (x *ConnectStorageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectStorageRequest.ProtoReflect.Descriptor instead.
 func (*ConnectStorageRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{6}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ConnectStorageRequest) GetProject() string {
@@ -524,7 +651,7 @@ type ConnectStorageResponse struct {
 
 func (x *ConnectStorageResponse) Reset() {
 	*x = ConnectStorageResponse{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[7]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -536,7 +663,7 @@ func (x *ConnectStorageResponse) String() string {
 func (*ConnectStorageResponse) ProtoMessage() {}
 
 func (x *ConnectStorageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[7]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -549,7 +676,7 @@ func (x *ConnectStorageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectStorageResponse.ProtoReflect.Descriptor instead.
 func (*ConnectStorageResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ConnectStorageResponse) GetChange() *Change {
@@ -581,7 +708,7 @@ type DisconnectStorageRequest struct {
 
 func (x *DisconnectStorageRequest) Reset() {
 	*x = DisconnectStorageRequest{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[8]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -593,7 +720,7 @@ func (x *DisconnectStorageRequest) String() string {
 func (*DisconnectStorageRequest) ProtoMessage() {}
 
 func (x *DisconnectStorageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[8]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -606,7 +733,7 @@ func (x *DisconnectStorageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisconnectStorageRequest.ProtoReflect.Descriptor instead.
 func (*DisconnectStorageRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DisconnectStorageRequest) GetProject() string {
@@ -640,7 +767,7 @@ type DisconnectStorageResponse struct {
 
 func (x *DisconnectStorageResponse) Reset() {
 	*x = DisconnectStorageResponse{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[9]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -652,7 +779,7 @@ func (x *DisconnectStorageResponse) String() string {
 func (*DisconnectStorageResponse) ProtoMessage() {}
 
 func (x *DisconnectStorageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[9]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -665,7 +792,7 @@ func (x *DisconnectStorageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisconnectStorageResponse.ProtoReflect.Descriptor instead.
 func (*DisconnectStorageResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *DisconnectStorageResponse) GetChange() *Change {
@@ -689,7 +816,7 @@ type ListConnectionsRequest struct {
 
 func (x *ListConnectionsRequest) Reset() {
 	*x = ListConnectionsRequest{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[10]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -701,7 +828,7 @@ func (x *ListConnectionsRequest) String() string {
 func (*ListConnectionsRequest) ProtoMessage() {}
 
 func (x *ListConnectionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[10]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -714,7 +841,7 @@ func (x *ListConnectionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListConnectionsRequest.ProtoReflect.Descriptor instead.
 func (*ListConnectionsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListConnectionsRequest) GetProject() string {
@@ -741,7 +868,7 @@ type ListConnectionsResponse struct {
 
 func (x *ListConnectionsResponse) Reset() {
 	*x = ListConnectionsResponse{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[11]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -753,7 +880,7 @@ func (x *ListConnectionsResponse) String() string {
 func (*ListConnectionsResponse) ProtoMessage() {}
 
 func (x *ListConnectionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[11]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -766,7 +893,7 @@ func (x *ListConnectionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListConnectionsResponse.ProtoReflect.Descriptor instead.
 func (*ListConnectionsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListConnectionsResponse) GetConnections() []*ConnectionInfo {
@@ -834,7 +961,7 @@ type ConnectionInfo struct {
 
 func (x *ConnectionInfo) Reset() {
 	*x = ConnectionInfo{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[12]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -846,7 +973,7 @@ func (x *ConnectionInfo) String() string {
 func (*ConnectionInfo) ProtoMessage() {}
 
 func (x *ConnectionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[12]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -859,7 +986,7 @@ func (x *ConnectionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionInfo.ProtoReflect.Descriptor instead.
 func (*ConnectionInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ConnectionInfo) GetId() string {
@@ -1025,14 +1152,18 @@ type ConnectionCustomInfo struct {
 	Check    *v1alpha1.ConnectionCustomCheck `protobuf:"bytes,3,opt,name=check,proto3" json:"check,omitempty"`
 	HasCheck bool                            `protobuf:"varint,4,opt,name=has_check,json=hasCheck,proto3" json:"has_check,omitempty"`
 	// Whether the connection already serves an app. No project or app is named.
-	InUse         bool `protobuf:"varint,5,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	InUse bool `protobuf:"varint,5,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
+	// Templates suggested for new mappings, visible to projects that can link.
+	Templates map[string]string `protobuf:"bytes,6,rep,name=templates,proto3" json:"templates,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Names of templates that encode each field as a URL part.
+	UrlPartTemplates []string `protobuf:"bytes,7,rep,name=url_part_templates,json=urlPartTemplates,proto3" json:"url_part_templates,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ConnectionCustomInfo) Reset() {
 	*x = ConnectionCustomInfo{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[13]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1044,7 +1175,7 @@ func (x *ConnectionCustomInfo) String() string {
 func (*ConnectionCustomInfo) ProtoMessage() {}
 
 func (x *ConnectionCustomInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[13]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1057,7 +1188,7 @@ func (x *ConnectionCustomInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionCustomInfo.ProtoReflect.Descriptor instead.
 func (*ConnectionCustomInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ConnectionCustomInfo) GetInitial() string {
@@ -1095,6 +1226,20 @@ func (x *ConnectionCustomInfo) GetInUse() bool {
 	return false
 }
 
+func (x *ConnectionCustomInfo) GetTemplates() map[string]string {
+	if x != nil {
+		return x.Templates
+	}
+	return nil
+}
+
+func (x *ConnectionCustomInfo) GetUrlPartTemplates() []string {
+	if x != nil {
+		return x.UrlPartTemplates
+	}
+	return nil
+}
+
 // ConnectionCustomFieldInfo describes a named field and its default mapping.
 type ConnectionCustomFieldInfo struct {
 	state protoimpl.MessageState        `protogen:"open.v1"`
@@ -1102,7 +1247,7 @@ type ConnectionCustomFieldInfo struct {
 	Type  v1alpha1.ConnectionCustomType `protobuf:"varint,2,opt,name=type,proto3,enum=dockwell.resource.v1alpha1.ConnectionCustomType" json:"type,omitempty"`
 	// For a plain field, visible to install administrators.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Whether a secret field has a value.
+	// Whether a secret or file field has a value.
 	Set bool `protobuf:"varint,4,opt,name=set,proto3" json:"set,omitempty"`
 	// Suggested environment name for this field.
 	DefaultEnv    string `protobuf:"bytes,5,opt,name=default_env,json=defaultEnv,proto3" json:"default_env,omitempty"`
@@ -1112,7 +1257,7 @@ type ConnectionCustomFieldInfo struct {
 
 func (x *ConnectionCustomFieldInfo) Reset() {
 	*x = ConnectionCustomFieldInfo{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[14]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1124,7 +1269,7 @@ func (x *ConnectionCustomFieldInfo) String() string {
 func (*ConnectionCustomFieldInfo) ProtoMessage() {}
 
 func (x *ConnectionCustomFieldInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[14]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1137,7 +1282,7 @@ func (x *ConnectionCustomFieldInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionCustomFieldInfo.ProtoReflect.Descriptor instead.
 func (*ConnectionCustomFieldInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ConnectionCustomFieldInfo) GetName() string {
@@ -1190,15 +1335,17 @@ type ConnectionUse struct {
 	// The apps that read those names, by their services' IDs and names.
 	AppIds []string `protobuf:"bytes,7,rep,name=app_ids,json=appIds,proto3" json:"app_ids,omitempty"`
 	Apps   []string `protobuf:"bytes,8,rep,name=apps,proto3" json:"apps,omitempty"`
-	// Environment name to named field, for Custom connections.
-	CustomSets    map[string]string `protobuf:"bytes,9,rep,name=custom_sets,json=customSets,proto3" json:"custom_sets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Environment name to named field or template, for Custom connections.
+	CustomSets map[string]string `protobuf:"bytes,9,rep,name=custom_sets,json=customSets,proto3" json:"custom_sets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Mount path to named file field, for Custom connections.
+	CustomFiles   map[string]string `protobuf:"bytes,10,rep,name=custom_files,json=customFiles,proto3" json:"custom_files,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConnectionUse) Reset() {
 	*x = ConnectionUse{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[15]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1210,7 +1357,7 @@ func (x *ConnectionUse) String() string {
 func (*ConnectionUse) ProtoMessage() {}
 
 func (x *ConnectionUse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[15]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1223,7 +1370,7 @@ func (x *ConnectionUse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionUse.ProtoReflect.Descriptor instead.
 func (*ConnectionUse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ConnectionUse) GetLinkId() string {
@@ -1289,6 +1436,13 @@ func (x *ConnectionUse) GetCustomSets() map[string]string {
 	return nil
 }
 
+func (x *ConnectionUse) GetCustomFiles() map[string]string {
+	if x != nil {
+		return x.CustomFiles
+	}
+	return nil
+}
+
 // CheckConnectionRequest is a connection to check, as typed, or a saved one again.
 type CheckConnectionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1321,7 +1475,7 @@ type CheckConnectionRequest struct {
 
 func (x *CheckConnectionRequest) Reset() {
 	*x = CheckConnectionRequest{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[16]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1487,7 @@ func (x *CheckConnectionRequest) String() string {
 func (*CheckConnectionRequest) ProtoMessage() {}
 
 func (x *CheckConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[16]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1500,7 @@ func (x *CheckConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckConnectionRequest.ProtoReflect.Descriptor instead.
 func (*CheckConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *CheckConnectionRequest) GetName() string {
@@ -1445,7 +1599,7 @@ type CheckConnectionResponse struct {
 
 func (x *CheckConnectionResponse) Reset() {
 	*x = CheckConnectionResponse{}
-	mi := &file_dockwell_v1_connection_proto_msgTypes[17]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1457,7 +1611,7 @@ func (x *CheckConnectionResponse) String() string {
 func (*CheckConnectionResponse) ProtoMessage() {}
 
 func (x *CheckConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_connection_proto_msgTypes[17]
+	mi := &file_dockwell_v1_connection_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1470,7 +1624,7 @@ func (x *CheckConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckConnectionResponse.ProtoReflect.Descriptor instead.
 func (*CheckConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_v1_connection_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CheckConnectionResponse) GetPassed() bool {
@@ -1549,7 +1703,7 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"\bprojects\x18\x05 \x03(\tR\bprojects\x12\x16\n" +
 	"\x06shared\x18\x06 \x01(\bR\x06shared\"M\n" +
 	"\x1eCreateCustomConnectionResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x86\x02\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xe0\x03\n" +
 	"\x14ConnectCustomRequest\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x10\n" +
@@ -1557,8 +1711,23 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"\n" +
 	"connection\x18\x04 \x01(\tR\n" +
 	"connection\x12E\n" +
-	"\x06fields\x18\x05 \x03(\v2-.dockwell.v1.ConnectCustomRequest.FieldsEntryR\x06fields\x1a9\n" +
+	"\x06fields\x18\x05 \x03(\v2-.dockwell.v1.ConnectCustomRequest.FieldsEntryR\x06fields\x12B\n" +
+	"\x05files\x18\x06 \x03(\v2,.dockwell.v1.ConnectCustomRequest.FilesEntryR\x05files\x12:\n" +
+	"\ttemplates\x18\a \x01(\v2\x1c.dockwell.v1.CustomTemplatesR\ttemplates\x1a9\n" +
 	"\vFieldsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aX\n" +
+	"\n" +
+	"FilesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
+	"\x05value\x18\x02 \x01(\v2\x1e.dockwell.v1.CustomFileMappingR\x05value:\x028\x01\"R\n" +
+	"\x11CustomFileMapping\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12)\n" +
+	"\x10environment_name\x18\x02 \x01(\tR\x0fenvironmentName\"\xab\x01\n" +
+	"\x0fCustomTemplates\x12@\n" +
+	"\x06values\x18\x01 \x03(\v2(.dockwell.v1.CustomTemplates.ValuesEntryR\x06values\x12\x1b\n" +
+	"\turl_parts\x18\x02 \x03(\tR\burlParts\x1a9\n" +
+	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x87\x01\n" +
 	"\x17DisconnectCustomRequest\x12\x18\n" +
@@ -1626,20 +1795,25 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"senderName\x12<\n" +
 	"\x06checks\x18\x14 \x03(\v2$.dockwell.v1.CheckConnectionResponseR\x06checks\x129\n" +
 	"\x06custom\x18\x15 \x01(\v2!.dockwell.v1.ConnectionCustomInfoR\x06custom\x12\x1a\n" +
-	"\brevision\x18\x16 \x01(\x03R\brevision\"\xed\x01\n" +
+	"\brevision\x18\x16 \x01(\x03R\brevision\"\xa9\x03\n" +
 	"\x14ConnectionCustomInfo\x12\x18\n" +
 	"\ainitial\x18\x01 \x01(\tR\ainitial\x12>\n" +
 	"\x06fields\x18\x02 \x03(\v2&.dockwell.v1.ConnectionCustomFieldInfoR\x06fields\x12G\n" +
 	"\x05check\x18\x03 \x01(\v21.dockwell.resource.v1alpha1.ConnectionCustomCheckR\x05check\x12\x1b\n" +
 	"\thas_check\x18\x04 \x01(\bR\bhasCheck\x12\x15\n" +
-	"\x06in_use\x18\x05 \x01(\bR\x05inUse\"\xbe\x01\n" +
+	"\x06in_use\x18\x05 \x01(\bR\x05inUse\x12N\n" +
+	"\ttemplates\x18\x06 \x03(\v20.dockwell.v1.ConnectionCustomInfo.TemplatesEntryR\ttemplates\x12,\n" +
+	"\x12url_part_templates\x18\a \x03(\tR\x10urlPartTemplates\x1a<\n" +
+	"\x0eTemplatesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbe\x01\n" +
 	"\x19ConnectionCustomFieldInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12D\n" +
 	"\x04type\x18\x02 \x01(\x0e20.dockwell.resource.v1alpha1.ConnectionCustomTypeR\x04type\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\tR\x05value\x12\x10\n" +
 	"\x03set\x18\x04 \x01(\bR\x03set\x12\x1f\n" +
 	"\vdefault_env\x18\x05 \x01(\tR\n" +
-	"defaultEnv\"\xe2\x03\n" +
+	"defaultEnv\"\xf2\x04\n" +
 	"\rConnectionUse\x12\x17\n" +
 	"\alink_id\x18\x01 \x01(\tR\x06linkId\x12\x12\n" +
 	"\x04link\x18\x02 \x01(\tR\x04link\x12 \n" +
@@ -1650,11 +1824,16 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"\aapp_ids\x18\a \x03(\tR\x06appIds\x12\x12\n" +
 	"\x04apps\x18\b \x03(\tR\x04apps\x12K\n" +
 	"\vcustom_sets\x18\t \x03(\v2*.dockwell.v1.ConnectionUse.CustomSetsEntryR\n" +
-	"customSets\x1a]\n" +
+	"customSets\x12N\n" +
+	"\fcustom_files\x18\n" +
+	" \x03(\v2+.dockwell.v1.ConnectionUse.CustomFilesEntryR\vcustomFiles\x1a]\n" +
 	"\tSetsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12:\n" +
 	"\x05value\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.LinkPartR\x05value:\x028\x01\x1a=\n" +
 	"\x0fCustomSetsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
+	"\x10CustomFilesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfb\x02\n" +
 	"\x16CheckConnectionRequest\x12\x12\n" +
@@ -1700,90 +1879,102 @@ func file_dockwell_v1_connection_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_connection_proto_rawDescData
 }
 
-var file_dockwell_v1_connection_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_dockwell_v1_connection_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_dockwell_v1_connection_proto_goTypes = []any{
 	(*CreateCustomConnectionRequest)(nil),  // 0: dockwell.v1.CreateCustomConnectionRequest
 	(*CreateCustomConnectionResponse)(nil), // 1: dockwell.v1.CreateCustomConnectionResponse
 	(*ConnectCustomRequest)(nil),           // 2: dockwell.v1.ConnectCustomRequest
-	(*DisconnectCustomRequest)(nil),        // 3: dockwell.v1.DisconnectCustomRequest
-	(*ConnectCustomResponse)(nil),          // 4: dockwell.v1.ConnectCustomResponse
-	(*DisconnectCustomResponse)(nil),       // 5: dockwell.v1.DisconnectCustomResponse
-	(*ConnectStorageRequest)(nil),          // 6: dockwell.v1.ConnectStorageRequest
-	(*ConnectStorageResponse)(nil),         // 7: dockwell.v1.ConnectStorageResponse
-	(*DisconnectStorageRequest)(nil),       // 8: dockwell.v1.DisconnectStorageRequest
-	(*DisconnectStorageResponse)(nil),      // 9: dockwell.v1.DisconnectStorageResponse
-	(*ListConnectionsRequest)(nil),         // 10: dockwell.v1.ListConnectionsRequest
-	(*ListConnectionsResponse)(nil),        // 11: dockwell.v1.ListConnectionsResponse
-	(*ConnectionInfo)(nil),                 // 12: dockwell.v1.ConnectionInfo
-	(*ConnectionCustomInfo)(nil),           // 13: dockwell.v1.ConnectionCustomInfo
-	(*ConnectionCustomFieldInfo)(nil),      // 14: dockwell.v1.ConnectionCustomFieldInfo
-	(*ConnectionUse)(nil),                  // 15: dockwell.v1.ConnectionUse
-	(*CheckConnectionRequest)(nil),         // 16: dockwell.v1.CheckConnectionRequest
-	(*CheckConnectionResponse)(nil),        // 17: dockwell.v1.CheckConnectionResponse
-	nil,                                    // 18: dockwell.v1.ConnectCustomRequest.FieldsEntry
-	nil,                                    // 19: dockwell.v1.ConnectStorageRequest.SetsEntry
-	nil,                                    // 20: dockwell.v1.ConnectionUse.SetsEntry
-	nil,                                    // 21: dockwell.v1.ConnectionUse.CustomSetsEntry
-	(*v1alpha1.ConnectionCustom)(nil),      // 22: dockwell.resource.v1alpha1.ConnectionCustom
-	(v1alpha1.ConnectionReach)(0),          // 23: dockwell.resource.v1alpha1.ConnectionReach
-	(*Change)(nil),                         // 24: dockwell.v1.Change
-	(v1alpha1.LinkKind)(0),                 // 25: dockwell.resource.v1alpha1.LinkKind
-	(v1alpha1.SmtpSecurity)(0),             // 26: dockwell.resource.v1alpha1.SmtpSecurity
-	(*v1alpha1.ConnectionCustomCheck)(nil), // 27: dockwell.resource.v1alpha1.ConnectionCustomCheck
-	(v1alpha1.ConnectionCustomType)(0),     // 28: dockwell.resource.v1alpha1.ConnectionCustomType
-	(*v1alpha1.ConnectionS3)(nil),          // 29: dockwell.resource.v1alpha1.ConnectionS3
-	(*v1alpha1.ConnectionSmtp)(nil),        // 30: dockwell.resource.v1alpha1.ConnectionSmtp
-	(*timestamppb.Timestamp)(nil),          // 31: google.protobuf.Timestamp
-	(v1alpha1.LinkPart)(0),                 // 32: dockwell.resource.v1alpha1.LinkPart
+	(*CustomFileMapping)(nil),              // 3: dockwell.v1.CustomFileMapping
+	(*CustomTemplates)(nil),                // 4: dockwell.v1.CustomTemplates
+	(*DisconnectCustomRequest)(nil),        // 5: dockwell.v1.DisconnectCustomRequest
+	(*ConnectCustomResponse)(nil),          // 6: dockwell.v1.ConnectCustomResponse
+	(*DisconnectCustomResponse)(nil),       // 7: dockwell.v1.DisconnectCustomResponse
+	(*ConnectStorageRequest)(nil),          // 8: dockwell.v1.ConnectStorageRequest
+	(*ConnectStorageResponse)(nil),         // 9: dockwell.v1.ConnectStorageResponse
+	(*DisconnectStorageRequest)(nil),       // 10: dockwell.v1.DisconnectStorageRequest
+	(*DisconnectStorageResponse)(nil),      // 11: dockwell.v1.DisconnectStorageResponse
+	(*ListConnectionsRequest)(nil),         // 12: dockwell.v1.ListConnectionsRequest
+	(*ListConnectionsResponse)(nil),        // 13: dockwell.v1.ListConnectionsResponse
+	(*ConnectionInfo)(nil),                 // 14: dockwell.v1.ConnectionInfo
+	(*ConnectionCustomInfo)(nil),           // 15: dockwell.v1.ConnectionCustomInfo
+	(*ConnectionCustomFieldInfo)(nil),      // 16: dockwell.v1.ConnectionCustomFieldInfo
+	(*ConnectionUse)(nil),                  // 17: dockwell.v1.ConnectionUse
+	(*CheckConnectionRequest)(nil),         // 18: dockwell.v1.CheckConnectionRequest
+	(*CheckConnectionResponse)(nil),        // 19: dockwell.v1.CheckConnectionResponse
+	nil,                                    // 20: dockwell.v1.ConnectCustomRequest.FieldsEntry
+	nil,                                    // 21: dockwell.v1.ConnectCustomRequest.FilesEntry
+	nil,                                    // 22: dockwell.v1.CustomTemplates.ValuesEntry
+	nil,                                    // 23: dockwell.v1.ConnectStorageRequest.SetsEntry
+	nil,                                    // 24: dockwell.v1.ConnectionCustomInfo.TemplatesEntry
+	nil,                                    // 25: dockwell.v1.ConnectionUse.SetsEntry
+	nil,                                    // 26: dockwell.v1.ConnectionUse.CustomSetsEntry
+	nil,                                    // 27: dockwell.v1.ConnectionUse.CustomFilesEntry
+	(*v1alpha1.ConnectionCustom)(nil),      // 28: dockwell.resource.v1alpha1.ConnectionCustom
+	(v1alpha1.ConnectionReach)(0),          // 29: dockwell.resource.v1alpha1.ConnectionReach
+	(*Change)(nil),                         // 30: dockwell.v1.Change
+	(v1alpha1.LinkKind)(0),                 // 31: dockwell.resource.v1alpha1.LinkKind
+	(v1alpha1.SmtpSecurity)(0),             // 32: dockwell.resource.v1alpha1.SmtpSecurity
+	(*v1alpha1.ConnectionCustomCheck)(nil), // 33: dockwell.resource.v1alpha1.ConnectionCustomCheck
+	(v1alpha1.ConnectionCustomType)(0),     // 34: dockwell.resource.v1alpha1.ConnectionCustomType
+	(*v1alpha1.ConnectionS3)(nil),          // 35: dockwell.resource.v1alpha1.ConnectionS3
+	(*v1alpha1.ConnectionSmtp)(nil),        // 36: dockwell.resource.v1alpha1.ConnectionSmtp
+	(*timestamppb.Timestamp)(nil),          // 37: google.protobuf.Timestamp
+	(v1alpha1.LinkPart)(0),                 // 38: dockwell.resource.v1alpha1.LinkPart
 }
 var file_dockwell_v1_connection_proto_depIdxs = []int32{
-	22, // 0: dockwell.v1.CreateCustomConnectionRequest.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
-	23, // 1: dockwell.v1.CreateCustomConnectionRequest.reach:type_name -> dockwell.resource.v1alpha1.ConnectionReach
-	24, // 2: dockwell.v1.CreateCustomConnectionResponse.change:type_name -> dockwell.v1.Change
-	18, // 3: dockwell.v1.ConnectCustomRequest.fields:type_name -> dockwell.v1.ConnectCustomRequest.FieldsEntry
-	24, // 4: dockwell.v1.ConnectCustomResponse.change:type_name -> dockwell.v1.Change
-	24, // 5: dockwell.v1.DisconnectCustomResponse.change:type_name -> dockwell.v1.Change
-	19, // 6: dockwell.v1.ConnectStorageRequest.sets:type_name -> dockwell.v1.ConnectStorageRequest.SetsEntry
-	24, // 7: dockwell.v1.ConnectStorageResponse.change:type_name -> dockwell.v1.Change
-	17, // 8: dockwell.v1.ConnectStorageResponse.check:type_name -> dockwell.v1.CheckConnectionResponse
-	24, // 9: dockwell.v1.DisconnectStorageResponse.change:type_name -> dockwell.v1.Change
-	12, // 10: dockwell.v1.ListConnectionsResponse.connections:type_name -> dockwell.v1.ConnectionInfo
-	25, // 11: dockwell.v1.ConnectionInfo.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
-	23, // 12: dockwell.v1.ConnectionInfo.reach:type_name -> dockwell.resource.v1alpha1.ConnectionReach
-	15, // 13: dockwell.v1.ConnectionInfo.uses:type_name -> dockwell.v1.ConnectionUse
-	26, // 14: dockwell.v1.ConnectionInfo.security:type_name -> dockwell.resource.v1alpha1.SmtpSecurity
-	17, // 15: dockwell.v1.ConnectionInfo.checks:type_name -> dockwell.v1.CheckConnectionResponse
-	13, // 16: dockwell.v1.ConnectionInfo.custom:type_name -> dockwell.v1.ConnectionCustomInfo
-	14, // 17: dockwell.v1.ConnectionCustomInfo.fields:type_name -> dockwell.v1.ConnectionCustomFieldInfo
-	27, // 18: dockwell.v1.ConnectionCustomInfo.check:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
-	28, // 19: dockwell.v1.ConnectionCustomFieldInfo.type:type_name -> dockwell.resource.v1alpha1.ConnectionCustomType
-	20, // 20: dockwell.v1.ConnectionUse.sets:type_name -> dockwell.v1.ConnectionUse.SetsEntry
-	21, // 21: dockwell.v1.ConnectionUse.custom_sets:type_name -> dockwell.v1.ConnectionUse.CustomSetsEntry
-	29, // 22: dockwell.v1.CheckConnectionRequest.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
-	30, // 23: dockwell.v1.CheckConnectionRequest.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
-	27, // 24: dockwell.v1.CheckConnectionRequest.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
-	31, // 25: dockwell.v1.CheckConnectionResponse.time:type_name -> google.protobuf.Timestamp
-	32, // 26: dockwell.v1.ConnectStorageRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	32, // 27: dockwell.v1.ConnectionUse.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	10, // 28: dockwell.v1.ConnectionService.ListConnections:input_type -> dockwell.v1.ListConnectionsRequest
-	16, // 29: dockwell.v1.ConnectionService.CheckConnection:input_type -> dockwell.v1.CheckConnectionRequest
-	0,  // 30: dockwell.v1.ConnectionService.CreateCustomConnection:input_type -> dockwell.v1.CreateCustomConnectionRequest
-	2,  // 31: dockwell.v1.ConnectionService.ConnectCustom:input_type -> dockwell.v1.ConnectCustomRequest
-	3,  // 32: dockwell.v1.ConnectionService.DisconnectCustom:input_type -> dockwell.v1.DisconnectCustomRequest
-	6,  // 33: dockwell.v1.ConnectionService.ConnectStorage:input_type -> dockwell.v1.ConnectStorageRequest
-	8,  // 34: dockwell.v1.ConnectionService.DisconnectStorage:input_type -> dockwell.v1.DisconnectStorageRequest
-	11, // 35: dockwell.v1.ConnectionService.ListConnections:output_type -> dockwell.v1.ListConnectionsResponse
-	17, // 36: dockwell.v1.ConnectionService.CheckConnection:output_type -> dockwell.v1.CheckConnectionResponse
-	1,  // 37: dockwell.v1.ConnectionService.CreateCustomConnection:output_type -> dockwell.v1.CreateCustomConnectionResponse
-	4,  // 38: dockwell.v1.ConnectionService.ConnectCustom:output_type -> dockwell.v1.ConnectCustomResponse
-	5,  // 39: dockwell.v1.ConnectionService.DisconnectCustom:output_type -> dockwell.v1.DisconnectCustomResponse
-	7,  // 40: dockwell.v1.ConnectionService.ConnectStorage:output_type -> dockwell.v1.ConnectStorageResponse
-	9,  // 41: dockwell.v1.ConnectionService.DisconnectStorage:output_type -> dockwell.v1.DisconnectStorageResponse
-	35, // [35:42] is the sub-list for method output_type
-	28, // [28:35] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	28, // 0: dockwell.v1.CreateCustomConnectionRequest.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
+	29, // 1: dockwell.v1.CreateCustomConnectionRequest.reach:type_name -> dockwell.resource.v1alpha1.ConnectionReach
+	30, // 2: dockwell.v1.CreateCustomConnectionResponse.change:type_name -> dockwell.v1.Change
+	20, // 3: dockwell.v1.ConnectCustomRequest.fields:type_name -> dockwell.v1.ConnectCustomRequest.FieldsEntry
+	21, // 4: dockwell.v1.ConnectCustomRequest.files:type_name -> dockwell.v1.ConnectCustomRequest.FilesEntry
+	4,  // 5: dockwell.v1.ConnectCustomRequest.templates:type_name -> dockwell.v1.CustomTemplates
+	22, // 6: dockwell.v1.CustomTemplates.values:type_name -> dockwell.v1.CustomTemplates.ValuesEntry
+	30, // 7: dockwell.v1.ConnectCustomResponse.change:type_name -> dockwell.v1.Change
+	30, // 8: dockwell.v1.DisconnectCustomResponse.change:type_name -> dockwell.v1.Change
+	23, // 9: dockwell.v1.ConnectStorageRequest.sets:type_name -> dockwell.v1.ConnectStorageRequest.SetsEntry
+	30, // 10: dockwell.v1.ConnectStorageResponse.change:type_name -> dockwell.v1.Change
+	19, // 11: dockwell.v1.ConnectStorageResponse.check:type_name -> dockwell.v1.CheckConnectionResponse
+	30, // 12: dockwell.v1.DisconnectStorageResponse.change:type_name -> dockwell.v1.Change
+	14, // 13: dockwell.v1.ListConnectionsResponse.connections:type_name -> dockwell.v1.ConnectionInfo
+	31, // 14: dockwell.v1.ConnectionInfo.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
+	29, // 15: dockwell.v1.ConnectionInfo.reach:type_name -> dockwell.resource.v1alpha1.ConnectionReach
+	17, // 16: dockwell.v1.ConnectionInfo.uses:type_name -> dockwell.v1.ConnectionUse
+	32, // 17: dockwell.v1.ConnectionInfo.security:type_name -> dockwell.resource.v1alpha1.SmtpSecurity
+	19, // 18: dockwell.v1.ConnectionInfo.checks:type_name -> dockwell.v1.CheckConnectionResponse
+	15, // 19: dockwell.v1.ConnectionInfo.custom:type_name -> dockwell.v1.ConnectionCustomInfo
+	16, // 20: dockwell.v1.ConnectionCustomInfo.fields:type_name -> dockwell.v1.ConnectionCustomFieldInfo
+	33, // 21: dockwell.v1.ConnectionCustomInfo.check:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
+	24, // 22: dockwell.v1.ConnectionCustomInfo.templates:type_name -> dockwell.v1.ConnectionCustomInfo.TemplatesEntry
+	34, // 23: dockwell.v1.ConnectionCustomFieldInfo.type:type_name -> dockwell.resource.v1alpha1.ConnectionCustomType
+	25, // 24: dockwell.v1.ConnectionUse.sets:type_name -> dockwell.v1.ConnectionUse.SetsEntry
+	26, // 25: dockwell.v1.ConnectionUse.custom_sets:type_name -> dockwell.v1.ConnectionUse.CustomSetsEntry
+	27, // 26: dockwell.v1.ConnectionUse.custom_files:type_name -> dockwell.v1.ConnectionUse.CustomFilesEntry
+	35, // 27: dockwell.v1.CheckConnectionRequest.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
+	36, // 28: dockwell.v1.CheckConnectionRequest.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
+	33, // 29: dockwell.v1.CheckConnectionRequest.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
+	37, // 30: dockwell.v1.CheckConnectionResponse.time:type_name -> google.protobuf.Timestamp
+	3,  // 31: dockwell.v1.ConnectCustomRequest.FilesEntry.value:type_name -> dockwell.v1.CustomFileMapping
+	38, // 32: dockwell.v1.ConnectStorageRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	38, // 33: dockwell.v1.ConnectionUse.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	12, // 34: dockwell.v1.ConnectionService.ListConnections:input_type -> dockwell.v1.ListConnectionsRequest
+	18, // 35: dockwell.v1.ConnectionService.CheckConnection:input_type -> dockwell.v1.CheckConnectionRequest
+	0,  // 36: dockwell.v1.ConnectionService.CreateCustomConnection:input_type -> dockwell.v1.CreateCustomConnectionRequest
+	2,  // 37: dockwell.v1.ConnectionService.ConnectCustom:input_type -> dockwell.v1.ConnectCustomRequest
+	5,  // 38: dockwell.v1.ConnectionService.DisconnectCustom:input_type -> dockwell.v1.DisconnectCustomRequest
+	8,  // 39: dockwell.v1.ConnectionService.ConnectStorage:input_type -> dockwell.v1.ConnectStorageRequest
+	10, // 40: dockwell.v1.ConnectionService.DisconnectStorage:input_type -> dockwell.v1.DisconnectStorageRequest
+	13, // 41: dockwell.v1.ConnectionService.ListConnections:output_type -> dockwell.v1.ListConnectionsResponse
+	19, // 42: dockwell.v1.ConnectionService.CheckConnection:output_type -> dockwell.v1.CheckConnectionResponse
+	1,  // 43: dockwell.v1.ConnectionService.CreateCustomConnection:output_type -> dockwell.v1.CreateCustomConnectionResponse
+	6,  // 44: dockwell.v1.ConnectionService.ConnectCustom:output_type -> dockwell.v1.ConnectCustomResponse
+	7,  // 45: dockwell.v1.ConnectionService.DisconnectCustom:output_type -> dockwell.v1.DisconnectCustomResponse
+	9,  // 46: dockwell.v1.ConnectionService.ConnectStorage:output_type -> dockwell.v1.ConnectStorageResponse
+	11, // 47: dockwell.v1.ConnectionService.DisconnectStorage:output_type -> dockwell.v1.DisconnectStorageResponse
+	41, // [41:48] is the sub-list for method output_type
+	34, // [34:41] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_connection_proto_init() }
@@ -1799,7 +1990,7 @@ func file_dockwell_v1_connection_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_connection_proto_rawDesc), len(file_dockwell_v1_connection_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

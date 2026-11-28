@@ -94,7 +94,8 @@ type testServer struct {
 	drivers *resource.Registry
 	logs    agent.LogReader
 	// client is the Docker its agent lists containers from, when it has one.
-	client *docker.Client
+	client     *docker.Client
+	runControl *container.Docker
 	// userDir is where its agent keeps what each database user was given.
 	userDir string
 	stop    func()
@@ -238,7 +239,7 @@ func (s *testServer) run(t *testing.T) {
 	cfg := agent.Config{
 		Collector: collector,
 		Logger:    logger, Dir: t.TempDir(), Identity: s.id, Build: buildinfo.Read(), Drivers: s.drivers, Logs: s.logs,
-		Docker: s.client, ArtifactClock: s.artifactClock, Hello: s.hello, Health: s.health, Files: s.disk, Updates: s.updates, Probe: s.probe, Probes: s.probes, OnePanel: s.onePanel, Panels: s.panels, Terminals: s.terms, Access: s.access,
+		Docker: s.client, RunControl: s.runControl, ArtifactClock: s.artifactClock, Hello: s.hello, Health: s.health, Files: s.disk, Updates: s.updates, Probe: s.probe, Probes: s.probes, OnePanel: s.onePanel, Panels: s.panels, Terminals: s.terms, Access: s.access,
 		System: s.system, Certificates: s.certs, Tunnels: s.tunnels,
 	}
 	if s.standalone {

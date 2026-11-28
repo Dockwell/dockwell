@@ -1413,6 +1413,8 @@ func Methods() []*apicli.Method {
 				{Path: "app", Help: "The app's service name."},
 				{Path: "connection"},
 				{Path: "fields", Help: "The environment name for each named field. Omitted fields use their default, a prefix from the connection's name followed by the field's name."},
+				{Path: "files", Help: "File fields and their destinations. Omitted files use the default path."},
+				{Path: "templates", Help: "When omitted, uses the connection's suggested templates."},
 			},
 			Call: apicli.Unary[v1.ConnectCustomRequest, v1.ConnectCustomResponse](dockwellv1connect.ConnectionServiceConnectCustomProcedure),
 		},
@@ -5954,6 +5956,8 @@ func Kinds() []*apicli.Kind {
 				{Path: "from.connection.part", Help: "Which of its values, such as its secret key."},
 				{Path: "from.connection.link", Help: "The link in this environment that writes it, by name."},
 				{Path: "from.connection.custom_field", Help: "Which named field it reads from a Custom connection."},
+				{Path: "from.connection.custom_template", Help: "A fixed template of fields from that same Custom connection."},
+				{Path: "from.connection.custom_url_parts", Help: "Percent-encode each field as a URL part before substituting it."},
 			},
 		},
 		{
@@ -6278,6 +6282,8 @@ func Kinds() []*apicli.Kind {
 				{Path: "custom.check.https_url", Help: "Make one HTTPS GET. Only a 2xx response passes."},
 				{Path: "custom.check.tcp.host"},
 				{Path: "custom.check.tcp.port"},
+				{Path: "custom.templates", Help: "Suggested environment names and their templates for new app mappings."},
+				{Path: "custom.url_part_templates", Help: "Names of templates that encode each field as a URL part."},
 			},
 		},
 		{

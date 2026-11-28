@@ -85,7 +85,9 @@ func (f *fullServer) addServerNamed(t *testing.T, name string, more func() []res
 	client := e.Client()
 	client.Adopted = &docker.Adopted{}
 	archive := &agentlogs.Archive{Dir: t.TempDir(), Client: client, Logger: slog.New(slog.DiscardHandler), Free: func(string) (uint64, error) { return 1 << 40, nil }}
-	runtime := &container.Docker{Client: client, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1, Logs: archive, Paths: &container.Paths{Client: client, DataDir: t.TempDir()}, Probe: f.probe, Devices: f.devices, Files: &container.Files{Client: client, Dir: t.TempDir()}}
+	secretFiles := container.NewSecretFiles(t.TempDir(), client)
+	t.Cleanup(func() { _ = os.RemoveAll(secretFiles.Dir) })
+	runtime := &container.Docker{SecretFiles: secretFiles, Client: client, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1, Logs: archive, Paths: &container.Paths{Client: client, DataDir: t.TempDir(), SecretFiles: secretFiles.Dir}, Probe: f.probe, Devices: f.devices, Files: &container.Files{Client: client, Dir: t.TempDir()}}
 	containers := container.Driver{Runtime: runtime}
 	helper := filepath.Join(t.TempDir(), "dockwell")
 	if err := os.WriteFile(helper, []byte("#!agent\n"), 0o600); err != nil {
@@ -115,10 +117,11 @@ func (f *fullServer) addServerNamed(t *testing.T, name string, more func() []res
 		prepare(e, archive)
 	}
 	s := &testServer{
-		id:      enroll.New(joined.Server.ID, joined.Server.Name, "https://"+f.agentAddr, key, joined.Cert, f.ident.CA().Certificate()),
-		drivers: resource.NewRegistry(drivers...),
-		logs:    &agentlogs.Reader{Client: client, Archive: archive, Logger: slog.New(slog.DiscardHandler)},
-		client:  client,
+		id:         enroll.New(joined.Server.ID, joined.Server.Name, "https://"+f.agentAddr, key, joined.Cert, f.ident.CA().Certificate()),
+		drivers:    resource.NewRegistry(drivers...),
+		logs:       &agentlogs.Reader{Client: client, Archive: archive, Logger: slog.New(slog.DiscardHandler)},
+		client:     client,
+		runControl: runtime, keeps: f.keepDockerDesired,
 		backups: backups,
 		builds:  builder,
 		userDir: users.Dir,

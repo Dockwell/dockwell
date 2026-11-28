@@ -3928,6 +3928,9 @@ msgstr "一同运行的应用"
 msgid "Runtime"
 msgstr "运行时"
 
+msgid "Secret file from a connection"
+msgstr "连接提供的机密文件"
+
 msgid "See its logs"
 msgstr "查看日志"
 
@@ -12854,6 +12857,12 @@ msgstr "关联"
 msgid "mounted at"
 msgstr "挂载位置"
 
+msgid "mounts {field} read-only"
+msgstr "将 {field} 挂载为只读"
+
+msgid "mounts {field} read-only and sets {env} to its path"
+msgstr "将 {field} 挂载为只读，并将其路径写入 {env}"
+
 msgid "names values in"
 msgstr "引用值的字段"
 
@@ -12900,6 +12909,9 @@ msgstr "从 {where} 读取"
 
 msgid "reads {field}"
 msgstr "读取 {field}"
+
+msgid "reads {field} with URL part encoding"
+msgstr "读取 {field} 并进行 URL 片段编码"
 
 msgid "reads {what}"
 msgstr "读取{what}"
@@ -13051,6 +13063,9 @@ msgstr "{label}，存储桶根目录"
 msgid "{label}, under {prefix}"
 msgstr "{label}，{prefix} 下"
 
+msgid "{name} file"
+msgstr "{name} 文件"
+
 msgid "{name} secret"
 msgstr "{name} 密钥"
 
@@ -13083,6 +13098,9 @@ msgstr "{target},最多 {size}"
 
 msgid "{what} from {where}"
 msgstr "来自 {where} 的{what}"
+
+msgid "{what} from {where} with URL part encoding"
+msgstr "从 {where} 读取 {what} 并进行 URL 片段编码"
 
 msgid "1Panel still manages {container}"
 msgstr "1Panel 仍在管理 {container}"
@@ -14920,14 +14938,53 @@ msgstr "连接"
 msgid "Dockwell can't read its connections"
 msgstr "Dockwell 无法读取其连接"
 
+msgid "Enter an absolute path such as /run/secrets/key."
+msgstr "请输入绝对路径，例如 /run/secrets/key。"
+
+msgid "Enter an environment name such as APP_KEY."
+msgstr "请输入环境变量名，例如 APP_KEY。"
+
 msgid "Loading connections"
 msgstr "正在加载连接"
+
+msgid "Mounted read-only."
+msgstr "以只读方式挂载。"
 
 msgid "No Custom connections available"
 msgstr "没有可用的自定义连接"
 
-msgid "Use a different name for each environment variable"
-msgstr "请为每个环境变量使用不同的名称"
+msgid "No file uploaded"
+msgstr "尚未上传文件"
+
+msgid "No file uploaded. An install admin can upload it."
+msgstr "尚未上传文件。安装管理员可以上传。"
+
+msgid "Secret files"
+msgstr "机密文件"
+
+msgid "This name is in use. Choose another."
+msgstr "此名称已被使用。请选择其他名称。"
+
+msgid "This path overlaps another mount. Choose a separate path."
+msgstr "此路径与另一个挂载点重叠。请选择独立的路径。"
+
+msgid "Upload"
+msgstr "上传"
+
+msgid "Upload a secret file"
+msgstr "上传机密文件"
+
+#. placeholder {0}: field.name
+msgid "Upload {0}"
+msgstr "上传 {0}"
+
+#. placeholder {0}: field.name
+msgid "{0} mount path"
+msgstr "{0} 挂载路径"
+
+#. placeholder {0}: field.name
+msgid "{0} path variable"
+msgstr "{0} 路径变量"
 
 msgid "A bucket's keys, pasted once."
 msgstr "存储桶的密钥，粘贴一次即可。"
@@ -15054,6 +15111,12 @@ msgstr "所有项目"
 
 msgid "Fields"
 msgstr "字段"
+
+msgid "File is set"
+msgstr "已上传文件"
+
+msgid "File is unset"
+msgstr "尚未上传文件"
 
 msgid "HTTPS GET"
 msgstr "HTTPS GET"
@@ -15411,6 +15474,12 @@ msgstr "添加字段"
 msgid "Allow multiple apps"
 msgstr "允许多个应用使用"
 
+msgid "Choose a nonempty file up to 64 KiB."
+msgstr "请选择不超过 64 KiB 的非空文件。"
+
+msgid "Clear file"
+msgstr "清除文件"
+
 msgid "Clear secret"
 msgstr "清除密钥"
 
@@ -15430,6 +15499,10 @@ msgid "Field type"
 msgstr "字段类型"
 
 #. placeholder {0}: i + 1
+msgid "Field {0} file"
+msgstr "字段 {0} 的文件"
+
+#. placeholder {0}: i + 1
 msgid "Field {0} name"
 msgstr "字段 {0} 的名称"
 
@@ -15441,11 +15514,20 @@ msgstr "字段 {0} 的类型"
 msgid "Field {0} value"
 msgstr "字段 {0} 的值"
 
+msgid "File"
+msgstr "文件"
+
+msgid "File is set. Upload up to 64 KiB to replace it."
+msgstr "已上传文件。可上传不超过 64 KiB 的文件来替换它。"
+
 msgid "HTTPS URL"
 msgstr "HTTPS URL"
 
 msgid "Initials"
 msgstr "简称"
+
+msgid "Keep file"
+msgstr "保留文件"
 
 msgid "Keep secret"
 msgstr "保留密钥"
@@ -15472,6 +15554,13 @@ msgstr "类似 SMTP 的服务"
 msgid "Selected projects"
 msgstr "选定的项目"
 
+#. placeholder {0}: f.file.name
+msgid "Selected {0}. Up to 64 KiB."
+msgstr "已选择 {0}。最大 64 KiB。"
+
+msgid "Service account file"
+msgstr "服务账号文件"
+
 msgid "Start with"
 msgstr "起始模板"
 
@@ -15484,8 +15573,57 @@ msgstr "TCP 端口"
 msgid "Text"
 msgstr "文本"
 
+msgid "The selected file couldn’t be read. Choose it again."
+msgstr "无法读取所选文件。请重新选择。"
+
+msgid "Up to 64 KiB."
+msgstr "最大 64 KiB。"
+
+msgid "Upload the file again to save it under its new name. Up to 64 KiB."
+msgstr "请重新上传文件以新名称保存。最大 64 KiB。"
+
 msgid "Who may use it"
 msgstr "可使用的项目"
+
+msgid "Add template"
+msgstr "添加模板"
+
+msgid "Literal text is visible to every project that can link."
+msgstr "所有可使用此连接的项目都能看到模板中的字面文本。"
+
+#. placeholder {0}: index + 1
+msgid "Remove template {0}"
+msgstr "移除模板 {0}"
+
+msgid "Template preview"
+msgstr "模板预览"
+
+#. placeholder {0}: index + 1
+msgid "Template {0}"
+msgstr "模板 {0}"
+
+#. placeholder {0}: index + 1
+msgid "Template {0} encoding"
+msgstr "模板 {0} 的编码"
+
+#. placeholder {0}: index + 1
+msgid "Template {0} environment name"
+msgstr "模板 {0} 的环境变量名"
+
+msgid "Templates"
+msgstr "模板"
+
+msgid "This template could be too large. Use fewer fields or save a template on the connection."
+msgstr "此模板可能过长。请减少字段，或在连接中保存模板。"
+
+msgid "URL part"
+msgstr "URL 片段"
+
+msgid "Use existing fields and pair the braces."
+msgstr "请使用已有的字段，并确保大括号成对出现。"
+
+msgid "Use {fieldExample} for a field and double braces for literal braces."
+msgstr "用 {fieldExample} 引用字段，用双写的大括号表示大括号本身。"
 
 msgid "Fails from {server}"
 msgstr "从 {server} 检查失败"
@@ -17610,9 +17748,6 @@ msgstr "显示所有项目"
 msgid "Some Engine observations are unavailable"
 msgstr "部分 Docker 引擎状态无法读取"
 
-msgid "Templates"
-msgstr "模板"
-
 msgid "Upload a file"
 msgstr "上传文件"
 
@@ -19436,9 +19571,6 @@ msgstr "解压"
 msgid "Extract {0}"
 msgstr "解压 {0}"
 
-msgid "File"
-msgstr "文件"
-
 msgid "Full window"
 msgstr "全窗口"
 
@@ -19928,9 +20060,6 @@ msgstr "取消固定文件夹"
 #. placeholder {0}: place.label
 msgid "Unpin {0}"
 msgstr "取消固定 {0}"
-
-msgid "Upload"
-msgstr "上传"
 
 msgid "Websites"
 msgstr "网站"

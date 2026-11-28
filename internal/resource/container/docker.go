@@ -86,6 +86,10 @@ type Docker struct {
 	// Files keeps the files containers mount, which Dockwell writes (ADR 0085). Nil
 	// writes none, and a container that mounts one can't be made.
 	Files *Files
+	// SecretFiles keeps read-only secret mounts in the agent data directory.
+	SecretFiles *Files
+	// SecretFileValues opens the sealed desired record, by exact pinned use.
+	SecretFileValues func(resource.Ref) (map[resource.Use]string, error)
 	// Paths finds what no container may mount on this server, and follows
 	// symlinks there. Nil checks only what Validate does.
 	Paths *Paths
@@ -1376,7 +1380,7 @@ func (d *Docker) StartAt(ctx context.Context, t Target) error {
 		if state == paused && c.State.Paused {
 			return nil
 		}
-		if err := d.Client.StartContainer(ctx, c.ID); err != nil {
+		if err := d.StartMountedContainer(ctx, c); err != nil {
 			return hideIn(err, valuesInContainer(c))
 		}
 		if state == paused {
@@ -1541,6 +1545,7 @@ func (d *Docker) projectedAsIs(ctx context.Context, t Target, c *docker.Containe
 	}
 	out := Project(c, defaults, t)
 	d.readFiles(out)
+	d.readSecretFiles(out, c.Config.Labels, t)
 	return out, nil
 }
 
@@ -2177,7 +2182,17 @@ func (d *Docker) discard(ctx context.Context, id, name string) {
 	if ctx.Err() != nil {
 		return // left behind: the next step to this service decides what becomes of it
 	}
-	if err := d.Client.RemoveContainer(ctx, id, true); err != nil && !docker.IsNotFound(err) {
+	var err error
+	var c *docker.Container
+	if d.SecretFiles != nil {
+		c, _ = d.Client.InspectContainer(ctx, id)
+	}
+	if c != nil {
+		err = d.removeMountedContainer(ctx, c)
+	} else {
+		err = d.Client.RemoveContainer(ctx, id, true)
+	}
+	if err != nil && !docker.IsNotFound(err) {
 		d.logger().Warn("can't remove a container made for a change that failed, so it is left on the server. Remove it with docker rm -f",
 			slog.String("container", name), slog.String("id", id[:min(12, len(id))]), slog.String("error", err.Error()))
 		return
@@ -2278,7 +2293,7 @@ func (d *Docker) Remove(ctx context.Context, t Target) error {
 			return err
 		}
 		d.finishKeepingLogs(ctx, keep, i.Container)
-		if err := d.Client.RemoveContainer(ctx, i.ID, true); err != nil && !docker.IsNotFound(err) {
+		if err := d.removeMountedContainer(ctx, i.Container); err != nil {
 			return err
 		}
 		d.forgetRun(i.ID)

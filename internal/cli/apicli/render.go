@@ -1574,8 +1574,18 @@ func setsRows(tw io.Writer, r *dockwellv1.PlannedResource, changes []*dockwellv1
 		return " from " + s.GetConnectionLabel()
 	}
 	reads := func(set *resourcev1.LinkSet, s *dockwellv1.LinkStorage) string {
-		if set.GetCustomField() != "" {
-			return "reads " + set.GetCustomField()
+		if set.GetCustomFilePath() != "" {
+			words := "mounts " + set.GetCustomField() + " read-only"
+			if env := set.GetCustomFileEnv(); env != "" {
+				words += " and sets " + env + " to its path"
+			}
+			return words
+		}
+		if source := cmp.Or(set.GetCustomTemplate(), set.GetCustomField()); source != "" {
+			if set.GetCustomUrlParts() {
+				return "reads " + source + " with URL part encoding"
+			}
+			return "reads " + source
 		}
 		if set.GetPart() == resourcev1.LinkPart_LINK_PART_UNSPECIFIED {
 			return "reads" + from(s)
@@ -1586,13 +1596,15 @@ func setsRows(tw io.Writer, r *dockwellv1.PlannedResource, changes []*dockwellv1
 		was, now := p.was, p.now
 		switch {
 		case was == nil:
-			row(tw, indent+"+ "+cmp.Or(now.GetCustomEnv(), now.GetName()), reads(now, r.GetStorage()))
+			row(tw, indent+"+ "+cmp.Or(now.GetCustomFilePath(), now.GetCustomEnv(), now.GetName()), reads(now, r.GetStorage()))
 		case now == nil:
-			row(tw, indent+"- "+cmp.Or(was.GetCustomEnv(), was.GetName()), reads(was, r.GetStorageBefore()))
+			row(tw, indent+"- "+cmp.Or(was.GetCustomFilePath(), was.GetCustomEnv(), was.GetName()), reads(was, r.GetStorageBefore()))
 		case was.GetName() != now.GetName():
 			row(tw, indent+"~ "+now.GetName(), reads(now, r.GetStorage())+", in place of "+was.GetName())
-		case was.GetCustomField() != now.GetCustomField():
-			row(tw, indent+"~ "+now.GetCustomEnv(), reads(now, r.GetStorage())+", in place of "+was.GetCustomField())
+		case was.GetCustomFileEnv() != now.GetCustomFileEnv():
+			row(tw, indent+"~ "+now.GetCustomFilePath(), reads(now, r.GetStorage()))
+		case was.GetCustomField() != now.GetCustomField() || was.GetCustomTemplate() != now.GetCustomTemplate() || was.GetCustomUrlParts() != now.GetCustomUrlParts():
+			row(tw, indent+"~ "+cmp.Or(now.GetCustomFilePath(), now.GetCustomEnv()), reads(now, r.GetStorage())+", in place of "+cmp.Or(was.GetCustomTemplate(), was.GetCustomField()))
 		case was.GetPart() != now.GetPart():
 			// A part change reads as one (the slice 3 review, L1).
 			row(tw, indent+"~ "+now.GetName(), reads(now, r.GetStorage())+", in place of "+partWord(was.GetPart().String()))
@@ -1682,20 +1694,24 @@ func readsRow(tw io.Writer, r *dockwellv1.PlannedResource, changes []*dockwellv1
 		if other != nil {
 			them = other
 		}
-		return cmp.Or(c.GetCustomField(), partWord(c.GetPart().String())) + " from " + connectionName(c, them)
+		read := cmp.Or(c.GetCustomTemplate(), c.GetCustomField(), partWord(c.GetPart().String())) + " from " + connectionName(c, them)
+		if c.GetCustomUrlParts() {
+			read += " with URL part encoding"
+		}
+		return read
 	}
 	switch {
 	case before == nil:
 		row(tw, indent+"+ reads", words(after, nil))
 	case after == nil:
 		row(tw, indent+"- reads", words(before, nil))
-	case before.GetConnection() != after.GetConnection() || before.GetPart() != after.GetPart() || before.GetCustomField() != after.GetCustomField() || before.GetLink() != after.GetLink():
+	case before.GetConnection() != after.GetConnection() || before.GetPart() != after.GetPart() || before.GetCustomField() != after.GetCustomField() || before.GetCustomTemplate() != after.GetCustomTemplate() || before.GetCustomUrlParts() != after.GetCustomUrlParts() || before.GetLink() != after.GetLink():
 		// Say what differs: the part, the connection, or both (the slice 3 review, L1).
 		was := connectionName(before, named(after))
 		switch {
 		case before.GetConnection() == after.GetConnection():
-			was = cmp.Or(before.GetCustomField(), partWord(before.GetPart().String()))
-		case before.GetPart() != after.GetPart() || before.GetCustomField() != after.GetCustomField():
+			was = cmp.Or(before.GetCustomTemplate(), before.GetCustomField(), partWord(before.GetPart().String()))
+		case before.GetPart() != after.GetPart() || before.GetCustomField() != after.GetCustomField() || before.GetCustomTemplate() != after.GetCustomTemplate() || before.GetCustomUrlParts() != after.GetCustomUrlParts():
 			was = words(before, after)
 		}
 		row(tw, indent+"~ reads", words(after, before)+", in place of "+was)
