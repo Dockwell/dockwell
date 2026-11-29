@@ -155,3 +155,33 @@ func TestAnEditReplacedAtCloudflareIsSaid(t *testing.T) {
 		t.Errorf("the finding: %+v", f)
 	}
 }
+
+func TestReplicaAlertsIdentifyTheDiskAndPendingFence(t *testing.T) {
+	held := int64(100 << 20)
+	replicas := []ReplicaReading{
+		{DatabaseID: "svc_db", ReplicaID: "dbr_slot", ServerID: "srv_replica", Database: "db", Primary: "primary example", Replica: "replica example", State: "broken", WalLimitMiB: 128, RetainedWAL: &held},
+		{DatabaseID: "svc_db", ReplicaID: "dbr_retired", ServerID: "srv_old", Database: "db", Replica: "old example", State: "fence_pending"},
+	}
+	rule := rule{spec: &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_REPLICA}}
+	read := func() []finding {
+		t.Helper()
+		s := &signals{e: &Evaluator{Replicas: func(context.Context) ([]ReplicaReading, error) { return replicas, nil }}}
+		found, err := s.databaseReplicas(t.Context(), rule)
+		if err != nil || len(found) != 2 {
+			t.Fatalf("replica findings = %v, %v", found, err)
+		}
+		return found
+	}
+	found := read()
+	if f := found[0]; f.verdict != holds || f.facts.Variant != "slot_wal" || !strings.Contains(f.title, "primary example's WAL disk") ||
+		!strings.Contains(f.title, "replica example") || !strings.Contains(f.detail, "Remove the replica") {
+		t.Errorf("high retained WAL alert = %+v", f)
+	}
+	if f := found[1]; f.verdict != holds || f.title != "Old primary on old example not fenced yet" {
+		t.Errorf("pending fence alert = %+v", f)
+	}
+	replicas[1].State = "retired"
+	if f := read()[1]; f.verdict != fine {
+		t.Errorf("completed fence did not resolve the alert: %+v", f)
+	}
+}

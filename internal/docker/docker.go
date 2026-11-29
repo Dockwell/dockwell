@@ -47,6 +47,10 @@ type Client struct {
 	// are now. Nil has none, and takes none on. Set it before the first call.
 	Adopted *Adopted
 
+	// Guards hold local runtime intent stable through each Docker mutation.
+	GuardCreate func(*CreateRequest) (func(), error)
+	GuardStart  func(context.Context, string) (func(), error)
+
 	socket string
 	http   *http.Client
 

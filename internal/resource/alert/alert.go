@@ -106,6 +106,13 @@ func (Rule) Validate(spec proto.Message) error {
 		if r.GetThreshold() > 90 {
 			return errors.New("a rule's threshold for a certificate is in days, from 1 to 90, as a certificate from Let's Encrypt lasts 90")
 		}
+	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
+		if r.GetThreshold() == 0 {
+			r.Threshold = 30
+		}
+		if r.GetThreshold() > 3600 {
+			return errors.New("a replica lag threshold is at most 3600 seconds")
+		}
 	case resourcev1.AlertRule_CONDITION_UPDATE_AVAILABLE:
 		if r.GetThreshold() != 0 && r.GetThreshold() != MajorsOnly {
 			return fmt.Errorf("a rule's threshold for an update is %d, for majors alone, or 0, for any", MajorsOnly)
@@ -260,6 +267,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "a catalog that can't follow its branch"
 	case resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED:
 		return "a domain gone from Cloudflare"
+	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
+		return "a standby that stops or lags"
 	default:
 		return "that condition"
 	}
@@ -301,6 +310,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "Catalog stuck"
 	case resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED:
 		return "Domain unpublished"
+	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
+		return "Database replica unhealthy"
 	default:
 		return "Unknown condition"
 	}
@@ -343,6 +354,8 @@ func Expression(r *resourcev1.AlertRule) string {
 		return "catalog.source.commit != branch"
 	case resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED:
 		return "cloudflare.published != written"
+	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
+		return fmt.Sprintf("replica.stopped or replica.lag_seconds > %d", r.GetThreshold())
 	default:
 		return ""
 	}
@@ -379,6 +392,7 @@ func Defaults() []Default {
 		// Off until a person turns it on: an update is news, not trouble (ADR 0079).
 		{"update-available", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_UPDATE_AVAILABLE, Severity: warning, Disabled: true}},
 		{"catalog-source-stuck", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_CATALOG_SOURCE_STUCK, Duration: "1h", Severity: warning, Repeat: "24h"}},
+		{"database-replica", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_REPLICA, Threshold: 30, Duration: "2m", Severity: warning, Repeat: "4h"}},
 		{"domain-unpublished", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED, Severity: warning, Repeat: "24h"}},
 	}
 	return slices.Clip(rules)

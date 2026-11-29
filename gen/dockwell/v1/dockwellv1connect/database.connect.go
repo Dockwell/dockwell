@@ -41,6 +41,18 @@ const (
 	// DatabaseServiceGetDatabaseProcedure is the fully-qualified name of the DatabaseService's
 	// GetDatabase RPC.
 	DatabaseServiceGetDatabaseProcedure = "/dockwell.v1.DatabaseService/GetDatabase"
+	// DatabaseServiceAddDatabaseReplicaProcedure is the fully-qualified name of the DatabaseService's
+	// AddDatabaseReplica RPC.
+	DatabaseServiceAddDatabaseReplicaProcedure = "/dockwell.v1.DatabaseService/AddDatabaseReplica"
+	// DatabaseServiceListDatabaseReplicasProcedure is the fully-qualified name of the DatabaseService's
+	// ListDatabaseReplicas RPC.
+	DatabaseServiceListDatabaseReplicasProcedure = "/dockwell.v1.DatabaseService/ListDatabaseReplicas"
+	// DatabaseServicePromoteDatabaseReplicaProcedure is the fully-qualified name of the
+	// DatabaseService's PromoteDatabaseReplica RPC.
+	DatabaseServicePromoteDatabaseReplicaProcedure = "/dockwell.v1.DatabaseService/PromoteDatabaseReplica"
+	// DatabaseServiceRemoveDatabaseReplicaProcedure is the fully-qualified name of the
+	// DatabaseService's RemoveDatabaseReplica RPC.
+	DatabaseServiceRemoveDatabaseReplicaProcedure = "/dockwell.v1.DatabaseService/RemoveDatabaseReplica"
 	// DatabaseServiceCreateDatabaseUserProcedure is the fully-qualified name of the DatabaseService's
 	// CreateDatabaseUser RPC.
 	DatabaseServiceCreateDatabaseUserProcedure = "/dockwell.v1.DatabaseService/CreateDatabaseUser"
@@ -88,6 +100,14 @@ type DatabaseServiceClient interface {
 	// GetDatabase returns one database, by its service's ID or its name, with what
 	// it holds: the databases inside it, and who can sign in to it.
 	GetDatabase(context.Context, *connect.Request[v1.GetDatabaseRequest]) (*connect.Response[v1.GetDatabaseResponse], error)
+	// AddDatabaseReplica plans a change to a PostgreSQL standby placement.
+	AddDatabaseReplica(context.Context, *connect.Request[v1.AddDatabaseReplicaRequest]) (*connect.Response[v1.AddDatabaseReplicaResponse], error)
+	// ListDatabaseReplicas reads PostgreSQL standby placements and their current status.
+	ListDatabaseReplicas(context.Context, *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error)
+	// PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
+	PromoteDatabaseReplica(context.Context, *connect.Request[v1.PromoteDatabaseReplicaRequest]) (*connect.Response[v1.PromoteDatabaseReplicaResponse], error)
+	// RemoveDatabaseReplica plans a change to a PostgreSQL standby placement.
+	RemoveDatabaseReplica(context.Context, *connect.Request[v1.RemoveDatabaseReplicaRequest]) (*connect.Response[v1.RemoveDatabaseReplicaResponse], error)
 	// CreateDatabaseUser plans a database inside a database server, with a user who
 	// owns it, and a password for them that the control plane generates and keeps as a
 	// secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -190,6 +210,31 @@ func NewDatabaseServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		addDatabaseReplica: connect.NewClient[v1.AddDatabaseReplicaRequest, v1.AddDatabaseReplicaResponse](
+			httpClient,
+			baseURL+DatabaseServiceAddDatabaseReplicaProcedure,
+			connect.WithSchema(databaseServiceMethods.ByName("AddDatabaseReplica")),
+			connect.WithClientOptions(opts...),
+		),
+		listDatabaseReplicas: connect.NewClient[v1.ListDatabaseReplicasRequest, v1.ListDatabaseReplicasResponse](
+			httpClient,
+			baseURL+DatabaseServiceListDatabaseReplicasProcedure,
+			connect.WithSchema(databaseServiceMethods.ByName("ListDatabaseReplicas")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		promoteDatabaseReplica: connect.NewClient[v1.PromoteDatabaseReplicaRequest, v1.PromoteDatabaseReplicaResponse](
+			httpClient,
+			baseURL+DatabaseServicePromoteDatabaseReplicaProcedure,
+			connect.WithSchema(databaseServiceMethods.ByName("PromoteDatabaseReplica")),
+			connect.WithClientOptions(opts...),
+		),
+		removeDatabaseReplica: connect.NewClient[v1.RemoveDatabaseReplicaRequest, v1.RemoveDatabaseReplicaResponse](
+			httpClient,
+			baseURL+DatabaseServiceRemoveDatabaseReplicaProcedure,
+			connect.WithSchema(databaseServiceMethods.ByName("RemoveDatabaseReplica")),
+			connect.WithClientOptions(opts...),
+		),
 		createDatabaseUser: connect.NewClient[v1.CreateDatabaseUserRequest, v1.CreateDatabaseUserResponse](
 			httpClient,
 			baseURL+DatabaseServiceCreateDatabaseUserProcedure,
@@ -270,6 +315,10 @@ func NewDatabaseServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 type databaseServiceClient struct {
 	listDatabases             *connect.Client[v1.ListDatabasesRequest, v1.ListDatabasesResponse]
 	getDatabase               *connect.Client[v1.GetDatabaseRequest, v1.GetDatabaseResponse]
+	addDatabaseReplica        *connect.Client[v1.AddDatabaseReplicaRequest, v1.AddDatabaseReplicaResponse]
+	listDatabaseReplicas      *connect.Client[v1.ListDatabaseReplicasRequest, v1.ListDatabaseReplicasResponse]
+	promoteDatabaseReplica    *connect.Client[v1.PromoteDatabaseReplicaRequest, v1.PromoteDatabaseReplicaResponse]
+	removeDatabaseReplica     *connect.Client[v1.RemoveDatabaseReplicaRequest, v1.RemoveDatabaseReplicaResponse]
 	createDatabaseUser        *connect.Client[v1.CreateDatabaseUserRequest, v1.CreateDatabaseUserResponse]
 	changeDatabasePassword    *connect.Client[v1.ChangeDatabasePasswordRequest, v1.ChangeDatabasePasswordResponse]
 	boundClickHouseLogs       *connect.Client[v1.BoundClickHouseLogsRequest, v1.BoundClickHouseLogsResponse]
@@ -292,6 +341,26 @@ func (c *databaseServiceClient) ListDatabases(ctx context.Context, req *connect.
 // GetDatabase calls dockwell.v1.DatabaseService.GetDatabase.
 func (c *databaseServiceClient) GetDatabase(ctx context.Context, req *connect.Request[v1.GetDatabaseRequest]) (*connect.Response[v1.GetDatabaseResponse], error) {
 	return c.getDatabase.CallUnary(ctx, req)
+}
+
+// AddDatabaseReplica calls dockwell.v1.DatabaseService.AddDatabaseReplica.
+func (c *databaseServiceClient) AddDatabaseReplica(ctx context.Context, req *connect.Request[v1.AddDatabaseReplicaRequest]) (*connect.Response[v1.AddDatabaseReplicaResponse], error) {
+	return c.addDatabaseReplica.CallUnary(ctx, req)
+}
+
+// ListDatabaseReplicas calls dockwell.v1.DatabaseService.ListDatabaseReplicas.
+func (c *databaseServiceClient) ListDatabaseReplicas(ctx context.Context, req *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error) {
+	return c.listDatabaseReplicas.CallUnary(ctx, req)
+}
+
+// PromoteDatabaseReplica calls dockwell.v1.DatabaseService.PromoteDatabaseReplica.
+func (c *databaseServiceClient) PromoteDatabaseReplica(ctx context.Context, req *connect.Request[v1.PromoteDatabaseReplicaRequest]) (*connect.Response[v1.PromoteDatabaseReplicaResponse], error) {
+	return c.promoteDatabaseReplica.CallUnary(ctx, req)
+}
+
+// RemoveDatabaseReplica calls dockwell.v1.DatabaseService.RemoveDatabaseReplica.
+func (c *databaseServiceClient) RemoveDatabaseReplica(ctx context.Context, req *connect.Request[v1.RemoveDatabaseReplicaRequest]) (*connect.Response[v1.RemoveDatabaseReplicaResponse], error) {
+	return c.removeDatabaseReplica.CallUnary(ctx, req)
 }
 
 // CreateDatabaseUser calls dockwell.v1.DatabaseService.CreateDatabaseUser.
@@ -363,6 +432,14 @@ type DatabaseServiceHandler interface {
 	// GetDatabase returns one database, by its service's ID or its name, with what
 	// it holds: the databases inside it, and who can sign in to it.
 	GetDatabase(context.Context, *connect.Request[v1.GetDatabaseRequest]) (*connect.Response[v1.GetDatabaseResponse], error)
+	// AddDatabaseReplica plans a change to a PostgreSQL standby placement.
+	AddDatabaseReplica(context.Context, *connect.Request[v1.AddDatabaseReplicaRequest]) (*connect.Response[v1.AddDatabaseReplicaResponse], error)
+	// ListDatabaseReplicas reads PostgreSQL standby placements and their current status.
+	ListDatabaseReplicas(context.Context, *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error)
+	// PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
+	PromoteDatabaseReplica(context.Context, *connect.Request[v1.PromoteDatabaseReplicaRequest]) (*connect.Response[v1.PromoteDatabaseReplicaResponse], error)
+	// RemoveDatabaseReplica plans a change to a PostgreSQL standby placement.
+	RemoveDatabaseReplica(context.Context, *connect.Request[v1.RemoveDatabaseReplicaRequest]) (*connect.Response[v1.RemoveDatabaseReplicaResponse], error)
 	// CreateDatabaseUser plans a database inside a database server, with a user who
 	// owns it, and a password for them that the control plane generates and keeps as a
 	// secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -461,6 +538,31 @@ func NewDatabaseServiceHandler(svc DatabaseServiceHandler, opts ...connect.Handl
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	databaseServiceAddDatabaseReplicaHandler := connect.NewUnaryHandler(
+		DatabaseServiceAddDatabaseReplicaProcedure,
+		svc.AddDatabaseReplica,
+		connect.WithSchema(databaseServiceMethods.ByName("AddDatabaseReplica")),
+		connect.WithHandlerOptions(opts...),
+	)
+	databaseServiceListDatabaseReplicasHandler := connect.NewUnaryHandler(
+		DatabaseServiceListDatabaseReplicasProcedure,
+		svc.ListDatabaseReplicas,
+		connect.WithSchema(databaseServiceMethods.ByName("ListDatabaseReplicas")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	databaseServicePromoteDatabaseReplicaHandler := connect.NewUnaryHandler(
+		DatabaseServicePromoteDatabaseReplicaProcedure,
+		svc.PromoteDatabaseReplica,
+		connect.WithSchema(databaseServiceMethods.ByName("PromoteDatabaseReplica")),
+		connect.WithHandlerOptions(opts...),
+	)
+	databaseServiceRemoveDatabaseReplicaHandler := connect.NewUnaryHandler(
+		DatabaseServiceRemoveDatabaseReplicaProcedure,
+		svc.RemoveDatabaseReplica,
+		connect.WithSchema(databaseServiceMethods.ByName("RemoveDatabaseReplica")),
+		connect.WithHandlerOptions(opts...),
+	)
 	databaseServiceCreateDatabaseUserHandler := connect.NewUnaryHandler(
 		DatabaseServiceCreateDatabaseUserProcedure,
 		svc.CreateDatabaseUser,
@@ -540,6 +642,14 @@ func NewDatabaseServiceHandler(svc DatabaseServiceHandler, opts ...connect.Handl
 			databaseServiceListDatabasesHandler.ServeHTTP(w, r)
 		case DatabaseServiceGetDatabaseProcedure:
 			databaseServiceGetDatabaseHandler.ServeHTTP(w, r)
+		case DatabaseServiceAddDatabaseReplicaProcedure:
+			databaseServiceAddDatabaseReplicaHandler.ServeHTTP(w, r)
+		case DatabaseServiceListDatabaseReplicasProcedure:
+			databaseServiceListDatabaseReplicasHandler.ServeHTTP(w, r)
+		case DatabaseServicePromoteDatabaseReplicaProcedure:
+			databaseServicePromoteDatabaseReplicaHandler.ServeHTTP(w, r)
+		case DatabaseServiceRemoveDatabaseReplicaProcedure:
+			databaseServiceRemoveDatabaseReplicaHandler.ServeHTTP(w, r)
 		case DatabaseServiceCreateDatabaseUserProcedure:
 			databaseServiceCreateDatabaseUserHandler.ServeHTTP(w, r)
 		case DatabaseServiceChangeDatabasePasswordProcedure:
@@ -579,6 +689,22 @@ func (UnimplementedDatabaseServiceHandler) ListDatabases(context.Context, *conne
 
 func (UnimplementedDatabaseServiceHandler) GetDatabase(context.Context, *connect.Request[v1.GetDatabaseRequest]) (*connect.Response[v1.GetDatabaseResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.GetDatabase is not implemented"))
+}
+
+func (UnimplementedDatabaseServiceHandler) AddDatabaseReplica(context.Context, *connect.Request[v1.AddDatabaseReplicaRequest]) (*connect.Response[v1.AddDatabaseReplicaResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.AddDatabaseReplica is not implemented"))
+}
+
+func (UnimplementedDatabaseServiceHandler) ListDatabaseReplicas(context.Context, *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.ListDatabaseReplicas is not implemented"))
+}
+
+func (UnimplementedDatabaseServiceHandler) PromoteDatabaseReplica(context.Context, *connect.Request[v1.PromoteDatabaseReplicaRequest]) (*connect.Response[v1.PromoteDatabaseReplicaResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.PromoteDatabaseReplica is not implemented"))
+}
+
+func (UnimplementedDatabaseServiceHandler) RemoveDatabaseReplica(context.Context, *connect.Request[v1.RemoveDatabaseReplicaRequest]) (*connect.Response[v1.RemoveDatabaseReplicaResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.RemoveDatabaseReplica is not implemented"))
 }
 
 func (UnimplementedDatabaseServiceHandler) CreateDatabaseUser(context.Context, *connect.Request[v1.CreateDatabaseUserRequest]) (*connect.Response[v1.CreateDatabaseUserResponse], error) {

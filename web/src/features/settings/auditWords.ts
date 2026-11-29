@@ -31,6 +31,8 @@ export function useAuditWords(): (event: AuditEvent) => Said {
       // A change's events record its summary, as its author wrote it.
       const summary = event?.change?.summary || e.detail;
       switch (e.action) {
+        case "database_replica.plan":
+          return { title: t`Planned a PostgreSQL replica change` };
         case "change.planned":
           return { title: summary ? t`Planned ${summary}` : t`Planned a change` };
         case "change.applied":

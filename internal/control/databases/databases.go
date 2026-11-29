@@ -73,13 +73,17 @@ type Changes interface {
 
 // Handler implements DatabaseService.
 type Handler struct {
-	changes Changes
-	agents  *agentapi.Agents
-	backups Backups
-	db      *store.DB
-	keeper  Secrets
-	logger  *slog.Logger
-	now     func() time.Time
+	replicaEngine    replicaChangeEngine
+	replicaMesh      func(context.Context) (*dockwellv1.GetServerMeshResponse, error)
+	replicaRPC       func(context.Context, string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
+	replicaConnected func(string) bool
+	changes          Changes
+	agents           *agentapi.Agents
+	backups          Backups
+	db               *store.DB
+	keeper           Secrets
+	logger           *slog.Logger
+	now              func() time.Time
 
 	mu   sync.Mutex
 	kept map[string]keptReading

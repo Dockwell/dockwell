@@ -128,7 +128,21 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE {
 		h.read(ctx, []*placed{server})
 	}
-	plan, err := h.connectPlan(ctx, m, link, eng, c, app, server)
+	var replica *dockwellv1.DatabaseReplica
+	if m.GetReplicaServer() != "" {
+		if eng != catalogv1.Engine_ENGINE_POSTGRESQL || app.id != c.EnvironmentID {
+			return nil, invalidField("replica_server", errors.New("a read replica only serves PostgreSQL apps in its environment"))
+		}
+		row, err := h.findReplica(ctx, server, m.GetReplicaServer())
+		if err != nil {
+			return nil, err
+		}
+		replica = h.replicaStatus(ctx, app.id, row.spec)
+		if replica.GetState() != "streaming" || replica.GetHost() == "" {
+			return nil, replicaProblem("replica_not_streaming", "This replica is not streaming. Restore its private path or connect the app to the primary")
+		}
+	}
+	plan, err := h.connectPlan(ctx, m, link, eng, c, app, server, replica)
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
@@ -137,6 +151,12 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 		summary = fmt.Sprintf("Connect %s to %s, taking on %s on %s", m.GetApp(), c.Service, plan.user, plan.database)
 	}
 	var also changes.Also
+	if replica != nil {
+		also.Notes = append(also.Notes, revision.Note{
+			Reason: "postgres_replica_link", Ref: server.ref,
+			Message: fmt.Sprintf("%s reads from the PostgreSQL replica on %s. Writes fail while the app uses this connection", m.GetApp(), replica.GetServerName()),
+		})
+	}
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE && !dedicated {
 		also.Notes = []revision.Note{{
 			Reason: "clickhouse_admin_link", Ref: server.ref, Names: []string{m.GetApp(), plan.user},
@@ -246,7 +266,7 @@ type connected struct {
 // on the server, the user's password and the user; in the app's environment, the
 // link, the names it sets, and where the server is in another environment, the link
 // network it joins in place, which the app's services that read the names join.
-func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabaseRequest, link string, eng catalogv1.Engine, c catalog.Candidate, app *appEnv, server *placed) (*connected, error) {
+func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabaseRequest, link string, eng catalogv1.Engine, c catalog.Candidate, app *appEnv, server *placed, replica *dockwellv1.DatabaseReplica) (*connected, error) {
 	across := c.EnvironmentID != app.id
 	clickHouse := eng == catalogv1.Engine_ENGINE_CLICKHOUSE
 	dedicated := m.GetDedicatedUser()
@@ -468,6 +488,9 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 			}
 		}
 		w := catalog.Way{Need: need, Engine: eng, Version: c.Version, Existing: &c, Database: out.database, User: out.user, Password: secret, Alias: alias}
+		if replica != nil {
+			w.Alias, w.Port = replica.GetHost(), replica.GetPort()
+		}
 		if clickHouse {
 			w.Port, w.NativePort = server.db.GetHttpPort(), server.db.GetPort()
 		}
@@ -477,6 +500,7 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 			return invalidField("sets", err)
 		}
 		got.Link.Service = c.Service
+		got.Link.ReplicaServer = replica.GetServerId()
 		got.Link.DedicatedUser = dedicated
 		if across {
 			got.Link.MeetsEnvironment = c.EnvironmentID

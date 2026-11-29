@@ -1,0 +1,34 @@
+# 0119. PostgreSQL read replicas
+
+- Status: Proposed
+- Date: 2026-11-28
+
+## Decision
+
+A PostgreSQL primary stays a stateful service pinned to one server. An administrator can place a physical read replica on another server in the same environment with a working [private network](0117-a-private-network-between-servers.md). It has a separate volume and uses the primary's pinned PostgreSQL image and major version. Placement is explicit. The stateless scheduler has no role in placing or failing over a database.
+
+The replica is a revisioned `database.replica` resource. The add plan names both servers, the replication login and slot, and the base backup. The plan also shows the primary's cluster-wide slot retention limit. Dockwell uses a tenth of free space on the filesystem containing pg_wal, up to 2 GiB, and requires enough room for a default of at least 64 MiB. An existing tighter positive limit stays in force. PostgreSQL enforces the limit at checkpoints and may invalidate a slot that falls behind. Such a standby needs a new base backup. During apply, the target starts a temporary waiting process in the standby container and reserves a private container address on the environment bridge. The primary creates one physical WAL slot and one SCRAM replication login for the standby. The primary puts the standby's exact address ahead of any generic HBA rules and rejects other addresses for that login. The target uses `pg_basebackup` with that slot, prepares a recovery configuration, and starts PostgreSQL. The control plane waits until the standby starts streaming. Streaming goes directly over the mesh and continues while the control plane is away.
+
+The revision store seals the replication password. Agents receive it over their authenticated control connections and pass it to PostgreSQL tooling on stdin. The target puts the passfile in its own volume, readable by PostgreSQL. The database's normal connection details reuse the existing sealed application or administrator credential. The connection target picker exposes the standby's read-only URL. An app in the same environment can select a streaming replica for its reads.
+
+The database page shows the replica server, state, and replay lag. Bytes behind and replay delay come from the primary's PostgreSQL WAL sender when both ends answer. The standby also reports its last received WAL position and last replayed write. Unknown samples stay unknown. The standard alert evaluator checks stopped or broken standbys, replay delay over the rule threshold, and slots nearing or exceeding the WAL limit on the primary's disk. The alert names the primary and replica and points to replica removal. The default is 30 seconds of lag or lost streaming, held for two minutes. [Backups](0033-backups-of-volumes-and-databases.md) keep running on the primary. Replicas follow the current timeline. Backups keep earlier data.
+
+Removal is a destructive plan. It drops the primary's physical slot and login first, removes its HBA entries, and then stops the standby and deletes its volume. An offline standby cannot hold up slot removal. Its cleanup retries through a durable job if its agent can return. Failed adds release their slots and enqueue cleanup for any unavailable agent. Removing a server from the fleet drops its standby slots on the primary if reachable, or queues that cleanup for the primary's return. A replica still used by an app must be unlinked before ordinary removal.
+
+## Manual promotion
+
+The promotion plan names the standby, both volumes, the managed accounts carried forward, and the app endpoints and restarts it can place on the new primary. Apply requires an administrator's passkey bound to the reviewed fingerprint. For a reachable primary, the review shows the lag from the active WAL sender. At apply the old agent blocks new network application sessions, ends clients, flushes WAL using a segment switch, and waits up to 25 seconds for the standby to replay through the final position. It then writes a durable fence, disables Docker automatic restarts, and verifies that the old instance stopped before the target promotes. Its volume stays available as retained data. Dockwell's create, start, restart and desired-state recovery paths consult the local fence. The agent records the database identity and promotion generation. Its container and volume guards keep the retired data fenced, including after a failback to that server. A freshly seeded volume can take over the database identity and clears the target agent's earlier generation receipts.
+
+If the control connection to the old primary is down, the plan explains that it cannot verify fencing and that writes missing from the replica can be lost. The standby must still answer local PostgreSQL queries in recovery. The review gives the last received WAL position and last replayed write. If either is unknown or the last replay is over five minutes old, applying also requires typing the fingerprint's first eight characters. A change in primary reachability before commit requires a new review. A durable job sends the demotion and retries until the old agent confirms the fence. Until then, the Replicas page and alerts flag the old primary, and linked app restarts on its server wait for the fence. Until it learns the fence, it may still accept writes if the network partition left its data plane up. The passkey authorizes that risk. The agent can fence an instance replaced during the partition when it still mounts the old reviewed data volume.
+
+Promotion makes a new PostgreSQL timeline. The target retains the standby volume, exact private address, and database service identity. Backup schedules move to the target volume. The plan updates same-environment app endpoints where they can be verified. Additional standbys must be detached and reseeded for the new timeline. Promotion uses the ordinary managed service after the transition, so normal backup and management paths operate on it. An irreversible promotion cannot be undone automatically.
+
+## Boundaries
+
+- PostgreSQL 14 to 18 with pinned official images. Promotion currently expects one managed data mount at the official image path, implicit environment networking, and no published PostgreSQL port. Add checks the same layout. Extension background workers that can write outside client sessions, such as pg_cron jobs, must be disabled and drained before promotion.
+- Cross-environment links need a reviewed mesh path and remain outside this promotion flow. Automatic failover needs a separate quorum and fencing decision.
+- MySQL, MariaDB, Redis and Valkey replicas are later slices.
+
+## Numbers
+
+ADR 0119. Migration 0067 is released. Replica topology and fencing intent use the existing sealed revision store, and the agent keeps local fence markers. Agent fields 550 to 559 and public extension fields 430 to 439 are reserved. Standalone messages number their own fields from 1.

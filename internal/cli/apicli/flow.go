@@ -459,7 +459,13 @@ func empty(p *dockwellv1.Plan) bool {
 // that is destructive, gives a container more of its server, or changes who
 // reaches a server.
 func needsPerson(p *dockwellv1.Plan) bool {
-	return p.GetDestructive() || p.GetHostAccess() || touchesAccess(p)
+	return p.GetDestructive() || p.GetHostAccess() || touchesAccess(p) || promotesPostgres(p)
+}
+
+func promotesPostgres(p *dockwellv1.Plan) bool {
+	return slices.ContainsFunc(p.GetNotes(), func(n *dockwellv1.PlanNote) bool {
+		return n.GetReason() == "postgres_replica_promote"
+	})
 }
 
 // AccessKinds are the kinds whose steps change who reaches a server, or who
@@ -485,6 +491,9 @@ func (r *runner) needsPerson(c *dockwellv1.Change) error {
 
 // whyPerson says what about a plan needs a person, from what it does.
 func whyPerson(p *dockwellv1.Plan) string {
+	if promotesPostgres(p) {
+		return "promotes a PostgreSQL replica"
+	}
 	var why []string
 	for _, r := range p.GetResources() {
 		if m := r.GetDockerMaintenance(); m != nil && m.GetImageAction() == nil {

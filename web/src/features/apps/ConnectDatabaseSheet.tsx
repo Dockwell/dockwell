@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient } from "@connectrpc/connect";
-import { useTransport } from "@connectrpc/connect-query";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { ChangeState, DatabaseEngine, DatabaseService, LinkPart, type ServiceInfo } from "@dockwell/api";
 import { Button, Callout, cx, Icon, PHONE_QUERY, SelectField, Sheet, useMediaQuery } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -70,6 +70,14 @@ export function ConnectDatabaseSheet({
   const names = useMemo(() => appNames(service, store.data?.variables), [service, store.data]);
   const [picked, setServer] = useState<string | undefined>(preset?.server);
   const server = servers.find((db) => db.id === picked) ?? servers[0];
+  const replicaRows = useQuery(
+    DatabaseService.method.listDatabaseReplicas,
+    { id: server?.id ?? "" },
+    { enabled: server?.engine === DatabaseEngine.POSTGRESQL && server?.resource?.scope === environment, retry: false },
+  );
+  const replicas = replicaRows.data?.replicas.filter((r) => r.state === "streaming") ?? [];
+  const [readFrom, setReadFrom] = useState("");
+  const readReplica = replicas.find((r) => r.serverId === readFrom);
   const has = holds(server);
   const clickHouse = server?.engine === DatabaseEngine.CLICKHOUSE;
   const hasAdminPassword = Boolean(
@@ -159,6 +167,7 @@ export function ConnectDatabaseSheet({
             ? signsInAs
             : "",
         dedicatedUser: dedicated,
+        replicaServer: readReplica?.serverId ?? "",
         passwordSecret: !clickHouse && existing ? passwordIn : "",
         sets,
       });
@@ -257,11 +266,24 @@ export function ConnectDatabaseSheet({
               }))}
               onChange={(event) => {
                 setServer(event.target.value);
+                setReadFrom("");
                 setDatabase(NEW);
                 setUser(undefined);
                 setErrors({});
               }}
             />
+            {replicas.length ? (
+              <SelectField
+                label={t`Reads from`}
+                value={readReplica?.serverId ?? ""}
+                hint={readReplica ? t`This connection is read-only` : undefined}
+                options={[
+                  { value: "", label: t`Primary` },
+                  ...replicas.map((r) => ({ value: r.serverId, label: t`Replica on ${r.serverName}` })),
+                ]}
+                onChange={(event) => setReadFrom(event.target.value)}
+              />
+            ) : null}
             {clickHouse ? (
               <SelectField
                 label={t`Access`}

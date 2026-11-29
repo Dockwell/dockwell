@@ -436,6 +436,7 @@ message Draining {}
 
 // Hello introduces the agent at the start of a stream.
 message Hello {
+  bool postgres_replicas = 550;
   // This agent can use an SFTP destination for sealed backup copies.
   bool sftp_backups = 520;
   // This agent can also test SFTP destinations from its own network.
@@ -1027,6 +1028,7 @@ message Call {
     dockwell.v1.EditServerSshKeyRequest edit_ssh_key = 441;
     // Database tools use 470 to 479.
     DatabaseImportControlCall database_import = 472;
+    PostgresReplicaCall postgres_replica = 550;
     HostToolboxReadCall host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsRequest list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionRequest disconnect_ssh_session = 443;
@@ -3000,6 +3002,7 @@ message CallResult {
     dockwell.v1.EditServerSshKeyResponse edit_ssh_key = 441;
     // Database tools use 470 to 479.
     DatabaseImportControlResult database_import = 472;
+    PostgresReplicaResult postgres_replica = 550;
     dockwell.v1.HostToolboxStatus host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsResponse list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionResponse disconnect_ssh_session = 443;
@@ -3787,4 +3790,49 @@ message MeshLink {
   string local_scope = 2;
   string remote_subnet = 3;
   string remote_scope = 4;
+}
+
+// A fixed PostgreSQL operation. No arbitrary commands or paths cross the wire.
+message PostgresReplicaCall {
+  // Operation selects a fixed PostgreSQL or Docker action.
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    OPERATION_INSPECT_PRIMARY = 1;
+    OPERATION_PREPARE = 2;
+    OPERATION_AUTHORIZE = 3;
+    OPERATION_SEED = 4;
+    OPERATION_STATUS = 5;
+    OPERATION_DEAUTHORIZE = 6;
+    OPERATION_REMOVE = 7;
+    OPERATION_FENCE = 8;
+    OPERATION_PROMOTE = 9;
+    OPERATION_STOP = 10;
+    OPERATION_PRIMARY_STATUS = 11;
+  }
+  Operation operation = 1;
+  string scope = 2;
+  dockwell.resource.v1alpha1.PostgresReplica replica = 3;
+  string replica_address = 4;
+}
+// PostgresReplicaResult reports the outcome or current PostgreSQL state.
+message PostgresReplicaResult {
+  string primary_volume = 10;
+  bool in_recovery = 11;
+  string container = 1;
+  string address = 2;
+  string state = 3;
+  optional int64 lag_bytes = 4;
+  optional int64 lag_seconds = 5;
+  string error = 6;
+  string image = 7;
+  uint32 major = 8;
+  uint32 port = 9;
+  uint32 wal_limit_mib = 12;
+  optional int64 retained_wal_bytes = 13;
+  optional int64 safe_wal_bytes = 14;
+  string wal_status = 15;
+  string received_lsn = 16;
+  int64 replay_unix = 17;
+  // The write gate reopened before a fence or promotion was recorded.
+  bool drain_aborted = 18;
 }

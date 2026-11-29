@@ -92,6 +92,25 @@ func (t *Tx) PutSetting(ctx context.Context, key string, value []byte) error {
 	return nil
 }
 
+// PostgresReplicaJobs returns the durable, non-secret operations awaiting an agent.
+func (t *Tx) PostgresReplicaJobs(ctx context.Context) (map[string][]byte, error) {
+	rows, err := t.query(ctx, "SELECT key, value FROM settings WHERE key LIKE 'postgres.replica.job.%'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]byte{}
+	for rows.Next() {
+		var key string
+		var value []byte
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		out[key] = value
+	}
+	return out, rows.Err()
+}
+
 // Server is a machine running the agent.
 type Server struct {
 	ID           string

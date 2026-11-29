@@ -751,3 +751,22 @@ a.databases-engine:hover .databases-engine-plus {
 .database-import-progress {
   width: 100%;
 }
+
+.database-replica-connection,
+.database-replica-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.database-replica-details {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  white-space: normal;
+}
+
+.database-replica-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

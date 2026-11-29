@@ -39,27 +39,28 @@ var agentPackages = []string{
 	"internal/agent/mesh",    // kernel WireGuard, encrypted keys and mesh firewall (ADR 0117)
 	"internal/agent/desired", // what the server should run, kept sealed (ADR 0054)
 	"internal/agent/enroll",
-	"internal/agent/files",      // a server's files, for a person (ADR 0032)
-	"internal/agent/hosttool",   // running the server's own tools, such as ufw and nft (ADR 0043, ADR 0052)
-	"internal/agent/jails",      // fail2ban's jails Dockwell writes (ADR 0052)
-	"internal/agent/logs",       // reading logs, and keeping those of removed containers (ADR 0025)
-	"internal/agent/nftables",   // Dockwell's own nftables table, written with nft (ADR 0052)
-	"internal/agent/onepanel",   // reading what 1Panel keeps, for an import (ADR 0056)
-	"internal/agent/pageout",    // returning clean executable pages at idle (ADR 0109)
-	"internal/agent/panels",     // reading what Coolify or Dokploy runs, for an import (ADR 0089)
-	"internal/agent/sqlitefile", // reading 1Panel's SQLite records, read-only, without SQLite (ADR 0056)
-	"internal/agent/signin",     // a route's sign-in with its provider, which the agent answers Caddy for (ADR 0087)
-	"internal/agent/terminal",   // a server's terminals, for a person (ADR 0037)
-	"internal/agent/system",     // a server's system services, read with its init's own tools (ADR 0067)
-	"internal/agent/tunnels",    // the Cloudflare tunnels cloudflared runs here, read from /proc, no SDK (ADR 0104)
-	"internal/agent/updates",    // a server's package updates, read with its own package manager (ADR 0043)
-	"internal/resource/host",    // a server's host, which installs its updates in a unit of its own (ADR 0064)
-	"internal/backup",           // taking and restoring backups on this server (ADR 0033)
-	"internal/backup/s3",        // sending them to S3-compatible storage, with no SDK
-	"internal/backup/sftpstore", // sending them to an SSH host with a pinned key
-	"internal/backup/keep",      // retaining sealed control plane copies
-	"internal/backup/seal",      // sealing them before they leave
-	"internal/build",            // building services' images from Git on this server (ADR 0046)
+	"internal/agent/files",        // a server's files, for a person (ADR 0032)
+	"internal/agent/hosttool",     // running the server's own tools, such as ufw and nft (ADR 0043, ADR 0052)
+	"internal/agent/jails",        // fail2ban's jails Dockwell writes (ADR 0052)
+	"internal/agent/logs",         // reading logs, and keeping those of removed containers (ADR 0025)
+	"internal/agent/nftables",     // Dockwell's own nftables table, written with nft (ADR 0052)
+	"internal/agent/onepanel",     // reading what 1Panel keeps, for an import (ADR 0056)
+	"internal/agent/pageout",      // returning clean executable pages at idle (ADR 0109)
+	"internal/agent/panels",       // reading what Coolify or Dokploy runs, for an import (ADR 0089)
+	"internal/agent/sqlitefile",   // reading 1Panel's SQLite records, read-only, without SQLite (ADR 0056)
+	"internal/agent/signin",       // a route's sign-in with its provider, which the agent answers Caddy for (ADR 0087)
+	"internal/agent/terminal",     // a server's terminals, for a person (ADR 0037)
+	"internal/agent/system",       // a server's system services, read with its init's own tools (ADR 0067)
+	"internal/agent/tunnels",      // the Cloudflare tunnels cloudflared runs here, read from /proc, no SDK (ADR 0104)
+	"internal/agent/updates",      // a server's package updates, read with its own package manager (ADR 0043)
+	"internal/resource/host",      // a server's host, which installs its updates in a unit of its own (ADR 0064)
+	"internal/resource/pgreplica", // PostgreSQL replicas and their durable fencing (ADR 0119)
+	"internal/backup",             // taking and restoring backups on this server (ADR 0033)
+	"internal/backup/s3",          // sending them to S3-compatible storage, with no SDK
+	"internal/backup/sftpstore",   // sending them to an SSH host with a pinned key
+	"internal/backup/keep",        // retaining sealed control plane copies
+	"internal/backup/seal",        // sealing them before they leave
+	"internal/build",              // building services' images from Git on this server (ADR 0046)
 	"internal/buildinfo",
 	"internal/cli",
 	"internal/cli/apinames", // the API commands' names, to say they're in the full build

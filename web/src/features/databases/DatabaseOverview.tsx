@@ -10,6 +10,7 @@ import {
   type Database,
   DatabaseEngine,
   type DatabaseReading,
+  type DatabaseReplica,
   DatabaseService,
   UpdateSource,
   VariableService,
@@ -24,6 +25,7 @@ import {
   type MetricProps,
   Panel,
   PHONE_QUERY,
+  SelectField,
   Skeleton,
   StatusBadge,
   Table,
@@ -52,6 +54,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { useFleetView } from "../servers/useFleet";
 import { useReveals } from "../variables/useReveal";
 import { useThisDatabase } from "./DatabaseLayout";
+import { DatabaseReplicas } from "./DatabaseReplicas";
 import { ExternalAccess } from "./ExternalAccess";
 import "../servers/ServerMetrics.css";
 import { MayEdit } from "../auth/MayEdit";
@@ -77,6 +80,13 @@ import {
  */
 export function DatabaseOverview() {
   const db = useThisDatabase();
+  const { servers } = useFleetView();
+  const hasFleet = (servers?.length ?? 0) > 1;
+  const replicas = useQuery(
+    DatabaseService.method.listDatabaseReplicas,
+    { id: db.id },
+    { enabled: hasFleet && db.engine === DatabaseEngine.POSTGRESQL, refetchInterval: 15_000, retry: false },
+  );
   const reading = firstReading(db);
   const read = readOf(reading);
   const install = useOwnInstall(db);
@@ -99,8 +109,18 @@ export function DatabaseOverview() {
       <Numbers db={db} reading={reading} read={read} />
       <div className="database-panels dw-card-row">
         <BackupsPanel db={db} />
-        <ConnectionPanel db={db} read={read} />
+        <ConnectionPanel db={db} read={read} replicas={replicas.data?.replicas ?? []} />
       </div>
+      {hasFleet && db.engine === DatabaseEngine.POSTGRESQL ? (
+        <DatabaseReplicas
+          db={db}
+          replicas={replicas.data?.replicas ?? []}
+          candidates={replicas.data?.candidates ?? []}
+          meshEnabled={replicas.data?.meshEnabled}
+          error={replicas.error}
+          refresh={() => void replicas.refetch()}
+        />
+      ) : null}
       {!clickHouse || passwordVerified || db.externalAccess ? <ExternalAccess db={db} /> : null}
       <CompanionsPanel install={install} />
       {speaksSQL(db.engine) && db.engine !== DatabaseEngine.CLICKHOUSE && read ? <WhoIsIn db={db} read={read} /> : null}
@@ -656,8 +676,20 @@ function BackupsPanel({ db }: { db: Database }) {
  * whom, and the password, masked until it's revealed with a passkey (ADR 0022), with a
  * connection string that holds them all.
  */
-function ConnectionPanel({ db, read }: { db: Database; read: DatabaseReading | undefined }) {
+function ConnectionPanel({
+  db,
+  read,
+  replicas,
+}: {
+  db: Database;
+  read: DatabaseReading | undefined;
+  replicas: DatabaseReplica[];
+}) {
   const { t } = useLingui();
+  const ready = replicas.filter((r) => r.state === "streaming" && r.host);
+  const [readFrom, setReadFrom] = useState("");
+  const standby = ready.find((r) => r.serverId === readFrom);
+  const endpoint = standby ? { ...db, host: standby.host, port: standby.port } : db;
   const places = usePlaces();
   const service = useServices().data?.find((s) => s.id === db.id);
   const environment = db.resource?.scope ?? "";
@@ -690,18 +722,18 @@ function ConnectionPanel({ db, read }: { db: Database; read: DatabaseReading | u
   const items: ConnectionItem[] = [
     {
       label: t`Host`,
-      value: db.host,
-      hint: place ? t`From apps in ${place}` : t`From apps beside it`,
+      value: endpoint.host,
+      hint: standby ? t`Private network, read-only` : place ? t`From apps in ${place}` : t`From apps beside it`,
     },
     ...(db.engine === DatabaseEngine.CLICKHOUSE
       ? [
           { label: t`HTTP port`, value: String(db.httpPort || 8123) },
           { label: t`Native port`, value: String(db.port) },
         ]
-      : [{ label: t`Port`, value: String(db.port) }]),
+      : [{ label: t`Port`, value: String(endpoint.port) }]),
     // One that checks no one has no user to sign in as.
     ...(sql && firstUser(db, read) && !read?.checksNoOne ? [{ label: t`User`, value: firstUser(db, read) }] : []),
-    ...(published
+    ...(published && !standby
       ? [
           {
             label: t`On the server`,
@@ -712,7 +744,7 @@ function ConnectionPanel({ db, read }: { db: Database; read: DatabaseReading | u
         ]
       : []),
   ];
-  return (
+  const card = (
     <ConnectionCard
       className="database-connection"
       items={items}
@@ -759,8 +791,27 @@ function ConnectionPanel({ db, read }: { db: Database; read: DatabaseReading | u
       }
       connectionString={{
         label: db.engine === DatabaseEngine.CLICKHOUSE ? t`HTTP connection URL` : t`Connection string`,
-        build: (password) => connectionURL(db, read, password),
+        build: (password) => {
+          const url = connectionURL(endpoint, read, password);
+          if (!standby || !url) return url;
+          return `${url}${url.includes("?") ? "&" : "?"}target_session_attrs=read-only`;
+        },
       }}
     />
+  );
+  if (!ready.length) return card;
+  return (
+    <div className="database-replica-connection">
+      <SelectField
+        label={t`Connection target`}
+        value={standby?.serverId ?? ""}
+        options={[
+          { value: "", label: t`Primary` },
+          ...ready.map((r) => ({ value: r.serverId, label: t`Replica on ${r.serverName}` })),
+        ]}
+        onChange={(event) => setReadFrom(event.target.value)}
+      />
+      {card}
+    </div>
   );
 }

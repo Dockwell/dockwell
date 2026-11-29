@@ -174,7 +174,7 @@ func meshWithdrawals(ctx context.Context, tx *store.Tx, server ServerPlan, items
 }
 
 func meshPlacement(ref resource.Ref) bool {
-	if ref.Kind != "service" && ref.Kind != "network" {
+	if ref.Kind != "service" && ref.Kind != "network" && ref.Kind != "database.replica" {
 		return false
 	}
 	_, err := id.Parse(id.Environment, ref.Scope)

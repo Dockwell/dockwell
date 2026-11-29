@@ -32,9 +32,12 @@ type signals struct {
 	e   *Evaluator
 	now time.Time
 
-	servers []*dockwellv1.Server
-	health  []*dockwellv1.ServiceHealth
-	read    bool
+	servers      []*dockwellv1.Server
+	health       []*dockwellv1.ServiceHealth
+	read         bool
+	replicas     []ReplicaReading
+	replicasRead bool
+	replicasErr  error
 	// lastChange is the newest failed change read, which the next tick reads after.
 	lastChange time.Time
 }
@@ -75,6 +78,8 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		return s.updates(ctx, r), nil
 	case resourcev1.AlertRule_CONDITION_CATALOG_SOURCE_STUCK:
 		return s.catalogsStuck(ctx), nil
+	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
+		return s.databaseReplicas(ctx, r)
 	case resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED:
 		return s.unpublished(ctx, r)
 	case resourcev1.AlertRule_CONDITION_UNSPECIFIED:
@@ -969,4 +974,76 @@ func (s *signals) updates(ctx context.Context, r rule) []finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+// ReplicaReading is the condition of a standby for one alert evaluation.
+type ReplicaReading struct {
+	DatabaseID  string
+	ServerID    string
+	ReplicaID   string
+	Database    string
+	State       string
+	LagSeconds  *int64
+	RetainedWAL *int64
+	SafeWAL     *int64
+	WalStatus   string
+	Primary     string
+	Replica     string
+	WalLimitMiB uint32
+}
+
+func (s *signals) databaseReplicas(ctx context.Context, r rule) ([]finding, error) {
+	if s.e.Replicas == nil {
+		return nil, nil
+	}
+	if !s.replicasRead {
+		s.replicasRead = true
+		s.replicas, s.replicasErr = s.e.Replicas(ctx)
+	}
+	var out []finding
+	for i := range s.replicas {
+		row := &s.replicas[i]
+		f := finding{
+			thing: "database-replica:" + row.ReplicaID, serverID: row.ServerID, subjectID: row.DatabaseID,
+			subjectName: row.Database, path: "/databases/" + row.DatabaseID, verdict: fine,
+		}
+		switch {
+		case row.State == "retired":
+			// A completed fence resolves the alert.
+		case row.State == "fence_pending":
+			f.verdict = holds
+			f.title = "Old primary on " + row.Replica + " not fenced yet"
+			f.detail = "The old primary may still accept writes. Reconnect its agent and check that Docker can stop the old database."
+		case row.WalStatus == "lost" || slotWALHigh(row):
+			f.verdict = holds
+			f.facts.Variant = "slot_wal"
+			if row.WalStatus == "lost" {
+				f.title = row.Replica + "'s PostgreSQL slot lost required WAL"
+				f.detail = fmt.Sprintf("The standby needs a new base backup after exceeding the retention limit on %s's WAL disk. Remove the replica and seed it again.", row.Primary)
+			} else {
+				f.title = fmt.Sprintf("%s's WAL disk is holding %d MiB for the replica on %s", row.Primary, *row.RetainedWAL/(1<<20), row.Replica)
+				f.detail = "The slot can lose required WAL at a checkpoint. Remove the replica to release the retained WAL."
+			}
+		case row.State == "stopped" || row.State == "broken" || row.State == "target_fenced":
+			f.verdict = holds
+			f.title = row.Database + "'s standby stopped streaming"
+			f.detail = "Reads can fail or return old data. Open the database to check its replica and private network."
+		case row.State == "catching_up" || row.LagSeconds == nil:
+			f.verdict = unknown
+		case *row.LagSeconds > int64(r.spec.GetThreshold()):
+			f.verdict = holds
+			f.title = row.Database + "'s standby is behind"
+			f.detail = fmt.Sprintf("Replay lags by %d s. Check the replica's disk, load and private network.", *row.LagSeconds)
+		}
+		out = append(out, f)
+	}
+	return out, s.replicasErr
+}
+
+func slotWALHigh(row *ReplicaReading) bool {
+	if row.RetainedWAL == nil || row.WalLimitMiB == 0 {
+		return false
+	}
+	limit := int64(row.WalLimitMiB) << 20
+	return *row.RetainedWAL >= limit*3/4 || row.SafeWAL != nil && *row.SafeWAL <= limit/4
 }

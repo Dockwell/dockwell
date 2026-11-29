@@ -24,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/database.proto.
  */
 export const file_dockwell_v1_database: GenFile = /*@__PURE__*/
-  fileDesc("Chpkb2Nrd2VsbC92MS9kYXRhYmFzZS5wcm90bxILZG9ja3dlbGwudjEigAQKCERhdGFiYXNlEgoKAmlkGAEgASgJEioKCHJlc291cmNlGAIgASgLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSKwoGZW5naW5lGAMgASgOMhsuZG9ja3dlbGwudjEuRGF0YWJhc2VFbmdpbmUSDQoFaW1hZ2UYBCABKAkSDwoHdmVyc2lvbhgFIAEoCRIOCgZ2b2x1bWUYBiABKAkSEQoJdm9sdW1lX2lkGAcgASgJEhcKD3ZvbHVtZV9leHRlcm5hbBgIIAEoCBIMCgRwb3J0GAkgASgNEgwKBGhvc3QYCiABKAkSFwoPcGFzc3dvcmRfc2VjcmV0GAsgASgJEi4KCHJlYWRpbmdzGAwgAygLMhwuZG9ja3dlbGwudjEuRGF0YWJhc2VSZWFkaW5nEioKDW5ld2VzdF9iYWNrdXAYDSABKAsyEy5kb2Nrd2VsbC52MS5CYWNrdXASKgoNbGF0ZXN0X2JhY2t1cBgOIAEoCzITLmRvY2t3ZWxsLnYxLkJhY2t1cBIOCgZiZXNpZGUYDyADKAkSFQoNY2F0YWxvZ19lbnRyeRgQIAEoCRI8Cg9leHRlcm5hbF9hY2Nlc3MYESABKAsyIy5kb2Nrd2VsbC52MS5EYXRhYmFzZUV4dGVybmFsQWNjZXNzEhEKCWh0dHBfcG9ydBgSIAEoDSI6ChZEYXRhYmFzZUV4dGVybmFsQWNjZXNzEgwKBHBvcnQYASABKA0SEgoKYWxsb3dfZnJvbRgCIAMoCSLhBAoPRGF0YWJhc2VSZWFkaW5nEhEKCXNlcnZlcl9pZBgBIAEoCRITCgtzZXJ2ZXJfbmFtZRgCIAEoCRItCglyZWFkX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnVucmVhZBgEIAEoCRIPCgd2ZXJzaW9uGAUgASgJEhIKCnNpemVfYnl0ZXMYBiABKAMSEwoLY29ubmVjdGlvbnMYByABKAMSFwoPbWF4X2Nvbm5lY3Rpb25zGAggASgDEgwKBHVzZXIYCSABKAkSFgoOdXB0aW1lX3NlY29uZHMYCiABKAMSFgoJY2FjaGVfaGl0GAsgASgBSACIAQESLQoJZGF0YWJhc2VzGAwgAygLMhouZG9ja3dlbGwudjEuSW5uZXJEYXRhYmFzZRIrCgV1c2VycxgNIAMoCzIcLmRvY2t3ZWxsLnYxLkRhdGFiYXNlQWNjb3VudBIMCgRrZXlzGA4gASgDEhAKCHVubGlzdGVkGA8gASgFEh0KFWZlYXR1cmVfY29tcGF0aWJpbGl0eRgQIAEoCRITCgtyZXBsaWNhX3NldBgRIAEoCRIVCg1jaGVja3Nfbm9fb25lGBIgASgIEhEKCWNvbnRhaW5lchgTIAEoCRIlCh1jbGlja2hvdXNlX3BsYWludGV4dF9wYXNzd29yZBgUIAEoCBIkChxjbGlja2hvdXNlX3Bhc3N3b3JkX3ZlcmlmaWVkGBUgASgIEiEKGWNsaWNraG91c2VfdW5ib3VuZGVkX2xvZ3MYFiABKAhCDAoKX2NhY2hlX2hpdCK0AQoNSW5uZXJEYXRhYmFzZRIMCgRuYW1lGAEgASgJEg0KBW93bmVyGAIgASgJEhIKCnNpemVfYnl0ZXMYAyABKAMSDgoGc3lzdGVtGAQgASgIEhMKC2Nvbm5lY3Rpb25zGAUgASgDEhMKC3Jlc291cmNlX2lkGAYgASgJEhUKDXJlc291cmNlX2tpbmQYByABKAkSEQoJbGlua2VkX2J5GAggAygJEg4KBmVuZ2luZRgJIAEoCSLaAQoPRGF0YWJhc2VBY2NvdW50EgwKBG5hbWUYASABKAkSDAoEaG9zdBgCIAEoCRIRCglzdXBlcnVzZXIYAyABKAgSEwoLY2FuX3NpZ25faW4YBCABKAgSEQoJZGF0YWJhc2VzGAUgAygJEg4KBnN5c3RlbRgGIAEoCBIOCgZzZWNyZXQYByABKAkSDwoHdXNlZF9ieRgIIAMoCRITCgtyZXNvdXJjZV9pZBgJIAEoCRIVCg1hdXRoX2RhdGFiYXNlGAogASgJEhMKC25vX3Bhc3N3b3JkGFAgASgIIhYKFExpc3REYXRhYmFzZXNSZXF1ZXN0IkEKFUxpc3REYXRhYmFzZXNSZXNwb25zZRIoCglkYXRhYmFzZXMYASADKAsyFS5kb2Nrd2VsbC52MS5EYXRhYmFzZSJGChJHZXREYXRhYmFzZVJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCSLIAQoaQ2hlY2tEYXRhYmFzZVNpZ25JblJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCRIMCgR1c2VyGAQgASgJEiMKCGRhdGFiYXNlGAUgASgJQhGiuxgNZGF0YWJhc2UtbmFtZRITCgthcHBfcHJvamVjdBgGIAEoCRIXCg9hcHBfZW52aXJvbm1lbnQYByABKAkSFwoPcGFzc3dvcmRfc2VjcmV0GAggASgJImcKG0NoZWNrRGF0YWJhc2VTaWduSW5SZXNwb25zZRIQCghzaWduc19pbhgBIAEoCBIMCgRzYWlkGAIgASgJEhUKDWFkbWluaXN0cmF0b3IYAyABKAgSEQoJbm9fcmlnaHRzGAQgASgIIoAEChZDb25uZWN0RGF0YWJhc2VSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSCwoDYXBwGAQgASgJEhMKC2FwcF9wcm9qZWN0GAUgASgJEhcKD2FwcF9lbnZpcm9ubWVudBgGIAEoCRIMCgRsaW5rGAcgASgJEiMKCGRhdGFiYXNlGAggASgJQhGiuxgNZGF0YWJhc2UtbmFtZRIMCgR1c2VyGAkgASgJEhcKD3Bhc3N3b3JkX3NlY3JldBgKIAEoCRI7CgRzZXRzGAsgAygLMi0uZG9ja3dlbGwudjEuQ29ubmVjdERhdGFiYXNlUmVxdWVzdC5TZXRzRW50cnkSRQoJdGVtcGxhdGVzGAwgAygLMjIuZG9ja3dlbGwudjEuQ29ubmVjdERhdGFiYXNlUmVxdWVzdC5UZW1wbGF0ZXNFbnRyeRIWCg5kZWRpY2F0ZWRfdXNlchgNIAEoCBpRCglTZXRzRW50cnkSCwoDa2V5GAEgASgJEjMKBXZhbHVlGAIgASgOMiQuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuTGlua1BhcnQ6AjgBGjAKDlRlbXBsYXRlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiPgoXQ29ubmVjdERhdGFiYXNlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIpABChlDcmVhdGVEYXRhYmFzZVVzZXJSZXF1ZXN0EgoKAmlkGAEgASgJEgwKBHVzZXIYAiABKAkSIwoIZGF0YWJhc2UYAyABKAlCEaK7GA1kYXRhYmFzZS1uYW1lEg4KBnNlY3JldBgEIAEoCRIPCgdwcm9qZWN0GAUgASgJEhMKC2Vudmlyb25tZW50GAYgASgJIkEKGkNyZWF0ZURhdGFiYXNlVXNlclJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJfCh1DaGFuZ2VEYXRhYmFzZVBhc3N3b3JkUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgR1c2VyGAIgASgJEg8KB3Byb2plY3QYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiRQoeQ2hhbmdlRGF0YWJhc2VQYXNzd29yZFJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJOChpCb3VuZENsaWNrSG91c2VMb2dzUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJIkIKG0JvdW5kQ2xpY2tIb3VzZUxvZ3NSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UidQogU2V0RGF0YWJhc2VFeHRlcm5hbEFjY2Vzc1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCRISCgphbGxvd19mcm9tGAQgAygJEgsKA29mZhgFIAEoCCJICiFTZXREYXRhYmFzZUV4dGVybmFsQWNjZXNzUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIj4KE0dldERhdGFiYXNlUmVzcG9uc2USJwoIZGF0YWJhc2UYASABKAsyFS5kb2Nrd2VsbC52MS5EYXRhYmFzZSKiAQocQ3JlYXRlTG9naWNhbERhdGFiYXNlUmVxdWVzdBIKCgJpZBgBIAEoCRIjCghkYXRhYmFzZRgCIAEoCUIRorsYDWRhdGFiYXNlLW5hbWUSDQoFb3duZXIYAyABKAkSDAoEdXNlchgEIAEoCRIOCgZzZWNyZXQYBSABKAkSDwoHcHJvamVjdBgGIAEoCRITCgtlbnZpcm9ubWVudBgHIAEoCSJECh1DcmVhdGVMb2dpY2FsRGF0YWJhc2VSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UidQocRGVsZXRlTG9naWNhbERhdGFiYXNlUmVxdWVzdBIKCgJpZBgBIAEoCRIjCghkYXRhYmFzZRgCIAEoCUIRorsYDWRhdGFiYXNlLW5hbWUSDwoHcHJvamVjdBgDIAEoCRITCgtlbnZpcm9ubWVudBgEIAEoCSJECh1EZWxldGVMb2dpY2FsRGF0YWJhc2VSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UivAEKGkJlZ2luRGF0YWJhc2VJbXBvcnRSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSIwoIZGF0YWJhc2UYBCABKAlCEaK7GA1kYXRhYmFzZS1uYW1lEhAKCGZpbGVuYW1lGAUgASgJEhIKCnNpemVfYnl0ZXMYBiABKAQSDgoGc2VydmVyGAcgASgJEhEKCWltcG9ydF9pZBgIIAEoCSKKAQobQmVnaW5EYXRhYmFzZUltcG9ydFJlc3BvbnNlEhEKCWltcG9ydF9pZBgBIAEoCRIOCgZvZmZzZXQYAiABKAQSEgoKcGFydF9ieXRlcxgDIAEoBBIRCgltYXhfYnl0ZXMYBCABKAQSEQoJc2VydmVyX2lkGAUgASgJEg4KBmZvcm1hdBgGIAEoCSKZAQobVXBsb2FkRGF0YWJhc2VJbXBvcnRSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCWltcG9ydF9pZBgCIAEoCRIOCgZvZmZzZXQYAyABKAQSJQoHY29udGVudBgEIAEoCzIULmdvb2dsZS5hcGkuSHR0cEJvZHkSDwoHcHJvamVjdBgFIAEoCRITCgtlbnZpcm9ubWVudBgGIAEoCSJnChxVcGxvYWREYXRhYmFzZUltcG9ydFJlc3BvbnNlEhEKCWltcG9ydF9pZBgBIAEoCRIOCgZvZmZzZXQYAiABKAQSEgoKc2l6ZV9ieXRlcxgDIAEoBBIQCghjb21wbGV0ZRgEIAEoCCJxChlQbGFuRGF0YWJhc2VJbXBvcnRSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCWltcG9ydF9pZBgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEhMKC2Vudmlyb25tZW50GAQgASgJEg8KB3N1bW1hcnkYBSABKAkiQQoaUGxhbkRhdGFiYXNlSW1wb3J0UmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlImIKG0NhbmNlbERhdGFiYXNlSW1wb3J0UmVxdWVzdBIKCgJpZBgBIAEoCRIRCglpbXBvcnRfaWQYAiABKAkSDwoHcHJvamVjdBgDIAEoCRITCgtlbnZpcm9ubWVudBgEIAEoCSIeChxDYW5jZWxEYXRhYmFzZUltcG9ydFJlc3BvbnNlKtkCCg5EYXRhYmFzZUVuZ2luZRIfChtEQVRBQkFTRV9FTkdJTkVfVU5TUEVDSUZJRUQQABIuChpEQVRBQkFTRV9FTkdJTkVfUE9TVEdSRVNRTBABGg6iuxgKUG9zdGdyZVNRTBIkChVEQVRBQkFTRV9FTkdJTkVfTVlTUUwQAhoJorsYBU15U1FMEigKF0RBVEFCQVNFX0VOR0lORV9NQVJJQURCEAMaC6K7GAdNYXJpYURCEiQKFURBVEFCQVNFX0VOR0lORV9SRURJUxAEGgmiuxgFUmVkaXMSJgoWREFUQUJBU0VfRU5HSU5FX1ZBTEtFWRAFGgqiuxgGVmFsa2V5EigKF0RBVEFCQVNFX0VOR0lORV9NT05HT0RCEAYaC6K7GAdNb25nb0RCEi4KGkRBVEFCQVNFX0VOR0lORV9DTElDS0hPVVNFEAcaDqK7GApDbGlja0hvdXNlMoYUCg9EYXRhYmFzZVNlcnZpY2USgAEKDUxpc3REYXRhYmFzZXMSIS5kb2Nrd2VsbC52MS5MaXN0RGF0YWJhc2VzUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkxpc3REYXRhYmFzZXNSZXNwb25zZSIokAIBoLsYAcC7GALIuxgC0LsYBILT5JMCDxINL3YxL2RhdGFiYXNlcxJ/CgtHZXREYXRhYmFzZRIfLmRvY2t3ZWxsLnYxLkdldERhdGFiYXNlUmVxdWVzdBogLmRvY2t3ZWxsLnYxLkdldERhdGFiYXNlUmVzcG9uc2UiLZACAaC7GAHAuxgCyLsYAtC7GASC0+STAhQSEi92MS9kYXRhYmFzZXMve2lkfRKoAQoSQ3JlYXRlRGF0YWJhc2VVc2VyEiYuZG9ja3dlbGwudjEuQ3JlYXRlRGF0YWJhc2VVc2VyUmVxdWVzdBonLmRvY2t3ZWxsLnYxLkNyZWF0ZURhdGFiYXNlVXNlclJlc3BvbnNlIkGguxgCqrsYChIIYWRkLXVzZXLAuxgDyLsYA9C7GASC0+STAh06ASoiGC92MS9kYXRhYmFzZXMve2lkfS91c2VycxLEAQoWQ2hhbmdlRGF0YWJhc2VQYXNzd29yZBIqLmRvY2t3ZWxsLnYxLkNoYW5nZURhdGFiYXNlUGFzc3dvcmRSZXF1ZXN0GisuZG9ja3dlbGwudjEuQ2hhbmdlRGF0YWJhc2VQYXNzd29yZFJlc3BvbnNlIlGguxgCqrsYERIPY2hhbmdlLXBhc3N3b3JkwLsYA8i7GAPQuxgEgtPkkwImOgEqIiEvdjEvZGF0YWJhc2VzL3tpZH06Y2hhbmdlUGFzc3dvcmQSsQEKE0JvdW5kQ2xpY2tIb3VzZUxvZ3MSJy5kb2Nrd2VsbC52MS5Cb3VuZENsaWNrSG91c2VMb2dzUmVxdWVzdBooLmRvY2t3ZWxsLnYxLkJvdW5kQ2xpY2tIb3VzZUxvZ3NSZXNwb25zZSJHoLsYAqq7GAwSCmJvdW5kLWxvZ3PAuxgDyLsYA9C7GASC0+STAiE6ASoiHC92MS9kYXRhYmFzZXMve2lkfTpib3VuZExvZ3MSzQEKGVNldERhdGFiYXNlRXh0ZXJuYWxBY2Nlc3MSLS5kb2Nrd2VsbC52MS5TZXREYXRhYmFzZUV4dGVybmFsQWNjZXNzUmVxdWVzdBouLmRvY2t3ZWxsLnYxLlNldERhdGFiYXNlRXh0ZXJuYWxBY2Nlc3NSZXNwb25zZSJRoLsYAqq7GBESD2V4dGVybmFsLWFjY2Vzc8C7GATIuxgE0LsYBILT5JMCJjoBKiIhL3YxL2RhdGFiYXNlcy97aWR9OmV4dGVybmFsQWNjZXNzErYBChNDaGVja0RhdGFiYXNlU2lnbkluEicuZG9ja3dlbGwudjEuQ2hlY2tEYXRhYmFzZVNpZ25JblJlcXVlc3QaKC5kb2Nrd2VsbC52MS5DaGVja0RhdGFiYXNlU2lnbkluUmVzcG9uc2UiTJACAaC7GAGquxgPEg1jaGVjay1zaWduLWluwLsYA8i7GATQuxgEgtPkkwIgEh4vdjEvZGF0YWJhc2VzL3tpZH06Y2hlY2tTaWduSW4SoAEKD0Nvbm5lY3REYXRhYmFzZRIjLmRvY2t3ZWxsLnYxLkNvbm5lY3REYXRhYmFzZVJlcXVlc3QaJC5kb2Nrd2VsbC52MS5Db25uZWN0RGF0YWJhc2VSZXNwb25zZSJCoLsYAqq7GAkSB2Nvbm5lY3TAuxgDyLsYA9C7GASC0+STAh86ASoiGi92MS9kYXRhYmFzZXMve2lkfTpjb25uZWN0ErkBChVDcmVhdGVMb2dpY2FsRGF0YWJhc2USKS5kb2Nrd2VsbC52MS5DcmVhdGVMb2dpY2FsRGF0YWJhc2VSZXF1ZXN0GiouZG9ja3dlbGwudjEuQ3JlYXRlTG9naWNhbERhdGFiYXNlUmVzcG9uc2UiSaC7GAKquxgOEgxhZGQtZGF0YWJhc2XAuxgDyLsYA9C7GASC0+STAiE6ASoiHC92MS9kYXRhYmFzZXMve2lkfS9kYXRhYmFzZXMSzgEKFURlbGV0ZUxvZ2ljYWxEYXRhYmFzZRIpLmRvY2t3ZWxsLnYxLkRlbGV0ZUxvZ2ljYWxEYXRhYmFzZVJlcXVlc3QaKi5kb2Nrd2VsbC52MS5EZWxldGVMb2dpY2FsRGF0YWJhc2VSZXNwb25zZSJeoLsYAqq7GBESD2RlbGV0ZS1kYXRhYmFzZcC7GAPIuxgD0LsYBILT5JMCMzoBKiIuL3YxL2RhdGFiYXNlcy97aWR9L2RhdGFiYXNlcy97ZGF0YWJhc2V9OmRlbGV0ZRK1AQoTQmVnaW5EYXRhYmFzZUltcG9ydBInLmRvY2t3ZWxsLnYxLkJlZ2luRGF0YWJhc2VJbXBvcnRSZXF1ZXN0GiguZG9ja3dlbGwudjEuQmVnaW5EYXRhYmFzZUltcG9ydFJlc3BvbnNlIkuguxgDqrsYDhIMYmVnaW4taW1wb3J0sLsYAcC7GATIuxgE0LsYBILT5JMCHzoBKiIaL3YxL2RhdGFiYXNlcy97aWR9L2ltcG9ydHMSzQEKFFVwbG9hZERhdGFiYXNlSW1wb3J0EiguZG9ja3dlbGwudjEuVXBsb2FkRGF0YWJhc2VJbXBvcnRSZXF1ZXN0GikuZG9ja3dlbGwudjEuVXBsb2FkRGF0YWJhc2VJbXBvcnRSZXNwb25zZSJeoLsYA6q7GA8SDXVwbG9hZC1pbXBvcnSwuxgBwLsYBMi7GATQuxgEgtPkkwIxOgdjb250ZW50GiYvdjEvZGF0YWJhc2VzL3tpZH0vaW1wb3J0cy97aW1wb3J0X2lkfSgBEsIBChJQbGFuRGF0YWJhc2VJbXBvcnQSJi5kb2Nrd2VsbC52MS5QbGFuRGF0YWJhc2VJbXBvcnRSZXF1ZXN0GicuZG9ja3dlbGwudjEuUGxhbkRhdGFiYXNlSW1wb3J0UmVzcG9uc2UiW6C7GAKquxgNEgtwbGFuLWltcG9ydLC7GAHAuxgEyLsYBNC7GASC0+STAjA6ASoiKy92MS9kYXRhYmFzZXMve2lkfS9pbXBvcnRzL3tpbXBvcnRfaWR9OnBsYW4SwgEKFENhbmNlbERhdGFiYXNlSW1wb3J0EiguZG9ja3dlbGwudjEuQ2FuY2VsRGF0YWJhc2VJbXBvcnRSZXF1ZXN0GikuZG9ja3dlbGwudjEuQ2FuY2VsRGF0YWJhc2VJbXBvcnRSZXNwb25zZSJVoLsYBKq7GA8SDWNhbmNlbC1pbXBvcnSwuxgBwLsYBMi7GATQuxgEgtPkkwIoKiYvdjEvZGF0YWJhc2VzL3tpZH0vaW1wb3J0cy97aW1wb3J0X2lkfUKmAQoPY29tLmRvY2t3ZWxsLnYxQg1EYXRhYmFzZVByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_backup, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_api_httpbody, file_google_protobuf_timestamp]);
+  fileDesc("Chpkb2Nrd2VsbC92MS9kYXRhYmFzZS5wcm90bxILZG9ja3dlbGwudjEigAQKCERhdGFiYXNlEgoKAmlkGAEgASgJEioKCHJlc291cmNlGAIgASgLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSKwoGZW5naW5lGAMgASgOMhsuZG9ja3dlbGwudjEuRGF0YWJhc2VFbmdpbmUSDQoFaW1hZ2UYBCABKAkSDwoHdmVyc2lvbhgFIAEoCRIOCgZ2b2x1bWUYBiABKAkSEQoJdm9sdW1lX2lkGAcgASgJEhcKD3ZvbHVtZV9leHRlcm5hbBgIIAEoCBIMCgRwb3J0GAkgASgNEgwKBGhvc3QYCiABKAkSFwoPcGFzc3dvcmRfc2VjcmV0GAsgASgJEi4KCHJlYWRpbmdzGAwgAygLMhwuZG9ja3dlbGwudjEuRGF0YWJhc2VSZWFkaW5nEioKDW5ld2VzdF9iYWNrdXAYDSABKAsyEy5kb2Nrd2VsbC52MS5CYWNrdXASKgoNbGF0ZXN0X2JhY2t1cBgOIAEoCzITLmRvY2t3ZWxsLnYxLkJhY2t1cBIOCgZiZXNpZGUYDyADKAkSFQoNY2F0YWxvZ19lbnRyeRgQIAEoCRI8Cg9leHRlcm5hbF9hY2Nlc3MYESABKAsyIy5kb2Nrd2VsbC52MS5EYXRhYmFzZUV4dGVybmFsQWNjZXNzEhEKCWh0dHBfcG9ydBgSIAEoDSI6ChZEYXRhYmFzZUV4dGVybmFsQWNjZXNzEgwKBHBvcnQYASABKA0SEgoKYWxsb3dfZnJvbRgCIAMoCSLhBAoPRGF0YWJhc2VSZWFkaW5nEhEKCXNlcnZlcl9pZBgBIAEoCRITCgtzZXJ2ZXJfbmFtZRgCIAEoCRItCglyZWFkX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnVucmVhZBgEIAEoCRIPCgd2ZXJzaW9uGAUgASgJEhIKCnNpemVfYnl0ZXMYBiABKAMSEwoLY29ubmVjdGlvbnMYByABKAMSFwoPbWF4X2Nvbm5lY3Rpb25zGAggASgDEgwKBHVzZXIYCSABKAkSFgoOdXB0aW1lX3NlY29uZHMYCiABKAMSFgoJY2FjaGVfaGl0GAsgASgBSACIAQESLQoJZGF0YWJhc2VzGAwgAygLMhouZG9ja3dlbGwudjEuSW5uZXJEYXRhYmFzZRIrCgV1c2VycxgNIAMoCzIcLmRvY2t3ZWxsLnYxLkRhdGFiYXNlQWNjb3VudBIMCgRrZXlzGA4gASgDEhAKCHVubGlzdGVkGA8gASgFEh0KFWZlYXR1cmVfY29tcGF0aWJpbGl0eRgQIAEoCRITCgtyZXBsaWNhX3NldBgRIAEoCRIVCg1jaGVja3Nfbm9fb25lGBIgASgIEhEKCWNvbnRhaW5lchgTIAEoCRIlCh1jbGlja2hvdXNlX3BsYWludGV4dF9wYXNzd29yZBgUIAEoCBIkChxjbGlja2hvdXNlX3Bhc3N3b3JkX3ZlcmlmaWVkGBUgASgIEiEKGWNsaWNraG91c2VfdW5ib3VuZGVkX2xvZ3MYFiABKAhCDAoKX2NhY2hlX2hpdCK0AQoNSW5uZXJEYXRhYmFzZRIMCgRuYW1lGAEgASgJEg0KBW93bmVyGAIgASgJEhIKCnNpemVfYnl0ZXMYAyABKAMSDgoGc3lzdGVtGAQgASgIEhMKC2Nvbm5lY3Rpb25zGAUgASgDEhMKC3Jlc291cmNlX2lkGAYgASgJEhUKDXJlc291cmNlX2tpbmQYByABKAkSEQoJbGlua2VkX2J5GAggAygJEg4KBmVuZ2luZRgJIAEoCSLaAQoPRGF0YWJhc2VBY2NvdW50EgwKBG5hbWUYASABKAkSDAoEaG9zdBgCIAEoCRIRCglzdXBlcnVzZXIYAyABKAgSEwoLY2FuX3NpZ25faW4YBCABKAgSEQoJZGF0YWJhc2VzGAUgAygJEg4KBnN5c3RlbRgGIAEoCBIOCgZzZWNyZXQYByABKAkSDwoHdXNlZF9ieRgIIAMoCRITCgtyZXNvdXJjZV9pZBgJIAEoCRIVCg1hdXRoX2RhdGFiYXNlGAogASgJEhMKC25vX3Bhc3N3b3JkGFAgASgIIhYKFExpc3REYXRhYmFzZXNSZXF1ZXN0IkEKFUxpc3REYXRhYmFzZXNSZXNwb25zZRIoCglkYXRhYmFzZXMYASADKAsyFS5kb2Nrd2VsbC52MS5EYXRhYmFzZSJGChJHZXREYXRhYmFzZVJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCSLIAQoaQ2hlY2tEYXRhYmFzZVNpZ25JblJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCRIMCgR1c2VyGAQgASgJEiMKCGRhdGFiYXNlGAUgASgJQhGiuxgNZGF0YWJhc2UtbmFtZRITCgthcHBfcHJvamVjdBgGIAEoCRIXCg9hcHBfZW52aXJvbm1lbnQYByABKAkSFwoPcGFzc3dvcmRfc2VjcmV0GAggASgJImcKG0NoZWNrRGF0YWJhc2VTaWduSW5SZXNwb25zZRIQCghzaWduc19pbhgBIAEoCBIMCgRzYWlkGAIgASgJEhUKDWFkbWluaXN0cmF0b3IYAyABKAgSEQoJbm9fcmlnaHRzGAQgASgIIpkEChZDb25uZWN0RGF0YWJhc2VSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSCwoDYXBwGAQgASgJEhMKC2FwcF9wcm9qZWN0GAUgASgJEhcKD2FwcF9lbnZpcm9ubWVudBgGIAEoCRIMCgRsaW5rGAcgASgJEiMKCGRhdGFiYXNlGAggASgJQhGiuxgNZGF0YWJhc2UtbmFtZRIMCgR1c2VyGAkgASgJEhcKD3Bhc3N3b3JkX3NlY3JldBgKIAEoCRI7CgRzZXRzGAsgAygLMi0uZG9ja3dlbGwudjEuQ29ubmVjdERhdGFiYXNlUmVxdWVzdC5TZXRzRW50cnkSRQoJdGVtcGxhdGVzGAwgAygLMjIuZG9ja3dlbGwudjEuQ29ubmVjdERhdGFiYXNlUmVxdWVzdC5UZW1wbGF0ZXNFbnRyeRIWCg5kZWRpY2F0ZWRfdXNlchgNIAEoCBIXCg5yZXBsaWNhX3NlcnZlchiuAyABKAkaUQoJU2V0c0VudHJ5EgsKA2tleRgBIAEoCRIzCgV2YWx1ZRgCIAEoDjIkLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkxpbmtQYXJ0OgI4ARowCg5UZW1wbGF0ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIj4KF0Nvbm5lY3REYXRhYmFzZVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSKQAQoZQ3JlYXRlRGF0YWJhc2VVc2VyUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgR1c2VyGAIgASgJEiMKCGRhdGFiYXNlGAMgASgJQhGiuxgNZGF0YWJhc2UtbmFtZRIOCgZzZWNyZXQYBCABKAkSDwoHcHJvamVjdBgFIAEoCRITCgtlbnZpcm9ubWVudBgGIAEoCSJBChpDcmVhdGVEYXRhYmFzZVVzZXJSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UiXwodQ2hhbmdlRGF0YWJhc2VQYXNzd29yZFJlcXVlc3QSCgoCaWQYASABKAkSDAoEdXNlchgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEhMKC2Vudmlyb25tZW50GAQgASgJIkUKHkNoYW5nZURhdGFiYXNlUGFzc3dvcmRSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UiTgoaQm91bmRDbGlja0hvdXNlTG9nc1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCSJCChtCb3VuZENsaWNrSG91c2VMb2dzUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlInUKIFNldERhdGFiYXNlRXh0ZXJuYWxBY2Nlc3NSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSEgoKYWxsb3dfZnJvbRgEIAMoCRILCgNvZmYYBSABKAgiSAohU2V0RGF0YWJhc2VFeHRlcm5hbEFjY2Vzc1Jlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSI+ChNHZXREYXRhYmFzZVJlc3BvbnNlEicKCGRhdGFiYXNlGAEgASgLMhUuZG9ja3dlbGwudjEuRGF0YWJhc2UiogEKHENyZWF0ZUxvZ2ljYWxEYXRhYmFzZVJlcXVlc3QSCgoCaWQYASABKAkSIwoIZGF0YWJhc2UYAiABKAlCEaK7GA1kYXRhYmFzZS1uYW1lEg0KBW93bmVyGAMgASgJEgwKBHVzZXIYBCABKAkSDgoGc2VjcmV0GAUgASgJEg8KB3Byb2plY3QYBiABKAkSEwoLZW52aXJvbm1lbnQYByABKAkiRAodQ3JlYXRlTG9naWNhbERhdGFiYXNlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlInUKHERlbGV0ZUxvZ2ljYWxEYXRhYmFzZVJlcXVlc3QSCgoCaWQYASABKAkSIwoIZGF0YWJhc2UYAiABKAlCEaK7GA1kYXRhYmFzZS1uYW1lEg8KB3Byb2plY3QYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiRAodRGVsZXRlTG9naWNhbERhdGFiYXNlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIrwBChpCZWdpbkRhdGFiYXNlSW1wb3J0UmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEiMKCGRhdGFiYXNlGAQgASgJQhGiuxgNZGF0YWJhc2UtbmFtZRIQCghmaWxlbmFtZRgFIAEoCRISCgpzaXplX2J5dGVzGAYgASgEEg4KBnNlcnZlchgHIAEoCRIRCglpbXBvcnRfaWQYCCABKAkiigEKG0JlZ2luRGF0YWJhc2VJbXBvcnRSZXNwb25zZRIRCglpbXBvcnRfaWQYASABKAkSDgoGb2Zmc2V0GAIgASgEEhIKCnBhcnRfYnl0ZXMYAyABKAQSEQoJbWF4X2J5dGVzGAQgASgEEhEKCXNlcnZlcl9pZBgFIAEoCRIOCgZmb3JtYXQYBiABKAkimQEKG1VwbG9hZERhdGFiYXNlSW1wb3J0UmVxdWVzdBIKCgJpZBgBIAEoCRIRCglpbXBvcnRfaWQYAiABKAkSDgoGb2Zmc2V0GAMgASgEEiUKB2NvbnRlbnQYBCABKAsyFC5nb29nbGUuYXBpLkh0dHBCb2R5Eg8KB3Byb2plY3QYBSABKAkSEwoLZW52aXJvbm1lbnQYBiABKAkiZwocVXBsb2FkRGF0YWJhc2VJbXBvcnRSZXNwb25zZRIRCglpbXBvcnRfaWQYASABKAkSDgoGb2Zmc2V0GAIgASgEEhIKCnNpemVfYnl0ZXMYAyABKAQSEAoIY29tcGxldGUYBCABKAgicQoZUGxhbkRhdGFiYXNlSW1wb3J0UmVxdWVzdBIKCgJpZBgBIAEoCRIRCglpbXBvcnRfaWQYAiABKAkSDwoHcHJvamVjdBgDIAEoCRITCgtlbnZpcm9ubWVudBgEIAEoCRIPCgdzdW1tYXJ5GAUgASgJIkEKGlBsYW5EYXRhYmFzZUltcG9ydFJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJiChtDYW5jZWxEYXRhYmFzZUltcG9ydFJlcXVlc3QSCgoCaWQYASABKAkSEQoJaW1wb3J0X2lkGAIgASgJEg8KB3Byb2plY3QYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiHgocQ2FuY2VsRGF0YWJhc2VJbXBvcnRSZXNwb25zZSK5AwoPRGF0YWJhc2VSZXBsaWNhEhEKCXNlcnZlcl9pZBgBIAEoCRITCgtzZXJ2ZXJfbmFtZRgCIAEoCRINCgVzdGF0ZRgDIAEoCRIWCglsYWdfYnl0ZXMYBCABKANIAIgBARIYCgtsYWdfc2Vjb25kcxgFIAEoA0gBiAEBEgwKBGhvc3QYBiABKAkSDAoEcG9ydBgHIAEoDRIZChFwcmltYXJ5X3NlcnZlcl9pZBgIIAEoCRIWCg5lbnZpcm9ubWVudF9pZBgJIAEoCRITCgtjYW5fcHJvbW90ZRgKIAEoCBIUCgxyZWNlaXZlZF9sc24YCyABKAkSEwoLcmVwbGF5X3VuaXgYDCABKAMSHwoScmV0YWluZWRfd2FsX2J5dGVzGA0gASgDSAKIAQESGwoOc2FmZV93YWxfYnl0ZXMYDiABKANIA4gBARISCgp3YWxfc3RhdHVzGA8gASgJEhQKDHBsYWNlbWVudF9pZBgQIAEoCUIMCgpfbGFnX2J5dGVzQg4KDF9sYWdfc2Vjb25kc0IVChNfcmV0YWluZWRfd2FsX2J5dGVzQhEKD19zYWZlX3dhbF9ieXRlcyJsChlBZGREYXRhYmFzZVJlcGxpY2FSZXF1ZXN0EgoKAmlkGAEgASgJEg4KBnNlcnZlchgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEhMKC2Vudmlyb25tZW50GAQgASgJEg0KBW1ham9yGAUgASgNIkEKGkFkZERhdGFiYXNlUmVwbGljYVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJPChtMaXN0RGF0YWJhc2VSZXBsaWNhc1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCSKWAQocTGlzdERhdGFiYXNlUmVwbGljYXNSZXNwb25zZRIuCghyZXBsaWNhcxgBIAMoCzIcLmRvY2t3ZWxsLnYxLkRhdGFiYXNlUmVwbGljYRIwCgpjYW5kaWRhdGVzGAIgAygLMhwuZG9ja3dlbGwudjEuRGF0YWJhc2VSZXBsaWNhEhQKDG1lc2hfZW5hYmxlZBgDIAEoCCJhCh1Qcm9tb3RlRGF0YWJhc2VSZXBsaWNhUmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZXJ2ZXIYAiABKAkSDwoHcHJvamVjdBgDIAEoCRITCgtlbnZpcm9ubWVudBgEIAEoCSJFCh5Qcm9tb3RlRGF0YWJhc2VSZXBsaWNhUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlImAKHFJlbW92ZURhdGFiYXNlUmVwbGljYVJlcXVlc3QSCgoCaWQYASABKAkSDgoGc2VydmVyGAIgASgJEg8KB3Byb2plY3QYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiRAodUmVtb3ZlRGF0YWJhc2VSZXBsaWNhUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlKtkCCg5EYXRhYmFzZUVuZ2luZRIfChtEQVRBQkFTRV9FTkdJTkVfVU5TUEVDSUZJRUQQABIuChpEQVRBQkFTRV9FTkdJTkVfUE9TVEdSRVNRTBABGg6iuxgKUG9zdGdyZVNRTBIkChVEQVRBQkFTRV9FTkdJTkVfTVlTUUwQAhoJorsYBU15U1FMEigKF0RBVEFCQVNFX0VOR0lORV9NQVJJQURCEAMaC6K7GAdNYXJpYURCEiQKFURBVEFCQVNFX0VOR0lORV9SRURJUxAEGgmiuxgFUmVkaXMSJgoWREFUQUJBU0VfRU5HSU5FX1ZBTEtFWRAFGgqiuxgGVmFsa2V5EigKF0RBVEFCQVNFX0VOR0lORV9NT05HT0RCEAYaC6K7GAdNb25nb0RCEi4KGkRBVEFCQVNFX0VOR0lORV9DTElDS0hPVVNFEAcaDqK7GApDbGlja0hvdXNlMo4aCg9EYXRhYmFzZVNlcnZpY2USgAEKDUxpc3REYXRhYmFzZXMSIS5kb2Nrd2VsbC52MS5MaXN0RGF0YWJhc2VzUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkxpc3REYXRhYmFzZXNSZXNwb25zZSIokAIBoLsYAcC7GALIuxgC0LsYBILT5JMCDxINL3YxL2RhdGFiYXNlcxJ/CgtHZXREYXRhYmFzZRIfLmRvY2t3ZWxsLnYxLkdldERhdGFiYXNlUmVxdWVzdBogLmRvY2t3ZWxsLnYxLkdldERhdGFiYXNlUmVzcG9uc2UiLZACAaC7GAHAuxgCyLsYAtC7GASC0+STAhQSEi92MS9kYXRhYmFzZXMve2lkfRKuAQoSQWRkRGF0YWJhc2VSZXBsaWNhEiYuZG9ja3dlbGwudjEuQWRkRGF0YWJhc2VSZXBsaWNhUmVxdWVzdBonLmRvY2t3ZWxsLnYxLkFkZERhdGFiYXNlUmVwbGljYVJlc3BvbnNlIkeguxgCqrsYDRILcmVwbGljYS1hZGTAuxgEyLsYBNC7GASC0+STAiA6ASoiGy92MS9kYXRhYmFzZXMve2lkfS9yZXBsaWNhcxK1AQoUTGlzdERhdGFiYXNlUmVwbGljYXMSKC5kb2Nrd2VsbC52MS5MaXN0RGF0YWJhc2VSZXBsaWNhc1JlcXVlc3QaKS5kb2Nrd2VsbC52MS5MaXN0RGF0YWJhc2VSZXBsaWNhc1Jlc3BvbnNlIkiQAgGguxgBqrsYDhIMcmVwbGljYS1saXN0wLsYAsi7GALQuxgEgtPkkwIdEhsvdjEvZGF0YWJhc2VzL3tpZH0vcmVwbGljYXMSzwEKFlByb21vdGVEYXRhYmFzZVJlcGxpY2ESKi5kb2Nrd2VsbC52MS5Qcm9tb3RlRGF0YWJhc2VSZXBsaWNhUmVxdWVzdBorLmRvY2t3ZWxsLnYxLlByb21vdGVEYXRhYmFzZVJlcGxpY2FSZXNwb25zZSJcoLsYAqq7GBESD3JlcGxpY2EtcHJvbW90ZcC7GATIuxgE0LsYBILT5JMCMToBKiIsL3YxL2RhdGFiYXNlcy97aWR9L3JlcGxpY2FzL3tzZXJ2ZXJ9OnByb21vdGUSygEKFVJlbW92ZURhdGFiYXNlUmVwbGljYRIpLmRvY2t3ZWxsLnYxLlJlbW92ZURhdGFiYXNlUmVwbGljYVJlcXVlc3QaKi5kb2Nrd2VsbC52MS5SZW1vdmVEYXRhYmFzZVJlcGxpY2FSZXNwb25zZSJaoLsYAqq7GBASDnJlcGxpY2EtcmVtb3ZlwLsYBMi7GATQuxgEgtPkkwIwOgEqIisvdjEvZGF0YWJhc2VzL3tpZH0vcmVwbGljYXMve3NlcnZlcn06cmVtb3ZlEqgBChJDcmVhdGVEYXRhYmFzZVVzZXISJi5kb2Nrd2VsbC52MS5DcmVhdGVEYXRhYmFzZVVzZXJSZXF1ZXN0GicuZG9ja3dlbGwudjEuQ3JlYXRlRGF0YWJhc2VVc2VyUmVzcG9uc2UiQaC7GAKquxgKEghhZGQtdXNlcsC7GAPIuxgD0LsYBILT5JMCHToBKiIYL3YxL2RhdGFiYXNlcy97aWR9L3VzZXJzEsQBChZDaGFuZ2VEYXRhYmFzZVBhc3N3b3JkEiouZG9ja3dlbGwudjEuQ2hhbmdlRGF0YWJhc2VQYXNzd29yZFJlcXVlc3QaKy5kb2Nrd2VsbC52MS5DaGFuZ2VEYXRhYmFzZVBhc3N3b3JkUmVzcG9uc2UiUaC7GAKquxgREg9jaGFuZ2UtcGFzc3dvcmTAuxgDyLsYA9C7GASC0+STAiY6ASoiIS92MS9kYXRhYmFzZXMve2lkfTpjaGFuZ2VQYXNzd29yZBKxAQoTQm91bmRDbGlja0hvdXNlTG9ncxInLmRvY2t3ZWxsLnYxLkJvdW5kQ2xpY2tIb3VzZUxvZ3NSZXF1ZXN0GiguZG9ja3dlbGwudjEuQm91bmRDbGlja0hvdXNlTG9nc1Jlc3BvbnNlIkeguxgCqrsYDBIKYm91bmQtbG9nc8C7GAPIuxgD0LsYBILT5JMCIToBKiIcL3YxL2RhdGFiYXNlcy97aWR9OmJvdW5kTG9ncxLNAQoZU2V0RGF0YWJhc2VFeHRlcm5hbEFjY2VzcxItLmRvY2t3ZWxsLnYxLlNldERhdGFiYXNlRXh0ZXJuYWxBY2Nlc3NSZXF1ZXN0Gi4uZG9ja3dlbGwudjEuU2V0RGF0YWJhc2VFeHRlcm5hbEFjY2Vzc1Jlc3BvbnNlIlGguxgCqrsYERIPZXh0ZXJuYWwtYWNjZXNzwLsYBMi7GATQuxgEgtPkkwImOgEqIiEvdjEvZGF0YWJhc2VzL3tpZH06ZXh0ZXJuYWxBY2Nlc3MStgEKE0NoZWNrRGF0YWJhc2VTaWduSW4SJy5kb2Nrd2VsbC52MS5DaGVja0RhdGFiYXNlU2lnbkluUmVxdWVzdBooLmRvY2t3ZWxsLnYxLkNoZWNrRGF0YWJhc2VTaWduSW5SZXNwb25zZSJMkAIBoLsYAaq7GA8SDWNoZWNrLXNpZ24taW7AuxgDyLsYBNC7GASC0+STAiASHi92MS9kYXRhYmFzZXMve2lkfTpjaGVja1NpZ25JbhKgAQoPQ29ubmVjdERhdGFiYXNlEiMuZG9ja3dlbGwudjEuQ29ubmVjdERhdGFiYXNlUmVxdWVzdBokLmRvY2t3ZWxsLnYxLkNvbm5lY3REYXRhYmFzZVJlc3BvbnNlIkKguxgCqrsYCRIHY29ubmVjdMC7GAPIuxgD0LsYBILT5JMCHzoBKiIaL3YxL2RhdGFiYXNlcy97aWR9OmNvbm5lY3QSuQEKFUNyZWF0ZUxvZ2ljYWxEYXRhYmFzZRIpLmRvY2t3ZWxsLnYxLkNyZWF0ZUxvZ2ljYWxEYXRhYmFzZVJlcXVlc3QaKi5kb2Nrd2VsbC52MS5DcmVhdGVMb2dpY2FsRGF0YWJhc2VSZXNwb25zZSJJoLsYAqq7GA4SDGFkZC1kYXRhYmFzZcC7GAPIuxgD0LsYBILT5JMCIToBKiIcL3YxL2RhdGFiYXNlcy97aWR9L2RhdGFiYXNlcxLOAQoVRGVsZXRlTG9naWNhbERhdGFiYXNlEikuZG9ja3dlbGwudjEuRGVsZXRlTG9naWNhbERhdGFiYXNlUmVxdWVzdBoqLmRvY2t3ZWxsLnYxLkRlbGV0ZUxvZ2ljYWxEYXRhYmFzZVJlc3BvbnNlIl6guxgCqrsYERIPZGVsZXRlLWRhdGFiYXNlwLsYA8i7GAPQuxgEgtPkkwIzOgEqIi4vdjEvZGF0YWJhc2VzL3tpZH0vZGF0YWJhc2VzL3tkYXRhYmFzZX06ZGVsZXRlErUBChNCZWdpbkRhdGFiYXNlSW1wb3J0EicuZG9ja3dlbGwudjEuQmVnaW5EYXRhYmFzZUltcG9ydFJlcXVlc3QaKC5kb2Nrd2VsbC52MS5CZWdpbkRhdGFiYXNlSW1wb3J0UmVzcG9uc2UiS6C7GAOquxgOEgxiZWdpbi1pbXBvcnSwuxgBwLsYBMi7GATQuxgEgtPkkwIfOgEqIhovdjEvZGF0YWJhc2VzL3tpZH0vaW1wb3J0cxLNAQoUVXBsb2FkRGF0YWJhc2VJbXBvcnQSKC5kb2Nrd2VsbC52MS5VcGxvYWREYXRhYmFzZUltcG9ydFJlcXVlc3QaKS5kb2Nrd2VsbC52MS5VcGxvYWREYXRhYmFzZUltcG9ydFJlc3BvbnNlIl6guxgDqrsYDxINdXBsb2FkLWltcG9ydLC7GAHAuxgEyLsYBNC7GASC0+STAjE6B2NvbnRlbnQaJi92MS9kYXRhYmFzZXMve2lkfS9pbXBvcnRzL3tpbXBvcnRfaWR9KAESwgEKElBsYW5EYXRhYmFzZUltcG9ydBImLmRvY2t3ZWxsLnYxLlBsYW5EYXRhYmFzZUltcG9ydFJlcXVlc3QaJy5kb2Nrd2VsbC52MS5QbGFuRGF0YWJhc2VJbXBvcnRSZXNwb25zZSJboLsYAqq7GA0SC3BsYW4taW1wb3J0sLsYAcC7GATIuxgE0LsYBILT5JMCMDoBKiIrL3YxL2RhdGFiYXNlcy97aWR9L2ltcG9ydHMve2ltcG9ydF9pZH06cGxhbhLCAQoUQ2FuY2VsRGF0YWJhc2VJbXBvcnQSKC5kb2Nrd2VsbC52MS5DYW5jZWxEYXRhYmFzZUltcG9ydFJlcXVlc3QaKS5kb2Nrd2VsbC52MS5DYW5jZWxEYXRhYmFzZUltcG9ydFJlc3BvbnNlIlWguxgEqrsYDxINY2FuY2VsLWltcG9ydLC7GAHAuxgEyLsYBNC7GASC0+STAigqJi92MS9kYXRhYmFzZXMve2lkfS9pbXBvcnRzL3tpbXBvcnRfaWR9QqYBCg9jb20uZG9ja3dlbGwudjFCDURhdGFiYXNlUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_backup, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_api_httpbody, file_google_protobuf_timestamp]);
 
 /**
  * Database is a service that runs a database.
@@ -866,6 +866,14 @@ export type ConnectDatabaseRequest = Message<"dockwell.v1.ConnectDatabaseRequest
    * @generated from field: bool dedicated_user = 13;
    */
   dedicatedUser: boolean;
+
+  /**
+   * The server that holds a read-only PostgreSQL standby in the app's environment.
+   * Unset connects to the primary.
+   *
+   * @generated from field: string replica_server = 430;
+   */
+  replicaServer: string;
 };
 
 /**
@@ -1696,6 +1704,330 @@ export const CancelDatabaseImportResponseSchema: GenMessage<CancelDatabaseImport
   messageDesc(file_dockwell_v1_database, 32);
 
 /**
+ * DatabaseReplica is a PostgreSQL standby and the latest reading from its agent.
+ *
+ * @generated from message dockwell.v1.DatabaseReplica
+ */
+export type DatabaseReplica = Message<"dockwell.v1.DatabaseReplica"> & {
+  /**
+   * @generated from field: string server_id = 1;
+   */
+  serverId: string;
+
+  /**
+   * @generated from field: string server_name = 2;
+   */
+  serverName: string;
+
+  /**
+   * @generated from field: string state = 3;
+   */
+  state: string;
+
+  /**
+   * @generated from field: optional int64 lag_bytes = 4;
+   */
+  lagBytes?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 lag_seconds = 5;
+   */
+  lagSeconds?: bigint | undefined;
+
+  /**
+   * @generated from field: string host = 6;
+   */
+  host: string;
+
+  /**
+   * @generated from field: uint32 port = 7;
+   */
+  port: number;
+
+  /**
+   * @generated from field: string primary_server_id = 8;
+   */
+  primaryServerId: string;
+
+  /**
+   * @generated from field: string environment_id = 9;
+   */
+  environmentId: string;
+
+  /**
+   * A standby is ready to review for promotion, including when the primary is away.
+   *
+   * @generated from field: bool can_promote = 10;
+   */
+  canPromote: boolean;
+
+  /**
+   * @generated from field: string received_lsn = 11;
+   */
+  receivedLsn: string;
+
+  /**
+   * @generated from field: int64 replay_unix = 12;
+   */
+  replayUnix: bigint;
+
+  /**
+   * @generated from field: optional int64 retained_wal_bytes = 13;
+   */
+  retainedWalBytes?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 safe_wal_bytes = 14;
+   */
+  safeWalBytes?: bigint | undefined;
+
+  /**
+   * @generated from field: string wal_status = 15;
+   */
+  walStatus: string;
+
+  /**
+   * Identifies a placement across successive promotions between the same servers.
+   *
+   * @generated from field: string placement_id = 16;
+   */
+  placementId: string;
+};
+
+/**
+ * Describes the message dockwell.v1.DatabaseReplica.
+ * Use `create(DatabaseReplicaSchema)` to create a new message.
+ */
+export const DatabaseReplicaSchema: GenMessage<DatabaseReplica> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 33);
+
+/**
+ * AddDatabaseReplicaRequest selects the server to seed with the primary's data.
+ *
+ * @generated from message dockwell.v1.AddDatabaseReplicaRequest
+ */
+export type AddDatabaseReplicaRequest = Message<"dockwell.v1.AddDatabaseReplicaRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string server = 2;
+   */
+  server: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string environment = 4;
+   */
+  environment: string;
+
+  /**
+   * PostgreSQL major to use. Unset uses the primary's pinned image.
+   *
+   * @generated from field: uint32 major = 5;
+   */
+  major: number;
+};
+
+/**
+ * Describes the message dockwell.v1.AddDatabaseReplicaRequest.
+ * Use `create(AddDatabaseReplicaRequestSchema)` to create a new message.
+ */
+export const AddDatabaseReplicaRequestSchema: GenMessage<AddDatabaseReplicaRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 34);
+
+/**
+ * AddDatabaseReplicaResponse returns the reviewed standby creation plan.
+ *
+ * @generated from message dockwell.v1.AddDatabaseReplicaResponse
+ */
+export type AddDatabaseReplicaResponse = Message<"dockwell.v1.AddDatabaseReplicaResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Change change = 1;
+   */
+  change?: Change | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.AddDatabaseReplicaResponse.
+ * Use `create(AddDatabaseReplicaResponseSchema)` to create a new message.
+ */
+export const AddDatabaseReplicaResponseSchema: GenMessage<AddDatabaseReplicaResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 35);
+
+/**
+ * ListDatabaseReplicasRequest names the database whose standbys are read.
+ *
+ * @generated from message dockwell.v1.ListDatabaseReplicasRequest
+ */
+export type ListDatabaseReplicasRequest = Message<"dockwell.v1.ListDatabaseReplicasRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string project = 2;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string environment = 3;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.ListDatabaseReplicasRequest.
+ * Use `create(ListDatabaseReplicasRequestSchema)` to create a new message.
+ */
+export const ListDatabaseReplicasRequestSchema: GenMessage<ListDatabaseReplicasRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 36);
+
+/**
+ * ListDatabaseReplicasResponse gives current standbys and eligible servers.
+ *
+ * @generated from message dockwell.v1.ListDatabaseReplicasResponse
+ */
+export type ListDatabaseReplicasResponse = Message<"dockwell.v1.ListDatabaseReplicasResponse"> & {
+  /**
+   * @generated from field: repeated dockwell.v1.DatabaseReplica replicas = 1;
+   */
+  replicas: DatabaseReplica[];
+
+  /**
+   * Same-environment servers reachable over the mesh, without a standby yet.
+   *
+   * @generated from field: repeated dockwell.v1.DatabaseReplica candidates = 2;
+   */
+  candidates: DatabaseReplica[];
+
+  /**
+   * @generated from field: bool mesh_enabled = 3;
+   */
+  meshEnabled: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.ListDatabaseReplicasResponse.
+ * Use `create(ListDatabaseReplicasResponseSchema)` to create a new message.
+ */
+export const ListDatabaseReplicasResponseSchema: GenMessage<ListDatabaseReplicasResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 37);
+
+/**
+ * PromoteDatabaseReplicaRequest selects a standby to make writable.
+ *
+ * @generated from message dockwell.v1.PromoteDatabaseReplicaRequest
+ */
+export type PromoteDatabaseReplicaRequest = Message<"dockwell.v1.PromoteDatabaseReplicaRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string server = 2;
+   */
+  server: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string environment = 4;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.PromoteDatabaseReplicaRequest.
+ * Use `create(PromoteDatabaseReplicaRequestSchema)` to create a new message.
+ */
+export const PromoteDatabaseReplicaRequestSchema: GenMessage<PromoteDatabaseReplicaRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 38);
+
+/**
+ * PromoteDatabaseReplicaResponse returns the plan that requires a passkey to apply.
+ *
+ * @generated from message dockwell.v1.PromoteDatabaseReplicaResponse
+ */
+export type PromoteDatabaseReplicaResponse = Message<"dockwell.v1.PromoteDatabaseReplicaResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Change change = 1;
+   */
+  change?: Change | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.PromoteDatabaseReplicaResponse.
+ * Use `create(PromoteDatabaseReplicaResponseSchema)` to create a new message.
+ */
+export const PromoteDatabaseReplicaResponseSchema: GenMessage<PromoteDatabaseReplicaResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 39);
+
+/**
+ * RemoveDatabaseReplicaRequest selects a standby and its volume to remove.
+ *
+ * @generated from message dockwell.v1.RemoveDatabaseReplicaRequest
+ */
+export type RemoveDatabaseReplicaRequest = Message<"dockwell.v1.RemoveDatabaseReplicaRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string server = 2;
+   */
+  server: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string environment = 4;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.RemoveDatabaseReplicaRequest.
+ * Use `create(RemoveDatabaseReplicaRequestSchema)` to create a new message.
+ */
+export const RemoveDatabaseReplicaRequestSchema: GenMessage<RemoveDatabaseReplicaRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 40);
+
+/**
+ * RemoveDatabaseReplicaResponse returns the destructive removal plan.
+ *
+ * @generated from message dockwell.v1.RemoveDatabaseReplicaResponse
+ */
+export type RemoveDatabaseReplicaResponse = Message<"dockwell.v1.RemoveDatabaseReplicaResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Change change = 1;
+   */
+  change?: Change | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.RemoveDatabaseReplicaResponse.
+ * Use `create(RemoveDatabaseReplicaResponseSchema)` to create a new message.
+ */
+export const RemoveDatabaseReplicaResponseSchema: GenMessage<RemoveDatabaseReplicaResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_database, 41);
+
+/**
  * DatabaseEngine is which database a service runs.
  *
  * @generated from enum dockwell.v1.DatabaseEngine
@@ -1798,6 +2130,46 @@ export const DatabaseService: GenService<{
     methodKind: "unary";
     input: typeof GetDatabaseRequestSchema;
     output: typeof GetDatabaseResponseSchema;
+  },
+  /**
+   * AddDatabaseReplica plans a change to a PostgreSQL standby placement.
+   *
+   * @generated from rpc dockwell.v1.DatabaseService.AddDatabaseReplica
+   */
+  addDatabaseReplica: {
+    methodKind: "unary";
+    input: typeof AddDatabaseReplicaRequestSchema;
+    output: typeof AddDatabaseReplicaResponseSchema;
+  },
+  /**
+   * ListDatabaseReplicas reads PostgreSQL standby placements and their current status.
+   *
+   * @generated from rpc dockwell.v1.DatabaseService.ListDatabaseReplicas
+   */
+  listDatabaseReplicas: {
+    methodKind: "unary";
+    input: typeof ListDatabaseReplicasRequestSchema;
+    output: typeof ListDatabaseReplicasResponseSchema;
+  },
+  /**
+   * PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
+   *
+   * @generated from rpc dockwell.v1.DatabaseService.PromoteDatabaseReplica
+   */
+  promoteDatabaseReplica: {
+    methodKind: "unary";
+    input: typeof PromoteDatabaseReplicaRequestSchema;
+    output: typeof PromoteDatabaseReplicaResponseSchema;
+  },
+  /**
+   * RemoveDatabaseReplica plans a change to a PostgreSQL standby placement.
+   *
+   * @generated from rpc dockwell.v1.DatabaseService.RemoveDatabaseReplica
+   */
+  removeDatabaseReplica: {
+    methodKind: "unary";
+    input: typeof RemoveDatabaseReplicaRequestSchema;
+    output: typeof RemoveDatabaseReplicaResponseSchema;
   },
   /**
    * CreateDatabaseUser plans a database inside a database server, with a user who

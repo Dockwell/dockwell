@@ -31,6 +31,7 @@ var later = map[string]string{
 	"restore-drill-late":   "alerts.defaults.restore-drill-late",
 	"update-available":     "alerts.defaults.update-available",
 	"catalog-source-stuck": "alerts.defaults.catalog-source-stuck",
+	"database-replica":     "alerts.defaults.database-replica",
 }
 
 // MakeDefaults makes an install's first rules, one for each condition, as

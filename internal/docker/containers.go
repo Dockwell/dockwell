@@ -607,6 +607,13 @@ func listQuery(filters map[string][]string) (url.Values, error) {
 
 // CreateContainer creates a container, and returns its ID.
 func (c *Client) CreateContainer(ctx context.Context, name string, req *CreateRequest) (string, error) {
+	if c.GuardCreate != nil {
+		release, err := c.GuardCreate(req)
+		if err != nil {
+			return "", err
+		}
+		defer release()
+	}
 	var out struct {
 		ID string `json:"Id"`
 	}
@@ -618,6 +625,13 @@ func (c *Client) CreateContainer(ctx context.Context, name string, req *CreateRe
 
 // StartContainer starts a container; one already running is left be.
 func (c *Client) StartContainer(ctx context.Context, id string) error {
+	if c.GuardStart != nil {
+		release, err := c.GuardStart(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	return c.do(ctx, http.MethodPost, "/containers/"+esc(id)+"/start", nil, nil, nil)
 }
 
@@ -692,6 +706,13 @@ func (c *Client) UnpauseContainer(ctx context.Context, id string) error {
 
 // RestartContainer restarts an existing container, keeping its identity and files.
 func (c *Client) RestartContainer(ctx context.Context, id string, timeout time.Duration) error {
+	if c.GuardStart != nil {
+		release, err := c.GuardStart(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	q := url.Values{"t": {strconv.Itoa(int(timeout / time.Second))}}
 	return c.do(ctx, http.MethodPost, "/containers/"+esc(id)+"/restart", q, nil, nil)
 }

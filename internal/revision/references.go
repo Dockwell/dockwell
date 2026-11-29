@@ -4,6 +4,7 @@ package revision
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -41,6 +43,26 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 	}
 	inChange := make(map[resource.Ref]*item, len(items))
 	var scopes []string
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind != pgreplica.Kind || it.spec != nil || it.removal != nil {
+			continue
+		}
+		was, ok := it.current.(*resourcev1.PostgresReplica)
+		if !ok {
+			continue
+		}
+		links, err := e.linksAfter(ctx, tx, items, it.ref.Scope)
+		if err != nil {
+			return err
+		}
+		for _, name := range slices.Sorted(maps.Keys(links)) {
+			l := links[name]
+			if l.GetService() == was.GetService() && l.GetReplicaServer() == was.GetServer() {
+				return fault.New(ErrInvalid, "app link %s reads from this standby. Change the link before removing the replica", name)
+			}
+		}
+	}
 	for i := range items {
 		inChange[items[i].ref] = &items[i]
 		if !slices.Contains(scopes, items[i].ref.Scope) {
@@ -93,7 +115,16 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					return fault.New(ErrInvalid, "%s %s %ss %s %s, which isn't in its environment. Add %s to it, in this change or an earlier one",
 						r.ref.Kind, r.ref.Name, use.Verb, use.Kind, use.Name, use.Name)
 				}
-				for _, s := range r.servers {
+				servers := r.servers
+				if r.ref.Kind == pgreplica.Kind {
+					replica := r.spec.(*resourcev1.PostgresReplica)
+					server := replica.GetPrimaryServer()
+					if replica.GetPromoted() {
+						server = replica.GetServer()
+					}
+					servers = []string{server}
+				}
+				for _, s := range servers {
 					if slices.Contains(t.servers, s) {
 						continue
 					}

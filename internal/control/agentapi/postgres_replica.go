@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agentapi
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/resource"
+)
+
+// PostgresReplicas reports whether the agent manages PostgreSQL replication.
+func (s *Session) PostgresReplicas() bool { return s.postgresReplicas }
+
+// PostgresReplica runs a typed replication operation on the authenticated server.
+func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+	if !s.PostgresReplicas() {
+		return nil, ErrOlderAgent
+	}
+	timeout := 30 * time.Second
+	switch ask.GetOperation() {
+	case agentv1.PostgresReplicaCall_OPERATION_PREPARE:
+		timeout = 5 * time.Minute
+	case agentv1.PostgresReplicaCall_OPERATION_SEED:
+		timeout = 30 * time.Minute
+	case agentv1.PostgresReplicaCall_OPERATION_FENCE:
+		timeout = 90 * time.Second
+	default:
+		// The other calls use the ordinary read and mutation deadline.
+	}
+	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_PostgresReplica{PostgresReplica: ask}}, timeout, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := r.GetPostgresReplica()
+	if out == nil {
+		return nil, errors.New("the agent did not answer the PostgreSQL replica operation")
+	}
+	if out.GetError() != "" {
+		if out.GetDrainAborted() {
+			return nil, errors.Join(errors.New(out.GetError()), resource.ErrPostgresDrainAborted)
+		}
+		return nil, errors.New(out.GetError())
+	}
+	return out, nil
+}

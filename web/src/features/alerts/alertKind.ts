@@ -12,6 +12,7 @@ const LABELS = {
   [Condition.MEMORY_HIGH]: msg`High memory use`,
   [Condition.CERTIFICATE_EXPIRING]: msg`Certificate expiring`,
   [Condition.CERTIFICATE_FAILED]: msg`Certificate renewal failed`,
+  [Condition.DATABASE_REPLICA]: msg`Database replica unhealthy`,
   [Condition.DOMAIN_UNPUBLISHED]: msg`Domain unpublished`,
   [Condition.BACKUP_FAILED]: msg`Backup failed`,
   [Condition.BACKUP_LATE]: msg`Backup late`,
