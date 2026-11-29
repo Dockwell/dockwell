@@ -76,3 +76,16 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* On a phone a tag that can be removed is a finger's height, and its × a finger's width. */
+@media (max-width: 639.98px) {
+  .dw-tag:has(> .dw-tag-x) {
+    height: var(--touch-target);
+    padding-right: 0;
+  }
+  .dw-tag-x {
+    width: var(--touch-target);
+    height: calc(var(--touch-target) - 2px);
+    margin: 0 0 0 3px;
+  }
+}

@@ -930,6 +930,13 @@ button.files-tree-toggle:hover {
   overflow: hidden;
 }
 
+/* The editor's ring shows inside it, as it fills a box that clips, and also after a tap: in an editor, where the caret is matters to a mouse too. */
+.files-cm-host:focus-within,
+.files-cm-host:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring-inset);
+}
+
 .files-viewer.is-fullwindow .files-cm-host {
   min-height: 0;
   max-height: none;
@@ -1175,6 +1182,31 @@ button.files-tree-toggle:hover {
   .files-save-actions .dw-btn {
     flex: 1 1 0;
     height: 48px;
+  }
+
+  .files-checkbox {
+    position: relative;
+  }
+
+  .files-checkbox::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+
+  .files-sort-btn {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
+  .files-tab-btn,
+  .files-tab-close {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 }
 

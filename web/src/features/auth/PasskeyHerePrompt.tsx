@@ -4,7 +4,7 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectQueryKey, useQuery, useTransport } from "@connectrpc/connect-query";
 import { AuthService } from "@dockwell/api";
-import { Button, Callout, Sheet } from "@dockwell/ui";
+import { Button, Callout, PHONE_QUERY, Sheet, useMediaQuery } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -58,6 +58,7 @@ export function PasskeyHerePrompt() {
   const [shown, setShown] = useState<PasskeyHere>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const phone = useMediaQuery(PHONE_QUERY);
   const [renewFailures, setRenewFailures] = useState(0);
   const settle = useRef<(added: boolean) => void>(undefined);
   const again = useSignInAgain(shown?.state === "sign-in-again");
@@ -168,6 +169,8 @@ export function PasskeyHerePrompt() {
     <Sheet
       open
       width={440}
+      // On a phone its two lines and their buttons take the room they need, not the whole screen.
+      compact={phone}
       title={t`No passkey for this address`}
       onClose={() => done(false)}
       footer={

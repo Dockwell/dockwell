@@ -45,6 +45,12 @@ export interface FleetGridProps {
   readout?: boolean;
   /** The readout while nothing is hovered, focused or selected. */
   hint?: string;
+  /**
+   * A picture of the fleet, for a phone, where a tile is too small for a finger and
+   * a list beside the grid reaches each server: the tiles take no taps or focus, and
+   * the legend says what they show.
+   */
+  picture?: boolean;
   className?: string;
 }
 
@@ -94,6 +100,7 @@ export function FleetGrid({
   legend = true,
   readout = true,
   hint,
+  picture = false,
   className,
 }: FleetGridProps) {
   const strings = useUIStrings();
@@ -104,7 +111,7 @@ export function FleetGrid({
   for (const server of all) counts.set(server.status, (counts.get(server.status) ?? 0) + 1);
 
   return (
-    <div className={cx("dw-fleet", `dw-fleet-${size}`, className)}>
+    <div className={cx("dw-fleet", `dw-fleet-${size}`, picture && "is-picture", className)}>
       {legend ? (
         <div className="dw-fleet-legend">
           <span className="dw-fleet-total">{strings.fleetGrid.servers(all.length)}</span>
@@ -127,17 +134,31 @@ export function FleetGrid({
                 <span className="dw-fleet-gmeta">{group.meta ?? strings.fleetGrid.servers(group.servers.length)}</span>
               </div>
             ) : null}
-            <ul className="dw-fleet-tiles" aria-label={group.label ?? strings.fleetGrid.group}>
-              {group.servers.map((server) => (
-                <Tile
-                  key={server.id}
-                  server={server}
-                  selected={server.id === selectedId}
-                  inspection={inspection}
-                  onSelect={onSelect}
-                />
-              ))}
-            </ul>
+            {picture ? (
+              <ul className="dw-fleet-tiles" aria-hidden="true">
+                {group.servers.map((server) => (
+                  <li key={server.id}>
+                    <span
+                      className={cx("dw-tile", `dw-tile-${server.status}`, server.id === selectedId && "is-selected")}
+                    >
+                      {server.status === "healthy" ? null : <Glyph shape={STATUS[server.status].shape} size={8} />}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="dw-fleet-tiles" aria-label={group.label ?? strings.fleetGrid.group}>
+                {group.servers.map((server) => (
+                  <Tile
+                    key={server.id}
+                    server={server}
+                    selected={server.id === selectedId}
+                    inspection={inspection}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </ul>
+            )}
           </div>
         ))}
       </div>

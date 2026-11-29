@@ -169,6 +169,12 @@
   letter-spacing: -0.02em;
 }
 
+/* A title in words wraps rather than lose its end, which may say what the page is about; a machine name may be cut. */
+.mobile-header-title:not(.is-machine) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .mobile-header-sub {
   font-size: 12px;
   line-height: 16px;

@@ -30,3 +30,13 @@
 .ci-deploy-status-reason {
   overflow-wrap: anywhere;
 }
+
+/* On a phone each link of where a deploy came from is a finger's size, its line as tall. */
+@media (max-width: 639.98px) {
+  .ci-deploy-source a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}

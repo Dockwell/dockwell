@@ -269,16 +269,33 @@
   overflow-x: auto;
 }
 
-@media (max-width: 639px) {
-  .activity-fill {
-    display: none;
-  }
-}
-
-/* Each part of an event's line stays whole, such as "Waits for an admin", and takes a line of its own rather than break. */
+/* Each part of an event's line stays whole, such as "Waits for an admin", and takes a line of its own rather than break.
+   A phone, below, lets a part too long for its width wrap instead, as cutting it off would hide what it says. */
 .activity-day .dw-tl-meta > span {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 639.98px) {
+  .activity-fill {
+    display: none;
+  }
+
+  .activity-open,
+  .activity-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    padding-block: 4px;
+  }
+
+  .activity-day .dw-tl-meta > span {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }

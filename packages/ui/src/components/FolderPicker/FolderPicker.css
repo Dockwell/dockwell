@@ -179,11 +179,11 @@
   gap: var(--space-2);
 }
 /* iOS zooms the page into any field under 16 px. */
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 639.98px) {
   .dw-folder-input {
     font-size: 16px;
   }
   .dw-folder-row {
-    min-height: var(--control-md);
+    min-height: var(--touch-target);
   }
 }

@@ -66,3 +66,51 @@
   border-radius: 2px;
   box-shadow: var(--focus-ring);
 }
+
+/*
+ * On a phone a chip's own box is a finger's size, and its tag shape is drawn inside
+ * it, so a row of chips keeps its look and two never share a tap. A reference in a
+ * fact's value is as tall; one in a sentence stays in its line, as a link in prose may.
+ */
+@media (max-width: 639.98px) {
+  .dw-ref {
+    position: relative;
+    isolation: isolate;
+    justify-content: center;
+    min-width: var(--touch-target);
+    height: var(--touch-target);
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .dw-ref::before {
+    content: "";
+    position: absolute;
+    inset: 11px 0;
+    z-index: -1;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xs);
+    background: var(--surface-sunken);
+    pointer-events: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .dw-ref:hover {
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .dw-ref:hover::before {
+    border-color: var(--line-strong);
+    background: var(--surface);
+  }
+
+  .dw-ref-plain:not(p .dw-ref-plain) {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}

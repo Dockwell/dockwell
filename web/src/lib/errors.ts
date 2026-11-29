@@ -40,6 +40,24 @@ export function isRoleRefusal(error: unknown): boolean {
   return reasonOf(error) === "needs_role";
 }
 
+/** What a browser's fetch says when the request never got an answer, in Chromium, Safari and Firefox. */
+const FETCH_FAILED = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource)\.?$/i;
+
+/**
+ * Whether a call never reached the control plane: the browser's fetch failed (as a
+ * TypeError, or Connect's wrapper of one, which keeps its words), or Connect said
+ * unavailable with nothing from the server. Any other TypeError is a mistake of the
+ * panel's and keeps its words, as does a server's own unavailable, which says what
+ * isn't there, such as a server that's offline.
+ */
+export function isNetworkFailure(error: unknown): boolean {
+  if (error instanceof TypeError) return FETCH_FAILED.test(error.message.trim());
+  if (!(error instanceof ConnectError)) return false;
+  const raw = error.rawMessage.trim();
+  if (error.code === Code.Unavailable && raw === "") return true;
+  return (error.code === Code.Unknown || error.code === Code.Unavailable) && FETCH_FAILED.test(raw);
+}
+
 /** What a role refusal says, wherever it shows: from a call the control plane refused, or one the panel knew not to make. */
 export function roleRefusalSentence(): string {
   return t`Your role doesn't let you do this here. Ask an admin to change your role.`;
@@ -53,6 +71,7 @@ export function roleRefusalSentence(): string {
  */
 export function sentence(error: unknown): string {
   if (isRoleRefusal(error)) return roleRefusalSentence();
+  if (isNetworkFailure(error)) return t`Can't reach the control plane. Check your connection and try again.`;
   const err = ConnectError.from(error);
   const text = (err.rawMessage || err.message).trim();
   if (!text) return "";

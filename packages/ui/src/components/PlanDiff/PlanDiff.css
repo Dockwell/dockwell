@@ -285,3 +285,10 @@ button.dw-plan-row:hover {
   margin-block: -1px;
   color: var(--ink-muted);
 }
+@media (max-width: 639.98px) {
+  .dw-digest-copy.dw-btn {
+    --h: var(--touch-target);
+    min-width: var(--touch-target);
+    margin-block: -10px;
+  }
+}

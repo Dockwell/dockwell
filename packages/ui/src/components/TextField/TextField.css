@@ -120,7 +120,7 @@
 }
 
 /* A finger needs 44 px, and iOS zooms the page into any field under 16 px. */
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 639.98px) {
   .dw-input,
   .dw-input-sm,
   .dw-input-lg {
@@ -129,5 +129,17 @@
   }
   .dw-input .dw-input-el {
     font-size: 16px;
+  }
+}
+/* On a phone a long label breaks anywhere, and a field shrinks with the row it shares, rather than widen the page. */
+@media (max-width: 639.98px) {
+  .dw-field-label {
+    overflow-wrap: anywhere;
+  }
+  .dw-input {
+    min-width: 0;
+  }
+  .dw-input-el {
+    width: 100%;
   }
 }

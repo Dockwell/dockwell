@@ -829,8 +829,8 @@ function PhoneServers({ servers, chosen, select, unknown, groups, groupKey }: Li
             groups={tileGroups}
             size="sm"
             readout={false}
+            picture
             selectedId={chosen?.id}
-            onSelect={(s) => select(s.id)}
           />
         </section>
       ) : null}

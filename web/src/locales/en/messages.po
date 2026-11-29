@@ -5809,6 +5809,7 @@ msgstr "Paused by its revision. Unpause it from the app."
 msgid "Reading how it runs"
 msgstr "Reading how it runs"
 
+msgctxt "the button that opens a terminal in an app's container"
 msgid "Shell"
 msgstr "Shell"
 
@@ -27020,6 +27021,9 @@ msgstr "Say what it runs."
 msgid "Server it runs on"
 msgstr "Server it runs on"
 
+msgid "Shell"
+msgstr "Shell"
+
 msgid "Shell command"
 msgstr "Shell command"
 
@@ -29739,6 +29743,9 @@ msgstr "{count, plural, one {# site on {0}} other {# sites on {1}}}"
 
 msgid "{count, plural, one {# site} other {# sites}}"
 msgstr "{count, plural, one {# site} other {# sites}}"
+
+msgid "Can't reach the control plane. Check your connection and try again."
+msgstr "Can't reach the control plane. Check your connection and try again."
 
 msgid "Your role doesn't let you do this here. Ask an admin to change your role."
 msgstr "Your role doesn't let you do this here. Ask an admin to change your role."

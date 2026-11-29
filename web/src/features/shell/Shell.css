@@ -329,6 +329,12 @@
   --tabbar-height: 62px;
 }
 
+@media (max-width: 639.98px) {
+  :root:has(.tabbar) {
+    --toaster-bottom: calc(var(--tabbar-height) + var(--space-3));
+  }
+}
+
 .tabbar {
   position: sticky;
   bottom: 0;

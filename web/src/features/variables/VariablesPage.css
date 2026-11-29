@@ -145,6 +145,18 @@
   color: var(--ink-muted);
 }
 
+/* On a phone the name an app uses a value under, such as a file's, breaks anywhere rather than widen the page. */
+@media (max-width: 639.98px) {
+  .variables-users li {
+    max-width: 100%;
+  }
+
+  .variables-users .variables-muted {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
 .variables-updated {
   display: flex;
   flex-direction: column;
@@ -408,7 +420,12 @@
 }
 
 /* On a phone the app and the name filter share a row under the counts, each half of it. */
-@media (max-width: 639px) {
+@media (max-width: 639.98px) {
+  .variables-pick-trigger {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
   .variables-app-filter,
   .variables-filter {
     flex: 1 1 140px;

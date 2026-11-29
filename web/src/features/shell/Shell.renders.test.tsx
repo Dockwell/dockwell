@@ -53,12 +53,15 @@ const hz2 = aServer({ id: "srv_2", name: "hz-2", stats: sample(20) });
 const tile = (name: string, cpu: number) =>
   screen.findByRole("button", { name: `${name}, Healthy, CPU ${cpu}%`, hidden: true });
 
-/** Renders the overview for two servers, then sends five samples from each. */
-async function sendSamples(): Promise<void> {
+/** A phone's fleet map, one link to Servers, as its tiles are a picture. */
+const phoneMap = () => screen.findByRole("link", { name: /^2 servers/, hidden: true });
+
+/** Renders the overview for two servers, waits for what says it's there, then sends five samples from each. */
+async function sendSamples(ready: () => Promise<HTMLElement> = () => tile("hz-2", 20)): Promise<void> {
   const watch = feed<WatchServersResponse>();
   watch.push(changed(hz1), changed(hz2), snapshotComplete);
   renderAt("/", { servers: { watchServers: watch.stream } });
-  await tile("hz-2", 20);
+  await ready();
   seen.rail = seen.topbar = seen.tabbar = 0;
   act(() => {
     for (let i = 1; i <= 5; i++) {
@@ -80,8 +83,8 @@ describe("the shell as samples arrive", () => {
 
   it("leaves the tab bar alone on phones", async () => {
     onPhone();
-    await sendSamples();
-    expect(await tile("hz-2", 45)).toBeVisible();
+    await sendSamples(phoneMap);
+    expect(await phoneMap()).toBeVisible();
     expect(seen.tabbar).toBe(0);
   });
 

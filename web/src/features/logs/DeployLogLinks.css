@@ -25,3 +25,10 @@
   border-radius: var(--radius-xs);
   box-shadow: var(--focus-ring);
 }
+
+@media (max-width: 639.98px) {
+  .deploy-logs-link {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}

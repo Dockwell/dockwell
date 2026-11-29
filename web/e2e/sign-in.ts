@@ -297,8 +297,15 @@ async function shoot(page: Page, name: string) {
         name.startsWith("docker-slice8-") ||
         name.startsWith("docker-prune-") ||
         name === "registry-logins-docker-pull";
+      const phoneZh = name.startsWith("phone-zh-");
       const artifact = storage || imageAction;
-      for (const width of storage ? [1440, 1024, 390, 320] : imageAction ? [1440, 390] : [1440, 800, 390, 360]) {
+      for (const width of phoneZh
+        ? [390, 360]
+        : storage
+          ? [1440, 1024, 390, 320]
+          : imageAction
+            ? [1440, 390]
+            : [1440, 800, 390, 360]) {
         await atWidth(page, { width, height: width === 1440 ? 900 : 844 });
         // A full-page shot of a long page starts at its top, as someone arriving would see it.
         if (name === "docker-prune-cleanup-footer") {

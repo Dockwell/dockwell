@@ -59,6 +59,19 @@
   text-wrap: pretty;
 }
 
+/* On a phone it, and its words, keep inside the width they're given. */
+@media (max-width: 639.98px) {
+  .empty-state {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .empty-state-text {
+    max-width: min(440px, 100%);
+    min-width: 0;
+  }
+}
+
 .empty-state-text p {
   margin: 0;
 }

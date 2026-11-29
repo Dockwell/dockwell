@@ -321,7 +321,7 @@ describe("Overview with a fleet", () => {
   it("keeps the fleet in one block on a phone, as M-Overview-Fleet has it", async () => {
     onPhone();
     renderFleet([aServer({ ...hz1, labels: { region: "eu" } }), hz2({ labels: { region: "us" } })]);
-    await screen.findByRole("button", { name: /^hz-2,/ });
+    await screen.findByRole("link", { name: /^2 servers/ });
     const map = document.querySelector(".overview-fleet-map") as HTMLElement;
     expect(within(map).queryByText("eu")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Region" })).toBeNull();
@@ -499,7 +499,9 @@ describe("Overview with a fleet", () => {
     expectMetric("CPU", "58.4", "%");
     expectMetric("Memory", "8.4", "of 16 GB");
     expect(screen.queryByText("Servers serving")).toBeNull();
-    expect(screen.getByRole("button", { name: "hz-2, Healthy, CPU 70%" })).toBeVisible();
+    // Its tiles are a picture, too small for a finger: the map as a whole opens Servers, which lists each.
+    expect(screen.getByRole("link", { name: /^\d+ servers/ })).toHaveAttribute("href", "/servers");
+    expect(screen.queryByRole("button", { name: /^hz-2, / })).toBeNull();
     expect(screen.queryByText("Hover or focus a server to inspect it.")).toBeNull();
     // What changed sits under its own heading, with no panel round it.
     const changes = screen.getByRole("region", { name: "Recent changes" });
@@ -542,7 +544,9 @@ describe("Overview with a fleet", () => {
     if (layout === "phone") onPhone();
     const { watch } = renderOverview();
     watch.push(changed(hz1), changed(aServer({ id: "srv_2", name: "hz-2", stats: sample(8) })), snapshotComplete);
-    await screen.findByRole("button", { name: /^hz-2, / });
+    // A phone's map is one link to Servers; a wide one's tiles are buttons.
+    if (layout === "phone") await screen.findByRole("link", { name: /^2 servers/ });
+    else await screen.findByRole("button", { name: /^hz-2, / });
 
     act(() => watch.fail(new ConnectError("the watch fell behind", Code.Unavailable)));
 
@@ -570,7 +574,9 @@ describe("the server list page", () => {
     const watch = feed<WatchServersResponse>();
     watch.push(changed(hz1), changed(aServer({ id: "srv_2", name: "hz-2", stats: sample(8) })), snapshotComplete);
     renderAt("/servers", { servers: { watchServers: watch.stream } });
-    await screen.findByRole("button", { name: /^hz-2, / });
+    // A phone lists each server by name, its map a picture; a wide one's tiles are buttons.
+    if (layout === "phone") await screen.findAllByRole("button", { name: /hz-2/ });
+    else await screen.findByRole("button", { name: /^hz-2, / });
 
     act(() => watch.fail(new ConnectError("the watch fell behind", Code.Unavailable)));
 

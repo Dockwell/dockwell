@@ -67,7 +67,7 @@
     padding-left: 22px;
   }
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 639.98px) {
   .dw-advanced-toggle {
     min-height: 44px;
   }

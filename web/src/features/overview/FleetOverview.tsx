@@ -256,6 +256,7 @@ function FleetMap({ servers, compact, byRegion }: { servers: readonly Server[]; 
       size={compact || servers.length > 200 ? "sm" : "md"}
       readout={readout}
       selectedId={first?.id}
+      picture={compact}
       onSelect={(server) => void navigate({ to: "/servers/$serverId", params: { serverId: server.id } })}
     />
   );
@@ -271,7 +272,14 @@ function FleetMap({ servers, compact, byRegion }: { servers: readonly Server[]; 
         )
       }
     >
-      {grid}
+      {/* On a phone a tile is too small for a finger, so the map as a whole opens the list, which reaches each server. */}
+      {compact ? (
+        <Link to="/servers" className="overview-fleet-map-link">
+          {grid}
+        </Link>
+      ) : (
+        grid
+      )}
       {few ? <FewServers tiles={tiles} /> : null}
     </Panel>
   );

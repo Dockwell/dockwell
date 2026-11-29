@@ -37,6 +37,7 @@ import {
   Timeline,
   type TimelineEvent,
   useMediaQuery,
+  useUIStrings,
 } from "@dockwell/ui";
 import type { I18n } from "@lingui/core";
 import { msg, plural } from "@lingui/core/macro";
@@ -798,6 +799,7 @@ function Scopes({
   onSearch: (next: ActivitySearch) => void;
 }) {
   const { t } = useLingui();
+  const strings = useUIStrings();
   const { servers } = useFleetView();
   // Only the kind of resource the ID names: its prefix says which.
   const kind = search.resource ? kindOf(search.resource) : "";
@@ -811,6 +813,9 @@ function Scopes({
     "";
   const resource = resources.data?.resources.find((r) => r.id === search.resource);
   const resourceName = resource?.resource?.name ?? search.resource ?? "";
+  // The kind in the reader's words, as a plan names it: "variable" is the API's.
+  const kinds: Readonly<Record<string, string>> = strings.planDiff.kind;
+  const resourceKind = resource?.resource?.kind;
   return (
     <div className="activity-scopes">
       {search.server ? (
@@ -825,7 +830,7 @@ function Scopes({
       {search.resource ? (
         <Tag
           icon={resource?.resource?.kind === "project" ? "folder" : "layers"}
-          label={resource?.resource?.kind ?? t`resource`}
+          label={(resourceKind && kinds[resourceKind]) || t`resource`}
           value={resourceName}
           removeLabel={t`the resource filter`}
           onRemove={() => onSearch({ ...search, resource: undefined, event: undefined })}

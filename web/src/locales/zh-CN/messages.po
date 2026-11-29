@@ -5809,8 +5809,9 @@ msgstr "此应用已按修订暂停。请在应用页面取消暂停。"
 msgid "Reading how it runs"
 msgstr "正在读取它的运行情况"
 
+msgctxt "the button that opens a terminal in an app's container"
 msgid "Shell"
-msgstr "Shell"
+msgstr "终端"
 
 msgid "Starting"
 msgstr "正在启动"
@@ -27020,6 +27021,9 @@ msgstr "请说明它运行什么。"
 msgid "Server it runs on"
 msgstr "运行它的服务器"
 
+msgid "Shell"
+msgstr "Shell"
+
 msgid "Shell command"
 msgstr "Shell 命令"
 
@@ -29739,6 +29743,9 @@ msgstr "{count, plural, other {{1} 上有 # 个网站}}"
 
 msgid "{count, plural, one {# site} other {# sites}}"
 msgstr "{count, plural, other {# 个网站}}"
+
+msgid "Can't reach the control plane. Check your connection and try again."
+msgstr "无法连接到控制平面。请检查网络后重试。"
 
 msgid "Your role doesn't let you do this here. Ask an admin to change your role."
 msgstr "你的角色不能在这里执行此操作。请让管理员更改你的角色。"

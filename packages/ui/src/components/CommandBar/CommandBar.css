@@ -165,6 +165,7 @@
     height: 58px;
   }
   .dw-cmd-layer .dw-cmd-input {
+    min-height: var(--touch-target);
     font-size: 16px;
   }
   .dw-cmd-layer .dw-cmd-list {
