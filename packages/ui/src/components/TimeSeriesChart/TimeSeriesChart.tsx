@@ -44,6 +44,8 @@ export interface TimeSeriesChartProps {
   min?: number;
   /** Known Y-axis upper bound (auto-scales from data when omitted). */
   max?: number;
+  /** Events along the X axis. Fractions put an event between buckets. */
+  markers?: readonly { index: number; label: string; style?: "dashed" }[];
   /** Optional dashed reference/warning threshold line. */
   threshold?: number;
   /** Formats Y-axis tick labels. */
@@ -149,6 +151,7 @@ export function TimeSeriesChart({
   series,
   min = 0,
   max,
+  markers,
   threshold,
   formatAxis,
   formatTick,
@@ -472,6 +475,22 @@ export function TimeSeriesChart({
                   </g>
                 );
               })}
+
+              {markers?.map(({ index, label, style }) =>
+                index >= 0 && index <= count - 1 ? (
+                  <line
+                    key={label}
+                    x1={xAt(index)}
+                    x2={xAt(index)}
+                    y1={PAD_T}
+                    y2={PAD_T + plotH}
+                    className={cx("dw-ts-marker", style === "dashed" && "is-dashed")}
+                    vectorEffect="non-scaling-stroke"
+                  >
+                    <title>{label}</title>
+                  </line>
+                ) : null,
+              )}
 
               {/* Synchronized crosshair rule */}
               {validActive != null ? (

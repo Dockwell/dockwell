@@ -92,6 +92,21 @@ func ValidSourceID(id string) bool {
 
 // checkCall refuses a call that names more than a server reads for one.
 func checkCall(call *agentv1.LogsCall) error {
+	if order := call.GetWindowOrder(); order != agentv1.LogsCall_WINDOW_ORDER_UNSPECIFIED {
+		if order != agentv1.LogsCall_WINDOW_ORDER_LATEST_FIRST && order != agentv1.LogsCall_WINDOW_ORDER_EARLIEST_FIRST {
+			return errors.New("the order for this log window isn't supported by this agent")
+		}
+		if call.GetFollow() || call.GetSystem() != nil || call.GetTail() <= 0 || call.GetTail() > 40 ||
+			call.GetLast() != nil || call.GetQuery() != "" || len(call.GetLevels()) != 0 ||
+			len(call.GetBefore()) != 0 || len(call.GetAfter()) != 0 || call.GetResumeFrom() != nil {
+			return errors.New("log window reads take 1 to 40 lines, without follow, filters or cursors")
+		}
+		since, until := call.GetSince(), call.GetUntil()
+		if since.CheckValid() != nil || until.CheckValid() != nil ||
+			until.AsTime().Before(since.AsTime()) || until.AsTime().Sub(since.AsTime()) > 10*time.Minute {
+			return errors.New("a log window needs start and end times at most 10 minutes apart")
+		}
+	}
 	refuse := func(what string, n, limit int) error {
 		return fmt.Errorf("this call names %d %s, and a server takes at most %d for one, so it read nothing. The control plane checks this first, so check that the two are the same version", n, what, limit)
 	}

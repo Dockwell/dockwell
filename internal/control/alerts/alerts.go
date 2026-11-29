@@ -47,9 +47,11 @@ const (
 
 // Handler implements AlertService.
 type Handler struct {
-	db     *store.DB
-	eval   *Evaluator
-	logger *slog.Logger
+	db            *store.DB
+	eval          *Evaluator
+	logger        *slog.Logger
+	incidentLogs  incidentLogReader
+	incidentEvent func(*store.Event, actors.Lookup) *dockwellv1.Event
 	// tests counts each person's and token's tests in the last minute.
 	tests *testers
 	// runs counts each person's checks run now in the last minute, a token counting

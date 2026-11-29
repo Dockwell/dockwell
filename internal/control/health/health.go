@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -188,6 +189,32 @@ func (h *Handler) serviceHealth(ctx context.Context, tx *store.Tx, resourceID st
 	}
 	out.State = Worst(states)
 	return out, nil
+}
+
+// InstancesOn returns the current instances of a managed service on one
+// server, using the same placement check as ListHealth.
+func (h *Handler) InstancesOn(ctx context.Context, serviceID, server string) ([]*dockwellv1.InstanceHealth, error) {
+	var out []*dockwellv1.InstanceHealth
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		r, err := tx.GetResourceByID(ctx, serviceID)
+		if err != nil {
+			return err
+		}
+		if r.Kind != string(service.Kind) || r.Spec == nil {
+			return nil
+		}
+		placed, err := tx.Placement(ctx, r.ID, r.Revision)
+		if err != nil || !slices.Contains(placed, server) {
+			return err
+		}
+		srv, err := tx.GetServer(ctx, server)
+		if err != nil || srv.RevokedAt != nil {
+			return err
+		}
+		out = h.onServer(server, srv.Name, docker.Project(r.Scope), r.Name).GetInstances()
+		return nil
+	})
+	return out, err
 }
 
 // onServer is how a service is on a server, as far as anyone can say. A connected

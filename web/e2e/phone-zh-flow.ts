@@ -1034,11 +1034,9 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         await page.goto(page.url().replace(/\/logs(?:[?#].*)?$/, ""));
         await onePage(page, { timeout: 15_000 });
         // The app's shown name, which a full run makes "memos-2" when an earlier flow's project has a "memos" too.
-        const shownName = ((await page.locator("h1").first().textContent()) ?? targetService).trim();
-        await page
-          .getByRole("button", { name: `${shownName} 的操作` })
-          .first()
-          .click();
+        // The app's shown name is "memos-2" in a full run when an earlier flow's project has a "memos" too.
+        const shownName = new RegExp(`^${targetService.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(-\\d+)? 的操作$`);
+        await page.getByRole("button", { name: shownName }).first().click();
         const restartItem = page.getByRole("menuitem", { name: "重启" });
         await restartItem.waitFor({ timeout: 10_000 });
         await restartItem.click();

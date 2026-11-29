@@ -919,3 +919,118 @@ a.alerts-resolved-title:hover {
 .alerts-skeleton-rows .dw-skeleton-row {
   padding: 0;
 }
+
+.incident-evidence,
+.incident-section {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+}
+
+.incident-evidence {
+  gap: var(--space-5);
+}
+
+.incident-section h3,
+.incident-section p {
+  margin: 0;
+}
+
+.incident-section h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.incident-changes,
+.incident-logs {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  list-style: none;
+}
+
+.incident-changes li,
+.incident-logs li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.incident-changes time,
+.incident-logs time,
+.incident-meta,
+.incident-markers {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.incident-meta,
+.incident-suspect,
+.incident-links {
+  display: flex;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.incident-suspect {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  justify-content: space-between;
+}
+
+.incident-suspect p {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.incident-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.incident-logs {
+  background: var(--surface-sunken);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  max-height: 280px;
+  overflow: auto;
+}
+
+.incident-logs li:last-child {
+  border-bottom: 0;
+}
+
+.incident-logs code,
+.incident-logs time {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.incident-log-error code {
+  color: var(--critical);
+}
+
+.incident-evidence .incident-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+@media (max-width: 639.98px), (pointer: coarse) {
+  .incident-section > a,
+  .incident-changes a,
+  .incident-evidence .incident-links a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}

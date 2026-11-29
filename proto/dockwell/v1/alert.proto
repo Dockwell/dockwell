@@ -6,6 +6,8 @@ package dockwell.v1;
 
 import "dockwell/resource/v1alpha1/specs.proto";
 import "dockwell/v1/change.proto";
+import "dockwell/v1/event.proto";
+import "dockwell/v1/log.proto";
 import "dockwell/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/duration.proto";
@@ -54,6 +56,21 @@ service AlertService {
     option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
     option (dockwell.v1.reach) = REACH_INSTALL;
     option (google.api.http) = {get: "/v1/alerts"};
+  }
+
+  // GetAlertIncident returns the evidence around one alert's firing time.
+  // App logs are included only for a session or a token with the logs grant.
+  rpc GetAlertIncident(GetAlertIncidentRequest) returns (GetAlertIncidentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {
+      noun: "alerts"
+      verb: "show"
+    };
+    option (google.api.http) = {get: "/v1/alerts/{id}/incident"};
   }
 
   // ListAlertRules returns every rule, in the order Dockwell lists them, with
@@ -323,6 +340,113 @@ message ListAlertsResponse {
   string next_page_token = 2;
   // How many are firing now, on every page.
   int32 firing = 3;
+}
+
+// GetAlertIncidentRequest names a firing or resolved alert.
+message GetAlertIncidentRequest {
+  // The alert's ID, "alt_…".
+  string id = 1;
+}
+
+// GetAlertIncidentResponse is the evidence held around when the alert fired.
+message GetAlertIncidentResponse {
+  Alert alert = 1;
+  // The affected app, when the alert identifies one.
+  string service_id = 2;
+  // The time axis for the changes and metrics. Logs use a shorter window.
+  google.protobuf.Timestamp window_start = 3;
+  google.protobuf.Timestamp window_end = 4;
+  // Changes in the 30 minutes before firing, newest first, at most 30.
+  repeated IncidentChange changes = 5;
+  IncidentSuspect suspect = 6;
+  repeated IncidentMetric metrics = 7;
+  // Up to 40 lines near firing, in time order.
+  repeated IncidentLog logs = 8;
+  IncidentLogState log_state = 9;
+  // Relevant health transitions and this alert's own history.
+  repeated Event events = 10;
+  // Changes while the alert was open, newest first, at most 30.
+  repeated IncidentChange changes_while_open = 11;
+  // An app, a server, or a failed change could be identified for the change read.
+  bool changes_applicable = 12;
+  // The environment of service_id, when it exists.
+  string service_environment_id = 13;
+  // Some metrics couldn't be read. Other evidence is still included.
+  bool metrics_unavailable = 14;
+}
+
+// IncidentChange is a change that affected the alert's app or server.
+message IncidentChange {
+  string change_id = 1;
+  google.protobuf.Timestamp time = 2;
+  Actor actor = 3;
+  string summary = 4;
+  // The revision on the app or server, if the change made one.
+  int64 revision = 5;
+  // The name of the resource this revision belongs to.
+  string resource_name = 6;
+}
+
+// IncidentSuspect points to the most recent relevant change before firing.
+message IncidentSuspect {
+  IncidentChange change = 1;
+  IncidentSuspectReason reason = 2;
+  // A previous app revision to use with RollBackService. Zero when there is
+  // no rollback candidate.
+  int64 rollback_revision = 3;
+}
+
+// IncidentSuspectReason says why the change was selected.
+enum IncidentSuspectReason {
+  INCIDENT_SUSPECT_REASON_UNSPECIFIED = 0;
+  INCIDENT_SUSPECT_REASON_LATEST_APP_CHANGE = 1;
+  INCIDENT_SUSPECT_REASON_LATEST_SERVER_CHANGE = 2;
+  INCIDENT_SUSPECT_REASON_FAILED_CHANGE = 3;
+}
+
+// IncidentMetric holds the available points of one measurement.
+message IncidentMetric {
+  IncidentMetricKind kind = 1;
+  // The container or server the points come from, when applicable.
+  string source = 2;
+  repeated IncidentMetricPoint points = 3;
+}
+
+// IncidentMetricPoint is one observation in the incident window.
+message IncidentMetricPoint {
+  google.protobuf.Timestamp time = 1;
+  double value = 2;
+}
+
+// IncidentMetricKind gives the meaning and unit of a point's value.
+enum IncidentMetricKind {
+  INCIDENT_METRIC_KIND_UNSPECIFIED = 0;
+  INCIDENT_METRIC_KIND_CPU_PERCENT = 1;
+  INCIDENT_METRIC_KIND_MEMORY_BYTES = 2;
+  INCIDENT_METRIC_KIND_MEMORY_PERCENT = 3;
+  INCIDENT_METRIC_KIND_DISK_PERCENT = 4;
+  // 1 for a report received, 0 for a sampled gap.
+  INCIDENT_METRIC_KIND_SERVER_REPORTING = 5;
+  // 1 for a passing run, 0 for a failed run.
+  INCIDENT_METRIC_KIND_UPTIME_CHECK = 6;
+}
+
+// IncidentLog is one of an affected container's log lines.
+message IncidentLog {
+  string container = 1;
+  LogLine line = 2;
+}
+
+// IncidentLogState describes what an incident could return of the app logs.
+enum IncidentLogState {
+  INCIDENT_LOG_STATE_UNSPECIFIED = 0;
+  INCIDENT_LOG_STATE_AVAILABLE = 1;
+  INCIDENT_LOG_STATE_UNAVAILABLE = 2;
+  INCIDENT_LOG_STATE_PERMISSION_REQUIRED = 3;
+  INCIDENT_LOG_STATE_NOT_APPLICABLE = 4;
+  INCIDENT_LOG_STATE_SERVER_AWAY = 5;
+  INCIDENT_LOG_STATE_NOT_KEPT = 6;
+  INCIDENT_LOG_STATE_TIMED_OUT = 7;
 }
 
 // AlertRuleInfo is a rule, as it stands, with what it's doing now.

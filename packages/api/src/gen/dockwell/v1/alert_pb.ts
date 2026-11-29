@@ -10,6 +10,10 @@ import type { AlertChannel, AlertCheck, AlertRule, AlertRule_Condition, AlertRul
 import { file_dockwell_resource_v1alpha1_specs } from "../resource/v1alpha1/specs_pb";
 import type { Actor } from "./change_pb";
 import { file_dockwell_v1_change } from "./change_pb";
+import type { Event } from "./event_pb";
+import { file_dockwell_v1_event } from "./event_pb";
+import type { LogLine } from "./log_pb";
+import { file_dockwell_v1_log } from "./log_pb";
 import { file_dockwell_v1_options } from "./options_pb";
 import { file_google_api_annotations } from "../../google/api/annotations_pb";
 import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
@@ -20,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/alert.proto.
  */
 export const file_dockwell_v1_alert: GenFile = /*@__PURE__*/
-  fileDesc("Chdkb2Nrd2VsbC92MS9hbGVydC5wcm90bxILZG9ja3dlbGwudjEiqgUKBUFsZXJ0EgoKAmlkGAEgASgJEg8KB3J1bGVfaWQYAiABKAkSEQoJcnVsZV9uYW1lGAMgASgJEkIKCWNvbmRpdGlvbhgEIAEoDjIvLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkFsZXJ0UnVsZS5Db25kaXRpb24SQAoIc2V2ZXJpdHkYBSABKA4yLi5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5BbGVydFJ1bGUuU2V2ZXJpdHkSJgoFc3RhdGUYBiABKA4yFy5kb2Nrd2VsbC52MS5BbGVydFN0YXRlEg0KBXRpdGxlGAcgASgJEg4KBmRldGFpbBgIIAEoCRIRCglzZXJ2ZXJfaWQYCSABKAkSEwoLc2VydmVyX25hbWUYCiABKAkSEgoKc3ViamVjdF9pZBgLIAEoCRIUCgxzdWJqZWN0X25hbWUYDCABKAkSDAoEcGF0aBgNIAEoCRItCglvcGVuX3RpbWUYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDHJlc29sdmVfdGltZRgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJc2VudF90aW1lGBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVtdXRlZBgRIAEoCBIPCgd2YXJpYW50GBIgASgJEg0KBXdoZXJlGBMgASgJEg0KBXZhbHVlGBQgASgFEjQKEGFja25vd2xlZGdlX3RpbWUYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEisKD2Fja25vd2xlZGdlZF9ieRgWIAEoCzISLmRvY2t3ZWxsLnYxLkFjdG9yEhMKC3VuZGVsaXZlcmVkGBcgASgIIiUKF0Fja25vd2xlZGdlQWxlcnRSZXF1ZXN0EgoKAmlkGAEgASgJIj0KGEFja25vd2xlZGdlQWxlcnRSZXNwb25zZRIhCgVhbGVydBgBIAEoCzISLmRvY2t3ZWxsLnYxLkFsZXJ0IicKGVVuYWNrbm93bGVkZ2VBbGVydFJlcXVlc3QSCgoCaWQYASABKAkiPwoaVW5hY2tub3dsZWRnZUFsZXJ0UmVzcG9uc2USIQoFYWxlcnQYASABKAsyEi5kb2Nrd2VsbC52MS5BbGVydCJPChFMaXN0QWxlcnRzUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSEgoKcGFnZV90b2tlbhgCIAEoCRITCgtmaXJpbmdfb25seRgDIAEoCCJhChJMaXN0QWxlcnRzUmVzcG9uc2USIgoGYWxlcnRzGAEgAygLMhIuZG9ja3dlbGwudjEuQWxlcnQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEg4KBmZpcmluZxgDIAEoBSKJAgoNQWxlcnRSdWxlSW5mbxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEjMKBHNwZWMYAyABKAsyJS5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5BbGVydFJ1bGUSDQoFdGl0bGUYBCABKAkSEgoKZXhwcmVzc2lvbhgFIAEoCRIOCgZmaXJpbmcYBiABKAUSMwoPbGFzdF9maXJlZF90aW1lGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgttdXRlZF91bnRpbBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIYnVpbHRfaW4YCSABKAgigQIKDkFsZXJ0Q2hlY2tJbmZvEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSNAoEc3BlYxgDIAEoCzImLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkFsZXJ0Q2hlY2sSKwoFc3RhdGUYBCABKA4yHC5kb2Nrd2VsbC52MS5BbGVydENoZWNrU3RhdGUSKQoFc2luY2UYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEigKBHJ1bnMYBiADKAsyGi5kb2Nrd2VsbC52MS5BbGVydENoZWNrUnVuEgwKBGZyb20YByABKAkSDwoHcHJvYmxlbRgIIAEoCSKdAQoNQWxlcnRDaGVja1J1bhIoCgR0aW1lGAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIKCgJvaxgCIAEoCBIOCgZzdGF0dXMYAyABKA0SJwoEdG9vaxgEIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhIMCgRzYWlkGAUgASgJEg8KB3NraXBwZWQYBiABKAgiGAoWTGlzdEFsZXJ0Q2hlY2tzUmVxdWVzdCJGChdMaXN0QWxlcnRDaGVja3NSZXNwb25zZRIrCgZjaGVja3MYASADKAsyGy5kb2Nrd2VsbC52MS5BbGVydENoZWNrSW5mbyIXChVMaXN0QWxlcnRSdWxlc1JlcXVlc3QiQwoWTGlzdEFsZXJ0UnVsZXNSZXNwb25zZRIpCgVydWxlcxgBIAMoCzIaLmRvY2t3ZWxsLnYxLkFsZXJ0UnVsZUluZm8ihQEKDUFsZXJ0RGVsaXZlcnkSKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCgoCb2sYAiABKAgSDAoEc2FpZBgDIAEoCRINCgVhYm91dBgEIAEoCRIPCgdjaGFubmVsGAUgASgJEhAKCGFsZXJ0X2lkGAYgASgJIs4BChBBbGVydENoYW5uZWxJbmZvEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEdHlwZRgDIAEoCRIOCgZ0YXJnZXQYBCABKAkSDQoFcnVsZXMYBSABKAUSKAoEbGFzdBgGIAEoCzIaLmRvY2t3ZWxsLnYxLkFsZXJ0RGVsaXZlcnkSOQoHY2hhbm5lbBgHIAEoCzIoLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkFsZXJ0Q2hhbm5lbBIOCgZzZWFsZWQYCCADKAkiGgoYTGlzdEFsZXJ0Q2hhbm5lbHNSZXF1ZXN0IkwKGUxpc3RBbGVydENoYW5uZWxzUmVzcG9uc2USLwoIY2hhbm5lbHMYASADKAsyHS5kb2Nrd2VsbC52MS5BbGVydENoYW5uZWxJbmZvIkEKGkxpc3RBbGVydERlbGl2ZXJpZXNSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoBRIQCghhbGVydF9pZBgCIAEoCSJNChtMaXN0QWxlcnREZWxpdmVyaWVzUmVzcG9uc2USLgoKZGVsaXZlcmllcxgBIAMoCzIaLmRvY2t3ZWxsLnYxLkFsZXJ0RGVsaXZlcnkiYgoXVGVzdEFsZXJ0Q2hhbm5lbFJlcXVlc3QSDAoEbmFtZRgBIAEoCRI5CgdjaGFubmVsGAIgASgLMiguZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQWxlcnRDaGFubmVsIiQKFFJ1bkFsZXJ0Q2hlY2tSZXF1ZXN0EgwKBG5hbWUYASABKAkiQwoVUnVuQWxlcnRDaGVja1Jlc3BvbnNlEioKBWNoZWNrGAEgASgLMhsuZG9ja3dlbGwudjEuQWxlcnRDaGVja0luZm8iSAoYVGVzdEFsZXJ0Q2hhbm5lbFJlc3BvbnNlEiwKCGRlbGl2ZXJ5GAEgASgLMhouZG9ja3dlbGwudjEuQWxlcnREZWxpdmVyeSKIAQoJQWxlcnRNdXRlEgwKBHJ1bGUYASABKAkSEQoJc2VydmVyX2lkGAIgASgJEhMKC3NlcnZlcl9uYW1lGAMgASgJEikKBXVudGlsGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIKCgJieRgFIAEoCRIOCgZyZWFzb24YBiABKAkiFwoVTGlzdEFsZXJ0TXV0ZXNSZXF1ZXN0Ij8KFkxpc3RBbGVydE11dGVzUmVzcG9uc2USJQoFbXV0ZXMYASADKAsyFi5kb2Nrd2VsbC52MS5BbGVydE11dGUiUwoRTXV0ZUFsZXJ0c1JlcXVlc3QSDAoEcnVsZRgBIAEoCRIOCgZzZXJ2ZXIYAiABKAkSEAoIZHVyYXRpb24YAyABKAkSDgoGcmVhc29uGAQgASgJIjoKEk11dGVBbGVydHNSZXNwb25zZRIkCgRtdXRlGAEgASgLMhYuZG9ja3dlbGwudjEuQWxlcnRNdXRlIjMKE1VubXV0ZUFsZXJ0c1JlcXVlc3QSDAoEcnVsZRgBIAEoCRIOCgZzZXJ2ZXIYAiABKAkiFgoUVW5tdXRlQWxlcnRzUmVzcG9uc2UqWwoKQWxlcnRTdGF0ZRIbChdBTEVSVF9TVEFURV9VTlNQRUNJRklFRBAAEhYKEkFMRVJUX1NUQVRFX0ZJUklORxABEhgKFEFMRVJUX1NUQVRFX1JFU09MVkVEEAIq1AEKD0FsZXJ0Q2hlY2tTdGF0ZRIhCh1BTEVSVF9DSEVDS19TVEFURV9VTlNQRUNJRklFRBAAEioKGUFMRVJUX0NIRUNLX1NUQVRFX1dBSVRJTkcQARoLorsYB1dhaXRpbmcSIAoUQUxFUlRfQ0hFQ0tfU1RBVEVfVVAQAhoGorsYAlVwEioKGUFMRVJUX0NIRUNLX1NUQVRFX0ZBSUxJTkcQAxoLorsYB0ZhaWxpbmcSJAoWQUxFUlRfQ0hFQ0tfU1RBVEVfRE9XThAEGgiiuxgERG93bjL3HQoMQWxlcnRTZXJ2aWNlEnQKCkxpc3RBbGVydHMSHi5kb2Nrd2VsbC52MS5MaXN0QWxlcnRzUmVxdWVzdBofLmRvY2t3ZWxsLnYxLkxpc3RBbGVydHNSZXNwb25zZSIlkAIBoLsYAcC7GATIuxgE0LsYBoLT5JMCDBIKL3YxL2FsZXJ0cxKFAQoOTGlzdEFsZXJ0UnVsZXMSIi5kb2Nrd2VsbC52MS5MaXN0QWxlcnRSdWxlc1JlcXVlc3QaIy5kb2Nrd2VsbC52MS5MaXN0QWxlcnRSdWxlc1Jlc3BvbnNlIiqQAgGguxgBwLsYBMi7GATQuxgGgtPkkwIREg8vdjEvYWxlcnQtcnVsZXMSiQEKD0xpc3RBbGVydENoZWNrcxIjLmRvY2t3ZWxsLnYxLkxpc3RBbGVydENoZWNrc1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5MaXN0QWxlcnRDaGVja3NSZXNwb25zZSIrkAIBoLsYAcC7GATIuxgE0LsYBoLT5JMCEhIQL3YxL2FsZXJ0LWNoZWNrcxKRAQoRTGlzdEFsZXJ0Q2hhbm5lbHMSJS5kb2Nrd2VsbC52MS5MaXN0QWxlcnRDaGFubmVsc1JlcXVlc3QaJi5kb2Nrd2VsbC52MS5MaXN0QWxlcnRDaGFubmVsc1Jlc3BvbnNlIi2QAgGguxgBwLsYBMi7GATQuxgGgtPkkwIUEhIvdjEvYWxlcnQtY2hhbm5lbHMStQEKE0xpc3RBbGVydERlbGl2ZXJpZXMSJy5kb2Nrd2VsbC52MS5MaXN0QWxlcnREZWxpdmVyaWVzUmVxdWVzdBooLmRvY2t3ZWxsLnYxLkxpc3RBbGVydERlbGl2ZXJpZXNSZXNwb25zZSJLkAIBoLsYAaq7GBgKEGFsZXJ0LWRlbGl2ZXJpZXMSBGxpc3TAuxgEyLsYBNC7GAaC0+STAhYSFC92MS9hbGVydC1kZWxpdmVyaWVzEp4BCg1SdW5BbGVydENoZWNrEiEuZG9ja3dlbGwudjEuUnVuQWxlcnRDaGVja1JlcXVlc3QaIi5kb2Nrd2VsbC52MS5SdW5BbGVydENoZWNrUmVzcG9uc2UiRqC7GAOquxgTCgxhbGVydC1jaGVja3MSA3J1bsC7GATIuxgE0LsYBoLT5JMCGToBKiIUL3YxL2FsZXJ0LWNoZWNrczpydW4SkwEKEFRlc3RBbGVydENoYW5uZWwSJC5kb2Nrd2VsbC52MS5UZXN0QWxlcnRDaGFubmVsUmVxdWVzdBolLmRvY2t3ZWxsLnYxLlRlc3RBbGVydENoYW5uZWxSZXNwb25zZSIyoLsYA8C7GATIuxgE0LsYBoLT5JMCHDoBKiIXL3YxL2FsZXJ0LWNoYW5uZWxzOnRlc3QSnAEKDkxpc3RBbGVydE11dGVzEiIuZG9ja3dlbGwudjEuTGlzdEFsZXJ0TXV0ZXNSZXF1ZXN0GiMuZG9ja3dlbGwudjEuTGlzdEFsZXJ0TXV0ZXNSZXNwb25zZSJBkAIBoLsYAaq7GBMKC2FsZXJ0LW11dGVzEgRsaXN0wLsYBMi7GATQuxgGgtPkkwIREg8vdjEvYWxlcnQtbXV0ZXMSiwEKCk11dGVBbGVydHMSHi5kb2Nrd2VsbC52MS5NdXRlQWxlcnRzUmVxdWVzdBofLmRvY2t3ZWxsLnYxLk11dGVBbGVydHNSZXNwb25zZSI8oLsYA6q7GA4KBmFsZXJ0cxIEbXV0ZcC7GATIuxgE0LsYBoLT5JMCFDoBKiIPL3YxL2FsZXJ0LW11dGVzErABChBBY2tub3dsZWRnZUFsZXJ0EiQuZG9ja3dlbGwudjEuQWNrbm93bGVkZ2VBbGVydFJlcXVlc3QaJS5kb2Nrd2VsbC52MS5BY2tub3dsZWRnZUFsZXJ0UmVzcG9uc2UiT6C7GAOquxgVCgZhbGVydHMSC2Fja25vd2xlZGdlwLsYBMi7GATQuxgGgtPkkwIgOgEqIhsvdjEvYWxlcnRzL3tpZH06YWNrbm93bGVkZ2USugEKElVuYWNrbm93bGVkZ2VBbGVydBImLmRvY2t3ZWxsLnYxLlVuYWNrbm93bGVkZ2VBbGVydFJlcXVlc3QaJy5kb2Nrd2VsbC52MS5VbmFja25vd2xlZGdlQWxlcnRSZXNwb25zZSJToLsYA6q7GBcKBmFsZXJ0cxINdW5hY2tub3dsZWRnZcC7GATIuxgE0LsYBoLT5JMCIjoBKiIdL3YxL2FsZXJ0cy97aWR9OnVuYWNrbm93bGVkZ2USlwEKDFVubXV0ZUFsZXJ0cxIgLmRvY2t3ZWxsLnYxLlVubXV0ZUFsZXJ0c1JlcXVlc3QaIS5kb2Nrd2VsbC52MS5Vbm11dGVBbGVydHNSZXNwb25zZSJCoLsYA6q7GBAKBmFsZXJ0cxIGdW5tdXRlwLsYBMi7GATQuxgGgtPkkwIYOgEqIhMvdjEvYWxlcnQtbXV0ZXM6ZW5kGqIPorsYrgMKBmFsZXJ0cxKjA0FuIGFsZXJ0IGlzIGEgcnVsZSBob2xkaW5nIGZvciBvbmUgdGhpbmcsIHN1Y2ggYXMgYSBzZXJ2ZXIncyBkaXNrLCBmcm9tIHdoZW4gaXQgZmlyZXMgdW50aWwgaXQgcmVzb2x2ZXMuIERvY2t3ZWxsIGV2YWx1YXRlcyB0aGUgcnVsZXMgb24gdGhlIGNvbnRyb2wgcGxhbmUsIGZyb20gd2hhdCBpdCBoZWFycyBvZiBzZXJ2ZXJzIGFscmVhZHksIGFuZCBzZW5kcyBlYWNoIGFsZXJ0IHRvIHRoZSBydWxlJ3MgY2hhbm5lbHMsIGFuZCBhZ2FpbiB3aGVuIGl0IHJlc29sdmVzLiBMaXN0QWxlcnRzIHNob3dzIHdoYXQncyBmaXJpbmcgYW5kIHdoYXQgd2FzLiBNdXRlQWxlcnRzIGhvbGRzIHdoYXQgYSBydWxlIG9yIGEgc2VydmVyIHNlbmRzIGZvciBhIHdoaWxlLCB3aXRoIG5vIGNoYW5nZSB0byBhcHBseSwgYW5kIGdvZXMgb24gQWN0aXZpdHkuorsYvgIKC2FsZXJ0LXJ1bGVzEq4CQSBydWxlIGlzIHNvbWV0aGluZyBEb2Nrd2VsbCB3YXRjaGVzIGZvciwgc3VjaCBhcyBhIGRpc2sgYWJvdmUgOTAlIGZvciA1IG1pbnV0ZXMsIGFuZCB3aG8gaXQgdGVsbHMuIEFuIGluc3RhbGwgc3RhcnRzIHdpdGggYSBydWxlIGZvciBlYWNoIGNvbmRpdGlvbiwgd2hpY2ggc2VuZHMgdG8gZXZlcnkgY2hhbm5lbCBvbmNlIHRoZXJlIGlzIG9uZS4gUnVsZXMgYXJlIHJlc291cmNlczogY3JlYXRpbmcsIGNoYW5naW5nIGFuZCBkZWxldGluZyBvbmUgaXMgYSBjaGFuZ2UsIHdpdGggYSBwbGFuLCB0aGF0IHVuZG8gdGFrZXMgYmFjay6iuxjbAgoOYWxlcnQtY2hhbm5lbHMSyAJBIGNoYW5uZWwgaXMgc29tZXdoZXJlIGFsZXJ0cyBhcmUgc2VudCwgc3VjaCBhcyBhIHdlYmhvb2suIFdoYXQgc2lnbnMgaW4gdG8gaXQgaXMgc2VhbGVkLCBuZXZlciBzaG93biBhZ2FpbiwgYW5kIGEgcGxhbiBzYXlzIG9ubHkgdGhhdCBpdCBjaGFuZ2VkLiBDaGFubmVscyBhcmUgcmVzb3VyY2VzOiBjcmVhdGluZywgY2hhbmdpbmcgYW5kIGRlbGV0aW5nIG9uZSBpcyBhIGNoYW5nZSwgd2l0aCBhIHBsYW4sIHRoYXQgdW5kbyB0YWtlcyBiYWNrLiBUZXN0QWxlcnRDaGFubmVsIHNlbmRzIGEgdGVzdCBtZXNzYWdlIGFuZCBzYXlzIHdoYXQgdGhlIGZhciBlbmQgYW5zd2VyZWQuorsYlwMKDGFsZXJ0LWNoZWNrcxKGA0EgY2hlY2sgaXMgYW4gYWRkcmVzcyBEb2Nrd2VsbCBhc2tzIGV2ZXJ5IHNvIG9mdGVuIHdoZXRoZXIgaXQgYW5zd2VycyBhcyBpdCBzaG91bGQsIGZyb20gdGhlIGNvbnRyb2wgc2VydmVyOiBhbiB1cHRpbWUgY2hlY2suIEl0IHJlYWRzIGRvd24gb25jZSBhcyBtYW55IHJ1bnMgaW4gYSByb3cgYXMgaXQgc2F5cyBoYXZlIGZhaWxlZCwgd2hpY2ggdGhlIGNoZWNrLWRvd24gcnVsZSBhbGVydHMgb24uIENoZWNrcyBhcmUgcmVzb3VyY2VzOiBjcmVhdGluZywgY2hhbmdpbmcgYW5kIGRlbGV0aW5nIG9uZSBpcyBhIGNoYW5nZSwgd2l0aCBhIHBsYW4sIHRoYXQgdW5kbyB0YWtlcyBiYWNrLiBMaXN0QWxlcnRDaGVja3Mgc2hvd3MgaG93IGVhY2ggc3RhbmRzIGFuZCBpdHMgbGFzdCBydW5zLqK7GNsBChBhbGVydC1kZWxpdmVyaWVzEsYBQSBkZWxpdmVyeSBpcyBhIG1lc3NhZ2UgRG9ja3dlbGwgc2VudCBhIGNoYW5uZWwsIGEgdGVzdCBhbW9uZyB0aGVtOiB3aGF0IGl0IHdhcyBhYm91dCwgd2hlbiwgYW5kIHdoYXQgdGhlIGZhciBlbmQgYW5zd2VyZWQsIHdpdGggbm90aGluZyB0aGF0IHNpZ25zIGluLiBFYWNoIGNoYW5uZWwncyBsYXN0IG9uZSBzYXlzIHdoZXRoZXIgaXQgd29ya3MuorsYywEKC2FsZXJ0LW11dGVzErsBQSBtdXRlIGhvbGRzIHdoYXQgYSBydWxlIG9yIGEgc2VydmVyIHNlbmRzIGZvciBhIHdoaWxlLCBkdXJpbmcgYW4gb3V0YWdlLCB3aXRoIG5vIGNoYW5nZSB0byBhcHBseS4gZG9ja3dlbGwgYWxlcnRzIG11dGUgc3RhcnRzIG9uZSBhbmQgZG9ja3dlbGwgYWxlcnRzIHVubXV0ZSBlbmRzIGl0OyBib3RoIGdvIG9uIEFjdGl2aXR5LkKjAQoPY29tLmRvY2t3ZWxsLnYxQgpBbGVydFByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_duration, file_google_protobuf_timestamp]);
+  fileDesc("Chdkb2Nrd2VsbC92MS9hbGVydC5wcm90bxILZG9ja3dlbGwudjEiqgUKBUFsZXJ0EgoKAmlkGAEgASgJEg8KB3J1bGVfaWQYAiABKAkSEQoJcnVsZV9uYW1lGAMgASgJEkIKCWNvbmRpdGlvbhgEIAEoDjIvLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkFsZXJ0UnVsZS5Db25kaXRpb24SQAoIc2V2ZXJpdHkYBSABKA4yLi5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5BbGVydFJ1bGUuU2V2ZXJpdHkSJgoFc3RhdGUYBiABKA4yFy5kb2Nrd2VsbC52MS5BbGVydFN0YXRlEg0KBXRpdGxlGAcgASgJEg4KBmRldGFpbBgIIAEoCRIRCglzZXJ2ZXJfaWQYCSABKAkSEwoLc2VydmVyX25hbWUYCiABKAkSEgoKc3ViamVjdF9pZBgLIAEoCRIUCgxzdWJqZWN0X25hbWUYDCABKAkSDAoEcGF0aBgNIAEoCRItCglvcGVuX3RpbWUYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDHJlc29sdmVfdGltZRgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJc2VudF90aW1lGBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVtdXRlZBgRIAEoCBIPCgd2YXJpYW50GBIgASgJEg0KBXdoZXJlGBMgASgJEg0KBXZhbHVlGBQgASgFEjQKEGFja25vd2xlZGdlX3RpbWUYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEisKD2Fja25vd2xlZGdlZF9ieRgWIAEoCzISLmRvY2t3ZWxsLnYxLkFjdG9yEhMKC3VuZGVsaXZlcmVkGBcgASgIIiUKF0Fja25vd2xlZGdlQWxlcnRSZXF1ZXN0EgoKAmlkGAEgASgJIj0KGEFja25vd2xlZGdlQWxlcnRSZXNwb25zZRIhCgVhbGVydBgBIAEoCzISLmRvY2t3ZWxsLnYxLkFsZXJ0IicKGVVuYWNrbm93bGVkZ2VBbGVydFJlcXVlc3QSCgoCaWQYASABKAkiPwoaVW5hY2tub3dsZWRnZUFsZXJ0UmVzcG9uc2USIQoFYWxlcnQYASABKAsyEi5kb2Nrd2VsbC52MS5BbGVydCJPChFMaXN0QWxlcnRzUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSEgoKcGFnZV90b2tlbhgCIAEoCRITCgtmaXJpbmdfb25seRgDIAEoCCJhChJMaXN0QWxlcnRzUmVzcG9uc2USIgoGYWxlcnRzGAEgAygLMhIuZG9ja3dlbGwudjEuQWxlcnQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEg4KBmZpcmluZxgDIAEoBSIlChdHZXRBbGVydEluY2lkZW50UmVxdWVzdBIKCgJpZBgBIAEoCSLOBAoYR2V0QWxlcnRJbmNpZGVudFJlc3BvbnNlEiEKBWFsZXJ0GAEgASgLMhIuZG9ja3dlbGwudjEuQWxlcnQSEgoKc2VydmljZV9pZBgCIAEoCRIwCgx3aW5kb3dfc3RhcnQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCndpbmRvd19lbmQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKB2NoYW5nZXMYBSADKAsyGy5kb2Nrd2VsbC52MS5JbmNpZGVudENoYW5nZRItCgdzdXNwZWN0GAYgASgLMhwuZG9ja3dlbGwudjEuSW5jaWRlbnRTdXNwZWN0EiwKB21ldHJpY3MYByADKAsyGy5kb2Nrd2VsbC52MS5JbmNpZGVudE1ldHJpYxImCgRsb2dzGAggAygLMhguZG9ja3dlbGwudjEuSW5jaWRlbnRMb2cSMAoJbG9nX3N0YXRlGAkgASgOMh0uZG9ja3dlbGwudjEuSW5jaWRlbnRMb2dTdGF0ZRIiCgZldmVudHMYCiADKAsyEi5kb2Nrd2VsbC52MS5FdmVudBI3ChJjaGFuZ2VzX3doaWxlX29wZW4YCyADKAsyGy5kb2Nrd2VsbC52MS5JbmNpZGVudENoYW5nZRIaChJjaGFuZ2VzX2FwcGxpY2FibGUYDCABKAgSHgoWc2VydmljZV9lbnZpcm9ubWVudF9pZBgNIAEoCRIbChNtZXRyaWNzX3VuYXZhaWxhYmxlGA4gASgIIqoBCg5JbmNpZGVudENoYW5nZRIRCgljaGFuZ2VfaWQYASABKAkSKAoEdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASIQoFYWN0b3IYAyABKAsyEi5kb2Nrd2VsbC52MS5BY3RvchIPCgdzdW1tYXJ5GAQgASgJEhAKCHJldmlzaW9uGAUgASgDEhUKDXJlc291cmNlX25hbWUYBiABKAkijQEKD0luY2lkZW50U3VzcGVjdBIrCgZjaGFuZ2UYASABKAsyGy5kb2Nrd2VsbC52MS5JbmNpZGVudENoYW5nZRIyCgZyZWFzb24YAiABKA4yIi5kb2Nrd2VsbC52MS5JbmNpZGVudFN1c3BlY3RSZWFzb24SGQoRcm9sbGJhY2tfcmV2aXNpb24YAyABKAMigQEKDkluY2lkZW50TWV0cmljEi0KBGtpbmQYASABKA4yHy5kb2Nrd2VsbC52MS5JbmNpZGVudE1ldHJpY0tpbmQSDgoGc291cmNlGAIgASgJEjAKBnBvaW50cxgDIAMoCzIgLmRvY2t3ZWxsLnYxLkluY2lkZW50TWV0cmljUG9pbnQiTgoTSW5jaWRlbnRNZXRyaWNQb2ludBIoCgR0aW1lGAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgV2YWx1ZRgCIAEoASJECgtJbmNpZGVudExvZxIRCgljb250YWluZXIYASABKAkSIgoEbGluZRgCIAEoCzIULmRvY2t3ZWxsLnYxLkxvZ0xpbmUiiQIKDUFsZXJ0UnVsZUluZm8SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIzCgRzcGVjGAMgASgLMiUuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQWxlcnRSdWxlEg0KBXRpdGxlGAQgASgJEhIKCmV4cHJlc3Npb24YBSABKAkSDgoGZmlyaW5nGAYgASgFEjMKD2xhc3RfZmlyZWRfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLbXV0ZWRfdW50aWwYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCGJ1aWx0X2luGAkgASgIIoECCg5BbGVydENoZWNrSW5mbxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEjQKBHNwZWMYAyABKAsyJi5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5BbGVydENoZWNrEisKBXN0YXRlGAQgASgOMhwuZG9ja3dlbGwudjEuQWxlcnRDaGVja1N0YXRlEikKBXNpbmNlGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIoCgRydW5zGAYgAygLMhouZG9ja3dlbGwudjEuQWxlcnRDaGVja1J1bhIMCgRmcm9tGAcgASgJEg8KB3Byb2JsZW0YCCABKAkinQEKDUFsZXJ0Q2hlY2tSdW4SKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCgoCb2sYAiABKAgSDgoGc3RhdHVzGAMgASgNEicKBHRvb2sYBCABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24SDAoEc2FpZBgFIAEoCRIPCgdza2lwcGVkGAYgASgIIhgKFkxpc3RBbGVydENoZWNrc1JlcXVlc3QiRgoXTGlzdEFsZXJ0Q2hlY2tzUmVzcG9uc2USKwoGY2hlY2tzGAEgAygLMhsuZG9ja3dlbGwudjEuQWxlcnRDaGVja0luZm8iFwoVTGlzdEFsZXJ0UnVsZXNSZXF1ZXN0IkMKFkxpc3RBbGVydFJ1bGVzUmVzcG9uc2USKQoFcnVsZXMYASADKAsyGi5kb2Nrd2VsbC52MS5BbGVydFJ1bGVJbmZvIoUBCg1BbGVydERlbGl2ZXJ5EigKBHRpbWUYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgoKAm9rGAIgASgIEgwKBHNhaWQYAyABKAkSDQoFYWJvdXQYBCABKAkSDwoHY2hhbm5lbBgFIAEoCRIQCghhbGVydF9pZBgGIAEoCSLOAQoQQWxlcnRDaGFubmVsSW5mbxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBHR5cGUYAyABKAkSDgoGdGFyZ2V0GAQgASgJEg0KBXJ1bGVzGAUgASgFEigKBGxhc3QYBiABKAsyGi5kb2Nrd2VsbC52MS5BbGVydERlbGl2ZXJ5EjkKB2NoYW5uZWwYByABKAsyKC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5BbGVydENoYW5uZWwSDgoGc2VhbGVkGAggAygJIhoKGExpc3RBbGVydENoYW5uZWxzUmVxdWVzdCJMChlMaXN0QWxlcnRDaGFubmVsc1Jlc3BvbnNlEi8KCGNoYW5uZWxzGAEgAygLMh0uZG9ja3dlbGwudjEuQWxlcnRDaGFubmVsSW5mbyJBChpMaXN0QWxlcnREZWxpdmVyaWVzUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSEAoIYWxlcnRfaWQYAiABKAkiTQobTGlzdEFsZXJ0RGVsaXZlcmllc1Jlc3BvbnNlEi4KCmRlbGl2ZXJpZXMYASADKAsyGi5kb2Nrd2VsbC52MS5BbGVydERlbGl2ZXJ5ImIKF1Rlc3RBbGVydENoYW5uZWxSZXF1ZXN0EgwKBG5hbWUYASABKAkSOQoHY2hhbm5lbBgCIAEoCzIoLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkFsZXJ0Q2hhbm5lbCIkChRSdW5BbGVydENoZWNrUmVxdWVzdBIMCgRuYW1lGAEgASgJIkMKFVJ1bkFsZXJ0Q2hlY2tSZXNwb25zZRIqCgVjaGVjaxgBIAEoCzIbLmRvY2t3ZWxsLnYxLkFsZXJ0Q2hlY2tJbmZvIkgKGFRlc3RBbGVydENoYW5uZWxSZXNwb25zZRIsCghkZWxpdmVyeRgBIAEoCzIaLmRvY2t3ZWxsLnYxLkFsZXJ0RGVsaXZlcnkiiAEKCUFsZXJ0TXV0ZRIMCgRydWxlGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRITCgtzZXJ2ZXJfbmFtZRgDIAEoCRIpCgV1bnRpbBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCgoCYnkYBSABKAkSDgoGcmVhc29uGAYgASgJIhcKFUxpc3RBbGVydE11dGVzUmVxdWVzdCI/ChZMaXN0QWxlcnRNdXRlc1Jlc3BvbnNlEiUKBW11dGVzGAEgAygLMhYuZG9ja3dlbGwudjEuQWxlcnRNdXRlIlMKEU11dGVBbGVydHNSZXF1ZXN0EgwKBHJ1bGUYASABKAkSDgoGc2VydmVyGAIgASgJEhAKCGR1cmF0aW9uGAMgASgJEg4KBnJlYXNvbhgEIAEoCSI6ChJNdXRlQWxlcnRzUmVzcG9uc2USJAoEbXV0ZRgBIAEoCzIWLmRvY2t3ZWxsLnYxLkFsZXJ0TXV0ZSIzChNVbm11dGVBbGVydHNSZXF1ZXN0EgwKBHJ1bGUYASABKAkSDgoGc2VydmVyGAIgASgJIhYKFFVubXV0ZUFsZXJ0c1Jlc3BvbnNlKlsKCkFsZXJ0U3RhdGUSGwoXQUxFUlRfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJBTEVSVF9TVEFURV9GSVJJTkcQARIYChRBTEVSVF9TVEFURV9SRVNPTFZFRBACKswBChVJbmNpZGVudFN1c3BlY3RSZWFzb24SJwojSU5DSURFTlRfU1VTUEVDVF9SRUFTT05fVU5TUEVDSUZJRUQQABItCilJTkNJREVOVF9TVVNQRUNUX1JFQVNPTl9MQVRFU1RfQVBQX0NIQU5HRRABEjAKLElOQ0lERU5UX1NVU1BFQ1RfUkVBU09OX0xBVEVTVF9TRVJWRVJfQ0hBTkdFEAISKQolSU5DSURFTlRfU1VTUEVDVF9SRUFTT05fRkFJTEVEX0NIQU5HRRADKqkCChJJbmNpZGVudE1ldHJpY0tpbmQSJAogSU5DSURFTlRfTUVUUklDX0tJTkRfVU5TUEVDSUZJRUQQABIkCiBJTkNJREVOVF9NRVRSSUNfS0lORF9DUFVfUEVSQ0VOVBABEiUKIUlOQ0lERU5UX01FVFJJQ19LSU5EX01FTU9SWV9CWVRFUxACEicKI0lOQ0lERU5UX01FVFJJQ19LSU5EX01FTU9SWV9QRVJDRU5UEAMSJQohSU5DSURFTlRfTUVUUklDX0tJTkRfRElTS19QRVJDRU5UEAQSKQolSU5DSURFTlRfTUVUUklDX0tJTkRfU0VSVkVSX1JFUE9SVElORxAFEiUKIUlOQ0lERU5UX01FVFJJQ19LSU5EX1VQVElNRV9DSEVDSxAGKrYCChBJbmNpZGVudExvZ1N0YXRlEiIKHklOQ0lERU5UX0xPR19TVEFURV9VTlNQRUNJRklFRBAAEiAKHElOQ0lERU5UX0xPR19TVEFURV9BVkFJTEFCTEUQARIiCh5JTkNJREVOVF9MT0dfU1RBVEVfVU5BVkFJTEFCTEUQAhIqCiZJTkNJREVOVF9MT0dfU1RBVEVfUEVSTUlTU0lPTl9SRVFVSVJFRBADEiUKIUlOQ0lERU5UX0xPR19TVEFURV9OT1RfQVBQTElDQUJMRRAEEiIKHklOQ0lERU5UX0xPR19TVEFURV9TRVJWRVJfQVdBWRAFEh8KG0lOQ0lERU5UX0xPR19TVEFURV9OT1RfS0VQVBAGEiAKHElOQ0lERU5UX0xPR19TVEFURV9USU1FRF9PVVQQByrUAQoPQWxlcnRDaGVja1N0YXRlEiEKHUFMRVJUX0NIRUNLX1NUQVRFX1VOU1BFQ0lGSUVEEAASKgoZQUxFUlRfQ0hFQ0tfU1RBVEVfV0FJVElORxABGguiuxgHV2FpdGluZxIgChRBTEVSVF9DSEVDS19TVEFURV9VUBACGgaiuxgCVXASKgoZQUxFUlRfQ0hFQ0tfU1RBVEVfRkFJTElORxADGguiuxgHRmFpbGluZxIkChZBTEVSVF9DSEVDS19TVEFURV9ET1dOEAQaCKK7GAREb3duMqAfCgxBbGVydFNlcnZpY2USdAoKTGlzdEFsZXJ0cxIeLmRvY2t3ZWxsLnYxLkxpc3RBbGVydHNSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuTGlzdEFsZXJ0c1Jlc3BvbnNlIiWQAgGguxgBwLsYBMi7GATQuxgGgtPkkwIMEgovdjEvYWxlcnRzEqYBChBHZXRBbGVydEluY2lkZW50EiQuZG9ja3dlbGwudjEuR2V0QWxlcnRJbmNpZGVudFJlcXVlc3QaJS5kb2Nrd2VsbC52MS5HZXRBbGVydEluY2lkZW50UmVzcG9uc2UiRZACAaC7GAGquxgOCgZhbGVydHMSBHNob3fAuxgEyLsYBNC7GAaC0+STAhoSGC92MS9hbGVydHMve2lkfS9pbmNpZGVudBKFAQoOTGlzdEFsZXJ0UnVsZXMSIi5kb2Nrd2VsbC52MS5MaXN0QWxlcnRSdWxlc1JlcXVlc3QaIy5kb2Nrd2VsbC52MS5MaXN0QWxlcnRSdWxlc1Jlc3BvbnNlIiqQAgGguxgBwLsYBMi7GATQuxgGgtPkkwIREg8vdjEvYWxlcnQtcnVsZXMSiQEKD0xpc3RBbGVydENoZWNrcxIjLmRvY2t3ZWxsLnYxLkxpc3RBbGVydENoZWNrc1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5MaXN0QWxlcnRDaGVja3NSZXNwb25zZSIrkAIBoLsYAcC7GATIuxgE0LsYBoLT5JMCEhIQL3YxL2FsZXJ0LWNoZWNrcxKRAQoRTGlzdEFsZXJ0Q2hhbm5lbHMSJS5kb2Nrd2VsbC52MS5MaXN0QWxlcnRDaGFubmVsc1JlcXVlc3QaJi5kb2Nrd2VsbC52MS5MaXN0QWxlcnRDaGFubmVsc1Jlc3BvbnNlIi2QAgGguxgBwLsYBMi7GATQuxgGgtPkkwIUEhIvdjEvYWxlcnQtY2hhbm5lbHMStQEKE0xpc3RBbGVydERlbGl2ZXJpZXMSJy5kb2Nrd2VsbC52MS5MaXN0QWxlcnREZWxpdmVyaWVzUmVxdWVzdBooLmRvY2t3ZWxsLnYxLkxpc3RBbGVydERlbGl2ZXJpZXNSZXNwb25zZSJLkAIBoLsYAaq7GBgKEGFsZXJ0LWRlbGl2ZXJpZXMSBGxpc3TAuxgEyLsYBNC7GAaC0+STAhYSFC92MS9hbGVydC1kZWxpdmVyaWVzEp4BCg1SdW5BbGVydENoZWNrEiEuZG9ja3dlbGwudjEuUnVuQWxlcnRDaGVja1JlcXVlc3QaIi5kb2Nrd2VsbC52MS5SdW5BbGVydENoZWNrUmVzcG9uc2UiRqC7GAOquxgTCgxhbGVydC1jaGVja3MSA3J1bsC7GATIuxgE0LsYBoLT5JMCGToBKiIUL3YxL2FsZXJ0LWNoZWNrczpydW4SkwEKEFRlc3RBbGVydENoYW5uZWwSJC5kb2Nrd2VsbC52MS5UZXN0QWxlcnRDaGFubmVsUmVxdWVzdBolLmRvY2t3ZWxsLnYxLlRlc3RBbGVydENoYW5uZWxSZXNwb25zZSIyoLsYA8C7GATIuxgE0LsYBoLT5JMCHDoBKiIXL3YxL2FsZXJ0LWNoYW5uZWxzOnRlc3QSnAEKDkxpc3RBbGVydE11dGVzEiIuZG9ja3dlbGwudjEuTGlzdEFsZXJ0TXV0ZXNSZXF1ZXN0GiMuZG9ja3dlbGwudjEuTGlzdEFsZXJ0TXV0ZXNSZXNwb25zZSJBkAIBoLsYAaq7GBMKC2FsZXJ0LW11dGVzEgRsaXN0wLsYBMi7GATQuxgGgtPkkwIREg8vdjEvYWxlcnQtbXV0ZXMSiwEKCk11dGVBbGVydHMSHi5kb2Nrd2VsbC52MS5NdXRlQWxlcnRzUmVxdWVzdBofLmRvY2t3ZWxsLnYxLk11dGVBbGVydHNSZXNwb25zZSI8oLsYA6q7GA4KBmFsZXJ0cxIEbXV0ZcC7GATIuxgE0LsYBoLT5JMCFDoBKiIPL3YxL2FsZXJ0LW11dGVzErABChBBY2tub3dsZWRnZUFsZXJ0EiQuZG9ja3dlbGwudjEuQWNrbm93bGVkZ2VBbGVydFJlcXVlc3QaJS5kb2Nrd2VsbC52MS5BY2tub3dsZWRnZUFsZXJ0UmVzcG9uc2UiT6C7GAOquxgVCgZhbGVydHMSC2Fja25vd2xlZGdlwLsYBMi7GATQuxgGgtPkkwIgOgEqIhsvdjEvYWxlcnRzL3tpZH06YWNrbm93bGVkZ2USugEKElVuYWNrbm93bGVkZ2VBbGVydBImLmRvY2t3ZWxsLnYxLlVuYWNrbm93bGVkZ2VBbGVydFJlcXVlc3QaJy5kb2Nrd2VsbC52MS5VbmFja25vd2xlZGdlQWxlcnRSZXNwb25zZSJToLsYA6q7GBcKBmFsZXJ0cxINdW5hY2tub3dsZWRnZcC7GATIuxgE0LsYBoLT5JMCIjoBKiIdL3YxL2FsZXJ0cy97aWR9OnVuYWNrbm93bGVkZ2USlwEKDFVubXV0ZUFsZXJ0cxIgLmRvY2t3ZWxsLnYxLlVubXV0ZUFsZXJ0c1JlcXVlc3QaIS5kb2Nrd2VsbC52MS5Vbm11dGVBbGVydHNSZXNwb25zZSJCoLsYA6q7GBAKBmFsZXJ0cxIGdW5tdXRlwLsYBMi7GATQuxgGgtPkkwIYOgEqIhMvdjEvYWxlcnQtbXV0ZXM6ZW5kGqIPorsYrgMKBmFsZXJ0cxKjA0FuIGFsZXJ0IGlzIGEgcnVsZSBob2xkaW5nIGZvciBvbmUgdGhpbmcsIHN1Y2ggYXMgYSBzZXJ2ZXIncyBkaXNrLCBmcm9tIHdoZW4gaXQgZmlyZXMgdW50aWwgaXQgcmVzb2x2ZXMuIERvY2t3ZWxsIGV2YWx1YXRlcyB0aGUgcnVsZXMgb24gdGhlIGNvbnRyb2wgcGxhbmUsIGZyb20gd2hhdCBpdCBoZWFycyBvZiBzZXJ2ZXJzIGFscmVhZHksIGFuZCBzZW5kcyBlYWNoIGFsZXJ0IHRvIHRoZSBydWxlJ3MgY2hhbm5lbHMsIGFuZCBhZ2FpbiB3aGVuIGl0IHJlc29sdmVzLiBMaXN0QWxlcnRzIHNob3dzIHdoYXQncyBmaXJpbmcgYW5kIHdoYXQgd2FzLiBNdXRlQWxlcnRzIGhvbGRzIHdoYXQgYSBydWxlIG9yIGEgc2VydmVyIHNlbmRzIGZvciBhIHdoaWxlLCB3aXRoIG5vIGNoYW5nZSB0byBhcHBseSwgYW5kIGdvZXMgb24gQWN0aXZpdHkuorsYvgIKC2FsZXJ0LXJ1bGVzEq4CQSBydWxlIGlzIHNvbWV0aGluZyBEb2Nrd2VsbCB3YXRjaGVzIGZvciwgc3VjaCBhcyBhIGRpc2sgYWJvdmUgOTAlIGZvciA1IG1pbnV0ZXMsIGFuZCB3aG8gaXQgdGVsbHMuIEFuIGluc3RhbGwgc3RhcnRzIHdpdGggYSBydWxlIGZvciBlYWNoIGNvbmRpdGlvbiwgd2hpY2ggc2VuZHMgdG8gZXZlcnkgY2hhbm5lbCBvbmNlIHRoZXJlIGlzIG9uZS4gUnVsZXMgYXJlIHJlc291cmNlczogY3JlYXRpbmcsIGNoYW5naW5nIGFuZCBkZWxldGluZyBvbmUgaXMgYSBjaGFuZ2UsIHdpdGggYSBwbGFuLCB0aGF0IHVuZG8gdGFrZXMgYmFjay6iuxjbAgoOYWxlcnQtY2hhbm5lbHMSyAJBIGNoYW5uZWwgaXMgc29tZXdoZXJlIGFsZXJ0cyBhcmUgc2VudCwgc3VjaCBhcyBhIHdlYmhvb2suIFdoYXQgc2lnbnMgaW4gdG8gaXQgaXMgc2VhbGVkLCBuZXZlciBzaG93biBhZ2FpbiwgYW5kIGEgcGxhbiBzYXlzIG9ubHkgdGhhdCBpdCBjaGFuZ2VkLiBDaGFubmVscyBhcmUgcmVzb3VyY2VzOiBjcmVhdGluZywgY2hhbmdpbmcgYW5kIGRlbGV0aW5nIG9uZSBpcyBhIGNoYW5nZSwgd2l0aCBhIHBsYW4sIHRoYXQgdW5kbyB0YWtlcyBiYWNrLiBUZXN0QWxlcnRDaGFubmVsIHNlbmRzIGEgdGVzdCBtZXNzYWdlIGFuZCBzYXlzIHdoYXQgdGhlIGZhciBlbmQgYW5zd2VyZWQuorsYlwMKDGFsZXJ0LWNoZWNrcxKGA0EgY2hlY2sgaXMgYW4gYWRkcmVzcyBEb2Nrd2VsbCBhc2tzIGV2ZXJ5IHNvIG9mdGVuIHdoZXRoZXIgaXQgYW5zd2VycyBhcyBpdCBzaG91bGQsIGZyb20gdGhlIGNvbnRyb2wgc2VydmVyOiBhbiB1cHRpbWUgY2hlY2suIEl0IHJlYWRzIGRvd24gb25jZSBhcyBtYW55IHJ1bnMgaW4gYSByb3cgYXMgaXQgc2F5cyBoYXZlIGZhaWxlZCwgd2hpY2ggdGhlIGNoZWNrLWRvd24gcnVsZSBhbGVydHMgb24uIENoZWNrcyBhcmUgcmVzb3VyY2VzOiBjcmVhdGluZywgY2hhbmdpbmcgYW5kIGRlbGV0aW5nIG9uZSBpcyBhIGNoYW5nZSwgd2l0aCBhIHBsYW4sIHRoYXQgdW5kbyB0YWtlcyBiYWNrLiBMaXN0QWxlcnRDaGVja3Mgc2hvd3MgaG93IGVhY2ggc3RhbmRzIGFuZCBpdHMgbGFzdCBydW5zLqK7GNsBChBhbGVydC1kZWxpdmVyaWVzEsYBQSBkZWxpdmVyeSBpcyBhIG1lc3NhZ2UgRG9ja3dlbGwgc2VudCBhIGNoYW5uZWwsIGEgdGVzdCBhbW9uZyB0aGVtOiB3aGF0IGl0IHdhcyBhYm91dCwgd2hlbiwgYW5kIHdoYXQgdGhlIGZhciBlbmQgYW5zd2VyZWQsIHdpdGggbm90aGluZyB0aGF0IHNpZ25zIGluLiBFYWNoIGNoYW5uZWwncyBsYXN0IG9uZSBzYXlzIHdoZXRoZXIgaXQgd29ya3MuorsYywEKC2FsZXJ0LW11dGVzErsBQSBtdXRlIGhvbGRzIHdoYXQgYSBydWxlIG9yIGEgc2VydmVyIHNlbmRzIGZvciBhIHdoaWxlLCBkdXJpbmcgYW4gb3V0YWdlLCB3aXRoIG5vIGNoYW5nZSB0byBhcHBseS4gZG9ja3dlbGwgYWxlcnRzIG11dGUgc3RhcnRzIG9uZSBhbmQgZG9ja3dlbGwgYWxlcnRzIHVubXV0ZSBlbmRzIGl0OyBib3RoIGdvIG9uIEFjdGl2aXR5LkKjAQoPY29tLmRvY2t3ZWxsLnYxQgpBbGVydFByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_event, file_dockwell_v1_log, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_duration, file_google_protobuf_timestamp]);
 
 /**
  * Alert is one rule holding for one thing, such as a server's disk, from when
@@ -340,6 +344,288 @@ export const ListAlertsResponseSchema: GenMessage<ListAlertsResponse> = /*@__PUR
   messageDesc(file_dockwell_v1_alert, 6);
 
 /**
+ * GetAlertIncidentRequest names a firing or resolved alert.
+ *
+ * @generated from message dockwell.v1.GetAlertIncidentRequest
+ */
+export type GetAlertIncidentRequest = Message<"dockwell.v1.GetAlertIncidentRequest"> & {
+  /**
+   * The alert's ID, "alt_…".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message dockwell.v1.GetAlertIncidentRequest.
+ * Use `create(GetAlertIncidentRequestSchema)` to create a new message.
+ */
+export const GetAlertIncidentRequestSchema: GenMessage<GetAlertIncidentRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_alert, 7);
+
+/**
+ * GetAlertIncidentResponse is the evidence held around when the alert fired.
+ *
+ * @generated from message dockwell.v1.GetAlertIncidentResponse
+ */
+export type GetAlertIncidentResponse = Message<"dockwell.v1.GetAlertIncidentResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Alert alert = 1;
+   */
+  alert?: Alert | undefined;
+
+  /**
+   * The affected app, when the alert identifies one.
+   *
+   * @generated from field: string service_id = 2;
+   */
+  serviceId: string;
+
+  /**
+   * The time axis for the changes and metrics. Logs use a shorter window.
+   *
+   * @generated from field: google.protobuf.Timestamp window_start = 3;
+   */
+  windowStart?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp window_end = 4;
+   */
+  windowEnd?: Timestamp | undefined;
+
+  /**
+   * Changes in the 30 minutes before firing, newest first, at most 30.
+   *
+   * @generated from field: repeated dockwell.v1.IncidentChange changes = 5;
+   */
+  changes: IncidentChange[];
+
+  /**
+   * @generated from field: dockwell.v1.IncidentSuspect suspect = 6;
+   */
+  suspect?: IncidentSuspect | undefined;
+
+  /**
+   * @generated from field: repeated dockwell.v1.IncidentMetric metrics = 7;
+   */
+  metrics: IncidentMetric[];
+
+  /**
+   * Up to 40 lines near firing, in time order.
+   *
+   * @generated from field: repeated dockwell.v1.IncidentLog logs = 8;
+   */
+  logs: IncidentLog[];
+
+  /**
+   * @generated from field: dockwell.v1.IncidentLogState log_state = 9;
+   */
+  logState: IncidentLogState;
+
+  /**
+   * Relevant health transitions and this alert's own history.
+   *
+   * @generated from field: repeated dockwell.v1.Event events = 10;
+   */
+  events: Event[];
+
+  /**
+   * Changes while the alert was open, newest first, at most 30.
+   *
+   * @generated from field: repeated dockwell.v1.IncidentChange changes_while_open = 11;
+   */
+  changesWhileOpen: IncidentChange[];
+
+  /**
+   * An app, a server, or a failed change could be identified for the change read.
+   *
+   * @generated from field: bool changes_applicable = 12;
+   */
+  changesApplicable: boolean;
+
+  /**
+   * The environment of service_id, when it exists.
+   *
+   * @generated from field: string service_environment_id = 13;
+   */
+  serviceEnvironmentId: string;
+
+  /**
+   * Some metrics couldn't be read. Other evidence is still included.
+   *
+   * @generated from field: bool metrics_unavailable = 14;
+   */
+  metricsUnavailable: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.GetAlertIncidentResponse.
+ * Use `create(GetAlertIncidentResponseSchema)` to create a new message.
+ */
+export const GetAlertIncidentResponseSchema: GenMessage<GetAlertIncidentResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_alert, 8);
+
+/**
+ * IncidentChange is a change that affected the alert's app or server.
+ *
+ * @generated from message dockwell.v1.IncidentChange
+ */
+export type IncidentChange = Message<"dockwell.v1.IncidentChange"> & {
+  /**
+   * @generated from field: string change_id = 1;
+   */
+  changeId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp time = 2;
+   */
+  time?: Timestamp | undefined;
+
+  /**
+   * @generated from field: dockwell.v1.Actor actor = 3;
+   */
+  actor?: Actor | undefined;
+
+  /**
+   * @generated from field: string summary = 4;
+   */
+  summary: string;
+
+  /**
+   * The revision on the app or server, if the change made one.
+   *
+   * @generated from field: int64 revision = 5;
+   */
+  revision: bigint;
+
+  /**
+   * The name of the resource this revision belongs to.
+   *
+   * @generated from field: string resource_name = 6;
+   */
+  resourceName: string;
+};
+
+/**
+ * Describes the message dockwell.v1.IncidentChange.
+ * Use `create(IncidentChangeSchema)` to create a new message.
+ */
+export const IncidentChangeSchema: GenMessage<IncidentChange> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_alert, 9);
+
+/**
+ * IncidentSuspect points to the most recent relevant change before firing.
+ *
+ * @generated from message dockwell.v1.IncidentSuspect
+ */
+export type IncidentSuspect = Message<"dockwell.v1.IncidentSuspect"> & {
+  /**
+   * @generated from field: dockwell.v1.IncidentChange change = 1;
+   */
+  change?: IncidentChange | undefined;
+
+  /**
+   * @generated from field: dockwell.v1.IncidentSuspectReason reason = 2;
+   */
+  reason: IncidentSuspectReason;
+
+  /**
+   * A previous app revision to use with RollBackService. Zero when there is
+   * no rollback candidate.
+   *
+   * @generated from field: int64 rollback_revision = 3;
+   */
+  rollbackRevision: bigint;
+};
+
+/**
+ * Describes the message dockwell.v1.IncidentSuspect.
+ * Use `create(IncidentSuspectSchema)` to create a new message.
+ */
+export const IncidentSuspectSchema: GenMessage<IncidentSuspect> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_alert, 10);
+
+/**
+ * IncidentMetric holds the available points of one measurement.
+ *
+ * @generated from message dockwell.v1.IncidentMetric
+ */
+export type IncidentMetric = Message<"dockwell.v1.IncidentMetric"> & {
+  /**
+   * @generated from field: dockwell.v1.IncidentMetricKind kind = 1;
+   */
+  kind: IncidentMetricKind;
+
+  /**
+   * The container or server the points come from, when applicable.
+   *
+   * @generated from field: string source = 2;
+   */
+  source: string;
+
+  /**
+   * @generated from field: repeated dockwell.v1.IncidentMetricPoint points = 3;
+   */
+  points: IncidentMetricPoint[];
+};
+
+/**
+ * Describes the message dockwell.v1.IncidentMetric.
+ * Use `create(IncidentMetricSchema)` to create a new message.
+ */
+export const IncidentMetricSchema: GenMessage<IncidentMetric> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_alert, 11);
+
+/**
+ * IncidentMetricPoint is one observation in the incident window.
+ *
+ * @generated from message dockwell.v1.IncidentMetricPoint
+ */
+export type IncidentMetricPoint = Message<"dockwell.v1.IncidentMetricPoint"> & {
+  /**
+   * @generated from field: google.protobuf.Timestamp time = 1;
+   */
+  time?: Timestamp | undefined;
+
+  /**
+   * @generated from field: double value = 2;
+   */
+  value: number;
+};
+
+/**
+ * Describes the message dockwell.v1.IncidentMetricPoint.
+ * Use `create(IncidentMetricPointSchema)` to create a new message.
+ */
+export const IncidentMetricPointSchema: GenMessage<IncidentMetricPoint> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_alert, 12);
+
+/**
+ * IncidentLog is one of an affected container's log lines.
+ *
+ * @generated from message dockwell.v1.IncidentLog
+ */
+export type IncidentLog = Message<"dockwell.v1.IncidentLog"> & {
+  /**
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * @generated from field: dockwell.v1.LogLine line = 2;
+   */
+  line?: LogLine | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.IncidentLog.
+ * Use `create(IncidentLogSchema)` to create a new message.
+ */
+export const IncidentLogSchema: GenMessage<IncidentLog> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_alert, 13);
+
+/**
  * AlertRuleInfo is a rule, as it stands, with what it's doing now.
  *
  * @generated from message dockwell.v1.AlertRuleInfo
@@ -412,7 +698,7 @@ export type AlertRuleInfo = Message<"dockwell.v1.AlertRuleInfo"> & {
  * Use `create(AlertRuleInfoSchema)` to create a new message.
  */
 export const AlertRuleInfoSchema: GenMessage<AlertRuleInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 7);
+  messageDesc(file_dockwell_v1_alert, 14);
 
 /**
  * AlertCheckInfo is a check, how it stands, and its last runs.
@@ -482,7 +768,7 @@ export type AlertCheckInfo = Message<"dockwell.v1.AlertCheckInfo"> & {
  * Use `create(AlertCheckInfoSchema)` to create a new message.
  */
 export const AlertCheckInfoSchema: GenMessage<AlertCheckInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 8);
+  messageDesc(file_dockwell_v1_alert, 15);
 
 /**
  * AlertCheckRun is one run of a check.
@@ -540,7 +826,7 @@ export type AlertCheckRun = Message<"dockwell.v1.AlertCheckRun"> & {
  * Use `create(AlertCheckRunSchema)` to create a new message.
  */
 export const AlertCheckRunSchema: GenMessage<AlertCheckRun> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 9);
+  messageDesc(file_dockwell_v1_alert, 16);
 
 /**
  * ListAlertChecksRequest asks for every check.
@@ -555,7 +841,7 @@ export type ListAlertChecksRequest = Message<"dockwell.v1.ListAlertChecksRequest
  * Use `create(ListAlertChecksRequestSchema)` to create a new message.
  */
 export const ListAlertChecksRequestSchema: GenMessage<ListAlertChecksRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 10);
+  messageDesc(file_dockwell_v1_alert, 17);
 
 /**
  * ListAlertChecksResponse lists the checks.
@@ -574,7 +860,7 @@ export type ListAlertChecksResponse = Message<"dockwell.v1.ListAlertChecksRespon
  * Use `create(ListAlertChecksResponseSchema)` to create a new message.
  */
 export const ListAlertChecksResponseSchema: GenMessage<ListAlertChecksResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 11);
+  messageDesc(file_dockwell_v1_alert, 18);
 
 /**
  * ListAlertRulesRequest asks for every rule.
@@ -589,7 +875,7 @@ export type ListAlertRulesRequest = Message<"dockwell.v1.ListAlertRulesRequest">
  * Use `create(ListAlertRulesRequestSchema)` to create a new message.
  */
 export const ListAlertRulesRequestSchema: GenMessage<ListAlertRulesRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 12);
+  messageDesc(file_dockwell_v1_alert, 19);
 
 /**
  * ListAlertRulesResponse lists the rules.
@@ -608,7 +894,7 @@ export type ListAlertRulesResponse = Message<"dockwell.v1.ListAlertRulesResponse
  * Use `create(ListAlertRulesResponseSchema)` to create a new message.
  */
 export const ListAlertRulesResponseSchema: GenMessage<ListAlertRulesResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 13);
+  messageDesc(file_dockwell_v1_alert, 20);
 
 /**
  * AlertDelivery is how one message to a channel went.
@@ -667,7 +953,7 @@ export type AlertDelivery = Message<"dockwell.v1.AlertDelivery"> & {
  * Use `create(AlertDeliverySchema)` to create a new message.
  */
 export const AlertDeliverySchema: GenMessage<AlertDelivery> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 14);
+  messageDesc(file_dockwell_v1_alert, 21);
 
 /**
  * AlertChannelInfo is a channel, with nothing that signs in to it.
@@ -736,7 +1022,7 @@ export type AlertChannelInfo = Message<"dockwell.v1.AlertChannelInfo"> & {
  * Use `create(AlertChannelInfoSchema)` to create a new message.
  */
 export const AlertChannelInfoSchema: GenMessage<AlertChannelInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 15);
+  messageDesc(file_dockwell_v1_alert, 22);
 
 /**
  * ListAlertChannelsRequest asks for every channel.
@@ -751,7 +1037,7 @@ export type ListAlertChannelsRequest = Message<"dockwell.v1.ListAlertChannelsReq
  * Use `create(ListAlertChannelsRequestSchema)` to create a new message.
  */
 export const ListAlertChannelsRequestSchema: GenMessage<ListAlertChannelsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 16);
+  messageDesc(file_dockwell_v1_alert, 23);
 
 /**
  * ListAlertChannelsResponse lists the channels, by name.
@@ -770,7 +1056,7 @@ export type ListAlertChannelsResponse = Message<"dockwell.v1.ListAlertChannelsRe
  * Use `create(ListAlertChannelsResponseSchema)` to create a new message.
  */
 export const ListAlertChannelsResponseSchema: GenMessage<ListAlertChannelsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 17);
+  messageDesc(file_dockwell_v1_alert, 24);
 
 /**
  * ListAlertDeliveriesRequest asks for the newest messages.
@@ -799,7 +1085,7 @@ export type ListAlertDeliveriesRequest = Message<"dockwell.v1.ListAlertDeliverie
  * Use `create(ListAlertDeliveriesRequestSchema)` to create a new message.
  */
 export const ListAlertDeliveriesRequestSchema: GenMessage<ListAlertDeliveriesRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 18);
+  messageDesc(file_dockwell_v1_alert, 25);
 
 /**
  * ListAlertDeliveriesResponse lists them, newest first.
@@ -818,7 +1104,7 @@ export type ListAlertDeliveriesResponse = Message<"dockwell.v1.ListAlertDeliveri
  * Use `create(ListAlertDeliveriesResponseSchema)` to create a new message.
  */
 export const ListAlertDeliveriesResponseSchema: GenMessage<ListAlertDeliveriesResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 19);
+  messageDesc(file_dockwell_v1_alert, 26);
 
 /**
  * TestAlertChannelRequest names a channel to test, or gives one a form holds.
@@ -847,7 +1133,7 @@ export type TestAlertChannelRequest = Message<"dockwell.v1.TestAlertChannelReque
  * Use `create(TestAlertChannelRequestSchema)` to create a new message.
  */
 export const TestAlertChannelRequestSchema: GenMessage<TestAlertChannelRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 20);
+  messageDesc(file_dockwell_v1_alert, 27);
 
 /**
  * RunAlertCheckRequest names the check to run now.
@@ -868,7 +1154,7 @@ export type RunAlertCheckRequest = Message<"dockwell.v1.RunAlertCheckRequest"> &
  * Use `create(RunAlertCheckRequestSchema)` to create a new message.
  */
 export const RunAlertCheckRequestSchema: GenMessage<RunAlertCheckRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 21);
+  messageDesc(file_dockwell_v1_alert, 28);
 
 /**
  * RunAlertCheckResponse says how the check stands after its run.
@@ -889,7 +1175,7 @@ export type RunAlertCheckResponse = Message<"dockwell.v1.RunAlertCheckResponse">
  * Use `create(RunAlertCheckResponseSchema)` to create a new message.
  */
 export const RunAlertCheckResponseSchema: GenMessage<RunAlertCheckResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 22);
+  messageDesc(file_dockwell_v1_alert, 29);
 
 /**
  * TestAlertChannelResponse says how the test went.
@@ -908,7 +1194,7 @@ export type TestAlertChannelResponse = Message<"dockwell.v1.TestAlertChannelResp
  * Use `create(TestAlertChannelResponseSchema)` to create a new message.
  */
 export const TestAlertChannelResponseSchema: GenMessage<TestAlertChannelResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 23);
+  messageDesc(file_dockwell_v1_alert, 30);
 
 /**
  * AlertMute holds what a rule or a server sends, until a time.
@@ -960,7 +1246,7 @@ export type AlertMute = Message<"dockwell.v1.AlertMute"> & {
  * Use `create(AlertMuteSchema)` to create a new message.
  */
 export const AlertMuteSchema: GenMessage<AlertMute> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 24);
+  messageDesc(file_dockwell_v1_alert, 31);
 
 /**
  * ListAlertMutesRequest asks for the mutes in force.
@@ -975,7 +1261,7 @@ export type ListAlertMutesRequest = Message<"dockwell.v1.ListAlertMutesRequest">
  * Use `create(ListAlertMutesRequestSchema)` to create a new message.
  */
 export const ListAlertMutesRequestSchema: GenMessage<ListAlertMutesRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 25);
+  messageDesc(file_dockwell_v1_alert, 32);
 
 /**
  * ListAlertMutesResponse lists them.
@@ -994,7 +1280,7 @@ export type ListAlertMutesResponse = Message<"dockwell.v1.ListAlertMutesResponse
  * Use `create(ListAlertMutesResponseSchema)` to create a new message.
  */
 export const ListAlertMutesResponseSchema: GenMessage<ListAlertMutesResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 26);
+  messageDesc(file_dockwell_v1_alert, 33);
 
 /**
  * MuteAlertsRequest mutes a rule or a server.
@@ -1036,7 +1322,7 @@ export type MuteAlertsRequest = Message<"dockwell.v1.MuteAlertsRequest"> & {
  * Use `create(MuteAlertsRequestSchema)` to create a new message.
  */
 export const MuteAlertsRequestSchema: GenMessage<MuteAlertsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 27);
+  messageDesc(file_dockwell_v1_alert, 34);
 
 /**
  * MuteAlertsResponse is the mute as it now stands.
@@ -1055,7 +1341,7 @@ export type MuteAlertsResponse = Message<"dockwell.v1.MuteAlertsResponse"> & {
  * Use `create(MuteAlertsResponseSchema)` to create a new message.
  */
 export const MuteAlertsResponseSchema: GenMessage<MuteAlertsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 28);
+  messageDesc(file_dockwell_v1_alert, 35);
 
 /**
  * UnmuteAlertsRequest ends a rule's or a server's mute.
@@ -1083,7 +1369,7 @@ export type UnmuteAlertsRequest = Message<"dockwell.v1.UnmuteAlertsRequest"> & {
  * Use `create(UnmuteAlertsRequestSchema)` to create a new message.
  */
 export const UnmuteAlertsRequestSchema: GenMessage<UnmuteAlertsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 29);
+  messageDesc(file_dockwell_v1_alert, 36);
 
 /**
  * UnmuteAlertsResponse says nothing more.
@@ -1098,7 +1384,7 @@ export type UnmuteAlertsResponse = Message<"dockwell.v1.UnmuteAlertsResponse"> &
  * Use `create(UnmuteAlertsResponseSchema)` to create a new message.
  */
 export const UnmuteAlertsResponseSchema: GenMessage<UnmuteAlertsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_alert, 30);
+  messageDesc(file_dockwell_v1_alert, 37);
 
 /**
  * AlertState is where an alert is.
@@ -1131,6 +1417,144 @@ export enum AlertState {
  */
 export const AlertStateSchema: GenEnum<AlertState> = /*@__PURE__*/
   enumDesc(file_dockwell_v1_alert, 0);
+
+/**
+ * IncidentSuspectReason says why the change was selected.
+ *
+ * @generated from enum dockwell.v1.IncidentSuspectReason
+ */
+export enum IncidentSuspectReason {
+  /**
+   * @generated from enum value: INCIDENT_SUSPECT_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: INCIDENT_SUSPECT_REASON_LATEST_APP_CHANGE = 1;
+   */
+  LATEST_APP_CHANGE = 1,
+
+  /**
+   * @generated from enum value: INCIDENT_SUSPECT_REASON_LATEST_SERVER_CHANGE = 2;
+   */
+  LATEST_SERVER_CHANGE = 2,
+
+  /**
+   * @generated from enum value: INCIDENT_SUSPECT_REASON_FAILED_CHANGE = 3;
+   */
+  FAILED_CHANGE = 3,
+}
+
+/**
+ * Describes the enum dockwell.v1.IncidentSuspectReason.
+ */
+export const IncidentSuspectReasonSchema: GenEnum<IncidentSuspectReason> = /*@__PURE__*/
+  enumDesc(file_dockwell_v1_alert, 1);
+
+/**
+ * IncidentMetricKind gives the meaning and unit of a point's value.
+ *
+ * @generated from enum dockwell.v1.IncidentMetricKind
+ */
+export enum IncidentMetricKind {
+  /**
+   * @generated from enum value: INCIDENT_METRIC_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: INCIDENT_METRIC_KIND_CPU_PERCENT = 1;
+   */
+  CPU_PERCENT = 1,
+
+  /**
+   * @generated from enum value: INCIDENT_METRIC_KIND_MEMORY_BYTES = 2;
+   */
+  MEMORY_BYTES = 2,
+
+  /**
+   * @generated from enum value: INCIDENT_METRIC_KIND_MEMORY_PERCENT = 3;
+   */
+  MEMORY_PERCENT = 3,
+
+  /**
+   * @generated from enum value: INCIDENT_METRIC_KIND_DISK_PERCENT = 4;
+   */
+  DISK_PERCENT = 4,
+
+  /**
+   * 1 for a report received, 0 for a sampled gap.
+   *
+   * @generated from enum value: INCIDENT_METRIC_KIND_SERVER_REPORTING = 5;
+   */
+  SERVER_REPORTING = 5,
+
+  /**
+   * 1 for a passing run, 0 for a failed run.
+   *
+   * @generated from enum value: INCIDENT_METRIC_KIND_UPTIME_CHECK = 6;
+   */
+  UPTIME_CHECK = 6,
+}
+
+/**
+ * Describes the enum dockwell.v1.IncidentMetricKind.
+ */
+export const IncidentMetricKindSchema: GenEnum<IncidentMetricKind> = /*@__PURE__*/
+  enumDesc(file_dockwell_v1_alert, 2);
+
+/**
+ * IncidentLogState describes what an incident could return of the app logs.
+ *
+ * @generated from enum dockwell.v1.IncidentLogState
+ */
+export enum IncidentLogState {
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_AVAILABLE = 1;
+   */
+  AVAILABLE = 1,
+
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_UNAVAILABLE = 2;
+   */
+  UNAVAILABLE = 2,
+
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_PERMISSION_REQUIRED = 3;
+   */
+  PERMISSION_REQUIRED = 3,
+
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_NOT_APPLICABLE = 4;
+   */
+  NOT_APPLICABLE = 4,
+
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_SERVER_AWAY = 5;
+   */
+  SERVER_AWAY = 5,
+
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_NOT_KEPT = 6;
+   */
+  NOT_KEPT = 6,
+
+  /**
+   * @generated from enum value: INCIDENT_LOG_STATE_TIMED_OUT = 7;
+   */
+  TIMED_OUT = 7,
+}
+
+/**
+ * Describes the enum dockwell.v1.IncidentLogState.
+ */
+export const IncidentLogStateSchema: GenEnum<IncidentLogState> = /*@__PURE__*/
+  enumDesc(file_dockwell_v1_alert, 3);
 
 /**
  * AlertCheckState is how a check stands.
@@ -1177,7 +1601,7 @@ export enum AlertCheckState {
  * Describes the enum dockwell.v1.AlertCheckState.
  */
 export const AlertCheckStateSchema: GenEnum<AlertCheckState> = /*@__PURE__*/
-  enumDesc(file_dockwell_v1_alert, 1);
+  enumDesc(file_dockwell_v1_alert, 4);
 
 /**
  * AlertService says what's wrong now and what was, the rules that decide it
@@ -1202,6 +1626,17 @@ export const AlertService: GenService<{
     methodKind: "unary";
     input: typeof ListAlertsRequestSchema;
     output: typeof ListAlertsResponseSchema;
+  },
+  /**
+   * GetAlertIncident returns the evidence around one alert's firing time.
+   * App logs are included only for a session or a token with the logs grant.
+   *
+   * @generated from rpc dockwell.v1.AlertService.GetAlertIncident
+   */
+  getAlertIncident: {
+    methodKind: "unary";
+    input: typeof GetAlertIncidentRequestSchema;
+    output: typeof GetAlertIncidentResponseSchema;
   },
   /**
    * ListAlertRules returns every rule, in the order Dockwell lists them, with

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// IncidentChange is the part of a timeline change about the affected resource.
+// It carries no plan, progress, or spec.
+type IncidentChange struct {
+	ID, Summary, Actor, ResourceName string
+	At                               time.Time
+	Revision                         int
+}
+
+// IncidentChangeScope identifies whose changes the incident should include.
+type IncidentChangeScope struct {
+	Apps               []string
+	ServerID, ChangeID string
+}
+
+// IncidentChanges reads changes that started applying in the given window, or
+// the named change independently of when it started.
+func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, since, before time.Time, limit int) ([]IncidentChange, error) {
+	filter := TimelineFilter{Changes: true, ResourceIDs: scope.Apps}
+	if len(scope.Apps) == 0 {
+		filter.ServerID = scope.ServerID
+	}
+	condition := "FALSE"
+	var revisionArgs []any
+	switch {
+	case len(scope.Apps) > 0:
+		condition = "r.id IN (" + marks(len(scope.Apps)) + ")"
+		for _, id := range scope.Apps {
+			revisionArgs = append(revisionArgs, id)
+		}
+	case scope.ServerID != "":
+		condition = `(r.id = ? OR r.scope = ? OR EXISTS (
+			SELECT 1 FROM deployments d WHERE d.resource_id = x.resource_id AND d.revision = x.number AND d.server_id = ?))`
+		revisionArgs = []any{scope.ServerID, scope.ServerID, scope.ServerID}
+	}
+	var union string
+	var args []any
+	if scope.ChangeID != "" {
+		union = "SELECT " + changeTime + " AS at, c.id FROM changes c WHERE c.id = ?"
+		args = []any{scope.ChangeID}
+	} else {
+		union, args = timelineUnion(TimelineQuery{
+			Filter: filter, Since: since, Before: &TimelineCursor{At: before}, Started: true,
+		})
+	}
+	args = append(append(args, limit), revisionArgs...)
+	rows, err := t.query(ctx, `WITH recent AS (`+union+` ORDER BY at DESC, id DESC LIMIT ?)
+		SELECT c.id, c.summary, COALESCE(NULLIF(c.applied_by, ''), c.actor), recent.at,
+			COALESCE(v.number, 0), COALESCE(resource.name, '')
+		FROM recent JOIN changes c ON c.id = recent.id
+		LEFT JOIN revisions v ON v.change_id = c.id AND (v.resource_id, v.number) = (
+			SELECT x.resource_id, x.number FROM revisions x JOIN resources r ON r.id = x.resource_id
+			WHERE x.change_id = c.id AND `+condition+` ORDER BY x.position, x.resource_id LIMIT 1)
+		LEFT JOIN resources resource ON resource.id = v.resource_id
+		ORDER BY recent.at DESC, recent.id DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("can't read incident changes: %w", err)
+	}
+	defer rows.Close()
+	var out []IncidentChange
+	for rows.Next() {
+		var c IncidentChange
+		var at int64
+		if err := rows.Scan(&c.ID, &c.Summary, &c.Actor, &at, &c.Revision, &c.ResourceName); err != nil {
+			return nil, fmt.Errorf("can't read an incident change: %w", err)
+		}
+		c.At = fromMillis(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// IncidentChangeTarget names the app and server of a change when each is
+// unambiguous. A fleet-wide change never picks one of its servers at random.
+func (t *Tx) IncidentChangeTarget(ctx context.Context, changeID, serviceKind string) (app, server string, err error) {
+	var firstApp, lastApp, firstServer, lastServer sql.NullString
+	err = t.queryRow(ctx, `SELECT MIN(resource_id), MAX(resource_id),
+		(SELECT MIN(server_id) FROM change_servers WHERE change_id = ?),
+		(SELECT MAX(server_id) FROM change_servers WHERE change_id = ?)
+		FROM change_items WHERE change_id = ? AND kind = ?`, changeID, changeID, changeID, serviceKind).
+		Scan(&firstApp, &lastApp, &firstServer, &lastServer)
+	if err != nil {
+		return "", "", err
+	}
+	if firstApp.String == lastApp.String {
+		app = firstApp.String
+	}
+	if firstServer.String == lastServer.String {
+		server = firstServer.String
+	}
+	return app, server, nil
+}
+
+// PreviousAppliedRevision returns the newest earlier revision the named server
+// actually ran. A superseded deployment ran earlier; a failed or pending one
+// is not a rollback candidate.
+func (t *Tx) PreviousAppliedRevision(ctx context.Context, resource, server string, revision int) (int, error) {
+	var number int
+	err := t.queryRow(ctx, `SELECT v.number FROM revisions v JOIN changes c ON c.id = v.change_id
+		WHERE v.resource_id = ? AND v.number < ? AND v.spec IS NOT NULL AND c.state = ?
+		AND EXISTS (SELECT 1 FROM deployments d WHERE d.resource_id = v.resource_id AND d.revision = v.number
+			AND d.server_id = ? AND d.state IN (?, ?))
+		ORDER BY v.number DESC LIMIT 1`, resource, revision, ChangeApplied, server, DeploymentLive, DeploymentSuperseded).Scan(&number)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return number, err
+}
+
+// HasDeploymentOn reports whether a service was ever placed on a server.
+func (t *Tx) HasDeploymentOn(ctx context.Context, resource, server string) (bool, error) {
+	var found bool
+	err := t.queryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployments WHERE resource_id = ? AND server_id = ?)`, resource, server).Scan(&found)
+	return found, err
+}
+
+// ContainerHistoryID resolves a trusted log source's short container ID to a
+// retained metrics series on the same server. An ambiguous prefix names none.
+func (t *Tx) ContainerHistoryID(ctx context.Context, server, prefix string) (string, error) {
+	if len(prefix) != 12 {
+		return "", nil
+	}
+	for _, c := range prefix {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", nil
+		}
+	}
+	var first, last sql.NullString
+	err := t.queryRow(ctx, `SELECT MIN(name), MAX(name) FROM history_series
+		WHERE server_id = ? AND kind = ? AND name >= ? AND name < ?`, server, seriesKindContainer, prefix, prefix+"g").Scan(&first, &last)
+	if err != nil || first.String != last.String {
+		return "", err
+	}
+	return first.String, nil
+}
+
+// IncidentAudit reads one action for a subject in a closed interval, newest
+// first. The incident index serves the filter and time ordering together.
+func (t *Tx) IncidentAudit(ctx context.Context, subject, action, server string, from, to time.Time, limit int) ([]Event, error) {
+	where := "subject = ? AND action = ? AND at >= ? AND at <= ?"
+	args := []any{subject, action, millis(from), millis(to)}
+	if server != "" {
+		where += " AND target = ?"
+		args = append(args, server)
+	}
+	rows, err := t.query(ctx, "SELECT "+eventColumns+" FROM audit_events WHERE "+where+" ORDER BY at DESC, id DESC LIMIT ?", append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		e, err := scanEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

@@ -2,6 +2,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   ActorKind,
   AlertDeliverySchema,
@@ -10,6 +11,10 @@ import {
   AlertRule_Condition as Condition,
   EventKind,
   EventSchema,
+  IncidentLogState,
+  IncidentMetricKind,
+  IncidentSuspectReason,
+  LogLevel,
   AlertRule_Severity as Severity,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
@@ -17,7 +22,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { expectAccessible } from "../../test/a11y";
-import { applied, changeEvent, webPlanned } from "../../test/changes";
+import { webPlanned } from "../../test/changes";
 import { type Api, onPhone, renderAt } from "../../test/render";
 
 const NOW = Date.now();
@@ -64,10 +69,12 @@ const alertEvent = (id: string, action: string, minutes: number, alert = "alt_1"
     },
   });
 
-/** A deploy of web 30 minutes ago, before it fired, and another 10 minutes ago, since. */
-const deploy = (id: string, summary: string, minutes: number) => {
-  const at = new Date(NOW - minutes * 60_000);
-  return changeEvent(applied({ ...webPlanned(), id, summary }, at), { id, time: timestampFromDate(at) });
+const suspect = {
+  changeId: "chg_bad",
+  summary: "Deploy web 1.5",
+  time: ago(30),
+  revision: 2n,
+  actor: { kind: ActorKind.USER, id: "usr_leo", name: "Leo Park" },
 };
 
 const delivery = (about: string, minutes: number, ok = true, channel = "ops-email") =>
@@ -77,7 +84,30 @@ function api(alerts: ReturnType<typeof down>[], more: Api = {}): Api {
   return {
     ...more,
     alerts: {
-      listAlerts: () => ({ firing: alerts.filter((a) => a.state === AlertState.FIRING).length, alerts }),
+      getAlertIncident: ({ id }) => {
+        const alert = alerts.find((a) => a.id === id);
+        if (!alert) throw new ConnectError("The alert is gone", Code.NotFound);
+        return {
+          alert,
+          serviceId: alert.condition === Condition.SERVICE_DOWN ? alert.subjectId : "",
+          windowStart: ago(50),
+          windowEnd: ago(10),
+          changes: [suspect],
+          changesApplicable: true,
+          changesWhileOpen: [{ changeId: "chg_fix", summary: "Restore web", time: ago(10) }],
+          serviceEnvironmentId: "env_prod",
+          suspect: { change: suspect, reason: IncidentSuspectReason.LATEST_APP_CHANGE, rollbackRevision: 1n },
+          metrics: [{ kind: IncidentMetricKind.CPU_PERCENT, source: "web-1", points: [{ time: ago(27), value: 41 }] }],
+          logs: [
+            {
+              container: "web-1",
+              line: { time: ago(21), text: "ERROR can't reach the database", level: LogLevel.ERROR },
+            },
+          ],
+          logState: IncidentLogState.AVAILABLE,
+          events: [alertEvent("evt_fired", "alert.firing", 20)],
+        };
+      },
       listAlertRules: () => ({
         rules: [{ id: "alr_1", name: "app-down", title: "App down", expression: "service.health != healthy" }],
       }),
@@ -93,19 +123,6 @@ function api(alerts: ReturnType<typeof down>[], more: Api = {}): Api {
             : [],
       }),
       ...more.alerts,
-    },
-    events: {
-      listEvents: () => ({
-        events: [
-          alertEvent("evt_ack", "alert.acknowledge", 5),
-          deploy("chg_fix", "Roll web back to 1.4", 10),
-          alertEvent("evt_fired", "alert.firing", 20),
-          alertEvent("evt_other", "alert.firing", 25, "alt_other"),
-          deploy("chg_bad", "Deploy web 1.5", 30),
-          deploy("chg_old", "Deploy web 1.4", 300),
-        ],
-      }),
-      ...more.events,
     },
   };
 }
@@ -163,8 +180,9 @@ describe("an alert's page", () => {
 
   it("offers nothing to take on a resolved alert", async () => {
     renderAt("/alerts/alt_1", api([down({ state: AlertState.RESOLVED, resolveTime: ago(2) })]));
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { name: "What changed while it was open" });
     expect(screen.queryByRole("button", { name: "Acknowledge" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Roll back to r1" })).toBeNull();
   });
 
   it("says what fired, what its rule saw, who has it, and leads back", async () => {
@@ -188,66 +206,70 @@ describe("an alert's page", () => {
     await expectAccessible(container);
   });
 
-  it("lines up what changed in the hour before it fired, and since, from what Activity keeps of its app", async () => {
-    const listEvents = vi.fn(api([]).events?.listEvents as () => object);
-    renderAt("/alerts/alt_1", api([down()], { events: { listEvents } }));
-    const before = await screen.findByRole("region", { name: "What changed before it fired" });
-    // The newest change before it fired is marked as what likely set it off.
-    const trigger = await within(before).findByRole("link", { name: "Deploy web 1.5" });
-    expect(trigger).toHaveAttribute("href", "/changes/chg_bad");
-    expect(trigger.closest("p")).toHaveTextContent("Likely trigger");
-    // Not the deploy of five hours ago, nor the one made since.
-    expect(before).not.toHaveTextContent("Deploy web 1.4");
-    expect(before).not.toHaveTextContent("Roll web back");
-    const since = screen.getByRole("region", { name: "What has changed since" });
-    expect(since).toHaveTextContent("Roll web back to 1.4");
-    // Read by the app the alert is about, with its changes, its health and alerts.
-    expect((listEvents.mock.calls as unknown as [object][])[0]?.[0]).toMatchObject({
-      resourceId: "svc_web",
-      serverId: "",
-      kinds: [EventKind.CHANGE, EventKind.HEALTH, EventKind.ALERT],
-    });
+  it("shows the suspect revision, metrics and log lines from the incident read", async () => {
+    const fixture = api([down()]);
+    const getIncident = vi.fn(fixture.alerts?.getAlertIncident);
+    const listEvents = vi.fn(() => ({ events: [] }));
+    const { container } = renderAt(
+      "/alerts/alt_1",
+      api([down()], {
+        alerts: { getAlertIncident: getIncident },
+        events: { listEvents },
+      }),
+    );
+    const evidence = await screen.findByRole("region", { name: "Incident evidence" });
+    const change = within(evidence).getByRole("link", { name: "Deploy web 1.5" });
+    expect(change).toHaveAttribute("href", "/changes/chg_bad");
+    expect(change.closest("li")).toHaveTextContent("r2Leo Park");
+    expect(within(evidence).getByText("Possible trigger")).toBeVisible();
+    expect(
+      within(evidence).getByText("This was the latest change to the affected app before the alert fired."),
+    ).toBeVisible();
+    expect(within(evidence).getByRole("link", { name: "Restore web" })).toHaveAttribute("href", "/changes/chg_fix");
+    expect(within(evidence).getByRole("heading", { name: "CPU" })).toBeVisible();
+    expect(container.querySelectorAll(".dw-ts-marker")).toHaveLength(2);
+    expect(within(evidence).getByText("ERROR can't reach the database")).toBeVisible();
+    expect(within(evidence).getByRole("link", { name: "Full deploy log" })).toHaveAttribute(
+      "href",
+      "/apps/svc_web/logs?change=chg_bad",
+    );
+    expect(within(evidence).getByRole("link", { name: "Logs at firing time" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/^\/apps\/svc_web\/logs\?from=\d+&to=\d+$/),
+    );
+    expect(getIncident.mock.calls[0]?.[0]).toMatchObject({ id: "alt_1" });
+    expect(listEvents).not.toHaveBeenCalled();
+  });
+
+  it("opens a rollback plan with the previous revision", async () => {
+    const rollBackService = vi.fn<NonNullable<NonNullable<Api["services"]>["rollBackService"]>>(() => ({
+      change: webPlanned(),
+    }));
+    const applyChange = vi.fn(() => ({}));
+    renderAt(
+      "/alerts/alt_1",
+      api([down()], {
+        services: { rollBackService },
+        changes: { applyChange },
+      }),
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Roll back to r1" }));
+    await screen.findByRole("dialog", { name: "Review plan" });
+    expect(rollBackService.mock.calls[0]?.[0]).toMatchObject({ id: "svc_web", revision: 1n });
+    expect(applyChange).not.toHaveBeenCalled();
   });
 
   it("tells the alert's own story beside them, and none of another alert's", async () => {
     renderAt("/alerts/alt_1", api([down()]));
     const own = await screen.findByRole("region", { name: "This alert" });
-    await within(own).findByText("Acknowledged the alert: web fails its health check on hz-1");
-    expect(within(own).getByText("Alert opened: web fails its health check on hz-1")).toBeVisible();
-    expect(within(own).getAllByText(/web fails its health check on hz-1/)).toHaveLength(2);
+    expect(await within(own).findByText("Alert opened: web fails its health check on hz-1")).toBeVisible();
+    expect(screen.getByRole("region", { name: "What the rule saw" })).toHaveTextContent(/AcknowledgedLeo Park · /);
   });
 
   it("says when no channel took what it sent", async () => {
     renderAt("/alerts/alt_1", api([down({ undelivered: true })]));
     const saw = await screen.findByRole("region", { name: "What the rule saw" });
     expect(saw).toHaveTextContent("SendingFailed to send");
-  });
-
-  it("reads only its own events where it's about neither an app nor a server", async () => {
-    const listEvents = vi.fn(() => ({ events: [] }));
-    renderAt(
-      "/alerts/alt_1",
-      api(
-        [
-          down({
-            condition: Condition.CHECK_DOWN,
-            subjectId: "achk_1",
-            subjectName: "shop",
-            serverId: "",
-            serverName: "",
-            where: "shop.example.com",
-            variant: "",
-          }),
-        ],
-        { events: { listEvents } },
-      ),
-    );
-    await waitFor(() => expect(listEvents).toHaveBeenCalled());
-    expect((listEvents.mock.calls as unknown as [object][])[0]?.[0]).toMatchObject({
-      resourceId: "",
-      serverId: "",
-      kinds: [EventKind.ALERT],
-    });
   });
 
   it("lists the messages about it, by what they said and when, and how each went", async () => {
@@ -278,34 +300,74 @@ describe("an alert's page", () => {
     expect(saw).toHaveTextContent("Lasted18 min");
     expect(saw).toHaveTextContent("AcknowledgedNobody did");
     expect(screen.getByText(/^It resolved .*, after 18 min\.$/)).toBeVisible();
-    expect(await screen.findByRole("region", { name: "What changed while it was open" })).toHaveTextContent(
-      "Roll web back to 1.4",
-    );
+    expect(await screen.findByRole("region", { name: "Incident evidence" })).toHaveTextContent("Deploy web 1.5");
   });
 
-  it("says when nothing changed before it, and when it couldn't read back far enough to tell", async () => {
-    const quiet = renderAt("/alerts/alt_1", api([down()], { events: { listEvents: () => ({ events: [] }) } }));
-    expect(
-      await screen.findByText("Nothing changed here in the hour before, and no check changed its answer."),
-    ).toBeVisible();
-    quiet.unmount();
-
-    // Five full pages, all newer than the hour before: there may be more behind them.
-    const listEvents = vi.fn(() => ({ events: [deploy("chg_new", "Deploy web 1.6", 1)], nextPageToken: "more" }));
-    renderAt("/alerts/alt_1", api([down()], { events: { listEvents } }));
-    expect(await screen.findByText("It's further back than this page reads.")).toBeVisible();
-    // Activity has the rest, for what the alert is about.
-    expect(screen.getByRole("link", { name: "See it on Activity" })).toHaveAttribute(
-      "href",
-      expect.stringMatching(/^\/activity\?(resource|server)=/),
+  it("shows quiet changes and unavailable logs", async () => {
+    renderAt(
+      "/alerts/alt_1",
+      api([down()], {
+        alerts: {
+          getAlertIncident: () => ({
+            alert: down(),
+            serviceId: "svc_web",
+            changesApplicable: true,
+            logState: IncidentLogState.NOT_KEPT,
+          }),
+        },
+      }),
     );
-    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(5));
+    expect(await screen.findByText("Nothing changed in the 30 minutes before")).toBeVisible();
+    expect(screen.getByText("No app logs were kept for this window")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Logs at firing time" })).toBeVisible();
   });
 
-  it("says an alert that isn't among the newest isn't, as there's no read of one by its ID", async () => {
+  it("shows the missing state when the alert has expired", async () => {
     renderAt("/alerts/alt_gone", api([down()]));
-    expect(await screen.findByRole("heading", { level: 2, name: "This alert isn't among the newest" })).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 2, name: "This alert is no longer available" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Activity" })).toHaveAttribute("href", "/activity?kind=alerts");
     expect(screen.queryByRole("region", { name: "What the rule saw" })).toBeNull();
+  });
+
+  it("links to Activity for an uptime check without a managed app", async () => {
+    const alert = down({ condition: Condition.CHECK_DOWN, serverId: "", subjectId: "chk_external" });
+    renderAt("/alerts/alt_1", api([alert], { alerts: { getAlertIncident: () => ({ alert }) } }));
+    expect(await screen.findByRole("link", { name: "Open Activity" })).toHaveAttribute(
+      "href",
+      "/activity?kind=changes",
+    );
+    expect(screen.queryByText("Nothing changed in the 30 minutes before")).toBeNull();
+  });
+
+  it.each([
+    [IncidentLogState.SERVER_AWAY, "The server is away"],
+    [IncidentLogState.TIMED_OUT, "Reading app logs timed out"],
+  ] as const)("offers an action for unavailable logs (%s)", async (logState, message) => {
+    const getAlertIncident = vi.fn(() => ({ alert: down(), serviceId: "svc_web", changesApplicable: true, logState }));
+    renderAt("/alerts/alt_1", api([down()], { alerts: { getAlertIncident } }));
+    expect(await screen.findByText(message)).toBeVisible();
+    if (logState === IncidentLogState.SERVER_AWAY) {
+      expect(screen.getByRole("link", { name: "Check server" })).toHaveAttribute("href", "/servers/srv_1");
+    } else {
+      await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(getAlertIncident).toHaveBeenCalledTimes(2));
+    }
+    expect(screen.getByRole("link", { name: "Logs at firing time" })).toBeVisible();
+  });
+
+  it("preserves acknowledgement when metrics fail", async () => {
+    const alert = down({ acknowledgeTime: undefined, acknowledgedBy: undefined });
+    const acknowledgeAlert = vi.fn(() => ({}));
+    renderAt(
+      "/alerts/alt_1",
+      api([alert], {
+        alerts: { getAlertIncident: () => ({ alert, metricsUnavailable: true }), acknowledgeAlert },
+      }),
+    );
+    expect(await screen.findByText("Some metrics couldn't be loaded")).toBeVisible();
+    expect(screen.queryByText("No metrics were recorded in this window")).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Acknowledge" }));
+    await waitFor(() => expect(acknowledgeAlert).toHaveBeenCalledTimes(1));
   });
 
   it("goes back with the header's arrow on a phone", async () => {
@@ -317,19 +379,27 @@ describe("an alert's page", () => {
     expect(back).toHaveAttribute("href", "/alerts");
   });
 
-  it("reads a server's alert by its server", async () => {
-    const listEvents = vi.fn(() => ({ events: [] }));
+  it("shows server evidence for a disk alert", async () => {
+    const disk = down({ condition: Condition.DISK_FULL, subjectId: "", subjectName: "", where: "/var", value: 93 });
     renderAt(
       "/alerts/alt_1",
-      api([down({ condition: Condition.SERVER_UNREACHABLE, subjectId: "", subjectName: "", variant: "" })], {
-        events: { listEvents },
+      api([disk], {
+        alerts: {
+          getAlertIncident: () => ({
+            alert: disk,
+            windowStart: ago(50),
+            windowEnd: ago(10),
+            metrics: [{ kind: IncidentMetricKind.DISK_PERCENT, points: [{ time: ago(20), value: 94 }] }],
+            logState: IncidentLogState.NOT_APPLICABLE,
+          }),
+        },
       }),
     );
-    await screen.findByRole("heading", { level: 1, name: "hz-1 can't be reached" });
-    await waitFor(() => expect(listEvents).toHaveBeenCalled());
-    expect((listEvents.mock.calls as unknown as [object][])[0]?.[0]).toMatchObject({
-      resourceId: "",
-      serverId: "srv_1",
-    });
+    const saw = await screen.findByRole("region", { name: "What the rule saw" });
+    expect(saw).toHaveTextContent("Mount point/var");
+    expect(saw).toHaveTextContent("93%");
+    expect(await screen.findByRole("heading", { name: "Fullest disk" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Roll back/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "App logs near firing" })).toBeNull();
   });
 });

@@ -909,9 +909,12 @@ func (s *stream) readDocker(st *sourceState, src *source) {
 	// counts back from the end of the log, whatever until says. It holds the
 	// newest it finds, within what ringEach says, and sends them at the end.
 	searching := !follow && s.filter.searching()
-	ringed := searching || (!follow && st.tail > 0 && !o.Until.IsZero())
+	order := s.call.GetWindowOrder()
+	windowed := order != agentv1.LogsCall_WINDOW_ORDER_UNSPECIFIED
+	earliest := order == agentv1.LogsCall_WINDOW_ORDER_EARLIEST_FIRST
+	ringed := !earliest && (searching || (!follow && st.tail > 0 && !o.Until.IsZero()))
 	switch {
-	case !cursor.IsZero():
+	case !cursor.IsZero() || windowed:
 	case ringed:
 		// One more than it reads, to know whether there are more.
 		o.Tail = s.searchLines() + 1
@@ -920,7 +923,7 @@ func (s *stream) readDocker(st *sourceState, src *source) {
 	}
 	ctx := s.ctx
 	giveScan := func() {}
-	if ringed {
+	if ringed || earliest {
 		if !s.r.takeScan(s.ctx) {
 			return
 		}
@@ -951,6 +954,7 @@ func (s *stream) readDocker(st *sourceState, src *source) {
 	}
 	scan := &agentv1.LogScan{SourceId: src.proto.GetId()}
 	broke, moved := false, false
+	kept := 0
 	for {
 		e, err := rd.Next()
 		if err != nil {
@@ -958,7 +962,7 @@ func (s *stream) readDocker(st *sourceState, src *source) {
 				broke = true
 				s.r.logger().Warn("a container's log stopped partway", slog.String("container", src.proto.GetContainerName()), slog.String("error", err.Error()))
 			}
-			if ringed && ctx.Err() != nil && s.ctx.Err() == nil {
+			if (ringed || earliest) && ctx.Err() != nil && s.ctx.Err() == nil {
 				scan.CutShort, scan.TimedOut = true, true
 			}
 			break
@@ -993,6 +997,9 @@ func (s *stream) readDocker(st *sourceState, src *source) {
 			st.live.Store(true)
 			st.reached.Store(true)
 		}
+		if windowed && (!timed || t.Before(o.Since) || t.After(o.Until)) {
+			continue
+		}
 		if ringed {
 			scan.Lines++
 			if timed && scan.GetOldestTime() == nil {
@@ -1005,6 +1012,12 @@ func (s *stream) readDocker(st *sourceState, src *source) {
 		}
 		moved = true
 		s.offer(st, src, e, t)
+		if earliest {
+			kept++
+			if kept == st.tail {
+				break
+			}
+		}
 	}
 	if !broke {
 		st.reached.Store(true)
@@ -1016,19 +1029,21 @@ func (s *stream) readDocker(st *sourceState, src *source) {
 			return
 		}
 	}
-	if ringed {
+	if ringed || earliest {
 		// What is left only waits to be sent, which may take as long as its
 		// reader takes, so another search can have this one's turn.
 		giveScan()
-		if most := uint64(s.searchLines()); scan.GetLines() > most { //nolint:gosec // a small limit
+		if most := uint64(s.searchLines()); !windowed && scan.GetLines() > most { //nolint:gosec // a small limit
 			scan.Lines, scan.CutShort = most, true
 		}
-		ring.dropHeld(st.before, st.beforeCount)
-		if ring.overflow > 0 {
-			s.letGo(src.proto.GetId(), ring.overflow, scan.GetOldestTime(), ring.oldestTime())
+		if ring != nil {
+			ring.dropHeld(st.before, st.beforeCount)
+			if ring.overflow > 0 {
+				s.letGo(src.proto.GetId(), ring.overflow, scan.GetOldestTime(), ring.oldestTime())
+			}
+			ring.each(func(l *dockwellv1.LogLine) { s.addLine(st, src, l, false) })
+			scan.Older = ring.dropped
 		}
-		ring.each(func(l *dockwellv1.LogLine) { s.addLine(st, src, l, false) })
-		scan.Older = ring.dropped
 		s.mu.Lock()
 		s.scans = append(s.scans, scan)
 		s.mu.Unlock()
@@ -1406,7 +1421,8 @@ func (s *stream) readKept(st *sourceState, src *source) {
 	// what a page holds begins, with nothing held in memory, as this log
 	// doesn't change.
 	start, end := int64(0), int64(-1)
-	if want > 0 || !st.before.IsZero() {
+	earliest := s.call.GetWindowOrder() == agentv1.LogsCall_WINDOW_ORDER_EARLIEST_FIRST
+	if !earliest && (want > 0 || !st.before.IsZero()) {
 		if !s.r.takeScan(s.ctx) {
 			return
 		}
@@ -1462,7 +1478,7 @@ func (s *stream) readKept(st *sourceState, src *source) {
 		if n > start && (end < 0 || n <= end) {
 			s.addLine(st, src, newLine(e, l.time, level), false)
 		}
-		return true
+		return !earliest || n < want
 	})
 	if err != nil {
 		s.keptFailed(st, src, err)

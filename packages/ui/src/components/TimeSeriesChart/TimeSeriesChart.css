@@ -165,6 +165,16 @@
   stroke-dasharray: 3 3;
 }
 
+.dw-ts-marker {
+  stroke: var(--ink-muted);
+  stroke-width: 1;
+}
+
+.dw-ts-marker.is-dashed {
+  stroke: var(--critical);
+  stroke-dasharray: 3 3;
+}
+
 .dw-ts-series.dw-tone-ink,
 .dw-ts-val.dw-tone-ink,
 .dw-ts-dot.dw-tone-ink {
