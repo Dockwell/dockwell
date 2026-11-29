@@ -125,7 +125,7 @@ var agentModules = []string{
 	"github.com/spf13/cobra",                    // the command line
 	"github.com/spf13/pflag",                    // its flags
 	"github.com/yeka/zip",                       // streams native ClickHouse ZIP entries with their per-run password (ADR 0115)
-	"golang.org/x/net",                          // generic netlink socket filters
+	"golang.org/x/net",                          // generic netlink socket filters and private DNS messages
 	"golang.org/x/sync",                         // generic netlink sockets
 	"golang.org/x/crypto",                       // pinned SSH sessions, OpenSSH key decoding and fingerprints, and forced HTTP-01 renewal
 	"golang.org/x/sys",                          // system calls, for x/term

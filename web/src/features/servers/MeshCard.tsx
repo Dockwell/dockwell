@@ -28,6 +28,7 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
     },
   );
   const changes = useChangeSheet();
+  const transport = useTransport();
   const [editing, setEditing] = useState(false);
   const mesh = read.data;
   if (!mayRead.allowed || (!showSetup && !mesh?.retirements.length)) return null;
@@ -66,8 +67,8 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
           <summary>
             <strong>{server.name}</strong>
             <StatusBadge
-              status={server.state === "running" ? "running" : server.problem ? "degraded" : "unknown"}
-              label={server.state === "running" ? t`Running` : server.problem ? t`Needs attention` : t`Waiting`}
+              status={server.problem ? "degraded" : server.state === "running" ? "running" : "unknown"}
+              label={server.problem ? t`Needs attention` : server.state === "running" ? t`Running` : t`Waiting`}
             />
             {server.address ? <code>{server.address}</code> : null}
           </summary>
@@ -82,6 +83,22 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
               <Trans>Container subnet</Trans> <code>{server.containerBlock}</code>
             </div>
           ) : null}
+          {mayPlan.allowed && server.canRotateKey ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                changes.open({
+                  kind: "plan",
+                  make: () =>
+                    createClient(ChangeService, transport).planServerMesh({ rotateServerId: server.serverId }),
+                  onDone: again,
+                })
+              }
+            >
+              <Trans>Rotate WireGuard key</Trans>
+            </Button>
+          ) : null}
           <ul className="mesh-peers">
             {server.peers.map((peer) => {
               const received = formatBytes(peer.receivedBytes, i18n.locale);
@@ -94,6 +111,11 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
                   <strong>{peer.name}</strong>
                   {peer.running ? <StatusBadge status="running" label={t`Running`} /> : null}
                   <span>{handshake}</span>
+                  {peer.relayServer ? (
+                    <span>
+                      <Trans>via {peer.relayServer}</Trans>
+                    </span>
+                  ) : null}
                   {peer.observedEndpoint ? (
                     <span>
                       <Trans>Observed endpoint</Trans> <code>{peer.observedEndpoint}</code>
@@ -176,6 +198,9 @@ function MeshSettings({
   const [pool, setPool] = useState(mesh.containerPool);
   const [server, setServer] = useState("");
   const [endpoint, setEndpoint] = useState("");
+  const selectedRelay = mesh.relayAutomatic || !mesh.relayServerId ? "auto" : mesh.relayServerId;
+  const [relay, setRelay] = useState(selectedRelay);
+  const relays = mesh.servers.filter((s) => s.canRelay || s.serverId === mesh.relayServerId);
   const [linkMode, setLinkMode] = useState("");
   const [linkFrom, setLinkFrom] = useState("");
   const [linkTo, setLinkTo] = useState("");
@@ -194,6 +219,7 @@ function MeshSettings({
           containerPool: pool.trim(),
           serverId: server,
           endpointOverride: endpoint.trim(),
+          relayServerId: relay === selectedRelay ? "" : relay,
           linkFrom: linkMode ? linkFrom : "",
           linkTo: linkMode ? linkTo : "",
           removeLink: linkMode === "remove",
@@ -243,6 +269,17 @@ function MeshSettings({
               placeholder="192.0.2.10:51820"
               value={endpoint}
               onChange={(e) => setEndpoint(e.target.value)}
+            />
+          ) : null}
+          {relays.length > 0 ? (
+            <SelectField
+              label={t`Relay server`}
+              value={relay}
+              options={[
+                { value: "auto", label: t`Choose automatically` },
+                ...relays.map((s) => ({ value: s.serverId, label: s.name })),
+              ]}
+              onChange={(e) => setRelay(e.target.value)}
             />
           ) : null}
           {subnets.length >= 2 || mesh.links.length > 0 ? (

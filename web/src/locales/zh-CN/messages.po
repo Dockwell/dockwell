@@ -3431,6 +3431,9 @@ msgstr "连接数据库"
 msgid "Connect storage"
 msgstr "连接存储"
 
+msgid "Copy private name"
+msgstr "复制私有域名"
+
 msgid "Discard"
 msgstr "丢弃"
 
@@ -3511,6 +3514,22 @@ msgstr "PORT 由它的运行时设置，无法导入。请从此文件中移除 
 
 msgid "Paste the file's text"
 msgstr "粘贴文件内容"
+
+msgid "Private name copied"
+msgstr "已复制私有域名"
+
+msgid "Private names need a redeploy"
+msgstr "重新部署后可使用私有域名"
+
+#. placeholder {0}: service.meshName
+msgid "Reach {name} at <0>{0}</0>"
+msgstr "通过 <0>{0}</0> 访问 {name}"
+
+msgid "Redeploy"
+msgstr "重新部署"
+
+msgid "Redeploy {name} for private names"
+msgstr "重新部署 {name} 以使用私有域名"
 
 msgid "Remove {key} from {name}"
 msgstr "从 {name} 移除 {key}"
@@ -23579,6 +23598,9 @@ msgstr "选择一个链接"
 msgid "Choose a subnet"
 msgstr "选择一个子网"
 
+msgid "Choose automatically"
+msgstr "自动选择"
+
 msgid "Configure mesh"
 msgstr "配置私有网络"
 
@@ -23618,11 +23640,17 @@ msgstr "代理已离线：{away}。"
 msgid "Private network"
 msgstr "私有网络"
 
+msgid "Relay server"
+msgstr "中继服务器"
+
 msgid "Remove a link"
 msgstr "移除链接"
 
 msgid "Review mesh plan"
 msgstr "查看私有网络计划"
+
+msgid "Rotate WireGuard key"
+msgstr "轮换 WireGuard 密钥"
 
 msgid "Second subnet"
 msgstr "第二个子网"
@@ -23638,6 +23666,10 @@ msgstr "设置私有网络"
 
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
+
+#. placeholder {0}: peer.relayServer
+msgid "via {0}"
+msgstr "经由 {0}"
 
 msgid "{received} received · {sent} sent"
 msgstr "已接收 {received} · 已发送 {sent}"

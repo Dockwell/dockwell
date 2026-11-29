@@ -4292,6 +4292,8 @@ func Methods() []*apicli.Method {
 				{Path: "link_from", Help: "Explicitly allow two managed container subnets to reach each other."},
 				{Path: "link_to"},
 				{Path: "remove_link", Help: "Remove the explicit link between these subnets."},
+				{Path: "relay_server_id", Help: "Select the relay for outbound-only pairs. \"auto\" returns to automatic selection."},
+				{Path: "rotate_server_id", Help: "Replace this member's key with the new key its agent has staged."},
 			},
 			Call: apicli.Unary[v1.PlanServerMeshRequest, v1.PlanServerMeshResponse](dockwellv1connect.ChangeServicePlanServerMeshProcedure),
 		},

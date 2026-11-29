@@ -7,6 +7,7 @@ import {
   HostAccessKind,
   HostAccessSchema,
   type ProposeChangeRequest,
+  type RestartServiceRequest,
   type RevealServiceValueRequest,
   type ServiceInfo,
   StepUpAction,
@@ -102,6 +103,37 @@ afterEach(() => {
 const ready = () => screen.findByText("info", undefined, { timeout: 5000 });
 
 describe("editing an app's environment", () => {
+  it("copies the app's private name when discovery is available", async () => {
+    const user = userEvent.setup();
+    const app = anEditedApp();
+    app.meshName = "web.production.dockwell.internal";
+    renderAt("/apps/svc_web/environment", api(app));
+    expect(await screen.findByText(app.meshName)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Copy private name" }));
+    expect(await navigator.clipboard.readText()).toBe(app.meshName);
+  });
+
+  it("opens a recreation plan for an app that needs private names", async () => {
+    const user = userEvent.setup();
+    const app = anEditedApp();
+    app.meshDnsNeedsRedeploy = true;
+    const calls: RestartServiceRequest[] = [];
+    const client = api(app);
+    renderAt("/apps/svc_web/environment", {
+      ...client,
+      changes: {
+        ...client.changes,
+        restartService: (request) => {
+          calls.push(request);
+          return { change: webPlanned() };
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Redeploy" }));
+    expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+    await waitFor(() => expect(calls[0]).toMatchObject({ id: app.id, summary: "Redeploy web for private names" }));
+  });
+
   it("waits with each edit in the list, then plans them together, keeping what it can't read", async () => {
     const user = userEvent.setup();
     const proposals: ProposeChangeRequest[] = [];

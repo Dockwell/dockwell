@@ -3680,6 +3680,10 @@ message PlanServerMeshRequest {
   string link_to = 6;
   // Remove the explicit link between these subnets.
   bool remove_link = 7;
+  // Select the relay for outbound-only pairs. "auto" returns to automatic selection.
+  string relay_server_id = 570;
+  // Replace this member's key with the new key its agent has staged.
+  string rotate_server_id = 571;
 }
 
 // PlanServerMeshResponse contains the change for an admin to review.

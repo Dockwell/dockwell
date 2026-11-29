@@ -85,6 +85,15 @@ func (Type) Validate(m proto.Message) error {
 		servers[id], slots[slot], keys[string(key)] = true, true, true
 		_, blocks[id] = mesh.Server(overlay, pool, slot)
 	}
+	if id := s.GetRelayServer(); id != "" {
+		found := false
+		for _, member := range s.GetMembers() {
+			found = found || member.GetServerId() == id && member.GetEndpoint() != ""
+		}
+		if !found {
+			return errors.New("the relay must be a mesh member with a public UDP endpoint")
+		}
+	}
 	for server, endpoint := range s.GetEndpointOverrides() {
 		if server == "" {
 			return errors.New("each mesh endpoint override needs a server")
@@ -115,4 +124,20 @@ func (Type) Validate(m proto.Message) error {
 		}
 	}
 	return nil
+}
+
+// ActsElsewhere describes an irreversible replacement of an agent's key.
+func (Type) ActsElsewhere(current, desired proto.Message) string {
+	before, _ := current.(*spec.FleetMesh)
+	after, _ := desired.(*spec.FleetMesh)
+	keys := make(map[string][]byte, len(before.GetMembers()))
+	for _, member := range before.GetMembers() {
+		keys[member.GetServerId()] = member.GetPublicKey()
+	}
+	for _, member := range after.GetMembers() {
+		if key, ok := keys[member.GetServerId()]; ok && !bytes.Equal(key, member.GetPublicKey()) {
+			return "The agent discards its previous WireGuard key. Review a new mesh plan to rotate again."
+		}
+	}
+	return ""
 }

@@ -4,6 +4,8 @@ package mesh
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -40,16 +42,26 @@ func probeKernel() error {
 }
 
 func ownedLink() (netlink.Link, error) {
-	link, err := netlink.LinkByName(fleet.Interface)
-	if err == nil && (link.Type() != "wireguard" || link.Attrs().Alias != fleet.InterfaceAlias) {
-		return nil, errors.New("the mesh interface name is in use. Free dockwell-mesh on this server")
+	return ownedMeshLink(fleet.Interface, fleet.InterfaceAlias)
+}
+
+var errForeignMeshLink = errors.New("the mesh interface name is in use")
+
+func ownedMeshLink(name, alias string) (netlink.Link, error) {
+	link, err := netlink.LinkByName(name)
+	if err == nil && (link.Type() != "wireguard" || link.Attrs().Alias != alias) {
+		return nil, fmt.Errorf("%w. Free %s on this server", errForeignMeshLink, name)
 	}
 	return link, err
 }
 
 func removeLink() error {
-	link, err := ownedLink()
-	if errors.As(err, &netlink.LinkNotFoundError{}) {
+	return errors.Join(removeMeshLink(fleet.Interface, fleet.InterfaceAlias), removeMeshLink(fleet.TransitInterface, fleet.TransitAlias))
+}
+
+func removeMeshLink(name, alias string) error {
+	link, err := ownedMeshLink(name, alias)
+	if errors.As(err, &netlink.LinkNotFoundError{}) || name == fleet.TransitInterface && errors.Is(err, errForeignMeshLink) {
 		return nil
 	}
 	if err != nil {
@@ -58,49 +70,91 @@ func removeLink() error {
 	return netlink.LinkDel(link)
 }
 
+// transitKey separates the relay identity from the primary WireGuard identity.
+func transitKey(primary *wgtypes.Key) wgtypes.Key {
+	h := hmac.New(sha256.New, primary[:])
+	_, _ = h.Write([]byte("Dockwell mesh relay key v1"))
+	var key wgtypes.Key
+	h.Sum(key[:0])
+	key[0] &= 248
+	key[31] = key[31]&127 | 64
+	return key
+}
+
 func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
-	link, err := ownedLink()
+	transit := desired.GetTransit()
+	if transit == nil {
+		if err := removeMeshLink(fleet.TransitInterface, fleet.TransitAlias); err != nil {
+			return err
+		}
+	} else {
+		relayKey := transitKey(key)
+		defer clear(relayKey[:])
+		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transit.GetPeers(), transit.GetForward(), &relayKey); err != nil {
+			return err
+		}
+	}
+	mtu := fleet.MTU
+	if transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
+		mtu = fleet.RelayedMTU
+	}
+	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), nil, key)
+}
+
+func configureMeshLink(name, alias string, mtu, port int, local string, rows []*agentv1.MeshPeer, forward []string, key *wgtypes.Key) error {
+	link, err := ownedMeshLink(name, alias)
 	if errors.As(err, &netlink.LinkNotFoundError{}) {
-		l := &netlink.GenericLink{LinkAttrs: netlink.LinkAttrs{Name: fleet.Interface, Alias: fleet.InterfaceAlias, MTU: fleet.MTU}, LinkType: "wireguard"}
+		l := &netlink.GenericLink{LinkAttrs: netlink.LinkAttrs{Name: name, MTU: mtu}, LinkType: "wireguard"}
 		if err := netlink.LinkAdd(l); err != nil {
 			return err
 		}
 		// The kernel ignores an alias on a link it creates (only a set applies one), so mark the
 		// interface as Dockwell's in a second step, or ownedLink would refuse it as someone else's.
-		created, findErr := netlink.LinkByName(fleet.Interface)
+		created, findErr := netlink.LinkByName(name)
 		if findErr != nil {
 			return findErr
 		}
-		if err := netlink.LinkSetAlias(created, fleet.InterfaceAlias); err != nil {
+		if err := netlink.LinkSetAlias(created, alias); err != nil {
 			_ = netlink.LinkDel(created)
 			return fmt.Errorf("can't mark the mesh interface as Dockwell's: %w", err)
 		}
-		link, err = ownedLink()
+		link, err = ownedMeshLink(name, alias)
 	}
 	if err != nil {
 		return err
+	}
+	if link.Attrs().MTU != mtu {
+		if err := netlink.LinkSetMTU(link, mtu); err != nil {
+			return err
+		}
 	}
 	client, err := wgctrl.New()
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	device, err := client.Device(fleet.Interface)
+	device, err := client.Device(name)
 	if err != nil {
 		return err
 	}
-	port := int(desired.GetListenPort())
 	config := wgtypes.Config{PrivateKey: key, ListenPort: &port}
 	peers := make(map[wgtypes.Key]bool)
 	var updates []wgtypes.PeerConfig
 	var routes []net.IPNet
-	for _, peer := range desired.GetPeers() {
+	for _, peer := range rows {
 		pub, err := wgtypes.NewKey(peer.GetPublicKey())
 		if err != nil {
 			return errors.New("a peer has an invalid public key. Review the mesh plan again")
 		}
-		allowed := make([]net.IPNet, 0, 2)
-		for _, raw := range []string{peer.GetAddress(), peer.GetContainerBlock()} {
+		rawIPs := []string{peer.GetAddress()}
+		if peer.GetContainerBlock() != "" {
+			rawIPs = append(rawIPs, peer.GetContainerBlock())
+		}
+		if name == fleet.TransitInterface && peer.GetKeepAlive() {
+			rawIPs = append(rawIPs, forward...)
+		}
+		allowed := make([]net.IPNet, 0, len(rawIPs))
+		for _, raw := range rawIPs {
 			_, ip, err := net.ParseCIDR(raw)
 			if err != nil || ip.IP.To4() == nil {
 				return errors.New("a peer has an invalid mesh address. Review the mesh plan again")
@@ -131,10 +185,10 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 		}
 	}
 	config.Peers = append(config.Peers, updates...)
-	if err := client.ConfigureDevice(fleet.Interface, config); err != nil {
+	if err := client.ConfigureDevice(name, config); err != nil {
 		return err
 	}
-	address, err := netlink.ParseAddr(desired.GetAddress())
+	address, err := netlink.ParseAddr(local)
 	if err != nil {
 		return err
 	}

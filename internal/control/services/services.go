@@ -84,6 +84,9 @@ type Handler struct {
 	// when a deploy status is blocked on missing Checks write permission.
 	GitHubPermissionsURL func(ctx context.Context, serviceID, repoURL string) string
 
+	// MeshName reads the private DNS name of a live service, when available.
+	MeshName func(resource.Ref) (string, bool)
+
 	portCallers portCallers
 }
 
@@ -212,6 +215,9 @@ func (h *Handler) ListServices(ctx context.Context, req *connect.Request[dockwel
 					return err
 				}
 				info.Spec = Blanked(spec)
+				if spec.GetApp() != nil && h.MeshName != nil {
+					info.MeshName, info.MeshDnsNeedsRedeploy = h.MeshName(resource.Ref{Kind: service.Kind, Scope: r.Scope, Name: r.Name})
+				}
 				info.HostAccess = resourcepb.HostAccess(reaches[i])
 				info.WebPort = WebPort(spec.GetApp(), routed[r.Scope][r.Name])
 				// Read from the values as they are, so it goes once the password does

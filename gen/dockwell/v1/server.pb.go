@@ -5516,15 +5516,18 @@ func (*GetServerMeshRequest) Descriptor() ([]byte, []int) {
 
 // GetServerMeshResponse reports the installation's mesh ranges, servers and links.
 type GetServerMeshResponse struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
-	Overlay       string                  `protobuf:"bytes,1,opt,name=overlay,proto3" json:"overlay,omitempty"`
-	ContainerPool string                  `protobuf:"bytes,2,opt,name=container_pool,json=containerPool,proto3" json:"container_pool,omitempty"`
-	Servers       []*ServerMesh           `protobuf:"bytes,3,rep,name=servers,proto3" json:"servers,omitempty"`
-	ChangeId      string                  `protobuf:"bytes,4,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
-	Links         []*ServerMeshLink       `protobuf:"bytes,5,rep,name=links,proto3" json:"links,omitempty"`
-	Retirements   []*ServerMeshRetirement `protobuf:"bytes,6,rep,name=retirements,proto3" json:"retirements,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Selected relay server, when a plan has applied one.
+	RelayServerId  string                  `protobuf:"bytes,570,opt,name=relay_server_id,json=relayServerId,proto3" json:"relay_server_id,omitempty"`
+	RelayAutomatic bool                    `protobuf:"varint,571,opt,name=relay_automatic,json=relayAutomatic,proto3" json:"relay_automatic,omitempty"`
+	Overlay        string                  `protobuf:"bytes,1,opt,name=overlay,proto3" json:"overlay,omitempty"`
+	ContainerPool  string                  `protobuf:"bytes,2,opt,name=container_pool,json=containerPool,proto3" json:"container_pool,omitempty"`
+	Servers        []*ServerMesh           `protobuf:"bytes,3,rep,name=servers,proto3" json:"servers,omitempty"`
+	ChangeId       string                  `protobuf:"bytes,4,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	Links          []*ServerMeshLink       `protobuf:"bytes,5,rep,name=links,proto3" json:"links,omitempty"`
+	Retirements    []*ServerMeshRetirement `protobuf:"bytes,6,rep,name=retirements,proto3" json:"retirements,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetServerMeshResponse) Reset() {
@@ -5555,6 +5558,20 @@ func (x *GetServerMeshResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GetServerMeshResponse.ProtoReflect.Descriptor instead.
 func (*GetServerMeshResponse) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *GetServerMeshResponse) GetRelayServerId() string {
+	if x != nil {
+		return x.RelayServerId
+	}
+	return ""
+}
+
+func (x *GetServerMeshResponse) GetRelayAutomatic() bool {
+	if x != nil {
+		return x.RelayAutomatic
+	}
+	return false
 }
 
 func (x *GetServerMeshResponse) GetOverlay() string {
@@ -5601,17 +5618,21 @@ func (x *GetServerMeshResponse) GetRetirements() []*ServerMeshRetirement {
 
 // ServerMesh is a server's allocation and recent view of its mesh peers.
 type ServerMesh struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	ServerId         string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	Name             string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Address          string                 `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
-	ContainerBlock   string                 `protobuf:"bytes,4,opt,name=container_block,json=containerBlock,proto3" json:"container_block,omitempty"`
-	Endpoint         string                 `protobuf:"bytes,5,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
-	State            string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
-	Problem          string                 `protobuf:"bytes,7,opt,name=problem,proto3" json:"problem,omitempty"`
-	Peers            []*ServerMeshPeer      `protobuf:"bytes,8,rep,name=peers,proto3" json:"peers,omitempty"`
-	EndpointOverride string                 `protobuf:"bytes,9,opt,name=endpoint_override,json=endpointOverride,proto3" json:"endpoint_override,omitempty"`
-	Networks         []*ServerMeshNetwork   `protobuf:"bytes,10,rep,name=networks,proto3" json:"networks,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether this server has a new key staged and can rotate now.
+	CanRotateKey bool `protobuf:"varint,570,opt,name=can_rotate_key,json=canRotateKey,proto3" json:"can_rotate_key,omitempty"`
+	// Whether this server can carry encrypted traffic for outbound-only pairs.
+	CanRelay         bool                 `protobuf:"varint,571,opt,name=can_relay,json=canRelay,proto3" json:"can_relay,omitempty"`
+	ServerId         string               `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	Name             string               `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Address          string               `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
+	ContainerBlock   string               `protobuf:"bytes,4,opt,name=container_block,json=containerBlock,proto3" json:"container_block,omitempty"`
+	Endpoint         string               `protobuf:"bytes,5,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	State            string               `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
+	Problem          string               `protobuf:"bytes,7,opt,name=problem,proto3" json:"problem,omitempty"`
+	Peers            []*ServerMeshPeer    `protobuf:"bytes,8,rep,name=peers,proto3" json:"peers,omitempty"`
+	EndpointOverride string               `protobuf:"bytes,9,opt,name=endpoint_override,json=endpointOverride,proto3" json:"endpoint_override,omitempty"`
+	Networks         []*ServerMeshNetwork `protobuf:"bytes,10,rep,name=networks,proto3" json:"networks,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -5644,6 +5665,20 @@ func (x *ServerMesh) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ServerMesh.ProtoReflect.Descriptor instead.
 func (*ServerMesh) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *ServerMesh) GetCanRotateKey() bool {
+	if x != nil {
+		return x.CanRotateKey
+	}
+	return false
+}
+
+func (x *ServerMesh) GetCanRelay() bool {
+	if x != nil {
+		return x.CanRelay
+	}
+	return false
 }
 
 func (x *ServerMesh) GetServerId() string {
@@ -5718,7 +5753,9 @@ func (x *ServerMesh) GetNetworks() []*ServerMeshNetwork {
 
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.
 type ServerMeshPeer struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the public server forwarding the encrypted tunnel, when relayed.
+	RelayServer      string                 `protobuf:"bytes,570,opt,name=relay_server,json=relayServer,proto3" json:"relay_server,omitempty"`
 	ServerId         string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	Name             string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	LastHandshake    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_handshake,json=lastHandshake,proto3" json:"last_handshake,omitempty"`
@@ -5759,6 +5796,13 @@ func (x *ServerMeshPeer) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ServerMeshPeer.ProtoReflect.Descriptor instead.
 func (*ServerMeshPeer) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *ServerMeshPeer) GetRelayServer() string {
+	if x != nil {
+		return x.RelayServer
+	}
+	return ""
 }
 
 func (x *ServerMeshPeer) GetServerId() string {
@@ -6418,16 +6462,20 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\"P\n" +
 	"\x16GetHostToolboxResponse\x126\n" +
 	"\x06status\x18\x01 \x01(\v2\x1e.dockwell.v1.HostToolboxStatusR\x06status\"\x16\n" +
-	"\x14GetServerMeshRequest\"\xa0\x02\n" +
-	"\x15GetServerMeshResponse\x12\x18\n" +
+	"\x14GetServerMeshRequest\"\xf3\x02\n" +
+	"\x15GetServerMeshResponse\x12'\n" +
+	"\x0frelay_server_id\x18\xba\x04 \x01(\tR\rrelayServerId\x12(\n" +
+	"\x0frelay_automatic\x18\xbb\x04 \x01(\bR\x0erelayAutomatic\x12\x18\n" +
 	"\aoverlay\x18\x01 \x01(\tR\aoverlay\x12%\n" +
 	"\x0econtainer_pool\x18\x02 \x01(\tR\rcontainerPool\x121\n" +
 	"\aservers\x18\x03 \x03(\v2\x17.dockwell.v1.ServerMeshR\aservers\x12\x1b\n" +
 	"\tchange_id\x18\x04 \x01(\tR\bchangeId\x121\n" +
 	"\x05links\x18\x05 \x03(\v2\x1b.dockwell.v1.ServerMeshLinkR\x05links\x12C\n" +
-	"\vretirements\x18\x06 \x03(\v2!.dockwell.v1.ServerMeshRetirementR\vretirements\"\xe8\x02\n" +
+	"\vretirements\x18\x06 \x03(\v2!.dockwell.v1.ServerMeshRetirementR\vretirements\"\xad\x03\n" +
 	"\n" +
-	"ServerMesh\x12\x1b\n" +
+	"ServerMesh\x12%\n" +
+	"\x0ecan_rotate_key\x18\xba\x04 \x01(\bR\fcanRotateKey\x12\x1c\n" +
+	"\tcan_relay\x18\xbb\x04 \x01(\bR\bcanRelay\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12'\n" +
@@ -6438,8 +6486,9 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x05peers\x18\b \x03(\v2\x1b.dockwell.v1.ServerMeshPeerR\x05peers\x12+\n" +
 	"\x11endpoint_override\x18\t \x01(\tR\x10endpointOverride\x12:\n" +
 	"\bnetworks\x18\n" +
-	" \x03(\v2\x1e.dockwell.v1.ServerMeshNetworkR\bnetworks\"\xab\x02\n" +
-	"\x0eServerMeshPeer\x12\x1b\n" +
+	" \x03(\v2\x1e.dockwell.v1.ServerMeshNetworkR\bnetworks\"\xcf\x02\n" +
+	"\x0eServerMeshPeer\x12\"\n" +
+	"\frelay_server\x18\xba\x04 \x01(\tR\vrelayServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12A\n" +
 	"\x0elast_handshake\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rlastHandshake\x12%\n" +

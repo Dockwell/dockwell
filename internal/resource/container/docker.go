@@ -44,6 +44,7 @@ const LabelSet = docker.OwnPrefix + "set"
 type Docker struct {
 	Client     *docker.Client
 	MeshBridge func(context.Context, string) (string, error)
+	MeshDNS    func(context.Context, *docker.CreateRequest) error
 	// RunStateDir holds run-control records by immutable Engine ID.
 	RunStateDir string
 	runStates   sync.Map
@@ -989,6 +990,14 @@ func exposedPorts(key string) []string {
 	return out
 }
 
+func observedDNS(c *docker.Container) []string {
+	dns := c.HostConfig.DNS
+	if injected := c.Config.Labels[docker.LabelMeshDNS]; injected != "" && strings.Join(dns, ",") == injected {
+		return nil
+	}
+	return dns
+}
+
 const labelPostgresPrimaryAddress = docker.OwnPrefix + "postgres.primary_address"
 
 // Project reads a container as Docker reports it back into a spec, at t,
@@ -1020,7 +1029,7 @@ func Project(c *docker.Container, img *docker.Config, t Target) *resourcev1.Cont
 		Ulimits:        ulimitsOf(c.HostConfig.Ulimits),
 		ReadOnly:       c.HostConfig.ReadonlyRootfs,
 		PidsLimit:      max(c.HostConfig.PidsLimit, 0),
-		Dns:            c.HostConfig.DNS,
+		Dns:            observedDNS(c),
 		NoNewPrivileges: slices.ContainsFunc(c.HostConfig.SecurityOpt, func(o string) bool {
 			on, ok := NoNewPrivileges(o)
 			return ok && on

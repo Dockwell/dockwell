@@ -24991,6 +24991,11 @@ components:
         GetServerMeshResponse:
             type: object
             properties:
+                relayServerId:
+                    type: string
+                    description: Selected relay server, when a plan has applied one.
+                relayAutomatic:
+                    type: boolean
                 overlay:
                     type: string
                 containerPool:
@@ -27500,10 +27505,18 @@ components:
                 meshAddress:
                     type: string
                     description: |-
-                        Its IPv4 address on its environment's bridge inside this server's block of the
-                         private network, which other servers' ingress reach it at (ADR 0120). Empty
+                        A container's IPv4 address inside this server's block of the private
+                         network, which other servers' ingress reach it at (ADR 0120). Empty
                          off the private network, or from an older agent. Numbered in fleet ingress's
                          block, 560 to 569.
+                meshAddresses:
+                    type: array
+                    items:
+                        type: string
+                    description: All private addresses when the container joins several managed bridges.
+                meshDnsNeedsRedeploy:
+                    type: boolean
+                    description: This container can use the mesh after a redeploy adds the resolver.
             description: InstanceHealth is how one container of a service is.
         Intent:
             type: object
@@ -31979,6 +31992,12 @@ components:
                 removeLink:
                     type: boolean
                     description: Remove the explicit link between these subnets.
+                relayServerId:
+                    type: string
+                    description: Select the relay for outbound-only pairs. "auto" returns to automatic selection.
+                rotateServerId:
+                    type: string
+                    description: Replace this member's key with the new key its agent has staged.
             description: PlanServerMeshRequest reviews the mesh's membership and optional settings or link.
         PlanServerMeshResponse:
             type: object
@@ -36004,6 +36023,12 @@ components:
         ServerMesh:
             type: object
             properties:
+                canRotateKey:
+                    type: boolean
+                    description: Whether this server has a new key staged and can rotate now.
+                canRelay:
+                    type: boolean
+                    description: Whether this server can carry encrypted traffic for outbound-only pairs.
                 serverId:
                     type: string
                 name:
@@ -36056,6 +36081,9 @@ components:
         ServerMeshPeer:
             type: object
             properties:
+                relayServer:
+                    type: string
+                    description: Name of the public server forwarding the encrypted tunnel, when relayed.
                 serverId:
                     type: string
                 name:
@@ -36918,6 +36946,12 @@ components:
                          Unset before its first check. See
                          docs/adr/0079-knowing-a-newer-version-of-an-app-is-out.md. Numbered apart,
                          as open work adds to this message.
+                meshName:
+                    type: string
+                    description: The app's private DNS name, when a mesh member can serve it.
+                meshDnsNeedsRedeploy:
+                    type: boolean
+                    description: One or more of this app's managed containers need a redeploy to resolve private names.
             description: |-
                 ServiceInfo is what a service runs now and how that went, as its latest
                  revision has it.

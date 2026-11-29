@@ -95,3 +95,31 @@ func (t *Tx) MeshProposals(ctx context.Context, scope string, base int, actor, s
 	}
 	return out, rows.Err()
 }
+
+// MeshServices identifies current live service placements, including an old
+// placement while its replacement is being brought up.
+func (t *Tx) MeshServices(ctx context.Context) ([]MeshService, error) {
+	rows, err := t.query(ctx, `SELECT DISTINCT d.server_id, r.scope, r.name
+		FROM deployments d JOIN resources r ON r.id = d.resource_id
+		JOIN servers s ON s.id = d.server_id
+		WHERE s.revoked_at IS NULL AND d.state = ? AND r.kind = 'service'
+		ORDER BY d.server_id, r.scope, r.name`, DeploymentLive)
+	if err != nil {
+		return nil, fmt.Errorf("read services placed on mesh servers: %w", err)
+	}
+	defer rows.Close()
+	var out []MeshService
+	for rows.Next() {
+		var item MeshService
+		if err := rows.Scan(&item.Server, &item.Scope, &item.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// MeshService is one live placement of a service on an active server.
+type MeshService struct {
+	Server, Scope, Name string
+}

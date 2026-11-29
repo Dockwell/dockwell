@@ -137,11 +137,15 @@ message InstanceHealth {
   // The agent read volumes from Docker's list: false from an older agent, whose
   // empty volumes say nothing.
   bool volumes_read = 421;
-  // Its IPv4 address on its environment's bridge inside this server's block of the
-  // private network, which other servers' ingress reach it at (ADR 0120). Empty
+  // A container's IPv4 address inside this server's block of the private
+  // network, which other servers' ingress reach it at (ADR 0120). Empty
   // off the private network, or from an older agent. Numbered in fleet ingress's
   // block, 560 to 569.
   string mesh_address = 560;
+  // All private addresses when the container joins several managed bridges.
+  repeated string mesh_addresses = 570;
+  // This container can use the mesh after a redeploy adds the resolver.
+  bool mesh_dns_needs_redeploy = 571;
 }
 
 // HealthResult is one check's result.

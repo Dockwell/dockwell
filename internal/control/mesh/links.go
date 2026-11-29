@@ -39,7 +39,8 @@ func (s snapshot) editLink(req *v1.PlanServerMeshRequest) ([]*spec.FleetMeshLink
 	first, firstScope := s.networkAt(a)
 	second, secondScope := s.networkAt(b)
 	fleet := s.membersInFleet()
-	if first == "" || second == "" || first == second || !canPair(fleet[first], fleet[second]) {
+	connected := canPair(fleet[first], fleet[second]) || s.canRelay(fleet[first], fleet[second], fleet[s.config.GetRelayServer()])
+	if first == "" || second == "" || first == second || !connected {
 		return nil, "", fault.New(revision.ErrInvalid, "choose two managed subnets on connected mesh peers")
 	}
 	if firstScope == secondScope {

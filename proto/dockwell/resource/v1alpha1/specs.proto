@@ -3107,10 +3107,13 @@ message FleetMesh {
   repeated FleetMeshLink links = 4;
   map<string, string> endpoint_overrides = 5;
   repeated FleetMeshRetired retired = 6;
+  string relay_server = 570;
+  bool relay_automatic = 571;
 }
 
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.
 message FleetMeshMember {
+  bytes transit_public_key = 570;
   string server_id = 1;
   uint32 slot = 2;
   bytes public_key = 3;

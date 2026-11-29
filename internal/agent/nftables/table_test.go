@@ -48,8 +48,9 @@ table inet dockwell {
 		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
 		icmp type echo-request limit rate 5/second burst 10 packets accept
 		icmpv6 type echo-request limit rate 5/second burst 10 packets accept
-		udp dport 51820 meta mark & 0x100 == 0x100 accept
+		udp dport { 51820, 51821 } meta mark & 0x100 == 0x100 accept
 		iifname "dockwell-mesh" icmp type { echo-request, echo-reply } meta mark & 0x100 == 0x100 accept
+		ct status dnat meta l4proto { tcp, udp } th dport { 53, 1053 } meta mark & 0x400 == 0x400 accept
 		iifname { "br-1a2b3c4d5e6f", "docker0" } accept
 		ip saddr 203.0.113.7/32 tcp dport 22 accept comment "pin ssh"
 		ip6 saddr 2001:db8::7/128 tcp dport 22 accept comment "pin ssh"

@@ -1,0 +1,36 @@
+# 0121. Private service names, encrypted relay and key rotation
+
+- Status: Proposed
+- Date: 2026-11-29
+
+## Private service names
+
+The control plane builds an IPv4 DNS view for each member of the private network in [ADR 0117](0117-a-private-network-between-servers.md). A container can call a service in its environment at `api.production.dockwell.internal`. An explicit link uses the qualified `api.production.shop.dockwell.internal` name. The short form is relative to the caller's environment, so two projects can each have a production environment. ICANN reserved `.internal` for private use. Dockwell claims only its own subzone and forwards provider names such as `metadata.google.internal` and `*.ec2.internal` through the normal upstreams. Multicast DNS keeps `.local`.
+
+The view combines live placements, validated bridge advertisements and the last trustworthy workload health. Healthy containers and those running without a configured check can answer. A link admits only the approved source and destination subnets. The resolver returns NXDOMAIN for names the caller cannot see, and NODATA for a permitted name with no records of the requested type. Positive answers expire after 5 s. The control plane durably keeps the validated observations with the public bridge inventory. A control disconnect or restart keeps those records until a new report, drain or placement change withdraws them. The receiving agent probes the actual WireGuard path independently and suppresses answers for unreachable peers.
+
+On each service step that stops or replaces a replica, the control plane withdraws the old placement, gives connected agents a chance to acknowledge the new view and waits the 5 s TTL. The service can then stop. A failed step releases the withdrawal, and successful steps keep stale reports of the old container out. Discovery and ingress in ADR 0120 use the same replica address report. DNS withdrawal precedes the ingress drain when both handlers are installed.
+
+Docker Engine 28.2+ keeps its embedded DNS resolver and its usual local names and aliases. Unless the spec chooses DNS, newly deployed containers use a Dockwell resolver address followed by the host's fallbacks. Dockwell reserves those destinations in the /20 after the relay transit block. The agent records its full injected resolver list in container metadata. The deployment and drift comparison omit an exact match. An nftables rule matches the bridge, source subnet and reserved address and translates UDP and TCP port 53 to the agent's port 1053 at the bridge gateway. Explicit DNS aimed at the gateway, host port 53 and published port 53 keep their own listeners.
+
+The agent forwards to Docker's configured nameservers or the host's resolv.conf, including local stubs. It applies ADR 0120's remote mesh address refusal to every upstream exchange, even on a reused socket. It returns SERVFAIL and reports missing upstreams when the host has no nameservers. Each bridge limits UDP and TCP work independently. UDP workers reuse upstream sockets and discard replies that do not match the query until their deadline. A malformed multi-question query receives FORMERR.
+
+Docker can use reachable host nameservers while private DNS is down. For IPv4 loopback listeners, the kernel translates separate reserved addresses to the configured DNS sockets on port 53. Each eligible bridge guards direct loopback traffic before enabling this routing. During an outage, Docker can reach the host's configured upstreams from systemd-resolved if available. The agent still queries the systemd stub for ordinary forwarding. A loopback listener bound exclusively to its interface needs a reachable upstream for outage fallback. The agent tests UDP and TCP from running workloads to report when the host firewall blocks private DNS. Dockwell's own firewall accepts only the marked bridge DNS translations through its dedicated rule. While the mesh runs, the agent loads bridge DNS translations, fleet ingress paths and transit rules in the same nftables transaction.
+
+The agent checkpoints its last private view and leaves ordinary forwarding in place for previously deployed containers if the mesh is later removed. Variables shows the service's short address when it has a live mesh address. Apps which still need the resolver show a Redeploy action. The initial plan lists the existing implicit-bridge apps that pick it up on redeploy.
+
+## Encrypted relay
+
+When two updated servers are outbound-only, the membership plan chooses one updated server with a public endpoint. An admin can pick a specific relay or return to automatic selection in the same review flow. Removing the relay stops the relayed paths and prompts a new plan if there is another candidate. Without a relay, the pair remains unreachable and Servers shows the fix. Direct paths keep their original WireGuard endpoints.
+
+An extra kernel WireGuard interface carries the WireGuard UDP datagrams between the outbound-only peers. The public relay listens on UDP 51821 and learns each client's endpoint from authenticated outbound traffic. The transit addresses occupy /32s in the first unallocated /20 of the reviewed pool. On each client, the primary mesh peer uses the other client's transit address as its UDP 51820 endpoint. On the relay, WireGuard authenticates the transit source and only the reviewed transit /32s and UDP 51820 can forward to another tunnel. The inner WireGuard session is between the two clients. The relay can see transit addresses and encrypted datagram sizes and timing. It has no inner session keys. Both clients still enforce their original bridge and environment policy. The independent firewall guard covers both interfaces. Relayed clients use 1336 MTU on the inner interface and 1400 on transit. They clamp IPv4 SYN MSS in both directions to 1296 so TCP can cross without successful path MTU discovery. Servers shows the relay name beside the peer path.
+
+## Rotation
+
+An updated agent seals a second WireGuard key on its own server and advertises only its public half. An install admin reviews and applies a mesh plan to adopt that key. The agent derives a distinct relay identity with HMAC-SHA256 and a fixed domain label. It advertises only its public key and derives the next one when it stages the next primary key. The desired policy distributes the reviewed public key for each interface. The selected server checkpoints the policy before promoting the staged key. Peers replace the old key and reconnect with the new one. During convergence the rotating server can lose mesh traffic briefly. A disconnected peer updates when it reconnects. Its previous checkpoint can still trust the old key while away, as with revocation in ADR 0117.
+
+A completed rotation discards the old private key locally. Recovery from a bad rotation uses a fresh plan and a new key. There is no automatic rotation schedule in this slice.
+
+## Numbers
+
+Mesh 2 uses ADR 0121 and agent protocol fields 570–579. Public and resource proto additions reserve fields 570–571. It reuses the fleet-ingress health address at field 560. Existing stores already hold the fleet mesh resource and the live deployment data, so there is no new migration. Issue #978 remains separate.

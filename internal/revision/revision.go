@@ -151,7 +151,8 @@ type Engine struct {
 	onBackup func(context.Context, BackupStep)
 	// onUnit hears of each step that acted on a server's system service, by the
 	// server's ID.
-	onUnit func(server string)
+	onUnit       func(server string)
+	meshDNSDrain func(context.Context, resource.Ref, string) (func(bool), error)
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	// onRemoved hears of each server a change took out of the fleet (ADR 0090).
@@ -5672,9 +5673,19 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				return stopped(err, true)
 			}
 		}
-		// A replica a step stops is drained from every ingress first, and put back as
-		// the step ends; a rollback's too, for less long (ADR 0120).
-		if drain := e.drainFor(it, q.step); drain != nil {
+		// Withdraw private DNS before waiting for ingress to drain the replica.
+		// Both apply to rollback steps as well (ADRs 0120 and 0121).
+		var releaseDNS func(bool)
+		var err error
+		if e.meshDNSDrain != nil && q.step.Ref.Kind == "service" &&
+			(q.step.Action == resource.ActionDelete || q.step.Action == resource.ActionReplace) && !q.backupOnly {
+			mu.Unlock()
+			drainCtx, done := e.calling(ctx)
+			releaseDNS, err = e.meshDNSDrain(drainCtx, q.step.Ref, q.server)
+			done()
+			mu.Lock()
+		}
+		if drain := e.drainFor(it, q.step); err == nil && drain != nil {
 			mu.Unlock()
 			release := drain(ctx, it.ref, q.server, IsRollback(c))
 			mu.Lock()
@@ -5753,14 +5764,16 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			desired = it.current
 		}
 		mu.Unlock()
-		var err error
-		if !r.resumed {
+		if err == nil && !r.resumed {
 			err = checkDockerLoggingTarget(callCtx, agent, it.dockerLoggingTarget, q.server)
 		}
 		if err == nil {
 			err = e.applyStep(callCtx, agent, q.server, step, desired)
 		} else {
 			told.Untouched = true
+		}
+		if releaseDNS != nil {
+			releaseDNS(err == nil)
 		}
 		mu.Lock()
 		called()
@@ -7185,6 +7198,11 @@ type BackupStep struct {
 	// for (ADR 0084).
 	One string
 	For resource.Ref
+}
+
+// SetMeshDNSDrain installs the discovery withdrawal for a replica leaving service.
+func (e *Engine) SetMeshDNSDrain(drain func(context.Context, resource.Ref, string) (func(bool), error)) {
+	e.meshDNSDrain = drain
 }
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.

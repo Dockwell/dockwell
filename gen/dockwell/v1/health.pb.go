@@ -533,13 +533,17 @@ type InstanceHealth struct {
 	// The agent read volumes from Docker's list: false from an older agent, whose
 	// empty volumes say nothing.
 	VolumesRead bool `protobuf:"varint,421,opt,name=volumes_read,json=volumesRead,proto3" json:"volumes_read,omitempty"`
-	// Its IPv4 address on its environment's bridge inside this server's block of the
-	// private network, which other servers' ingress reach it at (ADR 0120). Empty
+	// A container's IPv4 address inside this server's block of the private
+	// network, which other servers' ingress reach it at (ADR 0120). Empty
 	// off the private network, or from an older agent. Numbered in fleet ingress's
 	// block, 560 to 569.
-	MeshAddress   string `protobuf:"bytes,560,opt,name=mesh_address,json=meshAddress,proto3" json:"mesh_address,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MeshAddress string `protobuf:"bytes,560,opt,name=mesh_address,json=meshAddress,proto3" json:"mesh_address,omitempty"`
+	// All private addresses when the container joins several managed bridges.
+	MeshAddresses []string `protobuf:"bytes,570,rep,name=mesh_addresses,json=meshAddresses,proto3" json:"mesh_addresses,omitempty"`
+	// This container can use the mesh after a redeploy adds the resolver.
+	MeshDnsNeedsRedeploy bool `protobuf:"varint,571,opt,name=mesh_dns_needs_redeploy,json=meshDnsNeedsRedeploy,proto3" json:"mesh_dns_needs_redeploy,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *InstanceHealth) Reset() {
@@ -684,6 +688,20 @@ func (x *InstanceHealth) GetMeshAddress() string {
 	return ""
 }
 
+func (x *InstanceHealth) GetMeshAddresses() []string {
+	if x != nil {
+		return x.MeshAddresses
+	}
+	return nil
+}
+
+func (x *InstanceHealth) GetMeshDnsNeedsRedeploy() bool {
+	if x != nil {
+		return x.MeshDnsNeedsRedeploy
+	}
+	return false
+}
+
 // HealthResult is one check's result.
 type HealthResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -789,7 +807,7 @@ const file_dockwell_v1_health_proto_rawDesc = "" +
 	"\tinstances\x18\x06 \x03(\v2\x1b.dockwell.v1.InstanceHealthR\tinstances\x129\n" +
 	"\n" +
 	"scanned_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tscannedAt\x12R\n" +
-	"\x17docker_unreadable_since\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x15dockerUnreadableSince\"\xf0\x04\n" +
+	"\x17docker_unreadable_since\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x15dockerUnreadableSince\"\xd0\x05\n" +
 	"\x0eInstanceHealth\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x16\n" +
@@ -807,7 +825,9 @@ const file_dockwell_v1_health_proto_rawDesc = "" +
 	"\bfinished\x18\r \x01(\bR\bfinished\x12\x19\n" +
 	"\avolumes\x18\xa4\x03 \x03(\tR\avolumes\x12\"\n" +
 	"\fvolumes_read\x18\xa5\x03 \x01(\bR\vvolumesRead\x12\"\n" +
-	"\fmesh_address\x18\xb0\x04 \x01(\tR\vmeshAddress\"\x9d\x01\n" +
+	"\fmesh_address\x18\xb0\x04 \x01(\tR\vmeshAddress\x12&\n" +
+	"\x0emesh_addresses\x18\xba\x04 \x03(\tR\rmeshAddresses\x126\n" +
+	"\x17mesh_dns_needs_redeploy\x18\xbb\x04 \x01(\bR\x14meshDnsNeedsRedeploy\"\x9d\x01\n" +
 	"\fHealthResult\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\x12.\n" +

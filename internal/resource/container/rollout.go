@@ -1295,6 +1295,11 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 			}
 		}
 	}
+	if d.MeshDNS != nil && t.Scoped && !spec.GetHostNetwork() {
+		if err := d.MeshDNS(ctx, req); err != nil {
+			return "", nil, fmt.Errorf("configure private DNS: %w", err)
+		}
+	}
 	if dec.KeepWorkloadImage {
 		req.Labels[labelKeptImageRef], req.Image = spec.GetImage(), old.Image
 	}

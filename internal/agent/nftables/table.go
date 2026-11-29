@@ -33,6 +33,9 @@ const MeshIngressMark = 0x0100
 // protected NAT chains. The two mesh bits avoid Calico's default high mask.
 const MeshForwardMark = 0x0200
 
+// MeshDNSMark is set after the bridge DNS rules verify the source and destination.
+const MeshDNSMark = 0x0400
+
 // Rule is one rule of the table: a protocol's ports, from some sources or
 // from anywhere.
 type Rule struct {
@@ -187,9 +190,11 @@ func (t Table) Script() (string, error) {
 		fmt.Fprintf(&b, "\t\t%s\n", line)
 	}
 	// Only the mesh input hook sets this bit on incoming WireGuard datagrams.
-	fmt.Fprintf(&b, "\t\tudp dport %d meta mark & %#x == %#x accept\n", mesh.Port, MeshIngressMark, MeshIngressMark)
+	fmt.Fprintf(&b, "\t\tudp dport { %d, %d } meta mark & %#x == %#x accept\n", mesh.Port, mesh.TransitPort, MeshIngressMark, MeshIngressMark)
 	fmt.Fprintf(&b, "\t\tiifname %q icmp type { echo-request, echo-reply } meta mark & %#x == %#x accept\n",
 		mesh.Interface, MeshIngressMark, MeshIngressMark)
+	fmt.Fprintf(&b, "\t\tct status dnat meta l4proto { tcp, udp } th dport { 53, %d } meta mark & %#x == %#x accept\n",
+		mesh.DNSPort, MeshDNSMark, MeshDNSMark)
 	// Containers reach the host, whatever the rules say.
 	if ifs := t.dockerSet(); ifs != "" {
 		fmt.Fprintf(&b, "\t\tiifname %s accept\n", ifs)

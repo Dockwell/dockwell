@@ -14124,6 +14124,8 @@ type FleetMesh struct {
 	Links             []*FleetMeshLink       `protobuf:"bytes,4,rep,name=links,proto3" json:"links,omitempty"`
 	EndpointOverrides map[string]string      `protobuf:"bytes,5,rep,name=endpoint_overrides,json=endpointOverrides,proto3" json:"endpoint_overrides,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Retired           []*FleetMeshRetired    `protobuf:"bytes,6,rep,name=retired,proto3" json:"retired,omitempty"`
+	RelayServer       string                 `protobuf:"bytes,570,opt,name=relay_server,json=relayServer,proto3" json:"relay_server,omitempty"`
+	RelayAutomatic    bool                   `protobuf:"varint,571,opt,name=relay_automatic,json=relayAutomatic,proto3" json:"relay_automatic,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -14200,17 +14202,32 @@ func (x *FleetMesh) GetRetired() []*FleetMeshRetired {
 	return nil
 }
 
+func (x *FleetMesh) GetRelayServer() string {
+	if x != nil {
+		return x.RelayServer
+	}
+	return ""
+}
+
+func (x *FleetMesh) GetRelayAutomatic() bool {
+	if x != nil {
+		return x.RelayAutomatic
+	}
+	return false
+}
+
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.
 type FleetMeshMember struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	Slot          uint32                 `protobuf:"varint,2,opt,name=slot,proto3" json:"slot,omitempty"`
-	PublicKey     []byte                 `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
-	Endpoint      string                 `protobuf:"bytes,4,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
-	OuterAddress  string                 `protobuf:"bytes,5,opt,name=outer_address,json=outerAddress,proto3" json:"outer_address,omitempty"`
-	Override      string                 `protobuf:"bytes,6,opt,name=override,proto3" json:"override,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	TransitPublicKey []byte                 `protobuf:"bytes,570,opt,name=transit_public_key,json=transitPublicKey,proto3" json:"transit_public_key,omitempty"`
+	ServerId         string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	Slot             uint32                 `protobuf:"varint,2,opt,name=slot,proto3" json:"slot,omitempty"`
+	PublicKey        []byte                 `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+	Endpoint         string                 `protobuf:"bytes,4,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	OuterAddress     string                 `protobuf:"bytes,5,opt,name=outer_address,json=outerAddress,proto3" json:"outer_address,omitempty"`
+	Override         string                 `protobuf:"bytes,6,opt,name=override,proto3" json:"override,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FleetMeshMember) Reset() {
@@ -14241,6 +14258,13 @@ func (x *FleetMeshMember) ProtoReflect() protoreflect.Message {
 // Deprecated: Use FleetMeshMember.ProtoReflect.Descriptor instead.
 func (*FleetMeshMember) Descriptor() ([]byte, []int) {
 	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{123}
+}
+
+func (x *FleetMeshMember) GetTransitPublicKey() []byte {
+	if x != nil {
+		return x.TransitPublicKey
+	}
+	return nil
 }
 
 func (x *FleetMeshMember) GetServerId() string {
@@ -15872,18 +15896,21 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x1bobserved_host_key_algorithm\x18\x12 \x01(\tR\x18observedHostKeyAlgorithm\x12A\n" +
 	"\x1dobserved_host_key_fingerprint\x18\x13 \x01(\tR\x1aobservedHostKeyFingerprint\x12\x1f\n" +
 	"\vverified_at\x18\x14 \x01(\x03R\n" +
-	"verifiedAt\"\xcf\x03\n" +
+	"verifiedAt\"\x9d\x04\n" +
 	"\tFleetMesh\x12\x18\n" +
 	"\aoverlay\x18\x01 \x01(\tR\aoverlay\x12%\n" +
 	"\x0econtainer_pool\x18\x02 \x01(\tR\rcontainerPool\x12E\n" +
 	"\amembers\x18\x03 \x03(\v2+.dockwell.resource.v1alpha1.FleetMeshMemberR\amembers\x12?\n" +
 	"\x05links\x18\x04 \x03(\v2).dockwell.resource.v1alpha1.FleetMeshLinkR\x05links\x12k\n" +
 	"\x12endpoint_overrides\x18\x05 \x03(\v2<.dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntryR\x11endpointOverrides\x12F\n" +
-	"\aretired\x18\x06 \x03(\v2,.dockwell.resource.v1alpha1.FleetMeshRetiredR\aretired\x1aD\n" +
+	"\aretired\x18\x06 \x03(\v2,.dockwell.resource.v1alpha1.FleetMeshRetiredR\aretired\x12\"\n" +
+	"\frelay_server\x18\xba\x04 \x01(\tR\vrelayServer\x12(\n" +
+	"\x0frelay_automatic\x18\xbb\x04 \x01(\bR\x0erelayAutomatic\x1aD\n" +
 	"\x16EndpointOverridesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbe\x01\n" +
-	"\x0fFleetMeshMember\x12\x1b\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xed\x01\n" +
+	"\x0fFleetMeshMember\x12-\n" +
+	"\x12transit_public_key\x18\xba\x04 \x01(\fR\x10transitPublicKey\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\rR\x04slot\x12\x1d\n" +
 	"\n" +

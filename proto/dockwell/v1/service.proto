@@ -402,6 +402,10 @@ message ServiceInfo {
   // docs/adr/0079-knowing-a-newer-version-of-an-app-is-out.md. Numbered apart,
   // as open work adds to this message.
   ServiceUpdate update = 20;
+  // The app's private DNS name, when a mesh member can serve it.
+  string mesh_name = 570;
+  // One or more of this app's managed containers need a redeploy to resolve private names.
+  bool mesh_dns_needs_redeploy = 571;
 }
 
 // ServiceDeployment is one revision of a service placed on one server.

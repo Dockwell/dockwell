@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bytes"
+	"log/slog"
+	"strings"
+	"testing"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		log := slog.New(slog.DiscardHandler)
+		if _, err := revision.Setup(ctx, db, log); err != nil {
+			t.Fatal(err)
+		}
+		hub, err := fleet.New(ctx, db, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine := revision.New(db, resource.NewRegistry(fleetmesh.Type{}), nil, nil, log)
+		m := New(db, engine, hub, log)
+		ids := []string{"nat-a", "nat-b", "public-a", "public-b"}
+		by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+		next := bytes.Repeat([]byte{20}, 32)
+		for i, name := range ids {
+			server := store.Server{ID: name, Name: name, CertSerial: name}
+			if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
+				t.Fatal(err)
+			}
+			hub.Joined(server)
+			inventory := &v1.ServerInventory{}
+			if i == 2 {
+				inventory.Addresses = []string{"198.51.100.10"}
+			}
+			if i == 3 {
+				inventory.Addresses = []string{"198.51.100.11"}
+			}
+			detach, err := hub.Attach(ctx, server, inventory, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(detach)
+			report := &agentv1.MeshReport{
+				PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), SupportsMeshTransit: true,
+				TransitPublicKey: bytes.Repeat([]byte{byte(i + 10)}, 32),
+			}
+			if i == 0 {
+				report.NextPublicKey = next
+				report.NextTransitPublicKey = bytes.Repeat([]byte{30}, 32)
+			}
+			m.Connect(ctx, name, func(*agentv1.MeshDesired) error { return nil })(report)
+		}
+		run := func() {
+			t.Helper()
+			if err := m.reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state := func() snapshot {
+			t.Helper()
+			s, err := m.load(ctx, hub.List())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+		run()
+		if m.pending == "" || state().config.GetRelayServer() != "" || m.streams["nat-a"].last.GetTransit() != nil {
+			t.Fatal("relay setup did not wait for plan approval")
+		}
+		if err := engine.Apply(ctx, m.pending); err != nil {
+			t.Fatal(err)
+		}
+		run()
+		if got := state().config.GetRelayServer(); got != "public-a" {
+			t.Fatalf("automatic relay choice = %q", got)
+		}
+		nat := m.streams["nat-a"].last
+		if len(nat.GetTransit().GetPeers()) != 1 || nat.GetTransit().GetPeers()[0].GetEndpoint() != "198.51.100.10:51821" {
+			t.Fatalf("unexpected NAT transport policy: %v", nat.GetTransit())
+		}
+		status, err := m.Status(ctx)
+		if err != nil || status.GetServers()[0].GetPeers()[0].GetRelayServer() != "public-a" {
+			t.Fatalf("no relay path in status: %v, %v", status, err)
+		}
+		change, err := m.Plan(ctx, &v1.PlanServerMeshRequest{RelayServerId: "public-b", RotateServerId: "nat-a"}, by)
+		if err != nil || !engine.TouchesAccess(change) || change.Resources[0].NoUndo == "" {
+			t.Fatalf("relay/rotation plan must require an admin's passkey: %v, %v", change, err)
+		}
+		if !strings.Contains(change.Notes[0].Message, "Rotate nat-a") || m.streams["nat-a"].last.GetTransit().GetPeers()[0].GetServerId() != "public-a" {
+			t.Fatalf("rotation was not described or proposal changed the live path: %v", change.Notes)
+		}
+		if err := engine.Apply(ctx, change.Change); err != nil {
+			t.Fatal(err)
+		}
+		run()
+		s := state()
+		if !bytes.Equal(s.membersInFleet()["nat-a"].GetPublicKey(), next) || s.config.GetRelayServer() != "public-b" {
+			t.Fatalf("approved key and relay were not committed: %v", s.config)
+		}
+		peers := m.streams["nat-b"].last.GetPeers()
+		relayPeer := m.streams["public-b"].last.GetTransit().GetPeers()[0]
+		if !bytes.Equal(relayPeer.GetPublicKey(), bytes.Repeat([]byte{30}, 32)) {
+			t.Fatalf("relay used the workload key during rotation: %v", relayPeer)
+		}
+		if _, err := engine.Undo(ctx, change.Change, by); err == nil {
+			t.Fatal("undo would restore a retired WireGuard key")
+		}
+		if !bytes.Equal(peers[0].GetPublicKey(), next) || m.pending != "" {
+			t.Fatalf("peers rediscovered the old key during convergence: %v %q", peers, m.pending)
+		}
+	})
+}
