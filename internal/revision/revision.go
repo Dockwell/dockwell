@@ -42,6 +42,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
 	"github.com/dockwell/dockwell/internal/resource/network"
+	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/scheduler"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
@@ -139,6 +140,9 @@ type Agents interface {
 
 // Engine plans, applies and undoes changes.
 type Engine struct {
+	postgresReplica        func(context.Context, string, *resourcev1.PostgresReplica, *resourcev1.PostgresReplica) (string, error)
+	checkPostgresPromotion func(context.Context, string, *resourcev1.PostgresReplica) error
+	postgresFenceReady     func(context.Context, *resourcev1.PostgresReplica) bool
 	// controlServer is the server the control plane runs on, whose reboot stops it.
 	controlServer string
 	// release is what the control plane upgrades agents to, or nil for none.
@@ -706,13 +710,15 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
-	Toolbox             *resource.ToolboxPlan         `json:",omitempty"`
-	DockerStorageGuard  *resource.DockerStorageGuard  `json:",omitempty"`
-	DockerDaemon        *dockwellv1.DockerDaemonPlan  `json:",omitempty"`
-	DockerMaintenance   *dockwellv1.DockerMaintenance `json:",omitempty"`
-	DockerLoggingTarget *DockerLoggingTarget          `json:",omitempty"`
-	ID                  string
-	Ref                 resource.Ref
+	StalePostgresPromotion bool                          `json:",omitempty"`
+	PromotesPostgres       bool                          `json:",omitempty"`
+	Toolbox                *resource.ToolboxPlan         `json:",omitempty"`
+	DockerStorageGuard     *resource.DockerStorageGuard  `json:",omitempty"`
+	DockerDaemon           *dockwellv1.DockerDaemonPlan  `json:",omitempty"`
+	DockerMaintenance      *dockwellv1.DockerMaintenance `json:",omitempty"`
+	DockerLoggingTarget    *DockerLoggingTarget          `json:",omitempty"`
+	ID                     string
+	Ref                    resource.Ref
 	// Restart says the change restarts it, which makes no revision.
 	Restart       bool           `json:",omitempty"`
 	RestartTarget *RestartTarget `json:",omitempty"`
@@ -812,7 +818,8 @@ type ServerPlan struct {
 	Name   string // the server's name, for people
 	// Offline means the server isn't connected, so the plan is based on
 	// its last known desired state.
-	Offline bool
+	Offline          bool
+	WaitForReconnect bool `json:",omitempty"`
 	// Unplanned, in a rollback's plan, is why the server's agent couldn't
 	// plan its part, though the server is connected. That part is planned
 	// from its last known desired state too, and waits for Resume to plan
@@ -977,6 +984,10 @@ func (p *Plan) Destructive() bool {
 
 // item is one edit with what it starts from.
 type item struct {
+	replicaRetired     string
+	replicaCarried     bool
+	replicaDeferred    string
+	replicaFence       *resourcev1.PostgresReplica
 	ciDeploy           bool // a CI deploy records a revision even when it reuses the same image
 	toolbox            *dockwellv1.HostToolboxPlan
 	dockerStorageGuard *resource.DockerStorageGuard
@@ -1168,12 +1179,21 @@ func (it item) changes() bool {
 // targets are the servers applying the item takes steps on: where it is
 // and where it goes, less the servers that were removed.
 func (it item) targets() []string {
+	if it.replicaCarried {
+		return nil
+	}
 	if it.restartTarget != nil {
 		return []string{it.restartTarget.Server}
 	}
+	if was := it.replicaRemoval(); was != nil {
+		if slices.Contains(it.gone, was.GetPrimaryServer()) {
+			return nil
+		}
+		return []string{was.GetPrimaryServer()}
+	}
 	out := slices.Concat(it.placed, it.servers)
 	slices.Sort(out)
-	return slices.DeleteFunc(slices.Compact(out), func(s string) bool { return slices.Contains(it.gone, s) })
+	return slices.DeleteFunc(slices.Compact(out), func(s string) bool { return s == it.replicaRetired || slices.Contains(it.gone, s) })
 }
 
 // runsOn says the change asks the item to run on a server.
@@ -3270,6 +3290,7 @@ func itOrThem(n int) string {
 // planned from its server's last known desired state, like an offline
 // one, and its steps wait for Resume to plan them against the server.
 func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollback bool, with planWith) (*Plan, error) {
+	markReplicaRetired(items)
 	removal := with.removal
 	// Which certificate's key a route proven by DNS takes where, read once (ADR 0088).
 	var keys *keyContext
@@ -3422,9 +3443,13 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		// A server whose plan holds only the control plane's steps at Cloudflare needs
 		// nothing of its agent (the review's L8).
 		sp.Offline = !online && len(its) > 0
-		if online && len(its) > 0 {
+		sp.WaitForReconnect = sp.Offline && !slices.ContainsFunc(its, func(it *item) bool {
+			return it.replicaDeferred != server && (it.removal == nil || it.replicaRemoval() == nil)
+		})
+		agentItems := slices.DeleteFunc(slices.Clone(its), func(it *item) bool { return it.ref.Kind == pgreplica.Kind })
+		if online && len(agentItems) > 0 {
 			var err error
-			if steps, err = e.planOn(ctx, agent, server, sp.Name, its, with.reverts); err != nil {
+			if steps, err = e.planOn(ctx, agent, server, sp.Name, agentItems, with.reverts); err != nil {
 				if !rollback {
 					return nil, err
 				}
@@ -3435,6 +3460,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		}
 		if sp.Offline || sp.Unplanned != "" {
 			for _, it := range its {
+				if it.ref.Kind == pgreplica.Kind {
+					continue
+				}
 				if it.restartTarget != nil {
 					return nil, fault.New(ErrOffline, "%s must be connected to verify the instance to restart", sp.Name)
 				}
@@ -3784,6 +3812,16 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 					r.Drain, r.StopGrace, r.HealthyWithin, r.Others, r.CantTell, r.EditedRoutes, r.EarlyNetworks, r.Dropped, r.Soak, r.EarlyNames, r.HostNetwork)
 			}
 		}
+		for _, it := range its {
+			if it.ref.Kind != pgreplica.Kind || sp.Offline && (it.removal == nil || it.replicaRemoval() == nil) {
+				continue
+			}
+			if step, ok := replicaStep(it, server); ok {
+				sp.Steps = append(sp.Steps, step)
+				actions[it.id] = append(actions[it.id], step.Action)
+				fmt.Fprintf(fp, "replica %s|%s|%d|%t\n", server, ref(step.Ref), step.Action, step.Destroys)
+			}
+		}
 		// A route's steps at Cloudflare come first on its server, and the ones that take
 		// something away last, after the route is gone from it (ADR 0104, section 7).
 		var pre, post []resource.Step
@@ -3861,6 +3899,11 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			}
 		}
 		rp.Forget = items[i].forget
+		if next, ok := items[i].spec.(*resourcev1.PostgresReplica); ok && next.GetPromoted() {
+			was, _ := items[i].current.(*resourcev1.PostgresReplica)
+			rp.PromotesPostgres = !was.GetPromoted()
+			rp.StalePostgresPromotion = rp.PromotesPostgres && next.GetStaleConfirm()
+		}
 		if rp.Action != resource.ActionNone {
 			rp.NoUndo = e.kinds.ActsElsewhere(items[i].ref.Kind, items[i].current, items[i].spec)
 		}
@@ -4920,6 +4963,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	if asked != nil && asked.plan != nil {
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(asked.plan.Drains), slices.Clone(asked.plan.Gains), slices.Clone(asked.plan.DrainSaw), slices.Clone(asked.plan.Defers)
 	}
+	if err := e.preflightPostgresPromotion(ctx, plan, items); err != nil {
+		return nil, err
+	}
 	if err := e.holdServers(c.ID, plan, rollback, false); err != nil {
 		return nil, err
 	}
@@ -5107,7 +5153,7 @@ func holds(ctx context.Context, tx *store.Tx, c store.Change, plan *Plan) error 
 		// takes things off it (ADR 0118), so that server doesn't hold it up.
 		drainsAway := (slices.Contains(plan.Drains, s.Server) || slices.Contains(plan.Defers, s.Server)) &&
 			!slices.ContainsFunc(s.Steps, func(st resource.Step) bool { return st.Action != resource.ActionDelete })
-		if s.Offline && !drainsAway {
+		if s.Offline && !drainsAway && !s.WaitForReconnect {
 			return fault.New(ErrOffline, "%s isn't connected, so this change can't apply. Apply it again once its agent reconnects", s.Name)
 		}
 	}
@@ -5268,6 +5314,20 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		slices.SortStableFunc(builds, func(a, b queued) int { return waveOf(a) - waveOf(b) })
 	}
 	queue := accessBetween(e, plan, builds, deletes, func(q queued) (string, resource.Kind) { return q.server, q.step.Ref.Kind })
+	slices.SortStableFunc(queue, func(a, b queued) int {
+		replicaCleanup := func(q queued) int {
+			if q.step.Action == resource.ActionDelete && q.step.Ref.Kind == pgreplica.Kind {
+				return 0
+			}
+			return 1
+		}
+		return cmp.Compare(replicaCleanup(a), replicaCleanup(b))
+	})
+	if r.asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) {
+		slices.SortStableFunc(queue, func(a, b queued) int {
+			return cmp.Compare(promotionOrder(byRef[a.step.Ref], a.server), promotionOrder(byRef[b.step.Ref], b.server))
+		})
+	}
 	// A change that writes a database's external rules loads them before the port they
 	// guard opens, so the port never answers before its list does (ADR 0038).
 	if slices.ContainsFunc(queue, func(q queued) bool { return writesExternalRule(q.step.Ref) }) {
@@ -5477,6 +5537,47 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			return runProvider(qi, q)
 		}
 		it := byRef[q.step.Ref]
+		if it.ref.Kind == pgreplica.Kind {
+			_, u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
+			e.announce(c.ID, u)
+			callCtx, called := e.calling(ctx)
+			mu.Unlock()
+			said, err := e.takeReplicaStep(callCtx, it, q.server)
+			mu.Lock()
+			called()
+			if err != nil {
+				if e.stoppedBy(err) {
+					return result{outcome: interrupted, err: interrupt(qi)}
+				}
+				if errors.Is(err, resource.ErrNotConnected) || errors.Is(err, resource.ErrLost) {
+					wait(q, "")
+					if r.asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) {
+						if e.recordProgress(ctx, c.ID) {
+							for _, waiting := range waits {
+								e.announce(c.ID, waiting)
+							}
+						}
+						return result{outcome: interrupted, err: reconnects([]string{q.name})}
+					}
+					return result{}
+				}
+				return stopped(err, false)
+			}
+			p, u := e.finished(c.ID, q.index, said, q.step.Action)
+			placement := q.server
+			if was := it.replicaRemoval(); was != nil {
+				placement = was.GetServer()
+			}
+			if e.deployed(ctx, c.ID, it, placement, nil, p) {
+				e.announce(c.ID, u)
+			}
+			done[at{q.server, it.ref}] = true
+			return result{}
+		}
+		if it.replicaDeferred == q.server && e.postgresFenceReady != nil && !e.postgresFenceReady(ctx, it.replicaFence) {
+			wait(q, "The old PostgreSQL primary has not been fenced yet")
+			return result{}
+		}
 		// A reboot or an agent's upgrade asked already, which a resume plans again
 		// while the server is still up, takes the server away: going is what it was
 		// asked to do, so its step waits for the server to come back (ADR 0094).
@@ -5484,6 +5585,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			progress.Steps[q.index].State == StepWaiting && !progress.Steps[q.index].Started.IsZero()
 		agent, online := e.agents.Agent(q.server)
 		if !online || agent == nil || !planned[q.server] {
+			if it.replicaDeferred == q.server {
+				wait(q, "")
+				return result{}
+			}
 			if (asked || q.step.DockerDaemon != nil) && !IsRollback(c) {
 				wait(q, "")
 				return result{}
@@ -5929,6 +6034,14 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 		}
 	}
+	if len(pending) == 0 {
+		for i := range items {
+			it := &items[i]
+			if it.replicaRetired != "" && !e.deployed(ctx, c.ID, it, it.replicaRetired, nil, nil) {
+				return errors.New("could not record the retired PostgreSQL placement")
+			}
+		}
+	}
 	if len(pending) > 0 {
 		var names []string
 		back := false
@@ -6305,7 +6418,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			if it.placed, err = e.placement(ctx, tx, it, ci.BaseRevision); err != nil {
 				return err
 			}
-			if it.current == nil && ci.Spec == nil {
+			if ref.Kind == pgreplica.Kind {
+				if err := e.previousReplica(ctx, tx, &it, ci.BaseRevision); err != nil {
+					return err
+				}
+			} else if it.current == nil && ci.Spec == nil {
 				if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
 					return err
 				}
@@ -6351,6 +6468,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			ended = p.ended
 		}
 	}
+	markReplicaRetired(items)
 	var offline []string
 	for i := range items {
 		for _, s := range items[i].targets() {
@@ -6648,7 +6766,8 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	}
 	// The daemon worker restores the reviewed file and activation itself. A
 	// fresh automatic revision would activate Docker without review or passkey.
-	if IsRollback(c) || at.Kind == "docker.daemon" {
+	if IsRollback(c) || at.Kind == "docker.daemon" ||
+		readPlan(c).any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
 		return ferr
 	}
@@ -7373,7 +7492,18 @@ func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item) ([]it
 		held = append(held, item{id: "access " + server, ref: resource.Ref{Kind: "server.access", Scope: server, Name: "this server's firewall"}})
 	}
 	for i := range items {
-		if items[i].restore == nil {
+		it := &items[i]
+		if it.ref.Kind == pgreplica.Kind {
+			replica, _ := it.spec.(*resourcev1.PostgresReplica)
+			if replica == nil {
+				replica, _ = it.current.(*resourcev1.PostgresReplica)
+			}
+			if replica != nil {
+				ref := resource.Ref{Kind: serviceKind, Scope: it.ref.Scope, Name: replica.GetService()}
+				held = append(held, item{id: replica.GetDatabaseId(), ref: ref})
+			}
+		}
+		if it.restore == nil {
 			continue
 		}
 		services, err := tx.ListResources(ctx, items[i].ref.Scope, "service")

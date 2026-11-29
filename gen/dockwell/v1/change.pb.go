@@ -3342,9 +3342,11 @@ type ApplyChangeRequest struct {
 	// something as much as root on a server needs it, which is why no API token
 	// can apply one. Call without it first: it checks everything else, then
 	// refuses with the reason needs_step_up.
-	Proof         string `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Proof string `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
+	// Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
+	AcknowledgeStalePostgres string `protobuf:"bytes,4,opt,name=acknowledge_stale_postgres,json=acknowledgeStalePostgres,proto3" json:"acknowledge_stale_postgres,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ApplyChangeRequest) Reset() {
@@ -3394,6 +3396,13 @@ func (x *ApplyChangeRequest) GetFingerprint() string {
 func (x *ApplyChangeRequest) GetProof() string {
 	if x != nil {
 		return x.Proof
+	}
+	return ""
+}
+
+func (x *ApplyChangeRequest) GetAcknowledgeStalePostgres() string {
+	if x != nil {
+		return x.AcknowledgeStalePostgres
 	}
 	return ""
 }
@@ -7592,7 +7601,8 @@ func (x *LocalAccess) GetScope() TokenScope {
 // Plan is what applying a change would do: what changes, where, and for
 // how long.
 type Plan struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	StalePostgresPromotion bool                   `protobuf:"varint,434,opt,name=stale_postgres_promotion,json=stalePostgresPromotion,proto3" json:"stale_postgres_promotion,omitempty"`
 	// A hash of what the plan does, for this change. Applying checks that a
 	// fresh plan still has it. The same edits against the same state have
 	// the same fingerprint, unless they edit a kind that may hold secrets:
@@ -7665,6 +7675,13 @@ func (x *Plan) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Plan.ProtoReflect.Descriptor instead.
 func (*Plan) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *Plan) GetStalePostgresPromotion() bool {
+	if x != nil {
+		return x.StalePostgresPromotion
+	}
+	return false
 }
 
 func (x *Plan) GetFingerprint() string {
@@ -8738,12 +8755,14 @@ func (x *HostAccess) GetWrittenBy() string {
 // ServerPlan is the part of a plan on one server.
 type ServerPlan struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// An offline server's steps wait for its return while promotion proceeds on the standby.
+	WaitForReconnect bool `protobuf:"varint,433,opt,name=wait_for_reconnect,json=waitForReconnect,proto3" json:"wait_for_reconnect,omitempty"`
 	// The server's ID.
 	ServerId string `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	// The server's name, such as "hz-1".
 	ServerName string `protobuf:"bytes,2,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
 	// True when the server isn't connected: its steps are planned from the
-	// state it last had, and the change can't be applied until it reconnects.
+	// state it last had. Applying normally waits until the server reconnects.
 	Offline bool `protobuf:"varint,3,opt,name=offline,proto3" json:"offline,omitempty"`
 	// True when the server was removed from the fleet. It has no steps: what
 	// the change takes off it is only recorded.
@@ -8789,6 +8808,13 @@ func (x *ServerPlan) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ServerPlan.ProtoReflect.Descriptor instead.
 func (*ServerPlan) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *ServerPlan) GetWaitForReconnect() bool {
+	if x != nil {
+		return x.WaitForReconnect
+	}
+	return false
 }
 
 func (x *ServerPlan) GetServerId() string {
@@ -15775,11 +15801,12 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\"l\n" +
 	"\x13ListChangesResponse\x12-\n" +
 	"\achanges\x18\x01 \x03(\v2\x13.dockwell.v1.ChangeR\achanges\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\\\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x9a\x01\n" +
 	"\x12ApplyChangeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x14\n" +
-	"\x05proof\x18\x03 \x01(\tR\x05proof\"{\n" +
+	"\x05proof\x18\x03 \x01(\tR\x05proof\x12<\n" +
+	"\x1aacknowledge_stale_postgres\x18\x04 \x01(\tR\x18acknowledgeStalePostgres\"{\n" +
 	"\x14ConfirmChangeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x126\n" +
@@ -16088,8 +16115,9 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\flocal_access\x18\x04 \x01(\v2\x18.dockwell.v1.LocalAccessR\vlocalAccess\"V\n" +
 	"\vLocalAccess\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12-\n" +
-	"\x05scope\x18\x02 \x01(\x0e2\x17.dockwell.v1.TokenScopeR\x05scope\"\xc0\x04\n" +
-	"\x04Plan\x12 \n" +
+	"\x05scope\x18\x02 \x01(\x0e2\x17.dockwell.v1.TokenScopeR\x05scope\"\xfb\x04\n" +
+	"\x04Plan\x129\n" +
+	"\x18stale_postgres_promotion\x18\xb2\x03 \x01(\bR\x16stalePostgresPromotion\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\tR\vfingerprint\x122\n" +
 	"\asummary\x18\x02 \x01(\v2\x18.dockwell.v1.PlanSummaryR\asummary\x12:\n" +
 	"\tresources\x18\x03 \x03(\v2\x1c.dockwell.v1.PlannedResourceR\tresources\x121\n" +
@@ -16194,9 +16222,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\aheld_in\x18\x0e \x01(\tR\x06heldIn\x12\x17\n" +
 	"\aheld_by\x18\x0f \x01(\tR\x06heldBy\x12\x1d\n" +
 	"\n" +
-	"written_by\x18\x10 \x01(\tR\twrittenBy\"\xa2\x02\n" +
+	"written_by\x18\x10 \x01(\tR\twrittenBy\"\xd1\x02\n" +
 	"\n" +
-	"ServerPlan\x12\x1b\n" +
+	"ServerPlan\x12-\n" +
+	"\x12wait_for_reconnect\x18\xb1\x03 \x01(\bR\x10waitForReconnect\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
 	"serverName\x12\x18\n" +

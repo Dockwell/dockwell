@@ -1845,11 +1845,17 @@ msgstr "打开域名"
 msgid "Open the change"
 msgstr "打开变更"
 
+msgid "Open the database"
+msgstr "打开数据库"
+
 msgid "Open the server"
 msgstr "打开服务器"
 
 msgid "Open the site"
 msgstr "打开网站"
+
+msgid "Remove the replica"
+msgstr "移除该副本"
 
 msgid "Restart command copied"
 msgstr "已复制重启命令"
@@ -2659,6 +2665,9 @@ msgstr "证书即将过期"
 msgid "A change fails"
 msgstr "变更失败"
 
+msgid "A database replica stops or lags"
+msgstr "数据库副本停止或延迟"
+
 msgid "A disk fills up"
 msgstr "磁盘将满"
 
@@ -2759,6 +2768,9 @@ msgstr "在此时间内到期"
 msgid "When memory in use is over"
 msgstr "内存使用超过"
 
+msgid "When replay lag exceeds"
+msgstr "当重放延迟超过"
+
 msgid "Which updates"
 msgstr "哪些更新"
 
@@ -2776,6 +2788,9 @@ msgstr "{h} 小时 {m} 分钟"
 
 msgid "{m} min"
 msgstr "{m} 分钟"
+
+msgid "{s} s"
+msgstr "{s} 秒"
 
 msgid "Watch"
 msgstr "监测"
@@ -2935,6 +2950,9 @@ msgstr "证书续期失败"
 
 msgid "Change failed"
 msgstr "变更失败"
+
+msgid "Database replica unhealthy"
+msgstr "数据库副本异常"
 
 msgid "Disk full"
 msgstr "磁盘已满"
@@ -5068,6 +5086,16 @@ msgstr "打开数据库"
 msgid "Pick a secret"
 msgstr "选择一个密钥"
 
+msgid "Primary"
+msgstr "主库"
+
+msgid "Reads from"
+msgstr "读取来源"
+
+#. placeholder {0}: r.serverName
+msgid "Replica on {0}"
+msgstr "{0} 上的副本"
+
 msgid "Set a password"
 msgstr "设置密码"
 
@@ -5079,6 +5107,9 @@ msgstr "可登录"
 
 msgid "Signs in as"
 msgstr "登录身份"
+
+msgid "This connection is read-only"
+msgstr "此连接为只读"
 
 msgid "Use a new database"
 msgstr "使用新数据库"
@@ -16370,6 +16401,9 @@ msgstr "ClickHouse 会就地升级。升级到新的主版本前需要先备份�
 msgid "Connection string"
 msgstr "连接字符串"
 
+msgid "Connection target"
+msgstr "连接目标"
+
 msgid "Copies of its data can contain the password."
 msgstr "其数据副本可能包含此密码。"
 
@@ -16460,6 +16494,9 @@ msgstr "正在进行一次备份"
 msgid "Open users"
 msgstr "查看用户"
 
+msgid "Private network, read-only"
+msgstr "专用网络，只读"
+
 msgid "Reads served from memory"
 msgstr "从内存读取的比例"
 
@@ -16540,6 +16577,76 @@ msgstr "{servers}，并加密存放在 {destination}"
 
 msgid "{servers}, unencrypted"
 msgstr "{servers}，未加密"
+
+msgid "Add a replica"
+msgstr "添加副本"
+
+msgid "Broken"
+msgstr "故障"
+
+msgid "Catching up"
+msgstr "正在追赶"
+
+msgid "Check the server and private network. If streaming cannot resume, remove and add the replica again."
+msgstr "检查服务器和私有网络。如果流式复制无法恢复，请移除副本后重新添加。"
+
+msgid "Fencing pending"
+msgstr "等待隔离"
+
+#. placeholder {0}: row.receivedLsn
+msgid "Last WAL received: {0}"
+msgstr "最后收到的 WAL 位置：{0}"
+
+#. placeholder {0}: formatDateTime(new Date(Number(row.replayUnix) * 1000), i18n.locale)
+msgid "Last replayed write: {0}"
+msgstr "最后重放的写入：{0}"
+
+#. placeholder {0}: label(row)
+msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
+msgstr "{0} 上的旧主库尚未隔离。请重新连接其代理并检查 Docker。"
+
+msgid "PostgreSQL replicas"
+msgstr "PostgreSQL 副本"
+
+msgid "Private network is off"
+msgstr "私有网络未启用"
+
+msgid "Promote replica"
+msgstr "提升副本"
+
+msgid "Promotion becomes available once the standby can replay WAL."
+msgstr "备用库能够重放 WAL 后即可提升。"
+
+msgid "Remove replica"
+msgstr "移除副本"
+
+msgid "Replay lag"
+msgstr "重放延迟"
+
+msgid "Replica server"
+msgstr "副本服务器"
+
+msgid "Replicas could not be read"
+msgstr "无法读取副本状态"
+
+msgid "Replicas follow the primary. Keep backups to recover earlier data."
+msgstr "副本随主库更新。保留备份可恢复较早的数据。"
+
+msgid "Retired primary"
+msgstr "已退役的主库"
+
+msgid "Streaming"
+msgstr "正在流式复制"
+
+msgid "The slot lost required WAL. Remove the replica and add it again."
+msgstr "复制槽缺少所需的 WAL。请移除副本后重新添加。"
+
+msgid "Turn on the private network on Servers so replicas can receive WAL."
+msgstr "请在“服务器”页面启用私有网络，以便副本接收 WAL。"
+
+#. placeholder {0}: String(row.lagSeconds)
+msgid "{0} s"
+msgstr "{0} 秒"
 
 msgid "Create a database to import into"
 msgstr "请先创建一个用于导入的数据库"
@@ -26659,6 +26766,9 @@ msgstr "固定了 SSH 主机密钥"
 
 msgid "Pinned the SSH host key for {name}"
 msgstr "固定了 {name} 的 SSH 主机密钥"
+
+msgid "Planned a PostgreSQL replica change"
+msgstr "已规划 PostgreSQL 副本变更"
 
 msgid "Planned a change"
 msgstr "规划了一项变更"

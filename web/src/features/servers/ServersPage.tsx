@@ -442,8 +442,9 @@ function WideServers({
     if (!reveal) return;
     const inspector = box.querySelector<HTMLElement>(".servers-inspector");
     const main = box.querySelector<HTMLElement>(".servers-main");
-    // Beside the table it's in view already; below it, as on a narrow screen, it isn't.
-    if (inspector && main && inspector.offsetTop > main.offsetTop + 8) {
+    // A sticky inspector's vertical offset changes as the page scrolls.
+    // When the flex layout wraps, both panels start at the same horizontal position.
+    if (inspector && main && Math.abs(inspector.getBoundingClientRect().left - main.getBoundingClientRect().left) < 1) {
       inspector.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     }
   });

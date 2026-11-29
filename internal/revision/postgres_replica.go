@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package revision
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// ManagePostgresReplicas configures the control-plane orchestration of operations
+// that need both a primary and a standby agent.
+func (e *Engine) ManagePostgresReplicas(run func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error), check func(context.Context, string, *spec.PostgresReplica) error) {
+	e.postgresReplica, e.checkPostgresPromotion = run, check
+}
+
+// PostgresFenceWith gates deferred app restarts on the durable fence receipt.
+func (e *Engine) PostgresFenceWith(ready func(context.Context, *spec.PostgresReplica) bool) {
+	e.postgresFenceReady = ready
+}
+
+// Check again while the primary and standby resources are held, before the
+// new revision records a demotion that cannot be reversed.
+func (e *Engine) preflightPostgresPromotion(ctx context.Context, plan *Plan, items []item) error {
+	if e.checkPostgresPromotion == nil || !plan.HasPostgresPromotion() {
+		return nil
+	}
+	for i := range items {
+		it := &items[i]
+		if p, ok := it.spec.(*spec.PostgresReplica); ok && p.GetPromoted() {
+			if err := e.checkPostgresPromotion(ctx, it.ref.Scope, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func replicaStep(it *item, server string) (resource.Step, bool) {
+	was, _ := it.currentOn(server).(*spec.PostgresReplica)
+	if remove := it.replicaRemoval(); remove != nil && server == remove.GetPrimaryServer() {
+		was = remove
+	}
+	next, _ := it.desiredOn(server).(*spec.PostgresReplica)
+	step := resource.Step{Ref: it.ref, Changes: resource.Diff(was, next)}
+	switch {
+	case it.unfinished[server] != nil:
+		return *it.unfinished[server], true
+	case was == nil && next != nil:
+		step.Action = resource.ActionCreate
+	case was != nil && next == nil:
+		step.Action, step.Destroys = resource.ActionDelete, true
+	case len(step.Changes) != 0:
+		step.Action = resource.ActionUpdate
+		step.Destroys = next.GetPromoted() && next.GetPrimaryAway()
+	default:
+		return resource.Step{}, false
+	}
+	return step, true
+}
+
+func (it item) replicaRemoval() *spec.PostgresReplica {
+	was, ok := it.current.(*spec.PostgresReplica)
+	if ok && it.spec == nil && !was.GetPromoted() {
+		return was
+	}
+	return nil
+}
+
+func (e *Engine) previousReplica(ctx context.Context, tx *store.Tx, it *item, number int) error {
+	if number == 0 {
+		it.current = nil
+		return nil
+	}
+	old, err := tx.GetRevision(ctx, it.id, number)
+	if err != nil {
+		return err
+	}
+	plain, err := e.open(ctx, tx, store.InRevision(it.id, string(it.ref.Kind), number), old.Spec)
+	if err != nil {
+		return err
+	}
+	it.current, err = e.kinds.Decode(it.ref.Kind, plain)
+	return err
+}
+
+func (e *Engine) takeReplicaStep(ctx context.Context, it *item, server string) (string, error) {
+	if e.postgresReplica == nil {
+		return "", errors.New("this control plane cannot manage PostgreSQL replicas. Check the fleet mesh setup")
+	}
+	was, _ := it.currentOn(server).(*spec.PostgresReplica)
+	if remove := it.replicaRemoval(); remove != nil && server == remove.GetPrimaryServer() {
+		was = remove
+	}
+	next, _ := it.desiredOn(server).(*spec.PostgresReplica)
+	return e.postgresReplica(ctx, it.ref.Scope, was, next)
+}
+
+// HasPostgresPromotion reports whether apply requires a fingerprint-bound passkey.
+func (p *Plan) HasPostgresPromotion() bool {
+	for i := range p.Resources {
+		if p.Resources[i].PromotesPostgres {
+			return true
+		}
+	}
+	return false
+}
+
+// HasStalePostgresPromotion reports whether apply also needs typed confirmation.
+func (p *Plan) HasStalePostgresPromotion() bool {
+	return slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool { return r.StalePostgresPromotion })
+}
+
+func promotionOrder(it *item, server string) int {
+	if it == nil {
+		return 2
+	}
+	if p, ok := it.desiredOn(server).(*spec.PostgresReplica); ok && p.GetPromoted() {
+		return 0
+	}
+	return 1
+}
+
+// An offline promotion leaves the old container in place for its reconnect
+// fence. The old volume is never an item in the change.
+func markReplicaRetired(items []item) {
+	for i := range items {
+		next, ok := items[i].spec.(*spec.PostgresReplica)
+		if !ok || !next.GetPromoted() {
+			continue
+		}
+		for j := range items {
+			it := &items[j]
+			if it.ref.Scope != items[i].ref.Scope {
+				continue
+			}
+			if next.GetPrimaryAway() && it.ref.Kind == serviceKind {
+				if it.id == next.GetDatabaseId() {
+					it.replicaRetired = next.GetPrimaryServer()
+				} else if slices.Contains(it.servers, next.GetPrimaryServer()) {
+					it.replicaDeferred = next.GetPrimaryServer()
+					it.replicaFence = next
+				}
+			}
+			for _, account := range next.GetAccounts() {
+				if it.ref.Name != account.GetName() || !slices.Contains(it.servers, next.GetServer()) {
+					continue
+				}
+				if it.ref.Kind == "database.user" && account.GetUser() != nil || it.ref.Kind == "database.logical" && account.GetDatabase() != nil {
+					it.replicaRetired, it.replicaCarried = next.GetPrimaryServer(), true
+				}
+			}
+		}
+	}
+}

@@ -46,12 +46,26 @@ func Commands(env *Env, methods []*Method, nouns []Noun, kinds []*Kind) ([]*cobr
 		parents[n.Name], opts[n.Name] = cmd, o
 		out = append(out, cmd)
 	}
+	var replicas *cobra.Command
+	if databases := parents["databases"]; databases != nil {
+		replicas = &cobra.Command{Use: "replicas", Short: "Plan and inspect PostgreSQL replicas"}
+		databases.AddCommand(replicas)
+	}
+	replicaCommands := 0
 	for _, m := range methods {
 		parent, ok := parents[m.Noun]
 		if !ok {
 			return nil, fmt.Errorf("%s has no noun %s; run make generate", m.Name, m.Noun)
 		}
-		cmd, err := methodCommand(env, m, opts[m.Noun])
+		method := m
+		if verb, ok := strings.CutPrefix(m.Verb, "replica-"); m.Noun == "databases" && ok {
+			parent = replicas
+			replicaCommands++
+			leaf := *m
+			leaf.Verb = verb
+			method = &leaf
+		}
+		cmd, err := methodCommand(env, method, opts[m.Noun])
 		if err != nil {
 			return nil, err
 		}
@@ -68,25 +82,35 @@ func Commands(env *Env, methods []*Method, nouns []Noun, kinds []*Kind) ([]*cobr
 			out = append(out, cmd)
 		}
 	}
+	if databases := parents["databases"]; replicaCommands > 0 {
+		updateNounCount(databases, 1-replicaCommands)
+	}
 	if dockerCmd, ok := parents["docker"]; ok {
 		dockerCmd.AddCommand(dockerCleanupCommand(env, opts["docker"]))
-		oldShort := dockerCmd.Short
-		dockerCmd.Short = bumpNounShort(oldShort)
-		dockerCmd.Long = strings.Replace(dockerCmd.Long, oldShort, dockerCmd.Short, 1)
+		updateNounCount(dockerCmd, 1)
 	}
 	return out, nil
 }
 
-func bumpNounShort(short string) string {
+func updateNounCount(cmd *cobra.Command, delta int) {
+	old := cmd.Short
+	cmd.Short = nounCount(old, delta)
+	cmd.Long = strings.Replace(cmd.Long, old, cmd.Short, 1)
+}
+
+func nounCount(short string, delta int) string {
 	const prefix = ", and "
 	const suffix = " more"
 	if i := strings.LastIndex(short, prefix); i >= 0 && strings.HasSuffix(short, suffix) {
 		num := short[i+len(prefix) : len(short)-len(suffix)]
 		if n, err := strconv.Atoi(num); err == nil {
-			return short[:i+len(prefix)] + strconv.Itoa(n+1) + suffix
+			return short[:i+len(prefix)] + strconv.Itoa(n+delta) + suffix
 		}
 	}
-	return short + ", and 1 more"
+	if delta > 0 {
+		return short + ", and " + strconv.Itoa(delta) + " more"
+	}
+	return short
 }
 
 // commandNames replaces the name of each method in a message, such as
@@ -98,7 +122,11 @@ func commandNames(methods []*Method) *strings.Replacer {
 	var pairs []string
 	for _, m := range sorted {
 		name := m.Name[strings.LastIndex(m.Name, ".")+1:]
-		pairs = append(pairs, name, "dockwell "+m.Noun+" "+m.Verb)
+		verb := m.Verb
+		if leaf, ok := strings.CutPrefix(verb, "replica-"); m.Noun == "databases" && ok {
+			verb = "replicas " + leaf
+		}
+		pairs = append(pairs, name, "dockwell "+m.Noun+" "+verb)
 	}
 	return strings.NewReplacer(pairs...)
 }
@@ -309,6 +337,9 @@ var proposers = map[string]bool{
 	"dockwell.v1.ImportService.PlanStopPanel":               true,
 	"dockwell.v1.ImportService.PlanPanelDomains":            true,
 	"dockwell.v1.ImportService.PlanStartPanel":              true,
+	"dockwell.v1.DatabaseService.AddDatabaseReplica":        true,
+	"dockwell.v1.DatabaseService.PromoteDatabaseReplica":    true,
+	"dockwell.v1.DatabaseService.RemoveDatabaseReplica":     true,
 	"dockwell.v1.DatabaseService.CreateDatabaseUser":        true,
 	"dockwell.v1.DatabaseService.CreateLogicalDatabase":     true,
 	"dockwell.v1.DatabaseService.DeleteLogicalDatabase":     true,

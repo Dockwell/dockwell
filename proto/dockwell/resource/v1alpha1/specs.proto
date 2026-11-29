@@ -25,6 +25,8 @@ extend google.protobuf.FieldOptions {
 // service's app. Docker fills in from the image what a container leaves
 // out, such as its command or working directory, and that isn't drift.
 message Container {
+  // A promoted PostgreSQL instance keeps the standby's address on its private bridge.
+  string postgres_primary_address = 432;
   // The image to run, such as "ghcr.io/acme/web:1.4.2".
   string image = 1;
   // Overrides the image's command when set.
@@ -2034,6 +2036,8 @@ message ComposeTemplateGit {
 message Spec {
   // The kind's spec.
   oneof kind {
+    // Stored via the replica planner. The replication password is sensitive.
+    PostgresReplica postgres_replica = 430;
     DockerDaemon docker_daemon = 400;
     ComposeTemplate compose_template = 401;
     // A project, kind "project".
@@ -2617,6 +2621,8 @@ message AlertRule {
     // or its DNS record, or its tunnel runs on more than its server now. One alert
     // per tunnel and zone (ADR 0104).
     CONDITION_DOMAIN_UNPUBLISHED = 50;
+    // A PostgreSQL standby stopped streaming or its replay exceeds threshold seconds.
+    CONDITION_DATABASE_REPLICA = 60;
   }
   // How much it matters, which a message says and a channel can choose by.
   enum Severity {
@@ -2821,6 +2827,8 @@ message ServerHost {
 // such as "db", and runs on no server: the control plane holds it. See
 // docs/adr/0084-what-an-app-needs-met-by-a-new-service-one-you-run-or-a-connection.md.
 message Link {
+  // A PostgreSQL standby in the same environment is the read endpoint.
+  string replica_server = 431;
   // What people call the need, such as "Database".
   string label = 1;
   // The service that meets it, by name, in this environment.
@@ -3105,4 +3113,36 @@ message FleetMeshRetired {
   uint64 generation = 3;
   repeated string wait_for = 4;
   string server_name = 5;
+}
+
+// PostgresReplica records one physical PostgreSQL standby's desired state.
+message PostgresReplica {
+  string database_id = 1;
+  string service = 2;
+  string primary_server = 3;
+  string primary_container = 4;
+  string primary_address = 5;
+  string server = 6;
+  string image = 7;
+  uint32 major = 8;
+  uint32 port = 9;
+  string slot = 10;
+  string password = 11 [(sensitive) = true];
+  string first_user = 12;
+  bool promoted = 13;
+  // The old primary's exact Engine volume survives a container replacement.
+  string primary_volume = 14;
+  bool primary_away = 15;
+  repeated PostgresReplicaAccount accounts = 16;
+  uint32 wal_limit_mib = 17;
+  bool stale_confirm = 18;
+}
+
+// PostgresReplicaAccount is a management record for an account already in the copied WAL.
+message PostgresReplicaAccount {
+  string name = 1;
+  oneof kind {
+    DatabaseUser user = 2;
+    LogicalDatabase database = 3;
+  }
 }

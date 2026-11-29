@@ -171,6 +171,7 @@ func DockwellAt(ctx context.Context) (time.Time, bool) {
 // what a plan of one needs, with what to use instead. A catalog source's read its
 // commit, and say in the plan what it holds and leaves out (ADR 0055).
 var ownMethods = map[string]string{
+	"database.replica":         "change PostgreSQL replicas through the database replica methods",
 	"fleet.mesh":               "configure the fleet private network through PlanServerMesh",
 	string(catalogsource.Kind): "a catalog source changes through dockwell catalog set-source and dockwell catalog remove-source, which read its commit and say in the plan what it holds. Use those",
 	string(gitdeploykey.Kind):  "an SSH deploy key changes through dockwell git-keys, which generates keys, checks host keys and checks what uses it. Use those",
@@ -583,6 +584,13 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		return nil, err
 	}
 	fp := req.Msg.GetFingerprint()
+	promotes := r.State == store.ChangePlanned && r.Plan.HasPostgresPromotion()
+	if promotes && (p.Token != nil || p.Session.ID == "") {
+		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in with a passkey to promote the PostgreSQL replica"), authapi.ReasonNeedsSession)
+	}
+	if promotes && r.Plan.HasStalePostgresPromotion() && !strings.EqualFold(strings.TrimSpace(req.Msg.GetAcknowledgeStalePostgres()), r.Fingerprint[:min(8, len(r.Fingerprint))]) {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("type the plan's confirmation code to accept the risk of promoting a stale PostgreSQL standby"), "needs_confirmation")
+	}
 	pushPermission := r.State == store.ChangePlanned && r.Plan.ChangesRegistryPushPermission()
 	if pushPermission && (p.Token != nil || p.Session.ID == "") {
 		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in to change a registry login's push permission"), authapi.ReasonNeedsSession)
@@ -619,6 +627,9 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 			"plan_changed")
 	case pushPermission && fp == "":
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("review the registry permission change, then apply it with its plan fingerprint"), "needs_confirmation")
+	case promotes && fp == "":
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			errors.New("review the PostgreSQL promotion, then apply it with its plan fingerprint"), "needs_confirmation")
 	case r.State == store.ChangePlanned && (r.Plan.HasDockerImageAction() || r.Plan.HasDockerLifecycle()) && fp == "":
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			errors.New("review the Docker action, then apply it with its plan fingerprint"), "needs_confirmation")
@@ -660,7 +671,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_HOST_TOOLBOX, target)
 		}
 		giveBack = back
-	case r.State == store.ChangePlanned && (pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
+	case r.State == store.ChangePlanned && (promotes || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
 		target := r.ID + ":" + r.Fingerprint
 		if req.Msg.GetProof() == "" {
 			h.auth.AskedForStepUp(p, auth.StepUpApproveChange, target, func() { h.noteUnconfirmed(r.ID, who) })
@@ -2031,6 +2042,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	if p == nil {
 		return out
 	}
+	out.StalePostgresPromotion = p.HasStalePostgresPromotion()
 	if rm := p.Removes; rm != nil {
 		out.Removes = &dockwellv1.ServerRemoval{ServerId: rm.Server, ServerName: rm.Name, Compromised: rm.Compromised}
 	}
@@ -2065,7 +2077,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	for i := range p.Servers {
 		s := &p.Servers[i]
 		sp := &dockwellv1.ServerPlan{
-			ServerId: s.Server, ServerName: s.Name, Offline: s.Offline, Removed: s.Removed, Downtime: resourcepb.Duration(s.Downtime),
+			ServerId: s.Server, ServerName: s.Name, Offline: s.Offline, WaitForReconnect: s.WaitForReconnect, Removed: s.Removed, Downtime: resourcepb.Duration(s.Downtime),
 			UntilHealthy: resourcepb.Duration(s.UntilHealthy),
 		}
 		for j := range s.Steps {

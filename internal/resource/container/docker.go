@@ -989,6 +989,8 @@ func exposedPorts(key string) []string {
 	return out
 }
 
+const labelPostgresPrimaryAddress = docker.OwnPrefix + "postgres.primary_address"
+
 // Project reads a container as Docker reports it back into a spec, at t,
 // leaving out what Docker took from its image: an image's environment,
 // labels, command and the rest, unless the spec set them too, as LabelSet
@@ -1183,6 +1185,12 @@ func Project(c *docker.Container, img *docker.Config, t Target) *resourcev1.Cont
 	projectNetworks(c, t, out)
 	readWords(c, out)
 	readMakeOwners(c, out)
+	if ip := c.Config.Labels[labelPostgresPrimaryAddress]; ip != "" {
+		if ep := c.NetworkSettings.Networks[c.Config.Labels[docker.LabelMeshDefault]]; ep != nil && ep.IPAMConfig != nil && ep.IPAMConfig.IPv4Address == ip {
+			out.PostgresPrimaryAddress = ip
+		}
+	}
+
 	return out
 }
 

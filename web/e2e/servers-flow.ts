@@ -31,9 +31,27 @@ export async function serversFlow(page: Page, { origin, step }: Pick<FlowRun, "o
       el.scrollTop = el.scrollHeight;
     });
     await row.scrollIntoViewIfNeeded();
-    const before = await scrolled(page);
-    if (before < 40) throw new Error(`at ${height} px the page scrolls ${before} px, so this measures nothing`);
+    await settled(page);
+    // Playwright can scroll the row again while making it clickable. Measure
+    // where the page is when the click reaches it, before the inspector opens.
+    await page.evaluate(() => {
+      document.addEventListener(
+        "click",
+        () => {
+          document.documentElement.dataset["serverScrollAtClick"] = String(document.scrollingElement?.scrollTop);
+        },
+        { capture: true, once: true },
+      );
+    });
     await row.click();
+    const before = await page.evaluate(() => {
+      const value = Number(document.documentElement.dataset["serverScrollAtClick"]);
+      delete document.documentElement.dataset["serverScrollAtClick"];
+      return value;
+    });
+    if (!Number.isFinite(before) || before < 40) {
+      throw new Error(`at ${height} px the server click was measured at ${before} px, so it was not far enough down`);
+    }
     const inspector = page.getByRole("complementary");
     await inspector.waitFor();
     await settled(page);

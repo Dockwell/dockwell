@@ -59,6 +59,7 @@
   "control_backup.set_passphrase",
   "control_backup.show_passphrase",
   "control_backup.taken",
+  "database_replica.plan",
   "dns_provider.check",
   "file.access",
   "file.access_failed",

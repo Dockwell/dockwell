@@ -87,6 +87,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 	}
 	var name string
 	var edits []Edit
+	var replicaNotes []Note
 	var meshNote *Note
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		srv, err := tx.GetServer(ctx, r.Server)
@@ -117,6 +118,12 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 				return err
 			}
 			edits = append(edits, removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised))
+			if replica, ok := it.current.(*resourcev1.PostgresReplica); ok && !replica.GetPromoted() {
+				replicaNotes = append(replicaNotes, Note{
+					Reason: "postgres_replica_revoke", Ref: ref,
+					Message: "Drop the PostgreSQL replica's WAL slot on its primary. Repoint any app links that still read from the replica",
+				})
+			}
 		}
 		org, err := tx.Organization(ctx)
 		if errors.Is(err, store.ErrNotFound) {
@@ -172,7 +179,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 			summary += ", which may be compromised"
 		}
 	}
-	notes := slices.Clone(r.Notes)
+	notes := slices.Concat(r.Notes, replicaNotes)
 	if meshNote != nil {
 		notes = append(notes, *meshNote)
 	}
@@ -198,6 +205,10 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 func removalEdit(it item, server, apps, moveTo string, compromised bool) Edit {
 	left := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return s == server })
 	edit := Edit{Ref: it.ref, Spec: it.current, Servers: left, Forget: true}
+	if _, replica := it.current.(*resourcev1.PostgresReplica); replica {
+		edit.Spec = nil
+		return edit
+	}
 	if it.level == resource.LevelServer {
 		edit.Spec, edit.Servers = nil, nil
 		return edit

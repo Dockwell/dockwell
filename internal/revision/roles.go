@@ -203,6 +203,9 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 		// person's admin is always the install's, so for them the two are one.
 		wide := place.Holds(caller.Grants, place.Install)
 		needs, why := store.RoleDeveloper, ""
+		if it.ref.Kind == "database.replica" {
+			needs, why = store.RoleAdmin, "changing PostgreSQL replicas requires an admin"
+		}
 		if a != planning && at.Protected {
 			needs, why = store.RoleAdmin, "it changes "+it.ref.Name+" in a protected environment"
 		}

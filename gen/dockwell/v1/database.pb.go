@@ -1257,6 +1257,9 @@ type ConnectDatabaseRequest struct {
 	// For ClickHouse, connect with a database-scoped user created for the app, or
 	// a managed user named in user. Unset keeps the administrator connection.
 	DedicatedUser bool `protobuf:"varint,13,opt,name=dedicated_user,json=dedicatedUser,proto3" json:"dedicated_user,omitempty"`
+	// The server that holds a read-only PostgreSQL standby in the app's environment.
+	// Unset connects to the primary.
+	ReplicaServer string `protobuf:"bytes,430,opt,name=replica_server,json=replicaServer,proto3" json:"replica_server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1380,6 +1383,13 @@ func (x *ConnectDatabaseRequest) GetDedicatedUser() bool {
 		return x.DedicatedUser
 	}
 	return false
+}
+
+func (x *ConnectDatabaseRequest) GetReplicaServer() string {
+	if x != nil {
+		return x.ReplicaServer
+	}
+	return ""
 }
 
 // ConnectDatabaseResponse carries the planned change.
@@ -2853,6 +2863,647 @@ func (*CancelDatabaseImportResponse) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{32}
 }
 
+// DatabaseReplica is a PostgreSQL standby and the latest reading from its agent.
+type DatabaseReplica struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ServerId        string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ServerName      string                 `protobuf:"bytes,2,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	State           string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	LagBytes        *int64                 `protobuf:"varint,4,opt,name=lag_bytes,json=lagBytes,proto3,oneof" json:"lag_bytes,omitempty"`
+	LagSeconds      *int64                 `protobuf:"varint,5,opt,name=lag_seconds,json=lagSeconds,proto3,oneof" json:"lag_seconds,omitempty"`
+	Host            string                 `protobuf:"bytes,6,opt,name=host,proto3" json:"host,omitempty"`
+	Port            uint32                 `protobuf:"varint,7,opt,name=port,proto3" json:"port,omitempty"`
+	PrimaryServerId string                 `protobuf:"bytes,8,opt,name=primary_server_id,json=primaryServerId,proto3" json:"primary_server_id,omitempty"`
+	EnvironmentId   string                 `protobuf:"bytes,9,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	// A standby is ready to review for promotion, including when the primary is away.
+	CanPromote       bool   `protobuf:"varint,10,opt,name=can_promote,json=canPromote,proto3" json:"can_promote,omitempty"`
+	ReceivedLsn      string `protobuf:"bytes,11,opt,name=received_lsn,json=receivedLsn,proto3" json:"received_lsn,omitempty"`
+	ReplayUnix       int64  `protobuf:"varint,12,opt,name=replay_unix,json=replayUnix,proto3" json:"replay_unix,omitempty"`
+	RetainedWalBytes *int64 `protobuf:"varint,13,opt,name=retained_wal_bytes,json=retainedWalBytes,proto3,oneof" json:"retained_wal_bytes,omitempty"`
+	SafeWalBytes     *int64 `protobuf:"varint,14,opt,name=safe_wal_bytes,json=safeWalBytes,proto3,oneof" json:"safe_wal_bytes,omitempty"`
+	WalStatus        string `protobuf:"bytes,15,opt,name=wal_status,json=walStatus,proto3" json:"wal_status,omitempty"`
+	// Identifies a placement across successive promotions between the same servers.
+	PlacementId   string `protobuf:"bytes,16,opt,name=placement_id,json=placementId,proto3" json:"placement_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DatabaseReplica) Reset() {
+	*x = DatabaseReplica{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DatabaseReplica) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DatabaseReplica) ProtoMessage() {}
+
+func (x *DatabaseReplica) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DatabaseReplica.ProtoReflect.Descriptor instead.
+func (*DatabaseReplica) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *DatabaseReplica) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetServerName() string {
+	if x != nil {
+		return x.ServerName
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetLagBytes() int64 {
+	if x != nil && x.LagBytes != nil {
+		return *x.LagBytes
+	}
+	return 0
+}
+
+func (x *DatabaseReplica) GetLagSeconds() int64 {
+	if x != nil && x.LagSeconds != nil {
+		return *x.LagSeconds
+	}
+	return 0
+}
+
+func (x *DatabaseReplica) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *DatabaseReplica) GetPrimaryServerId() string {
+	if x != nil {
+		return x.PrimaryServerId
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetCanPromote() bool {
+	if x != nil {
+		return x.CanPromote
+	}
+	return false
+}
+
+func (x *DatabaseReplica) GetReceivedLsn() string {
+	if x != nil {
+		return x.ReceivedLsn
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetReplayUnix() int64 {
+	if x != nil {
+		return x.ReplayUnix
+	}
+	return 0
+}
+
+func (x *DatabaseReplica) GetRetainedWalBytes() int64 {
+	if x != nil && x.RetainedWalBytes != nil {
+		return *x.RetainedWalBytes
+	}
+	return 0
+}
+
+func (x *DatabaseReplica) GetSafeWalBytes() int64 {
+	if x != nil && x.SafeWalBytes != nil {
+		return *x.SafeWalBytes
+	}
+	return 0
+}
+
+func (x *DatabaseReplica) GetWalStatus() string {
+	if x != nil {
+		return x.WalStatus
+	}
+	return ""
+}
+
+func (x *DatabaseReplica) GetPlacementId() string {
+	if x != nil {
+		return x.PlacementId
+	}
+	return ""
+}
+
+// AddDatabaseReplicaRequest selects the server to seed with the primary's data.
+type AddDatabaseReplicaRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Server      string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	Project     string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
+	Environment string                 `protobuf:"bytes,4,opt,name=environment,proto3" json:"environment,omitempty"`
+	// PostgreSQL major to use. Unset uses the primary's pinned image.
+	Major         uint32 `protobuf:"varint,5,opt,name=major,proto3" json:"major,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddDatabaseReplicaRequest) Reset() {
+	*x = AddDatabaseReplicaRequest{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddDatabaseReplicaRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddDatabaseReplicaRequest) ProtoMessage() {}
+
+func (x *AddDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddDatabaseReplicaRequest.ProtoReflect.Descriptor instead.
+func (*AddDatabaseReplicaRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *AddDatabaseReplicaRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AddDatabaseReplicaRequest) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
+}
+
+func (x *AddDatabaseReplicaRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *AddDatabaseReplicaRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *AddDatabaseReplicaRequest) GetMajor() uint32 {
+	if x != nil {
+		return x.Major
+	}
+	return 0
+}
+
+// AddDatabaseReplicaResponse returns the reviewed standby creation plan.
+type AddDatabaseReplicaResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddDatabaseReplicaResponse) Reset() {
+	*x = AddDatabaseReplicaResponse{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddDatabaseReplicaResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddDatabaseReplicaResponse) ProtoMessage() {}
+
+func (x *AddDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddDatabaseReplicaResponse.ProtoReflect.Descriptor instead.
+func (*AddDatabaseReplicaResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *AddDatabaseReplicaResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+// ListDatabaseReplicasRequest names the database whose standbys are read.
+type ListDatabaseReplicasRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Project       string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	Environment   string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDatabaseReplicasRequest) Reset() {
+	*x = ListDatabaseReplicasRequest{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDatabaseReplicasRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDatabaseReplicasRequest) ProtoMessage() {}
+
+func (x *ListDatabaseReplicasRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDatabaseReplicasRequest.ProtoReflect.Descriptor instead.
+func (*ListDatabaseReplicasRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *ListDatabaseReplicasRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ListDatabaseReplicasRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *ListDatabaseReplicasRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// ListDatabaseReplicasResponse gives current standbys and eligible servers.
+type ListDatabaseReplicasResponse struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Replicas []*DatabaseReplica     `protobuf:"bytes,1,rep,name=replicas,proto3" json:"replicas,omitempty"`
+	// Same-environment servers reachable over the mesh, without a standby yet.
+	Candidates    []*DatabaseReplica `protobuf:"bytes,2,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	MeshEnabled   bool               `protobuf:"varint,3,opt,name=mesh_enabled,json=meshEnabled,proto3" json:"mesh_enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDatabaseReplicasResponse) Reset() {
+	*x = ListDatabaseReplicasResponse{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDatabaseReplicasResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDatabaseReplicasResponse) ProtoMessage() {}
+
+func (x *ListDatabaseReplicasResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDatabaseReplicasResponse.ProtoReflect.Descriptor instead.
+func (*ListDatabaseReplicasResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ListDatabaseReplicasResponse) GetReplicas() []*DatabaseReplica {
+	if x != nil {
+		return x.Replicas
+	}
+	return nil
+}
+
+func (x *ListDatabaseReplicasResponse) GetCandidates() []*DatabaseReplica {
+	if x != nil {
+		return x.Candidates
+	}
+	return nil
+}
+
+func (x *ListDatabaseReplicasResponse) GetMeshEnabled() bool {
+	if x != nil {
+		return x.MeshEnabled
+	}
+	return false
+}
+
+// PromoteDatabaseReplicaRequest selects a standby to make writable.
+type PromoteDatabaseReplicaRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Server        string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	Project       string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
+	Environment   string                 `protobuf:"bytes,4,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PromoteDatabaseReplicaRequest) Reset() {
+	*x = PromoteDatabaseReplicaRequest{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PromoteDatabaseReplicaRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PromoteDatabaseReplicaRequest) ProtoMessage() {}
+
+func (x *PromoteDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PromoteDatabaseReplicaRequest.ProtoReflect.Descriptor instead.
+func (*PromoteDatabaseReplicaRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *PromoteDatabaseReplicaRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PromoteDatabaseReplicaRequest) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
+}
+
+func (x *PromoteDatabaseReplicaRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *PromoteDatabaseReplicaRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// PromoteDatabaseReplicaResponse returns the plan that requires a passkey to apply.
+type PromoteDatabaseReplicaResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PromoteDatabaseReplicaResponse) Reset() {
+	*x = PromoteDatabaseReplicaResponse{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PromoteDatabaseReplicaResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PromoteDatabaseReplicaResponse) ProtoMessage() {}
+
+func (x *PromoteDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PromoteDatabaseReplicaResponse.ProtoReflect.Descriptor instead.
+func (*PromoteDatabaseReplicaResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *PromoteDatabaseReplicaResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+// RemoveDatabaseReplicaRequest selects a standby and its volume to remove.
+type RemoveDatabaseReplicaRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Server        string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	Project       string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
+	Environment   string                 `protobuf:"bytes,4,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveDatabaseReplicaRequest) Reset() {
+	*x = RemoveDatabaseReplicaRequest{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveDatabaseReplicaRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveDatabaseReplicaRequest) ProtoMessage() {}
+
+func (x *RemoveDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveDatabaseReplicaRequest.ProtoReflect.Descriptor instead.
+func (*RemoveDatabaseReplicaRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *RemoveDatabaseReplicaRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RemoveDatabaseReplicaRequest) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
+}
+
+func (x *RemoveDatabaseReplicaRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *RemoveDatabaseReplicaRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// RemoveDatabaseReplicaResponse returns the destructive removal plan.
+type RemoveDatabaseReplicaResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveDatabaseReplicaResponse) Reset() {
+	*x = RemoveDatabaseReplicaResponse{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveDatabaseReplicaResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveDatabaseReplicaResponse) ProtoMessage() {}
+
+func (x *RemoveDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveDatabaseReplicaResponse.ProtoReflect.Descriptor instead.
+func (*RemoveDatabaseReplicaResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *RemoveDatabaseReplicaResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
 var File_dockwell_v1_database_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_database_proto_rawDesc = "" +
@@ -2959,7 +3610,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\bsigns_in\x18\x01 \x01(\bR\asignsIn\x12\x12\n" +
 	"\x04said\x18\x02 \x01(\tR\x04said\x12$\n" +
 	"\radministrator\x18\x03 \x01(\bR\radministrator\x12\x1b\n" +
-	"\tno_rights\x18\x04 \x01(\bR\bnoRights\"\x99\x05\n" +
+	"\tno_rights\x18\x04 \x01(\bR\bnoRights\"\xc1\x05\n" +
 	"\x16ConnectDatabaseRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
@@ -2975,7 +3626,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	" \x01(\tR\x0epasswordSecret\x12A\n" +
 	"\x04sets\x18\v \x03(\v2-.dockwell.v1.ConnectDatabaseRequest.SetsEntryR\x04sets\x12P\n" +
 	"\ttemplates\x18\f \x03(\v22.dockwell.v1.ConnectDatabaseRequest.TemplatesEntryR\ttemplates\x12%\n" +
-	"\x0ededicated_user\x18\r \x01(\bR\rdedicatedUser\x1a]\n" +
+	"\x0ededicated_user\x18\r \x01(\bR\rdedicatedUser\x12&\n" +
+	"\x0ereplica_server\x18\xae\x03 \x01(\tR\rreplicaServer\x1a]\n" +
 	"\tSetsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12:\n" +
 	"\x05value\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.LinkPartR\x05value:\x028\x01\x1a<\n" +
@@ -3078,7 +3730,67 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\timport_id\x18\x02 \x01(\tR\bimportId\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\"\x1e\n" +
-	"\x1cCancelDatabaseImportResponse*\xd9\x02\n" +
+	"\x1cCancelDatabaseImportResponse\"\xf5\x04\n" +
+	"\x0fDatabaseReplica\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
+	"\vserver_name\x18\x02 \x01(\tR\n" +
+	"serverName\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\x12 \n" +
+	"\tlag_bytes\x18\x04 \x01(\x03H\x00R\blagBytes\x88\x01\x01\x12$\n" +
+	"\vlag_seconds\x18\x05 \x01(\x03H\x01R\n" +
+	"lagSeconds\x88\x01\x01\x12\x12\n" +
+	"\x04host\x18\x06 \x01(\tR\x04host\x12\x12\n" +
+	"\x04port\x18\a \x01(\rR\x04port\x12*\n" +
+	"\x11primary_server_id\x18\b \x01(\tR\x0fprimaryServerId\x12%\n" +
+	"\x0eenvironment_id\x18\t \x01(\tR\renvironmentId\x12\x1f\n" +
+	"\vcan_promote\x18\n" +
+	" \x01(\bR\n" +
+	"canPromote\x12!\n" +
+	"\freceived_lsn\x18\v \x01(\tR\vreceivedLsn\x12\x1f\n" +
+	"\vreplay_unix\x18\f \x01(\x03R\n" +
+	"replayUnix\x121\n" +
+	"\x12retained_wal_bytes\x18\r \x01(\x03H\x02R\x10retainedWalBytes\x88\x01\x01\x12)\n" +
+	"\x0esafe_wal_bytes\x18\x0e \x01(\x03H\x03R\fsafeWalBytes\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"wal_status\x18\x0f \x01(\tR\twalStatus\x12!\n" +
+	"\fplacement_id\x18\x10 \x01(\tR\vplacementIdB\f\n" +
+	"\n" +
+	"_lag_bytesB\x0e\n" +
+	"\f_lag_secondsB\x15\n" +
+	"\x13_retained_wal_bytesB\x11\n" +
+	"\x0f_safe_wal_bytes\"\x95\x01\n" +
+	"\x19AddDatabaseReplicaRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06server\x18\x02 \x01(\tR\x06server\x12\x18\n" +
+	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x04 \x01(\tR\venvironment\x12\x14\n" +
+	"\x05major\x18\x05 \x01(\rR\x05major\"I\n" +
+	"\x1aAddDatabaseReplicaResponse\x12+\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"i\n" +
+	"\x1bListDatabaseReplicasRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\"\xb9\x01\n" +
+	"\x1cListDatabaseReplicasResponse\x128\n" +
+	"\breplicas\x18\x01 \x03(\v2\x1c.dockwell.v1.DatabaseReplicaR\breplicas\x12<\n" +
+	"\n" +
+	"candidates\x18\x02 \x03(\v2\x1c.dockwell.v1.DatabaseReplicaR\n" +
+	"candidates\x12!\n" +
+	"\fmesh_enabled\x18\x03 \x01(\bR\vmeshEnabled\"\x83\x01\n" +
+	"\x1dPromoteDatabaseReplicaRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06server\x18\x02 \x01(\tR\x06server\x12\x18\n" +
+	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x04 \x01(\tR\venvironment\"M\n" +
+	"\x1ePromoteDatabaseReplicaResponse\x12+\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x82\x01\n" +
+	"\x1cRemoveDatabaseReplicaRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06server\x18\x02 \x01(\tR\x06server\x12\x18\n" +
+	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x04 \x01(\tR\venvironment\"L\n" +
+	"\x1dRemoveDatabaseReplicaResponse\x12+\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change*\xd9\x02\n" +
 	"\x0eDatabaseEngine\x12\x1f\n" +
 	"\x1bDATABASE_ENGINE_UNSPECIFIED\x10\x00\x12.\n" +
 	"\x1aDATABASE_ENGINE_POSTGRESQL\x10\x01\x1a\x0e\xa2\xbb\x18\n" +
@@ -3090,10 +3802,14 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\xa2\xbb\x18\x06Valkey\x12(\n" +
 	"\x17DATABASE_ENGINE_MONGODB\x10\x06\x1a\v\xa2\xbb\x18\aMongoDB\x12.\n" +
 	"\x1aDATABASE_ENGINE_CLICKHOUSE\x10\a\x1a\x0e\xa2\xbb\x18\n" +
-	"ClickHouse2\x86\x14\n" +
+	"ClickHouse2\x8e\x1a\n" +
 	"\x0fDatabaseService\x12\x80\x01\n" +
 	"\rListDatabases\x12!.dockwell.v1.ListDatabasesRequest\x1a\".dockwell.v1.ListDatabasesResponse\"(\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/databases\x90\x02\x01\x12\x7f\n" +
-	"\vGetDatabase\x12\x1f.dockwell.v1.GetDatabaseRequest\x1a .dockwell.v1.GetDatabaseResponse\"-\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/databases/{id}\x90\x02\x01\x12\xa8\x01\n" +
+	"\vGetDatabase\x12\x1f.dockwell.v1.GetDatabaseRequest\x1a .dockwell.v1.GetDatabaseResponse\"-\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/databases/{id}\x90\x02\x01\x12\xae\x01\n" +
+	"\x12AddDatabaseReplica\x12&.dockwell.v1.AddDatabaseReplicaRequest\x1a'.dockwell.v1.AddDatabaseReplicaResponse\"G\xa0\xbb\x18\x02\xaa\xbb\x18\r\x12\vreplica-add\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/databases/{id}/replicas\x12\xb5\x01\n" +
+	"\x14ListDatabaseReplicas\x12(.dockwell.v1.ListDatabaseReplicasRequest\x1a).dockwell.v1.ListDatabaseReplicasResponse\"H\xa0\xbb\x18\x01\xaa\xbb\x18\x0e\x12\freplica-list\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/databases/{id}/replicas\x90\x02\x01\x12\xcf\x01\n" +
+	"\x16PromoteDatabaseReplica\x12*.dockwell.v1.PromoteDatabaseReplicaRequest\x1a+.dockwell.v1.PromoteDatabaseReplicaResponse\"\\\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0freplica-promote\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x021:\x01*\",/v1/databases/{id}/replicas/{server}:promote\x12\xca\x01\n" +
+	"\x15RemoveDatabaseReplica\x12).dockwell.v1.RemoveDatabaseReplicaRequest\x1a*.dockwell.v1.RemoveDatabaseReplicaResponse\"Z\xa0\xbb\x18\x02\xaa\xbb\x18\x10\x12\x0ereplica-remove\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x020:\x01*\"+/v1/databases/{id}/replicas/{server}:remove\x12\xa8\x01\n" +
 	"\x12CreateDatabaseUser\x12&.dockwell.v1.CreateDatabaseUserRequest\x1a'.dockwell.v1.CreateDatabaseUserResponse\"A\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
 	"\x12\badd-user\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/databases/{id}/users\x12\xc4\x01\n" +
 	"\x16ChangeDatabasePassword\x12*.dockwell.v1.ChangeDatabasePasswordRequest\x1a+.dockwell.v1.ChangeDatabasePasswordResponse\"Q\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0fchange-password\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/databases/{id}:changePassword\x12\xb1\x01\n" +
@@ -3123,7 +3839,7 @@ func file_dockwell_v1_database_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_database_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_dockwell_v1_database_proto_goTypes = []any{
 	(DatabaseEngine)(0),                       // 0: dockwell.v1.DatabaseEngine
 	(*Database)(nil),                          // 1: dockwell.v1.Database
@@ -3159,72 +3875,94 @@ var file_dockwell_v1_database_proto_goTypes = []any{
 	(*PlanDatabaseImportResponse)(nil),        // 31: dockwell.v1.PlanDatabaseImportResponse
 	(*CancelDatabaseImportRequest)(nil),       // 32: dockwell.v1.CancelDatabaseImportRequest
 	(*CancelDatabaseImportResponse)(nil),      // 33: dockwell.v1.CancelDatabaseImportResponse
-	nil,                                       // 34: dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	nil,                                       // 35: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	(*ResourceRef)(nil),                       // 36: dockwell.v1.ResourceRef
-	(*Backup)(nil),                            // 37: dockwell.v1.Backup
-	(*timestamppb.Timestamp)(nil),             // 38: google.protobuf.Timestamp
-	(*Change)(nil),                            // 39: dockwell.v1.Change
-	(*httpbody.HttpBody)(nil),                 // 40: google.api.HttpBody
-	(v1alpha1.LinkPart)(0),                    // 41: dockwell.resource.v1alpha1.LinkPart
+	(*DatabaseReplica)(nil),                   // 34: dockwell.v1.DatabaseReplica
+	(*AddDatabaseReplicaRequest)(nil),         // 35: dockwell.v1.AddDatabaseReplicaRequest
+	(*AddDatabaseReplicaResponse)(nil),        // 36: dockwell.v1.AddDatabaseReplicaResponse
+	(*ListDatabaseReplicasRequest)(nil),       // 37: dockwell.v1.ListDatabaseReplicasRequest
+	(*ListDatabaseReplicasResponse)(nil),      // 38: dockwell.v1.ListDatabaseReplicasResponse
+	(*PromoteDatabaseReplicaRequest)(nil),     // 39: dockwell.v1.PromoteDatabaseReplicaRequest
+	(*PromoteDatabaseReplicaResponse)(nil),    // 40: dockwell.v1.PromoteDatabaseReplicaResponse
+	(*RemoveDatabaseReplicaRequest)(nil),      // 41: dockwell.v1.RemoveDatabaseReplicaRequest
+	(*RemoveDatabaseReplicaResponse)(nil),     // 42: dockwell.v1.RemoveDatabaseReplicaResponse
+	nil,                                       // 43: dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	nil,                                       // 44: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	(*ResourceRef)(nil),                       // 45: dockwell.v1.ResourceRef
+	(*Backup)(nil),                            // 46: dockwell.v1.Backup
+	(*timestamppb.Timestamp)(nil),             // 47: google.protobuf.Timestamp
+	(*Change)(nil),                            // 48: dockwell.v1.Change
+	(*httpbody.HttpBody)(nil),                 // 49: google.api.HttpBody
+	(v1alpha1.LinkPart)(0),                    // 50: dockwell.resource.v1alpha1.LinkPart
 }
 var file_dockwell_v1_database_proto_depIdxs = []int32{
-	36, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
+	45, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
 	0,  // 1: dockwell.v1.Database.engine:type_name -> dockwell.v1.DatabaseEngine
 	3,  // 2: dockwell.v1.Database.readings:type_name -> dockwell.v1.DatabaseReading
-	37, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
-	37, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
+	46, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
+	46, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
 	2,  // 5: dockwell.v1.Database.external_access:type_name -> dockwell.v1.DatabaseExternalAccess
-	38, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
+	47, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
 	4,  // 7: dockwell.v1.DatabaseReading.databases:type_name -> dockwell.v1.InnerDatabase
 	5,  // 8: dockwell.v1.DatabaseReading.users:type_name -> dockwell.v1.DatabaseAccount
 	1,  // 9: dockwell.v1.ListDatabasesResponse.databases:type_name -> dockwell.v1.Database
-	34, // 10: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	35, // 11: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	39, // 12: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
-	39, // 13: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
-	39, // 14: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
-	39, // 15: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
-	39, // 16: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
+	43, // 10: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	44, // 11: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	48, // 12: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
+	48, // 13: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
+	48, // 14: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
+	48, // 15: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
+	48, // 16: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
 	1,  // 17: dockwell.v1.GetDatabaseResponse.database:type_name -> dockwell.v1.Database
-	39, // 18: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	39, // 19: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	40, // 20: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
-	39, // 21: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
-	41, // 22: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	6,  // 23: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
-	8,  // 24: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
-	13, // 25: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
-	15, // 26: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
-	17, // 27: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
-	19, // 28: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
-	9,  // 29: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
-	11, // 30: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
-	22, // 31: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
-	24, // 32: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
-	26, // 33: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
-	28, // 34: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
-	30, // 35: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
-	32, // 36: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
-	7,  // 37: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
-	21, // 38: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
-	14, // 39: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
-	16, // 40: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
-	18, // 41: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
-	20, // 42: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
-	10, // 43: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
-	12, // 44: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
-	23, // 45: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
-	25, // 46: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
-	27, // 47: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
-	29, // 48: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
-	31, // 49: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
-	33, // 50: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
-	37, // [37:51] is the sub-list for method output_type
-	23, // [23:37] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	48, // 18: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	48, // 19: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	49, // 20: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
+	48, // 21: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
+	48, // 22: dockwell.v1.AddDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	34, // 23: dockwell.v1.ListDatabaseReplicasResponse.replicas:type_name -> dockwell.v1.DatabaseReplica
+	34, // 24: dockwell.v1.ListDatabaseReplicasResponse.candidates:type_name -> dockwell.v1.DatabaseReplica
+	48, // 25: dockwell.v1.PromoteDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	48, // 26: dockwell.v1.RemoveDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	50, // 27: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	6,  // 28: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
+	8,  // 29: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
+	35, // 30: dockwell.v1.DatabaseService.AddDatabaseReplica:input_type -> dockwell.v1.AddDatabaseReplicaRequest
+	37, // 31: dockwell.v1.DatabaseService.ListDatabaseReplicas:input_type -> dockwell.v1.ListDatabaseReplicasRequest
+	39, // 32: dockwell.v1.DatabaseService.PromoteDatabaseReplica:input_type -> dockwell.v1.PromoteDatabaseReplicaRequest
+	41, // 33: dockwell.v1.DatabaseService.RemoveDatabaseReplica:input_type -> dockwell.v1.RemoveDatabaseReplicaRequest
+	13, // 34: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
+	15, // 35: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
+	17, // 36: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
+	19, // 37: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
+	9,  // 38: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
+	11, // 39: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
+	22, // 40: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
+	24, // 41: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
+	26, // 42: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
+	28, // 43: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
+	30, // 44: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
+	32, // 45: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
+	7,  // 46: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
+	21, // 47: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
+	36, // 48: dockwell.v1.DatabaseService.AddDatabaseReplica:output_type -> dockwell.v1.AddDatabaseReplicaResponse
+	38, // 49: dockwell.v1.DatabaseService.ListDatabaseReplicas:output_type -> dockwell.v1.ListDatabaseReplicasResponse
+	40, // 50: dockwell.v1.DatabaseService.PromoteDatabaseReplica:output_type -> dockwell.v1.PromoteDatabaseReplicaResponse
+	42, // 51: dockwell.v1.DatabaseService.RemoveDatabaseReplica:output_type -> dockwell.v1.RemoveDatabaseReplicaResponse
+	14, // 52: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
+	16, // 53: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
+	18, // 54: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
+	20, // 55: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
+	10, // 56: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
+	12, // 57: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
+	23, // 58: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
+	25, // 59: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
+	27, // 60: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
+	29, // 61: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
+	31, // 62: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
+	33, // 63: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
+	46, // [46:64] is the sub-list for method output_type
+	28, // [28:46] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_database_proto_init() }
@@ -3236,13 +3974,14 @@ func file_dockwell_v1_database_proto_init() {
 	file_dockwell_v1_change_proto_init()
 	file_dockwell_v1_options_proto_init()
 	file_dockwell_v1_database_proto_msgTypes[2].OneofWrappers = []any{}
+	file_dockwell_v1_database_proto_msgTypes[33].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_database_proto_rawDesc), len(file_dockwell_v1_database_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   35,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

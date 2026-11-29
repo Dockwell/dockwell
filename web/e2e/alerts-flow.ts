@@ -137,7 +137,7 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     await page.getByRole("link", { name: /Rules/ }).click();
     const rules = page.getByRole("table", { name: "Alert rules" });
     await rules.getByRole("row", { name: /server\.connected == false/ }).waitFor();
-    // A header and the fifteen rules an install starts with, the restore checks' two among them (ADR 0068),
+    // A header and the sixteen rules an install starts with, the restore checks' two among them (ADR 0068),
     // the one for a catalog that can't follow its branch (ADR 0077), an app's
     // update, which starts off (ADR 0079), and a domain gone from Cloudflare (ADR 0104).
     await rules.getByRole("row", { name: /backup\.drill == failed/ }).waitFor();
@@ -148,8 +148,9 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
       .getByText("Off")
       .waitFor();
     await rules.getByRole("row", { name: /cloudflare\.published != written/ }).waitFor();
-    if ((await rules.getByRole("row").count()) !== 16)
-      fail("Rules doesn't list the fifteen rules an install starts with");
+    await rules.getByRole("row", { name: /replica\.stopped or replica\.lag_seconds > 30/ }).waitFor();
+    if ((await rules.getByRole("row").count()) !== 17)
+      fail("Rules doesn't list the sixteen rules an install starts with");
     if ((await rules.getByRole("row", { name: /check\.state == down/ }).count()) !== 1)
       fail("Rules doesn't list Address down, which tells the channels when a watched address stops answering");
 

@@ -44,7 +44,7 @@ func (t *Tx) MeshScopes(ctx context.Context) (live, placed map[string]map[string
 	rows, err := t.query(ctx, `SELECT DISTINCT d.server_id, r.scope, d.state
 		FROM deployments d JOIN resources r ON r.id = d.resource_id
 		JOIN servers s ON s.id = d.server_id
-		WHERE s.revoked_at IS NULL AND d.state IN (?, ?) AND r.kind IN ('service', 'network')`, DeploymentLive, DeploymentPending)
+		WHERE s.revoked_at IS NULL AND d.state IN (?, ?) AND r.kind IN ('service', 'network', 'database.replica')`, DeploymentLive, DeploymentPending)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read environments placed on mesh servers: %w", err)
 	}

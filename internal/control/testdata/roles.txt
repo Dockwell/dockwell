@@ -141,6 +141,7 @@ ControlBackupService.SetControlBackupPassphrase      apply        owner      own
 ControlBackupService.SetControlBackupServers         apply        owner      owner      install  session
 ControlBackupService.ShowControlBackupPassphrase     read         owner      owner      install  session
 ControlBackupService.TakeControlBackup               apply        admin      admin      install
+DatabaseService.AddDatabaseReplica                   plan         admin      admin      project
 DatabaseService.BeginDatabaseImport                  apply        admin      admin      project  session
 DatabaseService.BoundClickHouseLogs                  plan         developer  developer  project
 DatabaseService.CancelDatabaseImport                 destructive  admin      admin      project  session
@@ -151,8 +152,11 @@ DatabaseService.CreateDatabaseUser                   plan         developer  dev
 DatabaseService.CreateLogicalDatabase                plan         developer  developer  project
 DatabaseService.DeleteLogicalDatabase                plan         developer  developer  project
 DatabaseService.GetDatabase                          read         viewer     viewer     project
+DatabaseService.ListDatabaseReplicas                 read         viewer     viewer     project
 DatabaseService.ListDatabases                        read         viewer     viewer     project
 DatabaseService.PlanDatabaseImport                   plan         admin      admin      project  session
+DatabaseService.PromoteDatabaseReplica               plan         admin      admin      project
+DatabaseService.RemoveDatabaseReplica                plan         admin      admin      project
 DatabaseService.SetDatabaseExternalAccess            plan         admin      admin      project
 DatabaseService.UploadDatabaseImport                 apply        admin      admin      project  session
 DockerService.AbortDockerArtifact                    apply        admin      admin      install  session

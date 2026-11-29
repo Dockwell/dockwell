@@ -32,10 +32,12 @@ const DEFAULT_LATE = "1h";
 /** The level a rule fires at when it doesn't say, as the control plane fills it in (alert.Rule.Validate). */
 function defaultThreshold(condition: Condition): number {
   if (PERCENT.has(condition)) return 90;
+  if (condition === Condition.DATABASE_REPLICA) return 30;
   return condition === Condition.CERTIFICATE_EXPIRING ? 14 : 0;
 }
 const REPEATS = ["", "10m", "30m", "1h", "4h", "12h", "24h", "168h"];
 const PERCENTS = [70, 75, 80, 85, 90, 95, 98];
+const LAG_SECONDS = [10, 30, 60, 120, 300, 600];
 const DAYS = [3, 7, 14, 21, 30, 60];
 
 /** Minutes in a duration as a rule writes it, such as "1h30m". */
@@ -59,6 +61,7 @@ export const CONDITIONS: readonly { condition: Condition; label: MessageDescript
   },
   { condition: Condition.CERTIFICATE_FAILED, label: msg`A certificate can't be renewed`, name: "certificate-failed" },
   { condition: Condition.DOMAIN_UNPUBLISHED, label: msg`A published domain goes missing`, name: "domain-unpublished" },
+  { condition: Condition.DATABASE_REPLICA, label: msg`A database replica stops or lags`, name: "database-replica" },
   { condition: Condition.BACKUP_FAILED, label: msg`A backup fails`, name: "backup-failed" },
   { condition: Condition.BACKUP_LATE, label: msg`A backup is late`, name: "backup-late" },
   { condition: Condition.RESTORE_DRILL_FAILED, label: msg`A restore drill fails`, name: "drill-failed" },
@@ -251,6 +254,17 @@ export function RuleSheet({ rule, onClose }: { rule?: AlertRuleInfo; onClose: ()
                   options={(PERCENTS.includes(threshold) ? PERCENTS : [threshold, ...PERCENTS]).map((p) => ({
                     value: String(p),
                     label: `${p}%`,
+                  }))}
+                  onChange={(event) => setThreshold(Number(event.target.value))}
+                />
+              ) : null}
+              {condition === Condition.DATABASE_REPLICA ? (
+                <SelectField
+                  label={t`When replay lag exceeds`}
+                  value={String(threshold)}
+                  options={(LAG_SECONDS.includes(threshold) ? LAG_SECONDS : [threshold, ...LAG_SECONDS]).map((s) => ({
+                    value: String(s),
+                    label: t`${s} s`,
                   }))}
                   onChange={(event) => setThreshold(Number(event.target.value))}
                 />

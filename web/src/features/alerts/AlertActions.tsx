@@ -165,6 +165,19 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
     case Condition.DOMAIN_UNPUBLISHED:
       actions = [to("domains", "/domains", t`Open Domains`)];
       break;
+    case Condition.DATABASE_REPLICA:
+      actions = [
+        <RouterButtonLink
+          key="database"
+          to="/databases/$serviceId"
+          params={{ serviceId: alert.subjectId }}
+          hash="replicas"
+          {...small}
+        >
+          {alert.variant === "slot_wal" ? <Trans>Remove the replica</Trans> : <Trans>Open the database</Trans>}
+        </RouterButtonLink>,
+      ];
+      break;
     case Condition.BACKUP_FAILED:
     case Condition.BACKUP_LATE:
     case Condition.RESTORE_DRILL_FAILED:

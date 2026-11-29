@@ -574,3 +574,29 @@ func (m *Manager) DefaultBridge(ctx context.Context, scope string) (string, erro
 	}
 	return name, nil
 }
+
+// ContainerAddress returns an address on one of the environment's routed bridges.
+func (m *Manager) ContainerAddress(ctx context.Context, scope string, c *docker.Container) (string, error) {
+	local, err := m.localNetworks(ctx)
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	block, _ := netip.ParsePrefix(m.desired.GetContainerBlock())
+	m.mu.Unlock()
+	for _, nw := range local {
+		if nw.scope != networkkind.EnvironmentOf(scope) || !block.Contains(nw.subnet.Addr()) {
+			continue
+		}
+		for _, ep := range c.NetworkSettings.Networks {
+			if ep == nil || len(ep.NetworkID) < 12 || "br-"+ep.NetworkID[:12] != nw.bridge {
+				continue
+			}
+			ip, err := netip.ParseAddr(ep.IPAddress)
+			if err == nil && nw.subnet.Contains(ip) {
+				return ip.String(), nil
+			}
+		}
+	}
+	return "", errors.New("this container has no address on its environment's private network. Redeploy it on a managed mesh bridge and review a new replica plan")
+}

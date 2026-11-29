@@ -1273,7 +1273,16 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		if bridge != "" {
 			req.HostConfig.NetworkMode = bridge
 			req.Labels[docker.LabelMeshDefault] = bridge
+			if ip := spec.GetPostgresPrimaryAddress(); ip != "" {
+				req.NetworkingConfig.EndpointsConfig = map[string]*docker.EndpointSettings{
+					bridge: {IPAMConfig: &docker.EndpointIPAM{IPv4Address: ip}, Aliases: endpointAliases(t, spec)},
+				}
+				req.Labels[labelPostgresPrimaryAddress] = ip
+			}
 		}
+	}
+	if spec.GetPostgresPrimaryAddress() != "" && req.Labels[labelPostgresPrimaryAddress] == "" {
+		return "", nil, errors.New("the promoted PostgreSQL address needs its mesh bridge. Restore the fleet private network")
 	}
 	guard := dockerAttachment(ctx)
 	if guard != nil && guard.GetAction() == v1.DockerNetworkAttachmentAction_DOCKER_NETWORK_ATTACHMENT_ACTION_CONNECT {

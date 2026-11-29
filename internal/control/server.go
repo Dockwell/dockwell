@@ -328,7 +328,8 @@ type Server struct {
 	logs *logapi.Handler
 	// alerts evaluates the alert rules, and sends what's due (ADR 0044), unless
 	// manualAlerts leaves that to a test.
-	alerts *alerts.Evaluator
+	alerts      *alerts.Evaluator
+	replicaJobs func(context.Context)
 	// autoupdates applies the updates each service takes on its own, in its window
 	// (ADR 0080).
 	autoupdates *autoupdate.Runner
@@ -510,7 +511,8 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Identity != nil && cfg.Store != nil && cfg.Fleet != nil {
 		histRecorder = &history.Recorder{DB: cfg.Store, Servers: fleetIDs(cfg.Fleet), Logger: cfg.Logger}
 	}
-	api, err := apiRoutes(cfg, ui, ports, histRecorder, &logs, &backupHandler, &controlBackup, &taskHandler, &evaluator, &updateKeeper, &autoupdates, &follower, &hooks, &gitApps, &gitDeployKeys, &ciStatusWorker)
+	var replicaJobs func(context.Context)
+	api, err := apiRoutes(cfg, ui, ports, histRecorder, &logs, &backupHandler, &controlBackup, &taskHandler, &evaluator, &updateKeeper, &autoupdates, &follower, &hooks, &gitApps, &gitDeployKeys, &ciStatusWorker, &replicaJobs)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +521,7 @@ func New(cfg Config) (*Server, error) {
 		// refuses a person's that comes without (ADR 0049).
 		cfg.Changes.RequireRoles()
 	}
-	s := &Server{logger: cfg.Logger, api: api, logs: logs, backups: backupHandler, controlBackup: controlBackup, hooks: hooks, apps: gitApps, deployKeys: gitDeployKeys, ciStatus: ciStatusWorker, manualCIStatus: cfg.ManualCIStatus, tasks: taskHandler, updates: updateKeeper, alerts: evaluator, manualAlerts: cfg.ManualAlerts, manualBackups: cfg.ManualBackups, manualOwners: cfg.ManualOwners, public: cfg.Public, changes: cfg.Changes, store: cfg.Store, stepGrace: cfg.StepGrace, streamGrace: cfg.StreamGrace, autoupdates: autoupdates, certificates: cfg.certificates, publisher: cfg.publisher, owners: cfg.appOwners}
+	s := &Server{logger: cfg.Logger, api: api, logs: logs, backups: backupHandler, controlBackup: controlBackup, hooks: hooks, apps: gitApps, deployKeys: gitDeployKeys, ciStatus: ciStatusWorker, manualCIStatus: cfg.ManualCIStatus, tasks: taskHandler, updates: updateKeeper, alerts: evaluator, replicaJobs: replicaJobs, manualAlerts: cfg.ManualAlerts, manualBackups: cfg.ManualBackups, manualOwners: cfg.ManualOwners, public: cfg.Public, changes: cfg.Changes, store: cfg.Store, stepGrace: cfg.StepGrace, streamGrace: cfg.StreamGrace, autoupdates: autoupdates, certificates: cfg.certificates, publisher: cfg.publisher, owners: cfg.appOwners}
 	s.catalogs = follower
 	s.mesh = cfg.mesh
 	s.connectionChecks, s.manualConnectionChecks = *cfg.connectionChecks, cfg.ManualConnectionChecks
@@ -586,7 +588,7 @@ func (s *Server) Handler() http.Handler { return s.api }
 // CIStatus returns the CI deploy status delivery worker, if configured.
 func (s *Server) CIStatus() *cistatus.Worker { return s.ciStatus }
 
-func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Recorder, logsOut **logapi.Handler, backupsOut **backups.Handler, controlBackupOut **controlbackup.Manager, tasksOut **tasks.Handler, alertsOut **alerts.Evaluator, updatesOut **serviceupdates.Keeper, autoupdates **autoupdate.Runner, followOut **catalogapi.Follower, hooksOut **githooks.Handler, appsOut **gitproviders.Handler, deployKeysOut **gitkeys.Handler, ciStatusOut **cistatus.Worker) (http.Handler, error) {
+func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Recorder, logsOut **logapi.Handler, backupsOut **backups.Handler, controlBackupOut **controlbackup.Manager, tasksOut **tasks.Handler, alertsOut **alerts.Evaluator, updatesOut **serviceupdates.Keeper, autoupdates **autoupdate.Runner, followOut **catalogapi.Follower, hooksOut **githooks.Handler, appsOut **gitproviders.Handler, deployKeysOut **gitkeys.Handler, ciStatusOut **cistatus.Worker, replicaJobs *func(context.Context)) (http.Handler, error) {
 	opts := append(serve.HandlerOptions(cfg.Logger), connect.WithInterceptors(authapi.Interceptor(cfg.Auth, cfg.Logger)))
 	mux := http.NewServeMux()
 	var services []string
@@ -1059,6 +1061,11 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 				return cfg.Changes.RestoreWith(ctx, ref, source, revision.RestoreAs{}, who, summary)
 			})
 		})
+		if cfg.mesh != nil {
+			dbs.ReplicasWith(cfg.Changes, cfg.mesh.Status)
+			(*alertsOut).Replicas = dbs.ReplicaReadings
+			*replicaJobs = dbs.RunReplicaJobs
+		}
 		cfg.Changes.FeaturesFrom(dbs.LastFeatures)
 		// The database servers an app may share, as ways to meet its needs (ADR 0084).
 		catalogHandler.ShareWith(dbs)
@@ -1385,6 +1392,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	run(func() error { return s.Serve(apiCtx, ls.API) })
 	if s.logs != nil {
 		api.Go(func() { s.logs.KeepTelling(apiCtx) })
+	}
+	if s.replicaJobs != nil {
+		api.Go(func() { s.replicaJobs(apiCtx) })
 	}
 	if s.alerts != nil && !s.manualAlerts {
 		api.Go(func() { s.alerts.Run(apiCtx) })

@@ -74,6 +74,7 @@ func Commands() []string {
 		"members",
 		"networks",
 		"passkeys",
+		"postgres-replicas",
 		"processes",
 		"profile",
 		"projects",

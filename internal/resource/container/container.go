@@ -333,6 +333,12 @@ const bridge = "bridge"
 // service's app is checked with it, as a container whose networks are its
 // environment's.
 func Validate(c *resourcev1.Container) error {
+	if raw := c.GetPostgresPrimaryAddress(); raw != "" {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || !addr.Is4() || !addr.IsPrivate() || c.GetHostNetwork() || len(c.GetNetworks())+len(c.GetExternalNetworks()) != 0 {
+			return errors.New("a promoted PostgreSQL address needs a private IPv4 address on the environment's mesh bridge")
+		}
+	}
 	if err := dockerlog.ValidateContainerLogging(c.GetLogging()); err != nil {
 		return err
 	}

@@ -3448,6 +3448,141 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/replicas:
+        get:
+            tags:
+                - DatabaseService
+            description: ListDatabaseReplicas reads PostgreSQL standby placements and their current status.
+            operationId: DatabaseService_ListDatabaseReplicas
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: project
+                  in: query
+                  schema:
+                    type: string
+                - name: environment
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListDatabaseReplicasResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+        post:
+            tags:
+                - DatabaseService
+            description: AddDatabaseReplica plans a change to a PostgreSQL standby placement.
+            operationId: DatabaseService_AddDatabaseReplica
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/AddDatabaseReplicaRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AddDatabaseReplicaResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/replicas/{server}:promote:
+        post:
+            tags:
+                - DatabaseService
+            description: PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
+            operationId: DatabaseService_PromoteDatabaseReplica
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: server
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PromoteDatabaseReplicaRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PromoteDatabaseReplicaResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/replicas/{server}:remove:
+        post:
+            tags:
+                - DatabaseService
+            description: RemoveDatabaseReplica plans a change to a PostgreSQL standby placement.
+            operationId: DatabaseService_RemoveDatabaseReplica
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: server
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RemoveDatabaseReplicaRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RemoveDatabaseReplicaResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/databases/{id}/users:
         post:
             tags:
@@ -12372,6 +12507,28 @@ components:
                          asked for it there. Unset for every other actor: a token's name is
                          whatever its maker typed, so only this says a token is local access's.
             description: Actor is who made a change, or applied it, or did what an event records.
+        AddDatabaseReplicaRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                server:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+                major:
+                    type: integer
+                    description: PostgreSQL major to use. Unset uses the primary's pinned image.
+                    format: uint32
+            description: AddDatabaseReplicaRequest selects the server to seed with the primary's data.
+        AddDatabaseReplicaResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: AddDatabaseReplicaResponse returns the reviewed standby creation plan.
         AddGitHubInstallationRequest:
             type: object
             properties:
@@ -12612,6 +12769,7 @@ components:
                         - CONDITION_CATALOG_SOURCE_STUCK
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
+                        - CONDITION_DATABASE_REPLICA
                     type: string
                     description: What the rule watches for, and how much it matters, as it did when it fired.
                     format: enum
@@ -13037,6 +13195,7 @@ components:
                         - CONDITION_CATALOG_SOURCE_STUCK
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
+                        - CONDITION_DATABASE_REPLICA
                     type: string
                     description: What it watches for.
                     format: enum
@@ -13209,6 +13368,9 @@ components:
                          something as much as root on a server needs it, which is why no API token
                          can apply one. Call without it first: it checks everything else, then
                          refuses with the reason needs_step_up.
+                acknowledgeStalePostgres:
+                    type: string
+                    description: Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
             description: ApplyChangeRequest names a planned change to apply.
         ApplyChangeResponse:
             type: object
@@ -17388,6 +17550,11 @@ components:
                     description: |-
                         For ClickHouse, connect with a database-scoped user created for the app, or
                          a managed user named in user. Unset keeps the administrator connection.
+                replicaServer:
+                    type: string
+                    description: |-
+                        The server that holds a read-only PostgreSQL standby in the app's environment.
+                         Unset connects to the primary.
             description: |-
                 ConnectDatabaseRequest names a database server, the app to connect to it, and
                  what the app reads of it.
@@ -18000,6 +18167,9 @@ components:
         Container:
             type: object
             properties:
+                postgresPrimaryAddress:
+                    type: string
+                    description: A promoted PostgreSQL instance keeps the standby's address on its private bridge.
                 image:
                     type: string
                     description: The image to run, such as "ghcr.io/acme/web:1.4.2".
@@ -19365,6 +19535,45 @@ components:
                     type: boolean
                     description: The running ClickHouse configuration writes unbounded system logs or verbose server logs.
             description: DatabaseReading is what a database said of itself on one server.
+        DatabaseReplica:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                state:
+                    type: string
+                lagBytes:
+                    type: string
+                lagSeconds:
+                    type: string
+                host:
+                    type: string
+                port:
+                    type: integer
+                    format: uint32
+                primaryServerId:
+                    type: string
+                environmentId:
+                    type: string
+                canPromote:
+                    type: boolean
+                    description: A standby is ready to review for promotion, including when the primary is away.
+                receivedLsn:
+                    type: string
+                replayUnix:
+                    type: string
+                retainedWalBytes:
+                    type: string
+                safeWalBytes:
+                    type: string
+                walStatus:
+                    type: string
+                placementId:
+                    type: string
+                    description: Identifies a placement across successive promotions between the same servers.
+            description: DatabaseReplica is a PostgreSQL standby and the latest reading from its agent.
         DatabaseUser:
             type: object
             properties:
@@ -22815,6 +23024,7 @@ components:
                         - CONDITION_CATALOG_SOURCE_STUCK
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
+                        - CONDITION_DATABASE_REPLICA
                     type: string
                     description: |-
                         What its title says, apart, for the panel to say in its own language: the
@@ -27535,6 +27745,9 @@ components:
         Link:
             type: object
             properties:
+                replicaServer:
+                    type: string
+                    description: A PostgreSQL standby in the same environment is the read endpoint.
                 label:
                     type: string
                     description: What people call the need, such as "Database".
@@ -28058,6 +28271,21 @@ components:
                          be Dockwell's own or not. Zero while the list is whole.
                     format: int32
             description: ListContainersResponse lists a server's containers that Dockwell didn't make.
+        ListDatabaseReplicasResponse:
+            type: object
+            properties:
+                replicas:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DatabaseReplica'
+                candidates:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DatabaseReplica'
+                    description: Same-environment servers reachable over the mesh, without a standby yet.
+                meshEnabled:
+                    type: boolean
+            description: ListDatabaseReplicasResponse gives current standbys and eligible servers.
         ListDatabasesResponse:
             type: object
             properties:
@@ -30937,6 +31165,8 @@ components:
         Plan:
             type: object
             properties:
+                stalePostgresPromotion:
+                    type: boolean
                 fingerprint:
                     type: string
                     description: |-
@@ -32307,6 +32537,62 @@ components:
                          port, published for the addresses its server's two external rules let in. No
                          change may leave it without both rules on every server the database runs on.
             description: PortMapping publishes a container port on the server.
+        PostgresReplica:
+            type: object
+            properties:
+                databaseId:
+                    type: string
+                service:
+                    type: string
+                primaryServer:
+                    type: string
+                primaryContainer:
+                    type: string
+                primaryAddress:
+                    type: string
+                server:
+                    type: string
+                image:
+                    type: string
+                major:
+                    type: integer
+                    format: uint32
+                port:
+                    type: integer
+                    format: uint32
+                slot:
+                    type: string
+                password:
+                    type: string
+                firstUser:
+                    type: string
+                promoted:
+                    type: boolean
+                primaryVolume:
+                    type: string
+                    description: The old primary's exact Engine volume survives a container replacement.
+                primaryAway:
+                    type: boolean
+                accounts:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PostgresReplicaAccount'
+                walLimitMib:
+                    type: integer
+                    format: uint32
+                staleConfirm:
+                    type: boolean
+            description: PostgresReplica records one physical PostgreSQL standby's desired state.
+        PostgresReplicaAccount:
+            type: object
+            properties:
+                name:
+                    type: string
+                user:
+                    $ref: '#/components/schemas/DatabaseUser'
+                database:
+                    $ref: '#/components/schemas/LogicalDatabase'
+            description: PostgresReplicaAccount is a management record for an account already in the copied WAL.
         PrepareComposeTemplateRequest:
             type: object
             properties:
@@ -32593,6 +32879,24 @@ components:
                  with one, named "default", which stays out of sight until there is a
                  second. Deleting one takes its environments with it, once nothing lives in
                  them.
+        PromoteDatabaseReplicaRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                server:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+            description: PromoteDatabaseReplicaRequest selects a standby to make writable.
+        PromoteDatabaseReplicaResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PromoteDatabaseReplicaResponse returns the plan that requires a passkey to apply.
         ProposeChangeRequest:
             type: object
             properties:
@@ -33168,6 +33472,24 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: RemoveCatalogSourceResponse is the change that removes it.
+        RemoveDatabaseReplicaRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                server:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+            description: RemoveDatabaseReplicaRequest selects a standby and its volume to remove.
+        RemoveDatabaseReplicaResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: RemoveDatabaseReplicaResponse returns the destructive removal plan.
         RemoveGitHubAppRequest:
             type: object
             properties:
@@ -35673,6 +35995,9 @@ components:
         ServerPlan:
             type: object
             properties:
+                waitForReconnect:
+                    type: boolean
+                    description: An offline server's steps wait for its return while promotion proceeds on the standby.
                 serverId:
                     type: string
                     description: The server's ID.
@@ -35683,7 +36008,7 @@ components:
                     type: boolean
                     description: |-
                         True when the server isn't connected: its steps are planned from the
-                         state it last had, and the change can't be applied until it reconnects.
+                         state it last had. Applying normally waits until the server reconnects.
                 removed:
                     type: boolean
                     description: |-
@@ -37645,6 +37970,10 @@ components:
         Spec:
             type: object
             properties:
+                postgresReplica:
+                    allOf:
+                        - $ref: '#/components/schemas/PostgresReplica'
+                    description: Stored via the replica planner. The replication password is sensitive.
                 dockerDaemon:
                     $ref: '#/components/schemas/DockerDaemon'
                 composeTemplate:

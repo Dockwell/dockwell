@@ -45,6 +45,56 @@ service DatabaseService {
     option (google.api.http) = {get: "/v1/databases/{id}"};
   }
 
+  // AddDatabaseReplica plans a change to a PostgreSQL standby placement.
+  rpc AddDatabaseReplica(AddDatabaseReplicaRequest) returns (AddDatabaseReplicaResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "replica-add"};
+    option (google.api.http) = {
+      post: "/v1/databases/{id}/replicas"
+      body: "*"
+    };
+  }
+
+  // ListDatabaseReplicas reads PostgreSQL standby placements and their current status.
+  rpc ListDatabaseReplicas(ListDatabaseReplicasRequest) returns (ListDatabaseReplicasResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "replica-list"};
+    option (google.api.http) = {get: "/v1/databases/{id}/replicas"};
+  }
+
+  // PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
+  rpc PromoteDatabaseReplica(PromoteDatabaseReplicaRequest) returns (PromoteDatabaseReplicaResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "replica-promote"};
+    option (google.api.http) = {
+      post: "/v1/databases/{id}/replicas/{server}:promote"
+      body: "*"
+    };
+  }
+
+  // RemoveDatabaseReplica plans a change to a PostgreSQL standby placement.
+  rpc RemoveDatabaseReplica(RemoveDatabaseReplicaRequest) returns (RemoveDatabaseReplicaResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "replica-remove"};
+    option (google.api.http) = {
+      post: "/v1/databases/{id}/replicas/{server}:remove"
+      body: "*"
+    };
+  }
+
   // CreateDatabaseUser plans a database inside a database server, with a user who
   // owns it, and a password for them that the control plane generates and keeps as a
   // secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -549,6 +599,9 @@ message ConnectDatabaseRequest {
   // For ClickHouse, connect with a database-scoped user created for the app, or
   // a managed user named in user. Unset keeps the administrator connection.
   bool dedicated_user = 13;
+  // The server that holds a read-only PostgreSQL standby in the app's environment.
+  // Unset connects to the primary.
+  string replica_server = 430;
 }
 
 // ConnectDatabaseResponse carries the planned change.
@@ -797,3 +850,74 @@ message CancelDatabaseImportRequest {
 
 // CancelDatabaseImportResponse is empty.
 message CancelDatabaseImportResponse {}
+
+// DatabaseReplica is a PostgreSQL standby and the latest reading from its agent.
+message DatabaseReplica {
+  string server_id = 1;
+  string server_name = 2;
+  string state = 3;
+  optional int64 lag_bytes = 4;
+  optional int64 lag_seconds = 5;
+  string host = 6;
+  uint32 port = 7;
+  string primary_server_id = 8;
+  string environment_id = 9;
+  // A standby is ready to review for promotion, including when the primary is away.
+  bool can_promote = 10;
+  string received_lsn = 11;
+  int64 replay_unix = 12;
+  optional int64 retained_wal_bytes = 13;
+  optional int64 safe_wal_bytes = 14;
+  string wal_status = 15;
+  // Identifies a placement across successive promotions between the same servers.
+  string placement_id = 16;
+}
+
+// AddDatabaseReplicaRequest selects the server to seed with the primary's data.
+message AddDatabaseReplicaRequest {
+  string id = 1;
+  string server = 2;
+  string project = 3;
+  string environment = 4;
+  // PostgreSQL major to use. Unset uses the primary's pinned image.
+  uint32 major = 5;
+}
+// AddDatabaseReplicaResponse returns the reviewed standby creation plan.
+message AddDatabaseReplicaResponse {
+  Change change = 1;
+}
+// ListDatabaseReplicasRequest names the database whose standbys are read.
+message ListDatabaseReplicasRequest {
+  string id = 1;
+  string project = 2;
+  string environment = 3;
+}
+// ListDatabaseReplicasResponse gives current standbys and eligible servers.
+message ListDatabaseReplicasResponse {
+  repeated DatabaseReplica replicas = 1;
+  // Same-environment servers reachable over the mesh, without a standby yet.
+  repeated DatabaseReplica candidates = 2;
+  bool mesh_enabled = 3;
+}
+// PromoteDatabaseReplicaRequest selects a standby to make writable.
+message PromoteDatabaseReplicaRequest {
+  string id = 1;
+  string server = 2;
+  string project = 3;
+  string environment = 4;
+}
+// PromoteDatabaseReplicaResponse returns the plan that requires a passkey to apply.
+message PromoteDatabaseReplicaResponse {
+  Change change = 1;
+}
+// RemoveDatabaseReplicaRequest selects a standby and its volume to remove.
+message RemoveDatabaseReplicaRequest {
+  string id = 1;
+  string server = 2;
+  string project = 3;
+  string environment = 4;
+}
+// RemoveDatabaseReplicaResponse returns the destructive removal plan.
+message RemoveDatabaseReplicaResponse {
+  Change change = 1;
+}

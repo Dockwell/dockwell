@@ -168,7 +168,7 @@ export function needsPasskey(plan: Plan | undefined): boolean {
       plan.resources.some((r) => r.unit?.passkey === true || r.toolbox !== undefined) ||
       // An Open whose owner isn't made: who reaches it first takes it, or anyone signs
       // in with a password everyone knows (ADR 0105).
-      plan.notes.some((n) => n.reason === "opens_to_everyone" || n.reason === "known_password"))
+      plan.notes.some((n) => ["opens_to_everyone", "known_password", "postgres_replica_promote"].includes(n.reason)))
   );
 }
 

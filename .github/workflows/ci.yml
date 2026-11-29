@@ -197,6 +197,7 @@ jobs:
           set -o pipefail
           go test -timeout 20m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestReviewedImagePushOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
       - name: Docker network, volume and build coverage
         if: steps.pick.outputs.run == 'true'
         run: |

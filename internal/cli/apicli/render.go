@@ -777,6 +777,8 @@ func planView(w io.Writer, p *dockwellv1.Plan, fullMaintenance bool) {
 		switch {
 		case s.GetRemoved():
 			head += ", removed from the fleet: what the change takes off it is only recorded"
+		case s.GetWaitForReconnect():
+			head += ", offline: its steps wait for it to reconnect"
 		case s.GetOffline():
 			head += ", offline: its steps are planned from the state it last reported, and the change can't apply until it reconnects"
 		}

@@ -658,6 +658,8 @@ message ApplyChangeRequest {
   // can apply one. Call without it first: it checks everything else, then
   // refuses with the reason needs_step_up.
   string proof = 3;
+  // Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
+  string acknowledge_stale_postgres = 4;
 }
 
 // ConfirmChangeRequest names a change that waits for its confirmation, and the
@@ -1631,6 +1633,7 @@ enum Surface {
 // Plan is what applying a change would do: what changes, where, and for
 // how long.
 message Plan {
+  bool stale_postgres_promotion = 434;
   // A hash of what the plan does, for this change. Applying checks that a
   // fresh plan still has it. The same edits against the same state have
   // the same fingerprint, unless they edit a kind that may hold secrets:
@@ -2105,12 +2108,14 @@ enum HostAccessKind {
 
 // ServerPlan is the part of a plan on one server.
 message ServerPlan {
+  // An offline server's steps wait for its return while promotion proceeds on the standby.
+  bool wait_for_reconnect = 433;
   // The server's ID.
   string server_id = 1;
   // The server's name, such as "hz-1".
   string server_name = 2;
   // True when the server isn't connected: its steps are planned from the
-  // state it last had, and the change can't be applied until it reconnects.
+  // state it last had. Applying normally waits until the server reconnects.
   bool offline = 3;
   // True when the server was removed from the fleet. It has no steps: what
   // the change takes off it is only recorded.

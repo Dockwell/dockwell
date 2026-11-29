@@ -932,6 +932,15 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			return callFailed(err)
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_DockerLifecyclePreview{DockerLifecyclePreview: out}}
+	case call.GetPostgresReplica() != nil:
+		if c.cfg.PostgresReplicas == nil {
+			return &agentv1.CallResult{Result: &agentv1.CallResult_PostgresReplica{PostgresReplica: &agentv1.PostgresReplicaResult{Error: "this agent has no fleet mesh for PostgreSQL replicas"}}}
+		}
+		out, err := c.cfg.PostgresReplicas.Call(ctx, call.GetPostgresReplica())
+		if err != nil {
+			out = &agentv1.PostgresReplicaResult{Error: err.Error(), DrainAborted: errors.Is(err, resource.ErrPostgresDrainAborted)}
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_PostgresReplica{PostgresReplica: out}}
 	case call.GetDatabaseImport() != nil:
 		return c.databaseImport(ctx, call.GetDatabaseImport())
 	case call.GetDockerMaintenancePreview() != nil:

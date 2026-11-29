@@ -162,7 +162,10 @@ type Config struct {
 	Backups BackupTaker
 	// Databases reads this server's databases, each in its own container (ADR
 	// 0038). Nil reads none.
-	Databases DatabaseReader
+	Databases        DatabaseReader
+	PostgresReplicas interface {
+		Call(context.Context, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
+	}
 	// Builds cancels the builds under way on this server, and reads how a commit
 	// would build. Nil does neither.
 	Builds Builds
@@ -843,6 +846,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	}
 	_, hasImports := cfg.Backups.(databaseImporter)
 	hello.DatabaseImports = hasImports
+	hello.PostgresReplicas = cfg.PostgresReplicas != nil
 	hello.KeepsControlBackups = cfg.Dir != ""
 	if cfg.Desired != nil {
 		hello.Desired = cfg.Desired.Holds()

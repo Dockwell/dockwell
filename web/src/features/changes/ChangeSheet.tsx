@@ -669,12 +669,17 @@ function ChangeSheet({
       <Trans>Applying this asks for your passkey</Trans>
     );
 
-  const confirming = phase === "review" && (needsConfirming(plan) || Boolean(opening.confirmName));
-  const confirmWith = confirming ? opening.confirmName || shortFingerprint(plan) : "";
+  const stalePostgres = plan?.stalePostgresPromotion === true;
+  const confirming = phase === "review" && (stalePostgres || needsConfirming(plan) || Boolean(opening.confirmName));
+  const confirmWith = confirming
+    ? stalePostgres
+      ? shortFingerprint(plan)
+      : opening.confirmName || shortFingerprint(plan)
+    : "";
   const confirmed = confirmWith === "" || typed.trim().toLowerCase() === confirmWith.toLowerCase();
   // A server the plan found away may be back by now; the fleet says, and its word is the latest.
   const offline = (plan?.servers ?? [])
-    .filter((s) => s.offline && !s.removed)
+    .filter((s) => s.offline && !s.removed && !s.waitForReconnect)
     .filter((s) => {
       const known = fleetServers?.find((f) => f.id === s.serverId);
       return !known || known.connection !== Connection.CONNECTED;
@@ -708,7 +713,12 @@ function ChangeSheet({
     try {
       const fingerprint = change.plan?.fingerprint ?? "";
       const res = await withStepUpIfAsked(transport, StepUpAction.APPLY_ROOT_CHANGE, change.id, (proof) =>
-        client.applyChange({ id: change.id, fingerprint, proof }),
+        client.applyChange({
+          id: change.id,
+          fingerprint,
+          proof,
+          acknowledgeStalePostgres: stalePostgres ? typed.trim() : "",
+        }),
       );
       setChange((was) => later(was, res.change));
     } catch (err) {
@@ -727,7 +737,7 @@ function ChangeSheet({
     } finally {
       setBusy(undefined);
     }
-  }, [change, canApply, busy, client, transport, explain, t, opening]);
+  }, [change, canApply, busy, client, transport, explain, t, opening, stalePostgres, typed]);
 
   // Closing lets go of the plan this sheet made, which discards it unless it applied.
   const close = useCallback(() => onClose(change), [onClose, change]);
