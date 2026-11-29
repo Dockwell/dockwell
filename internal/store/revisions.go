@@ -549,6 +549,19 @@ func (t *Tx) ListResources(ctx context.Context, scope, kind string) ([]Resource,
 		WHERE r.scope = ? AND (r.kind = ? OR ? = '') AND v.spec IS NOT NULL ORDER BY r.kind, r.name`, scope, kind, kind)
 }
 
+// ListDesiredAndDeployed includes earlier revisions that a server may still run.
+func (t *Tx) ListDesiredAndDeployed(ctx context.Context, scope, kind string) ([]Resource, error) {
+	return t.listResources(ctx, `SELECT r.id, r.kind, r.scope, r.name, v.number, v.spec, v.spec IS NULL, v.change_id
+		FROM resources r JOIN revisions v ON v.resource_id = r.id
+		WHERE r.scope = ? AND r.kind = ? AND v.spec IS NOT NULL
+			AND (v.number = r.revision OR EXISTS (
+				SELECT 1 FROM deployments d JOIN servers s ON s.id = d.server_id
+				WHERE d.resource_id = r.id AND d.revision = v.number
+					AND d.state IN (?, ?) AND s.revoked_at IS NULL
+			))
+		ORDER BY r.name, v.number`, scope, kind, DeploymentLive, DeploymentPending)
+}
+
 // ListKind returns the resources of a kind in every scope, by scope and name.
 // Deleted ones are left out.
 func (t *Tx) ListKind(ctx context.Context, kind string) ([]Resource, error) {

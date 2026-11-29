@@ -166,6 +166,13 @@ func (r Reader) BeforeReplace(ctx context.Context, old *docker.Container, spec *
 
 func (r Reader) beforeOtherDatabaseReplace(ctx context.Context, old *docker.Container, spec *resourcev1.Container) error {
 	e := Recognise(old.Config.Image)
+	if e != nil && e.KeyValue() && Recognise(spec.GetImage()) == e && old.State.Running &&
+		strings.EqualFold(FlagValue(spec.GetCommand(), "--appendonly"), "yes") &&
+		!strings.EqualFold(FlagValue(old.Config.Cmd, "--appendonly"), "yes") {
+		if err := r.prepareAppendOnly(ctx, old, e); err != nil {
+			return err
+		}
+	}
 	if e != nil && e.MovesBySeries() && Recognise(spec.GetImage()) == e {
 		return r.sameSeries(ctx, e, old, spec)
 	}

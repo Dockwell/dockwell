@@ -27,6 +27,7 @@ type ReplicaRuntime struct {
 	FenceDir string
 	fences   sync.Mutex
 	Client   *docker.Client
+	exec     func(context.Context, string, []string, docker.ExecOptions, docker.Streams) (int, error)
 	Bridge   func(context.Context, string) (string, error)
 	Address  func(context.Context, string, *docker.Container) (string, error)
 	primary  sync.Mutex
@@ -47,7 +48,7 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 		return r.primaryStatus(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
 		return r.inspectPrimary(ctx, scope, p)
-	case agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE:
+	case agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_FINISH_SEED:
 		r.primary.Lock()
 		defer r.primary.Unlock()
 		return &agentv1.PostgresReplicaResult{}, r.authorize(ctx, scope, call)
@@ -62,6 +63,8 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 		return r.prepare(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_SEED:
 		return &agentv1.PostgresReplicaResult{}, r.seed(ctx, scope, p)
+	case agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL:
+		return &agentv1.PostgresReplicaResult{}, r.refreshReplicaACL(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_PROMOTE:
 		return &agentv1.PostgresReplicaResult{}, r.promote(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_STOP:
@@ -87,8 +90,8 @@ func (r *ReplicaRuntime) source(ctx context.Context, scope string, p *spec.Postg
 	if err != nil {
 		return nil, err
 	}
-	if !c.State.Running || Repository(c.Config.Image) != "postgres" {
-		return nil, errors.New("the primary is not running PostgreSQL. Start the database before changing its replicas")
+	if !c.State.Running || !matchesReplicaEngine(c.Config.Image, p.GetEngine()) {
+		return nil, fmt.Errorf("the primary is not running %s. Start the database before changing its replicas", pgreplica.Name(p.GetEngine()))
 	}
 	if p.GetPrimaryContainer() != "" && p.GetPrimaryContainer() != c.ID {
 		return nil, errors.New("the primary container changed since review. Review a new plan using the current primary")
@@ -100,6 +103,9 @@ func (r *ReplicaRuntime) inspectPrimary(ctx context.Context, scope string, p *sp
 	c, err := r.source(ctx, scope, p)
 	if err != nil {
 		return nil, err
+	}
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return r.inspectReplicaPrimary(ctx, scope, c, p)
 	}
 	address, err := r.Address(ctx, scope, c)
 	if err != nil {
@@ -116,18 +122,25 @@ func (r *ReplicaRuntime) inspectPrimary(ctx context.Context, scope string, p *sp
 	major, _ := strconv.ParseUint(row[0], 10, 32)
 	port, _ := strconv.ParseUint(row[1], 10, 16)
 	var limit uint32
+	var current int64
 	if !p.GetPromoted() {
-		limit, _, err = r.walBudget(ctx, c.ID, p.GetFirstUser())
+		limit, current, err = r.walBudget(ctx, c.ID, p.GetFirstUser())
 		if err != nil {
 			return nil, err
 		}
 	}
-	res := &agentv1.PostgresReplicaResult{Address: address, Container: c.ID, Image: c.Config.Image, Major: uint32(major), Port: uint32(port), WalLimitMib: limit}
+	res := &agentv1.PostgresReplicaResult{Address: address, Container: c.ID, Image: c.Config.Image, Major: uint32(major), Port: uint32(port), WalLimitMib: limit, CurrentRetention: &current}
 	for _, m := range c.Mounts {
-		if m.Type == "volume" && m.RW && m.Destination == postgresVolume(int(major)) {
-			res.PrimaryVolume = m.Name
-			break
+		if m.Type != "volume" || !m.RW || m.Destination != postgresVolume(int(major)) {
+			continue
 		}
+		res.PrimaryVolume = m.Name
+		volume, err := r.Client.InspectVolume(ctx, m.Name)
+		if err != nil {
+			return nil, err
+		}
+		res.PrimaryVolumeCreated = volume.CreatedAt
+		break
 	}
 	return res, nil
 }
@@ -139,8 +152,8 @@ func (r *ReplicaRuntime) prepare(ctx context.Context, scope string, p *spec.Post
 	if err := pgreplica.ValidatePlacement(p); err != nil {
 		return nil, err
 	}
-	if Repository(p.GetImage()) != "postgres" || Major(p.GetImage()) != int(p.GetMajor()) {
-		return nil, errors.New("the standby image does not match the primary PostgreSQL major version")
+	if !matchesReplicaEngine(p.GetImage(), p.GetEngine()) || Major(p.GetImage()) != int(p.GetMajor()) {
+		return nil, errors.New("the standby image does not match the primary database major version")
 	}
 	c, err := r.standby(ctx, scope, p)
 	if err != nil && !docker.IsNotFound(err) {
@@ -174,12 +187,11 @@ func (r *ReplicaRuntime) prepare(ctx context.Context, scope string, p *spec.Post
 		if vol.Labels[replicaLabel] != labels[replicaLabel] {
 			return nil, errors.New("the standby volume name is already in use. Review a new replica plan")
 		}
-		mount := postgresVolume(int(p.GetMajor()))
+		mount, entry, env := standbyBoot(p)
 		cid, err := r.Client.CreateContainer(ctx, name, &docker.CreateRequest{
 			Config: docker.Config{
 				Image: p.GetImage(), Labels: labels,
-				Entrypoint: []string{"sh", "-ceu"}, Cmd: []string{replicaEntry},
-				Env: []string{"PGDATA=" + mount + "/dockwell-data", "DOCKWELL_POSTGRES_PORT=" + strconv.FormatUint(uint64(p.GetPort()), 10)},
+				Entrypoint: []string{"sh", "-ceu"}, Cmd: entry, Env: env,
 			},
 			HostConfig: docker.HostConfig{
 				NetworkMode: bridge, RestartPolicy: docker.RestartPolicy{Name: "unless-stopped"},
@@ -216,6 +228,9 @@ func (r *ReplicaRuntime) standby(ctx context.Context, scope string, p *spec.Post
 	if c.Config.Labels[replicaLabel] != scope+"/"+p.GetDatabaseId() {
 		return nil, errors.New("the standby container name is already in use. Review a new replica plan")
 	}
+	if p.GetImage() != "" && c.Config.Image != p.GetImage() {
+		return nil, errors.New("the standby image changed. Remove the replica and seed it with the reviewed image")
+	}
 	return c, nil
 }
 
@@ -225,6 +240,11 @@ func (r *ReplicaRuntime) remove(ctx context.Context, scope string, p *spec.Postg
 		return err
 	}
 	if c != nil {
+		if c.State.Running {
+			if err := r.removeReplicaPasswords(ctx, c, p); err != nil {
+				return err
+			}
+		}
 		if err := r.Client.StopContainer(ctx, c.ID, 30*time.Second); err != nil && !docker.IsNotFound(err) {
 			return err
 		}
@@ -248,6 +268,20 @@ func (r *ReplicaRuntime) remove(ctx context.Context, scope string, p *spec.Postg
 	return nil
 }
 
+func (r *ReplicaRuntime) removeReplicaPasswords(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
+	var files []string
+	switch p.GetEngine() {
+	case spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, spec.ReplicaEngine_REPLICA_ENGINE_MARIADB:
+		files = []string{"/var/lib/mysql/.dockwell-replica/root", "/var/lib/mysql/.dockwell-replica/root.new"}
+	case spec.ReplicaEngine_REPLICA_ENGINE_REDIS, spec.ReplicaEngine_REPLICA_ENGINE_VALKEY:
+		files = []string{"/data/.dockwell-replica/root", "/data/.dockwell-replica/replica.conf", "/data/.dockwell-replica/replica.new"}
+	default:
+		return nil
+	}
+	_, err := r.replicaExec(ctx, c.ID, "root", append([]string{"rm", "-f", "--"}, files...), "")
+	return err
+}
+
 func (r *ReplicaRuntime) psql(ctx context.Context, cid, user, sql string) (string, error) {
 	if !pgreplica.ValidRole(user) {
 		return "", errors.New("the PostgreSQL administrator name is not supported for replication")
@@ -260,12 +294,16 @@ exec psql -XqAt -v ON_ERROR_STOP=1 -U "$1" -d postgres -f -`, "psql", user}, sql
 // which PostgreSQL can include alongside a failing statement.
 func (r *ReplicaRuntime) replicaExec(ctx context.Context, cid, user string, cmd []string, input string) (string, error) {
 	var out bytes.Buffer
-	code, err := r.Client.ExecWith(ctx, cid, cmd, docker.ExecOptions{User: user}, docker.Streams{Stdin: strings.NewReader(input), Stdout: &out})
+	exec := r.exec
+	if exec == nil {
+		exec = r.Client.ExecWith
+	}
+	code, err := exec(ctx, cid, cmd, docker.ExecOptions{User: user}, docker.Streams{Stdin: strings.NewReader(input), Stdout: &out})
 	if err != nil {
 		return "", err
 	}
 	if code != 0 {
-		return "", fmt.Errorf("the PostgreSQL replica command failed (exit %d). Check the database and its private network", code)
+		return "", fmt.Errorf("the database replica command failed (exit %d). Check the database and its private network", code)
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -301,6 +339,9 @@ func (r *ReplicaRuntime) authorize(ctx context.Context, scope string, call *agen
 	}
 	if p.GetPrimaryVolume() != "" && !mountsPrimary(c, p) {
 		return errors.New("the primary data volume changed. Review the replica before updating its slot")
+	}
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return r.authorizeReplica(ctx, c, call)
 	}
 	hba, err := r.psql(ctx, c.ID, p.GetFirstUser(), "SHOW hba_file")
 	if err != nil {
@@ -399,6 +440,9 @@ func (r *ReplicaRuntime) seed(ctx context.Context, scope string, p *spec.Postgre
 	if err != nil {
 		return err
 	}
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return r.seedReplica(ctx, c, p)
+	}
 	_, err = r.replicaExec(ctx, c.ID, "root", []string{
 		"sh", "-ceu", replicaSeed, "seed", p.GetSlot(), p.GetPrimaryAddress(),
 		strconv.FormatUint(uint64(p.GetPort()), 10), strconv.FormatUint(uint64(p.GetMajor()), 10),
@@ -425,6 +469,9 @@ func (r *ReplicaRuntime) status(ctx context.Context, scope string, p *spec.Postg
 	if err := r.checkFenced(c.ID, []string{replicaVolume(scope, p)}); err != nil {
 		res.State = "target_fenced"
 		return res, nil //nolint:nilerr // report the fence as a standby state.
+	}
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return r.nonPostgresStatus(ctx, c, p, res)
 	}
 	out, err := r.psql(ctx, c.ID, p.GetFirstUser(), `SELECT pg_is_in_recovery(),
 COALESCE((SELECT status FROM pg_stat_wal_receiver LIMIT 1), ''),
@@ -495,26 +542,32 @@ func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, p *spe
 		return nil, errors.New("the PostgreSQL replication slot name is invalid")
 	}
 	slot := p.GetSlot()
-	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService()})
+	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
 	if err != nil {
 		return nil, err
+	}
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return r.nonPostgresPrimaryStatus(ctx, c, p)
 	}
 	out, err := r.psql(ctx, c.ID, p.GetFirstUser(), fmt.Sprintf(`
 SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint,
        CASE WHEN pg_current_wal_lsn() = replay_lsn THEN 0
             ELSE EXTRACT(EPOCH FROM replay_lag)::bigint END,
-       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint, safe_wal_size, wal_status
-FROM pg_replication_slots LEFT JOIN pg_stat_replication ON pid = active_pid
-WHERE slot_name = '%s' AND slot_type = 'physical'`, slot))
+       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint, safe_wal_size, wal_status, setting
+FROM pg_settings LEFT JOIN pg_replication_slots ON slot_name = '%s' AND slot_type = 'physical'
+LEFT JOIN pg_stat_replication ON pid = active_pid WHERE name = 'max_slot_wal_keep_size'`, slot))
 	if err != nil {
 		return nil, err
 	}
 	res := &agentv1.PostgresReplicaResult{}
 	fields := strings.Split(out, "|")
-	if len(fields) == 5 {
+	if len(fields) == 6 {
 		res.LagBytes, res.LagSeconds = nonnegativeReading(fields[0]), nonnegativeReading(fields[1])
 		res.RetainedWalBytes, res.SafeWalBytes = nonnegativeReading(fields[2]), nonnegativeReading(fields[3])
 		res.WalStatus = fields[4]
+		if retention, err := strconv.ParseInt(fields[5], 10, 64); err == nil {
+			res.CurrentRetention = &retention
+		}
 	}
 	return res, nil
 }

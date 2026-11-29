@@ -28,10 +28,17 @@ func replicaFenceKey(p *spec.PostgresReplica) string {
 }
 
 func (h *Handler) fenceRecorded(ctx context.Context, p *spec.PostgresReplica) bool {
-	return h.db.View(ctx, func(tx *store.Tx) error {
-		_, err := tx.GetSetting(ctx, replicaFenceKey(p))
+	return h.fenceReceipt(ctx, p) != ""
+}
+
+func (h *Handler) fenceReceipt(ctx context.Context, p *spec.PostgresReplica) string {
+	var receipt string
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		value, err := tx.GetSetting(ctx, replicaFenceKey(p))
+		receipt = string(value)
 		return err
-	}) == nil
+	})
+	return receipt
 }
 
 func (h *Handler) queueReplicaJob(ctx context.Context, op agentv1.PostgresReplicaCall_Operation, server, scope string, p *spec.PostgresReplica) error {
@@ -40,7 +47,7 @@ func (h *Handler) queueReplicaJob(ctx context.Context, op agentv1.PostgresReplic
 		DatabaseId: p.GetDatabaseId(), Service: p.GetService(), Slot: p.GetSlot(),
 		Server:           p.GetServer(),
 		PrimaryContainer: p.GetPrimaryContainer(), PrimaryVolume: p.GetPrimaryVolume(),
-		FirstUser: p.GetFirstUser(), PrimaryAway: p.GetPrimaryAway(),
+		FirstUser: p.GetFirstUser(), PrimaryAway: p.GetPrimaryAway(), Engine: p.GetEngine(), PrimaryVolumeCreated: p.GetPrimaryVolumeCreated(),
 	}
 	key := fmt.Sprintf("postgres.replica.job.%d.%s", op, p.GetSlot())
 	payload, err := json.Marshal(replicaJob{Operation: op, Server: server, Scope: scope, Replica: ask})
@@ -90,7 +97,7 @@ func (h *Handler) retryReplicaJobs(ctx context.Context) {
 		jobs, err = tx.PostgresReplicaJobs(ctx)
 		return err
 	}); err != nil {
-		h.logger.WarnContext(ctx, "could not read pending PostgreSQL replica operations", "error", err)
+		h.logger.WarnContext(ctx, "could not read pending database replica operations", "error", err)
 		return
 	}
 	var work errgroup.Group
@@ -101,21 +108,11 @@ func (h *Handler) retryReplicaJobs(ctx context.Context) {
 			if err := json.Unmarshal(payload, &job); err != nil {
 				return err
 			}
-			if !h.replicaOnline(job.Server) {
-				if job.Operation != agentv1.PostgresReplicaCall_OPERATION_REMOVE {
-					return nil
-				}
-				// A revoked agent cannot reconnect. Its disk remains on that server.
-				return h.db.Update(ctx, func(tx *store.Tx) error {
-					server, err := tx.GetServer(ctx, job.Server)
-					if errors.Is(err, store.ErrNotFound) || err == nil && server.RevokedAt != nil {
-						return tx.DeleteSetting(ctx, key)
-					}
-					return err
-				})
-			}
 			limited, cancel := context.WithTimeout(ctx, 90*time.Second)
 			defer cancel()
+			if !h.replicaOnline(job.Server) {
+				return h.retireRevokedReplicaJob(limited, key, job)
+			}
 			if err := h.completeReplicaJob(limited, key, job); err != nil {
 				return err
 			}
@@ -126,6 +123,38 @@ func (h *Handler) retryReplicaJobs(ctx context.Context) {
 		})
 	}
 	if err := work.Wait(); err != nil && ctx.Err() == nil {
-		h.logger.WarnContext(ctx, "PostgreSQL replica operation will retry", "error", err)
+		h.logger.WarnContext(ctx, "database replica operation will retry", "error", err)
 	}
+}
+
+func (h *Handler) retireRevokedReplicaJob(ctx context.Context, key string, job replicaJob) error {
+	obsolete := false
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		server, err := tx.GetServer(ctx, job.Server)
+		obsolete = errors.Is(err, store.ErrNotFound) || err == nil && server.RevokedAt != nil
+		if obsolete {
+			return nil
+		}
+		return err
+	})
+	if err != nil || !obsolete {
+		return err
+	}
+	if job.Operation == agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE {
+		if _, err := h.cleanReplicaVolume(ctx, job.Scope, job.Replica); err != nil {
+			return err
+		}
+	}
+	err = h.db.Update(ctx, func(tx *store.Tx) error {
+		if job.Operation == agentv1.PostgresReplicaCall_OPERATION_FENCE {
+			if err := tx.PutSetting(ctx, replicaFenceKey(job.Replica), []byte("revoked")); err != nil {
+				return err
+			}
+		}
+		return tx.DeleteSetting(ctx, key)
+	})
+	if err == nil && job.Operation == agentv1.PostgresReplicaCall_OPERATION_FENCE && h.replicaEngine != nil {
+		return h.replicaEngine.Resume(ctx)
+	}
+	return err
 }

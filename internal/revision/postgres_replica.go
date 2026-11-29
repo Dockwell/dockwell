@@ -90,7 +90,7 @@ func (e *Engine) previousReplica(ctx context.Context, tx *store.Tx, it *item, nu
 
 func (e *Engine) takeReplicaStep(ctx context.Context, it *item, server string) (string, error) {
 	if e.postgresReplica == nil {
-		return "", errors.New("this control plane cannot manage PostgreSQL replicas. Check the fleet mesh setup")
+		return "", errors.New("this control plane cannot manage database replicas. Check the fleet mesh setup")
 	}
 	was, _ := it.currentOn(server).(*spec.PostgresReplica)
 	if remove := it.replicaRemoval(); remove != nil && server == remove.GetPrimaryServer() {

@@ -2883,9 +2883,11 @@ type DatabaseReplica struct {
 	SafeWalBytes     *int64 `protobuf:"varint,14,opt,name=safe_wal_bytes,json=safeWalBytes,proto3,oneof" json:"safe_wal_bytes,omitempty"`
 	WalStatus        string `protobuf:"bytes,15,opt,name=wal_status,json=walStatus,proto3" json:"wal_status,omitempty"`
 	// Identifies a placement across successive promotions between the same servers.
-	PlacementId   string `protobuf:"bytes,16,opt,name=placement_id,json=placementId,proto3" json:"placement_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PlacementId string `protobuf:"bytes,16,opt,name=placement_id,json=placementId,proto3" json:"placement_id,omitempty"`
+	// The live source retention in MiB for PostgreSQL, seconds for SQL logs, or bytes for cache backlog.
+	CurrentRetention *int64 `protobuf:"varint,17,opt,name=current_retention,json=currentRetention,proto3,oneof" json:"current_retention,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DatabaseReplica) Reset() {
@@ -3030,6 +3032,13 @@ func (x *DatabaseReplica) GetPlacementId() string {
 	return ""
 }
 
+func (x *DatabaseReplica) GetCurrentRetention() int64 {
+	if x != nil && x.CurrentRetention != nil {
+		return *x.CurrentRetention
+	}
+	return 0
+}
+
 // AddDatabaseReplicaRequest selects the server to seed with the primary's data.
 type AddDatabaseReplicaRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
@@ -3037,10 +3046,12 @@ type AddDatabaseReplicaRequest struct {
 	Server      string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
 	Project     string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
 	Environment string                 `protobuf:"bytes,4,opt,name=environment,proto3" json:"environment,omitempty"`
-	// PostgreSQL major to use. Unset uses the primary's pinned image.
-	Major         uint32 `protobuf:"varint,5,opt,name=major,proto3" json:"major,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Database major to use. Unset uses the primary's pinned image.
+	Major uint32 `protobuf:"varint,5,opt,name=major,proto3" json:"major,omitempty"`
+	// Review turning on append-only persistence on a cache primary.
+	EnableCachePersistence bool `protobuf:"varint,6,opt,name=enable_cache_persistence,json=enableCachePersistence,proto3" json:"enable_cache_persistence,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *AddDatabaseReplicaRequest) Reset() {
@@ -3106,6 +3117,13 @@ func (x *AddDatabaseReplicaRequest) GetMajor() uint32 {
 		return x.Major
 	}
 	return 0
+}
+
+func (x *AddDatabaseReplicaRequest) GetEnableCachePersistence() bool {
+	if x != nil {
+		return x.EnableCachePersistence
+	}
+	return false
 }
 
 // AddDatabaseReplicaResponse returns the reviewed standby creation plan.
@@ -3219,10 +3237,12 @@ type ListDatabaseReplicasResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Replicas []*DatabaseReplica     `protobuf:"bytes,1,rep,name=replicas,proto3" json:"replicas,omitempty"`
 	// Same-environment servers reachable over the mesh, without a standby yet.
-	Candidates    []*DatabaseReplica `protobuf:"bytes,2,rep,name=candidates,proto3" json:"candidates,omitempty"`
-	MeshEnabled   bool               `protobuf:"varint,3,opt,name=mesh_enabled,json=meshEnabled,proto3" json:"mesh_enabled,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Candidates                   []*DatabaseReplica `protobuf:"bytes,2,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	MeshEnabled                  bool               `protobuf:"varint,3,opt,name=mesh_enabled,json=meshEnabled,proto3" json:"mesh_enabled,omitempty"`
+	CacheAppendonly              *bool              `protobuf:"varint,4,opt,name=cache_appendonly,json=cacheAppendonly,proto3,oneof" json:"cache_appendonly,omitempty"`
+	CanDisablePrimaryReplication bool               `protobuf:"varint,5,opt,name=can_disable_primary_replication,json=canDisablePrimaryReplication,proto3" json:"can_disable_primary_replication,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *ListDatabaseReplicasResponse) Reset() {
@@ -3272,6 +3292,20 @@ func (x *ListDatabaseReplicasResponse) GetCandidates() []*DatabaseReplica {
 func (x *ListDatabaseReplicasResponse) GetMeshEnabled() bool {
 	if x != nil {
 		return x.MeshEnabled
+	}
+	return false
+}
+
+func (x *ListDatabaseReplicasResponse) GetCacheAppendonly() bool {
+	if x != nil && x.CacheAppendonly != nil {
+		return *x.CacheAppendonly
+	}
+	return false
+}
+
+func (x *ListDatabaseReplicasResponse) GetCanDisablePrimaryReplication() bool {
+	if x != nil {
+		return x.CanDisablePrimaryReplication
 	}
 	return false
 }
@@ -3392,13 +3426,15 @@ func (x *PromoteDatabaseReplicaResponse) GetChange() *Change {
 
 // RemoveDatabaseReplicaRequest selects a standby and its volume to remove.
 type RemoveDatabaseReplicaRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Server        string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
-	Project       string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
-	Environment   string                 `protobuf:"bytes,4,opt,name=environment,proto3" json:"environment,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Server      string                 `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	Project     string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
+	Environment string                 `protobuf:"bytes,4,opt,name=environment,proto3" json:"environment,omitempty"`
+	// Review turning off primary GTID replication settings after the last replica is removed.
+	DisablePrimaryReplication bool `protobuf:"varint,5,opt,name=disable_primary_replication,json=disablePrimaryReplication,proto3" json:"disable_primary_replication,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *RemoveDatabaseReplicaRequest) Reset() {
@@ -3457,6 +3493,13 @@ func (x *RemoveDatabaseReplicaRequest) GetEnvironment() string {
 		return x.Environment
 	}
 	return ""
+}
+
+func (x *RemoveDatabaseReplicaRequest) GetDisablePrimaryReplication() bool {
+	if x != nil {
+		return x.DisablePrimaryReplication
+	}
+	return false
 }
 
 // RemoveDatabaseReplicaResponse returns the destructive removal plan.
@@ -3730,7 +3773,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\timport_id\x18\x02 \x01(\tR\bimportId\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\"\x1e\n" +
-	"\x1cCancelDatabaseImportResponse\"\xf5\x04\n" +
+	"\x1cCancelDatabaseImportResponse\"\xbd\x05\n" +
 	"\x0fDatabaseReplica\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -3753,42 +3796,49 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x0esafe_wal_bytes\x18\x0e \x01(\x03H\x03R\fsafeWalBytes\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"wal_status\x18\x0f \x01(\tR\twalStatus\x12!\n" +
-	"\fplacement_id\x18\x10 \x01(\tR\vplacementIdB\f\n" +
+	"\fplacement_id\x18\x10 \x01(\tR\vplacementId\x120\n" +
+	"\x11current_retention\x18\x11 \x01(\x03H\x04R\x10currentRetention\x88\x01\x01B\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +
 	"\x13_retained_wal_bytesB\x11\n" +
-	"\x0f_safe_wal_bytes\"\x95\x01\n" +
+	"\x0f_safe_wal_bytesB\x14\n" +
+	"\x12_current_retention\"\xcf\x01\n" +
 	"\x19AddDatabaseReplicaRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\x12\x14\n" +
-	"\x05major\x18\x05 \x01(\rR\x05major\"I\n" +
+	"\x05major\x18\x05 \x01(\rR\x05major\x128\n" +
+	"\x18enable_cache_persistence\x18\x06 \x01(\bR\x16enableCachePersistence\"I\n" +
 	"\x1aAddDatabaseReplicaResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"i\n" +
 	"\x1bListDatabaseReplicasRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
-	"\venvironment\x18\x03 \x01(\tR\venvironment\"\xb9\x01\n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\"\xc5\x02\n" +
 	"\x1cListDatabaseReplicasResponse\x128\n" +
 	"\breplicas\x18\x01 \x03(\v2\x1c.dockwell.v1.DatabaseReplicaR\breplicas\x12<\n" +
 	"\n" +
 	"candidates\x18\x02 \x03(\v2\x1c.dockwell.v1.DatabaseReplicaR\n" +
 	"candidates\x12!\n" +
-	"\fmesh_enabled\x18\x03 \x01(\bR\vmeshEnabled\"\x83\x01\n" +
+	"\fmesh_enabled\x18\x03 \x01(\bR\vmeshEnabled\x12.\n" +
+	"\x10cache_appendonly\x18\x04 \x01(\bH\x00R\x0fcacheAppendonly\x88\x01\x01\x12E\n" +
+	"\x1fcan_disable_primary_replication\x18\x05 \x01(\bR\x1ccanDisablePrimaryReplicationB\x13\n" +
+	"\x11_cache_appendonly\"\x83\x01\n" +
 	"\x1dPromoteDatabaseReplicaRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\"M\n" +
 	"\x1ePromoteDatabaseReplicaResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x82\x01\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xc2\x01\n" +
 	"\x1cRemoveDatabaseReplicaRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
-	"\venvironment\x18\x04 \x01(\tR\venvironment\"L\n" +
+	"\venvironment\x18\x04 \x01(\tR\venvironment\x12>\n" +
+	"\x1bdisable_primary_replication\x18\x05 \x01(\bR\x19disablePrimaryReplication\"L\n" +
 	"\x1dRemoveDatabaseReplicaResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change*\xd9\x02\n" +
 	"\x0eDatabaseEngine\x12\x1f\n" +
@@ -3975,6 +4025,7 @@ func file_dockwell_v1_database_proto_init() {
 	file_dockwell_v1_options_proto_init()
 	file_dockwell_v1_database_proto_msgTypes[2].OneofWrappers = []any{}
 	file_dockwell_v1_database_proto_msgTypes[33].OneofWrappers = []any{}
+	file_dockwell_v1_database_proto_msgTypes[37].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

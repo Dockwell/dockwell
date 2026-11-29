@@ -81,6 +81,19 @@ const ENGINES: Readonly<Record<DatabaseEngine, string>> = {
   [DatabaseEngine.CLICKHOUSE]: "ClickHouse",
 };
 
+export function supportsReplicas(engine: DatabaseEngine | undefined): boolean {
+  return (
+    engine === DatabaseEngine.POSTGRESQL ||
+    engine === DatabaseEngine.MYSQL ||
+    engine === DatabaseEngine.MARIADB ||
+    isReplicaCache(engine)
+  );
+}
+
+export function isReplicaCache(engine: DatabaseEngine | undefined): boolean {
+  return engine === DatabaseEngine.REDIS || engine === DatabaseEngine.VALKEY;
+}
+
 export function engineName(engine: DatabaseEngine): string {
   return ENGINES[engine];
 }

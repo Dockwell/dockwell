@@ -143,7 +143,7 @@ func TestAnAppFromNoEntryConnectsToADatabase(t *testing.T) {
 			&dockwellv1.ConnectDatabaseRequest{Id: "db", App: "wiki", AppProject: "tools", Sets: sets},
 		},
 		{
-			"a cache", "", "an app connects to PostgreSQL, MySQL, MariaDB or ClickHouse for now",
+			"a cache", "invalid_replica_server", "use the database connection details to connect to a cache on one server",
 			&dockwellv1.ConnectDatabaseRequest{Id: "cache", App: "blog", AppProject: "tools", Sets: sets},
 		},
 	} {

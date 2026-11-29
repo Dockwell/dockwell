@@ -79,7 +79,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - A private WireGuard network between servers, switched on by a plan you approve, with a relay for servers behind NAT.
 - Run an app's replicas across servers or a pool, rolled one at a time, with cordon and drain.
 - Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare.
-- Apps call each other by private name, and PostgreSQL gets read replicas on other servers with a passkey-confirmed promotion.
+- Apps call each other by private name, and PostgreSQL, MySQL, MariaDB, Redis and Valkey get read replicas on other servers with a passkey-confirmed promotion.
 
 **Your team**
 

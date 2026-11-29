@@ -199,9 +199,23 @@ jobs:
           DOCKWELL_TEST_SMALL_DISK: /mnt/dockwell-small
         run: |
           set -o pipefail
+          # The pinned MySQL image ships the minimal server, without mysqlbinlog.
+          curl -fsSL -o "$RUNNER_TEMP/mysql-server-core.deb" https://repo.mysql.com/apt/ubuntu/pool/mysql-8.4-lts/m/mysql-community/mysql-community-server-core_8.4.11-1ubuntu24.04_amd64.deb
+          echo "dafb704d3e602980ef6dcadfbd9ca8b8660736cdbfbcbd1cdd5c0638ab097cfd  $RUNNER_TEMP/mysql-server-core.deb" | sha256sum -c -
+          dpkg-deb -x "$RUNNER_TEMP/mysql-server-core.deb" "$RUNNER_TEMP/mysql-server-core"
+          export DOCKWELL_TEST_MYSQLBINLOG="$RUNNER_TEMP/mysql-server-core/usr/bin/mysqlbinlog"
           go test -timeout 20m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestReviewedImagePushOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          for test in TestSQLReplicasStreamAndFenceOnRealDocker TestKeyValueReplicasStreamAndFenceOnRealDocker; do
+            grep -q "^--- PASS: ${test} " "$RUNNER_TEMP/docker.out"
+          done
+          for engine in mysql mariadb; do
+            grep -q -- "--- PASS: TestSQLReplicasStreamAndFenceOnRealDocker/$engine " "$RUNNER_TEMP/docker.out"
+          done
+          for engine in redis valkey; do
+            grep -q -- "--- PASS: TestKeyValueReplicasStreamAndFenceOnRealDocker/$engine " "$RUNNER_TEMP/docker.out"
+          done
       - name: Docker network, volume and build coverage
         if: steps.pick.outputs.run == 'true'
         run: |

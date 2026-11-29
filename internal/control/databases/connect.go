@@ -5,6 +5,7 @@ package databases
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -23,7 +24,6 @@ import (
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/database"
-	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/service"
@@ -42,6 +42,8 @@ var connectable = map[dockwellv1.DatabaseEngine]catalogv1.Engine{
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL: catalogv1.Engine_ENGINE_POSTGRESQL,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_MYSQL:      catalogv1.Engine_ENGINE_MYSQL,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_MARIADB:    catalogv1.Engine_ENGINE_MARIADB,
+	dockwellv1.DatabaseEngine_DATABASE_ENGINE_REDIS:      catalogv1.Engine_ENGINE_REDIS,
+	dockwellv1.DatabaseEngine_DATABASE_ENGINE_VALKEY:     catalogv1.Engine_ENGINE_VALKEY,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_CLICKHOUSE: catalogv1.Engine_ENGINE_CLICKHOUSE,
 }
 
@@ -89,7 +91,10 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	}
 	eng, ok := connectable[server.db.GetEngine()]
 	if !ok {
-		return nil, authapi.Invalid(fmt.Errorf("%s runs %s, and an app connects to PostgreSQL, MySQL, MariaDB or ClickHouse for now", server.ref.Name, database.Of(server.db.GetEngine()).Name))
+		return nil, authapi.Invalid(fmt.Errorf("%s runs %s, which this connection does not support", server.ref.Name, database.Of(server.db.GetEngine()).Name))
+	}
+	if catalog.KeyValue(eng) && m.GetReplicaServer() == "" {
+		return nil, invalidField("replica_server", errors.New("use the database connection details to connect to a cache on one server. For a read-only app link, choose a streaming replica in the fleet"))
 	}
 	if len(server.servers) == 0 {
 		return nil, authapi.Invalid(fmt.Errorf("%s runs on no server now, and an app connects to it where it runs. Deploy it first", server.ref.Name))
@@ -111,38 +116,44 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	if dedicated && eng != catalogv1.Engine_ENGINE_CLICKHOUSE {
 		return nil, invalidField("user", errors.New("the dedicated-user choice is for ClickHouse"))
 	}
-	if !dedicated && c.AdministeredBy != "" && (c.EnvironmentID != app.id || c.AdministeredBy != m.GetApp()) {
+	if !dedicated && !catalog.KeyValue(eng) && c.AdministeredBy != "" && (c.EnvironmentID != app.id || c.AdministeredBy != m.GetApp()) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			fmt.Errorf("%s signs in to %s as its administrator, so another app's user there could be reached through it. Give %s a user of its own first", c.AdministeredBy, c.Service, c.AdministeredBy), "administered")
 	}
-	// Until databases on other servers come (#573), both ends run on one.
 	if len(app.servers) == 0 {
 		return nil, authapi.Invalid(fmt.Errorf("%s runs on no server now, and it connects to a database on the server it runs on. Deploy it first", m.GetApp()))
 	}
-	for _, s := range app.servers {
-		if !slices.Contains(c.Servers, s) {
-			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-				fmt.Errorf("%s runs on %s, and %s doesn't run there. An app connects to a database on its own server for now", m.GetApp(), human.List(c.ServerNames), c.Service), "other_server")
+	if m.GetReplicaServer() == "" {
+		for _, s := range app.servers {
+			if !slices.Contains(c.Servers, s) {
+				return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+					fmt.Errorf("%s runs on another server from %s. Choose a local database or an available read replica", m.GetApp(), c.Service), "other_server")
+			}
 		}
 	}
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE {
 		h.read(ctx, []*placed{server})
 	}
 	var replica *dockwellv1.DatabaseReplica
+	var placement *resourcev1.PostgresReplica
 	if m.GetReplicaServer() != "" {
-		if eng != catalogv1.Engine_ENGINE_POSTGRESQL || app.id != c.EnvironmentID {
-			return nil, invalidField("replica_server", errors.New("a read replica only serves PostgreSQL apps in its environment"))
+		if _, supported := database.ReplicaEngine(server.db.GetEngine()); !supported || app.id != c.EnvironmentID {
+			return nil, invalidField("replica_server", errors.New("a read replica serves apps in its own environment"))
 		}
 		row, err := h.findReplica(ctx, server, m.GetReplicaServer())
 		if err != nil {
 			return nil, err
 		}
+		if err := h.checkReplicaAppMesh(ctx, row.spec.GetServer(), app.servers); err != nil {
+			return nil, err
+		}
+		placement = row.spec
 		replica = h.replicaStatus(ctx, app.id, row.spec)
 		if replica.GetState() != "streaming" || replica.GetHost() == "" {
 			return nil, replicaProblem("replica_not_streaming", "This replica is not streaming. Restore its private path or connect the app to the primary")
 		}
 	}
-	plan, err := h.connectPlan(ctx, m, link, eng, c, app, server, replica)
+	plan, err := h.connectPlan(ctx, m, link, eng, c, app, server, replica, placement)
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
@@ -153,8 +164,8 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	var also changes.Also
 	if replica != nil {
 		also.Notes = append(also.Notes, revision.Note{
-			Reason: "postgres_replica_link", Ref: server.ref,
-			Message: fmt.Sprintf("%s reads from the PostgreSQL replica on %s. Writes fail while the app uses this connection", m.GetApp(), replica.GetServerName()),
+			Reason: "database_replica_link", Ref: server.ref,
+			Message: fmt.Sprintf("%s reads from the %s replica on %s. Writes fail while the app uses this connection", m.GetApp(), database.Of(server.db.GetEngine()).Name, replica.GetServerName()),
 		})
 	}
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE && !dedicated {
@@ -168,6 +179,33 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.ConnectDatabaseResponse{Change: change}), nil
+}
+
+// A local app shares the replica's environment bridge. An app elsewhere
+// needs an authenticated peer route from every one of its placements.
+func (h *Handler) checkReplicaAppMesh(ctx context.Context, target string, servers []string) error {
+	if !slices.ContainsFunc(servers, func(s string) bool { return s != target }) {
+		return nil
+	}
+	if h.replicaMesh != nil {
+		mesh, err := h.replicaMesh(ctx)
+		if err != nil {
+			return h.fail(ctx, err)
+		}
+		endpoints := mesh.GetServers()
+		for _, server := range endpoints {
+			if server.GetServerId() != target || server.GetAddress() == "" {
+				continue
+			}
+			if !slices.ContainsFunc(servers, func(s string) bool {
+				return s != target && !slices.ContainsFunc(server.GetPeers(), func(peer *dockwellv1.ServerMeshPeer) bool { return peer.GetServerId() == s && peer.GetRunning() })
+			}) {
+				return nil
+			}
+			break
+		}
+	}
+	return replicaProblem("replica_app_unreachable", "An app server has no private path to this replica. Restore its mesh connection or choose another replica")
 }
 
 // appEnv reads an app's environment, by its project and its own name or ID, which the
@@ -266,11 +304,12 @@ type connected struct {
 // on the server, the user's password and the user; in the app's environment, the
 // link, the names it sets, and where the server is in another environment, the link
 // network it joins in place, which the app's services that read the names join.
-func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabaseRequest, link string, eng catalogv1.Engine, c catalog.Candidate, app *appEnv, server *placed, replica *dockwellv1.DatabaseReplica) (*connected, error) {
+func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabaseRequest, link string, eng catalogv1.Engine, c catalog.Candidate, app *appEnv, server *placed, replica *dockwellv1.DatabaseReplica, placement *resourcev1.PostgresReplica) (*connected, error) {
 	across := c.EnvironmentID != app.id
 	clickHouse := eng == catalogv1.Engine_ENGINE_CLICKHOUSE
 	dedicated := m.GetDedicatedUser()
 	adminLink := clickHouse && !dedicated
+	cacheLink := catalog.KeyValue(eng) && placement != nil
 	passwordSource := server.db.GetPasswordSecret()
 	passworded := passwordSource != "" || dedicated
 	if dedicated && (passwordSource == "" || len(server.db.GetReadings()) != len(c.Servers) ||
@@ -283,6 +322,7 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 	need := &catalogv1.Need{Name: link, Label: "Database", Accepts: []*catalogv1.NeedAccept{{Engine: eng}}}
 	password := ""
 	needsPassword := false
+	var prefixSets []string
 	for _, name := range slices.Sorted(maps.Keys(m.GetSets())) {
 		part := catalogv1.Part(m.GetSets()[name])
 		set := &catalogv1.NeedSet{Name: name, Part: part, Template: m.GetTemplates()[name]}
@@ -296,7 +336,7 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 		switch {
 		case !app.variables[name] && !isSecret:
 			return nil, invalidField("sets", fmt.Errorf("%s/%s has no variable or secret %s. Pick one of the app's own", app.project, app.name, name))
-		case part == catalogv1.Part_PART_UNSPECIFIED || part == catalogv1.Part_PART_TLS || part == catalogv1.Part_PART_KEY_PREFIX:
+		case part == catalogv1.Part_PART_UNSPECIFIED || part == catalogv1.Part_PART_TLS || part == catalogv1.Part_PART_KEY_PREFIX && !cacheLink:
 			return nil, invalidField("sets", fmt.Errorf("%s can't be set to the %s here: a link to %s sets a host, port, address, database, user, password or URL", name, strings.ToLower(strings.TrimPrefix(part.String(), "PART_")), catalog.EngineName(eng)))
 		case catalog.SecretPart(set) && !isSecret:
 			return nil, invalidField("sets", fmt.Errorf("%s is a variable, and what it would hold is secret. Keep it as a secret first", name))
@@ -311,6 +351,9 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 		}
 		if part == catalogv1.Part_PART_PASSWORD {
 			password = name
+		}
+		if part == catalogv1.Part_PART_KEY_PREFIX {
+			prefixSets = append(prefixSets, name)
 		}
 		needsPassword = needsPassword || part == catalogv1.Part_PART_PASSWORD || strings.Contains(set.GetTemplate(), "{password}")
 		need.Sets = append(need.Sets, set)
@@ -364,7 +407,19 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 		out.database, out.user = m.GetDatabase(), m.GetUser()
 		out.takenOn = out.database != "" && slices.Contains(c.Databases, out.database)
 		var existing *resourcev1.DatabaseUser
+		var keyPrefix string
 		switch {
+		case cacheLink:
+			out.database = cmp.Or(out.database, "0")
+			if out.database != "0" || out.user != "" || m.GetPasswordSecret() != "" {
+				return invalidField("database", errors.New("a cache replica link uses its read-only account and database 0"))
+			}
+			keyPrefix, err = cacheLinkPrefix(ctx, tx, app, m.GetApp(), c.Service, mine, prefixSets)
+			if err != nil {
+				return err
+			}
+			id := sha256.Sum256([]byte(app.id + "\x00" + m.GetApp() + "\x00" + link + "\x00" + placement.GetSlot()))
+			out.user = fmt.Sprintf("dw_ro_%x", id[:12])
 		case dedicated:
 			existing, err = dedicatedClickHouseUser(m, c, mine, dbs, users, out)
 			if err != nil {
@@ -487,7 +542,7 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 				alias = link + "-link"
 			}
 		}
-		w := catalog.Way{Need: need, Engine: eng, Version: c.Version, Existing: &c, Database: out.database, User: out.user, Password: secret, Alias: alias}
+		w := catalog.Way{Need: need, Engine: eng, Version: c.Version, Existing: &c, Database: out.database, User: out.user, Password: secret, Alias: alias, KeyPrefix: keyPrefix}
 		if replica != nil {
 			w.Alias, w.Port = replica.GetHost(), replica.GetPort()
 		}
@@ -506,7 +561,17 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 			got.Link.MeetsEnvironment = c.EnvironmentID
 		}
 
-		if !adminLink && existing == nil {
+		if cacheLink {
+			edits := linkUserEdits(c, out, secret, value, false)
+			user := edits[len(edits)-1]
+			user.Servers = []string{placement.GetServer()}
+			user.Spec.GetDatabaseUser().DatabaseName = ""
+			user.Spec.GetDatabaseUser().Shared = true
+			user.Spec.GetDatabaseUser().KeyPrefix = keyPrefix
+			user.Spec.GetDatabaseUser().CacheReadOnly = true
+			user.Spec.GetDatabaseUser().CacheReplicaSlot = placement.GetSlot()
+			plan = append(plan, edits...)
+		} else if !adminLink && existing == nil {
 			plan = append(plan, linkUserEdits(c, out, secret, value, across)...)
 		}
 		plan = append(plan, &dockwellv1.Edit{
@@ -632,6 +697,68 @@ func unpasswordedClickHouse(svc *resourcev1.Service) bool {
 		}
 	}
 	return true
+}
+
+// cacheLinkPrefix verifies which of the primary's users already serves this app.
+// An environment can contain several apps, so a matching name alone proves nothing.
+func cacheLinkPrefix(ctx context.Context, tx *store.Tx, app *appEnv, name, serviceName string, users map[string]*resourcev1.DatabaseUser, prefixSets []string) (string, error) {
+	appSpec := app.services[name]
+	prefixes := map[string]bool{}
+	hasPrefixed := false
+	for _, u := range users {
+		if u.GetService() != serviceName || u.GetKeyPrefix() == "" || u.GetCacheReplicaSlot() != "" {
+			continue
+		}
+		hasPrefixed = true
+		if readsAny(appSpec, []string{u.GetPassword()}) {
+			prefixes[u.GetKeyPrefix()] = true
+		}
+	}
+	if !hasPrefixed {
+		if len(prefixSets) > 0 {
+			return "", invalidField("sets", errors.New("the cache has no scoped app users. Remove the Key prefix mapping from this read-only link"))
+		}
+		return "", nil
+	}
+
+	links, err := tx.ListResources(ctx, app.id, string(linkKind))
+	if err != nil {
+		return "", err
+	}
+	for _, row := range links {
+		var l resourcev1.Link
+		if err := proto.Unmarshal(row.Spec, &l); err != nil {
+			return "", err
+		}
+		for _, set := range l.GetSets() {
+			if slices.Contains(prefixSets, set.GetName()) {
+				return "", invalidField("sets", fmt.Errorf("%s is already set by link %s. Choose another Key prefix variable or leave it out", set.GetName(), row.Name))
+			}
+		}
+		u := users[l.GetUser()]
+		if l.GetService() != serviceName || l.GetMeetsEnvironment() != "" || u.GetService() != serviceName ||
+			u.GetKeyPrefix() == "" || u.GetCacheReplicaSlot() != "" {
+			continue
+		}
+		var names []string
+		for _, set := range l.GetSets() {
+			switch set.GetPart() {
+			case resourcev1.LinkPart_LINK_PART_PASSWORD, resourcev1.LinkPart_LINK_PART_URL, resourcev1.LinkPart_LINK_PART_KEY_PREFIX:
+				names = append(names, set.GetName())
+			default:
+			}
+		}
+		if readsAny(appSpec, names) {
+			prefixes[u.GetKeyPrefix()] = true
+		}
+	}
+	if len(prefixes) != 1 {
+		return "", replicaProblem("replica_app_prefix", "The cache has scoped app users. Connect this app with one key prefix on the primary before creating its read-only link")
+	}
+	for prefix := range prefixes {
+		return prefix, nil
+	}
+	return "", nil
 }
 
 func linkUserEdits(c catalog.Candidate, out *connected, secret, value string, across bool) []*dockwellv1.Edit {

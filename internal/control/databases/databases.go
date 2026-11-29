@@ -600,6 +600,15 @@ func (h *Handler) ChangeDatabasePassword(ctx context.Context, req *connect.Reque
 	}
 	whose, secret := m.GetUser(), server.db.GetPasswordSecret()
 	if whose == "" {
+		if kind, supported := database.ReplicaEngine(engine.Kind); supported && kind != resourcev1.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+			replicas, err := h.replicas(ctx, server)
+			if err != nil {
+				return nil, h.fail(ctx, err)
+			}
+			if slices.ContainsFunc(replicas, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() }) {
+				return nil, replicaProblem("replica_password_in_use", "A replica still uses this administrator password. Remove the replica before changing it")
+			}
+		}
 		if secret == "" {
 			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 				fmt.Errorf("%s's password isn't in a secret of its environment, so Dockwell has none to change. Keep it in a secret on its app's page first", name), "no_secret")
@@ -862,7 +871,7 @@ func (h *Handler) list(ctx context.Context) ([]*placed, error) {
 				VolumeExternal: f.External,
 				Port:           f.Port,
 				HttpPort:       f.HTTPPort,
-				Host:           r.Name,
+				Host:           cmp.Or(svc.GetApp().GetPostgresPrimaryAddress(), r.Name),
 				PasswordSecret: f.PasswordSecret,
 			}
 			for _, name := range inScope[r.Scope] {

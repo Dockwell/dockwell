@@ -5047,6 +5047,9 @@ msgstr "{0} · 由管理员选择"
 msgid "A new one for {name}"
 msgstr "为 {name} 新建一个"
 
+msgid "Add a replica"
+msgstr "添加副本"
+
 #. placeholder {0}: firstUser(server, readOf(firstReading(server)))
 msgid "Administrator <0>{0}</0> can read and change every database. Only one app link can use this administrator."
 msgstr "管理员 <0>{0}</0> 可以读取和修改所有数据库。只有一个应用链接可以使用这个管理员账号。"
@@ -5100,6 +5103,9 @@ msgstr "其密码所在"
 msgid "Its values come from the link, and follow the database"
 msgstr "其值来自链接，并随数据库变化"
 
+msgid "Key prefix"
+msgstr "键前缀"
+
 msgid "Native port"
 msgstr "原生协议端口"
 
@@ -5109,6 +5115,9 @@ msgstr "绝不是其管理员"
 #. placeholder {0}: serversOf(service).length > 1 ? t`its servers` : (service.deployments[0]?.serverName ?? t`its server`)
 msgid "No database on {0}"
 msgstr "{0} 上没有数据库"
+
+msgid "No streaming replica"
+msgstr "没有正在复制的副本"
 
 msgid "Not set"
 msgstr "未设置"
@@ -5140,6 +5149,9 @@ msgstr "可登录"
 
 msgid "Signs in as"
 msgstr "登录身份"
+
+msgid "This app needs a streaming replica for its read-only connection."
+msgstr "此应用的只读连接需要一个正在复制的副本。"
 
 msgid "This connection is read-only"
 msgstr "此连接为只读"
@@ -16611,8 +16623,11 @@ msgstr "{servers}，并加密存放在 {destination}"
 msgid "{servers}, unencrypted"
 msgstr "{servers}，未加密"
 
-msgid "Add a replica"
-msgstr "添加副本"
+msgid "Adding a replica restarts the cache, which can lose recent writes."
+msgstr "添加副本会重启缓存，可能丢失最近的写入。"
+
+msgid "Append-only persistence is off"
+msgstr "仅追加持久化已关闭"
 
 msgid "Broken"
 msgstr "故障"
@@ -16623,12 +16638,15 @@ msgstr "正在追赶"
 msgid "Check the server and private network. If streaming cannot resume, remove and add the replica again."
 msgstr "检查服务器和私有网络。如果流式复制无法恢复，请移除副本后重新添加。"
 
+msgid "Database replicas"
+msgstr "数据库副本"
+
 msgid "Fencing pending"
 msgstr "等待隔离"
 
 #. placeholder {0}: row.receivedLsn
-msgid "Last WAL received: {0}"
-msgstr "最后收到的 WAL 位置：{0}"
+msgid "Last position received: {0}"
+msgstr "最近接收的位置：{0}"
 
 #. placeholder {0}: formatDateTime(new Date(Number(row.replayUnix) * 1000), i18n.locale)
 msgid "Last replayed write: {0}"
@@ -16638,8 +16656,8 @@ msgstr "最后重放的写入：{0}"
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 msgstr "{0} 上的旧主库尚未隔离。请重新连接其代理并检查 Docker。"
 
-msgid "PostgreSQL replicas"
-msgstr "PostgreSQL 副本"
+msgid "Open server to stop the old primary"
+msgstr "打开服务器以停止旧主库"
 
 msgid "Private network is off"
 msgstr "私有网络未启用"
@@ -16647,14 +16665,11 @@ msgstr "私有网络未启用"
 msgid "Promote replica"
 msgstr "提升副本"
 
-msgid "Promotion becomes available once the standby can replay WAL."
-msgstr "备用库能够重放 WAL 后即可提升。"
+msgid "Promotion becomes available once the standby can apply changes."
+msgstr "备用库能够应用变更后即可提升。"
 
 msgid "Remove replica"
 msgstr "移除副本"
-
-msgid "Replay lag"
-msgstr "重放延迟"
 
 msgid "Replica server"
 msgstr "副本服务器"
@@ -16665,8 +16680,14 @@ msgstr "无法读取副本状态"
 msgid "Replicas follow the primary. Keep backups to recover earlier data."
 msgstr "副本随主库更新。保留备份可恢复较早的数据。"
 
+msgid "Replication lag"
+msgstr "复制延迟"
+
 msgid "Retired primary"
 msgstr "已退役的主库"
+
+msgid "Server revoked before fencing"
+msgstr "服务器在隔离前已被撤销"
 
 msgid "Streaming"
 msgstr "正在流式复制"
@@ -16674,8 +16695,14 @@ msgstr "正在流式复制"
 msgid "The slot lost required WAL. Remove the replica and add it again."
 msgstr "复制槽缺少所需的 WAL。请移除副本后重新添加。"
 
-msgid "Turn on the private network on Servers so replicas can receive WAL."
-msgstr "请在“服务器”页面启用私有网络，以便副本接收 WAL。"
+msgid "Turn off primary replication settings"
+msgstr "关闭主库的复制设置"
+
+msgid "Turn on persistence"
+msgstr "开启持久化"
+
+msgid "Turn on the private network on Servers so replicas can receive changes."
+msgstr "在“服务器”中开启私有网络，让副本能够接收变更。"
 
 #. placeholder {0}: String(row.lagSeconds)
 #. placeholder {0}: entry.ttl

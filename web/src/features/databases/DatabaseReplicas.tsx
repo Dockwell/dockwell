@@ -16,6 +16,7 @@ import {
   useMediaQuery,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { sentence } from "../../lib/errors";
@@ -28,6 +29,8 @@ export function DatabaseReplicas({
   replicas,
   candidates,
   meshEnabled,
+  cacheAppendonly,
+  canDisablePrimaryReplication,
   error,
   refresh,
 }: {
@@ -35,6 +38,8 @@ export function DatabaseReplicas({
   replicas: DatabaseReplica[];
   candidates: DatabaseReplica[];
   meshEnabled: boolean | undefined;
+  cacheAppendonly: boolean | undefined;
+  canDisablePrimaryReplication: boolean;
   error: unknown;
   refresh: () => void;
 }) {
@@ -58,6 +63,7 @@ export function DatabaseReplicas({
     stopped: { word: t`Stopped`, status: "stopped" },
     retired: { word: t`Retired primary`, status: "stopped" },
     fence_pending: { word: t`Fencing pending`, status: "down" },
+    fence_revoked: { word: t`Server revoked before fencing`, status: "down" },
     target_fenced: { word: t`Broken`, status: "down" },
     broken: { word: t`Broken`, status: "down" },
   };
@@ -68,6 +74,10 @@ export function DatabaseReplicas({
         <StatusBadge status={state?.status ?? "unknown"} label={state?.word ?? t`Unknown`} labelIsState />
         {row.state === "fence_pending" ? (
           <Trans>Old primary on {label(row)} not fenced yet. Reconnect its agent and check Docker.</Trans>
+        ) : row.state === "fence_revoked" ? (
+          <Link to="/servers/$serverId" params={{ serverId: row.serverId }} className="dw-link">
+            <Trans>Open server to stop the old primary</Trans>
+          </Link>
         ) : row.walStatus === "lost" ? (
           <Trans>The slot lost required WAL. Remove the replica and add it again.</Trans>
         ) : row.state === "stopped" || row.state === "broken" || row.state === "target_fenced" ? (
@@ -75,7 +85,7 @@ export function DatabaseReplicas({
             Check the server and private network. If streaming cannot resume, remove and add the replica again.
           </Trans>
         ) : row.state === "catching_up" && !row.canPromote ? (
-          <Trans>Promotion becomes available once the standby can replay WAL.</Trans>
+          <Trans>Promotion becomes available once the standby can apply changes.</Trans>
         ) : null}
       </div>
     );
@@ -91,14 +101,14 @@ export function DatabaseReplicas({
           {row.lagSeconds === undefined ? "" : t`${String(row.lagSeconds)} s`}
         </code>
       )}
-      {row.receivedLsn ? <Trans>Last WAL received: {row.receivedLsn}</Trans> : null}
+      {row.receivedLsn ? <Trans>Last position received: {row.receivedLsn}</Trans> : null}
       {row.replayUnix > 0n ? (
         <Trans>Last replayed write: {formatDateTime(new Date(Number(row.replayUnix) * 1000), i18n.locale)}</Trans>
       ) : null}
     </div>
   );
   const actions = (row: DatabaseReplica) => {
-    if (row.state === "retired" || row.state === "fence_pending") return null;
+    if (row.state === "retired" || row.state === "fence_pending" || row.state === "fence_revoked") return null;
     return (
       <div className="database-replica-actions">
         {promote.allowed && row.canPromote ? (
@@ -152,7 +162,7 @@ export function DatabaseReplicas({
     : [
         { key: "server", header: t`Server`, render: label },
         { key: "state", header: t`State`, render: status },
-        { key: "lag", header: t`Replay lag`, render: lag },
+        { key: "lag", header: t`Replication lag`, render: lag },
         { key: "actions", header: t`Actions`, render: actions },
       ];
   return (
@@ -164,7 +174,7 @@ export function DatabaseReplicas({
           </p>
           {meshEnabled === false ? (
             <Callout tone="warning" title={t`Private network is off`}>
-              <Trans>Turn on the private network on Servers so replicas can receive WAL.</Trans>
+              <Trans>Turn on the private network on Servers so replicas can receive changes.</Trans>
             </Callout>
           ) : null}
           {error ? (
@@ -180,9 +190,47 @@ export function DatabaseReplicas({
               {sentence(error)}
             </Callout>
           ) : null}
+          {cacheAppendonly === false ? (
+            <Callout
+              tone="warning"
+              title={t`Append-only persistence is off`}
+              actions={
+                <Button
+                  size="sm"
+                  {...add.off}
+                  onClick={() =>
+                    sheet.open({
+                      kind: "plan",
+                      make: () => client.addDatabaseReplica({ id: db.id, enableCachePersistence: true }),
+                      onDone: refresh,
+                    })
+                  }
+                >
+                  <Trans>Turn on persistence</Trans>
+                </Button>
+              }
+            >
+              <Trans>Adding a replica restarts the cache, which can lose recent writes.</Trans>
+            </Callout>
+          ) : null}
+          {canDisablePrimaryReplication && remove.allowed ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                sheet.open({
+                  kind: "plan",
+                  make: () => client.removeDatabaseReplica({ id: db.id, disablePrimaryReplication: true }),
+                  onDone: refresh,
+                })
+              }
+            >
+              <Trans>Turn off primary replication settings</Trans>
+            </Button>
+          ) : null}
           {replicas.length ? (
             <Table
-              caption={t`PostgreSQL replicas`}
+              caption={t`Database replicas`}
               density="compact"
               rows={replicas}
               columns={columns}

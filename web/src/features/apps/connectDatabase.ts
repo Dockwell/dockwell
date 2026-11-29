@@ -9,7 +9,7 @@ import {
   type ServiceInfo,
 } from "@dockwell/api";
 
-import { firstReading, readOf } from "../databases/useDatabases";
+import { firstReading, isReplicaCache, readOf, supportsReplicas } from "../databases/useDatabases";
 import { environmentOf } from "./app";
 
 /** What an app connects to here: PostgreSQL, MySQL, MariaDB and ClickHouse (ADR 0084, Connect a database). */
@@ -31,17 +31,25 @@ export function serversOf(service: ServiceInfo): string[] {
  * server for now (#573). One in the app's own environment comes first, as an
  * imported app reaches its database there by name.
  */
-export function candidates(databases: readonly Database[], service: ServiceInfo): Database[] {
+export function candidates(databases: readonly Database[], service: ServiceInfo, hasFleet = false): Database[] {
   const on = serversOf(service);
   const fits = databases.filter((db) => {
-    if (!CONNECTABLE.includes(db.engine) || on.length === 0) return false;
+    if (on.length === 0) return false;
+    if (isReplicaCache(db.engine))
+      return hasFleet && db.resource?.scope === environmentOf(service) && !!db.passwordSecret;
+    if (!CONNECTABLE.includes(db.engine)) return false;
     if (db.engine === DatabaseEngine.CLICKHOUSE && !db.passwordSecret && db.resource?.scope !== environmentOf(service))
       return false;
-    const runs = db.readings.map((r) => r.serverId);
-    return on.every((s) => runs.includes(s));
+    const sameEnvironment = db.resource?.scope === environmentOf(service);
+    return (hasFleet && sameEnvironment && supportsReplicas(db.engine)) || databaseRunsBeside(db, on);
   });
   const here = environmentOf(service);
   return [...fits.filter((db) => db.resource?.scope === here), ...fits.filter((db) => db.resource?.scope !== here)];
+}
+
+export function databaseRunsBeside(db: Database, servers: readonly string[]): boolean {
+  const runs = db.readings.map((r) => r.serverId);
+  return servers.length > 0 && servers.every((server) => runs.includes(server));
 }
 
 /** What a server says it holds: the databases an app may use, their owners, and who may sign in but its administrators. */

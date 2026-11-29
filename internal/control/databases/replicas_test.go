@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,9 +16,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/control/changes"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
@@ -61,11 +65,12 @@ func (replicaChangeAPI) Planned(_ context.Context, propose func(revision.By) (*r
 
 type replicaFixture struct {
 	*Handler
-	store *store.DB
-	plans *replicaProposal
-	up    map[string]bool
-	calls []replicaOperation
-	ask   func(string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
+	store  *store.DB
+	plans  *replicaProposal
+	up     map[string]bool
+	calls  []replicaOperation
+	callMu sync.Mutex
+	ask    func(string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
 }
 
 func newReplicaFixture(t *testing.T, backend store.Backend) *replicaFixture {
@@ -81,7 +86,9 @@ func newReplicaFixture(t *testing.T, backend store.Backend) *replicaFixture {
 	f.replicaConnected = func(server string) bool { return f.up[server] }
 	f.now = func() time.Time { return time.Unix(1770000000, 0) }
 	f.replicaRPC = func(_ context.Context, server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		f.callMu.Lock()
 		f.calls = append(f.calls, call.GetOperation())
+		f.callMu.Unlock()
 		if !f.up[server] {
 			return nil, resource.ErrNotConnected
 		}
@@ -178,7 +185,7 @@ func TestReplicaCleanupDropsWALBeforeWaitingForTheStandby(t *testing.T) {
 		p := fixtureReplica()
 		f.up[p.GetServer()] = false
 		message, err := f.applyReplica(ctx, replicaEnv, p, nil)
-		if err != nil || !strings.Contains(message, "scheduled") {
+		if err != nil || !strings.Contains(message, "when its server returns") {
 			t.Fatalf("removal while the standby is missing = %q, %v", message, err)
 		}
 		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_REMOVE)
@@ -441,6 +448,319 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 			return err
 		}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 			t.Fatalf("cross-environment link = %v, want refusal", err)
+		}
+	})
+}
+
+func TestAdditionalReplicaEnginesReviewTheirSeedAndFencing(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		for _, engine := range []struct {
+			name             string
+			spec             spec.ReplicaEngine
+			image            string
+			port             uint32
+			path, env, bound string
+			major            uint32
+		}{
+			{"mysql", spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, "mysql:8.4.11", 3306, "/var/lib/mysql", "MYSQL_ROOT_PASSWORD", "Expire binary logs", 8},
+			{"mariadb", spec.ReplicaEngine_REPLICA_ENGINE_MARIADB, "mariadb:12.3.3", 3306, "/var/lib/mysql", "MARIADB_ROOT_PASSWORD", "Expire binary logs", 12},
+			{"redis", spec.ReplicaEngine_REPLICA_ENGINE_REDIS, "redis:8.10.2", 6379, "/data", "REDISCLI_AUTH", "replicates asynchronously", 8},
+			{"valkey", spec.ReplicaEngine_REPLICA_ENGINE_VALKEY, "valkey/valkey:8.1.8", 6379, "/data", "VALKEY_PASSWORD", "replicates asynchronously", 8},
+		} {
+			t.Run(engine.name, func(t *testing.T) {
+				f, ctx, p := newReplicaFixture(t, backend), t.Context(), fixtureReplica()
+				p.Engine, p.Image, p.Major, p.Port = engine.spec, engine.image+"@sha256:"+strings.Repeat("a", 64), engine.major, engine.port
+				f.save(t, string(variable.SecretKind), replicaEnv, "ADMIN", "sec_admin", &spec.Secret{Value: "stored-fixture-password"}, "")
+				primary := &spec.Service{Secrets: map[string]string{engine.env: "ADMIN"}, Runs: &spec.Service_App{App: &spec.Container{
+					Image: p.GetImage(), Mounts: []*spec.Mount{{Target: engine.path, Source: &spec.Mount_Volume{Volume: "data"}}},
+					Env: map[string]string{engine.env: "${ADMIN}"},
+				}}}
+				if engine.spec == spec.ReplicaEngine_REPLICA_ENGINE_REDIS {
+					primary.GetApp().Ports = []*spec.PortMapping{{HostIp: "127.0.0.1", HostPort: 6379, ContainerPort: 6379}}
+				}
+				f.save(t, "service", replicaEnv, p.GetService(), p.GetDatabaseId(), primary, p.GetPrimaryServer())
+				f.save(t, "service", replicaEnv, "web", "svc_web", &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx"}}}, p.GetServer())
+				peer := &v1.ServerMeshPeer{ServerId: p.GetServer(), Name: p.GetServer(), Running: true}
+				f.replicaMesh = func(context.Context) (*v1.GetServerMeshResponse, error) {
+					return &v1.GetServerMeshResponse{Servers: []*v1.ServerMesh{{ServerId: p.GetPrimaryServer(), Address: "10.111.255.1", Peers: []*v1.ServerMeshPeer{peer}}}}, nil
+				}
+				lag, retention := int64(0), int64(1024*1024)
+				replicaAddress := "10.112.0.62"
+				cachePersistent := true
+				f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+					if call.GetReplica().GetEngine() != engine.spec || call.GetReplica().GetSourcePassword() != "" && call.GetOperation() != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
+						return nil, errors.New("unexpected engine or administrator password")
+					}
+					switch call.GetOperation() {
+					case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
+						return &agentv1.PostgresReplicaResult{
+							Address: p.GetPrimaryAddress(), Port: p.GetPort(), Major: p.GetMajor(), Image: p.GetImage(),
+							Container: p.GetPrimaryContainer(), PrimaryVolume: p.GetPrimaryVolume(), CurrentRetention: &retention, SourceServerId: 1, CacheAppendonly: &cachePersistent, CachePersistent: &cachePersistent,
+						}, nil
+					case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+						return &agentv1.PostgresReplicaResult{Address: replicaAddress, InRecovery: true, State: "streaming", LagSeconds: &lag}, nil
+					case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
+						return &agentv1.PostgresReplicaResult{LagBytes: &lag, CurrentRetention: &retention, CacheAppendonly: &cachePersistent}, nil
+					default:
+						return &agentv1.PostgresReplicaResult{}, nil
+					}
+				}
+				add := func(server string, major uint32) error {
+					_, err := f.AddDatabaseReplica(ctx, connect.NewRequest(&v1.AddDatabaseReplicaRequest{Id: p.GetDatabaseId(), Server: server, Major: major}))
+					return err
+				}
+				refuse := func(err error, word string) {
+					t.Helper()
+					if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), word) {
+						t.Fatalf("%q: %v", word, err)
+					}
+				}
+				refuse(add(p.GetServer(), p.GetMajor()+1), "major differs")
+				refuse(add("srv_other", p.GetMajor()), "no placement")
+				peer.Running = false
+				refuse(add(p.GetServer(), p.GetMajor()), "no reachable mesh path")
+				peer.Running = true
+				if engine.port == 6379 {
+					cachePersistent = false
+					list := func() *bool {
+						t.Helper()
+						got, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: p.GetDatabaseId()}))
+						if err != nil {
+							t.Fatal(err)
+						}
+						return got.Msg.CacheAppendonly
+					}
+					if got := list(); got == nil || *got {
+						t.Fatal("an unpinned cache without AOF needs the restart warning")
+					}
+					pinned := proto.CloneOf(primary)
+					pinned.GetApp().PostgresPrimaryAddress = p.GetPrimaryAddress()
+					f.save(t, "service", replicaEnv, p.GetService(), p.GetDatabaseId(), pinned, p.GetPrimaryServer())
+					if got := list(); got != nil {
+						t.Fatal("an already pinned cache does not need the restart warning")
+					}
+					f.save(t, "service", replicaEnv, p.GetService(), p.GetDatabaseId(), primary, p.GetPrimaryServer())
+					refuse(add(p.GetServer(), p.GetMajor()), "Restarting it can empty the cache")
+					if _, err := f.AddDatabaseReplica(ctx, connect.NewRequest(&v1.AddDatabaseReplicaRequest{Id: p.GetDatabaseId(), EnableCachePersistence: true})); err != nil {
+						t.Fatal(err)
+					}
+					if got := f.plans.Edits[0].Spec.(*spec.Service).GetApp().GetCommand(); database.FlagValue(got, "--appendonly") != "yes" {
+						t.Fatalf("persistence action did not configure append-only mode: %v", got)
+					}
+					cachePersistent = true
+				}
+				if err := add(p.GetServer(), p.GetMajor()); err != nil {
+					t.Fatal(err)
+				}
+				edit := f.plans.Edits[0]
+				standby := edit.Spec.(*spec.PostgresReplica)
+				if standby.GetEngine() != engine.spec || standby.GetRetention() <= 0 || !standby.GetConfiguresPrimary() || len(f.plans.Edits) != 2 ||
+					!slices.ContainsFunc(f.plans.Notes, func(n revision.Note) bool { return strings.Contains(n.Message, engine.bound) }) {
+					t.Fatalf("incorrect engine, retention or bootstrap plan: %v", f.plans.Summary)
+				}
+				records := f.plans.Records("chg_test")
+				if len(records) != 1 || records[0].Action != "database_replica.plan" {
+					t.Fatal("replica plan did not use the shared audited action")
+				}
+				f.save(t, string(pgreplica.Kind), replicaEnv, edit.Ref.Name, "dbr_standby", standby, p.GetServer())
+				if _, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{Id: p.GetDatabaseId(), Server: p.GetServer()})); err != nil {
+					t.Fatal(err)
+				}
+				promotion := f.plans.Edits[0].Spec.(*spec.PostgresReplica)
+				if !promotion.GetPromoted() || promotion.GetPrimaryAway() || promotion.GetReplicaAddress() != replicaAddress {
+					t.Fatalf("promotion did not capture the reachable standby")
+				}
+				f.calls = nil
+				if _, err := f.promoteReplica(ctx, replicaEnv, promotion); err != nil {
+					t.Fatal(err)
+				}
+				want := []replicaOperation{agentv1.PostgresReplicaCall_OPERATION_FENCE, agentv1.PostgresReplicaCall_OPERATION_PROMOTE}
+				if engine.port == 6379 {
+					want = append([]replicaOperation{agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL}, want...)
+				}
+				if !slices.Equal(f.calls, want) {
+					t.Fatalf("promotion called %v, want %v", f.calls, want)
+				}
+				primary.GetApp().Image = engine.image + "@sha256:" + strings.Repeat("b", 64)
+				f.save(t, "service", replicaEnv, p.GetService(), p.GetDatabaseId(), primary, p.GetPrimaryServer())
+				_, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{Id: p.GetDatabaseId(), Server: p.GetServer()}))
+				refuse(err, "pinned image changed")
+			})
+		}
+	})
+}
+
+func TestRevokingPrimaryEndsItsPendingFence(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, p, ctx := newReplicaFixture(t, backend), fixtureReplica(), t.Context()
+		p.PrimaryAway = true
+		f.up[p.GetPrimaryServer()] = false
+		if err := f.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), replicaEnv, p); err != nil {
+			t.Fatal(err)
+		}
+		f.retryReplicaJobs(ctx)
+		if got := f.fenceReceipt(ctx, p); got != "" {
+			t.Fatalf("away primary receipt = %s", got)
+		}
+		if err := f.store.Update(ctx, func(tx *store.Tx) error { return tx.RevokeServer(ctx, p.GetPrimaryServer(), f.now()) }); err != nil {
+			t.Fatal(err)
+		}
+		f.retryReplicaJobs(ctx)
+		if got := f.fenceReceipt(ctx, p); got != "revoked" {
+			t.Fatalf("revoked primary receipt = %s", got)
+		}
+		err := f.store.View(ctx, func(tx *store.Tx) error {
+			jobs, err := tx.PostgresReplicaJobs(ctx)
+			if err == nil && len(jobs) != 0 {
+				t.Errorf("fence still queued after revoke")
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestReplicaAppNeedsMeshPathsFromItsPlacements(t *testing.T) {
+	ctx := t.Context()
+	h := &Handler{}
+	if err := h.checkReplicaAppMesh(ctx, "srv_standby", []string{"srv_standby"}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &v1.ServerMeshPeer{ServerId: "srv_app", Running: true}
+	h.replicaMesh = func(context.Context) (*v1.GetServerMeshResponse, error) {
+		return &v1.GetServerMeshResponse{Servers: []*v1.ServerMesh{{
+			ServerId: "srv_standby", Address: "10.111.255.2", Peers: []*v1.ServerMeshPeer{peer},
+		}}}, nil
+	}
+	if err := h.checkReplicaAppMesh(ctx, "srv_standby", []string{"srv_standby", "srv_app"}); err != nil {
+		t.Fatal(err)
+	}
+	peer.Running = false
+	if err := h.checkReplicaAppMesh(ctx, "srv_standby", []string{"srv_standby", "srv_app"}); err == nil {
+		t.Fatal("an app with a placement outside the replica's private routes was eligible")
+	}
+}
+
+func TestReplicaAlertUsesTheLiveClusterRetention(t *testing.T) {
+	p := fixtureReplica()
+	actual := int64(64)
+	state := &v1.DatabaseReplica{CurrentRetention: &actual}
+	if got := replicaCurrentWAL(p, state); got != 64 {
+		t.Fatalf("replica warning uses %d MiB, want the live 64 MiB cap", got)
+	}
+	actual = -1
+	if got := replicaCurrentWAL(p, state); got != 0 {
+		t.Fatalf("an unlimited live cap became %d MiB", got)
+	}
+	if got := replicaCurrentWAL(p, &v1.DatabaseReplica{}); got != p.GetWalLimitMib() {
+		t.Fatalf("the older agent's recorded cap was lost: %d MiB", got)
+	}
+}
+
+func TestCacheReplicaLinkKeepsTheAppPrefixAndOwnPassword(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := newReplicaFixture(t, backend)
+		ctx := t.Context()
+		placement := fixtureReplica()
+		placement.Engine = spec.ReplicaEngine_REPLICA_ENGINE_REDIS
+		placement.Port = 6379
+		db := &placed{db: &v1.Database{Engine: v1.DatabaseEngine_DATABASE_ENGINE_REDIS}, ref: resource.Ref{Kind: "service", Scope: replicaEnv, Name: "db"}}
+		for _, name := range []string{"a", "b"} {
+			f.save(t, string(database.UserKind), replicaEnv, name, "dbu_"+name, &spec.DatabaseUser{
+				Service: "db", Shared: true, KeyPrefix: name + ":", Password: "PASSWORD_" + strings.ToUpper(name),
+			}, placement.GetPrimaryServer())
+		}
+		app := &appEnv{id: replicaEnv, services: map[string]*spec.Service{
+			"a": {Secrets: map[string]string{"CACHE_PASSWORD": "PASSWORD_A"}, Variables: map[string]string{"KEY_PREFIX": "CACHE_PREFIX"}},
+			"b": {Secrets: map[string]string{"CACHE_PASSWORD": "PASSWORD_B"}},
+			"c": {},
+		}, secrets: map[string]*spec.Secret{"CACHE_URL": {}}, variables: map[string]bool{"CACHE_PREFIX": true}}
+		c := catalog.Candidate{EnvironmentID: replicaEnv, Service: "db"}
+		f.save(t, string(linkKind), replicaEnv, "primary", "lnk_primary", &spec.Link{
+			Service: "db", User: "a", Sets: []*spec.LinkSet{{Name: "CACHE_PREFIX", Part: spec.LinkPart_LINK_PART_KEY_PREFIX}},
+		}, "")
+		replica := &v1.DatabaseReplica{ServerId: placement.GetServer(), Host: "10.112.0.62", Port: 6379}
+		conflict := &v1.ConnectDatabaseRequest{App: "a", Sets: map[string]spec.LinkPart{
+			"CACHE_URL": spec.LinkPart_LINK_PART_URL, "CACHE_PREFIX": spec.LinkPart_LINK_PART_KEY_PREFIX,
+		}}
+		if _, err := f.connectPlan(ctx, conflict, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement); err == nil || !strings.Contains(err.Error(), "already set by link primary") {
+			t.Fatalf("a replica link can replace a primary link's prefix variable: %v", err)
+		}
+		for _, name := range []string{"a", "b", "c"} {
+			in := &v1.ConnectDatabaseRequest{App: name, Sets: map[string]spec.LinkPart{"CACHE_URL": spec.LinkPart_LINK_PART_URL}}
+			plan, err := f.connectPlan(ctx, in, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db,
+				replica, placement)
+			if name == "c" {
+				if err == nil || !strings.Contains(err.Error(), "scoped app users") {
+					t.Fatalf("an unscoped app can read another app's data: %v", err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var user *spec.DatabaseUser
+			var secret string
+			for _, edit := range plan.edits {
+				if u := edit.GetSpec().GetDatabaseUser(); u != nil {
+					user = u
+					if !slices.Equal(edit.GetServers(), []string{placement.GetServer()}) {
+						t.Fatal("the read-only ACL was not placed on the replica")
+					}
+				}
+				if value := edit.GetSpec().GetSecret().GetValue(); value != "" {
+					secret = value
+				}
+			}
+			if !user.GetCacheReadOnly() || user.GetKeyPrefix() != name+":" || user.GetCacheReplicaSlot() != placement.GetSlot() ||
+				secret == "" || secret == placement.GetPassword() {
+				t.Fatal("the cache link did not make a separately sealed, scoped read-only user")
+			}
+		}
+	})
+}
+
+func TestUnscopedCacheReplicaLinkSetsNoPrefix(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := newReplicaFixture(t, backend)
+		placement := fixtureReplica()
+		placement.Engine = spec.ReplicaEngine_REPLICA_ENGINE_REDIS
+		db := &placed{db: &v1.Database{Engine: v1.DatabaseEngine_DATABASE_ENGINE_REDIS}, ref: resource.Ref{Kind: "service", Scope: replicaEnv, Name: "db"}}
+		f.save(t, string(database.UserKind), replicaEnv, "app", "dbu_app", &spec.DatabaseUser{
+			Service: "db", Password: "PRIMARY_PASSWORD",
+		}, placement.GetPrimaryServer())
+		app := &appEnv{
+			id: replicaEnv, services: map[string]*spec.Service{"app": {}},
+			secrets: map[string]*spec.Secret{"CACHE_URL": {}}, variables: map[string]bool{"CACHE_PREFIX": true},
+		}
+		c := catalog.Candidate{EnvironmentID: replicaEnv, Service: "db"}
+		replica := &v1.DatabaseReplica{ServerId: placement.GetServer(), Host: "10.112.0.62", Port: 6379}
+		req := &v1.ConnectDatabaseRequest{App: "app", Sets: map[string]spec.LinkPart{"CACHE_URL": spec.LinkPart_LINK_PART_URL}}
+		plan, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var user *spec.DatabaseUser
+		var l *spec.Link
+		for _, edit := range plan.edits {
+			if u := edit.GetSpec().GetDatabaseUser(); u != nil {
+				user = u
+			}
+			if link := edit.GetSpec().GetLink(); link != nil {
+				l = link
+			}
+			if edit.GetResource().GetName() == "CACHE_PREFIX" {
+				t.Fatal("the unscoped link edited the existing prefix variable")
+			}
+		}
+		if !user.GetCacheReadOnly() || user.GetKeyPrefix() != "" || len(l.GetSets()) != 1 || l.GetSets()[0].GetPart() != spec.LinkPart_LINK_PART_URL {
+			t.Fatal("the unscoped link should set only its URL and use a read-only account without a key prefix")
+		}
+		req.Sets["CACHE_PREFIX"] = spec.LinkPart_LINK_PART_KEY_PREFIX
+		if _, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement); err == nil || !strings.Contains(err.Error(), "no scoped app users") {
+			t.Fatalf("the unscoped link accepted a prefix mapping: %v", err)
 		}
 	})
 }

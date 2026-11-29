@@ -12,10 +12,29 @@ import { reasonOf, sentence } from "../../lib/errors";
 import { onApple } from "../../lib/platform";
 import { useMay } from "../auth/may";
 import { type Opening, PlanView } from "../changes/ChangeSheet";
-import { engineAndVersion, firstReading, firstUser, readOf, useDatabases } from "../databases/useDatabases";
+import {
+  engineAndVersion,
+  firstReading,
+  firstUser,
+  isReplicaCache,
+  readOf,
+  supportsReplicas,
+  useDatabases,
+} from "../databases/useDatabases";
+import { useFleetView } from "../servers/useFleet";
 import { useAllVariables } from "../variables/VariablesPage";
 import { environmentOf, nameOf } from "./app";
-import { appNames, candidates, holds, PARTS, passwordGuess, secretPart, serversOf, suggested } from "./connectDatabase";
+import {
+  appNames,
+  candidates,
+  databaseRunsBeside,
+  holds,
+  PARTS,
+  passwordGuess,
+  secretPart,
+  serversOf,
+  suggested,
+} from "./connectDatabase";
 import { usePlaces } from "./useServices";
 
 import "./Apps.css";
@@ -58,14 +77,15 @@ export function ConnectDatabaseSheet({
   const name = nameOf(service);
   const environment = environmentOf(service);
   const databases = useDatabases();
+  const hasFleet = (useFleetView().servers?.length ?? 0) > 1;
   const store = useAllVariables(environment);
   // Only a server in a project where the person may make its user: a developer or more.
   const servers = useMemo(
     () =>
-      candidates(databases.data?.databases ?? [], service).filter(
+      candidates(databases.data?.databases ?? [], service, hasFleet).filter(
         (db) => may(DatabaseService.method.connectDatabase, { environment: db.resource?.scope ?? "" }).allowed,
       ),
-    [databases.data, service, may],
+    [databases.data, service, hasFleet, may],
   );
   const names = useMemo(() => appNames(service, store.data?.variables), [service, store.data]);
   const [picked, setServer] = useState<string | undefined>(preset?.server);
@@ -73,11 +93,13 @@ export function ConnectDatabaseSheet({
   const replicaRows = useQuery(
     DatabaseService.method.listDatabaseReplicas,
     { id: server?.id ?? "" },
-    { enabled: server?.engine === DatabaseEngine.POSTGRESQL && server?.resource?.scope === environment, retry: false },
+    { enabled: hasFleet && supportsReplicas(server?.engine) && server?.resource?.scope === environment, retry: false },
   );
   const replicas = replicaRows.data?.replicas.filter((r) => r.state === "streaming") ?? [];
   const [readFrom, setReadFrom] = useState("");
-  const readReplica = replicas.find((r) => r.serverId === readFrom);
+  const cache = isReplicaCache(server?.engine);
+  const needsReplica = cache || (server !== undefined && !databaseRunsBeside(server, serversOf(service)));
+  const readReplica = replicas.find((r) => r.serverId === readFrom) ?? (needsReplica ? replicas[0] : undefined);
   const has = holds(server);
   const clickHouse = server?.engine === DatabaseEngine.CLICKHOUSE;
   const hasAdminPassword = Boolean(
@@ -103,6 +125,7 @@ export function ConnectDatabaseSheet({
   const [chosen, setParts] = useState<Map<string, LinkPart>>();
   const allowedPart = (part: LinkPart) =>
     (part !== LinkPart.NATIVE_PORT || clickHouse) &&
+    (part !== LinkPart.KEY_PREFIX || cache) &&
     (part !== LinkPart.PASSWORD || !clickHouse || dedicated || Boolean(server?.passwordSecret));
   const parts = new Map([...(chosen ?? suggested(names))].filter(([, part]) => allowedPart(part)));
   const existing = database !== NEW;
@@ -118,7 +141,7 @@ export function ConnectDatabaseSheet({
     environment: server?.resource?.scope ?? "",
   });
   const signIn = useSignInCheck(client, {
-    on: !clickHouse && mayCheck && existing && server !== undefined && signsInAs !== "" && passwordIn !== "",
+    on: !cache && !clickHouse && mayCheck && existing && server !== undefined && signsInAs !== "" && passwordIn !== "",
     id: server?.id ?? "",
     user: signsInAs,
     database,
@@ -143,12 +166,14 @@ export function ConnectDatabaseSheet({
     [LinkPart.USER]: t`User`,
     [LinkPart.PASSWORD]: t`Password`,
     [LinkPart.URL]: t`Connection URL`,
+    [LinkPart.KEY_PREFIX]: t`Key prefix`,
   };
   const setsAny = [...parts.values()].some((p) => p !== LinkPart.UNSPECIFIED);
 
   const ask = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy || !server || !setsAny || (clickHouse && administrator && !database)) return;
+    if (busy || !server || !setsAny || (needsReplica && !readReplica) || (clickHouse && administrator && !database))
+      return;
     setBusy(true);
     setErrors({});
     setFailure(undefined);
@@ -160,15 +185,17 @@ export function ConnectDatabaseSheet({
         app: name,
         appProject: places.environments.find((e) => e.id === environment)?.scope ?? "",
         appEnvironment: environment,
-        database,
-        user: dedicated
-          ? (accounts.find((u) => u.databases.includes(database))?.name ?? "")
-          : !clickHouse && existing
-            ? signsInAs
-            : "",
+        database: cache ? "" : database,
+        user: cache
+          ? ""
+          : dedicated
+            ? (accounts.find((u) => u.databases.includes(database))?.name ?? "")
+            : !clickHouse && existing
+              ? signsInAs
+              : "",
         dedicatedUser: dedicated,
         replicaServer: readReplica?.serverId ?? "",
-        passwordSecret: !clickHouse && existing ? passwordIn : "",
+        passwordSecret: !cache && !clickHouse && existing ? passwordIn : "",
         sets,
       });
       if (res.change) {
@@ -278,7 +305,7 @@ export function ConnectDatabaseSheet({
                 value={readReplica?.serverId ?? ""}
                 hint={readReplica ? t`This connection is read-only` : undefined}
                 options={[
-                  { value: "", label: t`Primary` },
+                  ...(needsReplica ? [] : [{ value: "", label: t`Primary` }]),
                   ...replicas.map((r) => ({ value: r.serverId, label: t`Replica on ${r.serverName}` })),
                 ]}
                 onChange={(event) => setReadFrom(event.target.value)}
@@ -321,21 +348,42 @@ export function ConnectDatabaseSheet({
                 <Trans>Set an administrator password to give this app its own user.</Trans>
               </Callout>
             ) : null}
-            <SelectField
-              label={t`Database`}
-              value={database}
-              error={errors.database}
-              hint={existing ? t`Its data stays where it is` : undefined}
-              options={[
-                ...(!clickHouse || dedicated ? [{ value: NEW, label: t`A new one for ${name}` }] : []),
-                ...availableDatabases.map((d) => ({ value: d, label: d })),
-              ]}
-              onChange={(event) => {
-                setDatabase(event.target.value);
-                setUser(undefined);
-                setErrors({});
-              }}
-            />
+            {!cache ? (
+              <SelectField
+                label={t`Database`}
+                value={database}
+                error={errors.database}
+                hint={existing ? t`Its data stays where it is` : undefined}
+                options={[
+                  ...(!clickHouse || dedicated ? [{ value: NEW, label: t`A new one for ${name}` }] : []),
+                  ...availableDatabases.map((d) => ({ value: d, label: d })),
+                ]}
+                onChange={(event) => {
+                  setDatabase(event.target.value);
+                  setUser(undefined);
+                  setErrors({});
+                }}
+              />
+            ) : null}
+            {needsReplica && !replicaRows.isPending && !replicas.length ? (
+              <Callout
+                tone="info"
+                title={t`No streaming replica`}
+                actions={
+                  <Link
+                    to="/databases/$serviceId"
+                    params={{ serviceId: server.id }}
+                    hash="replicas"
+                    className="dw-link"
+                    onClick={onClose}
+                  >
+                    <Trans>Add a replica</Trans>
+                  </Link>
+                }
+              >
+                <Trans>This app needs a streaming replica for its read-only connection.</Trans>
+              </Callout>
+            ) : null}
             {clickHouse && administrator ? (
               <p className="settings-meta">
                 <Trans>
@@ -344,7 +392,7 @@ export function ConnectDatabaseSheet({
                 </Trans>
               </p>
             ) : null}
-            {existing && !clickHouse ? (
+            {existing && !cache && !clickHouse ? (
               <>
                 <SelectField
                   label={t`Signs in as`}
@@ -424,10 +472,12 @@ export function ConnectDatabaseSheet({
                   value={String(parts.get(n.name) ?? LinkPart.UNSPECIFIED)}
                   options={[
                     { value: UNSET, label: t`Not set` },
-                    ...PARTS.filter((p) => allowedPart(p) && (n.secret || !secretPart(p))).map((p) => ({
-                      value: String(p),
-                      label: partWord[p] ?? "",
-                    })),
+                    ...[...PARTS, LinkPart.KEY_PREFIX]
+                      .filter((p) => allowedPart(p) && (n.secret || !secretPart(p)))
+                      .map((p) => ({
+                        value: String(p),
+                        label: partWord[p] ?? "",
+                      })),
                   ]}
                   onChange={(event) => {
                     const next = new Map(parts);
