@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import type { GetServicePlacementRequest, ScaleServiceRequest, WatchServersResponse } from "@dockwell/api";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { anApp, places, SERVER } from "../../test/apps";
+import { type Api, feed, renderAt } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
+
+const hz1 = aServer({ id: SERVER, name: "hz-1" });
+const hz2 = aServer({ id: "srv_2", name: "hz-2" });
+const hz3 = aServer({ id: "srv_3", name: "hz-3", cordoned: true });
+const web = anApp("web", "nginx:1.27");
+
+function api(more: Partial<NonNullable<Api["services"]>>, ...servers: ReturnType<typeof aServer>[]): Api {
+  const watch = feed<WatchServersResponse>();
+  watch.push(...servers.map(changed), snapshotComplete);
+  return {
+    resources: places(),
+    services: { listServices: () => ({ services: [web] }), listServiceRevisions: () => ({ revisions: [] }), ...more },
+    servers: { watchServers: watch.stream },
+  };
+}
+
+/** Where web runs, as the scheduler reads it: on hz-1 alone, or on two once asked for two. */
+function placement(req: GetServicePlacementRequest) {
+  const two = req.replicas === 2;
+  return {
+    serviceId: web.id,
+    name: "web",
+    servers: [
+      {
+        serverId: SERVER,
+        serverName: "hz-1",
+        replica: true,
+        chosen: true,
+        eligible: true,
+        reason: "runs a replica already",
+      },
+      {
+        serverId: "srv_2",
+        serverName: "hz-2",
+        chosen: two,
+        eligible: true,
+        reason: two ? "no replica of web yet, 41% memory free, 80% CPU free" : "may take one",
+      },
+      { serverId: "srv_3", serverName: "hz-3", cordoned: true, reason: "cordoned" },
+    ],
+    // In pool:web only hz-1 may run it, so 2 don't fit there.
+    eligible: req.selector === "pool:web" ? 1 : 2,
+    pools: ["web"],
+    refusal:
+      req.selector === "pool:web" && req.replicas === 2
+        ? "web asks for 2 replicas, one on each server, and 1 server may take one, so it can't run 2. Ask for 1, or add a server in pool:web"
+        : "",
+  };
+}
+
+describe("an app's replicas", () => {
+  it("isn't there with one server", async () => {
+    renderAt("/apps/svc_web", api({ getServicePlacement: () => fail() }, hz1));
+    await screen.findByRole("region", { name: "What runs" });
+    expect(screen.queryByRole("region", { name: "Replicas" })).not.toBeInTheDocument();
+  });
+
+  it("says why each server takes one, stops at what fits, and plans a scale", async () => {
+    const asked: ScaleServiceRequest[] = [];
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: placement,
+          scaleService: (req) => {
+            asked.push(req);
+            return {};
+          },
+        },
+        hz1,
+        hz2,
+        hz3,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    await within(panel).findByText("Pinned to 1 server");
+    await userEvent.click(within(panel).getByRole("radio", { name: "Auto" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "More replicas" }));
+    await within(panel).findByText("no replica of web yet, 41% memory free, 80% CPU free");
+    expect(within(panel).getByText("Gains a replica")).toBeInTheDocument();
+    // Two servers may run it, so the count stops at 2.
+    expect(within(panel).getByRole("button", { name: "More replicas" })).toBeDisabled();
+    await userEvent.click(within(panel).getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]?.replicas).toBe(2);
+    expect(asked[0]?.serverIds).toEqual([]);
+  });
+
+  it("refuses what a pool can't hold, with the count that fits a click away", async () => {
+    renderAt("/apps/svc_web", api({ getServicePlacement: placement }, hz1, hz2, hz3));
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    await userEvent.click(await within(panel).findByRole("radio", { name: "Auto" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "More replicas" }));
+    await userEvent.click(within(panel).getByRole("radio", { name: "Pool" }));
+    const refused = await within(panel).findByText("The servers it may run on hold 1 replica.");
+    expect(refused).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Review plan" })).toBeDisabled();
+    await userEvent.click(within(panel).getByRole("button", { name: "Use 1" }));
+    await waitFor(() => expect(within(panel).queryByText("The servers it may run on hold 1 replica.")).toBeNull());
+  });
+
+  it("keeps a selector that isn't a pool as it was set, through a change of count", async () => {
+    const asked: ScaleServiceRequest[] = [];
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: (req) => ({ ...placement(req), placement: { replicas: 1, selector: "region:eu" } }),
+          scaleService: (req) => {
+            asked.push(req);
+            return {};
+          },
+        },
+        hz1,
+        hz2,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("textbox", { name: "Servers matching" })).toHaveValue("region:eu");
+    expect(within(panel).getByRole("radio", { name: "Matching" })).toBeChecked();
+    await userEvent.click(within(panel).getByRole("button", { name: "More replicas" }));
+    await userEvent.click(await within(panel).findByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]?.selector).toBe("region:eu");
+    expect(asked[0]?.replicas).toBe(2);
+  });
+
+  it("says why it stays where its data is, with nothing to change", async () => {
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: () => ({
+            ...placement({} as GetServicePlacementRequest),
+            pinnedBecause: "web keeps its data in the volume data on its server, so it stays where it runs",
+          }),
+        },
+        hz1,
+        hz2,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    await within(panel).findByText("web keeps its data in the volume data on its server, so it stays where it runs.");
+    expect(within(panel).queryByRole("button", { name: "More replicas" })).not.toBeInTheDocument();
+  });
+});
+
+function fail(): never {
+  throw new Error("with one server, nothing asks where the app runs");
+}

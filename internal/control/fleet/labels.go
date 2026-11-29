@@ -4,9 +4,12 @@ package fleet
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
@@ -45,12 +48,16 @@ func loadLabels(ctx context.Context, tx *store.Tx, logger *slog.Logger) (map[str
 	return out, nil
 }
 
-// ReadLabels reads every server's labels again, and tells whoever watches the
-// fleet of each server whose labels changed.
+// ReadLabels reads every server's labels, cordon and drain again, and tells
+// whoever watches the fleet of each server where one changed.
 func (h *Hub) ReadLabels(ctx context.Context) error {
 	var labels map[string]map[string]string
+	var sched scheduling
 	if err := h.db.View(ctx, func(tx *store.Tx) (err error) {
-		labels, err = loadLabels(ctx, tx, h.logger)
+		if labels, err = loadLabels(ctx, tx, h.logger); err != nil {
+			return err
+		}
+		sched, err = loadScheduling(ctx, tx, h.logger, &h.drainsRead)
 		return err
 	}); err != nil {
 		return err
@@ -58,11 +65,87 @@ func (h *Hub) ReadLabels(ctx context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, l := range h.servers {
-		if maps.Equal(l.labels, labels[id]) {
+		if maps.Equal(l.labels, labels[id]) && l.cordoned == sched.cordoned[id] && l.drain == sched.drains[id] {
 			continue
 		}
 		l.labels = labels[id]
+		l.cordoned, l.drain = sched.cordoned[id], sched.drains[id]
 		h.notifyLocked(id, false)
 	}
 	return nil
+}
+
+// drainsRead is what each applying change drains, by its ID, as its plan was read.
+type drainsRead struct {
+	mu     sync.Mutex
+	drains map[string][]string
+}
+
+// scheduling is which servers are cordoned, by their hosts, and which a change
+// that applies drains, by server ID (ADR 0118).
+type scheduling struct {
+	cordoned map[string]bool
+	drains   map[string]string
+}
+
+// loadScheduling reads each server's cordon from its host, and the servers each
+// applying change drains from its plan. A record the hub can't read is logged and
+// left out.
+func loadScheduling(ctx context.Context, tx *store.Tx, logger *slog.Logger, seen *drainsRead) (scheduling, error) {
+	out := scheduling{cordoned: map[string]bool{}, drains: map[string]string{}}
+	hosts, err := tx.ListKind(ctx, string(host.Kind))
+	if err != nil {
+		return out, fmt.Errorf("can't read servers' cordons: %w", err)
+	}
+	for i := range hosts {
+		r := &hosts[i]
+		h := &resourcev1.ServerHost{}
+		if r.Spec == nil || proto.Unmarshal(r.Spec, h) != nil {
+			continue
+		}
+		if h.GetCordoned() {
+			out.cordoned[r.Scope] = true
+		}
+	}
+	ids, err := tx.ChangesIn(ctx, store.ChangeApplying)
+	if err != nil {
+		return out, fmt.Errorf("can't read the changes applying: %w", err)
+	}
+	// A plan doesn't change once a change applies, so each is read once, and what it
+	// drains kept by its ID for as long as it applies (#L7 of the review).
+	seen.mu.Lock()
+	defer seen.mu.Unlock()
+	var unread []string
+	for _, id := range ids {
+		if _, ok := seen.drains[id]; !ok {
+			unread = append(unread, id)
+		}
+	}
+	if len(unread) > 0 {
+		changes, err := tx.GetChanges(ctx, unread)
+		if err != nil {
+			return out, fmt.Errorf("can't read the changes applying: %w", err)
+		}
+		for id := range changes {
+			c := changes[id]
+			var p struct{ Drains []string }
+			if len(c.Plan) > 0 {
+				if err := json.Unmarshal(c.Plan, &p); err != nil {
+					logger.WarnContext(ctx, "can't read a change's plan, so the servers it drains don't read as draining", slog.String("change", id), slog.String("error", err.Error()))
+				}
+			}
+			seen.drains[id] = p.Drains
+		}
+	}
+	for id := range seen.drains {
+		if !slices.Contains(ids, id) {
+			delete(seen.drains, id)
+		}
+	}
+	for _, id := range ids {
+		for _, s := range seen.drains[id] {
+			out.drains[s] = id
+		}
+	}
+	return out, nil
 }

@@ -9013,6 +9013,67 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/servers:planCordon:
+        post:
+            tags:
+                - ChangeService
+            description: |-
+                PlanCordonServer plans cordoning servers: the scheduler places no new
+                 replica on them, and what runs there stays. It's an edit of each server's
+                 host that only the control plane keeps, so it takes no step on any server,
+                 and undoing it, or PlanUncordonServer, takes servers back. See
+                 docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+            operationId: ChangeService_PlanCordonServer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanCordonServerRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanCordonServerResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers:planDrain:
+        post:
+            tags:
+                - ChangeService
+            description: |-
+                PlanDrainServer plans draining servers: each is cordoned, and each replica
+                 of a service the scheduler places moves to another server that may take
+                 it, the new one healthy before the old one goes. What keeps data on the
+                 server, such as a service that mounts a volume, stays, and the plan says
+                 why, as it does for a replica no other server can take. Undoing it moves
+                 them back. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+            operationId: ChangeService_PlanDrainServer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanDrainServerRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanDrainServerResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/servers:planLabels:
         post:
             tags:
@@ -9141,6 +9202,33 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/PlanSystemServiceActionResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers:planUncordon:
+        post:
+            tags:
+                - ChangeService
+            description: |-
+                PlanUncordonServer plans taking cordoned servers back: the scheduler may
+                 place replicas on them again. Nothing moves back on its own.
+            operationId: ChangeService_PlanUncordonServer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanUncordonServerRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanUncordonServerResponse'
                 default:
                     description: Default error response
                     content:
@@ -9746,6 +9834,57 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/services/{id}/placement:
+        get:
+            tags:
+                - ServiceService
+            description: |-
+                GetServicePlacement says where a service's replicas run and why, server by
+                 server, and where a count and selector would put them, as ScaleService
+                 would, changing nothing: each server that would take one, and why, and
+                 each that wouldn't, and why not.
+            operationId: ServiceService_GetServicePlacement
+            parameters:
+                - name: id
+                  in: path
+                  description: The service, by ID or by name.
+                  required: true
+                  schema:
+                    type: string
+                - name: project
+                  in: query
+                  description: The project of a service named by name, by name or ID.
+                  schema:
+                    type: string
+                - name: environment
+                  in: query
+                  description: The environment of a service named by name, by name or ID.
+                  schema:
+                    type: string
+                - name: replicas
+                  in: query
+                  description: A count to try, as ScaleService would place it. Zero tries the one it has.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: selector
+                  in: query
+                  description: A selector to try with it, such as "pool:web". Ignored without replicas.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GetServicePlacementResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/services/{id}/ports:
         get:
             tags:
@@ -10110,6 +10249,49 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/RollBackServiceResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/services/{id}:scale:
+        post:
+            tags:
+                - ServiceService
+            description: |-
+                ScaleService plans how many replicas a service runs, one on each server, and
+                 where they may run: on any server that isn't cordoned, on those a selector
+                 such as "pool:web" matches, or on servers named, which pins it there. The
+                 scheduler keeps each replica where it runs while that server may take it,
+                 and places the rest spread across the others, those with the most free
+                 memory and CPU first; the plan lists which servers gain or lose one, and
+                 why. A count the servers that may take one can't hold is refused. A service
+                 that mounts a volume or a server path stays where its data is, and one
+                 built from Git runs on one server until build servers come. Like
+                 DeployService, it needs no one to read the service's environment back. See
+                 docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+            operationId: ServiceService_ScaleService
+            parameters:
+                - name: id
+                  in: path
+                  description: The service, by ID or by name.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ScaleServiceRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ScaleServiceResponse'
                 default:
                     description: Default error response
                     content:
@@ -24575,6 +24757,47 @@ components:
                         Dockwell's version on the server and the control plane, and its newest
                          release.
             description: GetServerUpdatesResponse is what waits on a server.
+        GetServicePlacementResponse:
+            type: object
+            properties:
+                serviceId:
+                    type: string
+                    description: The service's ID and name.
+                name:
+                    type: string
+                placement:
+                    allOf:
+                        - $ref: '#/components/schemas/Placement'
+                    description: |-
+                        How it's placed now. Unset runs it on the servers a change named, which
+                         pins it there.
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlacementServer'
+                    description: 'Each server in the fleet: those with a replica now or asked first.'
+                pinnedBecause:
+                    type: string
+                    description: |-
+                        Why the scheduler can't place it, such as the volume it keeps its data in.
+                         Empty when it can.
+                pools:
+                    type: array
+                    items:
+                        type: string
+                    description: The pools the fleet's servers are in, by name, from their pool labels.
+                refusal:
+                    type: string
+                    description: 'Why the count asked can''t be placed: the fact, what it means, and the fix.'
+                eligible:
+                    type: integer
+                    description: |-
+                        How many replicas the servers under the selector asked can hold: those that
+                         may take one, and those that keep the one they run, such as a cordoned one.
+                    format: int32
+            description: |-
+                GetServicePlacementResponse says where a service runs and why, and where a
+                 count would put it.
         GetSettingsResponse:
             type: object
             properties:
@@ -26971,6 +27194,20 @@ components:
                         It ran to its end: it exited 0, and Docker won't start it again, as its
                          restart policy is no or on-failure. A one-shot job, such as a migration,
                          that did its work. False from an older agent.
+                volumes:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Where Docker volumes are mounted in it, by their path in the container: those
+                         a service names, and the anonymous ones its image's VOLUME makes, which keep
+                         data on this server. The scheduler holds a service with any where it runs (ADR
+                         0118). Numbered in the scheduler's block, 420 to 429.
+                volumesRead:
+                    type: boolean
+                    description: |-
+                        The agent read volumes from Docker's list: false from an older agent, whose
+                         empty volumes say nothing.
             description: InstanceHealth is how one container of a service is.
         Intent:
             type: object
@@ -30658,6 +30895,45 @@ components:
                          in left_out, keys a Disconnect below an install admin took away, stay out of
                          the app's environment (ADR 0099).
             description: PinnedNeed is how an install met one of its entry's needs.
+        Placement:
+            type: object
+            properties:
+                replicas:
+                    type: integer
+                    description: 'How many: one on each of that many servers, 1 to 250.'
+                    format: int32
+                selector:
+                    type: string
+                    description: |-
+                        Which servers may take one, as a label selector such as "pool:web" (ADR
+                         0091). Empty is any server in the fleet that isn't cordoned.
+            description: Placement is how many replicas of a service run, and where they may.
+        PlacementServer:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                    description: The server's ID and name.
+                serverName:
+                    type: string
+                replica:
+                    type: boolean
+                    description: It runs a replica now.
+                chosen:
+                    type: boolean
+                    description: It would run one under the count asked.
+                reason:
+                    type: string
+                    description: |-
+                        Why it runs or would run one, such as "no replica of api yet, 41% memory
+                         free", or why it may not, such as "cordoned".
+                eligible:
+                    type: boolean
+                    description: It may take a replica under the selector asked.
+                cordoned:
+                    type: boolean
+                    description: 'It''s cordoned: what runs there stays, and nothing new goes.'
+            description: PlacementServer is one server, as the scheduler reads it for a service.
         Plan:
             type: object
             properties:
@@ -30800,6 +31076,26 @@ components:
                         $ref: '#/components/schemas/ComposeWorkspaceRemoval'
                     description: A draft that omits resources must confirm these exact removals.
             description: A reviewed change, a source-line refusal, or removals to confirm.
+        PlanCordonServerRequest:
+            type: object
+            properties:
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                    description: The servers, by ID. One server is a set of one.
+                summary:
+                    type: string
+                    description: What the change is for, for the timeline. Empty says what it cordons.
+            description: PlanCordonServerRequest names the servers to cordon.
+        PlanCordonServerResponse:
+            type: object
+            properties:
+                change:
+                    allOf:
+                        - $ref: '#/components/schemas/Change'
+                    description: The change, planned, with its plan.
+            description: PlanCordonServerResponse carries the planned cordon.
         PlanDatabaseImportRequest:
             type: object
             properties:
@@ -30904,6 +31200,26 @@ components:
                 change:
                     $ref: '#/components/schemas/Change'
             description: PlanDockerNetworkAttachmentResponse returns the reviewed change for application.
+        PlanDrainServerRequest:
+            type: object
+            properties:
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                    description: The servers, by ID. One server is a set of one.
+                summary:
+                    type: string
+                    description: What the change is for, for the timeline. Empty says what it drains.
+            description: PlanDrainServerRequest names the servers to drain.
+        PlanDrainServerResponse:
+            type: object
+            properties:
+                change:
+                    allOf:
+                        - $ref: '#/components/schemas/Change'
+                    description: The change, planned, with its plan.
+            description: PlanDrainServerResponse carries the planned drain.
         PlanFromComposeTemplateRequest:
             type: object
             properties:
@@ -31185,6 +31501,13 @@ components:
                     description: |-
                         How the change runs over its servers, when they're more than one: a canary,
                          waves, a pause between them and whether a failure stops it (ADR 0094).
+                drain:
+                    type: boolean
+                    description: |-
+                        Drains each server first, as PlanDrainServer does, to servers this change
+                         doesn't reboot: its replicas move off it, each new one healthy, before it
+                         reboots. It isn't cordoned, and nothing moves back on its own (ADR 0118).
+                         Numbered in the scheduler's block, 420 to 429.
             description: PlanRebootRequest names the servers to reboot.
         PlanRebootResponse:
             type: object
@@ -31787,6 +32110,26 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanSystemServiceActionResponse carries the planned action.
+        PlanUncordonServerRequest:
+            type: object
+            properties:
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                    description: The servers, by ID. One server is a set of one.
+                summary:
+                    type: string
+                    description: What the change is for, for the timeline. Empty says what it takes back.
+            description: PlanUncordonServerRequest names the cordoned servers to take back.
+        PlanUncordonServerResponse:
+            type: object
+            properties:
+                change:
+                    allOf:
+                        - $ref: '#/components/schemas/Change'
+                    description: The change, planned, with its plan.
+            description: PlanUncordonServerResponse carries the planned change.
         PlannedResource:
             type: object
             properties:
@@ -34410,6 +34753,52 @@ components:
                     type: boolean
                     description: True to store as a shared install command; false for personal.
             description: SavedCommandInput describes one command to create during import.
+        ScaleServiceRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: The service, by ID or by name.
+                replicas:
+                    type: integer
+                    description: |-
+                        How many replicas, one on each server, 1 to 250. With server_ids, zero is
+                         one on each of them.
+                    format: int32
+                selector:
+                    type: string
+                    description: |-
+                        Which servers may take one, as a label selector such as "pool:web". Empty
+                         is any server that isn't cordoned.
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The servers it runs on, by ID, in place of a count: it's pinned there, and
+                         the scheduler doesn't place it.
+                summary:
+                    type: string
+                    description: What the change is for, for the timeline. Empty says what it scales.
+                project:
+                    type: string
+                    description: |-
+                        The project of a service named by name, by name or ID, when more than one
+                         has a service of that name.
+                environment:
+                    type: string
+                    description: |-
+                        The environment of a service named by name, by name or ID, when its
+                         project has more than one.
+            description: ScaleServiceRequest names a service, how many replicas it runs and where.
+        ScaleServiceResponse:
+            type: object
+            properties:
+                change:
+                    allOf:
+                        - $ref: '#/components/schemas/Change'
+                    description: The change, planned, with its plan.
+            description: ScaleServiceResponse carries the planned change.
         Screenshot:
             type: object
             properties:
@@ -34605,6 +34994,16 @@ components:
                     description: |-
                         Its labels, such as region and pool, which its host's revisions keep, by key
                          (ADR 0091). Numbered in the block labels hold, 20 to 29.
+                cordoned:
+                    type: boolean
+                    description: |-
+                        It takes no new replica, as its host says: what runs here stays (ADR 0118).
+                         Numbered in the scheduler's block, 420 to 429.
+                drainChangeId:
+                    type: string
+                    description: |-
+                        The change draining it, by ID, while that change applies: its replicas are
+                         moving to other servers, one at a time. Empty when nothing drains it.
             description: Server is one machine running the agent.
         ServerContainer:
             type: object
@@ -35008,6 +35407,14 @@ components:
                          and the server never sees them, so a change of them alone takes no step there.
                          See docs/adr/0091-server-labels.md. Numbered in the block labels hold, 20 to
                          29.
+                cordoned:
+                    type: boolean
+                    description: |-
+                        Takes no new replica: the scheduler places nothing new here, and what runs
+                         here stays. Draining a server cordons it and moves its replicas to other
+                         servers. The control plane keeps it, and the server never sees it. See
+                         docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md. Numbered
+                         in the scheduler's block, 420 to 429.
             description: |-
                 ServerHost is a server's host, kind "server.host": one for each server, named
                  "host", made as the server joins. Installing its updates is an edit of it that
@@ -35825,6 +36232,18 @@ components:
                          yet. Empty, it runs anywhere. A catalog install and upgrade copy their entry's.
                          Only the control plane keeps it: its servers never see it. See
                          docs/adr/0102-an-app-that-runs-on-one-architecture-goes-only-where-it-runs.md.
+                placement:
+                    allOf:
+                        - $ref: '#/components/schemas/Placement'
+                    description: |-
+                        How many replicas it runs, one on each server, and which servers may take
+                         one: the scheduler places them, spread across the servers that may, those
+                         with the most free memory and CPU first, and keeps each where it runs while
+                         that server may still take it. Unset runs it on the servers a change names,
+                         as before. A service that mounts a volume or a server path keeps its data on
+                         its server, so it takes none. Only the control plane keeps it: its servers
+                         never see it. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+                         Numbered in the scheduler's block, 420 to 429.
             description: |-
                 Service is anything that runs in an environment, placed on servers: for
                  now an app from an image, run as one container on each server it is

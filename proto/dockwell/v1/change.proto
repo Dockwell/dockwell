@@ -343,6 +343,64 @@ service ChangeService {
     };
   }
 
+  // PlanCordonServer plans cordoning servers: the scheduler places no new
+  // replica on them, and what runs there stays. It's an edit of each server's
+  // host that only the control plane keeps, so it takes no step on any server,
+  // and undoing it, or PlanUncordonServer, takes servers back. See
+  // docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+  rpc PlanCordonServer(PlanCordonServerRequest) returns (PlanCordonServerResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "cordon"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers:planCordon"
+      body: "*"
+    };
+  }
+
+  // PlanUncordonServer plans taking cordoned servers back: the scheduler may
+  // place replicas on them again. Nothing moves back on its own.
+  rpc PlanUncordonServer(PlanUncordonServerRequest) returns (PlanUncordonServerResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "uncordon"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers:planUncordon"
+      body: "*"
+    };
+  }
+
+  // PlanDrainServer plans draining servers: each is cordoned, and each replica
+  // of a service the scheduler places moves to another server that may take
+  // it, the new one healthy before the old one goes. What keeps data on the
+  // server, such as a service that mounts a volume, stays, and the plan says
+  // why, as it does for a replica no other server can take. Undoing it moves
+  // them back. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+  rpc PlanDrainServer(PlanDrainServerRequest) returns (PlanDrainServerResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "drain"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers:planDrain"
+      body: "*"
+    };
+  }
+
   // PlanServerLabels plans setting and removing labels on servers, each as
   // key:value, such as region:eu: an edit of each server's host. Only the
   // control plane keeps labels, so the change takes no step on any server and
@@ -795,6 +853,11 @@ message PlanRebootRequest {
   // How the change runs over its servers, when they're more than one: a canary,
   // waves, a pause between them and whether a failure stops it (ADR 0094).
   FleetRollout rollout = 151;
+  // Drains each server first, as PlanDrainServer does, to servers this change
+  // doesn't reboot: its replicas move off it, each new one healthy, before it
+  // reboots. It isn't cordoned, and nothing moves back on its own (ADR 0118).
+  // Numbered in the scheduler's block, 420 to 429.
+  bool drain = 420;
 }
 
 // PlanAgentUpgradeRequest names the servers whose agents to upgrade.
@@ -872,6 +935,48 @@ message PlanServerLabelsRequest {
 
 // PlanServerLabelsResponse carries the planned change of labels.
 message PlanServerLabelsResponse {
+  // The change, planned, with its plan.
+  Change change = 1;
+}
+
+// PlanCordonServerRequest names the servers to cordon.
+message PlanCordonServerRequest {
+  // The servers, by ID. One server is a set of one.
+  repeated string server_ids = 1;
+  // What the change is for, for the timeline. Empty says what it cordons.
+  string summary = 2;
+}
+
+// PlanCordonServerResponse carries the planned cordon.
+message PlanCordonServerResponse {
+  // The change, planned, with its plan.
+  Change change = 1;
+}
+
+// PlanUncordonServerRequest names the cordoned servers to take back.
+message PlanUncordonServerRequest {
+  // The servers, by ID. One server is a set of one.
+  repeated string server_ids = 1;
+  // What the change is for, for the timeline. Empty says what it takes back.
+  string summary = 2;
+}
+
+// PlanUncordonServerResponse carries the planned change.
+message PlanUncordonServerResponse {
+  // The change, planned, with its plan.
+  Change change = 1;
+}
+
+// PlanDrainServerRequest names the servers to drain.
+message PlanDrainServerRequest {
+  // The servers, by ID. One server is a set of one.
+  repeated string server_ids = 1;
+  // What the change is for, for the timeline. Empty says what it drains.
+  string summary = 2;
+}
+
+// PlanDrainServerResponse carries the planned drain.
+message PlanDrainServerResponse {
   // The change, planned, with its plan.
   Change change = 1;
 }

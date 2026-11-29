@@ -62,6 +62,12 @@ const (
 	// ServiceServiceOpenServiceProcedure is the fully-qualified name of the ServiceService's
 	// OpenService RPC.
 	ServiceServiceOpenServiceProcedure = "/dockwell.v1.ServiceService/OpenService"
+	// ServiceServiceScaleServiceProcedure is the fully-qualified name of the ServiceService's
+	// ScaleService RPC.
+	ServiceServiceScaleServiceProcedure = "/dockwell.v1.ServiceService/ScaleService"
+	// ServiceServiceGetServicePlacementProcedure is the fully-qualified name of the ServiceService's
+	// GetServicePlacement RPC.
+	ServiceServiceGetServicePlacementProcedure = "/dockwell.v1.ServiceService/GetServicePlacement"
 	// ServiceServiceCheckServicePortsProcedure is the fully-qualified name of the ServiceService's
 	// CheckServicePorts RPC.
 	ServiceServiceCheckServicePortsProcedure = "/dockwell.v1.ServiceService/CheckServicePorts"
@@ -133,6 +139,23 @@ type ServiceServiceClient interface {
 	// reached on localhost opens apps for now: on its domain, this is refused,
 	// and says so.
 	OpenService(context.Context, *connect.Request[v1.OpenServiceRequest]) (*connect.Response[v1.OpenServiceResponse], error)
+	// ScaleService plans how many replicas a service runs, one on each server, and
+	// where they may run: on any server that isn't cordoned, on those a selector
+	// such as "pool:web" matches, or on servers named, which pins it there. The
+	// scheduler keeps each replica where it runs while that server may take it,
+	// and places the rest spread across the others, those with the most free
+	// memory and CPU first; the plan lists which servers gain or lose one, and
+	// why. A count the servers that may take one can't hold is refused. A service
+	// that mounts a volume or a server path stays where its data is, and one
+	// built from Git runs on one server until build servers come. Like
+	// DeployService, it needs no one to read the service's environment back. See
+	// docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+	ScaleService(context.Context, *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error)
+	// GetServicePlacement says where a service's replicas run and why, server by
+	// server, and where a count and selector would put them, as ScaleService
+	// would, changing nothing: each server that would take one, and why, and
+	// each that wouldn't, and why not.
+	GetServicePlacement(context.Context, *connect.Request[v1.GetServicePlacementRequest]) (*connect.Response[v1.GetServicePlacementResponse], error)
 	// CheckServicePorts asks the server a service runs on which TCP ports its
 	// container exposes, publishes and listens on, and whether each answers at the
 	// container's own address, asked from inside the container's network so
@@ -212,6 +235,19 @@ func NewServiceServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(serviceServiceMethods.ByName("OpenService")),
 			connect.WithClientOptions(opts...),
 		),
+		scaleService: connect.NewClient[v1.ScaleServiceRequest, v1.ScaleServiceResponse](
+			httpClient,
+			baseURL+ServiceServiceScaleServiceProcedure,
+			connect.WithSchema(serviceServiceMethods.ByName("ScaleService")),
+			connect.WithClientOptions(opts...),
+		),
+		getServicePlacement: connect.NewClient[v1.GetServicePlacementRequest, v1.GetServicePlacementResponse](
+			httpClient,
+			baseURL+ServiceServiceGetServicePlacementProcedure,
+			connect.WithSchema(serviceServiceMethods.ByName("GetServicePlacement")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		checkServicePorts: connect.NewClient[v1.CheckServicePortsRequest, v1.CheckServicePortsResponse](
 			httpClient,
 			baseURL+ServiceServiceCheckServicePortsProcedure,
@@ -233,6 +269,8 @@ type serviceServiceClient struct {
 	changeServiceRuntime *connect.Client[v1.ChangeServiceRuntimeRequest, v1.ChangeServiceRuntimeResponse]
 	moveService          *connect.Client[v1.MoveServiceRequest, v1.MoveServiceResponse]
 	openService          *connect.Client[v1.OpenServiceRequest, v1.OpenServiceResponse]
+	scaleService         *connect.Client[v1.ScaleServiceRequest, v1.ScaleServiceResponse]
+	getServicePlacement  *connect.Client[v1.GetServicePlacementRequest, v1.GetServicePlacementResponse]
 	checkServicePorts    *connect.Client[v1.CheckServicePortsRequest, v1.CheckServicePortsResponse]
 }
 
@@ -279,6 +317,16 @@ func (c *serviceServiceClient) MoveService(ctx context.Context, req *connect.Req
 // OpenService calls dockwell.v1.ServiceService.OpenService.
 func (c *serviceServiceClient) OpenService(ctx context.Context, req *connect.Request[v1.OpenServiceRequest]) (*connect.Response[v1.OpenServiceResponse], error) {
 	return c.openService.CallUnary(ctx, req)
+}
+
+// ScaleService calls dockwell.v1.ServiceService.ScaleService.
+func (c *serviceServiceClient) ScaleService(ctx context.Context, req *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error) {
+	return c.scaleService.CallUnary(ctx, req)
+}
+
+// GetServicePlacement calls dockwell.v1.ServiceService.GetServicePlacement.
+func (c *serviceServiceClient) GetServicePlacement(ctx context.Context, req *connect.Request[v1.GetServicePlacementRequest]) (*connect.Response[v1.GetServicePlacementResponse], error) {
+	return c.getServicePlacement.CallUnary(ctx, req)
 }
 
 // CheckServicePorts calls dockwell.v1.ServiceService.CheckServicePorts.
@@ -352,6 +400,23 @@ type ServiceServiceHandler interface {
 	// reached on localhost opens apps for now: on its domain, this is refused,
 	// and says so.
 	OpenService(context.Context, *connect.Request[v1.OpenServiceRequest]) (*connect.Response[v1.OpenServiceResponse], error)
+	// ScaleService plans how many replicas a service runs, one on each server, and
+	// where they may run: on any server that isn't cordoned, on those a selector
+	// such as "pool:web" matches, or on servers named, which pins it there. The
+	// scheduler keeps each replica where it runs while that server may take it,
+	// and places the rest spread across the others, those with the most free
+	// memory and CPU first; the plan lists which servers gain or lose one, and
+	// why. A count the servers that may take one can't hold is refused. A service
+	// that mounts a volume or a server path stays where its data is, and one
+	// built from Git runs on one server until build servers come. Like
+	// DeployService, it needs no one to read the service's environment back. See
+	// docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+	ScaleService(context.Context, *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error)
+	// GetServicePlacement says where a service's replicas run and why, server by
+	// server, and where a count and selector would put them, as ScaleService
+	// would, changing nothing: each server that would take one, and why, and
+	// each that wouldn't, and why not.
+	GetServicePlacement(context.Context, *connect.Request[v1.GetServicePlacementRequest]) (*connect.Response[v1.GetServicePlacementResponse], error)
 	// CheckServicePorts asks the server a service runs on which TCP ports its
 	// container exposes, publishes and listens on, and whether each answers at the
 	// container's own address, asked from inside the container's network so
@@ -427,6 +492,19 @@ func NewServiceServiceHandler(svc ServiceServiceHandler, opts ...connect.Handler
 		connect.WithSchema(serviceServiceMethods.ByName("OpenService")),
 		connect.WithHandlerOptions(opts...),
 	)
+	serviceServiceScaleServiceHandler := connect.NewUnaryHandler(
+		ServiceServiceScaleServiceProcedure,
+		svc.ScaleService,
+		connect.WithSchema(serviceServiceMethods.ByName("ScaleService")),
+		connect.WithHandlerOptions(opts...),
+	)
+	serviceServiceGetServicePlacementHandler := connect.NewUnaryHandler(
+		ServiceServiceGetServicePlacementProcedure,
+		svc.GetServicePlacement,
+		connect.WithSchema(serviceServiceMethods.ByName("GetServicePlacement")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	serviceServiceCheckServicePortsHandler := connect.NewUnaryHandler(
 		ServiceServiceCheckServicePortsProcedure,
 		svc.CheckServicePorts,
@@ -454,6 +532,10 @@ func NewServiceServiceHandler(svc ServiceServiceHandler, opts ...connect.Handler
 			serviceServiceMoveServiceHandler.ServeHTTP(w, r)
 		case ServiceServiceOpenServiceProcedure:
 			serviceServiceOpenServiceHandler.ServeHTTP(w, r)
+		case ServiceServiceScaleServiceProcedure:
+			serviceServiceScaleServiceHandler.ServeHTTP(w, r)
+		case ServiceServiceGetServicePlacementProcedure:
+			serviceServiceGetServicePlacementHandler.ServeHTTP(w, r)
 		case ServiceServiceCheckServicePortsProcedure:
 			serviceServiceCheckServicePortsHandler.ServeHTTP(w, r)
 		default:
@@ -499,6 +581,14 @@ func (UnimplementedServiceServiceHandler) MoveService(context.Context, *connect.
 
 func (UnimplementedServiceServiceHandler) OpenService(context.Context, *connect.Request[v1.OpenServiceRequest]) (*connect.Response[v1.OpenServiceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServiceService.OpenService is not implemented"))
+}
+
+func (UnimplementedServiceServiceHandler) ScaleService(context.Context, *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServiceService.ScaleService is not implemented"))
+}
+
+func (UnimplementedServiceServiceHandler) GetServicePlacement(context.Context, *connect.Request[v1.GetServicePlacementRequest]) (*connect.Response[v1.GetServicePlacementResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServiceService.GetServicePlacement is not implemented"))
 }
 
 func (UnimplementedServiceServiceHandler) CheckServicePorts(context.Context, *connect.Request[v1.CheckServicePortsRequest]) (*connect.Response[v1.CheckServicePortsResponse], error) {

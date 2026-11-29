@@ -29,6 +29,7 @@ import { CopyButton } from "../system/CopyCommand";
 import { useCopy } from "./CopyButton";
 import { serviceCommands } from "./commands";
 import { forwardToOf, isSharedAddress, publicAddressOf } from "./network";
+import { SchedulingState } from "./Scheduling";
 import { ServerLabels } from "./ServerLabels";
 import { HIGH_USE as HIGH, isPrivateAddress, serverStatus, useServerWords } from "./server";
 import { useControlPlaneNow } from "./useFleet";
@@ -168,6 +169,7 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
         />
       </div>
       <ServerLabels server={server} labelled={t`Labels`} className="phone-status-labels" />
+      <SchedulingState server={server} />
     </section>
   );
 }

@@ -6888,6 +6888,69 @@ msgstr "you"
 msgid "{kept}, not available to this project"
 msgstr "{kept}, not available to this project"
 
+msgid "Can't place {asking} replicas"
+msgstr "Can't place {asking} replicas"
+
+msgid "Cordoned"
+msgstr "Cordoned"
+
+msgid "Couldn't read where it runs. It still runs as it did."
+msgstr "Couldn't read where it runs. It still runs as it did."
+
+msgid "Fewer replicas"
+msgstr "Fewer replicas"
+
+msgid "Gains a replica"
+msgstr "Gains a replica"
+
+msgid "Loses its replica"
+msgstr "Loses its replica"
+
+msgid "Matching"
+msgstr "Matching"
+
+msgid "More replicas"
+msgstr "More replicas"
+
+msgid "No server it may run on takes one."
+msgstr "No server it may run on takes one."
+
+msgid "Open servers"
+msgstr "Open servers"
+
+msgid "Placement"
+msgstr "Placement"
+
+msgid "Placing {name}'s replicas"
+msgstr "Placing {name}'s replicas"
+
+msgid "Pool"
+msgstr "Pool"
+
+msgid "Reading where it runs"
+msgstr "Reading where it runs"
+
+msgid "Replicas"
+msgstr "Replicas"
+
+msgid "Servers matching"
+msgstr "Servers matching"
+
+msgid "Use {fits}"
+msgstr "Use {fits}"
+
+msgid "{count} wanted"
+msgstr "{count} wanted"
+
+msgid "{fits, plural, one {The servers it may run on hold # replica.} other {The servers it may run on hold # replicas.}}"
+msgstr "{fits, plural, one {The servers it may run on hold # replica.} other {The servers it may run on hold # replicas.}}"
+
+msgid "{others, plural, one {# more server runs none} other {# more servers run none}}"
+msgstr "{others, plural, one {# more server runs none} other {# more servers run none}}"
+
+msgid "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
+msgstr "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
+
 #. placeholder {0}: conn.name
 msgid "Add read_api to pick projects from {0}. You can still paste a URL."
 msgstr "Add read_api to pick projects from {0}. You can still paste a URL."
@@ -13458,6 +13521,9 @@ msgstr "For {what}."
 msgid "Give it one, such as {target}:size=64m, or give {name} a memory limit."
 msgstr "Give it one, such as {target}:size=64m, or give {name} a memory limit."
 
+msgid "Have Dockwell keep its record"
+msgstr "Have Dockwell keep its record"
+
 msgid "Health checks pause and its service routes answer 503 while it is paused. Host-port routes and existing connections may stall."
 msgstr "Health checks pause and its service routes answer 503 while it is paused. Host-port routes and existing connections may stall."
 
@@ -13797,6 +13863,9 @@ msgstr "The connection to {name} isn't encrypted"
 msgid "The control plane proves {path} by DNS. A key on a server serves its names from there, so you confirm the first one with your passkey."
 msgstr "The control plane proves {path} by DNS. A key on a server serves its names from there, so you confirm the first one with your passkey."
 
+msgid "The control plane stays on its server: a drain moves apps, not the panel."
+msgstr "The control plane stays on its server: a drain moves apps, not the panel."
+
 msgid "The copy is {size}, unpacked into the new volume before it first starts. If that fails, Dockwell removes what this made."
 msgstr "The copy is {size}, unpacked into the new volume before it first starts. If that fails, Dockwell removes what this made."
 
@@ -14075,6 +14144,9 @@ msgstr "{database} starts anew on an empty volume and loads the dump, {size}. Pa
 msgid "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 msgstr "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 
+msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
+msgstr "{domain} moves to {where}, and its DNS record still points at the server it leaves"
+
 msgid "{heldBy} can move what {path} leads to on {server}"
 msgstr "{heldBy} can move what {path} leads to on {server}"
 
@@ -14269,11 +14341,26 @@ msgstr "{name}: {0}"
 msgid "{on} is the control server, whose agent is the control plane, so it isn't in this change. Upgrade it by running the install script on it."
 msgstr "{on} is the control server, whose agent is the control plane, so it isn't in this change. Upgrade it by running the install script on it."
 
+msgid "{on} may take replicas again; nothing moves back on its own."
+msgstr "{on} may take replicas again; nothing moves back on its own."
+
 msgid "{on} need nothing, so they take no step."
 msgstr "{on} need nothing, so they take no step."
 
 msgid "{on} needs nothing, so it takes no step."
 msgstr "{on} needs nothing, so it takes no step."
+
+msgid "{on} stay cordoned once drained. Uncordon takes them back."
+msgstr "{on} stay cordoned once drained. Uncordon takes them back."
+
+msgid "{on} stays cordoned once drained. Uncordon takes it back."
+msgstr "{on} stays cordoned once drained. Uncordon takes it back."
+
+msgid "{on} take no new replica; what runs there stays."
+msgstr "{on} take no new replica; what runs there stays."
+
+msgid "{on} takes no new replica; what runs there stays."
+msgstr "{on} takes no new replica; what runs there stays."
 
 msgid "{path}'s {detail}, made in Cloudflare, becomes Dockwell's"
 msgstr "{path}'s {detail}, made in Cloudflare, becomes Dockwell's"
@@ -20676,6 +20763,9 @@ msgstr "Draft"
 msgid "Each server has its turn, and the change fails at the end"
 msgstr "Each server has its turn, and the change fails at the end"
 
+msgid "Each server's replicas move to servers this doesn't reboot, each new one healthy first"
+msgstr "Each server's replicas move to servers this doesn't reboot, each new one healthy first"
+
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "Each wave's servers reboot together, and the next wave goes once they're back"
 
@@ -20693,6 +20783,9 @@ msgstr "How fast, and when to stop"
 
 msgid "Minutes between waves"
 msgstr "Minutes between waves"
+
+msgid "Move replicas off first"
+msgstr "Move replicas off first"
 
 msgid "Never; fails at the end if any step did"
 msgstr "Never; fails at the end if any step did"
@@ -23685,6 +23778,27 @@ msgstr "{running, plural, one {# running} other {# running}}"
 msgid "{unknown, plural, one {# unknown} other {# unknown}}"
 msgstr "{unknown, plural, one {# unknown} other {# unknown}}"
 
+msgid "Cordon"
+msgstr "Cordon"
+
+msgid "Cordon {name}"
+msgstr "Cordon {name}"
+
+msgid "Drain"
+msgstr "Drain"
+
+msgid "Drain {name}"
+msgstr "Drain {name}"
+
+msgid "Draining"
+msgstr "Draining"
+
+msgid "Uncordon"
+msgstr "Uncordon"
+
+msgid "Uncordon {name}"
+msgstr "Uncordon {name}"
+
 msgid "Last heard {seen}; the numbers here are from then."
 msgstr "Last heard {seen}; the numbers here are from then."
 
@@ -25056,9 +25170,6 @@ msgstr "Ready for more than one control plane"
 
 msgid "Releases"
 msgstr "Releases"
-
-msgid "Replicas"
-msgstr "Replicas"
 
 msgid "SQLite, on this server"
 msgstr "SQLite, on this server"

@@ -250,7 +250,7 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 
 // proposers says, of each plan method that returns a change, whether it
 // proposes a new one, with a plan to show and apply, as ProposeChange,
-// UndoChange, RestartService, PlanInstallUpdates, PlanReboot, PlanAgentUpgrade, PlanRemoveServer, PlanSystemServiceAction, PlanServerLabels, PlanStopPanel, PlanStartPanel, PlanPanelDomains, RevertDrift, AdoptDrift, RestoreBackup and ImportCompose do. DiscardChange returns the
+// UndoChange, RestartService, PlanInstallUpdates, PlanReboot, PlanAgentUpgrade, PlanRemoveServer, PlanSystemServiceAction, PlanServerLabels, PlanCordonServer, PlanUncordonServer, PlanDrainServer, ScaleService, PlanStopPanel, PlanStartPanel, PlanPanelDomains, RevertDrift, AdoptDrift, RestoreBackup and ImportCompose do. DiscardChange returns the
 // change it ended, which is only printed. A plan method that returns a
 // change and isn't here fails the commands' building, and so their tests.
 var proposers = map[string]bool{
@@ -267,6 +267,9 @@ var proposers = map[string]bool{
 	"dockwell.v1.ChangeService.PlanHostToolbox":             true,
 	"dockwell.v1.ChangeService.PlanSystemServiceAction":     true,
 	"dockwell.v1.ChangeService.PlanServerLabels":            true,
+	"dockwell.v1.ChangeService.PlanCordonServer":            true,
+	"dockwell.v1.ChangeService.PlanUncordonServer":          true,
+	"dockwell.v1.ChangeService.PlanDrainServer":             true,
 	"dockwell.v1.ChangeService.DiscardChange":               false,
 	"dockwell.v1.ComposeService.ImportCompose":              true,
 	"dockwell.v1.ComposeService.AdoptCompose":               true,
@@ -287,6 +290,7 @@ var proposers = map[string]bool{
 	"dockwell.v1.DockerService.PlanDockerMaintenance":       true,
 	"dockwell.v1.DockerService.PlanDockerNetworkAttachment": true,
 	"dockwell.v1.ServiceService.DeployService":              true,
+	"dockwell.v1.ServiceService.ScaleService":               true,
 	"dockwell.v1.ServiceService.RollBackService":            true,
 	"dockwell.v1.ServiceService.AddServicePort":             true,
 	"dockwell.v1.ServiceService.ChangeServiceRuntime":       true,

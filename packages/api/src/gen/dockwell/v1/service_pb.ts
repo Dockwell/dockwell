@@ -6,7 +6,7 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { Protocol, Service } from "../resource/v1alpha1/specs_pb";
+import type { Placement, Protocol, Service } from "../resource/v1alpha1/specs_pb";
 import { file_dockwell_resource_v1alpha1_specs } from "../resource/v1alpha1/specs_pb";
 import type { Build } from "./build_pb";
 import { file_dockwell_v1_build } from "./build_pb";
@@ -24,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/service.proto.
  */
 export const file_dockwell_v1_service: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb2Nrd2VsbC92MS9zZXJ2aWNlLnByb3RvEgtkb2Nrd2VsbC52MSJjChJPcGVuU2VydmljZVJlcXVlc3QSCgoCaWQYASABKAkSDAoEcG9ydBgCIAEoDRIPCgdwcm9qZWN0GAMgASgJEhMKC2Vudmlyb25tZW50GAQgASgJEg0KBXByb29mGAUgASgJImMKE09wZW5TZXJ2aWNlUmVzcG9uc2USCwoDdXJsGAEgASgJEi8KC2V4cGlyZV90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZvcmlnaW4YAyABKAkiOQoYQ2hlY2tTZXJ2aWNlUG9ydHNSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCSJmChlDaGVja1NlcnZpY2VQb3J0c1Jlc3BvbnNlEiwKBXBvcnRzGAEgAygLMh0uZG9ja3dlbGwudjEuU2VydmljZVBvcnRDaGVjaxIOCgZ1bnJlYWQYAiABKAkSCwoDY3V0GAMgASgIIpABChBTZXJ2aWNlUG9ydENoZWNrEgwKBHBvcnQYASABKA0SDwoHZXhwb3NlZBgCIAEoCBIRCglsaXN0ZW5pbmcYAyABKAgSEwoLc2VydmVyX3BvcnQYBCABKA0SJwoGYW5zd2VyGAUgASgOMhcuZG9ja3dlbGwudjEuUG9ydEFuc3dlchIMCgRzYWlkGAYgASgJImIKE0xpc3RTZXJ2aWNlc1JlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJbChRMaXN0U2VydmljZXNSZXNwb25zZRIqCghzZXJ2aWNlcxgBIAMoCzIYLmRvY2t3ZWxsLnYxLlNlcnZpY2VJbmZvEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKkBAoLU2VydmljZUluZm8SCgoCaWQYASABKAkSKgoIcmVzb3VyY2UYAiABKAsyGC5kb2Nrd2VsbC52MS5SZXNvdXJjZVJlZhIQCghyZXZpc2lvbhgDIAEoAxIvCgt1cGRhdGVfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoEc3BlYxgFIAEoCzIjLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlNlcnZpY2USMwoLZGVwbG95bWVudHMYBiADKAsyHi5kb2Nrd2VsbC52MS5TZXJ2aWNlRGVwbG95bWVudBIRCgljaGFuZ2VfaWQYByABKAkSHQoVcm9sbGVkX2JhY2tfY2hhbmdlX2lkGAggASgJEi4KDGNoYW5nZV9zdGF0ZRgJIAEoDjIYLmRvY2t3ZWxsLnYxLkNoYW5nZVN0YXRlEhcKD3NwZWNfdW5yZWFkYWJsZRgKIAEoCRIsCgtob3N0X2FjY2VzcxgLIAMoCzIXLmRvY2t3ZWxsLnYxLkhvc3RBY2Nlc3MSGgoSZ3Vlc3NhYmxlX3Bhc3N3b3JkGAwgASgIEi8KCWd1ZXNzYWJsZRgNIAEoDjIcLmRvY2t3ZWxsLnYxLkd1ZXNzYWJsZVNlY3JldBIQCgh3ZWJfcG9ydBgOIAEoDRIqCgZ1cGRhdGUYFCABKAsyGi5kb2Nrd2VsbC52MS5TZXJ2aWNlVXBkYXRlIpwCChFTZXJ2aWNlRGVwbG95bWVudBIRCglzZXJ2ZXJfaWQYASABKAkSEwoLc2VydmVyX25hbWUYAiABKAkSKwoFc3RhdGUYAyABKA4yHC5kb2Nrd2VsbC52MS5EZXBsb3ltZW50U3RhdGUSDQoFZXJyb3IYBCABKAkSLwoLdXBkYXRlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmRpZ2VzdBgGIAEoCRIwCg1kZXBsb3lfb3JpZ2luGAcgASgLMhkuZG9ja3dlbGwudjEuRGVwbG95T3JpZ2luEjAKDWRlcGxveV9zdGF0dXMYCCABKAsyGS5kb2Nrd2VsbC52MS5EZXBsb3lTdGF0dXMidgobTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJEg8KB3Byb2plY3QYBCABKAkSEwoLZW52aXJvbm1lbnQYBSABKAkiaAocTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXNwb25zZRIvCglyZXZpc2lvbnMYASADKAsyHC5kb2Nrd2VsbC52MS5TZXJ2aWNlUmV2aXNpb24SFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIvgCCg9TZXJ2aWNlUmV2aXNpb24SDgoGbnVtYmVyGAEgASgDEi8KC2NyZWF0ZV90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVpbWFnZRgDIAEoCRIPCgdkZWxldGVkGAQgASgIEiMKBmNoYW5nZRgFIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZRIpCgdjaGFuZ2VzGAYgAygLMhguZG9ja3dlbGwudjEuRmllbGRDaGFuZ2USMwoLZGVwbG95bWVudHMYByADKAsyHi5kb2Nrd2VsbC52MS5TZXJ2aWNlRGVwbG95bWVudBIWCg5tYXRjaGVzX2xhdGVzdBgIIAEoCBIWCg5yb2xsZWRfYmFja190bxgJIAEoAxIVCg1zZXJ2ZXJzX2FkZGVkGAogAygJEhQKDHNlcnZlcnNfbGVmdBgLIAMoCRIiCgVidWlsZBiCASABKAsyEi5kb2Nrd2VsbC52MS5CdWlsZCKaAQoURGVwbG95U2VydmljZVJlcXVlc3QSCgoCaWQYASABKAkSDQoFaW1hZ2UYAiABKAkSDwoHc3VtbWFyeRgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEhMKC2Vudmlyb25tZW50GAUgASgJEjAKDWRlcGxveV9vcmlnaW4YBiABKAsyGS5kb2Nrd2VsbC52MS5EZXBsb3lPcmlnaW4iPAoVRGVwbG95U2VydmljZVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSKmAQoSTW92ZVNlcnZpY2VSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSEgoKdG9fcHJvamVjdBgEIAEoCRIWCg50b19lbnZpcm9ubWVudBgFIAEoCRITCgtuZXdfcHJvamVjdBgGIAEoCRIMCgRhbHNvGAcgAygJEg8KB3N1bW1hcnkYCCABKAkiiwIKE01vdmVTZXJ2aWNlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEicKBW1vdmVzGAIgAygLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSKAoGY29waWVzGAMgAygLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSKQoHZm9sbG93cxgEIAMoCzIYLmRvY2t3ZWxsLnYxLlJlc291cmNlUmVmEiYKBmJsb2NrcxgFIAMoCzIWLmRvY2t3ZWxsLnYxLk1vdmVCbG9jaxIpCgdjcm9zc2VzGAYgAygLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYiVgoJTW92ZUJsb2NrEioKCHJlc291cmNlGAEgASgLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSCwoDd2h5GAIgASgJEhAKCG1vdmVfdG9vGAMgASgJIo8BChVVcGdyYWRlU2VydmljZVJlcXVlc3QSCgoCaWQYASABKAkSDQoFaW1hZ2UYAiABKAkSEwoLc2tpcF9iYWNrdXAYAyABKAgSDwoHc3VtbWFyeRgEIAEoCRIPCgdwcm9qZWN0GAUgASgJEhMKC2Vudmlyb25tZW50GAYgASgJEg8KB3JlYnVpbGQYWiABKAgiPQoWVXBncmFkZVNlcnZpY2VSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UibQoWUm9sbEJhY2tTZXJ2aWNlUmVxdWVzdBIKCgJpZBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoAxIPCgdzdW1tYXJ5GAMgASgJEg8KB3Byb2plY3QYBCABKAkSEwoLZW52aXJvbm1lbnQYBSABKAkiPgoXUm9sbEJhY2tTZXJ2aWNlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIs4BChVBZGRTZXJ2aWNlUG9ydFJlcXVlc3QSCgoCaWQYASABKAkSEQoJaG9zdF9wb3J0GAIgASgNEhYKDmNvbnRhaW5lcl9wb3J0GAMgASgNEjYKCHByb3RvY29sGAQgASgOMiQuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuUHJvdG9jb2wSDwoHaG9zdF9pcBgFIAEoCRIPCgdzdW1tYXJ5GAYgASgJEg8KB3Byb2plY3QYByABKAkSEwoLZW52aXJvbm1lbnQYCCABKAkiPQoWQWRkU2VydmljZVBvcnRSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UicQobQ2hhbmdlU2VydmljZVJ1bnRpbWVSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSDwoHc3VtbWFyeRgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEhMKC2Vudmlyb25tZW50GAUgASgJIkMKHENoYW5nZVNlcnZpY2VSdW50aW1lUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlKm8KClBvcnRBbnN3ZXISGwoXUE9SVF9BTlNXRVJfVU5TUEVDSUZJRUQQABIUChBQT1JUX0FOU1dFUl9IVFRQEAESFQoRUE9SVF9BTlNXRVJfT1RIRVIQAhIXChNQT1JUX0FOU1dFUl9OT1RISU5HEAMqqgEKD0RlcGxveW1lbnRTdGF0ZRIgChxERVBMT1lNRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASHAoYREVQTE9ZTUVOVF9TVEFURV9QRU5ESU5HEAESGQoVREVQTE9ZTUVOVF9TVEFURV9MSVZFEAISGwoXREVQTE9ZTUVOVF9TVEFURV9GQUlMRUQQAxIfChtERVBMT1lNRU5UX1NUQVRFX1NVUEVSU0VERUQQBDKrDAoOU2VydmljZVNlcnZpY2USfAoMTGlzdFNlcnZpY2VzEiAuZG9ja3dlbGwudjEuTGlzdFNlcnZpY2VzUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkxpc3RTZXJ2aWNlc1Jlc3BvbnNlIieQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIOEgwvdjEvc2VydmljZXMSsgEKFExpc3RTZXJ2aWNlUmV2aXNpb25zEiguZG9ja3dlbGwudjEuTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXF1ZXN0GikuZG9ja3dlbGwudjEuTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXNwb25zZSJFkAIBoLsYAaq7GAsSCXJldmlzaW9uc8C7GALIuxgC0LsYBILT5JMCHRIbL3YxL3NlcnZpY2VzL3tpZH0vcmV2aXNpb25zEosBCg1EZXBsb3lTZXJ2aWNlEiEuZG9ja3dlbGwudjEuRGVwbG95U2VydmljZVJlcXVlc3QaIi5kb2Nrd2VsbC52MS5EZXBsb3lTZXJ2aWNlUmVzcG9uc2UiM6C7GALAuxgDyLsYA9C7GASC0+STAh06ASoiGC92MS9zZXJ2aWNlcy97aWR9OmRlcGxveRKTAQoPUm9sbEJhY2tTZXJ2aWNlEiMuZG9ja3dlbGwudjEuUm9sbEJhY2tTZXJ2aWNlUmVxdWVzdBokLmRvY2t3ZWxsLnYxLlJvbGxCYWNrU2VydmljZVJlc3BvbnNlIjWguxgCwLsYA8i7GAPQuxgEgtPkkwIfOgEqIhovdjEvc2VydmljZXMve2lkfTpyb2xsYmFjaxKcAQoOVXBncmFkZVNlcnZpY2USIi5kb2Nrd2VsbC52MS5VcGdyYWRlU2VydmljZVJlcXVlc3QaIy5kb2Nrd2VsbC52MS5VcGdyYWRlU2VydmljZVJlc3BvbnNlIkGguxgCqrsYCRIHdXBncmFkZcC7GAPIuxgD0LsYBILT5JMCHjoBKiIZL3YxL3NlcnZpY2VzL3tpZH06dXBncmFkZRKbAQoOQWRkU2VydmljZVBvcnQSIi5kb2Nrd2VsbC52MS5BZGRTZXJ2aWNlUG9ydFJlcXVlc3QaIy5kb2Nrd2VsbC52MS5BZGRTZXJ2aWNlUG9ydFJlc3BvbnNlIkCguxgCqrsYChIIYWRkLXBvcnTAuxgDyLsYA9C7GASC0+STAhw6ASoiFy92MS9zZXJ2aWNlcy97aWR9L3BvcnRzErwBChRDaGFuZ2VTZXJ2aWNlUnVudGltZRIoLmRvY2t3ZWxsLnYxLkNoYW5nZVNlcnZpY2VSdW50aW1lUmVxdWVzdBopLmRvY2t3ZWxsLnYxLkNoYW5nZVNlcnZpY2VSdW50aW1lUmVzcG9uc2UiT6C7GAKquxgQEg5jaGFuZ2UtcnVudGltZcC7GAPIuxgD0LsYBILT5JMCJToBKiIgL3YxL3NlcnZpY2VzL3tpZH06Y2hhbmdlLXJ1bnRpbWUSjQEKC01vdmVTZXJ2aWNlEh8uZG9ja3dlbGwudjEuTW92ZVNlcnZpY2VSZXF1ZXN0GiAuZG9ja3dlbGwudjEuTW92ZVNlcnZpY2VSZXNwb25zZSI7oLsYAqq7GAYSBG1vdmXAuxgDyLsYA9C7GASC0+STAhs6ASoiFi92MS9zZXJ2aWNlcy97aWR9Om1vdmUSkQEKC09wZW5TZXJ2aWNlEh8uZG9ja3dlbGwudjEuT3BlblNlcnZpY2VSZXF1ZXN0GiAuZG9ja3dlbGwudjEuT3BlblNlcnZpY2VSZXNwb25zZSI/oLsYAaq7GAYSBG9wZW6wuxgBwLsYA8i7GATQuxgEgtPkkwIbOgEqIhYvdjEvc2VydmljZXMve2lkfTpvcGVuEqEBChFDaGVja1NlcnZpY2VQb3J0cxIlLmRvY2t3ZWxsLnYxLkNoZWNrU2VydmljZVBvcnRzUmVxdWVzdBomLmRvY2t3ZWxsLnYxLkNoZWNrU2VydmljZVBvcnRzUmVzcG9uc2UiPZACAaC7GAGquxgHEgVwb3J0c8C7GAPIuxgD0LsYBILT5JMCGRIXL3YxL3NlcnZpY2VzL3tpZH0vcG9ydHNCpQEKD2NvbS5kb2Nrd2VsbC52MUIMU2VydmljZVByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_build, file_dockwell_v1_change, file_dockwell_v1_options, file_dockwell_v1_service_update, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chlkb2Nrd2VsbC92MS9zZXJ2aWNlLnByb3RvEgtkb2Nrd2VsbC52MSJjChJPcGVuU2VydmljZVJlcXVlc3QSCgoCaWQYASABKAkSDAoEcG9ydBgCIAEoDRIPCgdwcm9qZWN0GAMgASgJEhMKC2Vudmlyb25tZW50GAQgASgJEg0KBXByb29mGAUgASgJImMKE09wZW5TZXJ2aWNlUmVzcG9uc2USCwoDdXJsGAEgASgJEi8KC2V4cGlyZV90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZvcmlnaW4YAyABKAkiOQoYQ2hlY2tTZXJ2aWNlUG9ydHNSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCSJmChlDaGVja1NlcnZpY2VQb3J0c1Jlc3BvbnNlEiwKBXBvcnRzGAEgAygLMh0uZG9ja3dlbGwudjEuU2VydmljZVBvcnRDaGVjaxIOCgZ1bnJlYWQYAiABKAkSCwoDY3V0GAMgASgIIpABChBTZXJ2aWNlUG9ydENoZWNrEgwKBHBvcnQYASABKA0SDwoHZXhwb3NlZBgCIAEoCBIRCglsaXN0ZW5pbmcYAyABKAgSEwoLc2VydmVyX3BvcnQYBCABKA0SJwoGYW5zd2VyGAUgASgOMhcuZG9ja3dlbGwudjEuUG9ydEFuc3dlchIMCgRzYWlkGAYgASgJImIKE0xpc3RTZXJ2aWNlc1JlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJbChRMaXN0U2VydmljZXNSZXNwb25zZRIqCghzZXJ2aWNlcxgBIAMoCzIYLmRvY2t3ZWxsLnYxLlNlcnZpY2VJbmZvEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKkBAoLU2VydmljZUluZm8SCgoCaWQYASABKAkSKgoIcmVzb3VyY2UYAiABKAsyGC5kb2Nrd2VsbC52MS5SZXNvdXJjZVJlZhIQCghyZXZpc2lvbhgDIAEoAxIvCgt1cGRhdGVfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoEc3BlYxgFIAEoCzIjLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlNlcnZpY2USMwoLZGVwbG95bWVudHMYBiADKAsyHi5kb2Nrd2VsbC52MS5TZXJ2aWNlRGVwbG95bWVudBIRCgljaGFuZ2VfaWQYByABKAkSHQoVcm9sbGVkX2JhY2tfY2hhbmdlX2lkGAggASgJEi4KDGNoYW5nZV9zdGF0ZRgJIAEoDjIYLmRvY2t3ZWxsLnYxLkNoYW5nZVN0YXRlEhcKD3NwZWNfdW5yZWFkYWJsZRgKIAEoCRIsCgtob3N0X2FjY2VzcxgLIAMoCzIXLmRvY2t3ZWxsLnYxLkhvc3RBY2Nlc3MSGgoSZ3Vlc3NhYmxlX3Bhc3N3b3JkGAwgASgIEi8KCWd1ZXNzYWJsZRgNIAEoDjIcLmRvY2t3ZWxsLnYxLkd1ZXNzYWJsZVNlY3JldBIQCgh3ZWJfcG9ydBgOIAEoDRIqCgZ1cGRhdGUYFCABKAsyGi5kb2Nrd2VsbC52MS5TZXJ2aWNlVXBkYXRlIpwCChFTZXJ2aWNlRGVwbG95bWVudBIRCglzZXJ2ZXJfaWQYASABKAkSEwoLc2VydmVyX25hbWUYAiABKAkSKwoFc3RhdGUYAyABKA4yHC5kb2Nrd2VsbC52MS5EZXBsb3ltZW50U3RhdGUSDQoFZXJyb3IYBCABKAkSLwoLdXBkYXRlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmRpZ2VzdBgGIAEoCRIwCg1kZXBsb3lfb3JpZ2luGAcgASgLMhkuZG9ja3dlbGwudjEuRGVwbG95T3JpZ2luEjAKDWRlcGxveV9zdGF0dXMYCCABKAsyGS5kb2Nrd2VsbC52MS5EZXBsb3lTdGF0dXMidgobTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJEg8KB3Byb2plY3QYBCABKAkSEwoLZW52aXJvbm1lbnQYBSABKAkiaAocTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXNwb25zZRIvCglyZXZpc2lvbnMYASADKAsyHC5kb2Nrd2VsbC52MS5TZXJ2aWNlUmV2aXNpb24SFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIvgCCg9TZXJ2aWNlUmV2aXNpb24SDgoGbnVtYmVyGAEgASgDEi8KC2NyZWF0ZV90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVpbWFnZRgDIAEoCRIPCgdkZWxldGVkGAQgASgIEiMKBmNoYW5nZRgFIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZRIpCgdjaGFuZ2VzGAYgAygLMhguZG9ja3dlbGwudjEuRmllbGRDaGFuZ2USMwoLZGVwbG95bWVudHMYByADKAsyHi5kb2Nrd2VsbC52MS5TZXJ2aWNlRGVwbG95bWVudBIWCg5tYXRjaGVzX2xhdGVzdBgIIAEoCBIWCg5yb2xsZWRfYmFja190bxgJIAEoAxIVCg1zZXJ2ZXJzX2FkZGVkGAogAygJEhQKDHNlcnZlcnNfbGVmdBgLIAMoCRIiCgVidWlsZBiCASABKAsyEi5kb2Nrd2VsbC52MS5CdWlsZCKaAQoURGVwbG95U2VydmljZVJlcXVlc3QSCgoCaWQYASABKAkSDQoFaW1hZ2UYAiABKAkSDwoHc3VtbWFyeRgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEhMKC2Vudmlyb25tZW50GAUgASgJEjAKDWRlcGxveV9vcmlnaW4YBiABKAsyGS5kb2Nrd2VsbC52MS5EZXBsb3lPcmlnaW4iPAoVRGVwbG95U2VydmljZVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSKmAQoSTW92ZVNlcnZpY2VSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSEgoKdG9fcHJvamVjdBgEIAEoCRIWCg50b19lbnZpcm9ubWVudBgFIAEoCRITCgtuZXdfcHJvamVjdBgGIAEoCRIMCgRhbHNvGAcgAygJEg8KB3N1bW1hcnkYCCABKAkiiwIKE01vdmVTZXJ2aWNlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEicKBW1vdmVzGAIgAygLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSKAoGY29waWVzGAMgAygLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSKQoHZm9sbG93cxgEIAMoCzIYLmRvY2t3ZWxsLnYxLlJlc291cmNlUmVmEiYKBmJsb2NrcxgFIAMoCzIWLmRvY2t3ZWxsLnYxLk1vdmVCbG9jaxIpCgdjcm9zc2VzGAYgAygLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYiVgoJTW92ZUJsb2NrEioKCHJlc291cmNlGAEgASgLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSCwoDd2h5GAIgASgJEhAKCG1vdmVfdG9vGAMgASgJIo8BChVVcGdyYWRlU2VydmljZVJlcXVlc3QSCgoCaWQYASABKAkSDQoFaW1hZ2UYAiABKAkSEwoLc2tpcF9iYWNrdXAYAyABKAgSDwoHc3VtbWFyeRgEIAEoCRIPCgdwcm9qZWN0GAUgASgJEhMKC2Vudmlyb25tZW50GAYgASgJEg8KB3JlYnVpbGQYWiABKAgiPQoWVXBncmFkZVNlcnZpY2VSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UibQoWUm9sbEJhY2tTZXJ2aWNlUmVxdWVzdBIKCgJpZBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoAxIPCgdzdW1tYXJ5GAMgASgJEg8KB3Byb2plY3QYBCABKAkSEwoLZW52aXJvbm1lbnQYBSABKAkiPgoXUm9sbEJhY2tTZXJ2aWNlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIs4BChVBZGRTZXJ2aWNlUG9ydFJlcXVlc3QSCgoCaWQYASABKAkSEQoJaG9zdF9wb3J0GAIgASgNEhYKDmNvbnRhaW5lcl9wb3J0GAMgASgNEjYKCHByb3RvY29sGAQgASgOMiQuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuUHJvdG9jb2wSDwoHaG9zdF9pcBgFIAEoCRIPCgdzdW1tYXJ5GAYgASgJEg8KB3Byb2plY3QYByABKAkSEwoLZW52aXJvbm1lbnQYCCABKAkiPQoWQWRkU2VydmljZVBvcnRSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UicQobQ2hhbmdlU2VydmljZVJ1bnRpbWVSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSDwoHc3VtbWFyeRgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEhMKC2Vudmlyb25tZW50GAUgASgJIkMKHENoYW5nZVNlcnZpY2VSdW50aW1lUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIpABChNTY2FsZVNlcnZpY2VSZXF1ZXN0EgoKAmlkGAEgASgJEhAKCHJlcGxpY2FzGAIgASgFEhAKCHNlbGVjdG9yGAMgASgJEhIKCnNlcnZlcl9pZHMYBCADKAkSDwoHc3VtbWFyeRgFIAEoCRIPCgdwcm9qZWN0GAYgASgJEhMKC2Vudmlyb25tZW50GAcgASgJIjsKFFNjYWxlU2VydmljZVJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJyChpHZXRTZXJ2aWNlUGxhY2VtZW50UmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEhAKCHJlcGxpY2FzGAQgASgFEhAKCHNlbGVjdG9yGAUgASgJIvIBChtHZXRTZXJ2aWNlUGxhY2VtZW50UmVzcG9uc2USEgoKc2VydmljZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEjgKCXBsYWNlbWVudBgDIAEoCzIlLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlBsYWNlbWVudBItCgdzZXJ2ZXJzGAQgAygLMhwuZG9ja3dlbGwudjEuUGxhY2VtZW50U2VydmVyEhYKDnBpbm5lZF9iZWNhdXNlGAUgASgJEg0KBXBvb2xzGAYgAygJEg8KB3JlZnVzYWwYByABKAkSEAoIZWxpZ2libGUYCCABKAUijgEKD1BsYWNlbWVudFNlcnZlchIRCglzZXJ2ZXJfaWQYASABKAkSEwoLc2VydmVyX25hbWUYAiABKAkSDwoHcmVwbGljYRgDIAEoCBIOCgZjaG9zZW4YBCABKAgSDgoGcmVhc29uGAUgASgJEhAKCGVsaWdpYmxlGAYgASgIEhAKCGNvcmRvbmVkGAcgASgIKm8KClBvcnRBbnN3ZXISGwoXUE9SVF9BTlNXRVJfVU5TUEVDSUZJRUQQABIUChBQT1JUX0FOU1dFUl9IVFRQEAESFQoRUE9SVF9BTlNXRVJfT1RIRVIQAhIXChNQT1JUX0FOU1dFUl9OT1RISU5HEAMqqgEKD0RlcGxveW1lbnRTdGF0ZRIgChxERVBMT1lNRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASHAoYREVQTE9ZTUVOVF9TVEFURV9QRU5ESU5HEAESGQoVREVQTE9ZTUVOVF9TVEFURV9MSVZFEAISGwoXREVQTE9ZTUVOVF9TVEFURV9GQUlMRUQQAxIfChtERVBMT1lNRU5UX1NUQVRFX1NVUEVSU0VERUQQBDLyDgoOU2VydmljZVNlcnZpY2USfAoMTGlzdFNlcnZpY2VzEiAuZG9ja3dlbGwudjEuTGlzdFNlcnZpY2VzUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkxpc3RTZXJ2aWNlc1Jlc3BvbnNlIieQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIOEgwvdjEvc2VydmljZXMSsgEKFExpc3RTZXJ2aWNlUmV2aXNpb25zEiguZG9ja3dlbGwudjEuTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXF1ZXN0GikuZG9ja3dlbGwudjEuTGlzdFNlcnZpY2VSZXZpc2lvbnNSZXNwb25zZSJFkAIBoLsYAaq7GAsSCXJldmlzaW9uc8C7GALIuxgC0LsYBILT5JMCHRIbL3YxL3NlcnZpY2VzL3tpZH0vcmV2aXNpb25zEosBCg1EZXBsb3lTZXJ2aWNlEiEuZG9ja3dlbGwudjEuRGVwbG95U2VydmljZVJlcXVlc3QaIi5kb2Nrd2VsbC52MS5EZXBsb3lTZXJ2aWNlUmVzcG9uc2UiM6C7GALAuxgDyLsYA9C7GASC0+STAh06ASoiGC92MS9zZXJ2aWNlcy97aWR9OmRlcGxveRKTAQoPUm9sbEJhY2tTZXJ2aWNlEiMuZG9ja3dlbGwudjEuUm9sbEJhY2tTZXJ2aWNlUmVxdWVzdBokLmRvY2t3ZWxsLnYxLlJvbGxCYWNrU2VydmljZVJlc3BvbnNlIjWguxgCwLsYA8i7GAPQuxgEgtPkkwIfOgEqIhovdjEvc2VydmljZXMve2lkfTpyb2xsYmFjaxKcAQoOVXBncmFkZVNlcnZpY2USIi5kb2Nrd2VsbC52MS5VcGdyYWRlU2VydmljZVJlcXVlc3QaIy5kb2Nrd2VsbC52MS5VcGdyYWRlU2VydmljZVJlc3BvbnNlIkGguxgCqrsYCRIHdXBncmFkZcC7GAPIuxgD0LsYBILT5JMCHjoBKiIZL3YxL3NlcnZpY2VzL3tpZH06dXBncmFkZRKbAQoOQWRkU2VydmljZVBvcnQSIi5kb2Nrd2VsbC52MS5BZGRTZXJ2aWNlUG9ydFJlcXVlc3QaIy5kb2Nrd2VsbC52MS5BZGRTZXJ2aWNlUG9ydFJlc3BvbnNlIkCguxgCqrsYChIIYWRkLXBvcnTAuxgDyLsYA9C7GASC0+STAhw6ASoiFy92MS9zZXJ2aWNlcy97aWR9L3BvcnRzErwBChRDaGFuZ2VTZXJ2aWNlUnVudGltZRIoLmRvY2t3ZWxsLnYxLkNoYW5nZVNlcnZpY2VSdW50aW1lUmVxdWVzdBopLmRvY2t3ZWxsLnYxLkNoYW5nZVNlcnZpY2VSdW50aW1lUmVzcG9uc2UiT6C7GAKquxgQEg5jaGFuZ2UtcnVudGltZcC7GAPIuxgD0LsYBILT5JMCJToBKiIgL3YxL3NlcnZpY2VzL3tpZH06Y2hhbmdlLXJ1bnRpbWUSjQEKC01vdmVTZXJ2aWNlEh8uZG9ja3dlbGwudjEuTW92ZVNlcnZpY2VSZXF1ZXN0GiAuZG9ja3dlbGwudjEuTW92ZVNlcnZpY2VSZXNwb25zZSI7oLsYAqq7GAYSBG1vdmXAuxgDyLsYA9C7GASC0+STAhs6ASoiFi92MS9zZXJ2aWNlcy97aWR9Om1vdmUSkQEKC09wZW5TZXJ2aWNlEh8uZG9ja3dlbGwudjEuT3BlblNlcnZpY2VSZXF1ZXN0GiAuZG9ja3dlbGwudjEuT3BlblNlcnZpY2VSZXNwb25zZSI/oLsYAaq7GAYSBG9wZW6wuxgBwLsYA8i7GATQuxgEgtPkkwIbOgEqIhYvdjEvc2VydmljZXMve2lkfTpvcGVuEpIBCgxTY2FsZVNlcnZpY2USIC5kb2Nrd2VsbC52MS5TY2FsZVNlcnZpY2VSZXF1ZXN0GiEuZG9ja3dlbGwudjEuU2NhbGVTZXJ2aWNlUmVzcG9uc2UiPaC7GAKquxgHEgVzY2FsZcC7GAPIuxgD0LsYBILT5JMCHDoBKiIXL3YxL3NlcnZpY2VzL3tpZH06c2NhbGUSrwEKE0dldFNlcnZpY2VQbGFjZW1lbnQSJy5kb2Nrd2VsbC52MS5HZXRTZXJ2aWNlUGxhY2VtZW50UmVxdWVzdBooLmRvY2t3ZWxsLnYxLkdldFNlcnZpY2VQbGFjZW1lbnRSZXNwb25zZSJFkAIBoLsYAaq7GAsSCXBsYWNlbWVudMC7GALIuxgC0LsYBILT5JMCHRIbL3YxL3NlcnZpY2VzL3tpZH0vcGxhY2VtZW50EqEBChFDaGVja1NlcnZpY2VQb3J0cxIlLmRvY2t3ZWxsLnYxLkNoZWNrU2VydmljZVBvcnRzUmVxdWVzdBomLmRvY2t3ZWxsLnYxLkNoZWNrU2VydmljZVBvcnRzUmVzcG9uc2UiPZACAaC7GAGquxgHEgVwb3J0c8C7GAPIuxgD0LsYBILT5JMCGRIXL3YxL3NlcnZpY2VzL3tpZH0vcG9ydHNCpQEKD2NvbS5kb2Nrd2VsbC52MUIMU2VydmljZVByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_build, file_dockwell_v1_change, file_dockwell_v1_options, file_dockwell_v1_service_update, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * OpenServiceRequest names a service and the port of its web UI.
@@ -1305,6 +1305,278 @@ export const ChangeServiceRuntimeResponseSchema: GenMessage<ChangeServiceRuntime
   messageDesc(file_dockwell_v1_service, 24);
 
 /**
+ * ScaleServiceRequest names a service, how many replicas it runs and where.
+ *
+ * @generated from message dockwell.v1.ScaleServiceRequest
+ */
+export type ScaleServiceRequest = Message<"dockwell.v1.ScaleServiceRequest"> & {
+  /**
+   * The service, by ID or by name.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * How many replicas, one on each server, 1 to 250. With server_ids, zero is
+   * one on each of them.
+   *
+   * @generated from field: int32 replicas = 2;
+   */
+  replicas: number;
+
+  /**
+   * Which servers may take one, as a label selector such as "pool:web". Empty
+   * is any server that isn't cordoned.
+   *
+   * @generated from field: string selector = 3;
+   */
+  selector: string;
+
+  /**
+   * The servers it runs on, by ID, in place of a count: it's pinned there, and
+   * the scheduler doesn't place it.
+   *
+   * @generated from field: repeated string server_ids = 4;
+   */
+  serverIds: string[];
+
+  /**
+   * What the change is for, for the timeline. Empty says what it scales.
+   *
+   * @generated from field: string summary = 5;
+   */
+  summary: string;
+
+  /**
+   * The project of a service named by name, by name or ID, when more than one
+   * has a service of that name.
+   *
+   * @generated from field: string project = 6;
+   */
+  project: string;
+
+  /**
+   * The environment of a service named by name, by name or ID, when its
+   * project has more than one.
+   *
+   * @generated from field: string environment = 7;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.ScaleServiceRequest.
+ * Use `create(ScaleServiceRequestSchema)` to create a new message.
+ */
+export const ScaleServiceRequestSchema: GenMessage<ScaleServiceRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_service, 25);
+
+/**
+ * ScaleServiceResponse carries the planned change.
+ *
+ * @generated from message dockwell.v1.ScaleServiceResponse
+ */
+export type ScaleServiceResponse = Message<"dockwell.v1.ScaleServiceResponse"> & {
+  /**
+   * The change, planned, with its plan.
+   *
+   * @generated from field: dockwell.v1.Change change = 1;
+   */
+  change?: Change | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.ScaleServiceResponse.
+ * Use `create(ScaleServiceResponseSchema)` to create a new message.
+ */
+export const ScaleServiceResponseSchema: GenMessage<ScaleServiceResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_service, 26);
+
+/**
+ * GetServicePlacementRequest names a service, and the count and selector to try.
+ *
+ * @generated from message dockwell.v1.GetServicePlacementRequest
+ */
+export type GetServicePlacementRequest = Message<"dockwell.v1.GetServicePlacementRequest"> & {
+  /**
+   * The service, by ID or by name.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * The project of a service named by name, by name or ID.
+   *
+   * @generated from field: string project = 2;
+   */
+  project: string;
+
+  /**
+   * The environment of a service named by name, by name or ID.
+   *
+   * @generated from field: string environment = 3;
+   */
+  environment: string;
+
+  /**
+   * A count to try, as ScaleService would place it. Zero tries the one it has.
+   *
+   * @generated from field: int32 replicas = 4;
+   */
+  replicas: number;
+
+  /**
+   * A selector to try with it, such as "pool:web". Ignored without replicas.
+   *
+   * @generated from field: string selector = 5;
+   */
+  selector: string;
+};
+
+/**
+ * Describes the message dockwell.v1.GetServicePlacementRequest.
+ * Use `create(GetServicePlacementRequestSchema)` to create a new message.
+ */
+export const GetServicePlacementRequestSchema: GenMessage<GetServicePlacementRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_service, 27);
+
+/**
+ * GetServicePlacementResponse says where a service runs and why, and where a
+ * count would put it.
+ *
+ * @generated from message dockwell.v1.GetServicePlacementResponse
+ */
+export type GetServicePlacementResponse = Message<"dockwell.v1.GetServicePlacementResponse"> & {
+  /**
+   * The service's ID and name.
+   *
+   * @generated from field: string service_id = 1;
+   */
+  serviceId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * How it's placed now. Unset runs it on the servers a change named, which
+   * pins it there.
+   *
+   * @generated from field: dockwell.resource.v1alpha1.Placement placement = 3;
+   */
+  placement?: Placement | undefined;
+
+  /**
+   * Each server in the fleet: those with a replica now or asked first.
+   *
+   * @generated from field: repeated dockwell.v1.PlacementServer servers = 4;
+   */
+  servers: PlacementServer[];
+
+  /**
+   * Why the scheduler can't place it, such as the volume it keeps its data in.
+   * Empty when it can.
+   *
+   * @generated from field: string pinned_because = 5;
+   */
+  pinnedBecause: string;
+
+  /**
+   * The pools the fleet's servers are in, by name, from their pool labels.
+   *
+   * @generated from field: repeated string pools = 6;
+   */
+  pools: string[];
+
+  /**
+   * Why the count asked can't be placed: the fact, what it means, and the fix.
+   *
+   * @generated from field: string refusal = 7;
+   */
+  refusal: string;
+
+  /**
+   * How many replicas the servers under the selector asked can hold: those that
+   * may take one, and those that keep the one they run, such as a cordoned one.
+   *
+   * @generated from field: int32 eligible = 8;
+   */
+  eligible: number;
+};
+
+/**
+ * Describes the message dockwell.v1.GetServicePlacementResponse.
+ * Use `create(GetServicePlacementResponseSchema)` to create a new message.
+ */
+export const GetServicePlacementResponseSchema: GenMessage<GetServicePlacementResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_service, 28);
+
+/**
+ * PlacementServer is one server, as the scheduler reads it for a service.
+ *
+ * @generated from message dockwell.v1.PlacementServer
+ */
+export type PlacementServer = Message<"dockwell.v1.PlacementServer"> & {
+  /**
+   * The server's ID and name.
+   *
+   * @generated from field: string server_id = 1;
+   */
+  serverId: string;
+
+  /**
+   * @generated from field: string server_name = 2;
+   */
+  serverName: string;
+
+  /**
+   * It runs a replica now.
+   *
+   * @generated from field: bool replica = 3;
+   */
+  replica: boolean;
+
+  /**
+   * It would run one under the count asked.
+   *
+   * @generated from field: bool chosen = 4;
+   */
+  chosen: boolean;
+
+  /**
+   * Why it runs or would run one, such as "no replica of api yet, 41% memory
+   * free", or why it may not, such as "cordoned".
+   *
+   * @generated from field: string reason = 5;
+   */
+  reason: string;
+
+  /**
+   * It may take a replica under the selector asked.
+   *
+   * @generated from field: bool eligible = 6;
+   */
+  eligible: boolean;
+
+  /**
+   * It's cordoned: what runs there stays, and nothing new goes.
+   *
+   * @generated from field: bool cordoned = 7;
+   */
+  cordoned: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.PlacementServer.
+ * Use `create(PlacementServerSchema)` to create a new message.
+ */
+export const PlacementServerSchema: GenMessage<PlacementServer> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_service, 29);
+
+/**
  * PortAnswer is what answered on a port of a container.
  *
  * @generated from enum dockwell.v1.PortAnswer
@@ -1541,6 +1813,39 @@ export const ServiceService: GenService<{
     methodKind: "unary";
     input: typeof OpenServiceRequestSchema;
     output: typeof OpenServiceResponseSchema;
+  },
+  /**
+   * ScaleService plans how many replicas a service runs, one on each server, and
+   * where they may run: on any server that isn't cordoned, on those a selector
+   * such as "pool:web" matches, or on servers named, which pins it there. The
+   * scheduler keeps each replica where it runs while that server may take it,
+   * and places the rest spread across the others, those with the most free
+   * memory and CPU first; the plan lists which servers gain or lose one, and
+   * why. A count the servers that may take one can't hold is refused. A service
+   * that mounts a volume or a server path stays where its data is, and one
+   * built from Git runs on one server until build servers come. Like
+   * DeployService, it needs no one to read the service's environment back. See
+   * docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+   *
+   * @generated from rpc dockwell.v1.ServiceService.ScaleService
+   */
+  scaleService: {
+    methodKind: "unary";
+    input: typeof ScaleServiceRequestSchema;
+    output: typeof ScaleServiceResponseSchema;
+  },
+  /**
+   * GetServicePlacement says where a service's replicas run and why, server by
+   * server, and where a count and selector would put them, as ScaleService
+   * would, changing nothing: each server that would take one, and why, and
+   * each that wouldn't, and why not.
+   *
+   * @generated from rpc dockwell.v1.ServiceService.GetServicePlacement
+   */
+  getServicePlacement: {
+    methodKind: "unary";
+    input: typeof GetServicePlacementRequestSchema;
+    output: typeof GetServicePlacementResponseSchema;
   },
   /**
    * CheckServicePorts asks the server a service runs on which TCP ports its

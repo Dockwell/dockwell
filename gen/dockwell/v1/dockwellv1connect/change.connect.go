@@ -82,6 +82,15 @@ const (
 	// ChangeServicePlanSystemServiceActionProcedure is the fully-qualified name of the ChangeService's
 	// PlanSystemServiceAction RPC.
 	ChangeServicePlanSystemServiceActionProcedure = "/dockwell.v1.ChangeService/PlanSystemServiceAction"
+	// ChangeServicePlanCordonServerProcedure is the fully-qualified name of the ChangeService's
+	// PlanCordonServer RPC.
+	ChangeServicePlanCordonServerProcedure = "/dockwell.v1.ChangeService/PlanCordonServer"
+	// ChangeServicePlanUncordonServerProcedure is the fully-qualified name of the ChangeService's
+	// PlanUncordonServer RPC.
+	ChangeServicePlanUncordonServerProcedure = "/dockwell.v1.ChangeService/PlanUncordonServer"
+	// ChangeServicePlanDrainServerProcedure is the fully-qualified name of the ChangeService's
+	// PlanDrainServer RPC.
+	ChangeServicePlanDrainServerProcedure = "/dockwell.v1.ChangeService/PlanDrainServer"
 	// ChangeServicePlanServerLabelsProcedure is the fully-qualified name of the ChangeService's
 	// PlanServerLabels RPC.
 	ChangeServicePlanServerLabelsProcedure = "/dockwell.v1.ChangeService/PlanServerLabels"
@@ -219,6 +228,22 @@ type ChangeServiceClient interface {
 	// restarting SSH or Docker, takes a person's passkey to apply. See
 	// docs/adr/0082-acting-on-a-servers-system-services.md.
 	PlanSystemServiceAction(context.Context, *connect.Request[v1.PlanSystemServiceActionRequest]) (*connect.Response[v1.PlanSystemServiceActionResponse], error)
+	// PlanCordonServer plans cordoning servers: the scheduler places no new
+	// replica on them, and what runs there stays. It's an edit of each server's
+	// host that only the control plane keeps, so it takes no step on any server,
+	// and undoing it, or PlanUncordonServer, takes servers back. See
+	// docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+	PlanCordonServer(context.Context, *connect.Request[v1.PlanCordonServerRequest]) (*connect.Response[v1.PlanCordonServerResponse], error)
+	// PlanUncordonServer plans taking cordoned servers back: the scheduler may
+	// place replicas on them again. Nothing moves back on its own.
+	PlanUncordonServer(context.Context, *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error)
+	// PlanDrainServer plans draining servers: each is cordoned, and each replica
+	// of a service the scheduler places moves to another server that may take
+	// it, the new one healthy before the old one goes. What keeps data on the
+	// server, such as a service that mounts a volume, stays, and the plan says
+	// why, as it does for a replica no other server can take. Undoing it moves
+	// them back. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+	PlanDrainServer(context.Context, *connect.Request[v1.PlanDrainServerRequest]) (*connect.Response[v1.PlanDrainServerResponse], error)
 	// PlanServerLabels plans setting and removing labels on servers, each as
 	// key:value, such as region:eu: an edit of each server's host. Only the
 	// control plane keeps labels, so the change takes no step on any server and
@@ -353,6 +378,24 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(changeServiceMethods.ByName("PlanSystemServiceAction")),
 			connect.WithClientOptions(opts...),
 		),
+		planCordonServer: connect.NewClient[v1.PlanCordonServerRequest, v1.PlanCordonServerResponse](
+			httpClient,
+			baseURL+ChangeServicePlanCordonServerProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanCordonServer")),
+			connect.WithClientOptions(opts...),
+		),
+		planUncordonServer: connect.NewClient[v1.PlanUncordonServerRequest, v1.PlanUncordonServerResponse](
+			httpClient,
+			baseURL+ChangeServicePlanUncordonServerProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanUncordonServer")),
+			connect.WithClientOptions(opts...),
+		),
+		planDrainServer: connect.NewClient[v1.PlanDrainServerRequest, v1.PlanDrainServerResponse](
+			httpClient,
+			baseURL+ChangeServicePlanDrainServerProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanDrainServer")),
+			connect.WithClientOptions(opts...),
+		),
 		planServerLabels: connect.NewClient[v1.PlanServerLabelsRequest, v1.PlanServerLabelsResponse](
 			httpClient,
 			baseURL+ChangeServicePlanServerLabelsProcedure,
@@ -405,6 +448,9 @@ type changeServiceClient struct {
 	planRemoveServer        *connect.Client[v1.PlanRemoveServerRequest, v1.PlanRemoveServerResponse]
 	planHostToolbox         *connect.Client[v1.PlanHostToolboxRequest, v1.PlanHostToolboxResponse]
 	planSystemServiceAction *connect.Client[v1.PlanSystemServiceActionRequest, v1.PlanSystemServiceActionResponse]
+	planCordonServer        *connect.Client[v1.PlanCordonServerRequest, v1.PlanCordonServerResponse]
+	planUncordonServer      *connect.Client[v1.PlanUncordonServerRequest, v1.PlanUncordonServerResponse]
+	planDrainServer         *connect.Client[v1.PlanDrainServerRequest, v1.PlanDrainServerResponse]
 	planServerLabels        *connect.Client[v1.PlanServerLabelsRequest, v1.PlanServerLabelsResponse]
 	listDrift               *connect.Client[v1.ListDriftRequest, v1.ListDriftResponse]
 	revertDrift             *connect.Client[v1.RevertDriftRequest, v1.RevertDriftResponse]
@@ -490,6 +536,21 @@ func (c *changeServiceClient) PlanHostToolbox(ctx context.Context, req *connect.
 // PlanSystemServiceAction calls dockwell.v1.ChangeService.PlanSystemServiceAction.
 func (c *changeServiceClient) PlanSystemServiceAction(ctx context.Context, req *connect.Request[v1.PlanSystemServiceActionRequest]) (*connect.Response[v1.PlanSystemServiceActionResponse], error) {
 	return c.planSystemServiceAction.CallUnary(ctx, req)
+}
+
+// PlanCordonServer calls dockwell.v1.ChangeService.PlanCordonServer.
+func (c *changeServiceClient) PlanCordonServer(ctx context.Context, req *connect.Request[v1.PlanCordonServerRequest]) (*connect.Response[v1.PlanCordonServerResponse], error) {
+	return c.planCordonServer.CallUnary(ctx, req)
+}
+
+// PlanUncordonServer calls dockwell.v1.ChangeService.PlanUncordonServer.
+func (c *changeServiceClient) PlanUncordonServer(ctx context.Context, req *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error) {
+	return c.planUncordonServer.CallUnary(ctx, req)
+}
+
+// PlanDrainServer calls dockwell.v1.ChangeService.PlanDrainServer.
+func (c *changeServiceClient) PlanDrainServer(ctx context.Context, req *connect.Request[v1.PlanDrainServerRequest]) (*connect.Response[v1.PlanDrainServerResponse], error) {
+	return c.planDrainServer.CallUnary(ctx, req)
 }
 
 // PlanServerLabels calls dockwell.v1.ChangeService.PlanServerLabels.
@@ -638,6 +699,22 @@ type ChangeServiceHandler interface {
 	// restarting SSH or Docker, takes a person's passkey to apply. See
 	// docs/adr/0082-acting-on-a-servers-system-services.md.
 	PlanSystemServiceAction(context.Context, *connect.Request[v1.PlanSystemServiceActionRequest]) (*connect.Response[v1.PlanSystemServiceActionResponse], error)
+	// PlanCordonServer plans cordoning servers: the scheduler places no new
+	// replica on them, and what runs there stays. It's an edit of each server's
+	// host that only the control plane keeps, so it takes no step on any server,
+	// and undoing it, or PlanUncordonServer, takes servers back. See
+	// docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+	PlanCordonServer(context.Context, *connect.Request[v1.PlanCordonServerRequest]) (*connect.Response[v1.PlanCordonServerResponse], error)
+	// PlanUncordonServer plans taking cordoned servers back: the scheduler may
+	// place replicas on them again. Nothing moves back on its own.
+	PlanUncordonServer(context.Context, *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error)
+	// PlanDrainServer plans draining servers: each is cordoned, and each replica
+	// of a service the scheduler places moves to another server that may take
+	// it, the new one healthy before the old one goes. What keeps data on the
+	// server, such as a service that mounts a volume, stays, and the plan says
+	// why, as it does for a replica no other server can take. Undoing it moves
+	// them back. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+	PlanDrainServer(context.Context, *connect.Request[v1.PlanDrainServerRequest]) (*connect.Response[v1.PlanDrainServerResponse], error)
 	// PlanServerLabels plans setting and removing labels on servers, each as
 	// key:value, such as region:eu: an edit of each server's host. Only the
 	// control plane keeps labels, so the change takes no step on any server and
@@ -768,6 +845,24 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(changeServiceMethods.ByName("PlanSystemServiceAction")),
 		connect.WithHandlerOptions(opts...),
 	)
+	changeServicePlanCordonServerHandler := connect.NewUnaryHandler(
+		ChangeServicePlanCordonServerProcedure,
+		svc.PlanCordonServer,
+		connect.WithSchema(changeServiceMethods.ByName("PlanCordonServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServicePlanUncordonServerHandler := connect.NewUnaryHandler(
+		ChangeServicePlanUncordonServerProcedure,
+		svc.PlanUncordonServer,
+		connect.WithSchema(changeServiceMethods.ByName("PlanUncordonServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServicePlanDrainServerHandler := connect.NewUnaryHandler(
+		ChangeServicePlanDrainServerProcedure,
+		svc.PlanDrainServer,
+		connect.WithSchema(changeServiceMethods.ByName("PlanDrainServer")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServicePlanServerLabelsHandler := connect.NewUnaryHandler(
 		ChangeServicePlanServerLabelsProcedure,
 		svc.PlanServerLabels,
@@ -833,6 +928,12 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 			changeServicePlanHostToolboxHandler.ServeHTTP(w, r)
 		case ChangeServicePlanSystemServiceActionProcedure:
 			changeServicePlanSystemServiceActionHandler.ServeHTTP(w, r)
+		case ChangeServicePlanCordonServerProcedure:
+			changeServicePlanCordonServerHandler.ServeHTTP(w, r)
+		case ChangeServicePlanUncordonServerProcedure:
+			changeServicePlanUncordonServerHandler.ServeHTTP(w, r)
+		case ChangeServicePlanDrainServerProcedure:
+			changeServicePlanDrainServerHandler.ServeHTTP(w, r)
 		case ChangeServicePlanServerLabelsProcedure:
 			changeServicePlanServerLabelsHandler.ServeHTTP(w, r)
 		case ChangeServiceListDriftProcedure:
@@ -914,6 +1015,18 @@ func (UnimplementedChangeServiceHandler) PlanHostToolbox(context.Context, *conne
 
 func (UnimplementedChangeServiceHandler) PlanSystemServiceAction(context.Context, *connect.Request[v1.PlanSystemServiceActionRequest]) (*connect.Response[v1.PlanSystemServiceActionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanSystemServiceAction is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanCordonServer(context.Context, *connect.Request[v1.PlanCordonServerRequest]) (*connect.Response[v1.PlanCordonServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanCordonServer is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanUncordonServer(context.Context, *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanUncordonServer is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanDrainServer(context.Context, *connect.Request[v1.PlanDrainServerRequest]) (*connect.Response[v1.PlanDrainServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanDrainServer is not implemented"))
 }
 
 func (UnimplementedChangeServiceHandler) PlanServerLabels(context.Context, *connect.Request[v1.PlanServerLabelsRequest]) (*connect.Response[v1.PlanServerLabelsResponse], error) {

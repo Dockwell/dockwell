@@ -108,6 +108,8 @@ export function FleetActionPage({
   );
   const [action, setAction] = useState<ActionKind>("updates");
   const [everyUpdate, setEveryUpdate] = useState(false);
+  // A reboot may move each server's replicas to servers it doesn't reboot first (ADR 0118).
+  const [drainFirst, setDrainFirst] = useState(false);
   const [unitName, setUnitName] = useState("");
   const [unitVerb, setUnitVerb] = useState<UnitVerb>("restart");
   const [canary, setCanary] = useState(true);
@@ -189,6 +191,16 @@ export function FleetActionPage({
                   ]}
                 />
               }
+              rebootChoice={
+                all.length > 1 ? (
+                  <Switch
+                    checked={drainFirst}
+                    onChange={setDrainFirst}
+                    label={t`Move replicas off first`}
+                    description={t`Each server's replicas move to servers this doesn't reboot, each new one healthy first`}
+                  />
+                ) : null
+              }
             />
             {action === "unit" ? (
               <div className="fleet-action-unit">
@@ -262,6 +274,7 @@ export function FleetActionPage({
               }),
               action,
               everyUpdate,
+              drainFirst: drainFirst && all.length > 1,
               unitName: unitName.trim(),
               unitAction: UNIT_ACTIONS[unitVerb],
             }}
@@ -467,6 +480,7 @@ function Actions({
   targets,
   current,
   updatesChoice,
+  rebootChoice,
 }: {
   value: ActionKind;
   onChange: (next: ActionKind) => void;
@@ -475,6 +489,8 @@ function Actions({
   current: number;
   /** Which updates, shown inside the updates card while it's picked. */
   updatesChoice: React.ReactNode;
+  /** Whether a reboot drains first, inside the reboot card while it's picked. */
+  rebootChoice: React.ReactNode;
 }) {
   const { t } = useLingui();
   const name = useId();
@@ -526,6 +542,9 @@ function Actions({
           </label>
           {c.kind === "updates" && value === "updates" ? (
             <div className="fleet-action-card-choice">{updatesChoice}</div>
+          ) : null}
+          {c.kind === "reboot" && value === "reboot" && rebootChoice ? (
+            <div className="fleet-action-card-choice">{rebootChoice}</div>
           ) : null}
         </div>
       ))}
@@ -641,6 +660,7 @@ interface PlanInput {
   rollout: FleetRollout;
   action: ActionKind;
   everyUpdate: boolean;
+  drainFirst: boolean;
   unitName: string;
   unitAction: SystemServiceAction;
 }
@@ -721,7 +741,7 @@ function Summary({
             case "upgrade":
               return await client.planAgentUpgrade(set);
             case "reboot":
-              return await client.planReboot(set);
+              return await client.planReboot({ ...set, drain: plan.drainFirst });
           }
         } finally {
           setPlanning(false);

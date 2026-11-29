@@ -153,30 +153,32 @@ func (*Driver) Validate(spec proto.Message) error {
 // there (ADR 0091).
 func (*Driver) OnServer(spec proto.Message) proto.Message {
 	h, ok := spec.(*resourcev1.ServerHost)
-	if !ok || len(h.GetLabels()) == 0 {
+	if !ok || len(h.GetLabels()) == 0 && !h.GetCordoned() {
 		return spec
 	}
 	out := proto.CloneOf(h)
-	out.Labels = nil
+	out.Labels, out.Cordoned = nil, false
 	return out
 }
 
 // SayControlOnly says a change of labels alone takes no step on the server, so it
-// applies with the server online or not.
+// applies with the server online or not. A cordon's plan says so in notes of its own
+// (ADR 0118).
 func (*Driver) SayControlOnly(servers []string) (reason, message string) {
 	return "labels_only", fmt.Sprintf("Changes labels alone, which only Dockwell keeps: no step runs on %s, so this applies whether it's online or not", strings.Join(servers, " or "))
 }
 
-// Readopted puts current's labels back on what the server has, which never holds
-// them.
+// Readopted puts current's labels and cordon back on what the server has, which
+// never holds them.
 func (*Driver) Readopted(current, observed proto.Message) proto.Message {
 	c, ok := current.(*resourcev1.ServerHost)
 	o, isHost := observed.(*resourcev1.ServerHost)
-	if !ok || !isHost || len(c.GetLabels()) == 0 {
+	if !ok || !isHost || len(c.GetLabels()) == 0 && !c.GetCordoned() {
 		return observed
 	}
 	out := proto.CloneOf(o)
 	out.Labels = maps.Clone(c.GetLabels())
+	out.Cordoned = c.GetCordoned()
 	return out
 }
 

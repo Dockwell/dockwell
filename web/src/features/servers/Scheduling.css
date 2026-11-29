@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* A server that's cordoned or draining, and the way back (ADR 0118). */
+.scheduling-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}

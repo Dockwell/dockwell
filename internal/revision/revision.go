@@ -42,6 +42,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
 	"github.com/dockwell/dockwell/internal/resource/network"
+	"github.com/dockwell/dockwell/internal/scheduler"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -151,6 +152,18 @@ type Engine struct {
 	publisher Publisher
 	// onRemoved hears of each server a change took out of the fleet (ADR 0090).
 	onRemoved func(server string)
+	// liveServers is what the scheduler reads of each server now (SetLive), and
+	// replicaHealth how a service is on a server (SetReplicaHealth), both under
+	// pmu (ADR 0118).
+	liveServers  func() map[string]Live
+	imageVolumes ImageVolumes
+	volumesRead  map[string]volumesRead
+	// drainsRead is what each change drains, by its ID, read once (ADR 0118).
+	drainsRead    map[string][]string
+	replicaHealth ReplicaHealth
+	// gateWait is how long the gate waits to hear a replica healthy (DefaultGateWait
+	// when zero); tests set it shorter.
+	gateWait time.Duration
 	// panelURL returns the panel's base URL (e.g. https://panel.example.com) for
 	// linking CI deploy statuses back to /changes/<id> (ADR 0111).
 	panelURL func() string
@@ -460,6 +473,14 @@ type Edit struct {
 	// rollback to it does: what Dockwell recorded of who chose it stays as it was
 	// (resource.SaverStamper), as an undo's does.
 	Restores bool
+	// Leaving are servers the edit's service must leave, as a drain's are: the
+	// scheduler moves its replicas there to other servers that may take them, and
+	// places none there (ADR 0118). Servers, when set, says where it goes instead.
+	Leaving []string
+	// SetsPlacement says the edit sets a service's placement, so leaving it out
+	// clears it, as pinning a service to servers named does; any other edit that
+	// leaves it out keeps it (ADR 0118).
+	SetsPlacement bool
 	// SetsArchitectures says the edit sets where its service runs, as a catalog
 	// install and upgrade do from their entry, so an empty list clears it; any other
 	// edit that leaves it out keeps it (resource.Holder, ADR 0102).
@@ -509,6 +530,9 @@ type Proposal struct {
 	// Removes is the server the change takes out of the fleet, if it does
 	// (ADR 0090).
 	Removes *Removal
+	// Drains are the servers the change drains, by ID (ADR 0118): while it
+	// applies, each reads as draining.
+	Drains []string
 	// Rollout is how the change runs over its servers, wave by wave, when it
 	// rolls out over several (ADR 0094).
 	Rollout *Rollout
@@ -645,6 +669,19 @@ type Plan struct {
 	// Removes is the server it takes out of the fleet, if it does (ADR 0090).
 	// Its fingerprint covers it.
 	Removes *Removal `json:",omitempty"`
+	// Drains are the servers it drains, by ID (ADR 0118). Its edits say what that
+	// does, so the fingerprint needs nothing more of it.
+	Drains []string `json:",omitempty"`
+	// Gains are the servers it gives a service a new replica on, as they stood when
+	// it was planned, which applying checks again (ADR 0118).
+	Gains []Gain `json:",omitempty"`
+	// DrainSaw are the services placed on the servers it drains, by ID, as it was
+	// planned: one placed there since is one it doesn't move, so applying refuses it
+	// (ADR 0118).
+	DrainSaw []string `json:",omitempty"`
+	// Defers are the servers a deletion takes a service off that a drain was still
+	// to, which it waits for while they're away, as the drain did (ADR 0118).
+	Defers []string `json:",omitempty"`
 	// Waves is how it runs over its servers, wave by wave (ADR 0094). Its
 	// fingerprint covers them, so what's applied is the order reviewed.
 	Waves *Waves `json:",omitempty"`
@@ -1061,6 +1098,13 @@ type item struct {
 	// madeForRoute says the edit hook made this edit for a route the change writes
 	// (Edit.MadeForRoute, #835).
 	madeForRoute bool
+	// scheduled is where the scheduler put its replicas, and why, when it placed
+	// them (ADR 0118), and movedTo the servers a route followed its replica to.
+	scheduled *scheduler.Result
+	movedTo   []string
+	// deferred are servers a deletion takes the service off beyond its latest
+	// placement, as a drain that waits on them left it running there (ADR 0118).
+	deferred []string
 }
 
 func reviewsDaemonFile(spec proto.Message) bool {
@@ -1458,6 +1502,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if plan.Empty() {
 		p.Notes = slices.DeleteFunc(slices.Clone(p.Notes), func(n Note) bool { return n.IfItChanges })
 	}
+	if p.Notes, err = e.placementNotes(ctx, plan, items, p.Notes); err != nil {
+		return nil, err
+	}
 	p.Notes = unmeasuredNotes(plan, sharedNameNotes(plan, elsewhereNotes(plan, e.keptRootNotes(plan, items, e.keptNotes(items, e.confinedNotes(items, e.textNotes(items, e.dataNotes(plan, items, startingNotes(plan, p.Notes)))))))))
 	if p.Notes, err = e.workloadNotes(ctx, items, p.Notes); err != nil {
 		return nil, err
@@ -1481,6 +1528,20 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		return nil, err
 	}
 	plan.Change, plan.Summary, plan.Reverts, plan.Notes, plan.RollsBackTo, plan.Intent = changeID, p.Summary, reverts, p.Notes, p.RollsBackTo, p.Intent
+	plan.Drains = slices.Clone(p.Drains)
+	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
+		return nil, err
+	}
+	if plan.DrainSaw, err = e.drainSaw(ctx, plan.Drains); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		for _, s := range items[i].deferred {
+			if !slices.Contains(plan.Defers, s) {
+				plan.Defers = append(plan.Defers, s)
+			}
+		}
+	}
 	if p.PinDockerArchive != nil {
 		if err := p.PinDockerArchive(ctx, changeID); err != nil {
 			return nil, err
@@ -2109,6 +2170,22 @@ func othersThan(edits []Edit, i int) []resource.Ref {
 // it, gives new resources their IDs, and checks the edits as a whole. With
 // rotate, an edit that sets a secret's value rotates it.
 func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
+	// Where the scheduler needs to know what a service keeps on its servers and
+	// nobody has read it, it's read here, outside the transaction, through those
+	// servers, and the items are read again (ADR 0118).
+	for range 3 {
+		items, err := e.itemsOnce(ctx, edits, rotate)
+		var unread *volumesUnread
+		if !errors.As(err, &unread) {
+			return items, err
+		}
+		e.volumesOf(ctx, unread.ref, unread.servers, unread.image, true)
+	}
+	return e.itemsOnce(ctx, edits, rotate)
+}
+
+// itemsOnce is items, with what the scheduler hasn't read said as a *volumesUnread.
+func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
 	items := make([]item, 0, len(edits))
 	seen := map[resource.Ref]bool{}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
@@ -2201,6 +2278,10 @@ func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, 
 						h.HoldUnset(it.current, it.spec)
 					}
 				}
+				// A service's placement stays as it is unless the edit sets it (ADR 0118).
+				if !ed.SetsPlacement && !ed.Observed && !ed.Reverses && !ed.Restores {
+					holdPlacement(it.current, it.spec)
+				}
 				if t, err := e.kinds.Type(ed.Ref.Kind); it.current == nil && err == nil && !ed.Reverses {
 					if d, ok := t.(resource.NewDefaulter); ok {
 						d.DefaultNew(ed.Ref, it.spec)
@@ -2233,8 +2314,14 @@ func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, 
 					(restated || e.changesWhatsRead(&it))
 			} else if it.current == nil {
 				return fault.New(ErrInvalid, "there's no %s to delete. Check its kind, name and scope", ed.Ref)
+			} else if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
+				return err
 			}
-			if it.servers, err = e.place(ctx, tx, it, ed.Servers); err != nil {
+			want, err := e.schedule(ctx, tx, &it, ed)
+			if err != nil {
+				return err
+			}
+			if it.servers, err = e.place(ctx, tx, it, want); err != nil {
 				return err
 			}
 			items = append(items, it)
@@ -2253,6 +2340,12 @@ func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, 
 			return err
 		}
 		if items, err = e.withExternalAccessFollowing(ctx, tx, items, seen); err != nil {
+			return err
+		}
+		if items, err = e.withNetworksFollowing(ctx, tx, items, seen); err != nil {
+			return err
+		}
+		if items, err = e.withRoutesFollowing(ctx, tx, items, seen); err != nil {
 			return err
 		}
 		if items, err = e.withRoutesSigningIn(ctx, tx, items, seen); err != nil {
@@ -4823,6 +4916,10 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	if err != nil {
 		return nil, err
 	}
+	// What it drains, and where it gives replicas, are as reviewed (ADR 0118).
+	if asked != nil && asked.plan != nil {
+		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(asked.plan.Drains), slices.Clone(asked.plan.Gains), slices.Clone(asked.plan.DrainSaw), slices.Clone(asked.plan.Defers)
+	}
 	if err := e.holdServers(c.ID, plan, rollback, false); err != nil {
 		return nil, err
 	}
@@ -4869,6 +4966,16 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		// rollback since it was planned.
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
 			return err
+		}
+		// Nor may a server it adds a replica on have been cordoned, drained or
+		// taken out of its pool since (ADR 0118).
+		if !rollback {
+			if err := e.stillTakes(ctx, tx.Tx, c, plan); err != nil {
+				return err
+			}
+			if err := drainSees(ctx, tx.Tx, plan); err != nil {
+				return err
+			}
 		}
 		// A kind's cap holds as the change commits, not only as it was planned:
 		// plans made side by side each counted the same, and this transaction,
@@ -4996,7 +5103,11 @@ func holds(ctx context.Context, tx *store.Tx, c store.Change, plan *Plan) error 
 		return notPlanned(c.ID, now.State)
 	}
 	for _, s := range plan.Servers {
-		if s.Offline {
+		// A drain takes things off a server that's away once it's back, and only
+		// takes things off it (ADR 0118), so that server doesn't hold it up.
+		drainsAway := (slices.Contains(plan.Drains, s.Server) || slices.Contains(plan.Defers, s.Server)) &&
+			!slices.ContainsFunc(s.Steps, func(st resource.Step) bool { return st.Action != resource.ActionDelete })
+		if s.Offline && !drainsAway {
 			return fault.New(ErrOffline, "%s isn't connected, so this change can't apply. Apply it again once its agent reconnects", s.Name)
 		}
 	}
@@ -5066,9 +5177,17 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// backupOnly takes a deletion's backup alone, ahead of the rest, while what
 		// runs on the volume still runs; the deletion follows with the deletes.
 		backupOnly bool
+		// early runs it ahead of the waves, with the servers in none: what a reboot's
+		// drain takes off a server, once its new copy is up (ADR 0118).
+		early bool
 	}
-	var builds, deletes, last []queued
-	for si := range plan.Servers {
+	var builds, deletes, last, drained []queued
+	// A service's replicas that stop first to be replaced go those that aren't
+	// healthy first, so each healthy one's turn finds another healthy beside it, and
+	// the gate lets a fix of a broken replica go (ADR 0118). Whole servers move, so
+	// no step goes ahead of what its own server needs first (the re-check's N17).
+	serverOrder := serversUnhealthyFirst(plan.Servers, plan.Waves == nil, e.replicaStateNow)
+	for _, si := range serverOrder {
 		s := &plan.Servers[si]
 		// What's deleted before a volume's data moves goes with what's built, in its
 		// place, as nothing may mount the volume as its data moves (deletesBeforeMoves).
@@ -5092,6 +5211,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				// A panel's proxy takes ports 80 and 443 back once the routes that hold
 				// them are gone (ADR 0089), as order says.
 				last = append(last, q)
+			case q.step.Action == resource.ActionDelete && slices.Contains(plan.Drains, s.Server) && slices.ContainsFunc(s.Steps, func(st resource.Step) bool { return onHostAlone(&st) }):
+				// A server drained before its reboot sheds what moved off it before it
+				// reboots, once what replaces it is up elsewhere (ADR 0118).
+				drained = append(drained, q)
 			case q.step.Action == resource.ActionDelete && (firstMove < 0 || i > firstMove):
 				deletes = append(deletes, q)
 			default:
@@ -5114,11 +5237,35 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		return 1
 	}
 	slices.SortStableFunc(builds, func(a, b queued) int { return backupFirst(a) - backupFirst(b) })
+	// What a drain takes off a server that reboots goes before its reboot, once what
+	// replaces it is up elsewhere: ahead of every wave, so the waves' reboots still go
+	// side by side, or with one server, just before its host's step (ADR 0118).
+	for _, q := range drained {
+		if plan.Waves != nil {
+			q.early = true
+			builds = append(builds, q)
+			continue
+		}
+		at := slices.IndexFunc(builds, func(b queued) bool { return b.server == q.server && onHostAlone(b.step) })
+		if at < 0 {
+			deletes = append(deletes, q)
+			continue
+		}
+		builds = slices.Insert(builds, at, q)
+	}
 	// A change that rolls out runs wave by wave, each server's steps in their order
 	// (ADR 0094).
 	waves := plan.Waves
+	// waveOf is the wave a queued step runs in: its server's, or none for one that
+	// runs ahead of them.
+	waveOf := func(q queued) int {
+		if q.early {
+			return 0
+		}
+		return waves.waveOf(q.server)
+	}
 	if waves != nil {
-		slices.SortStableFunc(builds, func(a, b queued) int { return waves.waveOf(a.server) - waves.waveOf(b.server) })
+		slices.SortStableFunc(builds, func(a, b queued) int { return waveOf(a) - waveOf(b) })
 	}
 	queue := accessBetween(e, plan, builds, deletes, func(q queued) (string, resource.Kind) { return q.server, q.step.Ref.Kind })
 	// A change that writes a database's external rules loads them before the port they
@@ -5269,6 +5416,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 	}
 	done := map[at]bool{}
+	// builtAt is when a step that builds or replaces an item ended on a server, in this
+	// run: it passed its health check then, as the gate reads (ADR 0118).
+	builtAt := map[at]time.Time{}
 	// wave is the wave the run is in; deferred are the servers of the waves it
 	// hasn't reached, as a wave before still waits on a server; failures are the
 	// steps that failed in a change that goes on past them (ADR 0094).
@@ -5338,6 +5488,12 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				wait(q, "")
 				return result{}
 			}
+			// A drain takes what it moved off a server that's away once the server is
+			// back: what replaces it runs already, and nothing rolls that back (ADR 0118).
+			if q.step.Action == resource.ActionDelete && (slices.Contains(plan.Drains, q.server) || slices.Contains(plan.Defers, q.server)) && !IsRollback(c) {
+				wait(q, "")
+				return result{}
+			}
 			if IsRollback(c) {
 				var couldntPlan string
 				if online {
@@ -5367,6 +5523,35 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		if q.step.VolumeMove != nil && !movesVolumes(agent) {
 			return stopped(fault.New(ErrInvalid, "the agent on %s can't move a volume's data into another, and would make the new one empty, so this step didn't run, nor anything after it. Update the agent to the control plane's version, then try again", q.name), true)
+		}
+		// A step never takes down a service's last healthy replica (ADR 0118). A
+		// rollback puts back what ran, so it isn't held.
+		if !IsRollback(c) {
+			run := replicaRun{built: map[string]time.Time{}}
+			for _, o := range queue {
+				if o.step.Ref != q.step.Ref || o.server == q.server || o.backupOnly {
+					continue
+				}
+				switch {
+				case !builtAt[at{o.server, it.ref}].IsZero() && o.step.Action != resource.ActionDelete:
+					run.built[o.server] = builtAt[at{o.server, it.ref}]
+				case !done[at{o.server, it.ref}] && o.step.Action == resource.ActionDelete:
+					run.goesLater = append(run.goesLater, o.server)
+				}
+			}
+			// The wait lets the run's lock go, as a wave's other servers may end
+			// meanwhile, and gives way to the engine stopping.
+			mu.Unlock()
+			gateCtx, ungate := e.calling(ctx)
+			err := e.lastHealthy(gateCtx, it, q.server, q.step, run)
+			ungate()
+			mu.Lock()
+			switch {
+			case err != nil && e.stoppedBy(err):
+				return result{outcome: interrupted, err: interrupt(qi)}
+			case err != nil:
+				return stopped(err, true)
+			}
 		}
 		// A reboot's step finishing on the server's new boot keeps when it started,
 		// so its time is the reboot's, from the call until the server was back. So does
@@ -5577,6 +5762,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			e.announce(c.ID, u)
 		}
 		done[at{q.server, it.ref}] = true
+		if q.step.Action != resource.ActionDelete {
+			builtAt[at{q.server, it.ref}] = e.now()
+		}
 		return result{}
 	}
 	// sideBySide runs a wave's steps, from and up to to in the queue, each server's in
@@ -5674,7 +5862,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if e.isStopping() {
 			return interrupt(qi)
 		}
-		if w := waves.waveOf(q.server); w > wave {
+		if w := waveOf(q); w > wave {
 			// The next wave starts once each server of the waves before is done:
 			// one that still waits, as a reboot does for its server, holds it, and
 			// the server's reconnect resumes the change from here.
@@ -5704,7 +5892,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// any other step goes on its own, in the queue's order, as something on one
 		// server may need another's first, as a move or a link does. Taking something
 		// off a server never goes side by side either.
-		end := waveGroup(len(queue), qi, wave, func(i int) int { return waves.waveOf(queue[i].server) })
+		end := waveGroup(len(queue), qi, wave, func(i int) int { return waveOf(queue[i]) })
 		if end-qi > 1 && slices.ContainsFunc(queue[qi+1:end], func(o queued) bool { return o.server != q.server }) &&
 			!slices.ContainsFunc(queue[qi:end], func(o queued) bool { return !onHostAlone(o.step) || o.step.Action == resource.ActionDelete }) {
 			if err := sideBySide(qi, end); err != nil {
@@ -6080,7 +6268,22 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 				it.encoded, it.id = asked, cmp.Or(it.id, ci.ResourceID)
 			}
 			if toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
-				continue // a later change moved it on
+				// A later change moved it on. What a drain was still to take off a
+				// server it drained goes all the same, whatever version runs there, as
+				// the latest placement doesn't have that server either (ADR 0118).
+				left, err := drainedLeftovers(ctx, tx, planned, it)
+				if err != nil {
+					return err
+				}
+				if len(left) > 0 {
+					it.servers = it.placed
+					it.placed = append(slices.Clone(it.placed), left...)
+					if err := markGone(ctx, tx, &it); err != nil {
+						return err
+					}
+					items = append(items, it)
+				}
+				continue
 			}
 			it.run, it.adopt, it.adoptName, it.public = ci.Run, ci.Adopts, ci.AdoptsName, ci.Public
 			if ci.Pull {
@@ -6101,6 +6304,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			}
 			if it.placed, err = e.placement(ctx, tx, it, ci.BaseRevision); err != nil {
 				return err
+			}
+			if it.current == nil && ci.Spec == nil {
+				if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
+					return err
+				}
 			}
 			if restart := restartIn(planned, ref); restart != nil {
 				it.restart, it.restartTarget = c.ID, restart.RestartTarget
@@ -6222,6 +6430,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 		e.letGo(ctx, changeID)
 		return nil, err
 	}
+	// What it drains, and where it gives replicas, are as reviewed, so a resumed drain
+	// keeps its order and its wait for a server that's away (ADR 0118).
+	if planned != nil && planned.plan != nil {
+		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(planned.plan.Drains), slices.Clone(planned.plan.Gains), slices.Clone(planned.plan.DrainSaw), slices.Clone(planned.plan.Defers)
+	}
 	// A change that rolls out takes each server's step once: one that ended, as a
 	// restart of a unit in a wave before, isn't planned again as the change goes on
 	// to the next (ADR 0094).
@@ -6234,8 +6447,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			sp := &plan.Servers[si]
 			// Nor does a server that took no step when it was reviewed, as it needed
 			// nothing then: it's in no wave, and runs nothing it wasn't planned to.
+			// A drain's own steps there, as a reboot's drain builds on servers it doesn't
+			// reboot, still run until they end (ADR 0118).
 			sp.Steps = slices.DeleteFunc(sp.Steps, func(st resource.Step) bool {
-				return before.ended(sp.Server, ids[st.Ref]) || plan.Waves.waveOf(sp.Server) == 0
+				drains := len(plan.Drains) > 0 && !onHostAlone(&st)
+				return before.ended(sp.Server, ids[st.Ref]) || plan.Waves.waveOf(sp.Server) == 0 && !drains
 			})
 		}
 		plan.Servers = slices.DeleteFunc(plan.Servers, func(sp ServerPlan) bool { return len(sp.Steps) == 0 && !sp.Removed })
@@ -6345,6 +6561,11 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		}
 		if ci.Spec != nil {
 			if it.spec, err = e.kinds.Decode(ref.Kind, it.encoded); err != nil {
+				return nil, err
+			}
+		} else if it.current != nil {
+			// A deletion reaches what a drain left running, as it was planned to.
+			if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
 				return nil, err
 			}
 		}

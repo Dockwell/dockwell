@@ -136,6 +136,8 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ChangeService.listDrift": "unused",
   "ChangeService.proposeChange": "may",
   "ChangeService.planAgentUpgrade": "may",
+  "ChangeService.planCordonServer": "may",
+  "ChangeService.planDrainServer": "may",
   "ChangeService.planInstallUpdates": "may",
   "ChangeService.planReboot": "may",
   "ChangeService.planRemoveServer": "may",
@@ -143,6 +145,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ChangeService.planServerLabels": "may",
   "ChangeService.planHostToolbox": { within: "ServerService.getHostToolbox" },
   "ChangeService.planSystemServiceAction": "may",
+  "ChangeService.planUncordonServer": "may",
   "ChangeService.restartService": "may",
   "ChangeService.retryDeployStatus": "may",
   "ChangeService.revertDrift": "unused",
@@ -353,12 +356,14 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ServiceService.changeServiceRuntime": "may",
   "ServiceService.checkServicePorts": "may",
   "ServiceService.deployService": "may",
+  "ServiceService.getServicePlacement": "read",
   "ServiceService.listServiceRevisions": "read",
   "ServiceService.listServices": "read",
   // Asked by name before Move is offered, from the app's settings (ADR 0084).
   "ServiceService.moveService": "may",
   "ServiceService.openService": "may",
   "ServiceService.rollBackService": "may",
+  "ServiceService.scaleService": "may",
   // Asked by name before Update is offered, from the app's page and the catalog's (ADR 0080).
   "ServiceService.upgradeService": "may",
 

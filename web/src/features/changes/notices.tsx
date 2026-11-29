@@ -17,6 +17,7 @@ import {
 } from "@dockwell/api";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { shownRef } from "../../lib/built";
@@ -1120,6 +1121,21 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     switch (note.reason) {
       case "firewall_all_ports":
         return { key, title: t`${name} now covers every port for its selected protocols and addresses`, amber: true };
+      case "route_moves_dns": {
+        // A route followed its replica, and Dockwell doesn't keep the domain's record (ADR 0118).
+        const [domain = "", ...to] = note.names;
+        const where = list(to);
+        return {
+          key,
+          amber: true,
+          title: t`${domain} moves to ${where}, and its DNS record still points at the server it leaves`,
+          detail: (
+            <Link to="/settings/integrations">
+              <Trans>Have Dockwell keep its record</Trans>
+            </Link>
+          ),
+        };
+      }
       case "managed_elsewhere":
         return managed(note, key);
       case "provider_serves_every_project": {
@@ -1629,6 +1645,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "labels_only",
     "servers_unchanged",
     "control_server",
+    "placement",
+    "pin_changes",
+    "route_moves",
+    "cordon",
+    "uncordon",
+    "drain_cordoned",
+    "drain_control",
   ]);
   const fromRollouts = rollouts
     .filter((line) => line.warn)
@@ -1698,6 +1721,33 @@ export function useAsides(plan: Plan | undefined): Notice[] {
     }
     // Only the server can say a plan will start what isn't running, and it says how it found it.
     if (note.reason === "starts_stopped") out.push({ key: `starts-${i}`, title: `${note.message}.` });
+    // Where the scheduler puts each replica, and why, as the control plane decided it (ADR 0118).
+    if (note.reason === "placement" || note.reason === "pin_changes" || note.reason === "route_moves") {
+      out.push({ key: `${note.reason}-${i}`, title: `${note.message}.` });
+    }
+    if (note.reason === "cordon" || note.reason === "uncordon" || note.reason === "drain_cordoned") {
+      const on = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
+      const many = note.names.length > 1;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          note.reason === "cordon"
+            ? many
+              ? t`${on} take no new replica; what runs there stays.`
+              : t`${on} takes no new replica; what runs there stays.`
+            : note.reason === "uncordon"
+              ? t`${on} may take replicas again; nothing moves back on its own.`
+              : many
+                ? t`${on} stay cordoned once drained. Uncordon takes them back.`
+                : t`${on} stays cordoned once drained. Uncordon takes it back.`,
+      });
+    }
+    if (note.reason === "drain_control") {
+      out.push({
+        key: `drain-control-${i}`,
+        title: t`The control plane stays on its server: a drain moves apps, not the panel.`,
+      });
+    }
     // Only the control plane keeps labels, so a change of them alone runs nothing anywhere (ADR 0091).
     if (note.reason === "labels_only") {
       const on = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);

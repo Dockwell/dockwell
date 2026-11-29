@@ -531,3 +531,11 @@
 .servers-inspector-skeleton .dw-skeleton-row {
   padding: 0;
 }
+
+/* A cordoned or draining server's status, with the way back beside it (ADR 0118). */
+.servers-table-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
