@@ -31,6 +31,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -90,7 +91,23 @@ type Refused struct {
 }
 
 func (r *Refused) Error() string {
-	return fmt.Sprintf("%s is %s, so Dockwell sends nothing there", r.Addr, r.Why)
+	out := fmt.Sprintf("%s is %s, so Dockwell sends nothing there", r.Addr, r.Why)
+	if fix := fixFor(r.Why); fix != "" {
+		out += ". " + fix
+	}
+	return out
+}
+
+// fixFor is what to do about an address refused for why, where there's something.
+func fixFor(why string) string {
+	switch why {
+	case whyMesh:
+		return meshFix
+	case whyReserved:
+		return reservedFix
+	default:
+		return ""
+	}
 }
 
 // Is makes a Refused ErrForbidden.
@@ -109,6 +126,11 @@ const (
 	whyPrivate    = "an address on a private network"
 	whyMetaOnLink = "a link-local address, where a cloud keeps its metadata service"
 	whyInternet   = "on the internet, where nothing goes without TLS"
+	whyMesh       = "an address on the fleet's private network, which only the ingress proxy and its probes reach"
+	// meshFix is what to do about whyMesh (N29).
+	meshFix = "Use its domain, or an address on this server's own network"
+	// reservedFix is what to do about whyReserved (N32).
+	reservedFix = "Use its domain, or the server's public or private address"
 )
 
 // metadataNames are the names clouds give their metadata services.
@@ -153,7 +175,7 @@ func Forbidden(host string, o Options) string {
 	}
 	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return refuses(addr, o)
+		return refuses(addr, o, false)
 	}
 	for _, name := range metadataNames {
 		if host == name {
@@ -199,15 +221,24 @@ func CheckResolved(ctx context.Context, host string, o Options, lookup LookupFun
 		return nil
 	}
 	for _, addr := range addrs {
-		if why := refuses(addr, o); why != "" {
+		if why := refuses(addr, o, false); why != "" {
 			return &Refused{Addr: addr.Unmap().WithZone(""), Why: why}
 		}
 	}
 	return nil
 }
 
-// refuses says why options refuse an address, or "".
-func refuses(addr netip.Addr, o Options) string {
+// ForbiddenAtDial says why options refuse an address as it's about to be dialed,
+// or "": what Forbidden says, and the fleet's private network too while this
+// server is on it, for a caller with a dialer of its own.
+func ForbiddenAtDial(addr netip.Addr, o Options) string {
+	return refuses(addr, o, true)
+}
+
+// refuses says why options refuse an address, or "". dial says it's about to be
+// dialed, which alone refuses the private network: what a plan checks doesn't
+// depend on whether this process's mesh runs (N27).
+func refuses(addr netip.Addr, o Options, dial bool) string {
 	addr = addr.Unmap().WithZone("")
 	// A NAT64 address is what it carries, which its gateway reaches.
 	if nat64.Contains(addr) {
@@ -232,6 +263,11 @@ func refuses(addr netip.Addr, o Options) string {
 		return whyServer
 	case inAny(o.Allow, addr):
 		return ""
+	case dial && onMesh(addr):
+		// A replica on another server is reached over the private network by the
+		// ingress proxy alone, whose paths admit this process's cgroup too: what a
+		// person names never goes there (ADR 0120).
+		return whyMesh
 	}
 	private := addr.IsPrivate() || cgnat.Contains(addr)
 	switch {
@@ -243,6 +279,44 @@ func refuses(addr netip.Addr, o Options) string {
 		return whyPrivate
 	}
 	return ""
+}
+
+// mesh is the fleet's private network as RefuseMesh set it last: its servers'
+// overlay and its containers' pool (ADR 0117), which every dial refuses, private
+// ones included, but this server's own block, whose containers are on its own
+// bridges and never reached over a path, and what a caller names in Allow.
+var mesh atomic.Pointer[meshNet]
+
+type meshNet struct {
+	ranges []netip.Prefix
+	own    netip.Prefix
+}
+
+// RefuseMesh sets the private network's ranges every dial refuses, as the agent
+// learns them from its mesh policy, but own, this server's container block. No
+// ranges clears them, as the mesh stops.
+func RefuseMesh(own netip.Prefix, ranges ...netip.Prefix) {
+	n := &meshNet{}
+	if own.IsValid() {
+		n.own = own.Masked()
+	}
+	for _, p := range ranges {
+		if p.IsValid() {
+			n.ranges = append(n.ranges, p.Masked())
+		}
+	}
+	mesh.Store(n)
+}
+
+// onMesh says whether a dial to addr would go over the private network to
+// another server: none until this server's private network runs, as a server off
+// it may have a network of its own there.
+func onMesh(addr netip.Addr) bool {
+	n := mesh.Load()
+	if n == nil || n.own.IsValid() && n.own.Contains(addr) {
+		return false
+	}
+	return inAny(n.ranges, addr)
 }
 
 func inAny(prefixes []netip.Prefix, addr netip.Addr) bool {
@@ -281,7 +355,7 @@ func Dialer(o Options) DialFunc {
 			if err != nil {
 				return fmt.Errorf("%s isn't an address to connect to: %w", host, ErrForbidden)
 			}
-			if why := refuses(addr, o); why != "" {
+			if why := refuses(addr, o, true); why != "" {
 				return &Refused{Addr: addr.Unmap().WithZone(""), Why: why}
 			}
 			return nil

@@ -1,0 +1,988 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package ingress
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/resource"
+)
+
+// Fleet is what the control plane last gave this server of its fleet routes: each
+// one's replicas on other servers, which this server's proxy balances across beside
+// its own (ADR 0120). The agent keeps it on disk, so traffic keeps its upstreams
+// with the control plane away, and through a restart of the agent.
+type Fleet struct {
+	Generation uint64 `json:"generation"`
+	// Region is this server's region label, empty for none.
+	Region string       `json:"region,omitempty"`
+	Routes []FleetRoute `json:"routes,omitempty"`
+}
+
+// FleetRoute is one fleet route's replicas off this server.
+type FleetRoute struct {
+	Environment string          `json:"environment"`
+	Name        string          `json:"name"`
+	Service     string          `json:"service,omitempty"`
+	Port        uint32          `json:"port,omitempty"`
+	Upstreams   []FleetUpstream `json:"upstreams,omitempty"`
+	Sticky      bool            `json:"sticky,omitempty"`
+	// LocalDraining is set while this server's own replicas are being drained.
+	LocalDraining bool `json:"local_draining,omitempty"`
+}
+
+// ID is the route's ID in the proxy.
+func (r FleetRoute) ID() string {
+	return RouteID(resource.Ref{Kind: "route", Scope: r.Environment, Name: r.Name})
+}
+
+// FleetUpstream is one replica on another server.
+type FleetUpstream struct {
+	Server   string `json:"server"`
+	Address  string `json:"address"`
+	Region   string `json:"region,omitempty"`
+	Draining bool   `json:"draining,omitempty"`
+}
+
+// FleetStatus is one replica as this server's proxy sees it.
+type FleetStatus struct {
+	Environment, Name, Address string
+	// Server is the replica's server, empty for one on this server.
+	Server     string
+	Healthy    bool
+	InFlight   int
+	Sampled    uint64
+	Draining   bool
+	SameRegion bool
+}
+
+// The fleet's timings (ADR 0120).
+const (
+	// FleetProbeEvery is how often each replica a fleet route may send to is
+	// probed, its own and those on other servers.
+	FleetProbeEvery = 2 * time.Second
+	// fleetProbeTimeout bounds one probe.
+	fleetProbeTimeout = time.Second
+	// ShareWindow is how far back a replica's share of requests goes.
+	ShareWindow = 5 * time.Minute
+	// maxFleetUpstreams bounds what one route may be given, past any fleet this
+	// slice is for.
+	maxFleetUpstreams = 250
+)
+
+const fleetFile = "fleet.json"
+
+// fleetBoard is what the manager keeps of the fleet: the list, and what probing and
+// sampling found of each address.
+type fleetBoard struct {
+	mu     sync.Mutex
+	loaded bool
+	fleet  Fleet
+	// probed is whether each address answered its last probe; an address not
+	// probed yet isn't there.
+	probed map[string]bool
+	// samples are each address's requests in flight, a sample every probe.
+	samples map[string][]fleetSample
+	// inFlight is each address's latest sample.
+	inFlight map[string]int
+	// ejected are addresses the proxy saw fail, and until when they're passed over,
+	// with how long the last ejection was, which doubles while they go on failing.
+	ejected map[string]ejection
+	// passed are the addresses passed over as of the last look, and fails what the
+	// proxy last counted of each as failing.
+	passed map[string]bool
+	fails  map[string]int
+	// dialing is what each fleet route dials, by its ID, as last applied, and of
+	// that, own its own replicas and listed those on other servers.
+	dialing map[string][]string
+	own     map[string][]string
+	listed  map[string][]string
+	// passiveOff are the fleet routes whose passive check is off, as every replica
+	// they dial failed the agent's probes, and passing when each address's probes
+	// began to pass in a row (N14).
+	passiveOff map[string]bool
+	passing    map[string]time.Time
+	// kick asks RunFleet to look at the lists now, as the mesh rules loaded.
+	kick chan struct{}
+	// drained are a fleet route's own replicas on this server taken out of what it
+	// dials while they drain, by the route's ID, so their requests are still
+	// counted until they end (ADR 0120).
+	drained map[string][]string
+	// status is what FleetStatus last said, for a second, as several ask at once.
+	status   []FleetStatus
+	statusAt time.Time
+	running  bool
+}
+
+// ejection is one address passed over for failing.
+type ejection struct {
+	until time.Time
+	last  time.Duration
+}
+
+// How long a replica the proxy saw fail is passed over: 5 s at first, doubling while
+// it fails again within twice that, up to a minute (ADR 0120).
+const (
+	ejectFirst = 5 * time.Second
+	ejectMost  = time.Minute
+)
+
+type fleetSample struct {
+	at time.Time
+	n  int
+}
+
+// checkFleet refuses what no fleet route may dial: an address that isn't an IPv4
+// private one with a port, as only the private network's are.
+func checkFleet(f Fleet, accept func(netip.AddrPort) bool) error {
+	for _, r := range f.Routes {
+		if r.Environment == "" || r.Name == "" {
+			return errors.New("a fleet route came without its environment or name")
+		}
+		if len(r.Upstreams) > maxFleetUpstreams {
+			return fmt.Errorf("the fleet route %s came with %d replicas, past the %d one route may have", r.Name, len(r.Upstreams), maxFleetUpstreams)
+		}
+		for _, u := range r.Upstreams {
+			ap, err := netip.ParseAddrPort(u.Address)
+			if err == nil && accept != nil && accept(ap) {
+				continue
+			}
+			if err != nil || !ap.Addr().Is4() || !ap.Addr().IsPrivate() || ap.Port() == 0 {
+				return fmt.Errorf("the fleet route %s came with %q, which isn't a private IPv4 address and port, as a replica on the private network has", r.Name, u.Address)
+			}
+		}
+	}
+	return nil
+}
+
+// PutFleet keeps what the control plane gave this server of its fleet routes, in
+// place of what it had, on disk first, then has the proxy balance each across its
+// replicas as they are now (ADR 0120).
+func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
+	if err := checkFleet(f, m.AcceptFleet); err != nil {
+		return err
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
+		return fmt.Errorf("can't create %s: %w", m.Dir, err)
+	}
+	if err := writeDurably(filepath.Join(m.Dir, fleetFile), b); err != nil {
+		return fmt.Errorf("can't keep this server's fleet routes on its disk: %w. Check that %s is writable", err, m.Dir)
+	}
+	m.fleet.mu.Lock()
+	m.fleet.loaded, m.fleet.fleet, m.fleet.status = true, f, nil
+	m.fleet.mu.Unlock()
+	// A replica on another server isn't sent to before it's been seen to answer: what
+	// it hasn't probed yet, it probes now.
+	m.probeNew(ctx, f)
+	return m.applyFleet(ctx)
+}
+
+// probeNew probes, side by side, each replica on another server the list names that
+// hasn't been probed yet.
+func (m *Manager) probeNew(ctx context.Context, f Fleet) {
+	var fresh []string
+	m.fleet.mu.Lock()
+	for _, r := range f.Routes {
+		for _, u := range r.Upstreams {
+			if _, known := m.fleet.probed[u.Address]; !known && !u.Draining && !slices.Contains(fresh, u.Address) {
+				fresh = append(fresh, u.Address)
+			}
+		}
+	}
+	m.fleet.mu.Unlock()
+	if len(fresh) == 0 {
+		return
+	}
+	results := make([]bool, len(fresh))
+	var wg sync.WaitGroup
+	for i, a := range fresh {
+		wg.Go(func() { results[i] = m.probe(ctx, a) })
+	}
+	wg.Wait()
+	m.fleet.mu.Lock()
+	defer m.fleet.mu.Unlock()
+	if m.fleet.probed == nil {
+		m.fleet.probed = map[string]bool{}
+	}
+	for i, a := range fresh {
+		m.fleet.probed[a] = results[i]
+	}
+}
+
+// loadFleet reads what was kept on disk, once.
+func (m *Manager) loadFleet() Fleet {
+	m.fleet.mu.Lock()
+	defer m.fleet.mu.Unlock()
+	if m.fleet.loaded {
+		return m.fleet.fleet
+	}
+	m.fleet.loaded = true
+	b, err := os.ReadFile(filepath.Join(m.Dir, fleetFile))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		m.logger().Warn("can't read this server's fleet routes; each sends to its own replicas until the control plane sends them again", slog.String("error", err.Error()))
+	default:
+		var f Fleet
+		if err := json.Unmarshal(b, &f); err != nil || checkFleet(f, m.AcceptFleet) != nil {
+			m.logger().Warn("this server's fleet routes don't read; each sends to its own replicas until the control plane sends them again", slog.String("file", filepath.Join(m.Dir, fleetFile)))
+			break
+		}
+		m.fleet.fleet = f
+	}
+	return m.fleet.fleet
+}
+
+// fleetRoute is the fleet's entry for a route, by its ID in the proxy.
+func (m *Manager) fleetRoute(id string) (FleetRoute, string, bool) {
+	f := m.loadFleet()
+	for _, r := range f.Routes {
+		if r.ID() == id {
+			return r, f.Region, true
+		}
+	}
+	return FleetRoute{}, f.Region, false
+}
+
+// health is whether an address answered its last probe, and isn't passed over for
+// failing; known is false before the first probe.
+func (m *Manager) health(address string) (healthy, known bool) {
+	m.fleet.mu.Lock()
+	defer m.fleet.mu.Unlock()
+	healthy, known = m.fleet.probed[address]
+	if e, out := m.fleet.ejected[address]; out && m.now().Before(e.until) {
+		healthy = false
+	}
+	return healthy, known
+}
+
+// Remote picks which of a fleet route's replicas on other servers its proxy sends
+// to: none that's draining, nor one not seen to answer yet; those in its own region
+// that answer, while it has any there or a replica of its own that answers; else
+// any that answer, in any region; else every one not draining, for the proxy to
+// try, as passing over every replica would leave it nothing. It's pure, for the
+// tests.
+func Remote(r FleetRoute, region string, local []string, health func(string) (healthy, known bool)) []string {
+	up := func(a string) bool {
+		ok, _ := health(a)
+		return ok
+	}
+	same := func(u FleetUpstream) bool { return region == "" || u.Region == "" || u.Region == region }
+	localUp := !r.LocalDraining && slices.ContainsFunc(local, up)
+	var near, far, all []string
+	for _, u := range r.Upstreams {
+		if u.Draining {
+			continue
+		}
+		all = append(all, u.Address)
+		switch {
+		case !up(u.Address):
+		case same(u):
+			near = append(near, u.Address)
+		default:
+			far = append(far, u.Address)
+		}
+	}
+	switch {
+	case len(near) > 0 || localUp:
+		return near
+	case len(far) > 0:
+		return far
+	case len(local) > 0:
+		// Its own replicas are sent to whatever their probes say, so the route has
+		// something; the others would add nothing that answers.
+		return nil
+	}
+	return all
+}
+
+// keptLocal is what a fleet route dials of its own replicas, but those passed over
+// for failing, unless that's every one it has anywhere that answers.
+func (m *Manager) keptLocal(local, remote []string) []string {
+	var kept []string
+	for _, a := range local {
+		if ok, known := m.health(a); ok || !known {
+			kept = append(kept, a)
+		}
+	}
+	if len(kept) == 0 && len(remote) == 0 {
+		return local
+	}
+	return kept
+}
+
+// localDials are what a fleet route reaches of its service on this server: what the
+// proxy dials of it now, by the table, or where none is, the instances its running
+// containers have, given addresses. Nothing while they're drained.
+func (m *Manager) localDials(ctx context.Context, r FleetRoute, have []string) ([]string, error) {
+	if r.LocalDraining || r.Service == "" {
+		return nil, nil
+	}
+	s := Service{Project: docker.Project(r.Environment), Name: r.Service}
+	running, err := m.runsHere(ctx, s)
+	if err != nil || !running {
+		return nil, err
+	}
+	var local []string
+	for _, up := range have {
+		if i, known := m.instanceOf(up); known && i.service() == s {
+			local = append(local, up)
+		}
+	}
+	if len(local) > 0 {
+		return local, nil
+	}
+	if err := m.ensureNetwork(ctx); err != nil {
+		return nil, err
+	}
+	instances, err := m.reserveAll(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return m.dialsOf(instances, r.Port), nil
+}
+
+// runsHere says whether a container of the service runs on this server.
+func (m *Manager) runsHere(ctx context.Context, s Service) (bool, error) {
+	if m.Client == nil {
+		return false, nil
+	}
+	list, err := m.Client.ListContainers(ctx, map[string][]string{
+		"label": {docker.LabelProject + "=" + s.Project, docker.LabelService + "=" + s.Name},
+	})
+	if err != nil {
+		return false, err
+	}
+	for i := range list {
+		if list[i].Labels[docker.LabelOneoff] != "True" && list[i].State == "running" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// applyFleet has each fleet route the proxy serves send to its replicas as they are
+// now: its own on this server, and those Remote picks of the others. What changes is
+// what they dial alone, in one reload, and nothing when nothing does.
+func (m *Manager) applyFleet(ctx context.Context) error {
+	if err := m.mu.lock(ctx); err != nil {
+		return err
+	}
+	defer m.mu.unlock()
+	return m.applyFleetLocked(ctx)
+}
+
+func (m *Manager) applyFleetLocked(ctx context.Context) error {
+	if err := m.table.load(m.Dir); err != nil {
+		return err
+	}
+	routes, err := m.Proxy.Routes(ctx)
+	if err != nil {
+		return err
+	}
+	var changed []Route
+	applied := map[string]bool{}
+	for k := range routes {
+		r := routes[k]
+		if r.Balance == nil || r.Edited || r.Redirect != nil {
+			continue
+		}
+		applied[r.ID] = true
+		fr, region, ok := m.fleetRoute(r.ID)
+		if !ok {
+			fr = FleetRoute{}
+		}
+		// A proxy reads a route's replicas on other servers back among what it dials;
+		// one that keeps them apart says them in Remote. Of a fleet route, what isn't
+		// this server's own is another's, given now or before.
+		var have, haveRemote []string
+		for _, up := range r.Upstreams {
+			if m.knownLocal(up) {
+				have = append(have, up)
+			} else {
+				haveRemote = append(haveRemote, up)
+			}
+		}
+		for _, up := range r.Remote {
+			if !slices.Contains(haveRemote, up) {
+				haveRemote = append(haveRemote, up)
+			}
+		}
+		local := have
+		if ok {
+			if local, err = m.localDials(ctx, fr, have); err != nil {
+				return err
+			}
+		}
+		// Its own replicas that drain are still counted, until what's on its way to
+		// them ends (ADR 0120).
+		m.fleet.mu.Lock()
+		switch {
+		case fr.LocalDraining && len(have) > 0:
+			if m.fleet.drained == nil {
+				m.fleet.drained = map[string][]string{}
+			}
+			m.fleet.drained[r.ID] = slices.Clone(have)
+		case !fr.LocalDraining:
+			delete(m.fleet.drained, r.ID)
+		}
+		m.fleet.status = nil
+		m.fleet.mu.Unlock()
+		remote := m.remote(fr, region, local)
+		local = m.keptLocal(local, remote)
+		m.fleet.mu.Lock()
+		if m.fleet.dialing == nil {
+			m.fleet.dialing = map[string][]string{}
+		}
+		m.fleet.dialing[r.ID] = append(slices.Clone(local), remote...)
+		if m.fleet.own == nil {
+			m.fleet.own, m.fleet.listed = map[string][]string{}, map[string][]string{}
+		}
+		m.fleet.own[r.ID], m.fleet.listed[r.ID] = slices.Clone(local), slices.Clone(remote)
+		noPassive := m.fleet.passiveOff[r.ID]
+		m.fleet.mu.Unlock()
+		if slices.Equal(local, have) && slices.Equal(remote, haveRemote) && r.Balance.NoPassive == noPassive {
+			continue
+		}
+		r.Upstreams, r.Remote = local, remote
+		r.Balance = &Balance{Sticky: fr.Sticky, NoPassive: noPassive}
+		changed = append(changed, r)
+	}
+	// What the proxy passes over, as a route edited by hand, or doesn't have, keeps
+	// nothing of what it dialed, so no look reads it as stale for good (N23).
+	m.fleet.mu.Lock()
+	for id := range m.fleet.dialing {
+		if !applied[id] {
+			delete(m.fleet.dialing, id)
+			delete(m.fleet.own, id)
+			delete(m.fleet.listed, id)
+		}
+	}
+	m.fleet.mu.Unlock()
+	if len(changed) == 0 {
+		return nil
+	}
+	return m.Proxy.PutRoutes(ctx, changed)
+}
+
+// splitRemote moves what a fleet route dials of its replicas on other servers from
+// Upstreams, as a proxy reads them back, to Remote.
+func (m *Manager) splitRemote(r *Route) {
+	if r.Balance == nil {
+		return
+	}
+	_ = m.table.load(m.Dir) // what doesn't load reads as nothing known, below
+	var local, remote []string
+	for _, up := range r.Upstreams {
+		if m.knownLocal(up) {
+			local = append(local, up)
+		} else {
+			remote = append(remote, up)
+		}
+	}
+	r.Upstreams, r.Remote = local, append(remote, r.Remote...)
+}
+
+// RunFleet probes every replica the fleet routes may send to, every
+// FleetProbeEvery, samples what's in flight to each, passes over one the proxy saw
+// fail, and has the proxy follow when which to send to changes, until ctx is done.
+// It needs nothing of the control plane, and reads nothing of the proxy while this
+// server has no fleet route.
+func (m *Manager) RunFleet(ctx context.Context) {
+	m.fleet.mu.Lock()
+	if m.fleet.running {
+		m.fleet.mu.Unlock()
+		return
+	}
+	m.fleet.running = true
+	m.fleet.mu.Unlock()
+	defer func() {
+		m.fleet.mu.Lock()
+		m.fleet.running = false
+		m.fleet.mu.Unlock()
+	}()
+	tick := time.NewTicker(FleetProbeEvery)
+	defer tick.Stop()
+	// The proxy passes over a failing replica for a second, and counts it as failing
+	// that long, so its counts are read more often than the probes go.
+	fails := time.NewTicker(failsEvery)
+	defer fails.Stop()
+	probe := true
+	var closed *bool
+	kick := m.fleetKick()
+	for {
+		if f := m.loadFleet(); len(f.Routes) > 0 {
+			changed := m.ejectFailing(ctx)
+			if probe {
+				changed = m.probeFleet(ctx) || changed
+			}
+			changed = m.decidePassive() || changed
+			// What a route lists of the others, against what it would now: a list put
+			// while the mesh rules loaded, or anything else, is mended here (N17).
+			changed = m.listsStale(f) || changed
+			// The paths opening or closing to the proxy changes what it lists.
+			if now := m.RemotesClosed(); closed == nil || *closed != now {
+				changed, closed = changed || closed != nil, &now
+				remote := slices.ContainsFunc(f.Routes, func(r FleetRoute) bool { return len(r.Upstreams) > 0 })
+				if now && remote {
+					m.logger().Warn("the proxy lists no fleet replicas on other servers, as the private network doesn't let it through to them yet; it lists them once the mesh rules name its cgroup")
+				}
+			}
+			if changed {
+				if err := m.applyFleet(ctx); err != nil && ctx.Err() == nil {
+					m.logger().Warn("can't have the proxy follow its fleet routes' replicas; it tries again at the next probe", slog.String("error", err.Error()))
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			probe = true
+		case <-fails.C:
+			probe = false
+		case <-kick:
+			probe = false
+		}
+	}
+}
+
+// fleetKick is the channel KickFleet signals.
+func (m *Manager) fleetKick() chan struct{} {
+	m.fleet.mu.Lock()
+	defer m.fleet.mu.Unlock()
+	if m.fleet.kick == nil {
+		m.fleet.kick = make(chan struct{}, 1)
+	}
+	return m.fleet.kick
+}
+
+// KickFleet has the fleet's lists looked at now, as the private network's rules
+// loaded and what the proxy may reach could have changed. It doesn't block.
+func (m *Manager) KickFleet() {
+	select {
+	case m.fleetKick() <- struct{}{}:
+	default:
+	}
+}
+
+// listsStale says whether a fleet route lists other servers' replicas other than
+// what it would list now.
+func (m *Manager) listsStale(f Fleet) bool {
+	for _, fr := range f.Routes {
+		id := fr.ID()
+		m.fleet.mu.Lock()
+		own, listed, applied := m.fleet.own[id], m.fleet.listed[id], m.fleet.own != nil
+		_, known := m.fleet.dialing[id]
+		m.fleet.mu.Unlock()
+		if !applied || !known {
+			continue
+		}
+		if !slices.Equal(m.remote(fr, f.Region, own), listed) {
+			return true
+		}
+	}
+	return false
+}
+
+// passiveBack is how long one of a route's replicas has to pass the agent's probes
+// in a row before the route's passive check, off while every one failed them, is
+// on again (N14).
+const passiveBack = 10 * time.Second
+
+// decidePassive turns a route's passive check off once every replica it dials
+// fails the agent's probes, and on again once one has passed them for passiveBack,
+// and says whether that changed. It reads the agent's own probes alone: with the
+// check off, the proxy counts no failure, so its counts would turn it on again at
+// once.
+func (m *Manager) decidePassive() bool {
+	now := m.now()
+	m.fleet.mu.Lock()
+	defer m.fleet.mu.Unlock()
+	if m.fleet.passiveOff == nil {
+		m.fleet.passiveOff = map[string]bool{}
+	}
+	changed := false
+	for id, dials := range m.fleet.dialing {
+		failing := len(dials) > 0
+		back := false
+		for _, a := range dials {
+			healthy, known := m.fleet.probed[a]
+			failing = failing && known && !healthy
+			if since, ok := m.fleet.passing[a]; ok && now.Sub(since) >= passiveBack {
+				back = true
+			}
+		}
+		switch off := m.fleet.passiveOff[id]; {
+		case !off && failing:
+			m.fleet.passiveOff[id], changed = true, true
+			m.logger().Info("every replica of a fleet route fails its probe, so the proxy stops passing over the ones that fail requests, which would leave it none", slog.String("route", id))
+		case off && back:
+			delete(m.fleet.passiveOff, id)
+			changed = true
+		}
+	}
+	for id := range m.fleet.passiveOff {
+		if _, ok := m.fleet.dialing[id]; !ok {
+			delete(m.fleet.passiveOff, id)
+		}
+	}
+	return changed
+}
+
+// failsEvery is how often the agent reads what the proxy counts as failing.
+const failsEvery = 500 * time.Millisecond
+
+// ejectFailing passes over each address the proxy saw fail since the last look,
+// for a time that grows while it goes on failing, and says whether that changed
+// which are passed over (ADR 0120).
+func (m *Manager) ejectFailing(ctx context.Context) bool {
+	fails, err := m.Proxy.UpstreamFails(ctx)
+	if err != nil {
+		return false
+	}
+	now := m.now()
+	m.fleet.mu.Lock()
+	defer m.fleet.mu.Unlock()
+	if m.fleet.ejected == nil {
+		m.fleet.ejected = map[string]ejection{}
+	}
+	m.fleet.fails = fails
+	out := func() map[string]bool {
+		set := map[string]bool{}
+		for a, e := range m.fleet.ejected {
+			if now.Before(e.until) {
+				set[a] = true
+			}
+		}
+		return set
+	}
+	for a, e := range m.fleet.ejected {
+		// Long enough back in without failing, it starts again from the first time.
+		if now.After(e.until.Add(2 * e.last)) {
+			delete(m.fleet.ejected, a)
+		}
+	}
+	for a, n := range fails {
+		e := m.fleet.ejected[a]
+		if n == 0 || now.Before(e.until) {
+			continue
+		}
+		next := ejectFirst
+		if e.last > 0 {
+			next = min(2*e.last, ejectMost)
+		}
+		m.fleet.ejected[a] = ejection{until: now.Add(next), last: next}
+	}
+	// What the proxy was last made to pass over, against what it should now.
+	after := out()
+	changed := !maps.Equal(m.fleet.passed, after)
+	m.fleet.passed = after
+	return changed
+}
+
+// probeFleet probes each address once and samples what's in flight to it, and says
+// whether any answer changed.
+func (m *Manager) probeFleet(ctx context.Context) bool {
+	addresses, draining := m.fleetAddresses(ctx)
+	if len(addresses)+len(draining) == 0 {
+		return false
+	}
+	results := make([]bool, len(addresses))
+	var wg sync.WaitGroup
+	for i, a := range addresses {
+		wg.Go(func() { results[i] = m.probe(ctx, a) })
+	}
+	wg.Wait()
+	now := m.now()
+	changed := false
+	m.fleet.mu.Lock()
+	if m.fleet.probed == nil {
+		m.fleet.probed = map[string]bool{}
+	}
+	if m.fleet.samples == nil {
+		m.fleet.samples, m.fleet.inFlight = map[string][]fleetSample{}, map[string]int{}
+	}
+	if m.fleet.passing == nil {
+		m.fleet.passing = map[string]time.Time{}
+	}
+	for i, a := range addresses {
+		if was, known := m.fleet.probed[a]; !known || was != results[i] {
+			changed = true
+		}
+		m.fleet.probed[a] = results[i]
+		if _, ok := m.fleet.passing[a]; results[i] && !ok {
+			m.fleet.passing[a] = now
+		} else if !results[i] {
+			delete(m.fleet.passing, a)
+		}
+	}
+	// What isn't dialed any more, nor drained, is forgotten.
+	for a := range m.fleet.probed {
+		if !slices.Contains(addresses, a) && !slices.Contains(draining, a) {
+			delete(m.fleet.probed, a)
+			delete(m.fleet.samples, a)
+			delete(m.fleet.inFlight, a)
+			delete(m.fleet.passing, a)
+		}
+	}
+	m.fleet.mu.Unlock()
+	for _, a := range append(slices.Clone(addresses), draining...) {
+		n, err := m.Proxy.InFlight(ctx, a)
+		if err != nil {
+			continue
+		}
+		m.fleet.mu.Lock()
+		kept := m.fleet.samples[a]
+		cut := 0
+		for cut < len(kept) && now.Sub(kept[cut].at) > ShareWindow {
+			cut++
+		}
+		m.fleet.samples[a] = append(kept[cut:], fleetSample{at: now, n: n})
+		m.fleet.inFlight[a] = n
+		m.fleet.mu.Unlock()
+	}
+	return changed
+}
+
+// fleetAddresses are what the fleet routes may send to: each route's replicas on
+// other servers, but those draining, and what it dials on this one; and apart, the
+// addresses draining, still counted, not probed.
+func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string) {
+	f := m.loadFleet()
+	add := func(to *[]string, a string) {
+		if !slices.Contains(*to, a) {
+			*to = append(*to, a)
+		}
+	}
+	for _, r := range f.Routes {
+		for _, u := range r.Upstreams {
+			if u.Draining {
+				add(&draining, u.Address)
+			} else {
+				add(&live, u.Address)
+			}
+		}
+	}
+	m.fleet.mu.Lock()
+	for _, list := range m.fleet.drained {
+		for _, a := range list {
+			add(&draining, a)
+		}
+	}
+	m.fleet.mu.Unlock()
+	// What a route dials of this server's own is the table's, which m.mu guards.
+	if err := m.mu.lock(ctx); err != nil {
+		slices.Sort(live)
+		return live, draining
+	}
+	defer m.mu.unlock()
+	if routes, err := m.Proxy.Routes(ctx); err == nil && m.table.load(m.Dir) == nil {
+		for k := range routes {
+			r := &routes[k]
+			if r.Balance == nil {
+				continue
+			}
+			for _, up := range r.Upstreams {
+				if m.knownLocal(up) {
+					add(&live, up)
+				}
+			}
+		}
+	}
+	slices.Sort(live)
+	slices.Sort(draining)
+	return live, draining
+}
+
+// FleetProbe stands in for a TCP connect in tests; nil connects.
+type FleetProbe func(ctx context.Context, address string) bool
+
+// probe says whether an address takes a connection within fleetProbeTimeout. The
+// private network lets it through to a replica on another server by the agent's
+// cgroup, as it lets the proxy by its own; nothing set on the socket counts (ADR
+// 0120).
+func (m *Manager) probe(ctx context.Context, address string) bool {
+	if m.FleetProbe != nil {
+		return m.FleetProbe(ctx, address)
+	}
+	ctx, cancel := context.WithTimeout(ctx, fleetProbeTimeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+// statusFor is how long FleetStatus says what it said, as a drain and the traffic
+// path ask several times a second.
+const statusFor = time.Second
+
+// FleetStatus says how each fleet route's replicas are, as this server's proxy
+// sees them: its own and those on other servers, each with its last probe and its
+// requests in flight. A draining one's are read live, as a drain waits on them
+// (ADR 0120).
+func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error) {
+	f := m.loadFleet()
+	if len(f.Routes) == 0 {
+		return f.Generation, nil, nil
+	}
+	m.fleet.mu.Lock()
+	if m.fleet.status != nil && m.now().Sub(m.fleet.statusAt) < statusFor {
+		out := slices.Clone(m.fleet.status)
+		m.fleet.mu.Unlock()
+		return f.Generation, out, nil
+	}
+	m.fleet.mu.Unlock()
+	routes, err := m.Proxy.Routes(ctx)
+	if err != nil {
+		return f.Generation, nil, err
+	}
+	m.fleet.mu.Lock()
+	sampled := func(a string) uint64 {
+		var n uint64
+		for _, s := range m.fleet.samples[a] {
+			n += uint64(max(s.n, 0))
+		}
+		return n
+	}
+	var out []FleetStatus
+	for _, fr := range f.Routes {
+		id := fr.ID()
+		i := slices.IndexFunc(routes, func(r Route) bool { return r.ID == id })
+		var own []string
+		if i >= 0 {
+			for _, up := range routes[i].Upstreams {
+				if !slices.ContainsFunc(fr.Upstreams, func(u FleetUpstream) bool { return u.Address == up }) {
+					own = append(own, up)
+				}
+			}
+		}
+		drained := m.fleet.drained[id]
+		for _, up := range append(slices.Clone(own), drained...) {
+			healthy, known := m.fleet.probed[up]
+			out = append(out, FleetStatus{
+				Environment: fr.Environment, Name: fr.Name, Address: up, Healthy: (healthy || !known) && !slices.Contains(drained, up),
+				InFlight: m.fleet.inFlight[up], Sampled: sampled(up), Draining: slices.Contains(drained, up), SameRegion: true,
+			})
+		}
+		for _, u := range fr.Upstreams {
+			healthy := m.fleet.probed[u.Address]
+			out = append(out, FleetStatus{
+				Environment: fr.Environment, Name: fr.Name, Address: u.Address, Server: u.Server,
+				Healthy: !u.Draining && healthy, InFlight: m.fleet.inFlight[u.Address], Sampled: sampled(u.Address),
+				Draining: u.Draining, SameRegion: f.Region == "" || u.Region == "" || u.Region == f.Region,
+			})
+		}
+	}
+	m.fleet.mu.Unlock()
+	// What drains is read now, not from the last sample.
+	for k := range out {
+		if !out[k].Draining {
+			continue
+		}
+		if n, err := m.Proxy.InFlight(ctx, out[k].Address); err == nil {
+			out[k].InFlight = n
+		}
+	}
+	m.fleet.mu.Lock()
+	m.fleet.status, m.fleet.statusAt = slices.Clone(out), m.now()
+	m.fleet.mu.Unlock()
+	return f.Generation, out, nil
+}
+
+// fleetRouteFor is a route's Balance and its replicas on other servers, as put
+// gives a fleet route as it applies.
+func (m *Manager) fleetRouteFor(id string, local []string, sticky bool) (*Balance, []string) {
+	fr, region, ok := m.fleetRoute(id)
+	if !ok {
+		return &Balance{Sticky: sticky}, nil
+	}
+	return &Balance{Sticky: sticky}, m.remote(fr, region, local)
+}
+
+// remote is Remote's pick, while the paths are open to the proxy, and none while
+// they aren't (ADR 0120).
+func (m *Manager) remote(fr FleetRoute, region string, local []string) []string {
+	if m.RemotesClosed() {
+		return nil
+	}
+	return Remote(fr, region, local, m.health)
+}
+
+// RemotesClosed says the proxy lists no replica on another server now, as the
+// private network doesn't let it through to them.
+func (m *Manager) RemotesClosed() bool {
+	return m.PathsReady == nil || !m.PathsReady()
+}
+
+// ownFleet records which service and port a fleet route sends to. The caller holds
+// m.mu.
+func (m *Manager) ownFleet(id, service string, port uint32) error {
+	if err := m.table.load(m.Dir); err != nil {
+		return err
+	}
+	owner := service + ":" + strconv.FormatUint(uint64(port), 10)
+	if m.table.Fleet[id] == owner {
+		return nil
+	}
+	if m.table.Fleet == nil {
+		m.table.Fleet = map[string]string{}
+	}
+	m.table.Fleet[id] = owner
+	return m.table.save(m.Dir)
+}
+
+// knownLocal says whether an address is one of this server's own instances, or a
+// port on the server.
+func (m *Manager) knownLocal(up string) bool {
+	if _, known := m.instanceOf(up); known {
+		return true
+	}
+	host, _, err := splitUpstream(up)
+	return err == nil && host == ServerHost
+}
+
+// ownFleetKey records the fingerprint of a fleet route's sign-in key. The caller
+// holds m.mu.
+func (m *Manager) ownFleetKey(id, fingerprint string) error {
+	if err := m.table.load(m.Dir); err != nil {
+		return err
+	}
+	if m.table.FleetKeys[id] == fingerprint {
+		return nil
+	}
+	if m.table.FleetKeys == nil {
+		m.table.FleetKeys = map[string]string{}
+	}
+	m.table.FleetKeys[id] = fingerprint
+	return m.table.save(m.Dir)
+}
+
+// fleetKeyOf is the fingerprint of the sign-in key a fleet route was put with.
+func (m *Manager) fleetKeyOf(id string) string {
+	if err := m.table.load(m.Dir); err != nil {
+		return ""
+	}
+	return m.table.FleetKeys[id]
+}

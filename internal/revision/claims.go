@@ -200,6 +200,9 @@ func (e *Engine) checkOneServer(ctx context.Context, tx *store.Tx, it *item) err
 	if !ok {
 		return nil
 	}
+	if spread, ok := t.(resource.Spreads); ok && it.spec != nil && spread.Spreads(it.spec) {
+		return nil
+	}
 	names := make([]string, len(it.servers))
 	for i, s := range it.servers {
 		names[i] = s

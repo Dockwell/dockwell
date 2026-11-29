@@ -5,6 +5,7 @@ package revision
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -615,6 +616,48 @@ func TestTakingADomainOffHTTPSNeedsAPerson(t *testing.T) {
 		apply(t, e, applyPlan)
 		if p := propose(t, e, "Under a path", plainRouteIn(prod, "www", "app.example.com", "/y")); off(p) {
 			t.Errorf("an edit of what's plain already plans %+v", p.Resources)
+		}
+	})
+}
+
+// A fleet route runs on every server it names, each ingress for it, and reaches
+// its service wherever that runs; a route that isn't one stays on one server,
+// beside its service (ADR 0120). Its certificate is the control plane's, so with no
+// DNS provider to prove its name, the plan says that.
+func TestAFleetRouteRunsOnSeveralServers(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, prod, _, _ := setupRoutes(t, b, "srv_A", "srv_B")
+		apply(t, e, propose(t, e, "Run web on srv_A alone", webIn(prod, "srv_A")))
+		refuseProposal(t, e, "a route on a server its service isn't on", ErrInvalid,
+			"isn't placed there", routeIn(prod, "www", "app.example.com", "", "srv_B"))
+		fleet := routeIn(prod, "www", "app.example.com", "", "srv_A", "srv_B")
+		fleet.Spec.(*resourcev1.Route).Fleet = &resourcev1.RouteFleet{}
+		refuseProposal(t, e, "a fleet route with no DNS provider to prove it", ErrInvalid, "served from every server, so the control plane gets its certificate by DNS", fleet)
+	})
+}
+
+// A step that takes a replica down asks for it to be drained from every ingress
+// first, and lets it go once the step is done (ADR 0120). A rollback doesn't wait.
+func TestAReplicaIsDrainedBeforeItsStepStopsIt(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, prod, _, _ := setupRoutes(t, b, "srv_A", "srv_B")
+		var mu sync.Mutex
+		var said []string
+		e.SetReplicaDrain(func(_ context.Context, ref resource.Ref, server string, _ bool) func() {
+			mu.Lock()
+			said = append(said, "drain "+ref.Name+" on "+server)
+			mu.Unlock()
+			return func() {
+				mu.Lock()
+				said = append(said, "release "+ref.Name+" on "+server)
+				mu.Unlock()
+			}
+		})
+		apply(t, e, propose(t, e, "Run web on srv_A alone", webIn(prod, "srv_A")))
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(said, []string{"drain web on srv_B", "release web on srv_B"}) {
+			t.Errorf("the drain went %v", said)
 		}
 	})
 }

@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Fleet ingress (ADR 0120) on the scheduler's three servers, each with a fake Docker
+// Engine of its own and a replica of the app on each. The fake engine runs no proxy
+// and no private network, so the domain's reads, ListDomains and GetTrafficPath, are
+// answered by hand, naming those real servers and replicas: a domain served from
+// every server, its traffic path reaching the replicas on all three, then one of them
+// drained, which the path shows draining and then gone. That no request fails across
+// a drain is counted on real Caddy, by TestADrainedReplicaFailsNoRequestOnRealCaddy.
+
+import type { Page, Route } from "playwright-core";
+
+import { atWidth, onTop } from "./sheets.ts";
+import { bytes, number } from "./wire.ts";
+
+const SEEN_WITHIN = 30_000;
+const DOMAIN = "shop.example.com";
+const HEALTHY = 4;
+
+/** A field of a double. */
+function double(field: number, value: number): Buffer {
+  const b = Buffer.alloc(9);
+  b[0] = (field << 3) | 1;
+  b.writeDoubleLE(value, 1);
+  return b;
+}
+
+const flag = (field: number, on: boolean | undefined) => (on ? number(field, 1) : Buffer.alloc(0));
+
+export interface FleetServer {
+  serverId?: string;
+  serverName?: string;
+}
+
+interface Phase {
+  replicas: FleetServer[];
+  draining?: string;
+}
+
+function trafficPath(app: string, serviceId: string, ingress: FleetServer[], phase: Phase): Buffer {
+  const records = ingress.map((s, i) =>
+    bytes(
+      3,
+      Buffer.concat([
+        bytes(1, "A"),
+        bytes(2, `192.0.2.${i + 10}`),
+        bytes(3, s.serverId ?? ""),
+        bytes(4, s.serverName ?? ""),
+      ]),
+    ),
+  );
+  const entry = Buffer.concat([bytes(1, "cloudflare"), bytes(2, "example.com"), ...records, number(6, 60)]);
+  const serving = phase.replicas.filter((r) => r.serverId !== phase.draining);
+  const share = serving.length > 0 ? 1 / serving.length : 0;
+  const ingresses = ingress.map((s) =>
+    bytes(
+      3,
+      Buffer.concat([
+        bytes(1, s.serverId ?? ""),
+        bytes(2, s.serverName ?? ""),
+        number(4, 1),
+        double(6, 1 / ingress.length),
+      ]),
+    ),
+  );
+  const route = bytes(
+    4,
+    Buffer.concat([bytes(2, app), bytes(3, serviceId), bytes(4, "production"), bytes(5, "default")]),
+  );
+  const replicas = phase.replicas.map((r) => {
+    const draining = r.serverId === phase.draining;
+    return bytes(
+      5,
+      Buffer.concat([
+        bytes(1, app),
+        bytes(2, r.serverId ?? ""),
+        bytes(3, r.serverName ?? ""),
+        number(5, HEALTHY),
+        flag(6, draining),
+        draining ? Buffer.alloc(0) : double(7, share),
+        number(8, 1),
+      ]),
+    );
+  });
+  const path = Buffer.concat([
+    bytes(1, DOMAIN),
+    bytes(2, entry),
+    ...ingresses,
+    route,
+    ...replicas,
+    number(6, 1),
+    number(7, 1),
+    number(8, 2),
+    number(9, 30),
+  ]);
+  return bytes(1, path);
+}
+
+function domains(app: string, env: string, ingress: FleetServer[]): Buffer {
+  const route = Buffer.concat([bytes(1, "rte_shop"), bytes(2, "shop"), bytes(4, app), number(5, 80)]);
+  const servers = ingress.map((s) =>
+    bytes(5, Buffer.concat([bytes(1, s.serverId ?? ""), bytes(2, s.serverName ?? "")])),
+  );
+  const domain = Buffer.concat([
+    bytes(1, DOMAIN),
+    bytes(2, env),
+    bytes(3, `https://${DOMAIN}`),
+    bytes(4, route),
+    ...servers,
+    number(560, 1),
+  ]);
+  return bytes(1, domain);
+}
+
+export interface FleetIngressRun {
+  origin: string;
+  step: (what: string) => void;
+  shoot: (page: Page, name: string) => Promise<void>;
+  /** Fails, saying where the page overflows a phone. */
+  fitsPhone: (page: Page, what: string) => Promise<void>;
+  app: string;
+  /** The servers the app runs a replica on, all three ingress for the domain. */
+  replicas: FleetServer[];
+  /** The one a drain takes its replica off. */
+  drained: FleetServer;
+}
+
+/** The fleet ingress step: a domain on every server, its traffic path, and a drain. */
+export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promise<void> {
+  const { origin, step, shoot, app, replicas, drained } = run;
+  const { services } = (await (await page.request.get(`${origin}/v1/services`)).json()) as {
+    services: { id: string; resource: { name: string; scope: string } }[];
+  };
+  const service = services.find((s) => s.resource.name === app);
+  if (!service) throw new Error(`${app} isn't among the services`);
+  const env = service.resource.scope;
+  let phase: Phase = { replicas };
+  const answer = (body: Buffer) => (route: Route) =>
+    route.fulfill({ status: 200, contentType: "application/proto", body });
+  const listDomains = /\/dockwell\.v1\.DomainService\/ListDomains(\?|$)/;
+  const traffic = /\/dockwell\.v1\.DomainService\/GetTrafficPath(\?|$)/;
+  await page.route(listDomains, (route) => answer(domains(app, env, replicas))(route));
+  await page.route(traffic, (route) => answer(trafficPath(app, service.id, replicas, phase))(route));
+  try {
+    step("fleet ingress: a domain served from every server reaches the replicas on all three");
+    await atWidth(page, { width: 1440, height: 900 });
+    await page.goto(`${origin}/domains`);
+    const row = page.getByRole("row", { name: new RegExp(DOMAIN) });
+    await row.getByText("Every server").waitFor({ timeout: SEEN_WITHIN });
+    await row.getByRole("button", { name: `Actions for ${DOMAIN}` }).click();
+    await page.getByRole("menuitem", { name: "Serve from one server" }).waitFor();
+    await page.getByRole("menuitem", { name: "Traffic path" }).click();
+    const sheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+    const ingress = sheet.getByRole("listitem", { name: "Ingress" });
+    await ingress.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
+    const reached = sheet.getByRole("listitem", { name: "Replicas" });
+    for (const r of replicas) await reached.getByText(r.serverName ?? "", { exact: true }).waitFor();
+    if ((await reached.getByText("% of requests").count()) !== replicas.length) {
+      throw new Error(
+        `the traffic path doesn't share requests across all ${replicas.length} replicas: ${await reached.innerText()}`,
+      );
+    }
+    await sheet.getByText("192.0.2.10").waitFor();
+    await shoot(page, "fleet-ingress-path");
+
+    step("fleet ingress: a replica drained shows as draining, then leaves the path, and the rest take its share");
+    phase = { replicas, draining: drained.serverId ?? "" };
+    await reached.getByText("Draining", { exact: true }).waitFor({ timeout: SEEN_WITHIN });
+    await shoot(page, "fleet-ingress-draining");
+    phase = { replicas: replicas.filter((r) => r.serverId !== drained.serverId) };
+    await reached
+      .getByText(drained.serverName ?? "", { exact: true })
+      .waitFor({ state: "detached", timeout: SEEN_WITHIN });
+    await reached.getByText("50% of requests").first().waitFor();
+    await shoot(page, "fleet-ingress-drained");
+
+    step("fleet ingress: on a phone, the traffic path fits, one step under another");
+    await atWidth(page, { width: 390, height: 844 });
+    await run.fitsPhone(page, "The traffic path");
+    await shoot(page, "fleet-ingress-phone");
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await atWidth(page, { width: 1440, height: 900 });
+  } finally {
+    await page.unroute(listDomains);
+    await page.unroute(traffic);
+  }
+}

@@ -1273,6 +1273,13 @@ msgstr "通过面板打开了 {name}"
 msgid "Published {name} at Cloudflare, in {where}"
 msgstr "已在 Cloudflare 的 {where} 中发布 {name}"
 
+msgid "Put a server's record back in DNS, as it's healthy again"
+msgstr "服务器已恢复健康，已将它的记录放回 DNS"
+
+#. placeholder {0}: cf.name
+msgid "Put a server's record of {0} back in DNS, as it's healthy again"
+msgstr "服务器已恢复健康，已将它的 {0} 记录放回 DNS"
+
 msgid "Put back the DNS record for {name} at Cloudflare, in {where}"
 msgstr "已在 Cloudflare 的 {where} 中恢复 {name} 的 DNS 记录"
 
@@ -1564,6 +1571,13 @@ msgstr "{name} 在 {server} 上的健康状态发生了变化"
 
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "{subject} 最新检查过的备份无法恢复"
+
+#. placeholder {0}: cf.name
+msgid "Took a server's record of {0} out of DNS while it's unhealthy"
+msgstr "服务器不健康期间，已将它的 {0} 记录移出 DNS"
+
+msgid "Took a server's record out of DNS while it's unhealthy"
+msgstr "服务器不健康期间，已将它的记录移出 DNS"
 
 msgid "Took back control of a terminal on {server}"
 msgstr "收回了 {server} 上的终端控制权"
@@ -16645,6 +16659,7 @@ msgid "Turn on the private network on Servers so replicas can receive WAL."
 msgstr "请在“服务器”页面启用私有网络，以便副本接收 WAL。"
 
 #. placeholder {0}: String(row.lagSeconds)
+#. placeholder {0}: entry.ttl
 msgid "{0} s"
 msgstr "{0} 秒"
 
@@ -19636,6 +19651,9 @@ msgstr "DNS"
 msgid "Domains"
 msgstr "域名"
 
+msgid "Every server"
+msgstr "所有服务器"
+
 msgid "Filter domains"
 msgstr "筛选域名"
 
@@ -19663,6 +19681,14 @@ msgstr "{server} 上未提供此重定向"
 
 msgid "Open {address}"
 msgstr "打开 {address}"
+
+#. placeholder {0}: row.domain.name
+msgid "Planning {0} on every server"
+msgstr "正在规划在所有服务器上提供 {0}"
+
+#. placeholder {0}: row.domain.name
+msgid "Planning {0} on one server"
+msgstr "正在规划在一台服务器上提供 {0}"
 
 msgid "Reading DNS"
 msgstr "正在读取 DNS"
@@ -19692,6 +19718,12 @@ msgstr "最先到期"
 msgid "Send a domain to one of your apps. You review a plan before anything changes."
 msgstr "把域名指向你的某个应用。任何改动生效前，你都会先审阅计划。"
 
+msgid "Serve from every server"
+msgstr "从所有服务器提供"
+
+msgid "Serve from one server"
+msgstr "从一台服务器提供"
+
 msgid "Serving"
 msgstr "正在提供服务"
 
@@ -19700,6 +19732,9 @@ msgstr "此浏览器已离线，因此你的域名显示为未知。"
 
 msgid "This browser is offline, so your domains read Unknown. Last heard {ago}."
 msgstr "此浏览器已离线，因此你的域名显示为未知。上次收到消息是在{ago}。"
+
+msgid "Traffic path"
+msgstr "流量路径"
 
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "在此之前，域名无法跳转到它的应用，你也无法在这里添加域名。"
@@ -19769,6 +19804,112 @@ msgstr "经 Dockwell 的隧道"
 
 msgid "through {tunnel}"
 msgstr "经 {tunnel}"
+
+msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
+msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
+
+msgid "Addresses copied"
+msgstr "已复制地址"
+
+msgid "Back to the replica that served a visitor, else the fewest connections"
+msgstr "发回之前为访客提供服务的副本，否则选连接最少的副本"
+
+msgid "Balancing"
+msgstr "负载均衡"
+
+msgid "Can't read the traffic path"
+msgstr "无法读取流量路径"
+
+msgid "Cloudflare's"
+msgstr "Cloudflare 的"
+
+msgid "Cloudflare, proxied"
+msgstr "Cloudflare，已代理"
+
+#. placeholder {0}: entry.zone
+msgid "Cloudflare, zone {0}"
+msgstr "Cloudflare，区域 {0}"
+
+msgid "Connect the zone"
+msgstr "连接该区域"
+
+#. placeholder {0}: path.probeSeconds
+msgid "Connects every {0} s"
+msgstr "每 {0} 秒连接一次"
+
+msgid "Copy addresses"
+msgstr "复制地址"
+
+msgid "Draining"
+msgstr "正在排空"
+
+msgid "Each server sends to its own replicas"
+msgstr "每台服务器只发往自己的副本"
+
+msgid "Ingress"
+msgstr "入口"
+
+msgid "It can't reach replicas on other servers"
+msgstr "它无法连接其他服务器上的副本"
+
+msgid "It doesn't answer for the domain with its certificate"
+msgstr "它没有用该域名的证书响应"
+
+msgid "Its agent is offline"
+msgstr "它的代理已离线"
+
+msgid "Its own server alone reaches it"
+msgstr "只有它所在的服务器能访问它"
+
+msgid "Method"
+msgstr "方法"
+
+#. placeholder {0}: r.serverName || r.address
+msgid "Out while {0} is unhealthy"
+msgstr "{0} 不健康期间已移出"
+
+#. placeholder {0}: path.domain
+msgid "Point {0} at"
+msgstr "将 {0} 指向"
+
+msgid "Reading the traffic path"
+msgstr "正在读取流量路径"
+
+msgid "Route"
+msgstr "路由"
+
+msgid "TTL"
+msgstr "TTL"
+
+msgid "The fewest connections, in the same region first"
+msgstr "连接最少的副本，优先同一区域"
+
+msgid "The private network is off, so no server reaches another's replicas."
+msgstr "私有网络已关闭，因此服务器无法访问其他服务器上的副本。"
+
+msgid "Through a tunnel"
+msgstr "通过隧道"
+
+msgid "Update its agent to serve the domain"
+msgstr "更新它的代理以提供该域名"
+
+#. placeholder {0}: r.project
+#. placeholder {1}: r.environment
+msgid "in {0} / {1}"
+msgstr "位于 {0} / {1}"
+
+#. placeholder {0}: percent(ingress.share)
+#. placeholder {0}: percent(replica.share)
+msgid "{0} of requests"
+msgstr "{0} 的请求"
+
+#. placeholder {0}: path.drainSeconds
+msgid "{0} s before a replica stops"
+msgstr "副本停止前 {0} 秒"
+
+#. placeholder {0}: path.ingress.length
+msgid "{serving} of {0} serving"
+msgstr "{0} 台中有 {serving} 台在提供服务"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"
@@ -20875,9 +21016,6 @@ msgstr "每台服务器的副本先移到本次不重启的服务器上，每个
 
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "每一批的服务器一起重启，它们恢复后才开始下一批"
-
-msgid "Every server"
-msgstr "所有服务器"
 
 msgid "Every server, or a label such as {example}"
 msgstr "所有服务器，或某个标签，例如 {example}"
@@ -23896,9 +24034,6 @@ msgstr "排空"
 
 msgid "Drain {name}"
 msgstr "排空 {name}"
-
-msgid "Draining"
-msgstr "正在排空"
 
 msgid "Uncordon"
 msgstr "解除隔离"
@@ -27357,9 +27492,6 @@ msgstr "只有在你立即运行时才会运行。"
 msgid "It runs with /bin/sh as root, so applying it takes your passkey."
 msgstr "它以 root 身份用 /bin/sh 运行，因此应用时需要你的通行密钥。"
 
-msgid "Method"
-msgstr "方法"
-
 msgid "New task"
 msgstr "新建任务"
 
@@ -29623,9 +29755,6 @@ msgstr "通过明文 HTTP，任何能访问到服务器的人都可以访问"
 
 msgid "Reached"
 msgstr "访问方式"
-
-msgid "Route"
-msgstr "路由"
 
 msgid "Serves"
 msgstr "提供内容"

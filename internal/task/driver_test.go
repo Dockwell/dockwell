@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -715,5 +717,25 @@ func TestWordsSplitAsAShellWould(t *testing.T) {
 		if _, err := Words(bad); err == nil {
 			t.Errorf("Words(%q) takes it", bad)
 		}
+	}
+}
+
+// N24: a task's request to another server's part of the fleet's private network,
+// as another project's replica there, is refused before any connection, as every
+// request Dockwell sends is; this server's own block isn't.
+func TestARequestToTheFleetsPrivateNetworkIsRefused(t *testing.T) {
+	netguard.RefuseMesh(netip.MustParsePrefix("10.112.0.0/20"), netip.MustParsePrefix("10.111.255.0/24"), netip.MustParsePrefix("10.112.0.0/12"))
+	t.Cleanup(func() { netguard.RefuseMesh(netip.Prefix{}) })
+	d, _ := stand(t, t.TempDir(), time.Now())
+	ref := d.put(t, "reach", &resourcev1.Task{Runs: &resourcev1.Task_Request{Request: &resourcev1.TaskRequest{Url: "http://10.112.16.5:8080/admin"}}, Schedule: "@yearly"})
+	if _, err := d.RunNow(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	r := d.ended(t, 1)[0]
+	if r.GetState() != dockwellv1.TaskRunState_TASK_RUN_STATE_FAILED || !strings.Contains(r.GetError(), "fleet's private network") || !strings.Contains(r.GetError(), "Use its domain") {
+		t.Errorf("a request to another server's replica is %v", r)
+	}
+	if err := refuseAddress("10.112.0.5:80"); err != nil {
+		t.Errorf("this server's own container block is refused: %v", err)
 	}
 }

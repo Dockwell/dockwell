@@ -169,7 +169,7 @@ func (m *Manager) NetworkRemoved(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.running && !m.Fake {
-		_ = m.updateFirewall(ctx, true)
+		_ = m.updateFirewall(ctx)
 		m.signalChange()
 	}
 }

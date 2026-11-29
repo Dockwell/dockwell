@@ -532,7 +532,12 @@ type InstanceHealth struct {
 	Volumes []string `protobuf:"bytes,420,rep,name=volumes,proto3" json:"volumes,omitempty"`
 	// The agent read volumes from Docker's list: false from an older agent, whose
 	// empty volumes say nothing.
-	VolumesRead   bool `protobuf:"varint,421,opt,name=volumes_read,json=volumesRead,proto3" json:"volumes_read,omitempty"`
+	VolumesRead bool `protobuf:"varint,421,opt,name=volumes_read,json=volumesRead,proto3" json:"volumes_read,omitempty"`
+	// Its IPv4 address on its environment's bridge inside this server's block of the
+	// private network, which other servers' ingress reach it at (ADR 0120). Empty
+	// off the private network, or from an older agent. Numbered in fleet ingress's
+	// block, 560 to 569.
+	MeshAddress   string `protobuf:"bytes,560,opt,name=mesh_address,json=meshAddress,proto3" json:"mesh_address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -672,6 +677,13 @@ func (x *InstanceHealth) GetVolumesRead() bool {
 	return false
 }
 
+func (x *InstanceHealth) GetMeshAddress() string {
+	if x != nil {
+		return x.MeshAddress
+	}
+	return ""
+}
+
 // HealthResult is one check's result.
 type HealthResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -777,7 +789,7 @@ const file_dockwell_v1_health_proto_rawDesc = "" +
 	"\tinstances\x18\x06 \x03(\v2\x1b.dockwell.v1.InstanceHealthR\tinstances\x129\n" +
 	"\n" +
 	"scanned_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tscannedAt\x12R\n" +
-	"\x17docker_unreadable_since\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x15dockerUnreadableSince\"\xcc\x04\n" +
+	"\x17docker_unreadable_since\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x15dockerUnreadableSince\"\xf0\x04\n" +
 	"\x0eInstanceHealth\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x16\n" +
@@ -794,7 +806,8 @@ const file_dockwell_v1_health_proto_rawDesc = "" +
 	"\fcontainer_id\x18\f \x01(\tR\vcontainerId\x12\x1a\n" +
 	"\bfinished\x18\r \x01(\bR\bfinished\x12\x19\n" +
 	"\avolumes\x18\xa4\x03 \x03(\tR\avolumes\x12\"\n" +
-	"\fvolumes_read\x18\xa5\x03 \x01(\bR\vvolumesRead\"\x9d\x01\n" +
+	"\fvolumes_read\x18\xa5\x03 \x01(\bR\vvolumesRead\x12\"\n" +
+	"\fmesh_address\x18\xb0\x04 \x01(\tR\vmeshAddress\"\x9d\x01\n" +
 	"\fHealthResult\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\x12.\n" +

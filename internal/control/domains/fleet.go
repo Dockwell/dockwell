@@ -1,0 +1,526 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package domains
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/control/changes"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/control/publish"
+	"github.com/dockwell/dockwell/internal/ingress"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// statusWait bounds asking each ingress server how its replicas are.
+const statusWait = 3 * time.Second
+
+// serverWords names servers for a note: "web-1, web-2 and web-3".
+func serverWords(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// PlanFleetDomain plans serving a domain from every server as ingress, or back
+// from that to one server (ADR 0120).
+func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dockwellv1.PlanFleetDomainRequest]) (*connect.Response[dockwellv1.PlanFleetDomainResponse], error) {
+	if h.Changes == nil || h.Fleet == nil || h.Fleet.Servers == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("this control plane doesn't serve domains from several servers"))
+	}
+	m := req.Msg
+	b, err := h.findDomain(ctx, m.GetDomain())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDomainRole(ctx, b, store.RoleDeveloper); err != nil {
+		return nil, err
+	}
+	domain := strings.ToLower(strings.TrimSpace(m.GetDomain()))
+	fleet := h.Fleet.Servers()
+	names := map[string]string{}
+	for _, s := range fleet {
+		names[s.GetId()] = s.GetName()
+	}
+	nameOf := func(id string) string {
+		if n := names[id]; n != "" {
+			return n
+		}
+		return id
+	}
+	replicas := map[string][]string{} // a route's service's servers, by route ID
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		for iBr := range b.routes {
+			br := &b.routes[iBr]
+			svc, err := tx.GetResource(ctx, "service", br.res.Scope, br.spec.GetService())
+			if errors.Is(err, store.ErrNotFound) || err == nil && svc.Spec == nil {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if replicas[br.res.ID], err = tx.Placement(ctx, svc.ID, svc.Revision); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var edits []*dockwellv1.Edit
+	var notes []revision.Note
+	ref := resource.Ref{Kind: route.Kind, Scope: b.envID, Name: b.routes[0].res.Name}
+	summary := strings.TrimSpace(m.GetSummary())
+	if !m.GetFleet() {
+		for iBr := range b.routes {
+			br := &b.routes[iBr]
+			next := proto.CloneOf(br.spec)
+			next.Fleet = nil
+			one := br.placed
+			if r := replicas[br.res.ID]; len(r) > 0 {
+				i := slices.IndexFunc(br.placed, func(s string) bool { return slices.Contains(r, s) })
+				one = []string{r[0]}
+				if i >= 0 {
+					one = []string{br.placed[i]}
+				}
+			} else if len(one) > 1 {
+				one = one[:1]
+			}
+			edits = append(edits, &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: br.res.Scope, Name: br.res.Name},
+				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: next}}, Servers: one,
+			})
+		}
+		if summary == "" {
+			summary = "Serve " + domain + " from one server"
+		}
+		c, err := h.Changes.Propose(ctx, summary, edits, nil, changes.Also{})
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&dockwellv1.PlanFleetDomainResponse{Change: c}), nil
+	}
+	if len(fleet) < 2 {
+		return nil, authapi.Invalid(fmt.Errorf("%s runs on the one server there is, which serves it already. Add a server to serve it from every one", domain))
+	}
+	for iBr := range b.routes {
+		br := &b.routes[iBr]
+		if br.spec.GetService() == "" || br.spec.GetHostPort() != 0 || br.spec.GetRedirect() != nil {
+			return nil, authapi.Invalid(fmt.Errorf("%s has a route that doesn't send to a service, so it can't be served from every server. Send each of its routes to a service first", domain))
+		}
+	}
+	var chosen []string
+	if ids := m.GetServerIds(); len(ids) > 0 {
+		for _, id := range ids {
+			if _, ok := names[id]; !ok {
+				return nil, authapi.Invalid(fmt.Errorf("there's no server %s in the fleet. Pick one of its servers", id))
+			}
+			if !slices.Contains(chosen, id) {
+				chosen = append(chosen, id)
+			}
+		}
+	} else {
+		for _, s := range fleet {
+			if s.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED {
+				chosen = append(chosen, s.GetId())
+			} else {
+				notes = append(notes, revision.Note{
+					Reason: "fleet_ingress_away", Ref: ref, Names: []string{domain},
+					Message: s.GetName() + " is offline, so it isn't ingress for " + domain + ". Serve it from there too once it's back",
+				})
+			}
+		}
+	}
+	// A server whose agent can't balance fleet routes serves its own replicas alone,
+	// or none, so it isn't an entry point and gets no record (the review's M6).
+	var able []string
+	for _, srv := range chosen {
+		if h.Agents != nil {
+			if session, ok := h.Agents.Session(srv); ok && !session.BalancesFleet() {
+				notes = append(notes, revision.Note{
+					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain},
+					Message: nameOf(srv) + "'s agent is older than serving a domain from every server, so it isn't ingress for " + domain + ". Update the agent on " + nameOf(srv) + ", then plan this again",
+				})
+				continue
+			}
+		}
+		able = append(able, srv)
+	}
+	chosen = able
+	// With the private network off at a server, it reaches its own replicas alone,
+	// so it's ingress for a route only where it runs that route's service (L7).
+	mesh := h.Fleet.MeshRunning()
+	slices.Sort(chosen)
+	// One key for the domain's sign-in cookies on every server: the one it has, or a
+	// new one when it has none or a rotation asks (ADR 0120).
+	key, fingerprint := "", ""
+	for iBr := range b.routes {
+		if f := b.routes[iBr].spec.GetFleet(); f.GetSignInKey() != "" && !m.GetRotateSignInKey() {
+			key, fingerprint = f.GetSignInKey(), f.GetSignInKeyFingerprint()
+		}
+	}
+	if key == "" {
+		var err error
+		if key, fingerprint, err = route.NewSignInKey(); err != nil {
+			return nil, err
+		}
+	}
+	var all []string
+	meshOff, published := false, false
+	for iBr := range b.routes {
+		br := &b.routes[iBr]
+		var on []string
+		for _, srv := range chosen {
+			if !mesh[srv] && !slices.Contains(replicas[br.res.ID], srv) {
+				notes = append(notes, revision.Note{
+					Reason: "fleet_ingress_unreached", Ref: ref, Names: []string{domain},
+					Message: nameOf(srv) + " isn't on the private network and runs no replica of " + br.spec.GetService() + ", so it isn't ingress for " + route.Where(br.spec),
+				})
+				continue
+			}
+			on = append(on, srv)
+			meshOff = meshOff || !mesh[srv]
+			if !slices.Contains(all, srv) {
+				all = append(all, srv)
+			}
+		}
+		if len(on) == 0 {
+			return nil, authapi.Invalid(fmt.Errorf("no server can serve %s: none is on the private network or runs %s. Turn on the private network from Servers", route.Where(br.spec), br.spec.GetService()))
+		}
+		way := br.spec.GetPublish().GetWay()
+		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
+		next := proto.CloneOf(br.spec)
+		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint}
+		next.Proof = ""
+		edits = append(edits, &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: br.res.Scope, Name: br.res.Name},
+			Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: next}}, Servers: on,
+		})
+	}
+	slices.Sort(all)
+	var shown []string
+	for _, srv := range all {
+		shown = append(shown, nameOf(srv))
+	}
+	notes = append(notes, revision.Note{
+		Reason: "fleet_route", Ref: ref, Names: []string{domain},
+		Message: domain + " is served from " + serverWords(shown) + ", each sending requests to the healthy replicas wherever they run",
+	})
+	if meshOff {
+		notes = append(notes, revision.Note{
+			Reason: "fleet_local_only", Ref: ref, Names: []string{domain},
+			Message: "The private network is off on some of these servers, so each of them sends " + domain + " to its own replicas alone",
+		})
+	}
+	if published {
+		// What the record keeper does is reviewed here (L8).
+		notes = append(notes, revision.Note{
+			Reason: "fleet_records_follow", Ref: ref, Names: []string{domain},
+			Message: "Each server's record is written once it serves " + domain + " with its certificate. A server that stops serving it leaves its records within 30 s, and is back once it serves it again",
+		})
+	} else {
+		notes = append(notes, revision.Note{
+			Reason: "fleet_records_by_hand", Ref: ref, Names: []string{domain},
+			Message: "Dockwell doesn't keep " + domain + "'s DNS records, so they stay as they are. Its traffic path lists the addresses to point it at",
+		})
+	}
+	if summary == "" {
+		summary = "Serve " + domain + " from every server"
+	}
+	c, err := h.Changes.Propose(ctx, summary, edits, nil, changes.Also{Notes: notes})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&dockwellv1.PlanFleetDomainResponse{Change: c}), nil
+}
+
+// GetTrafficPath says how a request for a fleet domain travels (ADR 0120).
+func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockwellv1.GetTrafficPathRequest]) (*connect.Response[dockwellv1.GetTrafficPathResponse], error) {
+	b, err := h.findDomain(ctx, req.Msg.GetDomain())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDomainRole(ctx, b, store.RoleViewer); err != nil {
+		return nil, err
+	}
+	domain := strings.ToLower(strings.TrimSpace(req.Msg.GetDomain()))
+	if !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is served from one server, so it has no traffic path across servers", domain))
+	}
+	if h.Fleet == nil || h.Fleet.Servers == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("this control plane doesn't serve domains from several servers"))
+	}
+	servers := map[string]*dockwellv1.Server{}
+	for _, s := range h.Fleet.Servers() {
+		servers[s.GetId()] = s
+	}
+	mesh := h.Fleet.MeshRunning()
+	path := &dockwellv1.TrafficPath{
+		Domain: domain, Balancing: dockwellv1.TrafficBalancing_TRAFFIC_BALANCING_LEAST_CONNECTIONS,
+		ProbeSeconds: uint32(ingress.FleetProbeEvery / time.Second), DrainSeconds: uint32(fleetingress.DrainFor / time.Second),
+	}
+	for iBr := range b.routes {
+		br := &b.routes[iBr]
+		if br.spec.GetFleet().GetSticky() {
+			path.Balancing = dockwellv1.TrafficBalancing_TRAFFIC_BALANCING_STICKY
+		}
+	}
+	// The servers, the routes and their services' replicas.
+	var entries []string
+	type replicaAt struct {
+		route   boundRoute
+		service string
+		server  string
+	}
+	var replicas []replicaAt
+	var routeIDs []string
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		envName, projectName := "", ""
+		for _, p := range tree.Projects {
+			for _, e := range p.Environments {
+				if e.ID == b.envID {
+					envName, projectName = e.Name, p.Name
+				}
+			}
+		}
+		for iBr := range b.routes {
+			br := &b.routes[iBr]
+			routeIDs = append(routeIDs, br.res.ID)
+			for _, s := range br.placed {
+				if !slices.Contains(entries, s) {
+					entries = append(entries, s)
+				}
+			}
+			tr := &dockwellv1.TrafficRoute{Path: br.spec.GetPath(), Service: br.spec.GetService(), Environment: envName, Project: projectName, Sticky: br.spec.GetFleet().GetSticky()}
+			var placed []string
+			if svc, err := tx.GetResource(ctx, "service", br.res.Scope, br.spec.GetService()); err == nil && svc.Spec != nil {
+				tr.ServiceId = svc.ID
+				if placed, err = tx.Placement(ctx, svc.ID, svc.Revision); err != nil {
+					return err
+				}
+			}
+			for id := range servers {
+				if !slices.Contains(placed, id) && len(h.Fleet.Addresses(fleetingress.Replica{Server: id, Environment: br.res.Scope, Service: br.spec.GetService()})) > 0 {
+					placed = append(placed, id)
+				}
+			}
+			slices.Sort(placed)
+			for _, s := range placed {
+				if !slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == s }) {
+					replicas = append(replicas, replicaAt{route: *br, service: br.spec.GetService(), server: s})
+				}
+			}
+			path.Routes = append(path.Routes, tr)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	slices.Sort(entries)
+	// What each entries server's proxy says of the replicas, asked side by side.
+	statuses := make([]*fleetStatus, len(entries))
+	var wg sync.WaitGroup
+	for i, s := range entries {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, statusWait)
+			defer cancel()
+			st, err := h.Fleet.Status(ctx, s)
+			statuses[i] = &fleetStatus{server: s, ok: err == nil, remotesClosed: st.GetRemotesClosed()}
+			if err != nil {
+				return
+			}
+			for _, u := range st.GetUpstreams() {
+				if u.GetEnvironment() != b.envID || !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.res.Name == u.GetName() }) {
+					continue
+				}
+				to := u.GetServerId()
+				if to == "" {
+					to = s
+				}
+				statuses[i].sampled += u.GetSampled()
+				statuses[i].to = append(statuses[i].to, sampledAt{server: to, sampled: u.GetSampled()})
+			}
+		})
+	}
+	wg.Wait()
+	var total uint64
+	for _, st := range statuses {
+		total += st.sampled
+	}
+	share := func(n uint64) float64 {
+		if total == 0 {
+			return 0
+		}
+		return float64(n) / float64(total)
+	}
+	for i, s := range entries {
+		srv := servers[s]
+		ti := &dockwellv1.TrafficIngress{ServerId: s, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel], Share: share(statuses[i].sampled)}
+		ti.Stale = srv.GetConnection() != dockwellv1.Connection_CONNECTION_CONNECTED
+		healthy, known := h.Fleet.Standing(s, domain)
+		old := false
+		if h.Agents != nil {
+			if session, ok := h.Agents.Session(s); ok && !session.BalancesFleet() {
+				old = true
+			}
+		}
+		switch {
+		case ti.Stale:
+			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OFFLINE
+		case old:
+			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OLD_AGENT
+		case srv.GetIngress() != nil && srv.GetIngress().GetProblem() != dockwellv1.IngressProblem_INGRESS_PROBLEM_UNSPECIFIED:
+			ti.Problem, ti.Message = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_INGRESS, srv.GetIngress().GetMessage()
+		case statuses[i].remotesClosed && slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.server != s }):
+			// It may serve still, from its own replicas: the domain check says.
+			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED
+		case known && !healthy:
+			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_NOT_SERVING
+		}
+		ti.Healthy = ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED ||
+			ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy)
+		path.Ingress = append(path.Ingress, ti)
+	}
+	for iR := range replicas {
+		r := &replicas[iR]
+		srv := servers[r.server]
+		var n uint64
+		for _, st := range statuses {
+			for _, to := range st.to {
+				if to.server == r.server {
+					n += to.sampled
+				}
+			}
+		}
+		replica := fleetingress.Replica{Server: r.server, Environment: b.envID, Service: r.service}
+		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
+			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
+			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: b.envID, Name: r.service}, r.server),
+			Draining: h.Fleet.Draining(replica), Share: share(n), Reachable: mesh[r.server],
+		})
+		path.Mesh = path.GetMesh() || mesh[r.server]
+	}
+	entry, err := h.trafficEntry(ctx, b, routeIDs, entries, servers)
+	if err != nil {
+		return nil, err
+	}
+	path.Entry = entry
+	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
+}
+
+type sampledAt struct {
+	server  string
+	sampled uint64
+}
+
+type fleetStatus struct {
+	server  string
+	ok      bool
+	sampled uint64
+	to      []sampledAt
+	// remotesClosed says its proxy lists no replica on another server now.
+	remotesClosed bool
+}
+
+// trafficEntry is how clients find an entries server: the records Dockwell keeps
+// at Cloudflare, each with its server, or the addresses to point the domain at.
+func (h *Handler) trafficEntry(ctx context.Context, b *domainBinding, routeIDs, entries []string, servers map[string]*dockwellv1.Server) (*dockwellv1.TrafficEntry, error) {
+	entry := &dockwellv1.TrafficEntry{}
+	byAddress := map[netip.Addr]string{}
+	var pointAt []string
+	for _, s := range entries {
+		for _, a := range publicOf(servers[s]) {
+			byAddress[a] = s
+			if !slices.Contains(pointAt, a.String()) {
+				pointAt = append(pointAt, a.String())
+			}
+		}
+	}
+	for iBr := range b.routes {
+		br := &b.routes[iBr]
+		switch br.spec.GetPublish().GetWay() {
+		case resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL, resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL:
+			entry.Tunnel = true
+		case resourcev1.RouteWay_ROUTE_WAY_PROXY:
+			entry.Proxied = true
+		case resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, resourcev1.RouteWay_ROUTE_WAY_FRONT:
+		}
+		if p := br.spec.GetPublish().GetProvider(); p != "" {
+			entry.Provider = p
+		}
+	}
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		for _, id := range routeIDs {
+			rows, err := tx.CloudflareRecordsOf(ctx, id)
+			if err != nil {
+				return err
+			}
+			for iRow := range rows {
+				row := &rows[iRow]
+				if row.Type != "A" && row.Type != "AAAA" {
+					continue
+				}
+				entry.Zone, entry.Ttl = row.Zone, uint32(max(row.TTL, 0)) //nolint:gosec // a TTL
+				rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
+				if rec.Withdrawn && row.CheckedAt != nil {
+					rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
+				}
+				if a, err := netip.ParseAddr(row.Content); err == nil {
+					if s, ok := byAddress[a.Unmap()]; ok {
+						rec.ServerId, rec.ServerName = s, servers[s].GetName()
+					}
+				}
+				entry.Records = append(entry.Records, rec)
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if entry.Ttl == 0 && len(entry.Records) > 0 {
+		entry.Ttl = publish.FleetTTL
+	}
+	if len(entry.Records) == 0 && !entry.Tunnel {
+		entry.Provider = ""
+		entry.PointAt = pointAt
+	}
+	entry.Ipv6Unchecked = h.Fleet.IPv6Unchecked() && slices.ContainsFunc(entry.GetRecords(), func(r *dockwellv1.TrafficRecord) bool { return r.GetType() == "AAAA" })
+	return entry, nil
+}
+
+// publicOf is a server's public addresses, as the fleet knows them.
+func publicOf(s *dockwellv1.Server) []netip.Addr {
+	var out []netip.Addr
+	for _, p := range []*dockwellv1.PublicAddress{s.GetNetwork().GetIpv4(), s.GetNetwork().GetIpv6()} {
+		if a, err := netip.ParseAddr(p.GetAddress()); err == nil {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out
+}

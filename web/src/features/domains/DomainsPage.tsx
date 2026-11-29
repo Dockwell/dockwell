@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { ChangeService, type Domain, type DomainRoute, type ServiceInfo } from "@dockwell/api";
+import { createClient } from "@connectrpc/connect";
+import { useTransport } from "@connectrpc/connect-query";
+import { ChangeService, type Domain, type DomainRoute, DomainService, type ServiceInfo } from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -78,6 +80,7 @@ import { useDnsProviders } from "../dns/dns";
 import { CloudflarePanels } from "./CloudflarePanel";
 import { DnsReadsContext, useDnsOf, useDnsReads, useDnsReadsHere, useDnsWord } from "./dns";
 import { ManageNameContext, PublishedCell, PublishedNote, ZonesContext } from "./Published";
+import { TrafficPathSheet } from "./TrafficPath";
 
 /** The list's place, in its URL: its filters, its sort and its page. */
 export interface DomainsSearch extends ListSearch {
@@ -197,6 +200,10 @@ export function DomainsPage({
     if (!open && search.add) onSearch?.({ ...search, add: undefined });
   };
   const [moving, setMoving] = useState<Row>();
+  // A fleet domain's traffic path, by its name (ADR 0120).
+  const [traffic, setTraffic] = useState<string>();
+  const transport = useTransport();
+  const domainClient = useMemo(() => createClient(DomainService, transport), [transport]);
   // A name made in Cloudflare that an admin takes on, or moves, from its row.
   const [managing, setManaging] = useState<{ service: ServiceInfo; name: string }>();
   const admin = useInstallAdmin();
@@ -348,6 +355,37 @@ export function DomainsPage({
               icon: "external" as const,
               label: t`Open ${address}`,
               href: visitorUrl(row.domain, row.route),
+            },
+          ]
+        : []),
+      // With more than one server, a domain can be served from every one, and back (ADR 0120).
+      ...(fleet && row.domain.fleet
+        ? [
+            {
+              id: "traffic",
+              icon: "network" as const,
+              label: t`Traffic path`,
+              onSelect: () => setTraffic(row.domain.name),
+            },
+          ]
+        : []),
+      ...(fleet && service && !row.website && scope && !row.route.hostPort && !row.route.redirect
+        ? [
+            {
+              id: row.domain.fleet ? "fleet-off" : "fleet-on",
+              icon: "server" as const,
+              label: row.domain.fleet ? t`Serve from one server` : t`Serve from every server`,
+              ...may(DomainService.method.planFleetDomain, { environment: scope }).off,
+              onSelect: () => {
+                const on = !row.domain.fleet;
+                sheet.open({
+                  kind: "plan",
+                  make: () => domainClient.planFleetDomain({ domain: row.domain.name, fleet: on }),
+                  planningLabel: on
+                    ? t`Planning ${row.domain.name} on every server`
+                    : t`Planning ${row.domain.name} on one server`,
+                });
+              },
             },
           ]
         : []),
@@ -662,6 +700,7 @@ export function DomainsPage({
             {managing ? (
               <AddDomainSheet service={managing.service} named={managing.name} onClose={() => setManaging(undefined)} />
             ) : null}
+            {traffic ? <TrafficPathSheet domain={traffic} onClose={() => setTraffic(undefined)} /> : null}
           </Page>
         </ManageNameContext.Provider>
       </ZonesContext.Provider>
@@ -807,7 +846,12 @@ function Where({
   fleet: boolean;
   environment: ((id: string) => string) | undefined;
 }) {
-  const held = fleet ? row.domain.servers.map((s) => s.serverName).join(", ") : "";
+  const { t } = useLingui();
+  const held = fleet
+    ? row.domain.fleet
+      ? t`Every server`
+      : row.domain.servers.map((s) => s.serverName).join(", ")
+    : "";
   const place = environment?.(row.domain.environmentId) ?? "";
   return (
     <>

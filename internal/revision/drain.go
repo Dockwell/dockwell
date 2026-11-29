@@ -304,6 +304,34 @@ func (e *Engine) SetReplicaHealth(fn ReplicaHealth) {
 	e.replicaHealth = fn
 }
 
+// ReplicaDrain takes a service's replica on a server out of every ingress that
+// sends to it, waits for what's on its way there to finish, and returns what puts
+// it back (ADR 0120).
+type ReplicaDrain func(ctx context.Context, ref resource.Ref, server string, rollback bool) (release func())
+
+// SetReplicaDrain has the engine drain a service's replica from every ingress before
+// a step removes or replaces it. Without it, nothing is drained.
+func (e *Engine) SetReplicaDrain(fn ReplicaDrain) {
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	e.replicaDrain = fn
+}
+
+// drainFor is what drains the replica a step stops, or nil for a step that stops
+// none: one that deletes or replaces a service there. A rollback's is drained too,
+// for less long (ADR 0120).
+func (e *Engine) drainFor(it *item, step *resource.Step) ReplicaDrain {
+	if it == nil || it.ref.Kind != serviceKind || step == nil {
+		return nil
+	}
+	if step.Action != resource.ActionDelete && step.Action != resource.ActionReplace {
+		return nil
+	}
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	return e.replicaDrain
+}
+
 // DefaultGateWait is how long the gate waits for a replica that stays to be heard
 // healthy since its step began, before it refuses: a little past one of an agent's
 // reports, which come at least every 30 s, and at once on a change.

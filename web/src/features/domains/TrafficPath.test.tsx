@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { HealthState, TrafficBalancing, TrafficProblem } from "@dockwell/api";
+import { screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+// The sheet opens over a page, so its links stand in for the router's.
+vi.mock("../../lib/links", () => ({
+  RouterButtonLink: ({
+    to,
+    params,
+    children,
+  }: {
+    to: string;
+    params?: { serviceId?: string };
+    children?: ReactNode;
+  }) => <a href={params?.serviceId ? to.replace("$serviceId", params.serviceId) : to}>{children}</a>,
+}));
+
+import { renderWithApi } from "../../test/render";
+import { TrafficPathSheet } from "./TrafficPath";
+
+const kept = {
+  domain: "app.example.com",
+  mesh: true,
+  balancing: TrafficBalancing.LEAST_CONNECTIONS,
+  probeSeconds: 2,
+  drainSeconds: 30,
+  entry: {
+    provider: "cloudflare",
+    zone: "example.com",
+    ttl: 60,
+    records: [
+      { type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "web-1" },
+      { type: "A", address: "192.0.2.2", serverId: "srv_2", serverName: "web-2" },
+      { type: "A", address: "192.0.2.3", serverId: "srv_3", serverName: "web-3", withdrawn: true },
+    ],
+  },
+  ingress: [
+    { serverId: "srv_1", serverName: "web-1", region: "eu", healthy: true, share: 0.6 },
+    {
+      serverId: "srv_2",
+      serverName: "web-2",
+      region: "eu",
+      healthy: true,
+      share: 0.4,
+      problem: TrafficProblem.REMOTES_CLOSED,
+    },
+    {
+      serverId: "srv_3",
+      serverName: "web-3",
+      region: "us",
+      healthy: false,
+      problem: TrafficProblem.NOT_SERVING,
+    },
+  ],
+  routes: [{ path: "", service: "shop", serviceId: "svc_1", environment: "production", project: "default" }],
+  replicas: [
+    {
+      service: "shop",
+      serverId: "srv_1",
+      serverName: "web-1",
+      health: HealthState.HEALTHY,
+      share: 0.5,
+      reachable: true,
+    },
+    {
+      service: "shop",
+      serverId: "srv_2",
+      serverName: "web-2",
+      health: HealthState.HEALTHY,
+      share: 0.5,
+      reachable: true,
+    },
+    {
+      service: "shop",
+      serverId: "srv_3",
+      serverName: "web-3",
+      health: HealthState.HEALTHY,
+      draining: true,
+      reachable: true,
+    },
+  ],
+};
+
+describe("a fleet domain's traffic path", () => {
+  it("shows its records, its ingress servers, its route and its replicas", async () => {
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path: kept }) },
+    });
+    const dns = await screen.findByRole("listitem", { name: "DNS" });
+    expect(within(dns).getByText("Cloudflare, zone example.com")).toBeInTheDocument();
+    expect(within(dns).getByText("A 192.0.2.3")).toHaveClass("traffic-withdrawn");
+    expect(within(dns).getByText("Out while web-3 is unhealthy")).toBeInTheDocument();
+    expect(within(dns).queryByText(/AAAA records follow the IPv4 check/)).not.toBeInTheDocument();
+
+    const ingress = screen.getByRole("listitem", { name: "Ingress" });
+    expect(within(ingress).getByText("2 of 3 serving")).toBeInTheDocument();
+    expect(within(ingress).getByText("60% of requests")).toBeInTheDocument();
+    expect(within(ingress).getByText("It doesn't answer for the domain with its certificate")).toBeInTheDocument();
+    // web-2 serves from its own replicas while it can't reach the others.
+    expect(within(ingress).getByText("40% of requests")).toBeInTheDocument();
+    expect(within(ingress).getByText("It can't reach replicas on other servers")).toBeInTheDocument();
+
+    const route = screen.getByRole("listitem", { name: "Route" });
+    expect(within(route).getByRole("link", { name: "shop" })).toHaveAttribute("href", "/apps/svc_1");
+
+    const replicas = screen.getByRole("listitem", { name: "Replicas" });
+    expect(within(replicas).getAllByText("50% of requests")).toHaveLength(2);
+    expect(within(replicas).getByText("Draining")).toBeInTheDocument();
+    expect(screen.getByText("30 s before a replica stops")).toBeInTheDocument();
+    expect(screen.getByText("Connects every 2 s")).toBeInTheDocument();
+    expect(screen.getByText("The fewest connections, in the same region first")).toBeInTheDocument();
+    expect(screen.queryByText("Each server sends to its own replicas")).not.toBeInTheDocument();
+  });
+
+  it("says AAAA records follow the IPv4 check where the control server has no IPv6", async () => {
+    const noV6 = {
+      ...kept,
+      entry: {
+        ...kept.entry,
+        ipv6Unchecked: true,
+        records: [
+          ...kept.entry.records,
+          { type: "AAAA", address: "2001:db8::1", serverId: "srv_1", serverName: "web-1" },
+        ],
+      },
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path: noV6 }) },
+    });
+    const dns = await screen.findByRole("listitem", { name: "DNS" });
+    expect(
+      within(dns).getByText("AAAA records follow the IPv4 check, as the control server has no IPv6"),
+    ).toBeInTheDocument();
+  });
+
+  it("gives the addresses to point it at where Dockwell doesn't keep its records", async () => {
+    const byHand = {
+      ...kept,
+      mesh: false,
+      entry: { pointAt: ["192.0.2.1", "192.0.2.2"], records: [] },
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path: byHand }) },
+    });
+    const dns = await screen.findByRole("listitem", { name: "DNS" });
+    expect(within(dns).getByText("Point app.example.com at")).toBeInTheDocument();
+    expect(within(dns).getByText("192.0.2.2")).toBeInTheDocument();
+    expect(within(dns).getByRole("button", { name: "Copy addresses" })).toBeInTheDocument();
+    expect(within(dns).getByRole("link", { name: "Connect the zone" })).toHaveAttribute(
+      "href",
+      "/settings/integrations",
+    );
+    expect(screen.getByText("Each server sends to its own replicas")).toBeInTheDocument();
+  });
+});

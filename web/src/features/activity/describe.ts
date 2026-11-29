@@ -1172,6 +1172,27 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             tone: "warning",
           };
         }
+        case "cloudflare.withdrawn": {
+          // A fleet route's record of one server, taken out while that server is unhealthy (ADR 0120).
+          const cf = event.cloudflare;
+          return {
+            title: cf?.name
+              ? t`Took a server's record of ${cf.name} out of DNS while it's unhealthy`
+              : t`Took a server's record out of DNS while it's unhealthy`,
+            icon: "globe",
+            tone: "warning",
+          };
+        }
+        case "cloudflare.restored": {
+          // The same record, back once its server is healthy again.
+          const cf = event.cloudflare;
+          return {
+            title: cf?.name
+              ? t`Put a server's record of ${cf.name} back in DNS, as it's healthy again`
+              : t`Put a server's record back in DNS, as it's healthy again`,
+            icon: "globe",
+          };
+        }
         case "cloudflare.kept": {
           // A record made by hand that couldn't go back, as its name held another: the DNS provider keeps a copy.
           const cf = event.cloudflare;

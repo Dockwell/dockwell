@@ -186,7 +186,8 @@ func (s *signals) unpublished(ctx context.Context, r rule) ([]finding, error) {
 			continue
 		}
 		f := add("cloudflare-dns:"+r.ZoneID, finding{subjectID: r.ZoneID, subjectName: r.Zone})
-		if r.State == store.CloudflarePublished || f.verdict != fine {
+		// A fleet route's record taken out, or held, is the record keeper's (ADR 0120).
+		if r.State == store.CloudflarePublished || r.State == store.CloudflareWithdrawn || f.verdict != fine {
 			continue
 		}
 		f.verdict = holds
@@ -201,7 +202,36 @@ func (s *signals) unpublished(ctx context.Context, r rule) ([]finding, error) {
 	for _, thing := range order {
 		out = append(out, *byThing[thing])
 	}
-	return append(out, replaced...), nil
+	return append(append(out, replaced...), s.fleetRecords(ctx)...), nil
+}
+
+// fleetRecords are the fleet domains whose records the record keeper couldn't
+// change, in the provider's words, each its own, so one doesn't hide another (ADR
+// 0120).
+func (s *signals) fleetRecords(ctx context.Context) []finding {
+	if s.e.FleetRecords == nil {
+		return nil
+	}
+	var out []finding
+	for _, t := range s.e.FleetRecords(ctx) {
+		f := finding{thing: "fleet-records:" + t.Domain, subjectID: t.Domain, subjectName: t.Domain, path: "/domains", verdict: fine}
+		if t.Problem != "" {
+			f.verdict, f.since = holds, t.Since
+			f.title = "Dockwell can't keep " + t.Domain + "'s DNS records"
+			f.detail = sentenceOf(t.Problem) + " Its records stay as they are, so a server that stops serving it stays in them. Check " + cmp.Or(t.Provider, "its DNS provider") + " under Integrations."
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// sentenceOf ends what a provider said with a full stop.
+func sentenceOf(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasSuffix(s, ".") {
+		return s
+	}
+	return s + "."
 }
 
 // didTo is what Dockwell did to a tunnel's rule, in a word.

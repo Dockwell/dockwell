@@ -9,12 +9,14 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -405,8 +407,12 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	proxy := &caddy.Container{Client: client, Dir: dir.Ingress(), Mirror: stdio.Getenv(envIngressImage)}
 	signIns := &signin.Keep{Dir: filepath.Join(dir.Agent(), "signin-keys")}
 	go serveSignIn(ctx, logger, dir, signIns)
+	// The private network starts below; until it does, no container is on it, and
+	// no fleet route lists a replica on another server.
+	var meshOf atomic.Pointer[mesh.Manager]
 	routes := &ingress.Manager{
-		Client: client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
+		PathsReady: func() bool { return meshOf.Load().IngressReady() },
+		Client:     client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
 		Proxy: &caddy.Caddy{
 			Dir: dir.Ingress(), Runtime: proxy,
 			ACMEDirectory: stdio.Getenv(envACMEDirectory), ACMERoots: stdio.Getenv(envACMERoots),
@@ -433,7 +439,8 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	go archive.KeepPruned(ctx)
 	go routes.KeepReconciled(ctx, ingressEvery)
 	go routes.Watch(ctx)
-	monitor := &health.Monitor{Client: client, Logger: logger, ManagedPause: runtime.HasSavedPause}
+	go routes.RunFleet(ctx)
+	monitor := &health.Monitor{Client: client, Logger: logger, ManagedPause: runtime.HasSavedPause, Mesh: func() netip.Prefix { return meshOf.Load().Block() }}
 	go monitor.Run(ctx)
 	// Each sample carries what running containers use, read from their cgroups (#797):
 	// Dockwell's health monitor lists managed services, and DiscoverDockerCgroups adds
@@ -546,7 +553,8 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// which goes back at once.
 	var privateMesh *mesh.Manager
 	if !isSet(stdio.Getenv(envTest)) || stdio.Getenv("DOCKWELL_TEST_MESH") == "1" {
-		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest))}
+		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest)), IngressCgroup: proxy.Cgroup, IngressLoaded: routes.KickFleet}
+		meshOf.Store(privateMesh)
 	}
 	units.AfterFirewall = func(ctx context.Context) error {
 		if privateMesh == nil {
@@ -569,7 +577,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 			&fail2ban.Driver{Backend: jailed}, &host.Driver{Backend: updates.Host{Installer: installs}, Units: units, Panels: panels.Stopper{Docker: client, WithRunIntent: runtime.WithRunIntent, BeforeProxy: proxy.Pull, Check: panelReader(stdio, client).Check}, Upgrader: upgrades}),
 		Updates:        packages,
 		UpgradesItself: true,
-		Collector:      collector, Domains: routes, Public: routes, Certificates: routes, Logs: &logs.Reader{Client: client, Archive: archive, Logger: logger, Journal: units}, Docker: client, Probes: probes, Tunnels: tunnelFinder(stdio, logger), Health: monitor,
+		Collector:      collector, Domains: routes, Public: routes, Certificates: routes, Fleet: routes, Logs: &logs.Reader{Client: client, Archive: archive, Logger: logger, Journal: units}, Docker: client, Probes: probes, Tunnels: tunnelFinder(stdio, logger), Health: monitor,
 		RunControl: runtime,
 		Backups:    backup.Calls{Runner: backups}, Databases: database.Reader{Client: client}, Builds: builder, Tasks: tasks, Tools: tools, Access: firewalls,
 		Jails: jailed.Stored, Fail2banProtected: jailed.Control, SSHSessions: sessions, DockerIngressImage: proxy.Reference(), DockerVolumeKept: kept.Has,

@@ -26,6 +26,7 @@ type recordingSignIns struct {
 
 func (*recordingSignIns) Put(string, string, string, *resourcev1.RouteSignIn) error { return nil }
 func (*recordingSignIns) Drop(string)                                               {}
+func (*recordingSignIns) PutKey(string, []byte) error                               { return nil }
 func (*recordingSignIns) Get(string) *resourcev1.RouteSignIn                        { return nil }
 func (*recordingSignIns) PutSetup(string, string, string, *resourcev1.RouteSetup) error {
 	return nil

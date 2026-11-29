@@ -345,6 +345,10 @@ func TestAPathNothingCoversIsA404OverHTTPSOnRealCaddy(t *testing.T) {
 	if res.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "no site at this address") {
 		t.Errorf("the root of a domain with /api alone answers %d, %q, want a 404", res.StatusCode, body)
 	}
+	// It says it's the proxy's own, which the fleet's domain check reads (N10).
+	if res.Header.Get(ingress.NoSiteHeader) == "" {
+		t.Errorf("the proxy's own 404 doesn't say so: %v", res.Header)
+	}
 	// It isn't one of the routes, and comes back as it was each time they change.
 	routes, err := c.Routes(t.Context())
 	if err != nil {

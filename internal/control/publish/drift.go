@@ -38,7 +38,7 @@ const (
 )
 
 // Actions are the actions this package writes on Activity.
-var Actions = []string{ActionWrite, ActionGone, ActionReplaced, ActionKept}
+var Actions = []string{ActionWrite, ActionGone, ActionReplaced, ActionKept, ActionWithdrawn, ActionRestored}
 
 // told is what an event of this package keeps: never a token, nor a record's
 // content.
@@ -296,7 +296,9 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 	}
 	byZone := map[string][]store.CloudflareRecord{}
 	for i := range records {
-		if records[i].Type != store.CloudflarePendingType {
+		// What fleet ingress took out for an unhealthy server is its to put back
+		// (ADR 0120), not drift.
+		if records[i].Type != store.CloudflarePendingType && records[i].State != store.CloudflareWithdrawn {
 			byZone[records[i].ZoneID] = append(byZone[records[i].ZoneID], records[i])
 		}
 	}

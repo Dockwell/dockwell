@@ -119,7 +119,8 @@ type Runner struct {
 	CleanupWait time.Duration
 	// Disk stands in for the disk that holds backups, for a test.
 	Disk func() disk
-	// HTTP reaches a destination; http.DefaultClient unless set.
+	// HTTP reaches a destination; a client through netguard's guard unless set,
+	// as a test's.
 	HTTP *http.Client
 	// Work is what a key takes for what this seals, for a test: a key takes over a
 	// second under the race detector. Zero, as an agent has it, means seal.Iterations.

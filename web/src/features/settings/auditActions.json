@@ -48,6 +48,8 @@
   "cloudflare.gone",
   "cloudflare.kept",
   "cloudflare.replaced",
+  "cloudflare.restored",
+  "cloudflare.withdrawn",
   "cloudflare.write",
   "control_backup.confirm_passphrase",
   "control_backup.destination",

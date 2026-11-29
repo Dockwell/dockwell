@@ -457,3 +457,19 @@ func TestLogsSayWhereACertificateStands(t *testing.T) {
 		t.Errorf("after a roll, %+v", st)
 	}
 }
+
+func TestTheProxysCgroupIsReadFromProc(t *testing.T) {
+	proc := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(proc, "42"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proc, "42", "cgroup"), []byte("0::/system.slice/docker-abc.scope\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := cgroupOf(proc, 42); got != "/system.slice/docker-abc.scope" {
+		t.Errorf("cgroup %q", got)
+	}
+	if got := cgroupOf(proc, 43); got != "" {
+		t.Errorf("a process that isn't there has cgroup %q", got)
+	}
+}

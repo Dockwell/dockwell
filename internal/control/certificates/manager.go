@@ -198,7 +198,8 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 				return err
 			}
 			rt, ok := spec.(*resourcev1.Route)
-			if !ok || rt.GetTls() == ingress.TLSOff || cmp.Or(rt.GetProof(), autos[r.Scope+"/"+r.Name]) != route.ProofDNS {
+			// A fleet route is proven by DNS, by the control plane alone (ADR 0120).
+			if !ok || rt.GetTls() == ingress.TLSOff || rt.GetFleet() == nil && cmp.Or(rt.GetProof(), autos[r.Scope+"/"+r.Name]) != route.ProofDNS {
 				continue
 			}
 			project, err := registrylogins.ProjectOf(ctx, tx, r.Scope)
@@ -214,9 +215,14 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 				return err
 			}
 			for _, server := range placed {
-				if _, ok := live[server]; ok {
-					m.place(out, shared, providers, rt.GetDomain(), project, server, panels, published)
+				if _, ok := live[server]; !ok {
+					continue
 				}
+				if rt.GetFleet() != nil {
+					m.placeFleet(out, shared, providers, rt.GetDomain(), project, server, panels, published)
+					continue
+				}
+				m.place(out, shared, providers, rt.GetDomain(), project, server, panels, published)
 			}
 		}
 		return nil
@@ -362,6 +368,29 @@ func (m *Manager) place(out map[Holder]*want, shared []certificate.Shared, specs
 	w.Names = append(w.Names, domain)
 	w.Provider[domain] = provider
 	w.Servers = []string{server}
+	w.Serves[server] = append(w.Serves[server], domain)
+}
+
+// placeFleet puts a fleet route's domain on server under its own certificate,
+// issued once for every server that serves it, unless a shared one covers it there
+// (ADR 0120).
+func (m *Manager) placeFleet(out map[Holder]*want, shared []certificate.Shared, specs map[string]*resourcev1.DnsProvider, domain, project, server string, panels []string, published string) {
+	if _, ok := certificate.Serving(shared, domain, project, server, m.controlServer(), panels); ok {
+		m.place(out, shared, specs, domain, project, server, panels, published)
+		return
+	}
+	provider := certificate.ProvingProvider(specs, domain, project, published)
+	if provider == "" {
+		return
+	}
+	h := certificate.FleetHolder(domain)
+	w := out[h]
+	if w == nil {
+		w = &want{Holder: h, Name: domain, Names: []string{domain}, Provider: map[string]string{domain: provider}, Projects: map[string]bool{}, Serves: map[string][]string{}}
+		out[h] = w
+	}
+	w.Projects[project] = true
+	w.Servers = append(w.Servers, server)
 	w.Serves[server] = append(w.Serves[server], domain)
 }
 

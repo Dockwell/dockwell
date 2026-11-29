@@ -183,10 +183,12 @@ DomainService.CheckDnsProvider                       plan         admin      adm
 DomainService.CheckDomain                            plan         developer  developer  named
 DomainService.CheckSigninProvider                    read         admin      admin      install  session
 DomainService.DownloadCertificate                    read         viewer     viewer     project
+DomainService.GetTrafficPath                         read         viewer     viewer     project
 DomainService.ListCertificates                       read         viewer     viewer     named
 DomainService.ListDnsProviders                       read         viewer     viewer     named
 DomainService.ListDomains                            read         viewer     viewer     project
 DomainService.ListSigninProviders                    read         viewer     viewer     named
+DomainService.PlanFleetDomain                        plan         developer  developer  project
 DomainService.RenewCertificate                       apply        developer  admin      project
 DomainService.SetCustomCertificate                   plan         admin      admin      project
 DomainService.SyncDnsProvider                        read         admin      admin      install

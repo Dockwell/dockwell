@@ -448,3 +448,34 @@ func (h *Handler) Volumes(ref resource.Ref, servers []string) (paths []string, k
 	}
 	return nil, reported, reported
 }
+
+// MeshAddress is one container's address on the private network.
+type MeshAddress struct {
+	Address, Container string
+}
+
+// Reported says whether a server's agent has sent its health since the control
+// plane started: a scan of what runs there, which comes once its monitor has
+// read Docker, after it connects.
+func (h *Handler) Reported(server string) bool {
+	report, _ := h.reports.Health(server)
+	return !report.ScannedAt.IsZero()
+}
+
+// MeshAddresses are a service's replicas' addresses on the private network on one
+// server, as its agent last said, for those that are healthy or run with no check:
+// what other servers' ingress send to (ADR 0120). Empty off the private network,
+// for a replica that isn't serving, or with no fresh report.
+func (h *Handler) MeshAddresses(ref resource.Ref, server string) []MeshAddress {
+	s := h.onServer(server, "", docker.Project(ref.Scope), ref.Name)
+	var out []MeshAddress
+	for _, i := range s.GetInstances() {
+		st := i.GetState()
+		if i.GetMeshAddress() == "" || st != dockwellv1.HealthState_HEALTH_STATE_HEALTHY && st != dockwellv1.HealthState_HEALTH_STATE_NO_CHECK {
+			continue
+		}
+		out = append(out, MeshAddress{Address: i.GetMeshAddress(), Container: i.GetContainerId()})
+	}
+	slices.SortFunc(out, func(a, b MeshAddress) int { return strings.Compare(a.Address, b.Address) })
+	return out
+}

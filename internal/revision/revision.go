@@ -165,6 +165,9 @@ type Engine struct {
 	// drainsRead is what each change drains, by its ID, read once (ADR 0118).
 	drainsRead    map[string][]string
 	replicaHealth ReplicaHealth
+	// replicaDrain takes a replica out of every ingress before a step stops it
+	// (SetReplicaDrain, ADR 0120), under pmu.
+	replicaDrain ReplicaDrain
 	// gateWait is how long the gate waits to hear a replica healthy (DefaultGateWait
 	// when zero); tests set it shorter.
 	gateWait time.Duration
@@ -3729,7 +3732,12 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 						keys = e.keysWith(ctx, items)
 					}
 					proof := rt.GetProof()
-					if proof == "" {
+					switch {
+					case proof == "" && rt.GetFleet() != nil:
+						// Every server serves it, so none can prove it alone: the control
+						// plane does, by DNS (ADR 0120).
+						proof, s.Proof = "dns", "dns"
+					case proof == "":
 						var note *Note
 						proof, note = e.autoProof(ctx, keys, rt, s.Ref, s.Domain)
 						s.Proof = proof
@@ -3831,6 +3839,12 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		}
 		for _, it := range withSteps {
 			steps := provided[it.ref]
+			// A fleet route runs on several servers, and its steps at Cloudflare are
+			// taken once: on the last of them, so the others serve the route by the
+			// time its records are written (ADR 0120).
+			if one := publishingServer(it); one != "" && one != server {
+				continue
+			}
 			for j := range steps {
 				st := &steps[j]
 				p := st.Provider
@@ -5657,6 +5671,14 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			case err != nil:
 				return stopped(err, true)
 			}
+		}
+		// A replica a step stops is drained from every ingress first, and put back as
+		// the step ends; a rollback's too, for less long (ADR 0120).
+		if drain := e.drainFor(it, q.step); drain != nil {
+			mu.Unlock()
+			release := drain(ctx, it.ref, q.server, IsRollback(c))
+			mu.Lock()
+			defer release()
 		}
 		// A reboot's step finishing on the server's new boot keeps when it started,
 		// so its time is the reboot's, from the call until the server was back. So does

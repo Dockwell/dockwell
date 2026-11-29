@@ -125,7 +125,7 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					servers = []string{server}
 				}
 				for _, s := range servers {
-					if slices.Contains(t.servers, s) {
+					if slices.Contains(t.servers, s) || use.Anywhere {
 						continue
 					}
 					name, err := serverName(s)

@@ -176,6 +176,10 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 		return "", err
 	}
 	want := asRecord(s.Record)
+	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
+	if fleet && s.Action == resource.ProviderCreateRecord {
+		return "", p.holdRecord(ctx, changeID, route, s, t)
+	}
 	there, err := t.cf.RecordsAt(ctx, t.zone, want.Name)
 	if err != nil {
 		return "", fmt.Errorf("can't read what Cloudflare holds at %s: %w", want.Name, err)
@@ -282,8 +286,14 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 		if err != nil {
 			return err
 		}
+		// A fleet route has a record of each server at the name, so only one of the
+		// same server's address stands for this one (ADR 0120).
 		for i := range was {
-			if was[i].ID != got.ID && strings.EqualFold(was[i].Name, got.Name) && (was[i].Type == got.Type || !atNow[was[i].ID]) {
+			same := was[i].Type == got.Type || !atNow[was[i].ID]
+			if fleet {
+				same = was[i].Type == got.Type && was[i].Content == got.Content
+			}
+			if was[i].ID != got.ID && strings.EqualFold(was[i].Name, got.Name) && same {
 				if err := carry(was[i], false); err != nil {
 					return err
 				}
@@ -292,6 +302,7 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
 			ID: got.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: got.Name, Type: got.Type, Content: got.Content,
 			Proxied: got.Proxied, TTL: got.TTL, Comment: got.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced, CreatedAt: p.now(),
+			Fleet: fleet, ServerID: s.Record.Server,
 		})
 	})
 }
@@ -299,10 +310,6 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 // deleteRecord removes a record Dockwell wrote, only while it reads as written: one
 // changed in Cloudflare since stays, and is let go.
 func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (string, error) {
-	t, err := p.zoneOf(ctx, s)
-	if err != nil {
-		return "", err
-	}
 	forget := func() error {
 		return p.DB.Update(ctx, func(tx *store.Tx) error {
 			if err := p.keepBackup(ctx, tx, s.Record.ID); err != nil {
@@ -310,6 +317,22 @@ func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (
 			}
 			return tx.DeleteCloudflareRecord(ctx, s.Record.ID)
 		})
+	}
+	// A fleet route's record held back or taken out isn't at Cloudflare (ADR 0120).
+	var held bool
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
+		held = err == nil && row.State == store.CloudflareWithdrawn
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	if held {
+		return "", forget()
+	}
+	t, err := p.zoneOf(ctx, s)
+	if err != nil {
+		return "", err
 	}
 	there, err := t.cf.RecordByID(ctx, t.zone, s.Record.ID)
 	var api *dnsproviders.APIError

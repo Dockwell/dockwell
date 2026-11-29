@@ -388,14 +388,82 @@ type upstream struct {
 }
 
 type loadBalancing struct {
-	TryDuration string `json:"try_duration,omitempty"`
-	TryInterval string `json:"try_interval,omitempty"`
+	// SelectionPolicy, Retries and RetryMatch are a fleet route's (ADR 0120): how a
+	// replica is picked, and one more try on another for a request that's safe to
+	// send twice.
+	SelectionPolicy *selectionPolicy `json:"selection_policy,omitempty"`
+	Retries         int              `json:"retries,omitempty"`
+	TryDuration     string           `json:"try_duration,omitempty"`
+	TryInterval     string           `json:"try_interval,omitempty"`
+	RetryMatch      []methodMatch    `json:"retry_match,omitempty"`
+}
+
+// selectionPolicy is how Caddy picks an upstream: least_conn, or cookie, which
+// sends a visitor back to the one that served them, falling back to least_conn.
+type selectionPolicy struct {
+	Policy   string           `json:"policy"`
+	Name     string           `json:"name,omitempty"`
+	Fallback *selectionPolicy `json:"fallback,omitempty"`
+}
+
+// methodMatch matches a request by its method.
+type methodMatch struct {
+	Method []string `json:"method"`
+}
+
+// healthChecks are a fleet route's: an upstream that fails a request is passed over
+// for a while, between the agent's own probes (ADR 0120).
+type healthChecks struct {
+	Passive *passiveHealth `json:"passive,omitempty"`
+}
+
+type passiveHealth struct {
+	FailDuration    string `json:"fail_duration"`
+	MaxFails        int    `json:"max_fails"`
+	UnhealthyStatus []int  `json:"unhealthy_status,omitempty"`
+}
+
+// fleetPassive is a fleet route's passive check: an upstream that fails three
+// requests within countFor, by a transport error or a gateway's answer (502, 503 or
+// 504), is passed over for the rest of it. An app's own 500s are the app's, and
+// count for nothing. The agent reads the counts and passes a failing upstream over
+// for longer, growing while it fails, and turns this off for a route whose every
+// upstream is failing, so it never leaves a route nothing (ADR 0120).
+func fleetPassive() *healthChecks {
+	return &healthChecks{Passive: &passiveHealth{FailDuration: countFor, MaxFails: failsOut, UnhealthyStatus: []int{502, 503, 504}}}
+}
+
+// A fleet route's balancing (ADR 0120).
+const (
+	// stickyCookie names the cookie a sticky route sends a visitor back by.
+	stickyCookie = "dockwell_replica"
+	// countFor is how long Caddy counts an upstream's failure, and failsOut how many
+	// in that time pass it over; the agent looks more often than that.
+	countFor = "3s"
+	failsOut = 3
+	// fleetDial bounds a fleet route's dial, under tryDuration, so a replica that
+	// doesn't answer leaves time for another (ADR 0120).
+	fleetDial = "1s"
+)
+
+// retried are the methods a fleet route sends once more, to another replica, when
+// one fails: those safe to send twice, which carry no body to send again.
+var retried = []string{http.MethodGet, http.MethodHead, http.MethodOptions}
+
+// balancing is a fleet route's load balancing.
+func balancing(b *ingress.Balance) *loadBalancing {
+	policy := &selectionPolicy{Policy: "least_conn"}
+	if b.Sticky {
+		policy = &selectionPolicy{Policy: "cookie", Name: stickyCookie, Fallback: &selectionPolicy{Policy: "least_conn"}}
+	}
+	return &loadBalancing{SelectionPolicy: policy, Retries: 1, TryDuration: tryDuration, TryInterval: tryInterval, RetryMatch: []methodMatch{{Method: retried}}}
 }
 
 type transport struct {
-	Protocol  string     `json:"protocol"`
-	Versions  []string   `json:"versions,omitempty"`
-	KeepAlive *keepAlive `json:"keep_alive,omitempty"`
+	Protocol    string     `json:"protocol"`
+	Versions    []string   `json:"versions,omitempty"`
+	KeepAlive   *keepAlive `json:"keep_alive,omitempty"`
+	DialTimeout string     `json:"dial_timeout,omitempty"`
 }
 
 // keepAlive is how long Caddy keeps a connection to an upstream it isn't using.
@@ -414,6 +482,14 @@ func upstreamTransport() *transport {
 	return &transport{Protocol: "http", KeepAlive: &keepAlive{IdleConnTimeout: upstreamIdle}}
 }
 
+// fleetTransport is how a fleet route reaches its replicas: as any route, with a
+// dial bounded so one that doesn't answer leaves time to try another.
+func fleetTransport() *transport {
+	t := upstreamTransport()
+	t.DialTimeout = fleetDial
+	return t
+}
+
 type handler struct {
 	Handler          string         `json:"handler"`
 	StatusCode       int            `json:"status_code,omitempty"`
@@ -422,6 +498,7 @@ type handler struct {
 	FlushInterval    int            `json:"flush_interval,omitempty"`
 	StreamCloseDelay string         `json:"stream_close_delay,omitempty"`
 	LoadBalancing    *loadBalancing `json:"load_balancing,omitempty"`
+	HealthChecks     *healthChecks  `json:"health_checks,omitempty"`
 	Transport        *transport     `json:"transport,omitempty"`
 	Headers          *headers       `json:"headers,omitempty"`
 	// StripPathPrefix is a rewrite's, as a path route's redirect strips its own path
@@ -743,15 +820,22 @@ func routeJSON(r ingress.Route) route {
 		handle = append(handle, redirectHandler(r.Redirect))
 		return route{ID: r.ID, Match: []matcher{m}, Terminal: true, Handle: handle}
 	}
-	ups := make([]upstream, len(r.Upstreams))
-	for i, u := range r.Upstreams {
-		ups[i] = upstream{Dial: u}
+	ups := make([]upstream, 0, len(r.Upstreams)+len(r.Remote))
+	for _, u := range append(slices.Clone(r.Upstreams), r.Remote...) {
+		ups = append(ups, upstream{Dial: u})
 	}
 	h := handler{
 		Handler: "reverse_proxy", Upstreams: ups, FlushInterval: -1, StreamCloseDelay: streamClose,
 		LoadBalancing: &loadBalancing{TryDuration: tryDuration, TryInterval: tryInterval},
 		Transport:     upstreamTransport(),
 		Headers:       ownName(clientAddress(), r.Domain),
+	}
+	if r.Balance != nil {
+		h.LoadBalancing = balancing(r.Balance)
+		if !r.Balance.NoPassive {
+			h.HealthChecks = fleetPassive()
+		}
+		h.Transport = fleetTransport()
 	}
 	var handle []handler
 	if believes(r) {
@@ -1768,7 +1852,8 @@ const maxUpstreamFile = 1 << 10
 // it speaks. Caddy needs to be there for none of this, and starts with what the file
 // says (ADR 0027). A route with several upstreams dials them as they are.
 func (c *Caddy) throughFile(r ingress.Route) (ingress.Route, error) {
-	if len(r.Upstreams) != 1 {
+	// A fleet route balances across what it dials, as they are (ADR 0120).
+	if len(r.Upstreams) != 1 || r.Balance != nil {
 		return r, nil
 	}
 	name := filepath.Join(upstreamsDir, r.ID)
@@ -1845,7 +1930,7 @@ var (
 	knownRouteKeys   = []string{"@id", "match", "handle", "terminal"}
 	knownMatchKeys   = []string{"host", "path", "protocol", "remote_ip"}
 	knownVariantKeys = []string{"host", "path_regexp", "protocol", "remote_ip"}
-	knownHandlerKeys = []string{"handler", "upstreams", "flush_interval", "stream_close_delay", "load_balancing", "headers", "transport", "status_code"}
+	knownHandlerKeys = []string{"handler", "upstreams", "flush_interval", "stream_close_delay", "load_balancing", "health_checks", "headers", "transport", "status_code"}
 )
 
 // servesARoute reports the ID of one of Dockwell's routes, rather than another's, or
@@ -1901,6 +1986,8 @@ func readRoute(raw json.RawMessage) (ingress.Route, bool) {
 	for _, u := range proxy.Upstreams {
 		out.Upstreams = append(out.Upstreams, u.Dial)
 	}
+	balanced, balanceOK := readBalance(proxy)
+	out.Balance = balanced
 	// What comes before the last step: what a route believes and whom it keeps out,
 	// and for a redirect that strips a path route's own path, the rewrite that does it.
 	steps := r.Handle[:len(r.Handle)-1]
@@ -1949,8 +2036,28 @@ func readRoute(raw json.RawMessage) (ingress.Route, bool) {
 		// edit (ADR 0070).
 		headersOurs = stripsOK && onlyLocation(raw, out.Redirect.Temporary) && len(out.Allow) == 0 && len(out.Users) == 0 && out.SignIn == ""
 	}
-	out.Edited = out.Edited || !onlyKnownKeys(raw) || !headersOurs || !beliefAndReachAreOurs(raw, r, out) || !transportIsOurs(raw)
+	out.Edited = out.Edited || !onlyKnownKeys(raw) || !headersOurs || !beliefAndReachAreOurs(raw, r, out) || !transportIsOurs(raw) || !balanceOK
 	return out, true
+}
+
+// readBalance reads a fleet route's balancing, or nil for a route that doesn't
+// balance. ok is false for a shape Dockwell doesn't write, a hand edit.
+func readBalance(h handler) (*ingress.Balance, bool) {
+	lb := h.LoadBalancing
+	if lb == nil || lb.SelectionPolicy == nil {
+		plain := lb == nil || lb.Retries == 0 && len(lb.RetryMatch) == 0
+		return nil, plain && h.HealthChecks == nil
+	}
+	b := &ingress.Balance{Sticky: lb.SelectionPolicy.Policy == "cookie", NoPassive: h.HealthChecks == nil}
+	want, err1 := json.Marshal(balancing(b))
+	have, err2 := json.Marshal(lb)
+	ok := err1 == nil && err2 == nil && sameJSON(want, have)
+	if h.HealthChecks != nil {
+		wantHealth, err3 := json.Marshal(fleetPassive())
+		haveHealth, err4 := json.Marshal(h.HealthChecks)
+		ok = ok && err3 == nil && err4 == nil && sameJSON(wantHealth, haveHealth)
+	}
+	return b, ok
 }
 
 // beliefAndReachAreOurs reports a route whose steps and whose reach are what
@@ -2085,7 +2192,8 @@ func transportIsOurs(raw json.RawMessage) bool {
 		return true
 	}
 	ours, err := json.Marshal(upstreamTransport())
-	return err == nil && sameJSON(transport, ours)
+	fleet, err2 := json.Marshal(fleetTransport())
+	return err == nil && err2 == nil && (sameJSON(transport, ours) || sameJSON(transport, fleet))
 }
 
 func onlyKnownKeys(raw json.RawMessage) bool {
@@ -2517,7 +2625,7 @@ func withDerived(plain, secure []json.RawMessage) ([]json.RawMessage, error) {
 var noSite = []map[string]any{{
 	"handler": "static_response", "status_code": http.StatusNotFound,
 	"body":    "There's no site at this address.\n",
-	"headers": map[string][]string{"Content-Type": {"text/plain; charset=utf-8"}, "Cache-Control": {"no-store"}},
+	"headers": map[string][]string{"Content-Type": {"text/plain; charset=utf-8"}, "Cache-Control": {"no-store"}, ingress.NoSiteHeader: {"1"}},
 }}
 
 // asSentFine is every request target a domain with a private route takes, as the
@@ -3263,4 +3371,28 @@ func (c *Caddy) issued(domain string) (time.Time, bool) { //nolint:unparam // ex
 		}
 	}
 	return best, best.After(time.Now())
+}
+
+// upstreamsPath is where Caddy says how each upstream stands.
+const upstreamsPath = "/reverse_proxy/upstreams"
+
+// UpstreamFails says how many requests each upstream failed in the last countFor,
+// as Caddy counts them for a fleet route's passive check (ADR 0120).
+func (c *Caddy) UpstreamFails(ctx context.Context) (map[string]int, error) {
+	b, _, err := c.call(ctx, http.MethodGet, upstreamsPath, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var list []struct {
+		Address string `json:"address"`
+		Fails   int    `json:"fails"`
+	}
+	if err := json.Unmarshal(b, &list); err != nil {
+		return nil, fmt.Errorf("can't read how Caddy's upstreams stand: %w", err)
+	}
+	out := make(map[string]int, len(list))
+	for _, u := range list {
+		out[u.Address] = u.Fails
+	}
+	return out, nil
 }

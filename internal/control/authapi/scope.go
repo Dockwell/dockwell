@@ -128,6 +128,8 @@ var domainFields = map[string]bool{
 	dockwellv1connect.DomainServiceRenewCertificateProcedure:     true,
 	dockwellv1connect.DomainServiceSetCustomCertificateProcedure: true,
 	dockwellv1connect.DomainServiceDownloadCertificateProcedure:  true,
+	dockwellv1connect.DomainServicePlanFleetDomainProcedure:      true,
+	dockwellv1connect.DomainServiceGetTrafficPathProcedure:       true,
 }
 
 // aboutTheRequest are what a response holds about the one thing its request
@@ -167,6 +169,10 @@ var requestBound = map[string]bool{
 	// A service's placement lists the servers it could run on, for the service the
 	// request named; servers are named on the install, by name and state (ADR 0118).
 	dockwellv1connect.ServiceServiceGetServicePlacementProcedure: true,
+	// A fleet domain's traffic path is the domain the request named: its records, the
+	// servers that serve it and its service's replicas, servers by name and state
+	// (ADR 0120).
+	dockwellv1connect.DomainServiceGetTrafficPathProcedure: true,
 	// An install's database's backups are the install's, taken for its link, though
 	// they're kept on a server another project may run (ADR 0084).
 	dockwellv1connect.CatalogServiceBackUpCatalogNeedProcedure:      true,

@@ -26,6 +26,17 @@ type keptSignIns struct {
 	kept   map[string]*resourcev1.RouteSignIn
 	at     map[string]string
 	setups map[string]*resourcev1.RouteSetup
+	keys   map[string][]byte
+}
+
+func (k *keptSignIns) PutKey(id string, key []byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.keys == nil {
+		k.keys = map[string][]byte{}
+	}
+	k.keys[id] = append([]byte(nil), key...)
+	return nil
 }
 
 func (k *keptSignIns) PutSetup(id, _, _ string, s *resourcev1.RouteSetup) error {

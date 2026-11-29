@@ -1,0 +1,1076 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package fleetingress
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// The keeper's timings (ADR 0120).
+const (
+	// Every is how often the keeper reads the fleet again, beside what wakes it.
+	Every = 2 * time.Second
+	// DrainFor is the most a replica that leaves is waited on, on every ingress, for
+	// what's on its way there to finish.
+	DrainFor = 30 * time.Second
+	// goneFor is how long a container that left is kept out, for a report that
+	// still says it.
+	goneFor = 2 * time.Minute
+)
+
+// Balancer is a server's agent, as fleet routes go to it.
+type Balancer interface {
+	BalancesFleet() bool
+	PutFleet(ctx context.Context, call *agentv1.PutFleetCall) (uint64, error)
+	FleetStatus(ctx context.Context) (*agentv1.FleetStatusResult, error)
+}
+
+// Agents are the servers whose agents are connected now.
+type Agents interface {
+	Connected() []string
+	Balancer(server string) (Balancer, bool)
+}
+
+// Health says how a service's replicas are, as their agents last said.
+type Health interface {
+	Addresses(ref resource.Ref, server string) []Address
+	Replica(ref resource.Ref, server string) dockwellv1.HealthState
+}
+
+// Mesh is the private network, as fleet ingress reads it and opens paths through it.
+type Mesh interface {
+	Members() map[string]Member
+	SetIngress(fn func(server string) []*agentv1.MeshIngress)
+	Wake()
+}
+
+// Decoder opens a stored spec.
+type Decoder interface {
+	Decode(ctx context.Context, tx *store.Tx, at store.SpecAt, stored []byte) (proto.Message, error)
+}
+
+// Keeper keeps every ingress server's fleet routes current (ADR 0120).
+type Keeper struct {
+	DB      *store.DB
+	Decoder Decoder
+	Agents  Agents
+	Health  Health
+	// Mesh is the private network; nil is none, so each server reaches its own
+	// replicas alone.
+	Mesh Mesh
+	// Servers are the fleet's servers as the hub has them.
+	Servers func() []*dockwellv1.Server
+	// Routes reads the fleet routes; nil reads them from DB with Decoder.
+	Routes func(ctx context.Context) ([]Route, error)
+	Logger *slog.Logger
+	Now    func() time.Time
+	// LingerFile keeps the paths that linger across a control-plane restart, so
+	// what was on its way to a replica that left just before still ends. Empty
+	// keeps them in memory alone.
+	LingerFile string
+	// PlanFile keeps the last plan across a control-plane restart, which the
+	// keeper holds to as it starts, until every server of it has been heard from
+	// (N13). Empty keeps it in memory alone, and a start holds nothing.
+	PlanFile string
+	// FirstRead bounds how long a drain just after the control plane starts tries
+	// to read the fleet. Zero is the drain's own bound.
+	FirstRead time.Duration
+	// DrainBound and RollbackBound stand in for DrainFor and RollbackDrainFor in
+	// tests. Zero is those.
+	DrainBound, RollbackBound time.Duration
+
+	// mu guards what follows. Nothing outside the keeper is called while it's
+	// held, the mesh, agents, health and the disk included: they may ask the
+	// keeper under their own locks (N25).
+	mu       sync.Mutex
+	plan     Plan
+	routes   []Route
+	sent     map[string]*agentv1.PutFleetCall
+	draining map[Replica]int
+	gone     map[string]time.Time // container ID → when it left
+	// read says the keeper has read the fleet since it started.
+	read bool
+	// lingering are paths no list needs now, kept open until when, so what was on
+	// its way to a replica that left the lists ends rather than being dropped.
+	lingering map[string]lingered
+	// held is the plan as the control plane last ran, held to from startedAt while
+	// a server of it hasn't been heard from, and heard when each first was.
+	held      Plan
+	startedAt time.Time
+	heard     map[string]time.Time
+	holding   bool
+	saved     Plan
+	wake      chan struct{}
+	once      sync.Once
+	// working holds a place while a refresh runs, so refreshes never overlap.
+	working sync.Mutex
+}
+
+func (k *Keeper) now() time.Time {
+	if k.Now != nil {
+		return k.Now()
+	}
+	return time.Now()
+}
+
+func (k *Keeper) logger() *slog.Logger {
+	if k.Logger != nil {
+		return k.Logger
+	}
+	return slog.Default()
+}
+
+func (k *Keeper) init() {
+	k.once.Do(func() {
+		k.wake = make(chan struct{}, 1)
+		k.sent, k.draining, k.gone = map[string]*agentv1.PutFleetCall{}, map[Replica]int{}, map[string]time.Time{}
+		k.lingering = k.loadLingering()
+		k.held, k.startedAt, k.heard = k.loadPlan(), k.now(), map[string]time.Time{}
+		k.holding = len(k.held.Calls)+len(k.held.Paths) > 0
+		// Until it reads the fleet, the private network gives each server the paths
+		// it had, so nothing closes as the control plane starts.
+		k.plan, k.saved = k.held, k.held
+		if k.Mesh != nil {
+			k.Mesh.SetIngress(k.paths)
+		}
+	})
+}
+
+// AgentsCanConnect starts the start hold's clock again, as agents can come back
+// only from now: what came before, recoveries and all, isn't theirs to wait.
+func (k *Keeper) AgentsCanConnect() {
+	k.init()
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.holding {
+		k.startedAt = k.now()
+	}
+}
+
+// Init readies the keeper before anything asks it for paths: as the control plane
+// starts, the private network asks before the keeper first reads the fleet.
+func (k *Keeper) Init() { k.init() }
+
+// Wake has the keeper read the fleet now, as a change applied.
+func (k *Keeper) Wake() {
+	k.init()
+	select {
+	case k.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run keeps the fleet's ingress current until ctx is done.
+func (k *Keeper) Run(ctx context.Context) {
+	k.init()
+	for {
+		if err := k.Refresh(ctx); err != nil && ctx.Err() == nil {
+			k.logger().WarnContext(ctx, "can't bring the fleet's ingress up to date; it tries again in 2 s", slog.String("error", err.Error()))
+		}
+		wait := Every
+		if k.idle() {
+			wait = IdleEvery
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		case <-k.wake:
+			timer.Stop()
+		}
+	}
+}
+
+// IdleEvery is how often the keeper reads the fleet while it has no fleet route,
+// nothing to give any server and nothing lingering: a change that makes a fleet
+// route wakes it at once.
+const IdleEvery = 30 * time.Second
+
+// idle says the keeper has nothing to keep: no fleet route as last read, and
+// nothing given, lingering, draining or held to.
+func (k *Keeper) idle() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	draining := false
+	for _, n := range k.draining {
+		draining = draining || n > 0
+	}
+	return k.read && len(k.routes) == 0 && len(k.plan.Calls) == 0 && len(k.plan.Paths) == 0 && len(k.lingering) == 0 && !draining && !k.holding
+}
+
+// paths are the private network's paths a server is an end of, for the mesh.
+func (k *Keeper) paths(server string) []*agentv1.MeshIngress {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.plan.Paths[server]
+}
+
+// lingered is a path kept open after its replica left the lists, on the servers
+// that are its ends.
+type lingered struct {
+	path    *agentv1.MeshIngress
+	servers []string
+	until   time.Time
+}
+
+// LingerFor is how long a path stays open once its replica leaves every list: as
+// long as a drain waits (ADR 0120).
+const LingerFor = DrainFor
+
+func pathKey(p *agentv1.MeshIngress) string {
+	return p.GetFrom() + ">" + p.GetTo() + ":" + strconv.FormatUint(uint64(p.GetPort()), 10)
+}
+
+// linger keeps each path the last plan had and this one doesn't open for
+// LingerFor, and drops one again once it's past that or this plan has it.
+//
+// It returns what LingerFile is to hold where what lingers changed, nil where it
+// didn't, for its caller to write once k.mu is let go (N30).
+func (k *Keeper) linger(plan Plan) (save []byte) {
+	now := k.now()
+	// k.mu: nothing outside the keeper is called while it's held, and nothing is
+	// written to disk.
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.lingering == nil {
+		k.lingering = map[string]lingered{}
+	}
+	before := maps.Clone(k.lingering)
+	defer func() {
+		if !maps.EqualFunc(before, k.lingering, func(a, b lingered) bool { return a.until.Equal(b.until) && slices.Equal(a.servers, b.servers) }) {
+			save = k.lingeringFile()
+		}
+	}()
+	has := map[string]bool{}
+	for _, list := range plan.Paths {
+		for _, p := range list {
+			has[pathKey(p)] = true
+		}
+	}
+	for server, list := range k.plan.Paths {
+		for _, p := range list {
+			key := pathKey(p)
+			if has[key] {
+				continue
+			}
+			l, ok := k.lingering[key]
+			if !ok {
+				l = lingered{path: p, until: now.Add(LingerFor)}
+			}
+			if !slices.Contains(l.servers, server) {
+				l.servers = append(l.servers, server)
+			}
+			k.lingering[key] = l
+		}
+	}
+	for key, l := range k.lingering {
+		if has[key] || now.After(l.until) {
+			delete(k.lingering, key)
+			continue
+		}
+		for _, server := range l.servers {
+			plan.Paths[server] = append(plan.Paths[server], l.path)
+		}
+	}
+	for s := range plan.Paths {
+		slices.SortFunc(plan.Paths[s], func(a, b *agentv1.MeshIngress) int { return strings.Compare(pathKey(a), pathKey(b)) })
+	}
+	return nil // the deferred look at what changed sets it
+}
+
+// The bounds of the hold at a start (N13).
+const (
+	// StartHold is the most the keeper holds to the plan it had before a start.
+	StartHold = 90 * time.Second
+	// startSettle is how long a server is heard from before what it says counts:
+	// its health and its mesh report come in their own time once it connects.
+	startSettle = 10 * time.Second
+)
+
+// hearer is a private network that says whether a server has reported to it since
+// the control plane started.
+type hearer interface {
+	Heard(server string) bool
+}
+
+// holdAtStart keeps, from a control-plane start until every server of the plan it
+// had has been heard from for startSettle, or StartHold, what the old plan gave
+// beside what this one does: a list drops no replica, and no path closes, as a
+// server not heard from yet would make it; what this plan adds goes out (N13).
+func (k *Keeper) holdAtStart(plan Plan) Plan {
+	k.mu.Lock()
+	holding, servers := k.holding, planServers(k.held)
+	k.mu.Unlock()
+	if !holding {
+		return plan
+	}
+	// Who's been heard from is asked before k.mu is taken: the mesh answers under
+	// its own lock, and asks the keeper for paths under it (N25).
+	h, _ := k.Mesh.(hearer)
+	r, _ := k.Health.(reporter)
+	var connected []string
+	if k.Agents != nil {
+		connected = k.Agents.Connected()
+	}
+	heardNow := map[string]bool{}
+	for _, server := range servers {
+		// Heard from: its agent connected, its health arrived, and it reported to
+		// the private network (N26).
+		heardNow[server] = slices.Contains(connected, server) && (h == nil || h.Heard(server)) && (r == nil || r.Reported(server))
+	}
+	// k.mu: nothing outside the keeper is called while it's held.
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	now := k.now()
+	all, settled := true, map[string]bool{}
+	for _, server := range servers {
+		if _, ok := k.heard[server]; heardNow[server] && !ok {
+			k.heard[server] = now
+		}
+		at, ok := k.heard[server]
+		settled[server] = ok && now.Sub(at) >= startSettle
+		all = all && settled[server]
+	}
+	if all || now.Sub(k.startedAt) >= StartHold {
+		k.holding = false
+		k.logger().Info("every server of the fleet's ingress was heard from since the control plane started, or the hold ran out; the lists follow the fleet as it is now",
+			slog.Duration("after", now.Sub(k.startedAt)))
+		return plan
+	}
+	return mergePlans(plan, k.held, settled)
+}
+
+// reporter is health that says whether a server's agent has sent its health since
+// the control plane started.
+type reporter interface {
+	Reported(server string) bool
+}
+
+// planServers are the servers a plan gives anything, sorted.
+func planServers(p Plan) []string {
+	var out []string
+	for s := range p.Calls {
+		out = append(out, s)
+	}
+	for s := range p.Paths {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// mergePlans is now's plan with what was's adds kept, of the servers not settled
+// yet: each route's replicas on them that was listed and now doesn't, as they
+// were, each route was had and now hasn't, and each path to a replica on them.
+// Where both say a replica, now's word goes. Of a settled server, now's word is
+// all: what it says of its replicas is fresh, and an address it no longer has may
+// be another container's by now (N19); a path to it that goes lingers.
+func mergePlans(now, was Plan, settled map[string]bool) Plan {
+	// Each replica's server, by its address, as either plan lists it: a path's
+	// replica end. One neither knows is held.
+	replicaAt := map[string]string{}
+	for _, p := range []Plan{was, now} {
+		for _, c := range p.Calls {
+			for _, r := range c.GetRoutes() {
+				for _, u := range r.GetUpstreams() {
+					replicaAt[hostOf(u.GetAddress())] = u.GetServerId()
+				}
+			}
+		}
+	}
+	keep := func(u *agentv1.FleetUpstream) bool { return !settled[u.GetServerId()] }
+	out := Plan{Calls: map[string]*agentv1.PutFleetCall{}, Paths: map[string][]*agentv1.MeshIngress{}}
+	for s, c := range now.Calls {
+		out.Calls[s] = proto.CloneOf(c)
+	}
+	for s, old := range was.Calls {
+		call := out.Calls[s]
+		if call == nil {
+			call = &agentv1.PutFleetCall{Region: old.GetRegion()}
+			out.Calls[s] = call
+		}
+		for _, oldRoute := range old.GetRoutes() {
+			i := slices.IndexFunc(call.GetRoutes(), func(r *agentv1.FleetRoute) bool {
+				return r.GetEnvironment() == oldRoute.GetEnvironment() && r.GetName() == oldRoute.GetName()
+			})
+			if i < 0 {
+				kept := proto.CloneOf(oldRoute)
+				kept.Upstreams = slices.DeleteFunc(kept.Upstreams, func(u *agentv1.FleetUpstream) bool { return !keep(u) })
+				call.Routes = append(call.Routes, kept)
+				continue
+			}
+			r := call.GetRoutes()[i]
+			for _, u := range oldRoute.GetUpstreams() {
+				if keep(u) && !slices.ContainsFunc(r.GetUpstreams(), func(v *agentv1.FleetUpstream) bool { return v.GetAddress() == u.GetAddress() }) {
+					r.Upstreams = append(r.Upstreams, proto.CloneOf(u))
+				}
+			}
+			slices.SortFunc(r.Upstreams, func(a, b *agentv1.FleetUpstream) int { return strings.Compare(a.GetAddress(), b.GetAddress()) })
+		}
+		slices.SortFunc(call.Routes, func(a, b *agentv1.FleetRoute) int {
+			return cmp.Or(strings.Compare(a.GetEnvironment(), b.GetEnvironment()), strings.Compare(a.GetName(), b.GetName()))
+		})
+	}
+	for s, list := range now.Paths {
+		out.Paths[s] = slices.Clone(list)
+	}
+	for s, list := range was.Paths {
+		for _, p := range list {
+			if to, known := replicaAt[p.GetTo()]; known && settled[to] {
+				continue
+			}
+			if !slices.ContainsFunc(out.Paths[s], func(q *agentv1.MeshIngress) bool { return pathKey(q) == pathKey(p) }) {
+				out.Paths[s] = append(out.Paths[s], p)
+			}
+		}
+		slices.SortFunc(out.Paths[s], func(a, b *agentv1.MeshIngress) int { return strings.Compare(pathKey(a), pathKey(b)) })
+	}
+	return out
+}
+
+// planFile is what PlanFile holds: each server's list, as protojson, and paths.
+type planFile struct {
+	Calls map[string]json.RawMessage `json:"calls"`
+	Paths map[string][]pathEntry     `json:"paths"`
+}
+
+type pathEntry struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Port uint32 `json:"port"`
+}
+
+// loadPlan reads the plan the control plane last ran with.
+func (k *Keeper) loadPlan() Plan {
+	out := Plan{Calls: map[string]*agentv1.PutFleetCall{}, Paths: map[string][]*agentv1.MeshIngress{}}
+	if k.PlanFile == "" {
+		return out
+	}
+	raw, err := os.ReadFile(k.PlanFile)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			k.logger().Warn("can't read the fleet ingress plan from before the control plane started; servers not heard from yet may lose replicas for a moment", slog.String("error", err.Error()))
+		}
+		return out
+	}
+	var f planFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		k.logger().Warn("can't read the fleet ingress plan from before the control plane started; servers not heard from yet may lose replicas for a moment", slog.String("error", err.Error()))
+		return out
+	}
+	for s, c := range f.Calls {
+		call := &agentv1.PutFleetCall{}
+		if protojson.Unmarshal(c, call) == nil {
+			out.Calls[s] = call
+		}
+	}
+	for s, list := range f.Paths {
+		for _, e := range list {
+			out.Paths[s] = append(out.Paths[s], &agentv1.MeshIngress{From: e.From, To: e.To, Port: e.Port})
+		}
+	}
+	return out
+}
+
+// savePlan writes the plan where it changed since it was last written.
+func (k *Keeper) savePlan(plan Plan) {
+	if k.PlanFile == "" {
+		return
+	}
+	k.mu.Lock()
+	same := samePaths(k.saved.Paths, plan.Paths) && maps.EqualFunc(k.saved.Calls, plan.Calls, sameCall)
+	k.mu.Unlock()
+	if same {
+		return
+	}
+	f := planFile{Calls: map[string]json.RawMessage{}, Paths: map[string][]pathEntry{}}
+	var err error
+	for s, c := range plan.Calls {
+		if f.Calls[s], err = protojson.Marshal(c); err != nil {
+			break
+		}
+	}
+	for s, list := range plan.Paths {
+		for _, p := range list {
+			f.Paths[s] = append(f.Paths[s], pathEntry{From: p.GetFrom(), To: p.GetTo(), Port: p.GetPort()})
+		}
+	}
+	var raw []byte
+	if err == nil {
+		raw, err = json.Marshal(f)
+	}
+	if err == nil {
+		err = writeSynced(k.PlanFile, raw)
+	}
+	if err != nil {
+		k.logger().Warn("can't keep the fleet ingress plan on disk; a control-plane restart may drop replicas for a moment", slog.String("error", err.Error()))
+		return
+	}
+	k.mu.Lock()
+	k.saved = plan
+	k.mu.Unlock()
+}
+
+// writeSynced writes a file in place of the one there in one go: a file beside
+// it, synced, renamed over it, and its folder synced, so a power cut leaves the
+// old one or the new one whole.
+func writeSynced(path string, raw []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // the control plane's own data folder
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(raw)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+// lingerFile is what LingerFile holds.
+type lingerFile struct {
+	Paths []lingerEntry `json:"paths"`
+}
+
+type lingerEntry struct {
+	From    string    `json:"from"`
+	To      string    `json:"to"`
+	Port    uint32    `json:"port"`
+	Servers []string  `json:"servers"`
+	Until   time.Time `json:"until"`
+}
+
+// loadLingering reads the paths that lingered when the control plane last ran,
+// those not past their time.
+func (k *Keeper) loadLingering() map[string]lingered {
+	out := map[string]lingered{}
+	if k.LingerFile == "" {
+		return out
+	}
+	raw, err := os.ReadFile(k.LingerFile)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			k.logger().Warn("can't read the fleet paths that lingered before the control plane started; they close now", slog.String("error", err.Error()))
+		}
+		return out
+	}
+	var f lingerFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		k.logger().Warn("can't read the fleet paths that lingered before the control plane started; they close now", slog.String("error", err.Error()))
+		return out
+	}
+	now := k.now()
+	for _, e := range f.Paths {
+		if !e.Until.After(now) || len(e.Servers) == 0 {
+			continue
+		}
+		p := &agentv1.MeshIngress{From: e.From, To: e.To, Port: e.Port}
+		out[pathKey(p)] = lingered{path: p, servers: slices.Clone(e.Servers), until: e.Until}
+	}
+	return out
+}
+
+// saveLingering writes the paths that linger now, beside the file it replaces.
+// The caller holds k.mu.
+// lingeringFile is what LingerFile is to hold now, nil with no file. The caller
+// holds k.mu.
+func (k *Keeper) lingeringFile() []byte {
+	if k.LingerFile == "" {
+		return nil
+	}
+	var f lingerFile
+	for _, l := range k.lingering {
+		f.Paths = append(f.Paths, lingerEntry{From: l.path.GetFrom(), To: l.path.GetTo(), Port: l.path.GetPort(), Servers: l.servers, Until: l.until})
+	}
+	slices.SortFunc(f.Paths, func(a, b lingerEntry) int {
+		return strings.Compare(a.From+">"+a.To+":"+strconv.Itoa(int(a.Port)), b.From+">"+b.To+":"+strconv.Itoa(int(b.Port)))
+	})
+	raw, err := json.Marshal(f)
+	if err != nil {
+		k.logger().Warn("can't keep the fleet paths that linger on disk; a control-plane restart closes them early", slog.String("error", err.Error()))
+		return nil
+	}
+	return raw
+}
+
+// writeLingering writes what lingeringFile made, with k.mu let go: syncing a file
+// and its folder can take a while on a busy disk.
+func (k *Keeper) writeLingering(raw []byte) {
+	if raw == nil {
+		return
+	}
+	if err := writeSynced(k.LingerFile, raw); err != nil {
+		k.logger().Warn("can't keep the fleet paths that linger on disk; a control-plane restart closes them early", slog.String("error", err.Error()))
+	}
+}
+
+// opener is a private network that says which paths each server holds now.
+type opener interface {
+	Applied(server string) (paths []*agentv1.MeshIngress, known bool)
+}
+
+// Plan is what the keeper last made.
+func (k *Keeper) Plan() (Plan, []Route) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.plan, slices.Clone(k.routes)
+}
+
+// Refresh reads the fleet, makes each server's fleet routes, opens the paths they
+// need through the private network, and gives each connected server what changed.
+func (k *Keeper) Refresh(ctx context.Context) error {
+	k.init()
+	k.working.Lock()
+	defer k.working.Unlock()
+	in, err := k.inputs(ctx)
+	if err != nil {
+		return err
+	}
+	plan := Compute(in)
+	plan = k.holdAtStart(plan)
+	k.writeLingering(k.linger(plan))
+	k.mu.Lock()
+	pathsChanged := !samePaths(k.plan.Paths, plan.Paths)
+	k.plan, k.routes, k.read = plan, in.Routes, true
+	k.mu.Unlock()
+	k.savePlan(plan)
+	if pathsChanged && k.Mesh != nil {
+		k.Mesh.Wake()
+	}
+	k.push(ctx, plan)
+	return nil
+}
+
+func samePaths(a, b map[string][]*agentv1.MeshIngress) bool {
+	return maps.EqualFunc(a, b, func(x, y []*agentv1.MeshIngress) bool {
+		return slices.EqualFunc(x, y, func(p, q *agentv1.MeshIngress) bool { return proto.Equal(p, q) })
+	})
+}
+
+// push gives each connected server its fleet routes where they changed since it
+// was last given them, and an empty list to one that had some and has none now. A
+// server that left is given them again when it's back.
+func (k *Keeper) push(ctx context.Context, plan Plan) {
+	if k.Agents == nil {
+		return
+	}
+	connected := k.Agents.Connected()
+	k.mu.Lock()
+	for server := range k.sent {
+		if !slices.Contains(connected, server) {
+			delete(k.sent, server)
+		}
+	}
+	k.mu.Unlock()
+	for _, server := range connected {
+		b, ok := k.Agents.Balancer(server)
+		if !ok || !b.BalancesFleet() {
+			continue
+		}
+		call := plan.Calls[server]
+		k.mu.Lock()
+		was, had := k.sent[server]
+		k.mu.Unlock()
+		if call == nil {
+			if !had || len(was.GetRoutes()) == 0 {
+				continue
+			}
+			call = &agentv1.PutFleetCall{}
+		}
+		if had && sameCall(was, call) {
+			continue
+		}
+		next := proto.CloneOf(call)
+		next.Generation = uint64(k.now().UnixNano())
+		if _, err := b.PutFleet(ctx, next); err != nil {
+			k.logger().WarnContext(ctx, "can't give a server its fleet routes; it tries again in 2 s", slog.String("server", server), slog.String("error", err.Error()))
+			continue
+		}
+		k.mu.Lock()
+		k.sent[server] = next
+		k.mu.Unlock()
+	}
+}
+
+func sameCall(a, b *agentv1.PutFleetCall) bool {
+	x, y := proto.CloneOf(a), proto.CloneOf(b)
+	x.Generation, y.Generation = 0, 0
+	return proto.Equal(x, y)
+}
+
+// inputs reads what the plan is made from.
+func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
+	in := Inputs{Servers: map[string]Server{}, Mesh: map[string]Member{}, Draining: map[Replica]bool{}, Gone: map[string]bool{}}
+	var all []string
+	if k.Servers != nil {
+		for _, s := range k.Servers() {
+			in.Servers[s.GetId()] = Server{ID: s.GetId(), Name: s.GetName(), Region: s.GetLabels()[RegionLabel]}
+			all = append(all, s.GetId())
+		}
+	}
+	if k.Mesh != nil {
+		in.Mesh = k.Mesh.Members()
+		if o, ok := k.Mesh.(opener); ok {
+			held, unknown := map[string]map[string]bool{}, map[string]bool{}
+			for server := range in.Mesh {
+				paths, known := o.Applied(server)
+				held[server], unknown[server] = map[string]bool{}, !known
+				for _, p := range paths {
+					held[server][pathKey(p)] = true
+				}
+			}
+			// A path is open once the ingress's end and the replica's end both hold it.
+			// An end with nothing to go by yet, as just after a start, keeps what its
+			// firewall held, which the lists it was given name.
+			in.Opened = func(p *agentv1.MeshIngress, from, to string) bool {
+				key := pathKey(p)
+				return (unknown[from] || held[from][key]) && (unknown[to] || held[to][key])
+			}
+		}
+	}
+	k.mu.Lock()
+	given := map[string]map[string]bool{}
+	for server, call := range k.sent {
+		given[server] = map[string]bool{}
+		for _, r := range call.GetRoutes() {
+			for _, u := range r.GetUpstreams() {
+				given[server][r.GetEnvironment()+"/"+r.GetName()+"/"+u.GetAddress()] = true
+			}
+		}
+	}
+	k.mu.Unlock()
+	in.Given = func(server, environment, name, address string) bool {
+		return given[server][environment+"/"+name+"/"+address]
+	}
+	read := k.Routes
+	if read == nil {
+		read = func(ctx context.Context) ([]Route, error) { return ReadRoutes(ctx, k.DB, k.Decoder) }
+	}
+	routes, err := read(ctx)
+	if err != nil {
+		return in, err
+	}
+	now := k.now()
+	k.mu.Lock()
+	for r, n := range k.draining {
+		if n > 0 {
+			in.Draining[r] = true
+		}
+	}
+	for c, at := range k.gone {
+		if now.Sub(at) > goneFor {
+			delete(k.gone, c)
+			continue
+		}
+		in.Gone[c] = true
+	}
+	k.mu.Unlock()
+	in.Addresses = func(r Replica) []Address {
+		if k.Health == nil {
+			return nil
+		}
+		return k.Health.Addresses(resource.Ref{Kind: "service", Scope: r.Environment, Name: r.Service}, r.Server)
+	}
+	// A replica is where its service is placed, and also where its agent says it
+	// serves still, as a replica a change moves serves until it's drained.
+	for i := range routes {
+		r := &routes[i]
+		for _, s := range all {
+			if !slices.Contains(r.Replicas, s) && len(in.Addresses(Replica{Server: s, Environment: r.Environment, Service: r.Service})) > 0 {
+				r.Replicas = append(r.Replicas, s)
+			}
+		}
+		slices.Sort(r.Replicas)
+	}
+	in.Routes = routes
+	return in, nil
+}
+
+// ReadRoutes reads every fleet route, with the servers it runs on and those its
+// service is placed on.
+func ReadRoutes(ctx context.Context, db *store.DB, dec Decoder) ([]Route, error) {
+	var out []Route
+	err := db.View(ctx, func(tx *store.Tx) error {
+		stored, err := tx.ListKind(ctx, "route")
+		if err != nil {
+			return err
+		}
+		for i := range stored {
+			r := &stored[i]
+			if r.Spec == nil {
+				continue
+			}
+			spec, err := dec.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			rt, ok := spec.(*resourcev1.Route)
+			if !ok || rt.GetFleet() == nil || rt.GetService() == "" || rt.GetPort() == 0 || rt.GetHostPort() != 0 || rt.GetRedirect() != nil {
+				continue
+			}
+			placed, err := tx.Placement(ctx, r.ID, r.Revision)
+			if err != nil {
+				return err
+			}
+			route := Route{
+				ID: r.ID, Environment: r.Scope, Name: r.Name, Domain: rt.GetDomain(), Path: rt.GetPath(),
+				Service: rt.GetService(), Port: rt.GetPort(), Sticky: rt.GetFleet().GetSticky(), Ingress: placed,
+			}
+			if svc, err := tx.GetResource(ctx, "service", r.Scope, rt.GetService()); err == nil && svc.Spec != nil {
+				if route.Replicas, err = tx.Placement(ctx, svc.ID, svc.Revision); err != nil {
+					return err
+				}
+			}
+			out = append(out, route)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Routes says whether a service has any fleet route, as last read.
+func (k *Keeper) routesOf(environment, service string) []Route {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var out []Route
+	for iR := range k.routes {
+		r := &k.routes[iR]
+		if r.Environment == environment && r.Service == service {
+			out = append(out, *r)
+		}
+	}
+	return out
+}
+
+// Drain takes a service's replica on server out of every ingress that sends to it,
+// and waits until what's on its way there has finished on every connected one, or
+// DrainFor (RollbackDrainFor for a rollback), before the step that stops it goes on
+// (ADR 0120). An ingress that is connected but hasn't taken the list that drains it,
+// or can't say what's in flight, isn't drained until the bound. release puts it
+// back, once the step is done; a container it stopped stays out, as a report a
+// moment old may still say it. A service with no fleet route has nothing to drain.
+func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rollback bool) (release func()) {
+	k.init()
+	bound := cmp.Or(k.DrainBound, DrainFor)
+	if rollback {
+		bound = cmp.Or(k.RollbackBound, RollbackDrainFor)
+	}
+	// What the keeper read last, at most Every ago, as a step of every service asks;
+	// before its first read, as just after the control plane starts, it reads now,
+	// and again until the drain's bound if it can't.
+	if !k.hasRead() && !k.firstRead(ctx, ref, server, bound) {
+		return func() {}
+	}
+	if len(k.routesOf(ref.Scope, ref.Name)) == 0 {
+		return func() {}
+	}
+	replica := Replica{Server: server, Environment: ref.Scope, Service: ref.Name}
+	var leaving []Address
+	if k.Health != nil {
+		leaving = k.Health.Addresses(ref, server)
+	}
+	k.mu.Lock()
+	k.draining[replica]++
+	k.mu.Unlock()
+	release = func() {
+		k.mu.Lock()
+		k.draining[replica]--
+		if k.draining[replica] <= 0 {
+			delete(k.draining, replica)
+		}
+		now := k.now()
+		for _, a := range leaving {
+			if a.Container != "" {
+				k.gone[a.Container] = now
+			}
+		}
+		k.mu.Unlock()
+		k.Wake()
+	}
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	var addresses []string
+	for _, a := range leaving {
+		addresses = append(addresses, a.Address)
+	}
+	var pushed time.Time
+	told := map[string]bool{}
+	for {
+		// The list that drains it goes out now, and again every Every to one that
+		// hasn't taken it.
+		if time.Since(pushed) >= Every {
+			pushed = time.Now()
+			if err := k.Refresh(ctx); err != nil && ctx.Err() == nil {
+				k.logger().WarnContext(ctx, "can't give every ingress the list that drains a replica; it tries again until the drain's bound", slog.String("server", server), slog.String("service", ref.Name), slog.String("error", err.Error()))
+			}
+		}
+		if k.drained(ctx, replica, addresses, told) {
+			return release
+		}
+		select {
+		case <-ctx.Done():
+			k.logger().Info("a replica still had requests on their way at the end of its drain; it stops now, and what's left ends with it",
+				slog.String("server", server), slog.String("service", ref.Name), slog.Duration("waited", bound))
+			return release
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// RollbackDrainFor is a rollback's bound on a drain: it puts back what ran, so it
+// waits less for what's on its way (ADR 0120).
+const RollbackDrainFor = 10 * time.Second
+
+// firstRead reads the fleet for a drain before the keeper's first read, trying
+// again every 250 ms until bound (FirstRead, where it's set). It says whether it
+// read it; a drain that couldn't goes on with nothing drained, as nothing says
+// what sends to the replica, once it's waited its bound.
+func (k *Keeper) firstRead(ctx context.Context, ref resource.Ref, server string, bound time.Duration) bool {
+	if k.FirstRead > 0 {
+		bound = k.FirstRead
+	}
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	for said := false; ; {
+		err := k.Refresh(ctx)
+		if err == nil {
+			return true
+		}
+		if !said {
+			said = true
+			k.logger().WarnContext(ctx, "can't read the fleet to drain a replica just after the control plane started; it tries again until the drain's bound",
+				slog.String("server", server), slog.String("service", ref.Name), slog.Duration("bound", bound), slog.String("error", err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			k.logger().Warn("couldn't read the fleet within a drain's bound, so the replica stops without a drain; what's on its way to it may fail",
+				slog.String("server", server), slog.String("service", ref.Name))
+			return false
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// hasRead says whether the keeper has read the fleet since it started.
+func (k *Keeper) hasRead() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.read
+}
+
+// drained says whether every connected ingress that was told the replica is
+// draining, by a list it was given in this drain or the one it's to be given now,
+// has taken the list that drains it and says, for that list, that nothing is on its
+// way to it. One that was told and would be given a list that doesn't drain it
+// isn't drained (ADR 0120, N6). told keeps who was told, across looks.
+func (k *Keeper) drained(ctx context.Context, replica Replica, addresses []string, told map[string]bool) bool {
+	if k.Agents == nil {
+		return true
+	}
+	k.mu.Lock()
+	plan := k.plan
+	sent := maps.Clone(k.sent)
+	k.mu.Unlock()
+	for _, server := range k.Agents.Connected() {
+		b, ok := k.Agents.Balancer(server)
+		if !ok || !b.BalancesFleet() {
+			continue
+		}
+		call := plan.Calls[server]
+		was, had := sent[server]
+		drains := drainsAt(call, replica, server)
+		if drains || had && drainsAt(was, replica, server) {
+			told[server] = true
+		}
+		if !told[server] {
+			continue // it doesn't send to the replica, or keeps it as all it has
+		}
+		if !drains || !had || !sameCall(was, call) {
+			return false // it hasn't taken the list that drains it yet
+		}
+		st, err := b.FleetStatus(ctx)
+		if err != nil || st.GetGeneration() != was.GetGeneration() {
+			return false
+		}
+		for _, u := range st.GetUpstreams() {
+			if u.GetEnvironment() != replica.Environment {
+				continue
+			}
+			remote := u.GetServerId() == replica.Server && slices.ContainsFunc(addresses, func(a string) bool { return hostOf(u.GetAddress()) == a })
+			local := server == replica.Server && u.GetServerId() == "" && u.GetDraining()
+			if remote && (!u.GetDraining() || u.GetInFlight() > 0) || local && u.GetInFlight() > 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// drainsAt says whether a server's list takes the replica out: one of its routes to
+// the service marks it draining.
+func drainsAt(call *agentv1.PutFleetCall, replica Replica, server string) bool {
+	for _, r := range call.GetRoutes() {
+		if r.GetEnvironment() != replica.Environment || r.GetService() != replica.Service {
+			continue
+		}
+		if server == replica.Server && r.GetLocalDraining() {
+			return true
+		}
+		for _, u := range r.GetUpstreams() {
+			if u.GetServerId() == replica.Server && u.GetDraining() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hostOf(address string) string {
+	for i := len(address) - 1; i >= 0; i-- {
+		if address[i] == ':' {
+			return address[:i]
+		}
+	}
+	return address
+}

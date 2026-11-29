@@ -695,6 +695,10 @@ message Hello {
   // route rate limits, custom certificates and website folder backups.
   bool website_handy = 500;
   bool supports_mesh = 530;
+  // The agent balances fleet routes across replicas on other servers, and keeps
+  // what the control plane gives it (PutFleetCall). Fleet ingress uses 560 to 569
+  // (ADR 0120).
+  bool balances_fleet = 560;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -1052,6 +1056,9 @@ message Call {
     ValidateCaddyfileCall validate_caddyfile = 501;
     RenewCertificateCall renew_certificate = 502;
     ReadCertificateCall read_certificate = 503;
+    // Fleet ingress takes 560 to 569 (ADR 0120).
+    PutFleetCall put_fleet = 560;
+    FleetStatusCall fleet_status = 561;
   }
 }
 
@@ -1276,6 +1283,87 @@ message PutCertificate {
   // Its name, which a domain's state says it's served by: a shared certificate's
   // own, or the server's for its own.
   string name = 4;
+}
+
+// PutFleetCall replaces the fleet routes this server balances, with each one's
+// replicas on other servers, which the agent keeps on disk, so traffic keeps its
+// upstreams with the control plane away (ADR 0120). A route it isn't given balances
+// across its own replicas alone.
+message PutFleetCall {
+  // Goes up with every list, so the agent keeps the newest.
+  uint64 generation = 1;
+  repeated FleetRoute routes = 2;
+  // This server's region, from its region label. Empty for none.
+  string region = 3;
+}
+
+// FleetRoute is one fleet route's replicas off this server.
+message FleetRoute {
+  // The route, by its environment's ID and its name.
+  string environment = 1;
+  string name = 2;
+  // Its service's replicas on other servers, over the private network.
+  repeated FleetUpstream upstreams = 3;
+  // Sends a visitor back to the replica that served them first.
+  bool sticky = 4;
+  // This server's own replicas are being drained: no new request goes to them.
+  bool local_draining = 5;
+  // The route's service, by name, and the port it listens on in its container, so a
+  // replica that comes to this server is sent to as well.
+  string service = 6;
+  uint32 port = 7;
+}
+
+// FleetUpstream is one replica on another server.
+message FleetUpstream {
+  string server_id = 1;
+  // Its address and port on the private network, such as "10.112.16.5:8080".
+  string address = 2;
+  // Its server's region label. Empty for none.
+  string region = 3;
+  // It's leaving, in a rollout or a drain: no new request goes to it, and what's
+  // on its way there finishes.
+  bool draining = 4;
+}
+
+// PutFleetResult says which list the agent applied.
+message PutFleetResult {
+  uint64 generation = 1;
+}
+
+// FleetStatusCall asks how the fleet routes' replicas are, as the agent's ingress
+// sees them.
+message FleetStatusCall {}
+
+// FleetStatusResult is each fleet route's replicas, local and remote, as this
+// ingress sees them.
+message FleetStatusResult {
+  uint64 generation = 1;
+  repeated FleetUpstreamStatus upstreams = 2;
+  // The ingress lists no replica on another server, as the private network
+  // doesn't let it through to them now: the agent hasn't found the ingress
+  // proxy's cgroup, or the rules loaded don't name it yet.
+  bool remotes_closed = 3;
+}
+
+// FleetUpstreamStatus is one replica as one ingress sees it.
+message FleetUpstreamStatus {
+  string environment = 1;
+  string name = 2;
+  string address = 3;
+  // Its server, empty for one on this server.
+  string server_id = 4;
+  // It answered the last probe, made every 2 s.
+  bool healthy = 5;
+  // Requests on their way to it now.
+  uint32 in_flight = 6;
+  // The requests in flight to it summed over each 2 s sample of the last five
+  // minutes, to share out between replicas.
+  uint64 sampled = 7;
+  // It's being drained.
+  bool draining = 8;
+  // It's in this server's region, or the region is unknown.
+  bool same_region = 9;
 }
 
 // PutCertificatesResult says what the agent serves now.
@@ -3026,6 +3114,9 @@ message CallResult {
     ValidateCaddyfileResult validate_caddyfile = 501;
     RenewCertificateResult renew_certificate = 502;
     ReadCertificateResult read_certificate = 503;
+    // Fleet ingress results (560 to 569).
+    PutFleetResult put_fleet = 560;
+    FleetStatusResult fleet_status = 561;
   }
 }
 
@@ -3737,6 +3828,21 @@ message MeshDesired {
   string overlay_range = 8;
   string container_pool = 9;
   repeated MeshNetwork release_allocations = 10;
+  // Where another server's ingress may reach a replica here, or this server's
+  // ingress a replica there: from one server's /32 to one replica's address and
+  // port, TCP alone (ADR 0120). Each agent applies those it's an end of. Numbered
+  // in fleet ingress's block, 560 to 569.
+  repeated MeshIngress ingress = 560;
+}
+
+// MeshIngress lets one server's ingress reach one replica's port over the tunnel.
+message MeshIngress {
+  // The ingress server's address on the private network, a /32.
+  string from = 1;
+  // The replica's IPv4 address on its environment's bridge.
+  string to = 2;
+  // The port it listens on in its container.
+  uint32 port = 3;
 }
 
 // MeshPeer is a reviewed WireGuard peer and its authorized container subnets.

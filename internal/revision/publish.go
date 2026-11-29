@@ -23,9 +23,12 @@ import (
 // PublishRoute is a route a change makes, changes or removes, as publishing reads
 // it: its spec before and after the change, nil where it has none.
 type PublishRoute struct {
-	Ref         resource.Ref
-	ID          string
-	Server      string
+	Ref    resource.Ref
+	ID     string
+	Server string
+	// Servers are every server the route runs on, as a fleet route's records point
+	// at each of them (ADR 0120).
+	Servers     []string
 	Environment string
 	// Reverts is the change this one undoes or rolls back, if any: what that change
 	// took on is let go, as it was before it.
@@ -92,6 +95,7 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 		if len(it.servers) > 0 {
 			pr.Server = it.servers[0]
 		}
+		pr.Servers = slices.Clone(it.servers)
 		pr.Reverts = reverts
 		for j := range items {
 			if items[j].ref.Kind == scope.EnvironmentKind && items[j].id == pr.Environment {
@@ -171,4 +175,21 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 		return "Skipped: " + doing + " at Cloudflare"
 	}
 	return doing
+}
+
+// publishingServer is the one server a route on several takes its steps at
+// Cloudflare on, the last of them, or empty for a route on one, whose steps go on
+// its server's plan as ever (ADR 0120).
+func publishingServer(it *item) string {
+	if it.ref.Kind != routeKind {
+		return ""
+	}
+	servers := it.servers
+	if len(servers) == 0 {
+		servers = it.placed
+	}
+	if len(servers) < 2 {
+		return ""
+	}
+	return slices.Max(servers)
 }

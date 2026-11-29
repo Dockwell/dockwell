@@ -20,6 +20,10 @@ const (
 	CloudflarePublished = "published"
 	CloudflareGone      = "gone"
 	CloudflareChanged   = "changed"
+	// CloudflareWithdrawn is a fleet route's record of one server, taken out at
+	// Cloudflare while that server is unhealthy, and put back once it's healthy (ADR
+	// 0120). Its ID is the record it was.
+	CloudflareWithdrawn = "withdrawn"
 	// CloudflareTunnelDeleted is a rule whose tunnel was deleted in Cloudflare.
 	CloudflareTunnelDeleted = "tunnel_deleted"
 	// CloudflareUnreadable is what Dockwell can't read: its provider isn't connected
@@ -55,19 +59,23 @@ type CloudflareRecord struct {
 	State     string
 	CheckedAt *time.Time
 	CreatedAt time.Time
+	// Fleet marks a fleet route's record of one server, ServerID, of the several at its
+	// name (ADR 0120). A route on one server has one record per name and type.
+	Fleet    bool
+	ServerID string
 }
 
-const cloudflareRecordColumns = `id, provider, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at`
+const cloudflareRecordColumns = `id, provider, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id`
 
 func scanCloudflareRecord(row interface{ Scan(...any) error }) (CloudflareRecord, error) {
 	var r CloudflareRecord
-	var proxied int
+	var proxied, fleet int
 	var taken, checked sql.NullInt64
 	var created int64
-	if err := row.Scan(&r.ID, &r.Provider, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created); err != nil {
+	if err := row.Scan(&r.ID, &r.Provider, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID); err != nil {
 		return CloudflareRecord{}, err
 	}
-	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created)
+	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt, r.Fleet = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created), fleet != 0
 	return r, nil
 }
 
@@ -77,13 +85,13 @@ func (t *Tx) PutCloudflareRecord(ctx context.Context, r CloudflareRecord) error 
 	if r.State == "" {
 		r.State = CloudflarePublished
 	}
-	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET provider = excluded.provider, zone_id = excluded.zone_id, zone = excluded.zone, name = excluded.name,
 		type = excluded.type, content = excluded.content, proxied = excluded.proxied, ttl = excluded.ttl, comment = excluded.comment,
 		route_id = excluded.route_id, change_id = excluded.change_id, taken_on_at = excluded.taken_on_at, replaced = excluded.replaced,
-		state = excluded.state, checked_at = excluded.checked_at`,
+		state = excluded.state, checked_at = excluded.checked_at, fleet = excluded.fleet, server_id = excluded.server_id`,
 		r.ID, r.Provider, r.ZoneID, r.Zone, strings.ToLower(r.Name), r.Type, r.Content, boolInt(r.Proxied), r.TTL, r.Comment, r.RouteID, r.ChangeID,
-		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt))
+		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet), r.ServerID)
 	if t.unique(err) {
 		return fmt.Errorf("a %s record at %s is kept already under another ID, so this one can't be kept beside it, and the change stops here. Plan it again, and if it stops the same way, report it: %w", r.Type, r.Name, ErrConflict)
 	}
@@ -395,6 +403,15 @@ func (t *Tx) LockTunnel(ctx context.Context, tunnelID, holder string, now, until
 func (t *Tx) UnlockTunnel(ctx context.Context, tunnelID, holder string) error {
 	if _, err := t.exec(ctx, `UPDATE cloudflare_tunnels SET lock_holder = '', lock_until = 0 WHERE tunnel_id = ? AND lock_holder = ?`, tunnelID, holder); err != nil {
 		return fmt.Errorf("can't unlock the tunnel %s: %w", tunnelID, err)
+	}
+	return nil
+}
+
+// ReaddressCloudflareRecord changes what a fleet route's record of one server holds,
+// as its server's address changed, under the ID it has now (ADR 0120).
+func (t *Tx) ReaddressCloudflareRecord(ctx context.Context, id, newID, content string) error {
+	if _, err := t.exec(ctx, `UPDATE cloudflare_records SET id = ?, content = ? WHERE id = ?`, newID, content, id); err != nil {
+		return fmt.Errorf("can't change the record kept for %s: %w", id, err)
 	}
 	return nil
 }

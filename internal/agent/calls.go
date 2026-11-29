@@ -1404,6 +1404,12 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 	if put := call.GetPutCertificates(); put != nil {
 		return c.putCertificates(ctx, put)
 	}
+	if put := call.GetPutFleet(); put != nil {
+		return c.putFleet(ctx, put)
+	}
+	if call.GetFleetStatus() != nil {
+		return c.fleetStatus(ctx)
+	}
 	if v := call.GetValidateCaddyfile(); v != nil {
 		return c.validateCaddyfile(ctx, v)
 	}
@@ -2167,6 +2173,47 @@ func (c *calls) putCertificates(ctx context.Context, put *agentv1.PutCertificate
 		return fail(err)
 	}
 	return &agentv1.CallResult{Result: &agentv1.CallResult_PutCertificates{PutCertificates: &agentv1.PutCertificatesResult{Loaded: int32(min(loaded, math.MaxInt32))}}} //nolint:gosec // bounded above
+}
+
+// putFleet keeps the fleet routes the control plane gave this server, with their
+// replicas on other servers, and has its ingress balance each across them (ADR
+// 0120).
+func (c *calls) putFleet(ctx context.Context, put *agentv1.PutFleetCall) *agentv1.CallResult {
+	if c.cfg.Fleet == nil {
+		return callFailed(errors.New("this agent has no ingress to balance fleet routes with"))
+	}
+	f := ingress.Fleet{Generation: put.GetGeneration(), Region: put.GetRegion()}
+	for _, r := range put.GetRoutes() {
+		fr := ingress.FleetRoute{Environment: r.GetEnvironment(), Name: r.GetName(), Service: r.GetService(), Port: r.GetPort(), Sticky: r.GetSticky(), LocalDraining: r.GetLocalDraining()}
+		for _, u := range r.GetUpstreams() {
+			fr.Upstreams = append(fr.Upstreams, ingress.FleetUpstream{Server: u.GetServerId(), Address: u.GetAddress(), Region: u.GetRegion(), Draining: u.GetDraining()})
+		}
+		f.Routes = append(f.Routes, fr)
+	}
+	if err := c.cfg.Fleet.PutFleet(ctx, f); err != nil {
+		return callFailed(err)
+	}
+	return &agentv1.CallResult{Result: &agentv1.CallResult_PutFleet{PutFleet: &agentv1.PutFleetResult{Generation: f.Generation}}}
+}
+
+// fleetStatus says how each fleet route's replicas are, as this server's ingress
+// sees them.
+func (c *calls) fleetStatus(ctx context.Context) *agentv1.CallResult {
+	if c.cfg.Fleet == nil {
+		return callFailed(errors.New("this agent has no ingress to balance fleet routes with"))
+	}
+	gen, list, err := c.cfg.Fleet.FleetStatus(ctx)
+	if err != nil {
+		return callFailed(err)
+	}
+	out := &agentv1.FleetStatusResult{Generation: gen, RemotesClosed: c.cfg.Fleet.RemotesClosed()}
+	for _, s := range list {
+		out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
+			Environment: s.Environment, Name: s.Name, Address: s.Address, ServerId: s.Server, Healthy: s.Healthy,
+			InFlight: uint32(min(max(s.InFlight, 0), math.MaxInt32)), Sampled: s.Sampled, Draining: s.Draining, SameRegion: s.SameRegion,
+		})
+	}
+	return &agentv1.CallResult{Result: &agentv1.CallResult_FleetStatus{FleetStatus: out}}
 }
 
 type websiteIngress interface {

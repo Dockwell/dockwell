@@ -114,3 +114,33 @@ func TestASharedCertificateStaysInItsProvidersZones(t *testing.T) {
 		t.Error("a name outside the provider's zones was taken")
 	}
 }
+
+// A fleet route's certificate is its domain's own, given to every server that
+// serves it: the first key to each is an admin's to confirm, and a name no provider
+// proves for its project refuses the plan (ADR 0120).
+func TestAFleetRoutesKeyIsItsDomainsOwn(t *testing.T) {
+	e := &Engine{controlServer: "srv_control"}
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "www"}
+	holder := certificate.FleetHolder("app.example.com")
+	k := &keyContext{
+		confirmed: map[string]map[string]bool{"srv_1": {holder: true}},
+		providers: map[string]*resourcev1.DnsProvider{"cloudflare": {Zones: []string{"example.com"}, Projects: []string{"prj_shop"}}},
+		projects:  map[string]string{"env_1": "prj_shop", "env_2": "prj_blog"},
+		own:       map[string]map[string]bool{}, ownRead: true,
+	}
+	fleet := &resourcev1.Route{Domain: "app.example.com", Fleet: &resourcev1.RouteFleet{}}
+	if a, n, err := e.keyFor(t.Context(), k, fleet, ref, "srv_1"); a != nil || n != nil || err != nil {
+		t.Errorf("a server that has the domain's key: %v, %v, %v", a, n, err)
+	}
+	a, n, err := e.keyFor(t.Context(), k, fleet, ref, "srv_2")
+	if err != nil || n != nil || a == nil || a.Kind != resource.AccessCertificateKey || a.Address != holder || a.Path != "app.example.com" {
+		t.Errorf("the domain's first key to another server: %+v, %v, %v", a, n, err)
+	}
+	if len(k.own["srv_2"]) != 0 {
+		t.Errorf("a fleet route counted toward its server's own certificate: %v", k.own)
+	}
+	blog := resource.Ref{Kind: "route", Scope: "env_2", Name: "www"}
+	if _, _, err := e.keyFor(t.Context(), k, &resourcev1.Route{Domain: "blog.example.com", Fleet: &resourcev1.RouteFleet{}}, blog, "srv_1"); err == nil || !strings.Contains(err.Error(), "served from every server") {
+		t.Errorf("a fleet route no provider proves: %v", err)
+	}
+}

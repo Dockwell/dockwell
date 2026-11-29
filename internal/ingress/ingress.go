@@ -11,9 +11,11 @@ package ingress
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,6 +89,9 @@ type Proxy interface {
 	SetCertificates(ctx context.Context, certs []DNSCert, skip []string) error
 	// Retry starts a pending or failed certificate's next try now.
 	Retry(ctx context.Context) error
+	// UpstreamFails says how many requests each upstream failed lately, by its
+	// address, as the proxy counts them: what fleet ingress passes over (ADR 0120).
+	UpstreamFails(ctx context.Context) (map[string]int, error)
 }
 
 // Status is whether a proxy exists and runs.
@@ -122,6 +127,13 @@ type Route struct {
 	Domain, Path string
 	// Upstreams are the addresses it sends to, as ip:port.
 	Upstreams []string
+	// Remote are a fleet route's replicas on other servers, over the private
+	// network, which it sends to beside Upstreams (ADR 0120). A proxy reads them
+	// back among Upstreams, which only the manager tells apart.
+	Remote []string
+	// Balance is set for a fleet route: it balances across what it dials, and
+	// tries a safe request once more on another (ADR 0120).
+	Balance *Balance
 	// Plain is true when TLS ends before this server: it is served over plain
 	// HTTP alone, with no certificate and no redirect.
 	Plain bool
@@ -166,6 +178,15 @@ type Route struct {
 	// RateLimit, when set, asks the agent's signin.sock whether the believed visitor
 	// address is within the route's requests-per-minute limit.
 	RateLimit *RateLimit
+}
+
+// Balance is how a fleet route picks among what it dials (ADR 0120): the fewest
+// connections, or for Sticky, the replica that served a visitor before.
+type Balance struct {
+	Sticky bool
+	// NoPassive turns the proxy's passive check off, while every upstream of the
+	// route is failing, so it doesn't pass over them all.
+	NoPassive bool
 }
 
 // Redirect is where a route sends each request instead of an upstream: To, with
@@ -221,6 +242,10 @@ type Panel struct {
 // Moves reports a panel that holds the ports the proxy needs.
 func (p *Panel) Moves() bool { return p != nil && p.Release != nil }
 
+// NoSiteHeader marks the proxy's own answer for what no route covers, so a check of
+// whether a server serves a domain tells it from a route's own 404 (ADR 0120).
+const NoSiteHeader = "Dockwell-No-Site"
+
 // Manager runs a server's routes on a proxy, for the route kind and for
 // rollouts. It is safe for concurrent use.
 type Manager struct {
@@ -258,6 +283,16 @@ type Manager struct {
 	// SignIns keeps what the routes that sign people in need, for the agent that
 	// answers the proxy. Nil refuses a route that signs people in (ADR 0087).
 	SignIns SignIns
+	// FleetProbe probes a fleet route's replica. Nil connects over TCP (ADR 0120).
+	FleetProbe FleetProbe
+	// PathsReady says the private network lets the proxy through to a replica on
+	// another server whose path is open: it names the proxy's cgroup as it is now.
+	// While it doesn't, a fleet route lists no remote replicas, as a probe the
+	// agent passes wouldn't mean the proxy could dial. Nil is never ready.
+	PathsReady func() bool
+	// AcceptFleet takes a replica's address that isn't a private IPv4 one, as a test's
+	// on loopback. Nil takes private IPv4 addresses alone.
+	AcceptFleet func(netip.AddrPort) bool
 
 	mu    gate
 	table table
@@ -279,6 +314,9 @@ type Manager struct {
 	// whether the control plane is there, as HearControlPlane was given.
 	bydns     byDNS
 	controlUp atomic.Pointer[func() bool]
+	// fleet is what the control plane gave of the fleet routes, and what probing
+	// found of their replicas (ADR 0120).
+	fleet fleetBoard
 }
 
 var _ Upstreams = (*Manager)(nil)
@@ -430,7 +468,11 @@ func (m *Manager) Observe(ctx context.Context, ref resource.Ref) (*resourcev1.Ro
 		return nil, nil
 	}
 	r := routes[i]
+	m.splitRemote(&r)
 	out := &resourcev1.Route{Domain: r.Domain, Path: r.Path, TrustedProxies: proxyNames(r.TrustedProxies, r.EdgeProxies), PlainForAnyone: r.PlainForAnyone, Held: r.Held, Access: accessSpec(r)}
+	if r.Balance != nil {
+		out.Fleet = &resourcev1.RouteFleet{Sticky: r.Balance.Sticky, SignInKeyFingerprint: m.fleetKeyOf(id)}
+	}
 	if r.Setup != "" {
 		// The key's hash is the agent's, as a sign-in's provider is: what it keeps, or
 		// after the agent started again an empty one, which applies the route again.
@@ -477,6 +519,13 @@ func (m *Manager) Observe(ctx context.Context, ref resource.Ref) (*resourcev1.Ro
 	}
 	if err := m.table.load(m.Dir); err != nil {
 		return nil, err
+	}
+	// A fleet route on a server with none of its replicas dials none of its own:
+	// what it serves is what it was put with (ADR 0120).
+	if owner := m.table.Fleet[id]; r.Balance != nil && len(r.Upstreams) == 0 && owner != "" {
+		if service, port, err := splitUpstream(owner); err == nil {
+			out.Service, out.Port = service, port
+		}
 	}
 	for _, up := range r.Upstreams {
 		host, port, err := splitUpstream(up)
@@ -1079,11 +1128,17 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 		if err := m.ensureNetwork(ctx); err != nil {
 			return err
 		}
-		instances, err := m.reserveAll(ctx, serviceOf(ref, spec))
-		if err != nil {
+		if spec.GetFleet() == nil {
+			instances, err := m.reserveAll(ctx, serviceOf(ref, spec))
+			if err != nil {
+				return err
+			}
+			dials = m.dialsOf(instances, spec.GetPort())
+		} else if dials, err = m.localDials(ctx, FleetRoute{Environment: ref.Scope, Name: ref.Name, Service: spec.GetService(), Port: spec.GetPort()}, nil); err != nil {
+			// A fleet route's own replicas are those running here, if any: it
+			// reaches the rest over the private network (ADR 0120).
 			return err
 		}
-		dials = m.dialsOf(instances, spec.GetPort())
 	}
 	start := !st.Running || (st.Outdated && effect != nil && effect.Change == resource.IngressRestarts)
 	if start {
@@ -1098,6 +1153,12 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 		ID: RouteID(ref), Domain: spec.GetDomain(), Path: spec.GetPath(), Upstreams: dials,
 		Plain: spec.GetTls() == TLSOff, TrustedProxies: named, EdgeProxies: edge, PlainForAnyone: spec.GetPlainForAnyone(), Held: spec.GetHeld(),
 		Allow: allow, Users: users, Redirect: RedirectOf(spec),
+	}
+	if f := spec.GetFleet(); f != nil && spec.GetRedirect() == nil && spec.GetHostPort() == 0 {
+		r.Balance, r.Remote = m.fleetRouteFor(r.ID, dials, f.GetSticky())
+		if err := m.ownFleet(r.ID, spec.GetService(), spec.GetPort()); err != nil {
+			return err
+		}
 	}
 	if spec.GetHostPort() == 0 && spec.GetRedirect() == nil {
 		// Docker not answering reads as running: the next reconcile puts the page up.
@@ -1123,6 +1184,20 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 			return fmt.Errorf("the route %s signs people in: %w", ref.Name, err)
 		}
 		r.SignIn = dial
+		// A fleet route's cookies are signed with the key every server shares, so a
+		// visitor signed in on one is on the others (ADR 0120).
+		if k := spec.GetFleet().GetSignInKey(); k != "" {
+			key, err := base64.StdEncoding.DecodeString(k)
+			if err != nil {
+				return fmt.Errorf("the route %s's sign-in key doesn't read: %w", ref.Name, err)
+			}
+			if err := m.SignIns.PutKey(r.ID, key); err != nil {
+				return fmt.Errorf("can't keep the route %s's sign-in key: %w", ref.Name, err)
+			}
+			if err := m.ownFleetKey(r.ID, spec.GetFleet().GetSignInKeyFingerprint()); err != nil {
+				return err
+			}
+		}
 		if err := m.SignIns.Put(r.ID, spec.GetDomain(), spec.GetPath(), signIn); err != nil {
 			return fmt.Errorf("can't keep how the route %s signs people in: %w", ref.Name, err)
 		}

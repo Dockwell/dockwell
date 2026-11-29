@@ -21,6 +21,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/netguard"
 )
 
 // stopGrace is how long a command has between SIGTERM and SIGKILL.
@@ -173,7 +174,9 @@ const maxRedirects = 5
 // requestClient makes requests that refuse where clouds keep their metadata
 // services, and addresses that aren't one server's, however a name resolves or a
 // redirect leads. This server and its network are what a task asks, so loopback
-// and private addresses are its to ask (ADR 0053).
+// and private addresses are its to ask (ADR 0053), but not another server's part
+// of the fleet's private network: netguard's guard, at each dial, refuses that
+// as everything else Dockwell sends (ADR 0120, N24).
 var requestClient = &http.Client{
 	Transport: &http.Transport{
 		Proxy: nil,
@@ -235,8 +238,15 @@ func refuseAddress(address string) error {
 	case ip.IsMulticast():
 		return errRefused{why: "a multicast address, which is no one server"}
 	}
+	if why := netguard.ForbiddenAtDial(ip, requestGuard); why != "" {
+		return &netguard.Refused{Addr: ip.WithZone(""), Why: why}
+	}
 	return nil
 }
+
+// requestGuard is what a task's request may reach of what netguard guards: this
+// server and the networks it's on.
+var requestGuard = netguard.Options{Private: true, Loopback: true}
 
 // maxCounted is how much of an answer a request reads to count its size.
 const maxCounted = 64 << 20
@@ -281,6 +291,9 @@ func requestError(err error, timedOut bool, timeout time.Duration) error {
 	}
 	if refused, ok := errors.AsType[errRefused](err); ok {
 		return refused
+	}
+	if refused, ok := errors.AsType[*netguard.Refused](err); ok {
+		return errors.New(refused.Error())
 	}
 	msg := err.Error()
 	if i := strings.LastIndex(msg, ": "); i >= 0 {
