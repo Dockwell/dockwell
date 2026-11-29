@@ -17,6 +17,47 @@ import (
 	"time"
 )
 
+func TestFleetImageDialerPinsOneApprovedMeshEndpoint(t *testing.T) {
+	s := httptest.NewServer(http.NotFoundHandler())
+	defer s.Close()
+	builder := s.Listener.Addr().(*net.TCPAddr).AddrPort()
+	old := mesh.Load()
+	t.Cleanup(func() { mesh.Store(old) })
+	RefuseMesh(netip.Prefix{}, netip.PrefixFrom(builder.Addr(), 32))
+	if conn, err := Dialer(Options{Private: true, Loopback: true})(t.Context(), "tcp", builder.String()); !errors.Is(err, ErrForbidden) {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatalf("ordinary dialer allowed the builder: %v", err)
+	}
+	approved := true
+	dial := FleetImageDialer(builder.Addr(), builder, func() bool { return approved })
+	conn, err := dial(t.Context(), "tcp", builder.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	for _, tc := range []struct{ network, address string }{
+		{"udp", builder.String()},
+		{"tcp", netip.AddrPortFrom(builder.Addr(), builder.Port()^1).String()},
+		{"tcp", netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), builder.Port()).String()},
+	} {
+		if conn, err := dial(t.Context(), tc.network, tc.address); !errors.Is(err, ErrForbidden) {
+			if conn != nil {
+				conn.Close()
+			}
+			t.Errorf("dial allowed %s %s: %v", tc.network, tc.address, err)
+		}
+	}
+	approved = false
+	if conn, err := dial(t.Context(), "tcp", builder.String()); !errors.Is(err, ErrForbidden) {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatalf("dial allowed a withdrawn peer: %v", err)
+	}
+}
+
 // What nothing may reach is refused whatever a caller allows; private networks and
 // this server's own addresses only where a caller allows each; and the public
 // internet always, however an address is written. Without TLS, not the internet:

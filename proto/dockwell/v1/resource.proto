@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package dockwell.v1;
 
+import "dockwell/resource/v1alpha1/specs.proto";
 import "dockwell/v1/change.proto";
 import "dockwell/v1/options.proto";
 import "google/api/annotations.proto";
@@ -15,8 +16,7 @@ import "google/protobuf/timestamp.proto";
 // Change them with ChangeService.
 //
 // It names resources and says where they live, and never carries a spec,
-// which may hold secrets. A spec's display_name, which never does, is the
-// one exception.
+// which may hold secrets. It includes safe display fields and project build settings.
 service ResourceService {
   // ListResources returns the resources that exist now, of every kind or
   // of one, oldest first, a page at a time. Deleted resources aren't in
@@ -71,4 +71,8 @@ message Resource {
   // waits for an admin or the owner (ADR 0049): as its spec says, or by its
   // name for one from before protection was written. False for anything else.
   bool protected = 6;
+  // For a project, its default Git builder. Unset for automatic selection.
+  dockwell.resource.v1alpha1.BuildServer build_server = 430;
+  // For a project, the private repository and saved login name used for image delivery.
+  dockwell.resource.v1alpha1.BuildRegistry build_registry = 431;
 }

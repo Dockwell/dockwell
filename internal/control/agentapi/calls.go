@@ -546,7 +546,7 @@ type sessionPeer struct {
 func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agentv1.ConnectResponse) error, peers ...sessionPeer) *Session {
 	s := &Session{
 		agents: a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: name, version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
-		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
+		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
 		kicked: make(chan struct{}),
@@ -751,6 +751,7 @@ type Session struct {
 	registryLogins bool
 	// handsBuildLogins says the agent hands a build's registry logins to BuildKit (ADR 0086).
 	handsBuildLogins bool
+	fleetImages      bool
 	// handsGitAuth says the agent hands a build's fetch what it's sent for its
 	// private repository (ADR 0098).
 	handsGitAuth bool
@@ -1690,6 +1691,11 @@ func (s *Session) Plan(ctx context.Context, desired []resource.Desired) ([]resou
 // that stream, can open. A step sent again on the agent's next stream, as
 // when it moves to a renewed certificate, is sealed again for that one.
 func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
+	svc, _ := desired.(*resourcev1.Service)
+	distributed := svc.GetBuild().GetDistributed()
+	if distributed && !s.fleetImages {
+		return fault.New(ErrOlderAgent, "update the agent before deploying this distributed build")
+	}
 	if spec, _ := desired.(*resourcev1.Network); !s.DockerStorage() && (step.DockerStorageGuard != nil || spec.GetIpam() != nil) {
 		return fault.New(ErrOlderAgent, "update the agent to apply this Docker storage plan")
 	}
@@ -1819,8 +1825,11 @@ func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.M
 		call.Deploy = &agentv1.Deploy{Revision: int64(d.Revision), ChangeId: d.Change, Rollback: d.Rollback, Undoes: d.Undoes, LastAccessStep: d.LastAccess}
 	}
 	var seal func(*Session) error
-	if workload || logging || uses || login.Registry != "" || len(builds) > 0 || gitAuth != "" || packReader != nil {
+	if distributed || workload || logging || uses || login.Registry != "" || len(builds) > 0 || gitAuth != "" || packReader != nil {
 		seal = func(on *Session) error {
+			if distributed && !on.fleetImages {
+				return fault.New(ErrOlderAgent, "update the agent before deploying this distributed build")
+			}
 			if pause && !on.managedContainerPause {
 				return on.managedPauseError()
 			}

@@ -119,6 +119,7 @@ type calls struct {
 	// a stalled file write cannot use the artifacts' receive window. The
 	// connections go with the stream, so a renewed certificate reaches them.
 	transfers, artifactTransfers transferConnection
+	fleetPublications            fleetPublications
 }
 
 type transferConnection struct {
@@ -647,6 +648,12 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			}
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_Plan{Plan: out}}
+	case call.GetFleetImage() != nil:
+		r, err := c.fleetImageControl(ctx, call.GetId(), call.GetFleetImage())
+		if err != nil {
+			return fail(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_FleetImage{FleetImage: r}}
 	case call.GetApply() != nil:
 		step, err := resourcepb.FromStep(call.GetApply().GetStep())
 		if err != nil {
@@ -785,6 +792,13 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			}
 			defer cleanupPack()
 			pullCtx = resource.WithBuildGitPack(pullCtx, packDir)
+		}
+		if f := call.GetApply().GetFleetImage(); f != nil {
+			image, err := c.prepareFleetImage(pullCtx, ref, spec, f)
+			if err != nil {
+				return fail(err)
+			}
+			return &agentv1.CallResult{Result: &agentv1.CallResult_Apply{Apply: &agentv1.ApplyResult{FleetImage: image}}}
 		}
 		if guard := step.DockerStorageGuard.GetAttachment(); guard != nil {
 			if err := c.checkDockerAttachmentApply(pullCtx, step, guard); err != nil {

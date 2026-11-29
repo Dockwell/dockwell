@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -508,10 +509,12 @@ func (e *Engine) loadImage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		img := &image{id: "sha256:" + newID(), created: config.Created, Image: Image{Config: config.Config}}
-		if len(m.RepoTags) == 0 {
+		if len(m.RepoTags) == 0 || slices.ContainsFunc(m.RepoTags, func(tag string) bool { return strings.HasPrefix(tag, docker.BuiltRegistry+"/") }) {
 			sum := sha256.Sum256(files[m.Config])
 			img.id = "sha256:" + hex.EncodeToString(sum[:])
 			img.archiveConfig, img.archiveLayers = files[m.Config], config.RootFS.DiffIDs
+		}
+		if len(m.RepoTags) == 0 {
 			_ = enc.Encode(map[string]string{"stream": "Loaded image ID: " + img.id + "\n"})
 		}
 		e.images[img.id] = img

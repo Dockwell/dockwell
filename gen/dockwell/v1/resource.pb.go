@@ -11,6 +11,7 @@
 package dockwellv1
 
 import (
+	v1alpha1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -175,7 +176,11 @@ type Resource struct {
 	// True for an environment that's protected, where a developer's change
 	// waits for an admin or the owner (ADR 0049): as its spec says, or by its
 	// name for one from before protection was written. False for anything else.
-	Protected     bool `protobuf:"varint,6,opt,name=protected,proto3" json:"protected,omitempty"`
+	Protected bool `protobuf:"varint,6,opt,name=protected,proto3" json:"protected,omitempty"`
+	// For a project, its default Git builder. Unset for automatic selection.
+	BuildServer *v1alpha1.BuildServer `protobuf:"bytes,430,opt,name=build_server,json=buildServer,proto3" json:"build_server,omitempty"`
+	// For a project, the private repository and saved login name used for image delivery.
+	BuildRegistry *v1alpha1.BuildRegistry `protobuf:"bytes,431,opt,name=build_registry,json=buildRegistry,proto3" json:"build_registry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -252,11 +257,25 @@ func (x *Resource) GetProtected() bool {
 	return false
 }
 
+func (x *Resource) GetBuildServer() *v1alpha1.BuildServer {
+	if x != nil {
+		return x.BuildServer
+	}
+	return nil
+}
+
+func (x *Resource) GetBuildRegistry() *v1alpha1.BuildRegistry {
+	if x != nil {
+		return x.BuildRegistry
+	}
+	return nil
+}
+
 var File_dockwell_v1_resource_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_resource_proto_rawDesc = "" +
 	"\n" +
-	"\x1adockwell/v1/resource.proto\x12\vdockwell.v1\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"|\n" +
+	"\x1adockwell/v1/resource.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"|\n" +
 	"\x14ListResourcesRequest\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x1b\n" +
@@ -265,7 +284,7 @@ const file_dockwell_v1_resource_proto_rawDesc = "" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\"t\n" +
 	"\x15ListResourcesResponse\x123\n" +
 	"\tresources\x18\x01 \x03(\v2\x15.dockwell.v1.ResourceR\tresources\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xea\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x8a\x03\n" +
 	"\bResource\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x124\n" +
 	"\bresource\x18\x02 \x01(\v2\x18.dockwell.v1.ResourceRefR\bresource\x12\x1a\n" +
@@ -273,7 +292,9 @@ const file_dockwell_v1_resource_proto_rawDesc = "" +
 	"\vupdate_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"updateTime\x12!\n" +
 	"\fdisplay_name\x18\x05 \x01(\tR\vdisplayName\x12\x1c\n" +
-	"\tprotected\x18\x06 \x01(\bR\tprotected2\x94\x01\n" +
+	"\tprotected\x18\x06 \x01(\bR\tprotected\x12K\n" +
+	"\fbuild_server\x18\xae\x03 \x01(\v2'.dockwell.resource.v1alpha1.BuildServerR\vbuildServer\x12Q\n" +
+	"\x0ebuild_registry\x18\xaf\x03 \x01(\v2).dockwell.resource.v1alpha1.BuildRegistryR\rbuildRegistry2\x94\x01\n" +
 	"\x0fResourceService\x12\x80\x01\n" +
 	"\rListResources\x12!.dockwell.v1.ListResourcesRequest\x1a\".dockwell.v1.ListResourcesResponse\"(\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/resources\x90\x02\x01B\xa6\x01\n" +
 	"\x0fcom.dockwell.v1B\rResourceProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"
@@ -292,23 +313,27 @@ func file_dockwell_v1_resource_proto_rawDescGZIP() []byte {
 
 var file_dockwell_v1_resource_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_dockwell_v1_resource_proto_goTypes = []any{
-	(*ListResourcesRequest)(nil),  // 0: dockwell.v1.ListResourcesRequest
-	(*ListResourcesResponse)(nil), // 1: dockwell.v1.ListResourcesResponse
-	(*Resource)(nil),              // 2: dockwell.v1.Resource
-	(*ResourceRef)(nil),           // 3: dockwell.v1.ResourceRef
-	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
+	(*ListResourcesRequest)(nil),   // 0: dockwell.v1.ListResourcesRequest
+	(*ListResourcesResponse)(nil),  // 1: dockwell.v1.ListResourcesResponse
+	(*Resource)(nil),               // 2: dockwell.v1.Resource
+	(*ResourceRef)(nil),            // 3: dockwell.v1.ResourceRef
+	(*timestamppb.Timestamp)(nil),  // 4: google.protobuf.Timestamp
+	(*v1alpha1.BuildServer)(nil),   // 5: dockwell.resource.v1alpha1.BuildServer
+	(*v1alpha1.BuildRegistry)(nil), // 6: dockwell.resource.v1alpha1.BuildRegistry
 }
 var file_dockwell_v1_resource_proto_depIdxs = []int32{
 	2, // 0: dockwell.v1.ListResourcesResponse.resources:type_name -> dockwell.v1.Resource
 	3, // 1: dockwell.v1.Resource.resource:type_name -> dockwell.v1.ResourceRef
 	4, // 2: dockwell.v1.Resource.update_time:type_name -> google.protobuf.Timestamp
-	0, // 3: dockwell.v1.ResourceService.ListResources:input_type -> dockwell.v1.ListResourcesRequest
-	1, // 4: dockwell.v1.ResourceService.ListResources:output_type -> dockwell.v1.ListResourcesResponse
-	4, // [4:5] is the sub-list for method output_type
-	3, // [3:4] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	5, // 3: dockwell.v1.Resource.build_server:type_name -> dockwell.resource.v1alpha1.BuildServer
+	6, // 4: dockwell.v1.Resource.build_registry:type_name -> dockwell.resource.v1alpha1.BuildRegistry
+	0, // 5: dockwell.v1.ResourceService.ListResources:input_type -> dockwell.v1.ListResourcesRequest
+	1, // 6: dockwell.v1.ResourceService.ListResources:output_type -> dockwell.v1.ListResourcesResponse
+	6, // [6:7] is the sub-list for method output_type
+	5, // [5:6] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_resource_proto_init() }

@@ -927,9 +927,13 @@ func (l Local) Apply(ctx context.Context, step Step, desired proto.Message) erro
 		return Plainly(fmt.Sprintf("%s changed, but Dockwell can't read it back: %s. Check it on this server, then try again.", step.Ref.Name, clause(err)),
 			fmt.Errorf("applied %s, but can't read it back: %w", step.Ref, err))
 	}
-	if !Equal(actual, desired) {
+	cmpDesired := desired
+	if s, ok := d.(ObservedShaper); ok && desired != nil {
+		cmpDesired = s.AsObserved(desired)
+	}
+	if !Equal(actual, cmpDesired) {
 		what := "something else"
-		if changes := Diff(desired, actual); len(changes) > 0 {
+		if changes := Diff(cmpDesired, actual); len(changes) > 0 {
 			what = "a different " + changes[0].Path
 		}
 		return Plainly(fmt.Sprintf("%s changed, but this server has %s than asked for. Check what else manages it, then try again.", step.Ref.Name, what),

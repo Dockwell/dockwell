@@ -465,6 +465,7 @@ func New(cfg Config) (*Server, error) {
 		if cfg.Agents != nil {
 			cfg.mesh.Discovery(cfg.Agents)
 			cfg.Changes.SetMeshDNSDrain(cfg.mesh.DrainDNS)
+			cfg.Changes.SetMeshPeerPath(cfg.mesh.HasPeerPath)
 		}
 	}
 	// Fleet routes: each ingress server's replicas on the others, and their DNS

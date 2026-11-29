@@ -4,9 +4,12 @@
 package mesh
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"net/netip"
+
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 )
 
 // Mesh interface, transport and address layout.
@@ -14,6 +17,7 @@ const (
 	Interface      = "dockwell-mesh"
 	InterfaceAlias = "dockwell/fleet-mesh"
 	Port           = 51820
+	BuildPort      = 51823
 	MTU            = 1380
 	DefaultOverlay = "10.111.255.0/24"
 	DefaultPool    = "10.112.0.0/12"
@@ -104,3 +108,16 @@ const (
 	TransitMTU       = 1400
 	RelayedMTU       = TransitMTU - 64
 )
+
+// CanPair reports whether two members have a direct WireGuard path to each other.
+func CanPair(a, b *spec.FleetMeshMember) bool {
+	if a == nil || b == nil || bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) || a.GetEndpoint() == "" && b.GetEndpoint() == "" {
+		return false
+	}
+	if a.GetEndpoint() == "" || b.GetEndpoint() == "" {
+		return true
+	}
+	x, _ := netip.ParseAddr(a.GetOuterAddress())
+	y, _ := netip.ParseAddr(b.GetOuterAddress())
+	return x.IsValid() && y.IsValid() && x.Is4() == y.Is4()
+}

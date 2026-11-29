@@ -201,7 +201,7 @@ func TestMeshFirewallChecksTheBridgeAndBothSubnets(t *testing.T) {
 		Links: []*agentv1.MeshLink{{LocalSubnet: "10.112.0.0/26", LocalScope: env[0], RemoteSubnet: "10.112.16.64/26", RemoteScope: env[1]}},
 	}
 	conf := &agentv1.MeshDesired{Peers: []*agentv1.MeshPeer{peer}}
-	got := firewall(conf, local, true, ingressSockets{})
+	got := firewall(conf, local, true, ingressSockets{}, nil)
 	for _, rule := range []string{
 		`hook forward priority -160;`,
 		`hook postrouting priority 90;`,
@@ -223,7 +223,7 @@ func TestMeshFirewallChecksTheBridgeAndBothSubnets(t *testing.T) {
 		}
 	}
 	peer.Links = nil
-	if got := firewall(conf, local, true, ingressSockets{}); strings.Contains(got, "10.112.16.64/26") {
+	if got := firewall(conf, local, true, ingressSockets{}, nil); strings.Contains(got, "10.112.16.64/26") {
 		t.Fatal("the removed explicit link survived")
 	}
 }
@@ -317,7 +317,7 @@ func TestMeshFirewallOpensOnlyIngressPathsToReplicas(t *testing.T) {
 		proxy: cgroupRef{path: "system.slice/docker-abc.scope", level: 2, inode: 7},
 		agent: cgroupRef{path: "system.slice/dockwell.service", level: 2, inode: 9},
 	}
-	got := firewall(conf, local, true, sockets)
+	got := firewall(conf, local, true, sockets, nil)
 	for _, rule := range []string{
 		`iifname "dockwell-mesh" oifname "br-app" ip saddr 10.111.255.2 ip daddr 10.112.0.5 tcp dport 8080 meta mark set meta mark | 0x200 accept`,
 		`iifname "br-app" oifname "dockwell-mesh" ip saddr 10.112.0.5 tcp sport 8080 ip daddr 10.111.255.2 ct state established meta mark set meta mark | 0x200 accept`,
@@ -354,16 +354,64 @@ func TestMeshFirewallOpensOnlyIngressPathsToReplicas(t *testing.T) {
 		}
 	}
 	// With the proxy not running, the probes alone; with neither known, nothing.
-	alone := firewall(conf, local, true, ingressSockets{agent: sockets.agent})
+	alone := firewall(conf, local, true, ingressSockets{agent: sockets.agent}, nil)
 	if strings.Contains(alone, "docker-abc") || !strings.Contains(alone, `"system.slice/dockwell.service"`) {
 		t.Errorf("with no proxy, the paths read:\n%s", alone)
 	}
-	if none := firewall(conf, local, true, ingressSockets{}); strings.Contains(none, "ip daddr 10.112.16.7 tcp dport 3000") {
+	if none := firewall(conf, local, true, ingressSockets{}, nil); strings.Contains(none, "ip daddr 10.112.16.7 tcp dport 3000") {
 		t.Errorf("with no cgroup known, a path out opens:\n%s", none)
 	}
 	conf.Ingress = nil
-	if got := firewall(conf, local, true, ingressSockets{}); strings.Contains(got, "tcp ") {
+	if got := firewall(conf, local, true, ingressSockets{}, nil); strings.Contains(got, "tcp ") {
 		t.Errorf("with no ingress path, the tunnel still opens a TCP port:\n%s", got)
+	}
+}
+
+func TestMeshBuildRulesTrackTheTransferAndItsPeer(t *testing.T) {
+	self := netip.MustParseAddr("10.111.255.1")
+	builder := netip.MustParseAddr("10.111.255.2")
+	replica := netip.MustParseAddr("10.111.255.3")
+	desired := &agentv1.MeshDesired{Address: self.String() + "/32", Peers: []*agentv1.MeshPeer{
+		{ServerId: "builder", Address: builder.String() + "/32"},
+		{ServerId: "replica", Address: replica.String() + "/32"},
+	}}
+	m := &Manager{desired: desired, buildPaths: map[buildPath]int{
+		{server: "builder", local: self, remote: builder, pull: true}:                   1,
+		{server: "replica", local: self, remote: replica}:                               1,
+		{server: "withdrawn", local: self, remote: netip.MustParseAddr("10.111.255.4")}: 1,
+	}}
+	sockets := ingressSockets{
+		agent: cgroupRef{path: "system.slice/dockwell.service", level: 2, inode: 9},
+		proxy: cgroupRef{path: "proxy.scope", level: 1, inode: 7},
+	}
+	got := firewall(desired, nil, true, sockets, m.activeBuildPaths())
+	for _, want := range []string{
+		`iifname "dockwell-mesh" ip saddr 10.111.255.3 ip daddr 10.111.255.1 tcp dport 51823 ct direction original ct state new tcp flags & (fin | syn | rst | ack) == syn socket cgroupv2 level 2 "system.slice/dockwell.service" meta mark set meta mark | 0x100 accept`,
+		`iifname "dockwell-mesh" ip saddr 10.111.255.3 ip daddr 10.111.255.1 tcp dport 51823 ct direction original ct state established,related meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.111.255.3 tcp sport 51823 ct state established ct direction reply meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.111.255.2 tcp dport 51823 ct direction original ct state new tcp flags & (fin | syn | rst | ack) == syn socket cgroupv2 level 2 "system.slice/dockwell.service" meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.111.255.2 tcp dport 51823 ct direction original ct state established,related meta mark set meta mark | 0x100 accept`,
+		`iifname "dockwell-mesh" ip saddr 10.111.255.2 ip daddr 10.111.255.1 tcp sport 51823 ct state established ct direction reply meta mark set meta mark | 0x100 accept`,
+	} {
+		if !strings.Contains(got, want+"\n") {
+			t.Errorf("missing build rule %q", want)
+		}
+	}
+	rules := 0
+	for line := range strings.SplitSeq(got, "\n") {
+		if strings.Contains(line, "tcp ") || strings.Contains(line, "ct state ") {
+			rules++
+		}
+	}
+	if rules != 6 || strings.Contains(got, "proxy.scope") {
+		t.Fatalf("found unexpected build rules:\n%s", got)
+	}
+	if got := firewall(desired, nil, true, ingressSockets{proxy: sockets.proxy}, m.activeBuildPaths()); strings.Contains(got, "51823") {
+		t.Fatalf("a transfer has no identified agent socket:\n%s", got)
+	}
+	desired.Peers = nil
+	if got := firewall(desired, nil, true, sockets, m.activeBuildPaths()); strings.Contains(got, "51823") {
+		t.Fatalf("withdrawn peers still have build paths:\n%s", got)
 	}
 }
 
@@ -405,19 +453,18 @@ func TestIngressCgroupsResolveOnTheirMount(t *testing.T) {
 			t.Errorf("resolveCgroup(%q, %q) = %+v, want none", bad.mount, bad.path, got)
 		}
 	}
-	// Made again under the same name, it has another ID: the rules have to load again.
-	if err := os.Remove(scope); err != nil {
-		t.Fatal(err)
-	}
-	spacer := filepath.Join(root, "spacer")
-	if err := os.Mkdir(spacer, 0o700); err != nil {
+	// Keep the original inode allocated while recreating the scope.
+	if err := os.Rename(scope, scope+".old"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(scope, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	again := resolveCgroup(root, filepath.Join(root, "unified"), "/system.slice/docker-abc.scope")
-	if ref.current() || again == ref || !again.current() {
+	if again.inode == ref.inode {
+		t.Fatalf("recreated cgroup has the original inode %d", ref.inode)
+	}
+	if ref.current() || !again.current() {
 		t.Errorf("a cgroup made again reads %+v, the old one current %v", again, ref.current())
 	}
 	if (ingressSockets{proxy: again}) == (ingressSockets{proxy: ref}) {

@@ -153,6 +153,7 @@ type Engine struct {
 	// server's ID.
 	onUnit       func(server string)
 	meshDNSDrain func(context.Context, resource.Ref, string) (func(bool), error)
+	meshPeerPath func(string, string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	// onRemoved hears of each server a change took out of the fleet (ADR 0090).
@@ -643,9 +644,10 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
-	Change  string // the planned change's ID, to apply or discard
-	Summary string
-	Reverts string // the change this undoes or rolls back, if any
+	FleetBuilds []resource.FleetBuild `json:",omitempty"`
+	Change      string                // the planned change's ID, to apply or discard
+	Summary     string
+	Reverts     string // the change this undoes or rolls back, if any
 	// Because says why Dockwell made this change on its own: for a rollback,
 	// what failed in the change it rolls back.
 	Because string `json:",omitempty"`
@@ -1464,7 +1466,10 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err := e.pinBuilds(ctx, items, changeID); err != nil {
 		return nil, err
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts})
+	if err := e.markDistributed(ctx, items, changeID); err != nil {
+		return nil, err
+	}
+	plan, err := e.plan(ctx, changeID, items, false, planWith{removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo})
 	if err != nil {
 		return nil, err
 	}
@@ -3985,6 +3990,16 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		}
 		plan.Notes = append(plan.Notes, Note{Reason: "servers_unchanged", Names: said, Named: true, Message: message})
 	}
+	if with.resumed != nil {
+		plan.FleetBuilds = with.resumed.FleetBuilds
+	} else if plan.FleetBuilds, err = e.fleetBuildPlans(ctx, items, changeID, with.reverts != "" || with.rollsBackTo > 0); err != nil {
+		return nil, err
+	}
+	for i := range plan.FleetBuilds {
+		b := plan.FleetBuilds[i]
+		fmt.Fprintf(fp, "fleet build %s\n", buildFingerprint(b))
+		plan.Notes = append(plan.Notes, fleetBuildNotes(b)...)
+	}
 	plan.Fingerprint = hex.EncodeToString(keyed.Sum(nil)[:16])
 	plan.plain = hex.EncodeToString(plain.Sum(nil)[:16])
 	plan.Notes = append(plan.Notes, keyNotes...)
@@ -4973,7 +4988,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	for i := range items {
 		items[i].rollback = rollback
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts})
+	var rollsBackTo int
+	if asked != nil && asked.plan != nil {
+		rollsBackTo = asked.plan.RollsBackTo
+	}
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts})
 	if err != nil {
 		return nil, err
 	}
@@ -5359,6 +5378,16 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		queue = rulesAround(e, queue, func(q queued) (string, resource.Kind, bool) {
 			return q.server, q.step.Ref.Kind, q.step.Action != resource.ActionDelete
 		})
+	}
+	fleetBuilds := make(map[resource.Ref]resource.FleetBuild)
+	distribution := plan.FleetBuilds
+	if reviewed, err := r.asked.whole(); err == nil {
+		// Detection can narrow the build's logins after fingerprinting.
+		distribution = reviewed.FleetBuilds
+	}
+	for i := range distribution {
+		b := &distribution[i]
+		fleetBuilds[b.Ref] = *b
 	}
 	images := map[at]resource.Image{}
 	// over is how many servers the change was planned over. A resumed run's plan has
@@ -5773,9 +5802,36 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			// A deletion's backup reads the volume as it is.
 			desired = it.current
 		}
+		b, distribute := fleetBuilds[step.Ref]
+		distribute = distribute && desired != nil &&
+			(step.Action == resource.ActionCreate || step.Action == resource.ActionReplace || step.Action == resource.ActionUpdate)
+		if distribute {
+			delete(fleetBuilds, step.Ref)
+		}
 		mu.Unlock()
 		if err == nil && !r.resumed {
 			err = checkDockerLoggingTarget(callCtx, agent, it.dockerLoggingTarget, q.server)
+		}
+		if distribute && err == nil {
+			err = e.startFleetBuild(callCtx, c.ID, it, b)
+		}
+		if distribute && err == nil {
+			var expected string
+			for _, transfer := range progress.FleetTransfers[it.id] {
+				if transfer.Digest != "" {
+					expected = transfer.Digest
+					break
+				}
+			}
+			svc := desired.(*resourcev1.Service)
+			err = e.prepareFleetBuild(callCtx, b, svc, expected, func(server, state, digest string) {
+				e.recordFleetTransfer(ctx, c.ID, it.id, server, state, digest)
+				for _, d := range b.Targets {
+					if d.Server == server {
+						resource.Progress(callCtx, fmt.Sprintf("Image transfer to %s: %s", d.Name, state))
+					}
+				}
+			})
 		}
 		if err == nil {
 			err = e.applyStep(callCtx, agent, q.server, step, desired)
@@ -6159,6 +6215,30 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	}
 	if rm := r.plan.Removes; rm != nil && !rm.Compromised {
 		e.removed(rm.Server)
+	}
+	// A scale-up can change the delivery policy while the first replica
+	// keeps running. Send its new desired state without touching Docker.
+	for i := range items {
+		it := &items[i]
+		was, _ := it.current.(*resourcev1.Service)
+		svc, _ := it.spec.(*resourcev1.Service)
+		if was.GetBuild().GetDistributed() || !svc.GetBuild().GetDistributed() || was.GetApp().GetImage() != svc.GetApp().GetImage() {
+			continue
+		}
+		for _, server := range it.placed {
+			if done[at{server, it.ref}] || !slices.Contains(it.servers, server) {
+				continue
+			}
+			agent, online := e.agents.Agent(server)
+			if keeper, ok := agent.(Rememberer); online && ok {
+				remember, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				_, err := keeper.Remember(remember, it.ref, svc, it.rev, c.ID, images[at{server, it.ref}].Digest)
+				cancel()
+				if err != nil {
+					e.logger.WarnContext(ctx, "could not update the replica's desired build policy", "server", server, "error", err)
+				}
+			}
+		}
 	}
 	e.published(c.ID, store.ChangeApplied)
 	return nil
@@ -6588,7 +6668,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			}
 		}
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts})
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
 	if err != nil {
 		e.letGo(ctx, changeID)
 		return nil, err
@@ -7214,6 +7294,9 @@ type BackupStep struct {
 func (e *Engine) SetMeshDNSDrain(drain func(context.Context, resource.Ref, string) (func(bool), error)) {
 	e.meshDNSDrain = drain
 }
+
+// SetMeshPeerPath supplies applied mesh paths, including those carried by a relay.
+func (e *Engine) SetMeshPeerPath(path func(string, string) bool) { e.meshPeerPath = path }
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.
 func (e *Engine) OnBackup(fn func(context.Context, BackupStep)) { e.onBackup = fn }
@@ -7871,7 +7954,7 @@ func (e *Engine) undoPart(ctx context.Context, tx *store.Tx, rev *store.Revision
 // alone would run the image it's going back from.
 func (e *Engine) pinIfMoved(ctx context.Context, tx *store.Tx, rev *store.Revision, earlier int, spec proto.Message) (proto.Message, error) {
 	namer, ok := e.imageNamer(resource.Kind(rev.Kind))
-	if !ok || rev.Spec == nil {
+	if !ok || rev.Spec == nil || docker.IsBuilt(namer.ImageOf(spec)) {
 		return spec, nil
 	}
 	now, err := e.decode(ctx, tx, store.InRevision(rev.ID, rev.Kind, rev.Revision), rev.Spec)

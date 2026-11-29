@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -68,7 +69,11 @@ func (k *Keeper) Values(ctx context.Context, server string, ref resource.Ref, de
 		if !proto.Equal(k.kinds.OnServer(ref.Kind, latest), k.kinds.OnServer(ref.Kind, desired)) {
 			return fault.New(ErrNotPlaced, "the spec to apply isn't the latest revision of %s %s, so its values don't go to %s", ref.Kind, ref.Name, server)
 		}
+		svc, _ := latest.(*resourcev1.Service)
 		for _, u := range resource.Uses(t, latest) {
+			if svc.GetBuild().GetDistributed() && binding.IsBuildUse(u.As) {
+				continue
+			}
 			v, err := k.valueAt(ctx, tx, ref.Scope, u)
 			if err != nil {
 				return err
@@ -473,6 +478,54 @@ func (k *Keeper) Reveal(ctx context.Context, secretID, actor, surface string, co
 	if err != nil {
 		out = Revealed{}
 		return out, err
+	}
+	return out, nil
+}
+
+// FleetBuildValues gives only build secrets to the builder named in a committed
+// applying change. Membership in the runtime placement alone cannot grant them.
+func (k *Keeper) FleetBuildValues(ctx context.Context, change, server string, ref resource.Ref, desired *resourcev1.Service) (map[string]string, error) {
+	out := map[string]string{}
+	err := k.db.View(ctx, func(tx *store.Tx) error {
+		c, err := tx.GetChange(ctx, change)
+		if err != nil {
+			return err
+		}
+		var plan struct{ FleetBuilds []resource.FleetBuild }
+		if err := json.Unmarshal(c.Plan, &plan); err != nil {
+			return err
+		}
+		if c.State != store.ChangeApplying || !slices.ContainsFunc(plan.FleetBuilds, func(b resource.FleetBuild) bool {
+			return b.Ref == ref && b.Server == server && b.Build != nil && b.Image == desired.GetApp().GetImage()
+		}) {
+			return fault.New(ErrNotPlaced, "%s's build secrets can only go to its approved builder", ref.Name)
+		}
+		r, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
+		if err != nil {
+			return err
+		}
+		latest, err := k.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return err
+		}
+		if !proto.Equal(k.kinds.OnServer(ref.Kind, latest), k.kinds.OnServer(ref.Kind, desired)) {
+			return fault.New(ErrNotPlaced, "%s's build is no longer the current revision. Review a new deploy", ref.Name)
+		}
+		for _, u := range binding.Uses(desired) {
+			if !binding.IsBuildUse(u.As) {
+				continue
+			}
+			value, err := k.valueAt(ctx, tx, ref.Scope, u)
+			if err != nil {
+				return err
+			}
+			out[u.As] = value
+		}
+		return nil
+	})
+	if err != nil {
+		clear(out)
+		return nil, err
 	}
 	return out, nil
 }

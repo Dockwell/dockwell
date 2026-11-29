@@ -171,6 +171,12 @@ func (h *Handler) newBuild(ctx context.Context, tx *store.Tx, server, changeID s
 	if err := json.Unmarshal(c.Plan, &plan); err != nil {
 		return store.Build{}, fmt.Errorf("can't read change %s's plan: %w", changeID, err)
 	}
+	for i := range plan.FleetBuilds {
+		planned := &plan.FleetBuilds[i]
+		if planned.Ref == ref && (planned.Server != server || planned.Build == nil) {
+			return store.Build{}, errNotPlanned
+		}
+	}
 	var built *resource.BuildPlan
 	stepped := false
 	for _, sp := range plan.Servers {
@@ -379,11 +385,9 @@ func (h *Handler) Of(ctx context.Context, serviceID string, changes []string) (m
 func (h *Handler) protos(ctx context.Context, tx *store.Tx, builds []store.Build) ([]*dockwellv1.Build, error) {
 	var ids []string
 	for i := range builds {
-		if !builds[i].Ended() {
-			ids = append(ids, builds[i].ChangeID)
-		}
+		ids = append(ids, builds[i].ChangeID)
 	}
-	changes, err := tx.GetChanges(ctx, ids)
+	changes, err := tx.GetChangeProgress(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +408,19 @@ func (h *Handler) protos(ctx context.Context, tx *store.Tx, builds []store.Build
 			names[b.ServerID] = name
 		}
 		out[i] = toProto(b, name)
+		if c, ok := changes[b.ChangeID]; ok {
+			var p struct {
+				FleetTransfers map[string][]resource.BuildTransfer `json:"fleet_transfers"`
+			}
+			if json.Unmarshal(c.Progress, &p) == nil {
+				for _, t := range p.FleetTransfers[b.ResourceID] {
+					if c.State != store.ChangeApplying && (t.State == "queued" || t.State == "transferring") {
+						t.State = "skipped"
+					}
+					out[i].Transfers = append(out[i].Transfers, &dockwellv1.BuildTransfer{ServerId: t.Server, ServerName: t.Name, State: t.State, Digest: t.Digest})
+				}
+			}
+		}
 	}
 	// What a failing step printed last is log content, for whoever may read logs
 	// (ADR 0025).

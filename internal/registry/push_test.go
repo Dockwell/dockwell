@@ -308,3 +308,37 @@ func TestPublisherRefusesPullOnlyJWTAndChecksEveryManifestType(t *testing.T) {
 		t.Fatalf("existing manifest read as missing: %v", err)
 	}
 }
+
+func TestBuildRegistryRequiresPrivateRepository(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, challenge string
+		status          int
+		private         bool
+	}{
+		{name: "missing on a public repository", status: http.StatusNotFound},
+		{name: "present on a public repository", status: http.StatusOK},
+		{name: "private basic", status: http.StatusUnauthorized, challenge: `Basic realm="registry"`, private: true},
+		{name: "private forbidden", status: http.StatusForbidden, private: true},
+		{name: "unknown challenge", status: http.StatusUnauthorized, challenge: "Unknown access"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v2/team/web/manifests/review" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected anonymous registry check: %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("WWW-Authenticate", tc.challenge)
+				w.WriteHeader(tc.status)
+			}))
+			defer reg.Close()
+			c := New(Options{Secure: reg.Client()})
+			ref, err := Parse(strings.TrimPrefix(reg.URL, "https://") + "/team/web:review")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.RequirePrivateBuildRepository(t.Context(), ref); (err == nil) != tc.private {
+				t.Fatalf("privacy check = %v, want private = %t", err, tc.private)
+			}
+		})
+	}
+}

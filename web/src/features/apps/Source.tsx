@@ -4,6 +4,8 @@ import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
+  BuildService,
+  type Change,
   type GitHook,
   type GitHookDelivery,
   GitHookOutcome,
@@ -16,7 +18,7 @@ import {
 import { Button, ButtonLink, Callout, Icon, Panel, Sheet, Switch, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { shownRef } from "../../lib/built";
 import { sentence } from "../../lib/errors";
 import { useTimeWords } from "../../lib/time";
@@ -24,7 +26,8 @@ import { useMay } from "../auth/may";
 import { useAuthError } from "../auth/messages";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { useSignedInUser } from "../auth/useAuthState";
-import { useAgoNow } from "../servers/useFleet";
+import { followChange } from "../changes/follow";
+import { useAgoNow, useFleetView } from "../servers/useFleet";
 import {
   installationOf,
   useDeliveryWords,
@@ -32,6 +35,7 @@ import {
   useGitLabProjects,
   useGitRepositories,
 } from "../settings/github";
+import { RefLink } from "../shell/RefLink";
 import { CopyButton } from "../system/CopyCommand";
 import { useApp, useRevisions } from "./AppContext";
 import { environmentOf, nameOf } from "./app";
@@ -50,6 +54,7 @@ import "./Source.css";
 export function SourcePanel() {
   const { t } = useLingui();
   const { service } = useApp();
+  const fleet = useFleetView();
   const build = service.spec?.build;
   const source = build?.source.case === "git" ? build.source.value : undefined;
   if (!source) return null;
@@ -79,10 +84,74 @@ export function SourcePanel() {
             ) : null}
           </dd>
           <LastCommit serviceId={service.id} source={source} />
+          {fleet.fleet ? <BuildDelivery serviceId={service.id} /> : null}
         </dl>
         <DeployOnPush source={source} host={host} />
       </div>
     </Panel>
+  );
+}
+
+function BuildDelivery({ serviceId }: { serviceId: string }) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const { data, refetch } = useQuery(BuildService.method.listBuilds, { id: serviceId, pageSize: 1 });
+  const build = data?.builds[0];
+  const pending = build?.transfers.some((item) => item.state === "transferring" || item.state === "queued")
+    ? build.changeId
+    : undefined;
+  useEffect(() => {
+    if (!pending) return;
+    const abort = new AbortController();
+    let last: Change | undefined;
+    void followChange(transport, pending, abort.signal, (next) => {
+      if (next === last) return;
+      last = next;
+      void refetch();
+    });
+    return () => abort.abort();
+  }, [pending, refetch, transport]);
+  if (!build?.serverName) return null;
+  const state = (value: string) => {
+    switch (value) {
+      case "ready":
+        return t`Ready`;
+      case "failed":
+        return t`Failed`;
+      case "transferring":
+        return t`Transferring`;
+      case "skipped":
+        return t`Skipped`;
+      default:
+        return t`Queued`;
+    }
+  };
+  return (
+    <>
+      <dt>{t`Build server`}</dt>
+      <dd>
+        <RefLink kind="server" id={build.serverId} look="plain">
+          {build.serverName}
+        </RefLink>
+      </dd>
+      {build.transfers.length > 0 ? (
+        <>
+          <dt>{t`Image transfers`}</dt>
+          <dd>
+            <ul className="app-source-transfers">
+              {build.transfers.map((transfer) => (
+                <li key={transfer.serverId}>
+                  <RefLink kind="server" id={transfer.serverId} look="plain">
+                    {transfer.serverName}
+                  </RefLink>
+                  <span>{state(transfer.state)}</span>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </>
+      ) : null}
+    </>
   );
 }
 

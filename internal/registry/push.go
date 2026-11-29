@@ -468,3 +468,65 @@ func (p *Publisher) PutManifest(ctx context.Context, reference, digest string, c
 	}
 	return nil
 }
+
+// RequirePrivateBuildRepository refuses a repository unless its manifest route
+// requires authentication. A missing tag on a public repository is still public.
+func (c *Client) RequirePrivateBuildRepository(ctx context.Context, r Ref) error {
+	ctx, cancel := context.WithTimeout(WithAuth(ctx, Auth{}), RequestTimeout)
+	defer cancel()
+	bases := c.bases(r.Registry)
+	base := bases[len(bases)-1]
+	target := base + "/v2/" + r.Repository + "/manifests/" + r.Reference()
+	refusal := errors.New("the build registry did not prove this repository is private. Use a private repository in the project's build registry settings")
+	check := func(auth string) (int, []string, error) {
+		resp, err := c.do(ctx, http.MethodGet, target, manifestTypes, auth, false)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer drain(resp)
+		return resp.StatusCode, resp.Header.Values("Www-Authenticate"), nil
+	}
+	status, values, err := check("")
+	if err != nil {
+		return err
+	}
+	if status == http.StatusForbidden {
+		return nil
+	}
+	if status != http.StatusUnauthorized {
+		return refusal
+	}
+	challenges, err := parseChallenges(values)
+	if err != nil {
+		return refusal
+	}
+	bearer, hasBasic, err := pickBearer(challenges)
+	switch {
+	case err != nil:
+		return refusal
+	case bearer == nil && hasBasic:
+		return nil
+	case bearer == nil:
+		return refusal
+	}
+	key := target + " anonymous build privacy check"
+	if err := c.authorizeToken(ctx, base, key, r.Repository, bearer.params, true); err != nil {
+		if errors.Is(err, errAnonymousDenied) {
+			return nil
+		}
+		return refusal
+	}
+	defer c.dropToken(key)
+	token := c.token(key)
+	if token == "" {
+		return refusal
+	}
+	status, _, err = check("Bearer " + token)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return refusal
+	}
+	return nil
+}

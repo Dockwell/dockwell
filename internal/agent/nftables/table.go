@@ -193,6 +193,11 @@ func (t Table) Script() (string, error) {
 	fmt.Fprintf(&b, "\t\tudp dport { %d, %d } meta mark & %#x == %#x accept\n", mesh.Port, mesh.TransitPort, MeshIngressMark, MeshIngressMark)
 	fmt.Fprintf(&b, "\t\tiifname %q icmp type { echo-request, echo-reply } meta mark & %#x == %#x accept\n",
 		mesh.Interface, MeshIngressMark, MeshIngressMark)
+	// The mesh input hook marks a build image transfer only for the reviewed
+	// peer, on a new connection from the agent's own cgroup, and that
+	// connection after it (ADR 0122).
+	fmt.Fprintf(&b, "\t\tiifname %q tcp dport %d meta mark & %#x == %#x accept\n",
+		mesh.Interface, mesh.BuildPort, MeshIngressMark, MeshIngressMark)
 	fmt.Fprintf(&b, "\t\tct status dnat meta l4proto { tcp, udp } th dport { 53, %d } meta mark & %#x == %#x accept\n",
 		mesh.DNSPort, MeshDNSMark, MeshDNSMark)
 	// Containers reach the host, whatever the rules say.

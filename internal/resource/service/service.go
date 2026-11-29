@@ -450,7 +450,26 @@ func (d *Driver) Observe(ctx context.Context, ref resource.Ref) (proto.Message, 
 	if err != nil || c == nil {
 		return nil, err
 	}
-	return binding.Restore(c.(*resourcev1.Container))
+	svc, err := binding.Restore(c.(*resourcev1.Container))
+	if err != nil {
+		return nil, err
+	}
+	if svc.Build != nil {
+		svc.Build.Distributed = false
+	}
+	return svc, nil
+}
+
+// AsObserved omits the delivery policy, which the agent keeps in desired state
+// and doesn't need to write into a running container.
+func (*Driver) AsObserved(spec proto.Message) proto.Message {
+	svc := spec.(*resourcev1.Service)
+	if !svc.GetBuild().GetDistributed() {
+		return spec
+	}
+	out := proto.CloneOf(svc)
+	out.Build.Distributed = false
+	return out
 }
 
 // RunsImage is the image the service's container runs.
@@ -489,7 +508,7 @@ func (d *Driver) Plan(actual, desired proto.Message, changes []resource.Change) 
 			was = actual.(*resourcev1.Service)
 		}
 		if builds(was, svc, dec) {
-			dec.Build, dec.HealthUnknown = buildPlan(svc), true
+			dec.Build, dec.HealthUnknown = BuildPlan(svc), true
 		}
 	}
 	return dec, err
@@ -505,7 +524,7 @@ func (d *Driver) Judge(ctx context.Context, ref resource.Ref, actual, desired pr
 	}
 	svc := desired.(*resourcev1.Service)
 	dec.Build = nil
-	if svc.GetBuild() == nil || dec.Action != resource.ActionCreate && dec.Action != resource.ActionReplace {
+	if svc.GetBuild() == nil || svc.GetBuild().GetDistributed() || dec.Action != resource.ActionCreate && dec.Action != resource.ActionReplace {
 		return dec, nil
 	}
 	has := false
@@ -515,7 +534,7 @@ func (d *Driver) Judge(ctx context.Context, ref resource.Ref, actual, desired pr
 		}
 	}
 	if !has {
-		dec.Build, dec.HealthUnknown = buildPlan(svc), true
+		dec.Build, dec.HealthUnknown = BuildPlan(svc), true
 	}
 	return dec, nil
 }
@@ -678,11 +697,14 @@ func (*Driver) WriterOf(spec proto.Message) string {
 // or its placement, which only the control plane's scheduler reads (ADR 0118).
 func (*Driver) OnServer(spec proto.Message) proto.Message {
 	svc := spec.(*resourcev1.Service)
-	if svc.GetRuntime() == nil && svc.GetAutoUpdate() == nil && len(svc.GetShownEnv()) == 0 && len(svc.GetArchitectures()) == 0 && svc.GetPlacement() == nil {
+	if svc.GetRuntime() == nil && svc.GetAutoUpdate() == nil && len(svc.GetShownEnv()) == 0 && len(svc.GetArchitectures()) == 0 && svc.GetPlacement() == nil && svc.GetBuild().GetBuildServer() == nil {
 		return spec
 	}
 	out := proto.CloneOf(svc)
 	out.Runtime, out.AutoUpdate, out.ShownEnv, out.Architectures, out.Placement = nil, nil, nil, nil, nil
+	if out.Build != nil {
+		out.Build.BuildServer = nil
+	}
 	return out
 }
 
@@ -699,7 +721,7 @@ func (d *Driver) Readopted(current, observed proto.Message) proto.Message {
 	out := d.readoptedRuntime(current, observed)
 	cur := current.(*resourcev1.Service)
 	a := cur.GetAutoUpdate()
-	if a == nil && len(cur.GetShownEnv()) == 0 && len(cur.GetArchitectures()) == 0 && cur.GetPlacement() == nil || out == nil {
+	if a == nil && len(cur.GetShownEnv()) == 0 && len(cur.GetArchitectures()) == 0 && cur.GetPlacement() == nil && cur.GetBuild().GetBuildServer() == nil && !cur.GetBuild().GetDistributed() || out == nil {
 		return out
 	}
 	kept := proto.CloneOf(out.(*resourcev1.Service))
@@ -710,6 +732,10 @@ func (d *Driver) Readopted(current, observed proto.Message) proto.Message {
 	kept.Architectures = slices.Clone(cur.GetArchitectures())
 	if p := cur.GetPlacement(); p != nil {
 		kept.Placement = proto.CloneOf(p)
+	}
+	if kept.Build != nil {
+		kept.Build.BuildServer = proto.CloneOf(cur.GetBuild().GetBuildServer())
+		kept.Build.Distributed = cur.GetBuild().GetDistributed()
 	}
 	kept.ShownEnv = keptShown(cur, kept)
 	return kept

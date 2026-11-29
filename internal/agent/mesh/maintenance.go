@@ -33,6 +33,7 @@ func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets 
 		m.IngressLoaded()
 	}
 	m.lastFirewall = script
+	m.buildDirty = false
 	// A failed read doesn't undo the load. Repair will check the rules again.
 	m.firewallHash, _ = m.firewallState(ctx)
 	return nil
@@ -113,8 +114,10 @@ func (m *Manager) repair(ctx context.Context) {
 				if m.desired.GetTransit() == nil || m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), true) == nil {
 					// A proxy made again is in another cgroup, or one with another ID,
 					// which the rules name.
-					if len(m.desired.GetIngress()) > 0 {
-						_ = m.updateFirewall(ctx)
+					if len(m.desired.GetIngress()) > 0 || len(m.buildPaths) > 0 || m.buildDirty {
+						if m.updateFirewall(ctx) == nil {
+							m.buildDirty = false
+						}
 					}
 					return
 				}

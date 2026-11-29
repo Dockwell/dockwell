@@ -161,6 +161,15 @@ func (s *Spool) TakePush(ctx context.Context, queued func()) (func(), error) {
 
 // WithPush checks the plan's lease, verified content and manifest before an apply.
 func (s *Spool) WithPush(ctx context.Context, lease, change, sha string, each func(*Distribution) error) error {
+	return s.withPush(ctx, lease, "", change, sha, each)
+}
+
+// WithFleetPush opens a staged build for its private in-flight publication.
+func (s *Spool) WithFleetPush(ctx context.Context, lease, owner, sha string, each func(*Distribution) error) error {
+	return s.withPush(ctx, lease, owner, "", sha, each)
+}
+
+func (s *Spool) withPush(ctx context.Context, lease, owner, change, sha string, each func(*Distribution) error) error {
 	validation, err := s.TakeValidation(ctx)
 	if err != nil {
 		return err
@@ -171,7 +180,7 @@ func (s *Spool) WithPush(ctx context.Context, lease, change, sha string, each fu
 			validation()
 		}
 	}()
-	l, err := s.locked(lease, "", false)
+	l, err := s.locked(lease, owner, false)
 	if err != nil {
 		return err
 	}

@@ -7114,6 +7114,9 @@ msgstr "{hostName} 上的 Webhook"
 msgid "Add it on GitHub"
 msgstr "在 GitHub 上添加"
 
+msgid "Build server"
+msgstr "构建服务器"
+
 msgid "Connect again"
 msgstr "重新连接"
 
@@ -7164,6 +7167,9 @@ msgstr "为面板设置域名"
 
 msgid "Hook settings"
 msgstr "Webhook 设置"
+
+msgid "Image transfers"
+msgstr "镜像传输"
 
 msgid "Last commit"
 msgstr "最新提交"
@@ -7228,6 +7234,9 @@ msgstr "设置"
 msgid "Shown once, when made"
 msgstr "仅在创建时显示一次"
 
+msgid "Skipped"
+msgstr "已跳过"
+
 msgid "Target URL"
 msgstr "目标 URL"
 
@@ -7254,6 +7263,9 @@ msgstr "仓库托管平台"
 
 msgid "The secret didn't change"
 msgstr "密钥没有改变"
+
+msgid "Transferring"
+msgstr "传输中"
 
 msgid "URL copied"
 msgstr "已复制 URL"
@@ -11284,6 +11296,9 @@ msgstr "归档操作失败"
 msgid "Building image"
 msgstr "正在构建镜像"
 
+msgid "Choose build server"
+msgstr "选择构建服务器"
+
 msgid "Cleaning up Docker"
 msgstr "正在清理 Docker"
 
@@ -11560,6 +11575,9 @@ msgstr "SSH 设置已更新"
 
 msgid "See the guide"
 msgstr "查看指南"
+
+msgid "Set build registry"
+msgstr "设置构建镜像仓库"
 
 msgid "Setting image tag"
 msgstr "正在设置镜像标签"
@@ -14804,9 +14822,6 @@ msgstr "没有证书的路由继续响应"
 msgid "SSH settings"
 msgstr "SSH 设置"
 
-msgid "Skipped"
-msgstr "已跳过"
-
 msgid "Starts the proxy on {server}"
 msgstr "启动 {server} 上的代理"
 
@@ -17805,9 +17820,6 @@ msgstr "验证失败"
 
 msgid "Image export"
 msgstr "镜像导出"
-
-msgid "Image transfers"
-msgstr "镜像传输"
 
 msgid "No image transfers on this server."
 msgstr "这台服务器没有镜像传输。"
@@ -22118,6 +22130,44 @@ msgstr "跳到概览"
 
 msgid "What do you want to run?"
 msgstr "你想运行什么？"
+
+msgid "Automatic uses the app’s first placed server or an eligible labelled builder for several replicas."
+msgstr "自动模式使用应用部署的第一台服务器。对于多个副本，也可使用符合条件且带构建标签的服务器。"
+
+msgid "Build registry repository"
+msgstr "构建镜像仓库地址"
+
+#. placeholder {0}: view.label
+msgid "Change the build registry for {0}"
+msgstr "更改 {0} 的构建镜像仓库"
+
+#. placeholder {0}: view.label
+msgid "Change the build server for {0}"
+msgstr "更改 {0} 的构建服务器"
+
+msgid "Choose a login"
+msgstr "选择登录凭据"
+
+msgid "Choose a saved login with permission to push to this repository."
+msgstr "选择有权向此仓库推送镜像的已保存凭据。"
+
+msgid "Git builds"
+msgstr "Git 构建"
+
+msgid "Match server labels"
+msgstr "匹配服务器标签"
+
+msgid "Review build registry"
+msgstr "查看构建镜像仓库计划"
+
+msgid "Review build server"
+msgstr "查看构建服务器计划"
+
+msgid "Server labels"
+msgstr "服务器标签"
+
+msgid "Use a private repository without a tag to deliver images when the mesh is unavailable."
+msgstr "网格网络不可用时，通过不带标签的私有镜像仓库传送镜像。"
 
 msgid "Can't load this project"
 msgstr "无法加载这个项目"

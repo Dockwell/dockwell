@@ -7,12 +7,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +24,7 @@ import (
 	"golang.org/x/net/ipv4"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
@@ -123,6 +126,15 @@ func TestMeshNamespaceHelper(t *testing.T) {
 		}
 		defer w.Close()
 		if err := w.ConfigureDevice(fleet.Interface, wgtypes.Config{PrivateKey: &key}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if c.Action == "wireguard-only" {
+		if err := m.loadKey(); err != nil {
+			t.Fatal(err)
+		}
+		if err := configureKernel(c.Desired, &m.key); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -530,6 +542,35 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 	loadBase(b)
 	configure(a, "")
 	configure(b, "")
+
+	t.Run("TestFleetBuildArrivesByDigestOnRealDocker", func(t *testing.T) {
+		if os.Getenv("DOCKWELL_TEST_FLEET_IMAGE_HELPER") == "" {
+			t.Skip("the fleet image test requires the agent test binary")
+		}
+		// Give the outsider its own authenticated WireGuard identity for this
+		// fixture. It has a live tunnel but no planned image path through it.
+		third := dockerNode{pid: outsider, dir: t.TempDir()}
+		m := &Manager{Dir: third.dir}
+		if err := m.loadKey(); err != nil {
+			t.Fatal(err)
+		}
+		key := m.key.PublicKey()
+		address, block := fleet.Server(hostRange, pool, 3)
+		third.d = &agentv1.MeshDesired{Address: address.String(), ContainerBlock: block.String(), ListenPort: fleet.Port, Peers: []*agentv1.MeshPeer{
+			{ServerId: "a", PublicKey: keys[0][:], Address: a.d.GetAddress(), ContainerBlock: a.d.GetContainerBlock(), Endpoint: "198.51.100.10:51820"},
+		}}
+		original := a.d
+		a.d = proto.CloneOf(a.d)
+		a.d.Peers = append(a.d.Peers, &agentv1.MeshPeer{ServerId: "c", PublicKey: key[:], Address: address.String(), ContainerBlock: block.String(), OuterAddress: "198.51.100.30"})
+		t.Cleanup(func() {
+			a.d = original
+			configure(a, "")
+			in(outsider, "ip", "link", "del", fleet.Interface)
+		})
+		configure(a, "")
+		configure(third, "wireguard-only")
+		fleetBuildFixture(t, a, b, third, d)
+	})
 
 	ping := func(n dockerNode, app, target string, extra ...string) error {
 		args := []string{"--host=unix://" + n.socket, "exec", app, "ping", "-c", "1", "-W", "1"}
@@ -1020,4 +1061,195 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 	if err := curl(outsider, "http://"+ipA+":8081/"); err == nil {
 		t.Fatal("Docker exposed an unpublished container port without Dockwell's rules loaded")
 	}
+}
+
+func fleetBuildFixture(t *testing.T, a, b, third dockerNode, dockerCLI func(...string) string) {
+	t.Helper()
+	exe := os.Getenv("DOCKWELL_TEST_FLEET_IMAGE_HELPER")
+	cgroup, err := os.MkdirTemp(nftCgroupRoot, "dockwell-fleet-build-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(cgroup); err != nil {
+			t.Error(err)
+		}
+	})
+	portClosed := func(node dockerNode) {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "nsenter", "-t", node.pid, "-n", "--",
+			"nft", "-nn", "list", "table", "inet", "dockwell_mesh").CombinedOutput()
+		if err != nil {
+			t.Fatalf("read mesh firewall: %v: %s", err, out)
+		}
+		if strings.Contains(string(out), "tcp dport 51823") || strings.Contains(string(out), "tcp sport 51823") {
+			t.Fatal("the mesh firewall still admits the build port outside a transfer")
+		}
+	}
+	portClosed(a)
+	portClosed(b)
+	contextDir := t.TempDir()
+	dockerfile := []byte("FROM busybox:1.37\nRUN dd if=/dev/urandom of=/fleet-payload bs=1M count=48 && echo fleet-build >/fleet-proof\nCMD [\"cat\", \"/fleet-proof\"]\n")
+	if err := os.WriteFile(filepath.Join(contextDir, "Dockerfile"), dockerfile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image := "dockwell.invalid/svc_mesh:verified"
+	build := exec.CommandContext(t.Context(), "docker", "--host=unix://"+a.socket, "build", "--network=none", "-t", image, contextDir)
+	build.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build on the source: %v\n%s", err, out)
+	}
+	result := filepath.Join(t.TempDir(), "image.json")
+	ticket := strings.Repeat("a", 64)
+	cmd := func(n dockerNode, action string) *exec.Cmd {
+		c := map[string]string{"action": action, "dir": n.dir, "socket": n.socket, "result": result, "image": image, "ticket": ticket, "cgroup": cgroup}
+		raw, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return exec.CommandContext(t.Context(), "nsenter", "-t", n.pid, "-n", "--", "env",
+			"DOCKWELL_FLEET_IMAGE_NAMESPACE="+string(raw), exe, "-test.v", "-test.run=^TestFleetImageNamespaceHelper$")
+	}
+	source := cmd(a, "serve")
+	logFile := result + ".builder.log"
+	builderLog, err := os.Create(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer builderLog.Close()
+	logs := func() string {
+		out, err := os.ReadFile(logFile)
+		if err != nil {
+			return err.Error()
+		}
+		return string(out)
+	}
+	source.Stdout, source.Stderr = builderLog, builderLog
+	if err := source.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if t.Failed() {
+			raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", source.Process.Pid))
+			t.Logf("fleet transfer builder /proc/%d/cgroup (%v): %s", source.Process.Pid, err, raw)
+			meshtest.LogFleetTransferState(t, "builder", a.pid)
+			meshtest.LogFleetTransferState(t, "destination", b.pid)
+			t.Logf("fleet transfer builder log:\n%s", logs())
+		}
+		if source.ProcessState == nil {
+			_ = source.Process.Kill()
+			_ = source.Wait()
+		}
+	}()
+	waitFor := func(path string) []byte {
+		t.Helper()
+		for until := time.Now().Add(30 * time.Second); ; {
+			if data, err := os.ReadFile(path); err == nil && (path != result || json.Valid(data)) {
+				return data
+			}
+			if time.Now().After(until) {
+				_ = source.Process.Kill()
+				_ = source.Wait()
+				t.Fatalf("the source did not signal %s: %s", filepath.Base(path), logs())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	data := waitFor(result)
+	var served struct {
+		Port   uint32
+		Digest string
+	}
+	if err := json.Unmarshal(data, &served); err != nil {
+		t.Fatal(err)
+	}
+	if !t.Run("TestFleetBuildRefusesUnauthorizedAndCorruptLayersOnRealDocker", func(t *testing.T) {
+		address := netip.MustParsePrefix(a.d.GetAddress()).Addr()
+		url := "http://" + net.JoinHostPort(address.String(), strconv.FormatUint(uint64(served.Port), 10)) + "/v2/dockwell/build/manifests/" + served.Digest
+		if out, err := cmd(b, "probe").CombinedOutput(); err != nil {
+			t.Fatalf("validate issued and invalid tickets on the destination: %v\n%s", err, out)
+		}
+		portClosed(b)
+		if out, err := exec.CommandContext(t.Context(), "nsenter", "-t", third.pid, "-n", "--",
+			"ping", "-c", "2", "-W", "2", address.String()).CombinedOutput(); err != nil {
+			t.Fatalf("the third peer has no WireGuard path: %v: %s", err, out)
+		}
+		for _, peer := range []dockerNode{b, third} {
+			probe := exec.CommandContext(t.Context(), "nsenter", "-t", peer.pid, "-n", "--", "curl",
+				"--noproxy", "*", "--max-time", "2", "-fsS", "-H", "Authorization: Bearer "+ticket, url)
+			var exit *exec.ExitError
+			if out, err := probe.CombinedOutput(); !errors.As(err, &exit) || exit.ExitCode() != 28 {
+				t.Fatalf("a peer without an active pull path reached the build port: %v: %s", err, out)
+			}
+		}
+		if out, err := cmd(b, "pull-corrupt").CombinedOutput(); err != nil {
+			t.Fatalf("reject a corrupt layer on the destination: %v\n%s", err, out)
+		}
+		run := exec.CommandContext(t.Context(), "docker", "--host=unix://"+b.socket, "run", "--pull=never", "--network=none", "--name=fleet-corrupt", image)
+		if out, err := run.CombinedOutput(); err == nil || !strings.Contains(string(out), "No such image") {
+			t.Fatalf("a replica could start after the corrupt transfer: %v\n%s", err, out)
+		}
+		if out := dockerCLI("--host=unix://"+b.socket, "ps", "-a", "--filter", "name=^/fleet-corrupt$", "--format", "{{.Names}}"); out != "" {
+			t.Fatalf("Docker created a replica for the corrupt image: %s", out)
+		}
+		if err := os.WriteFile(result+".restore", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(result + ".restored")
+	}) {
+		t.FailNow()
+	}
+	sourceRSS := fleetMemory(t, source.Process.Pid)
+	// The full pull uses the agent's production bridge and outbound nft rules
+	// while the source still holds its inbound publication rules.
+	target := cmd(b, "pull")
+	var received bytes.Buffer
+	target.Stdout, target.Stderr = &received, &received
+	if err := target.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the destination alive long enough to sample high-water RSS before it
+	// returns. The helper writes its verified image ID to this private pipe.
+	var peakA, peakB int
+	for {
+		peakA = max(peakA, fleetMemory(t, source.Process.Pid))
+		peakB = max(peakB, fleetMemory(t, target.Process.Pid))
+		if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", target.Process.Pid)); err != nil || strings.Contains(string(data), ") Z ") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := target.Wait(); err != nil {
+		t.Fatalf("pull on the destination: %v\n%s", err, received.String())
+	}
+	if err := os.WriteFile(result+".done", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Wait(); err != nil {
+		t.Fatalf("serve on the source: %v\n%s", err, logs())
+	}
+	portClosed(a)
+	portClosed(b)
+	imageA := dockerCLI("--host=unix://"+a.socket, "image", "inspect", "--format", "{{.Id}}", image)
+	imageB := dockerCLI("--host=unix://"+b.socket, "image", "inspect", "--format", "{{.Id}}", image)
+	if imageA != imageB || !strings.Contains(received.String(), imageA) {
+		t.Fatalf("built and received different images: %s, %s", imageA, imageB)
+	}
+	if out := dockerCLI("--host=unix://"+b.socket, "run", "--rm", "--network=none", image); out != "fleet-build" {
+		t.Fatalf("the destination ran unexpected content: %s", out)
+	}
+	t.Logf("48 MiB image, source transfer peak RSS %d KiB (%d KiB at publication), destination %d KiB", peakA, sourceRSS, peakB)
+}
+
+func fleetMemory(t *testing.T, pid int) int {
+	t.Helper()
+	raw, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if value, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+			var kib int
+			_, _ = fmt.Sscan(value, &kib)
+			return kib
+		}
+	}
+	return 0
 }

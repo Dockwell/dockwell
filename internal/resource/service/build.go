@@ -431,8 +431,8 @@ func shownRepo(repo string) string {
 	return strings.TrimSuffix(s, ".git")
 }
 
-// buildPlan is what building a service's image takes, as a plan says it.
-func buildPlan(svc *resourcev1.Service) *resource.BuildPlan {
+// BuildPlan is what building a service's image takes, as a plan says it.
+func BuildPlan(svc *resourcev1.Service) *resource.BuildPlan {
 	b := svc.GetBuild()
 	g := b.GetGit()
 	return &resource.BuildPlan{
@@ -445,7 +445,7 @@ func buildPlan(svc *resourcev1.Service) *resource.BuildPlan {
 // builds reports a step that makes the app's container anew from an image it
 // hasn't run before, which a service with a build has to build first.
 func builds(actual, desired *resourcev1.Service, dec resource.Decision) bool {
-	if desired.GetBuild() == nil || dec.Action != resource.ActionCreate && dec.Action != resource.ActionReplace {
+	if desired.GetBuild() == nil || desired.GetBuild().GetDistributed() || dec.Action != resource.ActionCreate && dec.Action != resource.ActionReplace {
 		return false
 	}
 	return actual == nil || actual.GetApp().GetImage() != desired.GetApp().GetImage()
@@ -458,17 +458,32 @@ func (d *Driver) build(ctx context.Context, step resource.Step, svc *resourcev1.
 	if b == nil || d.Builds == nil || step.Action != resource.ActionCreate && step.Action != resource.ActionReplace {
 		return nil
 	}
+	if b.GetDistributed() {
+		has, err := d.Builds.Has(ctx, svc.GetApp().GetImage())
+		if err == nil && !has {
+			err = errors.New("this server is missing the distributed build image, so the app cannot start. Deploy the app again to distribute a new build")
+		}
+		if err != nil {
+			resource.Report(ctx, resource.Outcome{Untouched: true})
+		}
+		return err
+	}
+	return RunBuild(ctx, d.Builds, step.Ref, svc)
+}
+
+// RunBuild runs a build with its delivered secrets and admission limits.
+func RunBuild(ctx context.Context, builder Builder, ref resource.Ref, svc *resourcev1.Service) error {
 	secrets, err := binding.BuildSecrets(ctx, svc)
 	if err != nil {
 		return err
 	}
 	defer clear(secrets)
 	req := Request(svc)
-	req.Service, req.Change, req.Secrets = step.Ref, resource.DeployOf(ctx).Change, secrets
+	req.Service, req.Change, req.Secrets = ref, resource.DeployOf(ctx).Change, secrets
 	req.Logins, req.Recheck = registry.BuildAuthsOf(ctx), registry.BuildRecheckOf(ctx)
 	req.GitAuth = resource.BuildGitAuthOf(ctx)
 	req.GitPackPath = resource.BuildGitPackOf(ctx)
-	err = d.Builds.Build(ctx, req)
+	err = builder.Build(ctx, req)
 	if err != nil {
 		resource.Report(ctx, resource.Outcome{Untouched: true})
 	}

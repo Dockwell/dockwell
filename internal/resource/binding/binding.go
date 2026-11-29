@@ -210,7 +210,8 @@ type builtFrom struct {
 	Logins []string `json:"registry_logins,omitempty"`
 	// GitLogin names the GitHub App's installation its repository was fetched
 	// through, never its token (ADR 0098).
-	GitLogin string `json:"git_login,omitempty"`
+	GitLogin    string `json:"git_login,omitempty"`
+	Distributed bool   `json:"distributed,omitempty"`
 }
 
 // builders are what builds an image, as a label names them.
@@ -239,7 +240,7 @@ func readBuildLabel(label string) (*resourcev1.ImageBuild, error) {
 	b := &resourcev1.ImageBuild{
 		Source:  &resourcev1.ImageBuild_Git{Git: &resourcev1.GitSource{Url: f.URL, Ref: f.Ref, Commit: f.Commit}},
 		Context: f.Context, Dockerfile: f.Dockerfile, Args: f.Args, Target: f.Target,
-		BuildCommand: f.Build, StartCommand: f.Start, RegistryLogins: f.Logins, GitLogin: f.GitLogin,
+		BuildCommand: f.Build, StartCommand: f.Start, RegistryLogins: f.Logins, GitLogin: f.GitLogin, Distributed: f.Distributed,
 	}
 	for k, v := range builders {
 		if v == f.Builder {

@@ -304,3 +304,37 @@ func TestANarrowedTokenCountsItsProjectsAlone(t *testing.T) {
 		}
 	})
 }
+
+func TestProjectBuildSettingsRequireInstallAdmin(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := startFull(t, backend, nil)
+		b := signedIn(t, f)
+		admin := changeClient(b, b.origin)
+		scoped, _ := narrowedToken(t, b, &dockwellv1.CreateTokenRequest{Projects: []string{"default"}})
+		projectAdmin := changeClient(bearer{token: scoped, rt: b.client.Transport}, b.origin)
+		for _, p := range []*resourcev1.Project{
+			{BuildServer: &resourcev1.BuildServer{Selection: &resourcev1.BuildServer_Selector{Selector: "role:builder"}}},
+			{BuildRegistry: &resourcev1.BuildRegistry{Repository: "registry.example.com/team/images", Login: "images"}},
+		} {
+			edit := &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: "project", Name: "default"},
+				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: p}},
+			}
+			_, err := projectAdmin.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+				Summary: "Choose project build settings", Edits: []*dockwellv1.Edit{edit},
+			}))
+			if connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "choosing the project's build server or registry requires an install admin") {
+				t.Fatalf("project-scoped token proposing the setting: %v", err)
+			}
+			plan := propose(t, admin, "Choose project build settings", edit)
+			_, err = projectAdmin.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+				Id: plan.GetId(), Fingerprint: plan.GetPlan().GetFingerprint(),
+			}))
+			if connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Fatalf("project-scoped token applying the setting: %v", err)
+			}
+			apply(t, admin, plan)
+		}
+	})
+}

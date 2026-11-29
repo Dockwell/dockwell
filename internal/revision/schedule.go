@@ -301,9 +301,6 @@ func (e *Engine) schedule(ctx context.Context, tx *store.Tx, it *item, ed *Edit)
 		if p.GetReplicas() < 1 || p.GetReplicas() > scheduler.MaxReplicas {
 			return nil, fault.New(ErrInvalid, "%s asks for %s, and a service runs 1 to %d, one on each server. Ask for a count in that range", it.ref.Name, scheduler.Replicas(int(p.GetReplicas())), scheduler.MaxReplicas)
 		}
-		if svc.GetBuild() != nil && p.GetReplicas() > 1 {
-			return nil, fault.New(ErrInvalid, "%s builds its image from Git, so it runs on one server until build servers come, and %s can't run on %d. Ask for 1 replica", it.ref.Name, it.ref.Name, p.GetReplicas())
-		}
 	}
 	ask, fleet, err := e.askFor(ctx, tx, *it, ed.Leaving)
 	if err != nil {
@@ -328,7 +325,8 @@ func (e *Engine) schedule(ctx context.Context, tx *store.Tx, it *item, ed *Edit)
 	if edited, ok := ed.Spec.(*resourcev1.Service); ok && edited.GetPlacement() != nil {
 		asks = true
 	}
-	if asks && (it.current != nil || len(res.Add) > 1) {
+	newGitBuild := it.current == nil && svc.GetBuild() != nil && !hasBuildData(svc)
+	if asks && !newGitBuild && (it.current != nil || len(res.Add) > 1) {
 		on := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(ask.Current), res.Servers()...))))
 		why, unread := e.stateful(ctx, it.ref, svc, on, false)
 		if unread != nil {

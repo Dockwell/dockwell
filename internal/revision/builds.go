@@ -110,6 +110,7 @@ func (e *Engine) detectBuilds(ctx context.Context, plan *Plan, items []item) err
 		server string
 		d      *resource.BuildDetection
 		err    error
+		fleet  *resource.FleetBuild
 	}
 	var reads []*read
 	for i := range plan.Servers {
@@ -134,6 +135,15 @@ func (e *Engine) detectBuilds(ctx context.Context, plan *Plan, items []item) err
 					servers[r] = plan.Servers[i].Server
 				}
 			}
+		}
+	}
+	for i := range plan.FleetBuilds {
+		b := &plan.FleetBuilds[i]
+		if b.Build != nil && b.Build.Builder != resource.BuilderDockerfile {
+			st := &resource.Step{Ref: b.Ref, Decision: resource.Decision{Build: b.Build, BuildLogins: b.BuildLogins, BuildLoginVersions: b.BuildLoginVersions}}
+			r := &read{st: st, svc: specs[b.Ref], server: b.Name, fleet: b}
+			reads = append(reads, r)
+			servers[r] = b.Server
 		}
 	}
 	var wg sync.WaitGroup
@@ -177,6 +187,9 @@ func (e *Engine) detectBuilds(ctx context.Context, plan *Plan, items []item) err
 			// with no registry login, so it plans with none, and its apply checks
 			// none (ADR 0086).
 			st.BuildLogins, st.BuildLoginVersions = nil, nil
+			if r.fleet != nil {
+				r.fleet.BuildLogins, r.fleet.BuildLoginVersions = nil, nil
+			}
 		}
 	}
 	return nil
@@ -217,17 +230,18 @@ func (e *Engine) pinBuilds(ctx context.Context, items []item, changeID string) e
 			return fault.New(ErrInvalid, "%s builds its own image, so it can't run %s, which isn't one of its builds. Leave the image out to build it", it.ref.Name, image)
 		}
 		builds := image == ""
+		if was.GetBuild().GetBuildServer() != nil && svc.GetBuild().GetBuildServer() == nil {
+			svc.Build.BuildServer = proto.CloneOf(was.GetBuild().GetBuildServer())
+		}
 		if !builds && was != nil && image == was.GetApp().GetImage() {
 			if g.GetCommit() == "" {
 				g.Commit = was.GetBuild().GetGit().GetCommit()
 			}
+			svc.Build.Distributed = was.GetBuild().GetDistributed()
 			builds = !proto.Equal(svc.GetBuild(), was.GetBuild())
 		}
 		if !builds {
 			continue
-		}
-		if n := len(it.servers); n > 1 {
-			return fault.New(ErrInvalid, "%s builds its image from Git, so it runs on one server for now, and this places it on %d. Place it on one: copying a build to other servers comes with build servers", it.ref.Name, n)
 		}
 		// The build fetches its branch or tag by its full name, as Git's short names
 		// reach further, as pull/7/head reaches refs/pull/7/head, and a tag of a
