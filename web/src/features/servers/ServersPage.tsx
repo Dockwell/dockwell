@@ -49,6 +49,7 @@ import {
   withoutRegion,
 } from "./labels";
 import { MeshCard } from "./MeshCard";
+import { SchedulingState } from "./Scheduling";
 import { ServerInspector } from "./ServerInspector";
 import { byNeed, serverStatus } from "./server";
 import { useServerTiles } from "./tiles";
@@ -589,7 +590,19 @@ function ServersTable({
                 const meta = [byId.get(s.id)?.note ?? "", s.controlServer ? t`Control server` : ""]
                   .filter(Boolean)
                   .join(" · ");
-                return <StatusBadge status={byId.get(s.id)?.status ?? serverStatus(s)} meta={meta || undefined} />;
+                const badge = (
+                  <StatusBadge status={byId.get(s.id)?.status ?? serverStatus(s)} meta={meta || undefined} />
+                );
+                if (!s.cordoned && !s.drainChangeId) return badge;
+                // Cordoned or draining, with the way back beside it, which acts without opening the row (ADR 0118).
+                return (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps a click on its button from opening the row
+                  // biome-ignore lint/a11y/useKeyWithClickEvents: the button inside takes the keyboard itself
+                  <span className="servers-table-state" onClick={(e) => e.stopPropagation()}>
+                    {badge}
+                    <SchedulingState server={s} />
+                  </span>
+                );
               },
             },
             {

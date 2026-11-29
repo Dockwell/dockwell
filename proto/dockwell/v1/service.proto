@@ -178,6 +178,43 @@ service ServiceService {
     };
   }
 
+  // ScaleService plans how many replicas a service runs, one on each server, and
+  // where they may run: on any server that isn't cordoned, on those a selector
+  // such as "pool:web" matches, or on servers named, which pins it there. The
+  // scheduler keeps each replica where it runs while that server may take it,
+  // and places the rest spread across the others, those with the most free
+  // memory and CPU first; the plan lists which servers gain or lose one, and
+  // why. A count the servers that may take one can't hold is refused. A service
+  // that mounts a volume or a server path stays where its data is, and one
+  // built from Git runs on one server until build servers come. Like
+  // DeployService, it needs no one to read the service's environment back. See
+  // docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+  rpc ScaleService(ScaleServiceRequest) returns (ScaleServiceResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "scale"};
+    option (google.api.http) = {
+      post: "/v1/services/{id}:scale"
+      body: "*"
+    };
+  }
+
+  // GetServicePlacement says where a service's replicas run and why, server by
+  // server, and where a count and selector would put them, as ScaleService
+  // would, changing nothing: each server that would take one, and why, and
+  // each that wouldn't, and why not.
+  rpc GetServicePlacement(GetServicePlacementRequest) returns (GetServicePlacementResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "placement"};
+    option (google.api.http) = {get: "/v1/services/{id}/placement"};
+  }
+
   // CheckServicePorts asks the server a service runs on which TCP ports its
   // container exposes, publishes and listens on, and whether each answers at the
   // container's own address, asked from inside the container's network so
@@ -650,4 +687,88 @@ message ChangeServiceRuntimeRequest {
 message ChangeServiceRuntimeResponse {
   // The change, planned, with its plan.
   Change change = 1;
+}
+
+// ScaleServiceRequest names a service, how many replicas it runs and where.
+message ScaleServiceRequest {
+  // The service, by ID or by name.
+  string id = 1;
+  // How many replicas, one on each server, 1 to 250. With server_ids, zero is
+  // one on each of them.
+  int32 replicas = 2;
+  // Which servers may take one, as a label selector such as "pool:web". Empty
+  // is any server that isn't cordoned.
+  string selector = 3;
+  // The servers it runs on, by ID, in place of a count: it's pinned there, and
+  // the scheduler doesn't place it.
+  repeated string server_ids = 4;
+  // What the change is for, for the timeline. Empty says what it scales.
+  string summary = 5;
+  // The project of a service named by name, by name or ID, when more than one
+  // has a service of that name.
+  string project = 6;
+  // The environment of a service named by name, by name or ID, when its
+  // project has more than one.
+  string environment = 7;
+}
+
+// ScaleServiceResponse carries the planned change.
+message ScaleServiceResponse {
+  // The change, planned, with its plan.
+  Change change = 1;
+}
+
+// GetServicePlacementRequest names a service, and the count and selector to try.
+message GetServicePlacementRequest {
+  // The service, by ID or by name.
+  string id = 1;
+  // The project of a service named by name, by name or ID.
+  string project = 2;
+  // The environment of a service named by name, by name or ID.
+  string environment = 3;
+  // A count to try, as ScaleService would place it. Zero tries the one it has.
+  int32 replicas = 4;
+  // A selector to try with it, such as "pool:web". Ignored without replicas.
+  string selector = 5;
+}
+
+// GetServicePlacementResponse says where a service runs and why, and where a
+// count would put it.
+message GetServicePlacementResponse {
+  // The service's ID and name.
+  string service_id = 1;
+  string name = 2;
+  // How it's placed now. Unset runs it on the servers a change named, which
+  // pins it there.
+  dockwell.resource.v1alpha1.Placement placement = 3;
+  // Each server in the fleet: those with a replica now or asked first.
+  repeated PlacementServer servers = 4;
+  // Why the scheduler can't place it, such as the volume it keeps its data in.
+  // Empty when it can.
+  string pinned_because = 5;
+  // The pools the fleet's servers are in, by name, from their pool labels.
+  repeated string pools = 6;
+  // Why the count asked can't be placed: the fact, what it means, and the fix.
+  string refusal = 7;
+  // How many replicas the servers under the selector asked can hold: those that
+  // may take one, and those that keep the one they run, such as a cordoned one.
+  int32 eligible = 8;
+}
+
+// PlacementServer is one server, as the scheduler reads it for a service.
+message PlacementServer {
+  // The server's ID and name.
+  string server_id = 1;
+  string server_name = 2;
+  // It runs a replica now.
+  bool replica = 3;
+  // It would run one under the count asked.
+  bool chosen = 4;
+  // Why it runs or would run one, such as "no replica of api yet, 41% memory
+  // free", or why it may not, such as "cordoned".
+  string reason = 5;
+  // It may take a replica under the selector asked.
+  bool eligible = 6;
+  // It's cordoned: what runs there stays, and nothing new goes.
+  bool cordoned = 7;
 }

@@ -99,6 +99,8 @@ ChangeService.GetChange                              read         viewer     vie
 ChangeService.ListChanges                            read         viewer     viewer     project
 ChangeService.ListDrift                              read         viewer     viewer     project
 ChangeService.PlanAgentUpgrade                       plan         admin      admin      install  session
+ChangeService.PlanCordonServer                       plan         admin      admin      install
+ChangeService.PlanDrainServer                        plan         admin      admin      install
 ChangeService.PlanHostToolbox                        plan         admin      admin      install  session
 ChangeService.PlanInstallUpdates                     plan         admin      admin      install  session
 ChangeService.PlanReboot                             plan         admin      admin      install  session
@@ -106,6 +108,7 @@ ChangeService.PlanRemoveServer                       plan         admin      adm
 ChangeService.PlanServerLabels                       plan         admin      admin      install
 ChangeService.PlanServerMesh                         plan         admin      admin      install  session
 ChangeService.PlanSystemServiceAction                plan         admin      admin      install  session
+ChangeService.PlanUncordonServer                     plan         admin      admin      install
 ChangeService.ProposeChange                          plan         developer  developer  project
 ChangeService.RestartService                         plan         developer  developer  project
 ChangeService.RetryDeployStatus                      apply        developer  developer  project
@@ -296,11 +299,13 @@ ServiceService.AddServicePort                        plan         developer  dev
 ServiceService.ChangeServiceRuntime                  plan         developer  developer  project
 ServiceService.CheckServicePorts                     read         developer  developer  project
 ServiceService.DeployService                         plan         developer  developer  project
+ServiceService.GetServicePlacement                   read         viewer     viewer     project
 ServiceService.ListServiceRevisions                  read         viewer     viewer     project
 ServiceService.ListServices                          read         viewer     viewer     project
 ServiceService.MoveService                           plan         developer  developer  project
 ServiceService.OpenService                           read         developer  admin      project  session
 ServiceService.RollBackService                       plan         developer  developer  project
+ServiceService.ScaleService                          plan         developer  developer  project
 ServiceService.UpgradeService                        plan         developer  developer  project
 ServiceUpdateService.CheckServiceUpdates             read         developer  developer  project
 ServiceUpdateService.ListServiceUpdates              read         viewer     viewer     project

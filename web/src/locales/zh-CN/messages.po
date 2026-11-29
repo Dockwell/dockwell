@@ -6888,6 +6888,69 @@ msgstr "你"
 msgid "{kept}, not available to this project"
 msgstr "{kept}，这个项目不可用"
 
+msgid "Can't place {asking} replicas"
+msgstr "无法放置 {asking} 个副本"
+
+msgid "Cordoned"
+msgstr "已隔离"
+
+msgid "Couldn't read where it runs. It still runs as it did."
+msgstr "无法读取它运行在哪里。它仍按原样运行。"
+
+msgid "Fewer replicas"
+msgstr "减少副本"
+
+msgid "Gains a replica"
+msgstr "新增副本"
+
+msgid "Loses its replica"
+msgstr "移除副本"
+
+msgid "Matching"
+msgstr "按选择器"
+
+msgid "More replicas"
+msgstr "增加副本"
+
+msgid "No server it may run on takes one."
+msgstr "它可运行的服务器都无法再接收副本。"
+
+msgid "Open servers"
+msgstr "打开服务器"
+
+msgid "Placement"
+msgstr "放置方式"
+
+msgid "Placing {name}'s replicas"
+msgstr "正在放置 {name} 的副本"
+
+msgid "Pool"
+msgstr "池"
+
+msgid "Reading where it runs"
+msgstr "正在读取它运行在哪里"
+
+msgid "Replicas"
+msgstr "副本"
+
+msgid "Servers matching"
+msgstr "匹配的服务器"
+
+msgid "Use {fits}"
+msgstr "使用 {fits} 个"
+
+msgid "{count} wanted"
+msgstr "需要 {count} 个"
+
+msgid "{fits, plural, one {The servers it may run on hold # replica.} other {The servers it may run on hold # replicas.}}"
+msgstr "{fits, plural, other {它可运行的服务器最多容纳 # 个副本。}}"
+
+msgid "{others, plural, one {# more server runs none} other {# more servers run none}}"
+msgstr "{others, plural, other {另有 # 台服务器未运行副本}}"
+
+msgid "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
+msgstr "{pinnedTo, plural, other {固定在 # 台服务器上}}"
+
 #. placeholder {0}: conn.name
 msgid "Add read_api to pick projects from {0}. You can still paste a URL."
 msgstr "添加 read_api 权限以从 {0} 选择项目。你仍然可以粘贴 URL。"
@@ -13458,6 +13521,9 @@ msgstr "用于 {what}。"
 msgid "Give it one, such as {target}:size=64m, or give {name} a memory limit."
 msgstr "请设置大小，例如 {target}:size=64m，或者为 {name} 设置内存上限。"
 
+msgid "Have Dockwell keep its record"
+msgstr "让 Dockwell 管理其记录"
+
 msgid "Health checks pause and its service routes answer 503 while it is paused. Host-port routes and existing connections may stall."
 msgstr "暂停期间健康检查会暂停，其服务路由会返回 503。主机端口路由和现有连接可能会停滞。"
 
@@ -13797,6 +13863,9 @@ msgstr "到 {name} 的连接未加密"
 msgid "The control plane proves {path} by DNS. A key on a server serves its names from there, so you confirm the first one with your passkey."
 msgstr "控制平面通过 DNS 证明 {path}。服务器上的密钥会从那里为其域名提供服务，因此第一次需要你用通行密钥确认。"
 
+msgid "The control plane stays on its server: a drain moves apps, not the panel."
+msgstr "控制平面留在它的服务器上：排空只移动应用，不移动面板。"
+
 msgid "The copy is {size}, unpacked into the new volume before it first starts. If that fails, Dockwell removes what this made."
 msgstr "副本大小为 {size}，会在首次启动前解压到新卷中。如果失败，Dockwell 会删除这次创建的内容。"
 
@@ -14075,6 +14144,9 @@ msgstr "{database} 会在空卷上重新启动并加载转储（{size}）。密�
 msgid "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 msgstr "{database} 在新卷上启动，并在首次提供服务前加载转储（{size}）。如果无法加载，Dockwell 会删除这次创建的内容。"
 
+msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
+msgstr "{domain} 移到 {where}，但它的 DNS 记录仍指向原来的服务器"
+
 msgid "{heldBy} can move what {path} leads to on {server}"
 msgstr "{heldBy} 可以改变 {server} 上 {path} 指向的位置"
 
@@ -14269,11 +14341,26 @@ msgstr "{name}：{0}"
 msgid "{on} is the control server, whose agent is the control plane, so it isn't in this change. Upgrade it by running the install script on it."
 msgstr "{on} 是控制服务器，其代理就是控制平面，因此不在此变更中。请在其上运行安装脚本来升级。"
 
+msgid "{on} may take replicas again; nothing moves back on its own."
+msgstr "{on} 可以再次接收副本；不会自动移回任何内容。"
+
 msgid "{on} need nothing, so they take no step."
 msgstr "{on} 无需任何操作，因此没有步骤。"
 
 msgid "{on} needs nothing, so it takes no step."
 msgstr "{on} 无需任何操作，因此没有步骤。"
+
+msgid "{on} stay cordoned once drained. Uncordon takes them back."
+msgstr "{on} 排空后仍保持隔离。解除隔离即可恢复。"
+
+msgid "{on} stays cordoned once drained. Uncordon takes it back."
+msgstr "{on} 排空后仍保持隔离。解除隔离即可恢复。"
+
+msgid "{on} take no new replica; what runs there stays."
+msgstr "{on} 不再接收新副本；已在运行的保持不变。"
+
+msgid "{on} takes no new replica; what runs there stays."
+msgstr "{on} 不再接收新副本；已在运行的保持不变。"
 
 msgid "{path}'s {detail}, made in Cloudflare, becomes Dockwell's"
 msgstr "{path} 的 {detail}（在 Cloudflare 中创建）将交由 Dockwell 管理"
@@ -20676,6 +20763,9 @@ msgstr "草稿"
 msgid "Each server has its turn, and the change fails at the end"
 msgstr "每台服务器都会轮到，变更会在最后标记为失败"
 
+msgid "Each server's replicas move to servers this doesn't reboot, each new one healthy first"
+msgstr "每台服务器的副本先移到本次不重启的服务器上，每个新副本健康后才继续"
+
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "每一批的服务器一起重启，它们恢复后才开始下一批"
 
@@ -20693,6 +20783,9 @@ msgstr "推进速度，以及何时停止"
 
 msgid "Minutes between waves"
 msgstr "每批之间的分钟数"
+
+msgid "Move replicas off first"
+msgstr "先移走副本"
 
 msgid "Never; fails at the end if any step did"
 msgstr "从不停止；若有步骤失败，最后标记为失败"
@@ -23685,6 +23778,27 @@ msgstr "{running, plural, other {# 个正在运行}}"
 msgid "{unknown, plural, one {# unknown} other {# unknown}}"
 msgstr "{unknown, plural, other {# 个未知}}"
 
+msgid "Cordon"
+msgstr "隔离"
+
+msgid "Cordon {name}"
+msgstr "隔离 {name}"
+
+msgid "Drain"
+msgstr "排空"
+
+msgid "Drain {name}"
+msgstr "排空 {name}"
+
+msgid "Draining"
+msgstr "正在排空"
+
+msgid "Uncordon"
+msgstr "解除隔离"
+
+msgid "Uncordon {name}"
+msgstr "解除隔离 {name}"
+
 msgid "Last heard {seen}; the numbers here are from then."
 msgstr "最后一次收到于{seen}；这里的数据来自那时。"
 
@@ -25056,9 +25170,6 @@ msgstr "可支持多个控制平面"
 
 msgid "Releases"
 msgstr "版本发布"
-
-msgid "Replicas"
-msgstr "副本"
 
 msgid "SQLite, on this server"
 msgstr "SQLite，在这台服务器上"

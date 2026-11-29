@@ -129,6 +129,14 @@ message InstanceHealth {
   // restart policy is no or on-failure. A one-shot job, such as a migration,
   // that did its work. False from an older agent.
   bool finished = 13;
+  // Where Docker volumes are mounted in it, by their path in the container: those
+  // a service names, and the anonymous ones its image's VOLUME makes, which keep
+  // data on this server. The scheduler holds a service with any where it runs (ADR
+  // 0118). Numbered in the scheduler's block, 420 to 429.
+  repeated string volumes = 420;
+  // The agent read volumes from Docker's list: false from an older agent, whose
+  // empty volumes say nothing.
+  bool volumes_read = 421;
 }
 
 // HealthResult is one check's result.

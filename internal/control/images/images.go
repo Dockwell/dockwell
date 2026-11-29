@@ -184,6 +184,26 @@ func (s *Service) Config(ctx context.Context, server, reference string) (*dockwe
 	return got.GetImage().GetConfig(), nil
 }
 
+// ConfigFor is what an image declares as an app of environment would pull it,
+// through server: signed in with the login its project's pull would use, as
+// GetImage reads (ADR 0086), so a private image reads too. Nil where the registry
+// hasn't got it.
+func (s *Service) ConfigFor(ctx context.Context, server, reference, environment string) (*dockwellv1.ImageConfig, error) {
+	ref, err := registry.Parse(reference)
+	if err != nil {
+		return nil, err
+	}
+	req := &dockwellv1.GetImageRequest{Reference: ref.String(), Environment: environment, Server: server}
+	call := func() *agentv1.ImageCall {
+		return &agentv1.ImageCall{Ask: &agentv1.ImageCall_Image{Image: &dockwellv1.GetImageRequest{Reference: ref.String()}}}
+	}
+	got, _, err := s.readSignedIn(ctx, server, ref, req, call, func(r *agentv1.ImageResult) dockwellv1.ImageAnswer { return r.GetImage().GetAnswer() })
+	if err != nil {
+		return nil, err
+	}
+	return got.GetImage().GetConfig(), nil
+}
+
 // read sends a read to the agent on the server named, or the only one.
 func (s *Service) read(ctx context.Context, named string, call *agentv1.ImageCall) (*agentv1.ImageResult, error) {
 	return s.readAs(ctx, named, call, registry.Auth{})

@@ -260,6 +260,9 @@ type Also struct {
 	// SetsArchitectures are the edits that set where their service runs, as a
 	// catalog install and upgrade do (revision.Edit.SetsArchitectures, ADR 0102).
 	SetsArchitectures map[resource.Ref]bool
+	// SetsPlacement are the edits that set their service's placement, so one left
+	// out clears it, as ScaleService's pin does (revision.Edit.SetsPlacement, ADR 0118).
+	SetsPlacement map[resource.Ref]bool
 	// Intent is what the plan is for, when the method proposing it knows.
 	Intent *revision.Intent
 	// BackUp names resources to back up first (revision.Edit), and BackUpOne apps'
@@ -388,6 +391,7 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 		edits[i].Adopt, edits[i].AdoptName = a.ID, a.Name
 		edits[i].Public = also.Public[edits[i].Ref]
 		edits[i].SetsArchitectures = also.SetsArchitectures[edits[i].Ref]
+		edits[i].SetsPlacement = also.SetsPlacement[edits[i].Ref]
 		edits[i].Backup = slices.Contains(also.BackUp, edits[i].Ref)
 		edits[i].Unholds = slices.Contains(also.Unholds, edits[i].Ref)
 		edits[i].SetsUp = slices.Contains(also.SetsUp, edits[i].Ref)

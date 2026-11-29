@@ -368,6 +368,9 @@ func startFullOn(t *testing.T, backend store.Backend, public https.Source, logge
 		// A test looks at apps' owners itself, with Tick and Wait: the control plane's
 		// own look would make an owner beside it (#854).
 		ManualOwners: true,
+		// A test's servers run no health monitor, so every replica reads as nobody can
+		// say, which the replica gate holds (ADR 0118): it's tested on its own.
+		NoReplicaGate: true,
 	}
 	// Cloudflare's stand-in, the one DNS provider a test reaches (ADR 0088).
 	cloudflare := cftest.New(dnsToken, "example.com", "example.org")

@@ -90,6 +90,7 @@ import { HealthBadge, RunsOnServers, useHealthWords, useRunsNow } from "./Health
 import { type AppHealth, type RunsOnServer, runsAsFarAsAnyoneKnows, useHealth } from "./health";
 import { ImageName, WholeImage } from "./ImageName";
 import { isPrivate, type OpenWay, openWaysOf, PrivateButton, PrivateFact, PrivateSheet } from "./PrivateSheet";
+import { ReplicasPanel } from "./Replicas";
 import { RuntimeSheet } from "./RuntimeSheet";
 import { useRevisionLook, useRevisionTitle, useWhoWords } from "./revision";
 import { knownVersion, newerBuild, runtimeEnv, runtimeOf, runtimeWords } from "./runtime";
@@ -117,6 +118,7 @@ export function AppOverview() {
         <WaitingNotice />
         <AppNotice />
         <RunningPanel />
+        <ReplicasPanel />
         {/* What's newer takes room in the main column when there's something to take, and an
             update under way, or just landed, takes its place (ADR 0079, ADR 0080). */}
         <UpgradeProgress

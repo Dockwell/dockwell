@@ -2430,7 +2430,13 @@ type Server struct {
 	Strain ServerStrain `protobuf:"varint,16,opt,name=strain,proto3,enum=dockwell.v1.ServerStrain" json:"strain,omitempty"`
 	// Its labels, such as region and pool, which its host's revisions keep, by key
 	// (ADR 0091). Numbered in the block labels hold, 20 to 29.
-	Labels        map[string]string `protobuf:"bytes,20,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Labels map[string]string `protobuf:"bytes,20,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// It takes no new replica, as its host says: what runs here stays (ADR 0118).
+	// Numbered in the scheduler's block, 420 to 429.
+	Cordoned bool `protobuf:"varint,420,opt,name=cordoned,proto3" json:"cordoned,omitempty"`
+	// The change draining it, by ID, while that change applies: its replicas are
+	// moving to other servers, one at a time. Empty when nothing drains it.
+	DrainChangeId string `protobuf:"bytes,421,opt,name=drain_change_id,json=drainChangeId,proto3" json:"drain_change_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2582,6 +2588,20 @@ func (x *Server) GetLabels() map[string]string {
 		return x.Labels
 	}
 	return nil
+}
+
+func (x *Server) GetCordoned() bool {
+	if x != nil {
+		return x.Cordoned
+	}
+	return false
+}
+
+func (x *Server) GetDrainChangeId() string {
+	if x != nil {
+		return x.DrainChangeId
+	}
+	return ""
 }
 
 // ServerNetwork is what's known of a server beyond its own interfaces. Its
@@ -6110,7 +6130,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x06server\x18\x01 \x01(\v2\x13.dockwell.v1.ServerR\x06server\x12\x18\n" +
 	"\aremoved\x18\x02 \x01(\bR\aremoved\x12+\n" +
 	"\x11snapshot_complete\x18\x03 \x01(\bR\x10snapshotComplete\x12\x1c\n" +
-	"\theartbeat\x18\x04 \x01(\bR\theartbeat\"\xcd\a\n" +
+	"\theartbeat\x18\x04 \x01(\bR\theartbeat\"\x93\b\n" +
 	"\x06Server\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12;\n" +
@@ -6133,7 +6153,9 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\anetwork\x18\x0e \x01(\v2\x1a.dockwell.v1.ServerNetworkR\anetwork\x12A\n" +
 	"\x0estrained_since\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\rstrainedSince\x121\n" +
 	"\x06strain\x18\x10 \x01(\x0e2\x19.dockwell.v1.ServerStrainR\x06strain\x127\n" +
-	"\x06labels\x18\x14 \x03(\v2\x1f.dockwell.v1.Server.LabelsEntryR\x06labels\x1a9\n" +
+	"\x06labels\x18\x14 \x03(\v2\x1f.dockwell.v1.Server.LabelsEntryR\x06labels\x12\x1b\n" +
+	"\bcordoned\x18\xa4\x03 \x01(\bR\bcordoned\x12'\n" +
+	"\x0fdrain_change_id\x18\xa5\x03 \x01(\tR\rdrainChangeId\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfc\x02\n" +

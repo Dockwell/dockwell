@@ -638,6 +638,12 @@ message Server {
   // Its labels, such as region and pool, which its host's revisions keep, by key
   // (ADR 0091). Numbered in the block labels hold, 20 to 29.
   map<string, string> labels = 20;
+  // It takes no new replica, as its host says: what runs here stays (ADR 0118).
+  // Numbered in the scheduler's block, 420 to 429.
+  bool cordoned = 420;
+  // The change draining it, by ID, while that change applies: its replicas are
+  // moving to other servers, one at a time. Empty when nothing drains it.
+  string drain_change_id = 421;
 }
 
 // ServerStrain is what a server is short of.

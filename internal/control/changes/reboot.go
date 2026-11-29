@@ -27,16 +27,44 @@ func (h *Handler) PlanReboot(ctx context.Context, req *connect.Request[dockwellv
 	m := req.Msg
 	var edits []revision.Edit
 	var set targets
+	var drains []string
+	if m.GetDrain() {
+		// What the drain needs to know of what runs there is read outside the
+		// transaction that plans it (ADR 0118).
+		var ids []string
+		_ = h.db.View(ctx, func(tx *store.Tx) error {
+			found, err := h.targetsOf(ctx, tx, m.GetServerIds(), m.GetSelector(), m.GetRollout(), "reboot")
+			for i := range found.servers {
+				ids = append(ids, found.servers[i].ID)
+			}
+			return err
+		})
+		h.engine.WarmDrain(ctx, ids)
+	}
 	err = h.db.View(ctx, func(tx *store.Tx) (err error) {
 		if set, err = h.targetsOf(ctx, tx, m.GetServerIds(), m.GetSelector(), m.GetRollout(), "reboot"); err != nil {
 			return err
 		}
+		ids := make([]string, 0, len(set.servers))
 		for i := range set.servers {
+			ids = append(ids, set.servers[i].ID)
 			edits = append(edits, revision.Edit{
 				Ref:    resource.Ref{Kind: host.Kind, Scope: set.servers[i].ID, Name: host.Name},
 				Reboot: true,
 			})
 		}
+		if !m.GetDrain() || len(ids) == 0 {
+			return nil
+		}
+		// Each server's replicas move to servers this change doesn't reboot, first
+		// (ADR 0118).
+		moves, notes, err := h.engine.DrainEdits(ctx, tx, ids, true)
+		if err != nil {
+			return err
+		}
+		edits = append(edits, moves...)
+		set.notes = append(set.notes, notes...)
+		drains = ids
 		return nil
 	})
 	if cerr := (*connect.Error)(nil); errors.As(err, &cerr) {
@@ -49,7 +77,7 @@ func (h *Handler) PlanReboot(ctx context.Context, req *connect.Request[dockwellv
 	if summary == "" {
 		summary = "Reboot " + set.on(m.GetSelector())
 	}
-	plan, err := h.engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout})
+	plan, err := h.engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout, Drains: drains})
 	if err != nil {
 		return nil, h.rpcError(ctx, err)
 	}

@@ -111,6 +111,10 @@ type live struct {
 	// labels are its host's (ADR 0091), as its latest revision has them. The map is
 	// replaced whole, never changed in place.
 	labels map[string]string
+	// cordoned is its host's cordon, and drain the change draining it while that
+	// applies (ADR 0118).
+	cordoned bool
+	drain    string
 	// told are who watches for its agent's public addresses changing, one for
 	// each stream.
 	told map[chan struct{}]struct{}
@@ -125,6 +129,8 @@ type Hub struct {
 	db     *store.DB
 	logger *slog.Logger
 	now    func() time.Time
+	// drainsRead is what each applying change drains, read once (ADR 0118).
+	drainsRead drainsRead
 
 	// saving keeps a server's proofs landing in the order they were weighed. It's
 	// taken before mu, and held across a write to the store, which mu never is.
@@ -152,6 +158,7 @@ type Hub struct {
 // New loads the servers the store knows.
 func New(ctx context.Context, db *store.DB, logger *slog.Logger) (*Hub, error) {
 	h := &Hub{db: db, logger: logger, now: time.Now, servers: map[string]*live{}, watchers: map[*watcher]struct{}{}, controlMoved: make(chan struct{}, 1), idleAfter: IdleAfter}
+	h.drainsRead.drains = map[string][]string{}
 	err := db.View(ctx, func(tx *store.Tx) error {
 		servers, err := tx.ListServers(ctx)
 		if err != nil {
@@ -165,10 +172,15 @@ func New(ctx context.Context, db *store.DB, logger *slog.Logger) (*Hub, error) {
 		if err != nil {
 			return err
 		}
+		sched, err := loadScheduling(ctx, tx, logger, &h.drainsRead)
+		if err != nil {
+			return err
+		}
 		for i := range servers {
 			s := &servers[i]
 			l := newLive(*s)
 			l.labels = labels[s.ID]
+			l.cordoned, l.drain = sched.cordoned[s.ID], sched.drains[s.ID]
 			if s.LastSeenAt != nil {
 				l.lastSeen = *s.LastSeenAt
 			}
@@ -606,6 +618,8 @@ func (h *Hub) toProtoLocked(id string, l *live, withHistory bool) *dockwellv1.Se
 		Ingress:       l.ingress,
 		Network:       l.network,
 		Labels:        maps.Clone(l.labels),
+		Cordoned:      l.cordoned,
+		DrainChangeId: l.drain,
 	}
 	switch {
 	case l.streams > 0:

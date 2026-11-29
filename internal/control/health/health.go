@@ -402,3 +402,49 @@ func (h *Handler) Placed(ctx context.Context) ([]*dockwellv1.ServiceHealth, erro
 	})
 	return out, err
 }
+
+// Replica is how a service is on one server, as ListHealth says it, and when the
+// control plane heard that from the server's agent, on its own clock, for the gate
+// that keeps a service's healthy replicas up (ADR 0118). Unheard is the zero time.
+func (h *Handler) Replica(ref resource.Ref, server string) (dockwellv1.HealthState, time.Time) {
+	report, _ := h.reports.Health(server)
+	return h.onServer(server, "", docker.Project(ref.Scope), ref.Name).GetState(), report.ReceivedAt
+}
+
+// Volumes are where Docker volumes are mounted in a service's containers on
+// servers, as each of those servers' agents last said, which an image's VOLUME
+// makes too, so the scheduler holds a service with any where it runs (ADR 0118). A
+// report counts for the server that sent it alone: where a server runs the service
+// and its agent doesn't report volumes, as an older one doesn't, it's not known
+// (decided, but not known). decided is false where none of the servers runs it, so
+// only its image can say.
+func (h *Handler) Volumes(ref resource.Ref, servers []string) (paths []string, known, decided bool) {
+	project := docker.Project(ref.Scope)
+	reported, silent := false, false
+	for _, server := range servers {
+		report, _ := h.reports.Health(server)
+		for _, i := range report.Instances {
+			if i.GetProject() != project || i.GetService() != ref.Name {
+				continue
+			}
+			if !i.GetVolumesRead() {
+				silent = true
+				continue
+			}
+			reported = true
+			for _, v := range i.GetVolumes() {
+				if !slices.Contains(paths, v) {
+					paths = append(paths, v)
+				}
+			}
+		}
+	}
+	slices.Sort(paths)
+	switch {
+	case len(paths) > 0:
+		return paths, true, true
+	case silent:
+		return nil, false, true
+	}
+	return nil, reported, reported
+}

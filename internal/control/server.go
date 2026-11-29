@@ -186,6 +186,11 @@ type Config struct {
 	// the runner's Tick and Wait itself: the control plane's own look, as it
 	// starts and every 10 s, would make an owner beside the test's (#854).
 	ManualOwners bool
+	// NoReplicaGate leaves off the gate that keeps a service's healthy replicas up
+	// (ADR 0118), for a test whose servers run no health monitor, where every replica
+	// reads as nobody can say and the gate would hold every removal from several
+	// servers. internal/revision and the e2e test the gate itself.
+	NoReplicaGate bool
 	// AgentHosts are the names and addresses agents dial; the agent
 	// listener's certificate is valid for them.
 	AgentHosts []string
@@ -472,6 +477,12 @@ func New(cfg Config) (*Server, error) {
 			}
 		})
 	}
+	// The scheduler reads each server's connection and load as the fleet knows them
+	// (ADR 0118).
+	if cfg.Changes != nil && cfg.Fleet != nil {
+		hub := cfg.Fleet
+		cfg.Changes.SetLive(func() map[string]revision.Live { return liveOf(hub.List()) })
+	}
 	// A held catalog install stays held through every write, and Dockwell makes its
 	// owner where its entry says how (ADR 0105).
 	if cfg.Changes != nil && cfg.Store != nil && cfg.Secrets != nil {
@@ -669,6 +680,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		}
 		handle(dockwellv1connect.NewServerServiceHandler(serverHandler, opts...))
 		handle(dockwellv1connect.NewImageServiceHandler(images.New(cfg.Fleet, cfg.Agents, cfg.logins), opts...))
+
 		firewallHandler = firewall.New(cfg.Fleet, cfg.Agents).WithSSHChanges(cfg.Auth, cfg.Store, cfg.Logger)
 		handle(dockwellv1connect.NewFirewallServiceHandler(firewallHandler, opts...))
 	}
@@ -974,6 +986,18 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		guardREST = logs.GuardREST
 		healthHandler := health.New(cfg.Store, cfg.Agents, cfg.Logger)
 		handle(dockwellv1connect.NewHealthServiceHandler(healthHandler, opts...))
+		// A step never takes down a service's last healthy replica, and a service whose
+		// containers mount a volume, as an image's VOLUME makes, stays where it runs
+		// (ADR 0118).
+		if cfg.Changes != nil && cfg.Fleet != nil {
+			cfg.Changes.SetImageVolumes(imageVolumes(cfg.Fleet, healthHandler, images.New(cfg.Fleet, cfg.Agents, cfg.logins)))
+		}
+		if cfg.Changes != nil && !cfg.NoReplicaGate {
+			cfg.Changes.SetReplicaHealth(func(ref resource.Ref, server string) (revision.ReplicaState, time.Time) {
+				state, heard := healthHandler.Replica(ref, server)
+				return replicaState(state), heard
+			})
+		}
 		*alertsOut = &alerts.Evaluator{
 			DB: cfg.Store, Keeper: cfg.Secrets, Engine: cfg.Changes, Domains: cfg.Agents, Health: healthHandler,
 			Standings: cfg.Standings, Panel: cfg.PanelURL, Logger: cfg.Logger,

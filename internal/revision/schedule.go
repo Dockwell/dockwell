@@ -1,0 +1,816 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package revision
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/human"
+	"github.com/dockwell/dockwell/internal/labels"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/scheduler"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// The scheduler's part of a plan (ADR 0118): a service with a placement has its
+// replicas placed by internal/scheduler as an edit of it is proposed, unless the
+// edit names its servers itself; a drain moves each replica off the servers it
+// drains the same way. What it decides is frozen in the plan, as any placement is,
+// and each server it adds or takes off says why in a "placement" note.
+
+// Live is what the control plane knows of a server now, beside what's stored: its
+// agent's connection and its latest sample.
+type Live struct {
+	Connected bool
+	// Known says FreeBytes, MemoryFree and CPUFree hold its latest sample: its
+	// memory free in bytes, and shares from 0 to 1.
+	Known               bool
+	FreeBytes           uint64
+	MemoryFree, CPUFree float64
+}
+
+// SetLive has the scheduler read each server's connection and load from fn, by
+// server ID, as the fleet's hub knows them. Without it every server reads as
+// connected, with its load unknown.
+func (e *Engine) SetLive(fn func() map[string]Live) {
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	e.liveServers = fn
+}
+
+func (e *Engine) liveNow() map[string]Live {
+	e.pmu.Lock()
+	fn := e.liveServers
+	e.pmu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// ImageVolumes says where a service keeps data in Docker volumes, for the servers
+// it runs on or is about to: from what each of those servers' agents reports its
+// containers mount, which an image's VOLUME makes too, with no registry read; else
+// from its image's config, read signed in as its project pulls, through those
+// servers alone, as a registry login goes nowhere else (ADR 0086). known is false
+// where they couldn't say, as when a server's agent doesn't report volumes, or none
+// of those servers is connected.
+type ImageVolumes func(ctx context.Context, ref resource.Ref, servers []string, image string) (paths []string, known bool)
+
+// SetImageVolumes has the engine read what a service keeps data at with fn, so one
+// whose image declares a volume stays where its data is (ADR 0118). Without it, as
+// in tests, an image declares none.
+func (e *Engine) SetImageVolumes(fn ImageVolumes) {
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	e.imageVolumes = fn
+	e.volumesRead = map[string]volumesRead{}
+}
+
+// volumesRead is a service's volumes as last read, until when it stands.
+type volumesRead struct {
+	paths []string
+	known bool
+	until time.Time
+}
+
+// How long what was read of a service's volumes stands: long enough to carry a read
+// made just outside a transaction into it, as nothing reads the network inside one
+// (the review's N14), and short, as a deploy may change what its image declares.
+const (
+	volumesKnownFor   = 2 * time.Minute
+	volumesUnknownFor = 30 * time.Second
+)
+
+// volumesKey is what a read of a service's volumes is kept by.
+func volumesKey(ref resource.Ref, servers []string, image string) string {
+	sorted := slices.Clone(servers)
+	slices.Sort(sorted)
+	return ref.Scope + "/" + ref.Name + "@" + image + "|" + strings.Join(slices.Compact(sorted), ",")
+}
+
+// volumesOf is where ref's service, running image on servers, keeps data, as last
+// read, or read now when mayRead, which is never inside a transaction. read says
+// whether there was anything to go by.
+func (e *Engine) volumesOf(ctx context.Context, ref resource.Ref, servers []string, image string, mayRead bool) (paths []string, known, read bool) {
+	key := volumesKey(ref, servers, image)
+	e.pmu.Lock()
+	fn := e.imageVolumes
+	had, ok := e.volumesRead[key]
+	e.pmu.Unlock()
+	if fn == nil {
+		return nil, true, true
+	}
+	now := e.now()
+	if ok && now.Before(had.until) {
+		return had.paths, had.known, true
+	}
+	if !mayRead {
+		return nil, false, false
+	}
+	paths, known = fn(ctx, ref, servers, image)
+	had = volumesRead{paths: paths, known: known, until: now.Add(volumesUnknownFor)}
+	if known {
+		had.until = now.Add(volumesKnownFor)
+	}
+	e.pmu.Lock()
+	e.volumesRead[key] = had
+	e.pmu.Unlock()
+	return paths, known, true
+}
+
+// volumesUnread is a read of a service's volumes that a transaction needed and
+// couldn't make: items reads it outside, and plans again (the re-check's N19).
+type volumesUnread struct {
+	ref     resource.Ref
+	servers []string
+	image   string
+}
+
+func (v *volumesUnread) Error() string {
+	return fmt.Sprintf("%s's volumes on %s haven't been read yet", v.ref.Name, strings.Join(v.servers, ", "))
+}
+
+// warm reads ahead what Stateful needs of these services, on the servers they run
+// on, outside any transaction.
+func (e *Engine) warm(ctx context.Context, refs []resource.Ref, specs []*resourcev1.Service, servers [][]string) {
+	for i := range refs {
+		_, _ = e.stateful(ctx, refs[i], specs[i], servers[i], true)
+	}
+}
+
+// warmPlaced reads ahead what Stateful needs of the services placed on servers, as a
+// drain plans them, in a short transaction of its own, then outside it.
+func (e *Engine) warmPlaced(ctx context.Context, servers []string) {
+	var refs []resource.Ref
+	var specs []*resourcev1.Service
+	var on [][]string
+	_ = e.db.View(ctx, func(tx *store.Tx) error {
+		for _, s := range servers {
+			placed, err := tx.ListPlaced(ctx, s)
+			if err != nil {
+				return err
+			}
+			for i := range placed {
+				if placed[i].Kind != string(serviceKind) {
+					continue
+				}
+				ref := resource.Ref{Kind: serviceKind, Scope: placed[i].Scope, Name: placed[i].Name}
+				it, err := e.load(ctx, tx, ref)
+				if err != nil {
+					return err
+				}
+				if svc, ok := it.current.(*resourcev1.Service); ok {
+					refs, specs, on = append(refs, ref), append(specs, svc), append(on, it.placed)
+				}
+			}
+		}
+		return nil
+	})
+	e.warm(ctx, refs, specs, on)
+}
+
+// warmEdits reads ahead what Stateful needs of the services edits name, as stored,
+// on the servers each runs on, outside any transaction.
+func (e *Engine) warmEdits(ctx context.Context, edits []Edit) {
+	e.pmu.Lock()
+	reads := e.imageVolumes != nil
+	e.pmu.Unlock()
+	if len(edits) == 0 || !reads {
+		return
+	}
+	var refs []resource.Ref
+	var specs []*resourcev1.Service
+	var servers [][]string
+	_ = e.db.View(ctx, func(tx *store.Tx) error {
+		for i := range edits {
+			it, err := e.load(ctx, tx, edits[i].Ref)
+			if err != nil {
+				return err
+			}
+			if svc, ok := it.current.(*resourcev1.Service); ok {
+				refs, specs, servers = append(refs, edits[i].Ref), append(specs, svc), append(servers, it.placed)
+			}
+		}
+		return nil
+	})
+	e.warm(ctx, refs, specs, servers)
+}
+
+// WarmDrain reads ahead, outside any transaction, what a drain of servers needs to
+// know of what runs there, as PlanReboot's drain plans in a transaction of its own.
+func (e *Engine) WarmDrain(ctx context.Context, servers []string) { e.warmPlaced(ctx, servers) }
+
+// holdPlacement keeps a service's placement where an edit leaves it out: a deploy,
+// or an edit of the whole spec from a form that doesn't show it, scales nothing.
+func holdPlacement(current, desired proto.Message) {
+	c, ok := current.(*resourcev1.Service)
+	d, isService := desired.(*resourcev1.Service)
+	if ok && isService && d.GetPlacement() == nil && c.GetPlacement() != nil {
+		d.Placement = proto.CloneOf(c.GetPlacement())
+	}
+}
+
+// Stateful says why a service keeps to the server its data is on, or "" (PRD
+// principle 7). Its data is there when it mounts a volume or a server path, when its
+// image is a database's, or when its containers mount a Docker volume, as an image's
+// VOLUME makes one, which Docker fills on that server and Dockwell carries across
+// each replace there. A service whose volumes can't be read, from the agents of the
+// servers it runs on or is about to, or its image's registry through those servers,
+// can't be told, so it's held as stateful too. Moving one is a plan of its own, with
+// its data.
+func (e *Engine) Stateful(ctx context.Context, ref resource.Ref, svc *resourcev1.Service, servers []string) string {
+	why, _ := e.stateful(ctx, ref, svc, servers, true)
+	return why
+}
+
+// stateful is Stateful, which reads what isn't known yet only when mayRead. In a
+// transaction it takes what was read already, and says what it still needs read,
+// with the "can't tell" words that stand if it isn't.
+func (e *Engine) stateful(ctx context.Context, ref resource.Ref, svc *resourcev1.Service, servers []string, mayRead bool) (string, *volumesUnread) {
+	name := ref.Name
+	for _, m := range svc.GetApp().GetMounts() {
+		switch {
+		case m.GetVolume() != "":
+			return fmt.Sprintf("%s keeps its data in the volume %s on its server", name, m.GetVolume()), nil
+		case m.GetHostPath() != "":
+			return fmt.Sprintf("%s mounts %s from its server", name, m.GetHostPath()), nil
+		}
+	}
+	image := svc.GetApp().GetImage()
+	if db := database.Recognise(image); image != "" && db != nil {
+		return fmt.Sprintf("%s runs %s, which keeps its data on its server", name, db.Name), nil
+	}
+	if image == "" && svc.GetBuild() == nil {
+		return "", nil
+	}
+	paths, known, read := e.volumesOf(ctx, ref, servers, image, mayRead)
+	var unread *volumesUnread
+	if !read {
+		unread = &volumesUnread{ref: ref, servers: slices.Clone(servers), image: image}
+	}
+	switch {
+	case known && len(paths) > 0:
+		return fmt.Sprintf("%s keeps data at %s, in a volume its image declares, on its server", name, human.List(paths)), nil
+	case known:
+		return "", nil
+	case svc.GetBuild() != nil:
+		return fmt.Sprintf("Dockwell can't tell whether %s keeps data, as it builds its image from Git and hasn't run it yet", name), unread
+	}
+	return fmt.Sprintf("Dockwell can't tell whether %s keeps data, as %s's config couldn't be read through the servers it runs on", name, image), unread
+}
+
+// unschedulable says why the scheduler can't place a service, as a whole sentence,
+// or "": what keeps its data on its server.
+func (e *Engine) unschedulable(ctx context.Context, ref resource.Ref, svc *resourcev1.Service, servers []string) string {
+	if why, _ := e.stateful(ctx, ref, svc, servers, false); why != "" {
+		return why + ", so it stays where it runs"
+	}
+	return ""
+}
+
+// Stays is the refusal of a change that would move or add replicas of a stateful
+// service, in the words a scale and a pin share.
+func Stays(why string) error {
+	return fault.New(ErrInvalid, "%s, so it stays where it runs: a replica elsewhere would start with none of that data. Keep it on its server, or move its data in a plan of its own", why)
+}
+
+// schedule is where an edit puts its service, by the scheduler when its placement
+// or a drain leaves it to it: the edit's own servers otherwise. It records what it
+// decided on the item, for the plan's notes. It never adds or moves a replica of a
+// stateful service.
+func (e *Engine) schedule(ctx context.Context, tx *store.Tx, it *item, ed *Edit) ([]string, error) {
+	svc, ok := it.spec.(*resourcev1.Service)
+	if !ok || ed.Servers != nil || (svc.GetPlacement() == nil && len(ed.Leaving) == 0) {
+		return ed.Servers, nil
+	}
+	p := svc.GetPlacement()
+	if p != nil {
+		if p.GetReplicas() < 1 || p.GetReplicas() > scheduler.MaxReplicas {
+			return nil, fault.New(ErrInvalid, "%s asks for %s, and a service runs 1 to %d, one on each server. Ask for a count in that range", it.ref.Name, scheduler.Replicas(int(p.GetReplicas())), scheduler.MaxReplicas)
+		}
+		if svc.GetBuild() != nil && p.GetReplicas() > 1 {
+			return nil, fault.New(ErrInvalid, "%s builds its image from Git, so it runs on one server until build servers come, and %s can't run on %d. Ask for 1 replica", it.ref.Name, it.ref.Name, p.GetReplicas())
+		}
+	}
+	ask, fleet, err := e.askFor(ctx, tx, *it, ed.Leaving)
+	if err != nil {
+		return nil, err
+	}
+	res, err := scheduler.Place(ask, fleet)
+	if r := (*scheduler.Refusal)(nil); errors.As(err, &r) {
+		return nil, fault.New(ErrInvalid, "%s", r.Message)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !res.Changes() && it.current != nil {
+		return ask.Current, nil
+	}
+	// A new service has no data yet, so its one first place is free; what runs keeps
+	// its data where it is, and two replicas would each keep their own. Only an edit
+	// that asks to be placed, or a drain, is held to it: a deploy that leaves its
+	// placement out reads nothing for it, so an image nobody can read never refuses
+	// one (the re-check's N19).
+	asks := len(ed.Leaving) > 0
+	if edited, ok := ed.Spec.(*resourcev1.Service); ok && edited.GetPlacement() != nil {
+		asks = true
+	}
+	if asks && (it.current != nil || len(res.Add) > 1) {
+		on := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(ask.Current), res.Servers()...))))
+		why, unread := e.stateful(ctx, it.ref, svc, on, false)
+		if unread != nil {
+			return nil, unread
+		}
+		if why != "" {
+			return nil, Stays(why)
+		}
+	}
+	it.scheduled = &res
+	return res.Servers(), nil
+}
+
+// askFor is what the scheduler is asked for an item's service, and the fleet as it
+// stands: where it runs now, on the servers still in the fleet, how many it asks
+// for, which servers may take one, and which servers' replicas a route holds.
+func (e *Engine) askFor(ctx context.Context, tx *store.Tx, it item, leaving []string) (scheduler.Ask, []scheduler.Server, error) {
+	svc, _ := it.spec.(*resourcev1.Service)
+	if svc == nil {
+		svc, _ = it.current.(*resourcev1.Service)
+	}
+	current := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return slices.Contains(it.gone, s) })
+	ask := scheduler.Ask{Service: it.ref.Name, Current: current, Architectures: svc.GetArchitectures(), Leaving: leaving}
+	if p := svc.GetPlacement(); p != nil {
+		ask.Replicas = int(p.GetReplicas())
+		sel, err := labels.ParseSelector(p.GetSelector())
+		if err != nil {
+			return ask, nil, fault.New(ErrInvalid, "%s's placement: %w", it.ref.Name, err)
+		}
+		ask.Selector = sel
+	} else {
+		// Pinned, and moved off what it leaves: as many as it runs now.
+		ask.Replicas = max(len(current), 1)
+	}
+	fleet, err := e.fleetOf(ctx, tx)
+	if err != nil {
+		return ask, nil, err
+	}
+	if ask.Held, err = e.heldBy(ctx, tx, it, current); err != nil {
+		return ask, nil, err
+	}
+	return ask, fleet, nil
+}
+
+// fleetOf is every server in the fleet as the scheduler reads it: its labels and
+// cordon from its host, its architecture from its inventory, its connection and
+// load from what the control plane knows now, and how many services run there.
+func (e *Engine) fleetOf(ctx context.Context, tx *store.Tx) ([]scheduler.Server, error) {
+	servers, err := tx.ListServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := e.hostsOf(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	reports, err := tx.ServerReports(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := e.liveNow()
+	out := make([]scheduler.Server, 0, len(servers))
+	for i := range servers {
+		s := &servers[i]
+		h := hosts[s.ID]
+		srv := scheduler.Server{ID: s.ID, Name: s.Name, Labels: h.GetLabels(), Cordoned: h.GetCordoned(), Connected: true}
+		if r, ok := reports[s.ID]; ok {
+			var inv dockwellv1.ServerInventory
+			if proto.Unmarshal(r.Inventory, &inv) == nil {
+				srv.Architecture = inv.GetArchitecture()
+			}
+		}
+		if live != nil {
+			l := live[s.ID]
+			srv.Connected, srv.Known, srv.MemoryFree, srv.CPUFree, srv.FreeBytes = l.Connected, l.Known, l.MemoryFree, l.CPUFree, l.FreeBytes
+		}
+		placed, err := tx.ListPlaced(ctx, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		for i := range placed {
+			if placed[i].Kind == string(serviceKind) {
+				srv.Services++
+			}
+		}
+		out = append(out, srv)
+	}
+	slices.SortFunc(out, func(a, b scheduler.Server) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+	})
+	return out, nil
+}
+
+// hostsOf is each server's host as its latest revision has it, by server ID.
+func (e *Engine) hostsOf(ctx context.Context, tx *store.Tx) (map[string]*resourcev1.ServerHost, error) {
+	list, err := tx.ListKind(ctx, "server.host")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*resourcev1.ServerHost, len(list))
+	for i := range list {
+		r := &list[i]
+		m, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return nil, err
+		}
+		if h, ok := m.(*resourcev1.ServerHost); ok {
+			out[r.Scope] = h
+		}
+	}
+	return out, nil
+}
+
+// routesTo are the routes in the service's environment that send to it, as stored,
+// with where each runs.
+func (e *Engine) routesTo(ctx context.Context, tx *store.Tx, it item) ([]item, error) {
+	list, err := tx.ListKind(ctx, string(routeKind))
+	if err != nil {
+		return nil, err
+	}
+	var out []item
+	for i := range list {
+		r := &list[i]
+		if r.Scope != it.ref.Scope {
+			continue
+		}
+		m, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return nil, err
+		}
+		if rt, ok := m.(*resourcev1.Route); !ok || rt.GetService() != it.ref.Name {
+			continue
+		}
+		route, err := e.load(ctx, tx, resource.Ref{Kind: routeKind, Scope: r.Scope, Name: r.Name})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, route)
+	}
+	return out, nil
+}
+
+// heldBy are the servers whose replica a route holds, with why: until fleet
+// ingress, a domain reaches a service through the server its route is on.
+func (e *Engine) heldBy(ctx context.Context, tx *store.Tx, it item, current []string) (map[string]string, error) {
+	if len(current) < 2 {
+		return nil, nil
+	}
+	routes, err := e.routesTo(ctx, tx, it)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for i := range routes {
+		r := &routes[i]
+		where := r.ref.Name
+		if rt, ok := r.current.(*resourcev1.Route); ok && rt.GetDomain() != "" {
+			where = rt.GetDomain() + rt.GetPath()
+		}
+		for _, s := range r.placed {
+			if slices.Contains(current, s) && out[s] == "" {
+				out[s] = where + " reaches it there"
+			}
+		}
+	}
+	return out, nil
+}
+
+// withRoutesFollowing has a route follow the replica it sends to: where the
+// scheduler takes a service off a server one of its routes is on, as a drain does,
+// the route goes to a server it adds, so its domain still reaches it there. A route
+// the change edits itself is left as it is.
+func (e *Engine) withRoutesFollowing(ctx context.Context, tx *store.Tx, items []item, named map[resource.Ref]bool) ([]item, error) {
+	n := len(items)
+	for i := range n {
+		it := items[i]
+		if it.scheduled == nil || len(it.scheduled.Remove) == 0 {
+			continue
+		}
+		routes, err := e.routesTo(ctx, tx, it)
+		if err != nil {
+			return items, err
+		}
+		for k := range routes {
+			r := routes[k]
+			if named[r.ref] || r.current == nil {
+				continue
+			}
+			want := slices.Clone(r.placed)
+			moved := false
+			for k, off := range it.scheduled.Remove {
+				at := slices.Index(want, off.Server)
+				if at < 0 {
+					continue
+				}
+				moved = true
+				want = slices.Delete(want, at, at+1)
+				// To the server added in its place, or else to one it still runs on.
+				to := ""
+				if k < len(it.scheduled.Add) {
+					to = it.scheduled.Add[k].Server
+				} else if s := it.scheduled.Servers(); len(s) > 0 {
+					to = s[0]
+				}
+				if to != "" && !slices.Contains(want, to) {
+					want = append(want, to)
+					r.movedTo = append(r.movedTo, to)
+				}
+			}
+			if !moved {
+				continue
+			}
+			r.spec = r.current
+			if r.encoded, err = resource.Encode(r.spec); err != nil {
+				return items, err
+			}
+			if r.servers, err = e.place(ctx, tx, r, want); err != nil {
+				return items, err
+			}
+			named[r.ref] = true
+			items = append(items, r)
+		}
+	}
+	return items, nil
+}
+
+// withNetworksFollowing places each network a scheduled service joins on each
+// server it adds, as the service can't join one its server doesn't have.
+func (e *Engine) withNetworksFollowing(ctx context.Context, tx *store.Tx, items []item, named map[resource.Ref]bool) ([]item, error) {
+	n := len(items)
+	for i := range n {
+		it := items[i]
+		if it.scheduled == nil || len(it.scheduled.Add) == 0 || it.spec == nil {
+			continue
+		}
+		for _, use := range e.kinds.References(it.ref.Kind, it.spec) {
+			if use.Kind != "network" {
+				continue
+			}
+			ref := resource.Ref{Kind: use.Kind, Scope: it.ref.Scope, Name: use.Name}
+			if named[ref] {
+				continue
+			}
+			nw, err := e.load(ctx, tx, ref)
+			if err != nil {
+				return items, err
+			}
+			if nw.current == nil {
+				continue // the check says it isn't there
+			}
+			want := slices.Clone(nw.placed)
+			for _, add := range it.scheduled.Add {
+				if !slices.Contains(want, add.Server) {
+					want = append(want, add.Server)
+				}
+			}
+			if len(want) == len(nw.placed) {
+				continue
+			}
+			nw.spec = nw.current
+			if nw.encoded, err = resource.Encode(nw.spec); err != nil {
+				return items, err
+			}
+			if nw.servers, err = e.place(ctx, tx, nw, want); err != nil {
+				return items, err
+			}
+			named[ref] = true
+			items = append(items, nw)
+		}
+	}
+	return items, nil
+}
+
+// placementNotes say where the scheduler put each service's replicas, and why:
+// each server that gains one, and each that loses one.
+func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, notes []Note) ([]Note, error) {
+	for i := range items {
+		it := &items[i]
+		if len(it.movedTo) > 0 {
+			note, err := e.routeMoves(ctx, plan, it)
+			if err != nil {
+				return nil, err
+			}
+			notes = append(notes, note)
+		}
+		res := it.scheduled
+		if res == nil || !res.Changes() {
+			continue
+		}
+		// A pinned service the scheduler moved, as a drain does, is pinned where it
+		// goes (ADR 0118, decision 7).
+		if svc, ok := it.spec.(*resourcev1.Service); ok && svc.GetPlacement() == nil {
+			names, err := e.serverNames(ctx, append(slices.Clone(it.placed), it.servers...))
+			if err != nil {
+				return nil, err
+			}
+			from, to := namesOf(names, it.placed), namesOf(names, it.servers)
+			notes = append(notes, Note{
+				Reason: "pin_changes", Ref: it.ref, Names: append([]string{it.ref.Name}, to...),
+				Message: fmt.Sprintf("%s's pin changes from %s to %s: it runs there from now on", it.ref.Name, human.List(from), human.List(to)),
+			})
+		}
+		var parts, names []string
+		for _, c := range res.Add {
+			parts = append(parts, fmt.Sprintf("runs on %s: %s", c.Name, c.Reason))
+			names = append(names, c.Name)
+		}
+		for _, c := range res.Remove {
+			parts = append(parts, fmt.Sprintf("leaves %s: %s", c.Name, c.Reason))
+			names = append(names, c.Name)
+		}
+		notes = append(notes, Note{
+			Reason: "placement", Ref: it.ref, Names: names,
+			Message: fmt.Sprintf("%s %s", it.ref.Name, strings.Join(parts, "; ")),
+		})
+	}
+	return notes, nil
+}
+
+// namesOf is servers by name, as names has them, sorted.
+func namesOf(names map[string]string, ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, cmp.Or(names[id], id))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// routeMoves says a route followed its replica to another server. Where Dockwell
+// publishes the domain, the plan updates its record as it goes; elsewhere the
+// domain's record still points at the server it left, which a person changes at
+// their DNS, or has Dockwell keep through Integrations (route_moves_dns).
+func (e *Engine) routeMoves(ctx context.Context, plan *Plan, it *item) (Note, error) {
+	where := it.ref.Name
+	if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetDomain() != "" {
+		where = rt.GetDomain()
+	}
+	names, err := e.serverNames(ctx, it.movedTo)
+	if err != nil {
+		return Note{}, err
+	}
+	to := namesOf(names, it.movedTo)
+	published := false
+	for i := range plan.Servers {
+		for j := range plan.Servers[i].Steps {
+			st := &plan.Servers[i].Steps[j]
+			published = published || st.Provider != nil && st.Ref == it.ref
+		}
+	}
+	if published {
+		return Note{
+			Reason: "route_moves", Ref: it.ref, Names: append([]string{where}, to...),
+			Message: fmt.Sprintf("%s moves to %s with its replica, and Dockwell points its record there", where, human.List(to)),
+		}, nil
+	}
+	return Note{
+		Reason: "route_moves_dns", Ref: it.ref, Names: append([]string{where}, to...),
+		Message: fmt.Sprintf("%s moves to %s with its replica, and its DNS record isn't Dockwell's, so it must point at %s", where, human.List(to), human.List(to)),
+	}, nil
+}
+
+// Placement is where a service runs and would run, server by server, as the
+// scheduler reads it (GetServicePlacement).
+type Placement struct {
+	Service, Name string
+	// Placed is how it's placed now; nil pins it to the servers a change named.
+	Placed *resourcev1.Placement
+	// Servers are each server in the fleet, those with a replica first.
+	Servers []PlacementServer
+	// PinnedBecause says why the scheduler can't place it, if it can't.
+	PinnedBecause string
+	// Pools are the pools the fleet's servers are in.
+	Pools []string
+	// Refusal says why the count asked can't be placed, if it can't.
+	Refusal string
+	// Eligible counts the replicas the servers under the selector asked can hold:
+	// those that may take one, and those that keep the one they run.
+	Eligible int
+}
+
+// PlacementServer is one server, for a service.
+type PlacementServer struct {
+	ID, Name                          string
+	Replica, Chosen, Eligible, Cordon bool
+	Reason                            string
+}
+
+// ExplainPlacement says where a service runs and why, and where replicas under
+// selector would go, as ScaleService would place them, changing nothing. Zero
+// replicas asks for what it has.
+func (e *Engine) ExplainPlacement(ctx context.Context, ref resource.Ref, replicas int, selector string) (*Placement, error) {
+	var out *Placement
+	e.warmEdits(ctx, []Edit{{Ref: ref}})
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		it, err := e.load(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		svc, ok := it.current.(*resourcev1.Service)
+		if !ok {
+			return fault.New(ErrInvalid, "there's no service %s to place", ref.Name)
+		}
+		out = &Placement{Service: it.id, Name: ref.Name, PinnedBecause: e.unschedulable(ctx, ref, svc, it.placed)}
+		if p := svc.GetPlacement(); p != nil {
+			out.Placed = proto.CloneOf(p)
+		}
+		asked := proto.CloneOf(svc)
+		if replicas > 0 {
+			asked.Placement = &resourcev1.Placement{Replicas: int32(min(replicas, scheduler.MaxReplicas)), Selector: selector}
+		}
+		it.spec = asked
+		ask, fleet, err := e.askFor(ctx, tx, it, nil)
+		if err != nil {
+			return err
+		}
+		out.Pools = scheduler.Pools(fleet)
+		res, err := scheduler.Place(ask, fleet)
+		if r := (*scheduler.Refusal)(nil); errors.As(err, &r) {
+			out.Refusal = r.Message
+		} else if err != nil {
+			return err
+		}
+		reasons := map[string]string{}
+		chosen := map[string]bool{}
+		for _, c := range res.Keep {
+			reasons[c.Server], chosen[c.Server] = c.Reason, true
+		}
+		for _, c := range res.Add {
+			reasons[c.Server], chosen[c.Server] = c.Reason, true
+		}
+		for _, c := range res.Remove {
+			reasons[c.Server] = c.Reason
+		}
+		verdicts := scheduler.Judge(ask, fleet)
+		for i := range verdicts {
+			v := &verdicts[i]
+			s := PlacementServer{ID: v.ID, Name: v.Name, Replica: v.Runs, Chosen: chosen[v.ID], Eligible: v.Eligible, Cordon: v.Cordoned, Reason: reasons[v.ID]}
+			if v.Eligible || v.Keeps {
+				out.Eligible++
+			}
+			if s.Reason == "" {
+				switch {
+				case v.Runs:
+					s.Reason = "runs a replica"
+				case !v.Eligible:
+					s.Reason = v.Why
+				default:
+					s.Reason = "may take one"
+				}
+			}
+			out.Servers = append(out.Servers, s)
+		}
+		slices.SortStableFunc(out.Servers, func(a, b PlacementServer) int {
+			return cmp.Or(boolsFirst(a.Replica || a.Chosen, b.Replica || b.Chosen), strings.Compare(a.Name, b.Name))
+		})
+		return nil
+	})
+	return out, err
+}
+
+func boolsFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
+}
+
+// serverNamesList says servers by name, for a note.
+func serverNamesList(fleet []scheduler.Server, ids []string) string {
+	var names []string
+	for _, id := range ids {
+		name := id
+		for _, s := range fleet {
+			if s.ID == id {
+				name = s.Name
+			}
+		}
+		names = append(names, name)
+	}
+	return human.List(names)
+}

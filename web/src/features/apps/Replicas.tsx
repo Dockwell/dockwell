@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { createClient } from "@connectrpc/connect";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
+import { ChangeState, type PlacementServer, ServiceService } from "@dockwell/api";
+import {
+  Button,
+  Callout,
+  cx,
+  Loading,
+  Panel,
+  SegmentedControl,
+  SelectField,
+  SkeletonRows,
+  StatusBadge,
+  Tag,
+  TextField,
+  useOff,
+} from "@dockwell/ui";
+import { plural } from "@lingui/core/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { keepPreviousData } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+
+import { sentence } from "../../lib/errors";
+import { RouterButtonLink } from "../../lib/links";
+import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
+import { useFleetView } from "../servers/useFleet";
+import { RefLink } from "../shell/RefLink";
+import { useApp } from "./AppContext";
+import { environmentOf } from "./app";
+import { useHealthWords } from "./Health";
+import "./Replicas.css";
+
+type Mode = "auto" | "pool" | "match" | "servers";
+
+/** What the panel asks for, before anyone plans it. */
+interface Asked {
+  replicas: number;
+  mode: Mode;
+  pool: string;
+  /** A selector of any other shape, such as "region:eu", which the panel keeps as it is. */
+  match: string;
+  servers: readonly string[];
+}
+
+const POOL = "pool:";
+
+/** A selector that's one pool term alone, such as "pool:web". */
+const isPool = (selector: string) => /^pool:\S+$/.test(selector.trim());
+
+/** The selector a placement asks for, as the panel has it. */
+function selectorOf(want: Asked): string {
+  if (want.mode === "pool") return want.pool ? POOL + want.pool : "";
+  if (want.mode === "match") return want.match.trim();
+  return "";
+}
+
+/**
+ * How many replicas an app runs, where, and why each server (ADR 0118): one row a
+ * server with its health and the scheduler's reason, a count and a placement to
+ * change them, and Review plan, which plans it. With one server there's nothing to
+ * choose, so it isn't shown (PRD principle 4).
+ */
+export function ReplicasPanel() {
+  const { fleet } = useFleetView();
+  if (!fleet) return null;
+  return <Replicas />;
+}
+
+function Replicas() {
+  const { t } = useLingui();
+  const { service, health } = useApp();
+  const words = useHealthWords();
+  const sheet = useChangeSheet();
+  const transport = useTransport();
+  const client = useMemo(() => createClient(ServiceService, transport), [transport]);
+  const may = useMay()(ServiceService.method.scaleService, { environment: environmentOf(service) });
+  const off = useOff(may.reason || undefined);
+  const [asked, setAsked] = useState<Asked>();
+  const selector = asked ? selectorOf(asked) : "";
+  const read = useQuery(
+    ServiceService.method.getServicePlacement,
+    {
+      id: service.id,
+      replicas: asked && asked.mode !== "servers" ? asked.replicas : 0,
+      selector,
+    },
+    { placeholderData: keepPreviousData },
+  );
+  const placement = read.data;
+  if (!placement) {
+    return (
+      <Panel title={t`Replicas`} className="replicas">
+        {read.isError ? (
+          <p className="replicas-muted">{t`Couldn't read where it runs. It still runs as it did.`}</p>
+        ) : (
+          <Loading label={t`Reading where it runs`}>
+            <SkeletonRows rows={2} lead="icon" end="value" dense />
+          </Loading>
+        )}
+      </Panel>
+    );
+  }
+  const runsOn = placement.servers.filter((s) => s.replica).map((s) => s.serverId);
+  const set = placement.placement;
+  const setSelector = set?.selector.trim() ?? "";
+  // A selector is kept as it was set, whatever shape it has: a pool, or any other.
+  const now: Asked = {
+    replicas: set?.replicas || runsOn.length || 1,
+    mode: !set ? "servers" : setSelector === "" ? "auto" : isPool(setSelector) ? "pool" : "match",
+    pool: isPool(setSelector) ? setSelector.slice(POOL.length) : (placement.pools[0] ?? ""),
+    match: isPool(setSelector) ? "" : setSelector,
+    servers: runsOn,
+  };
+  const want = asked ?? now;
+  const changed =
+    asked !== undefined &&
+    (want.mode !== now.mode ||
+      (want.mode === "servers"
+        ? want.servers.length > 0 && [...want.servers].sort().join() !== [...now.servers].sort().join()
+        : want.replicas !== now.replicas || selectorOf(want) !== setSelector));
+  const setWant = (next: Partial<Asked>) => setAsked({ ...want, ...next });
+  // As many as the servers that may run it can hold, one each.
+  const most = Math.max(1, placement.eligible);
+  const fits = placement.eligible;
+  const pinned = placement.pinnedBecause;
+  const count = now.replicas;
+  const pinnedTo = runsOn.length;
+  const others =
+    placement.servers.length -
+    (want.mode === "servers"
+      ? placement.servers.length
+      : placement.servers.filter((s) => s.replica || s.chosen).length);
+  const asking = want.replicas;
+  const healthOf = (id: string) => health.servers.find((s) => s.serverId === id);
+
+  const review = () => {
+    const name = service.resource?.name ?? "";
+    sheet.open({
+      kind: "plan",
+      make: () =>
+        client.scaleService(
+          want.mode === "servers"
+            ? { id: service.id, serverIds: [...want.servers] }
+            : { id: service.id, replicas: want.replicas, selector },
+        ),
+      planningLabel: t`Placing ${name}'s replicas`,
+      // Once it applies, what the panel shows is what runs; a plan left unapplied keeps what was asked.
+      onClose: (after) => {
+        if (after && after.state !== ChangeState.PLANNED) setAsked(undefined);
+      },
+    });
+  };
+
+  const modes = [
+    { value: "auto" as const, label: t`Auto` },
+    ...(placement.pools.length > 0 ? [{ value: "pool" as const, label: t`Pool` }] : []),
+    { value: "match" as const, label: t`Matching` },
+    { value: "servers" as const, label: t`Servers` },
+  ];
+  const rows: readonly PlacementServer[] =
+    want.mode === "servers" ? placement.servers : placement.servers.filter((s) => s.replica || s.chosen);
+
+  return (
+    <Panel
+      title={t`Replicas`}
+      className="replicas"
+      actions={
+        placement.pinnedBecause ? null : (
+          <span className="replicas-count">
+            {placement.placement ? (
+              <Trans>{count} wanted</Trans>
+            ) : (
+              plural(pinnedTo, { one: "Pinned to # server", other: "Pinned to # servers" })
+            )}
+          </span>
+        )
+      }
+    >
+      {pinned ? (
+        // The server says it whole, as its words carry the app's name and its data.
+        <p className="replicas-pinned">{`${pinned}.`}</p>
+      ) : (
+        <div className="replicas-controls">
+          {want.mode === "servers" ? null : (
+            <fieldset className="replicas-stepper" disabled={!may.allowed} {...off.props}>
+              <legend className="replicas-legend">
+                <Trans>Replicas</Trans>
+              </legend>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="minus"
+                aria-label={t`Fewer replicas`}
+                disabled={want.replicas <= 1}
+                onClick={() => setWant({ replicas: want.replicas - 1 })}
+              />
+              <output className="replicas-number" aria-live="polite">
+                {want.replicas}
+              </output>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="plus"
+                aria-label={t`More replicas`}
+                disabled={want.replicas >= most}
+                onClick={() => setWant({ replicas: want.replicas + 1 })}
+              />
+            </fieldset>
+          )}
+          <SegmentedControl
+            label={t`Placement`}
+            size="sm"
+            options={modes}
+            value={want.mode}
+            onChange={(mode) =>
+              setWant({
+                mode,
+                servers: mode === "servers" ? now.servers : want.servers,
+                // A count that came from servers named carries over as a count.
+                replicas: want.mode === "servers" ? Math.max(1, want.servers.length) : want.replicas,
+              })
+            }
+          />
+          {want.mode === "match" ? (
+            <TextField
+              label={t`Servers matching`}
+              size="sm"
+              mono
+              placeholder="region:eu"
+              value={want.match}
+              disabled={!may.allowed}
+              error={read.isError ? sentence(read.error) : undefined}
+              onChange={(e) => setWant({ match: e.target.value })}
+            />
+          ) : null}
+          {want.mode === "pool" && placement.pools.length > 1 ? (
+            <SelectField
+              label={t`Pool`}
+              size="sm"
+              mono
+              value={want.pool}
+              options={placement.pools.map((p) => ({ value: p, label: p }))}
+              onChange={(e) => setWant({ pool: e.target.value })}
+            />
+          ) : null}
+          {off.why}
+        </div>
+      )}
+      <ul className="replicas-list">
+        {rows.map((s) => {
+          const h = healthOf(s.serverId);
+          const picked = want.mode === "servers" && want.servers.includes(s.serverId);
+          const gains = want.mode === "servers" ? picked && !s.replica : s.chosen && !s.replica;
+          const loses = want.mode === "servers" ? s.replica && !picked : s.replica && !s.chosen;
+          return (
+            <li key={s.serverId} className={cx("replicas-row", !s.replica && !gains && "is-idle")}>
+              {want.mode === "servers" && !placement.pinnedBecause ? (
+                <input
+                  type="checkbox"
+                  className="replicas-pick"
+                  aria-label={s.serverName}
+                  checked={picked}
+                  disabled={!may.allowed || (!s.eligible && !s.replica)}
+                  onChange={(e) =>
+                    setWant({
+                      servers: e.target.checked
+                        ? [...want.servers, s.serverId]
+                        : want.servers.filter((id) => id !== s.serverId),
+                    })
+                  }
+                />
+              ) : null}
+              <code className="replicas-server">
+                <RefLink kind="server" id={s.serverId} look="plain">
+                  {s.serverName}
+                </RefLink>
+              </code>
+              {s.replica && h ? <StatusBadge status={h.status} label={words.kind(h.kind)} labelIsState /> : null}
+              {gains ? <Tag label={t`Gains a replica`} /> : null}
+              {loses ? <Tag label={t`Loses its replica`} /> : null}
+              {s.cordoned ? <Tag label={t`Cordoned`} /> : null}
+              <span className="replicas-reason">{s.reason}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {others > 0 ? (
+        <p className="replicas-muted">
+          {plural(others, { one: "# more server runs none", other: "# more servers run none" })}
+        </p>
+      ) : null}
+      {placement.refusal && asked && want.mode !== "servers" ? (
+        <Callout
+          tone="warning"
+          title={t`Can't place ${asking} replicas`}
+          actions={
+            fits > 0 ? (
+              <Button size="sm" onClick={() => setWant({ replicas: fits })}>
+                {t`Use ${fits}`}
+              </Button>
+            ) : (
+              <RouterButtonLink to="/servers" size="sm">
+                <Trans>Open servers</Trans>
+              </RouterButtonLink>
+            )
+          }
+        >
+          {fits > 0
+            ? plural(fits, {
+                one: "The servers it may run on hold # replica.",
+                other: "The servers it may run on hold # replicas.",
+              })
+            : t`No server it may run on takes one.`}
+        </Callout>
+      ) : null}
+      {changed && !placement.pinnedBecause ? (
+        <div className="replicas-actions">
+          <Button variant="ghost" size="sm" onClick={() => setAsked(undefined)}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon="commit"
+            disabled={!may.allowed || (placement.refusal !== "" && want.mode !== "servers")}
+            onClick={review}
+          >
+            <Trans>Review plan</Trans>
+          </Button>
+        </div>
+      ) : null}
+    </Panel>
+  );
+}

@@ -1138,6 +1138,24 @@ message Service {
   // Only the control plane keeps it: its servers never see it. See
   // docs/adr/0102-an-app-that-runs-on-one-architecture-goes-only-where-it-runs.md.
   repeated string architectures = 190;
+  // How many replicas it runs, one on each server, and which servers may take
+  // one: the scheduler places them, spread across the servers that may, those
+  // with the most free memory and CPU first, and keeps each where it runs while
+  // that server may still take it. Unset runs it on the servers a change names,
+  // as before. A service that mounts a volume or a server path keeps its data on
+  // its server, so it takes none. Only the control plane keeps it: its servers
+  // never see it. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
+  // Numbered in the scheduler's block, 420 to 429.
+  Placement placement = 420;
+}
+
+// Placement is how many replicas of a service run, and where they may.
+message Placement {
+  // How many: one on each of that many servers, 1 to 250.
+  int32 replicas = 1;
+  // Which servers may take one, as a label selector such as "pool:web" (ADR
+  // 0091). Empty is any server in the fleet that isn't cordoned.
+  string selector = 2;
 }
 
 // AutoUpdate is how Dockwell updates a service on its own: which updates it
@@ -2789,6 +2807,12 @@ message ServerHost {
   // See docs/adr/0091-server-labels.md. Numbered in the block labels hold, 20 to
   // 29.
   map<string, string> labels = 20;
+  // Takes no new replica: the scheduler places nothing new here, and what runs
+  // here stays. Draining a server cordons it and moves its replicas to other
+  // servers. The control plane keeps it, and the server never sees it. See
+  // docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md. Numbered
+  // in the scheduler's block, 420 to 429.
+  bool cordoned = 420;
 }
 
 // Link is how one of an app's needs is met, such as its database: what meets it,

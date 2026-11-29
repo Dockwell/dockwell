@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package scheduler_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dockwell/dockwell/internal/labels"
+	"github.com/dockwell/dockwell/internal/scheduler"
+)
+
+func srv(id string, memory, cpu float64, set ...string) scheduler.Server {
+	s := scheduler.Server{ID: id, Name: id, Connected: true, Known: true, MemoryFree: memory, CPUFree: cpu, Architecture: "amd64", Labels: map[string]string{}}
+	for _, l := range set {
+		switch l {
+		case "cordoned":
+			s.Cordoned = true
+		case "offline":
+			s.Connected = false
+		case "unknown":
+			s.Known = false
+		case "arm64":
+			s.Architecture = "arm64"
+		default:
+			k, v, err := labels.Parse(l)
+			if err != nil {
+				panic(err)
+			}
+			s.Labels[k] = v
+		}
+	}
+	return s
+}
+
+// webPool is the selector pool:web.
+func webPool(t *testing.T) labels.Selector {
+	t.Helper()
+	out, err := labels.ParseSelector("pool:web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// names are the servers chosen, in the order the scheduler ranked them: the best first.
+func names(c []scheduler.Choice) []string {
+	out := make([]string, len(c))
+	for i := range c {
+		out[i] = c[i].Name
+	}
+	return out
+}
+
+func reasons(c []scheduler.Choice) []string {
+	out := make([]string, len(c))
+	for i := range c {
+		out[i] = c[i].Name + ": " + c[i].Reason
+	}
+	return out
+}
+
+func TestPlace(t *testing.T) {
+	fleet := []scheduler.Server{
+		srv("web-1", 0.20, 0.50, "pool:web"),
+		srv("web-2", 0.41, 0.80, "pool:web"),
+		srv("web-3", 0.60, 0.10, "pool:web"),
+		srv("db-1", 0.90, 0.90, "pool:db"),
+	}
+	tests := []struct {
+		name           string
+		ask            scheduler.Ask
+		fleet          []scheduler.Server
+		keep, add, rem []string
+		reasons        []string // of Add, then Remove
+		refused        string
+	}{
+		{
+			name: "auto spreads to the most free memory first",
+			ask:  scheduler.Ask{Service: "api", Replicas: 2},
+			add:  []string{"db-1", "web-3"},
+			reasons: []string{
+				"db-1: no replica of api yet, 90% memory free, 90% CPU free",
+				"web-3: no replica of api yet, 60% memory free, 10% CPU free",
+			},
+		},
+		{
+			name: "a pool keeps to its servers",
+			ask:  scheduler.Ask{Service: "api", Replicas: 2, Selector: webPool(t)},
+			add:  []string{"web-3", "web-2"},
+			reasons: []string{
+				"web-3: no replica of api yet, in pool:web, 60% memory free, 10% CPU free",
+				"web-2: no replica of api yet, in pool:web, 41% memory free, 80% CPU free",
+			},
+		},
+		{
+			name: "what runs stays where it may, and only the rest is placed",
+			ask:  scheduler.Ask{Service: "api", Replicas: 3, Current: []string{"web-1"}},
+			keep: []string{"web-1"},
+			add:  []string{"db-1", "web-3"},
+		},
+		{
+			name: "a cordoned server keeps its replica and takes no new one",
+			ask:  scheduler.Ask{Service: "api", Replicas: 2, Current: []string{"web-1"}},
+			fleet: []scheduler.Server{
+				srv("web-1", 0.2, 0.5, "cordoned"),
+				srv("web-2", 0.9, 0.9, "cordoned"),
+				srv("web-3", 0.5, 0.5),
+			},
+			keep: []string{"web-1"},
+			add:  []string{"web-3"},
+		},
+		{
+			name: "scaling down takes the cordoned first, then the busiest",
+			ask:  scheduler.Ask{Service: "api", Replicas: 1, Current: []string{"web-1", "web-2", "web-3"}},
+			fleet: []scheduler.Server{
+				srv("web-1", 0.2, 0.5),
+				srv("web-2", 0.9, 0.9, "cordoned"),
+				srv("web-3", 0.5, 0.5),
+			},
+			keep:    []string{"web-3"},
+			rem:     []string{"web-1", "web-2"},
+			reasons: []string{"web-1: fewer replicas asked, and it's the busiest: 20% memory free, 50% CPU free", "web-2: cordoned, so its replica goes first"},
+		},
+		{
+			name: "a held replica stays as others go",
+			ask:  scheduler.Ask{Service: "api", Replicas: 1, Current: []string{"web-1", "web-3"}, Held: map[string]string{"web-1": "example.com reaches it there"}},
+			keep: []string{"web-1"},
+			rem:  []string{"web-3"},
+		},
+		{
+			name:    "a held replica can't go",
+			ask:     scheduler.Ask{Service: "api", Replicas: 1, Current: []string{"web-1", "web-3"}, Held: map[string]string{"web-1": "a", "web-3": "b"}},
+			refused: "api's replica on ",
+		},
+		{
+			name:    "a selector that no longer matches moves it",
+			ask:     scheduler.Ask{Service: "api", Replicas: 1, Current: []string{"db-1"}, Selector: webPool(t)},
+			add:     []string{"web-3"},
+			rem:     []string{"db-1"},
+			reasons: []string{"web-3: no replica of api yet, in pool:web, 60% memory free, 10% CPU free", "db-1: not in pool:web"},
+		},
+		{
+			name: "a drained server leaves, and isn't where it goes",
+			ask:  scheduler.Ask{Service: "api", Replicas: 2, Current: []string{"web-2", "web-3"}, Leaving: []string{"web-3"}},
+			keep: []string{"web-2"},
+			add:  []string{"db-1"},
+			rem:  []string{"web-3"},
+		},
+		{
+			name: "offline, another architecture and an unknown load",
+			ask:  scheduler.Ask{Service: "api", Replicas: 2, Architectures: []string{"amd64"}},
+			fleet: []scheduler.Server{
+				srv("a", 0.9, 0.9, "offline"),
+				srv("b", 0.9, 0.9, "arm64"),
+				srv("c", 0, 0, "unknown"),
+				srv("d", 0.1, 0.1),
+			},
+			add:     []string{"d", "c"},
+			reasons: []string{"d: no replica of api yet, 10% memory free, 10% CPU free", "c: no replica of api yet, its load isn't known yet"},
+		},
+		{
+			name:    "more than the servers that may",
+			ask:     scheduler.Ask{Service: "api", Replicas: 4, Selector: webPool(t)},
+			fleet:   []scheduler.Server{srv("web-1", 1, 1, "pool:web"), srv("web-2", 1, 1, "pool:web", "cordoned"), srv("web-3", 1, 1, "pool:web", "offline"), srv("db-1", 1, 1)},
+			refused: "api asks for 4 replicas, one on each server, and 1 server may take one, so it can't run 4 (db-1 is not in pool:web, web-2 is cordoned and web-3 is offline). Ask for 1, or add a server in pool:web",
+		},
+		{
+			name:    "none may",
+			ask:     scheduler.Ask{Service: "api", Replicas: 1},
+			fleet:   []scheduler.Server{srv("web-1", 1, 1, "cordoned")},
+			refused: "api asks for 1 replica, one on each server, and no server may take one, so it can't run 1 (web-1 is cordoned). Add a server, or uncordon web-1",
+		},
+		{
+			name:    "a count out of range",
+			ask:     scheduler.Ask{Service: "api", Replicas: 0},
+			refused: "a service runs 1 to 250",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := tt.fleet
+			if f == nil {
+				f = fleet
+			}
+			res, err := scheduler.Place(tt.ask, f)
+			if tt.refused != "" {
+				var r *scheduler.Refusal
+				if !errors.As(err, &r) || !strings.Contains(err.Error(), tt.refused) {
+					t.Fatalf("Place = %v, want a refusal with %q", err, tt.refused)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := names(res.Keep); !slices.Equal(got, nonNil(tt.keep)) {
+				t.Errorf("keep %v, want %v", got, tt.keep)
+			}
+			if got := names(res.Add); !slices.Equal(got, nonNil(tt.add)) {
+				t.Errorf("add %v, want %v", got, tt.add)
+			}
+			if got := names(res.Remove); !slices.Equal(got, nonNil(tt.rem)) {
+				t.Errorf("remove %v, want %v", got, tt.rem)
+			}
+			if tt.reasons != nil {
+				got := append(reasons(res.Add), reasons(res.Remove)...)
+				if !slices.Equal(got, tt.reasons) {
+					t.Errorf("reasons\n%q\nwant\n%q", got, tt.reasons)
+				}
+			}
+			if n := len(res.Servers()); n != tt.ask.Replicas {
+				t.Errorf("%d servers run it, want %d", n, tt.ask.Replicas)
+			}
+		})
+	}
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// A big server half full has more room than a small one mostly empty: free bytes
+// rank first, and the reason says both.
+func TestPlaceRanksByFreeBytes(t *testing.T) {
+	small := srv("small", 0.51, 0.9)
+	small.FreeBytes = 1 << 29 // 512 MiB of 1 GiB
+	big := srv("big", 0.50, 0.1)
+	big.FreeBytes = 32 << 30 // 32 GiB of 64 GiB
+	res, err := scheduler.Place(scheduler.Ask{Service: "api", Replicas: 1}, []scheduler.Server{small, big})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reasons(res.Add); !slices.Equal(got, []string{"big: no replica of api yet, 32 GB memory free (50%), 10% CPU free"}) {
+		t.Errorf("Place chose %q", got)
+	}
+}
+
+func TestJudgeSaysWhyNot(t *testing.T) {
+	ask := scheduler.Ask{Service: "api", Selector: webPool(t), Current: []string{"a"}, Leaving: []string{"d"}}
+	got := scheduler.Judge(ask, []scheduler.Server{
+		srv("a", 1, 1, "pool:web", "cordoned"),
+		srv("b", 1, 1, "pool:web"),
+		srv("c", 1, 1),
+		srv("d", 1, 1, "pool:web"),
+	})
+	want := []struct {
+		runs, eligible bool
+		why            string
+	}{{true, false, "cordoned"}, {false, true, ""}, {false, false, "not in pool:web"}, {false, false, "draining"}}
+	for i, w := range want {
+		if got[i].Runs != w.runs || got[i].Eligible != w.eligible || got[i].Why != w.why {
+			t.Errorf("%s: runs %v eligible %v why %q, want %+v", got[i].Name, got[i].Runs, got[i].Eligible, got[i].Why, w)
+		}
+	}
+}
+
+func TestPools(t *testing.T) {
+	got := scheduler.Pools([]scheduler.Server{srv("a", 1, 1, "pool:web"), srv("b", 1, 1, "pool:db"), srv("c", 1, 1, "pool:web"), srv("d", 1, 1)})
+	if !slices.Equal(got, []string{"db", "web"}) {
+		t.Errorf("Pools = %v", got)
+	}
+}

@@ -4,8 +4,10 @@ package revision
 
 import (
 	"context"
+	"maps"
 	"slices"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -32,6 +34,10 @@ func (e *Engine) controlOnlyNotes(ctx context.Context, plan *Plan, items []item,
 			continue
 		}
 		if !e.kinds.ControlOnlyChange(it.ref.Kind, it.current, it.spec) {
+			continue
+		}
+		// A cordon alone isn't a change of labels: its plan says what it is (ADR 0118).
+		if was, ok := it.current.(*resourcev1.ServerHost); ok && maps.Equal(was.GetLabels(), it.spec.(*resourcev1.ServerHost).GetLabels()) {
 			continue
 		}
 		s := byKind[it.ref.Kind]

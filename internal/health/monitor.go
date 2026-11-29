@@ -127,6 +127,7 @@ type watched struct {
 	readAt                 time.Time // when it was last read in full
 	slow                   bool      // its last check took its time
 	finished               bool      // it exited 0, and nothing starts it again
+	volumes                []string  // where Docker volumes are mounted in it, as listed
 }
 
 // Running is the IDs of the containers it watches that run, as its latest list
@@ -211,6 +212,7 @@ func (m *Monitor) Report() []*dockwellv1.InstanceHealth {
 		h := &dockwellv1.InstanceHealth{
 			Project: w.project, Service: w.service, Number: w.number, Container: w.name, ContainerId: id, State: w.state, Check: w.kind,
 			Failing: w.failing, Since: timestamppb.New(w.since), Finished: w.finished,
+			Volumes: slices.Clone(w.volumes), VolumesRead: true,
 		}
 		if r := w.last; r != nil {
 			h.Last = &dockwellv1.HealthResult{Passed: r.Passed, Output: r.Output, Time: timestamppb.New(r.At)}
@@ -456,6 +458,9 @@ func (m *Monitor) scan(ctx context.Context) time.Duration {
 			w.name = strings.TrimPrefix(firstName(s.Names), "/")
 		}
 		w.seen = true
+		if v := volumesOf(s.Mounts); !slices.Equal(v, w.volumes) {
+			w.volumes, changed = v, true
+		}
 		w.dockerState, w.status = s.State, s.Status
 		m.listed(w, s.State)
 		if a := Address(s.NetworkSettings.Networks); a != "" {
@@ -742,4 +747,18 @@ func (m *Monitor) check(ctx context.Context, w *watched, c *Check, address strin
 	if int(w.failing) >= c.RetriesOr() {
 		m.setState(w, dockwellv1.HealthState_HEALTH_STATE_UNHEALTHY)
 	}
+}
+
+// volumesOf is where Docker volumes are mounted in a container, sorted: those it
+// names and the anonymous ones its image declares, each of which keeps data on its
+// server (ADR 0118).
+func volumesOf(mounts []docker.MountPoint) []string {
+	var out []string
+	for _, m := range mounts {
+		if m.Type == "volume" && m.Destination != "" {
+			out = append(out, m.Destination)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }

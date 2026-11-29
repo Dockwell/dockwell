@@ -674,14 +674,15 @@ func (*Driver) WriterOf(spec proto.Message) string {
 // the control plane keeps, as the container it decides is written already (ADR
 // 0058), its automatic updates, which the control plane applies (ADR 0080), which
 // of its values reads show, which only the control plane serves (ADR 0081), or the
-// architectures it runs on, which only the control plane's plans read (ADR 0102).
+// architectures it runs on, which only the control plane's plans read (ADR 0102),
+// or its placement, which only the control plane's scheduler reads (ADR 0118).
 func (*Driver) OnServer(spec proto.Message) proto.Message {
 	svc := spec.(*resourcev1.Service)
-	if svc.GetRuntime() == nil && svc.GetAutoUpdate() == nil && len(svc.GetShownEnv()) == 0 && len(svc.GetArchitectures()) == 0 {
+	if svc.GetRuntime() == nil && svc.GetAutoUpdate() == nil && len(svc.GetShownEnv()) == 0 && len(svc.GetArchitectures()) == 0 && svc.GetPlacement() == nil {
 		return spec
 	}
 	out := proto.CloneOf(svc)
-	out.Runtime, out.AutoUpdate, out.ShownEnv, out.Architectures = nil, nil, nil, nil
+	out.Runtime, out.AutoUpdate, out.ShownEnv, out.Architectures, out.Placement = nil, nil, nil, nil, nil
 	return out
 }
 
@@ -698,7 +699,7 @@ func (d *Driver) Readopted(current, observed proto.Message) proto.Message {
 	out := d.readoptedRuntime(current, observed)
 	cur := current.(*resourcev1.Service)
 	a := cur.GetAutoUpdate()
-	if a == nil && len(cur.GetShownEnv()) == 0 && len(cur.GetArchitectures()) == 0 || out == nil {
+	if a == nil && len(cur.GetShownEnv()) == 0 && len(cur.GetArchitectures()) == 0 && cur.GetPlacement() == nil || out == nil {
 		return out
 	}
 	kept := proto.CloneOf(out.(*resourcev1.Service))
@@ -707,6 +708,9 @@ func (d *Driver) Readopted(current, observed proto.Message) proto.Message {
 	}
 	// Where it runs is the control plane's alone, as its server never has it.
 	kept.Architectures = slices.Clone(cur.GetArchitectures())
+	if p := cur.GetPlacement(); p != nil {
+		kept.Placement = proto.CloneOf(p)
+	}
 	kept.ShownEnv = keptShown(cur, kept)
 	return kept
 }

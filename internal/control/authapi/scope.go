@@ -59,6 +59,8 @@ var idNames = map[string]string{
 	dockwellv1connect.ServiceServiceChangeServiceRuntimeProcedure:              "service",
 	dockwellv1connect.ServiceServiceMoveServiceProcedure:                       "service",
 	dockwellv1connect.ServiceServiceCheckServicePortsProcedure:                 "service",
+	dockwellv1connect.ServiceServiceScaleServiceProcedure:                      "service",
+	dockwellv1connect.ServiceServiceGetServicePlacementProcedure:               "service",
 	dockwellv1connect.ChangeServiceRestartServiceProcedure:                     "service",
 	dockwellv1connect.LogServiceListLogSourcesProcedure:                        "service",
 	dockwellv1connect.LogServiceReadLogsProcedure:                              "service",
@@ -158,6 +160,9 @@ var requestBound = map[string]bool{
 	dockwellv1connect.ServiceServiceListServiceRevisionsProcedure:    true,
 	// A service's ports are its container's, which the request named (#791).
 	dockwellv1connect.ServiceServiceCheckServicePortsProcedure: true,
+	// A service's placement lists the servers it could run on, for the service the
+	// request named; servers are named on the install, by name and state (ADR 0118).
+	dockwellv1connect.ServiceServiceGetServicePlacementProcedure: true,
 	// An install's database's backups are the install's, taken for its link, though
 	// they're kept on a server another project may run (ADR 0084).
 	dockwellv1connect.CatalogServiceBackUpCatalogNeedProcedure:      true,

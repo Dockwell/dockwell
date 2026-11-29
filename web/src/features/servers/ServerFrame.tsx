@@ -33,6 +33,7 @@ import { summarize, useServerUpdates } from "../updates/updates";
 import { Connecting, usePageReconnecting } from "./FleetNotes";
 import { publicAddressOf } from "./network";
 import { useRemoveServer } from "./RemoveServer";
+import { SchedulingState, useSchedulingActions, useSchedulingWords } from "./Scheduling";
 import { ServerAddress } from "./ServerAddress";
 import { ServerLabels } from "./ServerLabels";
 import { primaryAddress, useServerWords } from "./server";
@@ -184,8 +185,10 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
   const serverId = server.id;
   const removal = useRemoveServer(server);
   const reboot = useRebootAction(server);
+  const scheduling = useSchedulingActions(server, fleet);
+  const schedulingWords = useSchedulingWords();
   // What acts on the server as a whole, in one menu at its header (#800), so no card ends with it.
-  const actions = [reboot, removal.action].filter((a) => a !== undefined);
+  const actions = [...scheduling, reboot, removal.action].filter((a) => a !== undefined);
   usePageCommands([
     // The header menu's steps, which a phone reaches from its search, as it has no header menu (#795).
     ...actions
@@ -193,7 +196,8 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
       .map((a) => ({
         id: a.id,
         icon: (a.icon ?? "more") as IconName,
-        label: a.id === "remove" ? t`Remove ${name} from the fleet` : t`Reboot ${name}`,
+        label:
+          schedulingWords(a.id, name) ?? (a.id === "remove" ? t`Remove ${name} from the fleet` : t`Reboot ${name}`),
         run: () => a.onSelect?.(),
       })),
     ...(may(DockerService.method.getDockerOverview).allowed
@@ -246,6 +250,7 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
       badge={
         <>
           {server.controlServer ? <Tag>{t`Runs the control plane`}</Tag> : null}
+          {fleet ? <SchedulingState server={server} /> : null}
           <ServerLabels server={server} />
         </>
       }

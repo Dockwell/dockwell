@@ -524,7 +524,15 @@ type InstanceHealth struct {
 	// It ran to its end: it exited 0, and Docker won't start it again, as its
 	// restart policy is no or on-failure. A one-shot job, such as a migration,
 	// that did its work. False from an older agent.
-	Finished      bool `protobuf:"varint,13,opt,name=finished,proto3" json:"finished,omitempty"`
+	Finished bool `protobuf:"varint,13,opt,name=finished,proto3" json:"finished,omitempty"`
+	// Where Docker volumes are mounted in it, by their path in the container: those
+	// a service names, and the anonymous ones its image's VOLUME makes, which keep
+	// data on this server. The scheduler holds a service with any where it runs (ADR
+	// 0118). Numbered in the scheduler's block, 420 to 429.
+	Volumes []string `protobuf:"bytes,420,rep,name=volumes,proto3" json:"volumes,omitempty"`
+	// The agent read volumes from Docker's list: false from an older agent, whose
+	// empty volumes say nothing.
+	VolumesRead   bool `protobuf:"varint,421,opt,name=volumes_read,json=volumesRead,proto3" json:"volumes_read,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -650,6 +658,20 @@ func (x *InstanceHealth) GetFinished() bool {
 	return false
 }
 
+func (x *InstanceHealth) GetVolumes() []string {
+	if x != nil {
+		return x.Volumes
+	}
+	return nil
+}
+
+func (x *InstanceHealth) GetVolumesRead() bool {
+	if x != nil {
+		return x.VolumesRead
+	}
+	return false
+}
+
 // HealthResult is one check's result.
 type HealthResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -755,7 +777,7 @@ const file_dockwell_v1_health_proto_rawDesc = "" +
 	"\tinstances\x18\x06 \x03(\v2\x1b.dockwell.v1.InstanceHealthR\tinstances\x129\n" +
 	"\n" +
 	"scanned_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tscannedAt\x12R\n" +
-	"\x17docker_unreadable_since\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x15dockerUnreadableSince\"\x8d\x04\n" +
+	"\x17docker_unreadable_since\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x15dockerUnreadableSince\"\xcc\x04\n" +
 	"\x0eInstanceHealth\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x16\n" +
@@ -770,7 +792,9 @@ const file_dockwell_v1_health_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\vconfirmedAt\x124\n" +
 	"\bgood_for\x18\v \x01(\v2\x19.google.protobuf.DurationR\agoodFor\x12!\n" +
 	"\fcontainer_id\x18\f \x01(\tR\vcontainerId\x12\x1a\n" +
-	"\bfinished\x18\r \x01(\bR\bfinished\"\x9d\x01\n" +
+	"\bfinished\x18\r \x01(\bR\bfinished\x12\x19\n" +
+	"\avolumes\x18\xa4\x03 \x03(\tR\avolumes\x12\"\n" +
+	"\fvolumes_read\x18\xa5\x03 \x01(\bR\vvolumesRead\"\x9d\x01\n" +
 	"\fHealthResult\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\x12.\n" +
