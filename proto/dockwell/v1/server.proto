@@ -50,6 +50,17 @@ service ServerService {
     option (google.api.http) = {get: "/v1/servers/{server_id}/toolbox"};
   }
 
+  // GetServerMesh reads the fleet's private network and recent peer health.
+  rpc GetServerMesh(GetServerMeshRequest) returns (GetServerMeshResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {verb: "mesh"};
+    option (google.api.http) = {get: "/v1/servers/mesh"};
+  }
+
   // ListServers returns every server, connected or not, without history.
   rpc ListServers(ListServersRequest) returns (ListServersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -1366,4 +1377,66 @@ message GetHostToolboxRequest {
 // GetHostToolboxResponse carries the settings reported by the agent.
 message GetHostToolboxResponse {
   HostToolboxStatus status = 1;
+}
+
+// GetServerMeshRequest reads the private network of this installation.
+message GetServerMeshRequest {}
+
+// GetServerMeshResponse reports the installation's mesh ranges, servers and links.
+message GetServerMeshResponse {
+  string overlay = 1;
+  string container_pool = 2;
+  repeated ServerMesh servers = 3;
+  string change_id = 4;
+  repeated ServerMeshLink links = 5;
+  repeated ServerMeshRetirement retirements = 6;
+}
+
+// ServerMesh is a server's allocation and recent view of its mesh peers.
+message ServerMesh {
+  string server_id = 1;
+  string name = 2;
+  string address = 3;
+  string container_block = 4;
+  string endpoint = 5;
+  string state = 6;
+  string problem = 7;
+  repeated ServerMeshPeer peers = 8;
+  string endpoint_override = 9;
+  repeated ServerMeshNetwork networks = 10;
+}
+
+// ServerMeshPeer describes a peer handshake, transfer and observed problem.
+message ServerMeshPeer {
+  string server_id = 1;
+  string name = 2;
+  google.protobuf.Timestamp last_handshake = 3;
+  uint64 received_bytes = 4;
+  uint64 sent_bytes = 5;
+  string problem = 6;
+  string observed_endpoint = 7;
+  bool running = 8;
+}
+
+// ServerMeshNetwork names a managed environment subnet on one server.
+message ServerMeshNetwork {
+  string subnet = 1;
+  string environment_id = 2;
+  string project = 3;
+  string environment = 4;
+}
+
+// ServerMeshLink connects two managed subnets over the private network.
+message ServerMeshLink {
+  string from_subnet = 1;
+  string to_subnet = 2;
+  ServerMeshNetwork from = 3;
+  ServerMeshNetwork to = 4;
+}
+
+// ServerMeshRetirement shows why a removed server's addresses cannot yet be reused.
+message ServerMeshRetirement {
+  string server = 1;
+  repeated string waiting_servers = 2;
+  repeated string away_servers = 3;
 }

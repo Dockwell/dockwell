@@ -338,7 +338,7 @@ func projectNetworks(c *docker.Container, t Target, out *resourcev1.Container) {
 	// records (ADR 0084). Nor a database copy's, which a server is on while a copy
 	// loads into it.
 	networks := slices.DeleteFunc(slices.Sorted(maps.Keys(c.NetworkSettings.Networks)), func(n string) bool {
-		return n == docker.IngressNetwork || strings.HasPrefix(n, docker.CopyPrefix) ||
+		return n == docker.IngressNetwork || n == c.Config.Labels[docker.LabelMeshDefault] || strings.HasPrefix(n, docker.CopyPrefix) ||
 			t.Scoped && strings.HasPrefix(n, serviceForm) && !strings.HasPrefix(n, t.Project+"_")
 	})
 	if slices.Equal(networks, []string{bridge}) {

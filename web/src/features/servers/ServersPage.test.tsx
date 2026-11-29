@@ -100,6 +100,51 @@ afterEach(() => {
 });
 
 describe("Servers", () => {
+  it("shows offline retirement waiters even after the fleet returns to one server", async () => {
+    renderServers([web1], "/servers", {
+      servers: {
+        getServerMesh: () => ({
+          retirements: [{ server: "removed", waitingServers: ["web-1"], awayServers: ["web-1"] }],
+        }),
+      },
+    });
+    const mesh = await screen.findByRole("region", { name: "Private network" });
+    const waiter = within(mesh).getByText(/waiting for web-1 to confirm removal/);
+    expect(waiter).toBeVisible();
+    expect(waiter).toHaveTextContent("Offline agents: web-1.");
+  });
+
+  it("shows the observed endpoint and both environment names in a saved mesh link", async () => {
+    renderServers([web1, web2()], "/servers", {
+      servers: {
+        getServerMesh: () => ({
+          servers: [
+            {
+              serverId: "srv_1",
+              name: "mesh web-1",
+              peers: [{ serverId: "srv_2", name: "mesh web-2", observedEndpoint: "192.0.2.20:41100", running: true }],
+            },
+          ],
+          links: [
+            {
+              fromSubnet: "10.112.0.0/26",
+              toSubnet: "10.112.16.0/26",
+              from: { project: "Store", environment: "Production" },
+              to: { project: "Orders", environment: "Preview" },
+            },
+          ],
+        }),
+      },
+    });
+    const mesh = within(await screen.findByRole("region", { name: "Private network" }));
+    const user = userEvent.setup();
+    await user.click(await mesh.findByText("mesh web-1"));
+    expect(mesh.getByText("Running")).toBeVisible();
+    expect(mesh.getByText("192.0.2.20:41100")).toBeVisible();
+    await user.click(mesh.getByText("Explicit links"));
+    expect(mesh.getByText("Store / Production (10.112.0.0/26) ↔ Orders / Preview (10.112.16.0/26)")).toBeVisible();
+  });
+
   it("shows every server as a tile and a row, with its numbers and what runs there", async () => {
     renderServers([web1, web2()]);
 

@@ -103,6 +103,7 @@ ChangeService.PlanInstallUpdates                     plan         admin      adm
 ChangeService.PlanReboot                             plan         admin      admin      install  session
 ChangeService.PlanRemoveServer                       plan         admin      admin      install  session
 ChangeService.PlanServerLabels                       plan         admin      admin      install
+ChangeService.PlanServerMesh                         plan         admin      admin      install  session
 ChangeService.PlanSystemServiceAction                plan         admin      admin      install  session
 ChangeService.ProposeChange                          plan         developer  developer  project
 ChangeService.RestartService                         plan         developer  developer  project
@@ -281,6 +282,7 @@ ServerService.GetJoinTicket                          read         admin      adm
 ServerService.GetServer                              read         viewer     viewer     named
 ServerService.GetServerDiskUse                       read         admin      admin      install
 ServerService.GetServerHistory                       read         admin      admin      install
+ServerService.GetServerMesh                          read         admin      admin      install
 ServerService.ListJoinTickets                        read         admin      admin      install
 ServerService.ListServers                            read         viewer     viewer     named
 ServerService.ReadSystemLog                          read         admin      admin      install  session

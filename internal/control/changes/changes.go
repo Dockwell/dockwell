@@ -61,6 +61,10 @@ const (
 
 // Handler implements ChangeService.
 type Handler struct {
+	mesh interface {
+		Plan(context.Context, *dockwellv1.PlanServerMeshRequest, revision.By) (*revision.Plan, error)
+	}
+
 	engine *revision.Engine
 	auth   *auth.Service
 	db     *store.DB
@@ -167,6 +171,7 @@ func DockwellAt(ctx context.Context) (time.Time, bool) {
 // what a plan of one needs, with what to use instead. A catalog source's read its
 // commit, and say in the plan what it holds and leaves out (ADR 0055).
 var ownMethods = map[string]string{
+	"fleet.mesh":               "configure the fleet private network through PlanServerMesh",
 	string(catalogsource.Kind): "a catalog source changes through dockwell catalog set-source and dockwell catalog remove-source, which read its commit and say in the plan what it holds. Use those",
 	string(gitdeploykey.Kind):  "an SSH deploy key changes through dockwell git-keys, which generates keys, checks host keys and checks what uses it. Use those",
 }

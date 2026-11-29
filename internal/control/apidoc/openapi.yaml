@@ -6682,6 +6682,50 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/servers/mesh:
+        get:
+            tags:
+                - ServerService
+            description: GetServerMesh reads the fleet's private network and recent peer health.
+            operationId: ServerService_GetServerMesh
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GetServerMeshResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/mesh/plan:
+        post:
+            tags:
+                - ChangeService
+            description: PlanServerMesh reviews enabling the private network and updating its peers.
+            operationId: ChangeService_PlanServerMesh
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanServerMeshRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanServerMeshResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/servers/{id}:
         get:
             tags:
@@ -24388,6 +24432,28 @@ components:
                         $ref: '#/components/schemas/ServerHistoryPoint'
                     description: Bucketed points, oldest first.
             description: GetServerHistoryResponse returns bucketed server history on an even clock.
+        GetServerMeshResponse:
+            type: object
+            properties:
+                overlay:
+                    type: string
+                containerPool:
+                    type: string
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMesh'
+                changeId:
+                    type: string
+                links:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMeshLink'
+                retirements:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMeshRetirement'
+            description: GetServerMeshResponse reports the installation's mesh ranges, servers and links.
         GetServerResponse:
             type: object
             properties:
@@ -31046,6 +31112,36 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanServerLabelsResponse carries the planned change of labels.
+        PlanServerMeshRequest:
+            type: object
+            properties:
+                overlay:
+                    type: string
+                    description: Optional IPv4 /24 for server addresses, set before the first use.
+                containerPool:
+                    type: string
+                    description: Optional private IPv4 /12 for container addresses, set before first use.
+                serverId:
+                    type: string
+                    description: Set or clear one server's advertised IP and UDP port.
+                endpointOverride:
+                    type: string
+                    description: Use an IP:port, or leave empty to go back to the detected endpoint.
+                linkFrom:
+                    type: string
+                    description: Explicitly allow two managed container subnets to reach each other.
+                linkTo:
+                    type: string
+                removeLink:
+                    type: boolean
+                    description: Remove the explicit link between these subnets.
+            description: PlanServerMeshRequest reviews the mesh's membership and optional settings or link.
+        PlanServerMeshResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanServerMeshResponse contains the change for an admin to review.
         PlanStartPanelRequest:
             type: object
             properties:
@@ -34854,6 +34950,93 @@ components:
                     type: string
                     description: Why, for people, with how to fix it, when it isn't reading.
             description: ServerLogStatus is how reading logs from one server stands.
+        ServerMesh:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                name:
+                    type: string
+                address:
+                    type: string
+                containerBlock:
+                    type: string
+                endpoint:
+                    type: string
+                state:
+                    type: string
+                problem:
+                    type: string
+                peers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMeshPeer'
+                endpointOverride:
+                    type: string
+                networks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMeshNetwork'
+            description: ServerMesh is a server's allocation and recent view of its mesh peers.
+        ServerMeshLink:
+            type: object
+            properties:
+                fromSubnet:
+                    type: string
+                toSubnet:
+                    type: string
+                from:
+                    $ref: '#/components/schemas/ServerMeshNetwork'
+                to:
+                    $ref: '#/components/schemas/ServerMeshNetwork'
+            description: ServerMeshLink connects two managed subnets over the private network.
+        ServerMeshNetwork:
+            type: object
+            properties:
+                subnet:
+                    type: string
+                environmentId:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+            description: ServerMeshNetwork names a managed environment subnet on one server.
+        ServerMeshPeer:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                name:
+                    type: string
+                lastHandshake:
+                    type: string
+                    format: date-time
+                receivedBytes:
+                    type: string
+                sentBytes:
+                    type: string
+                problem:
+                    type: string
+                observedEndpoint:
+                    type: string
+                running:
+                    type: boolean
+            description: ServerMeshPeer describes a peer handshake, transfer and observed problem.
+        ServerMeshRetirement:
+            type: object
+            properties:
+                server:
+                    type: string
+                waitingServers:
+                    type: array
+                    items:
+                        type: string
+                awayServers:
+                    type: array
+                    items:
+                        type: string
+            description: ServerMeshRetirement shows why a removed server's addresses cannot yet be reused.
         ServerNetwork:
             type: object
             properties:

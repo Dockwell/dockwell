@@ -23159,6 +23159,85 @@ msgstr "在 / 前写上前缀，例如 example.com/，或去掉 /"
 msgid "{badText} can't be read, so no server matches. {badWords}"
 msgstr "无法读取 {badText}，因此没有服务器匹配。{badWords}"
 
+msgid "Addresses held after removal"
+msgstr "移除后保留的地址"
+
+msgid "Awaiting handshake"
+msgstr "等待握手"
+
+#. placeholder {0}: removal.server
+msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
+msgstr "正在等待 {waiting} 确认移除，之后才能重新使用 {0} 的地址。"
+
+msgid "Choose a link"
+msgstr "选择一个链接"
+
+msgid "Choose a subnet"
+msgstr "选择一个子网"
+
+msgid "Configure mesh"
+msgstr "配置私有网络"
+
+msgid "Container address range"
+msgstr "容器地址范围"
+
+msgid "Container subnet"
+msgstr "容器子网"
+
+msgid "Could not read mesh status"
+msgstr "无法读取私有网络状态"
+
+msgid "Endpoint override"
+msgstr "自定义端点"
+
+msgid "Explicit links"
+msgstr "显式链接"
+
+msgid "First subnet"
+msgstr "第一个子网"
+
+msgid "Keep existing links"
+msgstr "保留现有链接"
+
+msgid "Link to remove"
+msgstr "要移除的链接"
+
+msgid "Link two subnets"
+msgstr "连接两个子网"
+
+msgid "Observed endpoint"
+msgstr "检测到的端点"
+
+msgid "Offline agents: {away}."
+msgstr "代理已离线：{away}。"
+
+msgid "Private network"
+msgstr "私有网络"
+
+msgid "Remove a link"
+msgstr "移除链接"
+
+msgid "Review mesh plan"
+msgstr "查看私有网络计划"
+
+msgid "Second subnet"
+msgstr "第二个子网"
+
+msgid "Server address range"
+msgstr "服务器地址范围"
+
+msgid "Server to override"
+msgstr "要自定义端点的服务器"
+
+msgid "Set up mesh"
+msgstr "设置私有网络"
+
+msgid "Use detected endpoints"
+msgstr "使用检测到的端点"
+
+msgid "{received} received · {sent} sent"
+msgstr "已接收 {received} · 已发送 {sent}"
+
 msgid "All activity"
 msgstr "全部动态"
 

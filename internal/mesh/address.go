@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package mesh defines the addressing shared between the agent and control plane.
+package mesh
+
+import (
+	"encoding/binary"
+	"errors"
+	"net/netip"
+)
+
+// Mesh interface, transport and address layout.
+const (
+	Interface      = "dockwell-mesh"
+	InterfaceAlias = "dockwell/fleet-mesh"
+	Port           = 51820
+	MTU            = 1380
+	DefaultOverlay = "10.111.255.0/24"
+	DefaultPool    = "10.112.0.0/12"
+	MaxServers     = 250
+	BlockBits      = 20
+	NetworkBits    = 26
+)
+
+var linkPool = netip.MustParsePrefix("10.233.0.0/16")
+
+// Ranges accepts canonical private IPv4 prefixes with enough room for the fleet.
+func Ranges(overlay, pool string) (netip.Prefix, netip.Prefix, error) {
+	host, err := privatePrefix(overlay, 24)
+	if err != nil {
+		return netip.Prefix{}, netip.Prefix{}, errors.New("use a private IPv4 /24 for server addresses")
+	}
+	containers, err := privatePrefix(pool, 12)
+	if err != nil {
+		return netip.Prefix{}, netip.Prefix{}, errors.New("use a private IPv4 /12 for container addresses")
+	}
+	if host.Overlaps(containers) || host.Overlaps(linkPool) || containers.Overlaps(linkPool) {
+		return netip.Prefix{}, netip.Prefix{}, errors.New("the mesh ranges overlap each other or Dockwell's link networks. Choose distinct ranges")
+	}
+	return host, containers, nil
+}
+
+func privatePrefix(s string, bits int) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil || p.Bits() != bits || p != p.Masked() || !p.Addr().Is4() || !p.Addr().IsPrivate() {
+		return netip.Prefix{}, errors.New("invalid private IPv4 prefix")
+	}
+	last := add(p.Addr(), 1<<(32-bits)-1)
+	if !last.IsPrivate() {
+		return netip.Prefix{}, errors.New("prefix crosses the private address range")
+	}
+	return p, nil
+}
+
+// Server returns the server address and container block for a stable slot (1–250).
+func Server(overlay, pool netip.Prefix, slot uint32) (netip.Prefix, netip.Prefix) {
+	return netip.PrefixFrom(add(overlay.Addr(), slot), 32),
+		netip.PrefixFrom(add(pool.Addr(), (slot-1)<<(32-BlockBits)), BlockBits)
+}
+
+// Network returns one of the 64 network subnets in a server's block.
+func Network(block netip.Prefix, slot uint32) netip.Prefix {
+	return netip.PrefixFrom(add(block.Addr(), slot<<(32-NetworkBits)), NetworkBits)
+}
+
+func add(addr netip.Addr, offset uint32) netip.Addr {
+	raw := addr.As4()
+	binary.BigEndian.PutUint32(raw[:], binary.BigEndian.Uint32(raw[:])+offset)
+	return netip.AddrFrom4(raw)
+}
+
+// Endpoint accepts a numeric unicast IP and port. DNS changes require a plan.
+func Endpoint(s string) (netip.AddrPort, error) {
+	p, err := netip.ParseAddrPort(s)
+	if err != nil || p.Port() == 0 || p.Addr().Zone() != "" || p.Addr().Is4In6() || !p.Addr().IsGlobalUnicast() {
+		return netip.AddrPort{}, errors.New("enter an IP address and UDP port, such as 192.0.2.10:51820")
+	}
+	return p, nil
+}
+
+// NetworkPrefix accepts only a configured network slice within a server block.
+func NetworkPrefix(s string, block netip.Prefix) (netip.Prefix, bool) {
+	p, err := netip.ParsePrefix(s)
+	return p, err == nil && p == p.Masked() && p.Bits() == NetworkBits && p.Addr().Is4() && block.Contains(p.Addr())
+}

@@ -35,6 +35,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// ChangeServicePlanServerMeshProcedure is the fully-qualified name of the ChangeService's
+	// PlanServerMesh RPC.
+	ChangeServicePlanServerMeshProcedure = "/dockwell.v1.ChangeService/PlanServerMesh"
 	// ChangeServiceProposeChangeProcedure is the fully-qualified name of the ChangeService's
 	// ProposeChange RPC.
 	ChangeServiceProposeChangeProcedure = "/dockwell.v1.ChangeService/ProposeChange"
@@ -97,6 +100,8 @@ const (
 
 // ChangeServiceClient is a client for the dockwell.v1.ChangeService service.
 type ChangeServiceClient interface {
+	// PlanServerMesh reviews enabling the private network and updating its peers.
+	PlanServerMesh(context.Context, *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
 	// change, ready to apply or discard. Planning asks each server's agent
 	// what the edits would take there, and changes nothing on any server. The
@@ -250,6 +255,12 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 	baseURL = strings.TrimRight(baseURL, "/")
 	changeServiceMethods := v1.File_dockwell_v1_change_proto.Services().ByName("ChangeService").Methods()
 	return &changeServiceClient{
+		planServerMesh: connect.NewClient[v1.PlanServerMeshRequest, v1.PlanServerMeshResponse](
+			httpClient,
+			baseURL+ChangeServicePlanServerMeshProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanServerMesh")),
+			connect.WithClientOptions(opts...),
+		),
 		proposeChange: connect.NewClient[v1.ProposeChangeRequest, v1.ProposeChangeResponse](
 			httpClient,
 			baseURL+ChangeServiceProposeChangeProcedure,
@@ -378,6 +389,7 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // changeServiceClient implements ChangeServiceClient.
 type changeServiceClient struct {
+	planServerMesh          *connect.Client[v1.PlanServerMeshRequest, v1.PlanServerMeshResponse]
 	proposeChange           *connect.Client[v1.ProposeChangeRequest, v1.ProposeChangeResponse]
 	getChange               *connect.Client[v1.GetChangeRequest, v1.GetChangeResponse]
 	listChanges             *connect.Client[v1.ListChangesRequest, v1.ListChangesResponse]
@@ -398,6 +410,11 @@ type changeServiceClient struct {
 	revertDrift             *connect.Client[v1.RevertDriftRequest, v1.RevertDriftResponse]
 	adoptDrift              *connect.Client[v1.AdoptDriftRequest, v1.AdoptDriftResponse]
 	retryDeployStatus       *connect.Client[v1.RetryDeployStatusRequest, v1.RetryDeployStatusResponse]
+}
+
+// PlanServerMesh calls dockwell.v1.ChangeService.PlanServerMesh.
+func (c *changeServiceClient) PlanServerMesh(ctx context.Context, req *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error) {
+	return c.planServerMesh.CallUnary(ctx, req)
 }
 
 // ProposeChange calls dockwell.v1.ChangeService.ProposeChange.
@@ -502,6 +519,8 @@ func (c *changeServiceClient) RetryDeployStatus(ctx context.Context, req *connec
 
 // ChangeServiceHandler is an implementation of the dockwell.v1.ChangeService service.
 type ChangeServiceHandler interface {
+	// PlanServerMesh reviews enabling the private network and updating its peers.
+	PlanServerMesh(context.Context, *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
 	// change, ready to apply or discard. Planning asks each server's agent
 	// what the edits would take there, and changes nothing on any server. The
@@ -651,6 +670,12 @@ type ChangeServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	changeServiceMethods := v1.File_dockwell_v1_change_proto.Services().ByName("ChangeService").Methods()
+	changeServicePlanServerMeshHandler := connect.NewUnaryHandler(
+		ChangeServicePlanServerMeshProcedure,
+		svc.PlanServerMesh,
+		connect.WithSchema(changeServiceMethods.ByName("PlanServerMesh")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServiceProposeChangeHandler := connect.NewUnaryHandler(
 		ChangeServiceProposeChangeProcedure,
 		svc.ProposeChange,
@@ -776,6 +801,8 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 	)
 	return "/dockwell.v1.ChangeService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case ChangeServicePlanServerMeshProcedure:
+			changeServicePlanServerMeshHandler.ServeHTTP(w, r)
 		case ChangeServiceProposeChangeProcedure:
 			changeServiceProposeChangeHandler.ServeHTTP(w, r)
 		case ChangeServiceGetChangeProcedure:
@@ -824,6 +851,10 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 
 // UnimplementedChangeServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedChangeServiceHandler struct{}
+
+func (UnimplementedChangeServiceHandler) PlanServerMesh(context.Context, *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanServerMesh is not implemented"))
+}
 
 func (UnimplementedChangeServiceHandler) ProposeChange(context.Context, *connect.Request[v1.ProposeChangeRequest]) (*connect.Response[v1.ProposeChangeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.ProposeChange is not implemented"))

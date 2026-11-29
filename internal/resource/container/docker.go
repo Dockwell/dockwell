@@ -42,7 +42,8 @@ const LabelSet = docker.OwnPrefix + "set"
 
 // Docker is a Runtime on the Docker Engine.
 type Docker struct {
-	Client *docker.Client
+	Client     *docker.Client
+	MeshBridge func(context.Context, string) (string, error)
 	// RunStateDir holds run-control records by immutable Engine ID.
 	RunStateDir string
 	runStates   sync.Map

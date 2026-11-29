@@ -72,6 +72,13 @@ type AccessConfirmer interface {
 
 // Config configures Run.
 type Config struct {
+	Mesh interface {
+		Restore(context.Context) error
+		Apply(context.Context, *agentv1.MeshDesired) error
+		Report(context.Context) *agentv1.MeshReport
+		Forget(context.Context) error
+	}
+
 	toolbox   *hostToolbox
 	artifacts *artifact.Spool
 	// ArtifactClock supplies the lease clock for tests. Nil uses the system clock.
@@ -545,6 +552,12 @@ func (k kinds) log(ctx context.Context, logger *slog.Logger) {
 // Run keeps the server's certificate fresh and its stream to the control
 // plane open, until ctx is done.
 func Run(ctx context.Context, cfg Config) error {
+	if cfg.Mesh != nil {
+		if err := cfg.Mesh.Restore(ctx); err != nil {
+			cfg.Logger.WarnContext(ctx, "can't restore the private network", "error", err)
+		}
+	}
+
 	if cfg.Collector == nil {
 		cfg.Collector = collect.New()
 	}
@@ -628,6 +641,9 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	wg.Go(func() { keepRenewed(ctx, cfg) })
 	wg.Go(func() { keepConnected(ctx, cfg) })
+	if maintainer, ok := cfg.Mesh.(interface{ Maintain(context.Context) }); ok {
+		wg.Go(func() { maintainer.Maintain(ctx) })
+	}
 	if cfg.DockerSettings != nil {
 		opened := cfg.presence.opening()
 		wg.Go(func() {
@@ -712,6 +728,11 @@ func connectionReason(err error) string {
 func forget(ctx context.Context, cfg Config) {
 	if cfg.presence == nil || !cfg.presence.remove() {
 		return
+	}
+	if cfg.Mesh != nil {
+		if err := cfg.Mesh.Forget(ctx); err != nil {
+			cfg.Logger.WarnContext(ctx, "can't remove the server's private network", "error", err)
+		}
 	}
 	if cfg.Certificates != nil {
 		if _, err := cfg.Certificates.PutCertificates(ctx, nil); err != nil {
@@ -829,6 +850,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.ExternalContainerControls = cfg.Docker != nil && cfg.disks != nil
 	hello.ManagedContainerPause = cfg.Docker != nil
 	hello.DockerCapabilities = &agentv1.DockerCapabilities{Inventory: true, DaemonSettings: cfg.DockerSettings != nil || cfg.Docker != nil, ContainerLogging: cfg.Docker != nil, ComposeMembers: cfg.Docker != nil, WorkloadControls: cfg.Docker != nil, ImageInventory: cfg.Docker != nil, Cleanup: cfg.Docker != nil, ArtifactCleanup: cfg.Docker != nil, NetworkVolumeInventory: cfg.Docker != nil, ImageOperations: cfg.Docker != nil && cfg.images != nil, ArtifactTransfers: cfg.artifacts != nil, ExactTerminal: cfg.Terminals != nil && cfg.Docker != nil, VolumeCleanup: cfg.Docker != nil, ExtendedCleanup: cfg.Docker != nil}
+	hello.SupportsMesh = cfg.Mesh != nil
 	if cfg.Hello != nil {
 		cfg.Hello(hello)
 	}
@@ -876,6 +898,25 @@ func session(ctx context.Context, cfg Config) (err error) {
 	// The pace the control plane asks for, latest first: it changes as people start
 	// and stop watching (ADR 0040).
 	paced := make(chan time.Duration, 1)
+	var meshQueue chan *agentv1.MeshDesired
+	if cfg.Mesh != nil {
+		meshQueue = make(chan *agentv1.MeshDesired, 1)
+		meshCtx, stopMesh := context.WithCancel(ctx)
+		meshDone := make(chan struct{})
+		defer func() {
+			stopMesh()
+			<-meshDone
+		}()
+		go func() {
+			defer close(meshDone)
+			if err := runMeshStream(meshCtx, cfg, meshQueue, send); err != nil && meshCtx.Err() == nil {
+				select {
+				case recvErr <- err:
+				case <-meshCtx.Done():
+				}
+			}
+		}()
+	}
 	go func() {
 		defer close(received)
 		for {
@@ -891,6 +932,12 @@ func session(ctx context.Context, cfg Config) (err error) {
 				calls.cancel(msg.GetCancel().GetId())
 			case msg.GetDrained() != nil:
 				calls.acknowledged()
+			case msg.GetMeshDesired() != nil && meshQueue != nil:
+				select {
+				case <-meshQueue:
+				default:
+				}
+				meshQueue <- msg.GetMeshDesired()
 			case msg.GetPublicAddress() != nil && cfg.Public != nil:
 				cfg.Public.SetPublicAddress(msg.GetPublicAddress())
 			case msg.GetPace() != nil:

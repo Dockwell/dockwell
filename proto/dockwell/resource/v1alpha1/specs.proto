@@ -3043,3 +3043,42 @@ message GitDeployKey {
   // Unix seconds when a connection test last succeeded, or 0 if never verified.
   int64 verified_at = 20;
 }
+
+// FleetMesh is the install's reviewed mesh membership and addressing.
+message FleetMesh {
+  string overlay = 1;
+  string container_pool = 2;
+  repeated FleetMeshMember members = 3;
+  repeated FleetMeshLink links = 4;
+  map<string, string> endpoint_overrides = 5;
+  repeated FleetMeshRetired retired = 6;
+}
+
+// FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.
+message FleetMeshMember {
+  string server_id = 1;
+  uint32 slot = 2;
+  bytes public_key = 3;
+  string endpoint = 4;
+  string outer_address = 5;
+  string override = 6;
+}
+
+// FleetMeshLink binds an explicit subnet permission to both servers and environments.
+message FleetMeshLink {
+  string first_server = 1;
+  string first_subnet = 2;
+  string first_scope = 3;
+  string second_server = 4;
+  string second_subnet = 5;
+  string second_scope = 6;
+}
+
+// FleetMeshRetired keeps a removed server's slot until its peers acknowledge revocation.
+message FleetMeshRetired {
+  string server_id = 1;
+  uint32 slot = 2;
+  uint64 generation = 3;
+  repeated string wait_for = 4;
+  string server_name = 5;
+}

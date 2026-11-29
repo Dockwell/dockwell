@@ -384,6 +384,14 @@ func (c *Client) AtLeast(v string) bool {
 	return api != "" && !older(api, v)
 }
 
+// AdvertisesAPI reports the Engine's highest API version, independently of
+// the lower version the client may negotiate for its request shapes.
+func (c *Client) AdvertisesAPI(v string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.advertisedAPI != "" && !older(c.advertisedAPI, v)
+}
+
 // versioned returns path under the agreed API version, such as
 // /v1.47/containers/json, agreeing it first if no Ping has yet.
 func (c *Client) versioned(ctx context.Context, path string) (string, error) {

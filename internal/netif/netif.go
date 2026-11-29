@@ -12,6 +12,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/dockwell/dockwell/internal/mesh"
 )
 
 // Sys is /sys/class/net, where Linux says what each interface is.
@@ -68,7 +70,7 @@ func Physicals(sys fs.FS, names []string) (map[string]bool, bool) {
 // virtualNames are what virtual interfaces are called by default, for when sysfs
 // can't say: they carry traffic already counted on a physical one, or none.
 var virtualNames = []string{
-	"lo", "docker", "veth", "br-", "dw-", "virbr", "cni", "flannel", "cali", "cilium", "vxlan", "tun", "tap",
+	"lo", "docker", mesh.Interface, "veth", "br-", "dw-", "virbr", "cni", "flannel", "cali", "cilium", "vxlan", "tun", "tap",
 	"dummy", "wg", "zt", "nebula", "podman", "lxdbr", "incusbr", "kube-",
 }
 

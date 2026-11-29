@@ -31,6 +31,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/jails"
 	"github.com/dockwell/dockwell/internal/agent/logs"
+	"github.com/dockwell/dockwell/internal/agent/mesh"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/agent/onepanel"
 	"github.com/dockwell/dockwell/internal/agent/pageout"
@@ -543,12 +544,26 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	units := serverSystem(stdio)
 	// A firewall unit that loads its own rules can take Dockwell's table with them,
 	// which goes back at once.
-	units.AfterFirewall = firewalls.Reload
+	var privateMesh *mesh.Manager
+	if !isSet(stdio.Getenv(envTest)) || stdio.Getenv("DOCKWELL_TEST_MESH") == "1" {
+		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest))}
+	}
+	units.AfterFirewall = func(ctx context.Context) error {
+		if privateMesh == nil {
+			return firewalls.Reload(ctx)
+		}
+		return errors.Join(privateMesh.Reload(ctx), firewalls.Reload(ctx))
+	}
+	networks := &network.Driver{Client: client}
+	if privateMesh != nil {
+		networks.Mesh = privateMesh
+		runtime.MeshBridge = privateMesh.DefaultBridge
+	}
 	daemon := &dockerdaemon.Driver{Client: client, Dir: filepath.Join(dir.Agent(), "docker-settings")}
-	return agent.Config{
+	cfg := agent.Config{
 		DockerSettings: daemon,
 		Drivers: resource.NewRegistry(daemon, &containers, &service.Driver{Containers: containers, Builds: builder, Passwords: &database.FirstPasswords{Client: client}, Movers: backups, Restores: backups},
-			&volume.Driver{Runtime: volumes, Restores: backups, BacksUp: backups, Moves: backups}, &network.Driver{Client: client}, &route.Driver{Ingress: routes, Reserved: reserved},
+			&volume.Driver{Runtime: volumes, Restores: backups, BacksUp: backups, Moves: backups}, networks, &route.Driver{Ingress: routes, Reserved: reserved},
 			users, logicals, tasks,
 			&firewall.Driver{Backend: firewalls}, &firewall.PolicyDriver{Backend: firewalls}, &sshconfig.Driver{Backend: firewalls},
 			&fail2ban.Driver{Backend: jailed}, &host.Driver{Backend: updates.Host{Installer: installs}, Units: units, Panels: panels.Stopper{Docker: client, WithRunIntent: runtime.WithRunIntent, BeforeProxy: proxy.Pull, Check: panelReader(stdio, client).Check}, Upgrader: upgrades}),
@@ -560,6 +575,10 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		Jails: jailed.Stored, Fail2banProtected: jailed.Control, SSHSessions: sessions, DockerIngressImage: proxy.Reference(), DockerVolumeKept: kept.Has,
 		System: units,
 	}
+	if privateMesh != nil {
+		cfg.Mesh = privateMesh
+	}
+	return cfg
 }
 
 // sshSessions says the addresses signed in to the server over SSH from outside

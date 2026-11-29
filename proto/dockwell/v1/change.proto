@@ -44,6 +44,23 @@ service ChangeService {
     help: "Drift is a difference between what a server has and the latest revision of a resource it should have, as when someone changed it by hand. ListDrift asks each connected server's agent, and changes nothing. RevertDrift plans putting the revision back, and AdoptDrift plans keeping what the server has as a new revision: each is a change, with a plan to apply."
   };
 
+  // PlanServerMesh reviews enabling the private network and updating its peers.
+  rpc PlanServerMesh(PlanServerMeshRequest) returns (PlanServerMeshResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "plan-mesh"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers/mesh/plan"
+      body: "*"
+    };
+  }
+
   // ProposeChange plans a set of edits and records them as a planned
   // change, ready to apply or discard. Planning asks each server's agent
   // what the edits would take there, and changes nothing on any server. The
@@ -3536,4 +3553,26 @@ message ToolboxActiveSwap {
   string path = 1;
   uint64 size_mib = 2;
   uint64 used_mib = 3;
+}
+
+// PlanServerMeshRequest reviews the mesh's membership and optional settings or link.
+message PlanServerMeshRequest {
+  // Optional IPv4 /24 for server addresses, set before the first use.
+  string overlay = 1;
+  // Optional private IPv4 /12 for container addresses, set before first use.
+  string container_pool = 2;
+  // Set or clear one server's advertised IP and UDP port.
+  string server_id = 3;
+  // Use an IP:port, or leave empty to go back to the detected endpoint.
+  string endpoint_override = 4;
+  // Explicitly allow two managed container subnets to reach each other.
+  string link_from = 5;
+  string link_to = 6;
+  // Remove the explicit link between these subnets.
+  bool remove_link = 7;
+}
+
+// PlanServerMeshResponse contains the change for an admin to review.
+message PlanServerMeshResponse {
+  Change change = 1;
 }

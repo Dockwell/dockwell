@@ -39,6 +39,10 @@ type ContainerTracker interface {
 
 // Service answers ServerService calls.
 type Service struct {
+	mesh interface {
+		Status(context.Context) (*dockwellv1.GetServerMeshResponse, error)
+	}
+
 	fleet   *fleet.Hub
 	db      *store.DB
 	agents  *agentapi.Agents
@@ -293,4 +297,25 @@ func (s *Service) WatchServers(ctx context.Context, _ *connect.Request[dockwellv
 			}
 		}
 	}
+}
+
+// Mesh wires the private network's live status into ServerService.
+func (s *Service) Mesh(m interface {
+	Status(context.Context) (*dockwellv1.GetServerMeshResponse, error)
+},
+) *Service {
+	s.mesh = m
+	return s
+}
+
+// GetServerMesh lists private addresses, links and recent peer health.
+func (s *Service) GetServerMesh(ctx context.Context, _ *connect.Request[dockwellv1.GetServerMeshRequest]) (*connect.Response[dockwellv1.GetServerMeshResponse], error) {
+	if s.mesh == nil {
+		return connect.NewResponse(&dockwellv1.GetServerMeshResponse{}), nil
+	}
+	status, err := s.mesh.Status(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("the mesh status couldn't be read. Try again"))
+	}
+	return connect.NewResponse(status), nil
 }

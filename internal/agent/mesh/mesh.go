@@ -1,0 +1,576 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package mesh keeps the last reviewed peer set on the server and applies it
+// through Linux WireGuard and nftables.
+package mesh
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/agent/nftables"
+	"github.com/dockwell/dockwell/internal/docker"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+	networkkind "github.com/dockwell/dockwell/internal/resource/network"
+	"github.com/dockwell/dockwell/internal/seal"
+)
+
+const (
+	labelScope  = docker.OwnPrefix + "mesh.scope"
+	labelSubnet = docker.OwnPrefix + "mesh.subnet"
+	keyPurpose  = "fleet mesh WireGuard private key"
+)
+
+// Manager reconciles the agent's private network and keeps its key on disk.
+type Manager struct {
+	Dir    string
+	Tools  *hosttool.Runner
+	Docker *docker.Client
+
+	// Fake only runs in the end-to-end fixture. It never changes host networking.
+	Fake         bool
+	mu           sync.Mutex
+	desired      *agentv1.MeshDesired
+	key          wgtypes.Key
+	probeProblem string
+	probed       bool
+	running      bool
+	lastFirewall string
+	firewallHash [32]byte
+	lastProbe    time.Time
+	retryAt      time.Time
+	retryDelay   time.Duration
+	probeRoutes  []string
+	applied      []byte
+	changed      chan struct{}
+	defaultMu    sync.Mutex
+}
+
+func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
+
+func (m *Manager) readFile(name string) ([]byte, error) {
+	root, err := os.OpenRoot(m.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(name)
+}
+
+func (m *Manager) loadKey() error {
+	if m.key != (wgtypes.Key{}) {
+		return nil
+	}
+	sealed, err := m.readFile("private.sealed")
+	switch {
+	case err == nil:
+		sealer, err := seal.Load(m.file("seal"))
+		if err != nil {
+			return err
+		}
+		raw, err := sealer.Open(keyPurpose, sealed)
+		if err != nil {
+			return err
+		}
+		defer clear(raw)
+		m.key, err = wgtypes.NewKey(raw)
+		return err
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
+		return err
+	}
+	sealer, err := seal.LoadOrCreate(m.file("seal"))
+	if err != nil {
+		return err
+	}
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		return err
+	}
+	defer clear(key[:])
+	if err := writeFile(m.file("private.sealed"), sealer.Seal(keyPurpose, key[:])); err != nil {
+		return err
+	}
+	m.key = key
+	return nil
+}
+
+func writeFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".mesh-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(data)
+	err = errors.Join(writeErr, f.Sync(), f.Close())
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+// Restore reinstates the last desired state even before the control plane connects.
+func (m *Manager) Restore(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	body, err := m.readFile("desired.pb")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var desired agentv1.MeshDesired
+	if err := proto.Unmarshal(body, &desired); err != nil {
+		return err
+	}
+	return m.apply(ctx, &desired, false)
+}
+
+// Apply checkpoints the full peer set and then converges the local data plane.
+func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if desired.GetProbe() {
+		m.probe(ctx)
+		return nil
+	}
+	if !m.probed && desired.GetListenPort() == 0 && desired.GetGeneration() == 0 {
+		return nil
+	}
+	if time.Now().Before(m.retryAt) && proto.Equal(m.desired, desired) {
+		return nil // a repeated control-plane message must respect the retry delay
+	}
+	body, err := proto.Marshal(desired)
+	if err != nil {
+		return err
+	}
+	err = os.MkdirAll(m.Dir, 0o700)
+	if err == nil {
+		err = writeFile(m.file("desired.pb"), body)
+	}
+	if err != nil {
+		// Do not leave removed peers live if the checkpoint couldn't be saved.
+		block := m.desired.GetContainerBlock()
+		m.desired, m.running, m.applied = nil, false, nil
+		m.resetRetry()
+		if !m.Fake {
+			err = errors.Join(err, m.stop(ctx, block))
+		}
+		return err
+	}
+	return m.apply(ctx, desired, true)
+}
+
+// Forget tears down the peer plane while leaving each container's local NAT.
+func (m *Manager) Forget(ctx context.Context) error {
+	stopErr := m.Apply(ctx, &agentv1.MeshDesired{})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clear(m.key[:])
+	m.probed = false
+	m.lastProbe = time.Time{}
+	err := os.Remove(m.file("private.sealed"))
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return errors.Join(stopErr, err)
+}
+
+func (m *Manager) probe(ctx context.Context) {
+	m.probed = true
+	if time.Since(m.lastProbe) < 5*time.Minute {
+		return
+	}
+	m.lastProbe = time.Now()
+	m.probeProblem = ""
+	m.probeRoutes = nil
+	if !m.Fake {
+		m.probeProblem = m.checkCapabilities(ctx)
+		if m.probeProblem != "" {
+			return
+		}
+		routes, err := occupied()
+		if err != nil {
+			m.probeProblem = "the agent couldn't read private IPv4 routes to check for overlap. Give the agent network administration access"
+			return
+		}
+		m.probeRoutes = routes
+		if len(m.probeRoutes) > 512 {
+			m.probeRoutes = nil
+			m.probeProblem = "more than 512 private routes remain, so Dockwell can't verify the mesh ranges. Summarize private routes and try again"
+			return
+		}
+	}
+	if err := m.loadKey(); err != nil {
+		m.probeProblem = "the agent can't prepare its WireGuard key. Check the agent's data folder and try again"
+	}
+}
+
+func (m *Manager) checkCapabilities(ctx context.Context) string {
+	if err := m.checkDocker(ctx); err != nil {
+		return err.Error()
+	}
+	if err := probeKernel(); err != nil {
+		return "the kernel can't create a WireGuard interface. Enable WireGuard and give the agent network administration access"
+	}
+	if _, err := ownedLink(); err != nil {
+		socket, err := net.ListenUDP("udp", &net.UDPAddr{Port: fleet.Port})
+		if err != nil {
+			return "UDP port 51820 is in use, so WireGuard can't listen. Free the port on this server"
+		}
+		_ = socket.Close()
+	}
+	if raw, err := os.ReadFile("/proc/sys/net/ipv4/ip_forward"); err != nil || strings.TrimSpace(string(raw)) != "1" {
+		return "IPv4 forwarding is off, so Docker bridges can't route. Check for a sysctl override of net.ipv4.ip_forward"
+	}
+	if err := m.runNft(ctx, firewall(nil, nil, false), true); err != nil {
+		return "the agent can't load the mesh firewall. Install nftables and give the agent network administration access"
+	}
+	if err := m.checkChain(ctx, iptables, "filter", "DOCKER-USER"); err != nil {
+		return "Docker's iptables forwarding chain is unavailable, so this server can't route mesh bridges. Use Docker's iptables firewall backend"
+	}
+	for _, tableName := range []string{"mangle", "raw"} {
+		if err := m.checkChain(ctx, iptablesLegacy, tableName, "OUTPUT"); err != nil {
+			return "the mesh's independent firewall guard is unavailable, so this server can't join. Install iptables-legacy and enable its IPv4 kernel tables"
+		}
+	}
+	return ""
+}
+
+func (m *Manager) checkDocker(ctx context.Context) error {
+	if m.Docker == nil || m.Docker.Ping(ctx) != nil {
+		return errors.New("the Docker Engine did not answer, so this server can't route mesh bridges. Start Docker Engine")
+	}
+	_, engine := m.Docker.Version()
+	if !m.Docker.AdvertisesAPI("1.50") {
+		return fmt.Errorf("the Docker Engine %s can't route protected mesh bridges, so this server can't join. Update Docker Engine to 28.2.0 or later", engine)
+	}
+	info, err := m.Docker.Info(ctx)
+	switch {
+	case err != nil:
+		return errors.New("the Docker Engine did not report its settings. Check Docker Engine and try again")
+	case info.Rootless():
+		return errors.New("the Docker Engine is rootless, so the agent can't route its bridges. Use a system Docker Engine for the mesh")
+	}
+	return nil
+}
+
+func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, release bool) error {
+	previousBlock := m.desired.GetContainerBlock()
+	if !proto.Equal(m.desired, desired) {
+		m.resetRetry()
+	}
+	m.desired = desired
+	m.probed = true
+	m.running = false
+	m.applied = nil
+	m.probeProblem = ""
+	if m.Fake {
+		m.running = desired.GetListenPort() > 0
+		if m.running {
+			if err := m.loadKey(); err != nil {
+				return err
+			}
+		}
+		m.applied = fleet.PolicyDigest(desired)
+		return nil
+	}
+	if desired.GetListenPort() == 0 {
+		if err := m.stop(ctx, previousBlock); err != nil {
+			return err
+		}
+	} else if err := m.start(ctx); err != nil {
+		m.startFailed(time.Now(), err)
+		return errors.Join(err, removeLink())
+	} else {
+		m.resetRetry()
+		m.running = true
+	}
+	if release {
+		if err := m.reclaim(ctx, desired); err != nil {
+			m.probeProblem = "the agent couldn't release an unused mesh subnet. Check that Docker is running and the bridge can be removed"
+			return err
+		}
+	}
+	m.applied = fleet.PolicyDigest(desired)
+	return nil
+}
+
+func (m *Manager) start(ctx context.Context) error {
+	if m.desired.GetListenPort() != fleet.Port {
+		return errors.New("unexpected mesh UDP port")
+	}
+	if err := m.checkDocker(ctx); err != nil {
+		return err
+	}
+	if err := m.loadKey(); err != nil {
+		return err
+	}
+	key := m.key.PublicKey()
+	if !bytes.Equal(key[:], m.desired.GetPublicKey()) {
+		return errors.New("the server's WireGuard key has changed. Review the mesh plan again")
+	}
+	for _, rule := range meshGuardRules() {
+		if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
+			return fmt.Errorf("can't install the mesh's iptables-legacy guard: %w", err)
+		}
+	}
+	if err := m.updateFirewall(ctx, true); err != nil {
+		return err
+	}
+	if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err != nil {
+		return fmt.Errorf("can't install Docker's DOCKER-USER mesh rule: %w", err)
+	}
+	for _, rule := range previousDockerRules(m.desired.GetContainerBlock()) {
+		if err := m.setRule(ctx, iptables, rule, false); err != nil {
+			return err
+		}
+	}
+	return configureKernel(m.desired, &m.key)
+}
+
+func (m *Manager) runNft(ctx context.Context, script string, check bool) error {
+	if m.Tools == nil {
+		return errors.New("no nftables runner is available")
+	}
+	args := []string{"-f", "-"}
+	if check {
+		args = append([]string{"-c"}, args...)
+	}
+	res, err := m.Tools.Run(ctx, nftables.Tool, 10*time.Second, []byte(script), args...)
+	if err != nil {
+		return err
+	}
+	if res.Code != 0 {
+		return hosttool.Fail("nft", res)
+	}
+	return nil
+}
+
+func (m *Manager) updateFirewall(ctx context.Context, reservePort bool) error {
+	local, err := m.localNetworks(ctx)
+	if err != nil {
+		return err
+	}
+	script := firewall(m.desired, local, reservePort)
+	if script == m.lastFirewall {
+		return nil
+	}
+	return m.loadFirewall(ctx, script)
+}
+
+// Reload restores the mesh rules alongside Dockwell's regular firewall.
+func (m *Manager) Reload(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Fake || m.lastFirewall == "" {
+		return nil
+	}
+	if err := m.loadFirewall(ctx, m.lastFirewall); err != nil {
+		_ = removeLink()
+		m.running = false
+		m.applied = nil
+		return err
+	}
+	return nil
+}
+
+// Report reads WireGuard counters and the routable Docker network inventory.
+func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
+	report, desired := m.readReport(ctx)
+	if desired != nil {
+		probePeers(desired, report.GetPeers())
+	}
+	return report
+}
+
+func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.probed {
+		return nil, nil
+	}
+	out := &agentv1.MeshReport{
+		Unavailable: m.probeProblem, Running: m.running,
+		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
+	}
+	if m.key != (wgtypes.Key{}) {
+		key := m.key.PublicKey()
+		out.PublicKey = key[:]
+	}
+	if m.Fake {
+		if m.running {
+			for _, p := range m.desired.GetPeers() {
+				out.Peers = append(out.Peers, &agentv1.MeshHandshake{ServerId: p.GetServerId(), LastHandshakeUnix: time.Now().Unix(), ReceivedBytes: 128, SentBytes: 128, ProbePassed: true})
+			}
+		}
+		return out, nil
+	}
+	if m.desired.GetListenPort() == 0 {
+		out.Occupied = slices.Clone(m.probeRoutes)
+	}
+	leases, err := m.allocations()
+	if err == nil {
+		out.Allocations = advertisedAllocations(leases)
+	}
+	if !m.running {
+		return out, nil
+	}
+	local, err := m.localNetworks(ctx)
+	if err != nil {
+		out.Unavailable = "Docker's networks couldn't be read. Check Docker and try again"
+	} else {
+		block, _ := netip.ParsePrefix(m.desired.GetContainerBlock())
+		for _, n := range local {
+			if block.Contains(n.subnet.Addr()) {
+				out.Networks = append(out.Networks, &agentv1.MeshNetwork{Scope: n.scope, Subnet: n.subnet.String()})
+			}
+		}
+	}
+	out.Peers, err = readKernel(m.desired)
+	if err != nil {
+		out.Unavailable = "the WireGuard interface couldn't be read. Check that the mesh interface and its routes are present"
+		return out, nil
+	}
+	return out, m.desired
+}
+
+func (m *Manager) localNetworks(ctx context.Context) ([]network, error) {
+	if m.Docker == nil {
+		return nil, nil
+	}
+	rows, err := m.Docker.ListCleanupNetworks(ctx, 1200)
+	if err != nil {
+		return nil, err
+	}
+	var out []network
+	for i := range rows {
+		n := &rows[i]
+		scope := networkkind.EnvironmentOf(n.Labels[labelScope])
+		nw, err := netip.ParsePrefix(n.Labels[labelSubnet])
+		if scope == "" || err != nil || !nw.Addr().Is4() || nw != nw.Masked() || nw.Bits() != fleet.NetworkBits ||
+			n.Driver != "bridge" || !docker.IsFullID(n.ID) ||
+			!slices.ContainsFunc(n.IPAM.Config, func(p docker.IPAMConfig) bool { return p.Subnet == nw.String() }) {
+			continue
+		}
+		out = append(out, network{scope: scope, bridge: "br-" + n.ID[:12], subnet: nw})
+	}
+	slices.SortFunc(out, func(a, b network) int { return a.subnet.Addr().Compare(b.subnet.Addr()) })
+	return out, nil
+}
+
+// ConfigureNetwork allocates a subnet for a new automatic Dockwell bridge.
+// Explicit pools and existing bridges retain their original settings.
+func (m *Manager) ConfigureNetwork(ctx context.Context, req *docker.NetworkCreate, scope string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkExplicitPool(req); err != nil {
+		return err
+	}
+	if !m.running || m.Fake || req.IPAM != nil || req.Internal || scope == "" ||
+		req.Driver != "" && req.Driver != "bridge" || len(req.Options) != 0 {
+		return nil
+	}
+	pool, err := m.allocate(ctx, req.Name)
+	if err != nil {
+		return err
+	}
+	if req.Labels == nil {
+		req.Labels = map[string]string{}
+	}
+	req.Labels[labelScope], req.Labels[labelSubnet] = networkkind.EnvironmentOf(scope), pool.String()
+	req.IPAM = &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: pool.String()}}}
+	req.Options = map[string]string{
+		"com.docker.network.bridge.gateway_mode_ipv4":       "nat",
+		"com.docker.network.bridge.trusted_host_interfaces": fleet.Interface,
+		"com.docker.network.driver.mtu":                     strconv.Itoa(fleet.MTU),
+	}
+	return nil
+}
+
+func (m *Manager) checkExplicitPool(req *docker.NetworkCreate) error {
+	if m.desired.GetListenPort() == 0 || req.IPAM == nil {
+		return nil
+	}
+	overlay, pool, err := fleet.Ranges(m.desired.GetOverlayRange(), m.desired.GetContainerPool())
+	if err != nil {
+		return err
+	}
+	for _, entry := range req.IPAM.Config {
+		if p, err := netip.ParsePrefix(entry.Subnet); err == nil && (overlay.Overlaps(p) || pool.Overlaps(p)) {
+			return errors.New("this network overlaps the fleet mesh ranges. Choose a subnet outside the mesh")
+		}
+	}
+	return nil
+}
+
+// NetworkCreated makes the routing policy effective before a workload joins.
+func (m *Manager) NetworkCreated(ctx context.Context, req *docker.NetworkCreate) error {
+	if req.Labels[labelScope] == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running || m.Fake {
+		return nil
+	}
+	err := m.updateFirewall(ctx, true)
+	m.signalChange()
+	return err
+}
+
+// DefaultBridge returns the mesh bridge for an environment, creating it on first use.
+func (m *Manager) DefaultBridge(ctx context.Context, scope string) (string, error) {
+	m.defaultMu.Lock()
+	defer m.defaultMu.Unlock()
+	name := defaultBridgePrefix + scope
+	req := &docker.NetworkCreate{Name: name, Driver: "bridge"}
+	if err := m.ConfigureNetwork(ctx, req, scope); err != nil || req.IPAM == nil {
+		return "", err
+	}
+	existing, err := m.Docker.NetworkNamed(ctx, name)
+	switch {
+	case err == nil:
+		if networkkind.EnvironmentOf(existing.Labels[labelScope]) != networkkind.EnvironmentOf(scope) || existing.Labels[labelSubnet] != req.Labels[labelSubnet] {
+			return "", errors.New("the mesh bridge name is in use by another Docker network. Free the name and try again")
+		}
+	case docker.IsNotFound(err):
+		id, err := m.Docker.CreateNetwork(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		if err := m.NetworkCreated(ctx, req); err != nil {
+			return "", errors.Join(err, m.Docker.RemoveNetwork(ctx, id))
+		}
+	default:
+		return "", err
+	}
+	return name, nil
+}

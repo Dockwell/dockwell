@@ -33,6 +33,9 @@ const (
 // OwnPrefix starts the labels that are Dockwell's own.
 const OwnPrefix = "dev.dockwell."
 
+// LabelMeshDefault records the network used in place of the implicit bridge.
+const LabelMeshDefault = OwnPrefix + "mesh.default"
+
 // LabelIngress marks what runs a server's ingress: the proxy, and what keeps its
 // network. They are Dockwell's own, and belong to no project.
 const LabelIngress = OwnPrefix + "ingress"

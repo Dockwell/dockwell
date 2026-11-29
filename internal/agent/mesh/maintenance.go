@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/agent/nftables"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+)
+
+const (
+	repairInterval = 5 * time.Second
+	maxRepairDelay = 2 * time.Minute
+)
+
+func (m *Manager) loadFirewall(ctx context.Context, script string) error {
+	if err := m.runNft(ctx, script, false); err != nil {
+		return err
+	}
+	sum, err := m.firewallState(ctx)
+	if err == nil {
+		m.lastFirewall, m.firewallHash = script, sum
+	}
+	return err
+}
+
+func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
+	if m.Tools == nil {
+		return [32]byte{}, errors.New("no nftables runner is available")
+	}
+	res, err := m.Tools.Run(ctx, nftables.Tool, 5*time.Second, nil, "-nn", "list", "table", "inet", "dockwell_mesh")
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if res.Code != 0 {
+		return [32]byte{}, hosttool.Fail("nft", res)
+	}
+	return sha256.Sum256(res.Out), nil
+}
+
+func (m *Manager) stop(ctx context.Context, previousBlock string) error {
+	if err := removeLink(); err != nil {
+		return err
+	}
+	m.lastFirewall, m.firewallHash = "", [32]byte{}
+	err := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false)
+	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule()) {
+		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
+	}
+	for _, rule := range meshGuardRules() {
+		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
+	}
+	return err
+}
+
+// Maintain checks the checkpointed mesh even while the control plane is away.
+func (m *Manager) Maintain(ctx context.Context) {
+	if m.Fake {
+		return
+	}
+	tick := time.NewTicker(repairInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			m.repair(ctx)
+		}
+	}
+}
+
+func (m *Manager) repair(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
+		return
+	}
+	if m.running {
+		_, linkErr := ownedLink()
+		if sum, err := m.firewallState(ctx); err == nil && linkErr == nil && sum == m.firewallHash && m.guardPresent(ctx) {
+			if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err == nil {
+				return
+			}
+		}
+		m.running, m.applied = false, nil
+	}
+	// Take the interface down before rebuilding either layer of policy.
+	m.lastFirewall = ""
+	if err := removeLink(); err != nil {
+		m.startFailed(time.Now(), fmt.Errorf("can't pause the mesh for repair: %w", err))
+		return
+	}
+	if err := m.start(ctx); err != nil {
+		_ = removeLink()
+		m.startFailed(time.Now(), err)
+		return
+	}
+	m.resetRetry()
+	m.running, m.applied, m.probeProblem = true, fleet.PolicyDigest(m.desired), ""
+	m.signalChange()
+}
+
+func (m *Manager) startFailed(now time.Time, err error) {
+	m.retryDelay = min(maxRepairDelay, max(repairInterval, m.retryDelay*2))
+	m.retryAt = now.Add(m.retryDelay)
+	// Keep the reason when a command prints several lines. Reports have a
+	// bounded diagnostic field, so truncate without breaking UTF-8.
+	problem := strings.Join(strings.Fields(err.Error()), " ")
+	m.probeProblem = strings.ToValidUTF8(problem[:min(len(problem), 240)], "")
+	m.signalChange()
+}
+
+func (m *Manager) resetRetry() {
+	m.retryDelay, m.retryAt = 0, time.Time{}
+}

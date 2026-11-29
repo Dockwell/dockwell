@@ -81,6 +81,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/importapi"
 	logapi "github.com/dockwell/dockwell/internal/control/logs"
 	"github.com/dockwell/dockwell/internal/control/members"
+	meshcontrol "github.com/dockwell/dockwell/internal/control/mesh"
 	"github.com/dockwell/dockwell/internal/control/opener"
 	"github.com/dockwell/dockwell/internal/control/owners"
 	"github.com/dockwell/dockwell/internal/control/processes"
@@ -123,6 +124,7 @@ const (
 
 // Config configures a Server.
 type Config struct {
+	mesh *meshcontrol.Manager
 	// Logger receives the server's logs. Required.
 	Logger *slog.Logger
 	// DNSLookup resolves names for DomainService.CheckDomain. Nil means the control
@@ -308,6 +310,7 @@ const DefaultStepGrace = 30 * time.Second
 
 // Server is a configured control plane, ready to serve.
 type Server struct {
+	mesh *meshcontrol.Manager
 	// publisher reads what Dockwell published at Cloudflare on a timer (ADR 0104).
 	publisher *publish.Publisher
 	logger    *slog.Logger
@@ -441,6 +444,9 @@ func New(cfg Config) (*Server, error) {
 			}
 		}
 	}
+	if cfg.Store != nil && cfg.Fleet != nil && cfg.Changes != nil {
+		cfg.mesh = meshcontrol.New(cfg.Store, cfg.Changes, cfg.Fleet, cfg.Logger)
+	}
 	// A server a change took out of the fleet: it leaves the fleet's list, its
 	// stream ends now, and its certificates' keys are replaced and revoked at once
 	// (ADR 0090).
@@ -457,6 +463,9 @@ func New(cfg Config) (*Server, error) {
 			}
 			if agents != nil {
 				agents.Kick(server)
+			}
+			if cfg.mesh != nil {
+				cfg.mesh.Removed(server)
 			}
 			if certs != nil {
 				certs.Wake()
@@ -501,6 +510,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{logger: cfg.Logger, api: api, logs: logs, backups: backupHandler, controlBackup: controlBackup, hooks: hooks, apps: gitApps, deployKeys: gitDeployKeys, ciStatus: ciStatusWorker, manualCIStatus: cfg.ManualCIStatus, tasks: taskHandler, updates: updateKeeper, alerts: evaluator, manualAlerts: cfg.ManualAlerts, manualBackups: cfg.ManualBackups, manualOwners: cfg.ManualOwners, public: cfg.Public, changes: cfg.Changes, store: cfg.Store, stepGrace: cfg.StepGrace, streamGrace: cfg.StreamGrace, autoupdates: autoupdates, certificates: cfg.certificates, publisher: cfg.publisher, owners: cfg.appOwners}
 	s.catalogs = follower
+	s.mesh = cfg.mesh
 	s.connectionChecks, s.manualConnectionChecks = *cfg.connectionChecks, cfg.ManualConnectionChecks
 	if cfg.Agents != nil {
 		agents := cfg.Agents
@@ -542,6 +552,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Identity != nil {
 		opts := []agentapi.Option{agentapi.WithAgents(cfg.Agents)}
+		if cfg.mesh != nil {
+			opts = append(opts, agentapi.WithMesh(cfg.mesh))
+		}
 		if cfg.Store != nil {
 			// What each container uses is placed by its service, for an app's figures (#797).
 			opts = append(opts, agentapi.WithServices((&serviceIDs{db: cfg.Store}).find), agentapi.WithArtifactPlans(cfg.Store))
@@ -647,6 +660,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 	}
 	if cfg.Fleet != nil {
 		serverHandler := servers.New(cfg.Fleet, cfg.Store, cfg.Agents).Tickets(cfg.Identity, cfg.Auth).History(hist)
+		if cfg.mesh != nil {
+			serverHandler.Mesh(cfg.mesh)
+		}
 		if cfg.Changes != nil {
 			// A unit an action moved reads anew for whoever watches its server (ADR 0082).
 			cfg.Changes.OnUnit(serverHandler.ReadSystemAgain)
@@ -658,6 +674,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 	}
 	if cfg.Changes != nil {
 		ch := changes.New(cfg.Changes, cfg.Auth, cfg.Store, cfg.Logger)
+		if cfg.mesh != nil {
+			ch.Mesh(cfg.mesh)
+		}
 		ch.SetToolboxValues(cfg.Secrets)
 		if firewallHandler != nil {
 			firewallHandler.SetSSHTrialAccess(ch.AppliedFrom)
@@ -1366,6 +1385,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.owners != nil && !s.manualOwners {
 		api.Go(func() { s.owners.Run(apiCtx) })
+	}
+	if s.mesh != nil {
+		api.Go(func() { s.mesh.Run(apiCtx) })
 	}
 	if s.hosts != nil {
 		api.Go(func() { s.hosts.Run(apiCtx) })

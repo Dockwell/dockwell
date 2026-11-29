@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package revision
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+
+	"google.golang.org/protobuf/proto"
+
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// MeshImplicitServices names placed services whose next deployment would
+// move from Docker's default bridge to an environment bridge.
+func (e *Engine) MeshImplicitServices(ctx context.Context, tx *store.Tx, server string) ([]resource.Ref, error) {
+	rows, err := tx.ListPlaced(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	var refs []resource.Ref
+	var stored []store.StoredSpec
+	for i := range rows {
+		r := &rows[i]
+		if r.Kind == "service" {
+			refs = append(refs, resource.Ref{Kind: serviceKind, Scope: r.Scope, Name: r.Name})
+			stored = append(stored, store.StoredSpec{At: store.InRevision(r.ID, r.Kind, r.Revision), Spec: r.Spec})
+		}
+	}
+	if len(stored) == 0 {
+		return nil, nil
+	}
+	services, err := e.decodeAll(ctx, tx, stored)
+	if err != nil {
+		return nil, err
+	}
+	var implicit []resource.Ref
+	for i, service := range services {
+		if app, ok := service.(*spec.Service); ok && fleetmesh.UsesDefaultBridge(app) {
+			implicit = append(implicit, refs[i])
+		}
+	}
+	return implicit, nil
+}
+
+func (e *Engine) meshNotes(ctx context.Context, plan *Plan, items []item, notes []Note) ([]Note, error) {
+	byRef := map[resource.Ref]*item{}
+	for i := range items {
+		it := &items[i]
+		if meshPlacement(it.ref) {
+			byRef[it.ref] = it
+		}
+	}
+	if len(byRef) == 0 {
+		return notes, nil
+	}
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		org, err := tx.Organization(ctx)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row, err := tx.GetResource(ctx, string(fleetmesh.Kind), org.ID, fleetmesh.Name)
+		if errors.Is(err, store.ErrNotFound) || err == nil && row.Spec == nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var config spec.FleetMesh
+		if err := proto.Unmarshal(row.Spec, &config); err != nil {
+			return err
+		}
+		overlay, pool, err := mesh.Ranges(config.GetOverlay(), config.GetContainerPool())
+		if err != nil {
+			return err
+		}
+		for _, server := range plan.Servers {
+			if server.Removed || !slices.ContainsFunc(config.GetMembers(), func(m *spec.FleetMeshMember) bool {
+				return m.GetServerId() == server.Server
+			}) {
+				continue
+			}
+			for i := range server.Steps {
+				step := &server.Steps[i]
+				it := byRef[step.Ref]
+				if it == nil || (step.Action != resource.ActionCreate && step.Action != resource.ActionReplace && step.Action != resource.ActionUpdate) {
+					continue
+				}
+				switch wanted := it.desiredOn(server.Server).(type) {
+				case *spec.Service:
+					if step.Action != resource.ActionUpdate && fleetmesh.UsesDefaultBridge(wanted) {
+						notes = append(notes, Note{Reason: "mesh_default_bridge", Ref: step.Ref, Message: fmt.Sprintf(
+							"%s will use its environment bridge on %s. Check any dependency on Docker's default bridge", step.Ref.Name, server.Name)})
+					}
+				case *spec.Network:
+					subnets := []string{wanted.GetSubnet()}
+					for _, p := range wanted.GetIpam().GetPools() {
+						subnets = append(subnets, p.GetSubnet())
+					}
+					for _, subnet := range subnets {
+						if p, err := netip.ParsePrefix(subnet); err == nil && (overlay.Overlaps(p) || pool.Overlaps(p)) {
+							return fault.New(ErrInvalid, "network %s on %s overlaps a fleet mesh range. Choose a subnet outside %s and %s", step.Ref.Name, server.Name, overlay, pool)
+						}
+					}
+				}
+			}
+			released, err := meshWithdrawals(ctx, tx, server, items, byRef)
+			if err != nil {
+				return err
+			}
+			notes = append(notes, released...)
+		}
+		return nil
+	})
+	return notes, err
+}
+
+// meshWithdrawals describes a scope only when the change takes its last
+// placement off the server.
+func meshWithdrawals(ctx context.Context, tx *store.Tx, server ServerPlan, items []item, byRef map[resource.Ref]*item) ([]Note, error) {
+	var leaving []string
+	for i := range items {
+		it := &items[i]
+		if byRef[it.ref] != nil && it.currentOn(server.Server) != nil && it.desiredOn(server.Server) == nil && !slices.Contains(leaving, it.ref.Scope) {
+			leaving = append(leaving, it.ref.Scope)
+		}
+	}
+	if len(leaving) == 0 {
+		return nil, nil
+	}
+	placed, err := tx.ListPlaced(ctx, server.Server)
+	if err != nil {
+		return nil, err
+	}
+	stays := map[string]bool{}
+	for i := range items {
+		it := &items[i]
+		if byRef[it.ref] != nil && it.desiredOn(server.Server) != nil {
+			stays[it.ref.Scope] = true
+		}
+	}
+	for i := range placed {
+		r := &placed[i]
+		ref := resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}
+		if meshPlacement(ref) && byRef[ref] == nil {
+			stays[r.Scope] = true
+		}
+	}
+	var notes []Note
+	for _, env := range leaving {
+		if stays[env] {
+			continue
+		}
+		row, err := tx.GetResourceByID(ctx, env)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, Note{Reason: "mesh_withdraw_subnets", Message: fmt.Sprintf(
+			"%s's mesh subnets on %s will be withdrawn. They can be reused after the bridges are gone and the other servers confirm the new policy", row.Name, server.Name)})
+	}
+	return notes, nil
+}
+
+func meshPlacement(ref resource.Ref) bool {
+	if ref.Kind != "service" && ref.Kind != "network" {
+		return false
+	}
+	_, err := id.Parse(id.Environment, ref.Scope)
+	return err == nil
+}
