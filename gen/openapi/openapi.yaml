@@ -6912,6 +6912,131 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/servers/hetzner/options:
+        get:
+            tags:
+                - ServerService
+            description: ListHetznerOptions shows connection status and, on request, live project choices.
+            operationId: ServerService_ListHetznerOptions
+            parameters:
+                - name: catalog
+                  in: query
+                  description: Fetch location, server type, image and SSH key choices from Hetzner.
+                  schema:
+                    type: boolean
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListHetznerOptionsResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/hetzner:planConnection:
+        post:
+            tags:
+                - ChangeService
+            description: PlanHetznerProject prepares a change for review before writing to Hetzner.
+            operationId: ChangeService_PlanHetznerProject
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanHetznerProjectRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanHetznerProjectResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/hetzner:planDeleteServer:
+        post:
+            tags:
+                - ChangeService
+            description: PlanDeleteCloudServer prepares a change for review before writing to Hetzner.
+            operationId: ChangeService_PlanDeleteCloudServer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanDeleteCloudServerRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanDeleteCloudServerResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/hetzner:planEntry:
+        post:
+            tags:
+                - ChangeService
+            description: PlanFleetEntry prepares a change for review before writing to Hetzner.
+            operationId: ChangeService_PlanFleetEntry
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanFleetEntryRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanFleetEntryResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/hetzner:planServer:
+        post:
+            tags:
+                - ChangeService
+            description: PlanProvisionServer prepares a change for review before writing to Hetzner.
+            operationId: ChangeService_PlanProvisionServer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanProvisionServerRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanProvisionServerResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/servers/mesh:
         get:
             tags:
@@ -17044,6 +17169,74 @@ components:
                 end:
                     $ref: '#/components/schemas/TerminalEnd'
             description: CloseTerminalResponse says how it ended.
+        CloudChoice:
+            type: object
+            properties:
+                name:
+                    type: string
+                label:
+                    type: string
+                architecture:
+                    type: string
+                prices:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudPrice'
+                locations:
+                    type: array
+                    items:
+                        type: string
+            description: CloudChoice is one live choice offered by the cloud provider.
+        CloudPrice:
+            type: object
+            properties:
+                location:
+                    type: string
+                monthly:
+                    type: string
+                hourly:
+                    type: string
+                currency:
+                    type: string
+            description: CloudPrice is a gross provider rate in a location.
+        CloudServer:
+            type: object
+            properties:
+                provider:
+                    type: string
+                name:
+                    type: string
+                location:
+                    type: string
+                serverId:
+                    type: string
+                providerId:
+                    type: string
+                cleanupNeeded:
+                    type: boolean
+            description: CloudServer identifies a server created through a cloud provider.
+        CloudTrafficEntry:
+            type: object
+            properties:
+                provider:
+                    type: string
+                name:
+                    type: string
+                location:
+                    type: string
+                pool:
+                    type: string
+                floatingIp:
+                    type: boolean
+                addresses:
+                    type: array
+                    items:
+                        type: string
+                removalPending:
+                    type: boolean
+                cleanupNeeded:
+                    type: boolean
+            description: CloudTrafficEntry is the provider entry into a fleet domain.
         CloudflareCheck:
             type: object
             properties:
@@ -23284,6 +23477,12 @@ components:
                         - PROVIDER_ACTION_KEEP_RULE
                         - PROVIDER_ACTION_SET_ZONE_MODE
                         - PROVIDER_ACTION_RESTORE_RULE
+                        - PROVIDER_ACTION_CREATE_SERVER
+                        - PROVIDER_ACTION_WAIT_FOR_SERVER
+                        - PROVIDER_ACTION_DELETE_SERVER
+                        - PROVIDER_ACTION_CREATE_ENTRY
+                        - PROVIDER_ACTION_DELETE_ENTRY
+                        - PROVIDER_ACTION_DETACH_ENTRY_TARGET
                     type: string
                     description: What was done.
                     format: enum
@@ -28633,6 +28832,44 @@ components:
                     type: string
                     description: Pass it as page_token for the next page. Empty on the last page.
             description: ListHealthResponse is a page of services' health.
+        ListHetznerOptionsResponse:
+            type: object
+            properties:
+                connected:
+                    type: boolean
+                locations:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                serverTypes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                images:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                sshKeys:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                pools:
+                    type: array
+                    items:
+                        type: string
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudServer'
+                loadBalancerTypes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                floatingIpPrices:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudPrice'
+            description: ListHetznerOptionsResponse contains the connection status and available choices.
         ListImageTagsResponse:
             type: object
             properties:
@@ -31512,6 +31749,20 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanDatabaseImportResponse carries the planned import change.
+        PlanDeleteCloudServerRequest:
+            type: object
+            properties:
+                name:
+                    type: string
+            description: |-
+                PlanDeleteCloudServerRequest deletes a server left after a failed provision or
+                 a server already removed from Dockwell. Use PlanRemoveServer for active servers.
+        PlanDeleteCloudServerResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanDeleteCloudServerResponse carries the server deletion plan for review.
         PlanDockerContainerLoggingRequest:
             type: object
             properties:
@@ -31645,6 +31896,28 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanFleetDomainResponse carries the planned change.
+        PlanFleetEntryRequest:
+            type: object
+            properties:
+                domain:
+                    type: string
+                pool:
+                    type: string
+                location:
+                    type: string
+                loadBalancerType:
+                    type: string
+                floatingIp:
+                    type: boolean
+                remove:
+                    type: boolean
+            description: PlanFleetEntryRequest sets how visitors enter an existing fleet domain.
+        PlanFleetEntryResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanFleetEntryResponse carries the fleet entry plan for review.
         PlanFromComposeTemplateRequest:
             type: object
             properties:
@@ -31667,6 +31940,21 @@ components:
                 refusal:
                     $ref: '#/components/schemas/ComposeRefusal'
             description: PlanFromComposeTemplateResponse has the usual review or a safe refusal.
+        PlanHetznerProjectRequest:
+            type: object
+            properties:
+                apiToken:
+                    type: string
+                    description: A project-scoped Read & Write token. Read this from a file or standard input in the CLI.
+                disconnect:
+                    type: boolean
+            description: PlanHetznerProjectRequest connects, updates or disconnects a project.
+        PlanHetznerProjectResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanHetznerProjectResponse carries the connection plan for review.
         PlanHostToolboxRequest:
             type: object
             properties:
@@ -31904,6 +32192,36 @@ components:
                     type: string
                     description: The environment's name. Empty while its project has only one.
             description: PlanPlace is where a plan's resources land, naming only what offers a choice.
+        PlanProvisionServerRequest:
+            type: object
+            properties:
+                name:
+                    type: string
+                location:
+                    type: string
+                serverType:
+                    type: string
+                image:
+                    type: string
+                labels:
+                    type: array
+                    items:
+                        type: string
+                pool:
+                    type: string
+                sshKey:
+                    type: string
+                    description: An existing public SSH key in the Hetzner project.
+                sshPublicKey:
+                    type: string
+                    description: An optional public key installed by cloud-init instead of a project key.
+            description: PlanProvisionServerRequest names live choices from ListHetznerOptions.
+        PlanProvisionServerResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanProvisionServerResponse carries the provisioning plan for review.
         PlanRebootRequest:
             type: object
             properties:
@@ -31968,6 +32286,9 @@ components:
                 summary:
                     type: string
                     description: What the change is for, for the timeline. Empty says what it removes.
+                deleteCloudServer:
+                    type: boolean
+                    description: Delete the Hetzner server and its local disks after evacuation.
             description: |-
                 PlanRemoveServerRequest names a server to take out of the fleet, and what
                  happens to what it runs.
@@ -33255,6 +33576,12 @@ components:
                         - PROVIDER_ACTION_KEEP_RULE
                         - PROVIDER_ACTION_SET_ZONE_MODE
                         - PROVIDER_ACTION_RESTORE_RULE
+                        - PROVIDER_ACTION_CREATE_SERVER
+                        - PROVIDER_ACTION_WAIT_FOR_SERVER
+                        - PROVIDER_ACTION_DELETE_SERVER
+                        - PROVIDER_ACTION_CREATE_ENTRY
+                        - PROVIDER_ACTION_DELETE_ENTRY
+                        - PROVIDER_ACTION_DETACH_ENTRY_TARGET
                     type: string
                     description: What it does.
                     format: enum
@@ -35603,6 +35930,10 @@ components:
                     description: |-
                         The change draining it, by ID, while that change applies: its replicas are
                          moving to other servers, one at a time. Empty when nothing drains it.
+                cloud:
+                    allOf:
+                        - $ref: '#/components/schemas/CloudServer'
+                    description: The provider and name of a server provisioned by this installation.
             description: Server is one machine running the agent.
         ServerContainer:
             type: object
@@ -39995,6 +40326,12 @@ components:
                     type: integer
                     description: How long a leaving replica keeps what's on its way.
                     format: uint32
+                cloudEntry:
+                    $ref: '#/components/schemas/CloudTrafficEntry'
+                pendingCloudEntry:
+                    allOf:
+                        - $ref: '#/components/schemas/CloudTrafficEntry'
+                    description: A provider entry whose traffic has returned to direct records.
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

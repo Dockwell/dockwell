@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useQuery } from "@connectrpc/connect-query";
+import { createClient } from "@connectrpc/connect";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
+  ChangeService,
   DomainService,
   HealthState,
   type TrafficPath as Path,
@@ -11,8 +13,12 @@ import {
 } from "@dockwell/api";
 import { Button, Callout, CopyButton, Loading, Sheet, type Status, StatusBadge } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useState } from "react";
 import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
+import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
+import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import "./TrafficPath.css";
 
 /** How often the path is read again while it's open: shares and health move. */
@@ -58,8 +64,52 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
   const { t } = useLingui();
   const read = useQuery(DomainService.method.getTrafficPath, { domain }, { refetchInterval: REFRESH_MS });
   const path = read.data?.path;
+  const may = useMay()(ChangeService.method.planFleetEntry, { install: true });
+  const options = useHetznerOptions();
+  const client = createClient(ChangeService, useTransport());
+  const changeSheet = useChangeSheet();
+  const [choosing, setChoosing] = useState(false);
+  const refresh = () => void read.refetch();
+  if (choosing)
+    return (
+      <FleetEntrySheet
+        domain={domain}
+        ingressIds={path?.ingress.map((server) => server.serverId) ?? []}
+        close={() => setChoosing(false)}
+        refresh={refresh}
+      />
+    );
+  const entryAction =
+    path && may.allowed && options.data?.connected ? (
+      path.cloudEntry || path.pendingCloudEntry ? (
+        <Button
+          size="sm"
+          onClick={() =>
+            changeSheet.open({
+              kind: "plan",
+              make: () => client.planFleetEntry({ domain, remove: true }),
+              onClose: refresh,
+            })
+          }
+        >
+          {path.pendingCloudEntry ? <Trans>Review entry removal</Trans> : <Trans>Remove Hetzner entry</Trans>}
+        </Button>
+      ) : (
+        <Button size="sm" onClick={() => setChoosing(true)}>
+          <Trans>Choose Hetzner entry</Trans>
+        </Button>
+      )
+    ) : undefined;
   return (
-    <Sheet open onClose={onClose} title={t`Traffic path`} subtitle={domain} width={920} className="traffic-sheet">
+    <Sheet
+      open
+      onClose={onClose}
+      title={t`Traffic path`}
+      subtitle={domain}
+      width={920}
+      className="traffic-sheet"
+      footer={entryAction}
+    >
       {path ? (
         <TrafficPathView path={path} />
       ) : read.error ? (
@@ -95,6 +145,18 @@ export function TrafficPathView({ path }: { path: Path }) {
             </span>
             <Trans>DNS</Trans>
           </h3>
+          {path.pendingCloudEntry && (
+            <Callout
+              tone={path.pendingCloudEntry.cleanupNeeded ? "warning" : "info"}
+              title={
+                path.pendingCloudEntry.cleanupNeeded
+                  ? t`Hetzner entry needs cleanup`
+                  : t`Hetzner entry is being removed`
+              }
+            >
+              <Trans>Direct DNS carries traffic while the Hetzner entry is removed.</Trans>
+            </Callout>
+          )}
           <Entry path={path} />
         </li>
         <li className="traffic-step" aria-labelledby="traffic-ingress">
@@ -212,6 +274,26 @@ export function TrafficPathView({ path }: { path: Path }) {
 function Entry({ path }: { path: Path }) {
   const { t } = useLingui();
   const entry = path.entry;
+  const cloud = path.cloudEntry;
+  if (cloud)
+    return (
+      <>
+        <p className="traffic-step-sub">{cloud.floatingIp ? t`Hetzner floating IP` : t`Hetzner load balancer`}</p>
+        <p className="traffic-step-sub">
+          {cloud.location} · {cloud.pool}
+        </p>
+        <ul className="traffic-list">
+          {[
+            ...cloud.addresses,
+            ...(cloud.floatingIp ? (entry?.records ?? []).filter((r) => r.type === "AAAA").map((r) => r.address) : []),
+          ].map((address) => (
+            <li key={address} className="traffic-item traffic-mono">
+              {address}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
   if (!entry) return null;
   if (entry.tunnel) {
     return (

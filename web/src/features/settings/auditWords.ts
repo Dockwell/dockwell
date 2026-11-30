@@ -31,6 +31,14 @@ export function useAuditWords(): (event: AuditEvent) => Said {
       // A change's events record its summary, as its author wrote it.
       const summary = event?.change?.summary || e.detail;
       switch (e.action) {
+        case "cloud_entry.create":
+          return { title: t`Created a Hetzner fleet entry` };
+        case "cloud_entry.delete":
+          return { title: t`Removed a Hetzner fleet entry` };
+        case "cloud_server.create":
+          return { title: t`Enrolled a Hetzner server` };
+        case "cloud_server.delete":
+          return { title: t`Deleted a Hetzner server` };
         case "database_replica.plan":
           return { title: t`Planned a PostgreSQL replica change` };
         case "change.planned":

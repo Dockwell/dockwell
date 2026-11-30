@@ -61,6 +61,74 @@ service ChangeService {
     };
   }
 
+  // PlanHetznerProject prepares a change for review before writing to Hetzner.
+  rpc PlanHetznerProject(PlanHetznerProjectRequest) returns (PlanHetznerProjectResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "connect-hetzner"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers/hetzner:planConnection"
+      body: "*"
+    };
+  }
+
+  // PlanProvisionServer prepares a change for review before writing to Hetzner.
+  rpc PlanProvisionServer(PlanProvisionServerRequest) returns (PlanProvisionServerResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "create-on-hetzner"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers/hetzner:planServer"
+      body: "*"
+    };
+  }
+
+  // PlanDeleteCloudServer prepares a change for review before writing to Hetzner.
+  rpc PlanDeleteCloudServer(PlanDeleteCloudServerRequest) returns (PlanDeleteCloudServerResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "delete-cloud-server"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers/hetzner:planDeleteServer"
+      body: "*"
+    };
+  }
+
+  // PlanFleetEntry prepares a change for review before writing to Hetzner.
+  rpc PlanFleetEntry(PlanFleetEntryRequest) returns (PlanFleetEntryResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "plan-entry"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers/hetzner:planEntry"
+      body: "*"
+    };
+  }
+
   // ProposeChange plans a set of edits and records them as a planned
   // change, ready to apply or discard. Planning asks each server's agent
   // what the edits would take there, and changes nothing on any server. The
@@ -913,6 +981,8 @@ message PlanRemoveServerRequest {
   bool compromised = 4;
   // What the change is for, for the timeline. Empty says what it removes.
   string summary = 5;
+  // Delete the Hetzner server and its local disks after evacuation.
+  bool delete_cloud_server = 610;
 }
 
 // PlanRemoveServerResponse carries the planned removal.
@@ -2381,6 +2451,12 @@ enum ProviderAction {
   // Puts back a rule made by hand that Dockwell took on or moved: in its tunnel
   // where it was, held again, or as it was before Move it to Dockwell, let go.
   PROVIDER_ACTION_RESTORE_RULE = 12;
+  PROVIDER_ACTION_CREATE_SERVER = 610;
+  PROVIDER_ACTION_WAIT_FOR_SERVER = 611;
+  PROVIDER_ACTION_DELETE_SERVER = 612;
+  PROVIDER_ACTION_CREATE_ENTRY = 613;
+  PROVIDER_ACTION_DELETE_ENTRY = 614;
+  PROVIDER_ACTION_DETACH_ENTRY_TARGET = 615;
 }
 
 // VolumeMove is how a step that makes a volume takes its data from another on its
@@ -3688,5 +3764,62 @@ message PlanServerMeshRequest {
 
 // PlanServerMeshResponse contains the change for an admin to review.
 message PlanServerMeshResponse {
+  Change change = 1;
+}
+
+// PlanHetznerProjectRequest connects, updates or disconnects a project.
+message PlanHetznerProjectRequest {
+  // A project-scoped Read & Write token. Read this from a file or standard input in the CLI.
+  string api_token = 1 [(dockwell.resource.v1alpha1.sensitive) = true];
+  bool disconnect = 2;
+}
+
+// PlanHetznerProjectResponse carries the connection plan for review.
+message PlanHetznerProjectResponse {
+  Change change = 1;
+}
+
+// PlanProvisionServerRequest names live choices from ListHetznerOptions.
+message PlanProvisionServerRequest {
+  string name = 1;
+  string location = 2;
+  string server_type = 3;
+  string image = 4;
+  repeated string labels = 5;
+  string pool = 6;
+  // An existing public SSH key in the Hetzner project.
+  string ssh_key = 7;
+  // An optional public key installed by cloud-init instead of a project key.
+  string ssh_public_key = 8;
+}
+
+// PlanProvisionServerResponse carries the provisioning plan for review.
+message PlanProvisionServerResponse {
+  Change change = 1;
+}
+
+// PlanDeleteCloudServerRequest deletes a server left after a failed provision or
+// a server already removed from Dockwell. Use PlanRemoveServer for active servers.
+message PlanDeleteCloudServerRequest {
+  string name = 1;
+}
+
+// PlanDeleteCloudServerResponse carries the server deletion plan for review.
+message PlanDeleteCloudServerResponse {
+  Change change = 1;
+}
+
+// PlanFleetEntryRequest sets how visitors enter an existing fleet domain.
+message PlanFleetEntryRequest {
+  string domain = 1;
+  string pool = 2;
+  string location = 3;
+  string load_balancer_type = 4;
+  bool floating_ip = 5;
+  bool remove = 6;
+}
+
+// PlanFleetEntryResponse carries the fleet entry plan for review.
+message PlanFleetEntryResponse {
   Change change = 1;
 }

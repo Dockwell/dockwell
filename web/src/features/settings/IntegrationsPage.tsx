@@ -29,7 +29,6 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useMemo, useState } from "react";
-
 import { formatBytes } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { StateLine } from "../apps/DomainStep";
@@ -64,6 +63,7 @@ import { SigninProviderSheet } from "../signin/SigninProviderSheet";
 import { CardsLoading } from "./CardsLoading";
 import { GitHubSection } from "./GitHub";
 import { useGitHubApps } from "./github";
+import { HetznerCard } from "./HetznerCard";
 import "../backups/Backups.css";
 import "./Settings.css";
 import { useMay } from "../auth/may";
@@ -360,6 +360,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                   }
                 />
               )}
+              {(!place.query || "hetzner cloud".includes(place.query)) && <HetznerCard card={Card} />}
               <Card
                 icon="link"
                 name={t`Domains`}

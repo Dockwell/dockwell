@@ -519,6 +519,9 @@ func (m *Manager) RunFleet(ctx context.Context) {
 		m.fleet.running = false
 		m.fleet.mu.Unlock()
 	}()
+	if err := m.restoreCloudEntries(ctx); err != nil && ctx.Err() == nil {
+		m.logger().WarnContext(ctx, "could not restore the fleet entry configuration", slog.String("error", err.Error()))
+	}
 	tick := time.NewTicker(FleetProbeEvery)
 	defer tick.Stop()
 	// The proxy passes over a failing replica for a second, and counts it as failing

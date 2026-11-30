@@ -59,6 +59,8 @@ type Servers interface {
 
 // Handler implements DomainService.
 type Handler struct {
+	CloudTrafficEntry func(context.Context, string) (*dockwellv1.CloudTrafficEntry, error)
+
 	kinds   *resource.Registry
 	db      *store.DB
 	reports Reports

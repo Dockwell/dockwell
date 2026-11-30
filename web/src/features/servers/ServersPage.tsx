@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { createClient } from "@connectrpc/connect";
+import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type Server, ServerService } from "@dockwell/api";
 import {
   Button,
+  Callout,
   cx,
   FleetGrid,
   type FleetGroup,
   type FleetServer,
   Icon,
   PHONE_QUERY,
+  Sheet,
   STATUS,
   StatusBadge,
   Table,
@@ -24,6 +28,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { RouterButtonLink } from "../../lib/links";
 import { useApps } from "../apps/useServices";
 import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { EmptyState } from "../shell/EmptyState";
 import { ListPager, type ListPlace, ListToolbar, sortableColumns, useListPlace, useRowMenu } from "../shell/ListTools";
@@ -49,6 +54,7 @@ import {
   withoutRegion,
 } from "./labels";
 import { MeshCard } from "./MeshCard";
+import { ProvisionServerSheet, useHetznerOptions } from "./ProvisionServer";
 import { SchedulingState } from "./Scheduling";
 import { ServerInspector } from "./ServerInspector";
 import { byNeed, serverStatus } from "./server";
@@ -108,6 +114,12 @@ export function ServersPage({
   const place = useListPlace(search, replaceSearch, SORT_KEYS);
   const [adding, setAddingHere] = useState(false);
   const join = useJoinStart();
+  const cloud = useHetznerOptions();
+  const changeSheet = useChangeSheet();
+  const changes = createClient(ChangeService, useTransport());
+  const [cloudChoice, setCloudChoice] = useState(false);
+  const [provisioning, setProvisioning] = useState(false);
+  const refreshCloud = () => void cloud.refetch();
   // The address opens it, whenever it comes to ask, as from the command bar while this page is open: the sheet
   // takes the ticket that click started, if it's fresh, or offers Show the command (#800's review, M1).
   // biome-ignore lint/correctness/useExhaustiveDependencies: it opens as the address asks, once each time.
@@ -119,6 +131,10 @@ export function ServersPage({
   // Closing the sheet takes its word out of the address, so a reload doesn't open it again.
   const setAdding = (open: boolean) => {
     // The ticket starts in the click itself, so its passkey may be asked for there (#800).
+    if (open && cloud.data?.connected) {
+      setCloudChoice(true);
+      return;
+    }
     if (open) join.start();
     else dropHandedJoinTicket();
     setAddingHere(open);
@@ -302,6 +318,64 @@ export function ServersPage({
           mapServers={mapServers}
         />
       )}
+      {fleet.status === "live" &&
+        cloud.data?.connected &&
+        cloud.data.servers
+          .filter((item) => item.cleanupNeeded || !fleetServers.some((server) => server.id === item.serverId))
+          .map((item) => (
+            <Callout
+              key={item.name}
+              tone="warning"
+              title={t`${item.name} is still at Hetzner`}
+              actions={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    changeSheet.open({
+                      kind: "plan",
+                      make: () => changes.planDeleteCloudServer({ name: item.name }),
+                      onClose: refreshCloud,
+                    })
+                  }
+                >
+                  <Trans>Review deletion</Trans>
+                </Button>
+              }
+            >
+              {item.providerId ? (
+                <Trans>Hetzner ID {item.providerId} may still incur charges.</Trans>
+              ) : (
+                <Trans>Review what remains before deleting it at Hetzner.</Trans>
+              )}
+            </Callout>
+          ))}
+      {cloudChoice && (
+        <Sheet open title={t`Add server`} onClose={() => setCloudChoice(false)}>
+          <div className="cloud-server-choice">
+            <Button
+              variant="primary"
+              onClick={() => {
+                setCloudChoice(false);
+                setProvisioning(true);
+              }}
+            >
+              <Trans>Create on Hetzner</Trans>
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setCloudChoice(false);
+                join.start();
+                setAddingHere(true);
+              }}
+            >
+              <Trans>Join an existing server</Trans>
+            </Button>
+          </div>
+        </Sheet>
+      )}
+      {provisioning && <ProvisionServerSheet close={() => setProvisioning(false)} refresh={refreshCloud} />}
       {/* ?add opens it only for someone who may add a server (ADR 0059). */}
       {adding && mayAdd.allowed ? (
         <AddServerSheet control={control} started={join.started} onClose={() => setAdding(false)} />

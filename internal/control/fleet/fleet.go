@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -138,6 +139,7 @@ type Hub struct {
 
 	mu       sync.Mutex
 	servers  map[string]*live
+	cloud    map[string]*dockwellv1.CloudServer
 	control  string
 	watchers map[*watcher]struct{}
 	// controlMoved signals that the control server's public address may have changed.
@@ -175,6 +177,17 @@ func New(ctx context.Context, db *store.DB, logger *slog.Logger) (*Hub, error) {
 		sched, err := loadScheduling(ctx, tx, logger, &h.drainsRead)
 		if err != nil {
 			return err
+		}
+		assets, err := tx.CloudAssets(ctx, "cloud.server")
+		if err != nil {
+			return err
+		}
+		h.cloud = map[string]*dockwellv1.CloudServer{}
+		for i := range assets {
+			a := &assets[i]
+			if a.ServerID != "" && a.State == "ready" {
+				h.cloud[a.ServerID] = &dockwellv1.CloudServer{Provider: "hetzner", Name: a.Name, Location: a.Location, ServerId: a.ServerID, ProviderId: strconv.FormatInt(a.ProviderID, 10)}
+			}
 		}
 		for i := range servers {
 			s := &servers[i]
@@ -243,6 +256,7 @@ func (h *Hub) Removed(id string) {
 		return
 	}
 	delete(h.servers, id)
+	delete(h.cloud, id)
 	if l.held != nil {
 		l.held.Stop()
 	}
@@ -620,6 +634,7 @@ func (h *Hub) toProtoLocked(id string, l *live, withHistory bool) *dockwellv1.Se
 		Labels:        maps.Clone(l.labels),
 		Cordoned:      l.cordoned,
 		DrainChangeId: l.drain,
+		Cloud:         proto.CloneOf(h.cloud[id]),
 	}
 	switch {
 	case l.streams > 0:
@@ -717,4 +732,12 @@ func shares(s *dockwellv1.ServerStats) (memory, cpu float64) {
 		memory = float64(s.GetMemoryUsedBytes()) / float64(total) * 100
 	}
 	return memory, s.GetCpuPercent()
+}
+
+// SetCloud tells watchers that the server's cloud enrollment has finished.
+func (h *Hub) SetCloud(server *dockwellv1.CloudServer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cloud[server.GetServerId()] = proto.CloneOf(server)
+	h.notifyLocked(server.GetServerId(), false)
 }

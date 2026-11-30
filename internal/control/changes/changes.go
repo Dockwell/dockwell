@@ -35,6 +35,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/paging"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/control/provision"
 	"github.com/dockwell/dockwell/internal/control/settings"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
@@ -61,7 +62,8 @@ const (
 
 // Handler implements ChangeService.
 type Handler struct {
-	mesh interface {
+	provision *provision.Manager
+	mesh      interface {
 		Plan(context.Context, *dockwellv1.PlanServerMeshRequest, revision.By) (*revision.Plan, error)
 	}
 
@@ -171,6 +173,9 @@ func DockwellAt(ctx context.Context) (time.Time, bool) {
 // what a plan of one needs, with what to use instead. A catalog source's read its
 // commit, and say in the plan what it holds and leaves out (ADR 0055).
 var ownMethods = map[string]string{
+	"cloud.project":            "use the Hetzner connection plan",
+	"cloud.server":             "use the Hetzner server plans",
+	"fleet.entry":              "use the fleet entry plan",
 	"database.replica":         "change PostgreSQL replicas through the database replica methods",
 	"fleet.mesh":               "configure the fleet private network through PlanServerMesh",
 	string(catalogsource.Kind): "a catalog source changes through dockwell catalog set-source and dockwell catalog remove-source, which read its commit and say in the plan what it holds. Use those",
@@ -625,6 +630,10 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			fmt.Errorf("%s's plan has fingerprint %s, not %s, so it isn't the plan you reviewed. Review it again, then apply it", r.ID, r.Fingerprint, fp),
 			"plan_changed")
+	case r.State == store.ChangePlanned && r.Plan.CloudChange() && (p.Token != nil || p.Session.ID == ""):
+		return nil, authapi.ReasonError(connect.CodePermissionDenied, auth.ErrNeedsSession, authapi.ReasonNeedsSession)
+	case r.State == store.ChangePlanned && r.Plan.CloudChange() && fp == "":
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("review the Hetzner change, then apply it with its plan fingerprint"), "needs_confirmation")
 	case pushPermission && fp == "":
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("review the registry permission change, then apply it with its plan fingerprint"), "needs_confirmation")
 	case promotes && fp == "":
@@ -671,7 +680,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_HOST_TOOLBOX, target)
 		}
 		giveBack = back
-	case r.State == store.ChangePlanned && (promotes || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
+	case r.State == store.ChangePlanned && (r.Plan.CloudChange() || promotes || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
 		target := r.ID + ":" + r.Fingerprint
 		if req.Msg.GetProof() == "" {
 			h.auth.AskedForStepUp(p, auth.StepUpApproveChange, target, func() { h.noteUnconfirmed(r.ID, who) })

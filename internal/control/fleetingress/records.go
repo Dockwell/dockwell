@@ -70,8 +70,12 @@ type Records struct {
 	IPv6 func() bool
 	// Routes reads the fleet routes; nil reads them from DB with Decoder.
 	Routes func(ctx context.Context) ([]Route, error)
-	Logger *slog.Logger
-	Now    func() time.Time
+	// External reports which record families an active provider entry owns.
+	// It is read under the same lock as DNS cutover.
+	External func(context.Context, string) (ipv4, ipv6 bool, err error)
+	dnsMu    sync.Mutex
+	Logger   *slog.Logger
+	Now      func() time.Time
 
 	// mu guards what follows. Nothing outside the record keeper is called while
 	// it's held: no probe, no provider and no store.
@@ -340,7 +344,18 @@ func (r *Records) Look(ctx context.Context) error {
 			return err
 		})
 		if err == nil {
-			err = r.keep(ctx, rt, rows, addresses)
+			err = r.ChangeDNS(func() error {
+				if r.External != nil {
+					ipv4, ipv6, err := r.External(ctx, rt.Domain)
+					if err != nil {
+						return err
+					}
+					rows = slices.DeleteFunc(rows, func(row store.CloudflareRecord) bool {
+						return ipv4 && row.Type == "A" || ipv6 && row.Type == "AAAA"
+					})
+				}
+				return r.keep(ctx, rt, rows, addresses)
+			})
 		}
 		r.mu.Lock()
 		if err != nil {
@@ -553,4 +568,21 @@ func (r *Records) back(server, domain string, family Family, now time.Time) {
 	if h := r.holds[lookKey{server, domain, family}]; h != nil {
 		h.back = now
 	}
+}
+
+// ChangeDNS serializes a provider cutover with the direct record keeper.
+func (r *Records) ChangeDNS(change func() error) error {
+	r.dnsMu.Lock()
+	defer r.dnsMu.Unlock()
+	return change()
+}
+
+// IPv4Standing says whether the public IPv4 ingress serves this domain.
+func (r *Records) IPv4Standing(server, domain string) (bool, bool) {
+	return r.standingOf(server, domain, IPv4)
+}
+
+// FamilyStanding is the health of a domain on the given server and address family.
+func (r *Records) FamilyStanding(server, domain string, family Family) (bool, bool) {
+	return r.standingOf(server, domain, family)
 }

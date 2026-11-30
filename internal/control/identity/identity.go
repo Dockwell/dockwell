@@ -414,37 +414,86 @@ type Joined struct {
 // for the key in csr. peer names where the request came from, for the audit log.
 func (a *Authority) Join(ctx context.Context, tokenID string, secret, csr []byte, hostname, peer string) (Joined, error) {
 	var joined Joined
-	err := a.db.Update(ctx, func(tx *store.Tx) error {
-		tok, err := tx.GetJoinToken(ctx, tokenID)
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrTicketRejected
-		}
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(secret)
-		now := a.now()
-		if subtle.ConstantTimeCompare(sum[:], tok.SecretHash) != 1 || tok.UsedAt != nil || !now.Before(tok.ExpiresAt) {
-			return ErrTicketRejected
-		}
-		joined, err = a.enroll(ctx, tx, csr, hostname, now)
-		if err != nil {
-			return err
-		}
-		if err := tx.MarkJoinTokenUsed(ctx, tok.ID, joined.Server.ID, now); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return ErrTicketRejected
-			}
-			return err
-		}
-		return a.audit(ctx, tx, "server:"+joined.Server.ID, store.SurfaceCLI, "server.join", joined.Server.ID, joined.Server.ID,
-			fmt.Sprintf("%s joined with %s from %s", joined.Server.Name, tok.ID, peer))
-	})
+	err := a.join(ctx, tokenID, secret, csr, hostname, peer, &joined)
 	if err != nil {
 		return Joined{}, err
 	}
 	a.logger.Info("server joined", slog.String("server", joined.Server.ID), slog.String("name", joined.Server.Name))
 	return joined, nil
+}
+
+var errCloudAddressPending = errors.New("the cloud server address is still pending")
+
+func (a *Authority) join(ctx context.Context, tokenID string, secret, csr []byte, hostname, peer string, joined *Joined) error {
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		err := a.db.Update(ctx, func(tx *store.Tx) error {
+			tok, err := tx.GetJoinToken(ctx, tokenID)
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrTicketRejected
+			}
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(secret)
+			now := a.now()
+			if subtle.ConstantTimeCompare(sum[:], tok.SecretHash) != 1 || tok.UsedAt != nil || !now.Before(tok.ExpiresAt) {
+				return ErrTicketRejected
+			}
+			if err := checkCloudPeer(ctx, tx, tok.ID, peer); err != nil {
+				return err
+			}
+			*joined, err = a.enroll(ctx, tx, csr, hostname, now)
+			if err != nil {
+				return err
+			}
+			if err := tx.MarkJoinTokenUsed(ctx, tok.ID, joined.Server.ID, now); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return ErrTicketRejected
+				}
+				return err
+			}
+			return a.audit(ctx, tx, "server:"+joined.Server.ID, store.SurfaceCLI, "server.join", joined.Server.ID, joined.Server.ID,
+				fmt.Sprintf("%s joined with %s from %s", joined.Server.Name, tok.ID, peer))
+		})
+		if !errors.Is(err, errCloudAddressPending) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return ErrTicketRejected
+		case <-ticker.C:
+		}
+	}
+}
+
+func checkCloudPeer(ctx context.Context, tx *store.Tx, tokenID, peer string) error {
+	v4, v6, err := tx.CloudJoinAddresses(ctx, tokenID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil // An ordinary join ticket has no provider receipt.
+	}
+	if err != nil {
+		return err
+	}
+	if v4 == "" && v6 == "" {
+		return errCloudAddressPending
+	}
+	source, _ := netip.ParseAddr(peer)
+	if addr, err := netip.ParseAddrPort(peer); err == nil {
+		source = addr.Addr()
+	}
+	source = source.Unmap()
+	ipv4, _ := netip.ParseAddr(v4)
+	ipv6, _ := netip.ParsePrefix(v6)
+	if source.IsValid() && (source == ipv4 || ipv6.Contains(source)) {
+		return nil
+	}
+	return ErrTicketRejected
 }
 
 // EnrollLocal gives the control server's own agent its identity, without a

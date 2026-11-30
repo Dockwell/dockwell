@@ -92,6 +92,9 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
     </RouterButtonLink>
   );
 
+  if (alert.variant === "cloud_entry_targets" || alert.variant === "cloud_entry_unavailable")
+    return to("domains", "/domains", t`Open Domains`);
+
   let actions: (ReactNode | null)[] = [];
   switch (alert.condition) {
     case Condition.SERVICE_DOWN: {

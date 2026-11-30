@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+.cloud-fields,
+.cloud-server-actions {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.cloud-server-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

@@ -22,6 +22,7 @@ interface Ask {
   apps: AppsOnRemoval;
   moveTo: string;
   compromised: boolean;
+  deleteCloudServer?: boolean;
 }
 
 /** The words a removal's plan says above it, made where t is, as t can't go into a helper. */
@@ -51,6 +52,7 @@ function removal(
         apps: ask.apps,
         moveTo: ask.apps === AppsOnRemoval.MOVE ? ask.moveTo : "",
         compromised: ask.compromised,
+        deleteCloudServer: ask.deleteCloudServer ?? false,
       }),
     choice: {
       label: words.label,
@@ -59,7 +61,8 @@ function removal(
       flip: () => {
         const compromised = !ask.compromised;
         const apps = compromised && ask.apps === AppsOnRemoval.STOP ? AppsOnRemoval.LEAVE : ask.apps;
-        return removal(client, server, { ...ask, apps, compromised }, words, onClose);
+        const deleteCloudServer = ask.deleteCloudServer && (compromised || apps !== AppsOnRemoval.LEAVE);
+        return removal(client, server, { ...ask, apps, compromised, deleteCloudServer }, words, onClose);
       },
     },
     onClose,
@@ -92,7 +95,7 @@ export function useRemoveServer(server: Server): { action: MenuAction | undefine
     if (change?.state === ChangeState.APPLIED) void navigate({ to: "/servers" });
   };
   const start = () => {
-    if (here.length > 0) {
+    if (here.length > 0 || server.cloud) {
       setChoosing(true);
       return;
     }
@@ -172,6 +175,7 @@ function RemoveServerSheet({
       : t`${unfitApp} runs on ${unfitRunsOn} alone, and no other server is ${unfitRunsOn}`;
   const whyWords = (u: Unfit) => (u.why === "unknown" ? t`Architecture not known yet` : u.why);
   const [ask, setAsk] = useState<Ask>({ apps: AppsOnRemoval.LEAVE, moveTo: fitting[0]?.id ?? "", compromised: false });
+  const canDeleteCloud = apps === 0 || ask.apps !== AppsOnRemoval.LEAVE;
   const only = others.length === 1 ? others[0] : undefined;
   const onlyName = only?.name ?? "";
   const serverName = server.name;
@@ -206,32 +210,63 @@ function RemoveServerSheet({
           <Button variant="ghost" onClick={onClose}>
             <Trans>Cancel</Trans>
           </Button>
-          <Button variant="primary" onClick={() => plan(ask)}>
+          <Button
+            variant="primary"
+            onClick={() =>
+              plan({
+                ...ask,
+                apps: apps === 0 && ask.deleteCloudServer ? AppsOnRemoval.STOP : ask.apps,
+                deleteCloudServer: canDeleteCloud && ask.deleteCloudServer === true,
+              })
+            }
+          >
             <Trans>Plan removal</Trans>
           </Button>
         </>
       }
     >
-      <fieldset className="app-front server-remove-apps">
-        <legend className="dw-field-label">
-          <Trans>Its apps</Trans>
-        </legend>
-        {choices.map((choice) => (
-          <label key={choice.value} className={cx("app-front-choice", ask.apps === choice.value && "is-on")}>
-            <input
-              type="radio"
-              name={name}
-              checked={ask.apps === choice.value}
-              disabled={choice.disabled}
-              onChange={() => setAsk({ ...ask, apps: choice.value })}
-            />
-            <span className="app-front-text">
-              <span className="app-front-name">{choice.label}</span>
-              <span className="app-front-hint">{choice.hint}</span>
+      {(apps > 0 || !server.cloud) && (
+        <fieldset className="app-front server-remove-apps">
+          <legend className="dw-field-label">
+            <Trans>Its apps</Trans>
+          </legend>
+          {choices.map((choice) => (
+            <label key={choice.value} className={cx("app-front-choice", ask.apps === choice.value && "is-on")}>
+              <input
+                type="radio"
+                name={name}
+                checked={ask.apps === choice.value}
+                disabled={choice.disabled}
+                onChange={() => setAsk({ ...ask, apps: choice.value })}
+              />
+              <span className="app-front-text">
+                <span className="app-front-name">{choice.label}</span>
+                <span className="app-front-hint">{choice.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {server.cloud && (
+        <label className="app-front-choice">
+          <input
+            type="checkbox"
+            checked={canDeleteCloud && ask.deleteCloudServer === true}
+            disabled={!canDeleteCloud}
+            onChange={(event) => setAsk({ ...ask, deleteCloudServer: event.target.checked })}
+          />
+          <span className="app-front-text">
+            <span className="app-front-name">
+              <Trans>Delete at Hetzner too</Trans>
             </span>
-          </label>
-        ))}
-      </fieldset>
+            <span className="app-front-hint">
+              {canDeleteCloud
+                ? t`Its local disks and backups stored only there will be lost`
+                : t`Choose to move or stop the apps first`}
+            </span>
+          </span>
+        </label>
+      )}
       {ask.apps === AppsOnRemoval.MOVE && !only ? (
         <SelectField
           label={t`Move them to`}

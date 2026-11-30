@@ -1305,6 +1305,8 @@ export function alertTitle(
   const server = a.serverName;
   const where = a.where;
   const value = a.value;
+  if (a.variant === "cloud_entry_unavailable") return i18n._(msg`${subject} has no ingress server to serve it`);
+  if (a.variant === "cloud_entry_targets") return i18n._(msg`${subject} has no healthy Hetzner entry targets`);
   switch (a.condition) {
     case AlertRule_Condition.SERVICE_DOWN:
       switch (a.variant) {

@@ -312,6 +312,9 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, error) {
 	var written, kept []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		if err := checkEntryRoute(ctx, tx, r); err != nil {
+			return err
+		}
 		var err error
 		if written, err = tx.CloudflareRecordsOf(ctx, r.ID); err != nil {
 			return err

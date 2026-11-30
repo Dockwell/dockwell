@@ -173,6 +173,16 @@ func TestCheckHoldsATokenToWhatTheAPIDoes(t *testing.T) {
 	if _, err := Check(ctx, i.svc, i.logger, dockwellv1connect.GitHookServiceCreateGitHookProcedure, nil); reasonOf(err) != ReasonNeedsSession {
 		t.Errorf("a token making a hook through Check: %v, want %s", err, ReasonNeedsSession)
 	}
+	for _, procedure := range []string{
+		dockwellv1connect.ChangeServicePlanHetznerProjectProcedure,
+		dockwellv1connect.ChangeServicePlanProvisionServerProcedure,
+		dockwellv1connect.ChangeServicePlanDeleteCloudServerProcedure,
+		dockwellv1connect.ChangeServicePlanFleetEntryProcedure,
+	} {
+		if _, err := Check(ctx, i.svc, i.logger, procedure, nil); reasonOf(err) != ReasonNeedsSession {
+			t.Errorf("a token calling %s: %v, want %s", procedure, err, ReasonNeedsSession)
+		}
+	}
 	// Planning a change is a write a token may make, as its admin maker may.
 	if _, err := Check(ctx, i.svc, i.logger, dockwellv1connect.ChangeServiceProposeChangeProcedure, nil); err != nil {
 		t.Errorf("a token planning through Check: %v", err)

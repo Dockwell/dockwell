@@ -94,8 +94,8 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 				return "", err
 			}
 		}
-	case resource.ProviderDeleteRecord, resource.ProviderRestoreRecord, resource.ProviderRemoveRule,
-		resource.ProviderKeepRule, resource.ProviderSetZoneMode:
+	default:
+		// Cleanup and restores need no reach check. The dispatch below rejects unknown actions.
 	}
 	switch s.Action {
 	case resource.ProviderCreateRecord, resource.ProviderRestoreRecord:
@@ -129,8 +129,9 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		return p.moveRule(ctx, changeID, route, s)
 	case resource.ProviderRestoreRule:
 		return p.restoreRule(ctx, changeID, route, s)
+	default:
+		return "", fmt.Errorf("a step of kind %d at Cloudflare isn't one this control plane takes yet. Upgrade it, then try again", s.Action)
 	}
-	return "", fmt.Errorf("a step of kind %d at Cloudflare isn't one this control plane takes yet. Upgrade it, then try again", s.Action)
 }
 
 func (p *Publisher) checkReach(ctx context.Context, route revision.PublishRoute, provider string) error {

@@ -11,6 +11,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/scope"
 )
 
@@ -36,8 +37,10 @@ type PublishRoute struct {
 	// Project is the environment's project, where the change makes the environment,
 	// as a new website's: empty otherwise, and read from the store.
 	Project string
-	Before  *resourcev1.Route
-	After   *resourcev1.Route
+	// RemovesEntry says this change returns the domain to direct DNS first.
+	RemovesEntry bool
+	Before       *resourcev1.Route
+	After        *resourcev1.Route
 }
 
 // dnsProviderKind is the kind whose changes can take steps at Cloudflare of their
@@ -72,11 +75,37 @@ func (e *Engine) SetPublisher(p Publisher) { e.publisher = p }
 
 // publishing gathers the change's routes that publish, before or after, and plans
 // their steps at Cloudflare, by route.
-func (e *Engine) publishing(ctx context.Context, changeID string, items []item, reverts string) (map[resource.Ref][]resource.Step, error) {
+func (e *Engine) publishing(ctx context.Context, changeID string, items []item, reverts string, removal *Removal) (map[resource.Ref][]resource.Step, error) {
+	provided := map[resource.Ref][]resource.Step{}
 	var routes []PublishRoute
 	var providers []PublishProvider
+	removedEntries := map[string]bool{}
+	if removal != nil {
+		for i := range items {
+			it := &items[i]
+			if it.ref.Kind == cloud.EntryKind && it.spec == nil {
+				removedEntries[it.ref.Name] = true
+			}
+		}
+	}
 	for i := range items {
 		it := &items[i]
+		if cloudKind(it.ref.Kind) {
+			// Automatic rollback restores revisions only. The operation itself
+			// either completed or recorded what needs a separate reviewed cleanup.
+			if reverts != "" {
+				continue
+			}
+			if e.cloud == nil {
+				return nil, fault.New(ErrInvalid, "cloud provisioning is unavailable on this control plane")
+			}
+			steps, err := e.cloud.PlanCloud(ctx, changeID, cloudEditOf(it, removal))
+			if err != nil {
+				return nil, err
+			}
+			provided[it.ref] = steps
+			continue
+		}
 		if it.ref.Kind == dnsProviderKind {
 			before, _ := it.current.(*resourcev1.DnsProvider)
 			after, _ := it.spec.(*resourcev1.DnsProvider)
@@ -89,6 +118,7 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 			continue
 		}
 		pr := publishRouteOf(it, "")
+		pr.RemovesEntry = removedEntries[pr.Before.GetDomain()]
 		if pr.Before.GetPublish() == nil && pr.After.GetPublish() == nil {
 			continue
 		}
@@ -113,17 +143,20 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 				return nil, fault.New(ErrInvalid, "this control plane doesn't write at Cloudflare, so %s can't set a zone's mode or put a record back here", p.Ref.Name)
 			}
 		}
-		return nil, nil
+		return provided, nil
 	}
 	if len(routes) == 0 && len(providers) == 0 {
-		return nil, nil
+		return provided, nil
 	}
 	steps, err := e.publisher.Plan(ctx, changeID, routes, providers)
 	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrInvalid) {
 		// What stops publishing stops the plan, in its own words.
 		return nil, fault.New(ErrInvalid, "%w", err)
 	}
-	return steps, err
+	for ref, list := range steps {
+		provided[ref] = list
+	}
+	return provided, err
 }
 
 // publishRouteOf is the route a step at Cloudflare is for, as the run has it.
@@ -133,7 +166,7 @@ func publishRouteOf(it *item, server string) PublishRoute {
 	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Environment: it.ref.Scope, Before: before, After: after}
 }
 
-// providerWords says what a step at Cloudflare does, as a step's message.
+// providerWords says what a provider step does, as a step's message.
 func providerWords(state StepState, p *resource.ProviderStep) string {
 	var doing, did string
 	switch p.Action {
@@ -161,6 +194,10 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 		doing, did = fmt.Sprintf("Taking on %s in the tunnel %s", p.Name, p.Target), fmt.Sprintf("Took on %s in the tunnel %s", p.Name, p.Target)
 	case resource.ProviderMoveRule:
 		doing, did = fmt.Sprintf("Moving %s in the tunnel %s to the server's proxy", p.Name, p.Target), fmt.Sprintf("Moved %s in the tunnel %s to the server's proxy", p.Name, p.Target)
+	default:
+		if p.Action >= resource.ProviderCreateServer {
+			return cloudWords(state, p)
+		}
 	}
 	switch state {
 	case StepQueued, StepWaiting:

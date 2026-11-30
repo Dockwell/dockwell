@@ -294,6 +294,8 @@ type Manager struct {
 	// on loopback. Nil takes private IPv4 addresses alone.
 	AcceptFleet func(netip.AddrPort) bool
 
+	cloudAddress func(context.Context, string, bool, bool) (bool, error)
+
 	mu    gate
 	table table
 	// handed says the panel's ports are with the proxy now.

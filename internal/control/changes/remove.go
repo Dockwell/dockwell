@@ -64,8 +64,22 @@ func (h *Handler) PlanRemoveServer(ctx context.Context, req *connect.Request[doc
 		}
 		notes = append(more, notes...)
 	}
+	var cloudDelete *revision.Edit
+	if m.GetDeleteCloudServer() {
+		if h.provision == nil {
+			return nil, provisionUnavailable()
+		}
+		if apps == revision.AppsLeave && !m.GetCompromised() {
+			return nil, authapi.Invalid(errors.New("choose to move or stop the apps before deleting the server at Hetzner"))
+		}
+		edit, note, err := h.provision.Removal(ctx, m.GetServerId())
+		if err != nil {
+			return nil, h.rpcError(ctx, err)
+		}
+		cloudDelete, notes = &edit, append(notes, note)
+	}
 	plan, err := h.engine.RemoveServer(ctx, revision.RemoveServer{
-		Server: m.GetServerId(), Apps: apps, MoveTo: m.GetMoveTo(), Compromised: m.GetCompromised(), Summary: m.GetSummary(), Notes: notes,
+		Server: m.GetServerId(), Apps: apps, MoveTo: m.GetMoveTo(), Compromised: m.GetCompromised(), Summary: m.GetSummary(), Notes: notes, CloudDelete: cloudDelete,
 	}, who)
 	if err != nil {
 		return nil, h.rpcError(ctx, err)

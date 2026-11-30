@@ -15060,6 +15060,261 @@ func (*PostgresReplicaAccount_User) isPostgresReplicaAccount_Kind() {}
 
 func (*PostgresReplicaAccount_Database) isPostgresReplicaAccount_Kind() {}
 
+// CloudProject is the credential a control plane uses to provision cloud resources.
+type CloudProject struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	ApiToken      string                 `protobuf:"bytes,2,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloudProject) Reset() {
+	*x = CloudProject{}
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[130]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloudProject) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloudProject) ProtoMessage() {}
+
+func (x *CloudProject) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[130]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloudProject.ProtoReflect.Descriptor instead.
+func (*CloudProject) Descriptor() ([]byte, []int) {
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{130}
+}
+
+func (x *CloudProject) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *CloudProject) GetApiToken() string {
+	if x != nil {
+		return x.ApiToken
+	}
+	return ""
+}
+
+// CloudServerSpec is the reviewed specification of a provider-created server.
+type CloudServerSpec struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Provider           string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Location           string                 `protobuf:"bytes,2,opt,name=location,proto3" json:"location,omitempty"`
+	ServerType         string                 `protobuf:"bytes,3,opt,name=server_type,json=serverType,proto3" json:"server_type,omitempty"`
+	Image              string                 `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`
+	SshKey             string                 `protobuf:"bytes,5,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
+	Labels             map[string]string      `protobuf:"bytes,6,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Cost               string                 `protobuf:"bytes,7,opt,name=cost,proto3" json:"cost,omitempty"`
+	ConnectionRevision int32                  `protobuf:"varint,8,opt,name=connection_revision,json=connectionRevision,proto3" json:"connection_revision,omitempty"`
+	SshPublicKey       string                 `protobuf:"bytes,9,opt,name=ssh_public_key,json=sshPublicKey,proto3" json:"ssh_public_key,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *CloudServerSpec) Reset() {
+	*x = CloudServerSpec{}
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[131]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloudServerSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloudServerSpec) ProtoMessage() {}
+
+func (x *CloudServerSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[131]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloudServerSpec.ProtoReflect.Descriptor instead.
+func (*CloudServerSpec) Descriptor() ([]byte, []int) {
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{131}
+}
+
+func (x *CloudServerSpec) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *CloudServerSpec) GetLocation() string {
+	if x != nil {
+		return x.Location
+	}
+	return ""
+}
+
+func (x *CloudServerSpec) GetServerType() string {
+	if x != nil {
+		return x.ServerType
+	}
+	return ""
+}
+
+func (x *CloudServerSpec) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *CloudServerSpec) GetSshKey() string {
+	if x != nil {
+		return x.SshKey
+	}
+	return ""
+}
+
+func (x *CloudServerSpec) GetLabels() map[string]string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
+func (x *CloudServerSpec) GetCost() string {
+	if x != nil {
+		return x.Cost
+	}
+	return ""
+}
+
+func (x *CloudServerSpec) GetConnectionRevision() int32 {
+	if x != nil {
+		return x.ConnectionRevision
+	}
+	return 0
+}
+
+func (x *CloudServerSpec) GetSshPublicKey() string {
+	if x != nil {
+		return x.SshPublicKey
+	}
+	return ""
+}
+
+// FleetEntry is the public entry for an existing fleet domain.
+type FleetEntry struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Provider           string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Location           string                 `protobuf:"bytes,2,opt,name=location,proto3" json:"location,omitempty"`
+	Pool               string                 `protobuf:"bytes,3,opt,name=pool,proto3" json:"pool,omitempty"`
+	LoadBalancerType   string                 `protobuf:"bytes,4,opt,name=load_balancer_type,json=loadBalancerType,proto3" json:"load_balancer_type,omitempty"`
+	FloatingIp         bool                   `protobuf:"varint,5,opt,name=floating_ip,json=floatingIp,proto3" json:"floating_ip,omitempty"`
+	Cost               string                 `protobuf:"bytes,6,opt,name=cost,proto3" json:"cost,omitempty"`
+	ConnectionRevision int32                  `protobuf:"varint,7,opt,name=connection_revision,json=connectionRevision,proto3" json:"connection_revision,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *FleetEntry) Reset() {
+	*x = FleetEntry{}
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[132]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FleetEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FleetEntry) ProtoMessage() {}
+
+func (x *FleetEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[132]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FleetEntry.ProtoReflect.Descriptor instead.
+func (*FleetEntry) Descriptor() ([]byte, []int) {
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{132}
+}
+
+func (x *FleetEntry) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *FleetEntry) GetLocation() string {
+	if x != nil {
+		return x.Location
+	}
+	return ""
+}
+
+func (x *FleetEntry) GetPool() string {
+	if x != nil {
+		return x.Pool
+	}
+	return ""
+}
+
+func (x *FleetEntry) GetLoadBalancerType() string {
+	if x != nil {
+		return x.LoadBalancerType
+	}
+	return ""
+}
+
+func (x *FleetEntry) GetFloatingIp() bool {
+	if x != nil {
+		return x.FloatingIp
+	}
+	return false
+}
+
+func (x *FleetEntry) GetCost() string {
+	if x != nil {
+		return x.Cost
+	}
+	return ""
+}
+
+func (x *FleetEntry) GetConnectionRevision() int32 {
+	if x != nil {
+		return x.ConnectionRevision
+	}
+	return 0
+}
+
 var file_dockwell_resource_v1alpha1_specs_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.FieldOptions)(nil),
@@ -16300,7 +16555,34 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
 	"\x04user\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.DatabaseUserH\x00R\x04user\x12I\n" +
 	"\bdatabase\x18\x03 \x01(\v2+.dockwell.resource.v1alpha1.LogicalDatabaseH\x00R\bdatabaseB\x06\n" +
-	"\x04kind*\x90\x01\n" +
+	"\x04kind\"M\n" +
+	"\fCloudProject\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12!\n" +
+	"\tapi_token\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\bapiToken\"\x90\x03\n" +
+	"\x0fCloudServerSpec\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1a\n" +
+	"\blocation\x18\x02 \x01(\tR\blocation\x12\x1f\n" +
+	"\vserver_type\x18\x03 \x01(\tR\n" +
+	"serverType\x12\x14\n" +
+	"\x05image\x18\x04 \x01(\tR\x05image\x12\x17\n" +
+	"\assh_key\x18\x05 \x01(\tR\x06sshKey\x12O\n" +
+	"\x06labels\x18\x06 \x03(\v27.dockwell.resource.v1alpha1.CloudServerSpec.LabelsEntryR\x06labels\x12\x12\n" +
+	"\x04cost\x18\a \x01(\tR\x04cost\x12/\n" +
+	"\x13connection_revision\x18\b \x01(\x05R\x12connectionRevision\x12$\n" +
+	"\x0essh_public_key\x18\t \x01(\tR\fsshPublicKey\x1a9\n" +
+	"\vLabelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xec\x01\n" +
+	"\n" +
+	"FleetEntry\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1a\n" +
+	"\blocation\x18\x02 \x01(\tR\blocation\x12\x12\n" +
+	"\x04pool\x18\x03 \x01(\tR\x04pool\x12,\n" +
+	"\x12load_balancer_type\x18\x04 \x01(\tR\x10loadBalancerType\x12\x1f\n" +
+	"\vfloating_ip\x18\x05 \x01(\bR\n" +
+	"floatingIp\x12\x12\n" +
+	"\x04cost\x18\x06 \x01(\tR\x04cost\x12/\n" +
+	"\x13connection_revision\x18\a \x01(\x05R\x12connectionRevision*\x90\x01\n" +
 	"\x0fDesiredRunState\x12!\n" +
 	"\x1dDESIRED_RUN_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19DESIRED_RUN_STATE_RUNNING\x10\x01\x12\x1d\n" +
@@ -16465,7 +16747,7 @@ func file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_resource_v1alpha1_specs_proto_enumTypes = make([]protoimpl.EnumInfo, 29)
-var file_dockwell_resource_v1alpha1_specs_proto_msgTypes = make([]protoimpl.MessageInfo, 156)
+var file_dockwell_resource_v1alpha1_specs_proto_msgTypes = make([]protoimpl.MessageInfo, 160)
 var file_dockwell_resource_v1alpha1_specs_proto_goTypes = []any{
 	(DesiredRunState)(0),              // 0: dockwell.resource.v1alpha1.DesiredRunState
 	(RolloutOrder)(0),                 // 1: dockwell.resource.v1alpha1.RolloutOrder
@@ -16626,39 +16908,43 @@ var file_dockwell_resource_v1alpha1_specs_proto_goTypes = []any{
 	(*FleetMeshRetired)(nil),          // 156: dockwell.resource.v1alpha1.FleetMeshRetired
 	(*PostgresReplica)(nil),           // 157: dockwell.resource.v1alpha1.PostgresReplica
 	(*PostgresReplicaAccount)(nil),    // 158: dockwell.resource.v1alpha1.PostgresReplicaAccount
-	nil,                               // 159: dockwell.resource.v1alpha1.Container.EnvEntry
-	nil,                               // 160: dockwell.resource.v1alpha1.Container.LabelsEntry
-	nil,                               // 161: dockwell.resource.v1alpha1.Container.SysctlsEntry
-	nil,                               // 162: dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
-	nil,                               // 163: dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
-	nil,                               // 164: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
-	nil,                               // 165: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
-	nil,                               // 166: dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
-	nil,                               // 167: dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
-	nil,                               // 168: dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
-	nil,                               // 169: dockwell.resource.v1alpha1.Service.VariablesEntry
-	nil,                               // 170: dockwell.resource.v1alpha1.Service.SecretsEntry
-	nil,                               // 171: dockwell.resource.v1alpha1.Service.RevisionsEntry
-	nil,                               // 172: dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
-	nil,                               // 173: dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
-	nil,                               // 174: dockwell.resource.v1alpha1.Runtime.WroteEntry
-	nil,                               // 175: dockwell.resource.v1alpha1.Variable.RevisionsEntry
-	nil,                               // 176: dockwell.resource.v1alpha1.Secret.RevisionsEntry
-	nil,                               // 177: dockwell.resource.v1alpha1.Volume.OptionsEntry
-	nil,                               // 178: dockwell.resource.v1alpha1.Volume.LabelsEntry
-	nil,                               // 179: dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
-	nil,                               // 180: dockwell.resource.v1alpha1.Network.OptionsEntry
-	nil,                               // 181: dockwell.resource.v1alpha1.Network.LabelsEntry
-	nil,                               // 182: dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
-	nil,                               // 183: dockwell.resource.v1alpha1.ServerHost.LabelsEntry
-	nil,                               // 184: dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
-	(*descriptorpb.FieldOptions)(nil), // 185: google.protobuf.FieldOptions
+	(*CloudProject)(nil),              // 159: dockwell.resource.v1alpha1.CloudProject
+	(*CloudServerSpec)(nil),           // 160: dockwell.resource.v1alpha1.CloudServerSpec
+	(*FleetEntry)(nil),                // 161: dockwell.resource.v1alpha1.FleetEntry
+	nil,                               // 162: dockwell.resource.v1alpha1.Container.EnvEntry
+	nil,                               // 163: dockwell.resource.v1alpha1.Container.LabelsEntry
+	nil,                               // 164: dockwell.resource.v1alpha1.Container.SysctlsEntry
+	nil,                               // 165: dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
+	nil,                               // 166: dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
+	nil,                               // 167: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
+	nil,                               // 168: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
+	nil,                               // 169: dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
+	nil,                               // 170: dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
+	nil,                               // 171: dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
+	nil,                               // 172: dockwell.resource.v1alpha1.Service.VariablesEntry
+	nil,                               // 173: dockwell.resource.v1alpha1.Service.SecretsEntry
+	nil,                               // 174: dockwell.resource.v1alpha1.Service.RevisionsEntry
+	nil,                               // 175: dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
+	nil,                               // 176: dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
+	nil,                               // 177: dockwell.resource.v1alpha1.Runtime.WroteEntry
+	nil,                               // 178: dockwell.resource.v1alpha1.Variable.RevisionsEntry
+	nil,                               // 179: dockwell.resource.v1alpha1.Secret.RevisionsEntry
+	nil,                               // 180: dockwell.resource.v1alpha1.Volume.OptionsEntry
+	nil,                               // 181: dockwell.resource.v1alpha1.Volume.LabelsEntry
+	nil,                               // 182: dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
+	nil,                               // 183: dockwell.resource.v1alpha1.Network.OptionsEntry
+	nil,                               // 184: dockwell.resource.v1alpha1.Network.LabelsEntry
+	nil,                               // 185: dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
+	nil,                               // 186: dockwell.resource.v1alpha1.ServerHost.LabelsEntry
+	nil,                               // 187: dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
+	nil,                               // 188: dockwell.resource.v1alpha1.CloudServerSpec.LabelsEntry
+	(*descriptorpb.FieldOptions)(nil), // 189: google.protobuf.FieldOptions
 }
 var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
-	159, // 0: dockwell.resource.v1alpha1.Container.env:type_name -> dockwell.resource.v1alpha1.Container.EnvEntry
+	162, // 0: dockwell.resource.v1alpha1.Container.env:type_name -> dockwell.resource.v1alpha1.Container.EnvEntry
 	42,  // 1: dockwell.resource.v1alpha1.Container.ports:type_name -> dockwell.resource.v1alpha1.PortMapping
 	3,   // 2: dockwell.resource.v1alpha1.Container.restart:type_name -> dockwell.resource.v1alpha1.RestartPolicy
-	160, // 3: dockwell.resource.v1alpha1.Container.labels:type_name -> dockwell.resource.v1alpha1.Container.LabelsEntry
+	163, // 3: dockwell.resource.v1alpha1.Container.labels:type_name -> dockwell.resource.v1alpha1.Container.LabelsEntry
 	36,  // 4: dockwell.resource.v1alpha1.Container.mounts:type_name -> dockwell.resource.v1alpha1.Mount
 	39,  // 5: dockwell.resource.v1alpha1.Container.healthcheck:type_name -> dockwell.resource.v1alpha1.Healthcheck
 	35,  // 6: dockwell.resource.v1alpha1.Container.rollout:type_name -> dockwell.resource.v1alpha1.Rollout
@@ -16667,7 +16953,7 @@ var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
 	32,  // 9: dockwell.resource.v1alpha1.Container.ulimits:type_name -> dockwell.resource.v1alpha1.Ulimit
 	30,  // 10: dockwell.resource.v1alpha1.Container.devices:type_name -> dockwell.resource.v1alpha1.Device
 	31,  // 11: dockwell.resource.v1alpha1.Container.gpus:type_name -> dockwell.resource.v1alpha1.Gpus
-	161, // 12: dockwell.resource.v1alpha1.Container.sysctls:type_name -> dockwell.resource.v1alpha1.Container.SysctlsEntry
+	164, // 12: dockwell.resource.v1alpha1.Container.sysctls:type_name -> dockwell.resource.v1alpha1.Container.SysctlsEntry
 	0,   // 13: dockwell.resource.v1alpha1.Container.desired_run_state:type_name -> dockwell.resource.v1alpha1.DesiredRunState
 	151, // 14: dockwell.resource.v1alpha1.Container.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
 	1,   // 15: dockwell.resource.v1alpha1.Rollout.order:type_name -> dockwell.resource.v1alpha1.RolloutOrder
@@ -16697,10 +16983,10 @@ var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
 	58,  // 39: dockwell.resource.v1alpha1.WebsiteRules.static_cache:type_name -> dockwell.resource.v1alpha1.WebsiteStaticCache
 	52,  // 40: dockwell.resource.v1alpha1.WebsiteBasicAuth.users:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuthUser
 	7,   // 41: dockwell.resource.v1alpha1.WebsitePathRule.kind:type_name -> dockwell.resource.v1alpha1.WebsitePathRuleKind
-	162, // 42: dockwell.resource.v1alpha1.CatalogPin.values:type_name -> dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
-	163, // 43: dockwell.resource.v1alpha1.CatalogPin.companions:type_name -> dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
-	164, // 44: dockwell.resource.v1alpha1.CatalogPin.needs:type_name -> dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
-	165, // 45: dockwell.resource.v1alpha1.CatalogPin.written:type_name -> dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
+	165, // 42: dockwell.resource.v1alpha1.CatalogPin.values:type_name -> dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
+	166, // 43: dockwell.resource.v1alpha1.CatalogPin.companions:type_name -> dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
+	167, // 44: dockwell.resource.v1alpha1.CatalogPin.needs:type_name -> dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
+	168, // 45: dockwell.resource.v1alpha1.CatalogPin.written:type_name -> dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
 	121, // 46: dockwell.resource.v1alpha1.CatalogPin.given:type_name -> dockwell.resource.v1alpha1.GivenNames
 	65,  // 47: dockwell.resource.v1alpha1.OwnerRun.steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
 	68,  // 48: dockwell.resource.v1alpha1.OwnerRun.done:type_name -> dockwell.resource.v1alpha1.OwnerCheck
@@ -16709,18 +16995,18 @@ var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
 	66,  // 51: dockwell.resource.v1alpha1.OwnerStep.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
 	67,  // 52: dockwell.resource.v1alpha1.OwnerStep.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
 	68,  // 53: dockwell.resource.v1alpha1.OwnerStep.unless:type_name -> dockwell.resource.v1alpha1.OwnerCheck
-	166, // 54: dockwell.resource.v1alpha1.OwnerCommand.capture:type_name -> dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
-	167, // 55: dockwell.resource.v1alpha1.OwnerRequest.headers:type_name -> dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
-	168, // 56: dockwell.resource.v1alpha1.OwnerRequest.capture:type_name -> dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
+	169, // 54: dockwell.resource.v1alpha1.OwnerCommand.capture:type_name -> dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
+	170, // 55: dockwell.resource.v1alpha1.OwnerRequest.headers:type_name -> dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
+	171, // 56: dockwell.resource.v1alpha1.OwnerRequest.capture:type_name -> dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
 	67,  // 57: dockwell.resource.v1alpha1.OwnerCheck.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
 	66,  // 58: dockwell.resource.v1alpha1.OwnerCheck.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
 	67,  // 59: dockwell.resource.v1alpha1.OwnerCheck.before:type_name -> dockwell.resource.v1alpha1.OwnerRequest
 	18,  // 60: dockwell.resource.v1alpha1.PinnedNeed.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
 	8,   // 61: dockwell.resource.v1alpha1.Environment.protection:type_name -> dockwell.resource.v1alpha1.Protection
 	29,  // 62: dockwell.resource.v1alpha1.Service.app:type_name -> dockwell.resource.v1alpha1.Container
-	169, // 63: dockwell.resource.v1alpha1.Service.variables:type_name -> dockwell.resource.v1alpha1.Service.VariablesEntry
-	170, // 64: dockwell.resource.v1alpha1.Service.secrets:type_name -> dockwell.resource.v1alpha1.Service.SecretsEntry
-	171, // 65: dockwell.resource.v1alpha1.Service.revisions:type_name -> dockwell.resource.v1alpha1.Service.RevisionsEntry
+	172, // 63: dockwell.resource.v1alpha1.Service.variables:type_name -> dockwell.resource.v1alpha1.Service.VariablesEntry
+	173, // 64: dockwell.resource.v1alpha1.Service.secrets:type_name -> dockwell.resource.v1alpha1.Service.SecretsEntry
+	174, // 65: dockwell.resource.v1alpha1.Service.revisions:type_name -> dockwell.resource.v1alpha1.Service.RevisionsEntry
 	74,  // 66: dockwell.resource.v1alpha1.Service.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
 	76,  // 67: dockwell.resource.v1alpha1.Service.runtime:type_name -> dockwell.resource.v1alpha1.Runtime
 	73,  // 68: dockwell.resource.v1alpha1.Service.auto_update:type_name -> dockwell.resource.v1alpha1.AutoUpdate
@@ -16728,29 +17014,29 @@ var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
 	22,  // 70: dockwell.resource.v1alpha1.AutoUpdate.level:type_name -> dockwell.resource.v1alpha1.AutoUpdate.Level
 	46,  // 71: dockwell.resource.v1alpha1.ImageBuild.build_server:type_name -> dockwell.resource.v1alpha1.BuildServer
 	75,  // 72: dockwell.resource.v1alpha1.ImageBuild.git:type_name -> dockwell.resource.v1alpha1.GitSource
-	172, // 73: dockwell.resource.v1alpha1.ImageBuild.args:type_name -> dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
-	173, // 74: dockwell.resource.v1alpha1.ImageBuild.secrets:type_name -> dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
+	175, // 73: dockwell.resource.v1alpha1.ImageBuild.args:type_name -> dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
+	176, // 74: dockwell.resource.v1alpha1.ImageBuild.secrets:type_name -> dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
 	23,  // 75: dockwell.resource.v1alpha1.ImageBuild.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
-	174, // 76: dockwell.resource.v1alpha1.Runtime.wrote:type_name -> dockwell.resource.v1alpha1.Runtime.WroteEntry
+	177, // 76: dockwell.resource.v1alpha1.Runtime.wrote:type_name -> dockwell.resource.v1alpha1.Runtime.WroteEntry
 	79,  // 77: dockwell.resource.v1alpha1.Variable.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
-	175, // 78: dockwell.resource.v1alpha1.Variable.revisions:type_name -> dockwell.resource.v1alpha1.Variable.RevisionsEntry
+	178, // 78: dockwell.resource.v1alpha1.Variable.revisions:type_name -> dockwell.resource.v1alpha1.Variable.RevisionsEntry
 	79,  // 79: dockwell.resource.v1alpha1.Secret.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
-	176, // 80: dockwell.resource.v1alpha1.Secret.revisions:type_name -> dockwell.resource.v1alpha1.Secret.RevisionsEntry
+	179, // 80: dockwell.resource.v1alpha1.Secret.revisions:type_name -> dockwell.resource.v1alpha1.Secret.RevisionsEntry
 	81,  // 81: dockwell.resource.v1alpha1.ValueFrom.template:type_name -> dockwell.resource.v1alpha1.ValueTemplate
 	83,  // 82: dockwell.resource.v1alpha1.ValueFrom.value:type_name -> dockwell.resource.v1alpha1.ValueRef
 	80,  // 83: dockwell.resource.v1alpha1.ValueFrom.connection:type_name -> dockwell.resource.v1alpha1.ConnectionRef
 	19,  // 84: dockwell.resource.v1alpha1.ConnectionRef.part:type_name -> dockwell.resource.v1alpha1.LinkPart
 	82,  // 85: dockwell.resource.v1alpha1.ValueTemplate.names:type_name -> dockwell.resource.v1alpha1.TemplateName
 	9,   // 86: dockwell.resource.v1alpha1.TemplateName.encoding:type_name -> dockwell.resource.v1alpha1.Encoding
-	177, // 87: dockwell.resource.v1alpha1.Volume.options:type_name -> dockwell.resource.v1alpha1.Volume.OptionsEntry
-	178, // 88: dockwell.resource.v1alpha1.Volume.labels:type_name -> dockwell.resource.v1alpha1.Volume.LabelsEntry
-	179, // 89: dockwell.resource.v1alpha1.DatabaseUser.revisions:type_name -> dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
+	180, // 87: dockwell.resource.v1alpha1.Volume.options:type_name -> dockwell.resource.v1alpha1.Volume.OptionsEntry
+	181, // 88: dockwell.resource.v1alpha1.Volume.labels:type_name -> dockwell.resource.v1alpha1.Volume.LabelsEntry
+	182, // 89: dockwell.resource.v1alpha1.DatabaseUser.revisions:type_name -> dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
 	86,  // 90: dockwell.resource.v1alpha1.DatabaseUser.copy_from:type_name -> dockwell.resource.v1alpha1.DatabaseCopy
 	24,  // 91: dockwell.resource.v1alpha1.BackupPolicy.every:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Every
 	25,  // 92: dockwell.resource.v1alpha1.BackupPolicy.drill:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Drill
 	90,  // 93: dockwell.resource.v1alpha1.BackupDestination.sftp:type_name -> dockwell.resource.v1alpha1.BackupDestinationSftp
-	180, // 94: dockwell.resource.v1alpha1.Network.options:type_name -> dockwell.resource.v1alpha1.Network.OptionsEntry
-	181, // 95: dockwell.resource.v1alpha1.Network.labels:type_name -> dockwell.resource.v1alpha1.Network.LabelsEntry
+	183, // 94: dockwell.resource.v1alpha1.Network.options:type_name -> dockwell.resource.v1alpha1.Network.OptionsEntry
+	184, // 95: dockwell.resource.v1alpha1.Network.labels:type_name -> dockwell.resource.v1alpha1.Network.LabelsEntry
 	94,  // 96: dockwell.resource.v1alpha1.Network.members:type_name -> dockwell.resource.v1alpha1.NetworkMember
 	92,  // 97: dockwell.resource.v1alpha1.Network.ipam:type_name -> dockwell.resource.v1alpha1.NetworkIPAM
 	93,  // 98: dockwell.resource.v1alpha1.NetworkIPAM.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
@@ -16813,7 +17099,7 @@ var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
 	116, // 155: dockwell.resource.v1alpha1.ConnectionSpec.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
 	117, // 156: dockwell.resource.v1alpha1.ConnectionCustom.fields:type_name -> dockwell.resource.v1alpha1.ConnectionCustomField
 	118, // 157: dockwell.resource.v1alpha1.ConnectionCustom.check:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
-	182, // 158: dockwell.resource.v1alpha1.ConnectionCustom.templates:type_name -> dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
+	185, // 158: dockwell.resource.v1alpha1.ConnectionCustom.templates:type_name -> dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
 	13,  // 159: dockwell.resource.v1alpha1.ConnectionCustomField.type:type_name -> dockwell.resource.v1alpha1.ConnectionCustomType
 	119, // 160: dockwell.resource.v1alpha1.ConnectionCustomCheck.tcp:type_name -> dockwell.resource.v1alpha1.ConnectionCustomTCP
 	15,  // 161: dockwell.resource.v1alpha1.ConnectionSmtp.security:type_name -> dockwell.resource.v1alpha1.SmtpSecurity
@@ -16831,7 +17117,7 @@ var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
 	140, // 173: dockwell.resource.v1alpha1.AlertChannel.discord:type_name -> dockwell.resource.v1alpha1.AlertDiscord
 	141, // 174: dockwell.resource.v1alpha1.AlertChannel.telegram:type_name -> dockwell.resource.v1alpha1.AlertTelegram
 	28,  // 175: dockwell.resource.v1alpha1.AlertEmail.security:type_name -> dockwell.resource.v1alpha1.AlertEmail.Security
-	183, // 176: dockwell.resource.v1alpha1.ServerHost.labels:type_name -> dockwell.resource.v1alpha1.ServerHost.LabelsEntry
+	186, // 176: dockwell.resource.v1alpha1.ServerHost.labels:type_name -> dockwell.resource.v1alpha1.ServerHost.LabelsEntry
 	18,  // 177: dockwell.resource.v1alpha1.Link.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
 	144, // 178: dockwell.resource.v1alpha1.Link.accepts:type_name -> dockwell.resource.v1alpha1.LinkAccept
 	145, // 179: dockwell.resource.v1alpha1.Link.sets:type_name -> dockwell.resource.v1alpha1.LinkSet
@@ -16847,21 +17133,22 @@ var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
 	148, // 189: dockwell.resource.v1alpha1.ContainerLogging.limits:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
 	154, // 190: dockwell.resource.v1alpha1.FleetMesh.members:type_name -> dockwell.resource.v1alpha1.FleetMeshMember
 	155, // 191: dockwell.resource.v1alpha1.FleetMesh.links:type_name -> dockwell.resource.v1alpha1.FleetMeshLink
-	184, // 192: dockwell.resource.v1alpha1.FleetMesh.endpoint_overrides:type_name -> dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
+	187, // 192: dockwell.resource.v1alpha1.FleetMesh.endpoint_overrides:type_name -> dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
 	156, // 193: dockwell.resource.v1alpha1.FleetMesh.retired:type_name -> dockwell.resource.v1alpha1.FleetMeshRetired
 	158, // 194: dockwell.resource.v1alpha1.PostgresReplica.accounts:type_name -> dockwell.resource.v1alpha1.PostgresReplicaAccount
 	21,  // 195: dockwell.resource.v1alpha1.PostgresReplica.engine:type_name -> dockwell.resource.v1alpha1.ReplicaEngine
 	85,  // 196: dockwell.resource.v1alpha1.PostgresReplicaAccount.user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
 	87,  // 197: dockwell.resource.v1alpha1.PostgresReplicaAccount.database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
-	69,  // 198: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry.value:type_name -> dockwell.resource.v1alpha1.PinnedNeed
-	81,  // 199: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry.value:type_name -> dockwell.resource.v1alpha1.ValueTemplate
-	185, // 200: dockwell.resource.v1alpha1.sensitive:extendee -> google.protobuf.FieldOptions
-	185, // 201: dockwell.resource.v1alpha1.no_flag:extendee -> google.protobuf.FieldOptions
-	202, // [202:202] is the sub-list for method output_type
-	202, // [202:202] is the sub-list for method input_type
-	202, // [202:202] is the sub-list for extension type_name
-	200, // [200:202] is the sub-list for extension extendee
-	0,   // [0:200] is the sub-list for field type_name
+	188, // 198: dockwell.resource.v1alpha1.CloudServerSpec.labels:type_name -> dockwell.resource.v1alpha1.CloudServerSpec.LabelsEntry
+	69,  // 199: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry.value:type_name -> dockwell.resource.v1alpha1.PinnedNeed
+	81,  // 200: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry.value:type_name -> dockwell.resource.v1alpha1.ValueTemplate
+	189, // 201: dockwell.resource.v1alpha1.sensitive:extendee -> google.protobuf.FieldOptions
+	189, // 202: dockwell.resource.v1alpha1.no_flag:extendee -> google.protobuf.FieldOptions
+	203, // [203:203] is the sub-list for method output_type
+	203, // [203:203] is the sub-list for method input_type
+	203, // [203:203] is the sub-list for extension type_name
+	201, // [201:203] is the sub-list for extension extendee
+	0,   // [0:201] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_resource_v1alpha1_specs_proto_init() }
@@ -16969,7 +17256,7 @@ func file_dockwell_resource_v1alpha1_specs_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_resource_v1alpha1_specs_proto_rawDesc), len(file_dockwell_resource_v1alpha1_specs_proto_rawDesc)),
 			NumEnums:      29,
-			NumMessages:   156,
+			NumMessages:   160,
 			NumExtensions: 2,
 			NumServices:   0,
 		},

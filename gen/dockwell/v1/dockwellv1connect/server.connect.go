@@ -35,6 +35,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// ServerServiceListHetznerOptionsProcedure is the fully-qualified name of the ServerService's
+	// ListHetznerOptions RPC.
+	ServerServiceListHetznerOptionsProcedure = "/dockwell.v1.ServerService/ListHetznerOptions"
 	// ServerServiceGetHostToolboxProcedure is the fully-qualified name of the ServerService's
 	// GetHostToolbox RPC.
 	ServerServiceGetHostToolboxProcedure = "/dockwell.v1.ServerService/GetHostToolbox"
@@ -89,6 +92,8 @@ const (
 
 // ServerServiceClient is a client for the dockwell.v1.ServerService service.
 type ServerServiceClient interface {
+	// ListHetznerOptions shows connection status and, on request, live project choices.
+	ListHetznerOptions(context.Context, *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error)
 	// GetHostToolbox reads the host settings on one server.
 	GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error)
 	// GetServerMesh reads the fleet's private network and recent peer health.
@@ -198,6 +203,13 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 	baseURL = strings.TrimRight(baseURL, "/")
 	serverServiceMethods := v1.File_dockwell_v1_server_proto.Services().ByName("ServerService").Methods()
 	return &serverServiceClient{
+		listHetznerOptions: connect.NewClient[v1.ListHetznerOptionsRequest, v1.ListHetznerOptionsResponse](
+			httpClient,
+			baseURL+ServerServiceListHetznerOptionsProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("ListHetznerOptions")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		getHostToolbox: connect.NewClient[v1.GetHostToolboxRequest, v1.GetHostToolboxResponse](
 			httpClient,
 			baseURL+ServerServiceGetHostToolboxProcedure,
@@ -316,6 +328,7 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // serverServiceClient implements ServerServiceClient.
 type serverServiceClient struct {
+	listHetznerOptions     *connect.Client[v1.ListHetznerOptionsRequest, v1.ListHetznerOptionsResponse]
 	getHostToolbox         *connect.Client[v1.GetHostToolboxRequest, v1.GetHostToolboxResponse]
 	getServerMesh          *connect.Client[v1.GetServerMeshRequest, v1.GetServerMeshResponse]
 	listServers            *connect.Client[v1.ListServersRequest, v1.ListServersResponse]
@@ -333,6 +346,11 @@ type serverServiceClient struct {
 	watchSystemLog         *connect.Client[v1.WatchSystemLogRequest, v1.WatchSystemLogResponse]
 	getServerHistory       *connect.Client[v1.GetServerHistoryRequest, v1.GetServerHistoryResponse]
 	getContainerHistory    *connect.Client[v1.GetContainerHistoryRequest, v1.GetContainerHistoryResponse]
+}
+
+// ListHetznerOptions calls dockwell.v1.ServerService.ListHetznerOptions.
+func (c *serverServiceClient) ListHetznerOptions(ctx context.Context, req *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error) {
+	return c.listHetznerOptions.CallUnary(ctx, req)
 }
 
 // GetHostToolbox calls dockwell.v1.ServerService.GetHostToolbox.
@@ -422,6 +440,8 @@ func (c *serverServiceClient) GetContainerHistory(ctx context.Context, req *conn
 
 // ServerServiceHandler is an implementation of the dockwell.v1.ServerService service.
 type ServerServiceHandler interface {
+	// ListHetznerOptions shows connection status and, on request, live project choices.
+	ListHetznerOptions(context.Context, *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error)
 	// GetHostToolbox reads the host settings on one server.
 	GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error)
 	// GetServerMesh reads the fleet's private network and recent peer health.
@@ -527,6 +547,13 @@ type ServerServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	serverServiceMethods := v1.File_dockwell_v1_server_proto.Services().ByName("ServerService").Methods()
+	serverServiceListHetznerOptionsHandler := connect.NewUnaryHandler(
+		ServerServiceListHetznerOptionsProcedure,
+		svc.ListHetznerOptions,
+		connect.WithSchema(serverServiceMethods.ByName("ListHetznerOptions")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	serverServiceGetHostToolboxHandler := connect.NewUnaryHandler(
 		ServerServiceGetHostToolboxProcedure,
 		svc.GetHostToolbox,
@@ -642,6 +669,8 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 	)
 	return "/dockwell.v1.ServerService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case ServerServiceListHetznerOptionsProcedure:
+			serverServiceListHetznerOptionsHandler.ServeHTTP(w, r)
 		case ServerServiceGetHostToolboxProcedure:
 			serverServiceGetHostToolboxHandler.ServeHTTP(w, r)
 		case ServerServiceGetServerMeshProcedure:
@@ -684,6 +713,10 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 
 // UnimplementedServerServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedServerServiceHandler struct{}
+
+func (UnimplementedServerServiceHandler) ListHetznerOptions(context.Context, *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.ListHetznerOptions is not implemented"))
+}
 
 func (UnimplementedServerServiceHandler) GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.GetHostToolbox is not implemented"))

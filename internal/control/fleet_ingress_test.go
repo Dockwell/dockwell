@@ -17,6 +17,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -177,6 +178,64 @@ func TestAFleetRouteKeepsARecordOfEachServer(t *testing.T) {
 		}
 		if got := s.cf.Records("example.com"); !slices.ContainsFunc(got, func(r cftest.Record) bool { return r.Content == "198.51.100.8" }) {
 			t.Errorf("hz-2's record isn't back: %+v", got)
+		}
+
+		// Add the fleet's published direct IPv6 record before switching IPv4.
+		v6 := hz2
+		v6.Type, v6.Content = "AAAA", "2001:db8::8"
+		v6.ID = s.cf.Put(v6.Zone, cftest.Record{Type: v6.Type, Name: v6.Name, Content: v6.Content, TTL: v6.TTL, Comment: v6.Comment})
+		if err := s.f.store.Update(t.Context(), func(tx *store.Tx) error { return tx.PutCloudflareRecord(t.Context(), v6) }); err != nil {
+			t.Fatal(err)
+		}
+		keeper.Addresses = func() map[string][]netip.Addr {
+			return map[string][]netip.Addr{s.server: {addresses[s.server]}, second: {addresses[second], netip.MustParseAddr(v6.Content)}}
+		}
+		// Provider entry holds the direct records and restores them before it
+		// removes its own record. This uses the same fake Cloudflare as the keeper.
+		const domain = "app.example.com"
+		if err := pub.EntryDNSCheck(t.Context(), domain); err != nil {
+			t.Fatal(err)
+		}
+		edge := store.CloudAsset{Name: domain, Marker: "dw-example", IPv4: "198.51.100.9"}
+		if err := pub.EntryDNS(t.Context(), edge, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.cf.Records("example.com"); len(got) != 2 || got[0].Content != edge.IPv4 || got[0].TTL != 60 || got[0].Proxied || got[1].Content != v6.Content {
+			t.Fatalf("DNS did not move to the provider entry: %+v", got)
+		}
+		edge.ResourceID, edge.Kind, edge.State = "entry-test", string(cloud.EntryKind), "ready"
+		if err := s.f.store.Update(t.Context(), func(tx *store.Tx) error { return tx.PutCloudAsset(t.Context(), edge) }); err != nil {
+			t.Fatal(err)
+		}
+		keeper.External = func(ctx context.Context, domain string) (bool, bool, error) {
+			return cloudOwnsDNS(ctx, s.f.store, domain)
+		}
+		look(2)
+		if got := s.cf.Records("example.com"); len(got) != 2 || got[0].Content != edge.IPv4 || got[1].Content != v6.Content {
+			t.Fatalf("the record keeper disturbed IPv4 entry or direct IPv6 DNS: %+v", got)
+		}
+		if err := pub.EntryDNS(t.Context(), edge, false, func(server string) bool { return server == s.server }); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.cf.Records("example.com"); len(got) != 2 || got[0].Content != "198.51.100.7" || got[1].Content != v6.Content {
+			t.Fatalf("direct DNS did not return to healthy ingress: %+v", got)
+		}
+		if err := pub.EntryDNS(t.Context(), edge, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		available, err := pub.FallbackEntryDNS(t.Context(), edge, publish.EntryFallback{Exclude: s.server}, func(store.CloudflareRecord) bool { return true })
+		if err != nil || !available {
+			t.Fatalf("another ingress could not receive direct DNS: %t, %v", available, err)
+		}
+		if got := s.cf.Records("example.com"); len(got) != 2 || got[0].Content != "198.51.100.8" || got[1].Content != v6.Content {
+			t.Fatalf("fallback restored the leaving server or left the entry: %+v", got)
+		}
+		if err := pub.EntryDNS(t.Context(), edge, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		available, err = pub.FallbackEntryDNS(t.Context(), edge, publish.EntryFallback{Exclude: s.server, Emergency: true}, func(store.CloudflareRecord) bool { return false })
+		if err != nil || available || len(s.cf.Records("example.com")) != 0 {
+			t.Fatalf("emergency withdrawal retained entry DNS: %t, %v, %v", available, err, s.cf.Records("example.com"))
 		}
 	})
 }

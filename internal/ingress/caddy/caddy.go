@@ -2232,6 +2232,12 @@ func (c *Caddy) whyDown(ctx context.Context) error {
 // change made between the two isn't lost; it tries again if there was one.
 // Routes that aren't Dockwell's stay, so a hand-added one isn't lost either.
 func (c *Caddy) mutate(ctx context.Context, edit func([]json.RawMessage) ([]json.RawMessage, error)) error {
+	return c.mutateServers(ctx, func(servers map[string]json.RawMessage, generation string) error {
+		return c.editServers(servers, edit, generation)
+	})
+}
+
+func (c *Caddy) mutateServers(ctx context.Context, edit func(map[string]json.RawMessage, string) error) error {
 	for try := 0; ; try++ {
 		servers, etag, up, err := c.readServers(ctx)
 		if err != nil {
@@ -2251,7 +2257,7 @@ func (c *Caddy) mutate(ctx context.Context, edit func([]json.RawMessage) ([]json
 		if err != nil {
 			return err
 		}
-		if err := c.editServers(servers, edit, generation); err != nil {
+		if err := edit(servers, generation); err != nil {
 			c.forgetGeneration(generation)
 			return err
 		}
@@ -2447,6 +2453,16 @@ func (c *Caddy) editServers(servers map[string]json.RawMessage, edit func([]json
 		return err
 	}
 	servers[httpServerName], err = json.Marshal(plainServer)
+	if err != nil {
+		return err
+	}
+	prefixes, err := proxyPrefixes(tlsServer)
+	if err != nil {
+		return err
+	}
+	if len(prefixes) > 0 {
+		servers[httpServerName], err = proxyListener(servers[httpServerName], prefixes, false)
+	}
 	return err
 }
 

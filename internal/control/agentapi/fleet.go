@@ -4,6 +4,7 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -48,4 +49,18 @@ func (s *Session) FleetStatus(ctx context.Context) (*agentv1.FleetStatusResult, 
 		return nil, fmt.Errorf("%s's agent said nothing of its fleet routes: %w", s.name, ErrOlderAgent)
 	}
 	return r.GetFleetStatus(), nil
+}
+
+// ConfigureCloudEntry changes the listener or the floating address for one entry.
+func (s *Session) ConfigureCloudEntry(ctx context.Context, id string, sources []string, floating string) error {
+	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_ConfigureCloudEntry{
+		ConfigureCloudEntry: &agentv1.ConfigureCloudEntryCall{Id: id, ProxySources: sources, FloatingIpv4: floating},
+	}}, fleetTimeout, nil)
+	if err != nil {
+		return err
+	}
+	if r.GetConfigureCloudEntry() == nil {
+		return errors.New("update the agent before using it as a cloud entry target")
+	}
+	return nil
 }
