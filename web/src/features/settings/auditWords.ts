@@ -39,6 +39,10 @@ export function useAuditWords(): (event: AuditEvent) => Said {
           return { title: t`Enrolled a Hetzner server` };
         case "cloud_server.delete":
           return { title: t`Deleted a Hetzner server` };
+        case "fleet.replica_replaced":
+          return { title: t`Replaced a lost replica` };
+        case "fleet.replacement_blocked":
+          return { title: t`Could not replace a lost replica`, tone: "warning" };
         case "database_replica.plan":
           return { title: t`Planned a PostgreSQL replica change` };
         case "change.planned":

@@ -45,10 +45,13 @@ type Rollout struct {
 // takes out of the fleet (ADR 0090), and the rollout a change was proposed with
 // or the waves it was planned in (ADR 0094).
 type planWith struct {
-	resumed *Plan
-	removal *Removal
-	rollout *Rollout
-	waves   *Waves
+	resumed     *Plan
+	loss        *LossMove
+	fleetMove   *FleetMove
+	moveCleanup bool
+	removal     *Removal
+	rollout     *Rollout
+	waves       *Waves
 	// rollsBackTo is the historical revision selected through RollBackTo.
 	rollsBackTo int
 	// empties is the app the change starts on an empty database of another engine

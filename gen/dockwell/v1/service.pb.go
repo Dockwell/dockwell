@@ -2406,6 +2406,128 @@ func (x *ScaleServiceResponse) GetChange() *Change {
 	return nil
 }
 
+// RelocateServiceRequest identifies the destination or the applied move to reverse.
+type RelocateServiceRequest struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	TargetServerId   string                 `protobuf:"bytes,2,opt,name=target_server_id,json=targetServerId,proto3" json:"target_server_id,omitempty"`
+	MoveBackChangeId string                 `protobuf:"bytes,3,opt,name=move_back_change_id,json=moveBackChangeId,proto3" json:"move_back_change_id,omitempty"`
+	Project          string                 `protobuf:"bytes,4,opt,name=project,proto3" json:"project,omitempty"`
+	Environment      string                 `protobuf:"bytes,5,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *RelocateServiceRequest) Reset() {
+	*x = RelocateServiceRequest{}
+	mi := &file_dockwell_v1_service_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelocateServiceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelocateServiceRequest) ProtoMessage() {}
+
+func (x *RelocateServiceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_service_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelocateServiceRequest.ProtoReflect.Descriptor instead.
+func (*RelocateServiceRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *RelocateServiceRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RelocateServiceRequest) GetTargetServerId() string {
+	if x != nil {
+		return x.TargetServerId
+	}
+	return ""
+}
+
+func (x *RelocateServiceRequest) GetMoveBackChangeId() string {
+	if x != nil {
+		return x.MoveBackChangeId
+	}
+	return ""
+}
+
+func (x *RelocateServiceRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *RelocateServiceRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// RelocateServiceResponse carries the plan for review.
+type RelocateServiceResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelocateServiceResponse) Reset() {
+	*x = RelocateServiceResponse{}
+	mi := &file_dockwell_v1_service_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelocateServiceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelocateServiceResponse) ProtoMessage() {}
+
+func (x *RelocateServiceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_service_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelocateServiceResponse.ProtoReflect.Descriptor instead.
+func (*RelocateServiceResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *RelocateServiceResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
 // GetServicePlacementRequest names a service, and the count and selector to try.
 type GetServicePlacementRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2425,7 +2547,7 @@ type GetServicePlacementRequest struct {
 
 func (x *GetServicePlacementRequest) Reset() {
 	*x = GetServicePlacementRequest{}
-	mi := &file_dockwell_v1_service_proto_msgTypes[27]
+	mi := &file_dockwell_v1_service_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2437,7 +2559,7 @@ func (x *GetServicePlacementRequest) String() string {
 func (*GetServicePlacementRequest) ProtoMessage() {}
 
 func (x *GetServicePlacementRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_service_proto_msgTypes[27]
+	mi := &file_dockwell_v1_service_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2450,7 +2572,7 @@ func (x *GetServicePlacementRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServicePlacementRequest.ProtoReflect.Descriptor instead.
 func (*GetServicePlacementRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{27}
+	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GetServicePlacementRequest) GetId() string {
@@ -2509,14 +2631,23 @@ type GetServicePlacementResponse struct {
 	Refusal string `protobuf:"bytes,7,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	// How many replicas the servers under the selector asked can hold: those that
 	// may take one, and those that keep the one they run, such as a cordoned one.
-	Eligible      int32 `protobuf:"varint,8,opt,name=eligible,proto3" json:"eligible,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Eligible int32 `protobuf:"varint,8,opt,name=eligible,proto3" json:"eligible,omitempty"`
+	// Whether this service has a supported layout for moving managed volumes.
+	CanMoveData bool `protobuf:"varint,600,opt,name=can_move_data,json=canMoveData,proto3" json:"can_move_data,omitempty"`
+	// The most recent move, while its retained source volumes are available.
+	MoveBackChangeId string                 `protobuf:"bytes,601,opt,name=move_back_change_id,json=moveBackChangeId,proto3" json:"move_back_change_id,omitempty"`
+	MoveBackUntil    *timestamppb.Timestamp `protobuf:"bytes,602,opt,name=move_back_until,json=moveBackUntil,proto3" json:"move_back_until,omitempty"`
+	// Whether a stateless service with automatic placement can set a loss policy.
+	CanReschedule bool `protobuf:"varint,603,opt,name=can_reschedule,json=canReschedule,proto3" json:"can_reschedule,omitempty"`
+	// Source and destination names when a reviewed rebalance can move a replica.
+	RebalanceServers []string `protobuf:"bytes,604,rep,name=rebalance_servers,json=rebalanceServers,proto3" json:"rebalance_servers,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetServicePlacementResponse) Reset() {
 	*x = GetServicePlacementResponse{}
-	mi := &file_dockwell_v1_service_proto_msgTypes[28]
+	mi := &file_dockwell_v1_service_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2528,7 +2659,7 @@ func (x *GetServicePlacementResponse) String() string {
 func (*GetServicePlacementResponse) ProtoMessage() {}
 
 func (x *GetServicePlacementResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_service_proto_msgTypes[28]
+	mi := &file_dockwell_v1_service_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2541,7 +2672,7 @@ func (x *GetServicePlacementResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServicePlacementResponse.ProtoReflect.Descriptor instead.
 func (*GetServicePlacementResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *GetServicePlacementResponse) GetServiceId() string {
@@ -2600,6 +2731,41 @@ func (x *GetServicePlacementResponse) GetEligible() int32 {
 	return 0
 }
 
+func (x *GetServicePlacementResponse) GetCanMoveData() bool {
+	if x != nil {
+		return x.CanMoveData
+	}
+	return false
+}
+
+func (x *GetServicePlacementResponse) GetMoveBackChangeId() string {
+	if x != nil {
+		return x.MoveBackChangeId
+	}
+	return ""
+}
+
+func (x *GetServicePlacementResponse) GetMoveBackUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.MoveBackUntil
+	}
+	return nil
+}
+
+func (x *GetServicePlacementResponse) GetCanReschedule() bool {
+	if x != nil {
+		return x.CanReschedule
+	}
+	return false
+}
+
+func (x *GetServicePlacementResponse) GetRebalanceServers() []string {
+	if x != nil {
+		return x.RebalanceServers
+	}
+	return nil
+}
+
 // PlacementServer is one server, as the scheduler reads it for a service.
 type PlacementServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2623,7 +2789,7 @@ type PlacementServer struct {
 
 func (x *PlacementServer) Reset() {
 	*x = PlacementServer{}
-	mi := &file_dockwell_v1_service_proto_msgTypes[29]
+	mi := &file_dockwell_v1_service_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2635,7 +2801,7 @@ func (x *PlacementServer) String() string {
 func (*PlacementServer) ProtoMessage() {}
 
 func (x *PlacementServer) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_service_proto_msgTypes[29]
+	mi := &file_dockwell_v1_service_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2648,7 +2814,7 @@ func (x *PlacementServer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlacementServer.ProtoReflect.Descriptor instead.
 func (*PlacementServer) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_v1_service_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *PlacementServer) GetServerId() string {
@@ -2876,13 +3042,21 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\aproject\x18\x06 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\a \x01(\tR\venvironment\"C\n" +
 	"\x14ScaleServiceResponse\x12+\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xbd\x01\n" +
+	"\x16RelocateServiceRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12(\n" +
+	"\x10target_server_id\x18\x02 \x01(\tR\x0etargetServerId\x12-\n" +
+	"\x13move_back_change_id\x18\x03 \x01(\tR\x10moveBackChangeId\x12\x18\n" +
+	"\aproject\x18\x04 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x05 \x01(\tR\venvironment\"F\n" +
+	"\x17RelocateServiceResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xa0\x01\n" +
 	"\x1aGetServicePlacementRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x1a\n" +
 	"\breplicas\x18\x04 \x01(\x05R\breplicas\x12\x1a\n" +
-	"\bselector\x18\x05 \x01(\tR\bselector\"\xc0\x02\n" +
+	"\bselector\x18\x05 \x01(\tR\bselector\"\xb0\x04\n" +
 	"\x1bGetServicePlacementResponse\x12\x1d\n" +
 	"\n" +
 	"service_id\x18\x01 \x01(\tR\tserviceId\x12\x12\n" +
@@ -2892,7 +3066,12 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\x0epinned_because\x18\x05 \x01(\tR\rpinnedBecause\x12\x14\n" +
 	"\x05pools\x18\x06 \x03(\tR\x05pools\x12\x18\n" +
 	"\arefusal\x18\a \x01(\tR\arefusal\x12\x1a\n" +
-	"\beligible\x18\b \x01(\x05R\beligible\"\xd1\x01\n" +
+	"\beligible\x18\b \x01(\x05R\beligible\x12#\n" +
+	"\rcan_move_data\x18\xd8\x04 \x01(\bR\vcanMoveData\x12.\n" +
+	"\x13move_back_change_id\x18\xd9\x04 \x01(\tR\x10moveBackChangeId\x12C\n" +
+	"\x0fmove_back_until\x18\xda\x04 \x01(\v2\x1a.google.protobuf.TimestampR\rmoveBackUntil\x12&\n" +
+	"\x0ecan_reschedule\x18\xdb\x04 \x01(\bR\rcanReschedule\x12,\n" +
+	"\x11rebalance_servers\x18\xdc\x04 \x03(\tR\x10rebalanceServers\"\xd1\x01\n" +
 	"\x0fPlacementServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -2913,7 +3092,7 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\x18DEPLOYMENT_STATE_PENDING\x10\x01\x12\x19\n" +
 	"\x15DEPLOYMENT_STATE_LIVE\x10\x02\x12\x1b\n" +
 	"\x17DEPLOYMENT_STATE_FAILED\x10\x03\x12\x1f\n" +
-	"\x1bDEPLOYMENT_STATE_SUPERSEDED\x10\x042\xf2\x0e\n" +
+	"\x1bDEPLOYMENT_STATE_SUPERSEDED\x10\x042\x96\x10\n" +
 	"\x0eServiceService\x12|\n" +
 	"\fListServices\x12 .dockwell.v1.ListServicesRequest\x1a!.dockwell.v1.ListServicesResponse\"'\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/services\x90\x02\x01\x12\xb2\x01\n" +
 	"\x14ListServiceRevisions\x12(.dockwell.v1.ListServiceRevisionsRequest\x1a).dockwell.v1.ListServiceRevisionsResponse\"E\xa0\xbb\x18\x01\xaa\xbb\x18\v\x12\trevisions\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/services/{id}/revisions\x90\x02\x01\x12\x8b\x01\n" +
@@ -2925,7 +3104,9 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\x14ChangeServiceRuntime\x12(.dockwell.v1.ChangeServiceRuntimeRequest\x1a).dockwell.v1.ChangeServiceRuntimeResponse\"O\xa0\xbb\x18\x02\xaa\xbb\x18\x10\x12\x0echange-runtime\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02%:\x01*\" /v1/services/{id}:change-runtime\x12\x8d\x01\n" +
 	"\vMoveService\x12\x1f.dockwell.v1.MoveServiceRequest\x1a .dockwell.v1.MoveServiceResponse\";\xa0\xbb\x18\x02\xaa\xbb\x18\x06\x12\x04move\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/services/{id}:move\x12\x91\x01\n" +
 	"\vOpenService\x12\x1f.dockwell.v1.OpenServiceRequest\x1a .dockwell.v1.OpenServiceResponse\"?\xa0\xbb\x18\x01\xaa\xbb\x18\x06\x12\x04open\xb0\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/services/{id}:open\x12\x92\x01\n" +
-	"\fScaleService\x12 .dockwell.v1.ScaleServiceRequest\x1a!.dockwell.v1.ScaleServiceResponse\"=\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05scale\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/services/{id}:scale\x12\xaf\x01\n" +
+	"\fScaleService\x12 .dockwell.v1.ScaleServiceRequest\x1a!.dockwell.v1.ScaleServiceResponse\"=\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05scale\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/services/{id}:scale\x12\xa1\x01\n" +
+	"\x0fRelocateService\x12#.dockwell.v1.RelocateServiceRequest\x1a$.dockwell.v1.RelocateServiceResponse\"C\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
+	"\x12\brelocate\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/services/{id}:relocate\x12\xaf\x01\n" +
 	"\x13GetServicePlacement\x12'.dockwell.v1.GetServicePlacementRequest\x1a(.dockwell.v1.GetServicePlacementResponse\"E\xa0\xbb\x18\x01\xaa\xbb\x18\v\x12\tplacement\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/services/{id}/placement\x90\x02\x01\x12\xa1\x01\n" +
 	"\x11CheckServicePorts\x12%.dockwell.v1.CheckServicePortsRequest\x1a&.dockwell.v1.CheckServicePortsResponse\"=\xa0\xbb\x18\x01\xaa\xbb\x18\a\x12\x05ports\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/services/{id}/ports\x90\x02\x01B\xa5\x01\n" +
 	"\x0fcom.dockwell.v1B\fServiceProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"
@@ -2943,7 +3124,7 @@ func file_dockwell_v1_service_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_service_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_dockwell_v1_service_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_dockwell_v1_service_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_dockwell_v1_service_proto_goTypes = []any{
 	(PortAnswer)(0),                      // 0: dockwell.v1.PortAnswer
 	(DeploymentState)(0),                 // 1: dockwell.v1.DeploymentState
@@ -2974,93 +3155,99 @@ var file_dockwell_v1_service_proto_goTypes = []any{
 	(*ChangeServiceRuntimeResponse)(nil), // 26: dockwell.v1.ChangeServiceRuntimeResponse
 	(*ScaleServiceRequest)(nil),          // 27: dockwell.v1.ScaleServiceRequest
 	(*ScaleServiceResponse)(nil),         // 28: dockwell.v1.ScaleServiceResponse
-	(*GetServicePlacementRequest)(nil),   // 29: dockwell.v1.GetServicePlacementRequest
-	(*GetServicePlacementResponse)(nil),  // 30: dockwell.v1.GetServicePlacementResponse
-	(*PlacementServer)(nil),              // 31: dockwell.v1.PlacementServer
-	(*timestamppb.Timestamp)(nil),        // 32: google.protobuf.Timestamp
-	(*ResourceRef)(nil),                  // 33: dockwell.v1.ResourceRef
-	(*v1alpha1.Service)(nil),             // 34: dockwell.resource.v1alpha1.Service
-	(ChangeState)(0),                     // 35: dockwell.v1.ChangeState
-	(*HostAccess)(nil),                   // 36: dockwell.v1.HostAccess
-	(GuessableSecret)(0),                 // 37: dockwell.v1.GuessableSecret
-	(*ServiceUpdate)(nil),                // 38: dockwell.v1.ServiceUpdate
-	(*DeployOrigin)(nil),                 // 39: dockwell.v1.DeployOrigin
-	(*DeployStatus)(nil),                 // 40: dockwell.v1.DeployStatus
-	(*Change)(nil),                       // 41: dockwell.v1.Change
-	(*FieldChange)(nil),                  // 42: dockwell.v1.FieldChange
-	(*Build)(nil),                        // 43: dockwell.v1.Build
-	(v1alpha1.Protocol)(0),               // 44: dockwell.resource.v1alpha1.Protocol
-	(*v1alpha1.Placement)(nil),           // 45: dockwell.resource.v1alpha1.Placement
+	(*RelocateServiceRequest)(nil),       // 29: dockwell.v1.RelocateServiceRequest
+	(*RelocateServiceResponse)(nil),      // 30: dockwell.v1.RelocateServiceResponse
+	(*GetServicePlacementRequest)(nil),   // 31: dockwell.v1.GetServicePlacementRequest
+	(*GetServicePlacementResponse)(nil),  // 32: dockwell.v1.GetServicePlacementResponse
+	(*PlacementServer)(nil),              // 33: dockwell.v1.PlacementServer
+	(*timestamppb.Timestamp)(nil),        // 34: google.protobuf.Timestamp
+	(*ResourceRef)(nil),                  // 35: dockwell.v1.ResourceRef
+	(*v1alpha1.Service)(nil),             // 36: dockwell.resource.v1alpha1.Service
+	(ChangeState)(0),                     // 37: dockwell.v1.ChangeState
+	(*HostAccess)(nil),                   // 38: dockwell.v1.HostAccess
+	(GuessableSecret)(0),                 // 39: dockwell.v1.GuessableSecret
+	(*ServiceUpdate)(nil),                // 40: dockwell.v1.ServiceUpdate
+	(*DeployOrigin)(nil),                 // 41: dockwell.v1.DeployOrigin
+	(*DeployStatus)(nil),                 // 42: dockwell.v1.DeployStatus
+	(*Change)(nil),                       // 43: dockwell.v1.Change
+	(*FieldChange)(nil),                  // 44: dockwell.v1.FieldChange
+	(*Build)(nil),                        // 45: dockwell.v1.Build
+	(v1alpha1.Protocol)(0),               // 46: dockwell.resource.v1alpha1.Protocol
+	(*v1alpha1.Placement)(nil),           // 47: dockwell.resource.v1alpha1.Placement
 }
 var file_dockwell_v1_service_proto_depIdxs = []int32{
-	32, // 0: dockwell.v1.OpenServiceResponse.expire_time:type_name -> google.protobuf.Timestamp
+	34, // 0: dockwell.v1.OpenServiceResponse.expire_time:type_name -> google.protobuf.Timestamp
 	6,  // 1: dockwell.v1.CheckServicePortsResponse.ports:type_name -> dockwell.v1.ServicePortCheck
 	0,  // 2: dockwell.v1.ServicePortCheck.answer:type_name -> dockwell.v1.PortAnswer
 	9,  // 3: dockwell.v1.ListServicesResponse.services:type_name -> dockwell.v1.ServiceInfo
-	33, // 4: dockwell.v1.ServiceInfo.resource:type_name -> dockwell.v1.ResourceRef
-	32, // 5: dockwell.v1.ServiceInfo.update_time:type_name -> google.protobuf.Timestamp
-	34, // 6: dockwell.v1.ServiceInfo.spec:type_name -> dockwell.resource.v1alpha1.Service
+	35, // 4: dockwell.v1.ServiceInfo.resource:type_name -> dockwell.v1.ResourceRef
+	34, // 5: dockwell.v1.ServiceInfo.update_time:type_name -> google.protobuf.Timestamp
+	36, // 6: dockwell.v1.ServiceInfo.spec:type_name -> dockwell.resource.v1alpha1.Service
 	10, // 7: dockwell.v1.ServiceInfo.deployments:type_name -> dockwell.v1.ServiceDeployment
-	35, // 8: dockwell.v1.ServiceInfo.change_state:type_name -> dockwell.v1.ChangeState
-	36, // 9: dockwell.v1.ServiceInfo.host_access:type_name -> dockwell.v1.HostAccess
-	37, // 10: dockwell.v1.ServiceInfo.guessable:type_name -> dockwell.v1.GuessableSecret
-	38, // 11: dockwell.v1.ServiceInfo.update:type_name -> dockwell.v1.ServiceUpdate
+	37, // 8: dockwell.v1.ServiceInfo.change_state:type_name -> dockwell.v1.ChangeState
+	38, // 9: dockwell.v1.ServiceInfo.host_access:type_name -> dockwell.v1.HostAccess
+	39, // 10: dockwell.v1.ServiceInfo.guessable:type_name -> dockwell.v1.GuessableSecret
+	40, // 11: dockwell.v1.ServiceInfo.update:type_name -> dockwell.v1.ServiceUpdate
 	1,  // 12: dockwell.v1.ServiceDeployment.state:type_name -> dockwell.v1.DeploymentState
-	32, // 13: dockwell.v1.ServiceDeployment.update_time:type_name -> google.protobuf.Timestamp
-	39, // 14: dockwell.v1.ServiceDeployment.deploy_origin:type_name -> dockwell.v1.DeployOrigin
-	40, // 15: dockwell.v1.ServiceDeployment.deploy_status:type_name -> dockwell.v1.DeployStatus
+	34, // 13: dockwell.v1.ServiceDeployment.update_time:type_name -> google.protobuf.Timestamp
+	41, // 14: dockwell.v1.ServiceDeployment.deploy_origin:type_name -> dockwell.v1.DeployOrigin
+	42, // 15: dockwell.v1.ServiceDeployment.deploy_status:type_name -> dockwell.v1.DeployStatus
 	13, // 16: dockwell.v1.ListServiceRevisionsResponse.revisions:type_name -> dockwell.v1.ServiceRevision
-	32, // 17: dockwell.v1.ServiceRevision.create_time:type_name -> google.protobuf.Timestamp
-	41, // 18: dockwell.v1.ServiceRevision.change:type_name -> dockwell.v1.Change
-	42, // 19: dockwell.v1.ServiceRevision.changes:type_name -> dockwell.v1.FieldChange
+	34, // 17: dockwell.v1.ServiceRevision.create_time:type_name -> google.protobuf.Timestamp
+	43, // 18: dockwell.v1.ServiceRevision.change:type_name -> dockwell.v1.Change
+	44, // 19: dockwell.v1.ServiceRevision.changes:type_name -> dockwell.v1.FieldChange
 	10, // 20: dockwell.v1.ServiceRevision.deployments:type_name -> dockwell.v1.ServiceDeployment
-	43, // 21: dockwell.v1.ServiceRevision.build:type_name -> dockwell.v1.Build
-	39, // 22: dockwell.v1.DeployServiceRequest.deploy_origin:type_name -> dockwell.v1.DeployOrigin
-	41, // 23: dockwell.v1.DeployServiceResponse.change:type_name -> dockwell.v1.Change
-	41, // 24: dockwell.v1.MoveServiceResponse.change:type_name -> dockwell.v1.Change
-	33, // 25: dockwell.v1.MoveServiceResponse.moves:type_name -> dockwell.v1.ResourceRef
-	33, // 26: dockwell.v1.MoveServiceResponse.copies:type_name -> dockwell.v1.ResourceRef
-	33, // 27: dockwell.v1.MoveServiceResponse.follows:type_name -> dockwell.v1.ResourceRef
+	45, // 21: dockwell.v1.ServiceRevision.build:type_name -> dockwell.v1.Build
+	41, // 22: dockwell.v1.DeployServiceRequest.deploy_origin:type_name -> dockwell.v1.DeployOrigin
+	43, // 23: dockwell.v1.DeployServiceResponse.change:type_name -> dockwell.v1.Change
+	43, // 24: dockwell.v1.MoveServiceResponse.change:type_name -> dockwell.v1.Change
+	35, // 25: dockwell.v1.MoveServiceResponse.moves:type_name -> dockwell.v1.ResourceRef
+	35, // 26: dockwell.v1.MoveServiceResponse.copies:type_name -> dockwell.v1.ResourceRef
+	35, // 27: dockwell.v1.MoveServiceResponse.follows:type_name -> dockwell.v1.ResourceRef
 	18, // 28: dockwell.v1.MoveServiceResponse.blocks:type_name -> dockwell.v1.MoveBlock
-	33, // 29: dockwell.v1.MoveServiceResponse.crosses:type_name -> dockwell.v1.ResourceRef
-	33, // 30: dockwell.v1.MoveBlock.resource:type_name -> dockwell.v1.ResourceRef
-	41, // 31: dockwell.v1.UpgradeServiceResponse.change:type_name -> dockwell.v1.Change
-	41, // 32: dockwell.v1.RollBackServiceResponse.change:type_name -> dockwell.v1.Change
-	44, // 33: dockwell.v1.AddServicePortRequest.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
-	41, // 34: dockwell.v1.AddServicePortResponse.change:type_name -> dockwell.v1.Change
-	41, // 35: dockwell.v1.ChangeServiceRuntimeResponse.change:type_name -> dockwell.v1.Change
-	41, // 36: dockwell.v1.ScaleServiceResponse.change:type_name -> dockwell.v1.Change
-	45, // 37: dockwell.v1.GetServicePlacementResponse.placement:type_name -> dockwell.resource.v1alpha1.Placement
-	31, // 38: dockwell.v1.GetServicePlacementResponse.servers:type_name -> dockwell.v1.PlacementServer
-	7,  // 39: dockwell.v1.ServiceService.ListServices:input_type -> dockwell.v1.ListServicesRequest
-	11, // 40: dockwell.v1.ServiceService.ListServiceRevisions:input_type -> dockwell.v1.ListServiceRevisionsRequest
-	14, // 41: dockwell.v1.ServiceService.DeployService:input_type -> dockwell.v1.DeployServiceRequest
-	21, // 42: dockwell.v1.ServiceService.RollBackService:input_type -> dockwell.v1.RollBackServiceRequest
-	19, // 43: dockwell.v1.ServiceService.UpgradeService:input_type -> dockwell.v1.UpgradeServiceRequest
-	23, // 44: dockwell.v1.ServiceService.AddServicePort:input_type -> dockwell.v1.AddServicePortRequest
-	25, // 45: dockwell.v1.ServiceService.ChangeServiceRuntime:input_type -> dockwell.v1.ChangeServiceRuntimeRequest
-	16, // 46: dockwell.v1.ServiceService.MoveService:input_type -> dockwell.v1.MoveServiceRequest
-	2,  // 47: dockwell.v1.ServiceService.OpenService:input_type -> dockwell.v1.OpenServiceRequest
-	27, // 48: dockwell.v1.ServiceService.ScaleService:input_type -> dockwell.v1.ScaleServiceRequest
-	29, // 49: dockwell.v1.ServiceService.GetServicePlacement:input_type -> dockwell.v1.GetServicePlacementRequest
-	4,  // 50: dockwell.v1.ServiceService.CheckServicePorts:input_type -> dockwell.v1.CheckServicePortsRequest
-	8,  // 51: dockwell.v1.ServiceService.ListServices:output_type -> dockwell.v1.ListServicesResponse
-	12, // 52: dockwell.v1.ServiceService.ListServiceRevisions:output_type -> dockwell.v1.ListServiceRevisionsResponse
-	15, // 53: dockwell.v1.ServiceService.DeployService:output_type -> dockwell.v1.DeployServiceResponse
-	22, // 54: dockwell.v1.ServiceService.RollBackService:output_type -> dockwell.v1.RollBackServiceResponse
-	20, // 55: dockwell.v1.ServiceService.UpgradeService:output_type -> dockwell.v1.UpgradeServiceResponse
-	24, // 56: dockwell.v1.ServiceService.AddServicePort:output_type -> dockwell.v1.AddServicePortResponse
-	26, // 57: dockwell.v1.ServiceService.ChangeServiceRuntime:output_type -> dockwell.v1.ChangeServiceRuntimeResponse
-	17, // 58: dockwell.v1.ServiceService.MoveService:output_type -> dockwell.v1.MoveServiceResponse
-	3,  // 59: dockwell.v1.ServiceService.OpenService:output_type -> dockwell.v1.OpenServiceResponse
-	28, // 60: dockwell.v1.ServiceService.ScaleService:output_type -> dockwell.v1.ScaleServiceResponse
-	30, // 61: dockwell.v1.ServiceService.GetServicePlacement:output_type -> dockwell.v1.GetServicePlacementResponse
-	5,  // 62: dockwell.v1.ServiceService.CheckServicePorts:output_type -> dockwell.v1.CheckServicePortsResponse
-	51, // [51:63] is the sub-list for method output_type
-	39, // [39:51] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	35, // 29: dockwell.v1.MoveServiceResponse.crosses:type_name -> dockwell.v1.ResourceRef
+	35, // 30: dockwell.v1.MoveBlock.resource:type_name -> dockwell.v1.ResourceRef
+	43, // 31: dockwell.v1.UpgradeServiceResponse.change:type_name -> dockwell.v1.Change
+	43, // 32: dockwell.v1.RollBackServiceResponse.change:type_name -> dockwell.v1.Change
+	46, // 33: dockwell.v1.AddServicePortRequest.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
+	43, // 34: dockwell.v1.AddServicePortResponse.change:type_name -> dockwell.v1.Change
+	43, // 35: dockwell.v1.ChangeServiceRuntimeResponse.change:type_name -> dockwell.v1.Change
+	43, // 36: dockwell.v1.ScaleServiceResponse.change:type_name -> dockwell.v1.Change
+	43, // 37: dockwell.v1.RelocateServiceResponse.change:type_name -> dockwell.v1.Change
+	47, // 38: dockwell.v1.GetServicePlacementResponse.placement:type_name -> dockwell.resource.v1alpha1.Placement
+	33, // 39: dockwell.v1.GetServicePlacementResponse.servers:type_name -> dockwell.v1.PlacementServer
+	34, // 40: dockwell.v1.GetServicePlacementResponse.move_back_until:type_name -> google.protobuf.Timestamp
+	7,  // 41: dockwell.v1.ServiceService.ListServices:input_type -> dockwell.v1.ListServicesRequest
+	11, // 42: dockwell.v1.ServiceService.ListServiceRevisions:input_type -> dockwell.v1.ListServiceRevisionsRequest
+	14, // 43: dockwell.v1.ServiceService.DeployService:input_type -> dockwell.v1.DeployServiceRequest
+	21, // 44: dockwell.v1.ServiceService.RollBackService:input_type -> dockwell.v1.RollBackServiceRequest
+	19, // 45: dockwell.v1.ServiceService.UpgradeService:input_type -> dockwell.v1.UpgradeServiceRequest
+	23, // 46: dockwell.v1.ServiceService.AddServicePort:input_type -> dockwell.v1.AddServicePortRequest
+	25, // 47: dockwell.v1.ServiceService.ChangeServiceRuntime:input_type -> dockwell.v1.ChangeServiceRuntimeRequest
+	16, // 48: dockwell.v1.ServiceService.MoveService:input_type -> dockwell.v1.MoveServiceRequest
+	2,  // 49: dockwell.v1.ServiceService.OpenService:input_type -> dockwell.v1.OpenServiceRequest
+	27, // 50: dockwell.v1.ServiceService.ScaleService:input_type -> dockwell.v1.ScaleServiceRequest
+	29, // 51: dockwell.v1.ServiceService.RelocateService:input_type -> dockwell.v1.RelocateServiceRequest
+	31, // 52: dockwell.v1.ServiceService.GetServicePlacement:input_type -> dockwell.v1.GetServicePlacementRequest
+	4,  // 53: dockwell.v1.ServiceService.CheckServicePorts:input_type -> dockwell.v1.CheckServicePortsRequest
+	8,  // 54: dockwell.v1.ServiceService.ListServices:output_type -> dockwell.v1.ListServicesResponse
+	12, // 55: dockwell.v1.ServiceService.ListServiceRevisions:output_type -> dockwell.v1.ListServiceRevisionsResponse
+	15, // 56: dockwell.v1.ServiceService.DeployService:output_type -> dockwell.v1.DeployServiceResponse
+	22, // 57: dockwell.v1.ServiceService.RollBackService:output_type -> dockwell.v1.RollBackServiceResponse
+	20, // 58: dockwell.v1.ServiceService.UpgradeService:output_type -> dockwell.v1.UpgradeServiceResponse
+	24, // 59: dockwell.v1.ServiceService.AddServicePort:output_type -> dockwell.v1.AddServicePortResponse
+	26, // 60: dockwell.v1.ServiceService.ChangeServiceRuntime:output_type -> dockwell.v1.ChangeServiceRuntimeResponse
+	17, // 61: dockwell.v1.ServiceService.MoveService:output_type -> dockwell.v1.MoveServiceResponse
+	3,  // 62: dockwell.v1.ServiceService.OpenService:output_type -> dockwell.v1.OpenServiceResponse
+	28, // 63: dockwell.v1.ServiceService.ScaleService:output_type -> dockwell.v1.ScaleServiceResponse
+	30, // 64: dockwell.v1.ServiceService.RelocateService:output_type -> dockwell.v1.RelocateServiceResponse
+	32, // 65: dockwell.v1.ServiceService.GetServicePlacement:output_type -> dockwell.v1.GetServicePlacementResponse
+	5,  // 66: dockwell.v1.ServiceService.CheckServicePorts:output_type -> dockwell.v1.CheckServicePortsResponse
+	54, // [54:67] is the sub-list for method output_type
+	41, // [41:54] is the sub-list for method input_type
+	41, // [41:41] is the sub-list for extension type_name
+	41, // [41:41] is the sub-list for extension extendee
+	0,  // [0:41] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_service_proto_init() }
@@ -3078,7 +3265,7 @@ func file_dockwell_v1_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_service_proto_rawDesc), len(file_dockwell_v1_service_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   30,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -17,7 +17,10 @@ import (
 func liveOf(servers []*dockwellv1.Server) map[string]revision.Live {
 	out := make(map[string]revision.Live, len(servers))
 	for _, s := range servers {
-		l := revision.Live{Connected: s.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED}
+		l := revision.Live{LastSeen: s.GetLastSeenTime().AsTime(), Connected: s.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED}
+		if s.GetLastSeenTime() == nil {
+			l.LastSeen = time.Time{}
+		}
 		if st := s.GetStats(); st != nil && st.GetMemoryTotalBytes() > 0 {
 			l.Known = true
 			if st.GetMemoryTotalBytes() > st.GetMemoryUsedBytes() {

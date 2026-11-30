@@ -210,11 +210,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 				continue
 			}
 			it.spec = it.current
-			ask, _, err := e.askFor(ctx, tx, it, leaving)
-			if err != nil {
-				return nil, nil, err
-			}
-			if _, err := scheduler.Place(ask, fleet); err != nil {
+			if _, err := e.placeAway(ctx, tx, it, leaving); err != nil {
 				var r *scheduler.Refusal
 				if !errors.As(err, &r) {
 					return nil, nil, err

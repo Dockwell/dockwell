@@ -140,6 +140,10 @@ type Agents interface {
 
 // Engine plans, applies and undoes changes.
 type Engine struct {
+	lossAdmissionChecked   atomic.Bool
+	lossAdmissionNeeded    atomic.Bool
+	fleetJoiningMu         sync.Mutex
+	fleetJoining           map[string]int
 	postgresReplica        func(context.Context, string, *resourcev1.PostgresReplica, *resourcev1.PostgresReplica) (string, error)
 	checkPostgresPromotion func(context.Context, string, *resourcev1.PostgresReplica) error
 	postgresFenceReady     func(context.Context, *resourcev1.PostgresReplica) bool
@@ -233,9 +237,10 @@ type Engine struct {
 	// on names the servers each owned change runs steps on, and dockerFor the
 	// change whose install restarts Docker on a server, so neither runs beside
 	// the other there (ADR 0064, Holds).
-	on         map[string][]string
-	dockerFor  map[string]string
-	cleanupFor map[string]string
+	on           map[string][]string
+	dockerFor    map[string]string
+	cleanupFor   map[string]string
+	cleanupRetry map[string]bool
 	// waiters are the owned changes Resume waits on: it skipped a change
 	// because one of these held it or one of its resources, or a rollback
 	// ended its first run waiting for a server that is back. Once one lets
@@ -532,11 +537,13 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	Summary string // what it is for, in the actor's words
-	Actor   string
-	Via     string // where it comes from, such as ViaPanel
-	Edits   []Edit
-	Notes   []Note // what the plan should say beside its steps
+	LossMove  *LossMove
+	FleetMove *FleetMove
+	Summary   string // what it is for, in the actor's words
+	Actor     string
+	Via       string // where it comes from, such as ViaPanel
+	Edits     []Edit
+	Notes     []Note // what the plan should say beside its steps
 	// Removes is the server the change takes out of the fleet, if it does
 	// (ADR 0090).
 	Removes *Removal
@@ -646,6 +653,8 @@ type Intent struct {
 // Plan is what applying a change would do.
 type Plan struct {
 	FleetBuilds []resource.FleetBuild `json:",omitempty"`
+	LossMove    *LossMove             `json:",omitempty"`
+	FleetMove   *FleetMove            `json:",omitempty"`
 	Change      string                // the planned change's ID, to apply or discard
 	Summary     string
 	Reverts     string // the change this undoes or rolls back, if any
@@ -1470,8 +1479,11 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err := e.markDistributed(ctx, items, changeID); err != nil {
 		return nil, err
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo})
 	if err != nil {
+		return nil, err
+	}
+	if err := e.validateFleetMoveSteps(plan); err != nil {
 		return nil, err
 	}
 	if err := e.detectBuilds(ctx, plan, items); err != nil {
@@ -3307,6 +3319,14 @@ func itOrThem(n int) string {
 // one, and its steps wait for Resume to plan them against the server.
 func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollback bool, with planWith) (*Plan, error) {
 	markReplicaRetired(items)
+	carryFleetMoveAccounts(items, with.fleetMove, with.reverts != "")
+	if err := validateLossPlacement(with.loss, items); err != nil {
+		return nil, err
+	}
+	lossNotes, err := reviewLossPolicies(items)
+	if err != nil {
+		return nil, err
+	}
 	removal := with.removal
 	// Which certificate's key a route proven by DNS takes where, read once (ADR 0088).
 	var keys *keyContext
@@ -3370,11 +3390,21 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	}
 	ref := func(r resource.Ref) string { return fmt.Sprintf("%s|%s|%s", r.Kind, stable(r.Scope), r.Name) }
 
-	plan := &Plan{Removes: removal, Empties: with.empties, Unholds: with.unholds}
+	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes}
 	// fp is the fingerprint, and plain the one an earlier version would
 	// have made, which differ only in how they digest a spec.
 	keyed, plain := sha256.New(), sha256.New()
 	fp := io.MultiWriter(keyed, plain)
+	if with.loss != nil {
+		fmt.Fprintf(fp, "lost replica %s|%s|%s|%d|%d\n", with.loss.Source, with.loss.Target, with.loss.ServiceID, with.loss.Bound, with.loss.Since.UnixMilli())
+	}
+	if with.fleetMove != nil {
+		data, err := json.Marshal(with.fleetMove)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(fp, "fleet move %s\n", data)
+	}
 	if with.empties != "" {
 		fmt.Fprintf(fp, "empties %s\n", with.empties)
 	}
@@ -3466,10 +3496,10 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		if online && len(agentItems) > 0 {
 			var err error
 			if steps, err = e.planOn(ctx, agent, server, sp.Name, agentItems, with.reverts); err != nil {
-				if !rollback {
+				if !rollback && !with.moveCleanup {
 					return nil, err
 				}
-				e.logger.WarnContext(ctx, "a rollback is planned from a server's last known state, as its agent can't plan it now; it waits for Resume there",
+				e.logger.WarnContext(ctx, "using a server's last known state because its agent can't plan the remaining steps now",
 					slog.String("server", sp.Name), slog.String("error", err.Error()))
 				sp.Unplanned = couldntPlan(err)
 			}
@@ -4927,7 +4957,7 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 		return nil, err
 	}
 	// A rollback has no plan until commitOwned makes it, and then reads that one.
-	r, err := e.commitOwned(ctx, c, nil, items, system, true, because)
+	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, true, because)
 	if err != nil {
 		e.letGo(ctx, c.ID)
 	}
@@ -4996,13 +5026,21 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	if asked != nil && asked.plan != nil {
 		rollsBackTo = asked.plan.RollsBackTo
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts})
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts})
 	if err != nil {
 		return nil, err
 	}
 	// What it drains, and where it gives replicas, are as reviewed (ADR 0118).
 	if asked != nil && asked.plan != nil {
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(asked.plan.Drains), slices.Clone(asked.plan.Gains), slices.Clone(asked.plan.DrainSaw), slices.Clone(asked.plan.Defers)
+	}
+	if plan.FleetMove != nil && !rollback {
+		if err := e.validateFleetMoveSteps(plan); err != nil {
+			return nil, err
+		}
+		if err := e.fleetMoveRoom(ctx, plan.FleetMove); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.preflightPostgresPromotion(ctx, plan, items); err != nil {
 		return nil, err
@@ -5045,6 +5083,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			}
 		}
 		if !rollback {
+			if err := e.checkLossCommit(ctx, tx.Tx, plan.LossMove); err != nil {
+				return err
+			}
 			if err := holds(ctx, tx.Tx, c, plan); err != nil {
 				return err
 			}
@@ -5265,6 +5306,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	if progress == nil {
 		progress = &Progress{}
 	}
+	cutover := !IsRollback(c) && fleetCutover(plan.FleetMove, progress)
 	type queued struct {
 		server, name string
 		step         *resource.Step
@@ -5382,6 +5424,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	if r.asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) {
 		slices.SortStableFunc(queue, func(a, b queued) int {
 			return cmp.Compare(promotionOrder(byRef[a.step.Ref], a.server), promotionOrder(byRef[b.step.Ref], b.server))
+		})
+	}
+	if m := plan.FleetMove; m != nil {
+		slices.SortStableFunc(queue, func(a, b queued) int {
+			return cmp.Compare(fleetMoveOrder(m, IsRollback(c), a.server, a.step), fleetMoveOrder(m, IsRollback(c), b.server, b.step))
 		})
 	}
 	// A change that writes a database's external rules loads them before the port they
@@ -5522,6 +5569,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		unplanned[sp.Server] = sp.Unplanned
 	}
 	pending := map[string]string{} // server ID → name
+	cleanupFailures := map[string]string{}
 	var waits []*Update
 	// wait leaves a step of a rollback or a restart waiting for its server: to
 	// reconnect, or, where it is connected and its agent couldn't plan, to
@@ -5531,6 +5579,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		msg := stepMessage(StepWaiting, q.step, q.name)
 		if couldntPlan != "" {
 			msg = fmt.Sprintf("Waiting for %s's agent, which couldn't plan this step: %s", q.name, couldntPlan)
+		}
+		if cutover {
+			cleanupFailures[q.server] = cmp.Or(couldntPlan, msg)
 		}
 		_, u := e.step(c.ID, q.index, StepWaiting, msg)
 		waits = append(waits, u)
@@ -5614,6 +5665,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			return runProvider(qi, q)
 		}
 		it := byRef[q.step.Ref]
+		loss := plan.LossMove
+		staleCopy := loss != nil && q.server == loss.Source && q.step.Ref == loss.Service && q.step.Action == resource.ActionDelete
 		if it.ref.Kind == pgreplica.Kind {
 			_, u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
 			e.announce(c.ID, u)
@@ -5662,6 +5715,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			progress.Steps[q.index].State == StepWaiting && !progress.Steps[q.index].Started.IsZero()
 		agent, online := e.agents.Agent(q.server)
 		if !online || agent == nil || !planned[q.server] {
+			if cutover && online && unplanned[q.server] != "" {
+				return stopped(errors.New(unplanned[q.server]), true)
+			}
 			if it.replicaDeferred == q.server {
 				wait(q, "")
 				return result{}
@@ -5731,7 +5787,29 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			switch {
 			case err != nil && e.stoppedBy(err):
 				return result{outcome: interrupted, err: interrupt(qi)}
+			case err != nil && staleCopy:
+				wait(q, err.Error())
+				return result{}
 			case err != nil:
+				return stopped(err, true)
+			}
+		}
+		// Stage the live copy before withdrawing the replica from DNS and ingress.
+		if m := plan.FleetMove; m != nil && !IsRollback(c) && q.step.Ref == m.Service &&
+			q.server == m.Source && q.step.Action == resource.ActionDelete && !q.step.Finishing {
+			_, u := e.step(c.ID, q.index, StepRunning, "Copying the volumes while the source service runs")
+			if e.recordProgress(ctx, c.ID) {
+				e.announce(c.ID, u)
+			}
+			mu.Unlock()
+			copyCtx, done := e.calling(ctx)
+			err := e.copyFleetVolumes(copyCtx, c.ID, m, false)
+			done()
+			mu.Lock()
+			if err != nil {
+				if e.stoppedBy(err) {
+					return result{outcome: interrupted, err: interrupt(qi)}
+				}
 				return stopped(err, true)
 			}
 		}
@@ -5765,6 +5843,33 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			e.announce(c.ID, u)
 		}
 		callCtx, called := e.calling(ctx)
+		if m := plan.FleetMove; m != nil && IsRollback(c) && q.server == m.Target && q.step.Ref.Kind == volumeKind && q.step.Action == resource.ActionDelete {
+			mu.Unlock()
+			err := e.closeFleetVolume(callCtx, q.server, fleetTransferID(c.Reverts, q.step.Ref))
+			mu.Lock()
+			if err != nil {
+				called()
+				wait(q, couldntPlan(err))
+				return result{}
+			}
+		}
+		if m := plan.FleetMove; m != nil && !IsRollback(c) && q.step.Ref == m.Service &&
+			q.server == m.Target && q.step.Action == resource.ActionCreate && !q.step.Finishing {
+			_, u := e.step(c.ID, q.index, StepRunning, "The source stopped. Copying and verifying the final data before starting the target")
+			if e.recordProgress(ctx, c.ID) {
+				e.announce(c.ID, u)
+			}
+			mu.Unlock()
+			err := e.copyFleetVolumes(callCtx, c.ID, m, true)
+			mu.Lock()
+			if err != nil {
+				called()
+				if e.stoppedBy(err) {
+					return result{outcome: interrupted, err: interrupt(qi)}
+				}
+				return stopped(err, true)
+			}
+		}
 		index := q.index
 		callCtx = resource.WithActivities(callCtx, func(r resource.Activity) { e.progressed(c.ID, index, r) })
 		var told resource.Outcome
@@ -5875,6 +5980,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		case err == nil:
 		case e.stoppedBy(err):
 			return result{outcome: interrupted, err: interrupt(qi)}
+		case staleCopy:
+			// A failed removal must keep the returning server out of the fleet.
+			wait(q, couldntPlan(err))
+			return result{}
 		case (IsRollback(c) || it.noRevision() || step.DockerDaemon != nil || step.Ref.Kind == "ssh.config") &&
 			(errors.Is(err, resource.ErrNotConnected) || errors.Is(err, resource.ErrLost)):
 			// The agent went away: the call never reached it, or it may
@@ -5985,11 +6094,17 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			did, said = resource.ActionNone, alreadyHasIt
 		}
 		p, u := e.finished(c.ID, q.index, said, did)
+		completedCutover := !IsRollback(c) && plan.FleetMove != nil && q.server == plan.FleetMove.Target &&
+			q.step.Ref == plan.FleetMove.Service && q.step.Action == resource.ActionCreate
 		image := resource.Image{Digest: told.Digest, ID: told.LocalImageID}
 		images[at{q.server, it.ref}] = image
 		if e.deployedImage(ctx, c.ID, it, q.server, nil, p, image) {
 			e.announce(c.ID, u)
+		} else if completedCutover {
+			// The service is healthy. Stop here until the cutover can be saved.
+			return result{outcome: interrupted, err: ErrInterrupted}
 		}
+		cutover = cutover || completedCutover
 		done[at{q.server, it.ref}] = true
 		if q.step.Action != resource.ActionDelete {
 			builtAt[at{q.server, it.ref}] = e.now()
@@ -6125,7 +6240,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// server may need another's first, as a move or a link does. Taking something
 		// off a server never goes side by side either.
 		end := waveGroup(len(queue), qi, wave, func(i int) int { return waveOf(queue[i]) })
-		if end-qi > 1 && slices.ContainsFunc(queue[qi+1:end], func(o queued) bool { return o.server != q.server }) &&
+		if plan.FleetMove == nil && end-qi > 1 && slices.ContainsFunc(queue[qi+1:end], func(o queued) bool { return o.server != q.server }) &&
 			!slices.ContainsFunc(queue[qi:end], func(o queued) bool { return !onHostAlone(o.step) || o.step.Action == resource.ActionDelete }) {
 			if err := sideBySide(qi, end); err != nil {
 				return err
@@ -6136,10 +6251,30 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		for ; qi < end; qi++ {
 			switch r := runOne(qi, queue[qi]); r.outcome {
 			case stopHere:
-				return stop(qi, r.err, r.untouched)
+				if !cutover {
+					return stop(qi, r.err, r.untouched)
+				}
+				q := queue[qi]
+				pending[q.server] = q.name
+				why := couldntPlan(r.err)
+				cleanupFailures[q.server] = fmt.Sprintf("%s %s: %s", q.step.Action, q.step.Ref.Name, why)
+				message := fmt.Sprintf("Cleanup on %s failed: %s. Dockwell will retry it.", q.name, why)
+				if _, online := e.agents.Agent(q.server); !online {
+					message = "Cleanup waits for " + q.name + " to reconnect."
+				}
+				_, u := e.step(c.ID, q.index, StepWaiting, message)
+				waits = append(waits, u)
 			case interrupted:
 				return r.err
 			case goOn:
+			}
+			if m := plan.FleetMove; m != nil && IsRollback(c) && queue[qi].server == m.Target &&
+				queue[qi].step.Ref == m.Service && pending[m.Target] != "" {
+				for _, rest := range queue[qi+1:] {
+					deferred[rest.server] = true
+				}
+				qi = len(queue)
+				break
 			}
 			if qi+1 < end && e.isStopping() {
 				return interrupt(qi + 1)
@@ -6169,7 +6304,17 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 		}
 	}
+	if move := plan.LossMove; move != nil && (len(pending) == 0 || len(pending) == 1 && pending[move.Source] != "") {
+		if err := e.recordLossAlert(ctx, move, c.ID, true); err != nil {
+			e.logger.WarnContext(ctx, "could not record fleet loss alert", "error", err)
+		}
+	}
 	if len(pending) > 0 {
+		if cutover {
+			if err := e.recordMoveCleanup(ctx, c, plan.FleetMove, pending, cleanupFailures); err != nil {
+				e.logger.WarnContext(ctx, "can't record move cleanup alert", "error", err)
+			}
+		}
 		var names []string
 		back := false
 		for _, s := range slices.Sorted(maps.Keys(pending)) {
@@ -6177,11 +6322,19 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			_, online := e.agents.Agent(s)
 			back = back || online
 		}
-		e.logger.WarnContext(ctx, "a change waits for servers to reconnect", slog.String("change", c.ID), slog.Any("servers", names))
+		if cutover {
+			e.logger.WarnContext(ctx, "a fleet move waits for cleanup", slog.String("change", c.ID), slog.Any("servers", names))
+		} else {
+			e.logger.WarnContext(ctx, "a change waits for servers to reconnect", slog.String("change", c.ID), slog.Any("servers", names))
+		}
 		if e.recordProgress(ctx, c.ID) {
 			for _, u := range waits {
 				e.announce(c.ID, u)
 			}
+		}
+		if cutover && back {
+			e.scheduleFleetCleanup(c.ID)
+			return fault.New(ErrPending, "the service moved and Dockwell will retry cleanup")
 		}
 		// A server it waits for may be back already: it reconnected before
 		// the rollback was on record for that connection's Resume to find,
@@ -6191,7 +6344,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// one was planned against every server, so a step of it that waits
 		// lost its server since, and the server's reconnect resumes it;
 		// asking would only send Resume round again, getting nowhere.
-		if back && !r.resumed {
+		if back && !r.resumed && !cutover {
 			e.resumeAfter(c.ID)
 		}
 		return reconnects(names)
@@ -6204,10 +6357,18 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			return err
 		}
 	}
+	if m := plan.FleetMove; m != nil && IsRollback(c) {
+		e.releaseFleetPartials(ctx, c.Reverts, m)
+	}
 	// As the change is applied, the backups of a volume it moved, on any server, of
 	// a link it moved, or by a policy it moved, are the moved one's (ADR 0084); and
 	// a removal's last act is the server leaving the fleet (ADR 0090).
 	then := func(tx *store.RevisionTx) error {
+		if plan.FleetMove != nil && !IsRollback(c) {
+			if err := resolveFleetAlerts(ctx, tx.Tx, store.FleetMoveAlertRule, c.ID, e.now()); err != nil {
+				return err
+			}
+		}
 		for i := range items {
 			it := &items[i]
 			from := byRef[it.moveFrom]
@@ -6467,12 +6628,16 @@ func (e *Engine) resume(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	return e.resumeChanges(ctx, ids, true)
+}
+
+func (e *Engine) resumeChanges(ctx context.Context, ids []string, wakeOthers bool) error {
 	var errs []error
 	for _, changeID := range ids {
 		if e.isStopping() {
 			break
 		}
-		r, err := e.prepareResume(ctx, changeID)
+		r, err := e.prepareResume(ctx, changeID, wakeOthers)
 		if err == nil && r != nil {
 			err = e.run(context.WithoutCancel(ctx), r)
 		}
@@ -6487,10 +6652,14 @@ func (e *Engine) resume(ctx context.Context) error {
 // it as running here. It returns nil when the change is held here already,
 // or no longer applying, and ErrPending while a server it touches is
 // offline or another change holds one of its resources.
-func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed, error) {
+func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers bool) (*committed, error) {
 	// Holding the change before reading it means a run of it that ended
 	// meanwhile has recorded how it ended by the time it is read.
-	if !e.ownOrResumeLater(changeID) {
+	own := e.own
+	if wakeOthers {
+		own = e.ownOrResumeLater
+	}
+	if !own(changeID) {
 		return nil, nil
 	}
 	var c store.Change
@@ -6629,11 +6798,16 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 	// A change that rolls out waits for no server whose steps have all ended, as one
 	// gone before its turn that failed: it has nothing left to run there (ADR 0094).
 	var ended func(server, id string) bool
-	if wavesIn(planned) != nil {
-		if p, err := decodeProgress(c.Progress); err == nil {
-			ended = p.ended
-		}
+	move := fleetMoveIn(planned)
+	before, err := decodeProgress(c.Progress)
+	if err != nil {
+		e.letGo(ctx, changeID)
+		return nil, err
 	}
+	if wavesIn(planned) != nil || move != nil {
+		ended = before.ended
+	}
+	cutover := !IsRollback(c) && fleetCutover(move, &before)
 	markReplicaRetired(items)
 	var offline []string
 	for i := range items {
@@ -6646,11 +6820,19 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			}
 		}
 	}
-	if len(offline) > 0 {
-		e.letGo(ctx, changeID)
+	if len(offline) > 0 && (!cutover || !slices.ContainsFunc(before.Steps, func(step StepProgress) bool {
+		_, online := e.agents.Agent(step.Server)
+		return !step.State.Final() && online
+	})) {
+		defer e.letGo(ctx, changeID)
 		names, err := e.serverNames(ctx, offline)
 		if err != nil {
 			return nil, err
+		}
+		if cutover {
+			if err := e.recordMoveCleanup(ctx, c, move, names, nil); err != nil {
+				e.logger.WarnContext(ctx, "can't update move cleanup alert", "error", err)
+			}
 		}
 		for i, s := range offline {
 			offline[i] = names[s]
@@ -6666,7 +6848,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 		e.letGo(ctx, changeID)
 		return nil, err
 	}
-	if err := e.claim(changeID, "", held, true); err != nil {
+	if err := e.claim(changeID, "", held, wakeOthers); err != nil {
 		// The change holding them asks for Resume when it lets go.
 		e.letGo(ctx, changeID)
 		return nil, fault.New(ErrPending, "%w", err)
@@ -6680,11 +6862,6 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 	if err := e.holdServers(changeID, recorded, IsRollback(c), true); err != nil {
 		e.letGo(ctx, changeID)
 		return nil, fault.New(ErrPending, "%w", err)
-	}
-	before, err := decodeProgress(c.Progress)
-	if err != nil {
-		e.letGo(ctx, changeID)
-		return nil, err
 	}
 	// What its own steps made may not have got as far as starting. And a step can be
 	// cut short once what it makes reads as planned for, while it waits for its check,
@@ -6709,7 +6886,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			}
 		}
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
 	if err != nil {
 		e.letGo(ctx, changeID)
 		return nil, err
@@ -6717,6 +6894,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 	// What it drains, and where it gives replicas, are as reviewed, so a resumed drain
 	// keeps its order and its wait for a server that's away (ADR 0118).
 	if planned != nil && planned.plan != nil {
+		plan.LossMove = planned.plan.LossMove
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(planned.plan.Drains), slices.Clone(planned.plan.Gains), slices.Clone(planned.plan.DrainSaw), slices.Clone(planned.plan.Defers)
 	}
 	// A change that rolls out takes each server's step once: one that ended, as a
@@ -6739,6 +6917,16 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			})
 		}
 		plan.Servers = slices.DeleteFunc(plan.Servers, func(sp ServerPlan) bool { return len(sp.Steps) == 0 && !sp.Removed })
+	}
+	if cutover {
+		for i := range plan.Servers {
+			sp := &plan.Servers[i]
+			sp.Steps = slices.DeleteFunc(sp.Steps, func(st resource.Step) bool {
+				return slices.ContainsFunc(before.Steps, func(was StepProgress) bool {
+					return was.Server == sp.Server && was.Ref == st.Ref && was.State == StepDone
+				})
+			})
+		}
 	}
 	// What the agent plans now of a restore, or of a backup of one database alone, is
 	// held to what the change was made for, as when it was proposed: one downgraded
@@ -8175,6 +8363,9 @@ func (e *Engine) Undo(ctx context.Context, changeID string, by By) (*Plan, error
 	// A restore that failed may have left a volume it couldn't put right, and undoing
 	// it is the way back: its server says if there's nothing to undo.
 	took := readPlan(c)
+	if m := fleetMoveIn(took); m != nil && c.State == store.ChangeApplied && !IsRollback(c) {
+		return e.PlanFleetMove(ctx, m.Service, m.Source, c.ID, by)
+	}
 	ref, source, restores := restoring(c, took)
 	// An upgrade stays installed: what a change installed can't be taken back,
 	// and its plan said so (ADR 0064).

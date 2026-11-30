@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { GetServicePlacementRequest, ScaleServiceRequest, WatchServersResponse } from "@dockwell/api";
+import type {
+  GetServicePlacementRequest,
+  RelocateServiceRequest,
+  ScaleServiceRequest,
+  WatchServersResponse,
+} from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -63,6 +68,40 @@ describe("an app's replicas", () => {
     renderAt("/apps/svc_web", api({ getServicePlacement: () => fail() }, hz1));
     await screen.findByRole("region", { name: "What runs" });
     expect(screen.queryByRole("region", { name: "Replicas" })).not.toBeInTheDocument();
+  });
+
+  it("reviews a move only after selecting an eligible destination", async () => {
+    const asked: RelocateServiceRequest[] = [];
+    const user = userEvent.setup();
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: (req) => ({
+            ...placement(req),
+            canMoveData: true,
+            pinnedBecause: "web keeps data on its server",
+          }),
+          relocateService: (req) => {
+            asked.push(req);
+            return {};
+          },
+        },
+        hz1,
+        hz2,
+        hz3,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    await user.click(await within(panel).findByRole("button", { name: /^Move$/ }));
+    const select = within(panel).getByRole("combobox", { name: "Destination server" });
+    expect(within(select).queryByRole("option", { name: "hz-3" })).not.toBeInTheDocument();
+    const review = within(panel).getByRole("button", { name: "Review move" });
+    expect(review).toBeDisabled();
+    await user.selectOptions(select, "srv_2");
+    await user.click(review);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatchObject({ id: web.id, targetServerId: "srv_2" });
   });
 
   it("says why each server takes one, stops at what fits, and plans a scale", async () => {

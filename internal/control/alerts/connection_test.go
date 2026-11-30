@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -262,6 +263,77 @@ func testClipUTF8OnExpandingRedaction(t *testing.T, backend store.Backend) {
 	}); err != nil {
 		t.Fatalf("AddAlertDelivery rejected scrubbed Said on %s: %v", backend, err)
 	}
+}
+
+func TestFleetReplacementReachesConfiguredChannelAndResolves(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		db, _ := storetest.Open(t, backend)
+		logger := slog.New(slog.DiscardHandler)
+		if _, err := revision.Setup(ctx, db, logger); err != nil {
+			t.Fatal(err)
+		}
+		var org string
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			tree, err := scope.Load(ctx, tx)
+			if err == nil {
+				org = tree.Organization.ID
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		messages := make(chan payload, 2)
+		hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			var message payload
+			if err := json.NewDecoder(req.Body).Decode(&message); err != nil {
+				t.Error(err)
+			}
+			messages <- message
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		t.Cleanup(hook.Close)
+		kinds := resource.NewRegistry(alert.Channel{})
+		keeper := secretstest.Keeper(db, kinds)
+		engine := revision.New(db, kinds, nil, keeper, logger)
+		channel := &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Webhook{Webhook: &resourcev1.AlertWebhook{Url: hook.URL}}}
+		plan, err := engine.Propose(ctx, revision.Proposal{Summary: "Add a webhook", Edits: []revision.Edit{{
+			Ref: resource.Ref{Kind: alert.ChannelKind, Scope: org, Name: "ops"}, Spec: channel,
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Apply(ctx, plan.Change); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.OpenAlert(ctx, store.Alert{
+				ID: id.New(id.Alert), RuleID: store.FleetLossAlertRule, RuleName: "Fleet loss recovery", Thing: "replica",
+				Condition: int32(resourcev1.AlertRule_CONDITION_SERVER_UNREACHABLE), Severity: int32(resourcev1.AlertRule_SEVERITY_WARNING),
+				Title: "Lost replica replaced", Facts: `{"change":"` + plan.Change + `"}`, OpenedAt: now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		evaluator := &Evaluator{DB: db, Keeper: keeper, Logger: logger, Now: func() time.Time { return now }}
+		for _, status := range []string{"firing", "resolved"} {
+			if err := evaluator.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			evaluator.Wait()
+			select {
+			case message := <-messages:
+				if message.Status != status || message.Rule == nil || message.Rule.Severity != "warning" ||
+					len(message.Alerts) != 1 || message.Alerts[0].Status != status {
+					t.Fatalf("wanted %s notice, got %+v", status, message)
+				}
+			default:
+				t.Fatalf("no %s fleet replacement webhook was delivered", status)
+			}
+			now = now.Add(Every)
+		}
+	})
 }
 
 // H4: Evaluator.send reads the live channel by ID and its connection in one

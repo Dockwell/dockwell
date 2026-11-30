@@ -33,7 +33,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { EventTimeline } from "../activity/ActivityPage";
 import { useActorWords } from "../activity/actor";
-import { alertTitle } from "../activity/describe";
+import { alertTitle, fleetAlertDetail } from "../activity/describe";
 import { useControlPlaneNow } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
@@ -82,7 +82,7 @@ export function AlertPage({ alertId }: { alertId: string }) {
       badge={alert ? <State alert={alert} /> : undefined}
       // Taking it, from its page as from its card, so "Nobody yet" comes with the way to change it.
       actions={alert ? <AlertAcknowledge alert={alert} /> : undefined}
-      lead={alert ? <Lead alert={alert} /> : undefined}
+      lead={alert ? fleetAlertDetail(alert, i18n) || <Lead alert={alert} /> : undefined}
       className="alerts alert-page"
     >
       {incident.data && alert ? (

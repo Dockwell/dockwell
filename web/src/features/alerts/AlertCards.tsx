@@ -24,7 +24,7 @@ import { sentence } from "../../lib/errors";
 import { formatClock, formatDateTime, formatDay, sameDay } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useActorWords } from "../activity/actor";
-import { alertTitle } from "../activity/describe";
+import { alertTitle, fleetAlertDetail } from "../activity/describe";
 import { useSignedInUser } from "../auth/useAuthState";
 import { trend } from "../servers/history";
 import { useControlPlaneNow, useFleet } from "../servers/useFleet";
@@ -188,6 +188,7 @@ function AlertCard({
   const failed = acknowledge.failed.get(alert.id);
   const critical = alert.severity === Severity.CRITICAL;
   const title = alertTitle(alert, i18n);
+  const detail = fleetAlertDetail(alert, i18n);
   const kind = useAlertKind()(alert.condition);
   const opened = ms(alert.openTime);
   const lasted = opened === undefined ? "" : words.span(Math.max(0, now - opened));
@@ -234,6 +235,7 @@ function AlertCard({
           </Trans>
         </p>
       )}
+      {detail ? <p className="alerts-card-when">{detail}</p> : null}
       {/* What to do, as buttons: the detail's sentence of what to check is what these do (#794). */}
       <AlertActions alert={alert} />
       <div className="alerts-card-foot">

@@ -415,6 +415,56 @@ func TestMeshBuildRulesTrackTheTransferAndItsPeer(t *testing.T) {
 	}
 }
 
+func TestVolumeFirewallScopesBothEndsOfTheTransfer(t *testing.T) {
+	path := volumePath{server: "peer", local: netip.MustParseAddr("10.111.255.1"), peer: netip.MustParseAddr("10.111.255.2")}
+	agent := cgroupRef{path: "system.slice/dockwell.service", level: 2, inode: 9}
+	for _, tc := range []struct {
+		name, request, reply string
+		sockets              ingressSockets
+	}{
+		{
+			name: "publish", sockets: ingressSockets{agent: agent, volumeSource: path},
+			request: `iifname "dockwell-mesh" ip saddr 10.111.255.2 ip daddr 10.111.255.1`,
+			reply:   `oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.111.255.2`,
+		},
+		{
+			name: "pull", sockets: ingressSockets{agent: agent, volumePull: path},
+			request: `oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.111.255.2`,
+			reply:   `iifname "dockwell-mesh" ip saddr 10.111.255.2 ip daddr 10.111.255.1`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := firewall(&agentv1.MeshDesired{}, nil, true, tc.sockets, nil)
+			var rules []string
+			for line := range strings.SplitSeq(got, "\n") {
+				if strings.Contains(line, "51824") {
+					rules = append(rules, line)
+				}
+			}
+			const accept = " meta mark set meta mark | 0x100 accept"
+			req := tc.request + " tcp dport 51824 ct direction original"
+			want := []string{
+				req + ` ct state new tcp flags & (fin | syn | rst | ack) == syn socket cgroupv2 level 2 "system.slice/dockwell.service"` + accept,
+				req + " ct state established,related" + accept,
+				tc.reply + " tcp sport 51824 ct state established ct direction reply" + accept,
+			}
+			if len(rules) != len(want) {
+				t.Fatalf("transfer rules = %q", rules)
+			}
+			for _, rule := range want {
+				if !strings.Contains(got, rule+"\n") {
+					t.Errorf("missing transfer rule %q", rule)
+				}
+			}
+		})
+	}
+	for _, sockets := range []ingressSockets{{agent: agent}, {volumeSource: path, volumePull: path}} {
+		if got := firewall(&agentv1.MeshDesired{}, nil, true, sockets, nil); strings.Contains(got, "51824") {
+			t.Errorf("the volume port opened without both a live path and a known agent cgroup:\n%s", got)
+		}
+	}
+}
+
 // N9: the cgroups the paths name resolve against the cgroup v2 mount, as nft
 // looks for them, and a cgroup made again under its path is another.
 func TestIngressCgroupsResolveOnTheirMount(t *testing.T) {

@@ -1180,6 +1180,16 @@ message Placement {
   // Which servers may take one, as a label selector such as "pool:web" (ADR
   // 0091). Empty is any server in the fleet that isn't cordoned.
   string selector = 2;
+  // An explicit policy overrides the source server's pool policy.
+  optional bool reschedule_on_loss = 600;
+  // Zero uses the default bound.
+  uint32 loss_bound_seconds = 601;
+}
+
+// FleetLossPolicy stores the install's pool-wide rescheduling bounds.
+message FleetLossPolicy {
+  // Named pools enabled for loss replacement, with each bound in seconds.
+  map<string, uint32> pools = 1;
 }
 
 // AutoUpdate is how Dockwell updates a service on its own: which updates it

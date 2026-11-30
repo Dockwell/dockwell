@@ -200,6 +200,19 @@ service ChangeService {
     };
   }
 
+  // RetryFleetMoveCleanup retries the remaining steps of a move whose destination is healthy.
+  rpc RetryFleetMoveCleanup(RetryFleetMoveCleanupRequest) returns (RetryFleetMoveCleanupResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (google.api.http) = {
+      post: "/v1/changes/{id}:retry-fleet-move-cleanup"
+      body: "*"
+    };
+  }
+
   // WatchChange streams a change: first the change as it stands, then each
   // step's progress as it moves on, and the change again whenever its state
   // does. It ends once the change is applied, failed or discarded, so a
@@ -444,6 +457,19 @@ service ChangeService {
     };
     option (google.api.http) = {
       post: "/v1/servers:planUncordon"
+      body: "*"
+    };
+  }
+
+  // PlanFleetPlacement reviews a loss policy change or one rebalance.
+  rpc PlanFleetPlacement(PlanFleetPlacementRequest) returns (PlanFleetPlacementResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {verb: "fleet-placement"};
+    option (google.api.http) = {
+      post: "/v1/changes:fleetPlacement"
       body: "*"
     };
   }
@@ -729,6 +755,14 @@ message ApplyChangeRequest {
   // Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
   string acknowledge_stale_postgres = 4;
 }
+
+// RetryFleetMoveCleanupRequest names the already cut-over change to finish.
+message RetryFleetMoveCleanupRequest {
+  string id = 1;
+}
+
+// RetryFleetMoveCleanupResponse confirms that the cleanup was requested.
+message RetryFleetMoveCleanupResponse {}
 
 // ConfirmChangeRequest names a change that waits for its confirmation, and the
 // server whose confirmation it is, as a change to several servers waits on each
@@ -3821,5 +3855,26 @@ message PlanFleetEntryRequest {
 
 // PlanFleetEntryResponse carries the fleet entry plan for review.
 message PlanFleetEntryResponse {
+  Change change = 1;
+}
+
+// PlanFleetPlacementRequest selects a service or pool policy, or a rebalance.
+message PlanFleetPlacementRequest {
+  // The service's ID, for its policy or its rebalance.
+  string service_id = 1;
+  // The label value of the pool to change.
+  string pool = 2;
+  // Enable or disable replacement. Omit to reinstate inheritance on a service.
+  optional bool enabled = 3;
+  // The loss bound in seconds. Omit for five minutes.
+  uint32 bound_seconds = 4;
+  // Review one health-gated replacement chosen by the scheduler.
+  bool rebalance = 5;
+  // Limit a rebalance to placements that would return to this server.
+  string server_id = 6;
+}
+
+// PlanFleetPlacementResponse carries the reviewed change.
+message PlanFleetPlacementResponse {
   Change change = 1;
 }

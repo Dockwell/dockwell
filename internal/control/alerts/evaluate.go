@@ -118,6 +118,8 @@ type Facts struct {
 	// Value is how full a disk or memory is, in percent, or how many days a
 	// certificate has left.
 	Value int32 `json:"value,omitempty"`
+	// Change is the automatic replacement that must finish removing its stale copy.
+	Change string `json:"change,omitempty"`
 }
 
 // ReadFacts reads what an alert's title says, as the store keeps it.
@@ -430,7 +432,7 @@ func (e *Evaluator) Tick(ctx context.Context) error {
 	for i := range st.open {
 		byRule[st.open[i].RuleID] = append(byRule[st.open[i].RuleID], st.open[i])
 	}
-	live := map[string]bool{}
+	live := map[string]bool{store.FleetLossAlertRule: true, store.FleetMoveAlertRule: true}
 	removed := map[string]string{}
 	for _, r := range st.rules {
 		live[r.id] = !r.spec.GetDisabled()
@@ -487,16 +489,55 @@ func (e *Evaluator) Tick(ctx context.Context) error {
 	}
 	e.forget(live)
 	// What was queued before still goes out when queueing fails.
-	if err := e.queue(ctx, now); err != nil {
-		failed = append(failed, err)
+	queueErr := e.queue(ctx, now)
+	if queueErr != nil {
+		failed = append(failed, queueErr)
 	}
 	if err := e.deliver(ctx, now); err != nil {
 		failed = append(failed, err)
+	}
+	if queueErr == nil {
+		if err := e.resolveFleetReplacements(ctx, now, byRule[store.FleetLossAlertRule]); err != nil {
+			failed = append(failed, err)
+		}
 	}
 	if err := e.prune(ctx, now); err != nil {
 		failed = append(failed, err)
 	}
 	return errors.Join(failed...)
+}
+
+func (e *Evaluator) resolveFleetReplacements(ctx context.Context, now time.Time, open []store.Alert) error {
+	if len(open) == 0 {
+		return nil
+	}
+	var resolved []resolution
+	if err := e.DB.View(ctx, func(tx *store.Tx) error {
+		for i := range open {
+			facts := ReadFacts(open[i].Facts)
+			if facts.Change == "" {
+				continue
+			}
+			change, err := tx.GetChange(ctx, facts.Change)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if change.State == store.ChangeApplied {
+				resolved = append(resolved, resolution{alert: open[i], ended: "recovered"})
+			}
+		}
+		return nil
+	}); err != nil || len(resolved) == 0 {
+		return err
+	}
+	return e.write(ctx, nil, resolved, now)
+}
+
+func ruleIDIsCustom(ruleID string) bool {
+	return ruleID != store.FleetLossAlertRule && ruleID != store.FleetMoveAlertRule
 }
 
 // forget drops what's held for rules that went, or were turned off, so one that
@@ -724,6 +765,9 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 	for _, r := range st.rules {
 		byID[r.id] = r
 	}
+	for id, name := range map[string]string{store.FleetLossAlertRule: "Fleet loss recovery", store.FleetMoveAlertRule: "Fleet move cleanup"} {
+		byID[id] = rule{id: id, name: name, spec: &resourcev1.AlertRule{}}
+	}
 	byChannel := map[string]channel{}
 	for _, c := range st.channels {
 		byChannel[c.id] = c
@@ -741,7 +785,7 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 			unsent[r.id] = append(unsent[r.id], a)
 			continue
 		}
-		if repeat := alert.Repeat(r.spec); repeat > 0 && now.Sub(*a.SentAt) >= repeat {
+		if repeat := alert.Repeat(r.spec); ruleIDIsCustom(r.id) && repeat > 0 && now.Sub(*a.SentAt) >= repeat {
 			sends = append(sends, sendsTo(a, channelsOf(r, st.channels), "firing", now)...)
 			fired = append(fired, a.ID)
 		}
@@ -754,7 +798,7 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 				oldest = list[i].OpenedAt
 			}
 		}
-		if r.spec.GetCondition() != resourcev1.AlertRule_CONDITION_CHANGE_FAILED && now.Sub(oldest) < GroupWait {
+		if ruleIDIsCustom(ruleID) && r.spec.GetCondition() != resourcev1.AlertRule_CONDITION_CHANGE_FAILED && now.Sub(oldest) < GroupWait {
 			continue // the first waits for others, so an outage goes as one message
 		}
 		for i := range list {
@@ -895,9 +939,14 @@ func (e *Evaluator) deliver(ctx context.Context, now time.Time) error {
 			continue
 		}
 		k := s.ChannelID + "|" + s.RuleID + "|" + s.Status
+		spec := rules[s.RuleID].spec
+		if !ruleIDIsCustom(s.RuleID) {
+			k += "|" + strconv.Itoa(int(a.Severity))
+			spec = &resourcev1.AlertRule{Condition: resourcev1.AlertRule_Condition(a.Condition), Severity: resourcev1.AlertRule_Severity(a.Severity)}
+		}
 		g := groups[k]
 		if g == nil {
-			g = &outgoing{c: c, m: Message{Status: s.Status, Rule: rules[s.RuleID].spec, RuleName: a.RuleName, Panel: e.Panel, At: now}}
+			g = &outgoing{c: c, m: Message{Status: s.Status, Rule: spec, RuleName: a.RuleName, Panel: e.Panel, At: now}}
 			groups[k] = g
 			order = append(order, k)
 		}

@@ -964,6 +964,9 @@ msgstr "已将一个密钥复制到新数据库"
 msgid "Copied the secret {name} into a new database"
 msgstr "已将密钥 {name} 复制到新数据库"
 
+msgid "Could not replace a lost replica of {subject}"
+msgstr "无法替换 {subject} 的失联副本"
+
 msgid "Couldn't change permissions or ownership on {path} on {server}"
 msgstr "无法更改 {server} 上 {path} 的权限或所有权"
 
@@ -1339,6 +1342,9 @@ msgstr "已移除 {who}，连同其会话、令牌、邀请和登录提供方账
 
 msgid "Removed {who}, with their sessions, tokens, invites and provider accounts, and {changes, plural, one {# change they'd planned} other {# changes they'd planned}}"
 msgstr "已移除 {who}，连同其会话、令牌、邀请和登录提供方账户，以及其计划的 {changes, plural, other {# 项更改}}"
+
+msgid "Replaced a lost replica of {subject}"
+msgstr "已替换 {subject} 的失联副本"
 
 msgid "Replaced an edit made in Cloudflare"
 msgstr "替换了在 Cloudflare 中所做的修改"
@@ -1802,6 +1808,18 @@ msgstr "{server} 的内存已用 {value}%"
 msgid "{server}'s disk {where} is {value}% full"
 msgstr "{server} 的磁盘 {where} 已用 {value}%"
 
+msgid "{service} is healthy on its destination. Cleanup failed on {source}: {target}."
+msgstr "{service} 在目标服务器上运行正常。{source} 上的清理失败：{target}。"
+
+msgid "{service} is healthy on its destination. Cleanup waits for {source} to reconnect."
+msgstr "{service} 在目标服务器上运行正常。清理将在 {source} 重新连接后继续。"
+
+msgid "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
+msgstr "无法连接 {source}，{service} 少了一个副本。释放容量或重新连接 {source}。"
+
+msgid "{source} was unreachable. A replica of {service} now runs on {target}."
+msgstr "{source} 曾失联。{service} 的一个副本现已在 {target} 上运行。"
+
 msgid "{subject} fails its health check on {server}"
 msgstr "{subject} 在 {server} 上未通过健康检查"
 
@@ -1823,6 +1841,9 @@ msgstr "{subject} 在 {server} 上反复宕机"
 msgid "{subject} keeps restarting on {server}"
 msgstr "{subject} 在 {server} 上不断重启"
 
+msgid "{subject} moved, cleanup pending"
+msgstr "{subject} 已迁移，等待清理"
+
 msgid "{subject}'s certificate has ended"
 msgstr "{subject} 的证书已过期"
 
@@ -1843,6 +1864,9 @@ msgstr "{who} 已加入，成为 {as}"
 
 msgid "{who} joined as {as}, from {from}"
 msgstr "{who} 已加入，成为 {as}，来自 {from}"
+
+msgid "Cleanup retry requested"
+msgstr "已请求重试清理"
 
 msgid "Copy the restart command"
 msgstr "复制重启命令"
@@ -1879,6 +1903,9 @@ msgstr "移除该副本"
 
 msgid "Restart command copied"
 msgstr "已复制重启命令"
+
+msgid "Retry cleanup"
+msgstr "重试清理"
 
 msgid "Acknowledge"
 msgstr "确认"
@@ -6979,11 +7006,20 @@ msgstr "{kept}，这个项目不可用"
 msgid "Can't place {asking} replicas"
 msgstr "无法放置 {asking} 个副本"
 
+msgid "Checking disk space and the private network for {name}"
+msgstr "正在检查 {name} 的磁盘空间和专用网络"
+
+msgid "Choose a server"
+msgstr "选择服务器"
+
 msgid "Cordoned"
 msgstr "已隔离"
 
 msgid "Couldn't read where it runs. It still runs as it did."
 msgstr "无法读取它运行在哪里。它仍按原样运行。"
+
+msgid "Destination server"
+msgstr "目标服务器"
 
 msgid "Fewer replicas"
 msgstr "减少副本"
@@ -7000,6 +7036,12 @@ msgstr "按选择器"
 msgid "More replicas"
 msgstr "增加副本"
 
+msgid "Move"
+msgstr "移动"
+
+msgid "Move back"
+msgstr "迁回"
+
 msgid "No server it may run on takes one."
 msgstr "它可运行的服务器都无法再接收副本。"
 
@@ -7015,11 +7057,18 @@ msgstr "正在放置 {name} 的副本"
 msgid "Pool"
 msgstr "池"
 
+#. placeholder {0}: formatDay(timestampDate(placement.moveBackUntil), i18n.locale)
+msgid "Previous server kept until {0}."
+msgstr "原服务器上的卷保留至 {0}。"
+
 msgid "Reading where it runs"
 msgstr "正在读取它运行在哪里"
 
 msgid "Replicas"
 msgstr "副本"
+
+msgid "Review move"
+msgstr "查看迁移计划"
 
 msgid "Servers matching"
 msgstr "匹配的服务器"
@@ -13416,6 +13465,9 @@ msgstr "<0>{path}</0> 让它能控制服务器上的 Docker，相当于 root。"
 msgid "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 msgstr "<0>{path}</0> 通过符号链接指向 <1>{leadsTo}</1>，这让它能控制服务器上的 Docker，相当于 root。"
 
+msgid "A lost server can still serve direct traffic"
+msgstr "失联的服务器仍可能直接接收访问"
+
 msgid "A native backup runs before the ClickHouse upgrade"
 msgstr "升级 ClickHouse 前先创建原生备份"
 
@@ -13442,6 +13494,12 @@ msgstr "请先把它加入这个 jail 永不封禁的地址，或在知情的情
 
 msgid "Adds {names}."
 msgstr "添加 {names}。"
+
+msgid "Allow about {duration} for the final transfer"
+msgstr "最终传输预计需要约 {duration}"
+
+msgid "Allow {pack} to pack, {duration} to transfer at {rate}/s, {unpack} to unpack and {importTime} to verify and install the files. Startup and the health check take additional time."
+msgstr "预计打包需 {pack}，以 {rate}/秒传输需 {duration}，解包需 {unpack}，验证并安装文件需 {importTime}。启动和健康检查还需额外时间。"
 
 msgid "An SSH tunnel is the safer way"
 msgstr "SSH 隧道是更安全的方式"
@@ -13558,6 +13616,9 @@ msgstr "更改 {server} 上的 Docker 守护进程设置"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "将防火墙规则 {rules} 的 TCP 端口从 {fromPort} 改为 {toPort}。"
 
+msgid "Check a new replica on {destination} before removing the copy on {source}"
+msgstr "先检查 {destination} 上的新副本，再移除 {source} 上的副本"
+
 msgid "Check it's the commit you mean."
 msgstr "请确认这是你想要的提交。"
 
@@ -13596,6 +13657,12 @@ msgstr "ClickHouse 会就地升级"
 
 msgid "Clients with their own settings need the new password."
 msgstr "使用独立设置的客户端需要更新密码。"
+
+msgid "Connections pause during the final copy and health check on {target}."
+msgstr "最终复制及在 {target} 上进行健康检查期间，连接会暂时中断。"
+
+msgid "Copy {size} while {name} runs on {source}"
+msgstr "在 {name} 继续于 {source} 运行时复制 {size} 数据"
 
 msgid "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 msgstr "{domains} 的 DNS 记录会保留。若要编辑仍通过此提供方发布的路由，请让管理员恢复访问权限。由此提供方验证的证书可能无法续期。"
@@ -13642,6 +13709,9 @@ msgstr "不要把机密写在变量名中。"
 msgid "Each keeps running as it is."
 msgstr "它们会照常运行。"
 
+msgid "Estimated time while the service is stopped"
+msgstr "预计服务停机时间"
+
 msgid "Everything in {name} on {server} goes back to what was there before the restore"
 msgstr "{server} 上 {name} 的全部内容会回到恢复之前的状态"
 
@@ -13684,6 +13754,9 @@ msgstr "如果备份失败，升级会就此停止，不做其他操作。撤销
 msgid "If it's a secret, set it in environment for the app to read instead."
 msgstr "如果它是机密，请改为在 environment 中设置，让应用从那里读取。"
 
+msgid "If more than half of the source pool is unreachable, recovery waits because the control plane's network may be down."
+msgstr "如果源服务器所在池中超过半数的服务器无法连接，恢复会暂停，因为控制平面的网络可能出现故障。"
+
 msgid "If that isn't what you meant, change name: in the file to give it a project of its own."
 msgstr "如果这不是你的本意，请修改文件中的 name:，让它有自己的项目。"
 
@@ -13692,6 +13765,9 @@ msgstr "如果备份失败，升级将停止。如果新版本未能通过健康
 
 msgid "If the new release doesn't become healthy, the old one starts again on the same data."
 msgstr "如果新版本未能通过健康检查，旧版本会使用同一份数据重新启动。"
+
+msgid "If you manage DNS yourself, update the record to {target}."
+msgstr "如果你自行管理 DNS，请更新记录以指向 {target}。"
 
 msgid "If your address isn't one of these, or stops being one, SSH closes to you, and no timer catches that later."
 msgstr "如果你的地址不在其中，或以后不再是其中之一，SSH 就会对你关闭，而且之后没有计时器能发现这一点。"
@@ -13856,6 +13932,9 @@ msgstr "如果它的功能兼容版本更高，请先降到 {to}。"
 msgid "Lower its feature compatibility version to {to} first."
 msgstr "请先把它的功能兼容版本降到 {to}。"
 
+msgid "Measured at {rate}/s, plus time to verify the data and start the service."
+msgstr "实测速率为 {rate}/秒，另需预留验证数据和启动服务的时间。"
+
 msgid "MongoDB moves only from data at the release it leaves, so its feature compatibility version goes up to {from} first, and its data may then use {from}'s features."
 msgstr "MongoDB 只能从与当前版本一致的数据迁移，因此它的功能兼容版本会先提升到 {from}，此后它的数据可能用到 {from} 的功能。"
 
@@ -13864,6 +13943,9 @@ msgstr "在 {network} 上有多个容器响应 {shared}"
 
 msgid "Move SSH from port {fromPort} to {toPort}"
 msgstr "将 SSH 从端口 {fromPort} 移至 {toPort}"
+
+msgid "Move back copies the latest data before starting the service there."
+msgstr "迁回时，先复制最新数据，再在原服务器上启动服务。"
 
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "同时迁移 fail2ban 的 sshd 防护规则。"
@@ -13900,6 +13982,9 @@ msgstr "{0} 上没有规则允许 WireGuard 隧道 {tunnels}"
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "从此目录安装的应用不会升级到它们。"
 
+msgid "Only stateless, automatically placed services move"
+msgstr "只有自动放置的无状态服务会迁移"
+
 msgid "Pauses on every placed server"
 msgstr "在每台已部署的服务器上暂停"
 
@@ -13921,6 +14006,12 @@ msgstr "Railpack 提示：{warning}"
 
 msgid "Read it for the rest before you pass one a secret."
 msgstr "在向其中传入密钥之前，请先阅读文件中的其余部分。"
+
+msgid "Recovery waits for the control plane to reach the same bound"
+msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
+
+msgid "Replace a replica of {name} from {source} on {destination}"
+msgstr "在 {destination} 上替换 {name} 原在 {source} 上的副本"
 
 msgid "Replaces {name} on {server} with the copy from {taken}"
 msgstr "用 {taken} 的副本替换 {server} 上的 {name}"
@@ -14146,6 +14237,9 @@ msgstr "撤销此变更或移除这个 jail，都不会解除已经生效的封�
 msgid "Unpauses on every placed server"
 msgstr "在每台已部署的服务器上取消暂停"
 
+msgid "Update links and restart {apps} after the service starts on its destination"
+msgstr "服务在目标服务器启动后，更新链接并重启 {apps}"
+
 msgid "Upgrade each by running the install script on it once."
 msgstr "请在每台服务器上运行一次安装脚本来升级。"
 
@@ -14187,6 +14281,9 @@ msgstr "在启用 SELinux 的服务器上，Docker 会把那里的所有内容�
 
 msgid "Where SELinux is enforced, Docker relabels everything there, to share it between containers."
 msgstr "在启用 SELinux 的服务器上，Docker 会重新标记那里的所有内容，以便在容器之间共享。"
+
+msgid "While a lost server is cut off but still running, its copy can keep serving visitors who reach that server directly. It stops when the server reconnects."
+msgstr "如果失联的服务器仍在运行，其副本可能继续为直接连接该服务器的访客提供服务。服务器重新连接后，该副本会停止。"
 
 #. placeholder {0}: detected.what(d)
 msgid "With Railpack, as {0}."
@@ -14321,6 +14418,9 @@ msgstr "{name} 在 {server} 上以明文 HTTP 响应 {path}"
 
 msgid "{name} can move what {held} leads to on {server}"
 msgstr "{name} 可以改变 {server} 上 {held} 指向的位置"
+
+msgid "{name} follows the service after its health check"
+msgstr "服务通过健康检查后，{name} 会切换到新服务器"
 
 msgid "{name} gets back the data the server kept."
 msgstr "{name} 将取回服务器保留的数据。"
@@ -14528,8 +14628,17 @@ msgstr "{serverShown} 会将 {name} 的数据保留 7 天，之后再删除"
 msgid "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 msgstr "{server} 已离线，它保留的 {name} 日志会留在磁盘上，直到它恢复连接"
 
+msgid "{source} keeps the old volumes for 7 days"
+msgstr "{source} 将旧卷保留 7 天"
+
+msgid "{source} needs about {spool} to stage its archives."
+msgstr "{source} 需要约 {spool} 的空间来暂存归档。"
+
 msgid "{target} is backed up first and put back if the import fails."
 msgstr "会先备份 {target}，若导入失败则自动恢复原状。"
+
+msgid "{target} needs about {size} of free disk space"
+msgstr "{target} 需要约 {size} 可用磁盘空间"
 
 msgid "{target} on {server} goes back to what was there before"
 msgstr "{server} 上的 {target} 将恢复到之前的状态"
@@ -17566,9 +17675,6 @@ msgstr "检查此部署花费的时间比平常更长"
 msgid "Choose a Compose file up to 256 KiB."
 msgstr "请选择不超过 256 KiB 的 Compose 文件。"
 
-msgid "Choose a server"
-msgstr "选择服务器"
-
 msgid "Choose a template"
 msgstr "选择模板"
 
@@ -20158,9 +20264,6 @@ msgstr "修改时间"
 #. placeholder {0}: entry.name
 msgid "More options for {0}"
 msgstr "{0} 的更多选项"
-
-msgid "Move"
-msgstr "移动"
 
 msgid "Permissions"
 msgstr "权限"
@@ -23731,6 +23834,30 @@ msgstr "在 / 前写上前缀，例如 example.com/，或去掉 /"
 msgid "{badText} can't be read, so no server matches. {badWords}"
 msgstr "无法读取 {badText}，因此没有服务器匹配。{badWords}"
 
+msgid "Keep current placements"
+msgstr "保留当前部署位置"
+
+msgid "Move one replica from {source} to the preferred server {destination}"
+msgstr "将一个副本从 {source} 迁移到首选服务器 {destination}"
+
+msgid "Rebalance"
+msgstr "重新平衡"
+
+msgid "Replace stateless replicas"
+msgstr "替换无状态副本"
+
+msgid "Review recovery policy"
+msgstr "查看恢复策略"
+
+msgid "Use pool policy"
+msgstr "使用服务器池策略"
+
+msgid "Wait (minutes)"
+msgstr "等待时间（分钟）"
+
+msgid "When a server is lost"
+msgstr "服务器失联时"
+
 msgid "Addresses held after removal"
 msgstr "移除后保留的地址"
 
@@ -24297,17 +24424,44 @@ msgstr "{running, plural, other {# 个正在运行}}"
 msgid "{unknown, plural, one {# unknown} other {# unknown}}"
 msgstr "{unknown, plural, other {# 个未知}}"
 
+msgid "Checking replacement placements"
+msgstr "正在检查替代副本可用的位置"
+
 msgid "Cordon"
 msgstr "隔离"
 
 msgid "Cordon {name}"
 msgstr "隔离 {name}"
 
+msgid "Could not check replacements"
+msgstr "无法检查替代副本的位置"
+
 msgid "Drain"
 msgstr "排空"
 
 msgid "Drain {name}"
 msgstr "排空 {name}"
+
+msgid "Hide placements"
+msgstr "隐藏位置"
+
+msgid "No services are placed here."
+msgstr "此服务器上没有部署服务。"
+
+msgid "Opted-in stateless replicas move after the wait."
+msgstr "等待期结束后，已启用恢复的无状态副本会迁移。"
+
+msgid "Pinned to this server"
+msgstr "固定在此服务器"
+
+msgid "Preview placements"
+msgstr "预览位置"
+
+msgid "Server loss"
+msgstr "服务器失联"
+
+msgid "The current placements stay in use."
+msgstr "服务仍使用当前部署位置。"
 
 msgid "Uncordon"
 msgstr "解除隔离"
@@ -27166,6 +27320,9 @@ msgstr "已用通行密钥确认"
 msgid "Confirmed within an hour of a passkey"
 msgstr "已在通行密钥验证后一小时内确认"
 
+msgid "Could not replace a lost replica"
+msgstr "无法替换失联的副本"
+
 msgid "Couldn't apply {summary}"
 msgstr "无法应用 {summary}"
 
@@ -27249,6 +27406,9 @@ msgstr "拒绝续签 {name} 的证书"
 
 msgid "Removed a Hetzner fleet entry"
 msgstr "已移除 Hetzner 集群入口"
+
+msgid "Replaced a lost replica"
+msgstr "已替换失联的副本"
 
 msgid "Rotated a deploy key"
 msgstr "轮换了部署密钥"

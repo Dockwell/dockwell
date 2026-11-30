@@ -78,7 +78,7 @@ func (f *fleetIngress) hearChanges(ctx context.Context) {
 func newFleetIngress(cfg Config) *fleetIngress {
 	hub := cfg.Fleet
 	keeper := &fleetingress.Keeper{
-		DB: cfg.Store, Decoder: cfg.Secrets, Agents: balancers{cfg.Agents}, Servers: hub.List, Logger: cfg.Logger,
+		DB: cfg.Store, Decoder: cfg.Secrets, Agents: balancers{cfg.Agents}, Servers: hub.List, Excluded: hub.Admissions, Logger: cfg.Logger,
 	}
 	if cfg.mesh != nil {
 		keeper.Mesh = meshMembers{cfg.mesh}
@@ -91,7 +91,11 @@ func newFleetIngress(cfg Config) *fleetIngress {
 	keeper.Init()
 	records := &fleetingress.Records{
 		DB: cfg.Store, Decoder: cfg.Secrets, Logger: cfg.Logger,
+		Excluded: hub.Admissions,
 		Healthy: func(ctx context.Context, server, domain string, paths []string, family fleetingress.Family) (bool, bool) {
+			if hub.Admissions()[server] {
+				return false, true
+			}
 			return ingressHealthy(ctx, hub.List(), cfg.Agents, server, domain, paths, family, cfg.FleetProbeRoots, cfg.FleetProbePort)
 		},
 		IPv6: (&ipv6Reach{}).ok,

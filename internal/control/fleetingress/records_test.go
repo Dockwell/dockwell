@@ -190,6 +190,34 @@ func (s *recordStand) states(t *testing.T, route string) map[string]string {
 	return out
 }
 
+func TestAdmissionWithdrawsRecordsDespiteAHealthyProbe(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newRecordStand(t, b)
+		excluded := map[string]bool{"srv_2": true}
+		s.records.Excluded = func() map[string]bool { return excluded }
+		s.look(t, goodLooks+1)
+		if got := s.states(t, "rte_1")["192.0.2.2"]; got != store.CloudflareWithdrawn {
+			t.Fatalf("the returning server rejoined DNS during cleanup: %s", got)
+		}
+		// A provider entry reads the same standing, so it skips the server too.
+		if healthy, known := s.records.IPv4Standing("srv_2", "app.example.com"); healthy || !known {
+			t.Fatalf("a held server stood for a provider entry: healthy %v, known %v", healthy, known)
+		}
+		if healthy, known := s.records.FamilyStanding("srv_1", "app.example.com", IPv4); !healthy || !known {
+			t.Fatalf("an admitted server lost its standing: healthy %v, known %v", healthy, known)
+		}
+		delete(excluded, "srv_2")
+		if healthy, _ := s.records.IPv4Standing("srv_2", "app.example.com"); !healthy {
+			t.Fatal("the admitted server still reads as down to a provider entry")
+		}
+		s.now = s.now.Add(holdFirst)
+		s.look(t, goodLooks)
+		if got := s.states(t, "rte_1")["192.0.2.2"]; got != store.CloudflarePublished {
+			t.Fatalf("the admitted server did not rejoin DNS: %s", got)
+		}
+	})
+}
+
 func TestTheRecordKeeperFollowsEachServersHealth(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newRecordStand(t, b)

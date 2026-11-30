@@ -129,6 +129,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
 
   "ChangeService.adoptDrift": "unused",
   "ChangeService.applyChange": "plan",
+  "ChangeService.retryFleetMoveCleanup": "may",
   "ChangeService.confirmChange": "may",
   "ChangeService.discardChange": "plan",
   "ChangeService.getChange": "read",
@@ -138,6 +139,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ChangeService.planAgentUpgrade": "may",
   "ChangeService.planCordonServer": "may",
   "ChangeService.planDrainServer": "may",
+  "ChangeService.planFleetPlacement": "may",
   "ChangeService.planInstallUpdates": "may",
   "ChangeService.planReboot": "may",
   "ChangeService.planRemoveServer": "may",
@@ -354,6 +356,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ServerService.getContainerHistory": "may",
   "ServerService.getServerDiskUse": "may",
   "ServerService.getServerMesh": "may",
+  "ServerService.previewServerLoss": "may",
   "ServerService.getServerHistory": "may",
   "ServerService.listServers": "unused",
   "ServerService.setServerPublicAddress": "may",
@@ -373,6 +376,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   // Asked by name before Move is offered, from the app's settings (ADR 0084).
   "ServiceService.moveService": "may",
   "ServiceService.openService": "may",
+  "ServiceService.relocateService": "may",
   "ServiceService.rollBackService": "may",
   "ServiceService.scaleService": "may",
   // Asked by name before Update is offered, from the app's page and the catalog's (ADR 0080).

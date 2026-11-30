@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { ChangeState, type PlacementServer, ServiceService } from "@dockwell/api";
@@ -23,9 +24,11 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { LossPolicyControls, RebalanceButton } from "../servers/LossPolicyControls";
 import { useFleetView } from "../servers/useFleet";
 import { RefLink } from "../shell/RefLink";
 import { useApp } from "./AppContext";
@@ -70,7 +73,7 @@ export function ReplicasPanel() {
 }
 
 function Replicas() {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const { service, health } = useApp();
   const words = useHealthWords();
   const sheet = useChangeSheet();
@@ -78,7 +81,10 @@ function Replicas() {
   const client = useMemo(() => createClient(ServiceService, transport), [transport]);
   const may = useMay()(ServiceService.method.scaleService, { environment: environmentOf(service) });
   const off = useOff(may.reason || undefined);
+  const mayMove = useMay()(ServiceService.method.relocateService, { install: true });
   const [asked, setAsked] = useState<Asked>();
+  const [showMove, setShowMove] = useState(false);
+  const [target, setTarget] = useState("");
   const selector = asked ? selectorOf(asked) : "";
   const read = useQuery(
     ServiceService.method.getServicePlacement,
@@ -154,6 +160,28 @@ function Replicas() {
     });
   };
 
+  const moveTargets = placement.servers.filter((s) => !s.replica && s.eligible);
+  const reviewMove = (moveBackChangeId = "") => {
+    const name = service.resource?.name ?? "";
+    sheet.open({
+      kind: "plan",
+      make: () =>
+        client.relocateService({
+          id: service.id,
+          targetServerId: moveBackChangeId ? "" : target,
+          moveBackChangeId,
+        }),
+      planningLabel: t`Checking disk space and the private network for ${name}`,
+      onClose: (after) => {
+        if (after?.state === ChangeState.APPLIED) {
+          setTarget("");
+          setShowMove(false);
+          void read.refetch();
+        }
+      },
+    });
+  };
+
   const modes = [
     { value: "auto" as const, label: t`Auto` },
     ...(placement.pools.length > 0 ? [{ value: "pool" as const, label: t`Pool` }] : []),
@@ -168,7 +196,11 @@ function Replicas() {
       title={t`Replicas`}
       className="replicas"
       actions={
-        placement.pinnedBecause ? null : (
+        placement.canMoveData && mayMove.allowed && moveTargets.length > 0 ? (
+          <Button size="sm" variant="secondary" onClick={() => setShowMove(!showMove)}>
+            <Trans>Move</Trans>
+          </Button>
+        ) : placement.pinnedBecause ? null : (
           <span className="replicas-count">
             {placement.placement ? (
               <Trans>{count} wanted</Trans>
@@ -249,6 +281,55 @@ function Replicas() {
           {off.why}
         </div>
       )}
+      {showMove && placement.canMoveData && mayMove.allowed ? (
+        <div className="replicas-controls">
+          <SelectField
+            label={t`Destination server`}
+            size="sm"
+            value={target}
+            options={[
+              { value: "", label: t`Choose a server` },
+              ...moveTargets.map((s) => ({ value: s.serverId, label: s.serverName })),
+            ]}
+            onChange={(e) => setTarget(e.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="primary"
+            icon="commit"
+            disabled={!moveTargets.some((s) => s.serverId === target)}
+            onClick={() => reviewMove()}
+          >
+            <Trans>Review move</Trans>
+          </Button>
+        </div>
+      ) : null}
+      {placement.moveBackChangeId && placement.moveBackUntil && mayMove.allowed ? (
+        <div className="replicas-controls">
+          <p className="replicas-muted">
+            <Trans>Previous server kept until {formatDay(timestampDate(placement.moveBackUntil), i18n.locale)}.</Trans>
+          </p>
+          <Button size="sm" onClick={() => reviewMove(placement.moveBackChangeId)}>
+            <Trans>Move back</Trans>
+          </Button>
+        </div>
+      ) : null}
+      {placement.canReschedule ? (
+        <>
+          <LossPolicyControls
+            key={service.id}
+            target={{ serviceId: service.id }}
+            enabled={set?.rescheduleOnLoss}
+            boundSeconds={set?.lossBoundSeconds}
+            onApplied={() => void read.refetch()}
+          />
+          <RebalanceButton
+            servers={placement.rebalanceServers}
+            target={{ serviceId: service.id }}
+            onApplied={() => void read.refetch()}
+          />
+        </>
+      ) : null}
       <ul className="replicas-list">
         {rows.map((s) => {
           const h = healthOf(s.serverId);

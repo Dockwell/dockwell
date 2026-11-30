@@ -198,6 +198,10 @@ func (t Table) Script() (string, error) {
 	// connection after it (ADR 0122).
 	fmt.Fprintf(&b, "\t\tiifname %q tcp dport %d meta mark & %#x == %#x accept\n",
 		mesh.Interface, mesh.BuildPort, MeshIngressMark, MeshIngressMark)
+	// It marks a volume transfer to a move's source the same way: only from the
+	// reviewed peer, while the move publishes (ADR 0124).
+	fmt.Fprintf(&b, "\t\tiifname %q tcp dport %d meta mark & %#x == %#x accept\n",
+		mesh.Interface, mesh.VolumePort, MeshIngressMark, MeshIngressMark)
 	fmt.Fprintf(&b, "\t\tct status dnat meta l4proto { tcp, udp } th dport { 53, %d } meta mark & %#x == %#x accept\n",
 		mesh.DNSPort, MeshDNSMark, MeshDNSMark)
 	// Containers reach the host, whatever the rules say.

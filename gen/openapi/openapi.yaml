@@ -2215,6 +2215,37 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/changes/{id}:retry-fleet-move-cleanup:
+        post:
+            tags:
+                - ChangeService
+            description: RetryFleetMoveCleanup retries the remaining steps of a move whose destination is healthy.
+            operationId: ChangeService_RetryFleetMoveCleanup
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RetryFleetMoveCleanupRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RetryFleetMoveCleanupResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/changes/{id}:retryDeployStatus:
         post:
             tags:
@@ -2280,6 +2311,31 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/UndoChangeResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/changes:fleetPlacement:
+        post:
+            tags:
+                - ChangeService
+            description: PlanFleetPlacement reviews a loss policy change or one rebalance.
+            operationId: ChangeService_PlanFleetPlacement
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanFleetPlacementRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanFleetPlacementResponse'
                 default:
                     description: Default error response
                     content:
@@ -8496,6 +8552,31 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/servers/{serverId}/loss-preview:
+        get:
+            tags:
+                - ServerService
+            description: PreviewServerLoss shows where eligible stateless replicas could move after a server loss.
+            operationId: ServerService_PreviewServerLoss
+            parameters:
+                - name: serverId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PreviewServerLossResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/servers/{serverId}/pinned-folders:
         get:
             tags:
@@ -10493,6 +10574,37 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/OpenServiceResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/services/{id}:relocate:
+        post:
+            tags:
+                - ServiceService
+            description: RelocateService reviews moving a service and its managed volumes to another server.
+            operationId: ServiceService_RelocateService
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RelocateServiceRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RelocateServiceResponse'
                 default:
                     description: Default error response
                     content:
@@ -25331,6 +25443,23 @@ components:
                         How many replicas the servers under the selector asked can hold: those that
                          may take one, and those that keep the one they run, such as a cordoned one.
                     format: int32
+                canMoveData:
+                    type: boolean
+                    description: Whether this service has a supported layout for moving managed volumes.
+                moveBackChangeId:
+                    type: string
+                    description: The most recent move, while its retained source volumes are available.
+                moveBackUntil:
+                    type: string
+                    format: date-time
+                canReschedule:
+                    type: boolean
+                    description: Whether a stateless service with automatic placement can set a loss policy.
+                rebalanceServers:
+                    type: array
+                    items:
+                        type: string
+                    description: Source and destination names when a reviewed rebalance can move a replica.
             description: |-
                 GetServicePlacementResponse says where a service runs and why, and where a
                  count would put it.
@@ -31531,6 +31660,13 @@ components:
                     description: |-
                         Which servers may take one, as a label selector such as "pool:web" (ADR
                          0091). Empty is any server in the fleet that isn't cordoned.
+                rescheduleOnLoss:
+                    type: boolean
+                    description: An explicit policy overrides the source server's pool policy.
+                lossBoundSeconds:
+                    type: integer
+                    description: Zero uses the default bound.
+                    format: uint32
             description: Placement is how many replicas of a service run, and where they may.
         PlacementServer:
             type: object
@@ -31918,6 +32054,35 @@ components:
                 change:
                     $ref: '#/components/schemas/Change'
             description: PlanFleetEntryResponse carries the fleet entry plan for review.
+        PlanFleetPlacementRequest:
+            type: object
+            properties:
+                serviceId:
+                    type: string
+                    description: The service's ID, for its policy or its rebalance.
+                pool:
+                    type: string
+                    description: The label value of the pool to change.
+                enabled:
+                    type: boolean
+                    description: Enable or disable replacement. Omit to reinstate inheritance on a service.
+                boundSeconds:
+                    type: integer
+                    description: The loss bound in seconds. Omit for five minutes.
+                    format: uint32
+                rebalance:
+                    type: boolean
+                    description: Review one health-gated replacement chosen by the scheduler.
+                serverId:
+                    type: string
+                    description: Limit a rebalance to placements that would return to this server.
+            description: PlanFleetPlacementRequest selects a service or pool policy, or a rebalance.
+        PlanFleetPlacementResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanFleetPlacementResponse carries the reviewed change.
         PlanFromComposeTemplateRequest:
             type: object
             properties:
@@ -33233,6 +33398,26 @@ components:
                     type: integer
                     format: uint32
             description: PreviewDockerCleanupResponse reports eligible and protected artifacts on one page.
+        PreviewServerLossResponse:
+            type: object
+            properties:
+                candidates:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerLossCandidate'
+                pool:
+                    type: string
+                poolEnabled:
+                    type: boolean
+                poolBoundSeconds:
+                    type: integer
+                    format: uint32
+                rebalanceServers:
+                    type: array
+                    items:
+                        type: string
+                    description: Source and destination names when a reviewed rebalance can move a replica here.
+            description: PreviewServerLossResponse lists the effects on services currently placed on the source.
         PreviewWebsiteRequest:
             type: object
             properties:
@@ -33960,6 +34145,26 @@ components:
             description: |-
                 RegistryLoginInfo is a registry login as a caller may see it: never what signs
                  in. Below an admin, its name and registry alone.
+        RelocateServiceRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                targetServerId:
+                    type: string
+                moveBackChangeId:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+            description: RelocateServiceRequest identifies the destination or the applied move to reverse.
+        RelocateServiceResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: RelocateServiceResponse carries the plan for review.
         RemovalChange:
             type: object
             properties:
@@ -34511,6 +34716,16 @@ components:
                 change:
                     $ref: '#/components/schemas/Change'
             description: RetryDeployStatusResponse carries the updated change.
+        RetryFleetMoveCleanupRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+            description: RetryFleetMoveCleanupRequest names the already cut-over change to finish.
+        RetryFleetMoveCleanupResponse:
+            type: object
+            properties: {}
+            description: RetryFleetMoveCleanupResponse confirms that the cleanup was requested.
         RevealCatalogOwnerPendingPasswordRequest:
             type: object
             properties:
@@ -36456,6 +36671,32 @@ components:
                     type: string
                     description: Why, for people, with how to fix it, when it isn't reading.
             description: ServerLogStatus is how reading logs from one server stands.
+        ServerLossCandidate:
+            type: object
+            properties:
+                serviceId:
+                    type: string
+                serviceName:
+                    type: string
+                staysReason:
+                    type: string
+                pinned:
+                    type: boolean
+                targets:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerLossTarget'
+            description: ServerLossCandidate explains what can happen to one service on the source.
+        ServerLossTarget:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                reason:
+                    type: string
+            description: ServerLossTarget names a possible destination and why it was selected.
         ServerMesh:
             type: object
             properties:

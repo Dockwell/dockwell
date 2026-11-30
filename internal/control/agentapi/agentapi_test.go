@@ -222,6 +222,71 @@ func TestAgentStreamsToTheFleet(t *testing.T) {
 	})
 }
 
+func TestReturningAgentIsHiddenUntilAdmissionFinishes(t *testing.T) {
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	begin := func(context.Context, string) (bool, func(), error) {
+		return true, func() {}, nil
+	}
+	admit := agentapi.WithAdmission(begin, func(ctx context.Context, _ string) error {
+		entered <- struct{}{}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			return nil
+		}
+	})
+	logger := slog.New(slog.DiscardHandler)
+	s := startStackWith(t, 5*time.Second, logger, true, admit)
+	member := s.enrollLocal(t)
+	dir := t.TempDir()
+	startAgent := func() func() {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = agent.Run(ctx, agent.Config{Logger: logger, Dir: dir, Identity: member, Build: buildinfo.Read(), Collector: fakeCollector()})
+		}()
+		stop := func() { cancel(); <-done }
+		t.Cleanup(stop)
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the agent did not reach admission")
+		}
+		return stop
+	}
+	stop := startAgent()
+	if _, online := s.agents.Agent(member.ServerID); !online {
+		t.Fatal("engine cannot send stale cleanup calls")
+	}
+	if srv, _ := s.hub.Get(member.ServerID); srv.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED {
+		t.Fatal("the returning agent is in fleet lists before cleanup")
+	}
+	if !s.hub.Admissions()[member.ServerID] {
+		t.Fatal("the hub did not exclude the returning agent from fleet ingress")
+	}
+	stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, online := s.agents.Agent(member.ServerID); !online {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the cleanup stream stayed open")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !s.hub.Admissions()[member.ServerID] {
+		t.Fatal("dropping the cleanup stream exposed stale ingress")
+	}
+	startAgent()
+	close(release)
+	waitFor(t, s.hub, member.ServerID, "stale cleanup completes", func(srv *dockwellv1.Server) bool {
+		return srv.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED && srv.GetStats() != nil && !s.hub.Admissions()[member.ServerID]
+	})
+}
+
 // Scripts count connected servers from the control plane's JSON log, with
 // scripts/connected.awk, because the API needs a session they don't have.
 // This pins what they read: the messages, and the server attribute that

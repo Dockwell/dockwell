@@ -132,6 +132,29 @@ afterEach(() => {
 });
 
 describe("an alert's page", () => {
+  it("retries the cleanup of a move whose destination is healthy", async () => {
+    const retry = vi.fn(() => ({}));
+    renderAt(
+      "/alerts/alt_1",
+      api(
+        [
+          down({
+            condition: Condition.CHANGE_FAILED,
+            variant: "fleet_move_cleanup_retry",
+            subjectId: "chg_move",
+            where: "the old volume is still mounted",
+          }),
+        ],
+        { changes: { retryFleetMoveCleanup: retry } },
+      ),
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Retry cleanup" }));
+    await waitFor(() =>
+      expect(retry).toHaveBeenCalledWith(expect.objectContaining({ id: "chg_move" }), expect.anything()),
+    );
+    expect(screen.getByText("Cleanup retry requested")).toBeVisible();
+  });
+
   it("takes an open alert from its page's head, as from its card", async () => {
     const user = userEvent.setup();
     const asked: string[] = [];

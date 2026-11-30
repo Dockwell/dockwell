@@ -476,6 +476,13 @@ func New(cfg Config) (*Server, error) {
 	// Fleet routes: each ingress server's replicas on the others, and their DNS
 	// records, once the publisher is there (below) (ADR 0120).
 	if cfg.Store != nil && cfg.Fleet != nil && cfg.Changes != nil && cfg.Agents != nil && cfg.Secrets != nil {
+		pending, err := cfg.Changes.PendingFleetAdmissions(context.Background())
+		if err != nil {
+			return nil, fmt.Errorf("can't restore fleet admission holds: %w", err)
+		}
+		for server := range pending {
+			cfg.Fleet.HoldAdmission(server)
+		}
 		cfg.fleetIngress = newFleetIngress(cfg)
 	}
 	// A server a change took out of the fleet: it leaves the fleet's list, its
@@ -628,6 +635,9 @@ func New(cfg Config) (*Server, error) {
 			s.history = histRecorder
 			opts = append(opts, agentapi.WithHistory(s.history))
 		}
+		if cfg.Changes != nil && cfg.Agents != nil {
+			opts = append(opts, agentapi.WithAdmission(cfg.Changes.BeginFleetAdmission, cfg.Changes.AdmitFleetServer))
+		}
 		s.agents = agentapi.NewHandler(cfg.Identity, cfg.Fleet, cfg.Logger, opts...)
 		s.agentTLS, s.addAgentHost = agentapi.TLSConfig(cfg.Identity, cfg.AgentHosts)
 	}
@@ -724,7 +734,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		handle(dockwellv1connect.NewTokenServiceHandler(h, opts...))
 	}
 	if cfg.Fleet != nil {
-		serverHandler := servers.New(cfg.Fleet, cfg.Store, cfg.Agents).Tickets(cfg.Identity, cfg.Auth).History(hist)
+		serverHandler := servers.New(cfg.Fleet, cfg.Store, cfg.Agents).Tickets(cfg.Identity, cfg.Auth).History(hist).Scheduler(cfg.Changes)
 		serverHandler.SetProvision(cfg.provision)
 		if cfg.mesh != nil {
 			serverHandler.Mesh(cfg.mesh)
@@ -1474,6 +1484,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	run(func() error { return s.Serve(apiCtx, ls.API) })
 	if s.logs != nil {
 		api.Go(func() { s.logs.KeepTelling(apiCtx) })
+	}
+	if s.changes != nil && s.store != nil {
+		api.Go(func() { s.changes.RunFleetLoss(apiCtx) })
 	}
 	if s.replicaJobs != nil {
 		api.Go(func() { s.replicaJobs(apiCtx) })

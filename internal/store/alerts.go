@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+// FleetLossAlertRule identifies built-in notices from the loss scheduler.
+const FleetLossAlertRule = "fleet-loss"
+
+// FleetMoveAlertRule identifies built-in notices about unfinished move cleanup.
+const FleetMoveAlertRule = "fleet-move-cleanup"
+
 // Alert is one rule holding for one thing, from when it fired until it resolved.
 // It is the control plane's record, written outside the revision store (ADR 0044).
 type Alert struct {
@@ -103,6 +109,13 @@ func (t *Tx) OpenAlert(ctx context.Context, a Alert) error {
 		return fmt.Errorf("can't record alert %s: %w", a.ID, err)
 	}
 	return nil
+}
+
+// UpdateAlertDetails refreshes the facts of an open alert, preserving its delivery and acknowledgement.
+func (t *Tx) UpdateAlertDetails(ctx context.Context, a Alert) error {
+	_, err := t.exec(ctx, `UPDATE alerts SET condition = ?, server_id = ?, subject_id = ?, detail = ?, facts = ? WHERE id = ? AND resolved_at IS NULL`,
+		a.Condition, a.ServerID, a.SubjectID, a.Detail, a.Facts, a.ID)
+	return err
 }
 
 // ResolveAlert records that an alert resolved, or ended for why, as its rule was

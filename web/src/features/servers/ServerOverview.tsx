@@ -12,6 +12,7 @@ import { DiskUsePanel } from "./DiskUse";
 import { FleetUnreadNote } from "./FleetNotes";
 import { PhoneServer } from "./PhoneServer";
 import { RunsHere } from "./RunsHere";
+import { ServerLossPreview } from "./Scheduling";
 import { ServerCallout } from "./ServerCallout";
 import { ServerFrame } from "./ServerFrame";
 import { ServerHistory } from "./ServerHistory";
@@ -59,6 +60,7 @@ export function ServerOverview({ id, search, onSearch }: { id: string } & ListRo
               <RunsHere server={server} />
             </>
           )}
+          <ServerLossPreview server={server} />
           {/* What fills the disks, beside the containers Dockwell didn't make once the page has room for both. */}
           <div className="server-pair">
             <DiskUsePanel server={server} />

@@ -1420,6 +1420,92 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           more: t`It can take half the server's memory.`,
         };
       }
+      case "loss_partition":
+        return {
+          key,
+          title: t`A lost server can still serve direct traffic`,
+          detail: t`While a lost server is cut off but still running, its copy can keep serving visitors who reach that server directly. It stops when the server reconnects.`,
+        };
+      case "loss_eligibility":
+        return {
+          key,
+          title: t`Only stateless, automatically placed services move`,
+        };
+      case "loss_guard":
+        return {
+          key,
+          title: t`Recovery waits for the control plane to reach the same bound`,
+          detail: t`If more than half of the source pool is unreachable, recovery waits because the control plane's network may be down.`,
+        };
+      case "fleet_move_links": {
+        const apps = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
+        return { key, title: t`Update links and restart ${apps} after the service starts on its destination` };
+      }
+      case "loss_rebalance": {
+        const [source, destination] = note.names;
+        return {
+          key,
+          title:
+            source && destination
+              ? t`Check a new replica on ${destination} before removing the copy on ${source}`
+              : note.message,
+        };
+      }
+      case "lost_replica": {
+        const [source, destination] = note.names;
+        return {
+          key,
+          title:
+            source && destination ? t`Replace a replica of ${name} from ${source} on ${destination}` : note.message,
+        };
+      }
+      case "fleet_move_copy": {
+        const [size = "", source = "", target = ""] = note.names;
+        return {
+          key,
+          title: t`Copy ${size} while ${name} runs on ${source}`,
+          detail: t`Connections pause during the final copy and health check on ${target}.`,
+        };
+      }
+      case "fleet_move_estimate": {
+        const [duration = "", rate = "", pack, unpack, importTime] = note.names;
+        if (pack && unpack && importTime) {
+          return {
+            key,
+            title: t`Estimated time while the service is stopped`,
+            detail: t`Allow ${pack} to pack, ${duration} to transfer at ${rate}/s, ${unpack} to unpack and ${importTime} to verify and install the files. Startup and the health check take additional time.`,
+          };
+        }
+        return {
+          key,
+          title: t`Allow about ${duration} for the final transfer`,
+          detail: t`Measured at ${rate}/s, plus time to verify the data and start the service.`,
+        };
+      }
+      case "fleet_move_disk": {
+        const [target = "", size = "", source = "", spool = ""] = note.names;
+        return {
+          key,
+          title: t`${target} needs about ${size} of free disk space`,
+          detail: source ? t`${source} needs about ${spool} to stage its archives.` : undefined,
+        };
+      }
+      case "fleet_move_return": {
+        const [source = ""] = note.names;
+        return {
+          key,
+          title: t`${source} keeps the old volumes for 7 days`,
+          detail: t`Move back copies the latest data before starting the service there.`,
+        };
+      }
+      case "fleet_move_route": {
+        const [target = ""] = note.names;
+        return {
+          key,
+          title: t`${name} follows the service after its health check`,
+          detail: t`If you manage DNS yourself, update the record to ${target}.`,
+        };
+      }
       case "undo_no_backup":
         return {
           key,

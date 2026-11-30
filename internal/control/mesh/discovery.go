@@ -47,6 +47,13 @@ type dnsHealth interface {
 	Health(server string) (agenthealth.Report, bool)
 }
 
+func (m *Manager) admissions() map[string]bool {
+	if m.fleet == nil {
+		return nil
+	}
+	return m.fleet.Admissions()
+}
+
 // Discovery uses the authenticated workload-health reports to derive DNS records.
 func (m *Manager) Discovery(health dnsHealth) { m.health = health }
 
@@ -333,6 +340,9 @@ func (m *Manager) DNSInfo(ref resource.Ref) (string, bool) {
 }
 
 func (s snapshot) dnsRecords(server string, peers []*agentv1.MeshPeer) []*agentv1.MeshDNSRecord {
+	if s.dnsHeld[server] {
+		return nil
+	}
 	var out []*agentv1.MeshDNSRecord
 	reachable := map[string][]*agentv1.MeshLink{server: nil}
 	for _, peer := range peers {

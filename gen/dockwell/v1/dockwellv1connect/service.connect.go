@@ -65,6 +65,9 @@ const (
 	// ServiceServiceScaleServiceProcedure is the fully-qualified name of the ServiceService's
 	// ScaleService RPC.
 	ServiceServiceScaleServiceProcedure = "/dockwell.v1.ServiceService/ScaleService"
+	// ServiceServiceRelocateServiceProcedure is the fully-qualified name of the ServiceService's
+	// RelocateService RPC.
+	ServiceServiceRelocateServiceProcedure = "/dockwell.v1.ServiceService/RelocateService"
 	// ServiceServiceGetServicePlacementProcedure is the fully-qualified name of the ServiceService's
 	// GetServicePlacement RPC.
 	ServiceServiceGetServicePlacementProcedure = "/dockwell.v1.ServiceService/GetServicePlacement"
@@ -151,6 +154,8 @@ type ServiceServiceClient interface {
 	// DeployService, it needs no one to read the service's environment back. See
 	// docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
 	ScaleService(context.Context, *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error)
+	// RelocateService reviews moving a service and its managed volumes to another server.
+	RelocateService(context.Context, *connect.Request[v1.RelocateServiceRequest]) (*connect.Response[v1.RelocateServiceResponse], error)
 	// GetServicePlacement says where a service's replicas run and why, server by
 	// server, and where a count and selector would put them, as ScaleService
 	// would, changing nothing: each server that would take one, and why, and
@@ -241,6 +246,12 @@ func NewServiceServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(serviceServiceMethods.ByName("ScaleService")),
 			connect.WithClientOptions(opts...),
 		),
+		relocateService: connect.NewClient[v1.RelocateServiceRequest, v1.RelocateServiceResponse](
+			httpClient,
+			baseURL+ServiceServiceRelocateServiceProcedure,
+			connect.WithSchema(serviceServiceMethods.ByName("RelocateService")),
+			connect.WithClientOptions(opts...),
+		),
 		getServicePlacement: connect.NewClient[v1.GetServicePlacementRequest, v1.GetServicePlacementResponse](
 			httpClient,
 			baseURL+ServiceServiceGetServicePlacementProcedure,
@@ -270,6 +281,7 @@ type serviceServiceClient struct {
 	moveService          *connect.Client[v1.MoveServiceRequest, v1.MoveServiceResponse]
 	openService          *connect.Client[v1.OpenServiceRequest, v1.OpenServiceResponse]
 	scaleService         *connect.Client[v1.ScaleServiceRequest, v1.ScaleServiceResponse]
+	relocateService      *connect.Client[v1.RelocateServiceRequest, v1.RelocateServiceResponse]
 	getServicePlacement  *connect.Client[v1.GetServicePlacementRequest, v1.GetServicePlacementResponse]
 	checkServicePorts    *connect.Client[v1.CheckServicePortsRequest, v1.CheckServicePortsResponse]
 }
@@ -322,6 +334,11 @@ func (c *serviceServiceClient) OpenService(ctx context.Context, req *connect.Req
 // ScaleService calls dockwell.v1.ServiceService.ScaleService.
 func (c *serviceServiceClient) ScaleService(ctx context.Context, req *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error) {
 	return c.scaleService.CallUnary(ctx, req)
+}
+
+// RelocateService calls dockwell.v1.ServiceService.RelocateService.
+func (c *serviceServiceClient) RelocateService(ctx context.Context, req *connect.Request[v1.RelocateServiceRequest]) (*connect.Response[v1.RelocateServiceResponse], error) {
+	return c.relocateService.CallUnary(ctx, req)
 }
 
 // GetServicePlacement calls dockwell.v1.ServiceService.GetServicePlacement.
@@ -412,6 +429,8 @@ type ServiceServiceHandler interface {
 	// DeployService, it needs no one to read the service's environment back. See
 	// docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
 	ScaleService(context.Context, *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error)
+	// RelocateService reviews moving a service and its managed volumes to another server.
+	RelocateService(context.Context, *connect.Request[v1.RelocateServiceRequest]) (*connect.Response[v1.RelocateServiceResponse], error)
 	// GetServicePlacement says where a service's replicas run and why, server by
 	// server, and where a count and selector would put them, as ScaleService
 	// would, changing nothing: each server that would take one, and why, and
@@ -498,6 +517,12 @@ func NewServiceServiceHandler(svc ServiceServiceHandler, opts ...connect.Handler
 		connect.WithSchema(serviceServiceMethods.ByName("ScaleService")),
 		connect.WithHandlerOptions(opts...),
 	)
+	serviceServiceRelocateServiceHandler := connect.NewUnaryHandler(
+		ServiceServiceRelocateServiceProcedure,
+		svc.RelocateService,
+		connect.WithSchema(serviceServiceMethods.ByName("RelocateService")),
+		connect.WithHandlerOptions(opts...),
+	)
 	serviceServiceGetServicePlacementHandler := connect.NewUnaryHandler(
 		ServiceServiceGetServicePlacementProcedure,
 		svc.GetServicePlacement,
@@ -534,6 +559,8 @@ func NewServiceServiceHandler(svc ServiceServiceHandler, opts ...connect.Handler
 			serviceServiceOpenServiceHandler.ServeHTTP(w, r)
 		case ServiceServiceScaleServiceProcedure:
 			serviceServiceScaleServiceHandler.ServeHTTP(w, r)
+		case ServiceServiceRelocateServiceProcedure:
+			serviceServiceRelocateServiceHandler.ServeHTTP(w, r)
 		case ServiceServiceGetServicePlacementProcedure:
 			serviceServiceGetServicePlacementHandler.ServeHTTP(w, r)
 		case ServiceServiceCheckServicePortsProcedure:
@@ -585,6 +612,10 @@ func (UnimplementedServiceServiceHandler) OpenService(context.Context, *connect.
 
 func (UnimplementedServiceServiceHandler) ScaleService(context.Context, *connect.Request[v1.ScaleServiceRequest]) (*connect.Response[v1.ScaleServiceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServiceService.ScaleService is not implemented"))
+}
+
+func (UnimplementedServiceServiceHandler) RelocateService(context.Context, *connect.Request[v1.RelocateServiceRequest]) (*connect.Response[v1.RelocateServiceResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServiceService.RelocateService is not implemented"))
 }
 
 func (UnimplementedServiceServiceHandler) GetServicePlacement(context.Context, *connect.Request[v1.GetServicePlacementRequest]) (*connect.Response[v1.GetServicePlacementResponse], error) {

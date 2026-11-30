@@ -1282,7 +1282,7 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		}
 	}
 	if spec.GetPostgresPrimaryAddress() != "" && req.Labels[labelPostgresPrimaryAddress] == "" {
-		return "", nil, errors.New("the database primary address needs its mesh bridge. Restore the fleet private network")
+		return "", nil, errors.New("the service address needs its mesh bridge. Restore the fleet private network")
 	}
 	guard := dockerAttachment(ctx)
 	if guard != nil && guard.GetAction() == v1.DockerNetworkAttachmentAction_DOCKER_NETWORK_ATTACHMENT_ACTION_CONNECT {

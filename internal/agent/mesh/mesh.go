@@ -66,6 +66,8 @@ type Manager struct {
 	probeProblem string
 	probed       bool
 	running      bool
+	volumeSource volumePath
+	volumePull   volumePath
 	lastFirewall string
 	firewallHash [32]byte
 	lastProbe    time.Time
@@ -85,6 +87,7 @@ type Manager struct {
 	nextKey      wgtypes.Key
 	buildPaths   map[buildPath]int
 	buildDirty   bool
+	endpoints    map[string]endpointReservation
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -507,6 +510,12 @@ func (m *Manager) updateFirewall(ctx context.Context) error {
 func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool, dns string) error {
 	m.lastLocal = local
 	sockets := m.ingressSockets(ctx)
+	if m.approvesVolumePath(m.volumeSource) {
+		sockets.volumeSource = m.volumeSource
+	}
+	if m.approvesVolumePath(m.volumePull) {
+		sockets.volumePull = m.volumePull
+	}
 	builds := m.activeBuildPaths()
 	script := firewall(m.desired, local, true, sockets, builds)
 	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {

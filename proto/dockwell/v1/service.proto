@@ -201,6 +201,19 @@ service ServiceService {
     };
   }
 
+  // RelocateService reviews moving a service and its managed volumes to another server.
+  rpc RelocateService(RelocateServiceRequest) returns (RelocateServiceResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {verb: "relocate"};
+    option (google.api.http) = {
+      post: "/v1/services/{id}:relocate"
+      body: "*"
+    };
+  }
+
   // GetServicePlacement says where a service's replicas run and why, server by
   // server, and where a count and selector would put them, as ScaleService
   // would, changing nothing: each server that would take one, and why, and
@@ -722,6 +735,20 @@ message ScaleServiceResponse {
   Change change = 1;
 }
 
+// RelocateServiceRequest identifies the destination or the applied move to reverse.
+message RelocateServiceRequest {
+  string id = 1;
+  string target_server_id = 2;
+  string move_back_change_id = 3;
+  string project = 4;
+  string environment = 5;
+}
+
+// RelocateServiceResponse carries the plan for review.
+message RelocateServiceResponse {
+  Change change = 1;
+}
+
 // GetServicePlacementRequest names a service, and the count and selector to try.
 message GetServicePlacementRequest {
   // The service, by ID or by name.
@@ -757,6 +784,15 @@ message GetServicePlacementResponse {
   // How many replicas the servers under the selector asked can hold: those that
   // may take one, and those that keep the one they run, such as a cordoned one.
   int32 eligible = 8;
+  // Whether this service has a supported layout for moving managed volumes.
+  bool can_move_data = 600;
+  // The most recent move, while its retained source volumes are available.
+  string move_back_change_id = 601;
+  google.protobuf.Timestamp move_back_until = 602;
+  // Whether a stateless service with automatic placement can set a loss policy.
+  bool can_reschedule = 603;
+  // Source and destination names when a reviewed rebalance can move a replica.
+  repeated string rebalance_servers = 604;
 }
 
 // PlacementServer is one server, as the scheduler reads it for a service.

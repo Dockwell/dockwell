@@ -29,6 +29,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
+	"github.com/dockwell/dockwell/internal/backup"
 	"github.com/dockwell/dockwell/internal/docker"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/mesh/meshtest"
@@ -51,6 +52,7 @@ type wireCase struct {
 	Target        string
 	DNSNetworks   []string
 	DNSUpstream   string
+	Volume        *meshVolumeCase
 }
 
 // TestMeshNamespaceHelper runs the agent's real kernel path in the selected
@@ -63,6 +65,10 @@ func TestMeshNamespaceHelper(t *testing.T) {
 	var c wireCase
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		t.Fatal(err)
+	}
+	if c.Volume != nil {
+		volumeNamespace(t, &c)
+		return
 	}
 	m := &Manager{Dir: c.Dir, Docker: docker.New(c.Socket), Tools: &hosttool.Runner{}, AgentCgroup: c.AgentCgroup}
 	if c.IngressCgroup != "" {
@@ -331,6 +337,11 @@ func logDockerDNSFailure(t *testing.T, node dockerNode, app, name string) {
 }
 
 func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
+	testMeshOnRealDocker(t)
+}
+
+func testMeshOnRealDocker(t *testing.T) {
+	t.Helper()
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
 		t.Skip("set DOCKWELL_TEST_REAL_MESH=1 to run in Docker with NET_ADMIN")
 	}
@@ -371,7 +382,9 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 		t.Helper()
 		top := t.TempDir()
 		socket := filepath.Join(top, "docker.sock")
-		opts = append(opts, "--privileged", "--cgroupns=private", "--sysctl", "net.ipv4.ip_forward=1", "--entrypoint", "", "-v", top+":/dw")
+		// Volume inspect must report a path the namespace helper can stat from the host.
+		opts = append(opts, "--privileged", "--cgroupns=private", "--sysctl", "net.ipv4.ip_forward=1",
+			"--entrypoint", "", "-v", top+":/dw", "-v", top+":"+top)
 		container, pid := start(network, dockerFixtureImage, opts...)
 		keyDir := filepath.Join(top, "agent")
 		return dockerNode{id: container, pid: pid, dir: keyDir, socket: socket}
@@ -400,7 +413,8 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 	daemon := func(n dockerNode) *docker.Client {
 		t.Helper()
 		d("exec", "-d", n.id, "sh", "-ec",
-			"exec /usr/local/bin/dind dockerd --host=unix:///dw/docker.sock --pidfile=/dw/dockerd.pid --storage-driver=vfs >/dw/dockerd.log 2>&1")
+			`exec /usr/local/bin/dind dockerd --host=unix:///dw/docker.sock --pidfile=/dw/dockerd.pid --storage-driver=vfs --data-root "$1" >/dw/dockerd.log 2>&1`,
+			"sh", filepath.Join(filepath.Dir(n.socket), "docker-data"))
 		client := docker.New(n.socket)
 		for until := time.Now().Add(30 * time.Second); ; {
 			if err := client.Ping(t.Context()); err == nil {
@@ -542,6 +556,7 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 	loadBase(b)
 	configure(a, "")
 	configure(b, "")
+	t.Run("FleetVolumeMoves", func(t *testing.T) { moveMeshDockerVolume(t, exe, a, b, d) })
 
 	t.Run("TestFleetBuildArrivesByDigestOnRealDocker", func(t *testing.T) {
 		if os.Getenv("DOCKWELL_TEST_FLEET_IMAGE_HELPER") == "" {
@@ -1252,4 +1267,239 @@ func fleetMemory(t *testing.T, pid int) int {
 		}
 	}
 	return 0
+}
+
+type meshVolumeCase struct {
+	Dir, Ready, Done string
+	Request          *agentv1.FleetVolumeCall
+	Corrupt          bool
+}
+
+func volumeNamespace(t *testing.T, c *wireCase) {
+	t.Helper()
+	v := c.Volume
+	client := docker.New(c.Socket)
+	if err := os.WriteFile(filepath.Join(nftCgroupRoot, c.AgentCgroup, "cgroup.procs"), []byte("0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Dir: c.Dir, Docker: client, Tools: &hosttool.Runner{}, AgentCgroup: c.AgentCgroup, desired: c.Desired, running: true}
+	local, err := m.localNetworks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.lastLocal = local
+	t.Cleanup(func() {
+		out, err := exec.CommandContext(context.Background(), "nft", "list", "table", "inet", "dockwell_mesh").CombinedOutput()
+		if err != nil || strings.Contains(string(out), strconv.Itoa(fleet.VolumePort)) {
+			t.Errorf("the scoped volume path should be gone: %v: %s", err, out)
+		}
+	})
+	run := &FleetVolumes{
+		Mesh: m, Dir: v.Dir,
+		Backup: &backup.Runner{Client: client, Binary: os.Getenv("DOCKWELL_TEST_VOLUME_HELPER")},
+	}
+	ask := v.Request
+	call := func() *agentv1.FleetVolumeResult {
+		t.Helper()
+		for {
+			res, err := run.Call(t.Context(), ask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.GetPreparing() {
+				return res
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	if v.Ready == "" {
+		if v.Corrupt {
+			_, err := run.Call(t.Context(), ask)
+			if err == nil || !strings.Contains(err.Error(), "checksum differs") {
+				t.Fatalf("corrupt saved prefix was not rejected: %v", err)
+			}
+			return
+		}
+		for {
+			res := call()
+			if bytes.Equal(res.GetChecksum(), ask.GetChecksum()) {
+				break
+			}
+		}
+		ask.Operation = agentv1.FleetVolumeCall_OPERATION_IMPORT
+		call()
+		ask.Operation = agentv1.FleetVolumeCall_OPERATION_CLOSE
+		call()
+		return
+	}
+	defer func() {
+		ask.Operation = agentv1.FleetVolumeCall_OPERATION_CLOSE
+		call()
+	}()
+	write := func(path string, res *agentv1.FleetVolumeResult) {
+		t.Helper()
+		raw, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+".tmp", raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(v.Ready, call())
+	waitMeshFile(t, v.Done)
+	write(v.Done+".result", call())
+}
+
+func waitMeshFile(t *testing.T, file string) {
+	t.Helper()
+	end := time.Now().Add(time.Minute)
+	for {
+		if _, err := os.Stat(file); err == nil {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("waiting for %s", filepath.Base(file))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Run the production agent's pack, transfer and import against the same nested
+// daemons as isolation. Both cases reuse the same published archive.
+func moveMeshDockerVolume(t *testing.T, exe string, a, b dockerNode, dockerCommand func(...string) string) {
+	t.Helper()
+	if os.Getenv("DOCKWELL_TEST_VOLUME_HELPER") == "" {
+		t.Skip("set DOCKWELL_TEST_VOLUME_HELPER to the static Dockwell agent binary")
+	}
+	cgroup := "dockwell-fleet-volume-" + strconv.Itoa(os.Getpid())
+	if err := os.Mkdir(filepath.Join(nftCgroupRoot, cgroup), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(filepath.Join(nftCgroupRoot, cgroup)) })
+	run := func(n dockerNode, args ...string) string {
+		return dockerCommand(append([]string{"--host=unix://" + n.socket}, args...)...)
+	}
+	const environment, key = "env_fleet_move", "data"
+	project := docker.Project(environment)
+	name := docker.ScopedName(project, key)
+	for _, n := range []dockerNode{a, b} {
+		run(n, "volume", "create", "--label", docker.LabelProject+"="+project, "--label", docker.LabelVolume+"="+key, name)
+	}
+	start := func(n dockerNode, data string) string {
+		return run(n, "run", "--rm", "--network", "none", "--mount", "source="+name+",target=/data",
+			"busybox:1.37", "sh", "-ec", `if [ -n "$1" ]; then printf '%s' "$1" >/data/orders; fi; cat /data/orders`, "sh", data)
+	}
+	readResult := func(path string) *agentv1.FleetVolumeResult {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := &agentv1.FleetVolumeResult{}
+		if err := json.Unmarshal(b, out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	peerID := func(local, peer dockerNode) string {
+		for _, entry := range local.d.GetPeers() {
+			if entry.GetAddress() == peer.d.GetAddress() {
+				return entry.GetServerId()
+			}
+		}
+		t.Fatal("fixture peer is missing")
+		return ""
+	}
+	transfer := func(source, target dockerNode, expected string, corrupt bool) {
+		t.Helper()
+		dir := t.TempDir()
+		ticket := sha256.Sum256([]byte(dir))
+		id := fmt.Sprintf("%x", sha256.Sum256(ticket[:]))
+		ready, done := filepath.Join(dir, "ready"), filepath.Join(dir, "done")
+		publish := &agentv1.FleetVolumeCall{
+			Operation:   agentv1.FleetVolumeCall_OPERATION_PUBLISH,
+			Environment: environment, Volume: key, PeerServer: peerID(source, target), TransferId: id, Ticket: ticket[:], FinalCopy: true,
+		}
+		command := func(n dockerNode, v *meshVolumeCase) *exec.Cmd {
+			raw, err := json.Marshal(wireCase{Dir: n.dir, Socket: n.socket, Desired: n.d, AgentCgroup: "/" + cgroup, Volume: v})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "nsenter", "-t", n.pid, "-n", "--", exe, "-test.run=^TestMeshNamespaceHelper$")
+			cmd.Env = append(os.Environ(), "DOCKWELL_MESH_NAMESPACE="+string(raw))
+			return cmd
+		}
+		sourceDir, targetDir := filepath.Join(dir, "source"), filepath.Join(dir, "target")
+		publisher := command(source, &meshVolumeCase{Dir: sourceDir, Ready: ready, Done: done, Request: publish})
+		var output bytes.Buffer
+		publisher.Stdout, publisher.Stderr = &output, &output
+		if err := publisher.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waited := false
+		defer func() {
+			if !waited {
+				_ = os.WriteFile(done, nil, 0o600)
+				_ = publisher.Wait()
+			}
+		}()
+		waitMeshFile(t, ready)
+		receipt := readResult(ready)
+		files, err := filepath.Glob(filepath.Join(sourceDir, "publish-*"))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("packed archive: %v, %v", files, err)
+		}
+		archive, err := os.ReadFile(files[0])
+		if err != nil || len(archive) < 32 {
+			t.Fatalf("read packed archive: %v, %d bytes", err, len(archive))
+		}
+		ask := &agentv1.FleetVolumeCall{
+			Operation:   agentv1.FleetVolumeCall_OPERATION_RECEIVE,
+			Environment: environment, Volume: key, PeerServer: peerID(target, source), TransferId: id, Ticket: ticket[:], FinalCopy: true,
+			ArchiveBytes: receipt.GetArchiveBytes(), DataBytes: receipt.GetDataBytes(), Checksum: receipt.GetChecksum(),
+		}
+		if err := os.MkdirAll(targetDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(targetDir, fmt.Sprintf("%s-%x.partial", id, receipt.GetChecksum()))
+		prefix := bytes.Clone(archive[:31])
+		receive := func(bad bool) {
+			t.Helper()
+			if err := os.WriteFile(path, prefix, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := command(target, &meshVolumeCase{Dir: targetDir, Request: ask, Corrupt: bad}).CombinedOutput(); err != nil {
+				t.Fatalf("mesh volume receipt: %v: %s", err, out)
+			}
+		}
+		multiplier := int64(1)
+		if corrupt {
+			prefix[0] ^= 1
+			receive(true)
+			prefix[0] ^= 1
+			multiplier++
+		}
+		receive(false)
+		if err := os.WriteFile(done, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waited = true
+		if err := publisher.Wait(); err != nil {
+			t.Fatalf("volume publication: %v: %s", err, output.String())
+		}
+		if got, want := readResult(done+".result").GetSentBytes(), multiplier*(receipt.GetArchiveBytes()-31); got != want {
+			t.Fatalf("publication sent %d bytes, want exactly the %d missing bytes", got, want)
+		}
+		if got := start(target, ""); got != expected {
+			t.Fatalf("moved workload reads %q, want %q", got, expected)
+		}
+	}
+	start(a, "original data through the first server")
+	transfer(a, b, "original data through the first server", true)
+	start(b, "new writes through the second server")
+	transfer(b, a, "new writes through the second server", false)
 }

@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -71,6 +72,9 @@ func (h *Handler) ScaleService(ctx context.Context, req *connect.Request[dockwel
 		summary = fmt.Sprintf("Pin %s to %s", r.Name, servers(len(edit.Servers)))
 	} else {
 		spec.Placement = &resourcev1.Placement{Replicas: m.GetReplicas(), Selector: m.GetSelector()}
+		if was != nil {
+			spec.Placement.RescheduleOnLoss, spec.Placement.LossBoundSeconds = was.RescheduleOnLoss, was.GetLossBoundSeconds()
+		}
 		summary = fmt.Sprintf("Scale %s to %s", r.Name, scheduler.Replicas(int(m.GetReplicas())))
 		if m.GetSelector() != "" {
 			summary += " in " + m.GetSelector()
@@ -136,7 +140,24 @@ func (h *Handler) GetServicePlacement(ctx context.Context, req *connect.Request[
 	}
 	out := &dockwellv1.GetServicePlacementResponse{
 		ServiceId: p.Service, Name: p.Name, Placement: p.Placed, PinnedBecause: p.PinnedBecause,
-		Pools: p.Pools, Refusal: p.Refusal, Eligible: int32(min(p.Eligible, scheduler.MaxReplicas)), //nolint:gosec // at most the fleet's servers, held to 250
+		CanReschedule: p.PinnedBecause == "" && p.Placed != nil && len(p.Servers) > 1,
+		Pools:         p.Pools, Refusal: p.Refusal, Eligible: int32(min(p.Eligible, scheduler.MaxReplicas)), //nolint:gosec // at most the fleet's servers, held to 250
+	}
+	if out.CanReschedule {
+		out.RebalanceServers, err = h.engine.PreviewRebalance(ctx, r.ID, "")
+		if err != nil {
+			return nil, h.internal(ctx, "reading preferred replica placement", err)
+		}
+	}
+	if p.PinnedBecause != "" && len(p.Servers) > 1 {
+		can, back, until, err := h.engine.FleetMoveStatus(ctx, r.ID)
+		if err != nil {
+			return nil, h.internal(ctx, "reading where the service can move", err)
+		}
+		out.CanMoveData, out.MoveBackChangeId = can, back
+		if !until.IsZero() {
+			out.MoveBackUntil = timestamppb.New(until)
+		}
 	}
 	for _, s := range p.Servers {
 		out.Servers = append(out.Servers, &dockwellv1.PlacementServer{

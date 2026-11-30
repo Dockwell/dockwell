@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package revision
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/volume"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+type fleetMoveFake struct {
+	resource.Agent
+	id    string
+	bench *fleetMoveBench
+}
+
+type scriptedVolumeAgent struct {
+	resource.Agent
+	call func(*agentv1.FleetVolumeCall) (*agentv1.FleetVolumeResult, error)
+}
+
+func (a scriptedVolumeAgent) FleetVolume(_ context.Context, req *agentv1.FleetVolumeCall) (*agentv1.FleetVolumeResult, error) {
+	return a.call(req)
+}
+
+func TestFleetTransferResumesCallsAndChecksThePublication(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		name := "unchanged archive"
+		if changed {
+			name = "changed archive"
+		}
+		t.Run(name, func(t *testing.T) {
+			var publish, receive, imports int
+			receipt := &agentv1.FleetVolumeResult{ArchiveBytes: 100, Checksum: []byte("reviewed archive")}
+			source := scriptedVolumeAgent{call: func(req *agentv1.FleetVolumeCall) (*agentv1.FleetVolumeResult, error) {
+				if req.GetOperation() == agentv1.FleetVolumeCall_OPERATION_CLOSE {
+					return &agentv1.FleetVolumeResult{}, nil
+				}
+				publish++
+				switch publish {
+				case 1:
+					return &agentv1.FleetVolumeResult{Preparing: true}, nil
+				case 2:
+					return nil, ErrOffline
+				case 4:
+					return nil, resource.ErrNotConnected
+				case 5:
+					if changed {
+						return &agentv1.FleetVolumeResult{ArchiveBytes: 100, Checksum: []byte("changed archive")}, nil
+					}
+				}
+				return receipt, nil
+			}}
+			target := scriptedVolumeAgent{call: func(req *agentv1.FleetVolumeCall) (*agentv1.FleetVolumeResult, error) {
+				switch req.GetOperation() {
+				case agentv1.FleetVolumeCall_OPERATION_RECEIVE:
+					receive++
+					switch receive {
+					case 1:
+						return nil, resource.ErrLost
+					case 2:
+						return &agentv1.FleetVolumeResult{Offset: 30}, nil
+					case 3:
+						return &agentv1.FleetVolumeResult{Offset: 70}, nil
+					default:
+						return &agentv1.FleetVolumeResult{Offset: 100, Checksum: receipt.Checksum}, nil
+					}
+				case agentv1.FleetVolumeCall_OPERATION_IMPORT:
+					imports++
+					switch imports {
+					case 1:
+						return nil, resource.ErrLost
+					case 2:
+						return &agentv1.FleetVolumeResult{Preparing: true}, nil
+					default:
+						return &agentv1.FleetVolumeResult{Checksum: receipt.Checksum}, nil
+					}
+				case agentv1.FleetVolumeCall_OPERATION_CLOSE:
+					return &agentv1.FleetVolumeResult{}, nil
+				default:
+					t.Fatalf("unexpected target call: %s", req.GetOperation())
+					return nil, nil
+				}
+			}}
+			e := &Engine{agents: onDocker{"source": source, "target": target}}
+			move := &FleetMove{Source: "source", Target: "target"}
+			_, err := e.transferFleetArchive(t.Context(), move, resource.Ref{}, "transfer", nil, true, false)
+			if changed {
+				if err == nil || !strings.Contains(err.Error(), "archive changed") || imports != 0 {
+					t.Fatalf("changed archive was not refused: %v, %d import calls", err, imports)
+				}
+			} else if err != nil || publish != 6 || receive != 4 || imports != 3 {
+				t.Fatalf("resumption failed: %v (publish %d, receive %d, import %d)", err, publish, receive, imports)
+			}
+		})
+	}
+}
+
+type fleetMoveBench struct {
+	engines    map[string]*dockertest.Engine
+	service    resource.Ref
+	volume     resource.Ref
+	linked     resource.Ref
+	bytes      []byte
+	fault      atomic.Pointer[string]
+	room       int64
+	retries    int
+	targetAway atomic.Bool
+	sourceAway atomic.Bool
+}
+
+func (f fleetMoveFake) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
+	fault := f.bench.faultName()
+	switch {
+	case fault == "linked restart" && f.id == "srv_A" && step.Ref == f.bench.linked:
+		if err := os.WriteFile(f.bench.data("srv_B"), []byte("accepted before linked restart"), 0o600); err != nil {
+			return err
+		}
+		return errors.New("test linked app restart failed")
+	case (fault == "retire source" || fault == "source drops" || fault == "copy back also fails") && f.id == "srv_A" && step.Ref == f.bench.volume && step.Action == resource.ActionDelete:
+		if err := os.WriteFile(f.bench.data("srv_B"), []byte("accepted after cutover"), 0o600); err != nil {
+			return err
+		}
+		if fault == "source drops" {
+			f.bench.sourceAway.Store(true)
+			return resource.ErrNotConnected
+		}
+		return errors.New("test source volume retirement failed")
+	case fault == "source stop" && f.id == "srv_A" && step.Ref == f.bench.service && step.Action == resource.ActionDelete:
+		return errors.New("test source stop failed")
+	case (fault == "target health" || fault == "target disconnected") && f.id == "srv_B" && step.Ref == f.bench.service && step.Action == resource.ActionCreate:
+		if err := f.Agent.Apply(ctx, step, desired); err != nil {
+			return err
+		}
+		if fault == "target disconnected" {
+			f.bench.targetAway.Store(true)
+		}
+		return errors.New("test target health failed")
+	}
+	return f.Agent.Apply(ctx, step, desired)
+}
+
+func (f fleetMoveFake) FleetVolume(ctx context.Context, ask *agentv1.FleetVolumeCall) (*agentv1.FleetVolumeResult, error) {
+	x := f.bench
+	switch ask.GetOperation() {
+	case agentv1.FleetVolumeCall_OPERATION_ROOM:
+		return &agentv1.FleetVolumeResult{FreeBytes: x.room}, nil
+	case agentv1.FleetVolumeCall_OPERATION_MEASURE:
+		return &agentv1.FleetVolumeResult{DataBytes: 10}, nil
+	case agentv1.FleetVolumeCall_OPERATION_PUBLISH:
+		if ask.GetMeasureLink() {
+			return &agentv1.FleetVolumeResult{ArchiveBytes: 2 << 20, Checksum: []byte("sample")}, nil
+		}
+		if x.faultName() == "copy back also fails" && f.id == "srv_B" {
+			return nil, errors.New("test reverse transfer is unavailable")
+		}
+		running := x.running(ctx, f.id)
+		if running == ask.GetFinalCopy() {
+			return nil, fmt.Errorf("source running %t during final copy %t", running, ask.GetFinalCopy())
+		}
+		if x.faultName() == "initial copy" && !ask.GetFinalCopy() || x.faultName() == "final copy" && ask.GetFinalCopy() {
+			return nil, errors.New("test copy failed")
+		}
+		var err error
+		x.bytes, err = os.ReadFile(x.data(f.id))
+		return &agentv1.FleetVolumeResult{ArchiveBytes: int64(len(x.bytes)), Checksum: x.bytes}, err
+	case agentv1.FleetVolumeCall_OPERATION_RECEIVE, agentv1.FleetVolumeCall_OPERATION_IMPORT:
+		if !ask.GetMeasureLink() && ask.GetFinalCopy() {
+			if x.retries > 0 {
+				x.retries--
+				return nil, resource.ErrLost
+			}
+			if x.faultName() == "verify" {
+				return &agentv1.FleetVolumeResult{Checksum: []byte("wrong")}, nil
+			}
+			if ask.GetOperation() == agentv1.FleetVolumeCall_OPERATION_IMPORT {
+				if err := os.WriteFile(x.data(f.id), x.bytes, 0o600); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return &agentv1.FleetVolumeResult{Checksum: ask.GetChecksum()}, nil
+	case agentv1.FleetVolumeCall_OPERATION_ENDPOINT:
+		return &agentv1.FleetVolumeResult{Endpoint: "10.112.16.62"}, nil
+	case agentv1.FleetVolumeCall_OPERATION_UNSPECIFIED, agentv1.FleetVolumeCall_OPERATION_CLOSE:
+	}
+	return &agentv1.FleetVolumeResult{}, nil
+}
+
+func (x *fleetMoveBench) setFault(fault string) { x.fault.Store(&fault) }
+
+func (x *fleetMoveBench) faultName() string {
+	if fault := x.fault.Load(); fault != nil {
+		return *fault
+	}
+	return ""
+}
+
+func (x *fleetMoveBench) data(server string) string {
+	return filepath.Join(x.engines[server].VolumeDir(volume.TargetOf(x.volume).Name), "orders")
+}
+
+func (x *fleetMoveBench) running(ctx context.Context, server string) bool {
+	c, err := x.engines[server].Client().ServiceContainer(ctx, docker.Project(x.service.Scope), x.service.Name)
+	return err == nil && c.State.Running
+}
+
+func fleetMoveFixture(t *testing.T, b store.Backend) (*Engine, *fleetMoveBench) {
+	t.Helper()
+	e, engines, db := setupDocker(t, b, "srv_A", "srv_B")
+	env := production(t, db)
+	for _, eng := range engines {
+		eng.Mountpoints = true
+	}
+	withData(t, e, env)
+	x := &fleetMoveBench{service: uses2(env).Ref, volume: data(env).Ref, engines: engines, room: 1 << 30}
+	agents := onDocker{}
+	for _, id := range []string{"srv_A", "srv_B"} {
+		a, _ := e.agents.Agent(id)
+		agents[id] = fleetMoveFake{Agent: a, id: id, bench: x}
+	}
+	e.agents = &fleetMoveAgents{agents, x}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := e.Stop(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.WriteFile(x.data("srv_A"), []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return e, x
+}
+
+type fleetMoveAgents struct {
+	onDocker
+	bench *fleetMoveBench
+}
+
+func (a *fleetMoveAgents) Agent(id string) (resource.Agent, bool) {
+	if id == "srv_B" && a.bench.targetAway.Load() || id == "srv_A" && a.bench.sourceAway.Load() {
+		return nil, false
+	}
+	return a.onDocker.Agent(id)
+}
+
+func TestFleetMoveRollbackWaitsForPossiblyRunningTarget(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, x := fleetMoveFixture(t, b)
+		p, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.setFault("target disconnected")
+		if err := e.Apply(t.Context(), p.Change); err == nil {
+			t.Fatal("the injected failure was not returned")
+		}
+		if x.running(t.Context(), "srv_A") || !x.running(t.Context(), "srv_B") {
+			t.Fatal("rollback started the source while the target might still be running")
+		}
+		x.targetAway.Store(false)
+		if err := e.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !x.running(t.Context(), "srv_A") || x.running(t.Context(), "srv_B") {
+			t.Fatal("rollback did not remove the target and put the source back")
+		}
+	})
+}
+
+func TestFleetMoveAndMoveBack(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, x := fleetMoveFixture(t, b)
+		p, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !p.HasFleetMove() || noteOf(p, "fleet_move_estimate") == "" || noteOf(p, "fleet_move_return") == "" {
+			t.Fatalf("incomplete plan: %+v", p)
+		}
+		var withdrawals []string
+		e.SetMeshDNSDrain(func(ctx context.Context, ref resource.Ref, server string) (func(bool), error) {
+			if ref != x.service {
+				return func(bool) {}, nil
+			}
+			data, err := os.ReadFile(x.data(server))
+			if err != nil {
+				return nil, err
+			}
+			if !x.running(ctx, server) || !bytes.Equal(x.bytes, data) {
+				return nil, errors.New("the live copy needs to finish before withdrawing source DNS")
+			}
+			return func(stopped bool) {
+				if stopped {
+					withdrawals = append(withdrawals, server)
+				}
+			}, nil
+		})
+		x.retries = 1
+		apply(t, e, p)
+		if x.running(t.Context(), "srv_A") || !x.running(t.Context(), "srv_B") || x.retries != 0 {
+			t.Fatal("the move did not cut over and retry on the target")
+		}
+		if got, _ := os.ReadFile(x.data("srv_B")); string(got) != "original" {
+			t.Fatalf("target data = %q", got)
+		}
+		if err := os.WriteFile(x.data("srv_B"), []byte("updated"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		back, err := e.Undo(t.Context(), p.Change, restoreBy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, e, back)
+		if !x.running(t.Context(), "srv_A") || x.running(t.Context(), "srv_B") {
+			t.Fatal("the service did not move back")
+		}
+		if got, _ := os.ReadFile(x.data("srv_A")); string(got) != "updated" {
+			t.Fatalf("returned data = %q", got)
+		}
+		if !slices.Equal(withdrawals, []string{"srv_A", "srv_B"}) {
+			t.Fatalf("private DNS withdrawals = %v", withdrawals)
+		}
+		e.now = func() time.Time { return time.Now().Add(8 * 24 * time.Hour) }
+		if _, err := e.Undo(t.Context(), back.Change, restoreBy()); !errors.Is(err, ErrCantUndo) {
+			t.Fatalf("move back after expiry: %v", err)
+		}
+	})
+}
+
+func TestFleetMoveFailureReturnsServiceToSource(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		for _, phase := range []string{"initial copy", "source stop", "final copy", "verify", "target health"} {
+			t.Run(phase, func(t *testing.T) {
+				e, x := fleetMoveFixture(t, b)
+				p, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy())
+				if err != nil {
+					t.Fatal(err)
+				}
+				x.setFault(phase)
+				if err := e.Apply(t.Context(), p.Change); err == nil {
+					t.Fatal("the injected failure was not returned")
+				}
+				if !x.running(t.Context(), "srv_A") || x.running(t.Context(), "srv_B") {
+					t.Fatal("the source service was not restored")
+				}
+				if got, _ := os.ReadFile(x.data("srv_A")); string(got) != "original" {
+					t.Fatalf("source data = %q", got)
+				}
+			})
+		}
+	})
+}
+
+func TestFleetMoveKeepsHealthyDestinationWhileCleanupWaits(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		for _, phase := range []string{"retire source", "source drops", "copy back also fails"} {
+			t.Run(phase, func(t *testing.T) {
+				e, x := fleetMoveFixture(t, b)
+				ctx := t.Context()
+				p, err := e.PlanFleetMove(ctx, x.service, "srv_B", "", restoreBy())
+				if err != nil {
+					t.Fatal(err)
+				}
+				x.setFault(phase)
+				if err := e.Apply(ctx, p.Change); !errors.Is(err, ErrPending) {
+					t.Fatalf("cleanup did not wait: %v", err)
+				}
+				check := func() {
+					t.Helper()
+					if x.running(ctx, "srv_A") || !x.running(ctx, "srv_B") {
+						t.Fatal("the service left its healthy destination")
+					}
+					if got, _ := os.ReadFile(x.data("srv_B")); string(got) != "accepted after cutover" {
+						t.Fatalf("target data = %q", got)
+					}
+				}
+				check()
+				if err := e.db.View(ctx, func(tx *store.Tx) error {
+					alerts, err := tx.OpenAlerts(ctx)
+					if err == nil && (len(alerts) != 1 || alerts[0].RuleID != store.FleetMoveAlertRule) {
+						t.Fatalf("missing cleanup alert: %v", alerts)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				x.setFault("")
+				x.sourceAway.Store(false)
+				if err := e.Resume(ctx); err != nil {
+					t.Fatal(err)
+				}
+				check()
+				if err := e.db.View(ctx, func(tx *store.Tx) error {
+					c, err := tx.GetChange(ctx, p.Change)
+					if err == nil && c.State != store.ChangeApplied {
+						t.Fatalf("cleanup stayed pending: %s", c.State)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	})
+}
+
+func TestFleetMoveRefusesMissingDiskSpace(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, x := fleetMoveFixture(t, b)
+		x.room = 5
+		if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("move with insufficient space: %v", err)
+		}
+		if !x.running(t.Context(), "srv_A") {
+			t.Fatal("planning stopped the source")
+		}
+	})
+}
+
+func TestFleetMoveRetriesConnectedCleanup(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, x := fleetMoveFixture(t, b)
+		ctx := t.Context()
+		p, err := e.PlanFleetMove(ctx, x.service, "srv_B", "", restoreBy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.RetryFleetMoveCleanup(ctx, p.Change); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("retry before cutover: %v", err)
+		}
+		x.setFault("retire source")
+		if err := e.Apply(ctx, p.Change); !errors.Is(err, ErrPending) {
+			t.Fatalf("move should be waiting for cleanup: %v", err)
+		}
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			open, err := tx.OpenAlerts(ctx)
+			if err != nil {
+				return err
+			}
+			if len(open) != 1 || open[0].Condition != int32(spec.AlertRule_CONDITION_CHANGE_FAILED) ||
+				open[0].SubjectID != p.Change || !strings.Contains(open[0].Detail, "test source volume retirement failed") {
+				t.Fatalf("wrong alert for a connected server: %+v", open)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		x.setFault("")
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			c, err := e.Change(ctx, p.Change)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.State == store.ChangeApplied {
+				break
+			}
+			if !time.Now().Before(deadline) {
+				t.Fatalf("automatic cleanup left the move at %s", c.State)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if x.running(ctx, "srv_A") || !x.running(ctx, "srv_B") {
+			t.Fatal("retry disturbed the cutover")
+		}
+		if got, err := os.ReadFile(x.data("srv_B")); err != nil || string(got) != "accepted after cutover" {
+			t.Fatalf("retry disturbed target data: %q, %v", got, err)
+		}
+	})
+}
+
+func TestPreviewFleetLossUsesDrainPlacementAndLeavesPinnedServices(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.7, "srv_C": 0.4})
+		env := production(t, db)
+		apply(t, e, propose(t, e, "Start the service", scaled(env, 1, "")))
+		pinned := app(env, "web:1")
+		pinned.Ref.Name, pinned.Servers = "pinned", []string{"srv_A"}
+		apply(t, e, propose(t, e, "Start a pinned service", pinned))
+		rows, err := e.PreviewFleetLoss(t.Context(), "srv_A")
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("loss preview: %+v, %v", rows, err)
+		}
+		for _, row := range rows {
+			if row.Name == "pinned" && !row.Pinned {
+				t.Errorf("the preview offered to move the pinned replica: %+v", row)
+			}
+			if row.Name == "web" && (len(row.Targets) != 1 || row.Targets[0].Server != "srv_B" || row.Targets[0].Reason == "") {
+				t.Errorf("the preview picked the wrong replacement: %+v", row)
+			}
+		}
+		if got := placedOn(t, db, scaled(env, 1, "").Ref); len(got) != 1 || got[0] != "srv_A" {
+			t.Fatalf("preview changed placement: %v", got)
+		}
+	})
+}

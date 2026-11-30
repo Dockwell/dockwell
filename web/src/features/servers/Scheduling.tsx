@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient } from "@connectrpc/connect";
-import { useTransport } from "@connectrpc/connect-query";
-import { ChangeService, type Server } from "@dockwell/api";
-import { Button, Tag } from "@dockwell/ui";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
+import { ChangeService, type Server, ServerService } from "@dockwell/api";
+import { Button, Callout, Loading, Panel, SkeletonRows, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import type { MenuAction } from "../shell/ActionMenu";
+import { RefLink } from "../shell/RefLink";
+import { LossPolicyControls, RebalanceButton } from "./LossPolicyControls";
+import { useFleetView } from "./useFleet";
 import "./Scheduling.css";
 
 /**
@@ -111,5 +114,101 @@ export function SchedulingState({ server, compact }: { server: Server; compact?:
         </Button>
       ) : null}
     </span>
+  );
+}
+
+/** Show where the scheduler could place replacements after a confirmed loss. */
+export function ServerLossPreview({ server }: { server: Server }) {
+  const { t } = useLingui();
+  const { fleet } = useFleetView();
+  const may = useMay()(ServerService.method.previewServerLoss, { install: true });
+  const [show, setShow] = useState(false);
+  const read = useQuery(
+    ServerService.method.previewServerLoss,
+    { serverId: server.id },
+    {
+      enabled: fleet && may.allowed && show,
+    },
+  );
+  if (!fleet || !may.allowed) return null;
+  return (
+    <Panel
+      title={t`Server loss`}
+      actions={
+        <Button size="sm" aria-expanded={show} onClick={() => setShow(!show)}>
+          {show ? t`Hide placements` : t`Preview placements`}
+        </Button>
+      }
+    >
+      {show ? (
+        <>
+          <p className="loss-preview-detail">
+            <Trans>Opted-in stateless replicas move after the wait.</Trans>
+          </p>
+          <RebalanceButton
+            servers={read.data?.rebalanceServers ?? []}
+            target={{ serverId: server.id }}
+            onApplied={() => void read.refetch()}
+          />
+          {read.data?.pool ? (
+            <LossPolicyControls
+              key={read.data.pool}
+              target={{ pool: read.data.pool }}
+              enabled={read.data.poolEnabled}
+              boundSeconds={read.data.poolBoundSeconds}
+              onApplied={() => void read.refetch()}
+            />
+          ) : null}
+          {read.isError ? (
+            <Callout
+              tone="warning"
+              title={t`Could not check replacements`}
+              actions={
+                <Button size="sm" onClick={() => void read.refetch()}>
+                  <Trans>Retry</Trans>
+                </Button>
+              }
+            >
+              <Trans>The current placements stay in use.</Trans>
+            </Callout>
+          ) : read.data ? (
+            read.data.candidates.length > 0 ? (
+              <dl className="loss-preview-list">
+                {read.data.candidates.map((candidate) => (
+                  <div key={candidate.serviceId}>
+                    <dt>
+                      <RefLink kind="app" id={candidate.serviceId}>
+                        {candidate.serviceName}
+                      </RefLink>
+                    </dt>
+                    <dd>
+                      {candidate.pinned
+                        ? t`Pinned to this server`
+                        : candidate.staysReason ||
+                          candidate.targets.map((target) => (
+                            <div key={target.serverId}>
+                              <RefLink kind="server" id={target.serverId}>
+                                {target.serverName}
+                              </RefLink>{" "}
+                              · {target.reason}
+                            </div>
+                          ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="loss-preview-detail">
+                <Trans>No services are placed here.</Trans>
+              </p>
+            )
+          ) : (
+            <Loading label={t`Checking replacement placements`}>
+              <SkeletonRows rows={2} lead="icon" end="value" dense />
+            </Loading>
+          )}
+        </>
+      ) : null}
+    </Panel>
   );
 }

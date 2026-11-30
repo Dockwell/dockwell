@@ -48,10 +48,10 @@ type Recorder interface {
 // Records keeps each fleet route's DNS records to the servers that serve its
 // domain: one that fails three looks in a row for the domain has its records of it
 // taken out, and one that passes two in a row, past its hold-down, has them put back
-// or written for the first time. It never takes out a name's last record of a type,
-// as clients asking for that type then find nothing, where a server that's down for
-// some still answers others. With the control plane away the records stay as they
-// are.
+// or written for the first time. A record is kept when every server for its type
+// looks down, since a server that's down for some can still answer others. A
+// server under admission has its records withdrawn even when it holds the last
+// of a type. With the control plane away the records stay as they are.
 type Records struct {
 	DB       *store.DB
 	Decoder  Decoder
@@ -63,6 +63,8 @@ type Records struct {
 	Healthy func(ctx context.Context, server, domain string, paths []string, family Family) (healthy, known bool)
 	// Addresses are each server's public addresses, which its records hold.
 	Addresses func() map[string][]netip.Addr
+	// Excluded are returning servers that the hub hasn't admitted to ingress.
+	Excluded func() map[string]bool
 	// IPv6 says whether the control server can reach IPv6. Where it can't, no
 	// server's IPv6 address is looked at, and AAAA records follow the IPv4 looks,
 	// as the control server's own network says nothing of the servers' (N15). Nil
@@ -434,6 +436,10 @@ type held struct {
 // long as each name keeps one of each type, puts back or writes those of servers
 // that do, past their hold-down, and moves a record to its server's new address.
 func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr) error {
+	var excluded map[string]bool
+	if r.Excluded != nil {
+		excluded = r.Excluded()
+	}
 	byAddress := map[netip.Addr]string{}
 	for _, s := range rt.Ingress {
 		for _, a := range addresses[s] {
@@ -465,6 +471,7 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			}
 			h.stale = h.moved == ""
 		} else {
+			h.server = row.ServerID
 			h.stale = true
 		}
 		k := nameType{strings.ToLower(row.Name), row.Type}
@@ -481,13 +488,13 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			family = IPv4 // its hold-down too, as its looks are the IPv4 ones
 		}
 		standing := func(h held) (healthy, known bool) {
-			if h.stale {
+			if h.stale || excluded[h.server] {
 				return false, true
 			}
 			return r.standingOf(h.server, rt.Domain, family)
 		}
 		for _, h := range list {
-			if h.moved == "" {
+			if h.moved == "" || excluded[h.server] {
 				continue
 			}
 			if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
@@ -519,9 +526,9 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			if !known || healthy || h.row.State == store.CloudflareWithdrawn {
 				continue
 			}
-			if live == 0 {
+			if live == 0 && !excluded[h.server] {
 				r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
-				break
+				continue
 			}
 			if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
 				return err
@@ -577,12 +584,19 @@ func (r *Records) ChangeDNS(change func() error) error {
 	return change()
 }
 
-// IPv4Standing says whether the public IPv4 ingress serves this domain.
+// IPv4Standing says whether the public IPv4 ingress serves this domain. A
+// returning server the hub hasn't admitted doesn't, whatever its probe says.
 func (r *Records) IPv4Standing(server, domain string) (bool, bool) {
-	return r.standingOf(server, domain, IPv4)
+	return r.FamilyStanding(server, domain, IPv4)
 }
 
 // FamilyStanding is the health of a domain on the given server and address family.
+// A returning server under admission counts as down, as it does for the direct
+// records, so a provider entry doesn't send visitors to its stale copies. The hub
+// is read before r.mu, as everywhere else here.
 func (r *Records) FamilyStanding(server, domain string, family Family) (bool, bool) {
+	if r.Excluded != nil && r.Excluded()[server] {
+		return false, true
+	}
 	return r.standingOf(server, domain, family)
 }

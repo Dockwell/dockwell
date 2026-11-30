@@ -7,10 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -24,7 +22,6 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
-	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -300,118 +297,22 @@ func (h *Handler) promotionEdits(ctx context.Context, db *placed, selected repli
 	return edits, notes, err
 }
 
-func (h *Handler) repointReplicaLinks(ctx context.Context, tx *store.Tx, db *placed, p *spec.PostgresReplica, address string) ([]revision.Edit, []revision.Note, error) {
-	links, err := tx.ListKind(ctx, "link")
-	if err != nil {
-		return nil, nil, err
+func (h *Handler) repointReplicaLinks(ctx context.Context, tx *store.Tx, db *placed, p *spec.PostgresReplica, endpoint string) ([]revision.Edit, []revision.Note, error) {
+	decode := func(ctx context.Context, tx *store.Tx, at store.SpecAt, stored []byte) (proto.Message, error) {
+		values, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: at, Spec: stored}})
+		if err != nil {
+			return nil, err
+		}
+		return values[0], rejected[0]
 	}
-	var edits []revision.Edit
-	apps := map[string]bool{}
-	values := map[string]*spec.Variable{}
-	oldAddress := db.spec.GetApp().GetPostgresPrimaryAddress()
-	for _, row := range links {
-		var l spec.Link
-		if err := proto.Unmarshal(row.Spec, &l); err != nil {
-			return nil, nil, err
-		}
-		if l.GetService() != db.ref.Name || cmp.Or(l.GetMeetsEnvironment(), row.Scope) != db.ref.Scope {
-			continue
-		}
-		if row.Scope != db.ref.Scope {
-			return nil, nil, replicaProblem("replica_external_links", "An app links to this primary from another environment. Its private link must be moved before promotion")
-		}
-		if l.GetReplicaServer() == p.GetServer() {
-			l.ReplicaServer = ""
-			edits = append(edits, revision.Edit{Ref: resource.Ref{Kind: "link", Scope: row.Scope, Name: row.Name}, Base: row.Revision, Spec: &l})
-		}
-		names := make(map[string]string)
-		for _, set := range l.GetSets() {
-			switch set.GetPart() {
-			case spec.LinkPart_LINK_PART_HOST:
-				names[set.GetName()] = address
-			case spec.LinkPart_LINK_PART_ADDRESS:
-				names[set.GetName()] = fmt.Sprintf("%s:%d", address, p.GetPort())
-			default:
-				// Only the endpoint parts change.
-			}
-			if set.GetPart() != spec.LinkPart_LINK_PART_URL {
-				continue
-			}
-			url, err := tx.GetResource(ctx, string(variable.SecretKind), row.Scope, set.GetName())
-			if err != nil {
-				return nil, nil, err
-			}
-			decoded, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: store.InRevision(url.ID, url.Kind, url.Revision), Spec: url.Spec}})
-			if err != nil {
-				return nil, nil, err
-			}
-			if rejected[0] != nil {
-				return nil, nil, rejected[0]
-			}
-			for _, part := range decoded[0].(*spec.Secret).GetFrom().GetTemplate().GetNames() {
-				if !part.GetSecret() {
-					names[part.GetName()] = ""
-				}
-			}
-		}
-		for name, value := range names {
-			r, err := tx.GetResource(ctx, string(variable.VariableKind), row.Scope, name)
-			if err != nil {
-				return nil, nil, err
-			}
-			var v spec.Variable
-			if err := proto.Unmarshal(r.Spec, &v); err != nil {
-				return nil, nil, err
-			}
-			if value == "" {
-				switch {
-				case v.GetValue() == db.ref.Name:
-					value = address
-				case strings.HasPrefix(v.GetValue(), db.ref.Name+":"):
-					value = address + strings.TrimPrefix(v.GetValue(), db.ref.Name)
-				case oldAddress != "" && v.GetValue() == oldAddress:
-					value = address
-				case oldAddress != "" && strings.HasPrefix(v.GetValue(), oldAddress+":"):
-					value = address + strings.TrimPrefix(v.GetValue(), oldAddress)
-				default:
-					continue
-				}
-			}
-			if v.GetFrom() != nil {
-				return nil, nil, replicaProblem("replica_custom_link", "An app's database endpoint is a custom mapping. Review that link before promoting")
-			}
-			if values[name] == nil {
-				v.Value = value
-				values[name] = &v
-				edits = append(edits, revision.Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: row.Scope, Name: name}, Base: r.Revision, Spec: values[name]})
-			}
-		}
-		for _, set := range l.GetSets() {
-			kind := variable.VariableKind
-			if set.GetPart() == spec.LinkPart_LINK_PART_URL || set.GetPart() == spec.LinkPart_LINK_PART_PASSWORD {
-				kind = variable.SecretKind
-			}
-			users, err := tx.UsersOf(ctx, row.Scope, string(kind), set.GetName())
-			if err != nil {
-				return nil, nil, err
-			}
-			for i := range users {
-				user := &users[i]
-				if user.Kind == "service" && user.Name != db.ref.Name {
-					apps[user.Name] = true
-				}
-			}
-		}
+	edits, notes, err := revision.RepointServiceLinks(ctx, tx, db.ref, db.spec.GetApp().GetPostgresPrimaryAddress(), endpoint, p.GetPort(), p.GetServer(), decode)
+	if errors.Is(err, revision.ErrInvalid) {
+		return nil, nil, replicaProblem("replica_link_cutover", err.Error())
 	}
-	var notes []revision.Note
-	if len(apps) > 0 {
-		names := slices.Sorted(maps.Keys(apps))
-		notes = append(notes, revision.Note{
-			Reason: "postgres_replica_apps", Ref: db.ref, Names: names,
-			Message: fmt.Sprintf("Repoint and restart linked apps %s so they use the new primary", strings.Join(names, ", ")),
-		})
+	for i := range notes {
+		notes[i].Reason = "postgres_replica_apps"
 	}
-	return edits, notes, nil
+	return edits, notes, err
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {

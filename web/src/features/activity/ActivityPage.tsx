@@ -69,7 +69,15 @@ import { type ListSearch, pagedRows } from "../shell/list";
 import { Page } from "../shell/Page";
 import { useEndWords } from "../terminal/words";
 import { useActorWords } from "./actor";
-import { type Described, happenedAt, useCounts, useDescribe, useHealthEventWords, useProgress } from "./describe";
+import {
+  type Described,
+  fleetAlertDetail,
+  happenedAt,
+  useCounts,
+  useDescribe,
+  useHealthEventWords,
+  useProgress,
+} from "./describe";
 import { RecordedPlan } from "./RecordedPlan";
 import { type EventFilter, useEvents } from "./useEvents";
 import "./ActivityPage.css";
@@ -1170,7 +1178,7 @@ function Detail({ event, repeats, folded, described, now, time, onClose, onSelec
 
 /** An alert, or a mute, in the facts of an event: its rule, where, why it was muted, and what it said. */
 function AlertFacts({ alert }: { alert: EventAlert }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   return (
     <>
       {alert.rule ? (
@@ -1206,7 +1214,7 @@ function AlertFacts({ alert }: { alert: EventAlert }) {
       {alert.detail ? (
         <>
           <dt>{t`What it said`}</dt>
-          <dd>{alert.detail}</dd>
+          <dd>{fleetAlertDetail(alert, i18n) || alert.detail}</dd>
         </>
       ) : null}
     </>

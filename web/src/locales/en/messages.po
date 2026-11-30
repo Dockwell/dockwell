@@ -964,6 +964,9 @@ msgstr "Copied a secret into a new database"
 msgid "Copied the secret {name} into a new database"
 msgstr "Copied the secret {name} into a new database"
 
+msgid "Could not replace a lost replica of {subject}"
+msgstr "Could not replace a lost replica of {subject}"
+
 msgid "Couldn't change permissions or ownership on {path} on {server}"
 msgstr "Couldn't change permissions or ownership on {path} on {server}"
 
@@ -1339,6 +1342,9 @@ msgstr "Removed {who}, with their sessions, tokens, invites and provider account
 
 msgid "Removed {who}, with their sessions, tokens, invites and provider accounts, and {changes, plural, one {# change they'd planned} other {# changes they'd planned}}"
 msgstr "Removed {who}, with their sessions, tokens, invites and provider accounts, and {changes, plural, one {# change they'd planned} other {# changes they'd planned}}"
+
+msgid "Replaced a lost replica of {subject}"
+msgstr "Replaced a lost replica of {subject}"
 
 msgid "Replaced an edit made in Cloudflare"
 msgstr "Replaced an edit made in Cloudflare"
@@ -1802,6 +1808,18 @@ msgstr "{server} uses {value}% of its memory"
 msgid "{server}'s disk {where} is {value}% full"
 msgstr "{server}'s disk {where} is {value}% full"
 
+msgid "{service} is healthy on its destination. Cleanup failed on {source}: {target}."
+msgstr "{service} is healthy on its destination. Cleanup failed on {source}: {target}."
+
+msgid "{service} is healthy on its destination. Cleanup waits for {source} to reconnect."
+msgstr "{service} is healthy on its destination. Cleanup waits for {source} to reconnect."
+
+msgid "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
+msgstr "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
+
+msgid "{source} was unreachable. A replica of {service} now runs on {target}."
+msgstr "{source} was unreachable. A replica of {service} now runs on {target}."
+
 msgid "{subject} fails its health check on {server}"
 msgstr "{subject} fails its health check on {server}"
 
@@ -1823,6 +1841,9 @@ msgstr "{subject} keeps going down on {server}"
 msgid "{subject} keeps restarting on {server}"
 msgstr "{subject} keeps restarting on {server}"
 
+msgid "{subject} moved, cleanup pending"
+msgstr "{subject} moved, cleanup pending"
+
 msgid "{subject}'s certificate has ended"
 msgstr "{subject}'s certificate has ended"
 
@@ -1843,6 +1864,9 @@ msgstr "{who} joined as {as}"
 
 msgid "{who} joined as {as}, from {from}"
 msgstr "{who} joined as {as}, from {from}"
+
+msgid "Cleanup retry requested"
+msgstr "Cleanup retry requested"
 
 msgid "Copy the restart command"
 msgstr "Copy the restart command"
@@ -1879,6 +1903,9 @@ msgstr "Remove the replica"
 
 msgid "Restart command copied"
 msgstr "Restart command copied"
+
+msgid "Retry cleanup"
+msgstr "Retry cleanup"
 
 msgid "Acknowledge"
 msgstr "Acknowledge"
@@ -6979,11 +7006,20 @@ msgstr "{kept}, not available to this project"
 msgid "Can't place {asking} replicas"
 msgstr "Can't place {asking} replicas"
 
+msgid "Checking disk space and the private network for {name}"
+msgstr "Checking disk space and the private network for {name}"
+
+msgid "Choose a server"
+msgstr "Choose a server"
+
 msgid "Cordoned"
 msgstr "Cordoned"
 
 msgid "Couldn't read where it runs. It still runs as it did."
 msgstr "Couldn't read where it runs. It still runs as it did."
+
+msgid "Destination server"
+msgstr "Destination server"
 
 msgid "Fewer replicas"
 msgstr "Fewer replicas"
@@ -7000,6 +7036,12 @@ msgstr "Matching"
 msgid "More replicas"
 msgstr "More replicas"
 
+msgid "Move"
+msgstr "Move"
+
+msgid "Move back"
+msgstr "Move back"
+
 msgid "No server it may run on takes one."
 msgstr "No server it may run on takes one."
 
@@ -7015,11 +7057,18 @@ msgstr "Placing {name}'s replicas"
 msgid "Pool"
 msgstr "Pool"
 
+#. placeholder {0}: formatDay(timestampDate(placement.moveBackUntil), i18n.locale)
+msgid "Previous server kept until {0}."
+msgstr "Previous server kept until {0}."
+
 msgid "Reading where it runs"
 msgstr "Reading where it runs"
 
 msgid "Replicas"
 msgstr "Replicas"
+
+msgid "Review move"
+msgstr "Review move"
 
 msgid "Servers matching"
 msgstr "Servers matching"
@@ -13416,6 +13465,9 @@ msgstr "<0>{path}</0> gives it control of Docker on the server, the same as root
 msgid "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 msgstr "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 
+msgid "A lost server can still serve direct traffic"
+msgstr "A lost server can still serve direct traffic"
+
 msgid "A native backup runs before the ClickHouse upgrade"
 msgstr "A native backup runs before the ClickHouse upgrade"
 
@@ -13442,6 +13494,12 @@ msgstr "Add it to what the jail never bans first, or apply this knowing it."
 
 msgid "Adds {names}."
 msgstr "Adds {names}."
+
+msgid "Allow about {duration} for the final transfer"
+msgstr "Allow about {duration} for the final transfer"
+
+msgid "Allow {pack} to pack, {duration} to transfer at {rate}/s, {unpack} to unpack and {importTime} to verify and install the files. Startup and the health check take additional time."
+msgstr "Allow {pack} to pack, {duration} to transfer at {rate}/s, {unpack} to unpack and {importTime} to verify and install the files. Startup and the health check take additional time."
 
 msgid "An SSH tunnel is the safer way"
 msgstr "An SSH tunnel is the safer way"
@@ -13558,6 +13616,9 @@ msgstr "Change Docker daemon settings on {server}"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 
+msgid "Check a new replica on {destination} before removing the copy on {source}"
+msgstr "Check a new replica on {destination} before removing the copy on {source}"
+
 msgid "Check it's the commit you mean."
 msgstr "Check it's the commit you mean."
 
@@ -13596,6 +13657,12 @@ msgstr "ClickHouse upgrades in place"
 
 msgid "Clients with their own settings need the new password."
 msgstr "Clients with their own settings need the new password."
+
+msgid "Connections pause during the final copy and health check on {target}."
+msgstr "Connections pause during the final copy and health check on {target}."
+
+msgid "Copy {size} while {name} runs on {source}"
+msgstr "Copy {size} while {name} runs on {source}"
 
 msgid "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 msgstr "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
@@ -13642,6 +13709,9 @@ msgstr "Don't write a secret in a variable's name."
 msgid "Each keeps running as it is."
 msgstr "Each keeps running as it is."
 
+msgid "Estimated time while the service is stopped"
+msgstr "Estimated time while the service is stopped"
+
 msgid "Everything in {name} on {server} goes back to what was there before the restore"
 msgstr "Everything in {name} on {server} goes back to what was there before the restore"
 
@@ -13684,6 +13754,9 @@ msgstr "If a backup fails, the upgrade stops there, with nothing else done. Undo
 msgid "If it's a secret, set it in environment for the app to read instead."
 msgstr "If it's a secret, set it in environment for the app to read instead."
 
+msgid "If more than half of the source pool is unreachable, recovery waits because the control plane's network may be down."
+msgstr "If more than half of the source pool is unreachable, recovery waits because the control plane's network may be down."
+
 msgid "If that isn't what you meant, change name: in the file to give it a project of its own."
 msgstr "If that isn't what you meant, change name: in the file to give it a project of its own."
 
@@ -13692,6 +13765,9 @@ msgstr "If the backup fails, the upgrade stops. If the new release doesn't becom
 
 msgid "If the new release doesn't become healthy, the old one starts again on the same data."
 msgstr "If the new release doesn't become healthy, the old one starts again on the same data."
+
+msgid "If you manage DNS yourself, update the record to {target}."
+msgstr "If you manage DNS yourself, update the record to {target}."
 
 msgid "If your address isn't one of these, or stops being one, SSH closes to you, and no timer catches that later."
 msgstr "If your address isn't one of these, or stops being one, SSH closes to you, and no timer catches that later."
@@ -13856,6 +13932,9 @@ msgstr "Lower its feature compatibility version to {to} first if it's higher."
 msgid "Lower its feature compatibility version to {to} first."
 msgstr "Lower its feature compatibility version to {to} first."
 
+msgid "Measured at {rate}/s, plus time to verify the data and start the service."
+msgstr "Measured at {rate}/s, plus time to verify the data and start the service."
+
 msgid "MongoDB moves only from data at the release it leaves, so its feature compatibility version goes up to {from} first, and its data may then use {from}'s features."
 msgstr "MongoDB moves only from data at the release it leaves, so its feature compatibility version goes up to {from} first, and its data may then use {from}'s features."
 
@@ -13864,6 +13943,9 @@ msgstr "More than one container answers to {shared} on {network}"
 
 msgid "Move SSH from port {fromPort} to {toPort}"
 msgstr "Move SSH from port {fromPort} to {toPort}"
+
+msgid "Move back copies the latest data before starting the service there."
+msgstr "Move back copies the latest data before starting the service there."
 
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "Move the fail2ban sshd jail with the listener."
@@ -13900,6 +13982,9 @@ msgstr "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "Nothing installed from this catalog upgrades to them."
 
+msgid "Only stateless, automatically placed services move"
+msgstr "Only stateless, automatically placed services move"
+
 msgid "Pauses on every placed server"
 msgstr "Pauses on every placed server"
 
@@ -13921,6 +14006,12 @@ msgstr "Railpack says: {warning}"
 
 msgid "Read it for the rest before you pass one a secret."
 msgstr "Read it for the rest before you pass one a secret."
+
+msgid "Recovery waits for the control plane to reach the same bound"
+msgstr "Recovery waits for the control plane to reach the same bound"
+
+msgid "Replace a replica of {name} from {source} on {destination}"
+msgstr "Replace a replica of {name} from {source} on {destination}"
 
 msgid "Replaces {name} on {server} with the copy from {taken}"
 msgstr "Replaces {name} on {server} with the copy from {taken}"
@@ -14146,6 +14237,9 @@ msgstr "Undoing this, or removing the jail, doesn't lift a ban already made: sig
 msgid "Unpauses on every placed server"
 msgstr "Unpauses on every placed server"
 
+msgid "Update links and restart {apps} after the service starts on its destination"
+msgstr "Update links and restart {apps} after the service starts on its destination"
+
 msgid "Upgrade each by running the install script on it once."
 msgstr "Upgrade each by running the install script on it once."
 
@@ -14187,6 +14281,9 @@ msgstr "Where SELinux is enforced, Docker relabels everything there as private t
 
 msgid "Where SELinux is enforced, Docker relabels everything there, to share it between containers."
 msgstr "Where SELinux is enforced, Docker relabels everything there, to share it between containers."
+
+msgid "While a lost server is cut off but still running, its copy can keep serving visitors who reach that server directly. It stops when the server reconnects."
+msgstr "While a lost server is cut off but still running, its copy can keep serving visitors who reach that server directly. It stops when the server reconnects."
 
 #. placeholder {0}: detected.what(d)
 msgid "With Railpack, as {0}."
@@ -14321,6 +14418,9 @@ msgstr "{name} answers plain HTTP on {path} on {server}"
 
 msgid "{name} can move what {held} leads to on {server}"
 msgstr "{name} can move what {held} leads to on {server}"
+
+msgid "{name} follows the service after its health check"
+msgstr "{name} follows the service after its health check"
 
 msgid "{name} gets back the data the server kept."
 msgstr "{name} gets back the data the server kept."
@@ -14528,8 +14628,17 @@ msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgid "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 msgstr "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 
+msgid "{source} keeps the old volumes for 7 days"
+msgstr "{source} keeps the old volumes for 7 days"
+
+msgid "{source} needs about {spool} to stage its archives."
+msgstr "{source} needs about {spool} to stage its archives."
+
 msgid "{target} is backed up first and put back if the import fails."
 msgstr "{target} is backed up first and put back if the import fails."
+
+msgid "{target} needs about {size} of free disk space"
+msgstr "{target} needs about {size} of free disk space"
 
 msgid "{target} on {server} goes back to what was there before"
 msgstr "{target} on {server} goes back to what was there before"
@@ -17566,9 +17675,6 @@ msgstr "Checking this deployment is taking longer than usual"
 msgid "Choose a Compose file up to 256 KiB."
 msgstr "Choose a Compose file up to 256 KiB."
 
-msgid "Choose a server"
-msgstr "Choose a server"
-
 msgid "Choose a template"
 msgstr "Choose a template"
 
@@ -20158,9 +20264,6 @@ msgstr "Modified"
 #. placeholder {0}: entry.name
 msgid "More options for {0}"
 msgstr "More options for {0}"
-
-msgid "Move"
-msgstr "Move"
 
 msgid "Permissions"
 msgstr "Permissions"
@@ -23731,6 +23834,30 @@ msgstr "Write a prefix before /, such as example.com/, or leave / out"
 msgid "{badText} can't be read, so no server matches. {badWords}"
 msgstr "{badText} can't be read, so no server matches. {badWords}"
 
+msgid "Keep current placements"
+msgstr "Keep current placements"
+
+msgid "Move one replica from {source} to the preferred server {destination}"
+msgstr "Move one replica from {source} to the preferred server {destination}"
+
+msgid "Rebalance"
+msgstr "Rebalance"
+
+msgid "Replace stateless replicas"
+msgstr "Replace stateless replicas"
+
+msgid "Review recovery policy"
+msgstr "Review recovery policy"
+
+msgid "Use pool policy"
+msgstr "Use pool policy"
+
+msgid "Wait (minutes)"
+msgstr "Wait (minutes)"
+
+msgid "When a server is lost"
+msgstr "When a server is lost"
+
 msgid "Addresses held after removal"
 msgstr "Addresses held after removal"
 
@@ -24297,17 +24424,44 @@ msgstr "{running, plural, one {# running} other {# running}}"
 msgid "{unknown, plural, one {# unknown} other {# unknown}}"
 msgstr "{unknown, plural, one {# unknown} other {# unknown}}"
 
+msgid "Checking replacement placements"
+msgstr "Checking replacement placements"
+
 msgid "Cordon"
 msgstr "Cordon"
 
 msgid "Cordon {name}"
 msgstr "Cordon {name}"
 
+msgid "Could not check replacements"
+msgstr "Could not check replacements"
+
 msgid "Drain"
 msgstr "Drain"
 
 msgid "Drain {name}"
 msgstr "Drain {name}"
+
+msgid "Hide placements"
+msgstr "Hide placements"
+
+msgid "No services are placed here."
+msgstr "No services are placed here."
+
+msgid "Opted-in stateless replicas move after the wait."
+msgstr "Opted-in stateless replicas move after the wait."
+
+msgid "Pinned to this server"
+msgstr "Pinned to this server"
+
+msgid "Preview placements"
+msgstr "Preview placements"
+
+msgid "Server loss"
+msgstr "Server loss"
+
+msgid "The current placements stay in use."
+msgstr "The current placements stay in use."
 
 msgid "Uncordon"
 msgstr "Uncordon"
@@ -27166,6 +27320,9 @@ msgstr "Confirmed with a passkey"
 msgid "Confirmed within an hour of a passkey"
 msgstr "Confirmed within an hour of a passkey"
 
+msgid "Could not replace a lost replica"
+msgstr "Could not replace a lost replica"
+
 msgid "Couldn't apply {summary}"
 msgstr "Couldn't apply {summary}"
 
@@ -27249,6 +27406,9 @@ msgstr "Refused to renew the certificate of {name}"
 
 msgid "Removed a Hetzner fleet entry"
 msgstr "Removed a Hetzner fleet entry"
+
+msgid "Replaced a lost replica"
+msgstr "Replaced a lost replica"
 
 msgid "Rotated a deploy key"
 msgstr "Rotated a deploy key"

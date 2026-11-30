@@ -158,6 +158,7 @@ type snapshot struct {
 	dnsServices    []store.MeshService
 	dnsReplicas    []dnsReplica
 	dnsStored      map[string][]*agentv1.MeshDNSObservation
+	dnsHeld        map[string]bool
 	transitCapable map[string]bool
 }
 
@@ -476,6 +477,8 @@ func (m *Manager) distribute(s snapshot) {
 			paths[id] = ingress(id)
 		}
 	}
+	// Admission may have started while we were collecting networks.
+	admitting := m.admissions()
 	// m.mu: build and enqueue policies from snapshots, without calling ingress,
 	// agents, health or disk.
 	m.mu.Lock()
@@ -490,7 +493,7 @@ func (m *Manager) distribute(s snapshot) {
 	}
 	now := time.Now()
 	s.dnsReplicas = slices.DeleteFunc(s.dnsReplicas, func(r dnsReplica) bool {
-		return m.isDNSDraining(r.placement, r.container, now)
+		return admitting[r.placement.Server] || m.isDNSDraining(r.placement, r.container, now)
 	})
 	published := map[resource.Ref]dnsApp{}
 	m.dnsActive = m.health != nil && len(members) >= 2
@@ -559,7 +562,9 @@ func (m *Manager) distribute(s snapshot) {
 			d.ListenPort, d.Transit = 0, nil
 		} else {
 			d.Ingress = paths[id]
-			d.DnsRecords = s.dnsRecords(id, d.GetPeers())
+			if !admitting[id] {
+				d.DnsRecords = s.dnsRecords(id, d.GetPeers())
+			}
 		}
 		stream.adopt(d)
 		stream.replaceIf(d, !bytes.Equal(s.reports[id].GetApplied(), addresses.PolicyDigest(d)))
@@ -572,6 +577,7 @@ func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool
 	s.networks = map[string][]*agentv1.MeshNetwork{}
 	s.transitCapable = map[string]bool{}
 	s.dnsStored = map[string][]*agentv1.MeshDNSObservation{}
+	s.dnsHeld = m.admissions()
 	host, pool, err := addresses.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
 	if err != nil {
 		return err
@@ -602,7 +608,9 @@ func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool
 			rows = meshNetworks(previous.GetNetworks(), block, s.scopes[id])
 		}
 		s.networks[id] = rows
-		s.dnsStored[id] = m.observations(s, id, previous.GetDnsObservations())
+		if !s.dnsHeld[id] {
+			s.dnsStored[id] = m.observations(s, id, previous.GetDnsObservations())
+		}
 		if !persist || len(rows) == 0 && s.stored[id] == "" && s.acked[id] == 0 && len(s.dnsStored[id]) == 0 {
 			continue
 		}

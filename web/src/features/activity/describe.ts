@@ -1307,6 +1307,9 @@ export function alertTitle(
   const value = a.value;
   if (a.variant === "cloud_entry_unavailable") return i18n._(msg`${subject} has no ingress server to serve it`);
   if (a.variant === "cloud_entry_targets") return i18n._(msg`${subject} has no healthy Hetzner entry targets`);
+  if (a.variant === "fleet_move_cleanup" || a.variant === "fleet_move_cleanup_retry") {
+    return i18n._(msg`${subject} moved, cleanup pending`);
+  }
   switch (a.condition) {
     case AlertRule_Condition.SERVICE_DOWN:
       switch (a.variant) {
@@ -1321,6 +1324,8 @@ export function alertTitle(
       }
       break;
     case AlertRule_Condition.SERVER_UNREACHABLE:
+      if (a.variant === "fleet_replica_replaced") return i18n._(msg`Replaced a lost replica of ${subject}`);
+      if (a.variant === "fleet_replacement_blocked") return i18n._(msg`Could not replace a lost replica of ${subject}`);
       return i18n._(msg`${server} can't be reached`);
     case AlertRule_Condition.DISK_FULL:
       return i18n._(msg`${server}'s disk ${where} is ${value}% full`);
@@ -1357,6 +1362,29 @@ export function alertTitle(
       return i18n._(msg`What Dockwell published in ${subject} at Cloudflare is gone`);
   }
   return a.title;
+}
+
+export function fleetAlertDetail(
+  a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverName" | "variant" | "where">,
+  i18n: I18n,
+): string {
+  const service = a.subjectName;
+  const source = a.serverName;
+  const target = a.where;
+  switch (a.variant) {
+    case "fleet_replica_replaced":
+      return i18n._(msg`${source} was unreachable. A replica of ${service} now runs on ${target}.`);
+    case "fleet_replacement_blocked":
+      return i18n._(
+        msg`${source} is unreachable and ${service} has one fewer replica. Free capacity or reconnect ${source}.`,
+      );
+    case "fleet_move_cleanup":
+      return i18n._(msg`${service} is healthy on its destination. Cleanup waits for ${source} to reconnect.`);
+    case "fleet_move_cleanup_retry":
+      return i18n._(msg`${service} is healthy on its destination. Cleanup failed on ${source}: ${target}.`);
+    default:
+      return "";
+  }
 }
 
 function describeAlert(event: Event, i18n: I18n): Described {

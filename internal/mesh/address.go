@@ -18,6 +18,7 @@ const (
 	InterfaceAlias = "dockwell/fleet-mesh"
 	Port           = 51820
 	BuildPort      = 51823
+	VolumePort     = 51824
 	MTU            = 1380
 	DefaultOverlay = "10.111.255.0/24"
 	DefaultPool    = "10.112.0.0/12"
