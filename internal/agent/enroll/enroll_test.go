@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,6 +255,59 @@ func TestMethodsNeedAServerCertificate(t *testing.T) {
 	_, err := client.RenewCertificate(t.Context(), connect.NewRequest(&agentv1.RenewCertificateRequest{}))
 	if connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Errorf("RenewCertificate without a certificate = %v, want Unauthenticated", err)
+	}
+}
+
+func TestLogUploadsUseSeparateConnections(t *testing.T) {
+	firstPeer := make(chan string, 1)
+	secondPeer := make(chan string, 1)
+	handler := connect.NewClientStreamHandler(agentv1connect.AgentServiceSendLogsProcedure,
+		func(ctx context.Context, s *connect.ClientStream[agentv1.SendLogsRequest]) (*connect.Response[agentv1.SendLogsResponse], error) {
+			if !s.Receive() {
+				return nil, s.Err()
+			}
+			if s.Msg().GetStream() == 1 {
+				firstPeer <- s.Peer().Addr
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			secondPeer <- s.Peer().Addr
+			return connect.NewResponse(&agentv1.SendLogsResponse{}), nil
+		})
+	server := httptest.NewUnstartedServer(handler)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	id := enroll.New("srv_1", "test", server.URL, nil, nil, server.Certificate())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first, releaseFirst, err := id.LogUpload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseFirst()
+	if err := first().Send(&agentv1.SendLogsRequest{Stream: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var peer string
+	select {
+	case peer = <-firstPeer:
+	case <-ctx.Done():
+		t.Fatal("the first upload did not reach the server")
+	}
+	second, releaseSecond, err := id.LogUpload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseSecond()
+	if err := second().Send(&agentv1.SendLogsRequest{Stream: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second().CloseAndReceive(); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-secondPeer; got == peer {
+		t.Fatalf("both uploads used connection %s", got)
 	}
 }
 

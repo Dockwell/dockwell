@@ -50,7 +50,7 @@ Each logs call sends its lines over `AgentService.SendLogs`, a client stream on 
 
 | Stage | Bound | When it is full |
 | --- | --- | --- |
-| Docker to the agent | 64 KiB read buffer, one line at a time, without allocating | Reads on, counting |
+| Docker to the agent | a read buffer of one frame (a 16 KiB line and its timestamp), 64 KiB for a terminal container, one line at a time, without allocating | Reads on, counting |
 | A line | 16 KiB, the rest counted as `cut_bytes` | The line is cut, and says so |
 | The agent, for one follow | 2 MiB/s for a stream. 4 MiB/s for the server, divided evenly between the services followed, and each service's between its followers. A stream starts with a quarter of a second's worth to spend, and a line costs what it carries, at most 16 KiB however long it was | Drops, reason `TOO_FAST`, or `SHARED` when its share is what stopped it |
 | The agent to the network | 8 messages of 32 KiB | Drops, reason `READER_BEHIND` |

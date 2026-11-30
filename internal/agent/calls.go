@@ -341,21 +341,23 @@ func (c *calls) readLogs(ctx context.Context, call *agentv1.LogsCall) *agentv1.C
 	if c.cfg.Logs == nil {
 		return fail(errors.New("this agent can't read logs, as it has no Docker driver"))
 	}
-	client, release, err := c.cfg.Identity.Client()
-	if err != nil {
-		return fail(err)
-	}
-	defer release()
 	// A reader that stopped taking lines leaves a send blocked, which only
 	// ending the upload's context ends. Closing it would wait on that send, so a
 	// call that failed is cancelled instead.
 	uploadCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	upload := client.SendLogs(uploadCtx)
-	err = c.cfg.Logs.Stream(ctx, call, upload.Send)
+	upload, release, err := c.cfg.Identity.LogUpload(uploadCtx)
 	if err != nil {
 		cancel()
-	} else if _, cerr := upload.CloseAndReceive(); cerr != nil && ctx.Err() == nil && !errors.Is(cerr, io.EOF) {
+		return fail(err)
+	}
+	defer release()
+	defer cancel()
+	err = c.cfg.Logs.Stream(ctx, call, func(m *agentv1.SendLogsRequest) error {
+		return upload().Send(m)
+	})
+	if err != nil {
+		cancel()
+	} else if _, cerr := upload().CloseAndReceive(); cerr != nil && ctx.Err() == nil && !errors.Is(cerr, io.EOF) {
 		err = cerr
 	}
 	switch {

@@ -97,9 +97,11 @@ The initial version was accepted for a 0.6 MB reduction in median transfer peak 
 
 The restored connections meet the follow-up gate of a median at or below 38.9 MB and below main's median. The measured reduction is 0.7 MB. The regression test leaves a file upload unread while an artifact is received and committed over its own HTTP/2 connection.
 
-## Reclaiming clean executable pages
+## Reclaiming executable pages
 
-On Linux, standalone startup explicitly enables executable pageout for the process. The agent asks the kernel to page out clean executable pages ten seconds after startup and when the existing transfer settle timer fires. The calls share a five-second minimum interval. The agent matches private, read-only mappings in `/proc/self/maps` by the executable's device and inode. It checks `smaps` for dirty or anonymous pages before using `MADV_PAGEOUT`. Unsupported advice or a syscall filter disables further attempts.
+On Linux, standalone startup explicitly enables executable pageout for the process. The agent asks the kernel to page out file-backed executable pages ten seconds after startup and when the existing transfer settle timer fires. The calls share a five-second minimum interval. The agent matches private, read-only mappings in `/proc/self/maps` by the executable's device and inode. It checks `smaps` for anonymous pages before using `MADV_PAGEOUT`. This excludes private copy-on-write pages and lets Linux manage writeback for pages dirty from a recent executable write. Unsupported advice or a syscall filter disables further attempts.
+
+Pageout once skipped a mapping whose page-cache pages were dirty. Every install and upgrade starts the agent on a freshly written binary, so on a new install, and on CI, which builds the binary just before measuring, the agent kept about 23 MB of executable pages resident for its whole run. That was most of the 20-follower peak in `make logs-load` (#985): with freshly written binaries of both builds, main peaked at 40.2 and 40.3 MB against the 40 MB limit, and skipping only anonymous pages brought it to 32.4 and 31.8 MB, with executable memory falling from 23 to 5 MB at the ten-second pass. Linux writes the dirty pages back as part of paging them out, and the file doesn't change. A binary on tmpfs has no file to write back to, so on a host with swap its code goes to swap at startup instead; nothing is lost, and faults bring it back. Smaller Docker log buffers and one shared log encoder save under 1 MB more.
 
 On Linux 6.8, five paired idle samples at 180 seconds put the standalone median at 29.9 MB with pageout and 34.5 MB on headroom-2. Anonymous RSS was 11.8 and 11.9 MB respectively. The full builds with their embedded agents measured 101.4 and 101.9 MB.
 

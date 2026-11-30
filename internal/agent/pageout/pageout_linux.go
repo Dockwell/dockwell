@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package pageout reclaims clean executable pages of the standalone agent.
+// Package pageout reclaims file-backed executable pages of the standalone agent.
 package pageout
 
 import (
@@ -25,7 +25,7 @@ func Enable() {
 	executable.enabled.Store(true)
 }
 
-// Executable asks Linux to reclaim clean, read-only pages mapped from this
+// Executable asks Linux to reclaim read-only pages mapped from this
 // process's executable. Faults bring those pages back as they are used.
 func Executable() {
 	executable.reclaim(time.Now(), ownMappings, advise)
@@ -81,7 +81,7 @@ func ownMappings() []mapping {
 		return nil
 	}
 	defer smaps.Close()
-	return cleanMappings(smaps, candidates)
+	return fileBackedMappings(smaps, candidates)
 }
 
 // Match device and inode so an upgrade or another name for the same executable
@@ -124,17 +124,18 @@ func addressRange(s string) (mapping, bool) {
 	return mapping{uintptr(start), uintptr(end)}, errStart == nil && errEnd == nil && start < end
 }
 
-// A loader can make a formerly writable range read-only, with dirty or
-// anonymous copy-on-write pages still in it. Check those counters in smaps.
-func cleanMappings(r io.Reader, candidates []mapping) []mapping {
+// A formerly writable range can still hold private copy-on-write pages after
+// the loader makes it read-only. Skip ranges with anonymous pages. A freshly
+// written binary can also have dirty pages in the file cache, which Linux can
+// write back when paging out the file.
+func fileBackedMappings(r io.Reader, candidates []mapping) []mapping {
 	want := make(map[mapping]struct{}, len(candidates))
 	for _, m := range candidates {
 		want[m] = struct{}{}
 	}
-	var clean []mapping
+	var fileBacked []mapping
 	var current mapping
 	var eligible bool
-	var zeros uint8
 	lines := bufio.NewScanner(r)
 	for lines.Scan() {
 		f := strings.Fields(lines.Text())
@@ -142,34 +143,22 @@ func cleanMappings(r io.Reader, candidates []mapping) []mapping {
 			continue
 		}
 		if m, header := addressRange(f[0]); header {
-			current, zeros = m, 0
+			current = m
 			_, eligible = want[m]
 			continue
 		}
-		if !eligible {
+		if !eligible || f[0] != "Anonymous:" {
 			continue
 		}
-		switch f[0] {
-		case "Shared_Dirty:":
-			zeros |= 1
-		case "Private_Dirty:":
-			zeros |= 2
-		case "Anonymous:":
-			zeros |= 4
-		default:
-			continue
+		if f[1] == "0" {
+			fileBacked = append(fileBacked, current)
 		}
-		if f[1] != "0" {
-			eligible = false
-		} else if zeros == 7 {
-			clean = append(clean, current)
-			eligible = false
-		}
+		eligible = false
 	}
 	if lines.Err() != nil {
 		return nil
 	}
-	return clean
+	return fileBacked
 }
 
 func advise(m mapping) error {
