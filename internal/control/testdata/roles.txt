@@ -100,9 +100,13 @@ ChangeService.ListChanges                            read         viewer     vie
 ChangeService.ListDrift                              read         viewer     viewer     project
 ChangeService.PlanAgentUpgrade                       plan         admin      admin      install  session
 ChangeService.PlanCordonServer                       plan         admin      admin      install
+ChangeService.PlanDeleteCloudServer                  plan         admin      admin      install  session
 ChangeService.PlanDrainServer                        plan         admin      admin      install
+ChangeService.PlanFleetEntry                         plan         admin      admin      install  session
+ChangeService.PlanHetznerProject                     plan         admin      admin      install  session
 ChangeService.PlanHostToolbox                        plan         admin      admin      install  session
 ChangeService.PlanInstallUpdates                     plan         admin      admin      install  session
+ChangeService.PlanProvisionServer                    plan         admin      admin      install  session
 ChangeService.PlanReboot                             plan         admin      admin      install  session
 ChangeService.PlanRemoveServer                       plan         admin      admin      install  session
 ChangeService.PlanServerLabels                       plan         admin      admin      install
@@ -293,6 +297,7 @@ ServerService.GetServer                              read         viewer     vie
 ServerService.GetServerDiskUse                       read         admin      admin      install
 ServerService.GetServerHistory                       read         admin      admin      install
 ServerService.GetServerMesh                          read         admin      admin      install
+ServerService.ListHetznerOptions                     read         admin      admin      install
 ServerService.ListJoinTickets                        read         admin      admin      install
 ServerService.ListServers                            read         viewer     viewer     named
 ServerService.ReadSystemLog                          read         admin      admin      install  session

@@ -38,6 +38,20 @@ service ServerService {
     help: "A join ticket adds one server: dockwell join with it, on the new server, gives that server a name and a certificate, and its agent connects. CreateJoinTicket makes one with a passkey, GetJoinTicket says whether a server has used it, ListJoinTickets lists the ones still waiting, and RevokeJoinTicket stops one. dockwell token create makes the same ticket on the control server."
   };
 
+  // ListHetznerOptions shows connection status and, on request, live project choices.
+  rpc ListHetznerOptions(ListHetznerOptionsRequest) returns (ListHetznerOptionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "hetzner-options"
+    };
+    option (google.api.http) = {get: "/v1/servers/hetzner/options"};
+  }
+
   // GetHostToolbox reads the host settings on one server.
   rpc GetHostToolbox(GetHostToolboxRequest) returns (GetHostToolboxResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -644,6 +658,8 @@ message Server {
   // The change draining it, by ID, while that change applies: its replicas are
   // moving to other servers, one at a time. Empty when nothing drains it.
   string drain_change_id = 421;
+  // The provider and name of a server provisioned by this installation.
+  CloudServer cloud = 610;
 }
 
 // ServerStrain is what a server is short of.
@@ -1454,4 +1470,50 @@ message ServerMeshRetirement {
   string server = 1;
   repeated string waiting_servers = 2;
   repeated string away_servers = 3;
+}
+
+// ListHetznerOptionsRequest chooses whether to read the live project catalog.
+message ListHetznerOptionsRequest {
+  // Fetch location, server type, image and SSH key choices from Hetzner.
+  bool catalog = 1;
+}
+
+// ListHetznerOptionsResponse contains the connection status and available choices.
+message ListHetznerOptionsResponse {
+  bool connected = 1;
+  repeated CloudChoice locations = 2;
+  repeated CloudChoice server_types = 3;
+  repeated CloudChoice images = 4;
+  repeated CloudChoice ssh_keys = 5;
+  repeated string pools = 6;
+  repeated CloudServer servers = 7;
+  repeated CloudChoice load_balancer_types = 8;
+  repeated CloudPrice floating_ip_prices = 9;
+}
+
+// CloudChoice is one live choice offered by the cloud provider.
+message CloudChoice {
+  string name = 1;
+  string label = 2;
+  string architecture = 3;
+  repeated CloudPrice prices = 4;
+  repeated string locations = 5;
+}
+
+// CloudPrice is a gross provider rate in a location.
+message CloudPrice {
+  string location = 1;
+  string monthly = 2;
+  string hourly = 3;
+  string currency = 4;
+}
+
+// CloudServer identifies a server created through a cloud provider.
+message CloudServer {
+  string provider = 1;
+  string name = 2;
+  string location = 3;
+  string server_id = 4;
+  string provider_id = 5;
+  bool cleanup_needed = 6;
 }

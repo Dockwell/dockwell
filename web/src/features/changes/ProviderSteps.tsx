@@ -32,6 +32,20 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
       }
     }
     switch (p.action) {
+      case ProviderAction.CREATE_SERVER:
+        return done ? t`Created ${name} at Hetzner` : t`Create ${name} at Hetzner`;
+      case ProviderAction.WAIT_FOR_SERVER:
+        return done ? t`${name} joined Dockwell` : t`Wait for ${name} to join Dockwell`;
+      case ProviderAction.DELETE_SERVER:
+        return done ? t`Deleted ${name} at Hetzner` : t`Delete ${name} at Hetzner`;
+      case ProviderAction.CREATE_ENTRY:
+        return done ? t`Created the Hetzner entry for ${name}` : t`Create the Hetzner entry for ${name}`;
+      case ProviderAction.DELETE_ENTRY:
+        return done ? t`Removed the Hetzner entry for ${name}` : t`Remove the Hetzner entry for ${name}`;
+      case ProviderAction.DETACH_ENTRY_TARGET:
+        return done
+          ? t`Removed the server from the Hetzner entry for ${name}`
+          : t`Remove the server from the Hetzner entry for ${name}`;
       case ProviderAction.CREATE_RECORD:
         return done
           ? t`Wrote the DNS record for ${name} at Cloudflare`
@@ -84,6 +98,9 @@ export function ProviderMeta({ step }: { step: ProviderStep }) {
   const { t } = useLingui();
   const { was, to, routing } = step;
   const zoneMode = step.action === ProviderAction.SET_ZONE_MODE;
+  if (step.provider === "hetzner") {
+    return <span className="plan-step-meta">{to}</span>;
+  }
   return (
     <span className="plan-step-meta">
       {was && !zoneMode ? <span>{t`Now ${was}`}</span> : null}

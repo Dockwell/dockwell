@@ -156,6 +156,7 @@ type Engine struct {
 	meshPeerPath func(string, string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
+	cloud     CloudProvider
 	// onRemoved hears of each server a change took out of the fleet (ADR 0090).
 	onRemoved func(server string)
 	// liveServers is what the scheduler reads of each server now (SetLive), and
@@ -2248,7 +2249,8 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 			if it.id == "" {
 				it.id = cmp.Or(ed.ID, e.newID(ed.Ref.Kind))
 			}
-			if ed.Spec != nil {
+			switch {
+			case ed.Spec != nil:
 				if err := e.checkName(ed.Ref, stored); err != nil {
 					return err
 				}
@@ -2341,10 +2343,12 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 				restated := it.kept.Reason == "" && !ed.Reverses
 				it.rotates = rotate && !registryPushOnly && e.rotating(ed.Ref.Kind) && resource.SetsSensitive(it.spec) &&
 					(restated || e.changesWhatsRead(&it))
-			} else if it.current == nil {
+			case it.current == nil && (!stored || !cloudKind(it.ref.Kind)):
 				return fault.New(ErrInvalid, "there's no %s to delete. Check its kind, name and scope", ed.Ref)
-			} else if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
-				return err
+			case it.current != nil:
+				if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
+					return err
+				}
 			}
 			want, err := e.schedule(ctx, tx, &it, ed)
 			if err != nil {
@@ -3420,7 +3424,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		}
 	}
 	// Each route's steps at Cloudflare, which the control plane takes (ADR 0104).
-	provided, err := e.publishing(ctx, changeID, items, with.reverts)
+	provided, err := e.publishing(ctx, changeID, items, with.reverts, removal)
 	if err != nil {
 		return nil, err
 	}
@@ -3429,14 +3433,14 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	// its own server's plan, and its agent plans nothing for them (ADR 0104).
 	var controlOnly []*item
 	for i := range items {
-		if it := &items[i]; it.ref.Kind == dnsProviderKind && len(provided[it.ref]) > 0 {
+		if it := &items[i]; (it.ref.Kind == dnsProviderKind || cloudKind(it.ref.Kind)) && len(provided[it.ref]) > 0 {
 			controlOnly = append(controlOnly, it)
 		}
 	}
 	control := ""
 	if len(controlOnly) > 0 {
 		if control = e.ControlServer(); control == "" {
-			return nil, fault.New(ErrInvalid, "this control plane doesn't know its own server, so it can't take %s's steps at Cloudflare", controlOnly[0].ref.Name)
+			return nil, fault.New(ErrInvalid, "this control plane doesn't know its own server, so it can't take %s's provider steps", controlOnly[0].ref.Name)
 		}
 		if !slices.Contains(servers, control) {
 			servers = append(servers, control)
@@ -5044,6 +5048,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			if err := holds(ctx, tx.Tx, c, plan); err != nil {
 				return err
 			}
+			if err := checkCloudDetach(ctx, tx.Tx, plan); err != nil {
+				return err
+			}
 		}
 		// Nothing may have moved since the change was read, or for a
 		// rollback since it was planned.
@@ -5121,6 +5128,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		// with the revisions that make them (ADR 0088).
 		if err := KeepProofs(ctx, tx.Tx, plan.Proofs()); err != nil {
 			return err
+		}
+		if removal := plan.Removes; removal != nil {
+			if err := tx.PutSetting(ctx, store.SettingServerRemoval(removal.Server), []byte(c.ID)); err != nil {
+				return err
+			}
 		}
 		// A server that may be compromised is out of the fleet from now on,
 		// before any step (ADR 0090).
@@ -5389,6 +5401,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		b := &distribution[i]
 		fleetBuilds[b.Ref] = *b
 	}
+	// Switch entry traffic before evacuating a server. The provider server delete goes last.
+	slices.SortStableFunc(queue, func(a, b queued) int {
+		return cmp.Compare(cloudStepOrder(a.step, plan.Removes != nil), cloudStepOrder(b.step, plan.Removes != nil))
+	})
 	images := map[at]resource.Image{}
 	// over is how many servers the change was planned over. A resumed run's plan has
 	// only those with steps left, and a change's error names its server once there's
@@ -5561,15 +5577,22 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	// the route's server, with mu held but for the call (ADR 0104).
 	runProvider := func(qi int, q queued) result {
 		it := byRef[q.step.Ref]
-		if e.publisher == nil {
-			return stopped(fault.New(ErrInvalid, "this control plane doesn't publish at Cloudflare, so %s's step there didn't run", it.ref.Name), true)
-		}
 		_, u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
 		e.announce(c.ID, u)
 		route, step := publishRouteOf(it, q.server), *q.step.Provider
 		callCtx, called := e.calling(ctx)
 		mu.Unlock()
-		said, err := e.publisher.Apply(callCtx, c.ID, route, step)
+		var said string
+		var err error
+		switch {
+		case cloudKind(it.ref.Kind) && e.cloud != nil:
+			edit := cloudEditOf(it, r.plan.Removes)
+			err = e.cloud.ApplyCloud(callCtx, c, edit, step)
+		case !cloudKind(it.ref.Kind) && e.publisher != nil:
+			said, err = e.publisher.Apply(callCtx, c.ID, route, step)
+		default:
+			err = fault.New(ErrInvalid, "the provider for %s is unavailable", it.ref.Name)
+		}
 		mu.Lock()
 		called()
 		switch {
@@ -6065,6 +6088,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	defer mu.Unlock()
 	for qi := 0; qi < len(queue); {
 		q := queue[qi]
+		if cloudStepOrder(q.step, false) > 0 && len(pending) != 0 {
+			break
+		}
 		if e.isStopping() {
 			return interrupt(qi)
 		}
@@ -6210,7 +6236,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		return nil
 	}
-	if err := e.finishWith(ctx, c, store.ChangeApplied, "", "change.applied", e.progress(c.ID), then); err != nil {
+	if err := e.finishWith(ctx, c, store.ChangeApplied, "", "change.applied", e.progress(c.ID), r.plan.Removes, then); err != nil {
 		return err
 	}
 	if rm := r.plan.Removes; rm != nil && !rm.Compromised {
@@ -6543,11 +6569,26 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string) (*committed
 			if it.placed, err = e.placement(ctx, tx, it, ci.BaseRevision); err != nil {
 				return err
 			}
-			if ref.Kind == pgreplica.Kind {
+			switch {
+			case cloudKind(ref.Kind):
+				it.current = nil
+				if ci.BaseRevision > 0 {
+					old, err := tx.GetRevision(ctx, it.id, ci.BaseRevision)
+					if err != nil {
+						return err
+					}
+					if old.Spec != nil {
+						it.current, err = e.decode(ctx, tx, store.InRevision(it.id, old.Kind, old.Revision), old.Spec)
+						if err != nil {
+							return err
+						}
+					}
+				}
+			case ref.Kind == pgreplica.Kind:
 				if err := e.previousReplica(ctx, tx, &it, ci.BaseRevision); err != nil {
 					return err
 				}
-			} else if it.current == nil && ci.Spec == nil {
+			case it.current == nil && ci.Spec == nil:
 				if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
 					return err
 				}
@@ -6886,13 +6927,26 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 			plain = strings.TrimRight(strings.TrimSpace(plain), ".") + ". " + moved
 		}
 	}
-	if err := e.finish(ctx, c, store.ChangeFailed, plain, "change.failed", e.progress(c.ID)); err != nil {
+	var afterFailure func(*store.RevisionTx) error
+	var evacuated string
+	asked := readPlan(c)
+	rm := removalIn(asked)
+	if cloudServerDeletionFailed(at.Kind, cause) {
+		if rm != nil && !rm.Compromised {
+			evacuated = rm.Server
+			afterFailure = func(tx *store.RevisionTx) error { return e.revoke(ctx, tx.Tx, c, evacuated, false) }
+		}
+	}
+	if err := e.finishWith(ctx, c, store.ChangeFailed, plain, "change.failed", e.progress(c.ID), rm, afterFailure); err != nil {
 		return errors.Join(ferr, err)
+	}
+	if evacuated != "" {
+		e.removed(evacuated)
 	}
 	// The daemon worker restores the reviewed file and activation itself. A
 	// fresh automatic revision would activate Docker without review or passkey.
-	if IsRollback(c) || at.Kind == "docker.daemon" ||
-		readPlan(c).any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
+	if IsRollback(c) || at.Kind == "docker.daemon" || errors.Is(cause, ErrCloudCleanup) ||
+		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
 		return ferr
 	}
@@ -6931,14 +6985,9 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	return ferr
 }
 
-// finish records how a change ended, with its progress, and audits it as
-// whoever applied it.
-func (e *Engine) finish(ctx context.Context, c store.Change, state, errText, event string, progress *Progress) error {
-	return e.finishWith(ctx, c, state, errText, event, progress, nil)
-}
-
-// finishWith is finish with then in the same transaction, when it isn't nil.
-func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText, event string, progress *Progress, then func(*store.RevisionTx) error) error {
+// finishWith records and audits the final state. It also runs then in the same
+// transaction when provided.
+func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText, event string, progress *Progress, removal *Removal, then func(*store.RevisionTx) error) error {
 	now := e.now()
 	actor, via := c.Actor, c.ProposedVia
 	if c.AppliedBy != "" {
@@ -6980,6 +7029,18 @@ func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText,
 				return err
 			}
 			enqueuedCI = enqueued
+		}
+		if removal != nil {
+			key := store.SettingServerRemoval(removal.Server)
+			held, err := tx.GetSetting(ctx, key)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if string(held) == c.ID {
+				if err := tx.DeleteSetting(ctx, key); err != nil {
+					return err
+				}
+			}
 		}
 		if then != nil {
 			if err := then(tx); err != nil {
@@ -7624,8 +7685,19 @@ func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item) ([]it
 		claimed[server] = true
 		held = append(held, item{id: "access " + server, ref: resource.Ref{Kind: "server.access", Scope: server, Name: "this server's firewall"}})
 	}
+	heldProject := false
 	for i := range items {
 		it := &items[i]
+		if cloudKind(it.ref.Kind) && !heldProject {
+			project, err := tx.GetResource(ctx, "cloud.project", it.ref.Scope, "hetzner")
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			if project.ID != "" {
+				held = append(held, item{id: project.ID, ref: resource.Ref{Kind: "cloud.project", Scope: it.ref.Scope, Name: "the Hetzner Cloud project"}})
+			}
+			heldProject = true
+		}
 		if it.ref.Kind == pgreplica.Kind {
 			replica, _ := it.spec.(*resourcev1.PostgresReplica)
 			if replica == nil {
@@ -7848,9 +7920,19 @@ func (e *Engine) reverse(ctx context.Context, changeID string) ([]Edit, error) {
 		if reviewed, err := readPlan(c).whole(); err == nil {
 			markSSHRuleFollowers(reviewed, followed)
 		}
+		removing := removalIn(readPlan(c)) != nil
 		for i := range revs {
 			rev := &revs[i]
 			ref := resource.Ref{Kind: resource.Kind(rev.Kind), Scope: rev.Scope, Name: rev.Name}
+			if removing && cloudEntryRemoved(ref.Kind, rev.Spec) {
+				a, err := tx.CloudAsset(ctx, rev.ID)
+				if errors.Is(err, store.ErrNotFound) || err == nil && (a.State == "draining" || a.State == "cleanup") {
+					continue // The direct DNS cutover is already in effect.
+				}
+				if err != nil {
+					return err
+				}
+			}
 			if followed[ref] {
 				continue
 			}

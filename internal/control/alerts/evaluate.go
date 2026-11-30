@@ -472,7 +472,7 @@ func (e *Evaluator) Tick(ctx context.Context) error {
 	// message was queued gets a resolved one that says why.
 	var gone []resolution
 	for ruleID, alerts := range byRule {
-		if live[ruleID] {
+		if live[ruleID] || ruleID == store.CloudEntryTargetsAlert || ruleID == store.CloudEntryUnavailableAlert {
 			continue
 		}
 		why := cmp.Or(removed[ruleID], "removed")

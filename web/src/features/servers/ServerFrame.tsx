@@ -169,6 +169,20 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
     { key: "hostname", node: hostname },
     { key: "address", node: address ? <ServerAddress address={address} className="server-address" /> : "" },
     { key: "up", node: up },
+    {
+      key: "cloud",
+      node: server.cloud && (
+        <span>
+          <Trans>Hetzner Cloud</Trans>
+          {server.cloud.name && (
+            <>
+              {" "}
+              · <code>{server.cloud.name}</code>
+            </>
+          )}
+        </span>
+      ),
+    },
   ].filter((part) => part.node);
   const lead =
     parts.length > 0

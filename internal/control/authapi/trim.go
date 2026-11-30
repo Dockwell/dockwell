@@ -23,7 +23,8 @@ import (
 // that adds a repository on GitHub, which GitHub checks (ADR 0098). Inventory,
 // stats, history, builds, endpoints, buckets and the rest stay an admin's.
 var byNameAndState = map[protoreflect.FullName]map[protoreflect.Name]bool{
-	"dockwell.v1.Server":                {"id": true, "name": true, "connection": true, "last_seen_time": true, "control_server": true, "network": true},
+	"dockwell.v1.Server":                {"id": true, "name": true, "connection": true, "last_seen_time": true, "control_server": true, "network": true, "cloud": true},
+	"dockwell.v1.CloudServer":           {"provider": true},
 	"dockwell.v1.ServerNetwork":         {"ipv4": true, "ipv6": true},
 	"dockwell.v1.PublicAddress":         {"address": true},
 	"dockwell.v1.BackupDestinationInfo": {"id": true, "name": true, "connection": true, "last_upload": true, "last_failure": true},

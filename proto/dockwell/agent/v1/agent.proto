@@ -1062,6 +1062,7 @@ message Call {
     ReadCertificateCall read_certificate = 503;
     // Fleet ingress takes 560 to 569 (ADR 0120).
     PutFleetCall put_fleet = 560;
+    ConfigureCloudEntryCall configure_cloud_entry = 610;
     FleetStatusCall fleet_status = 561;
   }
 }
@@ -3122,6 +3123,7 @@ message CallResult {
     ReadCertificateResult read_certificate = 503;
     // Fleet ingress results (560 to 569).
     PutFleetResult put_fleet = 560;
+    ConfigureCloudEntryResult configure_cloud_entry = 610;
     FleetStatusResult fleet_status = 561;
   }
 }
@@ -4034,3 +4036,15 @@ message FleetImageResult {
   uint32 port = 2;
   string publication = 3;
 }
+
+// ConfigureCloudEntryCall configures one provider entry on this server.
+message ConfigureCloudEntryCall {
+  string id = 1;
+  // Only these individual source addresses may supply a PROXY header.
+  repeated string proxy_sources = 2;
+  // A provider-routed IPv4 address to hold locally.
+  string floating_ipv4 = 3;
+}
+
+// ConfigureCloudEntryResult confirms that the agent installed the entry settings.
+message ConfigureCloudEntryResult {}

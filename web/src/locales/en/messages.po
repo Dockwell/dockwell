@@ -1808,6 +1808,12 @@ msgstr "{subject} fails its health check on {server}"
 msgid "{subject} has no certificate"
 msgstr "{subject} has no certificate"
 
+msgid "{subject} has no healthy Hetzner entry targets"
+msgstr "{subject} has no healthy Hetzner entry targets"
+
+msgid "{subject} has no ingress server to serve it"
+msgstr "{subject} has no ingress server to serve it"
+
 msgid "{subject} isn't running on {server}"
 msgstr "{subject} isn't running on {server}"
 
@@ -1888,6 +1894,12 @@ msgstr "Acknowledged by {name}"
 
 msgid "Critical"
 msgstr "Critical"
+
+msgid "Dockwell is keeping the current targets. Restore an ingress server or uncordon one that serves the domain."
+msgstr "Dockwell is keeping the current targets. Restore an ingress server or uncordon one that serves the domain."
+
+msgid "Dockwell withdrew the entry after removing a compromised server. Restore a healthy ingress server to bring the domain back."
+msgstr "Dockwell withdrew the entry after removing a compromised server. Restore a healthy ingress server to bring the domain back."
 
 msgid "Failed to send"
 msgstr "Failed to send"
@@ -12597,6 +12609,24 @@ msgstr "Added {name} to the tunnel {target} at Cloudflare"
 msgid "At Cloudflare"
 msgstr "At Cloudflare"
 
+msgid "Create the Hetzner entry for {name}"
+msgstr "Create the Hetzner entry for {name}"
+
+msgid "Create {name} at Hetzner"
+msgstr "Create {name} at Hetzner"
+
+msgid "Created the Hetzner entry for {name}"
+msgstr "Created the Hetzner entry for {name}"
+
+msgid "Created {name} at Hetzner"
+msgstr "Created {name} at Hetzner"
+
+msgid "Delete {name} at Hetzner"
+msgstr "Delete {name} at Hetzner"
+
+msgid "Deleted {name} at Hetzner"
+msgstr "Deleted {name} at Hetzner"
+
 msgid "From {was}"
 msgstr "From {was}"
 
@@ -12636,11 +12666,23 @@ msgstr "Put back {name} in the tunnel {target}"
 msgid "Remove the DNS record for {name} at Cloudflare"
 msgstr "Remove the DNS record for {name} at Cloudflare"
 
+msgid "Remove the Hetzner entry for {name}"
+msgstr "Remove the Hetzner entry for {name}"
+
+msgid "Remove the server from the Hetzner entry for {name}"
+msgstr "Remove the server from the Hetzner entry for {name}"
+
 msgid "Remove {name} from the tunnel {target} at Cloudflare"
 msgstr "Remove {name} from the tunnel {target} at Cloudflare"
 
 msgid "Removed the DNS record for {name} at Cloudflare"
 msgstr "Removed the DNS record for {name} at Cloudflare"
+
+msgid "Removed the Hetzner entry for {name}"
+msgstr "Removed the Hetzner entry for {name}"
+
+msgid "Removed the server from the Hetzner entry for {name}"
+msgstr "Removed the server from the Hetzner entry for {name}"
 
 msgid "Removed {name} from the tunnel {target} at Cloudflare"
 msgstr "Removed {name} from the tunnel {target} at Cloudflare"
@@ -12666,6 +12708,9 @@ msgstr "Took on the DNS record for {name}, made in Cloudflare"
 msgid "Took on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "Took on {name} in the tunnel {target}, made in Cloudflare"
 
+msgid "Wait for {name} to join Dockwell"
+msgstr "Wait for {name} to join Dockwell"
+
 msgid "Write the DNS record for {name} at Cloudflare"
 msgstr "Write the DNS record for {name} at Cloudflare"
 
@@ -12680,6 +12725,9 @@ msgstr "Wrote the DNS record for {name} at Cloudflare"
 
 msgid "Wrote {name} at Cloudflare"
 msgstr "Wrote {name} at Cloudflare"
+
+msgid "{name} joined Dockwell"
+msgstr "{name} joined Dockwell"
 
 msgid "Backed up only on {server}"
 msgstr "Backed up only on {server}"
@@ -19878,6 +19926,9 @@ msgstr "Balancing"
 msgid "Can't read the traffic path"
 msgstr "Can't read the traffic path"
 
+msgid "Choose Hetzner entry"
+msgstr "Choose Hetzner entry"
+
 msgid "Cloudflare's"
 msgstr "Cloudflare's"
 
@@ -19898,11 +19949,26 @@ msgstr "Connects every {0} s"
 msgid "Copy addresses"
 msgstr "Copy addresses"
 
+msgid "Direct DNS carries traffic while the Hetzner entry is removed."
+msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
+
 msgid "Draining"
 msgstr "Draining"
 
 msgid "Each server sends to its own replicas"
 msgstr "Each server sends to its own replicas"
+
+msgid "Hetzner entry is being removed"
+msgstr "Hetzner entry is being removed"
+
+msgid "Hetzner entry needs cleanup"
+msgstr "Hetzner entry needs cleanup"
+
+msgid "Hetzner floating IP"
+msgstr "Hetzner floating IP"
+
+msgid "Hetzner load balancer"
+msgstr "Hetzner load balancer"
 
 msgid "Ingress"
 msgstr "Ingress"
@@ -19932,6 +19998,12 @@ msgstr "Point {0} at"
 
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
+
+msgid "Remove Hetzner entry"
+msgstr "Remove Hetzner entry"
+
+msgid "Review entry removal"
+msgstr "Review entry removal"
 
 msgid "Route"
 msgstr "Route"
@@ -23990,11 +24062,104 @@ msgstr "{total, plural, one {# systemd unit} other {# systemd units}}"
 msgid "{total, plural, one {All # process.} other {All # processes.}}"
 msgstr "{total, plural, one {All # process.} other {All # processes.}}"
 
+msgid "Choose a Hetzner entry"
+msgstr "Choose a Hetzner entry"
+
+msgid "Create a pool"
+msgstr "Create a pool"
+
+msgid "Create on Hetzner"
+msgstr "Create on Hetzner"
+
+msgid "Entry type"
+msgstr "Entry type"
+
+msgid "Floating IP"
+msgstr "Floating IP"
+
+msgid "For example role:web or pool:edge"
+msgstr "For example role:web or pool:edge"
+
+msgid "Hetzner choices are unavailable"
+msgstr "Hetzner choices are unavailable"
+
+msgid "Hetzner is disconnected"
+msgstr "Hetzner is disconnected"
+
+msgid "Load balancer"
+msgstr "Load balancer"
+
+msgid "Load balancer type"
+msgstr "Load balancer type"
+
+msgid "Location"
+msgstr "Location"
+
+msgid "No Hetzner ingress servers are eligible"
+msgstr "No Hetzner ingress servers are eligible"
+
+msgid "No SSH key"
+msgstr "No SSH key"
+
+msgid "No pool"
+msgstr "No pool"
+
+msgid "Pool members"
+msgstr "Pool members"
+
+msgid "Pool name"
+msgstr "Pool name"
+
+msgid "Reading servers"
+msgstr "Reading servers"
+
+msgid "Reading the Hetzner catalog"
+msgstr "Reading the Hetzner catalog"
+
+msgid "Review entry"
+msgstr "Review entry"
+
+msgid "Review pool"
+msgstr "Review pool"
+
+msgid "Review server"
+msgstr "Review server"
+
+msgid "SSH key"
+msgstr "SSH key"
+
+msgid "SSH public key"
+msgstr "SSH public key"
+
+msgid "Server name"
+msgstr "Server name"
+
+msgid "Server type"
+msgstr "Server type"
+
+msgid "Your SSH public key"
+msgstr "Your SSH public key"
+
+msgid "{currency} {hourly} per hour"
+msgstr "{currency} {hourly} per hour"
+
+msgid "{currency} {monthly} per month"
+msgstr "{currency} {monthly} per month"
+
+msgid "Choose to move or stop the apps first"
+msgstr "Choose to move or stop the apps first"
+
+msgid "Delete at Hetzner too"
+msgstr "Delete at Hetzner too"
+
 msgid "It may be compromised"
 msgstr "It may be compromised"
 
 msgid "Its apps"
 msgstr "Its apps"
+
+msgid "Its local disks and backups stored only there will be lost"
+msgstr "Its local disks and backups stored only there will be lost"
 
 msgid "Leave them running"
 msgstr "Leave them running"
@@ -24165,6 +24330,9 @@ msgstr "Docker: {0}"
 
 msgid "Firewall"
 msgstr "Firewall"
+
+msgid "Hetzner Cloud"
+msgstr "Hetzner Cloud"
 
 msgid "No server with this ID"
 msgstr "No server with this ID"
@@ -24423,6 +24591,13 @@ msgstr "Group by {k}"
 msgid "Group the servers"
 msgstr "Group the servers"
 
+#. placeholder {0}: item.providerId
+msgid "Hetzner ID {0} may still incur charges."
+msgstr "Hetzner ID {0} may still incur charges."
+
+msgid "Join an existing server"
+msgstr "Join an existing server"
+
 msgid "No groups"
 msgstr "No groups"
 
@@ -24437,6 +24612,9 @@ msgstr "Pick every server shown"
 
 msgid "Picked servers"
 msgstr "Picked servers"
+
+msgid "Review what remains before deleting it at Hetzner."
+msgstr "Review what remains before deleting it at Hetzner."
 
 msgid "Run fleet action"
 msgstr "Run fleet action"
@@ -24458,6 +24636,10 @@ msgstr "Servers, sorted by name"
 
 msgid "label:value"
 msgstr "label:value"
+
+#. placeholder {0}: item.name
+msgid "{0} is still at Hetzner"
+msgstr "{0} is still at Hetzner"
 
 msgid "{count, plural, one {# selected} other {# selected}}"
 msgstr "{count, plural, one {# selected} other {# selected}}"
@@ -25478,9 +25660,6 @@ msgstr "Key"
 msgid "Loading the control plane"
 msgstr "Loading the control plane"
 
-msgid "Location"
-msgstr "Location"
-
 msgid "None: Dockwell doesn't back itself up yet"
 msgstr "None: Dockwell doesn't back itself up yet"
 
@@ -26026,6 +26205,21 @@ msgstr "Update the GitLab connection {trimmedName}"
 
 msgid "Use https://gitlab.com or your self-managed instance base URL."
 msgstr "Use https://gitlab.com or your self-managed instance base URL."
+
+msgid "Connect Hetzner Cloud"
+msgstr "Connect Hetzner Cloud"
+
+msgid "Project API token"
+msgstr "Project API token"
+
+msgid "Provision servers and fleet entry"
+msgstr "Provision servers and fleet entry"
+
+msgid "Read & Write, scoped to one Hetzner Cloud project"
+msgstr "Read & Write, scoped to one Hetzner Cloud project"
+
+msgid "Review connection"
+msgstr "Review connection"
 
 #. placeholder {0}: formatBytes(d.usedBytes, i18n.locale)
 msgid "1 backup, {0}"
@@ -26981,11 +27175,17 @@ msgstr "Couldn't confirm with a passkey"
 msgid "Couldn't sign in"
 msgstr "Couldn't sign in"
 
+msgid "Created a Hetzner fleet entry"
+msgstr "Created a Hetzner fleet entry"
+
 msgid "Created a deploy key"
 msgstr "Created a deploy key"
 
 msgid "Created deploy key {name}"
 msgstr "Created deploy key {name}"
+
+msgid "Deleted a Hetzner server"
+msgstr "Deleted a Hetzner server"
 
 msgid "Deleted a deploy key"
 msgstr "Deleted a deploy key"
@@ -27001,6 +27201,9 @@ msgstr "Discarded {summary}"
 
 msgid "Ended the snooze of the updates of {app}"
 msgstr "Ended the snooze of the updates of {app}"
+
+msgid "Enrolled a Hetzner server"
+msgstr "Enrolled a Hetzner server"
 
 msgid "Made {name} the owner"
 msgstr "Made {name} the owner"
@@ -27043,6 +27246,9 @@ msgstr "Refused to renew a server's certificate"
 
 msgid "Refused to renew the certificate of {name}"
 msgstr "Refused to renew the certificate of {name}"
+
+msgid "Removed a Hetzner fleet entry"
+msgstr "Removed a Hetzner fleet entry"
 
 msgid "Rotated a deploy key"
 msgstr "Rotated a deploy key"

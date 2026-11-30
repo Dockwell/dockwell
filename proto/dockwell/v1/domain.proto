@@ -1078,6 +1078,9 @@ message TrafficPath {
   uint32 probe_seconds = 8;
   // How long a leaving replica keeps what's on its way.
   uint32 drain_seconds = 9;
+  CloudTrafficEntry cloud_entry = 610;
+  // A provider entry whose traffic has returned to direct records.
+  CloudTrafficEntry pending_cloud_entry = 611;
 }
 
 // TrafficBalancing is how a fleet domain's ingress picks a replica.
@@ -1240,4 +1243,16 @@ message DownloadCertificateResponse {
   // Every name covered by this certificate as evaluated by the server (SANs plus
   // DNS-01 certificate names, served domains, and manager standings).
   repeated string covered_names = 9;
+}
+
+// CloudTrafficEntry is the provider entry into a fleet domain.
+message CloudTrafficEntry {
+  string provider = 1;
+  string name = 2;
+  string location = 3;
+  string pool = 4;
+  bool floating_ip = 5;
+  repeated string addresses = 6;
+  bool removal_pending = 7;
+  bool cleanup_needed = 8;
 }

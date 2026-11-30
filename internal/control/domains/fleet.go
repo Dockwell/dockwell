@@ -431,6 +431,17 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		return nil, err
 	}
 	path.Entry = entry
+	if h.CloudTrafficEntry != nil {
+		entry, err := h.CloudTrafficEntry(ctx, domain)
+		if err != nil {
+			return nil, err
+		}
+		if entry.GetRemovalPending() {
+			path.PendingCloudEntry = entry
+		} else {
+			path.CloudEntry = entry
+		}
+	}
 	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
 }
 

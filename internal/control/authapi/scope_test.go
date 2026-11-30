@@ -217,3 +217,20 @@ func TestDomainCertificateCallsReadTheirDomain(t *testing.T) {
 		}
 	}
 }
+
+// Cloud lifecycle calls name install-wide objects, so project name resolution
+// and response filtering cannot grant a project administrator access.
+func TestCloudMethodsUseInstallScope(t *testing.T) {
+	t.Parallel()
+	for _, procedure := range []string{
+		dockwellv1connect.ChangeServicePlanHetznerProjectProcedure,
+		dockwellv1connect.ChangeServicePlanProvisionServerProcedure,
+		dockwellv1connect.ChangeServicePlanDeleteCloudServerProcedure,
+		dockwellv1connect.ChangeServicePlanFleetEntryProcedure,
+		dockwellv1connect.ServerServiceListHetznerOptionsProcedure,
+	} {
+		if roleRules[procedure].reach != dockwellv1.Reach_REACH_INSTALL || idNames[procedure] != "" || requestBound[procedure] {
+			t.Errorf("%s must be checked at install scope", procedure)
+		}
+	}
+}

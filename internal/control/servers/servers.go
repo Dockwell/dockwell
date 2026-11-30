@@ -25,6 +25,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/feeds"
 	"github.com/dockwell/dockwell/internal/control/fleet"
 	"github.com/dockwell/dockwell/internal/control/identity"
+	"github.com/dockwell/dockwell/internal/control/provision"
 	"github.com/dockwell/dockwell/internal/labels"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -39,7 +40,8 @@ type ContainerTracker interface {
 
 // Service answers ServerService calls.
 type Service struct {
-	mesh interface {
+	provision *provision.Manager
+	mesh      interface {
 		Status(context.Context) (*dockwellv1.GetServerMeshResponse, error)
 	}
 

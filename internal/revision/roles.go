@@ -620,7 +620,10 @@ func (e *Engine) CheckApply(ctx context.Context, changeID string) error {
 		if err != nil {
 			return err
 		}
-		return e.checkRoles(ctx, tx, c.Actor, &c, asked, items, applying)
+		if err := e.checkRoles(ctx, tx, c.Actor, &c, asked, items, applying); err != nil {
+			return err
+		}
+		return checkCloudDetach(ctx, tx, asked.plan)
 	})
 }
 

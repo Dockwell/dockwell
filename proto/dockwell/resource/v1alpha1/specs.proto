@@ -3221,3 +3221,33 @@ message PostgresReplicaAccount {
     LogicalDatabase database = 3;
   }
 }
+
+// CloudProject is the credential a control plane uses to provision cloud resources.
+message CloudProject {
+  string provider = 1;
+  string api_token = 2 [(sensitive) = true];
+}
+
+// CloudServerSpec is the reviewed specification of a provider-created server.
+message CloudServerSpec {
+  string provider = 1;
+  string location = 2;
+  string server_type = 3;
+  string image = 4;
+  string ssh_key = 5;
+  map<string, string> labels = 6;
+  string cost = 7;
+  int32 connection_revision = 8;
+  string ssh_public_key = 9;
+}
+
+// FleetEntry is the public entry for an existing fleet domain.
+message FleetEntry {
+  string provider = 1;
+  string location = 2;
+  string pool = 3;
+  string load_balancer_type = 4;
+  bool floating_ip = 5;
+  string cost = 6;
+  int32 connection_revision = 7;
+}

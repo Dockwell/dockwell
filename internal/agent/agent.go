@@ -750,6 +750,11 @@ func forget(ctx context.Context, cfg Config) {
 			cfg.Logger.WarnContext(ctx, "can't remove the server's private network", "error", err)
 		}
 	}
+	if fleet, ok := cfg.Fleet.(interface{ ForgetCloudEntries(context.Context) error }); ok {
+		if err := fleet.ForgetCloudEntries(ctx); err != nil {
+			cfg.Logger.WarnContext(ctx, "could not clear the removed server's cloud entry settings", "error", err)
+		}
+	}
 	if cfg.Certificates != nil {
 		if _, err := cfg.Certificates.PutCertificates(ctx, nil); err != nil {
 			cfg.Logger.WarnContext(ctx, "this server was removed from the fleet, and the agent can't take the certificates by DNS it was given out of its ingress. Their keys are revoked; remove them from Caddy's config by hand",

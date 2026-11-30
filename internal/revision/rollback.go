@@ -15,6 +15,7 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -47,6 +48,9 @@ func (e *Engine) RollBackTo(ctx context.Context, resourceID string, number int, 
 		latest, err := tx.GetResourceByID(ctx, resourceID)
 		if err != nil {
 			return err
+		}
+		if cloudKind(resource.Kind(latest.Kind)) || latest.Kind == string(cloud.ProjectKind) {
+			return fault.New(ErrCantUndo, "review a new Hetzner plan to change this resource")
 		}
 		if latest.Spec == nil {
 			return fault.New(ErrCantUndo, "%s was deleted, so it can't roll back. Create it again instead", latest.Name)

@@ -85,6 +85,39 @@ const kept = {
 };
 
 describe("a fleet domain's traffic path", () => {
+  it("shows a retained Hetzner entry separately from the direct DNS carrying traffic", async () => {
+    const path = {
+      ...kept,
+      pendingCloudEntry: { provider: "hetzner", removalPending: true, cleanupNeeded: true },
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path }) },
+      servers: { listHetznerOptions: () => ({ connected: true }) },
+    });
+    const dns = await screen.findByRole("listitem", { name: "DNS" });
+    expect(within(dns).getByText("Hetzner entry needs cleanup")).toBeInTheDocument();
+    expect(within(dns).getByText("A 192.0.2.1")).toBeInTheDocument();
+    expect(within(dns).queryByText("Hetzner load balancer")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeInTheDocument();
+  });
+
+  it("shows the direct IPv6 addresses alongside the Hetzner floating IPv4 address", async () => {
+    const path = {
+      ...kept,
+      cloudEntry: { provider: "hetzner", floatingIp: true, addresses: ["192.0.2.9"] },
+      entry: {
+        ...kept.entry,
+        records: [{ type: "AAAA", address: "2001:db8::1", serverId: "srv_1", serverName: "web-1" }],
+      },
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path }) },
+    });
+    const dns = await screen.findByRole("listitem", { name: "DNS" });
+    expect(within(dns).getByText("192.0.2.9")).toBeInTheDocument();
+    expect(within(dns).getByText("2001:db8::1")).toBeInTheDocument();
+  });
+
   it("shows its records, its ingress servers, its route and its replicas", async () => {
     renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
       domains: { getTrafficPath: () => ({ path: kept }) },

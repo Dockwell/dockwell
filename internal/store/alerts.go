@@ -44,6 +44,21 @@ type Alert struct {
 
 const alertColumns = `id, rule_id, rule_name, thing, condition, severity, server_id, subject_id, subject_name, title, detail, path, facts, opened_at, resolved_at, ended, sent_at, resolved_sent, acknowledged_at, acknowledged_by`
 
+// CloudEntryTargetsAlert is opened and resolved by provider target reconciliation.
+const (
+	CloudEntryTargetsAlert     = "system/cloud-entry-targets"
+	CloudEntryUnavailableAlert = "system/cloud-entry-unavailable"
+)
+
+// OpenAlertFor finds the open alert of a rule for one subject.
+func (t *Tx) OpenAlertFor(ctx context.Context, rule, thing string) (Alert, error) {
+	a, err := scanAlert(t.queryRow(ctx, "SELECT "+alertColumns+" FROM alerts WHERE rule_id = ? AND thing = ? AND resolved_at IS NULL", rule, thing))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Alert{}, ErrNotFound
+	}
+	return a, err
+}
+
 func scanAlert(row interface{ Scan(...any) error }) (Alert, error) {
 	var a Alert
 	var opened int64

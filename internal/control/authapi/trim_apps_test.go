@@ -16,6 +16,17 @@ import (
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
+func TestAViewerReadsOnlyTheServerCloudProvider(t *testing.T) {
+	server := &dockwellv1.Server{Cloud: &dockwellv1.CloudServer{
+		Provider: "hetzner", Name: "edge-1", Location: "fsn1", ProviderId: "7", ServerId: "srv_1", CleanupNeeded: true,
+	}}
+	trim(&dockwellv1.WatchServersResponse{Server: server})
+	if cloud := server.GetCloud(); cloud.GetProvider() != "hetzner" || cloud.GetName() != "" || cloud.GetLocation() != "" ||
+		cloud.GetProviderId() != "" || cloud.GetServerId() != "" || cloud.GetCleanupNeeded() {
+		t.Fatalf("a viewer read provider inventory: %v", cloud)
+	}
+}
+
 // A stream's samples ask the store only of a service its caller hasn't been
 // placed for yet: one it has is kept or left from what's known, and a sample with
 // no app in it asks nothing (#848's review, M5). An interceptor with no store

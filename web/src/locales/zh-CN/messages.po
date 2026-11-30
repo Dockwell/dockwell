@@ -1808,6 +1808,12 @@ msgstr "{subject} 在 {server} 上未通过健康检查"
 msgid "{subject} has no certificate"
 msgstr "{subject} 没有证书"
 
+msgid "{subject} has no healthy Hetzner entry targets"
+msgstr "{subject} 没有健康的 Hetzner 入口目标"
+
+msgid "{subject} has no ingress server to serve it"
+msgstr "{subject} 没有可提供服务的入口服务器"
+
 msgid "{subject} isn't running on {server}"
 msgstr "{subject} 未在 {server} 上运行"
 
@@ -1888,6 +1894,12 @@ msgstr "{name} 已确认"
 
 msgid "Critical"
 msgstr "严重"
+
+msgid "Dockwell is keeping the current targets. Restore an ingress server or uncordon one that serves the domain."
+msgstr "Dockwell 会保留当前目标。请恢复一台入口服务器，或解除一台可以为该域名提供服务的服务器的封锁。"
+
+msgid "Dockwell withdrew the entry after removing a compromised server. Restore a healthy ingress server to bring the domain back."
+msgstr "移除可能已失陷的服务器后，Dockwell 撤回了入口记录。请恢复一台健康的入口服务器，使域名重新可用。"
 
 msgid "Failed to send"
 msgstr "发送失败"
@@ -12597,6 +12609,24 @@ msgstr "已在 Cloudflare 将 {name} 添加到隧道 {target}"
 msgid "At Cloudflare"
 msgstr "在 Cloudflare"
 
+msgid "Create the Hetzner entry for {name}"
+msgstr "为 {name} 创建 Hetzner 入口"
+
+msgid "Create {name} at Hetzner"
+msgstr "在 Hetzner 创建 {name}"
+
+msgid "Created the Hetzner entry for {name}"
+msgstr "已为 {name} 创建 Hetzner 入口"
+
+msgid "Created {name} at Hetzner"
+msgstr "已在 Hetzner 创建 {name}"
+
+msgid "Delete {name} at Hetzner"
+msgstr "在 Hetzner 删除 {name}"
+
+msgid "Deleted {name} at Hetzner"
+msgstr "已在 Hetzner 删除 {name}"
+
 msgid "From {was}"
 msgstr "原为 {was}"
 
@@ -12636,11 +12666,23 @@ msgstr "在隧道 {target} 中恢复 {name}"
 msgid "Remove the DNS record for {name} at Cloudflare"
 msgstr "在 Cloudflare 移除 {name} 的 DNS 记录"
 
+msgid "Remove the Hetzner entry for {name}"
+msgstr "移除 {name} 的 Hetzner 入口"
+
+msgid "Remove the server from the Hetzner entry for {name}"
+msgstr "从 {name} 的 Hetzner 入口移除服务器"
+
 msgid "Remove {name} from the tunnel {target} at Cloudflare"
 msgstr "在 Cloudflare 从隧道 {target} 中移除 {name}"
 
 msgid "Removed the DNS record for {name} at Cloudflare"
 msgstr "已在 Cloudflare 移除 {name} 的 DNS 记录"
+
+msgid "Removed the Hetzner entry for {name}"
+msgstr "已移除 {name} 的 Hetzner 入口"
+
+msgid "Removed the server from the Hetzner entry for {name}"
+msgstr "已从 {name} 的 Hetzner 入口移除服务器"
 
 msgid "Removed {name} from the tunnel {target} at Cloudflare"
 msgstr "已在 Cloudflare 从隧道 {target} 中移除 {name}"
@@ -12666,6 +12708,9 @@ msgstr "已接管在 Cloudflare 中创建的 {name} 的 DNS 记录"
 msgid "Took on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "已接管隧道 {target} 中在 Cloudflare 创建的 {name}"
 
+msgid "Wait for {name} to join Dockwell"
+msgstr "等待 {name} 加入 Dockwell"
+
 msgid "Write the DNS record for {name} at Cloudflare"
 msgstr "在 Cloudflare 写入 {name} 的 DNS 记录"
 
@@ -12680,6 +12725,9 @@ msgstr "已在 Cloudflare 写入 {name} 的 DNS 记录"
 
 msgid "Wrote {name} at Cloudflare"
 msgstr "已在 Cloudflare 写入 {name}"
+
+msgid "{name} joined Dockwell"
+msgstr "{name} 已加入 Dockwell"
 
 msgid "Backed up only on {server}"
 msgstr "只在 {server} 上有备份"
@@ -19878,6 +19926,9 @@ msgstr "负载均衡"
 msgid "Can't read the traffic path"
 msgstr "无法读取流量路径"
 
+msgid "Choose Hetzner entry"
+msgstr "选择 Hetzner 入口"
+
 msgid "Cloudflare's"
 msgstr "Cloudflare 的"
 
@@ -19898,11 +19949,26 @@ msgstr "每 {0} 秒连接一次"
 msgid "Copy addresses"
 msgstr "复制地址"
 
+msgid "Direct DNS carries traffic while the Hetzner entry is removed."
+msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
+
 msgid "Draining"
 msgstr "正在排空"
 
 msgid "Each server sends to its own replicas"
 msgstr "每台服务器只发往自己的副本"
+
+msgid "Hetzner entry is being removed"
+msgstr "正在移除 Hetzner 入口"
+
+msgid "Hetzner entry needs cleanup"
+msgstr "需要清理 Hetzner 入口"
+
+msgid "Hetzner floating IP"
+msgstr "Hetzner 浮动 IP"
+
+msgid "Hetzner load balancer"
+msgstr "Hetzner 负载均衡器"
 
 msgid "Ingress"
 msgstr "入口"
@@ -19932,6 +19998,12 @@ msgstr "将 {0} 指向"
 
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
+
+msgid "Remove Hetzner entry"
+msgstr "移除 Hetzner 入口"
+
+msgid "Review entry removal"
+msgstr "审核入口移除计划"
 
 msgid "Route"
 msgstr "路由"
@@ -23990,11 +24062,104 @@ msgstr "{total, plural, other {# 个 systemd 单元}}"
 msgid "{total, plural, one {All # process.} other {All # processes.}}"
 msgstr "{total, plural, other {全部 # 个进程。}}"
 
+msgid "Choose a Hetzner entry"
+msgstr "选择 Hetzner 入口"
+
+msgid "Create a pool"
+msgstr "创建服务器池"
+
+msgid "Create on Hetzner"
+msgstr "在 Hetzner 创建"
+
+msgid "Entry type"
+msgstr "入口类型"
+
+msgid "Floating IP"
+msgstr "浮动 IP"
+
+msgid "For example role:web or pool:edge"
+msgstr "例如 role:web 或 pool:edge"
+
+msgid "Hetzner choices are unavailable"
+msgstr "无法读取 Hetzner 的可用选项"
+
+msgid "Hetzner is disconnected"
+msgstr "Hetzner 未连接"
+
+msgid "Load balancer"
+msgstr "负载均衡器"
+
+msgid "Load balancer type"
+msgstr "负载均衡器类型"
+
+msgid "Location"
+msgstr "位置"
+
+msgid "No Hetzner ingress servers are eligible"
+msgstr "没有符合条件的 Hetzner 入口服务器"
+
+msgid "No SSH key"
+msgstr "无 SSH 密钥"
+
+msgid "No pool"
+msgstr "无服务器池"
+
+msgid "Pool members"
+msgstr "服务器池成员"
+
+msgid "Pool name"
+msgstr "服务器池名称"
+
+msgid "Reading servers"
+msgstr "正在读取服务器"
+
+msgid "Reading the Hetzner catalog"
+msgstr "正在读取 Hetzner 目录"
+
+msgid "Review entry"
+msgstr "查看入口计划"
+
+msgid "Review pool"
+msgstr "审核服务器池"
+
+msgid "Review server"
+msgstr "查看服务器计划"
+
+msgid "SSH key"
+msgstr "SSH 密钥"
+
+msgid "SSH public key"
+msgstr "SSH 公钥"
+
+msgid "Server name"
+msgstr "服务器名称"
+
+msgid "Server type"
+msgstr "服务器类型"
+
+msgid "Your SSH public key"
+msgstr "你的 SSH 公钥"
+
+msgid "{currency} {hourly} per hour"
+msgstr "每小时 {currency} {hourly}"
+
+msgid "{currency} {monthly} per month"
+msgstr "每月 {currency} {monthly}"
+
+msgid "Choose to move or stop the apps first"
+msgstr "请先选择迁移或停止应用"
+
+msgid "Delete at Hetzner too"
+msgstr "同时在 Hetzner 删除"
+
 msgid "It may be compromised"
 msgstr "它可能已被入侵"
 
 msgid "Its apps"
 msgstr "它的应用"
+
+msgid "Its local disks and backups stored only there will be lost"
+msgstr "本地磁盘和仅保存在此服务器上的备份将丢失"
 
 msgid "Leave them running"
 msgstr "让它们继续运行"
@@ -24165,6 +24330,9 @@ msgstr "Docker：{0}"
 
 msgid "Firewall"
 msgstr "防火墙"
+
+msgid "Hetzner Cloud"
+msgstr "Hetzner Cloud"
 
 msgid "No server with this ID"
 msgstr "没有这个 ID 的服务器"
@@ -24423,6 +24591,13 @@ msgstr "按 {k} 分组"
 msgid "Group the servers"
 msgstr "为服务器分组"
 
+#. placeholder {0}: item.providerId
+msgid "Hetzner ID {0} may still incur charges."
+msgstr "Hetzner ID {0} 对应的资源可能仍在计费。"
+
+msgid "Join an existing server"
+msgstr "加入现有服务器"
+
 msgid "No groups"
 msgstr "不分组"
 
@@ -24437,6 +24612,9 @@ msgstr "选择显示的所有服务器"
 
 msgid "Picked servers"
 msgstr "已选择的服务器"
+
+msgid "Review what remains before deleting it at Hetzner."
+msgstr "请先审核剩余资源，再决定是否在 Hetzner 上删除。"
 
 msgid "Run fleet action"
 msgstr "执行集群操作"
@@ -24458,6 +24636,10 @@ msgstr "服务器，按名称排序"
 
 msgid "label:value"
 msgstr "label:value"
+
+#. placeholder {0}: item.name
+msgid "{0} is still at Hetzner"
+msgstr "{0} 仍在 Hetzner 运行"
 
 msgid "{count, plural, one {# selected} other {# selected}}"
 msgstr "{count, plural, other {已选择 #}}"
@@ -25478,9 +25660,6 @@ msgstr "密钥"
 msgid "Loading the control plane"
 msgstr "正在加载控制平面"
 
-msgid "Location"
-msgstr "位置"
-
 msgid "None: Dockwell doesn't back itself up yet"
 msgstr "无：Dockwell 还不会备份自身"
 
@@ -26026,6 +26205,21 @@ msgstr "更新 GitLab 连接 {trimmedName}"
 
 msgid "Use https://gitlab.com or your self-managed instance base URL."
 msgstr "使用 https://gitlab.com 或你的自托管实例基础 URL。"
+
+msgid "Connect Hetzner Cloud"
+msgstr "连接 Hetzner Cloud"
+
+msgid "Project API token"
+msgstr "项目 API 令牌"
+
+msgid "Provision servers and fleet entry"
+msgstr "创建服务器和集群入口"
+
+msgid "Read & Write, scoped to one Hetzner Cloud project"
+msgstr "仅限一个 Hetzner Cloud 项目的读写权限"
+
+msgid "Review connection"
+msgstr "查看连接计划"
 
 #. placeholder {0}: formatBytes(d.usedBytes, i18n.locale)
 msgid "1 backup, {0}"
@@ -26981,11 +27175,17 @@ msgstr "无法用通行密钥确认"
 msgid "Couldn't sign in"
 msgstr "登录失败"
 
+msgid "Created a Hetzner fleet entry"
+msgstr "已创建 Hetzner 集群入口"
+
 msgid "Created a deploy key"
 msgstr "创建了部署密钥"
 
 msgid "Created deploy key {name}"
 msgstr "创建了部署密钥 {name}"
+
+msgid "Deleted a Hetzner server"
+msgstr "已删除 Hetzner 服务器"
 
 msgid "Deleted a deploy key"
 msgstr "删除了部署密钥"
@@ -27001,6 +27201,9 @@ msgstr "已舍弃 {summary}"
 
 msgid "Ended the snooze of the updates of {app}"
 msgstr "结束了 {app} 更新的推迟"
+
+msgid "Enrolled a Hetzner server"
+msgstr "Hetzner 服务器已加入"
 
 msgid "Made {name} the owner"
 msgstr "已将 {name} 设为所有者"
@@ -27043,6 +27246,9 @@ msgstr "拒绝续签某台服务器的证书"
 
 msgid "Refused to renew the certificate of {name}"
 msgstr "拒绝续签 {name} 的证书"
+
+msgid "Removed a Hetzner fleet entry"
+msgstr "已移除 Hetzner 集群入口"
 
 msgid "Rotated a deploy key"
 msgstr "轮换了部署密钥"

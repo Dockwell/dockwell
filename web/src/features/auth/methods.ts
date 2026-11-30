@@ -141,6 +141,10 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ChangeService.planInstallUpdates": "may",
   "ChangeService.planReboot": "may",
   "ChangeService.planRemoveServer": "may",
+  "ChangeService.planDeleteCloudServer": { within: "ServerService.listHetznerOptions" },
+  "ChangeService.planFleetEntry": "may",
+  "ChangeService.planHetznerProject": "may",
+  "ChangeService.planProvisionServer": { within: "ServerService.listHetznerOptions" },
   "ChangeService.planServerMesh": "may",
   "ChangeService.planServerLabels": "may",
   "ChangeService.planHostToolbox": { within: "ServerService.getHostToolbox" },
@@ -344,6 +348,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ServerService.revokeJoinTicket": "may",
   // The Servers page lists the join commands waiting, with Stop, for whoever may read them (#800).
   "ServerService.listJoinTickets": "may",
+  "ServerService.listHetznerOptions": "may",
   "ServerService.getServer": "unused",
   "ServerService.checkServerPorts": "may",
   "ServerService.getContainerHistory": "may",

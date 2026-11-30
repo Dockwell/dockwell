@@ -67,10 +67,18 @@ PostgreSQL, MySQL, MariaDB, Redis and Valkey databases can have a read replica o
 
 Replicas follow the primary, mistakes included. Keep backups to recover earlier data.
 
+## Create servers and a fleet entry on Hetzner
+
+In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Project API token** with Read & Write access to the Hetzner project, then choose **Review connection**. An admin approves each Hetzner plan with a passkey.
+
+- On **Servers**, choose **Create on Hetzner**. Enter a **Server name**, check the **Location** and **Server type**, and compare the hourly and monthly prices. Choose **Review server** to see what Dockwell will create. After approval, the server installs the agent and joins the fleet automatically. If setup fails, Dockwell tries to delete the server. If it remains at Hetzner, **Review deletion** on **Servers** shows what to clean up. The server can still incur charges until deleted.
+- When removing a provisioned server, select **Delete at Hetzner too** to delete it after evacuation. This also deletes its local disks and backups stored only there.
+- For a domain using **Serve from every server** with direct records managed through Cloudflare, open **Traffic path** and choose **Choose Hetzner entry**. Pick **Load balancer** or **Floating IP**, select a pool of Hetzner ingress servers, and choose **Review entry**. TLS still terminates on the servers and they see visitors' original IP addresses. A floating IP goes to one server at a time in its location. IPv6 keeps using direct records with a floating IP.
+- Dockwell keeps the last target during health checks. An ordinary removal of that server restores other healthy servers' direct DNS and waits for the DNS TTL before removing the entry. If no other server can serve the domain, add a server to the pool or remove the entry first. A compromised target is detached immediately. If it was the last target and no other server can serve the domain, Dockwell withdraws the entry's DNS and raises a critical alert.
+
 ## Not yet
 
 - Moving an app with data to another server, and replacing replicas of a lost server automatically.
-- Creating servers at a cloud provider, and provider load balancers or floating IPs in front of a fleet.
 - DNS providers other than Cloudflare for fleet domains.
 - Automatic database failover.
 

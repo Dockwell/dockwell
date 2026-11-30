@@ -3079,6 +3079,16 @@ const (
 	ProviderRestoreRule
 )
 
+// Cloud provider steps create or remove servers and fleet entries.
+const (
+	ProviderCreateServer ProviderAction = 610 + iota
+	ProviderWaitForServer
+	ProviderDeleteServer
+	ProviderCreateEntry
+	ProviderDeleteEntry
+	ProviderDetachEntryTarget
+)
+
 // ProviderStep is one thing the control plane writes, or removes, at Cloudflare for
 // a route. What a plan shows is in its first fields; the rest is what applying it
 // needs, which a plan worked out again, as a resumed change's is, finds again.

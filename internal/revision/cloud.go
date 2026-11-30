@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package revision
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// ErrCloudCleanup preserves the blueprint when a provider asset needs a cleanup plan.
+var ErrCloudCleanup = errors.New("a cloud resource still needs cleanup")
+
+// CloudEdit carries the settings before and after a provider resource change.
+type CloudEdit struct {
+	Ref           resource.Ref
+	ID            string
+	Before, After proto.Message
+	// RemovedServer is the server this change takes out of the fleet.
+	RemovedServer string
+	Compromised   bool
+}
+
+// CloudProvider plans and executes control-plane cloud operations.
+type CloudProvider interface {
+	PlanServerEntryRemoval(context.Context, string, bool) ([]Edit, []Note, error)
+	PlanCloud(context.Context, string, CloudEdit) ([]resource.Step, error)
+	ApplyCloud(context.Context, store.Change, CloudEdit, resource.ProviderStep) error
+}
+
+// SetCloudProvider wires the provider worker into the revision engine.
+func (e *Engine) SetCloudProvider(p CloudProvider) { e.cloud = p }
+
+func cloudKind(kind resource.Kind) bool { return kind == cloud.ServerKind || kind == cloud.EntryKind }
+
+// checkCloudDetach catches targets added after the server removal was reviewed.
+func checkCloudDetach(ctx context.Context, tx *store.Tx, plan *Plan) error {
+	if plan == nil || plan.Removes == nil {
+		return nil
+	}
+	entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
+	if err != nil {
+		return err
+	}
+	for i := range entries {
+		entry := &entries[i]
+		if entry.State == "retired" || entry.State == "cleanup" || !slices.Contains(strings.Split(entry.Configured, ","), plan.Removes.Server) {
+			continue
+		}
+		if !slices.ContainsFunc(plan.Resources, func(r ResourcePlan) bool { return r.Ref.Kind == cloud.EntryKind && r.Ref.Name == entry.Name }) {
+			return fault.New(ErrStale, "the server now serves the Hetzner entry for %s. Review a new server removal plan", entry.Name)
+		}
+	}
+	return nil
+}
+
+func cloudEntryRemoved(kind resource.Kind, spec []byte) bool {
+	return kind == cloud.EntryKind && spec == nil
+}
+
+func cloudServerDeletionFailed(kind resource.Kind, cause error) bool {
+	return kind == cloud.ServerKind && errors.Is(cause, ErrCloudCleanup)
+}
+
+func cloudEditOf(it *item, removes *Removal) CloudEdit {
+	edit := CloudEdit{Ref: it.ref, ID: it.id, Before: it.current, After: it.spec}
+	if removes != nil {
+		edit.RemovedServer, edit.Compromised = removes.Server, removes.Compromised
+	}
+	return edit
+}
+
+func cloudStepOrder(step *resource.Step, removing bool) int {
+	if step.Provider == nil {
+		return 0
+	}
+	action := step.Provider.Action
+	if removing && (action == resource.ProviderDeleteEntry || action == resource.ProviderDetachEntryTarget) {
+		return -1
+	}
+	if action == resource.ProviderDeleteServer {
+		return 1
+	}
+	return 0
+}
+
+func cloudWords(state StepState, step *resource.ProviderStep) string {
+	var doing, done string
+	switch step.Action {
+	case resource.ProviderCreateServer:
+		doing, done = "Creating the server at Hetzner", "Created the server at Hetzner"
+	case resource.ProviderWaitForServer:
+		doing, done = "Waiting for the server to join", "The server joined Dockwell"
+	case resource.ProviderDeleteServer:
+		doing, done = "Deleting the server at Hetzner", "Deleted the server at Hetzner"
+	case resource.ProviderCreateEntry:
+		doing, done = "Creating the fleet entry at Hetzner", "Created the fleet entry at Hetzner"
+	case resource.ProviderDeleteEntry:
+		doing, done = "Removing the fleet entry at Hetzner", "Removed the fleet entry at Hetzner"
+	case resource.ProviderDetachEntryTarget:
+		doing, done = "Taking the server out of the Hetzner entry", "Took the server out of the Hetzner entry"
+	default:
+		return ""
+	}
+	switch state {
+	case StepDone:
+		return done
+	case StepFailed:
+		return "Could not finish. " + doing
+	case StepSkipped:
+		return "Skipped. " + doing
+	default:
+		return doing
+	}
+}
+
+// CloudChange reports a plan that changes a cloud project, server, or entry.
+func (p *Plan) CloudChange() bool {
+	for i := range p.Resources {
+		r := &p.Resources[i]
+		if r.Ref.Kind == cloud.ProjectKind || cloudKind(r.Ref.Kind) {
+			return true
+		}
+	}
+	return false
+}

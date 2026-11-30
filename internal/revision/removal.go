@@ -58,7 +58,8 @@ type RemoveServer struct {
 	Summary     string
 	// Notes are what the plan says beside its steps, such as which certificates
 	// it re-issues and revokes, which the control plane knows.
-	Notes []Note
+	Notes       []Note
+	CloudDelete *Edit
 }
 
 // stopsOnServer are the kinds whose copy on a server a removal takes off it with a
@@ -183,19 +184,37 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		}
 	}
 	notes := slices.Concat(r.Notes, replicaNotes)
+	if e.cloud != nil {
+		entryEdits, entryNotes, err := e.cloud.PlanServerEntryRemoval(ctx, r.Server, r.Compromised)
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, entryEdits...)
+		notes = append(notes, entryNotes...)
+	}
 	if meshNote != nil {
 		notes = append(notes, *meshNote)
 	}
 	if stays := stayNames(edits); len(stays) > 0 {
-		notes = append(notes, Note{
+		note := Note{
 			Reason: "stays_on_server", Names: stays,
 			Message: fmt.Sprintf("Stays on %s as it is: %s", name, human.List(stays)),
-		})
+		}
+		if r.CloudDelete != nil {
+			note = Note{
+				Reason:  "cloud_disks_go",
+				Message: fmt.Sprintf("Deleting the server at Hetzner also deletes %s from %s's disks.", human.List(stays), name),
+			}
+		}
+		notes = append(notes, note)
 	}
 	notes = append(notes, Note{
 		Reason: "removal_final", Names: []string{name},
 		Message: name + " can't come back: to add it again, it joins as a new server",
 	})
+	if r.CloudDelete != nil {
+		edits = append(edits, *r.CloudDelete)
+	}
 	return e.propose(ctx, Proposal{
 		Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes,
 		Removes: &Removal{Server: r.Server, Name: name, Compromised: r.Compromised},

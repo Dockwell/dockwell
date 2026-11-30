@@ -1423,6 +1423,20 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 	if put := call.GetPutFleet(); put != nil {
 		return c.putFleet(ctx, put)
 	}
+	if entry := call.GetConfigureCloudEntry(); entry != nil {
+		configure, ok := c.cfg.Fleet.(interface {
+			ConfigureCloudEntry(context.Context, string, ingress.CloudEntry) error
+		})
+		if !ok {
+			return fail(errors.New("this agent cannot configure a fleet entry"))
+		}
+		if err := configure.ConfigureCloudEntry(ctx, entry.GetId(), ingress.CloudEntry{
+			Sources: entry.GetProxySources(), Floating: entry.GetFloatingIpv4(),
+		}); err != nil {
+			return fail(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_ConfigureCloudEntry{ConfigureCloudEntry: &agentv1.ConfigureCloudEntryResult{}}}
+	}
 	if call.GetFleetStatus() != nil {
 		return c.fleetStatus(ctx)
 	}

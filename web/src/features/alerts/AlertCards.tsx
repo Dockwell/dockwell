@@ -219,6 +219,21 @@ function AlertCard({
         ) : null}
         <MemoryTrend alert={alert} server={server} />
       </div>
+      {alert.variant === "cloud_entry_unavailable" && (
+        <p>
+          <Trans>
+            Dockwell withdrew the entry after removing a compromised server. Restore a healthy ingress server to bring
+            the domain back.
+          </Trans>
+        </p>
+      )}
+      {alert.variant === "cloud_entry_targets" && (
+        <p>
+          <Trans>
+            Dockwell is keeping the current targets. Restore an ingress server or uncordon one that serves the domain.
+          </Trans>
+        </p>
+      )}
       {/* What to do, as buttons: the detail's sentence of what to check is what these do (#794). */}
       <AlertActions alert={alert} />
       <div className="alerts-card-foot">

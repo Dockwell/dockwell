@@ -38,6 +38,18 @@ const (
 	// ChangeServicePlanServerMeshProcedure is the fully-qualified name of the ChangeService's
 	// PlanServerMesh RPC.
 	ChangeServicePlanServerMeshProcedure = "/dockwell.v1.ChangeService/PlanServerMesh"
+	// ChangeServicePlanHetznerProjectProcedure is the fully-qualified name of the ChangeService's
+	// PlanHetznerProject RPC.
+	ChangeServicePlanHetznerProjectProcedure = "/dockwell.v1.ChangeService/PlanHetznerProject"
+	// ChangeServicePlanProvisionServerProcedure is the fully-qualified name of the ChangeService's
+	// PlanProvisionServer RPC.
+	ChangeServicePlanProvisionServerProcedure = "/dockwell.v1.ChangeService/PlanProvisionServer"
+	// ChangeServicePlanDeleteCloudServerProcedure is the fully-qualified name of the ChangeService's
+	// PlanDeleteCloudServer RPC.
+	ChangeServicePlanDeleteCloudServerProcedure = "/dockwell.v1.ChangeService/PlanDeleteCloudServer"
+	// ChangeServicePlanFleetEntryProcedure is the fully-qualified name of the ChangeService's
+	// PlanFleetEntry RPC.
+	ChangeServicePlanFleetEntryProcedure = "/dockwell.v1.ChangeService/PlanFleetEntry"
 	// ChangeServiceProposeChangeProcedure is the fully-qualified name of the ChangeService's
 	// ProposeChange RPC.
 	ChangeServiceProposeChangeProcedure = "/dockwell.v1.ChangeService/ProposeChange"
@@ -111,6 +123,14 @@ const (
 type ChangeServiceClient interface {
 	// PlanServerMesh reviews enabling the private network and updating its peers.
 	PlanServerMesh(context.Context, *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error)
+	// PlanHetznerProject prepares a change for review before writing to Hetzner.
+	PlanHetznerProject(context.Context, *connect.Request[v1.PlanHetznerProjectRequest]) (*connect.Response[v1.PlanHetznerProjectResponse], error)
+	// PlanProvisionServer prepares a change for review before writing to Hetzner.
+	PlanProvisionServer(context.Context, *connect.Request[v1.PlanProvisionServerRequest]) (*connect.Response[v1.PlanProvisionServerResponse], error)
+	// PlanDeleteCloudServer prepares a change for review before writing to Hetzner.
+	PlanDeleteCloudServer(context.Context, *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error)
+	// PlanFleetEntry prepares a change for review before writing to Hetzner.
+	PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
 	// change, ready to apply or discard. Planning asks each server's agent
 	// what the edits would take there, and changes nothing on any server. The
@@ -286,6 +306,30 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(changeServiceMethods.ByName("PlanServerMesh")),
 			connect.WithClientOptions(opts...),
 		),
+		planHetznerProject: connect.NewClient[v1.PlanHetznerProjectRequest, v1.PlanHetznerProjectResponse](
+			httpClient,
+			baseURL+ChangeServicePlanHetznerProjectProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanHetznerProject")),
+			connect.WithClientOptions(opts...),
+		),
+		planProvisionServer: connect.NewClient[v1.PlanProvisionServerRequest, v1.PlanProvisionServerResponse](
+			httpClient,
+			baseURL+ChangeServicePlanProvisionServerProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanProvisionServer")),
+			connect.WithClientOptions(opts...),
+		),
+		planDeleteCloudServer: connect.NewClient[v1.PlanDeleteCloudServerRequest, v1.PlanDeleteCloudServerResponse](
+			httpClient,
+			baseURL+ChangeServicePlanDeleteCloudServerProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanDeleteCloudServer")),
+			connect.WithClientOptions(opts...),
+		),
+		planFleetEntry: connect.NewClient[v1.PlanFleetEntryRequest, v1.PlanFleetEntryResponse](
+			httpClient,
+			baseURL+ChangeServicePlanFleetEntryProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanFleetEntry")),
+			connect.WithClientOptions(opts...),
+		),
 		proposeChange: connect.NewClient[v1.ProposeChangeRequest, v1.ProposeChangeResponse](
 			httpClient,
 			baseURL+ChangeServiceProposeChangeProcedure,
@@ -433,6 +477,10 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 // changeServiceClient implements ChangeServiceClient.
 type changeServiceClient struct {
 	planServerMesh          *connect.Client[v1.PlanServerMeshRequest, v1.PlanServerMeshResponse]
+	planHetznerProject      *connect.Client[v1.PlanHetznerProjectRequest, v1.PlanHetznerProjectResponse]
+	planProvisionServer     *connect.Client[v1.PlanProvisionServerRequest, v1.PlanProvisionServerResponse]
+	planDeleteCloudServer   *connect.Client[v1.PlanDeleteCloudServerRequest, v1.PlanDeleteCloudServerResponse]
+	planFleetEntry          *connect.Client[v1.PlanFleetEntryRequest, v1.PlanFleetEntryResponse]
 	proposeChange           *connect.Client[v1.ProposeChangeRequest, v1.ProposeChangeResponse]
 	getChange               *connect.Client[v1.GetChangeRequest, v1.GetChangeResponse]
 	listChanges             *connect.Client[v1.ListChangesRequest, v1.ListChangesResponse]
@@ -461,6 +509,26 @@ type changeServiceClient struct {
 // PlanServerMesh calls dockwell.v1.ChangeService.PlanServerMesh.
 func (c *changeServiceClient) PlanServerMesh(ctx context.Context, req *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error) {
 	return c.planServerMesh.CallUnary(ctx, req)
+}
+
+// PlanHetznerProject calls dockwell.v1.ChangeService.PlanHetznerProject.
+func (c *changeServiceClient) PlanHetznerProject(ctx context.Context, req *connect.Request[v1.PlanHetznerProjectRequest]) (*connect.Response[v1.PlanHetznerProjectResponse], error) {
+	return c.planHetznerProject.CallUnary(ctx, req)
+}
+
+// PlanProvisionServer calls dockwell.v1.ChangeService.PlanProvisionServer.
+func (c *changeServiceClient) PlanProvisionServer(ctx context.Context, req *connect.Request[v1.PlanProvisionServerRequest]) (*connect.Response[v1.PlanProvisionServerResponse], error) {
+	return c.planProvisionServer.CallUnary(ctx, req)
+}
+
+// PlanDeleteCloudServer calls dockwell.v1.ChangeService.PlanDeleteCloudServer.
+func (c *changeServiceClient) PlanDeleteCloudServer(ctx context.Context, req *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error) {
+	return c.planDeleteCloudServer.CallUnary(ctx, req)
+}
+
+// PlanFleetEntry calls dockwell.v1.ChangeService.PlanFleetEntry.
+func (c *changeServiceClient) PlanFleetEntry(ctx context.Context, req *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error) {
+	return c.planFleetEntry.CallUnary(ctx, req)
 }
 
 // ProposeChange calls dockwell.v1.ChangeService.ProposeChange.
@@ -582,6 +650,14 @@ func (c *changeServiceClient) RetryDeployStatus(ctx context.Context, req *connec
 type ChangeServiceHandler interface {
 	// PlanServerMesh reviews enabling the private network and updating its peers.
 	PlanServerMesh(context.Context, *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error)
+	// PlanHetznerProject prepares a change for review before writing to Hetzner.
+	PlanHetznerProject(context.Context, *connect.Request[v1.PlanHetznerProjectRequest]) (*connect.Response[v1.PlanHetznerProjectResponse], error)
+	// PlanProvisionServer prepares a change for review before writing to Hetzner.
+	PlanProvisionServer(context.Context, *connect.Request[v1.PlanProvisionServerRequest]) (*connect.Response[v1.PlanProvisionServerResponse], error)
+	// PlanDeleteCloudServer prepares a change for review before writing to Hetzner.
+	PlanDeleteCloudServer(context.Context, *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error)
+	// PlanFleetEntry prepares a change for review before writing to Hetzner.
+	PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
 	// change, ready to apply or discard. Planning asks each server's agent
 	// what the edits would take there, and changes nothing on any server. The
@@ -753,6 +829,30 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(changeServiceMethods.ByName("PlanServerMesh")),
 		connect.WithHandlerOptions(opts...),
 	)
+	changeServicePlanHetznerProjectHandler := connect.NewUnaryHandler(
+		ChangeServicePlanHetznerProjectProcedure,
+		svc.PlanHetznerProject,
+		connect.WithSchema(changeServiceMethods.ByName("PlanHetznerProject")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServicePlanProvisionServerHandler := connect.NewUnaryHandler(
+		ChangeServicePlanProvisionServerProcedure,
+		svc.PlanProvisionServer,
+		connect.WithSchema(changeServiceMethods.ByName("PlanProvisionServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServicePlanDeleteCloudServerHandler := connect.NewUnaryHandler(
+		ChangeServicePlanDeleteCloudServerProcedure,
+		svc.PlanDeleteCloudServer,
+		connect.WithSchema(changeServiceMethods.ByName("PlanDeleteCloudServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServicePlanFleetEntryHandler := connect.NewUnaryHandler(
+		ChangeServicePlanFleetEntryProcedure,
+		svc.PlanFleetEntry,
+		connect.WithSchema(changeServiceMethods.ByName("PlanFleetEntry")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServiceProposeChangeHandler := connect.NewUnaryHandler(
 		ChangeServiceProposeChangeProcedure,
 		svc.ProposeChange,
@@ -898,6 +998,14 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		switch r.URL.Path {
 		case ChangeServicePlanServerMeshProcedure:
 			changeServicePlanServerMeshHandler.ServeHTTP(w, r)
+		case ChangeServicePlanHetznerProjectProcedure:
+			changeServicePlanHetznerProjectHandler.ServeHTTP(w, r)
+		case ChangeServicePlanProvisionServerProcedure:
+			changeServicePlanProvisionServerHandler.ServeHTTP(w, r)
+		case ChangeServicePlanDeleteCloudServerProcedure:
+			changeServicePlanDeleteCloudServerHandler.ServeHTTP(w, r)
+		case ChangeServicePlanFleetEntryProcedure:
+			changeServicePlanFleetEntryHandler.ServeHTTP(w, r)
 		case ChangeServiceProposeChangeProcedure:
 			changeServiceProposeChangeHandler.ServeHTTP(w, r)
 		case ChangeServiceGetChangeProcedure:
@@ -955,6 +1063,22 @@ type UnimplementedChangeServiceHandler struct{}
 
 func (UnimplementedChangeServiceHandler) PlanServerMesh(context.Context, *connect.Request[v1.PlanServerMeshRequest]) (*connect.Response[v1.PlanServerMeshResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanServerMesh is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanHetznerProject(context.Context, *connect.Request[v1.PlanHetznerProjectRequest]) (*connect.Response[v1.PlanHetznerProjectResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanHetznerProject is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanProvisionServer(context.Context, *connect.Request[v1.PlanProvisionServerRequest]) (*connect.Response[v1.PlanProvisionServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanProvisionServer is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanDeleteCloudServer(context.Context, *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanDeleteCloudServer is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanFleetEntry is not implemented"))
 }
 
 func (UnimplementedChangeServiceHandler) ProposeChange(context.Context, *connect.Request[v1.ProposeChangeRequest]) (*connect.Response[v1.ProposeChangeResponse], error) {

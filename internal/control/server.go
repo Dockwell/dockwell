@@ -86,6 +86,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/opener"
 	"github.com/dockwell/dockwell/internal/control/owners"
 	"github.com/dockwell/dockwell/internal/control/processes"
+	"github.com/dockwell/dockwell/internal/control/provision"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/control/registrylogins"
 	"github.com/dockwell/dockwell/internal/control/resources"
@@ -125,6 +126,9 @@ const (
 
 // Config configures a Server.
 type Config struct {
+	// HetznerAPI replaces the public provider client for tests.
+	HetznerAPI func(string) provision.Provider
+	provision  *provision.Manager
 	// FleetProbeRoots are what a fleet domain's certificate is checked against as the
 	// record keeper looks at whether a server serves it, and FleetProbePort the port
 	// it asks on: the system's roots and 443 unless a test's (ADR 0120).
@@ -324,6 +328,7 @@ const DefaultStepGrace = 30 * time.Second
 
 // Server is a configured control plane, ready to serve.
 type Server struct {
+	provision    *provision.Manager
 	mesh         *meshcontrol.Manager
 	fleetIngress *fleetIngress
 	// publisher reads what Dockwell published at Cloudflare on a timer (ADR 0104).
@@ -484,6 +489,27 @@ func New(cfg Config) (*Server, error) {
 	if cfg.fleetIngress != nil && cfg.publisher != nil {
 		cfg.fleetIngress.records.Recorder = cfg.publisher
 	}
+	var cloudManager *provision.Manager
+	if cfg.Store != nil && cfg.Secrets != nil && cfg.Changes != nil && cfg.Identity != nil && cfg.Fleet != nil && cfg.Agents != nil {
+		cloudManager = &provision.Manager{
+			DB: cfg.Store, Secrets: cfg.Secrets, Engine: cfg.Changes,
+			Identity: cfg.Identity, Releases: cfg.Releases, Version: cfg.Build.Version, Logger: cfg.Logger,
+			Fleet: cfg.Fleet.List, UpdateCloud: cfg.Fleet.SetCloud,
+			Joined:  func(server string) bool { _, ok := cfg.Agents.Session(server); return ok },
+			Removed: func(server string) { cfg.Fleet.Removed(server); cfg.Agents.Kick(server) },
+			Factory: cfg.HetznerAPI,
+		}
+		cfg.Changes.SetCloudProvider(cloudManager)
+		if cfg.fleetIngress != nil && cfg.publisher != nil {
+			cloudManager.EntryRoutes = &cloudEntryRoutes{
+				db: cfg.Store, secrets: cfg.Secrets, records: cfg.fleetIngress.records,
+				publish: cfg.publisher, servers: cfg.Fleet.List, agents: cfg.Agents, roots: cfg.FleetProbeRoots,
+			}
+			cfg.fleetIngress.records.External = func(ctx context.Context, domain string) (bool, bool, error) {
+				return cloudOwnsDNS(ctx, cfg.Store, domain)
+			}
+		}
+	}
 	if cfg.Changes != nil {
 		agents, certs, hub := cfg.Agents, cfg.certificates, cfg.Fleet
 		cfg.Changes.OnRemoved(func(server string) {
@@ -535,6 +561,7 @@ func New(cfg Config) (*Server, error) {
 		histRecorder = &history.Recorder{DB: cfg.Store, Servers: fleetIDs(cfg.Fleet), Logger: cfg.Logger}
 	}
 	var replicaJobs func(context.Context)
+	cfg.provision = cloudManager
 	api, err := apiRoutes(cfg, ui, ports, histRecorder, &logs, &backupHandler, &controlBackup, &taskHandler, &evaluator, &updateKeeper, &autoupdates, &follower, &hooks, &gitApps, &gitDeployKeys, &ciStatusWorker, &replicaJobs)
 	if err != nil {
 		return nil, err
@@ -548,6 +575,7 @@ func New(cfg Config) (*Server, error) {
 	s.catalogs = follower
 	s.mesh = cfg.mesh
 	s.fleetIngress = cfg.fleetIngress
+	s.provision = cloudManager
 	s.connectionChecks, s.manualConnectionChecks = *cfg.connectionChecks, cfg.ManualConnectionChecks
 	if cfg.Agents != nil {
 		agents := cfg.Agents
@@ -697,6 +725,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 	}
 	if cfg.Fleet != nil {
 		serverHandler := servers.New(cfg.Fleet, cfg.Store, cfg.Agents).Tickets(cfg.Identity, cfg.Auth).History(hist)
+		serverHandler.SetProvision(cfg.provision)
 		if cfg.mesh != nil {
 			serverHandler.Mesh(cfg.mesh)
 		}
@@ -712,6 +741,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 	}
 	if cfg.Changes != nil {
 		ch := changes.New(cfg.Changes, cfg.Auth, cfg.Store, cfg.Logger)
+		ch.SetProvision(cfg.provision)
 		if cfg.mesh != nil {
 			ch.Mesh(cfg.mesh)
 		}
@@ -781,6 +811,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		domainHandler.Lookup = cfg.DNSLookup
 		if cfg.fleetIngress != nil {
 			domainHandler.Fleet = cfg.fleetIngress.view
+			if cfg.provision != nil {
+				domainHandler.CloudTrafficEntry = cfg.provision.TrafficEntry
+			}
 		}
 		if cfg.Secrets != nil {
 			domainHandler.Providers = signinproviders.New(cfg.Store, cfg.Secrets)
@@ -1482,6 +1515,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	if s.hosts != nil {
 		api.Go(func() { s.hosts.Run(apiCtx) })
 		api.Go(func() { s.hosts.FollowLabels(apiCtx) })
+	}
+	if s.provision != nil && !s.manualAlerts {
+		api.Go(func() { s.provision.Run(apiCtx) })
 	}
 	// What Dockwell published at Cloudflare is read every few minutes (ADR 0104).
 	if s.publisher != nil && !s.manualAlerts {
