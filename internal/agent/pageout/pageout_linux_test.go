@@ -29,7 +29,11 @@ func TestExecutableMappings(t *testing.T) {
 	}
 }
 
-func TestCleanExecutableMappings(t *testing.T) {
+// Dirty page-cache pages don't keep a mapping resident: every install and
+// upgrade starts on a freshly written binary, and skipping them kept about
+// 23 MB of the agent's code in memory (#985). Only anonymous pages, a private
+// copy-on-write range, keep a mapping out.
+func TestFileBackedExecutableMappings(t *testing.T) {
 	const smaps = `00400000-00401000 r-xp 00000000 08:02 42 /path/to/dockwell
 Shared_Dirty:          0 kB
 Private_Dirty:         0 kB
@@ -57,9 +61,10 @@ Private_Dirty:         0 kB
 		{0x403000, 0x404000},
 		{0x404000, 0x405000},
 	}
-	got := cleanMappings(strings.NewReader(smaps), candidates)
-	if !slices.Equal(got, candidates[:1]) {
-		t.Errorf("clean executable mappings = %#v, want %#v", got, candidates[:1])
+	got := fileBackedMappings(strings.NewReader(smaps), candidates)
+	want := []mapping{candidates[0], candidates[1], candidates[3]}
+	if !slices.Equal(got, want) {
+		t.Errorf("file-backed executable mappings = %#v, want %#v", got, want)
 	}
 }
 

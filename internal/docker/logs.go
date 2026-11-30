@@ -74,6 +74,9 @@ const (
 // kept.
 const MaxLogLine = 16 << 10
 
+// The largest Docker frame we keep has room for a line and its timestamp.
+const logFrameBytes = MaxLogLine + 64
+
 // LogEntry is one line of a log. Its slices are valid until the next call to
 // Next.
 type LogEntry struct {
@@ -159,7 +162,12 @@ func logTime(t time.Time) string {
 }
 
 func newLogReader(body io.ReadCloser, tty bool) *LogReader {
-	return &LogReader{body: body, br: bufio.NewReaderSize(body, 64<<10), tty: tty, frame: make([]byte, 0, MaxLogLine+64)}
+	size := logFrameBytes
+	if tty {
+		// Keep the read window for unframed terminal lines.
+		size = 64 << 10
+	}
+	return &LogReader{body: body, br: bufio.NewReaderSize(body, size), tty: tty}
 }
 
 // Close stops reading.
@@ -182,30 +190,47 @@ func (r *LogReader) Next() (*LogEntry, error) {
 			stream = Stdout
 		}
 		size := int(binary.BigEndian.Uint32(hdr[4:]))
-		keep := min(size, cap(r.frame))
-		r.frame = r.frame[:keep]
-		if _, err := io.ReadFull(r.br, r.frame); err != nil {
+		frame, over, ended, err := r.readFrame(size)
+		if err != nil {
 			return r.ended(err)
 		}
-		// A frame past what is kept, which Docker doesn't send but a stream
-		// could: all that matters of the rest is whether the line ends in it.
-		over, ended := size-keep, bytes.HasSuffix(r.frame, newline)
-		if over > 0 {
-			if _, err := r.br.Discard(over - 1); err != nil {
-				return r.ended(err)
-			}
-			last, err := r.br.ReadByte()
-			if err != nil {
-				return r.ended(err)
-			}
-			if ended = last == '\n'; ended {
-				over--
-			}
-		}
-		if e := r.take(stream, r.frame, over, size, ended); e != nil {
+		if e := r.take(stream, frame, over, size, ended); e != nil {
 			return e, nil
 		}
 	}
+}
+
+func (r *LogReader) readFrame(size int) (frame []byte, over int, ended bool, err error) {
+	if size <= logFrameBytes {
+		// Discarding bytes already buffered doesn't overwrite them. The log
+		// entry can point into the reader until the next call to Next.
+		frame, err = r.br.Peek(size)
+		_, _ = r.br.Discard(len(frame))
+		if len(frame) > 0 && err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return frame, 0, bytes.HasSuffix(frame, newline), err
+	}
+	// A stream could send a larger frame. Keep its head separately while
+	// reading past it to find the newline at the end, if there is one.
+	if r.frame == nil {
+		r.frame = make([]byte, logFrameBytes)
+	}
+	if _, err := io.ReadFull(r.br, r.frame); err != nil {
+		return nil, 0, false, err
+	}
+	over = size - len(r.frame)
+	if _, err := r.br.Discard(over - 1); err != nil {
+		return nil, 0, false, err
+	}
+	last, err := r.br.ReadByte()
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if ended = last == '\n'; ended {
+		over--
+	}
+	return r.frame, over, ended, nil
 }
 
 // nextRaw reads a container with a tty, whose log is plain lines, with no

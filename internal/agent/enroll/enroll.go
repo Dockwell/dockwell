@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,9 @@ type Identity struct {
 	next    *ecdsa.PrivateKey // a renewal's key, kept until the renewal lands
 	dir     string
 	renewed chan struct{} // closed when the certificate is next replaced
+
+	logsOnce sync.Once
+	logsRPC  *connect.Client[agentv1.SendLogsRequest, agentv1.SendLogsResponse]
 }
 
 // New makes an identity from its parts, for the control server's own agent,
@@ -421,6 +425,40 @@ func (i *Identity) Client() (client agentv1connect.AgentServiceClient, release f
 	}
 	hc := httpClient(cfg)
 	return agentv1connect.NewAgentServiceClient(hc, i.ControlURL, connect.WithGRPC()), hc.CloseIdleConnections, nil
+}
+
+// LogUpload prepares a dedicated transport. Opening the stream uses the
+// SendLogs client shared by all readers, so its encoder pool can reuse
+// buffers between sends even when each reader sends infrequently.
+func (i *Identity) LogUpload(ctx context.Context) (open func() *connect.ClientStreamForClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse], release func(), err error) {
+	cfg, err := i.ClientTLS()
+	if err != nil {
+		return nil, nil, err
+	}
+	hc := httpClient(cfg)
+	ctx = context.WithValue(ctx, logHTTPClientKey{}, hc)
+	return sync.OnceValue(func() *connect.ClientStreamForClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse] {
+		i.logsOnce.Do(func() {
+			method := agentv1.File_dockwell_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SendLogs")
+			i.logsRPC = connect.NewClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse](
+				logHTTPClient{}, strings.TrimRight(i.ControlURL, "/")+agentv1connect.AgentServiceSendLogsProcedure,
+				connect.WithGRPC(), connect.WithSchema(method),
+			)
+		})
+		return i.logsRPC.CallClientStream(ctx)
+	}), hc.CloseIdleConnections, nil
+}
+
+type logHTTPClientKey struct{}
+
+type logHTTPClient struct{}
+
+func (logHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	client, ok := req.Context().Value(logHTTPClientKey{}).(*http.Client)
+	if !ok {
+		return nil, errors.New("the log stream has no transport")
+	}
+	return client.Do(req) //nolint:gosec // the SendLogs client builds this URL from the enrolled control server address
 }
 
 // TransferClient makes a connection for file or artifact transfers. The bounded
