@@ -13,12 +13,50 @@ import (
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/mesh/meshtest"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
+
+func TestMeshFirewallReadBackFailureKeepsCommittedPaths(t *testing.T) {
+	root := t.TempDir()
+	nft := filepath.Join(root, "usr", "sbin", "nft")
+	if err := os.MkdirAll(filepath.Dir(nft), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const standIn = `#!/bin/sh
+case "$1" in
+  -f) cat >> "$0.calls" ;;
+  -nn) echo read-back >> "$0.calls"; exit 1 ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(nft, []byte(standIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sockets := ingressSockets{proxy: cgroupRef{path: "proxy.scope", level: 1, inode: 1}}
+	notified := 0
+	m := &Manager{
+		Tools: &hosttool.Runner{Root: root}, firewallHash: [32]byte{1},
+		IngressLoaded: func() { notified++ },
+	}
+	const meshRules, dnsRules = "mesh rules\n", "DNS rules\n"
+	if err := m.loadFirewall(t.Context(), meshRules, dnsRules, sockets); err != nil {
+		t.Fatalf("committed rules were reported as a failed load: %v", err)
+	}
+	if got := m.loaded.Load(); got == nil || *got != sockets || notified != 1 {
+		t.Fatalf("committed ingress sockets = %v, notifications = %d", got, notified)
+	}
+	if m.lastFirewall != meshRules || m.firewallHash != ([32]byte{}) {
+		t.Fatalf("last firewall = %q, hash = %x", m.lastFirewall, m.firewallHash)
+	}
+	if calls, err := os.ReadFile(nft + ".calls"); err != nil || string(calls) != meshRules+dnsRules+"read-back\n" {
+		t.Fatalf("nft calls = %q, %v", calls, err)
+	}
+}
 
 func TestMeshGuardCheckRequiresBothLegacyTables(t *testing.T) {
 	const mangle = `-P INPUT ACCEPT
@@ -398,5 +436,35 @@ func TestOwnCgroupIsTheV2Line(t *testing.T) {
 	}
 	if got := cgroupOfSelf(proc); got != "/system.slice/dockwell.service" {
 		t.Errorf("cgroupOfSelf = %q", got)
+	}
+}
+
+func TestApprovedRotationSurvivesAgentRestart(t *testing.T) {
+	ctx := t.Context()
+	m := &Manager{Dir: t.TempDir(), Fake: true}
+	if err := m.Apply(ctx, &agentv1.MeshDesired{Probe: true}); err != nil {
+		t.Fatal(err)
+	}
+	first := m.Report(ctx)
+	if len(first.GetNextPublicKey()) != 32 || bytes.Equal(first.GetPublicKey(), first.GetNextPublicKey()) {
+		t.Fatalf("the agent did not stage a distinct key: %v", first)
+	}
+	rotated := &agentv1.MeshDesired{ListenPort: 51820, Generation: 2, PublicKey: first.GetNextPublicKey()}
+	// Simulate a restart before the controller commits the staged key.
+	m = &Manager{Dir: m.Dir, Fake: true}
+	if err := m.Apply(ctx, rotated); err != nil {
+		t.Fatal(err)
+	}
+	m = &Manager{Dir: m.Dir, Fake: true}
+	if err := m.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	report := m.Report(ctx)
+	if !bytes.Equal(report.GetPublicKey(), first.GetNextPublicKey()) || bytes.Equal(report.GetNextPublicKey(), first.GetPublicKey()) ||
+		bytes.Equal(report.GetPublicKey(), report.GetNextPublicKey()) {
+		t.Fatalf("restored key or staged candidate is wrong: %v", report)
+	}
+	if err := m.selectKey(first.GetPublicKey()); err == nil {
+		t.Fatal("the retired key was still usable")
 	}
 }

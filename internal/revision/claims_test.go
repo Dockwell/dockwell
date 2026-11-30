@@ -4,6 +4,8 @@ package revision
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -636,13 +638,26 @@ func TestAFleetRouteRunsOnSeveralServers(t *testing.T) {
 	})
 }
 
-// A step that takes a replica down asks for it to be drained from every ingress
-// first, and lets it go once the step is done (ADR 0120). A rollback doesn't wait.
+// A step that takes a replica down withdraws private DNS before draining ingress,
+// and releases both once the step is done (ADRs 0120 and 0121).
 func TestAReplicaIsDrainedBeforeItsStepStopsIt(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, prod, _, _ := setupRoutes(t, b, "srv_A", "srv_B")
 		var mu sync.Mutex
 		var said []string
+		e.SetMeshDNSDrain(func(_ context.Context, ref resource.Ref, server string) (func(bool), error) {
+			mu.Lock()
+			said = append(said, "withdraw "+ref.Name+" on "+server)
+			mu.Unlock()
+			return func(applied bool) {
+				if !applied {
+					t.Error("DNS withdrawal finished without applying the step")
+				}
+				mu.Lock()
+				said = append(said, "finish withdrawal "+ref.Name+" on "+server)
+				mu.Unlock()
+			}, nil
+		})
 		e.SetReplicaDrain(func(_ context.Context, ref resource.Ref, server string, _ bool) func() {
 			mu.Lock()
 			said = append(said, "drain "+ref.Name+" on "+server)
@@ -656,8 +671,84 @@ func TestAReplicaIsDrainedBeforeItsStepStopsIt(t *testing.T) {
 		apply(t, e, propose(t, e, "Run web on srv_A alone", webIn(prod, "srv_A")))
 		mu.Lock()
 		defer mu.Unlock()
-		if !slices.Equal(said, []string{"drain web on srv_B", "release web on srv_B"}) {
+		if !slices.Equal(said, []string{"withdraw web on srv_B", "drain web on srv_B", "finish withdrawal web on srv_B", "release web on srv_B"}) {
 			t.Errorf("the drain went %v", said)
 		}
 	})
+}
+
+func TestReplicaDrainsOnFailureAndRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		withdrawalFails  bool
+		applyBeforeError bool
+		want             []string
+	}{
+		{"withdrawal fails", true, false, []string{"withdraw"}},
+		{"step fails untouched", false, false, []string{"withdraw", "drain false", "apply false", "finish false", "release"}},
+		{"step fails after applying", false, true, []string{
+			"withdraw", "drain false", "apply false", "finish false", "release",
+			"withdraw", "drain true", "apply true", "finish true", "release",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				const server = "srv_A"
+				e, _, db := setupDocker(t, b, server)
+				env := production(t, db)
+				apply(t, e, propose(t, e, "Run a replica", webIn(env, server)))
+				next := webIn(env, server)
+				next.Spec.(*resourcev1.Service).GetApp().Image = "nginx:1.28"
+				plan := propose(t, e, "Replace the replica", next)
+
+				var mu sync.Mutex
+				var order []string
+				record := func(event string) {
+					mu.Lock()
+					defer mu.Unlock()
+					order = append(order, event)
+				}
+				failure := errors.New("test drain or step failed")
+				e.SetMeshDNSDrain(func(context.Context, resource.Ref, string) (func(bool), error) {
+					record("withdraw")
+					if tc.withdrawalFails {
+						return nil, failure
+					}
+					return func(applied bool) { record(fmt.Sprintf("finish %t", applied)) }, nil
+				})
+				e.SetReplicaDrain(func(_ context.Context, _ resource.Ref, _ string, rollback bool) func() {
+					record(fmt.Sprintf("drain %t", rollback))
+					return func() { record("release") }
+				})
+				agents := e.agents.(onDocker)
+				agent := agents[server]
+				agents[server] = hooked{Agent: agent, apply: func(ctx context.Context, step resource.Step, desired proto.Message) error {
+					rollback := resource.DeployOf(ctx).Rollback
+					record(fmt.Sprintf("apply %t", rollback))
+					if rollback {
+						return nil
+					}
+					if tc.applyBeforeError {
+						if err := agent.Apply(ctx, step, desired); err != nil {
+							return err
+						}
+					} else {
+						resource.Report(ctx, resource.Outcome{Untouched: true})
+					}
+					return failure
+				}}
+				err := e.Apply(t.Context(), plan.Change)
+				var failed *FailedError
+				if !errors.As(err, &failed) || !errors.Is(err, failure) || failed.RollbackErr != nil ||
+					(tc.applyBeforeError && failed.Rollback == "") {
+					t.Fatalf("unexpected apply result: %v", err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if !slices.Equal(order, tc.want) {
+					t.Errorf("drain order = %q, want %q", order, tc.want)
+				}
+			})
+		})
+	}
 }

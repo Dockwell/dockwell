@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -114,6 +115,19 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 		d := m.streams["srv_b"].last
 		if len(d.GetPeers()) != 1 || !d.GetPeers()[0].GetKeepAlive() {
 			t.Fatalf("NAT peer has no persistent keepalive: %v", d)
+		}
+		const warning = "Private DNS has no host nameservers."
+		reporters["srv_a"](&agentv1.MeshReport{
+			PublicKey: a.GetPublicKey(), Running: true, DnsProblem: warning,
+			Peers: []*agentv1.MeshHandshake{{ServerId: "srv_b", LastHandshakeUnix: time.Now().Unix(), ProbePassed: true}},
+		})
+		status, err := m.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := slices.IndexFunc(status.GetServers(), func(row *v1.ServerMesh) bool { return row.GetServerId() == "srv_a" })
+		if row < 0 || status.Servers[row].GetProblem() != warning || status.Servers[row].GetState() != "running" {
+			t.Fatalf("the DNS warning hid the running tunnel or was lost: %v", status.GetServers())
 		}
 		restarted := New(db, engine, hub, log)
 		stored, err := restarted.load(ctx, hub.List())

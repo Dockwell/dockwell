@@ -705,9 +705,13 @@ type ServiceInfo struct {
 	// Unset before its first check. See
 	// docs/adr/0079-knowing-a-newer-version-of-an-app-is-out.md. Numbered apart,
 	// as open work adds to this message.
-	Update        *ServiceUpdate `protobuf:"bytes,20,opt,name=update,proto3" json:"update,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Update *ServiceUpdate `protobuf:"bytes,20,opt,name=update,proto3" json:"update,omitempty"`
+	// The app's private DNS name, when a mesh member can serve it.
+	MeshName string `protobuf:"bytes,570,opt,name=mesh_name,json=meshName,proto3" json:"mesh_name,omitempty"`
+	// One or more of this app's managed containers need a redeploy to resolve private names.
+	MeshDnsNeedsRedeploy bool `protobuf:"varint,571,opt,name=mesh_dns_needs_redeploy,json=meshDnsNeedsRedeploy,proto3" json:"mesh_dns_needs_redeploy,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ServiceInfo) Reset() {
@@ -843,6 +847,20 @@ func (x *ServiceInfo) GetUpdate() *ServiceUpdate {
 		return x.Update
 	}
 	return nil
+}
+
+func (x *ServiceInfo) GetMeshName() string {
+	if x != nil {
+		return x.MeshName
+	}
+	return ""
+}
+
+func (x *ServiceInfo) GetMeshDnsNeedsRedeploy() bool {
+	if x != nil {
+		return x.MeshDnsNeedsRedeploy
+	}
+	return false
 }
 
 // ServiceDeployment is one revision of a service placed on one server.
@@ -2721,7 +2739,7 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\"t\n" +
 	"\x14ListServicesResponse\x124\n" +
 	"\bservices\x18\x01 \x03(\v2\x18.dockwell.v1.ServiceInfoR\bservices\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xd1\x05\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xa7\x06\n" +
 	"\vServiceInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x124\n" +
 	"\bresource\x18\x02 \x01(\v2\x18.dockwell.v1.ResourceRefR\bresource\x12\x1a\n" +
@@ -2740,7 +2758,9 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\x12guessable_password\x18\f \x01(\bR\x11guessablePassword\x12:\n" +
 	"\tguessable\x18\r \x01(\x0e2\x1c.dockwell.v1.GuessableSecretR\tguessable\x12\x19\n" +
 	"\bweb_port\x18\x0e \x01(\rR\awebPort\x122\n" +
-	"\x06update\x18\x14 \x01(\v2\x1a.dockwell.v1.ServiceUpdateR\x06update\"\xf0\x02\n" +
+	"\x06update\x18\x14 \x01(\v2\x1a.dockwell.v1.ServiceUpdateR\x06update\x12\x1c\n" +
+	"\tmesh_name\x18\xba\x04 \x01(\tR\bmeshName\x126\n" +
+	"\x17mesh_dns_needs_redeploy\x18\xbb\x04 \x01(\bR\x14meshDnsNeedsRedeploy\"\xf0\x02\n" +
 	"\x11ServiceDeployment\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +

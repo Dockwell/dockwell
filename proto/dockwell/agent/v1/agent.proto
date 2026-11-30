@@ -3833,6 +3833,25 @@ message MeshDesired {
   // port, TCP alone (ADR 0120). Each agent applies those it's an end of. Numbered
   // in fleet ingress's block, 560 to 569.
   repeated MeshIngress ingress = 560;
+  // Mesh 2 uses fields 570 to 579 (ADR 0121).
+  repeated MeshDNSRecord dns_records = 570;
+  MeshTransit transit = 571;
+}
+
+// MeshDNSRecord gives one address and the managed source subnets allowed to see it.
+message MeshDNSRecord {
+  string name = 1;
+  string address = 2;
+  repeated string sources = 3;
+  string server_id = 4;
+}
+
+// MeshTransit carries only encrypted WireGuard traffic between outbound-only peers.
+message MeshTransit {
+  string address = 1;
+  repeated MeshPeer peers = 2;
+  // Addresses of the outbound-only peers whose encrypted traffic may traverse this node.
+  repeated string forward = 3;
 }
 
 // MeshIngress lets one server's ingress reach one replica's port over the tunnel.
@@ -3877,6 +3896,25 @@ message MeshReport {
   uint64 generation = 7;
   bytes applied = 8;
   repeated MeshNetwork allocations = 9;
+  // A second public key ready for a reviewed rotation. The private key stays local.
+  bytes next_public_key = 570;
+  bool supports_mesh_transit = 571;
+  bytes transit_public_key = 572;
+  bytes next_transit_public_key = 573;
+  // Last validated service observations, stored on the control server.
+  repeated MeshDNSObservation dns_observations = 574;
+  // A bridge resolver warning that does not stop the WireGuard mesh.
+  string dns_problem = 575;
+}
+
+// MeshDNSObservation holds the last eligible workload on a reviewed bridge.
+message MeshDNSObservation {
+  string scope = 1;
+  string service = 2;
+  string address = 3;
+  string container = 4;
+  bool needs_redeploy = 5;
+  bool serving = 6;
 }
 
 // MeshHandshake reports one peer's latest handshake and lifetime device counters.

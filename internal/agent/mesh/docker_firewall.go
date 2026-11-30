@@ -30,7 +30,21 @@ func markMatch(mark uint32) string { return fmt.Sprintf("%#x/%#x", mark, mark) }
 // The legacy mangle hooks run after the mesh nft hooks and before Docker's
 // filter hooks. Flushing nftables cannot remove these drops.
 func meshGuardRules() []iptablesRule {
-	w := fleet.Interface
+	return interfaceGuardRules(fleet.Interface)
+}
+
+func (m *Manager) guardRules() []iptablesRule {
+	rules := meshGuardRules()
+	if m.desired.GetTransit() != nil {
+		rules = append(rules, interfaceGuardRules(fleet.TransitInterface)...)
+	}
+	for bridge := range m.dnsLoopback {
+		rules = append(rules, dnsLoopbackGuard(bridge)...)
+	}
+	return rules
+}
+
+func interfaceGuardRules(w string) []iptablesRule {
 	forward, probe := markMatch(nftables.MeshForwardMark), markMatch(nftables.MeshIngressMark)
 	return []iptablesRule{
 		{"mangle", "INPUT", []string{"-i", w, "-m", "mark", "!", "--mark", probe, "-j", "DROP"}},
@@ -43,9 +57,11 @@ func meshGuardRules() []iptablesRule {
 	}
 }
 
-func dockerForwardRule() iptablesRule {
+func dockerForwardRule() iptablesRule { return interfaceForwardRule(fleet.Interface) }
+
+func interfaceForwardRule(name string) iptablesRule {
 	return iptablesRule{"filter", "DOCKER-USER", []string{
-		"-i", fleet.Interface, "-m", "mark", "--mark",
+		"-i", name, "-m", "mark", "--mark",
 		markMatch(nftables.MeshForwardMark), "-m", "comment", "--comment", "dockwell-mesh", "-j", "ACCEPT",
 	}}
 }
@@ -81,7 +97,7 @@ func (m *Manager) checkChain(ctx context.Context, tool hosttool.Tool, tableName,
 // guardPresent reads both legacy tables with two commands instead of a
 // separate invocation for each guard rule.
 func (m *Manager) guardPresent(ctx context.Context) bool {
-	rules := meshGuardRules()
+	rules := m.guardRules()
 	for _, tableName := range []string{"mangle", "raw"} {
 		res, err := m.iptablesCommand(ctx, iptablesLegacy, "-t", tableName, "-S")
 		if err != nil || res.Code != 0 || !hasGuardRules(string(res.Out), tableName, rules) {

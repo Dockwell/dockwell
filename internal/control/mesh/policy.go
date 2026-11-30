@@ -145,7 +145,7 @@ func (s snapshot) subnetWords(subnet, env string) string {
 
 func pairProblem(a, b *spec.FleetMeshMember) string {
 	if a.GetEndpoint() == "" && b.GetEndpoint() == "" {
-		return "neither server has an inbound UDP endpoint, so this pair can't connect. Forward a UDP port on one side and review its endpoint override"
+		return "neither server has an inbound UDP endpoint, so this pair can't connect. Add a public relay or forward a UDP port on one side and review its endpoint override"
 	}
 	return "the reviewed endpoints use different address families or the same key, so this pair can't connect. Check the servers' endpoints and keys"
 }
@@ -162,13 +162,14 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 			continue
 		}
 		server := s.server(member.GetServerId()).GetName()
-		notes = append(notes, revision.Note{Reason: "mesh_default_bridge", Message: fmt.Sprintf("%s will move to their environment bridge on their next deploy to %s. Check any dependency on Docker's default bridge",
+		notes = append(notes, revision.Note{Reason: "mesh_default_bridge", Message: fmt.Sprintf("%s will use private names after a redeploy to %s, which also moves them onto their environment bridge",
 			human.List(s.implicit[member.GetServerId()]), server)})
 	}
+	relay := s.relayCandidate(out.GetMembers(), out.GetRelayServer())
 	for i, a := range considered {
 		var blocked []string
 		for _, b := range considered[i+1:] {
-			if !canPair(a, b) {
+			if !canPair(a, b) && !s.canRelay(a, b, relay) {
 				blocked = append(blocked, s.server(b.GetServerId()).GetName())
 			}
 		}

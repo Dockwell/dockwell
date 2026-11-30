@@ -168,6 +168,9 @@ func (m *Manager) signalChange() {
 func (m *Manager) NetworkRemoved(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.probed && !m.Fake {
+		_ = m.refreshDNS(ctx)
+	}
 	if m.running && !m.Fake {
 		_ = m.updateFirewall(ctx)
 		m.signalChange()

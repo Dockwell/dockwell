@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -440,8 +439,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	go routes.KeepReconciled(ctx, ingressEvery)
 	go routes.Watch(ctx)
 	go routes.RunFleet(ctx)
-	monitor := &health.Monitor{Client: client, Logger: logger, ManagedPause: runtime.HasSavedPause, Mesh: func() netip.Prefix { return meshOf.Load().Block() }}
-	go monitor.Run(ctx)
+	monitor := &health.Monitor{Client: client, Logger: logger, ManagedPause: runtime.HasSavedPause}
 	// Each sample carries what running containers use, read from their cgroups (#797):
 	// Dockwell's health monitor lists managed services, and DiscoverDockerCgroups adds
 	// unmanaged containers directly from cgroup v2 with no extra Docker call.
@@ -566,6 +564,8 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	if privateMesh != nil {
 		networks.Mesh = privateMesh
 		runtime.MeshBridge = privateMesh.DefaultBridge
+		runtime.MeshDNS = privateMesh.ConfigureDNS
+		monitor.Mesh = privateMesh.Block
 	}
 	daemon := &dockerdaemon.Driver{Client: client, Dir: filepath.Join(dir.Agent(), "docker-settings")}
 	cfg := agent.Config{
@@ -589,6 +589,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		replicas.InstallFence()
 		cfg.PostgresReplicas = replicas
 	}
+	go monitor.Run(ctx)
 	return cfg
 }
 

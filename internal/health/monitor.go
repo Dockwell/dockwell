@@ -115,25 +115,26 @@ func (m *Monitor) OnList(fn func(ctx context.Context, at time.Time, list []docke
 
 // watched is what a Monitor keeps of one container.
 type watched struct {
-	project, service, name string
-	number                 int32
-	kind                   dockwellv1.HealthCheckKind
-	check                  *Check
-	address                string
-	meshAddress            string // its address in this server's block of the private network
-	started                time.Time
-	state                  dockwellv1.HealthState
-	since                  time.Time
-	last                   *Result
-	failing                int32
-	nextCheck, lastCounted time.Time
-	probing                bool
-	dockerState, status    string
-	seen                   bool      // in the latest list
-	readAt                 time.Time // when it was last read in full
-	slow                   bool      // its last check took its time
-	finished               bool      // it exited 0, and nothing starts it again
-	volumes                []string  // where Docker volumes are mounted in it, as listed
+	project, service, name    string
+	number                    int32
+	kind                      dockwellv1.HealthCheckKind
+	check                     *Check
+	address                   string
+	meshAddresses             []string
+	needsMeshDNS, meshEnabled bool // its addresses in this server's private block
+	started                   time.Time
+	state                     dockwellv1.HealthState
+	since                     time.Time
+	last                      *Result
+	failing                   int32
+	nextCheck, lastCounted    time.Time
+	probing                   bool
+	dockerState, status       string
+	seen                      bool      // in the latest list
+	readAt                    time.Time // when it was last read in full
+	slow                      bool      // its last check took its time
+	finished                  bool      // it exited 0, and nothing starts it again
+	volumes                   []string  // where Docker volumes are mounted in it, as listed
 }
 
 // Running is the IDs of the containers it watches that run, as its latest list
@@ -218,7 +219,13 @@ func (m *Monitor) Report() []*dockwellv1.InstanceHealth {
 		h := &dockwellv1.InstanceHealth{
 			Project: w.project, Service: w.service, Number: w.number, Container: w.name, ContainerId: id, State: w.state, Check: w.kind,
 			Failing: w.failing, Since: timestamppb.New(w.since), Finished: w.finished,
-			Volumes: slices.Clone(w.volumes), VolumesRead: true, MeshAddress: w.meshAddress,
+			Volumes: slices.Clone(w.volumes), VolumesRead: true, MeshDnsNeedsRedeploy: w.needsMeshDNS && w.meshEnabled,
+		}
+		if len(w.meshAddresses) > 0 {
+			h.MeshAddress = w.meshAddresses[0]
+			if len(w.meshAddresses) > 1 {
+				h.MeshAddresses = slices.Clone(w.meshAddresses)
+			}
 		}
 		if r := w.last; r != nil {
 			h.Last = &dockwellv1.HealthResult{Passed: r.Passed, Output: r.Output, Time: timestamppb.New(r.At)}
@@ -413,6 +420,10 @@ func (m *Monitor) scan(ctx context.Context) time.Duration {
 		}
 		return min(downScan, max(m.scanEvery(0), downScan/time.Duration(staleScans*2)))
 	}
+	var meshBlock netip.Prefix
+	if m.Mesh != nil {
+		meshBlock = m.Mesh()
+	}
 	type read struct {
 		id string
 		w  *watched
@@ -464,6 +475,9 @@ func (m *Monitor) scan(ctx context.Context) time.Duration {
 			w.name = strings.TrimPrefix(firstName(s.Names), "/")
 		}
 		w.seen = true
+		if enabled := meshBlock.IsValid(); enabled != w.meshEnabled {
+			w.meshEnabled, changed = enabled, true
+		}
 		if v := volumesOf(s.Mounts); !slices.Equal(v, w.volumes) {
 			w.volumes, changed = v, true
 		}
@@ -472,8 +486,8 @@ func (m *Monitor) scan(ctx context.Context) time.Duration {
 		if a := Address(s.NetworkSettings.Networks); a != "" {
 			w.address = a
 		}
-		if a := m.meshAddressOf(s.NetworkSettings.Networks); a != w.meshAddress {
-			w.meshAddress, changed = a, true
+		if addresses := meshAddressesOf(meshBlock, s.NetworkSettings.Networks); !slices.Equal(addresses, w.meshAddresses) {
+			w.meshAddresses, changed = addresses, true
 		}
 	}
 	for id, w := range m.watched {
@@ -557,6 +571,11 @@ func (m *Monitor) read(ctx context.Context, id string, w *watched) {
 		return
 	}
 	w.readAt = time.Now()
+	mode := c.HostConfig.NetworkMode
+	eligible := len(w.meshAddresses) > 0 || mode == "" || mode == "default" || mode == "bridge"
+	if needs := eligible && strings.HasPrefix(w.project, servicePrefix) && len(c.HostConfig.DNS) == 0; needs != w.needsMeshDNS {
+		w.needsMeshDNS, m.dirty = needs, true
+	}
 	s := c.State
 	// What a read finds is newer than the list before it: a container it finds
 	// paused or stopped is so to a check under way too, which then says nothing.
@@ -772,15 +791,10 @@ func volumesOf(mounts []docker.MountPoint) []string {
 	return slices.Compact(out)
 }
 
-// meshAddressOf is a container's IPv4 address inside this server's block of the
-// private network, or empty off it.
-func (m *Monitor) meshAddressOf(networks map[string]*docker.EndpointSettings) string {
-	if m.Mesh == nil {
-		return ""
-	}
-	block := m.Mesh()
+// meshAddressesOf reads the container's addresses on this server's mesh block.
+func meshAddressesOf(block netip.Prefix, networks map[string]*docker.EndpointSettings) []string {
 	if !block.IsValid() {
-		return ""
+		return nil
 	}
 	var found []string
 	for _, ep := range networks {
@@ -791,9 +805,6 @@ func (m *Monitor) meshAddressOf(networks map[string]*docker.EndpointSettings) st
 			found = append(found, a.String())
 		}
 	}
-	if len(found) == 0 {
-		return ""
-	}
 	slices.Sort(found)
-	return found[0]
+	return slices.Compact(found)
 }

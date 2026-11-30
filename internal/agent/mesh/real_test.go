@@ -9,13 +9,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/ipv4"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
@@ -42,6 +46,8 @@ type wireCase struct {
 	IngressCgroup string
 	AgentCgroup   string
 	Target        string
+	DNSNetworks   []string
+	DNSUpstream   string
 }
 
 // TestMeshNamespaceHelper runs the agent's real kernel path in the selected
@@ -100,6 +106,107 @@ func TestMeshNamespaceHelper(t *testing.T) {
 		if !m.IngressReady() {
 			t.Fatal("the rules didn't load again for the proxy's new cgroup")
 		}
+		return
+	}
+	if c.Action == "force-old-inner-key" {
+		data, err := os.ReadFile(filepath.Join(c.Dir, "test-old-key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := wgtypes.ParseKey(strings.TrimSpace(string(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := wgctrl.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+		if err := w.ConfigureDevice(fleet.Interface, wgtypes.Config{PrivateKey: &key}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if c.Action == "bind-host-dns" {
+		lc := net.ListenConfig{}
+		udp, err := lc.ListenPacket(t.Context(), "udp4", "0.0.0.0:53")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udp.Close()
+		packet := ipv4.NewPacketConn(udp)
+		if err := packet.SetControlMessage(ipv4.FlagDst, true); err != nil {
+			t.Fatal(err)
+		}
+		tcp, err := lc.Listen(t.Context(), "tcp4", "0.0.0.0:53")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tcp.Close()
+		go func() {
+			var raw [512]byte
+			for {
+				n, local, from, err := packet.ReadFrom(raw[:])
+				if err != nil {
+					return
+				}
+				var q dnsmessage.Message
+				if q.Unpack(raw[:n]) != nil || len(q.Questions) != 1 {
+					continue
+				}
+				name := q.Questions[0].Name.String()
+				if name != "public.example." && name != "explicit.production.dockwell.internal." {
+					continue
+				}
+				q.Response = true
+				if q.Questions[0].Type == dnsmessage.TypeA {
+					q.Answers = []dnsmessage.Resource{{
+						Header: dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Class: dnsmessage.ClassINET},
+						Body:   &dnsmessage.AResource{A: [4]byte{192, 0, 2, 53}},
+					}}
+				}
+				if reply, err := q.Pack(); err == nil {
+					// The wildcard also receives fallback queries DNATed to
+					// loopback. Reply from the queried address so conntrack
+					// can translate the answer back to the resolver alias.
+					_, _ = packet.WriteTo(reply, &ipv4.ControlMessage{Src: local.Dst}, from)
+				}
+			}
+		}()
+		if err := writeFile(filepath.Join(c.Dir, "host-dns-ready"), nil); err != nil {
+			t.Fatal(err)
+		}
+		<-t.Context().Done()
+		return
+	}
+	if c.Action == "serve-dns" {
+		if c.DNSUpstream != "" {
+			ups := dnsUpstreams(nil, []byte("nameserver "+c.DNSUpstream))
+			m.dns.upstreams.Store(&ups)
+		}
+		if err := m.Restore(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.refreshDNS(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		addresses := map[string][]string{}
+		for _, network := range c.DNSNetworks {
+			req := &docker.CreateRequest{HostConfig: docker.HostConfig{NetworkMode: network}}
+			if err := m.ConfigureDNS(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			addresses[network] = req.HostConfig.DNS
+		}
+		fmt.Fprintf(os.Stderr, "mesh DNS: injected=%v upstreams=%v status=%q\n", addresses, m.dns.upstreams.Load(), m.dnsStatus())
+		raw, err := json.Marshal(addresses)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeFile(filepath.Join(c.Dir, "dns-ready"), raw); err != nil {
+			t.Fatal(err)
+		}
+		<-t.Context().Done()
 		return
 	}
 	if c.Action == "repair" || c.Action == "repair-paused" {
@@ -184,6 +291,31 @@ func TestMeshNamespaceHelper(t *testing.T) {
 type dockerNode struct {
 	id, pid, dir, socket string
 	d                    *agentv1.MeshDesired
+}
+
+// logDockerDNSFailure reads both sides of the nested resolver path while the
+// containers and the agent are still running. A failed probe leaves the rest
+// of the diagnostic available.
+func logDockerDNSFailure(t *testing.T, node dockerNode, app, name string) {
+	t.Helper()
+	probe := func(label, command string, args ...string) string {
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, command, args...).CombinedOutput()
+		t.Logf("Docker DNS %s (%v):\n%s", label, err, out)
+		return strings.TrimSpace(string(out))
+	}
+	nested := "--host=unix://" + node.socket
+	probe("resolv.conf", "docker", nested, "exec", app, "cat", "/etc/resolv.conf")
+	pid := probe("workload PID", "docker", nested, "inspect", "--format", "{{.State.Pid}}", app)
+	probe("workload resolver rules", "docker", "exec", node.id, "nsenter", "-t", pid, "-n", "--", "iptables-nft-save")
+	probe("workload loopback", "docker", "exec", node.id, "nsenter", "-t", pid, "-n", "--", "ip", "addr", "show", "lo")
+	for _, family := range []string{"A", "AAAA"} {
+		probe(family, "docker", nested, "exec", app, "nslookup", "-type="+family, "-timeout=1", "-retry=1", name)
+	}
+	probe("host nftables ruleset", "nsenter", "-t", node.pid, "-n", "--", "nft", "list", "ruleset")
+	probe("agent DNS log", "tail", "-n", "40", filepath.Join(node.dir, "dns.log"))
+	probe("dockerd log", "tail", "-n", "60", filepath.Join(filepath.Dir(node.socket), "dockerd.log"))
 }
 
 func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
@@ -299,7 +431,7 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 	db, _ := storetest.Open(t, store.SQLite)
 	env := meshtest.Environments(t, db, 2)
 	hostRange, pool, _ := fleet.Ranges(fleet.DefaultOverlay, fleet.DefaultPool)
-	var keys [2]wgtypes.Key
+	var keys, relayKeys [2]wgtypes.Key
 	for i, n := range []*dockerNode{&a, &b} {
 		local, block := fleet.Server(hostRange, pool, uint32(i+1))
 		m := Manager{Dir: n.dir}
@@ -307,6 +439,7 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 			t.Fatal(err)
 		}
 		keys[i] = m.key.PublicKey()
+		relayKeys[i] = transitKey(&m.key).PublicKey()
 		n.d = &agentv1.MeshDesired{
 			Address: local.String(), ContainerBlock: block.String(),
 			OverlayRange: hostRange.String(), ContainerPool: pool.String(), ListenPort: fleet.Port, PublicKey: keys[i][:], Generation: 1,
@@ -372,12 +505,21 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 		t.Helper()
 		runCase(n, action, [32]byte{})
 	}
-	base, err := (nftables.Table{DenyRest: true}).Script()
-	if err != nil {
-		t.Fatal(err)
-	}
 	loadBase := func(n dockerNode) {
 		t.Helper()
+		manager := &Manager{Docker: docker.New(n.socket)}
+		networks, err := manager.localNetworks(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bridges []string
+		for _, network := range networks {
+			bridges = append(bridges, network.bridge)
+		}
+		base, err := (nftables.Table{DenyRest: true, DockerInterfaces: bridges}).Script()
+		if err != nil {
+			t.Fatal(err)
+		}
 		cmd := exec.CommandContext(t.Context(), "nsenter", "-t", n.pid, "-n", "--", "nft", "-f", "-")
 		cmd.Stdin = strings.NewReader(base)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -543,6 +685,317 @@ func TestMeshIsolationAndNATOnRealDocker(t *testing.T) {
 		t.Fatal("the IPv4 mesh accepted IPv6 traffic")
 	}
 
+	t.Run("nested relay, discovery and rotation", func(t *testing.T) {
+		c := node("none")
+		_, routerC := start(wan, "busybox:1.37", "--ip", "198.51.100.40", "--cap-add", "NET_ADMIN", "--sysctl", "net.ipv4.ip_forward=1")
+		run("ip", "link", "add", "dw-relay-lan", "type", "veth", "peer", "name", "dw-relay-nat")
+		run("ip", "link", "set", "dw-relay-lan", "netns", routerC)
+		run("ip", "link", "set", "dw-relay-nat", "netns", c.pid)
+		in(routerC, "ip", "link", "set", "dw-relay-lan", "up")
+		in(c.pid, "ip", "link", "set", "dw-relay-nat", "up")
+		in(routerC, "ip", "addr", "add", "192.0.2.5/30", "dev", "dw-relay-lan")
+		in(c.pid, "ip", "addr", "add", "192.0.2.6/30", "dev", "dw-relay-nat")
+		in(c.pid, "ip", "route", "add", "default", "via", "192.0.2.5")
+		in(routerC, "nft", "add", "table", "ip", "wire_nat")
+		in(routerC, "nft", "add", "chain", "ip", "wire_nat", "post", "{ type nat hook postrouting priority srcnat; policy accept; }")
+		in(routerC, "nft", "add", "rule", "ip", "wire_nat", "post", "oifname", "eth0", "masquerade")
+		d("exec", c.id, "sh", "-ec", `ln -sf "$(command -v iptables-nft)" /usr/local/bin/iptables`)
+		cc := daemon(c)
+		d("--host=unix://"+c.socket, "load", "-i", image)
+		local, block := fleet.Server(hostRange, pool, 3)
+		keyC := &Manager{Dir: c.dir}
+		if err := keyC.loadKey(); err != nil {
+			t.Fatal(err)
+		}
+		pubC := keyC.key.PublicKey()
+		c.d = &agentv1.MeshDesired{
+			Address: local.String(), ContainerBlock: block.String(),
+			OverlayRange: hostRange.String(), ContainerPool: pool.String(), ListenPort: fleet.Port, PublicKey: pubC[:], Generation: 1,
+		}
+		nc, pc := makeNetwork(c, cc, env[0], "default")
+		ncOther, pcOther := makeNetwork(c, cc, env[1], "default")
+		const ipC = "10.112.32.10"
+		const ipCOther = "10.112.32.70"
+		privateName := fleet.DNSName("api", "production")
+		ta, tb, tc := fleet.TransitAddress(pool, 1), fleet.TransitAddress(pool, 2), fleet.TransitAddress(pool, 3)
+		relay := &agentv1.MeshPeer{
+			ServerId: "a", PublicKey: relayKeys[0][:], Address: ta.String(),
+			OuterAddress: "198.51.100.10", Endpoint: "198.51.100.10:51821", KeepAlive: true,
+		}
+		relayC := transitKey(&keyC.key).PublicKey()
+		a.d.Transit = &agentv1.MeshTransit{
+			Address: ta.String(), Forward: []string{tb.String(), tc.String()},
+			Peers: []*agentv1.MeshPeer{
+				{ServerId: "b", PublicKey: relayKeys[1][:], Address: tb.String(), Roaming: true},
+				{ServerId: "c", PublicKey: relayC[:], Address: tc.String(), Roaming: true},
+			},
+		}
+		// Keep the relay's primary device empty to prove this path is end-to-end.
+		a.d.Peers = nil
+		b.d.Transit = &agentv1.MeshTransit{Address: tb.String(), Peers: []*agentv1.MeshPeer{relay}, Forward: []string{tc.String()}}
+		b.d.Peers = append(b.d.Peers, &agentv1.MeshPeer{
+			ServerId: "c", PublicKey: pubC[:], Address: c.d.GetAddress(),
+			ContainerBlock: c.d.GetContainerBlock(), Endpoint: fmt.Sprintf("%s:%d", tc.Addr(), fleet.Port),
+			KeepAlive: true, Networks: []*agentv1.MeshNetwork{pc, pcOther},
+		})
+		c.d.Transit = &agentv1.MeshTransit{Address: tc.String(), Peers: []*agentv1.MeshPeer{relay}, Forward: []string{tb.String()}}
+		c.d.Peers = []*agentv1.MeshPeer{
+			{
+				ServerId: "a", PublicKey: keys[0][:], Address: a.d.GetAddress(), ContainerBlock: a.d.GetContainerBlock(),
+				OuterAddress: "198.51.100.10", Endpoint: "198.51.100.10:51820", KeepAlive: true, Networks: []*agentv1.MeshNetwork{pa, advertised},
+			},
+			{
+				ServerId: "b", PublicKey: keys[1][:], Address: b.d.GetAddress(), ContainerBlock: b.d.GetContainerBlock(),
+				Endpoint: fmt.Sprintf("%s:%d", tb.Addr(), fleet.Port), KeepAlive: true, Networks: []*agentv1.MeshNetwork{pb},
+			},
+		}
+		c.d.DnsRecords = fleet.RecordsForReplica("b", "api", "production", "example", ipB, pb, []*agentv1.MeshNetwork{pc, pcOther}, nil)
+		loadBase(c)
+		hostRaw, err := json.Marshal(wireCase{Dir: c.dir, Action: "bind-host-dns"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hostDNS := exec.CommandContext(t.Context(), "nsenter", "-t", c.pid, "-n", "--", "env", "DOCKWELL_MESH_NAMESPACE="+string(hostRaw), exe, "-test.run=^TestMeshNamespaceHelper$")
+		hostDNS.Stdout, hostDNS.Stderr = os.Stdout, os.Stderr
+		if err := hostDNS.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = hostDNS.Process.Kill(); _ = hostDNS.Wait() })
+		for until := time.Now().Add(10 * time.Second); ; {
+			if _, err := os.Stat(filepath.Join(c.dir, "host-dns-ready")); err == nil {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("the wildcard host DNS fixture did not start")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		configure(a, "")
+		configure(b, "")
+		configure(c, "")
+
+		startDNS := func() (map[string][]string, func()) {
+			t.Helper()
+			ready := filepath.Join(c.dir, "dns-ready")
+			if err := os.Remove(ready); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(wireCase{Dir: c.dir, Socket: c.socket, Action: "serve-dns", DNSNetworks: []string{nc, ncOther}, DNSUpstream: "127.0.0.1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dns := exec.CommandContext(t.Context(), "nsenter", "-t", c.pid, "-n", "--", "env", "DOCKWELL_MESH_NAMESPACE="+string(raw), exe, "-test.run=^TestMeshNamespaceHelper$")
+			dnsLog, err := os.OpenFile(filepath.Join(c.dir, "dns.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = dnsLog.Close() })
+			dns.Stdout, dns.Stderr = dnsLog, dnsLog
+			if err := dns.Start(); err != nil {
+				t.Fatal(err)
+			}
+			stop := sync.OnceFunc(func() {
+				_ = dns.Process.Kill()
+				_ = dns.Wait()
+			})
+			t.Cleanup(stop)
+			for until := time.Now().Add(10 * time.Second); ; {
+				if data, err := os.ReadFile(ready); err == nil {
+					var addresses map[string][]string
+					if err := json.Unmarshal(data, &addresses); err != nil {
+						t.Fatal(err)
+					}
+					return addresses, stop
+				}
+				if time.Now().After(until) {
+					log, _ := os.ReadFile(dnsLog.Name())
+					t.Fatalf("the restored DNS listeners did not become ready:\n%s", log)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+		dnsAddresses, stopDNS := startDNS()
+		work := func(name, network, address string) string {
+			if len(dnsAddresses[network]) != 2 {
+				t.Fatalf("mesh did not configure a private resolver and host fallback for %s: %v", network, dnsAddresses)
+			}
+			return d("--host=unix://"+c.socket, "run", "-d", "--name", name, "--network", network, "--ip", address,
+				"--dns", dnsAddresses[network][0], "--dns", dnsAddresses[network][1], "busybox:1.37", "sleep", "infinity")
+		}
+		appC := work("app-c", nc, ipC)
+		appCOther := work("app-c-other", ncOther, ipCOther)
+		nslookup := func(app, name string) string {
+			// BusyBox may exit nonzero when its AAAA lookup has no answers.
+			out, _ := exec.CommandContext(t.Context(), "docker", "--host=unix://"+c.socket, "exec", app, "nslookup", name).CombinedOutput()
+			return string(out)
+		}
+		relayReady := func() {
+			t.Helper()
+			for until := time.Now().Add(35 * time.Second); ; {
+				if fetch(c, appC, "http://"+privateName+":8081/") == nil && ping(b, appB, ipC) == nil {
+					return
+				}
+				if time.Now().After(until) {
+					t.Fatalf("the outbound-only tunnel did not recover: %s", nslookup(appC, privateName))
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+		relayReady()
+		if got := nslookup(appCOther, privateName); !strings.Contains(got, "NXDOMAIN") || strings.Contains(got, ipB) {
+			t.Fatalf("another environment saw the private address: %s", got)
+		}
+		gateway := func(n *agentv1.MeshNetwork) string {
+			return netip.MustParsePrefix(n.GetSubnet()).Addr().Next().String()
+		}
+		if got := d("--host=unix://"+c.socket, "exec", appC, "nslookup", "-type=A", "-port=1053", privateName, gateway(pc)); !strings.Contains(got, ipB) {
+			t.Fatalf("the same-bridge direct lookup did not reach port 1053: %s", got)
+		}
+		for _, cross := range []struct{ app, target string }{{appCOther, gateway(pc)}, {appC, gateway(pcOther)}} {
+			for _, port := range []int{53, fleet.DNSPort} {
+				lookupCtx, stopLookup := context.WithTimeout(t.Context(), 3*time.Second)
+				outsideBridge := exec.CommandContext(lookupCtx, "docker", "--host=unix://"+c.socket, "exec", cross.app,
+					"nslookup", "-type=A", "-timeout=1", "-retry=1", fmt.Sprintf("-port=%d", port), privateName, cross.target)
+				lookup, lookupErr := outsideBridge.CombinedOutput()
+				stopLookup()
+				if lookupErr == nil || strings.Contains(string(lookup), ipB) || strings.Contains(string(lookup), "NXDOMAIN") {
+					t.Fatalf("another bridge could reach %s:%d directly: %s", cross.target, port, lookup)
+				}
+			}
+		}
+		// BusyBox appends search domains to one-label names even with Docker's
+		// ndots:0. Query the absolute Docker alias so a CI search domain cannot
+		// turn the check into an external lookup.
+		const dockerName = "app-c."
+		if got := nslookup(appC, dockerName); !strings.Contains(got, ipC) {
+			logDockerDNSFailure(t, c, appC, dockerName)
+			t.Fatalf("Docker's own names stopped working: %s", got)
+		}
+		if err := ping(c, appCOther, ipB); err == nil {
+			t.Fatal("the relay bypassed environment isolation")
+		}
+
+		// An explicit gateway DNS still reaches the workload serving host port 53.
+		explicit := d("--host=unix://"+c.socket, "run", "-d", "--name", "explicit-dns", "--network", nc,
+			"--dns", gateway(pc), "busybox:1.37", "sleep", "infinity")
+		if got := nslookup(explicit, "explicit.production.dockwell.internal."); !strings.Contains(got, "192.0.2.53") {
+			logDockerDNSFailure(t, c, explicit, "explicit.production.dockwell.internal.")
+			t.Fatalf("the host's explicit gateway resolver was intercepted: %s", got)
+		}
+		in(c.pid, "nft", "add", "table", "inet", "mesh_dns_block")
+		in(c.pid, "nft", "add", "chain", "inet", "mesh_dns_block", "input", "{ type filter hook input priority 10; policy accept; }")
+		in(c.pid, "nft", "add", "rule", "inet", "mesh_dns_block", "input", "meta", "l4proto", "{ tcp, udp }", "th", "dport", "1053", "drop")
+		if got := nslookup(appC, "public.example."); !strings.Contains(got, "192.0.2.53") {
+			logDockerDNSFailure(t, c, appC, "public.example.")
+			t.Fatalf("public names failed with the private resolver blocked: %s", got)
+		}
+		in(c.pid, "nft", "delete", "table", "inet", "mesh_dns_block")
+
+		// The wildcard host DNS socket could exist before discovery. Docker
+		// must also be able to publish both transports after discovery starts.
+		_ = hostDNS.Process.Kill()
+		_ = hostDNS.Wait()
+		d("--host=unix://"+c.socket, "run", "-d", "--name", "published-dns", "--network", ncOther,
+			"-p", "53:8053/tcp", "-p", "53:8053/udp", "busybox:1.37", "sleep", "infinity")
+		relayReady()
+
+		captureCtx, stopCapture := context.WithTimeout(t.Context(), 15*time.Second)
+		defer stopCapture()
+		captureFile := filepath.Join(a.dir, "relay.pcap")
+		// The fixture directory belongs to this root-run test.
+		capture := exec.CommandContext(captureCtx, "nsenter", "-t", a.pid, "-n", "--", "tcpdump", "-i", fleet.TransitInterface,
+			"-Z", "root", "-Q", "in", "-U", "-w", captureFile, "-c", "8")
+		var captureLog bytes.Buffer
+		capture.Stderr = &captureLog
+		if err := capture.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = capture.Process.Kill(); _ = capture.Wait() }()
+		for until := time.Now().Add(5 * time.Second); ; {
+			if _, err := os.Stat(captureFile); err == nil {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("the relay packet capture did not start")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		const payload = "dockwell-plaintext-capture-marker"
+		for range 4 {
+			if err := fetch(c, appC, "http://"+privateName+":8081/?probe="+payload); err != nil {
+				t.Fatalf("cannot send the capture fixture through the relay: %v", err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err := capture.Wait(); err != nil {
+			t.Fatalf("capture on the relay: %v %s", err, captureLog.String())
+		}
+		captureBytes, err := os.ReadFile(captureFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		innerB, innerC := netip.MustParseAddr(ipB).As4(), netip.MustParseAddr(ipC).As4()
+		if bytes.Contains(captureBytes, []byte(payload)) || bytes.Contains(captureBytes, innerB[:]) || bytes.Contains(captureBytes, innerC[:]) {
+			t.Fatal("the transit capture contains an inner address or application payload")
+		}
+		packets := run("tcpdump", "-Z", "root", "-nn", "-tt", "-q", "-r", captureFile)
+		var bToC, cToB bool
+		bTransport, cTransport := tb.Addr().String()+".51820", tc.Addr().String()+".51820"
+		for line := range strings.SplitSeq(packets, "\n") {
+			if !strings.Contains(line, " IP ") && !strings.Contains(line, " IP6 ") {
+				continue
+			}
+			switch {
+			case strings.Contains(line, bTransport+" > "+cTransport+": UDP"):
+				bToC = true
+			case strings.Contains(line, cTransport+" > "+bTransport+": UDP"):
+				cToB = true
+			default:
+				t.Fatalf("unexpected packet on the relay: %s", line)
+			}
+		}
+		if !bToC || !cToB {
+			t.Fatalf("the capture did not see both peer paths: %s", packets)
+		}
+
+		// Rotating C changes its primary and derived transit identities.
+		keyC.mu.Lock()
+		if err := keyC.stageKey(); err != nil {
+			keyC.mu.Unlock()
+			t.Fatal(err)
+		}
+		next := keyC.nextKey.PublicKey()
+		keyC.mu.Unlock()
+		c.d.PublicKey = next[:]
+		c.d.Generation++
+		nextRelay := transitKey(&keyC.nextKey).PublicKey()
+		a.d.Transit.Peers[1].PublicKey = nextRelay[:]
+		b.d.Peers[1].PublicKey = next[:]
+		configure(a, "")
+		configure(b, "")
+		// The one-shot agent binds the same sockets during Apply. Stop the
+		// fixture's DNS agent first, then restore DNS from the rotated policy.
+		stopDNS()
+		configure(c, "")
+		_, stopDNS = startDNS()
+		relayReady()
+		oldKey := filepath.Join(c.dir, "test-old-key")
+		if err := os.WriteFile(oldKey, []byte(keyC.key.String()+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		configure(c, "force-old-inner-key")
+		if err := fetch(c, appC, "http://"+privateName+":8081/"); err == nil {
+			t.Fatal("the relay accepted the inner connection with the retired key")
+		}
+		stopDNS()
+		configure(c, "")
+		startDNS()
+		relayReady()
+	})
+
+	a.d.Transit, b.d.Transit = nil, nil
+	b.d.Peers = b.d.Peers[:1]
+	configure(b, "")
 	a.d.Peers = nil
 	configure(a, "")
 	if err := ping(b, appB, ipA); err == nil {

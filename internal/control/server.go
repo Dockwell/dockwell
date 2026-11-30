@@ -462,6 +462,10 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Store != nil && cfg.Fleet != nil && cfg.Changes != nil {
 		cfg.mesh = meshcontrol.New(cfg.Store, cfg.Changes, cfg.Fleet, cfg.Logger)
+		if cfg.Agents != nil {
+			cfg.mesh.Discovery(cfg.Agents)
+			cfg.Changes.SetMeshDNSDrain(cfg.mesh.DrainDNS)
+		}
 	}
 	// Fleet routes: each ingress server's replicas on the others, and their DNS
 	// records, once the publisher is there (below) (ADR 0120).
@@ -821,6 +825,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		var sources revision.Sources = keySources
 		cfg.Changes.SetSources(sources)
 		serviceHandler := serviceapi.New(ch, cfg.Changes, cfg.Store, cfg.Secrets, cfg.Logger)
+		if cfg.mesh != nil {
+			serviceHandler.MeshName = cfg.mesh.DNSInfo
+		}
 		serviceHandler.Installs = catalogHandler
 		serviceHandler.Sources = sources
 		serviceHandler.CIImages = images.New(cfg.Fleet, cfg.Agents, cfg.logins)

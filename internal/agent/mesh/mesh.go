@@ -75,6 +75,14 @@ type Manager struct {
 	applied      []byte
 	changed      chan struct{}
 	defaultMu    sync.Mutex
+	dns          meshDNS
+	dnsRetry     bool
+	dnsRules     string
+	dnsFailures  map[string]uint8
+	dnsLoopback  map[network]bool
+	dnsProblem   string
+	dnsBlocked   bool
+	nextKey      wgtypes.Key
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -92,39 +100,98 @@ func (m *Manager) loadKey() error {
 	if m.key != (wgtypes.Key{}) {
 		return nil
 	}
-	sealed, err := m.readFile("private.sealed")
+	key, err := m.loadOrMakeKey("private.sealed")
+	if err == nil {
+		m.key = key
+	}
+	return err
+}
+
+func (m *Manager) loadOrMakeKey(file string) (wgtypes.Key, error) {
+	sealed, err := m.readFile(file)
 	switch {
 	case err == nil:
 		sealer, err := seal.Load(m.file("seal"))
 		if err != nil {
-			return err
+			return wgtypes.Key{}, err
 		}
 		raw, err := sealer.Open(keyPurpose, sealed)
 		if err != nil {
-			return err
+			return wgtypes.Key{}, err
 		}
 		defer clear(raw)
-		m.key, err = wgtypes.NewKey(raw)
-		return err
+		return wgtypes.NewKey(raw)
 	case !errors.Is(err, os.ErrNotExist):
-		return err
+		return wgtypes.Key{}, err
 	}
 	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
-		return err
+		return wgtypes.Key{}, err
 	}
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		return wgtypes.Key{}, err
+	}
+	if err := m.saveKey(file, key); err != nil {
+		clear(key[:])
+		return wgtypes.Key{}, err
+	}
+	return key, nil
+}
+
+func (m *Manager) saveKey(file string, key wgtypes.Key) error {
 	sealer, err := seal.LoadOrCreate(m.file("seal"))
 	if err != nil {
 		return err
 	}
-	key, err := wgtypes.GeneratePrivateKey()
+	return writeFile(m.file(file), sealer.Seal(keyPurpose, key[:]))
+}
+
+func (m *Manager) stageKey() error {
+	if m.nextKey != (wgtypes.Key{}) {
+		return nil
+	}
+	const staged = "next.sealed"
+	key, err := m.loadOrMakeKey(staged)
 	if err != nil {
 		return err
 	}
-	defer clear(key[:])
-	if err := writeFile(m.file("private.sealed"), sealer.Seal(keyPurpose, key[:])); err != nil {
+	if key == m.key {
+		// A power loss after committing the new active key can leave a
+		// copy in the staging slot. Replace it with the next candidate.
+		key, err = wgtypes.GeneratePrivateKey()
+		if err != nil {
+			return err
+		}
+		if err := m.saveKey(staged, key); err != nil {
+			clear(key[:])
+			return err
+		}
+	}
+	m.nextKey = key
+	return nil
+}
+
+func (m *Manager) selectKey(approved []byte) error {
+	if err := m.loadKey(); err != nil {
 		return err
 	}
-	m.key = key
+	current := m.key.PublicKey()
+	if bytes.Equal(current[:], approved) {
+		return nil
+	}
+	if err := m.stageKey(); err != nil {
+		return err
+	}
+	next := m.nextKey.PublicKey()
+	if !bytes.Equal(next[:], approved) {
+		return errors.New("the server's WireGuard key has changed. Review the mesh plan again")
+	}
+	if err := m.saveKey("private.sealed", m.nextKey); err != nil {
+		return err
+	}
+	clear(m.key[:])
+	m.key = m.nextKey
+	clear(m.nextKey[:])
 	return nil
 }
 
@@ -194,11 +261,18 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 		// Do not leave removed peers live if the checkpoint couldn't be saved.
 		block := m.desired.GetContainerBlock()
 		m.desired, m.running, m.applied = nil, false, nil
+		m.dns.install(nil)
 		m.resetRetry()
 		if !m.Fake {
 			err = errors.Join(err, m.stop(ctx, block))
 		}
 		return err
+	}
+	if m.running && sameExceptDNS(m.desired, desired) {
+		m.desired = desired
+		m.dns.install(desired.GetDnsRecords())
+		m.applied = fleet.PolicyDigest(desired)
+		return nil
 	}
 	return m.apply(ctx, desired, true)
 }
@@ -209,13 +283,15 @@ func (m *Manager) Forget(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	clear(m.key[:])
+	clear(m.nextKey[:])
 	m.probed = false
 	m.lastProbe = time.Time{}
-	err := os.Remove(m.file("private.sealed"))
-	if errors.Is(err, os.ErrNotExist) {
-		err = nil
+	for _, file := range []string{"private.sealed", "next.sealed"} {
+		if err := os.Remove(m.file(file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			stopErr = errors.Join(stopErr, err)
+		}
 	}
-	return errors.Join(stopErr, err)
+	return stopErr
 }
 
 func (m *Manager) probe(ctx context.Context) {
@@ -301,9 +377,19 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 	previousBlock := m.desired.GetContainerBlock()
 	if !proto.Equal(m.desired, desired) {
 		m.resetRetry()
+		m.dnsFailures = nil
+		m.dns.reach.Store(nil)
 	}
 	m.desired = desired
 	refuseMesh(desired)
+	var reverse []netip.Prefix
+	for _, raw := range []string{desired.GetOverlayRange(), desired.GetContainerPool()} {
+		if prefix, err := netip.ParsePrefix(raw); err == nil && prefix.Addr().Is4() {
+			reverse = append(reverse, prefix)
+		}
+	}
+	m.dns.reverse.Store(&reverse)
+	m.dns.install(nil)
 	m.probed = true
 	m.running = false
 	m.applied = nil
@@ -311,7 +397,13 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 	if m.Fake {
 		m.running = desired.GetListenPort() > 0
 		if m.running {
-			if err := m.loadKey(); err != nil {
+			var err error
+			if len(desired.GetPublicKey()) == 0 {
+				err = m.loadKey()
+			} else {
+				err = m.selectKey(desired.GetPublicKey())
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -322,12 +414,16 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 		if err := m.stop(ctx, previousBlock); err != nil {
 			return err
 		}
+		_ = m.refreshDNS(ctx)
 	} else if err := m.start(ctx); err != nil {
 		m.startFailed(time.Now(), err)
 		return errors.Join(err, removeLink())
 	} else {
 		m.resetRetry()
 		m.running = true
+		// A DNS listener failure leaves the mesh and its ingress paths live.
+		_ = m.refreshDNS(ctx)
+		m.dns.install(desired.GetDnsRecords())
 	}
 	if release {
 		if err := m.reclaim(ctx, desired); err != nil {
@@ -346,14 +442,10 @@ func (m *Manager) start(ctx context.Context) error {
 	if err := m.checkDocker(ctx); err != nil {
 		return err
 	}
-	if err := m.loadKey(); err != nil {
+	if err := m.selectKey(m.desired.GetPublicKey()); err != nil {
 		return err
 	}
-	key := m.key.PublicKey()
-	if !bytes.Equal(key[:], m.desired.GetPublicKey()) {
-		return errors.New("the server's WireGuard key has changed. Review the mesh plan again")
-	}
-	for _, rule := range meshGuardRules() {
+	for _, rule := range m.guardRules() {
 		if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
 			return fmt.Errorf("can't install the mesh's iptables-legacy guard: %w", err)
 		}
@@ -364,12 +456,18 @@ func (m *Manager) start(ctx context.Context) error {
 	if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err != nil {
 		return fmt.Errorf("can't install Docker's DOCKER-USER mesh rule: %w", err)
 	}
+	if err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), m.desired.GetTransit() != nil); err != nil {
+		return fmt.Errorf("can't configure Docker's relay forwarding rule: %w", err)
+	}
 	for _, rule := range previousDockerRules(m.desired.GetContainerBlock()) {
 		if err := m.setRule(ctx, iptables, rule, false); err != nil {
 			return err
 		}
 	}
-	return configureKernel(m.desired, &m.key)
+	if err := configureKernel(m.desired, &m.key); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) runNft(ctx context.Context, script string, check bool) error {
@@ -395,7 +493,7 @@ func (m *Manager) updateFirewall(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return m.applyFirewall(ctx, local, false)
+	return m.applyFirewall(ctx, local, false, m.dnsRules)
 }
 
 // applyFirewall loads the rules for the bridges here and the cgroups that may send
@@ -404,18 +502,18 @@ func (m *Manager) updateFirewall(ctx context.Context) error {
 // the rules loaded again though their text is the same. A cgroup that's gone by
 // the time nft looks fails the whole load; the rules then load without the paths
 // out, rather than take the mesh down, and the next repair tries again.
-func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool) error {
+func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool, dns string) error {
 	m.lastLocal = local
 	sockets := m.ingressSockets(ctx)
 	script := firewall(m.desired, local, true, sockets)
-	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && loaded != nil && *loaded == sockets {
+	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {
 		return nil
 	}
-	err := m.loadFirewall(ctx, script, sockets)
+	err := m.loadFirewall(ctx, script, dns, sockets)
 	if err == nil || len(sockets.matches()) == 0 {
 		return err
 	}
-	if retry := m.loadFirewall(ctx, firewall(m.desired, local, true, ingressSockets{}), ingressSockets{}); retry != nil {
+	if retry := m.loadFirewall(ctx, firewall(m.desired, local, true, ingressSockets{}), dns, ingressSockets{}); retry != nil {
 		return errors.Join(err, retry)
 	}
 	return nil
@@ -447,7 +545,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 	if m.Fake || m.lastFirewall == "" {
 		return nil
 	}
-	if err := m.applyFirewall(ctx, m.lastLocal, true); err != nil {
+	if err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules); err != nil {
 		_ = removeLink()
 		m.running = false
 		m.applied = nil
@@ -462,6 +560,7 @@ func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 	report, desired := m.readReport(ctx)
 	if desired != nil {
 		probePeers(desired, report.GetPeers())
+		m.rememberPeerProbes(desired, report.GetPeers())
 	}
 	return report
 }
@@ -475,10 +574,24 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 	out := &agentv1.MeshReport{
 		Unavailable: m.probeProblem, Running: m.running,
 		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
+		DnsProblem: m.dnsStatus(),
 	}
 	if m.key != (wgtypes.Key{}) {
 		key := m.key.PublicKey()
 		out.PublicKey = key[:]
+		relayKey := transitKey(&m.key)
+		relayPublic := relayKey.PublicKey()
+		clear(relayKey[:])
+		out.TransitPublicKey = relayPublic[:]
+		out.SupportsMeshTransit = true
+		if m.stageKey() == nil {
+			next := m.nextKey.PublicKey()
+			out.NextPublicKey = next[:]
+			nextRelay := transitKey(&m.nextKey)
+			nextRelayPublic := nextRelay.PublicKey()
+			clear(nextRelay[:])
+			out.NextTransitPublicKey = nextRelayPublic[:]
+		}
 	}
 	if m.Fake {
 		if m.running {
@@ -535,7 +648,7 @@ func (m *Manager) localNetworks(ctx context.Context) ([]network, error) {
 			!slices.ContainsFunc(n.IPAM.Config, func(p docker.IPAMConfig) bool { return p.Subnet == nw.String() }) {
 			continue
 		}
-		out = append(out, network{scope: scope, bridge: "br-" + n.ID[:12], subnet: nw})
+		out = append(out, network{name: n.Name, id: n.ID, scope: scope, bridge: "br-" + n.ID[:12], subnet: nw})
 	}
 	slices.SortFunc(out, func(a, b network) int { return a.subnet.Addr().Compare(b.subnet.Addr()) })
 	return out, nil

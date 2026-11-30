@@ -3431,6 +3431,9 @@ msgstr "Connect a database"
 msgid "Connect storage"
 msgstr "Connect storage"
 
+msgid "Copy private name"
+msgstr "Copy private name"
+
 msgid "Discard"
 msgstr "Discard"
 
@@ -3511,6 +3514,22 @@ msgstr "PORT is set by its runtime, so it can't be imported. Remove PORT from th
 
 msgid "Paste the file's text"
 msgstr "Paste the file's text"
+
+msgid "Private name copied"
+msgstr "Private name copied"
+
+msgid "Private names need a redeploy"
+msgstr "Private names need a redeploy"
+
+#. placeholder {0}: service.meshName
+msgid "Reach {name} at <0>{0}</0>"
+msgstr "Reach {name} at <0>{0}</0>"
+
+msgid "Redeploy"
+msgstr "Redeploy"
+
+msgid "Redeploy {name} for private names"
+msgstr "Redeploy {name} for private names"
 
 msgid "Remove {key} from {name}"
 msgstr "Remove {key} from {name}"
@@ -23579,6 +23598,9 @@ msgstr "Choose a link"
 msgid "Choose a subnet"
 msgstr "Choose a subnet"
 
+msgid "Choose automatically"
+msgstr "Choose automatically"
+
 msgid "Configure mesh"
 msgstr "Configure mesh"
 
@@ -23618,11 +23640,17 @@ msgstr "Offline agents: {away}."
 msgid "Private network"
 msgstr "Private network"
 
+msgid "Relay server"
+msgstr "Relay server"
+
 msgid "Remove a link"
 msgstr "Remove a link"
 
 msgid "Review mesh plan"
 msgstr "Review mesh plan"
+
+msgid "Rotate WireGuard key"
+msgstr "Rotate WireGuard key"
 
 msgid "Second subnet"
 msgstr "Second subnet"
@@ -23638,6 +23666,10 @@ msgstr "Set up mesh"
 
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
+
+#. placeholder {0}: peer.relayServer
+msgid "via {0}"
+msgstr "via {0}"
 
 msgid "{received} received · {sent} sent"
 msgstr "{received} received · {sent} sent"

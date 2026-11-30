@@ -15627,9 +15627,13 @@ type PlanServerMeshRequest struct {
 	LinkFrom string `protobuf:"bytes,5,opt,name=link_from,json=linkFrom,proto3" json:"link_from,omitempty"`
 	LinkTo   string `protobuf:"bytes,6,opt,name=link_to,json=linkTo,proto3" json:"link_to,omitempty"`
 	// Remove the explicit link between these subnets.
-	RemoveLink    bool `protobuf:"varint,7,opt,name=remove_link,json=removeLink,proto3" json:"remove_link,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RemoveLink bool `protobuf:"varint,7,opt,name=remove_link,json=removeLink,proto3" json:"remove_link,omitempty"`
+	// Select the relay for outbound-only pairs. "auto" returns to automatic selection.
+	RelayServerId string `protobuf:"bytes,570,opt,name=relay_server_id,json=relayServerId,proto3" json:"relay_server_id,omitempty"`
+	// Replace this member's key with the new key its agent has staged.
+	RotateServerId string `protobuf:"bytes,571,opt,name=rotate_server_id,json=rotateServerId,proto3" json:"rotate_server_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PlanServerMeshRequest) Reset() {
@@ -15709,6 +15713,20 @@ func (x *PlanServerMeshRequest) GetRemoveLink() bool {
 		return x.RemoveLink
 	}
 	return false
+}
+
+func (x *PlanServerMeshRequest) GetRelayServerId() string {
+	if x != nil {
+		return x.RelayServerId
+	}
+	return ""
+}
+
+func (x *PlanServerMeshRequest) GetRotateServerId() string {
+	if x != nil {
+		return x.RotateServerId
+	}
+	return ""
 }
 
 // PlanServerMeshResponse contains the change for an admin to review.
@@ -16854,7 +16872,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x11ToolboxActiveSwap\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x19\n" +
 	"\bsize_mib\x18\x02 \x01(\x04R\asizeMib\x12\x19\n" +
-	"\bused_mib\x18\x03 \x01(\x04R\ausedMib\"\xf9\x01\n" +
+	"\bused_mib\x18\x03 \x01(\x04R\ausedMib\"\xcd\x02\n" +
 	"\x15PlanServerMeshRequest\x12\x18\n" +
 	"\aoverlay\x18\x01 \x01(\tR\aoverlay\x12%\n" +
 	"\x0econtainer_pool\x18\x02 \x01(\tR\rcontainerPool\x12\x1b\n" +
@@ -16863,7 +16881,9 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\tlink_from\x18\x05 \x01(\tR\blinkFrom\x12\x17\n" +
 	"\alink_to\x18\x06 \x01(\tR\x06linkTo\x12\x1f\n" +
 	"\vremove_link\x18\a \x01(\bR\n" +
-	"removeLink\"E\n" +
+	"removeLink\x12'\n" +
+	"\x0frelay_server_id\x18\xba\x04 \x01(\tR\rrelayServerId\x12)\n" +
+	"\x10rotate_server_id\x18\xbb\x04 \x01(\tR\x0erotateServerId\"E\n" +
 	"\x16PlanServerMeshResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change*\x7f\n" +
 	"\rAppsOnRemoval\x12\x1f\n" +

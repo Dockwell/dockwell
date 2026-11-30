@@ -28,6 +28,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent"
 	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/agent/enroll"
+	"github.com/dockwell/dockwell/internal/agent/mesh"
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -1129,11 +1130,20 @@ func TestARollbackAndAFinishingStepCrossTheStream(t *testing.T) {
 	}
 }
 
+type meshHealthChanges struct{ heard atomic.Int64 }
+
+func (*meshHealthChanges) Connect(context.Context, string, func(*agentv1.MeshDesired) error) func(*agentv1.MeshReport) {
+	return func(*agentv1.MeshReport) {}
+}
+
+func (m *meshHealthChanges) HealthChanged(string) { m.heard.Add(1) }
+
 // How a server's services are reaches the control plane as the stream opens and
 // as it changes, whoever listens, and stays, marked as such, once the agent has
 // gone.
 func TestAnAgentReportsHowItsServicesAre(t *testing.T) {
-	s := startStack(t, 5*time.Second)
+	discovery := &meshHealthChanges{}
+	s := startStackWith(t, 5*time.Second, slog.New(slog.DiscardHandler), true, agentapi.WithMesh(discovery))
 	id := s.enrollLocal(t)
 	healthy, unhealthy := dockwellv1.HealthState_HEALTH_STATE_HEALTHY, dockwellv1.HealthState_HEALTH_STATE_UNHEALTHY
 	r := &healthReporter{changed: make(chan struct{}, 1), scanned: time.Now(), list: []*dockwellv1.InstanceHealth{{Project: "env_x", Service: "web", Number: 1, State: healthy}}}
@@ -1144,7 +1154,7 @@ func TestAnAgentReportsHowItsServicesAre(t *testing.T) {
 	go func() {
 		_ = agent.Run(ctx, agent.Config{
 			Logger: slog.New(slog.DiscardHandler), Dir: t.TempDir(), Identity: id, Build: buildinfo.Read(),
-			Collector: fakeCollector(), Health: r,
+			Collector: fakeCollector(), Health: r, Mesh: &mesh.Manager{Dir: t.TempDir(), Fake: true},
 		})
 		close(done)
 	}()
@@ -1166,9 +1176,9 @@ func TestAnAgentReportsHowItsServicesAre(t *testing.T) {
 	r.mu.Unlock()
 	r.set(&dockwellv1.InstanceHealth{Project: "env_x", Service: "web", Number: 1, State: unhealthy})
 	waitUntil(t, "the change came", func() bool { return state() == unhealthy })
-	if heard.Load() < 2 {
-		t.Errorf("what hears them heard %d", heard.Load())
-	}
+	waitUntil(t, "the health recorder and discovery both heard the reports", func() bool {
+		return heard.Load() >= 2 && discovery.heard.Load() >= 2
+	})
 	if got, _ := s.agents.Health(id.ServerID); !got.DockerUnreadableSince.Equal(blind) {
 		t.Errorf("the report says Docker can't be read since %s, want %s", got.DockerUnreadableSince, blind)
 	}

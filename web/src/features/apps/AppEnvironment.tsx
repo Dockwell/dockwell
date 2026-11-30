@@ -12,6 +12,7 @@ import {
 import {
   Button,
   Callout,
+  CopyButton,
   cx,
   Icon,
   Panel,
@@ -54,7 +55,7 @@ import { EmptyState } from "../shell/EmptyState";
 import { RevealsProvider, useReveals } from "../variables/useReveal";
 import { OwnHiddenValue, SecretValue, useAllVariables } from "../variables/VariablesPage";
 import { useApp } from "./AppContext";
-import { environmentOf, isMoving, nameOf } from "./app";
+import { environmentOf, isMoving, mayRestartApp, nameOf } from "./app";
 import { ConnectDatabaseSheet } from "./ConnectDatabaseSheet";
 import { envCountWords } from "./envCounts";
 import {
@@ -69,6 +70,7 @@ import {
 } from "./envEdit";
 import { parseEnv, validEnvName } from "./form";
 import { useServices } from "./useServices";
+import { useWorkloadControls } from "./workload";
 
 /**
  * What one app runs with, to change: the variables and secrets of its
@@ -93,7 +95,10 @@ export function AppEnvironment({ changeFirst }: { changeFirst?: string | undefin
   // A secret it uses reveals here as on Variables, with a passkey, for a minute.
   const reveals = useReveals(environment);
   const [pending, setPending] = useDraft(service.id);
-  const mayPlan = useMay()(ChangeService.method.proposeChange, { environment });
+  const may = useMay();
+  const mayPlan = may(ChangeService.method.proposeChange, { environment });
+  const redeploy = mayRestartApp(service, state, may);
+  const { restart } = useWorkloadControls();
   // While the plan sheet is open, it has the keyboard: ⌘↵ there applies.
   const reviewing = useRef(false);
   const [changing, setChanging] = useState<string | undefined>(changeFirst);
@@ -210,6 +215,28 @@ export function AppEnvironment({ changeFirst }: { changeFirst?: string | undefin
   return (
     <RevealsProvider value={reveals}>
       <div className="app-environment">
+        {service.meshName ? (
+          <div className="app-env-head">
+            <span className="app-env-mesh-name">
+              <Trans>
+                Reach {name} at <code>{service.meshName}</code>
+              </Trans>
+            </span>
+            <CopyButton text={service.meshName} label={t`Copy private name`} copiedLabel={t`Private name copied`} />
+          </div>
+        ) : null}
+        {service.meshDnsNeedsRedeploy && redeploy.offered ? (
+          <Callout tone="info" title={t`Private names need a redeploy`}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => restart(service.id, undefined, t`Redeploy ${name} for private names`)}
+              {...redeploy.grant.off}
+            >
+              <Trans>Redeploy</Trans>
+            </Button>
+          </Callout>
+        ) : null}
         {/* For someone who may not plan here, it's there to read, with why (ADR 0059). */}
         <MayEdit offer={mayPlan}>
           <div className="app-env-head">

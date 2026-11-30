@@ -148,6 +148,9 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		before := len(config.Members)
 		_, hadOverride := config.EndpointOverrides[r.Server]
 		delete(config.EndpointOverrides, r.Server)
+		if config.GetRelayServer() == r.Server {
+			config.RelayServer = ""
+		}
 		config.Members = slices.DeleteFunc(config.Members, func(m *resourcev1.FleetMeshMember) bool { return m.GetServerId() == r.Server })
 		if len(config.Members) != before {
 			index := slices.IndexFunc(originalMembers, func(m *resourcev1.FleetMeshMember) bool { return m.GetServerId() == r.Server })

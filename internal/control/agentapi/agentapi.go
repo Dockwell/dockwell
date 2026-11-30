@@ -54,11 +54,14 @@ func PeerFrom(ctx context.Context) (Peer, bool) {
 	return p, ok
 }
 
+type meshControl interface {
+	Connect(context.Context, string, func(*agentv1.MeshDesired) error) func(*agentv1.MeshReport)
+	HealthChanged(server string)
+}
+
 // Handler implements AgentService.
 type Handler struct {
-	mesh interface {
-		Connect(context.Context, string, func(*agentv1.MeshDesired) error) func(*agentv1.MeshReport)
-	}
+	mesh meshControl
 
 	auth          *identity.Authority
 	fleet         *fleet.Hub
@@ -97,11 +100,8 @@ func WithStreamTiming(silence, recheck time.Duration) Option {
 	return func(h *Handler) { h.silence, h.recheck = silence, recheck }
 }
 
-// WithMesh binds WireGuard reports and desired peers to authenticated agent streams.
-func WithMesh(mesh interface {
-	Connect(context.Context, string, func(*agentv1.MeshDesired) error) func(*agentv1.MeshReport)
-},
-) Option {
+// WithMesh binds WireGuard and discovery updates to authenticated agent streams.
+func WithMesh(mesh meshControl) Option {
 	return func(h *Handler) { h.mesh = mesh }
 }
 
@@ -405,6 +405,9 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 			case msg.GetHealth() != nil && h.agents != nil:
 				h.agents.ReportHealth(peer.ServerID, msg.GetHealth())
 				h.fleet.RecordDocker(peer.ServerID, msg.GetHealth().GetDockerUnreadableSince())
+				if meshReport != nil {
+					h.mesh.HealthChanged(peer.ServerID)
+				}
 			case msg.GetDraining() != nil && session != nil:
 				session.drain()
 			case msg.GetDraining() != nil:

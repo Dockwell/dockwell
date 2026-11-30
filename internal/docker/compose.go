@@ -36,6 +36,9 @@ const OwnPrefix = "dev.dockwell."
 // LabelMeshDefault records the network used in place of the implicit bridge.
 const LabelMeshDefault = OwnPrefix + "mesh.default"
 
+// LabelMeshDNS records the comma-separated resolvers the mesh added to HostConfig.
+const LabelMeshDNS = OwnPrefix + "mesh.dns"
+
 // LabelIngress marks what runs a server's ingress: the proxy, and what keeps its
 // network. They are Dockwell's own, and belong to no project.
 const LabelIngress = OwnPrefix + "ingress"

@@ -69,7 +69,7 @@ func startStackLogging(t *testing.T, silence time.Duration, logger *slog.Logger)
 
 // startStackWith is startStackLogging that makes agents reachable for calls
 // only withAgents. Without, streams only report.
-func startStackWith(t *testing.T, silence time.Duration, logger *slog.Logger, withAgents bool) *stack {
+func startStackWith(t *testing.T, silence time.Duration, logger *slog.Logger, withAgents bool, options ...agentapi.Option) *stack {
 	t.Helper()
 	dir := t.TempDir()
 	key, err := seal.LoadOrCreate(filepath.Join(dir, "key"))
@@ -95,7 +95,7 @@ func startStackWith(t *testing.T, silence time.Duration, logger *slog.Logger, wi
 	if withAgents {
 		opts = append(opts, agentapi.WithAgents(agents))
 	}
-	h := agentapi.NewHandler(auth, hub, logger, opts...)
+	h := agentapi.NewHandler(auth, hub, logger, append(opts, options...)...)
 
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")

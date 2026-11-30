@@ -20,23 +20,22 @@ const (
 	maxRepairDelay = 2 * time.Minute
 )
 
-// loadFirewall loads the mesh rules. nft swaps them in one go, so until it does
+// loadFirewall loads the mesh and bridge DNS rules in one nft transaction. Until it commits,
 // the rules in force are the old ones, and what they let the proxy reach stays
 // ready: a load never reads as the paths closing (N17). Once it's loaded, the
 // proxy is told to look at its fleet lists again.
-func (m *Manager) loadFirewall(ctx context.Context, script string, sockets ingressSockets) error {
-	if err := m.runNft(ctx, script, false); err != nil {
+func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets ingressSockets) error {
+	if err := m.runNft(ctx, script+dns, false); err != nil {
 		return err
 	}
 	m.loaded.Store(&sockets)
 	if m.IngressLoaded != nil {
 		m.IngressLoaded()
 	}
-	sum, err := m.firewallState(ctx)
-	if err == nil {
-		m.lastFirewall, m.firewallHash = script, sum
-	}
-	return err
+	m.lastFirewall = script
+	// A failed read doesn't undo the load. Repair will check the rules again.
+	m.firewallHash, _ = m.firewallState(ctx)
+	return nil
 }
 
 func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
@@ -60,10 +59,10 @@ func (m *Manager) stop(ctx context.Context, previousBlock string) error {
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
 	err := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false)
-	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule()) {
+	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule(), interfaceForwardRule(fleet.TransitInterface)) {
 		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
 	}
-	for _, rule := range meshGuardRules() {
+	for _, rule := range append(meshGuardRules(), interfaceGuardRules(fleet.TransitInterface)...) {
 		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
 	}
 	return err
@@ -76,12 +75,22 @@ func (m *Manager) Maintain(ctx context.Context) {
 	}
 	tick := time.NewTicker(repairInterval)
 	defer tick.Stop()
+	probe := time.NewTicker(15 * time.Second)
+	defer probe.Stop()
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		_ = m.dns.listeners(ctx, nil)
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 			m.repair(ctx)
+		case <-probe.C:
+			m.probeDNS()
+			m.probeDNSBridges(ctx)
 		}
 	}
 }
@@ -89,22 +98,30 @@ func (m *Manager) Maintain(ctx context.Context) {
 func (m *Manager) repair(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.maintainDNS(ctx)
 	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
 		return
 	}
 	if m.running {
 		_, linkErr := ownedLink()
+		if m.desired.GetTransit() != nil {
+			_, transitErr := ownedMeshLink(fleet.TransitInterface, fleet.TransitAlias)
+			linkErr = errors.Join(linkErr, transitErr)
+		}
 		if sum, err := m.firewallState(ctx); err == nil && linkErr == nil && sum == m.firewallHash && m.guardPresent(ctx) {
 			if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err == nil {
-				// A proxy made again is in another cgroup, or one with another ID,
-				// which the rules name.
-				if len(m.desired.GetIngress()) > 0 {
-					_ = m.updateFirewall(ctx)
+				if m.desired.GetTransit() == nil || m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), true) == nil {
+					// A proxy made again is in another cgroup, or one with another ID,
+					// which the rules name.
+					if len(m.desired.GetIngress()) > 0 {
+						_ = m.updateFirewall(ctx)
+					}
+					return
 				}
-				return
 			}
 		}
 		m.running, m.applied = false, nil
+		m.dns.install(nil)
 	}
 	// Take the interface down before rebuilding either layer of policy.
 	m.lastFirewall = ""
@@ -120,6 +137,8 @@ func (m *Manager) repair(ctx context.Context) {
 	}
 	m.resetRetry()
 	m.running, m.applied, m.probeProblem = true, fleet.PolicyDigest(m.desired), ""
+	_ = m.refreshDNS(ctx)
+	m.dns.install(m.desired.GetDnsRecords())
 	m.signalChange()
 }
 

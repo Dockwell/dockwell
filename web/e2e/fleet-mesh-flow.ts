@@ -38,6 +38,7 @@ export const flow: Flow = {
       number(4, 1024),
       number(5, 2048),
       bytes(6, "a mesh route is missing. Check for an overlapping route and reconnect the agent"),
+      bytes(570, "relay-stand"),
     ]);
     const server = Buffer.concat([
       bytes(1, "srv_stand_primary"),
@@ -57,6 +58,7 @@ export const flow: Flow = {
       await mesh.getByText("stand-in server", { exact: true }).click({ timeout: 20_000 });
       await mesh.getByText("Running", { exact: true }).waitFor();
       await mesh.getByText("stand-by", { exact: true }).waitFor();
+      await mesh.getByText("via relay-stand", { exact: true }).waitFor();
       await mesh.getByText(/received.*sent/).waitFor();
       await mesh.getByText(/mesh route is missing/).waitFor();
       await mesh.getByRole("button", { name: "Configure mesh" }).click();

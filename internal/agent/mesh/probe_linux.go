@@ -75,3 +75,46 @@ func probePeers(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
 		delete(results, ip)
 	}
 }
+
+// probeDNS follows data-plane reachability even when there is no control stream.
+func (m *Manager) probeDNS() {
+	m.mu.Lock()
+	if !m.running || m.dns.records.Load() == nil {
+		m.mu.Unlock()
+		return
+	}
+	desired := m.desired
+	rows, err := readKernel(desired)
+	m.mu.Unlock()
+	if err == nil {
+		probePeers(desired, rows)
+		m.rememberPeerProbes(desired, rows)
+	}
+}
+
+func (m *Manager) rememberPeerProbes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.desired != desired || !m.running || m.dns.records.Load() == nil {
+		return
+	}
+	if m.dnsFailures == nil {
+		m.dnsFailures = map[string]uint8{}
+	}
+	down := map[string]bool{}
+	for _, row := range rows {
+		id := row.GetServerId()
+		switch {
+		case row.GetProblem() != "":
+			m.dnsFailures[id] = 2
+		case row.GetProbePassed():
+			delete(m.dnsFailures, id)
+		case m.dnsFailures[id] < 2:
+			m.dnsFailures[id]++
+		}
+		if m.dnsFailures[id] >= 2 {
+			down[id] = true
+		}
+	}
+	m.dns.reach.Store(&down)
+}

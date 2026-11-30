@@ -17,6 +17,8 @@ import (
 const table = "inet dockwell_mesh"
 
 type network struct {
+	name   string
+	id     string
 	scope  string
 	bridge string
 	subnet netip.Prefix
@@ -46,7 +48,9 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	var b strings.Builder
 	fmt.Fprintf(&b, "table %s {}\ndelete table %s\ntable %s {\n", table, table, table)
 	w := strconv.Quote(fleet.Interface)
+	transit := desired.GetTransit()
 	fmt.Fprintln(&b, "chain input { type filter hook input priority -160; policy accept;")
+	writeTransitRules(&b, transit, "input")
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\n", w, ^uint32(nftables.MeshIngressMark))
 	localAddress, _ := netip.ParsePrefix(desired.GetAddress())
 	// Only scoped ICMP echo probes may reach the mesh's host addresses.
@@ -64,6 +68,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	}
 	fmt.Fprintf(&b, "iifname %s drop\n", w)
 	if reserved {
+		writeTransitRules(&b, transit, "outer")
 		fmt.Fprintf(&b, "udp dport %d meta mark set meta mark & %#x\n", fleet.Port, ^uint32(nftables.MeshIngressMark))
 		for _, peer := range desired.GetPeers() {
 			if peer.GetRoaming() {
@@ -84,6 +89,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	}
 	fmt.Fprintln(&b, "}")
 	fmt.Fprintln(&b, "chain output { type filter hook output priority -160; policy accept;")
+	writeTransitRules(&b, transit, "output")
 	fmt.Fprintf(&b, "oifname %s meta mark set meta mark & %#x\n", w, ^uint32(nftables.MeshIngressMark))
 	for _, peer := range desired.GetPeers() {
 		if p, err := netip.ParsePrefix(peer.GetAddress()); err == nil && p.Bits() == 32 && p.Addr().Is4() && localAddress.Bits() == 32 && localAddress.Addr().Is4() {
@@ -100,6 +106,14 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	}
 	fmt.Fprintf(&b, "oifname %s drop\n}\n", w)
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
+	writeTransitRules(&b, transit, "forward")
+	if transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
+		mss := fleet.RelayedMTU - 40
+		for _, direction := range []string{"iifname", "oifname"} {
+			fmt.Fprintf(&b, "%s %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n",
+				direction, w, mss, mss)
+		}
+	}
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n",
 		w, ^uint32(nftables.MeshForwardMark), w, ^uint32(nftables.MeshForwardMark))
 	for _, n := range local {
@@ -209,4 +223,71 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 		*list = slices.CompactFunc(*list, func(a, b ingressPath) bool { return key(a) == key(b) })
 	}
 	return out
+}
+
+// Only the public node transits packets, and only between the /32 addresses
+// attributed by WireGuard to the reviewed outbound-only peers. The inner mesh
+// keys, addresses and firewall rules remain unchanged at those endpoints.
+func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain string) {
+	if transit == nil {
+		return
+	}
+	w := strconv.Quote(fleet.TransitInterface)
+	local, err := netip.ParsePrefix(transit.GetAddress())
+	if err != nil || !local.Addr().Is4() || local.Bits() != 32 {
+		return
+	}
+	var allowed []string
+	for _, raw := range transit.GetForward() {
+		if p, err := netip.ParsePrefix(raw); err == nil && p.Addr().Is4() && p.Bits() == 32 {
+			allowed = append(allowed, p.String())
+		}
+	}
+	if len(allowed) == 0 {
+		return
+	}
+	peers := "{ " + strings.Join(allowed, ", ") + " }"
+	isRelay := slices.ContainsFunc(transit.GetPeers(), func(peer *agentv1.MeshPeer) bool { return peer.GetRoaming() })
+	ingress, forward := uint32(nftables.MeshIngressMark), uint32(nftables.MeshForwardMark)
+	switch chain {
+	case "input":
+		fmt.Fprintf(b, "iifname %s meta mark set meta mark & %#x\n", w, ^ingress)
+		if !isRelay {
+			fmt.Fprintf(b, "iifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+				w, peers, local, fleet.Port, fleet.Port, ingress)
+		}
+		fmt.Fprintf(b, "iifname %s drop\n", w)
+	case "outer":
+		fmt.Fprintf(b, "udp dport %d meta mark set meta mark & %#x\n", fleet.TransitPort, ^ingress)
+		if isRelay {
+			fmt.Fprintf(b, "udp dport %d meta mark set meta mark | %#x accept\n", fleet.TransitPort, ingress)
+		} else {
+			for _, peer := range transit.GetPeers() {
+				a, err := netip.ParseAddr(peer.GetOuterAddress())
+				if err != nil || a.Zone() != "" {
+					continue
+				}
+				family := "ip"
+				if a.Is6() {
+					family = "ip6"
+				}
+				fmt.Fprintf(b, "%s saddr %s udp dport %d meta mark set meta mark | %#x accept\n", family, a, fleet.TransitPort, ingress)
+			}
+			fmt.Fprintf(b, "udp dport %d drop\n", fleet.TransitPort)
+		}
+	case "output":
+		fmt.Fprintf(b, "oifname %s meta mark set meta mark & %#x\n", w, ^ingress)
+		if !isRelay {
+			fmt.Fprintf(b, "oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+				w, local, peers, fleet.Port, fleet.Port, ingress)
+		}
+		fmt.Fprintf(b, "oifname %s drop\n", w)
+	case "forward":
+		fmt.Fprintf(b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n", w, ^forward, w, ^forward)
+		if isRelay {
+			fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+				w, w, peers, peers, fleet.Port, fleet.Port, forward)
+		}
+		fmt.Fprintf(b, "iifname %s drop\noifname %s drop\n", w, w)
+	}
 }

@@ -235,16 +235,27 @@ func ForbiddenAtDial(addr netip.Addr, o Options) string {
 	return refuses(addr, o, true)
 }
 
-// refuses says why options refuse an address, or "". dial says it's about to be
-// dialed, which alone refuses the private network: what a plan checks doesn't
-// depend on whether this process's mesh runs (N27).
-func refuses(addr netip.Addr, o Options, dial bool) string {
+// RefusesMeshAtDial checks only the fleet's remote ranges. The bridge DNS
+// forwarder also uses configured local, link-local and loopback resolvers.
+func RefusesMeshAtDial(addr netip.Addr) bool {
+	return onMesh(dialAddress(addr))
+}
+
+func dialAddress(addr netip.Addr) netip.Addr {
 	addr = addr.Unmap().WithZone("")
 	// A NAT64 address is what it carries, which its gateway reaches.
 	if nat64.Contains(addr) {
 		b := addr.As16()
-		addr = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 	}
+	return addr
+}
+
+// refuses says why options refuse an address, or "". dial says it's about to be
+// dialed, which alone refuses the private network: what a plan checks doesn't
+// depend on whether this process's mesh runs (N27).
+func refuses(addr netip.Addr, o Options, dial bool) string {
+	addr = dialAddress(addr)
 	if why, ok := metadata[addr]; ok {
 		return why
 	}

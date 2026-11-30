@@ -173,6 +173,10 @@
   gap: var(--space-3) var(--space-4);
 }
 
+.app-env-mesh-name {
+  overflow-wrap: anywhere;
+}
+
 .app-env-counts {
   font-size: 13px;
   color: var(--ink-muted);

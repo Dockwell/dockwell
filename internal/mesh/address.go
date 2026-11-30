@@ -83,3 +83,24 @@ func NetworkPrefix(s string, block netip.Prefix) (netip.Prefix, bool) {
 	p, err := netip.ParsePrefix(s)
 	return p, err == nil && p == p.Masked() && p.Bits() == NetworkBits && p.Addr().Is4() && block.Contains(p.Addr())
 }
+
+// TransitAddress uses an unassigned block of the reviewed container pool.
+func TransitAddress(pool netip.Prefix, slot uint32) netip.Prefix {
+	return netip.PrefixFrom(add(pool.Addr(), MaxServers<<(32-BlockBits)|slot), 32)
+}
+
+// DNSAddress reserves resolver destinations in the block after relay transit.
+// Slot zero goes to Dockwell. Slots one and two reach host loopback resolvers.
+func DNSAddress(bridge netip.Prefix, slot uint32) netip.Addr {
+	pool := netip.PrefixFrom(bridge.Addr(), 12).Masked()
+	return add(pool.Addr(), (MaxServers+1)<<(32-BlockBits)+slot+1)
+}
+
+// Transit interface, transport port and tunnel MTUs.
+const (
+	TransitInterface = "dockwell-relay"
+	TransitAlias     = "dockwell/fleet-mesh-transit"
+	TransitPort      = 51821
+	TransitMTU       = 1400
+	RelayedMTU       = TransitMTU - 64
+)
