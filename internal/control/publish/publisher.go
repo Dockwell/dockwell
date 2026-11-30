@@ -477,6 +477,15 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 		return nil, nil, fmt.Errorf("%s is past Cloudflare's free certificate, which covers one level below %s. Pick a name one level down, such as %s", name, t.zone.Name,
 			strings.ReplaceAll(strings.TrimSuffix(name, "."+t.zone.Name), ".", "-")+"."+t.zone.Name)
 	}
+	if r.After.GetFleet() != nil {
+		switch way {
+		case resourcev1.RouteWay_ROUTE_WAY_PROXY, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS:
+			return p.planFleetWrites(ctx, r, pub, t, written, name, way)
+		case resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL, resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL:
+			return nil, nil, fmt.Errorf("%s is served from every server, and a tunnel reaches one of them. Publish it through Cloudflare's proxy or the servers' own HTTPS, or serve it from one server", name)
+		case resourcev1.RouteWay_ROUTE_WAY_FRONT, resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED:
+		}
+	}
 	facts, err := p.Server(ctx, r.Server)
 	if err != nil {
 		return nil, nil, err
@@ -579,6 +588,115 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			base.Record.ID = conflict.ID
 			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict)}))
 		}
+	}
+	return steps, keep, nil
+}
+
+// FleetTTL is the TTL of a fleet route's records, so a client finds a server that
+// left within a minute (ADR 0120). A proxied record's is Cloudflare's own.
+const FleetTTL = 60
+
+// planFleetWrites plans a fleet route's records: an A or AAAA record of each
+// server it runs on, at its public address, with a 60 s TTL (ADR 0120). What's
+// there of Dockwell's already stays, a record of a server taken out while it's
+// unhealthy is fleet ingress's to put back, and one of a server the route leaves
+// comes off as planRoute takes off what isn't kept.
+func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute, pub *resourcev1.RoutePublish, t *target, written []store.CloudflareRecord, name string, way resourcev1.RouteWay) ([]resource.Step, map[string]bool, error) {
+	comment := p.Comment(r.ID)
+	servers := slices.Clone(r.Servers)
+	if len(servers) == 0 && r.Server != "" {
+		servers = []string{r.Server}
+	}
+	var want []dnsproviders.Record
+	ofServer := map[string]string{} // a record's server, by its content
+	nameOf := map[string]string{}   // a server's name, by its ID
+	for _, server := range servers {
+		facts, err := p.Server(ctx, server)
+		if err != nil {
+			return nil, nil, err
+		}
+		recs, err := desired(name, "", way, facts, comment)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s has no public address, so no record of %s can point at it. Leave it out of the servers that serve %s", facts.Name, name, name)
+		}
+		for _, d := range recs {
+			if !d.Proxied {
+				d.TTL = FleetTTL
+			}
+			if !slices.ContainsFunc(want, func(x dnsproviders.Record) bool { return x.Type == d.Type && x.Content == d.Content }) {
+				want = append(want, d)
+				ofServer[d.Content], nameOf[server] = server, facts.Name
+			}
+		}
+	}
+	there, err := t.cf.RecordsAt(ctx, t.zone, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("can't read what Cloudflare holds at %s: %w", name, err)
+	}
+	ours := func(id string) *store.CloudflareRecord {
+		i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool { return w.ID == id })
+		if i < 0 {
+			return nil
+		}
+		return &written[i]
+	}
+	consented := func(id string) bool {
+		return slices.ContainsFunc(pub.GetTakesOver(), func(t *resourcev1.TakeOver) bool { return t.GetRecordId() == id })
+	}
+	keep := map[string]bool{}
+	var steps []resource.Step
+	// Someone else's address record at the name, or a CNAME, stands in the way of
+	// every record, unless an admin agreed to replace it, which the first write does.
+	var blocking []dnsproviders.Record
+	for _, x := range there {
+		if addressLike(x.Type) && ours(x.ID) == nil && x.Comment != comment {
+			blocking = append(blocking, x)
+		}
+	}
+	for _, d := range want {
+		server := ofServer[d.Content]
+		base := resource.ProviderStep{
+			Provider: t.provider, Target: t.zone.Name, Name: name, To: p.writesWords(ctx, t, d), ZoneID: t.zone.ID,
+			Record: &resource.ProviderRecord{Type: d.Type, Name: d.Name, Content: d.Content, Proxied: d.Proxied, TTL: d.TTL, Comment: d.Comment, Server: server},
+		}
+		if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
+			return (ours(x.ID) != nil || x.Comment == comment) && x.Type == d.Type && x.Content == d.Content && x.Proxied == d.Proxied
+		}); i >= 0 {
+			x := there[i]
+			keep[x.ID] = true
+			if x.TTL != d.TTL && !d.Proxied {
+				// Ours, at the TTL of a route on one server: made the fleet's.
+				base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)
+				base.Record.ID = x.ID
+				steps = append(steps, step(r, resource.ActionUpdate, base))
+			}
+			continue
+		}
+		if i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
+			return w.State == store.CloudflareWithdrawn && w.Type == d.Type && w.Content == d.Content && w.Proxied == d.Proxied
+		}); i >= 0 {
+			keep[written[i].ID] = true
+			continue
+		}
+		if len(blocking) > 0 {
+			x := blocking[0]
+			if !consented(x.ID) {
+				return nil, nil, fmt.Errorf("%s is taken at Cloudflare by a record Dockwell didn't make. An admin can replace it, or pick another name", name)
+			}
+			blocking = blocking[1:]
+			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)+", made in Cloudflare"
+			base.Record.ID = x.ID
+			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x)}))
+			continue
+		}
+		// A server's record is written once it serves the domain, with its
+		// certificate, which the record keeper checks (ADR 0120).
+		base.Action = resource.ProviderCreateRecord
+		base.To += ", once " + cmp.Or(nameOf[server], server) + " serves " + name
+		steps = append(steps, step(r, resource.ActionCreate, base))
+	}
+	if len(blocking) > 0 {
+		return nil, nil, fmt.Errorf("%s has a record at Cloudflare Dockwell didn't make, %s, beside the servers' own. An admin can take it over, or remove it in Cloudflare", name, recordWords(blocking[0]))
 	}
 	return steps, keep, nil
 }

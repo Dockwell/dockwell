@@ -480,3 +480,29 @@ func startPebble(t *testing.T, bins string) *pebble {
 	}
 	return p
 }
+
+// A fleet route's domain gets one certificate, ordered once and given to every
+// server that serves it, not one of each server's own (ADR 0120).
+func TestAFleetDomainGetsOneCertificateForEveryServer(t *testing.T) {
+	m := newManager(t)
+	providers := map[string]*resourcev1.DnsProvider{"cloudflare": {Zones: []string{"example.com"}, Projects: []string{"prj_shop"}}}
+	out := map[Holder]*want{}
+	for _, server := range []string{"srv_1", "srv_2", "srv_3"} {
+		m.placeFleet(out, nil, providers, "app.example.com", "prj_shop", server, nil, "")
+	}
+	h := certificate.FleetHolder("app.example.com")
+	w := out[h]
+	if len(out) != 1 || w == nil || !slices.Equal(w.Names, []string{"app.example.com"}) || !slices.Equal(w.Servers, []string{"srv_1", "srv_2", "srv_3"}) {
+		t.Fatalf("a fleet domain's certificates are %+v", out)
+	}
+	for _, s := range w.Servers {
+		if !slices.Equal(w.Serves[s], []string{"app.example.com"}) {
+			t.Errorf("%s serves %v with it", s, w.Serves[s])
+		}
+	}
+	out = map[Holder]*want{}
+	m.placeFleet(out, nil, providers, "blog.example.com", "prj_blog", "srv_1", nil, "")
+	if len(out) != 0 {
+		t.Errorf("a provider proved a fleet domain for a project it doesn't name: %+v", out)
+	}
+}

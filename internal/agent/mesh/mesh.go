@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -27,6 +28,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/netguard"
 	networkkind "github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/seal"
 )
@@ -44,7 +46,20 @@ type Manager struct {
 	Docker *docker.Client
 
 	// Fake only runs in the end-to-end fixture. It never changes host networking.
-	Fake         bool
+	Fake bool
+	// IngressCgroup says the ingress proxy's cgroup v2 path, which alone of this
+	// server's processes may send on a fleet ingress path, beside the agent's own
+	// (ADR 0120). Nil, or empty, opens the paths to neither.
+	IngressCgroup func(ctx context.Context) string
+	// AgentCgroup is the cgroup v2 path the agent's probes are sent from, as /proc
+	// says it. Empty reads the agent's own; a test sets another process's.
+	AgentCgroup string
+	// IngressLoaded hears that mesh rules loaded, so the proxy lists again what they
+	// let it reach. It mustn't block.
+	IngressLoaded func()
+	// loaded are the cgroups the rules that are loaded resolved, nil while none are.
+	loaded       atomic.Pointer[ingressSockets]
+	lastLocal    []network
 	mu           sync.Mutex
 	desired      *agentv1.MeshDesired
 	key          wgtypes.Key
@@ -250,7 +265,7 @@ func (m *Manager) checkCapabilities(ctx context.Context) string {
 	if raw, err := os.ReadFile("/proc/sys/net/ipv4/ip_forward"); err != nil || strings.TrimSpace(string(raw)) != "1" {
 		return "IPv4 forwarding is off, so Docker bridges can't route. Check for a sysctl override of net.ipv4.ip_forward"
 	}
-	if err := m.runNft(ctx, firewall(nil, nil, false), true); err != nil {
+	if err := m.runNft(ctx, firewall(nil, nil, false, ingressSockets{}), true); err != nil {
 		return "the agent can't load the mesh firewall. Install nftables and give the agent network administration access"
 	}
 	if err := m.checkChain(ctx, iptables, "filter", "DOCKER-USER"); err != nil {
@@ -288,6 +303,7 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 		m.resetRetry()
 	}
 	m.desired = desired
+	refuseMesh(desired)
 	m.probed = true
 	m.running = false
 	m.applied = nil
@@ -342,7 +358,7 @@ func (m *Manager) start(ctx context.Context) error {
 			return fmt.Errorf("can't install the mesh's iptables-legacy guard: %w", err)
 		}
 	}
-	if err := m.updateFirewall(ctx, true); err != nil {
+	if err := m.updateFirewall(ctx); err != nil {
 		return err
 	}
 	if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err != nil {
@@ -374,16 +390,54 @@ func (m *Manager) runNft(ctx context.Context, script string, check bool) error {
 	return nil
 }
 
-func (m *Manager) updateFirewall(ctx context.Context, reservePort bool) error {
+func (m *Manager) updateFirewall(ctx context.Context) error {
 	local, err := m.localNetworks(ctx)
 	if err != nil {
 		return err
 	}
-	script := firewall(m.desired, local, reservePort)
-	if script == m.lastFirewall {
+	return m.applyFirewall(ctx, local, false)
+}
+
+// applyFirewall loads the rules for the bridges here and the cgroups that may send
+// on the ingress paths now. nft resolves each cgroup to its ID as it loads, so a
+// cgroup made again under the same path, as when Docker restarts the proxy, needs
+// the rules loaded again though their text is the same. A cgroup that's gone by
+// the time nft looks fails the whole load; the rules then load without the paths
+// out, rather than take the mesh down, and the next repair tries again.
+func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool) error {
+	m.lastLocal = local
+	sockets := m.ingressSockets(ctx)
+	script := firewall(m.desired, local, true, sockets)
+	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && loaded != nil && *loaded == sockets {
 		return nil
 	}
-	return m.loadFirewall(ctx, script)
+	err := m.loadFirewall(ctx, script, sockets)
+	if err == nil || len(sockets.matches()) == 0 {
+		return err
+	}
+	if retry := m.loadFirewall(ctx, firewall(m.desired, local, true, ingressSockets{}), ingressSockets{}); retry != nil {
+		return errors.Join(err, retry)
+	}
+	return nil
+}
+
+// IngressReady says this server's ingress proxy can reach a replica on another
+// server now, given the replica's path is open: the rules loaded name the proxy's
+// cgroup and the agent's, and the proxy's is still the one they resolved. While it
+// isn't, the proxy lists no remote replicas (ADR 0120), since a probe the agent
+// passes wouldn't mean the proxy could dial.
+func (m *Manager) IngressReady() bool {
+	if m == nil {
+		return false
+	}
+	if m.Fake {
+		return true
+	}
+	loaded := m.loaded.Load()
+	if loaded == nil || !loaded.proxy.known() || !loaded.agent.known() {
+		return false
+	}
+	return loaded.proxy.current() && loaded.agent.current()
 }
 
 // Reload restores the mesh rules alongside Dockwell's regular firewall.
@@ -393,10 +447,11 @@ func (m *Manager) Reload(ctx context.Context) error {
 	if m.Fake || m.lastFirewall == "" {
 		return nil
 	}
-	if err := m.loadFirewall(ctx, m.lastFirewall); err != nil {
+	if err := m.applyFirewall(ctx, m.lastLocal, true); err != nil {
 		_ = removeLink()
 		m.running = false
 		m.applied = nil
+		m.loaded.Store(nil)
 		return err
 	}
 	return nil
@@ -541,7 +596,7 @@ func (m *Manager) NetworkCreated(ctx context.Context, req *docker.NetworkCreate)
 	if !m.running || m.Fake {
 		return nil
 	}
-	err := m.updateFirewall(ctx, true)
+	err := m.updateFirewall(ctx)
 	m.signalChange()
 	return err
 }
@@ -599,4 +654,56 @@ func (m *Manager) ContainerAddress(ctx context.Context, scope string, c *docker.
 		}
 	}
 	return "", errors.New("this container has no address on its environment's private network. Redeploy it on a managed mesh bridge and review a new replica plan")
+}
+
+// Block is this server's block of the private network while the mesh runs, the
+// zero prefix otherwise: a container's address inside it is what other servers'
+// ingress reach it at (ADR 0120).
+func (m *Manager) Block() netip.Prefix {
+	if m == nil {
+		return netip.Prefix{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running && !m.Fake {
+		return netip.Prefix{}
+	}
+	p, err := netip.ParsePrefix(m.desired.GetContainerBlock())
+	if err != nil {
+		return netip.Prefix{}
+	}
+	return p
+}
+
+// refuseMesh has every request a person names refuse the private network's ranges
+// as it's dialed, while this server is on it, but this server's own container
+// block: its paths admit the agent's cgroup, which is this process's, so nothing
+// but the fleet's own probes and proxy may go to another server's (ADR 0120, N22,
+// N27).
+func refuseMesh(desired *agentv1.MeshDesired) {
+	if desired.GetListenPort() == 0 {
+		netguard.RefuseMesh(netip.Prefix{})
+		return
+	}
+	overlay, pool, err := fleet.Ranges(desired.GetOverlayRange(), desired.GetContainerPool())
+	if err != nil {
+		overlay, pool, _ = fleet.Ranges(fleet.DefaultOverlay, fleet.DefaultPool)
+	}
+	own, _ := netip.ParsePrefix(desired.GetContainerBlock())
+	netguard.RefuseMesh(own, overlay, pool)
+}
+
+// ingressSockets are what may send on this server's fleet ingress paths now.
+func (m *Manager) ingressSockets(ctx context.Context) ingressSockets {
+	mount := cgroupMount(mountInfo)
+	var s ingressSockets
+	if m.IngressCgroup != nil {
+		s.proxy = resolveCgroup(nftCgroupRoot, mount, m.IngressCgroup(ctx))
+	}
+	agent := m.AgentCgroup
+	if agent == "" {
+		agent = cgroupOfSelf("/proc")
+	}
+	s.agent = resolveCgroup(nftCgroupRoot, mount, agent)
+	return s
 }

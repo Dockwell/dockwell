@@ -6,7 +6,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
+	"strings"
 	"testing"
+
+	"github.com/dockwell/dockwell/internal/netguard"
 )
 
 // A registry on the server's loopback, which a build's steps share, is one a step
@@ -71,5 +75,21 @@ func TestANameThatResolvesToTheLoopback(t *testing.T) {
 		if got := ResolvesToLoopback(t.Context(), host); got != want {
 			t.Errorf("ResolvesToLoopback(%q) = %v", host, got)
 		}
+	}
+}
+
+// N22: an image reference naming an address on the fleet's private network, as a
+// replica of another project's on another server, is refused before any
+// connection: the agent's process may send on the fleet's paths.
+func TestARegistryOnThePrivateNetworkIsRefused(t *testing.T) {
+	netguard.RefuseMesh(netip.MustParsePrefix("10.112.0.0/20"), netip.MustParsePrefix("10.111.255.0/24"), netip.MustParsePrefix("10.112.0.0/12"))
+	t.Cleanup(func() { netguard.RefuseMesh(netip.Prefix{}) })
+	ref, err := Parse("10.112.16.5:8080/x/y:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = New(Options{}).Head(t.Context(), ref)
+	if err == nil || !strings.Contains(err.Error(), "fleet's private network") {
+		t.Fatalf("a registry on the private network read %v, not refused", err)
 	}
 }

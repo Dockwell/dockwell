@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,11 @@ type wireCase struct {
 	Socket       string
 	Action       string
 	FirewallHash [32]byte
+	// IngressCgroup is the ingress proxy's cgroup and AgentCgroup the agent's, each
+	// as /proc says it, and Target what dial-as-agent dials (ADR 0120).
+	IngressCgroup string
+	AgentCgroup   string
+	Target        string
 }
 
 // TestMeshNamespaceHelper runs the agent's real kernel path in the selected
@@ -49,7 +55,53 @@ func TestMeshNamespaceHelper(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{Dir: c.Dir, Docker: docker.New(c.Socket), Tools: &hosttool.Runner{}}
+	m := &Manager{Dir: c.Dir, Docker: docker.New(c.Socket), Tools: &hosttool.Runner{}, AgentCgroup: c.AgentCgroup}
+	if c.IngressCgroup != "" {
+		m.IngressCgroup = func(context.Context) string { return c.IngressCgroup }
+	}
+	if c.Action == "dial-as-agent" {
+		// The agent's own probe, from the agent's cgroup, with nothing set on it.
+		if err := os.WriteFile(filepath.Join(nftCgroupRoot, c.AgentCgroup, "cgroup.procs"), []byte("0"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(t.Context(), "tcp", c.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+		return
+	}
+	if c.Action == "recreate-proxy" {
+		// N9: the proxy's cgroup is made again under its name, as when Docker
+		// restarts its container. The rules named the old one's ID: the paths aren't
+		// ready until the check the five-second repair makes loads them again.
+		if err := m.Apply(t.Context(), c.Desired); err != nil {
+			t.Fatal(err)
+		}
+		if !m.IngressReady() {
+			t.Fatal("with both cgroups named, the paths read as not ready")
+		}
+		dir := filepath.Join(nftCgroupRoot, c.IngressCgroup)
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if m.IngressReady() {
+			t.Fatal("with the proxy's cgroup made again, the paths still read as ready")
+		}
+		m.mu.Lock()
+		err := m.updateFirewall(t.Context())
+		m.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !m.IngressReady() {
+			t.Fatal("the rules didn't load again for the proxy's new cgroup")
+		}
+		return
+	}
 	if c.Action == "repair" || c.Action == "repair-paused" {
 		m.desired, m.running, m.firewallHash = c.Desired, true, c.FirewallHash
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

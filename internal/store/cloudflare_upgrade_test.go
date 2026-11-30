@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -32,16 +33,14 @@ func TestUpgradeFrom46KeepsRecordsAndTakesTwoCopiesAtOneName(t *testing.T) {
 		written := row("rec-1", "CNAME", "tunnel.cfargotunnel.com")
 		kept := row("pending:rec-hand-a", store.CloudflarePendingType, "203.0.113.9")
 		kept.Replaced = `{"id":"rec-hand-a","type":"A","name":"vpn.example.com","content":"203.0.113.9"}`
-		if err := old.Update(ctx, func(tx *store.Tx) error {
-			if err := tx.PutCloudflareRecord(ctx, written); err != nil {
-				return err
-			}
-			return tx.PutCloudflareRecord(ctx, kept)
-		}); err != nil {
-			t.Fatal(err)
-		}
 		if err := old.Close(); err != nil {
 			t.Fatal(err)
+		}
+		// Written as 0046 had them, with its columns alone.
+		for _, r := range []store.CloudflareRecord{written, kept} {
+			storetest.Exec(t, location, fmt.Sprintf(`INSERT INTO cloudflare_records (id, provider, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, replaced, state, created_at)
+				VALUES ('%s', '%s', '%s', '%s', '%s', '%s', '%s', 0, %d, '%s', '%s', '%s', '%s', 'published', %d)`,
+				r.ID, r.Provider, r.ZoneID, r.Zone, r.Name, r.Type, r.Content, r.TTL, r.Comment, r.RouteID, r.ChangeID, r.Replaced, at.UnixMilli()))
 		}
 		db, err := store.Open(ctx, location)
 		if err != nil {

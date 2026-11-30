@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestMeshFirewallChecksTheBridgeAndBothSubnets(t *testing.T) {
 		Links: []*agentv1.MeshLink{{LocalSubnet: "10.112.0.0/26", LocalScope: env[0], RemoteSubnet: "10.112.16.64/26", RemoteScope: env[1]}},
 	}
 	conf := &agentv1.MeshDesired{Peers: []*agentv1.MeshPeer{peer}}
-	got := firewall(conf, local, true)
+	got := firewall(conf, local, true, ingressSockets{})
 	for _, rule := range []string{
 		`hook forward priority -160;`,
 		`hook postrouting priority 90;`,
@@ -184,7 +185,7 @@ func TestMeshFirewallChecksTheBridgeAndBothSubnets(t *testing.T) {
 		}
 	}
 	peer.Links = nil
-	if got := firewall(conf, local, true); strings.Contains(got, "10.112.16.64/26") {
+	if got := firewall(conf, local, true, ingressSockets{}); strings.Contains(got, "10.112.16.64/26") {
 		t.Fatal("the removed explicit link survived")
 	}
 }
@@ -249,5 +250,153 @@ func TestMeshCheckpointFailureDropsThePolicyThatRepairCouldRestore(t *testing.T)
 	m.repair(t.Context())
 	if m.running || m.desired.GetListenPort() != 0 || len(m.applied) != 0 {
 		t.Fatal("repair kept the policy whose replacement could not be saved")
+	}
+}
+
+// Fleet ingress (ADR 0120): one server's ingress reaches one replica's port on
+// another over the tunnel, at both ends, and nothing else opens: not another port,
+// not another address, not a peer's path to a replica that isn't here, and not a
+// path from an address that isn't a peer's.
+func TestMeshFirewallOpensOnlyIngressPathsToReplicas(t *testing.T) {
+	local := []network{{scope: "env_a", bridge: "br-app", subnet: netip.MustParsePrefix("10.112.0.0/26")}}
+	peer := &agentv1.MeshPeer{Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20", OuterAddress: "192.0.2.10"}
+	conf := &agentv1.MeshDesired{
+		Address: "10.111.255.1/32", ContainerBlock: "10.112.0.0/20", Peers: []*agentv1.MeshPeer{peer},
+		Ingress: []*agentv1.MeshIngress{
+			// The peer's ingress to a replica here.
+			{From: "10.111.255.2", To: "10.112.0.5", Port: 8080},
+			// This server's ingress to a replica on the peer.
+			{From: "10.111.255.1", To: "10.112.16.7", Port: 3000},
+			// Not this server's to open: a replica that isn't on one of its bridges,
+			// from an address that isn't a peer's, and this server to a replica of its own.
+			{From: "10.111.255.2", To: "10.112.0.200", Port: 8080},
+			{From: "10.111.255.9", To: "10.112.0.5", Port: 8080},
+			{From: "10.111.255.1", To: "10.112.0.5", Port: 8080},
+			{From: "10.111.255.2", To: "not-an-address", Port: 8080},
+		},
+	}
+	sockets := ingressSockets{
+		proxy: cgroupRef{path: "system.slice/docker-abc.scope", level: 2, inode: 7},
+		agent: cgroupRef{path: "system.slice/dockwell.service", level: 2, inode: 9},
+	}
+	got := firewall(conf, local, true, sockets)
+	for _, rule := range []string{
+		`iifname "dockwell-mesh" oifname "br-app" ip saddr 10.111.255.2 ip daddr 10.112.0.5 tcp dport 8080 meta mark set meta mark | 0x200 accept`,
+		`iifname "br-app" oifname "dockwell-mesh" ip saddr 10.112.0.5 tcp sport 8080 ip daddr 10.111.255.2 ct state established meta mark set meta mark | 0x200 accept`,
+		// The ingress proxy and the agent's probes, each by its cgroup (M4, N8).
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/docker-abc.scope" meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/dockwell.service" meta mark set meta mark | 0x100 accept`,
+		`iifname "dockwell-mesh" ip saddr 10.112.16.7 tcp sport 3000 ip daddr 10.111.255.1 ct state established meta mark set meta mark | 0x100 accept`,
+	} {
+		if !strings.Contains(got, rule) {
+			t.Errorf("missing rule %q in\n%s", rule, got)
+		}
+	}
+	for _, denied := range []string{"10.112.0.200", "10.111.255.9", "ip saddr 10.111.255.1 ip daddr 10.112.0.5", "not-an-address"} {
+		if strings.Contains(got, denied) {
+			t.Errorf("opened %q, which isn't this server's to open", denied)
+		}
+	}
+	// Each is ahead of the drop in its chain.
+	for _, chain := range []string{"chain input", "chain output", "chain forward"} {
+		_, body, _ := strings.Cut(got, chain)
+		body, _, _ = strings.Cut(body, "\nchain ")
+		if i, d := strings.Index(body, "tcp "), strings.LastIndex(body, " drop"); i < 0 || d < i {
+			t.Errorf("%s doesn't open its ingress path before it drops:\n%s", chain, body)
+		}
+	}
+	// No rule lets any other process of this server out on the path, nor a socket
+	// by a mark its process set (N8).
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "10.112.16.7") && strings.HasPrefix(line, `oifname`) && !strings.Contains(line, "cgroupv2") {
+			t.Errorf("a rule lets anything on the server use the path: %s", line)
+		}
+		if strings.Contains(line, "0x400") {
+			t.Errorf("a rule lets a socket through by its mark: %s", line)
+		}
+	}
+	// With the proxy not running, the probes alone; with neither known, nothing.
+	alone := firewall(conf, local, true, ingressSockets{agent: sockets.agent})
+	if strings.Contains(alone, "docker-abc") || !strings.Contains(alone, `"system.slice/dockwell.service"`) {
+		t.Errorf("with no proxy, the paths read:\n%s", alone)
+	}
+	if none := firewall(conf, local, true, ingressSockets{}); strings.Contains(none, "ip daddr 10.112.16.7 tcp dport 3000") {
+		t.Errorf("with no cgroup known, a path out opens:\n%s", none)
+	}
+	conf.Ingress = nil
+	if got := firewall(conf, local, true, ingressSockets{}); strings.Contains(got, "tcp ") {
+		t.Errorf("with no ingress path, the tunnel still opens a TCP port:\n%s", got)
+	}
+}
+
+// N9: the cgroups the paths name resolve against the cgroup v2 mount, as nft
+// looks for them, and a cgroup made again under its path is another.
+func TestIngressCgroupsResolveOnTheirMount(t *testing.T) {
+	dir := t.TempDir()
+	info := filepath.Join(dir, "mountinfo")
+	unified := "25 1 0:22 / /sys/fs/cgroup rw,nosuid shared:9 - cgroup2 cgroup2 rw,nsdelegate\n"
+	hybrid := "30 25 0:26 / /sys/fs/cgroup/net_cls rw shared:11 - cgroup net_cls rw,net_cls\n" +
+		"31 25 0:27 / /sys/fs/cgroup/unified rw shared:12 - cgroup2 cgroup2 rw\n"
+	for _, c := range []struct{ table, want string }{{unified, "/sys/fs/cgroup"}, {hybrid, "/sys/fs/cgroup/unified"}, {"", ""}} {
+		if err := os.WriteFile(info, []byte(c.table), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := cgroupMount(info); got != c.want {
+			t.Errorf("cgroupMount = %q, want %q", got, c.want)
+		}
+	}
+
+	root := filepath.Join(dir, "cgroup")
+	scope := filepath.Join(root, "unified", "system.slice", "docker-abc.scope")
+	if err := os.MkdirAll(scope, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// On a hybrid host nft takes the path below unified/, at the cgroup's own level.
+	ref := resolveCgroup(root, filepath.Join(root, "unified"), "/system.slice/docker-abc.scope")
+	if want := `socket cgroupv2 level 2 "unified/system.slice/docker-abc.scope"`; ref.match() != want || !ref.current() {
+		t.Fatalf("resolved %+v (%q), want %s and current", ref, ref.match(), want)
+	}
+	for _, bad := range []struct{ mount, path string }{
+		{filepath.Join(root, "unified"), "/"},
+		{filepath.Join(root, "unified"), "/system.slice/gone.scope"},
+		{filepath.Join(root, "unified"), "/system.slice/../system.slice/docker-abc.scope"},
+		{dir, "/cgroup/unified/system.slice/docker-abc.scope"},
+		{"", "/system.slice/docker-abc.scope"},
+	} {
+		if got := resolveCgroup(root, bad.mount, bad.path); got.known() || got.match() != "" {
+			t.Errorf("resolveCgroup(%q, %q) = %+v, want none", bad.mount, bad.path, got)
+		}
+	}
+	// Made again under the same name, it has another ID: the rules have to load again.
+	if err := os.Remove(scope); err != nil {
+		t.Fatal(err)
+	}
+	spacer := filepath.Join(root, "spacer")
+	if err := os.Mkdir(spacer, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(scope, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	again := resolveCgroup(root, filepath.Join(root, "unified"), "/system.slice/docker-abc.scope")
+	if ref.current() || again == ref || !again.current() {
+		t.Errorf("a cgroup made again reads %+v, the old one current %v", again, ref.current())
+	}
+	if (ingressSockets{proxy: again}) == (ingressSockets{proxy: ref}) {
+		t.Error("the rules wouldn't load again for a cgroup made again")
+	}
+}
+
+func TestOwnCgroupIsTheV2Line(t *testing.T) {
+	proc := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(proc, "self"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	table := "12:net_cls,net_prio:/\n1:name=systemd:/system.slice/dockwell.service\n0::/system.slice/dockwell.service\n"
+	if err := os.WriteFile(filepath.Join(proc, "self", "cgroup"), []byte(table), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := cgroupOfSelf(proc); got != "/system.slice/dockwell.service" {
+		t.Errorf("cgroupOfSelf = %q", got)
 	}
 }

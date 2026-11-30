@@ -1,0 +1,556 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package fleetingress
+
+import (
+	"context"
+	"log/slog"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// The record keeper's timings (ADR 0120). A server that stops serving a domain has
+// its records of that domain out within 30 s: three looks a RecordsEvery apart,
+// then the write. One that serves it again is back after two looks, and not before
+// its hold-down ends, so a server that flaps isn't written in and out every look.
+const (
+	RecordsEvery = 5 * time.Second
+	// badLooks and goodLooks are how many looks in a row it takes.
+	badLooks  = 3
+	goodLooks = 2
+	// holdFirst is how long a record taken out stays out at least; it doubles
+	// while its server goes on flapping, up to holdMost. flapWithin is how soon a
+	// server must fail again after it's back for that to count as flapping.
+	holdFirst  = 2 * time.Minute
+	holdMost   = 30 * time.Minute
+	flapWithin = 10 * time.Minute
+	// retryFirst and retryMost bound how often a domain whose records the provider
+	// refused is tried again.
+	retryFirst = 5 * time.Second
+	retryMost  = 5 * time.Minute
+	// lookers bounds the probes side by side.
+	lookers = 16
+)
+
+// Recorder takes a fleet route's record out at the DNS provider, puts it back, and
+// points it at a server's new address.
+type Recorder interface {
+	Withdraw(ctx context.Context, id string) error
+	PutBack(ctx context.Context, id string) error
+	Readdress(ctx context.Context, id, content string) error
+}
+
+// Records keeps each fleet route's DNS records to the servers that serve its
+// domain: one that fails three looks in a row for the domain has its records of it
+// taken out, and one that passes two in a row, past its hold-down, has them put back
+// or written for the first time. It never takes out a name's last record of a type,
+// as clients asking for that type then find nothing, where a server that's down for
+// some still answers others. With the control plane away the records stay as they
+// are.
+type Records struct {
+	DB       *store.DB
+	Decoder  Decoder
+	Recorder Recorder
+	// Healthy says whether a server serves a domain now on its address of a family,
+	// as a visitor finds it: its certificate, and an answer from each of the
+	// domain's fleet routes, at their paths. known is false where nothing can be
+	// said yet.
+	Healthy func(ctx context.Context, server, domain string, paths []string, family Family) (healthy, known bool)
+	// Addresses are each server's public addresses, which its records hold.
+	Addresses func() map[string][]netip.Addr
+	// IPv6 says whether the control server can reach IPv6. Where it can't, no
+	// server's IPv6 address is looked at, and AAAA records follow the IPv4 looks,
+	// as the control server's own network says nothing of the servers' (N15). Nil
+	// says it can.
+	IPv6 func() bool
+	// Routes reads the fleet routes; nil reads them from DB with Decoder.
+	Routes func(ctx context.Context) ([]Route, error)
+	Logger *slog.Logger
+	Now    func() time.Time
+
+	// mu guards what follows. Nothing outside the record keeper is called while
+	// it's held: no probe, no provider and no store.
+	mu       sync.Mutex
+	noIPv6   bool
+	noRoutes bool
+	wake     chan struct{}
+	looks    map[lookKey]*looks
+	holds    map[lookKey]*hold
+	troubles map[string]*Trouble
+	retry    map[string]retryAt
+}
+
+// Family is an address family: what a server's A records and its AAAA records
+// each follow, as a server's IPv6 can be down while its IPv4 works.
+type Family int
+
+// The families.
+const (
+	IPv4 Family = 4
+	IPv6 Family = 6
+)
+
+// familyOf is the family a record type holds.
+func familyOf(recordType string) Family {
+	if recordType == "AAAA" {
+		return IPv6
+	}
+	return IPv4
+}
+
+// lookKey is a server, as it serves one domain on its address of one family.
+type lookKey struct {
+	server, domain string
+	family         Family
+}
+
+type looks struct {
+	healthy   bool
+	known     bool
+	bad, good int
+}
+
+// hold is how long a server's records of a domain stay out once taken out.
+type hold struct {
+	until, back time.Time
+	last        time.Duration
+}
+
+type retryAt struct {
+	at   time.Time
+	wait time.Duration
+}
+
+// Trouble is a fleet domain whose records the provider wouldn't change, since when,
+// in its own words, for an alert; or none, where Problem is empty.
+type Trouble struct {
+	Domain, Provider, Problem string
+	Since                     time.Time
+}
+
+func (r *Records) logger() *slog.Logger {
+	if r.Logger != nil {
+		return r.Logger
+	}
+	return slog.Default()
+}
+
+func (r *Records) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+// Run looks every RecordsEvery until ctx is done.
+func (r *Records) Run(ctx context.Context) {
+	for {
+		if err := r.Look(ctx); err != nil && ctx.Err() == nil {
+			r.logger().WarnContext(ctx, "can't read the fleet routes to keep their DNS records; it tries again in 5 s", slog.String("error", err.Error()))
+		}
+		wait := RecordsEvery
+		r.mu.Lock()
+		if r.noRoutes {
+			wait = IdleEvery
+		}
+		r.mu.Unlock()
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		case <-r.wakeChan():
+			timer.Stop()
+		}
+	}
+}
+
+// Wake has the record keeper look now, as a change applied, which may have made
+// a fleet route: with none, it looks only every IdleEvery.
+func (r *Records) Wake() {
+	select {
+	case r.wakeChan() <- struct{}{}:
+	default:
+	}
+}
+
+func (r *Records) wakeChan() chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.wake == nil {
+		r.wake = make(chan struct{}, 1)
+	}
+	return r.wake
+}
+
+// Standing says whether a server serves a domain, as the record keeper sees it
+// after its looks in a row: on every family it's known on.
+func (r *Records) Standing(server, domain string) (healthy, known bool) {
+	healthy = true
+	for _, f := range []Family{IPv4, IPv6} {
+		if h, k := r.standingOf(server, domain, f); k {
+			healthy, known = healthy && h, true
+		}
+	}
+	return healthy && known, known
+}
+
+// IPv6Unchecked says the control server can't reach IPv6, as of the last look,
+// so AAAA records follow the IPv4 looks.
+func (r *Records) IPv6Unchecked() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.noIPv6
+}
+
+// standingOf is what a server's records of a domain of one family follow.
+func (r *Records) standingOf(server, domain string, family Family) (healthy, known bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if family == IPv6 && r.noIPv6 {
+		family = IPv4
+	}
+	l := r.looks[lookKey{server, domain, family}]
+	if l == nil {
+		return false, false
+	}
+	return l.healthy, l.known
+}
+
+// Troubles are the fleet domains last looked at, each with what the provider said
+// if it refused to change their records.
+func (r *Records) Troubles() []Trouble {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Trouble, 0, len(r.troubles))
+	for _, t := range r.troubles {
+		out = append(out, *t)
+	}
+	slices.SortFunc(out, func(a, b Trouble) int { return strings.Compare(a.Domain, b.Domain) })
+	return out
+}
+
+// Look looks at each fleet route's servers once, side by side, and takes out, puts
+// back, writes or moves their records as they serve its domain. A domain the
+// provider refuses holds up no other: it's tried again later, and says why.
+func (r *Records) Look(ctx context.Context) error {
+	read := r.Routes
+	if read == nil {
+		read = func(ctx context.Context) ([]Route, error) { return ReadRoutes(ctx, r.DB, r.Decoder) }
+	}
+	routes, err := read(ctx)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.noRoutes = len(routes) == 0
+	r.mu.Unlock()
+	addresses := map[string][]netip.Addr{}
+	if r.Addresses != nil {
+		addresses = r.Addresses()
+	}
+	// Whether the control server reaches IPv6 matters, and is asked and said, only
+	// once a fleet route's server has an IPv6 address, which its AAAA records hold
+	// (N21).
+	has6 := false
+	for i := range routes {
+		for _, srv := range routes[i].Ingress {
+			has6 = has6 || slices.ContainsFunc(addresses[srv], func(a netip.Addr) bool { return a.Unmap().Is6() })
+		}
+	}
+	reach6 := !has6 || r.IPv6 == nil || r.IPv6()
+	r.mu.Lock()
+	if has6 && r.noIPv6 == reach6 {
+		if reach6 {
+			r.logger().InfoContext(ctx, "the control server reaches IPv6 again, so each server's AAAA records follow a look at its IPv6 address")
+		} else {
+			r.logger().WarnContext(ctx, "the control server can't reach IPv6, so it looks at no server's IPv6 address, and AAAA records follow the IPv4 looks")
+		}
+	}
+	if has6 {
+		r.noIPv6 = !reach6
+	}
+	r.mu.Unlock()
+	// Each server of a domain, on each family it has an address of, for every fleet
+	// route of the domain at its path.
+	var pairs []lookKey
+	paths := map[string][]string{}
+	for i := range routes {
+		d := routes[i].Domain
+		if !slices.Contains(paths[d], routes[i].Path) {
+			paths[d] = append(paths[d], routes[i].Path)
+		}
+		for _, s := range routes[i].Ingress {
+			families := []Family{IPv4}
+			if reach6 && slices.ContainsFunc(addresses[s], func(a netip.Addr) bool { return a.Unmap().Is6() }) {
+				families = append(families, IPv6)
+			}
+			for _, f := range families {
+				if k := (lookKey{s, d, f}); !slices.Contains(pairs, k) {
+					pairs = append(pairs, k)
+				}
+			}
+		}
+	}
+	for d := range paths {
+		slices.Sort(paths[d])
+	}
+	type result struct{ healthy, known bool }
+	results := make([]result, len(pairs))
+	slots := make(chan struct{}, lookers)
+	var wg sync.WaitGroup
+	for i, k := range pairs {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			h, kn := r.Healthy(ctx, k.server, k.domain, paths[k.domain], k.family)
+			results[i] = result{h, kn}
+		})
+	}
+	wg.Wait()
+	r.mu.Lock()
+	if r.looks == nil {
+		r.looks, r.holds, r.troubles, r.retry = map[lookKey]*looks{}, map[lookKey]*hold{}, map[string]*Trouble{}, map[string]retryAt{}
+	}
+	for i, k := range pairs {
+		r.look(k, results[i].healthy, results[i].known)
+	}
+	r.mu.Unlock()
+	now := r.now()
+	seen := map[string]bool{}
+	for i := range routes {
+		rt := &routes[i]
+		seen[rt.Domain] = true
+		r.mu.Lock()
+		wait, waiting := r.retry[rt.ID]
+		r.mu.Unlock()
+		if waiting && now.Before(wait.at) {
+			continue
+		}
+		var rows []store.CloudflareRecord
+		err := r.DB.View(ctx, func(tx *store.Tx) error {
+			var err error
+			rows, err = tx.CloudflareRecordsOf(ctx, rt.ID)
+			return err
+		})
+		if err == nil {
+			err = r.keep(ctx, rt, rows, addresses)
+		}
+		r.mu.Lock()
+		if err != nil {
+			next := retryFirst
+			if waiting {
+				next = min(2*wait.wait, retryMost)
+			}
+			r.retry[rt.ID] = retryAt{at: now.Add(next), wait: next}
+			t := r.troubles[rt.Domain]
+			if t == nil || t.Problem == "" {
+				provider := ""
+				if len(rows) > 0 {
+					provider = rows[0].Provider
+				}
+				t = &Trouble{Domain: rt.Domain, Provider: provider, Since: now}
+				r.troubles[rt.Domain] = t
+				r.logger().WarnContext(ctx, "the DNS provider refused a change to a fleet domain's records, so they stay as they are; other domains go on. Check the provider under Integrations",
+					slog.String("domain", rt.Domain), slog.String("error", err.Error()))
+			}
+			t.Problem = err.Error()
+		} else {
+			delete(r.retry, rt.ID)
+			if t := r.troubles[rt.Domain]; t == nil || t.Problem != "" {
+				r.troubles[rt.Domain] = &Trouble{Domain: rt.Domain}
+			}
+		}
+		r.mu.Unlock()
+	}
+	r.mu.Lock()
+	for d := range r.troubles {
+		if !seen[d] {
+			delete(r.troubles, d)
+		}
+	}
+	r.mu.Unlock()
+	return nil
+}
+
+// look counts one look at a server for a domain. The caller holds r.mu.
+func (r *Records) look(k lookKey, healthy, known bool) {
+	l := r.looks[k]
+	if l == nil {
+		l = &looks{}
+		r.looks[k] = l
+	}
+	if !known {
+		l.bad, l.good = 0, 0
+		return
+	}
+	if healthy {
+		l.good, l.bad = l.good+1, 0
+	} else {
+		l.bad, l.good = l.bad+1, 0
+	}
+	switch {
+	case !l.known && l.good >= goodLooks, !l.known && l.bad >= badLooks:
+		l.known, l.healthy = true, healthy
+	case l.healthy && l.bad >= badLooks:
+		l.healthy = false
+	case !l.healthy && l.good >= goodLooks:
+		l.healthy = true
+	}
+}
+
+// held is one row of a route's, with the server it points at.
+type held struct {
+	row    *store.CloudflareRecord
+	server string
+	// moved is the server's address now, where the row holds an older one.
+	moved string
+	// stale says the row points at an address no server of the route has now.
+	stale bool
+}
+
+// keep takes out the records of a route's servers that don't serve its domain, as
+// long as each name keeps one of each type, puts back or writes those of servers
+// that do, past their hold-down, and moves a record to its server's new address.
+func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr) error {
+	byAddress := map[netip.Addr]string{}
+	for _, s := range rt.Ingress {
+		for _, a := range addresses[s] {
+			byAddress[a.Unmap()] = s
+		}
+	}
+	type nameType struct{ name, typ string }
+	groups := map[nameType][]held{}
+	var order []nameType
+	for i := range rows {
+		row := &rows[i]
+		if row.Type != "A" && row.Type != "AAAA" {
+			continue
+		}
+		a, err := netip.ParseAddr(row.Content)
+		if err != nil {
+			continue
+		}
+		h := held{row: row}
+		if s, ok := byAddress[a.Unmap()]; ok {
+			h.server = s
+		} else if row.ServerID != "" && slices.Contains(rt.Ingress, row.ServerID) {
+			// Its server has another address now: the record follows it.
+			h.server = row.ServerID
+			for _, now := range addresses[row.ServerID] {
+				if now.Is4() == a.Is4() {
+					h.moved = now.Unmap().String()
+				}
+			}
+			h.stale = h.moved == ""
+		} else {
+			h.stale = true
+		}
+		k := nameType{strings.ToLower(row.Name), row.Type}
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], h)
+	}
+	now := r.now()
+	for _, k := range order {
+		list := groups[k]
+		family := familyOf(k.typ)
+		if family == IPv6 && r.IPv6Unchecked() {
+			family = IPv4 // its hold-down too, as its looks are the IPv4 ones
+		}
+		standing := func(h held) (healthy, known bool) {
+			if h.stale {
+				return false, true
+			}
+			return r.standingOf(h.server, rt.Domain, family)
+		}
+		for _, h := range list {
+			if h.moved == "" {
+				continue
+			}
+			if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
+				return err
+			}
+			r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name))
+		}
+		// Back first, so a name moving from one server to another keeps one.
+		for _, h := range list {
+			healthy, known := standing(h)
+			if !known || !healthy || h.row.State != store.CloudflareWithdrawn || h.moved != "" || r.holding(h.server, rt.Domain, family, now) {
+				continue
+			}
+			if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
+				return err
+			}
+			r.back(h.server, rt.Domain, family, now)
+			h.row.State = store.CloudflarePublished
+			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name))
+		}
+		live := 0
+		for _, h := range list {
+			if healthy, known := standing(h); h.row.State != store.CloudflareWithdrawn && (healthy || !known) {
+				live++
+			}
+		}
+		for _, h := range list {
+			healthy, known := standing(h)
+			if !known || healthy || h.row.State == store.CloudflareWithdrawn {
+				continue
+			}
+			if live == 0 {
+				r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
+				break
+			}
+			if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
+				return err
+			}
+			if h.server != "" {
+				r.out(h.server, rt.Domain, family, now)
+			}
+			r.logger().InfoContext(ctx, "a server doesn't serve a fleet route's domain, so its record is out of DNS until it does", slog.String("server", h.server), slog.String("name", h.row.Name))
+		}
+	}
+	return nil
+}
+
+// holding says whether a server's records of a domain are still in their hold-down.
+func (r *Records) holding(server, domain string, family Family, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.holds[lookKey{server, domain, family}]
+	return h != nil && now.Before(h.until)
+}
+
+// out starts a hold-down: 2 minutes, or twice the last for a server back less than
+// flapWithin ago.
+func (r *Records) out(server, domain string, family Family, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := lookKey{server, domain, family}
+	h := r.holds[k]
+	if h == nil {
+		h = &hold{}
+		r.holds[k] = h
+	}
+	next := holdFirst
+	if h.last > 0 && !h.back.IsZero() && now.Sub(h.back) < flapWithin {
+		next = min(2*h.last, holdMost)
+	}
+	h.until, h.last = now.Add(next), next
+}
+
+// back notes when a server's records of a domain went back in.
+func (r *Records) back(server, domain string, family Family, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h := r.holds[lookKey{server, domain, family}]; h != nil {
+		h.back = now
+	}
+}

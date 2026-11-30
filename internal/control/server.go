@@ -21,6 +21,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -124,7 +125,15 @@ const (
 
 // Config configures a Server.
 type Config struct {
-	mesh *meshcontrol.Manager
+	// FleetProbeRoots are what a fleet domain's certificate is checked against as the
+	// record keeper looks at whether a server serves it, and FleetProbePort the port
+	// it asks on: the system's roots and 443 unless a test's (ADR 0120).
+	FleetProbeRoots *x509.CertPool
+	FleetProbePort  string
+	mesh            *meshcontrol.Manager
+	// fleetIngress keeps every ingress server's fleet routes and their DNS records
+	// (ADR 0120).
+	fleetIngress *fleetIngress
 	// Logger receives the server's logs. Required.
 	Logger *slog.Logger
 	// DNSLookup resolves names for DomainService.CheckDomain. Nil means the control
@@ -315,7 +324,8 @@ const DefaultStepGrace = 30 * time.Second
 
 // Server is a configured control plane, ready to serve.
 type Server struct {
-	mesh *meshcontrol.Manager
+	mesh         *meshcontrol.Manager
+	fleetIngress *fleetIngress
 	// publisher reads what Dockwell published at Cloudflare on a timer (ADR 0104).
 	publisher *publish.Publisher
 	logger    *slog.Logger
@@ -453,6 +463,11 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Store != nil && cfg.Fleet != nil && cfg.Changes != nil {
 		cfg.mesh = meshcontrol.New(cfg.Store, cfg.Changes, cfg.Fleet, cfg.Logger)
 	}
+	// Fleet routes: each ingress server's replicas on the others, and their DNS
+	// records, once the publisher is there (below) (ADR 0120).
+	if cfg.Store != nil && cfg.Fleet != nil && cfg.Changes != nil && cfg.Agents != nil && cfg.Secrets != nil {
+		cfg.fleetIngress = newFleetIngress(cfg)
+	}
 	// A server a change took out of the fleet: it leaves the fleet's list, its
 	// stream ends now, and its certificates' keys are replaced and revoked at once
 	// (ADR 0090).
@@ -460,6 +475,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Changes != nil && cfg.dns != nil {
 		cfg.publisher = publisher(&cfg)
 		cfg.Changes.SetPublisher(cfg.publisher)
+	}
+	if cfg.fleetIngress != nil && cfg.publisher != nil {
+		cfg.fleetIngress.records.Recorder = cfg.publisher
 	}
 	if cfg.Changes != nil {
 		agents, certs, hub := cfg.Agents, cfg.certificates, cfg.Fleet
@@ -524,6 +542,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{logger: cfg.Logger, api: api, logs: logs, backups: backupHandler, controlBackup: controlBackup, hooks: hooks, apps: gitApps, deployKeys: gitDeployKeys, ciStatus: ciStatusWorker, manualCIStatus: cfg.ManualCIStatus, tasks: taskHandler, updates: updateKeeper, alerts: evaluator, replicaJobs: replicaJobs, manualAlerts: cfg.ManualAlerts, manualBackups: cfg.ManualBackups, manualOwners: cfg.ManualOwners, public: cfg.Public, changes: cfg.Changes, store: cfg.Store, stepGrace: cfg.StepGrace, streamGrace: cfg.StreamGrace, autoupdates: autoupdates, certificates: cfg.certificates, publisher: cfg.publisher, owners: cfg.appOwners}
 	s.catalogs = follower
 	s.mesh = cfg.mesh
+	s.fleetIngress = cfg.fleetIngress
 	s.connectionChecks, s.manualConnectionChecks = *cfg.connectionChecks, cfg.ManualConnectionChecks
 	if cfg.Agents != nil {
 		agents := cfg.Agents
@@ -755,6 +774,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			domainHandler.Cloudflare = cfg.publisher
 		}
 		domainHandler.Lookup = cfg.DNSLookup
+		if cfg.fleetIngress != nil {
+			domainHandler.Fleet = cfg.fleetIngress.view
+		}
 		if cfg.Secrets != nil {
 			domainHandler.Providers = signinproviders.New(cfg.Store, cfg.Secrets)
 			if cfg.SigninClient != nil {
@@ -988,6 +1010,12 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		guardREST = logs.GuardREST
 		healthHandler := health.New(cfg.Store, cfg.Agents, cfg.Logger)
 		handle(dockwellv1connect.NewHealthServiceHandler(healthHandler, opts...))
+		// Fleet ingress reads where each replica serves, and drains one from every
+		// ingress before a step stops it (ADR 0120).
+		if f := cfg.fleetIngress; f != nil {
+			f.useHealth(healthHandler)
+			cfg.Changes.SetReplicaDrain(f.keeper.Drain)
+		}
 		// A step never takes down a service's last healthy replica, and a service whose
 		// containers mount a volume, as an image's VOLUME makes, stays where it runs
 		// (ADR 0118).
@@ -1022,6 +1050,15 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 					out = append(out, alerts.Revocation{Serial: r.Serial, Names: r.Names, Servers: r.Servers, Message: r.Message, Since: r.Since})
 				}
 				return out, err
+			}
+		}
+		if f := cfg.fleetIngress; f != nil {
+			(*alertsOut).FleetRecords = func(context.Context) []alerts.RecordsTrouble {
+				var out []alerts.RecordsTrouble
+				for _, t := range f.records.Troubles() {
+					out = append(out, alerts.RecordsTrouble{Domain: t.Domain, Provider: t.Provider, Problem: t.Problem, Since: t.Since})
+				}
+				return out
 			}
 		}
 		(*alertsOut).Catalogs = func(ctx context.Context) []alerts.Following {
@@ -1151,6 +1188,10 @@ const agentFrame = 16 << 10
 func (s *Server) ServeAgents(ctx context.Context, ln net.Listener) error {
 	if s.agents == nil {
 		return errors.New("control: the agent listener needs Config.Identity")
+	}
+	// The start hold counts from when agents can come back (ADR 0120).
+	if s.fleetIngress != nil {
+		s.fleetIngress.keeper.AgentsCanConnect()
 	}
 	// HTTP/2's smallest frame, a TLS record's size: an agent writes each stream's body
 	// through a buffer of the frame's size, and with Go's own, 1 MiB, that's 512 KiB
@@ -1422,6 +1463,13 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.mesh != nil {
 		api.Go(func() { s.mesh.Run(apiCtx) })
+	}
+	if f := s.fleetIngress; f != nil {
+		api.Go(func() { f.keeper.Run(apiCtx) })
+		api.Go(func() { f.hearChanges(apiCtx) })
+		if f.records.Recorder != nil && !s.manualAlerts {
+			api.Go(func() { f.records.Run(apiCtx) })
+		}
 	}
 	if s.hosts != nil {
 		api.Go(func() { s.hosts.Run(apiCtx) })

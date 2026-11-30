@@ -224,6 +224,8 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DomainService.syncDnsProvider": "may",
   "DomainService.checkSigninProvider": "may",
   "DomainService.listDomains": "read",
+  "DomainService.getTrafficPath": "read",
+  "DomainService.planFleetDomain": "may",
   "DomainService.listSigninProviders": "read",
 
   "EventService.countEvents": "read",

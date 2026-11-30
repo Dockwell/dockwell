@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package control
+
+import (
+	"context"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/control/publish"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
+	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+// A fleet route at a connected Cloudflare zone, on two servers whose service runs
+// on one: the plan writes an A record of each server, at 60 s, gives the domain's
+// one certificate to each server once an admin confirms it, and the record keeper's
+// steps take one out and put it back without drift reading it as gone (ADR 0120).
+func TestAFleetRouteKeepsARecordOfEachServer(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		s := newPublishStandOn(t, backend)
+		ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+		s.f.addServerNamed(t, "hz-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
+		var second string
+		deadline := time.Now().Add(10 * time.Second)
+		for second == "" && time.Now().Before(deadline) {
+			_ = s.f.store.View(t.Context(), func(tx *store.Tx) error {
+				servers, err := tx.ListServers(t.Context())
+				for _, srv := range servers {
+					if srv.Name == "hz-2" {
+						second = srv.ID
+					}
+				}
+				return err
+			})
+		}
+		if second == "" {
+			t.Fatal("hz-2 never joined")
+		}
+		addresses := map[string]netip.Addr{s.server: netip.MustParseAddr("198.51.100.7"), second: netip.MustParseAddr("198.51.100.8")}
+		pub := s.f.server.publisher
+		read := pub.Server
+		pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
+			f, err := read(ctx, server)
+			f.Public = []netip.Addr{addresses[server]}
+			return f, err
+		}
+		edit := &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "www"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain: "app.example.com", Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{},
+				Publish: &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, Provider: "cloudflare"},
+			}}},
+			Servers: []string{s.server, second},
+		}
+		ch := propose(t, s.person, "Serve app.example.com from every server", edit)
+		var writes int
+		for _, st := range providerSteps(ch) {
+			if st.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_CREATE_RECORD {
+				writes++
+			}
+		}
+		if writes != 2 {
+			t.Fatalf("the plan writes %d records, want one of each server: %+v", writes, providerSteps(ch))
+		}
+		var keys []string
+		for _, a := range keyAccess(ch) {
+			keys = append(keys, a.GetAddress())
+		}
+		if !slices.Equal(keys, []string{certificate.FleetHolder("app.example.com")}) {
+			t.Errorf("the plan gives the keys %v, want the domain's one certificate", keys)
+		}
+		w := watch(t, s.person, ch.GetId())
+		if err := s.applyWithPasskey(t, ch); err != nil {
+			t.Fatal(err)
+		}
+		if got := waitWatch(t, w).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("the change ended %v: %s", got.GetState(), got.GetError())
+		}
+		// Nothing points at a server before it serves the domain with its certificate
+		// (the review's M9): the change keeps both records held.
+		if got := s.cf.Records("example.com"); slices.ContainsFunc(got, func(r cftest.Record) bool { return r.Type == "A" }) {
+			t.Fatalf("a record was written before its server served the domain: %+v", got)
+		}
+		// The record keeper writes each as its server serves it: hz-1 first, as hz-2
+		// hasn't its certificate yet.
+		serves := map[string]bool{s.server: true}
+		keeper := &fleetingress.Records{
+			DB: s.f.store, Decoder: s.f.server.fleetIngress.records.Decoder, Recorder: pub,
+			Healthy: func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
+				return serves[server], true
+			},
+			Addresses: func() map[string][]netip.Addr {
+				return map[string][]netip.Addr{s.server: {addresses[s.server]}, second: {addresses[second]}}
+			},
+		}
+		look := func(n int) {
+			for range n {
+				if err := keeper.Look(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		look(2)
+		if got := s.cf.Records("example.com"); len(got) != 1 || got[0].Content != "198.51.100.7" {
+			t.Fatalf("with hz-1 alone serving, Cloudflare holds %+v", got)
+		}
+		serves[second] = true
+		look(2)
+		recs := s.cf.Records("example.com")
+		var contents []string
+		for _, r := range recs {
+			if r.Type == "A" {
+				contents = append(contents, r.Content)
+				if r.TTL != publish.FleetTTL {
+					t.Errorf("a fleet record's TTL is %d, want %d", r.TTL, publish.FleetTTL)
+				}
+			}
+		}
+		slices.Sort(contents)
+		if !slices.Equal(contents, []string{"198.51.100.7", "198.51.100.8"}) {
+			t.Fatalf("Cloudflare holds %+v", recs)
+		}
+		confirmed := s.confirmed(t)
+		if !confirmed[s.server][certificate.FleetHolder("app.example.com")] || !confirmed[second][certificate.FleetHolder("app.example.com")] {
+			t.Errorf("the domain's key isn't confirmed for both servers: %v", confirmed)
+		}
+
+		// hz-2 is unhealthy: its record comes out, and drift doesn't call it gone.
+		var hz2 store.CloudflareRecord
+		_ = s.f.store.View(t.Context(), func(tx *store.Tx) error {
+			rows, err := tx.CloudflareRecordsAll(t.Context())
+			for _, r := range rows {
+				if r.Content == "198.51.100.8" {
+					hz2 = r
+				}
+			}
+			return err
+		})
+		if err := pub.Withdraw(t.Context(), hz2.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.cf.Records("example.com"); slices.ContainsFunc(got, func(r cftest.Record) bool { return r.Content == "198.51.100.8" }) {
+			t.Fatalf("hz-2's record is still at Cloudflare: %+v", got)
+		}
+		if err := pub.Sync(t.Context(), "cloudflare"); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.f.store.View(t.Context(), func(tx *store.Tx) error {
+			r, err := tx.CloudflareRecordByID(t.Context(), hz2.ID)
+			if err == nil && r.State != store.CloudflareWithdrawn {
+				t.Errorf("after drift's read, hz-2's withdrawn record reads %s", r.State)
+			}
+			return err
+		})
+		// A plan made meanwhile keeps it out: putting it back is the keeper's.
+		again := propose(t, s.person, "Serve it again", edit)
+		if slices.ContainsFunc(providerSteps(again), func(st *dockwellv1.ProviderStep) bool {
+			return st.GetAction() != dockwellv1.ProviderAction_PROVIDER_ACTION_UNSPECIFIED && strings.Contains(st.GetTo(), "198.51.100.8")
+		}) {
+			t.Errorf("a plan writes the withdrawn record again: %+v", providerSteps(again))
+		}
+		if err := pub.PutBack(t.Context(), hz2.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.cf.Records("example.com"); !slices.ContainsFunc(got, func(r cftest.Record) bool { return r.Content == "198.51.100.8" }) {
+			t.Errorf("hz-2's record isn't back: %+v", got)
+		}
+	})
+}
+
+// N20: a watcher the engine drops for falling behind watches again, and wakes
+// both keepers once, as what it missed isn't known; then each change's end wakes
+// them as before.
+func TestTheFleetHearsChangesAgainOnceDropped(t *testing.T) {
+	watches := make(chan chan revision.Update, 2)
+	dropped := make(chan revision.Update)
+	close(dropped)
+	live := make(chan revision.Update, 4)
+	watches <- dropped
+	watches <- live
+	var calls int
+	woken := make(chan struct{}, 8)
+	f := &fleetIngress{
+		watch: func(context.Context) <-chan revision.Update {
+			calls++
+			return <-watches
+		},
+		wake: func() { woken <- struct{}{} },
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.hearChanges(ctx)
+	}()
+	wait := func(what string) {
+		t.Helper()
+		select {
+		case <-woken:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no wake %s", what)
+		}
+	}
+	wait("once the watcher was dropped")
+	live <- revision.Update{Change: "chg_1"} // a step: nothing
+	live <- revision.Update{Change: "chg_1", State: store.ChangeApplied}
+	wait("as a change applied")
+	cancel()
+	<-done
+	if calls != 2 {
+		t.Errorf("it watched %d times, want 2", calls)
+	}
+	if len(woken) != 0 {
+		t.Errorf("a step woke the keepers")
+	}
+}

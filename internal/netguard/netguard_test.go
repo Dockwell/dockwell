@@ -319,8 +319,51 @@ func TestAllowAndRefuseAddToTheRules(t *testing.T) {
 		"169.254.10.1":    whyLinkLocal,
 		"169.254.169.254": whyMetaOnLink,
 	} {
-		if got := refuses(netip.MustParseAddr(addr), o); got != want {
+		if got := refuses(netip.MustParseAddr(addr), o, true); got != want {
 			t.Errorf("%s: refused as %q, want %q", addr, got, want)
 		}
+	}
+}
+
+// N22, N27, N29: while this server is on the fleet's private network, nothing a
+// person names is dialed to another server's part of it, private addresses
+// allowed or not, but this server's own container block and a network a caller
+// names in Allow; what a plan checks doesn't depend on it; and the refusal says
+// what to do.
+func TestThePrivateNetworkIsRefusedAtEveryDial(t *testing.T) {
+	t.Cleanup(func() { RefuseMesh(netip.Prefix{}) })
+	open := Options{Private: true, Loopback: true}
+	at := func(a string) string { return ForbiddenAtDial(netip.MustParseAddr(a), open) }
+	if why := at("10.112.16.5"); why != "" {
+		t.Fatalf("off the private network, a private address is refused: %s", why)
+	}
+	RefuseMesh(netip.MustParsePrefix("10.112.0.0/20"), netip.MustParsePrefix("10.111.255.0/24"), netip.MustParsePrefix("10.112.0.0/12"))
+	for _, a := range []string{"10.112.16.5", "10.111.255.2", "10.127.255.254"} {
+		if why := at(a); why != whyMesh {
+			t.Errorf("%s reads %q at dial, want the private network's refusal", a, why)
+		}
+		if why := Forbidden(a, open); why != "" {
+			t.Errorf("a plan's check of %s depends on the mesh: %s", a, why)
+		}
+	}
+	if why := at("10.112.0.5"); why != "" {
+		t.Errorf("this server's own container block is refused: %s", why)
+	}
+	if why := ForbiddenAtDial(netip.MustParseAddr("10.112.16.5"), Options{Private: true, Allow: []netip.Prefix{netip.MustParsePrefix("10.112.16.0/26")}}); why != "" {
+		t.Errorf("a network named in Allow is refused: %s", why)
+	}
+	if why := at("10.128.0.5"); why != "" {
+		t.Errorf("an address past the pool is refused: %s", why)
+	}
+	conn, err := Dialer(open)(t.Context(), "tcp", "10.112.16.5:8080")
+	if conn != nil || !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a dial to a replica's mesh address went %v, %v", conn, err)
+	}
+	if !strings.HasSuffix(Words(err), "Use its domain, or an address on this server's own network") {
+		t.Errorf("the refusal doesn't say what to do: %s", Words(err))
+	}
+	RefuseMesh(netip.Prefix{})
+	if why := at("10.112.16.5"); why != "" {
+		t.Errorf("off the private network again, it's still refused: %s", why)
 	}
 }

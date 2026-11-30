@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -67,6 +68,8 @@ type Container struct {
 	// registry.example.com/library/caddy. Only the repository changes: the
 	// digest is pinned, and Docker checks it.
 	Mirror string
+	// Proc is where the server's processes are; empty is /proc.
+	Proc string
 
 	mu sync.Mutex
 	// pastMemory is what Docker's events said of the restart memoryAsked counts to.
@@ -355,4 +358,38 @@ func (c *Container) Remove(ctx context.Context) error {
 		return fmt.Errorf("can't remove Caddy: %w", err)
 	}
 	return nil
+}
+
+// Cgroup is the running proxy's cgroup v2 path, as /proc says it of its first
+// process, such as "/system.slice/docker-0123….scope", or empty while it doesn't
+// run: what the private network lets alone of this server's processes send on a
+// fleet ingress path (ADR 0120).
+func (c *Container) Cgroup(ctx context.Context) string {
+	got, err := c.found(ctx)
+	if err != nil || got == nil || !got.State.Running || got.State.Pid <= 0 {
+		return ""
+	}
+	return cgroupOf(c.proc(), got.State.Pid)
+}
+
+// proc is where the server's processes are.
+func (c *Container) proc() string {
+	if c.Proc != "" {
+		return c.Proc
+	}
+	return "/proc"
+}
+
+// cgroupOf reads a process's cgroup v2 path, the "0::" line of its cgroup file.
+func cgroupOf(proc string, pid int) string {
+	b, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "cgroup")) //nolint:gosec // the kernel's own table, or a test's
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if path, ok := strings.CutPrefix(line, "0::"); ok && strings.HasPrefix(path, "/") && path != "/" {
+			return path
+		}
+	}
+	return ""
 }

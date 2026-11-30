@@ -170,6 +170,9 @@ type SignIns interface {
 	DropSetup(id string)
 	// GetSetup returns a route's setup link, as PutSetup was given it, or nil.
 	GetSetup(id string) *resourcev1.RouteSetup
+	// PutKey keeps the key a fleet route's cookies are signed with on every server,
+	// in place of one this server made, before Put (ADR 0120).
+	PutKey(id string, key []byte) error
 }
 
 // SignInAsker is a proxy that can ask an agent whether a visitor has signed in.

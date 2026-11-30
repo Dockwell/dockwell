@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,6 +77,10 @@ type Monitor struct {
 	Probe func(ctx context.Context, c *Check, address string) (Result, error)
 	// ManagedPause says whether the agent has saved a pause for this Engine ID.
 	ManagedPause func(id string) bool
+	// Mesh is this server's block of the private network, or the zero prefix off it:
+	// a container's address inside it is what other servers' ingress reach it at
+	// (ADR 0120). Nil is off it.
+	Mesh func() netip.Prefix
 
 	mu      sync.Mutex
 	watched map[string]*watched // by container ID
@@ -115,6 +120,7 @@ type watched struct {
 	kind                   dockwellv1.HealthCheckKind
 	check                  *Check
 	address                string
+	meshAddress            string // its address in this server's block of the private network
 	started                time.Time
 	state                  dockwellv1.HealthState
 	since                  time.Time
@@ -212,7 +218,7 @@ func (m *Monitor) Report() []*dockwellv1.InstanceHealth {
 		h := &dockwellv1.InstanceHealth{
 			Project: w.project, Service: w.service, Number: w.number, Container: w.name, ContainerId: id, State: w.state, Check: w.kind,
 			Failing: w.failing, Since: timestamppb.New(w.since), Finished: w.finished,
-			Volumes: slices.Clone(w.volumes), VolumesRead: true,
+			Volumes: slices.Clone(w.volumes), VolumesRead: true, MeshAddress: w.meshAddress,
 		}
 		if r := w.last; r != nil {
 			h.Last = &dockwellv1.HealthResult{Passed: r.Passed, Output: r.Output, Time: timestamppb.New(r.At)}
@@ -465,6 +471,9 @@ func (m *Monitor) scan(ctx context.Context) time.Duration {
 		m.listed(w, s.State)
 		if a := Address(s.NetworkSettings.Networks); a != "" {
 			w.address = a
+		}
+		if a := m.meshAddressOf(s.NetworkSettings.Networks); a != w.meshAddress {
+			w.meshAddress, changed = a, true
 		}
 	}
 	for id, w := range m.watched {
@@ -761,4 +770,30 @@ func volumesOf(mounts []docker.MountPoint) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// meshAddressOf is a container's IPv4 address inside this server's block of the
+// private network, or empty off it.
+func (m *Monitor) meshAddressOf(networks map[string]*docker.EndpointSettings) string {
+	if m.Mesh == nil {
+		return ""
+	}
+	block := m.Mesh()
+	if !block.IsValid() {
+		return ""
+	}
+	var found []string
+	for _, ep := range networks {
+		if ep == nil {
+			continue
+		}
+		if a, err := netip.ParseAddr(ep.IPAddress); err == nil && a.Is4() && block.Contains(a) {
+			found = append(found, a.String())
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	slices.Sort(found)
+	return found[0]
 }

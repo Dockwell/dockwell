@@ -59,6 +59,12 @@ const (
 	// DomainServiceCheckSigninProviderProcedure is the fully-qualified name of the DomainService's
 	// CheckSigninProvider RPC.
 	DomainServiceCheckSigninProviderProcedure = "/dockwell.v1.DomainService/CheckSigninProvider"
+	// DomainServicePlanFleetDomainProcedure is the fully-qualified name of the DomainService's
+	// PlanFleetDomain RPC.
+	DomainServicePlanFleetDomainProcedure = "/dockwell.v1.DomainService/PlanFleetDomain"
+	// DomainServiceGetTrafficPathProcedure is the fully-qualified name of the DomainService's
+	// GetTrafficPath RPC.
+	DomainServiceGetTrafficPathProcedure = "/dockwell.v1.DomainService/GetTrafficPath"
 	// DomainServiceRenewCertificateProcedure is the fully-qualified name of the DomainService's
 	// RenewCertificate RPC.
 	DomainServiceRenewCertificateProcedure = "/dockwell.v1.DomainService/RenewCertificate"
@@ -119,6 +125,17 @@ type DomainServiceClient interface {
 	// S256, or no signing algorithm Dockwell takes. An admin's, signed in, as a
 	// provider is install-wide. See docs/adr/0087-private-routes.md.
 	CheckSigninProvider(context.Context, *connect.Request[v1.CheckSigninProviderRequest]) (*connect.Response[v1.CheckSigninProviderResponse], error)
+	// PlanFleetDomain plans serving a domain from every server as ingress, each
+	// sending its requests to the service's healthy replicas wherever they run, or
+	// back from that to the one server its service runs on first. The plan says each
+	// server it runs on, each DNS record Dockwell keeps for it at Cloudflare, and
+	// where its certificate goes. See docs/adr/0120-fleet-ingress.md.
+	PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error)
+	// GetTrafficPath says how a request for a fleet domain travels: the DNS records
+	// Dockwell keeps for it, each ingress server with its health and share of
+	// requests, the routes, and the replicas behind them with their health and
+	// share. A domain on one server has none of this.
+	GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -199,6 +216,19 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		planFleetDomain: connect.NewClient[v1.PlanFleetDomainRequest, v1.PlanFleetDomainResponse](
+			httpClient,
+			baseURL+DomainServicePlanFleetDomainProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("PlanFleetDomain")),
+			connect.WithClientOptions(opts...),
+		),
+		getTrafficPath: connect.NewClient[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse](
+			httpClient,
+			baseURL+DomainServiceGetTrafficPathProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("GetTrafficPath")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		renewCertificate: connect.NewClient[v1.RenewCertificateRequest, v1.RenewCertificateResponse](
 			httpClient,
 			baseURL+DomainServiceRenewCertificateProcedure,
@@ -230,6 +260,8 @@ type domainServiceClient struct {
 	checkDnsProvider     *connect.Client[v1.CheckDnsProviderRequest, v1.CheckDnsProviderResponse]
 	listSigninProviders  *connect.Client[v1.ListSigninProvidersRequest, v1.ListSigninProvidersResponse]
 	checkSigninProvider  *connect.Client[v1.CheckSigninProviderRequest, v1.CheckSigninProviderResponse]
+	planFleetDomain      *connect.Client[v1.PlanFleetDomainRequest, v1.PlanFleetDomainResponse]
+	getTrafficPath       *connect.Client[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse]
 	renewCertificate     *connect.Client[v1.RenewCertificateRequest, v1.RenewCertificateResponse]
 	setCustomCertificate *connect.Client[v1.SetCustomCertificateRequest, v1.SetCustomCertificateResponse]
 	downloadCertificate  *connect.Client[v1.DownloadCertificateRequest, v1.DownloadCertificateResponse]
@@ -273,6 +305,16 @@ func (c *domainServiceClient) ListSigninProviders(ctx context.Context, req *conn
 // CheckSigninProvider calls dockwell.v1.DomainService.CheckSigninProvider.
 func (c *domainServiceClient) CheckSigninProvider(ctx context.Context, req *connect.Request[v1.CheckSigninProviderRequest]) (*connect.Response[v1.CheckSigninProviderResponse], error) {
 	return c.checkSigninProvider.CallUnary(ctx, req)
+}
+
+// PlanFleetDomain calls dockwell.v1.DomainService.PlanFleetDomain.
+func (c *domainServiceClient) PlanFleetDomain(ctx context.Context, req *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error) {
+	return c.planFleetDomain.CallUnary(ctx, req)
+}
+
+// GetTrafficPath calls dockwell.v1.DomainService.GetTrafficPath.
+func (c *domainServiceClient) GetTrafficPath(ctx context.Context, req *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error) {
+	return c.getTrafficPath.CallUnary(ctx, req)
 }
 
 // RenewCertificate calls dockwell.v1.DomainService.RenewCertificate.
@@ -339,6 +381,17 @@ type DomainServiceHandler interface {
 	// S256, or no signing algorithm Dockwell takes. An admin's, signed in, as a
 	// provider is install-wide. See docs/adr/0087-private-routes.md.
 	CheckSigninProvider(context.Context, *connect.Request[v1.CheckSigninProviderRequest]) (*connect.Response[v1.CheckSigninProviderResponse], error)
+	// PlanFleetDomain plans serving a domain from every server as ingress, each
+	// sending its requests to the service's healthy replicas wherever they run, or
+	// back from that to the one server its service runs on first. The plan says each
+	// server it runs on, each DNS record Dockwell keeps for it at Cloudflare, and
+	// where its certificate goes. See docs/adr/0120-fleet-ingress.md.
+	PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error)
+	// GetTrafficPath says how a request for a fleet domain travels: the DNS records
+	// Dockwell keeps for it, each ingress server with its health and share of
+	// requests, the routes, and the replicas behind them with their health and
+	// share. A domain on one server has none of this.
+	GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -415,6 +468,19 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServicePlanFleetDomainHandler := connect.NewUnaryHandler(
+		DomainServicePlanFleetDomainProcedure,
+		svc.PlanFleetDomain,
+		connect.WithSchema(domainServiceMethods.ByName("PlanFleetDomain")),
+		connect.WithHandlerOptions(opts...),
+	)
+	domainServiceGetTrafficPathHandler := connect.NewUnaryHandler(
+		DomainServiceGetTrafficPathProcedure,
+		svc.GetTrafficPath,
+		connect.WithSchema(domainServiceMethods.ByName("GetTrafficPath")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceRenewCertificateHandler := connect.NewUnaryHandler(
 		DomainServiceRenewCertificateProcedure,
 		svc.RenewCertificate,
@@ -451,6 +517,10 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceListSigninProvidersHandler.ServeHTTP(w, r)
 		case DomainServiceCheckSigninProviderProcedure:
 			domainServiceCheckSigninProviderHandler.ServeHTTP(w, r)
+		case DomainServicePlanFleetDomainProcedure:
+			domainServicePlanFleetDomainHandler.ServeHTTP(w, r)
+		case DomainServiceGetTrafficPathProcedure:
+			domainServiceGetTrafficPathHandler.ServeHTTP(w, r)
 		case DomainServiceRenewCertificateProcedure:
 			domainServiceRenewCertificateHandler.ServeHTTP(w, r)
 		case DomainServiceSetCustomCertificateProcedure:
@@ -496,6 +566,14 @@ func (UnimplementedDomainServiceHandler) ListSigninProviders(context.Context, *c
 
 func (UnimplementedDomainServiceHandler) CheckSigninProvider(context.Context, *connect.Request[v1.CheckSigninProviderRequest]) (*connect.Response[v1.CheckSigninProviderResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.CheckSigninProvider is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.PlanFleetDomain is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.GetTrafficPath is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResponse], error) {

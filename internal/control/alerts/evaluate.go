@@ -187,7 +187,10 @@ type Evaluator struct {
 	// Revocations says which keys of servers that went aren't revoked yet, for
 	// CONDITION_CERTIFICATE_FAILED (ADR 0090). Nil watches none.
 	Revocations func(context.Context) ([]Revocation, error)
-	Sender      *Sender
+	// FleetRecords says how the record keeper stands with each fleet domain, for
+	// CONDITION_DOMAIN_UNPUBLISHED (ADR 0120). Nil watches none.
+	FleetRecords func(context.Context) []RecordsTrouble
+	Sender       *Sender
 	// Panel is where the panel answers, for links in messages. Empty puts none.
 	Panel  string
 	Logger *slog.Logger
@@ -1093,3 +1096,10 @@ func (e *Evaluator) prune(ctx context.Context, now time.Time) error {
 
 // valid is s with any bytes that aren't UTF-8 as U+FFFD, which a store's text takes.
 func valid(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+
+// RecordsTrouble is a fleet domain whose records the provider refused to change,
+// since when, in its words; Problem empty where it hasn't (ADR 0120).
+type RecordsTrouble struct {
+	Domain, Provider, Problem string
+	Since                     time.Time
+}

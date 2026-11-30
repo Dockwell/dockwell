@@ -140,7 +140,8 @@ func (fileProxy) InFlight(context.Context, string) (int, error)      { return 0,
 func (fileProxy) Certificates(context.Context, []string) (map[string]ingress.CertState, error) {
 	return nil, nil
 }
-func (fileProxy) Retry(context.Context) error { return nil }
+func (fileProxy) Retry(context.Context) error                           { return nil }
+func (fileProxy) UpstreamFails(context.Context) (map[string]int, error) { return nil, nil }
 
 func (fileProxy) SetCertificates(context.Context, []ingress.DNSCert, []string) error {
 	return nil

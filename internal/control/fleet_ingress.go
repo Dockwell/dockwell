@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package control
+
+import (
+	"context"
+	"crypto/x509"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"sync"
+	"time"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/control/health"
+	meshcontrol "github.com/dockwell/dockwell/internal/control/mesh"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// fleetIngress is fleet ingress on the control plane (ADR 0120): the keeper of each
+// ingress server's fleet routes, the keeper of their DNS records, and what a
+// domain's traffic path reads.
+type fleetIngress struct {
+	keeper  *fleetingress.Keeper
+	records *fleetingress.Records
+	view    *fleetingress.View
+	changes *revision.Engine
+	// watch stands in for changes.WatchAll, and wake for waking both keepers, in a
+	// test.
+	watch func(context.Context) <-chan revision.Update
+	wake  func()
+}
+
+// hearChanges wakes both keepers as each change ends, as one may have made,
+// changed or removed a fleet route, which they otherwise read only now and then
+// while there's none. A watcher the engine drops for falling behind watches again,
+// and wakes both, as what it missed isn't known.
+func (f *fleetIngress) hearChanges(ctx context.Context) {
+	watch := f.watch
+	if watch == nil {
+		if f.changes == nil {
+			return
+		}
+		watch = f.changes.WatchAll
+	}
+	wake := f.wake
+	if wake == nil {
+		wake = func() {
+			f.keeper.Wake()
+			f.records.Wake()
+		}
+	}
+	updates := watch(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case u, ok := <-updates:
+			switch {
+			case !ok:
+				if ctx.Err() != nil {
+					return
+				}
+				updates = watch(ctx)
+				wake()
+			case u.State == store.ChangeApplied, u.State == store.ChangeFailed, u.State == store.ChangeDiscarded:
+				wake()
+			}
+		}
+	}
+}
+
+func newFleetIngress(cfg Config) *fleetIngress {
+	hub := cfg.Fleet
+	keeper := &fleetingress.Keeper{
+		DB: cfg.Store, Decoder: cfg.Secrets, Agents: balancers{cfg.Agents}, Servers: hub.List, Logger: cfg.Logger,
+	}
+	if cfg.mesh != nil {
+		keeper.Mesh = meshMembers{cfg.mesh}
+	}
+	if cfg.DataDir != "" {
+		keeper.LingerFile = filepath.Join(cfg.DataDir, "fleet-lingering.json")
+		keeper.PlanFile = filepath.Join(cfg.DataDir, "fleet-plan.json")
+	}
+	// Before the private network first asks for each server's paths.
+	keeper.Init()
+	records := &fleetingress.Records{
+		DB: cfg.Store, Decoder: cfg.Secrets, Logger: cfg.Logger,
+		Healthy: func(ctx context.Context, server, domain string, paths []string, family fleetingress.Family) (bool, bool) {
+			return ingressHealthy(ctx, hub.List(), cfg.Agents, server, domain, paths, family, cfg.FleetProbeRoots, cfg.FleetProbePort)
+		},
+		IPv6: (&ipv6Reach{}).ok,
+		Addresses: func() map[string][]netip.Addr {
+			out := map[string][]netip.Addr{}
+			for _, s := range hub.List() {
+				for _, p := range []*dockwellv1.PublicAddress{s.GetNetwork().GetIpv4(), s.GetNetwork().GetIpv6()} {
+					if a, err := netip.ParseAddr(p.GetAddress()); err == nil {
+						out[s.GetId()] = append(out[s.GetId()], a.Unmap())
+					}
+				}
+			}
+			return out
+		},
+	}
+	return &fleetIngress{keeper: keeper, records: records, changes: cfg.Changes, view: &fleetingress.View{Keeper: keeper, Records: records, Servers: hub.List}}
+}
+
+// useHealth has fleet ingress read how replicas are from the health handler.
+func (f *fleetIngress) useHealth(h *health.Handler) {
+	f.keeper.Health = replicaHealth{h}
+	f.view.Health = replicaHealth{h}
+}
+
+// ingressHealthy says whether a server serves a domain (ADR 0120): its agent
+// balances fleet routes, and an HTTPS request with the domain's name to its public
+// address gets the domain's certificate and an answer from the route. Where its
+// address isn't known, its agent being connected with its ingress running and no
+// problem is what's known.
+func ingressHealthy(ctx context.Context, servers []*dockwellv1.Server, agents *agentapi.Agents, id, domain string, paths []string, family fleetingress.Family, roots *x509.CertPool, port string) (healthy, known bool) {
+	for _, s := range servers {
+		if s.GetId() != id {
+			continue
+		}
+		connected := s.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED
+		if session, ok := agents.Session(id); ok && !session.BalancesFleet() {
+			return false, true // an older agent serves its own replicas, or none
+		}
+		ok := connected && (s.GetIngress() == nil || s.GetIngress().GetRunning() && s.GetIngress().GetProblem() == dockwellv1.IngressProblem_INGRESS_PROBLEM_UNSPECIFIED)
+		// Each family's records follow a probe of the server's address of that family.
+		address := s.GetNetwork().GetIpv4().GetAddress()
+		if family == fleetingress.IPv6 {
+			address = s.GetNetwork().GetIpv6().GetAddress()
+		}
+		if address == "" {
+			return ok, true
+		}
+		return fleetingress.ProbeDomain(ctx, address, port, domain, paths, roots), true
+	}
+	return false, false
+}
+
+// ipv6Reach says whether the control server can reach IPv6: a route out to a
+// global address, from a global address of its own. It asks the kernel which way
+// it would send, which sends nothing, and keeps the answer for a minute (N15).
+type ipv6Reach struct {
+	mu  sync.Mutex
+	at  time.Time
+	can bool
+}
+
+func (r *ipv6Reach) ok() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.at.IsZero() && time.Since(r.at) < time.Minute {
+		return r.can
+	}
+	r.at, r.can = time.Now(), routesIPv6()
+	return r.can
+}
+
+// routesIPv6 says whether a datagram to a documentation address would leave from
+// a global IPv6 address of this server's.
+func routesIPv6() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "udp6", "[2001:db8::1]:443")
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	a, ok := conn.LocalAddr().(*net.UDPAddr)
+	return ok && a.IP.IsGlobalUnicast() && !a.IP.IsPrivate()
+}
+
+type balancers struct{ agents *agentapi.Agents }
+
+func (b balancers) Connected() []string { return b.agents.Connected() }
+
+func (b balancers) Balancer(server string) (fleetingress.Balancer, bool) {
+	s, ok := b.agents.Session(server)
+	if !ok {
+		return nil, false
+	}
+	return s, true
+}
+
+type meshMembers struct{ m *meshcontrol.Manager }
+
+func (m meshMembers) Members() map[string]fleetingress.Member {
+	out := map[string]fleetingress.Member{}
+	for id, member := range m.m.Members() {
+		out[id] = fleetingress.Member{Address: member.Address, Running: member.Running}
+	}
+	return out
+}
+
+func (m meshMembers) SetIngress(fn func(server string) []*agentv1.MeshIngress) { m.m.SetIngress(fn) }
+func (m meshMembers) Wake()                                                    { m.m.Wake() }
+func (m meshMembers) Heard(server string) bool                                 { return m.m.Heard(server) }
+
+func (m meshMembers) Applied(server string) ([]*agentv1.MeshIngress, bool) {
+	return m.m.Applied(server)
+}
+
+type replicaHealth struct{ h *health.Handler }
+
+func (r replicaHealth) Addresses(ref resource.Ref, server string) []fleetingress.Address {
+	var out []fleetingress.Address
+	for _, a := range r.h.MeshAddresses(ref, server) {
+		out = append(out, fleetingress.Address{Address: a.Address, Container: a.Container})
+	}
+	return out
+}
+
+func (r replicaHealth) Reported(server string) bool { return r.h.Reported(server) }
+
+func (r replicaHealth) Replica(ref resource.Ref, server string) dockwellv1.HealthState {
+	state, _ := r.h.Replica(ref, server)
+	return state
+}

@@ -118,6 +118,13 @@ type table struct {
 	// route's ID. That port is all the proxy knows, and the service is part of what
 	// the route says, so without this it would read as drift for as long as it ran.
 	Owners map[string]string `json:"owners,omitempty"`
+	// Fleet says which service and port a fleet route sends to, as "web:8080", by the
+	// route's ID: on a server with none of its replicas, it dials none of its own to
+	// read that back from (ADR 0120).
+	Fleet map[string]string `json:"fleet,omitempty"`
+	// FleetKeys are the fingerprints of fleet routes' sign-in keys, by route ID,
+	// which a route reads back in place of the key (ADR 0120).
+	FleetKeys map[string]string `json:"fleet_keys,omitempty"`
 	// Last is the address given out last. Giving out goes on from here, round
 	// the subnet, so an address isn't used again until all the others have been.
 	// A config a reload left behind can still send to an address, for as long as
@@ -1082,6 +1089,9 @@ func (m *Manager) releaseUnused(ctx context.Context) error {
 			if !known {
 				if host, _, err := splitUpstream(up); err == nil && host == ServerHost {
 					continue // a port on the server itself, which is no service's
+				}
+				if r.Balance != nil {
+					continue // a fleet route's replica on another server (ADR 0120)
 				}
 				return nil
 			}

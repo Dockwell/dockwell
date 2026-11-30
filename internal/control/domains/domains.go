@@ -32,6 +32,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/control/signinproviders"
 	"github.com/dockwell/dockwell/internal/ingress"
@@ -88,6 +89,9 @@ type Handler struct {
 	PanelDomains func() []string
 	// Now returns the current time; nil uses time.Now.
 	Now func() time.Time
+	// Fleet is fleet ingress, for a domain served from every server (ADR 0120); nil
+	// serves none that way.
+	Fleet *fleetingress.View
 
 	renewMu     sync.Mutex
 	renewLoaded bool
@@ -286,6 +290,7 @@ func (h *Handler) add(ctx context.Context, tx *store.Tx, r *store.Resource, byNa
 	if err := addPublished(ctx, tx, r.ID, rt, d); err != nil {
 		return err
 	}
+	d.Fleet = d.GetFleet() || rt.GetFleet() != nil
 	var users []string
 	for _, u := range rt.GetAccess().GetUsers() {
 		users = append(users, u.GetName())

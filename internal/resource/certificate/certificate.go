@@ -27,6 +27,10 @@ const Kind resource.Kind = "certificate"
 // MaxNames is how many names one certificate covers, as Let's Encrypt allows.
 const MaxNames = 100
 
+// FleetHolder is what holds a fleet route's certificate: its domain's own, issued
+// once by the control plane and given to every server that serves it (ADR 0120).
+func FleetHolder(domain string) string { return "fleet." + domain }
+
 // Type is the kind.
 type Type struct{}
 

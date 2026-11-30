@@ -24,6 +24,7 @@ import (
 	"github.com/dockwell/dockwell/internal/backup/sftpstore"
 	"github.com/dockwell/dockwell/internal/human"
 	ids "github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/volume"
 )
@@ -65,7 +66,23 @@ func DestinationFrom(values map[string]string) *Destination {
 	}
 }
 
+// sameOriginClient sends backups to a destination and fetches them for restores.
+// It dials through netguard's guard, with the private and loopback addresses a
+// destination on the install's own network has, and refuses what nothing may
+// reach and another server's part of the fleet's private network (ADR 0120, N28),
+// and follows a redirect only to the same origin. It takes the environment's
+// proxy, as the agent's own connection does; the guard then checks the proxy's
+// address, and the proxy is trusted with the destination's name.
 var sameOriginClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           netguard.Dialer(netguard.Options{Private: true, Loopback: true}),
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   netguard.DialTimeout,
+		MaxIdleConns:          8,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	},
 	CheckRedirect: checkBackupRedirect,
 }
 

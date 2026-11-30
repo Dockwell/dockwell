@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 
 import type { Locator, Page } from "playwright-core";
 
+import { fleetIngressStep } from "./fleet-ingress.ts";
 import type { Flow, FlowRun } from "./flows.ts";
 import { atWidth, onTop } from "./sheets.ts";
 
@@ -158,10 +159,13 @@ export async function fleetSchedulerFlow(
     if (runsOn.length !== 3) fail(`after scaling, ${APP} runs on ${JSON.stringify(placed)}`);
     await replicas.getByText("3 wanted").waitFor({ timeout: SEEN_WITHIN });
     await shoot(page, "fleet-scheduler-scaled");
-
-    step("fleet scheduler: draining a server moves its replica off it and cordons it, and Uncordon takes it back");
     const drained =
       runsOn.find((s) => s.serverName && NAMES.includes(s.serverName)) ?? fail(`no joined server runs ${APP}`);
+
+    // A domain served from every server, on these three replicas (ADR 0120).
+    await fleetIngressStep(page, { origin, step, shoot, fitsPhone, app: APP, replicas: runsOn, drained });
+
+    step("fleet scheduler: draining a server moves its replica off it and cordons it, and Uncordon takes it back");
     const drainedName = drained.serverName ?? "";
     await page.goto(`${origin}/servers/${drained.serverId}`);
     await page.getByRole("button", { name: `Actions for ${drainedName}` }).click({ timeout: SEEN_WITHIN });

@@ -4748,6 +4748,36 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/domains/{domain}/traffic:
+        get:
+            tags:
+                - DomainService
+            description: |-
+                GetTrafficPath says how a request for a fleet domain travels: the DNS records
+                 Dockwell keeps for it, each ingress server with its health and share of
+                 requests, the routes, and the replicas behind them with their health and
+                 share. A domain on one server has none of this.
+            operationId: DomainService_GetTrafficPath
+            parameters:
+                - name: domain
+                  in: path
+                  description: The domain, such as "app.example.com".
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GetTrafficPathResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/domains/{domain}:download:
         post:
             tags:
@@ -4777,6 +4807,43 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/DownloadCertificateResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/domains/{domain}:fleet:
+        post:
+            tags:
+                - DomainService
+            description: |-
+                PlanFleetDomain plans serving a domain from every server as ingress, each
+                 sending its requests to the service's healthy replicas wherever they run, or
+                 back from that to the one server its service runs on first. The plan says each
+                 server it runs on, each DNS record Dockwell keeps for it at Cloudflare, and
+                 where its certificate goes. See docs/adr/0120-fleet-ingress.md.
+            operationId: DomainService_PlanFleetDomain
+            parameters:
+                - name: domain
+                  in: path
+                  description: The domain, such as "app.example.com".
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanFleetDomainRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanFleetDomainResponse'
                 default:
                     description: Default error response
                     content:
@@ -21974,6 +22041,12 @@ components:
                         What DNS says of it now, where the list was asked to read it (read_dns). Below
                          an admin it says nothing of a proxied record's content, the origin address
                          public DNS hides. Unset otherwise.
+                fleet:
+                    type: boolean
+                    description: |-
+                        Its routes are fleet routes: every server they run on is ingress, and sends
+                         them to the service's healthy replicas wherever they run (ADR 0120). Numbered
+                         in fleet ingress's block, 560 to 569.
             description: Domain is one domain the routes of an environment serve.
         DomainCheck:
             type: object
@@ -25059,6 +25132,12 @@ components:
                         - $ref: '#/components/schemas/Totp'
                     description: Code sign-in.
             description: GetTotpResponse describes code sign-in.
+        GetTrafficPathResponse:
+            type: object
+            properties:
+                path:
+                    $ref: '#/components/schemas/TrafficPath'
+            description: GetTrafficPathResponse is the domain's traffic path.
         GetVersionResponse:
             type: object
             properties:
@@ -27418,6 +27497,13 @@ components:
                     description: |-
                         The agent read volumes from Docker's list: false from an older agent, whose
                          empty volumes say nothing.
+                meshAddress:
+                    type: string
+                    description: |-
+                        Its IPv4 address on its environment's bridge inside this server's block of the
+                         private network, which other servers' ingress reach it at (ADR 0120). Empty
+                         off the private network, or from an older agent. Numbered in fleet ingress's
+                         block, 560 to 569.
             description: InstanceHealth is how one container of a service is.
         Intent:
             type: object
@@ -31450,6 +31536,42 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanDrainServerResponse carries the planned drain.
+        PlanFleetDomainRequest:
+            type: object
+            properties:
+                domain:
+                    type: string
+                    description: The domain, such as "app.example.com".
+                fleet:
+                    type: boolean
+                    description: |-
+                        True serves it from every server as ingress; false takes it back to the one
+                         server its service runs on first.
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                    description: The servers that serve it as ingress, by ID. Empty is every server that can.
+                sticky:
+                    type: boolean
+                    description: Sends a visitor back to the replica that served them first.
+                summary:
+                    type: string
+                    description: What the change is for, for the timeline. Empty says what it does.
+                rotateSignInKey:
+                    type: boolean
+                    description: |-
+                        Replaces the key the servers sign the domain's sign-in cookies with, which
+                         signs everyone out of it.
+            description: PlanFleetDomainRequest names a domain and whether to serve it from every server.
+        PlanFleetDomainResponse:
+            type: object
+            properties:
+                change:
+                    allOf:
+                        - $ref: '#/components/schemas/Change'
+                    description: The change, planned, with its plan.
+            description: PlanFleetDomainResponse carries the planned change.
         PlanFromComposeTemplateRequest:
             type: object
             properties:
@@ -34539,6 +34661,16 @@ components:
                     description: |-
                         User-uploaded TLS certificate and private key for this route's domain.
                          The private key is sealed at rest on the control plane and on the agent.
+                fleet:
+                    allOf:
+                        - $ref: '#/components/schemas/RouteFleet'
+                    description: |-
+                        Set, the route is a fleet route: it runs on every server it's placed on as
+                         ingress, and each balances it across the service's healthy replicas wherever
+                         they run, its own directly and the others over the private network. Unset, it
+                         runs on one server, beside its service. Its certificate comes from the control
+                         plane, once, for every server. See docs/adr/0120-fleet-ingress.md. Numbered in
+                         the block fleet ingress holds, 560 to 569.
             description: |-
                 Route sends a domain's traffic, or a path under it, to a port of a service
                  in the route's environment, or to a port on the server itself. It comes over
@@ -34615,6 +34747,27 @@ components:
                     type: string
                     description: SHA-256 fingerprint of key_pem, set on validation and returned by Observe in place of key_pem.
             description: RouteCustomCert is a user-uploaded TLS certificate chain and private key in PEM.
+        RouteFleet:
+            type: object
+            properties:
+                sticky:
+                    type: boolean
+                    description: |-
+                        Sends a visitor back to the replica that served them first, by a cookie, while
+                         it stays healthy. Unset, each request goes to the replica with the fewest
+                         connections, in the ingress server's region first.
+                signInKey:
+                    type: string
+                    description: |-
+                        The key every server signs the route's sign-in cookies with, 32 random bytes
+                         in base64, so a visitor who signs in on one server is signed in on the others
+                         (ADR 0087, ADR 0120). Sealed at rest and given to each server sealed; a plan
+                         makes it, and planning the domain again with rotate_sign_in_key replaces it,
+                         signing everyone out.
+                signInKeyFingerprint:
+                    type: string
+                    description: The key's SHA-256 fingerprint, which a server reads back in its place.
+            description: RouteFleet is how a fleet route balances (ADR 0120).
         RouteGoes:
             type: object
             properties:
@@ -39586,6 +39739,198 @@ components:
                          Recovery codes still work while it is locked.
                     format: date-time
             description: Totp is the state of signing in with an authenticator app.
+        TrafficEntry:
+            type: object
+            properties:
+                provider:
+                    type: string
+                    description: |-
+                        The DNS provider Dockwell keeps its records with, by name. Empty when
+                         Dockwell doesn't keep them.
+                zone:
+                    type: string
+                    description: The zone the records are in.
+                records:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficRecord'
+                    description: The records Dockwell keeps, one for each ingress server's address.
+                pointAt:
+                    type: array
+                    items:
+                        type: string
+                    description: 'Where Dockwell doesn''t keep its records: the addresses to point it at.'
+                proxied:
+                    type: boolean
+                    description: Cloudflare's proxy is in front.
+                ttl:
+                    type: integer
+                    description: The records' TTL, in seconds.
+                    format: uint32
+                tunnel:
+                    type: boolean
+                    description: It's published through a tunnel, which needs no record per server.
+                ipv6Unchecked:
+                    type: boolean
+                    description: |-
+                        The control server can't reach IPv6, so it checks no server's IPv6 address,
+                         and AAAA records follow the IPv4 check.
+            description: TrafficEntry is how clients find an ingress server.
+        TrafficIngress:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                region:
+                    type: string
+                    description: Its region label. Empty for none.
+                healthy:
+                    type: boolean
+                    description: It's serving the domain.
+                problem:
+                    enum:
+                        - TRAFFIC_PROBLEM_UNSPECIFIED
+                        - TRAFFIC_PROBLEM_OFFLINE
+                        - TRAFFIC_PROBLEM_INGRESS
+                        - TRAFFIC_PROBLEM_NOT_SERVING
+                        - TRAFFIC_PROBLEM_OLD_AGENT
+                        - TRAFFIC_PROBLEM_REMOTES_CLOSED
+                    type: string
+                    description: Why it isn't.
+                    format: enum
+                share:
+                    type: number
+                    description: Its share of requests in flight over the last five minutes, 0 to 1.
+                    format: double
+                stale:
+                    type: boolean
+                    description: What it last said is old, as its agent is away.
+                message:
+                    type: string
+                    description: For TRAFFIC_PROBLEM_INGRESS, what its agent says.
+            description: TrafficIngress is one ingress server for a fleet domain.
+        TrafficPath:
+            type: object
+            properties:
+                domain:
+                    type: string
+                entry:
+                    allOf:
+                        - $ref: '#/components/schemas/TrafficEntry'
+                    description: How clients find an ingress server.
+                ingress:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficIngress'
+                    description: Every server that's ingress for it.
+                routes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficRoute'
+                    description: Its routes, by path.
+                replicas:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficReplica'
+                    description: The replicas its routes reach, on every server.
+                mesh:
+                    type: boolean
+                    description: |-
+                        The private network carries requests between servers. Without it, each
+                         ingress server sends requests only to its own replicas.
+                balancing:
+                    enum:
+                        - TRAFFIC_BALANCING_UNSPECIFIED
+                        - TRAFFIC_BALANCING_LEAST_CONNECTIONS
+                        - TRAFFIC_BALANCING_STICKY
+                    type: string
+                    description: How replicas are picked.
+                    format: enum
+                probeSeconds:
+                    type: integer
+                    description: How often each ingress server probes each replica, in seconds.
+                    format: uint32
+                drainSeconds:
+                    type: integer
+                    description: How long a leaving replica keeps what's on its way.
+                    format: uint32
+            description: |-
+                TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
+                 ingress, route and replica (ADR 0120).
+        TrafficRecord:
+            type: object
+            properties:
+                type:
+                    type: string
+                address:
+                    type: string
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                withdrawn:
+                    type: boolean
+                    description: Taken out while its server is unhealthy, and put back once it's healthy.
+                withdrawnAt:
+                    type: string
+                    description: When it was taken out.
+                    format: date-time
+            description: TrafficRecord is one A or AAAA record Dockwell keeps.
+        TrafficReplica:
+            type: object
+            properties:
+                service:
+                    type: string
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                region:
+                    type: string
+                health:
+                    enum:
+                        - HEALTH_STATE_UNSPECIFIED
+                        - HEALTH_STATE_UNKNOWN
+                        - HEALTH_STATE_NO_CHECK
+                        - HEALTH_STATE_STARTING
+                        - HEALTH_STATE_HEALTHY
+                        - HEALTH_STATE_UNHEALTHY
+                        - HEALTH_STATE_NOT_RUNNING
+                        - HEALTH_STATE_PAUSED
+                    type: string
+                    format: enum
+                draining:
+                    type: boolean
+                    description: It's being drained from every ingress.
+                share:
+                    type: number
+                    description: Its share of requests in flight over the last five minutes, 0 to 1.
+                    format: double
+                reachable:
+                    type: boolean
+                    description: |-
+                        Other servers reach it over the private network. False for one only its own
+                         server reaches, as with the private network off.
+            description: TrafficReplica is one replica a fleet domain reaches.
+        TrafficRoute:
+            type: object
+            properties:
+                path:
+                    type: string
+                service:
+                    type: string
+                serviceId:
+                    type: string
+                environment:
+                    type: string
+                    description: The service's environment and project, by name.
+                project:
+                    type: string
+                sticky:
+                    type: boolean
+            description: TrafficRoute is one route of a fleet domain.
         TransferOwnershipRequest:
             type: object
             properties:

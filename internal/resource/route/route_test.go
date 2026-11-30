@@ -529,3 +529,69 @@ func TestARouteToNothingIsRefusedAsItsMade(t *testing.T) {
 		t.Errorf("Keep, with no redirect to keep = %v", err)
 	}
 }
+
+// A fleet route is one every server serves the same way, to a service's port, with
+// the certificate the control plane gets for it (ADR 0120).
+func TestValidateTakesOnlyAFleetRouteEveryServerCanServe(t *testing.T) {
+	d := &Driver{}
+	fleet := func(r *resourcev1.Route) *resourcev1.Route {
+		r.Domain, r.Fleet = "app.example.com", &resourcev1.RouteFleet{}
+		return r
+	}
+	if err := d.Validate(fleet(&resourcev1.Route{Service: "web", Port: 8080})); err != nil {
+		t.Errorf("a fleet route to a service's port: %v", err)
+	}
+	if err := d.Validate(fleet(&resourcev1.Route{Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{Sticky: true}})); err != nil {
+		t.Errorf("a sticky fleet route: %v", err)
+	}
+	for _, c := range []struct {
+		what string
+		r    *resourcev1.Route
+		want string
+	}{
+		{"a port on its server", fleet(&resourcev1.Route{Service: "web", HostPort: 8080}), "sends to a port on its server"},
+		{"a redirect", fleet(&resourcev1.Route{Redirect: &resourcev1.RouteRedirect{To: "https://example.org"}}), "redirects"},
+		{"tls off", fleet(&resourcev1.Route{Service: "web", Port: 8080, Tls: "off", TrustedProxies: []string{"cloudflare"}}), "has tls off"},
+		{"proof by HTTP", fleet(&resourcev1.Route{Service: "web", Port: 8080, Proof: ProofHTTP}), "prove it by HTTP"},
+	} {
+		if err := d.Validate(c.r); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.what, err, c.want)
+		}
+	}
+	if !d.Spreads(fleet(&resourcev1.Route{Service: "web", Port: 8080})) || d.Spreads(&resourcev1.Route{Domain: "app.example.com"}) {
+		t.Error("Spreads doesn't tell a fleet route from one on one server")
+	}
+	refs := d.References(fleet(&resourcev1.Route{Service: "web", Port: 8080}))
+	if len(refs) != 1 || !refs[0].Anywhere {
+		t.Errorf("a fleet route's service needn't be on its servers: %+v", refs)
+	}
+}
+
+// A fleet route that signs people in carries the key its servers share, and its
+// fingerprint follows it (the review's M5).
+func TestAFleetRouteThatSignsInCarriesItsSharedKey(t *testing.T) {
+	d := &Driver{}
+	key, fp, err := NewSignInKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signs := func(f *resourcev1.RouteFleet) *resourcev1.Route {
+		return &resourcev1.Route{
+			Domain: "app.example.com", Service: "web", Port: 8080, Fleet: f,
+			Access: &resourcev1.RouteAccess{SignIn: &resourcev1.RouteSignIn{Provider: "accounts", Emails: []string{"mira@example.com"}}},
+		}
+	}
+	if err := d.Validate(signs(&resourcev1.RouteFleet{})); err == nil || !strings.Contains(err.Error(), "needs the key they share") {
+		t.Errorf("a fleet route that signs in with no key: %v", err)
+	}
+	r := signs(&resourcev1.RouteFleet{SignInKey: key, SignInKeyFingerprint: "stale"})
+	if err := checkFleet(r); err != nil {
+		t.Fatal(err)
+	}
+	if r.GetFleet().GetSignInKeyFingerprint() != fp {
+		t.Errorf("the fingerprint reads %q, want the key's", r.GetFleet().GetSignInKeyFingerprint())
+	}
+	if err := checkFleet(signs(&resourcev1.RouteFleet{SignInKey: "c2hvcnQ="})); err == nil {
+		t.Error("a key that isn't 32 bytes was taken")
+	}
+}

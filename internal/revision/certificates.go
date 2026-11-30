@@ -197,7 +197,8 @@ func (e *Engine) readOwnNames(ctx context.Context, tx *store.Tx, k *keyContext) 
 			return err
 		}
 		rt, ok := spec.(*resourcev1.Route)
-		if !ok || rt.GetTls() == ingress.TLSOff || cmp.Or(rt.GetProof(), autos[r.Scope+"/"+r.Name]) != "dns" {
+		// A fleet route's certificate is its domain's own, not its servers' (ADR 0120).
+		if !ok || rt.GetTls() == ingress.TLSOff || rt.GetFleet() != nil || cmp.Or(rt.GetProof(), autos[r.Scope+"/"+r.Name]) != "dns" {
 			continue
 		}
 		project := ""
@@ -252,6 +253,14 @@ func (e *Engine) keyFor(ctx context.Context, k *keyContext, rt *resourcev1.Route
 	holder, names := server, []string{domain}
 	if c, ok := certificate.Serving(k.shared, domain, project, server, e.controlServer, k.panels); ok {
 		holder, names = c.ID, c.Spec.GetDomains()
+	} else if rt.GetFleet() != nil {
+		// Every server that serves a fleet route gets the one certificate the
+		// control plane gets for its domain (ADR 0120).
+		if !k.proven(rt, project) {
+			return nil, nil, fault.New(ErrInvalid, "%s is served from every server, so the control plane gets its certificate by DNS, once, for all of them, and no DNS provider proves it for its project. "+
+				"Have an admin connect its zone's DNS provider under Integrations, naming the project", domain)
+		}
+		holder = certificate.FleetHolder(domain)
 	} else {
 		if !k.proven(rt, project) {
 			return nil, nil, fault.New(ErrInvalid, "%s is proven by DNS, and no DNS provider proves it for its project, so it can't get a certificate. "+

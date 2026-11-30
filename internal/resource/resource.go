@@ -2667,6 +2667,10 @@ type Reference struct {
 	// both on a server, the one it names goes first, so deleting this one
 	// takes nothing with it: its data stays where the other kept it.
 	Inside bool
+	// Anywhere says the spec reaches it wherever it runs, so it needn't be on the
+	// spec's servers: a fleet route reaches its service's replicas on any server,
+	// over the private network (ADR 0120).
+	Anywhere bool
 }
 
 // Claim is something only one resource may hold across an install, whatever
@@ -2718,6 +2722,12 @@ type WeakensClaims interface {
 // answer says why, for people.
 type SingleServer interface {
 	OneServer() string
+}
+
+// Spreads is a SingleServer whose spec may say it runs on several servers after all,
+// as a fleet route does (ADR 0120).
+type Spreads interface {
+	Spreads(spec proto.Message) bool
 }
 
 // Answerer is a kind whose specs answer to names on networks, as a service does.
@@ -3110,6 +3120,9 @@ type ProviderRecord struct {
 	ID, Type, Name, Content, Comment string `json:",omitempty"`
 	Proxied                          bool   `json:",omitempty"`
 	TTL                              int    `json:",omitempty"`
+	// Server is the server a fleet route's record points at, which the record keeper
+	// follows (ADR 0120); empty for a route on one server.
+	Server string `json:",omitempty"`
 }
 
 // ProviderRule is a tunnel's rule a step writes or acts on.

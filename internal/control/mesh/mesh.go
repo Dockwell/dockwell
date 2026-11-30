@@ -43,17 +43,82 @@ type Manager struct {
 	fleet   *fleet.Hub
 	log     *slog.Logger
 	wake    chan struct{}
+	// mu guards what follows. Nothing outside this package is called while it's
+	// held: fleet ingress answers for its paths under its own lock, and asks this
+	// manager under it (N25).
 	mu      sync.Mutex
 	streams map[string]*stream
 	reports map[string]*agentv1.MeshReport
 	pending string
 	acked   map[string]uint64
+	// ingress says the fleet ingress paths each server is an end of (ADR 0120), and
+	// members is each member as last distributed, for fleet ingress to read.
+	ingress func(server string) []*agentv1.MeshIngress
+	members map[string]Member
+}
+
+// Member is one server of the private network, as last distributed: its address,
+// its block, and whether its agent says the tunnel runs.
+type Member struct {
+	Address netip.Addr
+	Block   netip.Prefix
+	Running bool
+}
+
+// SetIngress has every server's desired policy carry the fleet ingress paths fn
+// gives it (ADR 0120). Wake sends them.
+func (m *Manager) SetIngress(fn func(server string) []*agentv1.MeshIngress) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ingress = fn
+}
+
+// Wake has the private network distributed again soon, as fleet ingress paths
+// changed.
+func (m *Manager) Wake() { m.signal() }
+
+// Members are the private network's members as last distributed, by server.
+func (m *Manager) Members() map[string]Member {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.members)
 }
 
 type stream struct {
 	send chan *agentv1.MeshDesired
 	last *agentv1.MeshDesired
 	sent time.Time
+	// applied is the last policy the agent reported it holds, kept while a newer one
+	// is on its way, and reported is the digest it last said, whichever it was.
+	applied  *agentv1.MeshDesired
+	reported []byte
+	heardAny bool
+}
+
+// heard takes what an agent reports it holds: the policy last sent, the one it
+// held before, or, as just after the control plane starts with nothing sent yet,
+// one distribute finds it would send. Nothing held, or a policy it doesn't know,
+// is none (ADR 0120).
+func (s *stream) heard(digest []byte) {
+	s.heardAny = true
+	s.reported = slices.Clone(digest)
+	switch {
+	case len(digest) == 0:
+		s.applied = nil
+	case s.last != nil && bytes.Equal(digest, addresses.PolicyDigest(s.last)):
+		s.applied = s.last
+	case s.applied != nil && bytes.Equal(digest, addresses.PolicyDigest(s.applied)):
+	default:
+		s.applied = nil
+	}
+}
+
+// adopt takes d as what the agent holds where that's what it last reported and
+// nothing else is held, as just after the control plane starts.
+func (s *stream) adopt(d *agentv1.MeshDesired) {
+	if s.applied == nil && len(s.reported) > 0 && bytes.Equal(s.reported, addresses.PolicyDigest(d)) {
+		s.applied = d
+	}
 }
 
 type snapshot struct {
@@ -98,6 +163,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			m.mu.Unlock()
 			return
 		}
+		s.heard(report.GetApplied())
 		if s.last != nil && bytes.Equal(report.GetApplied(), addresses.PolicyDigest(s.last)) && report.GetGeneration() == s.last.GetGeneration() {
 			m.acked[server] = max(m.acked[server], report.GetGeneration())
 		} else if len(report.GetApplied()) > 0 {
@@ -345,8 +411,29 @@ func (m *Manager) distribute(s snapshot) {
 	if err != nil {
 		return
 	}
+	// Fleet ingress's paths for each member, asked before m.mu is taken: the keeper
+	// takes its own lock to answer, and asks this manager under it (Heard), so
+	// nothing is ever asked of it while m.mu is held (N25).
+	m.mu.Lock()
+	ingress := m.ingress
+	m.mu.Unlock()
+	paths := map[string][]*agentv1.MeshIngress{}
+	if ingress != nil {
+		for id := range members {
+			paths[id] = ingress(id)
+		}
+	}
+	// m.mu: nothing outside this package is called while it's held.
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.members = map[string]Member{}
+	for id, member := range members {
+		if m.removed[id] {
+			continue
+		}
+		local, block := addresses.Server(host, pool, member.GetSlot())
+		m.members[id] = Member{Address: local.Addr(), Block: block, Running: s.reports[id].GetRunning()}
+	}
 	for id, stream := range m.streams {
 		if m.removed[id] {
 			continue
@@ -385,7 +472,10 @@ func (m *Manager) distribute(s snapshot) {
 		}
 		if len(d.Peers) == 0 {
 			d.ListenPort = 0
+		} else {
+			d.Ingress = paths[id]
 		}
+		stream.adopt(d)
 		stream.replaceIf(d, !bytes.Equal(s.reports[id].GetApplied(), addresses.PolicyDigest(d)))
 	}
 }
@@ -874,4 +964,30 @@ func (s snapshot) peerStatus(peer *spec.FleetMeshMember, report *agentv1.MeshRep
 		row.Problem = "WireGuard sees a different endpoint. Check address detection and the peer's endpoint override"
 	}
 	return row
+}
+
+// Heard says whether a server's agent has reported to this control plane on the
+// stream it has now: until it has, what it holds isn't known here (ADR 0120).
+func (m *Manager) Heard(server string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.streams[server]
+	return s != nil && s.heardAny
+}
+
+// Applied are the fleet ingress paths a server's agent says its firewall holds now:
+// those of the last policy it reported applied, which a newer one on its way
+// doesn't take back (ADR 0120). Nothing while it holds none, or one this control
+// plane doesn't know. known is false until there's something to go by: while
+// the agent is away, and on its stream until it's been sent a policy or said one
+// this control plane would send, as just after either starts. Its firewall keeps
+// what it held meanwhile.
+func (m *Manager) Applied(server string) (paths []*agentv1.MeshIngress, known bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.streams[server]
+	if s == nil || s.applied == nil && s.last == nil {
+		return nil, false
+	}
+	return s.applied.GetIngress(), true
 }

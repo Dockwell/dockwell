@@ -10,6 +10,10 @@ package route
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -94,6 +98,7 @@ var (
 	_ resource.Claimer       = (*Driver)(nil)
 	_ resource.TakesOver     = (*Driver)(nil)
 	_ resource.SingleServer  = (*Driver)(nil)
+	_ resource.Spreads       = (*Driver)(nil)
 	_ resource.Checker       = (*Driver)(nil)
 	_ resource.Judge         = (*Driver)(nil)
 	_ resource.Readier       = (*Driver)(nil)
@@ -307,6 +312,9 @@ func (d *Driver) Validate(spec proto.Message) error {
 	if err := checkCustomCertOnRoute(r); err != nil {
 		return err
 	}
+	if err := checkFleet(r); err != nil {
+		return err
+	}
 	if r.GetRedirect() != nil {
 		return checkRedirect(r)
 	}
@@ -375,7 +383,9 @@ func (*Driver) References(spec proto.Message) []resource.Reference {
 	if s == "" {
 		return nil
 	}
-	return []resource.Reference{{Kind: service.Kind, Name: s, Verb: "serve", Apart: true}}
+	// A fleet route reaches its service's replicas wherever they run (ADR 0120).
+	fleet := spec.(*resourcev1.Route).GetFleet() != nil
+	return []resource.Reference{{Kind: service.Kind, Name: s, Verb: "serve", Apart: true, Anywhere: fleet}}
 }
 
 // ReferenceKinds is services, the one kind a route names.
@@ -436,10 +446,16 @@ func (*Driver) TakesOver(group, held string) resource.Access {
 	return resource.Access{Kind: resource.AccessDomain, Path: group, Detail: held}
 }
 
-// OneServer says a route runs on one server, until the control plane issues
-// certificates for a fleet.
+// OneServer says a route runs on one server, but a fleet route, whose certificate
+// the control plane issues once for every server (ADR 0120).
 func (*Driver) OneServer() string {
-	return "a certificate comes over HTTP-01 or TLS-ALPN-01 to the server its domain points at, which fails some of the time from two"
+	return "a certificate comes over HTTP-01 or TLS-ALPN-01 to the server its domain points at, which fails some of the time from two. Serve it from every server instead, as a fleet route"
+}
+
+// Spreads says a fleet route runs on several servers, each of them ingress for it.
+func (*Driver) Spreads(spec proto.Message) bool {
+	r, ok := spec.(*resourcev1.Route)
+	return ok && r.GetFleet() != nil
 }
 
 // How a route's domain proves itself for its certificate (ADR 0088). Empty is
@@ -791,4 +807,69 @@ func Watchable(r *resourcev1.Route) (string, bool) { return watchable(r) }
 func (*Driver) WatchAddress(spec proto.Message) (string, bool) {
 	r, _ := spec.(*resourcev1.Route)
 	return WatchAddress(r)
+}
+
+// checkFleet refuses a fleet route that every server can't serve the same way: one
+// that sends to a port on one server, redirects, ends TLS before the server, or
+// proves itself by HTTP, which one server can't do for all of them (ADR 0120).
+func checkFleet(r *resourcev1.Route) error {
+	if r.GetFleet() == nil {
+		return nil
+	}
+	where := Where(r)
+	switch {
+	case r.GetHostPort() != 0:
+		return fmt.Errorf("%s sends to a port on its server, so it can't be served from every server. Send it to a service's port instead", where)
+	case r.GetRedirect() != nil:
+		return fmt.Errorf("%s redirects, which any one server does as well as all of them. Serve it from one server", where)
+	case r.GetService() == "" || r.GetPort() == 0:
+		return fmt.Errorf("%s is served from every server, and needs the service and port to send to, such as web on 8080", where)
+	case plain(r):
+		return fmt.Errorf("%s has tls off, and a route served from every server takes the certificate the control plane gets for it. Turn tls back on, or serve it from one server", where)
+	case r.GetProof() == ProofHTTP:
+		return fmt.Errorf("%s is served from every server, so no one of them can prove it by HTTP for the rest. Leave proof empty, and the control plane proves it by DNS", where)
+	case r.GetCustomCert() != nil:
+		return fmt.Errorf("%s has a certificate of its own, which goes to one server. Remove it to serve the route from every server, or serve it from one", where)
+	}
+	return checkSignInKey(r)
+}
+
+// signInKeySize is the size of a fleet route's sign-in cookie key.
+const signInKeySize = 32
+
+// NewSignInKey makes a fleet route's sign-in cookie key, in base64, with its
+// fingerprint (ADR 0120).
+func NewSignInKey() (key, fingerprint string, err error) {
+	b := make([]byte, signInKeySize)
+	if _, err := rand.Read(b); err != nil {
+		return "", "", err
+	}
+	key = base64.StdEncoding.EncodeToString(b)
+	return key, SignInKeyFingerprint(b), nil
+}
+
+// SignInKeyFingerprint is a sign-in key's SHA-256, in hex.
+func SignInKeyFingerprint(key []byte) string {
+	sum := sha256.Sum256(key)
+	return hex.EncodeToString(sum[:])
+}
+
+// checkSignInKey refuses a fleet route that signs people in without the key every
+// server shares, or with one that isn't what its fingerprint says.
+func checkSignInKey(r *resourcev1.Route) error {
+	f := r.GetFleet()
+	if f.GetSignInKey() == "" {
+		if r.GetAccess().GetSignIn() != nil && f.GetSignInKeyFingerprint() == "" {
+			return fmt.Errorf("%s signs people in from every server, and needs the key they share for its cookies. Plan it with Serve from every server, which makes one", Where(r))
+		}
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(f.GetSignInKey())
+	if err != nil || len(b) != signInKeySize {
+		return fmt.Errorf("%s's sign-in key isn't %d bytes in base64. Plan the domain again with a new key", Where(r), signInKeySize)
+	}
+	if fp := SignInKeyFingerprint(b); f.GetSignInKeyFingerprint() != fp {
+		f.SignInKeyFingerprint = fp
+	}
+	return nil
 }

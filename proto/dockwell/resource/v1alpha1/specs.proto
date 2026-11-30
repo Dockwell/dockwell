@@ -1792,6 +1792,29 @@ message Route {
   // User-uploaded TLS certificate and private key for this route's domain.
   // The private key is sealed at rest on the control plane and on the agent.
   RouteCustomCert custom_cert = 131;
+  // Set, the route is a fleet route: it runs on every server it's placed on as
+  // ingress, and each balances it across the service's healthy replicas wherever
+  // they run, its own directly and the others over the private network. Unset, it
+  // runs on one server, beside its service. Its certificate comes from the control
+  // plane, once, for every server. See docs/adr/0120-fleet-ingress.md. Numbered in
+  // the block fleet ingress holds, 560 to 569.
+  RouteFleet fleet = 560;
+}
+
+// RouteFleet is how a fleet route balances (ADR 0120).
+message RouteFleet {
+  // Sends a visitor back to the replica that served them first, by a cookie, while
+  // it stays healthy. Unset, each request goes to the replica with the fewest
+  // connections, in the ingress server's region first.
+  bool sticky = 1;
+  // The key every server signs the route's sign-in cookies with, 32 random bytes
+  // in base64, so a visitor who signs in on one server is signed in on the others
+  // (ADR 0087, ADR 0120). Sealed at rest and given to each server sealed; a plan
+  // makes it, and planning the domain again with rotate_sign_in_key replaces it,
+  // signing everyone out.
+  string sign_in_key = 2 [(sensitive) = true];
+  // The key's SHA-256 fingerprint, which a server reads back in its place.
+  string sign_in_key_fingerprint = 3;
 }
 
 // RouteRateLimit caps requests per minute from each believed visitor address.

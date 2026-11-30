@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -400,5 +402,79 @@ func place(t *testing.T, db *store.DB, server, environment string) {
 		return tx.SetDeploymentState(ctx, store.Deployment{ResourceID: workload.ID, Revision: workload.Revision, Server: server, State: store.DeploymentLive, UpdatedAt: now})
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// N6: the paths a server holds are those of the last policy it reported applied. A
+// newer one on its way doesn't take them back, and just after the control plane
+// starts, a report of the policy it would send counts before it's sent.
+func TestAppliedPathsHoldWhileANewPolicyIsOnItsWay(t *testing.T) {
+	m := New(nil, nil, nil, nil)
+	report := m.Connect(t.Context(), "srv_a", func(*agentv1.MeshDesired) error { return nil })
+	old := &agentv1.MeshDesired{Address: "10.111.255.1/32", Generation: 3, Ingress: []*agentv1.MeshIngress{{From: "10.111.255.1", To: "10.112.16.5", Port: 8080}}}
+	next := proto.CloneOf(old)
+	next.Generation = 4
+	next.Ingress = append(next.Ingress, &agentv1.MeshIngress{From: "10.111.255.1", To: "10.112.16.6", Port: 8080})
+	send := func(d *agentv1.MeshDesired) {
+		m.mu.Lock()
+		m.streams["srv_a"].replace(d)
+		m.mu.Unlock()
+	}
+	paths := func() int {
+		p, known := m.Applied("srv_a")
+		if !known {
+			return -1
+		}
+		return len(p)
+	}
+
+	if paths() != -1 {
+		t.Fatal("before anything is sent or said, what the agent holds reads as known")
+	}
+	if m.Heard("srv_a") {
+		t.Fatal("an agent that hasn't reported reads as heard from")
+	}
+	send(old)
+	if paths() != 0 {
+		t.Fatal("paths read as held before the agent said so")
+	}
+	report(&agentv1.MeshReport{Generation: 3, Applied: addresses.PolicyDigest(old)})
+	if paths() != 1 {
+		t.Fatalf("the reported policy holds %d paths", paths())
+	}
+	if !m.Heard("srv_a") {
+		t.Fatal("an agent that reported doesn't read as heard from")
+	}
+	send(next)
+	if paths() != 1 {
+		t.Fatalf("with a new policy on its way, the held paths read %d", paths())
+	}
+	report(&agentv1.MeshReport{Generation: 3, Applied: addresses.PolicyDigest(old)})
+	if paths() != 1 {
+		t.Fatal("a report of the policy it still holds dropped its paths")
+	}
+	report(&agentv1.MeshReport{Generation: 4, Applied: addresses.PolicyDigest(next)})
+	if paths() != 2 {
+		t.Fatalf("the new policy, reported, holds %d paths", paths())
+	}
+	report(&agentv1.MeshReport{})
+	if paths() != 0 {
+		t.Fatal("an agent that holds no policy still holds its paths")
+	}
+
+	// The control plane starts again: nothing is sent yet, and the agent says what it
+	// holds. It's taken once distribute finds that's what it would send.
+	again := New(nil, nil, nil, nil)
+	report = again.Connect(t.Context(), "srv_a", func(*agentv1.MeshDesired) error { return nil })
+	report(&agentv1.MeshReport{Generation: 4, Applied: addresses.PolicyDigest(next)})
+	if p, known := again.Applied("srv_a"); len(p) != 0 || known {
+		t.Fatal("a policy this control plane doesn't know was taken as held")
+	}
+	again.mu.Lock()
+	again.streams["srv_a"].adopt(old) // distribute would send another
+	again.streams["srv_a"].adopt(next)
+	again.mu.Unlock()
+	if p, known := again.Applied("srv_a"); len(p) != 2 || !known {
+		t.Fatal("after a start, the policy the agent holds and the control plane would send wasn't taken")
 	}
 }

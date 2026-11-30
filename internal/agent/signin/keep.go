@@ -4,6 +4,7 @@ package signin
 
 import (
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -128,6 +129,46 @@ func (k *Keep) Route(id string) (Route, bool) {
 	defer k.mu.Unlock()
 	r, ok := k.routes[id]
 	return r.route, ok
+}
+
+// PutKey keeps a route's cookie key as given, in place of one this server made, as
+// a fleet route's every server signs with the same (ADR 0120). Changing it signs
+// everyone out of the route.
+func (k *Keep) PutKey(id string, key []byte) error {
+	if len(key) != KeySize {
+		return fmt.Errorf("a route's cookie key is %d bytes, not %d", KeySize, len(key))
+	}
+	if k.Dir == "" {
+		return errors.New("this agent has nowhere to keep a route's cookie key")
+	}
+	if had, err := k.key(id); err == nil && hmac.Equal(had, key) {
+		return nil
+	}
+	if err := os.MkdirAll(k.Dir, 0o700); err != nil {
+		return fmt.Errorf("can't make the folder for routes' cookie keys: %w", err)
+	}
+	tmp, err := os.CreateTemp(k.Dir, ".key-*")
+	if err != nil {
+		return fmt.Errorf("can't keep a route's cookie key: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(key)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("can't keep a route's cookie key: %w", err)
+	}
+	return os.Rename(tmp.Name(), k.keyPath(id))
+}
+
+// keyPath is where a route's cookie key is kept.
+func (k *Keep) keyPath(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return filepath.Join(k.Dir, hex.EncodeToString(sum[:12])+".key")
 }
 
 // key reads a route's cookie key, or makes it.

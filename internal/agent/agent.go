@@ -123,6 +123,9 @@ type Config struct {
 	// this server's ingress, and hears whether the control plane is there (ADR
 	// 0088). Nil loads none, and the agent's hello says so.
 	Certificates CertificateLoader
+	// Fleet balances fleet routes across replicas on other servers (ADR 0120). Nil
+	// on a server with no ingress.
+	Fleet FleetBalancer
 	// NoLookup keeps this server from asking a public STUN server how it reaches
 	// the internet (ADR 0034).
 	NoLookup bool
@@ -270,6 +273,16 @@ type PublicAddressListener interface {
 type CertificateLoader interface {
 	PutCertificates(ctx context.Context, certs []ingress.DNSCert) (int, error)
 	HearControlPlane(up func() bool)
+}
+
+// FleetBalancer keeps what the control plane gives of a server's fleet routes, and
+// says how their replicas are (ADR 0120).
+type FleetBalancer interface {
+	PutFleet(ctx context.Context, f ingress.Fleet) error
+	FleetStatus(ctx context.Context) (uint64, []ingress.FleetStatus, error)
+	// RemotesClosed says the proxy lists no replica on another server, as the
+	// private network doesn't let it through to them now.
+	RemotesClosed() bool
 }
 
 // DomainReporter says where a server's routes' domains stand (ADR 0024).
@@ -826,7 +839,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	if cfg.Tunnels != nil {
 		inventory.Tunnels = cfg.Tunnels.Find(ctx)
 	}
-	hello := &agentv1.Hello{SftpBackups: cfg.Backups != nil, TestsSftpDestinations: cfg.Backups != nil, HostToolbox: cfg.toolbox != nil, Build: cfg.Build.Proto(), Inventory: inventory, ReadsTunnels: cfg.Tunnels != nil, DeliveryKey: key.Public(), WritesReferences: true, ServesRedirects: true, GuardsWaysIn: true, MakesFolders: true, OwnSettings: true, WritesFiles: true, MountsSecretFiles: cfg.mountsSecretFiles(), OwnsVolumes: true, Updates: cfg.Updates != nil, FollowsPace: true, ReadsOnepanel: cfg.OnePanel != nil, ManagesFiles: true, TransfersFiles: true, ArchivesFiles: true, FilesRest: true, ManagesSsh: cfg.ssh != nil, ManagesFirewall: true, GuardsDockerUdp: true, PagesListings: true, FirstPasswords: true, Forwards: cfg.Docker != nil, Drills: cfg.Backups != nil, ClickhouseBackups: cfg.Backups != nil, ActsOnUnits: cfg.System != nil, RegistryLogins: true, BuildLogins: true, BuildGitAuth: true, BuildGitBundle: true, Links: cfg.Docker != nil, ReadsPanels: cfg.Panels != nil, StopsPanels: cfg.Docker != nil, RemakesSwarmApps: cfg.Docker != nil, RunsHostAccess: cfg.Docker != nil, ReadsTakenReferences: true, ChecksPanelDomains: cfg.Panels != nil, KeepsRoutesPrivate: true, SignsIn: true, OneDatabaseBackups: cfg.Backups != nil, VolumeMoves: cfg.Backups != nil, LoadsCertificates: cfg.Certificates != nil, UpgradesItself: cfg.UpgradesItself, ProbesConnections: cfg.Probes != nil, MakesAppOwners: cfg.Docker != nil, ReadsAppPorts: cfg.Docker != nil, ReadsSockets: true, ReadsLogWindows: true, WebsiteHandy: true}
+	hello := &agentv1.Hello{SftpBackups: cfg.Backups != nil, TestsSftpDestinations: cfg.Backups != nil, HostToolbox: cfg.toolbox != nil, Build: cfg.Build.Proto(), Inventory: inventory, ReadsTunnels: cfg.Tunnels != nil, DeliveryKey: key.Public(), WritesReferences: true, ServesRedirects: true, GuardsWaysIn: true, MakesFolders: true, OwnSettings: true, WritesFiles: true, MountsSecretFiles: cfg.mountsSecretFiles(), OwnsVolumes: true, Updates: cfg.Updates != nil, FollowsPace: true, ReadsOnepanel: cfg.OnePanel != nil, ManagesFiles: true, TransfersFiles: true, ArchivesFiles: true, FilesRest: true, ManagesSsh: cfg.ssh != nil, ManagesFirewall: true, GuardsDockerUdp: true, PagesListings: true, FirstPasswords: true, Forwards: cfg.Docker != nil, Drills: cfg.Backups != nil, ClickhouseBackups: cfg.Backups != nil, ActsOnUnits: cfg.System != nil, RegistryLogins: true, BuildLogins: true, BuildGitAuth: true, BuildGitBundle: true, Links: cfg.Docker != nil, ReadsPanels: cfg.Panels != nil, StopsPanels: cfg.Docker != nil, RemakesSwarmApps: cfg.Docker != nil, RunsHostAccess: cfg.Docker != nil, ReadsTakenReferences: true, ChecksPanelDomains: cfg.Panels != nil, KeepsRoutesPrivate: true, SignsIn: true, OneDatabaseBackups: cfg.Backups != nil, VolumeMoves: cfg.Backups != nil, LoadsCertificates: cfg.Certificates != nil, UpgradesItself: cfg.UpgradesItself, ProbesConnections: cfg.Probes != nil, MakesAppOwners: cfg.Docker != nil, ReadsAppPorts: cfg.Docker != nil, ReadsSockets: true, ReadsLogWindows: true, WebsiteHandy: true, BalancesFleet: cfg.Fleet != nil}
 	if cfg.Backups != nil {
 		hello.BackupSealVersion = backupseal.ArchiveVersion
 	}

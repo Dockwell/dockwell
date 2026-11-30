@@ -22,7 +22,27 @@ type network struct {
 	subnet netip.Prefix
 }
 
-func firewall(desired *agentv1.MeshDesired, local []network, reserved bool) string {
+// ingressSockets are what may send on an ingress path from this server: the ingress
+// proxy and the agent's own probes, each by its cgroup v2 (ADR 0120). Any other
+// process on the server's own network, a container's included, can't. Nothing a
+// process sets on its own sockets, such as a mark, counts.
+type ingressSockets struct {
+	proxy cgroupRef
+	agent cgroupRef
+}
+
+// matches are nft's expressions for each cgroup that's known.
+func (s ingressSockets) matches() []string {
+	var out []string
+	for _, c := range []cgroupRef{s.proxy, s.agent} {
+		if m := c.match(); m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sockets ingressSockets) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table %s {}\ndelete table %s\ntable %s {\n", table, table, table)
 	w := strconv.Quote(fleet.Interface)
@@ -35,6 +55,12 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool) stri
 			fmt.Fprintf(&b, "iifname %s ip saddr %s ip daddr %s icmp type { echo-request, echo-reply } limit rate 2/second burst 4 packets meta mark set meta mark | %#x accept\n",
 				w, p, localAddress, nftables.MeshIngressMark)
 		}
+	}
+	paths := ingressPaths(desired, local)
+	for _, p := range paths.out {
+		// Replies to this server's ingress, from a replica on another server.
+		fmt.Fprintf(&b, "iifname %s ip saddr %s tcp sport %d ip daddr %s ct state established meta mark set meta mark | %#x accept\n",
+			w, p.to, p.port, p.from, nftables.MeshIngressMark)
 	}
 	fmt.Fprintf(&b, "iifname %s drop\n", w)
 	if reserved {
@@ -64,6 +90,14 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool) stri
 			fmt.Fprintf(&b, "oifname %s ip saddr %s ip daddr %s icmp type { echo-request, echo-reply } meta mark set meta mark | %#x accept\n", w, localAddress, p, nftables.MeshIngressMark)
 		}
 	}
+	for _, p := range paths.out {
+		// This server's ingress proxy, and the agent's probe, to a replica on another
+		// server, and no other process here (ADR 0120).
+		for _, who := range sockets.matches() {
+			fmt.Fprintf(&b, "oifname %s ip saddr %s ip daddr %s tcp dport %d %s meta mark set meta mark | %#x accept\n",
+				w, p.from, p.to, p.port, who, nftables.MeshIngressMark)
+		}
+	}
 	fmt.Fprintf(&b, "oifname %s drop\n}\n", w)
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n",
@@ -85,6 +119,14 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool) stri
 			fmt.Fprintf(&b, "iifname %s oifname %s ip saddr %s ip daddr %s meta mark set meta mark | %#x accept\n", w, bridge, remote, n.subnet, nftables.MeshForwardMark)
 		}
 	}
+	for _, p := range paths.in {
+		// Another server's ingress, to a replica here, and its replies (ADR 0120).
+		bridge := strconv.Quote(p.bridge)
+		fmt.Fprintf(&b, "iifname %s oifname %s ip saddr %s ip daddr %s tcp dport %d meta mark set meta mark | %#x accept\n",
+			w, bridge, p.from, p.to, p.port, nftables.MeshForwardMark)
+		fmt.Fprintf(&b, "iifname %s oifname %s ip saddr %s tcp sport %d ip daddr %s ct state established meta mark set meta mark | %#x accept\n",
+			bridge, w, p.to, p.port, p.from, nftables.MeshForwardMark)
+	}
 	fmt.Fprintf(&b, "iifname %s drop\noifname %s drop\n}\n", w, w)
 	// Install a source NAT binding with the packet's own address before
 	// Docker's srcnat hook. Later NAT chains cannot replace this binding.
@@ -100,4 +142,71 @@ func permits(local network, remote *agentv1.MeshNetwork, links []*agentv1.MeshLi
 			return link.GetLocalSubnet() == local.subnet.String() && link.GetLocalScope() == local.scope &&
 				link.GetRemoteSubnet() == remote.GetSubnet() && link.GetRemoteScope() == remote.GetScope()
 		}))
+}
+
+// ingressPath is one way through the tunnel for fleet ingress: one server's
+// address to one replica's port (ADR 0120).
+type ingressPath struct {
+	from, to netip.Addr
+	port     uint16
+	// bridge is the replica's bridge, for one on this server.
+	bridge string
+}
+
+// ingressPathsOf are the ways this server is an end of: out, from its own ingress
+// to a replica in a peer's block, and in, from a peer's ingress to a replica on one
+// of its own bridges. Anything else in the list is left out, as is what doesn't
+// parse: an ingress path never opens more than one address's port to one peer.
+type ingressPathsOf struct {
+	out, in []ingressPath
+}
+
+func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf {
+	var out ingressPathsOf
+	self, err := netip.ParsePrefix(desired.GetAddress())
+	if err != nil || self.Bits() != 32 || !self.Addr().Is4() {
+		return out
+	}
+	peers := map[netip.Addr]netip.Prefix{} // a peer's address, and its block
+	for _, peer := range desired.GetPeers() {
+		a, err1 := netip.ParsePrefix(peer.GetAddress())
+		block, err2 := netip.ParsePrefix(peer.GetContainerBlock())
+		if err1 == nil && err2 == nil && a.Bits() == 32 && a.Addr().Is4() {
+			peers[a.Addr()] = block
+		}
+	}
+	for _, in := range desired.GetIngress() {
+		from, err1 := netip.ParseAddr(in.GetFrom())
+		to, err2 := netip.ParseAddr(in.GetTo())
+		port := in.GetPort()
+		if err1 != nil || err2 != nil || !to.Is4() || port == 0 || port > 65535 {
+			continue
+		}
+		p := ingressPath{from: from, to: to, port: uint16(port)}
+		switch block, isPeer := peers[from]; {
+		case from == self.Addr():
+			for peerAddr, peerBlock := range peers {
+				if peerAddr != from && peerBlock.Contains(to) {
+					out.out = append(out.out, p)
+					break
+				}
+			}
+		case isPeer && !block.Contains(to):
+			for _, n := range local {
+				if n.subnet.Contains(to) {
+					p.bridge = n.bridge
+					out.in = append(out.in, p)
+					break
+				}
+			}
+		}
+	}
+	key := func(p ingressPath) string {
+		return p.from.String() + ">" + p.to.String() + ":" + strconv.Itoa(int(p.port))
+	}
+	for _, list := range []*[]ingressPath{&out.out, &out.in} {
+		slices.SortFunc(*list, func(a, b ingressPath) int { return strings.Compare(key(a), key(b)) })
+		*list = slices.CompactFunc(*list, func(a, b ingressPath) bool { return key(a) == key(b) })
+	}
+	return out
 }

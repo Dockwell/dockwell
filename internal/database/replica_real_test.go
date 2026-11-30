@@ -83,8 +83,14 @@ func TestPostgresReplicaStreamsAndFencesOnRealDocker(t *testing.T) {
 		}
 		t.Fatalf("timed out waiting for %s", what)
 	}
+	// Over TCP: the image's first start runs a temporary server on the socket
+	// alone while it initialises, then restarts, so a socket answer can come from
+	// the server about to go away.
 	waitFor("PostgreSQL to start", func() bool {
-		_, err := runtime.psql(ctx, primary, "postgres", "SELECT 1")
+		_, err := runtime.replicaExec(ctx, primary, "postgres", []string{
+			"sh", "-ceu",
+			`PGPASSWORD="${POSTGRES_PASSWORD:-}" PGCONNECT_TIMEOUT=2 exec psql -h 127.0.0.1 -XqAt -U postgres -d postgres -c 'SELECT 1'`,
+		}, "")
 		return err == nil
 	})
 	say := func(cid, sql string) string {

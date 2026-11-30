@@ -62,6 +62,10 @@ type fakeProxy struct {
 	// dnsCerts and skip are what SetCertificates last loaded.
 	dnsCerts []DNSCert
 	skip     []string
+	// fails is what UpstreamFails says.
+	fails map[string]int
+	// routesRead counts Routes.
+	routesRead int
 }
 
 func (p *fakeProxy) Name() string { return "Caddy" }
@@ -103,9 +107,16 @@ func (p *fakeProxy) Stop(context.Context) error {
 	return nil
 }
 
+func (p *fakeProxy) UpstreamFails(context.Context) (map[string]int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.fails), nil
+}
+
 func (p *fakeProxy) Routes(context.Context) ([]Route, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.routesRead++
 	return slices.Clone(p.routes), nil
 }
 
