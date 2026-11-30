@@ -25,6 +25,8 @@ import (
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/labels"
+	"github.com/dockwell/dockwell/internal/registry"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/website"
@@ -66,6 +68,17 @@ func (ProjectType) New() proto.Message { return &resourcev1.Project{} }
 func (ProjectType) Validate(spec proto.Message) error {
 	p := spec.(*resourcev1.Project)
 	p.DisplayName = strings.TrimSpace(p.GetDisplayName())
+	if selector := p.GetBuildServer().GetSelector(); selector != "" {
+		if _, err := labels.ParseSelector(selector); err != nil {
+			return fmt.Errorf("choose a build server label selector such as role:builder: %w", err)
+		}
+	}
+	if build := p.GetBuildRegistry(); build.GetRepository() != "" || build.GetLogin() != "" {
+		r, err := registry.Parse(build.GetRepository())
+		if err != nil || r.Name() != build.GetRepository() || build.GetLogin() == "" {
+			return errors.New("choose a private build registry repository without a tag, such as registry.example.com/team/images, and a saved login")
+		}
+	}
 	if p.GetWebsite() != nil {
 		return website.Check(p.GetWebsite())
 	}
@@ -82,6 +95,16 @@ func (ProjectType) Keep(current, desired proto.Message) (resource.Kept, error) {
 	}
 	if d.GetWebsite() == nil {
 		d.Website = c.GetWebsite()
+	}
+	if d.BuildServer == nil {
+		d.BuildServer = c.GetBuildServer()
+	} else if d.BuildServer.GetServer() == "" && d.BuildServer.GetSelector() == "" {
+		d.BuildServer = nil
+	}
+	if d.BuildRegistry == nil {
+		d.BuildRegistry = c.GetBuildRegistry()
+	} else if d.BuildRegistry.GetRepository() == "" && d.BuildRegistry.GetLogin() == "" {
+		d.BuildRegistry = nil
 	}
 	return resource.Kept{}, nil
 }

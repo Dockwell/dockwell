@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
@@ -100,6 +101,8 @@ func (e *Engine) RollBackTo(ctx context.Context, resourceID string, number int, 
 			image := namer.ImageOf(ed.Spec)
 			digest := oneDigest(deployments)
 			switch {
+			case docker.IsBuilt(image):
+				// Git builds already use an immutable local tag.
 			case digest != "" && image == resource.BareImage(image):
 				pinned = proto.Clone(ed.Spec)
 				namer.SetImage(pinned, resource.PinnedImage(image, digest))

@@ -529,12 +529,34 @@ enum FirewallAction {
   FIREWALL_ACTION_DENY = 2;
 }
 
+// BuildServer selects a server by enrolled ID/name or by fleet labels.
+message BuildServer {
+  oneof selection {
+    // The enrolled server, by name or ID.
+    string server = 1;
+    // Fleet labels such as role:builder region:eu.
+    string selector = 2;
+  }
+}
+
+// BuildRegistry is a project's dedicated private repository for built images.
+message BuildRegistry {
+  // The private repository, such as registry.example.com/project/builds.
+  string repository = 1;
+  // A registry login the project may use to push and pull there.
+  string login = 2;
+}
+
 // Project is a product or client in the organization. It holds
 // environments, and scopes members, secrets and domains. An install starts
 // with one, named "default", which stays out of sight until there is a
 // second. Deleting one takes its environments with it, once nothing lives in
 // them.
 message Project {
+  // The default builder for Git apps in this project.
+  BuildServer build_server = 430;
+  // An optional private repository used when mesh delivery is unavailable.
+  BuildRegistry build_registry = 431;
   // How the panel shows it, such as "Acme web". Empty shows its name, which
   // URLs and the CLI use.
   string display_name = 1;
@@ -1199,6 +1221,10 @@ message AutoUpdate {
 // ImageBuild says how Dockwell builds a service's image from source, with
 // BuildKit and a Dockerfile.
 message ImageBuild {
+  // Overrides the project's default builder for this app.
+  BuildServer build_server = 430;
+  // Dockwell sets this when the control plane distributes the immutable build.
+  bool distributed = 431;
   // Where the source is.
   oneof source {
     // A Git repository.

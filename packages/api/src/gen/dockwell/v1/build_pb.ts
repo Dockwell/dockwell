@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/build.proto.
  */
 export const file_dockwell_v1_build: GenFile = /*@__PURE__*/
-  fileDesc("Chdkb2Nrd2VsbC92MS9idWlsZC5wcm90bxILZG9ja3dlbGwudjEiYAodTGlzdFJlcG9zaXRvcnlCcmFuY2hlc1JlcXVlc3QSGwoDdXJsGAEgASgJQg6iuxgKcmVwb3NpdG9yeRIPCgdwcm9qZWN0GAIgASgJEhEKCWdpdF9sb2dpbhgDIAEoCSJsCh5MaXN0UmVwb3NpdG9yeUJyYW5jaGVzUmVzcG9uc2USEAoIYnJhbmNoZXMYASADKAkSFgoOZGVmYXVsdF9icmFuY2gYAiABKAkSDQoFdG90YWwYAyABKAUSEQoJZ2l0X2xvZ2luGAQgASgJIr8GCgVCdWlsZBIKCgJpZBgBIAEoCRISCgpzZXJ2aWNlX2lkGAIgASgJEioKCHJlc291cmNlGAMgASgLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSEQoJY2hhbmdlX2lkGAQgASgJEhAKCHJldmlzaW9uGAUgASgDEhEKCXNlcnZlcl9pZBgGIAEoCRITCgtzZXJ2ZXJfbmFtZRgHIAEoCRImCgVzdGF0ZRgIIAEoDjIXLmRvY2t3ZWxsLnYxLkJ1aWxkU3RhdGUSCwoDdXJsGAkgASgJEgsKA3JlZhgKIAEoCRIOCgZjb21taXQYCyABKAkSFgoOY29tbWl0X3N1YmplY3QYDCABKAkSFQoNY29tbWl0X2F1dGhvchgNIAEoCRINCgVpbWFnZRgOIAEoCRIvCgtjcmVhdGVfdGltZRgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRfdGltZRgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYESABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBXN0ZXBzGBIgASgFEhQKDGNhY2hlZF9zdGVwcxgTIAEoBRIMCgRzdGVwGBQgASgFEhEKCXN0ZXBfbmFtZRgVIAEoCRINCgVlcnJvchgWIAEoCRITCgtmYWlsZWRfbGluZRgXIAEoCRIUCgxjYW5jZWxsZWRfYnkYGCABKAkSEQoJbG9nX2xpbmVzGBkgASgDEhoKEmxvZ19saW5lc19sZWZ0X291dBgaIAEoAxIZChFsb2dfbGluZXNfZHJvcHBlZBgbIAEoAxIuCglkZXRlY3Rpb24YHCABKAsyGy5kb2Nrd2VsbC52MS5CdWlsZERldGVjdGlvbhIUCgxlcnJvcl9yZWFzb24YHSABKAkSIQoUbWVtb3J5X2F2YWlsYWJsZV9taWIYHiABKANIAIgBARIdChBtZW1vcnlfbGltaXRfbWliGB8gASgDSAGIAQFCFwoVX21lbW9yeV9hdmFpbGFibGVfbWliQhMKEV9tZW1vcnlfbGltaXRfbWliImEKCUJ1aWxkTGluZRIOCgZudW1iZXIYASABKAMSKAoEdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEc3RlcBgDIAEoBRIMCgR0ZXh0GAQgASgJImwKEUxpc3RCdWlsZHNSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJEg8KB3Byb2plY3QYBCABKAkSEwoLZW52aXJvbm1lbnQYBSABKAkikwEKEkRldGVjdEJ1aWxkUmVxdWVzdBIQCgJpZBgBIAEoCUIEsLsYARIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEg4KBnNlcnZlchgEIAEoCRI1CgVidWlsZBgFIAEoCzImLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLkltYWdlQnVpbGQidwoTRGV0ZWN0QnVpbGRSZXNwb25zZRIOCgZjb21taXQYASABKAkSCwoDcmVmGAIgASgJEhMKC3NlcnZlcl9uYW1lGAMgASgJEi4KCWRldGVjdGlvbhgEIAEoCzIbLmRvY2t3ZWxsLnYxLkJ1aWxkRGV0ZWN0aW9uIlEKEkxpc3RCdWlsZHNSZXNwb25zZRIiCgZidWlsZHMYASADKAsyEi5kb2Nrd2VsbC52MS5CdWlsZBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiHQoPR2V0QnVpbGRSZXF1ZXN0EgoKAmlkGAEgASgJIjUKEEdldEJ1aWxkUmVzcG9uc2USIQoFYnVpbGQYASABKAsyEi5kb2Nrd2VsbC52MS5CdWlsZCIhChNSZWFkQnVpbGRMb2dSZXF1ZXN0EgoKAmlkGAEgASgJImAKFFJlYWRCdWlsZExvZ1Jlc3BvbnNlEiUKBWxpbmVzGAEgAygLMhYuZG9ja3dlbGwudjEuQnVpbGRMaW5lEhAKCGxlZnRfb3V0GAIgASgDEg8KB2Ryb3BwZWQYAyABKAMiHwoRV2F0Y2hCdWlsZFJlcXVlc3QSCgoCaWQYASABKAkicAoSV2F0Y2hCdWlsZFJlc3BvbnNlEiEKBWJ1aWxkGAEgASgLMhIuZG9ja3dlbGwudjEuQnVpbGQSJQoFbGluZXMYAiADKAsyFi5kb2Nrd2VsbC52MS5CdWlsZExpbmUSEAoIbGVmdF9vdXQYAyABKAMiIAoSQ2FuY2VsQnVpbGRSZXF1ZXN0EgoKAmlkGAEgASgJIjgKE0NhbmNlbEJ1aWxkUmVzcG9uc2USIQoFYnVpbGQYASABKAsyEi5kb2Nrd2VsbC52MS5CdWlsZCq6AQoKQnVpbGRTdGF0ZRIbChdCVUlMRF9TVEFURV9VTlNQRUNJRklFRBAAEhYKEkJVSUxEX1NUQVRFX1FVRVVFRBABEhgKFEJVSUxEX1NUQVRFX0JVSUxESU5HEAISFAoQQlVJTERfU1RBVEVfRE9ORRADEhYKEkJVSUxEX1NUQVRFX0ZBSUxFRBAEEhkKFUJVSUxEX1NUQVRFX0NBTkNFTExFRBAFEhQKEEJVSUxEX1NUQVRFX0xPU1QQBjLyBwoMQnVpbGRTZXJ2aWNlEpQBCgpMaXN0QnVpbGRzEh4uZG9ja3dlbGwudjEuTGlzdEJ1aWxkc1JlcXVlc3QaHy5kb2Nrd2VsbC52MS5MaXN0QnVpbGRzUmVzcG9uc2UiRZACAaC7GAGquxgOCgZidWlsZHMSBGxpc3TAuxgCyLsYAtC7GASC0+STAhoSGC92MS9zZXJ2aWNlcy97aWR9L2J1aWxkcxJzCghHZXRCdWlsZBIcLmRvY2t3ZWxsLnYxLkdldEJ1aWxkUmVxdWVzdBodLmRvY2t3ZWxsLnYxLkdldEJ1aWxkUmVzcG9uc2UiKpACAaC7GAHAuxgCyLsYAtC7GASC0+STAhESDy92MS9idWlsZHMve2lkfRKYAQoMUmVhZEJ1aWxkTG9nEiAuZG9ja3dlbGwudjEuUmVhZEJ1aWxkTG9nUmVxdWVzdBohLmRvY2t3ZWxsLnYxLlJlYWRCdWlsZExvZ1Jlc3BvbnNlIkOQAgGguxgBqrsYDQoGYnVpbGRzEgNsb2e4uxgBwLsYAsi7GALQuxgEgtPkkwIVEhMvdjEvYnVpbGRzL3tpZH0vbG9nEnwKCldhdGNoQnVpbGQSHi5kb2Nrd2VsbC52MS5XYXRjaEJ1aWxkUmVxdWVzdBofLmRvY2t3ZWxsLnYxLldhdGNoQnVpbGRSZXNwb25zZSIrkAIBoLsYAaq7GBAKBmJ1aWxkcxIGZm9sbG93uLsYAcC7GALIuxgC0LsYBDABEpIBCgtEZXRlY3RCdWlsZBIfLmRvY2t3ZWxsLnYxLkRldGVjdEJ1aWxkUmVxdWVzdBogLmRvY2t3ZWxsLnYxLkRldGVjdEJ1aWxkUmVzcG9uc2UiQKC7GAKquxgQCgZidWlsZHMSBmRldGVjdMC7GAPIuxgD0LsYBILT5JMCFjoBKiIRL3YxL2J1aWxkczpkZXRlY3QSoQEKFkxpc3RSZXBvc2l0b3J5QnJhbmNoZXMSKi5kb2Nrd2VsbC52MS5MaXN0UmVwb3NpdG9yeUJyYW5jaGVzUmVxdWVzdBorLmRvY2t3ZWxsLnYxLkxpc3RSZXBvc2l0b3J5QnJhbmNoZXNSZXNwb25zZSIuoLsYAsC7GAPIuxgD0LsYBYLT5JMCGDoBKiITL3YxL2J1aWxkczpicmFuY2hlcxKDAQoLQ2FuY2VsQnVpbGQSHy5kb2Nrd2VsbC52MS5DYW5jZWxCdWlsZFJlcXVlc3QaIC5kb2Nrd2VsbC52MS5DYW5jZWxCdWlsZFJlc3BvbnNlIjGguxgDwLsYA8i7GATQuxgEgtPkkwIbOgEqIhYvdjEvYnVpbGRzL3tpZH06Y2FuY2VsQqMBCg9jb20uZG9ja3dlbGwudjFCCkJ1aWxkUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chdkb2Nrd2VsbC92MS9idWlsZC5wcm90bxILZG9ja3dlbGwudjEiYAodTGlzdFJlcG9zaXRvcnlCcmFuY2hlc1JlcXVlc3QSGwoDdXJsGAEgASgJQg6iuxgKcmVwb3NpdG9yeRIPCgdwcm9qZWN0GAIgASgJEhEKCWdpdF9sb2dpbhgDIAEoCSJsCh5MaXN0UmVwb3NpdG9yeUJyYW5jaGVzUmVzcG9uc2USEAoIYnJhbmNoZXMYASADKAkSFgoOZGVmYXVsdF9icmFuY2gYAiABKAkSDQoFdG90YWwYAyABKAUSEQoJZ2l0X2xvZ2luGAQgASgJIu8GCgVCdWlsZBIuCgl0cmFuc2ZlcnMYrgMgAygLMhouZG9ja3dlbGwudjEuQnVpbGRUcmFuc2ZlchIKCgJpZBgBIAEoCRISCgpzZXJ2aWNlX2lkGAIgASgJEioKCHJlc291cmNlGAMgASgLMhguZG9ja3dlbGwudjEuUmVzb3VyY2VSZWYSEQoJY2hhbmdlX2lkGAQgASgJEhAKCHJldmlzaW9uGAUgASgDEhEKCXNlcnZlcl9pZBgGIAEoCRITCgtzZXJ2ZXJfbmFtZRgHIAEoCRImCgVzdGF0ZRgIIAEoDjIXLmRvY2t3ZWxsLnYxLkJ1aWxkU3RhdGUSCwoDdXJsGAkgASgJEgsKA3JlZhgKIAEoCRIOCgZjb21taXQYCyABKAkSFgoOY29tbWl0X3N1YmplY3QYDCABKAkSFQoNY29tbWl0X2F1dGhvchgNIAEoCRINCgVpbWFnZRgOIAEoCRIvCgtjcmVhdGVfdGltZRgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRfdGltZRgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYESABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBXN0ZXBzGBIgASgFEhQKDGNhY2hlZF9zdGVwcxgTIAEoBRIMCgRzdGVwGBQgASgFEhEKCXN0ZXBfbmFtZRgVIAEoCRINCgVlcnJvchgWIAEoCRITCgtmYWlsZWRfbGluZRgXIAEoCRIUCgxjYW5jZWxsZWRfYnkYGCABKAkSEQoJbG9nX2xpbmVzGBkgASgDEhoKEmxvZ19saW5lc19sZWZ0X291dBgaIAEoAxIZChFsb2dfbGluZXNfZHJvcHBlZBgbIAEoAxIuCglkZXRlY3Rpb24YHCABKAsyGy5kb2Nrd2VsbC52MS5CdWlsZERldGVjdGlvbhIUCgxlcnJvcl9yZWFzb24YHSABKAkSIQoUbWVtb3J5X2F2YWlsYWJsZV9taWIYHiABKANIAIgBARIdChBtZW1vcnlfbGltaXRfbWliGB8gASgDSAGIAQFCFwoVX21lbW9yeV9hdmFpbGFibGVfbWliQhMKEV9tZW1vcnlfbGltaXRfbWliIlYKDUJ1aWxkVHJhbnNmZXISEQoJc2VydmVyX2lkGAEgASgJEhMKC3NlcnZlcl9uYW1lGAIgASgJEg0KBXN0YXRlGAMgASgJEg4KBmRpZ2VzdBgEIAEoCSJhCglCdWlsZExpbmUSDgoGbnVtYmVyGAEgASgDEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBHN0ZXAYAyABKAUSDAoEdGV4dBgEIAEoCSJsChFMaXN0QnVpbGRzUmVxdWVzdBIKCgJpZBgBIAEoCRIRCglwYWdlX3NpemUYAiABKAUSEgoKcGFnZV90b2tlbhgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEhMKC2Vudmlyb25tZW50GAUgASgJIpMBChJEZXRlY3RCdWlsZFJlcXVlc3QSEAoCaWQYASABKAlCBLC7GAESDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCRIOCgZzZXJ2ZXIYBCABKAkSNQoFYnVpbGQYBSABKAsyJi5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5JbWFnZUJ1aWxkIncKE0RldGVjdEJ1aWxkUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgsKA3JlZhgCIAEoCRITCgtzZXJ2ZXJfbmFtZRgDIAEoCRIuCglkZXRlY3Rpb24YBCABKAsyGy5kb2Nrd2VsbC52MS5CdWlsZERldGVjdGlvbiJRChJMaXN0QnVpbGRzUmVzcG9uc2USIgoGYnVpbGRzGAEgAygLMhIuZG9ja3dlbGwudjEuQnVpbGQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIh0KD0dldEJ1aWxkUmVxdWVzdBIKCgJpZBgBIAEoCSI1ChBHZXRCdWlsZFJlc3BvbnNlEiEKBWJ1aWxkGAEgASgLMhIuZG9ja3dlbGwudjEuQnVpbGQiIQoTUmVhZEJ1aWxkTG9nUmVxdWVzdBIKCgJpZBgBIAEoCSJgChRSZWFkQnVpbGRMb2dSZXNwb25zZRIlCgVsaW5lcxgBIAMoCzIWLmRvY2t3ZWxsLnYxLkJ1aWxkTGluZRIQCghsZWZ0X291dBgCIAEoAxIPCgdkcm9wcGVkGAMgASgDIh8KEVdhdGNoQnVpbGRSZXF1ZXN0EgoKAmlkGAEgASgJInAKEldhdGNoQnVpbGRSZXNwb25zZRIhCgVidWlsZBgBIAEoCzISLmRvY2t3ZWxsLnYxLkJ1aWxkEiUKBWxpbmVzGAIgAygLMhYuZG9ja3dlbGwudjEuQnVpbGRMaW5lEhAKCGxlZnRfb3V0GAMgASgDIiAKEkNhbmNlbEJ1aWxkUmVxdWVzdBIKCgJpZBgBIAEoCSI4ChNDYW5jZWxCdWlsZFJlc3BvbnNlEiEKBWJ1aWxkGAEgASgLMhIuZG9ja3dlbGwudjEuQnVpbGQqugEKCkJ1aWxkU3RhdGUSGwoXQlVJTERfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJCVUlMRF9TVEFURV9RVUVVRUQQARIYChRCVUlMRF9TVEFURV9CVUlMRElORxACEhQKEEJVSUxEX1NUQVRFX0RPTkUQAxIWChJCVUlMRF9TVEFURV9GQUlMRUQQBBIZChVCVUlMRF9TVEFURV9DQU5DRUxMRUQQBRIUChBCVUlMRF9TVEFURV9MT1NUEAYy8gcKDEJ1aWxkU2VydmljZRKUAQoKTGlzdEJ1aWxkcxIeLmRvY2t3ZWxsLnYxLkxpc3RCdWlsZHNSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuTGlzdEJ1aWxkc1Jlc3BvbnNlIkWQAgGguxgBqrsYDgoGYnVpbGRzEgRsaXN0wLsYAsi7GALQuxgEgtPkkwIaEhgvdjEvc2VydmljZXMve2lkfS9idWlsZHMScwoIR2V0QnVpbGQSHC5kb2Nrd2VsbC52MS5HZXRCdWlsZFJlcXVlc3QaHS5kb2Nrd2VsbC52MS5HZXRCdWlsZFJlc3BvbnNlIiqQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIREg8vdjEvYnVpbGRzL3tpZH0SmAEKDFJlYWRCdWlsZExvZxIgLmRvY2t3ZWxsLnYxLlJlYWRCdWlsZExvZ1JlcXVlc3QaIS5kb2Nrd2VsbC52MS5SZWFkQnVpbGRMb2dSZXNwb25zZSJDkAIBoLsYAaq7GA0KBmJ1aWxkcxIDbG9nuLsYAcC7GALIuxgC0LsYBILT5JMCFRITL3YxL2J1aWxkcy97aWR9L2xvZxJ8CgpXYXRjaEJ1aWxkEh4uZG9ja3dlbGwudjEuV2F0Y2hCdWlsZFJlcXVlc3QaHy5kb2Nrd2VsbC52MS5XYXRjaEJ1aWxkUmVzcG9uc2UiK5ACAaC7GAGquxgQCgZidWlsZHMSBmZvbGxvd7i7GAHAuxgCyLsYAtC7GAQwARKSAQoLRGV0ZWN0QnVpbGQSHy5kb2Nrd2VsbC52MS5EZXRlY3RCdWlsZFJlcXVlc3QaIC5kb2Nrd2VsbC52MS5EZXRlY3RCdWlsZFJlc3BvbnNlIkCguxgCqrsYEAoGYnVpbGRzEgZkZXRlY3TAuxgDyLsYA9C7GASC0+STAhY6ASoiES92MS9idWlsZHM6ZGV0ZWN0EqEBChZMaXN0UmVwb3NpdG9yeUJyYW5jaGVzEiouZG9ja3dlbGwudjEuTGlzdFJlcG9zaXRvcnlCcmFuY2hlc1JlcXVlc3QaKy5kb2Nrd2VsbC52MS5MaXN0UmVwb3NpdG9yeUJyYW5jaGVzUmVzcG9uc2UiLqC7GALAuxgDyLsYA9C7GAWC0+STAhg6ASoiEy92MS9idWlsZHM6YnJhbmNoZXMSgwEKC0NhbmNlbEJ1aWxkEh8uZG9ja3dlbGwudjEuQ2FuY2VsQnVpbGRSZXF1ZXN0GiAuZG9ja3dlbGwudjEuQ2FuY2VsQnVpbGRSZXNwb25zZSIxoLsYA8C7GAPIuxgE0LsYBILT5JMCGzoBKiIWL3YxL2J1aWxkcy97aWR9OmNhbmNlbEKjAQoPY29tLmRvY2t3ZWxsLnYxQgpCdWlsZFByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListRepositoryBranchesRequest names a repository to ask for its branches.
@@ -113,6 +113,13 @@ export const ListRepositoryBranchesResponseSchema: GenMessage<ListRepositoryBran
  * @generated from message dockwell.v1.Build
  */
 export type Build = Message<"dockwell.v1.Build"> & {
+  /**
+   * Delivery to the other servers that run this build.
+   *
+   * @generated from field: repeated dockwell.v1.BuildTransfer transfers = 430;
+   */
+  transfers: BuildTransfer[];
+
   /**
    * Its ID, such as "bld_01JD6Z3R8M9QF2K7T4XW5BNC0V".
    *
@@ -342,6 +349,40 @@ export const BuildSchema: GenMessage<Build> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_build, 2);
 
 /**
+ * BuildTransfer is the distribution status for a replica's server.
+ *
+ * @generated from message dockwell.v1.BuildTransfer
+ */
+export type BuildTransfer = Message<"dockwell.v1.BuildTransfer"> & {
+  /**
+   * @generated from field: string server_id = 1;
+   */
+  serverId: string;
+
+  /**
+   * @generated from field: string server_name = 2;
+   */
+  serverName: string;
+
+  /**
+   * @generated from field: string state = 3;
+   */
+  state: string;
+
+  /**
+   * @generated from field: string digest = 4;
+   */
+  digest: string;
+};
+
+/**
+ * Describes the message dockwell.v1.BuildTransfer.
+ * Use `create(BuildTransferSchema)` to create a new message.
+ */
+export const BuildTransferSchema: GenMessage<BuildTransfer> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_build, 3);
+
+/**
  * BuildLine is one line of a build's log.
  *
  * @generated from message dockwell.v1.BuildLine
@@ -382,7 +423,7 @@ export type BuildLine = Message<"dockwell.v1.BuildLine"> & {
  * Use `create(BuildLineSchema)` to create a new message.
  */
 export const BuildLineSchema: GenMessage<BuildLine> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 3);
+  messageDesc(file_dockwell_v1_build, 4);
 
 /**
  * ListBuildsRequest names a service.
@@ -433,7 +474,7 @@ export type ListBuildsRequest = Message<"dockwell.v1.ListBuildsRequest"> & {
  * Use `create(ListBuildsRequestSchema)` to create a new message.
  */
 export const ListBuildsRequestSchema: GenMessage<ListBuildsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 4);
+  messageDesc(file_dockwell_v1_build, 5);
 
 /**
  * DetectBuildRequest names what to read: a service's build, or build settings
@@ -487,7 +528,7 @@ export type DetectBuildRequest = Message<"dockwell.v1.DetectBuildRequest"> & {
  * Use `create(DetectBuildRequestSchema)` to create a new message.
  */
 export const DetectBuildRequestSchema: GenMessage<DetectBuildRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 5);
+  messageDesc(file_dockwell_v1_build, 6);
 
 /**
  * DetectBuildResponse says how the commit would build.
@@ -529,7 +570,7 @@ export type DetectBuildResponse = Message<"dockwell.v1.DetectBuildResponse"> & {
  * Use `create(DetectBuildResponseSchema)` to create a new message.
  */
 export const DetectBuildResponseSchema: GenMessage<DetectBuildResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 6);
+  messageDesc(file_dockwell_v1_build, 7);
 
 /**
  * ListBuildsResponse is a page of a service's builds.
@@ -557,7 +598,7 @@ export type ListBuildsResponse = Message<"dockwell.v1.ListBuildsResponse"> & {
  * Use `create(ListBuildsResponseSchema)` to create a new message.
  */
 export const ListBuildsResponseSchema: GenMessage<ListBuildsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 7);
+  messageDesc(file_dockwell_v1_build, 8);
 
 /**
  * GetBuildRequest names a build.
@@ -578,7 +619,7 @@ export type GetBuildRequest = Message<"dockwell.v1.GetBuildRequest"> & {
  * Use `create(GetBuildRequestSchema)` to create a new message.
  */
 export const GetBuildRequestSchema: GenMessage<GetBuildRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 8);
+  messageDesc(file_dockwell_v1_build, 9);
 
 /**
  * GetBuildResponse is the build.
@@ -599,7 +640,7 @@ export type GetBuildResponse = Message<"dockwell.v1.GetBuildResponse"> & {
  * Use `create(GetBuildResponseSchema)` to create a new message.
  */
 export const GetBuildResponseSchema: GenMessage<GetBuildResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 9);
+  messageDesc(file_dockwell_v1_build, 10);
 
 /**
  * ReadBuildLogRequest names a build.
@@ -620,7 +661,7 @@ export type ReadBuildLogRequest = Message<"dockwell.v1.ReadBuildLogRequest"> & {
  * Use `create(ReadBuildLogRequestSchema)` to create a new message.
  */
 export const ReadBuildLogRequestSchema: GenMessage<ReadBuildLogRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 10);
+  messageDesc(file_dockwell_v1_build, 11);
 
 /**
  * ReadBuildLogResponse is what a build's log keeps.
@@ -656,7 +697,7 @@ export type ReadBuildLogResponse = Message<"dockwell.v1.ReadBuildLogResponse"> &
  * Use `create(ReadBuildLogResponseSchema)` to create a new message.
  */
 export const ReadBuildLogResponseSchema: GenMessage<ReadBuildLogResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 11);
+  messageDesc(file_dockwell_v1_build, 12);
 
 /**
  * WatchBuildRequest names a build to follow.
@@ -677,7 +718,7 @@ export type WatchBuildRequest = Message<"dockwell.v1.WatchBuildRequest"> & {
  * Use `create(WatchBuildRequestSchema)` to create a new message.
  */
 export const WatchBuildRequestSchema: GenMessage<WatchBuildRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 12);
+  messageDesc(file_dockwell_v1_build, 13);
 
 /**
  * WatchBuildResponse is how a build stands, and the lines its log gained.
@@ -714,7 +755,7 @@ export type WatchBuildResponse = Message<"dockwell.v1.WatchBuildResponse"> & {
  * Use `create(WatchBuildResponseSchema)` to create a new message.
  */
 export const WatchBuildResponseSchema: GenMessage<WatchBuildResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 13);
+  messageDesc(file_dockwell_v1_build, 14);
 
 /**
  * CancelBuildRequest names a build to stop.
@@ -735,7 +776,7 @@ export type CancelBuildRequest = Message<"dockwell.v1.CancelBuildRequest"> & {
  * Use `create(CancelBuildRequestSchema)` to create a new message.
  */
 export const CancelBuildRequestSchema: GenMessage<CancelBuildRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 14);
+  messageDesc(file_dockwell_v1_build, 15);
 
 /**
  * CancelBuildResponse is the build, as it stands once its server was asked.
@@ -756,7 +797,7 @@ export type CancelBuildResponse = Message<"dockwell.v1.CancelBuildResponse"> & {
  * Use `create(CancelBuildResponseSchema)` to create a new message.
  */
 export const CancelBuildResponseSchema: GenMessage<CancelBuildResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_build, 15);
+  messageDesc(file_dockwell_v1_build, 16);
 
 /**
  * BuildState is where a build stands.

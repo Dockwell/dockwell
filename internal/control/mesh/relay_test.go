@@ -8,9 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleet"
+	addresses "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -33,6 +36,7 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 		engine := revision.New(db, resource.NewRegistry(fleetmesh.Type{}), nil, nil, log)
 		m := New(db, engine, hub, log)
 		ids := []string{"nat-a", "nat-b", "public-a", "public-b"}
+		reporters := make(map[string]func(*agentv1.MeshReport), len(ids))
 		by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
 		next := bytes.Repeat([]byte{20}, 32)
 		for i, name := range ids {
@@ -61,7 +65,8 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 				report.NextPublicKey = next
 				report.NextTransitPublicKey = bytes.Repeat([]byte{30}, 32)
 			}
-			m.Connect(ctx, name, func(*agentv1.MeshDesired) error { return nil })(report)
+			reporters[name] = m.Connect(ctx, name, func(*agentv1.MeshDesired) error { return nil })
+			reporters[name](report)
 		}
 		run := func() {
 			t.Helper()
@@ -95,6 +100,15 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 		status, err := m.Status(ctx)
 		if err != nil || status.GetServers()[0].GetPeers()[0].GetRelayServer() != "public-a" {
 			t.Fatalf("no relay path in status: %v, %v", status, err)
+		}
+		for i, name := range ids[:2] {
+			policy := m.streams[name].last
+			report := proto.CloneOf(m.reports[name])
+			report.Running, report.Generation, report.Applied = true, policy.GetGeneration(), addresses.PolicyDigest(policy)
+			reporters[name](report)
+			if got := m.HasPeerPath("nat-a", "nat-b"); got != (i == 1) {
+				t.Fatalf("after %s acknowledged the relay, HasPeerPath = %t", name, got)
+			}
 		}
 		change, err := m.Plan(ctx, &v1.PlanServerMeshRequest{RelayServerId: "public-b", RotateServerId: "nat-a"}, by)
 		if err != nil || !engine.TouchesAccess(change) || change.Resources[0].NoUndo == "" {

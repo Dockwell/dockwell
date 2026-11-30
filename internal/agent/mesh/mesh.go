@@ -83,6 +83,8 @@ type Manager struct {
 	dnsProblem   string
 	dnsBlocked   bool
 	nextKey      wgtypes.Key
+	buildPaths   map[buildPath]int
+	buildDirty   bool
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -341,7 +343,7 @@ func (m *Manager) checkCapabilities(ctx context.Context) string {
 	if raw, err := os.ReadFile("/proc/sys/net/ipv4/ip_forward"); err != nil || strings.TrimSpace(string(raw)) != "1" {
 		return "IPv4 forwarding is off, so Docker bridges can't route. Check for a sysctl override of net.ipv4.ip_forward"
 	}
-	if err := m.runNft(ctx, firewall(nil, nil, false, ingressSockets{}), true); err != nil {
+	if err := m.runNft(ctx, firewall(nil, nil, false, ingressSockets{}, nil), true); err != nil {
 		return "the agent can't load the mesh firewall. Install nftables and give the agent network administration access"
 	}
 	if err := m.checkChain(ctx, iptables, "filter", "DOCKER-USER"); err != nil {
@@ -505,7 +507,8 @@ func (m *Manager) updateFirewall(ctx context.Context) error {
 func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool, dns string) error {
 	m.lastLocal = local
 	sockets := m.ingressSockets(ctx)
-	script := firewall(m.desired, local, true, sockets)
+	builds := m.activeBuildPaths()
+	script := firewall(m.desired, local, true, sockets, builds)
 	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {
 		return nil
 	}
@@ -513,7 +516,7 @@ func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool
 	if err == nil || len(sockets.matches()) == 0 {
 		return err
 	}
-	if retry := m.loadFirewall(ctx, firewall(m.desired, local, true, ingressSockets{}), dns, ingressSockets{}); retry != nil {
+	if retry := m.loadFirewall(ctx, firewall(m.desired, local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
 		return errors.Join(err, retry)
 	}
 	return nil

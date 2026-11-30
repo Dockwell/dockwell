@@ -89,14 +89,32 @@ func buildsTable(w io.Writer, m *dockwellv1.ListBuildsResponse, now time.Time) {
 		return
 	}
 	tw := newTable(w)
-	row(tw, "BUILD", "STATE", "COMMIT", "SUBJECT", "SERVER", "TOOK", "STARTED")
+	var transfers bool
+	for _, b := range m.GetBuilds() {
+		transfers = transfers || len(b.GetTransfers()) > 0
+	}
+	header := []string{"BUILD", "STATE", "COMMIT", "SUBJECT", "SERVER", "TOOK", "STARTED"}
+	if transfers {
+		header = append(header, "IMAGE TRANSFERS")
+	}
+	row(tw, header...)
 	for _, b := range m.GetBuilds() {
 		took := "-"
 		if d := buildTook(b); d > 0 {
 			took = human.Duration(d.Round(time.Second))
 		}
-		row(tw, b.GetId(), enumWord(b.GetState().Descriptor(), b.GetState().Number()), orDash(shortCommit(b.GetCommit())),
-			orDash(terminalSafe(cutWords(b.GetCommitSubject(), 48), false)), orDash(b.GetServerName()), took, when(b.GetCreateTime(), now))
+		cells := []string{
+			b.GetId(), enumWord(b.GetState().Descriptor(), b.GetState().Number()), orDash(shortCommit(b.GetCommit())),
+			orDash(terminalSafe(cutWords(b.GetCommitSubject(), 48), false)), orDash(b.GetServerName()), took, when(b.GetCreateTime(), now),
+		}
+		if transfers {
+			var destinations []string
+			for _, t := range b.GetTransfers() {
+				destinations = append(destinations, terminalSafe(t.GetServerName(), false)+" ("+t.GetState()+")")
+			}
+			cells = append(cells, orDash(strings.Join(destinations, ", ")))
+		}
+		row(tw, cells...)
 	}
 	_ = tw.Flush()
 	if t := m.GetNextPageToken(); t != "" {

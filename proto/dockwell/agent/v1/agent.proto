@@ -436,6 +436,8 @@ message Draining {}
 
 // Hello introduces the agent at the start of a stream.
 message Hello {
+  // Fleet build distribution uses fields 580 through 589 (ADR 0122).
+  bool fleet_images = 580;
   bool postgres_replicas = 550;
   bool database_replica_engines = 590;
   // This agent can use an SFTP destination for sealed backup copies.
@@ -1034,6 +1036,7 @@ message Call {
     // Database tools use 470 to 479.
     DatabaseImportControlCall database_import = 472;
     PostgresReplicaCall postgres_replica = 550;
+    FleetImageCall fleet_image = 580;
     HostToolboxReadCall host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsRequest list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionRequest disconnect_ssh_session = 443;
@@ -2660,6 +2663,7 @@ message PlanCall {
 
 // ApplyCall asks the agent to carry out one step.
 message ApplyCall {
+  FleetImagePrepare fleet_image = 580;
   DockerCleanupProtection docker_cleanup_protection = 400;
   // The step, as the plan has it.
   dockwell.v1.PlanStep step = 1;
@@ -3092,6 +3096,7 @@ message CallResult {
     // Database tools use 470 to 479.
     DatabaseImportControlResult database_import = 472;
     PostgresReplicaResult postgres_replica = 550;
+    FleetImageResult fleet_image = 580;
     dockwell.v1.HostToolboxStatus host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsResponse list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionResponse disconnect_ssh_session = 443;
@@ -3333,6 +3338,7 @@ message UnmanagedMounts {
 
 // ApplyResult says a step was carried out and verified.
 message ApplyResult {
+  FleetImageResult fleet_image = 580;
   // True when the step passed but the agent couldn't keep what it left as what
   // its server runs, as for a full disk, so it forgot what it kept of the
   // resource (ADR 0054). The control plane sends it again as the agent next
@@ -3989,4 +3995,42 @@ message PostgresReplicaResult {
   int64 binlog_size_limit = 23;
   optional bool cache_appendonly = 24;
   optional bool cache_persistent = 25;
+}
+
+// FleetImagePrepare runs just the build and prepares its read-only distribution.
+message FleetImagePrepare {
+  bool build = 1;
+  map<string, string> peers = 2;
+  string registry_reference = 3;
+  bytes registry_auth = 4;
+  bool require_stateless = 5;
+  // Known to the control plane before prepare, so it can close even after a lost reply.
+  string publication = 6;
+  // The inspected local image ID of a historical build.
+  string expected_image_id = 7;
+}
+
+// FleetImageCall pulls a plan's image or closes a mesh publication.
+message FleetImageCall {
+  dockwell.v1.ResourceRef resource = 1;
+  string image = 2;
+  string source_server = 3;
+  uint32 port = 4;
+  string ticket = 5;
+  string digest = 6;
+  string registry_reference = 7;
+  bytes registry_auth = 8;
+  string close = 9;
+  // Inspect the local immutable tag. The result's digest is the Docker image
+  // ID, or empty when the tag is absent.
+  bool inspect = 10;
+  // The local image ID a historical transfer must load before tagging.
+  string expected_image_id = 11;
+}
+
+// FleetImageResult identifies the verified image and any active publication.
+message FleetImageResult {
+  string digest = 1;
+  uint32 port = 2;
+  string publication = 3;
 }

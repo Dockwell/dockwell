@@ -164,6 +164,8 @@ message ListRepositoryBranchesResponse {
 
 // Build is one build of a service's image, on one server, for one change.
 message Build {
+  // Delivery to the other servers that run this build.
+  repeated BuildTransfer transfers = 430;
   // Its ID, such as "bld_01JD6Z3R8M9QF2K7T4XW5BNC0V".
   string id = 1;
   // The service's ID.
@@ -229,6 +231,14 @@ message Build {
   optional int64 memory_available_mib = 30;
   // The builder cap in MiB if the kernel ended the build under memory pressure.
   optional int64 memory_limit_mib = 31;
+}
+
+// BuildTransfer is the distribution status for a replica's server.
+message BuildTransfer {
+  string server_id = 1;
+  string server_name = 2;
+  string state = 3;
+  string digest = 4;
 }
 
 // BuildState is where a build stands.

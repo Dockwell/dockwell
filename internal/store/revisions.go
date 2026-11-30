@@ -276,6 +276,38 @@ func (t *Tx) GetChanges(ctx context.Context, changeIDs []string) (map[string]Cha
 	return out, rows.Err()
 }
 
+// ChangeProgress is the part of a change needed to show a build's status.
+type ChangeProgress struct {
+	State    string
+	Progress []byte
+}
+
+// GetChangeProgress reads only the state and progress of the named changes.
+func (t *Tx) GetChangeProgress(ctx context.Context, changeIDs []string) (map[string]ChangeProgress, error) {
+	out := make(map[string]ChangeProgress, len(changeIDs))
+	if len(changeIDs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(changeIDs))
+	for i, id := range changeIDs {
+		args[i] = id
+	}
+	rows, err := t.query(ctx, `SELECT id, state, progress FROM changes WHERE id IN (`+marks(len(args))+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("can't read change progress: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var c ChangeProgress
+		if err := rows.Scan(&id, &c.State, &c.Progress); err != nil {
+			return nil, fmt.Errorf("can't read change progress: %w", err)
+		}
+		out[id] = c
+	}
+	return out, rows.Err()
+}
+
 // ChangePage names where a page of changes starts: after the change with
 // this creation time and ID, going back in time. The zero value starts with
 // the newest.
@@ -1001,7 +1033,7 @@ func (t *Tx) Placement(ctx context.Context, resourceID string, revision int) ([]
 // Deployments returns where a revision of a resource was placed, by
 // server ID, or every revision's when revision is 0, newest first.
 func (t *Tx) Deployments(ctx context.Context, resourceID string, revision int) ([]Deployment, error) {
-	rows, err := t.query(ctx, `SELECT resource_id, revision, server_id, state, error, digest, created_at, updated_at
+	rows, err := t.query(ctx, `SELECT resource_id, revision, server_id, state, error, digest, image_id, created_at, updated_at
 		FROM deployments WHERE resource_id = ? AND (revision = ? OR ? = 0) ORDER BY revision DESC, server_id`,
 		resourceID, revision, revision)
 	if err != nil {
@@ -1013,7 +1045,7 @@ func (t *Tx) Deployments(ctx context.Context, resourceID string, revision int) (
 		var d Deployment
 		var errText sql.NullString
 		var created, updated int64
-		if err := rows.Scan(&d.ResourceID, &d.Revision, &d.Server, &d.State, &errText, &d.Digest, &created, &updated); err != nil {
+		if err := rows.Scan(&d.ResourceID, &d.Revision, &d.Server, &d.State, &errText, &d.Digest, &d.LocalImageID, &created, &updated); err != nil {
 			return nil, fmt.Errorf("can't read the deployments of %s: %w", resourceID, err)
 		}
 		d.Error, d.CreatedAt, d.UpdatedAt = errText.String, fromMillis(created), fromMillis(updated)

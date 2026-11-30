@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/control/paging"
@@ -72,32 +73,36 @@ func (h *Handler) ListResources(ctx context.Context, req *connect.Request[dockwe
 	}
 	for i := range list {
 		r := &list[i]
-		res.Resources = append(res.Resources, &dockwellv1.Resource{
-			Id:          r.ID,
-			Resource:    resourcepb.Ref(resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}),
-			Revision:    int64(r.Revision),
-			UpdateTime:  timestamppb.New(r.UpdatedAt),
-			DisplayName: h.displayName(resource.Kind(r.Kind), r.Spec),
-			Protected:   r.Kind == string(scope.EnvironmentKind) && scope.ProtectedSpec(r.Name, r.Spec),
-		})
+		out := &dockwellv1.Resource{
+			Id:         r.ID,
+			Resource:   resourcepb.Ref(resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}),
+			Revision:   int64(r.Revision),
+			UpdateTime: timestamppb.New(r.UpdatedAt),
+
+			Protected: r.Kind == string(scope.EnvironmentKind) && scope.ProtectedSpec(r.Name, r.Spec),
+		}
+		h.readDisplayFields(out, resource.Kind(r.Kind), r.Spec)
+		res.Resources = append(res.Resources, out)
 	}
 	return connect.NewResponse(res), nil
 }
 
-// displayName is a spec's display_name, for kinds whose spec has one. It
-// never holds a secret, so it is the one part of a spec that is shown.
-func (h *Handler) displayName(kind resource.Kind, spec []byte) string {
+// readDisplayFields copies the fields the resource list may expose.
+func (h *Handler) readDisplayFields(out *dockwellv1.Resource, kind resource.Kind, spec []byte) {
 	if secrets.Sealed(spec) {
-		return "" // a kind that may hold secrets, whose spec has no display name to show
+		return // a kind that may hold secrets, whose spec has no display name to show
 	}
 	m, err := h.kinds.Decode(kind, spec)
 	if err != nil || m == nil {
-		return ""
+		return
+	}
+	if p, ok := m.(*resourcev1.Project); ok {
+		out.BuildServer, out.BuildRegistry = p.GetBuildServer(), p.GetBuildRegistry()
 	}
 	r := m.ProtoReflect()
 	fd := r.Descriptor().Fields().ByName("display_name")
 	if fd == nil || fd.Kind() != protoreflect.StringKind || fd.IsList() {
-		return ""
+		return
 	}
-	return r.Get(fd).String()
+	out.DisplayName = r.Get(fd).String()
 }

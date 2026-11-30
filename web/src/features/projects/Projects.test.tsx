@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   PlanNoteSchema,
   type ProposeChangeRequest,
@@ -519,5 +520,64 @@ describe("a project's page", () => {
     renderAt("/projects/prj_gone", api());
     expect(await screen.findByText("No project with this ID")).toBeVisible();
     expect(screen.getByRole("link", { name: "Go to the projects" })).toHaveAttribute("href", "/projects");
+  });
+});
+
+it("reviews each project build setting and opens the registry setting from a refusal", async () => {
+  const user = userEvent.setup();
+  const proposals: ProposeChangeRequest[] = [];
+  const watch = feed<WatchServersResponse>();
+  watch.push(
+    changed(aServer({ id: "srv_1", name: "web-1", controlServer: true })),
+    changed(aServer({ id: "srv_2", name: "web-2" })),
+    snapshotComplete,
+  );
+  const fixture = api(
+    {
+      servers: { watchServers: watch.stream },
+      images: {
+        listRegistryLogins: () => ({
+          logins: [{ name: "ci-images", registry: "registry.example.com", allowPush: true }],
+        }),
+      },
+    },
+    proposals,
+  );
+  const changes = fixture.changes;
+  fixture.changes = {
+    ...changes,
+    proposeChange: (req, ctx) => {
+      if (req.edits[0]?.spec?.kind.case === "project" && req.edits[0].spec.kind.value.buildServer) {
+        proposals.push(req);
+        throw new ConnectError(
+          "the build needs a delivery path. Set the project's build registry",
+          Code.FailedPrecondition,
+          {
+            "Dockwell-Error": "build_registry",
+            "Dockwell-Project": "prj_blog",
+          },
+        );
+      }
+      return changes?.proposeChange?.(req, ctx) ?? { change: shopPlanned() };
+    },
+  };
+  renderAt("/projects/blog", fixture);
+  const settings = await screen.findByRole("region", { name: "Git builds" });
+  await user.selectOptions(within(settings).getByLabelText("Build server"), "web-2");
+  await user.click(within(settings).getByRole("button", { name: "Review build server" }));
+  expect(proposals[0]?.edits[0]?.spec?.kind).toMatchObject({
+    case: "project",
+    value: { displayName: "Blog", buildServer: { selection: { case: "server", value: "web-2" } } },
+  });
+  const action = await screen.findByRole("link", { name: "Set build registry" });
+  expect(action).toHaveAttribute("href", "/projects/prj_blog#build-registry");
+  await user.click(action);
+  await user.type(await screen.findByLabelText("Build registry repository"), "registry.example.com/team/images");
+  await user.selectOptions(await screen.findByLabelText("Registry login"), "ci-images");
+  await user.click(screen.getByRole("button", { name: "Review build registry" }));
+  await screen.findByRole("dialog", { name: "Review plan" });
+  expect(proposals[1]?.edits[0]?.spec?.kind).toMatchObject({
+    case: "project",
+    value: { buildRegistry: { repository: "registry.example.com/team/images", login: "ci-images" } },
   });
 });

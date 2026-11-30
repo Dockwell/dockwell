@@ -466,6 +466,14 @@ func (e *Engine) removeImage(w http.ResponseWriter, ref string, force, noPrune b
 		fail(w, http.StatusNotFound, "No such image: %s", ref)
 		return
 	}
+	if ref != img.id {
+		tags, digests := e.imageRefs(img)
+		if len(tags)+len(digests) > 1 {
+			delete(e.images, ref)
+			writeJSON(w, http.StatusOK, []map[string]string{{"Untagged": ref}})
+			return
+		}
+	}
 	if !force {
 		for _, c := range e.containers {
 			if c.img == img {

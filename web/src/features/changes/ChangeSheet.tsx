@@ -2,7 +2,7 @@
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
-import { type Client, createClient } from "@connectrpc/connect";
+import { type Client, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectQueryKey, useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ActorKind,
@@ -71,6 +71,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 
 import { reasonOf, sentence } from "../../lib/errors";
 import { formatDay } from "../../lib/format";
+import { RouterButtonLink } from "../../lib/links";
 import { onApple } from "../../lib/platform";
 import { useTimeWords } from "../../lib/time";
 import { PasskeyError } from "../../lib/webauthn";
@@ -1522,6 +1523,17 @@ function PlanBody({
   });
   const runsADatabase = useRunsADatabase(plan);
   const fleet = isFleet(plan);
+  const reason = reasonOf(failure);
+  const project = failure ? ConnectError.from(failure).metadata.get("Dockwell-Project") : null;
+  const buildSetting =
+    reason === "build_registry" ? "build-registry" : reason === "build_server" ? "build-server" : undefined;
+  const canEditProject = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
+  const buildFix =
+    project && buildSetting && canEditProject ? (
+      <RouterButtonLink to="/projects/$projectId" params={{ projectId: project }} hash={buildSetting} onClick={onLeave}>
+        {buildSetting === "build-registry" ? <Trans>Set build registry</Trans> : <Trans>Choose build server</Trans>}
+      </RouterButtonLink>
+    ) : undefined;
   if (phase === "planning") {
     const planningLabel = opening.kind === "plan" ? opening.planningLabel : undefined;
     return (
@@ -1555,9 +1567,9 @@ function PlanBody({
   if (phase === "unplanned") {
     return (
       <div className="plan-body">
-        <Callout tone="critical">
+        <Callout tone="critical" actions={buildFix}>
           {/* What the form that opened this says of it, as a stale plan, which only the form can put right. */}
-          {opening.fix?.(reasonOf(failure)) ?? <MachineWords>{sentence(failure)}</MachineWords>}
+          {opening.fix?.(reason) ?? <MachineWords>{sentence(failure)}</MachineWords>}
         </Callout>
       </div>
     );
@@ -1703,9 +1715,9 @@ function PlanBody({
   return (
     <div className="plan-body">
       {failure ? (
-        <Callout tone="critical" title={t`That didn't apply`}>
+        <Callout tone="critical" title={t`That didn't apply`} actions={buildFix}>
           {/* What the form that opened this says of it, as a stale plan, which only the form can put right. */}
-          {opening.fix?.(reasonOf(failure)) ?? <MachineWords>{refusal(failure, plan)}</MachineWords>}
+          {opening.fix?.(reason) ?? <MachineWords>{refusal(failure, plan)}</MachineWords>}
         </Callout>
       ) : null}
       {/* A change to who reaches a server waits for you to say you still can: that comes first. */}

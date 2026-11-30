@@ -9,6 +9,7 @@ package build
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -67,8 +68,8 @@ const (
 	// cache bounds what BuildKit keeps: a tenth of the disk, within these.
 	minCache = 1 << 30
 	maxCache = 10 << 30
-	// keepBuilt is how many built images a service keeps beside the one it runs.
-	keepBuilt = 3
+	// KeepBuilt is how many previous built images a server keeps for rollback.
+	KeepBuilt = 3
 	// cleanupWait bounds removing a builder once its build ended.
 	cleanupWait = time.Minute
 )
@@ -371,7 +372,7 @@ func (b *Builder) buildAdmitted(ctx context.Context, req service.BuildRequest, r
 	}
 	_ = b.ended(ctx, req, f, nil)
 	if req.Standalone == nil {
-		b.prune(ctx, req)
+		PruneImages(ctx, b.Client, b.logger(), req.Image, KeepBuilt)
 	}
 	return nil
 }
@@ -978,33 +979,58 @@ func secretsRefused(dir string, err error) error {
 		fmt.Errorf("can't keep a build's secrets in %s: %w", dir, err))
 }
 
-// prune removes a service's built images but the newest few, which it doesn't run.
-func (b *Builder) prune(ctx context.Context, req service.BuildRequest) {
-	refs, err := b.Client.ImageTags(ctx, imageRepository(req.Image))
+// PruneImages keeps the current build, the newest previous builds and any
+// image still used by a container.
+func PruneImages(ctx context.Context, client *docker.Client, logger *slog.Logger, current string, keepPrevious int) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	refs, err := client.ImageTags(ctx, imageRepository(current))
 	if err != nil {
-		b.logger().Warn("can't list a service's built images to remove the old ones", "error", err.Error())
+		logger.Warn("can't list a service's built images to remove the old ones", "error", err.Error())
 		return
 	}
 	type built struct {
 		ref     string
+		id      string
 		created time.Time
 	}
 	var all []built
 	for _, ref := range refs {
-		img, err := b.Client.InspectImage(ctx, ref)
+		if ref == current {
+			continue
+		}
+		img, err := client.InspectImage(ctx, ref)
 		if err != nil {
 			continue
 		}
-		all = append(all, built{ref: ref, created: img.Created})
+		all = append(all, built{ref: ref, id: img.ID, created: img.Created})
 	}
-	slices.SortFunc(all, func(x, y built) int { return y.created.Compare(x.created) })
-	for i, img := range all {
-		if i < keepBuilt+1 || img.ref == req.Image {
+	if len(all) <= keepPrevious {
+		return
+	}
+	slices.SortFunc(all, func(x, y built) int { return cmp.Or(y.created.Compare(x.created), strings.Compare(y.ref, x.ref)) })
+	old := all[keepPrevious:]
+	inUse := make(map[string]bool, len(old))
+	for _, img := range old {
+		inUse[img.id] = false
+	}
+	if err := client.EachContainer(ctx, nil, func(container *docker.ContainerSummary) error {
+		if _, candidate := inUse[container.ImageID]; candidate {
+			inUse[container.ImageID] = true
+		}
+		return nil
+	}); err != nil {
+		logger.Warn("can't check which built images containers still use", "error", err.Error())
+		return
+	}
+	for _, img := range old {
+		if inUse[img.id] {
 			continue
 		}
-		// One a container still runs, as after a rollback to it, stays.
-		if _, err := b.Client.RemoveUnusedImage(ctx, img.ref); err != nil {
-			b.logger().Warn("can't remove an old built image", "image", img.ref, "error", err.Error())
+		// Docker checks again in case a container was just created with it.
+		if _, err := client.RemoveUnusedImage(ctx, img.ref); err != nil {
+			logger.Warn("can't remove an old built image", "image", img.ref, "error", err.Error())
 		}
 	}
 }

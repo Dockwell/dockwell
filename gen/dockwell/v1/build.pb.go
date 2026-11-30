@@ -243,6 +243,8 @@ func (x *ListRepositoryBranchesResponse) GetGitLogin() string {
 // Build is one build of a service's image, on one server, for one change.
 type Build struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Delivery to the other servers that run this build.
+	Transfers []*BuildTransfer `protobuf:"bytes,430,rep,name=transfers,proto3" json:"transfers,omitempty"`
 	// Its ID, such as "bld_01JD6Z3R8M9QF2K7T4XW5BNC0V".
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The service's ID.
@@ -340,6 +342,13 @@ func (x *Build) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Build.ProtoReflect.Descriptor instead.
 func (*Build) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Build) GetTransfers() []*BuildTransfer {
+	if x != nil {
+		return x.Transfers
+	}
+	return nil
 }
 
 func (x *Build) GetId() string {
@@ -559,6 +568,75 @@ func (x *Build) GetMemoryLimitMib() int64 {
 	return 0
 }
 
+// BuildTransfer is the distribution status for a replica's server.
+type BuildTransfer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ServerName    string                 `protobuf:"bytes,2,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	State         string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	Digest        string                 `protobuf:"bytes,4,opt,name=digest,proto3" json:"digest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BuildTransfer) Reset() {
+	*x = BuildTransfer{}
+	mi := &file_dockwell_v1_build_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BuildTransfer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BuildTransfer) ProtoMessage() {}
+
+func (x *BuildTransfer) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_build_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BuildTransfer.ProtoReflect.Descriptor instead.
+func (*BuildTransfer) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *BuildTransfer) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *BuildTransfer) GetServerName() string {
+	if x != nil {
+		return x.ServerName
+	}
+	return ""
+}
+
+func (x *BuildTransfer) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *BuildTransfer) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
 // BuildLine is one line of a build's log.
 type BuildLine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -577,7 +655,7 @@ type BuildLine struct {
 
 func (x *BuildLine) Reset() {
 	*x = BuildLine{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[3]
+	mi := &file_dockwell_v1_build_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -589,7 +667,7 @@ func (x *BuildLine) String() string {
 func (*BuildLine) ProtoMessage() {}
 
 func (x *BuildLine) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[3]
+	mi := &file_dockwell_v1_build_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -602,7 +680,7 @@ func (x *BuildLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildLine.ProtoReflect.Descriptor instead.
 func (*BuildLine) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{3}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *BuildLine) GetNumber() int64 {
@@ -654,7 +732,7 @@ type ListBuildsRequest struct {
 
 func (x *ListBuildsRequest) Reset() {
 	*x = ListBuildsRequest{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[4]
+	mi := &file_dockwell_v1_build_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +744,7 @@ func (x *ListBuildsRequest) String() string {
 func (*ListBuildsRequest) ProtoMessage() {}
 
 func (x *ListBuildsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[4]
+	mi := &file_dockwell_v1_build_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +757,7 @@ func (x *ListBuildsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuildsRequest.ProtoReflect.Descriptor instead.
 func (*ListBuildsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{4}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListBuildsRequest) GetId() string {
@@ -741,7 +819,7 @@ type DetectBuildRequest struct {
 
 func (x *DetectBuildRequest) Reset() {
 	*x = DetectBuildRequest{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[5]
+	mi := &file_dockwell_v1_build_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -753,7 +831,7 @@ func (x *DetectBuildRequest) String() string {
 func (*DetectBuildRequest) ProtoMessage() {}
 
 func (x *DetectBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[5]
+	mi := &file_dockwell_v1_build_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -766,7 +844,7 @@ func (x *DetectBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetectBuildRequest.ProtoReflect.Descriptor instead.
 func (*DetectBuildRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{5}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *DetectBuildRequest) GetId() string {
@@ -821,7 +899,7 @@ type DetectBuildResponse struct {
 
 func (x *DetectBuildResponse) Reset() {
 	*x = DetectBuildResponse{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[6]
+	mi := &file_dockwell_v1_build_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -833,7 +911,7 @@ func (x *DetectBuildResponse) String() string {
 func (*DetectBuildResponse) ProtoMessage() {}
 
 func (x *DetectBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[6]
+	mi := &file_dockwell_v1_build_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -846,7 +924,7 @@ func (x *DetectBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetectBuildResponse.ProtoReflect.Descriptor instead.
 func (*DetectBuildResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{6}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *DetectBuildResponse) GetCommit() string {
@@ -890,7 +968,7 @@ type ListBuildsResponse struct {
 
 func (x *ListBuildsResponse) Reset() {
 	*x = ListBuildsResponse{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[7]
+	mi := &file_dockwell_v1_build_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -902,7 +980,7 @@ func (x *ListBuildsResponse) String() string {
 func (*ListBuildsResponse) ProtoMessage() {}
 
 func (x *ListBuildsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[7]
+	mi := &file_dockwell_v1_build_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -915,7 +993,7 @@ func (x *ListBuildsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuildsResponse.ProtoReflect.Descriptor instead.
 func (*ListBuildsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListBuildsResponse) GetBuilds() []*Build {
@@ -943,7 +1021,7 @@ type GetBuildRequest struct {
 
 func (x *GetBuildRequest) Reset() {
 	*x = GetBuildRequest{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[8]
+	mi := &file_dockwell_v1_build_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +1033,7 @@ func (x *GetBuildRequest) String() string {
 func (*GetBuildRequest) ProtoMessage() {}
 
 func (x *GetBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[8]
+	mi := &file_dockwell_v1_build_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +1046,7 @@ func (x *GetBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBuildRequest.ProtoReflect.Descriptor instead.
 func (*GetBuildRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetBuildRequest) GetId() string {
@@ -989,7 +1067,7 @@ type GetBuildResponse struct {
 
 func (x *GetBuildResponse) Reset() {
 	*x = GetBuildResponse{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[9]
+	mi := &file_dockwell_v1_build_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1001,7 +1079,7 @@ func (x *GetBuildResponse) String() string {
 func (*GetBuildResponse) ProtoMessage() {}
 
 func (x *GetBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[9]
+	mi := &file_dockwell_v1_build_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1014,7 +1092,7 @@ func (x *GetBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBuildResponse.ProtoReflect.Descriptor instead.
 func (*GetBuildResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetBuildResponse) GetBuild() *Build {
@@ -1035,7 +1113,7 @@ type ReadBuildLogRequest struct {
 
 func (x *ReadBuildLogRequest) Reset() {
 	*x = ReadBuildLogRequest{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[10]
+	mi := &file_dockwell_v1_build_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1047,7 +1125,7 @@ func (x *ReadBuildLogRequest) String() string {
 func (*ReadBuildLogRequest) ProtoMessage() {}
 
 func (x *ReadBuildLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[10]
+	mi := &file_dockwell_v1_build_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1060,7 +1138,7 @@ func (x *ReadBuildLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadBuildLogRequest.ProtoReflect.Descriptor instead.
 func (*ReadBuildLogRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ReadBuildLogRequest) GetId() string {
@@ -1086,7 +1164,7 @@ type ReadBuildLogResponse struct {
 
 func (x *ReadBuildLogResponse) Reset() {
 	*x = ReadBuildLogResponse{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[11]
+	mi := &file_dockwell_v1_build_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1098,7 +1176,7 @@ func (x *ReadBuildLogResponse) String() string {
 func (*ReadBuildLogResponse) ProtoMessage() {}
 
 func (x *ReadBuildLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[11]
+	mi := &file_dockwell_v1_build_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1111,7 +1189,7 @@ func (x *ReadBuildLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadBuildLogResponse.ProtoReflect.Descriptor instead.
 func (*ReadBuildLogResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ReadBuildLogResponse) GetLines() []*BuildLine {
@@ -1146,7 +1224,7 @@ type WatchBuildRequest struct {
 
 func (x *WatchBuildRequest) Reset() {
 	*x = WatchBuildRequest{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[12]
+	mi := &file_dockwell_v1_build_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1236,7 @@ func (x *WatchBuildRequest) String() string {
 func (*WatchBuildRequest) ProtoMessage() {}
 
 func (x *WatchBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[12]
+	mi := &file_dockwell_v1_build_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1249,7 @@ func (x *WatchBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchBuildRequest.ProtoReflect.Descriptor instead.
 func (*WatchBuildRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WatchBuildRequest) GetId() string {
@@ -1198,7 +1276,7 @@ type WatchBuildResponse struct {
 
 func (x *WatchBuildResponse) Reset() {
 	*x = WatchBuildResponse{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[13]
+	mi := &file_dockwell_v1_build_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1210,7 +1288,7 @@ func (x *WatchBuildResponse) String() string {
 func (*WatchBuildResponse) ProtoMessage() {}
 
 func (x *WatchBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[13]
+	mi := &file_dockwell_v1_build_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1223,7 +1301,7 @@ func (x *WatchBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchBuildResponse.ProtoReflect.Descriptor instead.
 func (*WatchBuildResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WatchBuildResponse) GetBuild() *Build {
@@ -1258,7 +1336,7 @@ type CancelBuildRequest struct {
 
 func (x *CancelBuildRequest) Reset() {
 	*x = CancelBuildRequest{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[14]
+	mi := &file_dockwell_v1_build_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1270,7 +1348,7 @@ func (x *CancelBuildRequest) String() string {
 func (*CancelBuildRequest) ProtoMessage() {}
 
 func (x *CancelBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[14]
+	mi := &file_dockwell_v1_build_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1283,7 +1361,7 @@ func (x *CancelBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelBuildRequest.ProtoReflect.Descriptor instead.
 func (*CancelBuildRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CancelBuildRequest) GetId() string {
@@ -1304,7 +1382,7 @@ type CancelBuildResponse struct {
 
 func (x *CancelBuildResponse) Reset() {
 	*x = CancelBuildResponse{}
-	mi := &file_dockwell_v1_build_proto_msgTypes[15]
+	mi := &file_dockwell_v1_build_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1316,7 +1394,7 @@ func (x *CancelBuildResponse) String() string {
 func (*CancelBuildResponse) ProtoMessage() {}
 
 func (x *CancelBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_build_proto_msgTypes[15]
+	mi := &file_dockwell_v1_build_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1329,7 +1407,7 @@ func (x *CancelBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelBuildResponse.ProtoReflect.Descriptor instead.
 func (*CancelBuildResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_build_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CancelBuildResponse) GetBuild() *Build {
@@ -1353,8 +1431,9 @@ const file_dockwell_v1_build_proto_rawDesc = "" +
 	"\bbranches\x18\x01 \x03(\tR\bbranches\x12%\n" +
 	"\x0edefault_branch\x18\x02 \x01(\tR\rdefaultBranch\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\x05R\x05total\x12\x1b\n" +
-	"\tgit_login\x18\x04 \x01(\tR\bgitLogin\"\x8b\t\n" +
-	"\x05Build\x12\x0e\n" +
+	"\tgit_login\x18\x04 \x01(\tR\bgitLogin\"\xc6\t\n" +
+	"\x05Build\x129\n" +
+	"\ttransfers\x18\xae\x03 \x03(\v2\x1a.dockwell.v1.BuildTransferR\ttransfers\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
 	"service_id\x18\x02 \x01(\tR\tserviceId\x124\n" +
@@ -1394,6 +1473,12 @@ const file_dockwell_v1_build_proto_rawDesc = "" +
 	"\x10memory_limit_mib\x18\x1f \x01(\x03H\x01R\x0ememoryLimitMib\x88\x01\x01B\x17\n" +
 	"\x15_memory_available_mibB\x13\n" +
 	"\x11_memory_limit_mib\"{\n" +
+	"\rBuildTransfer\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
+	"\vserver_name\x18\x02 \x01(\tR\n" +
+	"serverName\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\x12\x16\n" +
+	"\x06digest\x18\x04 \x01(\tR\x06digest\"{\n" +
 	"\tBuildLine\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x03R\x06number\x12.\n" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x12\n" +
@@ -1480,65 +1565,67 @@ func file_dockwell_v1_build_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_build_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dockwell_v1_build_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_dockwell_v1_build_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_dockwell_v1_build_proto_goTypes = []any{
 	(BuildState)(0),                        // 0: dockwell.v1.BuildState
 	(*ListRepositoryBranchesRequest)(nil),  // 1: dockwell.v1.ListRepositoryBranchesRequest
 	(*ListRepositoryBranchesResponse)(nil), // 2: dockwell.v1.ListRepositoryBranchesResponse
 	(*Build)(nil),                          // 3: dockwell.v1.Build
-	(*BuildLine)(nil),                      // 4: dockwell.v1.BuildLine
-	(*ListBuildsRequest)(nil),              // 5: dockwell.v1.ListBuildsRequest
-	(*DetectBuildRequest)(nil),             // 6: dockwell.v1.DetectBuildRequest
-	(*DetectBuildResponse)(nil),            // 7: dockwell.v1.DetectBuildResponse
-	(*ListBuildsResponse)(nil),             // 8: dockwell.v1.ListBuildsResponse
-	(*GetBuildRequest)(nil),                // 9: dockwell.v1.GetBuildRequest
-	(*GetBuildResponse)(nil),               // 10: dockwell.v1.GetBuildResponse
-	(*ReadBuildLogRequest)(nil),            // 11: dockwell.v1.ReadBuildLogRequest
-	(*ReadBuildLogResponse)(nil),           // 12: dockwell.v1.ReadBuildLogResponse
-	(*WatchBuildRequest)(nil),              // 13: dockwell.v1.WatchBuildRequest
-	(*WatchBuildResponse)(nil),             // 14: dockwell.v1.WatchBuildResponse
-	(*CancelBuildRequest)(nil),             // 15: dockwell.v1.CancelBuildRequest
-	(*CancelBuildResponse)(nil),            // 16: dockwell.v1.CancelBuildResponse
-	(*ResourceRef)(nil),                    // 17: dockwell.v1.ResourceRef
-	(*timestamppb.Timestamp)(nil),          // 18: google.protobuf.Timestamp
-	(*BuildDetection)(nil),                 // 19: dockwell.v1.BuildDetection
-	(*v1alpha1.ImageBuild)(nil),            // 20: dockwell.resource.v1alpha1.ImageBuild
+	(*BuildTransfer)(nil),                  // 4: dockwell.v1.BuildTransfer
+	(*BuildLine)(nil),                      // 5: dockwell.v1.BuildLine
+	(*ListBuildsRequest)(nil),              // 6: dockwell.v1.ListBuildsRequest
+	(*DetectBuildRequest)(nil),             // 7: dockwell.v1.DetectBuildRequest
+	(*DetectBuildResponse)(nil),            // 8: dockwell.v1.DetectBuildResponse
+	(*ListBuildsResponse)(nil),             // 9: dockwell.v1.ListBuildsResponse
+	(*GetBuildRequest)(nil),                // 10: dockwell.v1.GetBuildRequest
+	(*GetBuildResponse)(nil),               // 11: dockwell.v1.GetBuildResponse
+	(*ReadBuildLogRequest)(nil),            // 12: dockwell.v1.ReadBuildLogRequest
+	(*ReadBuildLogResponse)(nil),           // 13: dockwell.v1.ReadBuildLogResponse
+	(*WatchBuildRequest)(nil),              // 14: dockwell.v1.WatchBuildRequest
+	(*WatchBuildResponse)(nil),             // 15: dockwell.v1.WatchBuildResponse
+	(*CancelBuildRequest)(nil),             // 16: dockwell.v1.CancelBuildRequest
+	(*CancelBuildResponse)(nil),            // 17: dockwell.v1.CancelBuildResponse
+	(*ResourceRef)(nil),                    // 18: dockwell.v1.ResourceRef
+	(*timestamppb.Timestamp)(nil),          // 19: google.protobuf.Timestamp
+	(*BuildDetection)(nil),                 // 20: dockwell.v1.BuildDetection
+	(*v1alpha1.ImageBuild)(nil),            // 21: dockwell.resource.v1alpha1.ImageBuild
 }
 var file_dockwell_v1_build_proto_depIdxs = []int32{
-	17, // 0: dockwell.v1.Build.resource:type_name -> dockwell.v1.ResourceRef
-	0,  // 1: dockwell.v1.Build.state:type_name -> dockwell.v1.BuildState
-	18, // 2: dockwell.v1.Build.create_time:type_name -> google.protobuf.Timestamp
-	18, // 3: dockwell.v1.Build.start_time:type_name -> google.protobuf.Timestamp
-	18, // 4: dockwell.v1.Build.end_time:type_name -> google.protobuf.Timestamp
-	19, // 5: dockwell.v1.Build.detection:type_name -> dockwell.v1.BuildDetection
-	18, // 6: dockwell.v1.BuildLine.time:type_name -> google.protobuf.Timestamp
-	20, // 7: dockwell.v1.DetectBuildRequest.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
-	19, // 8: dockwell.v1.DetectBuildResponse.detection:type_name -> dockwell.v1.BuildDetection
-	3,  // 9: dockwell.v1.ListBuildsResponse.builds:type_name -> dockwell.v1.Build
-	3,  // 10: dockwell.v1.GetBuildResponse.build:type_name -> dockwell.v1.Build
-	4,  // 11: dockwell.v1.ReadBuildLogResponse.lines:type_name -> dockwell.v1.BuildLine
-	3,  // 12: dockwell.v1.WatchBuildResponse.build:type_name -> dockwell.v1.Build
-	4,  // 13: dockwell.v1.WatchBuildResponse.lines:type_name -> dockwell.v1.BuildLine
-	3,  // 14: dockwell.v1.CancelBuildResponse.build:type_name -> dockwell.v1.Build
-	5,  // 15: dockwell.v1.BuildService.ListBuilds:input_type -> dockwell.v1.ListBuildsRequest
-	9,  // 16: dockwell.v1.BuildService.GetBuild:input_type -> dockwell.v1.GetBuildRequest
-	11, // 17: dockwell.v1.BuildService.ReadBuildLog:input_type -> dockwell.v1.ReadBuildLogRequest
-	13, // 18: dockwell.v1.BuildService.WatchBuild:input_type -> dockwell.v1.WatchBuildRequest
-	6,  // 19: dockwell.v1.BuildService.DetectBuild:input_type -> dockwell.v1.DetectBuildRequest
-	1,  // 20: dockwell.v1.BuildService.ListRepositoryBranches:input_type -> dockwell.v1.ListRepositoryBranchesRequest
-	15, // 21: dockwell.v1.BuildService.CancelBuild:input_type -> dockwell.v1.CancelBuildRequest
-	8,  // 22: dockwell.v1.BuildService.ListBuilds:output_type -> dockwell.v1.ListBuildsResponse
-	10, // 23: dockwell.v1.BuildService.GetBuild:output_type -> dockwell.v1.GetBuildResponse
-	12, // 24: dockwell.v1.BuildService.ReadBuildLog:output_type -> dockwell.v1.ReadBuildLogResponse
-	14, // 25: dockwell.v1.BuildService.WatchBuild:output_type -> dockwell.v1.WatchBuildResponse
-	7,  // 26: dockwell.v1.BuildService.DetectBuild:output_type -> dockwell.v1.DetectBuildResponse
-	2,  // 27: dockwell.v1.BuildService.ListRepositoryBranches:output_type -> dockwell.v1.ListRepositoryBranchesResponse
-	16, // 28: dockwell.v1.BuildService.CancelBuild:output_type -> dockwell.v1.CancelBuildResponse
-	22, // [22:29] is the sub-list for method output_type
-	15, // [15:22] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	4,  // 0: dockwell.v1.Build.transfers:type_name -> dockwell.v1.BuildTransfer
+	18, // 1: dockwell.v1.Build.resource:type_name -> dockwell.v1.ResourceRef
+	0,  // 2: dockwell.v1.Build.state:type_name -> dockwell.v1.BuildState
+	19, // 3: dockwell.v1.Build.create_time:type_name -> google.protobuf.Timestamp
+	19, // 4: dockwell.v1.Build.start_time:type_name -> google.protobuf.Timestamp
+	19, // 5: dockwell.v1.Build.end_time:type_name -> google.protobuf.Timestamp
+	20, // 6: dockwell.v1.Build.detection:type_name -> dockwell.v1.BuildDetection
+	19, // 7: dockwell.v1.BuildLine.time:type_name -> google.protobuf.Timestamp
+	21, // 8: dockwell.v1.DetectBuildRequest.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
+	20, // 9: dockwell.v1.DetectBuildResponse.detection:type_name -> dockwell.v1.BuildDetection
+	3,  // 10: dockwell.v1.ListBuildsResponse.builds:type_name -> dockwell.v1.Build
+	3,  // 11: dockwell.v1.GetBuildResponse.build:type_name -> dockwell.v1.Build
+	5,  // 12: dockwell.v1.ReadBuildLogResponse.lines:type_name -> dockwell.v1.BuildLine
+	3,  // 13: dockwell.v1.WatchBuildResponse.build:type_name -> dockwell.v1.Build
+	5,  // 14: dockwell.v1.WatchBuildResponse.lines:type_name -> dockwell.v1.BuildLine
+	3,  // 15: dockwell.v1.CancelBuildResponse.build:type_name -> dockwell.v1.Build
+	6,  // 16: dockwell.v1.BuildService.ListBuilds:input_type -> dockwell.v1.ListBuildsRequest
+	10, // 17: dockwell.v1.BuildService.GetBuild:input_type -> dockwell.v1.GetBuildRequest
+	12, // 18: dockwell.v1.BuildService.ReadBuildLog:input_type -> dockwell.v1.ReadBuildLogRequest
+	14, // 19: dockwell.v1.BuildService.WatchBuild:input_type -> dockwell.v1.WatchBuildRequest
+	7,  // 20: dockwell.v1.BuildService.DetectBuild:input_type -> dockwell.v1.DetectBuildRequest
+	1,  // 21: dockwell.v1.BuildService.ListRepositoryBranches:input_type -> dockwell.v1.ListRepositoryBranchesRequest
+	16, // 22: dockwell.v1.BuildService.CancelBuild:input_type -> dockwell.v1.CancelBuildRequest
+	9,  // 23: dockwell.v1.BuildService.ListBuilds:output_type -> dockwell.v1.ListBuildsResponse
+	11, // 24: dockwell.v1.BuildService.GetBuild:output_type -> dockwell.v1.GetBuildResponse
+	13, // 25: dockwell.v1.BuildService.ReadBuildLog:output_type -> dockwell.v1.ReadBuildLogResponse
+	15, // 26: dockwell.v1.BuildService.WatchBuild:output_type -> dockwell.v1.WatchBuildResponse
+	8,  // 27: dockwell.v1.BuildService.DetectBuild:output_type -> dockwell.v1.DetectBuildResponse
+	2,  // 28: dockwell.v1.BuildService.ListRepositoryBranches:output_type -> dockwell.v1.ListRepositoryBranchesResponse
+	17, // 29: dockwell.v1.BuildService.CancelBuild:output_type -> dockwell.v1.CancelBuildResponse
+	23, // [23:30] is the sub-list for method output_type
+	16, // [16:23] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_build_proto_init() }
@@ -1555,7 +1642,7 @@ func file_dockwell_v1_build_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_build_proto_rawDesc), len(file_dockwell_v1_build_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   16,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -6,6 +6,8 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { BuildRegistry, BuildServer } from "../resource/v1alpha1/specs_pb";
+import { file_dockwell_resource_v1alpha1_specs } from "../resource/v1alpha1/specs_pb";
 import type { ResourceRef } from "./change_pb";
 import { file_dockwell_v1_change } from "./change_pb";
 import { file_dockwell_v1_options } from "./options_pb";
@@ -18,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/resource.proto.
  */
 export const file_dockwell_v1_resource: GenFile = /*@__PURE__*/
-  fileDesc("Chpkb2Nrd2VsbC92MS9yZXNvdXJjZS5wcm90bxILZG9ja3dlbGwudjEiWgoUTGlzdFJlc291cmNlc1JlcXVlc3QSDAoEa2luZBgBIAEoCRINCgVzY29wZRgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJaChVMaXN0UmVzb3VyY2VzUmVzcG9uc2USKAoJcmVzb3VyY2VzGAEgAygLMhUuZG9ja3dlbGwudjEuUmVzb3VyY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIq4BCghSZXNvdXJjZRIKCgJpZBgBIAEoCRIqCghyZXNvdXJjZRgCIAEoCzIYLmRvY2t3ZWxsLnYxLlJlc291cmNlUmVmEhAKCHJldmlzaW9uGAMgASgDEi8KC3VwZGF0ZV90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgxkaXNwbGF5X25hbWUYBSABKAkSEQoJcHJvdGVjdGVkGAYgASgIMpQBCg9SZXNvdXJjZVNlcnZpY2USgAEKDUxpc3RSZXNvdXJjZXMSIS5kb2Nrd2VsbC52MS5MaXN0UmVzb3VyY2VzUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkxpc3RSZXNvdXJjZXNSZXNwb25zZSIokAIBoLsYAcC7GALIuxgC0LsYBILT5JMCDxINL3YxL3Jlc291cmNlc0KmAQoPY29tLmRvY2t3ZWxsLnYxQg1SZXNvdXJjZVByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chpkb2Nrd2VsbC92MS9yZXNvdXJjZS5wcm90bxILZG9ja3dlbGwudjEiWgoUTGlzdFJlc291cmNlc1JlcXVlc3QSDAoEa2luZBgBIAEoCRINCgVzY29wZRgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJaChVMaXN0UmVzb3VyY2VzUmVzcG9uc2USKAoJcmVzb3VyY2VzGAEgAygLMhUuZG9ja3dlbGwudjEuUmVzb3VyY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIrICCghSZXNvdXJjZRIKCgJpZBgBIAEoCRIqCghyZXNvdXJjZRgCIAEoCzIYLmRvY2t3ZWxsLnYxLlJlc291cmNlUmVmEhAKCHJldmlzaW9uGAMgASgDEi8KC3VwZGF0ZV90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgxkaXNwbGF5X25hbWUYBSABKAkSEQoJcHJvdGVjdGVkGAYgASgIEj4KDGJ1aWxkX3NlcnZlchiuAyABKAsyJy5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5CdWlsZFNlcnZlchJCCg5idWlsZF9yZWdpc3RyeRivAyABKAsyKS5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5CdWlsZFJlZ2lzdHJ5MpQBCg9SZXNvdXJjZVNlcnZpY2USgAEKDUxpc3RSZXNvdXJjZXMSIS5kb2Nrd2VsbC52MS5MaXN0UmVzb3VyY2VzUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkxpc3RSZXNvdXJjZXNSZXNwb25zZSIokAIBoLsYAcC7GALIuxgC0LsYBILT5JMCDxINL3YxL3Jlc291cmNlc0KmAQoPY29tLmRvY2t3ZWxsLnYxQg1SZXNvdXJjZVByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListResourcesRequest asks for a page of resources.
@@ -143,6 +145,20 @@ export type Resource = Message<"dockwell.v1.Resource"> & {
    * @generated from field: bool protected = 6;
    */
   protected: boolean;
+
+  /**
+   * For a project, its default Git builder. Unset for automatic selection.
+   *
+   * @generated from field: dockwell.resource.v1alpha1.BuildServer build_server = 430;
+   */
+  buildServer?: BuildServer | undefined;
+
+  /**
+   * For a project, the private repository and saved login name used for image delivery.
+   *
+   * @generated from field: dockwell.resource.v1alpha1.BuildRegistry build_registry = 431;
+   */
+  buildRegistry?: BuildRegistry | undefined;
 };
 
 /**
@@ -159,8 +175,7 @@ export const ResourceSchema: GenMessage<Resource> = /*@__PURE__*/
  * Change them with ChangeService.
  *
  * It names resources and says where they live, and never carries a spec,
- * which may hold secrets. A spec's display_name, which never does, is the
- * one exception.
+ * which may hold secrets. It includes safe display fields and project build settings.
  *
  * @generated from service dockwell.v1.ResourceService
  */

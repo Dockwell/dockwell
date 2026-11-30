@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-07
 
+Fleet builds and distribution are covered by [ADR 0122](0122-fleet-builders-and-image-distribution.md).
+
 ## Context
 
 Issue #253 asks Dockwell to deploy from Git: build an app from a repository, deploy on a push, and work with a CI that builds. The PRD makes builds from Git, push-to-deploy and CI integration P0 at launch (Deploy pillar), and signature experience 1 starts from "a single New sheet that accepts a repo URL". Until now an app ran an image someone else built, or a Compose file.

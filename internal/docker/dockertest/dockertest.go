@@ -855,6 +855,17 @@ func (e *Engine) serveImages(w http.ResponseWriter, r *http.Request, path string
 		if _, digest, pinned := strings.Cut(ref, "@"); pinned && !ok {
 			src, ok = e.published[digest]
 		}
+		if !ok && strings.HasPrefix(ref, "127.0.0.1:") && strings.Contains(ref, "/dockwell/build@sha256:") {
+			e.mu.Unlock()
+			image, err := pullFleetImage(r, ref)
+			e.mu.Lock()
+			if err == nil {
+				src, ok = image, true
+			} else {
+				_ = enc.Encode(map[string]string{"error": err.Error()})
+				return
+			}
+		}
 		if !ok && e.Find != nil {
 			src, ok = e.Find(ref)
 		}

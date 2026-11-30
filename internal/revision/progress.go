@@ -100,10 +100,20 @@ type StepProgress struct {
 // Progress is how each step of an applying change is going: the plan's
 // steps, server by server, each in the order it runs there.
 type Progress struct {
-	Steps []StepProgress `json:"steps"`
+	Steps          []StepProgress                      `json:"steps"`
+	FleetTransfers map[string][]resource.BuildTransfer `json:"fleet_transfers,omitempty"`
 }
 
-func (p *Progress) clone() Progress { return Progress{Steps: slices.Clone(p.Steps)} }
+func (p *Progress) clone() Progress {
+	out := Progress{Steps: slices.Clone(p.Steps)}
+	if p.FleetTransfers != nil {
+		out.FleetTransfers = make(map[string][]resource.BuildTransfer, len(p.FleetTransfers))
+		for id, transfers := range p.FleetTransfers {
+			out.FleetTransfers[id] = slices.Clone(transfers)
+		}
+	}
+	return out
+}
 
 // index finds a resource's own step on a server, or -1.
 func (p *Progress) index(server, resourceID string) int { return p.indexOf(server, resourceID, "") }
@@ -282,6 +292,17 @@ func (e *Engine) claim(changeID, takesOver string, items []item, resumeLater boo
 // its desired dependencies stay valid while the agent removes artifacts.
 func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming bool) error {
 	servers := serversOf(plan)
+	for i := range plan.FleetBuilds {
+		b := &plan.FleetBuilds[i]
+		if b.Server != "" && !slices.Contains(servers, b.Server) {
+			servers = append(servers, b.Server)
+		}
+		for _, holder := range b.Holders {
+			if !slices.Contains(servers, holder.Server) {
+				servers = append(servers, holder.Server)
+			}
+		}
+	}
 	var docker, cleanup []string
 	for i := range plan.Resources {
 		if plan.Resources[i].DockerMaintenance != nil {
@@ -303,6 +324,12 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 		for _, s := range plan.Servers {
 			if s.Server == server {
 				return cmp.Or(s.Name, server)
+			}
+		}
+		for i := range plan.FleetBuilds {
+			b := &plan.FleetBuilds[i]
+			if b.Server == server {
+				return b.Name
 			}
 		}
 		return server
@@ -572,6 +599,19 @@ func newProgress(plan *Plan, items []item) Progress {
 		ids[items[i].ref] = items[i].id
 	}
 	var p Progress
+	for i := range plan.FleetBuilds {
+		b := &plan.FleetBuilds[i]
+		if len(b.Targets) == 0 {
+			continue
+		}
+		if p.FleetTransfers == nil {
+			p.FleetTransfers = make(map[string][]resource.BuildTransfer)
+		}
+		for _, target := range b.Targets {
+			id := ids[b.Ref]
+			p.FleetTransfers[id] = append(p.FleetTransfers[id], resource.BuildTransfer{Server: target.Server, Name: target.Name, State: "queued"})
+		}
+	}
 	for i := range plan.Servers {
 		sp := &plan.Servers[i]
 		for j := range sp.Steps {

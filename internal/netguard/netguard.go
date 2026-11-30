@@ -375,6 +375,27 @@ func Dialer(o Options) DialFunc {
 	return d.DialContext
 }
 
+// FleetImageDialer is the exception for a reviewed image pull. The receiving
+// agent supplies the builder's literal mesh endpoint from its live peer policy
+// and rechecks that policy for each connection. This permits only that endpoint
+// and still checks the address against the ordinary non-mesh restrictions.
+func FleetImageDialer(local netip.Addr, builder netip.AddrPort, approved func() bool) DialFunc {
+	d := &net.Dialer{
+		Timeout:   8 * time.Second,
+		LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(local, 0)),
+	}
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if (network != "tcp" && network != "tcp4") || address != builder.String() ||
+			!local.Is4() || !builder.Addr().Is4() || builder.Port() == 0 || !approved() {
+			return nil, ErrForbidden
+		}
+		if why := refuses(builder.Addr(), Options{Private: true, Loopback: true, Local: true}, false); why != "" {
+			return nil, &Refused{Addr: builder.Addr(), Why: why}
+		}
+		return d.DialContext(ctx, "tcp4", address)
+	}
+}
+
 // HTTP is a client for addresses people name. Its errors name a URL by its scheme
 // and host alone, as a webhook's path or query can hold what signs in to it.
 type HTTP struct {

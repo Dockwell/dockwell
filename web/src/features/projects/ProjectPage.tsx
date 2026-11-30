@@ -31,6 +31,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { Page } from "../shell/Page";
 import { countKinds, useResourceWords } from "./contents";
 import { useProjectDelete } from "./deleteProject";
+import { ProjectBuildSettings } from "./ProjectBuildSettings";
 import { type ProjectView, useProjects } from "./useProjects";
 import { useContentsWords } from "./words";
 import "../apps/Apps.css";
@@ -124,6 +125,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
           <Values view={view} />
           <Access view={view} />
           <Settings view={view} />
+          <ProjectBuildSettings view={view} />
         </div>
       </div>
     </Page>

@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/fault"
@@ -162,6 +164,12 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 		}
 		if it.dockerMaintenance != nil && a != discarding && !installAdmin(ctx) {
 			return &Refusal{act: a, Held: place.Holds(caller.Grants, place.Install), Needs: store.RoleAdmin, Why: "Docker maintenance requires an install admin"}
+		}
+		if project, ok := it.spec.(*resourcev1.Project); ok && a != discarding && !installAdmin(ctx) {
+			before, _ := it.current.(*resourcev1.Project)
+			if !proto.Equal(project.GetBuildServer(), before.GetBuildServer()) || !proto.Equal(project.GetBuildRegistry(), before.GetBuildRegistry()) {
+				return &Refusal{act: a, Held: place.Holds(caller.Grants, place.Install), Needs: store.RoleAdmin, Why: "choosing the project's build server or registry requires an install admin"}
+			}
 		}
 		held := place.Holds(caller.Grants, at.Place)
 		if it.follows {

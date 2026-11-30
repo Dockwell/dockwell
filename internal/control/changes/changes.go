@@ -2232,6 +2232,18 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		}
 		return cerr
 	}
+	var setting *revision.BuildSettingError
+	if errors.As(err, &setting) {
+		code := connect.CodeFailedPrecondition
+		if errors.Is(err, revision.ErrOffline) {
+			code = connect.CodeUnavailable
+		}
+		refusal := authapi.ReasonError(code, err, setting.Setting)
+		if setting.Project != "" {
+			refusal.Meta().Set("Dockwell-Project", setting.Project)
+		}
+		return refusal
+	}
 	h.logUnreadable(ctx, err)
 	for _, c := range codes {
 		if errors.Is(err, c.err) {

@@ -14709,6 +14709,11 @@ components:
         Build:
             type: object
             properties:
+                transfers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/BuildTransfer'
+                    description: Delivery to the other servers that run this build.
                 id:
                     type: string
                     description: Its ID, such as "bld_01JD6Z3R8M9QF2K7T4XW5BNC0V".
@@ -15008,6 +15013,38 @@ components:
             description: |-
                 BuildPlan is what a step builds: a commit of a repository, with its Dockerfile or
                  with Railpack, into an image of its own. See docs/adr/0046-builds-from-git.md.
+        BuildRegistry:
+            type: object
+            properties:
+                repository:
+                    type: string
+                    description: The private repository, such as registry.example.com/project/builds.
+                login:
+                    type: string
+                    description: A registry login the project may use to push and pull there.
+            description: BuildRegistry is a project's dedicated private repository for built images.
+        BuildServer:
+            type: object
+            properties:
+                server:
+                    type: string
+                    description: The enrolled server, by name or ID.
+                selector:
+                    type: string
+                    description: Fleet labels such as role:builder region:eu.
+            description: BuildServer selects a server by enrolled ID/name or by fleet labels.
+        BuildTransfer:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                state:
+                    type: string
+                digest:
+                    type: string
+            description: BuildTransfer is the distribution status for a replica's server.
         CalculateFolderSizeResponse:
             type: object
             properties:
@@ -26501,6 +26538,13 @@ components:
         ImageBuild:
             type: object
             properties:
+                buildServer:
+                    allOf:
+                        - $ref: '#/components/schemas/BuildServer'
+                    description: Overrides the project's default builder for this app.
+                distributed:
+                    type: boolean
+                    description: Dockwell sets this when the control plane distributes the immutable build.
                 git:
                     allOf:
                         - $ref: '#/components/schemas/GitSource'
@@ -33038,6 +33082,14 @@ components:
         Project:
             type: object
             properties:
+                buildServer:
+                    allOf:
+                        - $ref: '#/components/schemas/BuildServer'
+                    description: The default builder for Git apps in this project.
+                buildRegistry:
+                    allOf:
+                        - $ref: '#/components/schemas/BuildRegistry'
+                    description: An optional private repository used when mesh delivery is unavailable.
                 displayName:
                     type: string
                     description: |-
@@ -33857,6 +33909,14 @@ components:
                         True for an environment that's protected, where a developer's change
                          waits for an admin or the owner (ADR 0049): as its spec says, or by its
                          name for one from before protection was written. False for anything else.
+                buildServer:
+                    allOf:
+                        - $ref: '#/components/schemas/BuildServer'
+                    description: For a project, its default Git builder. Unset for automatic selection.
+                buildRegistry:
+                    allOf:
+                        - $ref: '#/components/schemas/BuildRegistry'
+                    description: For a project, the private repository and saved login name used for image delivery.
             description: Resource is one managed resource, as its latest revision has it.
         ResourceRef:
             type: object
@@ -41602,8 +41662,7 @@ tags:
          Change them with ChangeService.
 
          It names resources and says where they live, and never carries a spec,
-         which may hold secrets. A spec's display_name, which never does, is the
-         one exception.
+         which may hold secrets. It includes safe display fields and project build settings.
     - name: ServerService
       description: |-
         ServerService lists the servers Dockwell manages and streams their live

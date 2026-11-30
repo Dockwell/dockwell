@@ -7114,6 +7114,9 @@ msgstr "A webhook on {hostName}"
 msgid "Add it on GitHub"
 msgstr "Add it on GitHub"
 
+msgid "Build server"
+msgstr "Build server"
+
 msgid "Connect again"
 msgstr "Connect again"
 
@@ -7164,6 +7167,9 @@ msgstr "Give the panel a domain"
 
 msgid "Hook settings"
 msgstr "Hook settings"
+
+msgid "Image transfers"
+msgstr "Image transfers"
 
 msgid "Last commit"
 msgstr "Last commit"
@@ -7228,6 +7234,9 @@ msgstr "Set up"
 msgid "Shown once, when made"
 msgstr "Shown once, when made"
 
+msgid "Skipped"
+msgstr "Skipped"
+
 msgid "Target URL"
 msgstr "Target URL"
 
@@ -7254,6 +7263,9 @@ msgstr "The repository's host"
 
 msgid "The secret didn't change"
 msgstr "The secret didn't change"
+
+msgid "Transferring"
+msgstr "Transferring"
 
 msgid "URL copied"
 msgstr "URL copied"
@@ -11284,6 +11296,9 @@ msgstr "Archive action failed"
 msgid "Building image"
 msgstr "Building image"
 
+msgid "Choose build server"
+msgstr "Choose build server"
+
 msgid "Cleaning up Docker"
 msgstr "Cleaning up Docker"
 
@@ -11560,6 +11575,9 @@ msgstr "SSH settings updated"
 
 msgid "See the guide"
 msgstr "See the guide"
+
+msgid "Set build registry"
+msgstr "Set build registry"
 
 msgid "Setting image tag"
 msgstr "Setting image tag"
@@ -14804,9 +14822,6 @@ msgstr "Routes without a certificate go on answering"
 msgid "SSH settings"
 msgstr "SSH settings"
 
-msgid "Skipped"
-msgstr "Skipped"
-
 msgid "Starts the proxy on {server}"
 msgstr "Starts the proxy on {server}"
 
@@ -17805,9 +17820,6 @@ msgstr "Check failed"
 
 msgid "Image export"
 msgstr "Image export"
-
-msgid "Image transfers"
-msgstr "Image transfers"
 
 msgid "No image transfers on this server."
 msgstr "No image transfers on this server."
@@ -22118,6 +22130,44 @@ msgstr "Skip to the overview"
 
 msgid "What do you want to run?"
 msgstr "What do you want to run?"
+
+msgid "Automatic uses the app’s first placed server or an eligible labelled builder for several replicas."
+msgstr "Automatic uses the app’s first placed server or an eligible labelled builder for several replicas."
+
+msgid "Build registry repository"
+msgstr "Build registry repository"
+
+#. placeholder {0}: view.label
+msgid "Change the build registry for {0}"
+msgstr "Change the build registry for {0}"
+
+#. placeholder {0}: view.label
+msgid "Change the build server for {0}"
+msgstr "Change the build server for {0}"
+
+msgid "Choose a login"
+msgstr "Choose a login"
+
+msgid "Choose a saved login with permission to push to this repository."
+msgstr "Choose a saved login with permission to push to this repository."
+
+msgid "Git builds"
+msgstr "Git builds"
+
+msgid "Match server labels"
+msgstr "Match server labels"
+
+msgid "Review build registry"
+msgstr "Review build registry"
+
+msgid "Review build server"
+msgstr "Review build server"
+
+msgid "Server labels"
+msgstr "Server labels"
+
+msgid "Use a private repository without a tag to deliver images when the mesh is unavailable."
+msgstr "Use a private repository without a tag to deliver images when the mesh is unavailable."
 
 msgid "Can't load this project"
 msgstr "Can't load this project"

@@ -90,6 +90,20 @@ func (m *Manager) Members() map[string]Member {
 	return maps.Clone(m.members)
 }
 
+// HasPeerPath reports whether both agents hold a mesh policy naming the other
+// as a peer. An inner WireGuard path can be direct or carried over the relay.
+func (m *Manager) HasPeerPath(a, b string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hasPeer(a, b) && m.hasPeer(b, a)
+}
+
+func (m *Manager) hasPeer(server, peer string) bool {
+	s := m.streams[server]
+	return s != nil && !m.removed[server] && m.reports[server].GetRunning() &&
+		slices.ContainsFunc(s.applied.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetServerId() == peer })
+}
+
 type stream struct {
 	send chan *agentv1.MeshDesired
 	last *agentv1.MeshDesired
@@ -902,15 +916,7 @@ func skipped(server *v1.Server, why string) revision.Note {
 }
 
 func canPair(a, b *spec.FleetMeshMember) bool {
-	if a == nil || b == nil || bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) || a.GetEndpoint() == "" && b.GetEndpoint() == "" {
-		return false
-	}
-	if a.GetEndpoint() == "" || b.GetEndpoint() == "" {
-		return true
-	}
-	x, _ := netip.ParseAddr(a.GetOuterAddress())
-	y, _ := netip.ParseAddr(b.GetOuterAddress())
-	return x.IsValid() && y.IsValid() && x.Is4() == y.Is4()
+	return addresses.CanPair(a, b)
 }
 
 func networkAddress(n *v1.ServerNetwork, override string) (outer, endpoint string) {

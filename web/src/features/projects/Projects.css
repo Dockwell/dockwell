@@ -308,3 +308,19 @@ a.project-row-link:focus-visible {
   color: var(--ink-muted);
   font-size: 13px;
 }
+
+.project-build-form {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  scroll-margin-top: var(--space-4);
+}
+
+.project-build-form > .dw-field {
+  width: 100%;
+  min-width: 0;
+}
+
+.project-build-form + .project-build-form {
+  margin-top: var(--space-5);
+}

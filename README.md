@@ -78,6 +78,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 
 - A private WireGuard network between servers, switched on by a plan you approve, with a relay for servers behind NAT.
 - Run an app's replicas across servers or a pool, rolled one at a time, with cordon and drain.
+- Build a Git app once and send the image to its other servers over the private network, checked by digest.
 - Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare.
 - Apps call each other by private name, and PostgreSQL, MySQL, MariaDB, Redis and Valkey get read replicas on other servers with a passkey-confirmed promotion.
 

@@ -434,6 +434,12 @@ func (c *Client) keepToken(key string, t token) {
 // repository, from the realm its challenge names: on the registry's own host,
 // or on the internet over HTTPS.
 func (c *Client) authorize(ctx context.Context, base, key, repo string, params map[string]string) error {
+	return c.authorizeToken(ctx, base, key, repo, params, false)
+}
+
+var errAnonymousDenied = errors.New("the registry token service denied anonymous access")
+
+func (c *Client) authorizeToken(ctx context.Context, base, key, repo string, params map[string]string, probingPrivacy bool) error {
 	realm, err := url.Parse(params["realm"])
 	if err != nil || realm.Host == "" || (realm.Scheme != "https" && realm.Scheme != "http") {
 		return ErrNotFound
@@ -443,7 +449,7 @@ func (c *Client) authorize(ctx context.Context, base, key, repo string, params m
 		q.Set("service", s)
 	}
 	scope := params["scope"]
-	if scope == "" {
+	if scope == "" || probingPrivacy {
 		scope = "repository:" + repo + ":pull"
 	}
 	q.Set("scope", scope)
@@ -472,6 +478,9 @@ func (c *Client) authorize(ctx context.Context, base, key, repo string, params m
 		return err
 	}
 	defer drain(resp)
+	if probingPrivacy && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		return errAnonymousDenied
+	}
 	if resp.StatusCode == http.StatusUnauthorized && signs {
 		return ErrSignIn
 	}

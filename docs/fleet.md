@@ -29,6 +29,16 @@ An app's **Placement** sets how many replicas it runs and where ([ADR 0118](adr/
 
 **Cordon** a server to keep new replicas off it. **Drain** a server to move its replicas elsewhere, one at a time, before maintenance. Both can be undone.
 
+## Build once, run on several servers
+
+An app built from Git can run replicas on several servers ([ADR 0122](adr/0122-fleet-builders-and-image-distribution.md)):
+
+- One server builds it. **Build server** on the app's Source panel picks one, or leave it on Automatic: the app's first server, or a server labelled `role:builder` that matches the replicas' architecture and can reach them.
+- Only the build server gets Git access and build secrets. Each replica's server gets only its runtime settings.
+- The other servers pull the image from the build server over the private network, checked by digest, with a ticket that works for that transfer alone. A failed or corrupted transfer stops before any replica changes.
+- When the private network can't reach every server, set a private **Build registry** for the project and the image goes through it.
+- An app on one server builds where it runs, as before.
+
 ## Serve one domain from every server
 
 Once a second server is on the private network, a domain's row offers **Serve from every server** ([ADR 0120](adr/0120-fleet-ingress.md)):
