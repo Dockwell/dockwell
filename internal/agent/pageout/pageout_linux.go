@@ -18,6 +18,10 @@ import (
 
 const interval = 5 * time.Second
 
+// settle is how long the last transfer's release waits before paging out, so
+// the steps of one fleet move, a few seconds apart, don't each page out.
+const settle = 3 * time.Second
+
 var executable reclaimer
 
 // Enable allows executable pageout for this standalone agent process.
@@ -31,15 +35,48 @@ func Executable() {
 	executable.reclaim(time.Now(), ownMappings, advise)
 }
 
+// Hold marks a transfer that runs code an idle agent doesn't, such as a fleet
+// image or volume transfer. Executable does nothing while one is held: paging
+// out code a transfer is still running only faults it straight back in. The
+// returned release ends the hold, and once none is held a few seconds later
+// the agent pages out what they ran. Release may be called more than once.
+func Hold() (release func()) {
+	return executable.hold(func(settled func()) { time.AfterFunc(settle, settled) }, Executable)
+}
+
 type reclaimer struct {
 	enabled  atomic.Bool
+	held     atomic.Int64
+	settles  atomic.Uint64 // counts the times the last hold ended
 	mu       sync.Mutex
 	last     time.Time
 	disabled bool
 }
 
+// hold counts a transfer. When the last one held ends, it hands later a
+// function that calls pageout, unless a transfer has ended since: only the
+// newest end's wait counts, so one move's steps don't page out between them.
+// One that has started since and still runs makes pageout do nothing.
+func (r *reclaimer) hold(later func(settled func()), pageout func()) func() {
+	r.held.Add(1)
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if r.held.Add(-1) != 0 || !r.enabled.Load() {
+				return
+			}
+			n := r.settles.Add(1)
+			later(func() {
+				if r.settles.Load() == n {
+					pageout()
+				}
+			})
+		})
+	}
+}
+
 func (r *reclaimer) reclaim(now time.Time, mappings func() []mapping, advise func(mapping) error) {
-	if !r.enabled.Load() {
+	if !r.enabled.Load() || r.held.Load() > 0 {
 		return
 	}
 	r.mu.Lock()

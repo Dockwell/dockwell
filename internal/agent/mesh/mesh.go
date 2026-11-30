@@ -7,6 +7,7 @@ package mesh
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -85,6 +86,8 @@ type Manager struct {
 	dnsProblem   string
 	dnsBlocked   bool
 	nextKey      wgtypes.Key
+	keys         publicKeys
+	nextKeys     publicKeys
 	buildPaths   map[buildPath]int
 	buildDirty   bool
 	endpoints    map[string]endpointReservation
@@ -174,6 +177,24 @@ func (m *Manager) stageKey() error {
 	}
 	m.nextKey = key
 	return nil
+}
+
+// publicKeys are what a private key advertises: its WireGuard public key and
+// its relay key's. A report every 15 s carries them, and each takes an X25519
+// multiplication, so they're derived once for each private key (#996).
+type publicKeys struct {
+	of              [sha256.Size]byte // the SHA-256 of the private key they're of
+	public, transit wgtypes.Key
+}
+
+func (p *publicKeys) derive(private *wgtypes.Key) (public, transit wgtypes.Key) {
+	if sum := sha256.Sum256(private[:]); sum != p.of {
+		relay := transitKey(private)
+		p.public, p.transit = private.PublicKey(), relay.PublicKey()
+		clear(relay[:])
+		p.of = sum
+	}
+	return p.public, p.transit
 }
 
 func (m *Manager) selectKey(approved []byte) error {
@@ -289,6 +310,7 @@ func (m *Manager) Forget(ctx context.Context) error {
 	defer m.mu.Unlock()
 	clear(m.key[:])
 	clear(m.nextKey[:])
+	m.keys, m.nextKeys = publicKeys{}, publicKeys{}
 	m.probed = false
 	m.lastProbe = time.Time{}
 	for _, file := range []string{"private.sealed", "next.sealed"} {
@@ -589,19 +611,13 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		DnsProblem: m.dnsStatus(),
 	}
 	if m.key != (wgtypes.Key{}) {
-		key := m.key.PublicKey()
+		key, relayPublic := m.keys.derive(&m.key)
 		out.PublicKey = key[:]
-		relayKey := transitKey(&m.key)
-		relayPublic := relayKey.PublicKey()
-		clear(relayKey[:])
 		out.TransitPublicKey = relayPublic[:]
 		out.SupportsMeshTransit = true
 		if m.stageKey() == nil {
-			next := m.nextKey.PublicKey()
+			next, nextRelayPublic := m.nextKeys.derive(&m.nextKey)
 			out.NextPublicKey = next[:]
-			nextRelay := transitKey(&m.nextKey)
-			nextRelayPublic := nextRelay.PublicKey()
-			clear(nextRelay[:])
 			out.NextTransitPublicKey = nextRelayPublic[:]
 		}
 	}

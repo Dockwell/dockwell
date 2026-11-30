@@ -28,6 +28,7 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/artifact"
+	"github.com/dockwell/dockwell/internal/agent/pageout"
 	"github.com/dockwell/dockwell/internal/build"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/mesh"
@@ -244,6 +245,9 @@ func (c *calls) serveFleetImage(ctx context.Context, owner string, info *v1.Dock
 		err  error
 	}
 	ready := make(chan read, 1)
+	// The registry, HTTP and archive code the publication runs stays resident
+	// until it and any other transfer end, then goes back to the file (ADR 0109).
+	settle := pageout.Hold()
 	go func() {
 		defer func() {
 			cancel()
@@ -252,6 +256,7 @@ func (c *calls) serveFleetImage(ctx context.Context, owner string, info *v1.Dock
 			p.id, p.cancel, p.done = "", nil, nil
 			close(done)
 			p.Unlock()
+			settle()
 		}()
 		signalled := false
 		err := c.cfg.artifacts.WithFleetPush(serveCtx, lease, owner, info.GetSha256(), func(d *artifact.Distribution) error {
@@ -404,6 +409,9 @@ func (c *calls) fleetImageControl(ctx context.Context, callID uint64, ask *agent
 }
 
 func (c *calls) receiveFleetImage(ctx context.Context, ref resource.Ref, ask *agentv1.FleetImageCall) (err error) {
+	// What the pull runs goes back to the file once it and any other transfer
+	// end (ADR 0109).
+	defer pageout.Hold()()
 	var pullRef string
 	var publicationGone atomic.Bool
 	if registryRef := ask.GetRegistryReference(); registryRef != "" {

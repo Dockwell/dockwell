@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/agent/fleethttp"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
@@ -28,6 +29,10 @@ import (
 
 // VolumeBandwidth is the upper limit, in bytes per second, of a volume copy.
 const VolumeBandwidth = 16 << 20
+
+// volumeConnections is how many connections a publication serves at once:
+// the copy, and a retry that hears the copy is still running.
+const volumeConnections = 4
 
 // volumePath pins a reviewed peer and both addresses for one publication or range.
 type volumePath struct {
@@ -166,14 +171,9 @@ func serveVolume(local, peer netip.Addr, ticket []byte, file io.ReaderAt, size i
 	if !local.Is4() || !peer.Is4() || len(ticket) != sha256.Size {
 		return nil, errors.New("invalid volume publication")
 	}
-	ln, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.AddrPortFrom(local, fleet.VolumePort)))
-	if err != nil {
-		return nil, fmt.Errorf("can't publish the volume on the private network: %w", err)
-	}
 	authorization := []byte(base64.RawURLEncoding.EncodeToString(ticket))
 	limit := make(chan struct{}, 1)
-	s := &http.Server{ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 20 * time.Minute, MaxHeaderBytes: 4096}
-	s.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		remote, _ := netip.ParseAddrPort(r.RemoteAddr)
 		if remote.Addr() != peer || r.Method != http.MethodGet || r.URL.RequestURI() != "/volume" ||
 			subtle.ConstantTimeCompare(authorization, []byte(r.Header.Get("Authorization"))) != 1 {
@@ -188,10 +188,20 @@ func serveVolume(local, peer netip.Addr, ticket []byte, file io.ReaderAt, size i
 			return
 		}
 		paced := &volumeResponse{ResponseWriter: w, start: time.Now(), ctx: r.Context(), sent: sent}
-		http.ServeContent(paced, r, "", time.Time{}, io.NewSectionReader(file, 0, size))
+		fleethttp.ServeRange(paced, r, io.NewSectionReader(file, 0, size))
 	})
-	go func() { _ = s.Serve(ln) }()
-	return func() { _ = s.Close() }, nil
+	// The server a build transfer uses, on the volume port: one bodyless request
+	// per connection, and only from the reviewed peer. A second connection still
+	// hears that the volume is already being copied.
+	s, _, err := fleethttp.Listen(context.Background(), local.String(), fleet.VolumePort, fleethttp.Options{
+		Admit:        func(addr netip.Addr) bool { return addr == peer },
+		Connections:  volumeConnections,
+		WriteTimeout: 20 * time.Minute,
+	}, handler)
+	if err != nil {
+		return nil, fmt.Errorf("can't publish the volume on the private network: %w", err)
+	}
+	return s.Close, nil
 }
 
 func (m *Manager) publishVolume(ctx context.Context, path volumePath, ticket []byte, file io.ReaderAt, size int64, sent *atomic.Int64) (func(), error) {

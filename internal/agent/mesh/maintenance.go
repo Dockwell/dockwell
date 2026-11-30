@@ -17,6 +17,8 @@ import (
 
 const (
 	repairInterval = 5 * time.Second
+	// probeInterval is how often private DNS is probed, on a repair tick.
+	probeInterval  = 15 * time.Second
 	maxRepairDelay = 2 * time.Minute
 )
 
@@ -76,22 +78,26 @@ func (m *Manager) Maintain(ctx context.Context) {
 	}
 	tick := time.NewTicker(repairInterval)
 	defer tick.Stop()
-	probe := time.NewTicker(15 * time.Second)
-	defer probe.Stop()
 	defer func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		_ = m.dns.listeners(ctx, nil)
 	}()
+	// Private DNS is probed every 15 s from the repair timer, so a server with
+	// no mesh wakes no more often than repair needs (#996). The time, not a
+	// count of ticks, keeps that pace when a repair outlasts its tick.
+	probed := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case now := <-tick.C:
 			m.repair(ctx)
-		case <-probe.C:
-			m.probeDNS()
-			m.probeDNSBridges(ctx)
+			if now.Sub(probed) >= probeInterval-repairInterval/2 {
+				probed = now
+				m.probeDNS()
+				m.probeDNSBridges(ctx)
+			}
 		}
 	}
 }
