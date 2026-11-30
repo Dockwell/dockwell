@@ -68,6 +68,7 @@ import {
   policiesOf,
   readOf,
   speaksSQL,
+  supportsReplicas,
   useBackupHow,
   useDatabaseDeleteUsers,
   useOwnInstall,
@@ -82,10 +83,11 @@ export function DatabaseOverview() {
   const db = useThisDatabase();
   const { servers } = useFleetView();
   const hasFleet = (servers?.length ?? 0) > 1;
+  const sqlReplication = db.engine === DatabaseEngine.MYSQL || db.engine === DatabaseEngine.MARIADB;
   const replicas = useQuery(
     DatabaseService.method.listDatabaseReplicas,
     { id: db.id },
-    { enabled: hasFleet && db.engine === DatabaseEngine.POSTGRESQL, refetchInterval: 15_000, retry: false },
+    { enabled: (hasFleet && supportsReplicas(db.engine)) || sqlReplication, refetchInterval: 15_000, retry: false },
   );
   const reading = firstReading(db);
   const read = readOf(reading);
@@ -111,12 +113,14 @@ export function DatabaseOverview() {
         <BackupsPanel db={db} />
         <ConnectionPanel db={db} read={read} replicas={replicas.data?.replicas ?? []} />
       </div>
-      {hasFleet && db.engine === DatabaseEngine.POSTGRESQL ? (
+      {(hasFleet && supportsReplicas(db.engine)) || replicas.data?.canDisablePrimaryReplication ? (
         <DatabaseReplicas
           db={db}
           replicas={replicas.data?.replicas ?? []}
           candidates={replicas.data?.candidates ?? []}
-          meshEnabled={replicas.data?.meshEnabled}
+          meshEnabled={hasFleet ? replicas.data?.meshEnabled : true}
+          cacheAppendonly={replicas.data?.cacheAppendonly}
+          canDisablePrimaryReplication={replicas.data?.canDisablePrimaryReplication ?? false}
           error={replicas.error}
           refresh={() => void replicas.refetch()}
         />
@@ -793,7 +797,7 @@ function ConnectionPanel({
         label: db.engine === DatabaseEngine.CLICKHOUSE ? t`HTTP connection URL` : t`Connection string`,
         build: (password) => {
           const url = connectionURL(endpoint, read, password);
-          if (!standby || !url) return url;
+          if (!standby || !url || db.engine !== DatabaseEngine.POSTGRESQL) return url;
           return `${url}${url.includes("?") ? "&" : "?"}target_session_attrs=read-only`;
         },
       }}

@@ -27,7 +27,7 @@ Promotion makes a new PostgreSQL timeline. The target retains the standby volume
 
 - PostgreSQL 14 to 18 with pinned official images. Promotion currently expects one managed data mount at the official image path, implicit environment networking, and no published PostgreSQL port. Add checks the same layout. Extension background workers that can write outside client sessions, such as pg_cron jobs, must be disabled and drained before promotion.
 - Cross-environment links need a reviewed mesh path and remain outside this promotion flow. Automatic failover needs a separate quorum and fencing decision.
-- MySQL, MariaDB, Redis and Valkey replicas are later slices.
+- [ADR 0123](0123-sql-and-key-value-read-replicas.md) extends this resource and workflow to MySQL, MariaDB, Redis and Valkey and records the shared follow-ups.
 
 ## Numbers
 

@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
@@ -26,6 +27,65 @@ type live struct {
 	servers []string
 }
 
+// checkCacheReadLinks refuses to mix unscoped replica readers with scoped app
+// users, even when the ACLs live on different servers. An earlier deployment
+// still counts until its delete has run, as creates can run before deletes.
+// The same check runs again inside the commit transaction.
+func (e *Engine) checkCacheReadLinks(ctx context.Context, tx *store.Tx, items []item) error {
+	type account struct {
+		name string
+		user *resourcev1.DatabaseUser
+	}
+	unscopedReader := func(u *resourcev1.DatabaseUser) bool {
+		return u.GetCacheReadOnly() && u.GetKeyPrefix() == ""
+	}
+	scoped := func(u *resourcev1.DatabaseUser) bool {
+		return u.GetKeyPrefix() != "" || u.GetKeepsApart()
+	}
+	accounts := map[string][]account{}
+	for i := range items {
+		it := &items[i]
+		user, _ := it.spec.(*resourcev1.DatabaseUser)
+		if !unscopedReader(user) && !scoped(user) {
+			continue
+		}
+		env := it.ref.Scope
+		peers, known := accounts[env]
+		if !known {
+			rows, err := tx.ListDesiredAndDeployed(ctx, env, string(database.UserKind))
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				spec, err := e.decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+				if err != nil {
+					return err
+				}
+				peers = append(peers, account{row.Name, spec.(*resourcev1.DatabaseUser)})
+			}
+			for j := range items {
+				other := &items[j]
+				if u, ok := other.spec.(*resourcev1.DatabaseUser); ok && other.ref.Scope == env {
+					peers = append(peers, account{other.ref.Name, u})
+				}
+			}
+			accounts[env] = peers
+		}
+		for _, peer := range peers {
+			if peer.name == it.ref.Name || peer.user.GetService() != user.GetService() {
+				continue
+			}
+			switch {
+			case scoped(user) && unscopedReader(peer.user):
+				return fault.New(ErrInvalid, "read-only user %s can read every key on %s. Disconnect its app and remove that user in an earlier change before adding scoped access", peer.name, user.GetService())
+			case unscopedReader(user) && scoped(peer.user):
+				return fault.New(ErrInvalid, "%s has scoped users. Connect the app with its own key prefix before creating a read-only link", user.GetService())
+			}
+		}
+	}
+	return nil
+}
+
 // checkReferences refuses a change that would leave a resource naming one
 // that isn't there once it applies (resource.Referrer): a service that
 // mounts a volume, or joins a network, its environment won't have, or
@@ -38,6 +98,26 @@ type live struct {
 // stored before the check existed holds up only a change to it. The agent
 // checks again as it applies, for what was made outside Dockwell.
 func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item) error {
+	for i := range items {
+		it := &items[i]
+		had, _ := it.current.(*resourcev1.Service)
+		next, _ := it.spec.(*resourcev1.Service)
+		if next == nil || !database.HasSQLReplicaSettings(had.GetApp().GetCommand()) ||
+			database.HasSQLReplicaSettings(next.GetApp().GetCommand()) {
+			continue
+		}
+		all, err := e.standing(ctx, tx, items, it.ref.Scope, false)
+		if err != nil {
+			return err
+		}
+		for _, r := range all {
+			replica, _ := r.spec.(*resourcev1.PostgresReplica)
+			if replica.GetService() == it.ref.Name && !replica.GetPromoted() && database.ReplicaSQL(replica.GetEngine()) {
+				return fault.New(ErrInvalid, "a replica still follows %s. Remove it before turning off primary replication settings", it.ref.Name)
+			}
+		}
+	}
+
 	if !e.kinds.HasReferrers() {
 		return nil
 	}
@@ -114,6 +194,19 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					}
 					return fault.New(ErrInvalid, "%s %s %ss %s %s, which isn't in its environment. Add %s to it, in this change or an earlier one",
 						r.ref.Kind, r.ref.Name, use.Verb, use.Kind, use.Name, use.Name)
+				}
+				user, _ := r.spec.(*resourcev1.DatabaseUser)
+				if slot := user.GetCacheReplicaSlot(); slot != "" {
+					if !slices.ContainsFunc(all, func(target live) bool {
+						replica, _ := target.spec.(*resourcev1.PostgresReplica)
+						engine := replica.GetEngine()
+						return (engine == resourcev1.ReplicaEngine_REPLICA_ENGINE_REDIS || engine == resourcev1.ReplicaEngine_REPLICA_ENGINE_VALKEY) &&
+							!replica.GetPromoted() && replica.GetService() == user.GetService() && replica.GetSlot() == slot &&
+							slices.Equal(r.servers, []string{replica.GetServer()})
+					}) {
+						return fault.New(ErrInvalid, "database user %s needs its cache replica on its server. Check the replica and review the link again", r.ref.Name)
+					}
+					continue
 				}
 				servers := r.servers
 				if r.ref.Kind == pgreplica.Kind {
@@ -237,8 +330,11 @@ func (e *Engine) standing(ctx context.Context, tx *store.Tx, items []item, scope
 	// so an S3-only connection change never opens stored alert channels (M1, #833).
 	named := open
 	touchesSMTP := false
+	readCacheReplicas := false
 	for ref, it := range inChange {
 		named = named || e.kinds.Named(ref.Kind)
+		user, _ := it.spec.(*resourcev1.DatabaseUser)
+		readCacheReplicas = readCacheReplicas || user.GetCacheReplicaSlot() != ""
 		if ref.Kind == variable.ConnectionKind {
 			before, _ := it.current.(*resourcev1.ConnectionSpec)
 			after, _ := it.spec.(*resourcev1.ConnectionSpec)
@@ -254,7 +350,8 @@ func (e *Engine) standing(ctx context.Context, tx *store.Tx, items []item, scope
 			continue
 		}
 		l := live{ref: ref}
-		if named && e.isReferrer(ref.Kind) && (open || ref.Kind != alertChannelKind || touchesSMTP) {
+		if named && e.isReferrer(ref.Kind) && (open || ref.Kind != alertChannelKind || touchesSMTP) ||
+			readCacheReplicas && ref.Kind == pgreplica.Kind {
 			if l.spec, err = e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec); err != nil {
 				return nil, err
 			}

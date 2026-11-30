@@ -26,6 +26,7 @@ import (
 func (r *ReplicaRuntime) InstallFence() {
 	r.Client.GuardCreate = r.guardCreate
 	r.Client.GuardStart = r.guardStart
+	r.Client.GuardVolumeRemoval = r.guardVolumeRemoval
 }
 
 func replicaVolume(scope string, p *spec.PostgresReplica) string {
@@ -71,7 +72,7 @@ func (r *ReplicaRuntime) mark(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-var errPrimaryFenced = errors.New("this PostgreSQL primary was fenced for promotion. Rebuild its data as a standby before starting it")
+var errPrimaryFenced = errors.New("this database primary was fenced for promotion. Rebuild its data as a standby before starting it")
 
 func (r *ReplicaRuntime) checkFenced(container string, volumes []string) error {
 	if container != "" {
@@ -129,6 +130,44 @@ func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), er
 	return r.fences.Unlock, nil
 }
 
+// Clear a name fence only after Docker confirms deletion. The same lock
+// serializes creates and starts with the delete and the marker update.
+func (r *ReplicaRuntime) guardVolumeRemoval(name string) func(bool) error {
+	r.fences.Lock()
+	return func(removed bool) error {
+		defer r.fences.Unlock()
+		if !removed {
+			return nil
+		}
+		err := os.Remove(r.marker("volume", name, ""))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		dir, err := os.Open(r.FenceDir)
+		if err != nil {
+			return err
+		}
+		return errors.Join(dir.Sync(), dir.Close())
+	}
+}
+
+func (r *ReplicaRuntime) checkPrimaryVolume(ctx context.Context, p *spec.PostgresReplica) (bool, error) {
+	if p.GetPrimaryVolumeCreated() == "" {
+		return true, nil
+	}
+	volume, err := r.Client.InspectVolume(ctx, p.GetPrimaryVolume())
+	if docker.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return volume.CreatedAt == p.GetPrimaryVolumeCreated(), nil
+}
+
 func (r *ReplicaRuntime) fenceGeneration(p *spec.PostgresReplica) string {
 	return r.marker("fence", p.GetDatabaseId(), "") + "-" + fmt.Sprintf("%x", sha256.Sum256([]byte(p.GetSlot())))
 }
@@ -143,9 +182,19 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 	r.primary.Lock()
 	defer r.primary.Unlock()
 	if p.GetPrimaryVolume() == "" || p.GetDatabaseId() == "" {
-		return errors.New("the reviewed PostgreSQL database or data volume was not recorded")
+		return errors.New("the reviewed database or data volume was not recorded")
 	}
 	generation := r.fenceGeneration(p)
+	volumeMatches, err := r.checkPrimaryVolume(ctx, p)
+	if err != nil {
+		return err
+	}
+	if !volumeMatches {
+		if p.GetPrimaryAway() {
+			return r.mark(generation)
+		}
+		return errors.New("the reviewed primary volume was replaced. Review promotion again")
+	}
 	c, err := r.Client.ServiceContainer(ctx, docker.Project(scope), p.GetService())
 	if p.GetPrimaryAway() && (docker.IsNotFound(err) || err == nil && !mountsPrimary(c, p)) {
 		// The service name may now belong to a newer generation or to another
@@ -165,7 +214,7 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 			}
 			if mountsPrimary(candidate, p) {
 				if c != nil {
-					return errors.New("more than one container mounts the retired PostgreSQL data volume. Stop those containers so Dockwell can record the fence")
+					return errors.New("more than one container mounts the retired database volume. Stop those containers so Dockwell can record the fence")
 				}
 				c = candidate
 			}
@@ -173,6 +222,13 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 		if c == nil {
 			r.fences.Lock()
 			defer r.fences.Unlock()
+			matches, err := r.checkPrimaryVolume(ctx, p)
+			if err != nil {
+				return err
+			}
+			if !matches {
+				return r.mark(generation)
+			}
 			return errors.Join(r.mark(r.marker("volume", p.GetPrimaryVolume(), "")), r.mark(generation))
 		}
 		err = nil
@@ -185,7 +241,7 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 	if err != nil {
 		return err
 	}
-	if !mountsPrimary(c, p) || !p.GetPrimaryAway() && (c.ID != p.GetPrimaryContainer() || Repository(c.Config.Image) != "postgres") {
+	if !mountsPrimary(c, p) || !p.GetPrimaryAway() && (c.ID != p.GetPrimaryContainer() || !matchesReplicaEngine(c.Config.Image, p.GetEngine())) {
 		return errors.New("the reviewed primary container or volume changed. Check the database before promoting")
 	}
 	if !p.GetPrimaryAway() {
@@ -193,9 +249,22 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 		if err != nil {
 			return err
 		}
-		if c.State.Running && !fenced {
-			if err := r.drainPrimary(ctx, c.ID, p); err != nil {
-				return err
+		if c.State.Running {
+			switch {
+			case ReplicaSQL(p.GetEngine()):
+				release, err := r.drainSQL(ctx, c, p)
+				if err != nil {
+					return err
+				}
+				defer release()
+			case p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+				if err := r.drainKeyValue(ctx, c, p); err != nil {
+					return err
+				}
+			default:
+				if err := r.drainPrimary(ctx, c.ID, p); err != nil {
+					return err
+				}
 			}
 		} else if !fenced {
 			return errors.New("the old primary stopped before its writes could be drained. Check its state before promoting")
@@ -206,6 +275,16 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 	// the lock shared with unrelated Docker creates and starts.
 	r.fences.Lock()
 	defer r.fences.Unlock()
+	matches, err := r.checkPrimaryVolume(ctx, p)
+	if err != nil {
+		return err
+	}
+	if !matches {
+		if p.GetPrimaryAway() {
+			return r.mark(generation)
+		}
+		return errors.New("the reviewed primary volume was replaced before fencing")
+	}
 	if err := errors.Join(r.mark(r.marker("volume", p.GetPrimaryVolume(), "")), r.mark(r.marker("container", c.ID, "")), r.mark(generation)); err != nil {
 		return err
 	}
@@ -348,7 +427,7 @@ FROM pg_stat_replication WHERE application_name = '%[2]s' AND usename = '%[2]s'`
 
 func waitForPrimaryDrain(ctx context.Context, deadline time.Time) error {
 	if time.Now().After(deadline) {
-		return errors.New("the primary could not drain its writes to the standby. Check PostgreSQL and its private network")
+		return errors.New("the primary could not drain its writes to the standby. Check the database and its private network")
 	}
 	select {
 	case <-ctx.Done():
@@ -378,48 +457,69 @@ func (r *ReplicaRuntime) promote(ctx context.Context, scope string, p *spec.Post
 			return err
 		}
 
-		out, err := r.psql(ctx, c.ID, p.GetFirstUser(), `SELECT pg_is_in_recovery()`)
-		if err != nil {
-			return err
-		}
 		if err := r.takeReplicaAccounts(ctx, scope, c.ID, p); err != nil {
 			return err
 		}
-		if out == "t" {
-			out, err = r.psql(ctx, c.ID, p.GetFirstUser(), `SELECT pg_promote(true, 8)`)
-			if err != nil || out != "t" {
-				return errors.Join(errors.New("PostgreSQL did not confirm promotion; check the replica"), err)
+		switch {
+		case ReplicaSQL(p.GetEngine()):
+			if err := r.promoteSQL(ctx, c, p); err != nil {
+				return err
 			}
-		} else if out != "f" {
-			return errors.New("PostgreSQL did not report a recovery state")
-		}
-		hba, err := r.psql(ctx, c.ID, p.GetFirstUser(), "SHOW hba_file")
-		if err != nil {
-			return err
-		}
-		if _, err := r.replicaExec(ctx, c.ID, "postgres", []string{"sh", "-ceu", replicaHBA, "hba", hba, p.GetSlot(), ""}, ""); err != nil {
-			return err
-		}
-		if _, err := r.psql(ctx, c.ID, p.GetFirstUser(), fmt.Sprintf(`DROP ROLE IF EXISTS "%s";
-SELECT pg_reload_conf();
-ALTER SYSTEM RESET primary_conninfo;
-ALTER SYSTEM RESET primary_slot_name;
-CHECKPOINT;`, p.GetSlot())); err != nil {
-			return err
-		}
-		if _, err := r.replicaExec(ctx, c.ID, "postgres", []string{"sh", "-ceu", `rm -f "${PGDATA%/*}/.dockwell-pgpass"`}, ""); err != nil {
-			return err
+		case p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+			if err := r.promoteKeyValue(ctx, c, p); err != nil {
+				return err
+			}
+		default:
+			if err := r.promotePostgres(ctx, c, p); err != nil {
+				return err
+			}
 		}
 		if err := r.mark(marker); err != nil {
 			return err
 		}
 	}
 	if c.State.Running {
+		if err := r.removeReplicaPasswords(ctx, c, p); err != nil {
+			return err
+		}
 		if err := r.Client.StopContainer(ctx, c.ID, 20*time.Second); err != nil {
 			return err
 		}
 	}
 	if err := r.Client.RemoveContainer(ctx, c.ID, false); err != nil && !docker.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+func (r *ReplicaRuntime) promotePostgres(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
+	out, err := r.psql(ctx, c.ID, p.GetFirstUser(), `SELECT pg_is_in_recovery()`)
+	if err != nil {
+		return err
+	}
+	if out == "t" {
+		out, err = r.psql(ctx, c.ID, p.GetFirstUser(), `SELECT pg_promote(true, 8)`)
+		if err != nil || out != "t" {
+			return errors.Join(errors.New("PostgreSQL did not confirm promotion; check the replica"), err)
+		}
+	} else if out != "f" {
+		return errors.New("PostgreSQL did not report a recovery state")
+	}
+	hba, err := r.psql(ctx, c.ID, p.GetFirstUser(), "SHOW hba_file")
+	if err != nil {
+		return err
+	}
+	if _, err := r.replicaExec(ctx, c.ID, "postgres", []string{"sh", "-ceu", replicaHBA, "hba", hba, p.GetSlot(), ""}, ""); err != nil {
+		return err
+	}
+	if _, err := r.psql(ctx, c.ID, p.GetFirstUser(), fmt.Sprintf(`DROP ROLE IF EXISTS "%s";
+SELECT pg_reload_conf();
+ALTER SYSTEM RESET primary_conninfo;
+ALTER SYSTEM RESET primary_slot_name;
+`, p.GetSlot())); err != nil {
+		return err
+	}
+	if _, err := r.replicaExec(ctx, c.ID, "postgres", []string{"sh", "-ceu", `rm -f "${PGDATA%/*}/.dockwell-pgpass"`}, ""); err != nil {
 		return err
 	}
 	return nil
@@ -432,12 +532,20 @@ func (r *ReplicaRuntime) takeReplicaAccounts(ctx context.Context, scope, cid str
 		case account.GetUser() != nil:
 			u := account.GetUser()
 			db := Owned(name, u)
-			if r.Users == nil || u.GetService() != p.GetService() || checkNames(name, db) != nil {
+			if r.Users == nil || u.GetService() != p.GetService() || CheckSQLName("user", name) != nil {
 				return errors.New("a replicated PostgreSQL user record is invalid")
 			}
-			query := fmt.Sprintf("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname = '%s') AND EXISTS(SELECT FROM pg_database WHERE datname = '%s')", name, db)
-			if out, err := r.psql(ctx, cid, p.GetFirstUser(), query); err != nil || out != "t" {
-				return errors.Join(fmt.Errorf("the replica does not have the managed PostgreSQL role %s and database %s", name, db), err)
+			if !ReplicaSQL(p.GetEngine()) && p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+				if err := r.recordReplicaACL(ctx, scope, cid, p, name, u); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := checkNames(name, db); err != nil {
+				return err
+			}
+			if err := r.checkReplicaAccount(ctx, cid, p, name, db); err != nil {
+				return err
 			}
 			g := &given{
 				Service: u.GetService(), Database: u.GetDatabaseName(), Env: scope, User: name,
@@ -455,9 +563,8 @@ func (r *ReplicaRuntime) takeReplicaAccounts(ctx context.Context, scope, cid str
 			if r.Logicals == nil || d.GetService() != p.GetService() || CheckSQLName("database", db) != nil {
 				return errors.New("a replicated logical database record is invalid")
 			}
-			query := fmt.Sprintf("SELECT EXISTS(SELECT FROM pg_database WHERE datname = '%s')", db)
-			if out, err := r.psql(ctx, cid, p.GetFirstUser(), query); err != nil || out != "t" {
-				return errors.Join(fmt.Errorf("the replica does not have the managed PostgreSQL database %s", db), err)
+			if err := r.checkReplicaAccount(ctx, cid, p, "", db); err != nil {
+				return err
 			}
 			if err := r.Logicals.record(resource.Ref{Kind: LogicalKind, Scope: scope, Name: name},
 				&logicalGiven{Service: d.GetService(), Database: d.GetDatabaseName(), Owner: d.GetOwner()}); err != nil {
@@ -468,4 +575,82 @@ func (r *ReplicaRuntime) takeReplicaAccounts(ctx context.Context, scope, cid str
 		}
 	}
 	return nil
+}
+
+func (r *ReplicaRuntime) checkReplicaAccount(ctx context.Context, cid string, p *spec.PostgresReplica, user, db string) error {
+	var got, want string
+	var err error
+	if ReplicaSQL(p.GetEngine()) {
+		q := fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '%s')", db)
+		if user != "" {
+			q += fmt.Sprintf(" AND EXISTS(SELECT 1 FROM mysql.user WHERE User = '%s')", user)
+		}
+		got, err = r.sqlReplicaQuery(ctx, cid, q)
+		want = "1"
+	} else {
+		q := fmt.Sprintf("SELECT EXISTS(SELECT FROM pg_database WHERE datname = '%s')", db)
+		if user != "" {
+			q += fmt.Sprintf(" AND EXISTS(SELECT FROM pg_roles WHERE rolname = '%s')", user)
+		}
+		got, err = r.psql(ctx, cid, p.GetFirstUser(), q)
+		want = "t"
+	}
+	if err != nil || got != want {
+		return errors.Join(fmt.Errorf("the replica does not have the managed database %s and its reviewed accounts", db), err)
+	}
+	return nil
+}
+
+func (r *ReplicaRuntime) recordReplicaACL(ctx context.Context, scope, cid string, p *spec.PostgresReplica, name string, u *spec.DatabaseUser) error {
+	c, err := r.Client.InspectContainer(ctx, cid)
+	if err != nil {
+		return err
+	}
+	out, err := r.keyValueQuery(ctx, c, p.GetPort(), "ACL LIST")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || fields[0] != "user" || fields[1] != name {
+			continue
+		}
+		rules := strings.Join(fields[2:], " ")
+		g := &given{
+			Service: u.GetService(), Uses: u.GetPassword(), Revision: u.GetRevisions()[passwordUse],
+			Env: scope, User: name, Redis: rules, Line: line, Shared: u.GetShared(), KeyPrefix: u.GetKeyPrefix(),
+			KeepsApart: u.GetKeepsApart(), EndsApart: u.GetEndsApart(), TakenOn: u.GetTakenOn(),
+		}
+		for _, value := range fields[2:] {
+			if hash, ok := strings.CutPrefix(value, "#"); ok && len(hash) == 64 {
+				g.Hash = hash
+				break
+			}
+		}
+		ref := resource.Ref{Kind: UserKind, Scope: scope, Name: name}
+		if u.GetCacheReadOnly() {
+			if g.Hash == "" || g.KeyPrefix != "" && !KeyPrefix(g.KeyPrefix) {
+				return errors.New("the standby could not verify the read-only link's key prefix and credential")
+			}
+			e := Recognise(c.Config.Image)
+			if e == nil || !e.KeyValue() {
+				return errors.New("the standby is not a supported cache")
+			}
+			srv, _, err := r.Users.redisInfo(ctx, c, e, true)
+			if err != nil {
+				return err
+			}
+			g.CacheReadOnly, g.MadeFor = true, srv
+			g.Redis = redisReadOnlyRules(g.Hash, g.KeyPrefix, srv)
+			if err := r.Users.redisSet(ctx, c, e, name, g.Redis); err != nil {
+				return err
+			}
+			g.Line, err = r.Users.redisLine(ctx, c, e, name)
+			if err != nil {
+				return err
+			}
+		}
+		return r.Users.record(ref, g)
+	}
+	return fmt.Errorf("the replica does not have the managed ACL user %s. Refresh its ACLs from the primary and review promotion again", name)
 }

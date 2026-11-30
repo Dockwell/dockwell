@@ -65,7 +65,7 @@ func (Type) References(m proto.Message) []resource.Reference {
 func (Type) Validate(m proto.Message) error {
 	r := m.(*spec.PostgresReplica)
 	if !ValidPassword(r.GetPassword()) {
-		return errors.New("the PostgreSQL replica has no replication password")
+		return errors.New("the database replica has no replication password")
 	}
 	return ValidatePlacement(r)
 }
@@ -76,10 +76,10 @@ func ValidatePlacement(r *spec.PostgresReplica) error {
 	if err != nil || !addr.Is4() || !addr.IsPrivate() || r.GetPrimaryServer() == "" ||
 		r.GetPrimaryServer() == r.GetServer() || r.GetServer() == "" || r.GetService() == "" ||
 		r.GetDatabaseId() == "" || r.GetPrimaryContainer() == "" ||
-		!strings.Contains(r.GetImage(), "@sha256:") || r.GetMajor() < 14 || r.GetMajor() > 18 ||
+		!strings.Contains(r.GetImage(), "@sha256:") || !SupportsMajor(r.GetEngine(), int(r.GetMajor())) ||
 		r.GetPort() == 0 || r.GetPort() > 65535 || !ValidSlot(r.GetSlot()) ||
 		!ValidRole(r.GetFirstUser()) {
-		return errors.New("the PostgreSQL replica has incomplete placement or connection settings. Review a new replica plan")
+		return errors.New("the database replica has incomplete placement or connection settings. Review a new replica plan")
 	}
 	return nil
 }
@@ -87,7 +87,43 @@ func ValidatePlacement(r *spec.PostgresReplica) error {
 // ActsElsewhere prevents ordinary undo from creating a second writable primary.
 func (Type) ActsElsewhere(_, desired proto.Message) string {
 	if p, ok := desired.(*spec.PostgresReplica); ok && p.GetPromoted() {
-		return "PostgreSQL promotion makes a new writable timeline. Rebuild the fenced server as a standby to switch back"
+		return Name(p.GetEngine()) + " promotion makes a new writable primary. Rebuild the fenced server as a standby to switch back"
 	}
 	return ""
+}
+
+// Name gives the product name of a replica engine.
+func Name(engine spec.ReplicaEngine) string {
+	switch engine {
+	case spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		return "PostgreSQL"
+	case spec.ReplicaEngine_REPLICA_ENGINE_MYSQL:
+		return "MySQL"
+	case spec.ReplicaEngine_REPLICA_ENGINE_MARIADB:
+		return "MariaDB"
+	case spec.ReplicaEngine_REPLICA_ENGINE_REDIS:
+		return "Redis"
+	case spec.ReplicaEngine_REPLICA_ENGINE_VALKEY:
+		return "Valkey"
+	default:
+		return "database"
+	}
+}
+
+// SupportsMajor checks the official image families supported by the replica runtime.
+func SupportsMajor(engine spec.ReplicaEngine, major int) bool {
+	switch engine {
+	case spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		return major >= 14 && major <= 18
+	case spec.ReplicaEngine_REPLICA_ENGINE_MYSQL:
+		return major == 8
+	case spec.ReplicaEngine_REPLICA_ENGINE_MARIADB:
+		return major == 12
+	case spec.ReplicaEngine_REPLICA_ENGINE_REDIS:
+		return major == 7 || major == 8
+	case spec.ReplicaEngine_REPLICA_ENGINE_VALKEY:
+		return major == 8 || major == 9
+	default:
+		return false
+	}
 }

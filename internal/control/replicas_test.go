@@ -14,7 +14,7 @@ import (
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
-func TestDatabaseReplicaRefusesNonPostgresAndDisabledMesh(t *testing.T) {
+func TestDatabaseReplicaRefusesDisabledMeshForPostgresAndRedis(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		f := startFull(t, backend, nil)
 		b := signedIn(t, f)
@@ -32,7 +32,7 @@ func TestDatabaseReplicaRefusesNonPostgresAndDisabledMesh(t *testing.T) {
 			reason string
 		}{
 			{"db", "mesh_off"},
-			{"cache", "needs_postgres_primary"},
+			{"cache", "mesh_off"},
 		} {
 			_, err := client.AddDatabaseReplica(t.Context(), connect.NewRequest(&v1.AddDatabaseReplicaRequest{Id: test.id, Server: "standby"}))
 			if connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != test.reason {

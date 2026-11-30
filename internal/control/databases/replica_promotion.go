@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +43,9 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	if len(db.servers) != 1 || db.servers[0].ID != r.spec.GetPrimaryServer() || r.spec.GetPromoted() {
 		return nil, replicaProblem("replica_primary_changed", "The database's primary placement changed. Review the current replica placements before promoting")
 	}
+	if db.spec.GetApp().GetImage() != r.spec.GetImage() {
+		return nil, replicaProblem("replica_version_mismatch", "The primary's pinned image changed after this replica was seeded. Remove the replica and seed it with the current primary's image before promoting")
+	}
 	old := db.servers[0]
 	online := h.replicaOnline(old.ID)
 	state, err := h.replicaCall(ctx, r.spec.GetServer(), db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, r.spec, "")
@@ -53,8 +57,10 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	}
 	var primary *agentv1.PostgresReplicaResult
 	if online {
-		primary, err = h.replicaCall(ctx, old.ID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, r.spec, "")
-		if err != nil || state.GetState() != "streaming" || primary.LagBytes == nil {
+		probe := proto.CloneOf(r.spec)
+		probe.ReplicaAddress = state.GetAddress()
+		primary, err = h.replicaCall(ctx, old.ID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
+		if err != nil || !replicaIsStreaming(probe, state, primary) {
 			return nil, replicaProblem("replica_not_streaming", "The standby is disconnected from the primary, so its writes cannot drain safely. Restore streaming on the private network before promoting")
 		}
 	} else if r.spec.GetPrimaryVolume() == "" {
@@ -68,7 +74,8 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 		return nil, replicaProblem("replicas_unavailable", "This control plane cannot plan replica promotion. Check its fleet mesh")
 	}
 	next := proto.CloneOf(r.spec)
-	next.Promoted, next.PrimaryAway = true, !online
+	next.Promoted, next.PrimaryAway, next.ReplicaAddress = true, !online, state.GetAddress()
+	name := pgreplica.Name(next.GetEngine())
 	if online {
 		probe := proto.CloneOf(next)
 		probe.PrimaryContainer = ""
@@ -76,7 +83,20 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 		if err != nil || current.GetPrimaryVolume() != next.GetPrimaryVolume() || current.GetPrimaryVolume() == "" {
 			return nil, replicaProblem("replica_primary_changed", "The primary's volume changed or cannot be confirmed. Check the current primary before promoting")
 		}
+		if current.GetImage() != next.GetImage() || current.GetMajor() != next.GetMajor() {
+			return nil, replicaProblem("replica_version_mismatch", "The running primary differs from this replica's pinned image. Restore the reviewed image or reseed the replica before promoting")
+		}
 		next.PrimaryContainer = current.GetContainer()
+		if next.GetPrimaryVolumeCreated() != "" && current.GetPrimaryVolumeCreated() != next.GetPrimaryVolumeCreated() {
+			return nil, replicaProblem("replica_primary_changed", "The primary data volume was replaced. Rebuild the replica before promoting")
+		}
+		next.PrimaryVolumeCreated = current.GetPrimaryVolumeCreated()
+		if next.GetRetention() > 0 && current.GetCurrentRetention() > 0 {
+			next.Retention = min(next.GetRetention(), current.GetCurrentRetention())
+		}
+		if limit := current.GetBinlogSizeLimit(); limit > 0 && (next.GetBinlogSizeLimit() == 0 || limit < next.GetBinlogSizeLimit()) {
+			next.BinlogSizeLimit = limit
+		}
 	}
 	next.StaleConfirm = !online && h.staleStandby(state)
 	edits, notes, err := h.promotionEdits(ctx, db, r, next, state.GetAddress())
@@ -88,23 +108,23 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	target := h.replicaServerName(ctx, next.GetServer())
 	notes = append([]revision.Note{{
 		Reason: "postgres_replica_promote", Ref: ref,
-		Message: fmt.Sprintf("Fence %s and preserve its volume. Promote PostgreSQL on %s, which becomes the primary and takes over its backups", old.Name, target),
+		Message: fmt.Sprintf("Fence %s and preserve its volume. Promote %s on %s, which takes over as primary and runs the backups", old.Name, name, target),
 	}}, notes...)
 	if !online {
 		notes = append(notes, revision.Note{
 			Reason: "postgres_replica_primary_away", Ref: ref,
 			Message: old.Name + " is unreachable and may still accept writes. Promotion may lose writes that did not reach the standby. Dockwell fences the old data and restarts linked apps there when the server reconnects",
-		}, revision.Note{Reason: "postgres_replica_freshness", Ref: ref, Message: h.standbyFreshness(state)})
+		}, revision.Note{Reason: "postgres_replica_freshness", Ref: ref, Message: h.standbyFreshness(next, state)})
 	} else {
 		notes = append(notes, revision.Note{
 			Reason: "postgres_replica_drain", Ref: ref,
-			Message: fmt.Sprintf("Replay lag at review was %d bytes. Apply blocks new writes on %s and waits up to 25 seconds for replay through the final WAL position", primary.GetLagBytes(), old.Name),
+			Message: replicaDrainMessage(next, primary, state, old.Name),
 		})
 	}
 	change, err := planner.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
 		return h.replicaEngine.Propose(ctx, revision.Proposal{
-			Summary: "Promote the PostgreSQL replica on " + target, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes,
-			Records: h.recordReplicaPlan(by, ref, "Promote the PostgreSQL replica on "+target),
+			Summary: "Promote the " + name + " replica on " + target, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes,
+			Records: h.recordReplicaPlan(by, ref, "Promote the "+name+" replica on "+target),
 		})
 	})
 	if err != nil {
@@ -119,7 +139,39 @@ func (h *Handler) staleStandby(state *agentv1.PostgresReplicaResult) bool {
 	return state.GetReceivedLsn() == "" || state.GetReplayUnix() == 0 || h.now().Sub(time.Unix(state.GetReplayUnix(), 0)) > staleStandbyAfter
 }
 
-func (h *Handler) standbyFreshness(state *agentv1.PostgresReplicaResult) string {
+func replicaIsStreaming(p *spec.PostgresReplica, standby, primary *agentv1.PostgresReplicaResult) bool {
+	if standby.GetState() != "streaming" || primary == nil {
+		return false
+	}
+	if database.ReplicaSQL(p.GetEngine()) {
+		return standby.LagSeconds != nil
+	}
+	return primary.LagBytes != nil
+}
+
+func replicaDrainMessage(p *spec.PostgresReplica, primary, standby *agentv1.PostgresReplicaResult, server string) string {
+	switch {
+	case p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		return fmt.Sprintf("Replay lag at review was %d bytes. Apply blocks new writes on %s and waits up to 25 seconds for replay through the final WAL position", primary.GetLagBytes(), server)
+	case database.ReplicaSQL(p.GetEngine()):
+		lag := "unknown"
+		if standby.LagSeconds != nil {
+			lag = replicaDuration(standby.GetLagSeconds())
+		}
+		return fmt.Sprintf("Replication lag at review was %s. Apply holds a global read lock on %s until the standby applies its final GTID. Queries may wait up to 25 s", lag, server)
+	default:
+		lag := "unknown"
+		if primary.LagBytes != nil {
+			lag = replicaSize(primary.GetLagBytes())
+		}
+		return fmt.Sprintf("Replication lag at review was %s. Replication is asynchronous. Apply pauses writes on %s until the standby confirms its final offset", lag, server)
+	}
+}
+
+func (h *Handler) standbyFreshness(p *spec.PostgresReplica, state *agentv1.PostgresReplicaResult) string {
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return "Last replication position received is " + cmp.Or(state.GetReceivedLsn(), "unknown") + ". The age of its last applied write is unknown"
+	}
 	position := cmp.Or(state.GetReceivedLsn(), "unknown")
 	message := "Last WAL position received: " + position + ". Last replayed write: unknown"
 	if state.GetReplayUnix() != 0 {
@@ -132,9 +184,18 @@ func (h *Handler) standbyFreshness(state *agentv1.PostgresReplicaResult) string 
 
 func promotionLayout(db *placed, major int) error {
 	found, ok := database.FromSpec(db.spec)
-	if !ok || found.Volume == "" || found.External || found.Target != found.Engine.Volume(major) || len(db.spec.GetApp().GetMounts()) != 1 ||
-		len(db.spec.GetApp().GetNetworks())+len(db.spec.GetApp().GetExternalNetworks())+len(db.spec.GetApp().GetPorts()) > 0 {
-		return replicaProblem("replica_primary_layout", "This primary has custom storage, ports or networks, so failover cannot safely move it. Turn off external access, use the default private network, and keep only the managed PostgreSQL data volume")
+	app := db.spec.GetApp()
+	switch {
+	case !ok || found.Volume == "" || found.External || found.Target != found.Engine.Volume(major) || len(app.GetMounts()) != 1:
+		return replicaProblem("replica_primary_layout", "The primary does not use a single managed database volume. Keep only the engine's managed data volume before adding or promoting a replica")
+	case app.GetHostNetwork() || len(app.GetNetworks())+len(app.GetExternalNetworks()) != 0:
+		return replicaProblem("replica_primary_layout", "The primary uses a custom network. Move it to the environment's default private network before adding or promoting a replica")
+	}
+	for _, port := range app.GetPorts() {
+		ip, err := netip.ParseAddr(port.GetHostIp())
+		if err != nil || !ip.IsLoopback() || port.GetContainerPort() != found.Port {
+			return replicaProblem("replica_primary_layout", "The primary publishes more than its database port on loopback. Turn off external access and remove other published ports before adding or promoting a replica")
+		}
 	}
 	return nil
 }
@@ -159,16 +220,25 @@ func (h *Handler) promotionEdits(ctx context.Context, db *placed, selected repli
 	app := proto.CloneOf(db.spec)
 	app.Revisions = nil
 	app.GetApp().Mounts[0].Source = &spec.Mount_Volume{Volume: p.GetSlot()}
+	loopback := len(app.GetApp().GetPorts()) != 0
+	app.GetApp().Ports = nil
 	if app.GetApp().Env == nil {
 		app.GetApp().Env = map[string]string{}
 	}
-	app.GetApp().Env["PGDATA"] = found.Target + "/dockwell-data"
+	if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		app.GetApp().Env["PGDATA"] = found.Target + "/dockwell-data"
+	} else {
+		app.GetApp().Command = database.ReplicaPrimaryCommand(p, app.GetApp().GetCommand(), true)
+	}
 	app.GetApp().PostgresPrimaryAddress = endpoint
 	edits := []revision.Edit{
 		{Ref: resource.Ref{Kind: "volume", Scope: scope, Name: p.GetSlot()}, Spec: &spec.Volume{Driver: "local"}, MustCreate: true, Servers: []string{p.GetServer()}},
 		{Ref: db.ref, Spec: app, Base: db.revision, Servers: []string{p.GetServer()}},
 	}
 	var notes []revision.Note
+	if loopback {
+		notes = append(notes, revision.Note{Reason: "database_replica_loopback", Ref: db.ref, Message: "The loopback port belongs to the old server and is removed. Linked apps use the new primary's private address"})
+	}
 	err = h.db.View(ctx, func(tx *store.Tx) error {
 		for _, kind := range []resource.Kind{database.UserKind, database.LogicalKind} {
 			rows, err := tx.ListResources(ctx, scope, string(kind))
@@ -185,6 +255,12 @@ func (h *Handler) promotionEdits(ctx context.Context, db *placed, selected repli
 					}
 					if user.GetService() != db.ref.Name {
 						continue
+					}
+					if slot := user.GetCacheReplicaSlot(); slot != "" {
+						if slot != p.GetSlot() {
+							continue
+						}
+						user.CacheReplicaSlot = ""
 					}
 					account.Kind = &spec.PostgresReplicaAccount_User{User: &user}
 					value = &user
@@ -343,12 +419,12 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 		return fault.New(revision.ErrPlanChanged, "the old primary's connection changed. Review a new plan so Dockwell can account for its writes")
 	}
 	read, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
-	if err != nil || !read.GetInRecovery() || read.GetAddress() == "" {
+	if err != nil || !read.GetInRecovery() || read.GetAddress() == "" || p.GetReplicaAddress() != "" && p.GetReplicaAddress() != read.GetAddress() {
 		return fault.New(revision.ErrPlanChanged, "the standby is no longer ready for promotion. Restore it and review a new plan")
 	}
 	if !p.GetPrimaryAway() {
 		primary, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, p, "")
-		if err != nil || read.GetState() != "streaming" || primary.LagBytes == nil {
+		if err != nil || !replicaIsStreaming(p, read, primary) {
 			return fault.New(revision.ErrPlanChanged, "the standby stopped streaming. Restore the private connection and review a new plan")
 		}
 	} else if !p.GetStaleConfirm() && h.staleStandby(read) {
@@ -361,18 +437,35 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 }
 
 func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.PostgresReplica) (string, error) {
-	if !p.GetPrimaryAway() {
+	fenced := !p.GetPrimaryAway()
+	if fenced {
+		if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY {
+			if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, p, ""); err != nil {
+				return "", errors.Join(err, resource.ErrPostgresDrainAborted)
+			}
+		}
 		if _, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_FENCE, p, ""); err != nil {
+			return "", err
+		}
+	} else if h.replicaOnline(p.GetPrimaryServer()) {
+		_, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_FENCE, p, "")
+		fenced = err == nil
+	}
+	if p.GetPrimaryAway() {
+		// Write the receipt or job before making the standby writable so a control
+		// restart cannot leave an away primary with no work queued.
+		if fenced {
+			if err := h.db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, replicaFenceKey(p), []byte("fenced")) }); err != nil {
+				return "", err
+			}
+		} else if err := h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), scope, p); err != nil {
 			return "", err
 		}
 	}
 	if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PROMOTE, p, ""); err != nil {
 		return "", err
 	}
-	if p.GetPrimaryAway() {
-		if err := h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), scope, p); err != nil {
-			return "", err
-		}
+	if !fenced {
 		return "Promoted the standby. Dockwell will retry fencing the old primary when its agent reconnects", nil
 	}
 	return "Fenced the old primary and promoted the standby. Both volumes are kept", nil

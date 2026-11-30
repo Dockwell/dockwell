@@ -257,7 +257,7 @@ func (d *LogicalDriver) record(ref resource.Ref, g *logicalGiven) error {
 
 func (d *LogicalDriver) server(ctx context.Context, ref resource.Ref, svc string) (*docker.Container, *Engine, error) {
 	u := &UserDriver{Client: d.Client}
-	c, e, err := u.server(ctx, ref, svc)
+	c, e, err := u.server(ctx, ref, svc, "")
 	if err != nil {
 		return nil, nil, err
 	}

@@ -25,7 +25,7 @@ extend google.protobuf.FieldOptions {
 // service's app. Docker fills in from the image what a container leaves
 // out, such as its command or working directory, and that isn't drift.
 message Container {
-  // A promoted PostgreSQL instance keeps the standby's address on its private bridge.
+  // A database primary can keep its address on the private bridge.
   string postgres_primary_address = 432;
   // The image to run, such as "ghcr.io/acme/web:1.4.2".
   string image = 1;
@@ -1494,6 +1494,10 @@ message DatabaseUser {
   // user or its database, changes its rights, or drops either. See
   // docs/adr/0084-what-an-app-needs-met-by-a-new-service-one-you-run-or-a-connection.md.
   bool taken_on = 85;
+  // A cache link may read only through its own scoped ACL.
+  bool cache_read_only = 86 [(no_flag) = true];
+  // The standby container that holds the ACL until promotion.
+  string cache_replica_slot = 87 [(no_flag) = true];
 }
 
 // DatabaseCopy names a database to copy from: the service that runs its server, in
@@ -3141,7 +3145,18 @@ message FleetMeshRetired {
   string server_name = 5;
 }
 
-// PostgresReplica records one physical PostgreSQL standby's desired state.
+// ReplicaEngine identifies the database implementation. Zero is PostgreSQL for
+// compatibility with replica revisions created before other engines were supported.
+enum ReplicaEngine {
+  REPLICA_ENGINE_UNSPECIFIED = 0;
+  REPLICA_ENGINE_MYSQL = 1;
+  REPLICA_ENGINE_MARIADB = 2;
+  REPLICA_ENGINE_REDIS = 3;
+  REPLICA_ENGINE_VALKEY = 4;
+}
+
+// PostgresReplica records a database standby's desired state. The message name
+// is retained for existing database.replica revisions.
 message PostgresReplica {
   string database_id = 1;
   string service = 2;
@@ -3162,6 +3177,14 @@ message PostgresReplica {
   repeated PostgresReplicaAccount accounts = 16;
   uint32 wal_limit_mib = 17;
   bool stale_confirm = 18;
+  ReplicaEngine engine = 19;
+  string source_password = 20 [(sensitive) = true];
+  string replica_address = 21;
+  int64 retention = 22;
+  string primary_volume_created = 23;
+  uint32 source_server_id = 24;
+  bool configures_primary = 25;
+  int64 binlog_size_limit = 26;
 }
 
 // PostgresReplicaAccount is a management record for an account already in the copied WAL.

@@ -27,6 +27,7 @@ import (
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -110,6 +111,10 @@ func (h *Handler) replicaCandidates(ctx context.Context, p *placed) ([]*v1.Datab
 		return nil, false, nil
 	}
 	primary := rows[i]
+	engine, _ := database.ReplicaEngine(p.db.GetEngine())
+	if !h.replicaSupported(primary.GetServerId(), engine) {
+		return nil, true, nil
+	}
 	var live map[string]map[string]bool
 	err = h.db.View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -123,7 +128,7 @@ func (h *Handler) replicaCandidates(ctx context.Context, p *placed) ([]*v1.Datab
 	for _, peer := range primary.GetPeers() {
 		server := peer.GetServerId()
 		if peer.GetRunning() && live[server][p.ref.Scope] {
-			if h.replicaSupported(server) {
+			if h.replicaSupported(server, engine) {
 				out = append(out, &v1.DatabaseReplica{ServerId: server, ServerName: peer.GetName(), PrimaryServerId: primary.GetServerId(), EnvironmentId: p.ref.Scope})
 			}
 		}
@@ -131,12 +136,12 @@ func (h *Handler) replicaCandidates(ctx context.Context, p *placed) ([]*v1.Datab
 	return out, true, nil
 }
 
-func (h *Handler) replicaSupported(server string) bool {
+func (h *Handler) replicaSupported(server string, engine spec.ReplicaEngine) bool {
 	if h.replicaConnected != nil {
 		return h.replicaConnected(server)
 	}
 	s, ok := h.agents.Session(server)
-	return ok && s.PostgresReplicas()
+	return ok && s.PostgresReplicas() && (engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || s.DatabaseReplicaEngines())
 }
 
 // AddDatabaseReplica plans a standby on a reachable server in the database's environment.
@@ -146,15 +151,38 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 	if err != nil {
 		return nil, err
 	}
-	if p.db.GetEngine() != v1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL || len(p.servers) != 1 {
-		return nil, replicaProblem("needs_postgres_primary", "This database has no single PostgreSQL primary, so it cannot stream to a replica. Choose a PostgreSQL database on one server")
+	engine, supported := database.ReplicaEngine(p.db.GetEngine())
+	if !supported || len(p.servers) != 1 {
+		return nil, replicaProblem("needs_database_primary", "This database has no supported single primary. Choose PostgreSQL, MySQL, MariaDB, Redis or Valkey on one server")
 	}
+	if m.GetEnableCachePersistence() {
+		if !cacheReplicaEngine(engine) || m.GetServer() != "" || m.GetMajor() != 0 {
+			return nil, replicaProblem("replica_cache_persistence", "Choose append-only persistence for a Redis or Valkey primary without selecting a standby")
+		}
+		if !h.replicaSupported(p.servers[0].ID, engine) {
+			return nil, replicaProblem("replica_primary_agent", "Reconnect or update the primary's agent before turning on persistence")
+		}
+		if err := promotionLayout(p, database.Major(p.spec.GetApp().GetImage())); err != nil {
+			return nil, err
+		}
+		change, err := h.planPrimaryReplicaSettings(ctx, p, database.AppendOnlyCacheCommand(p.spec.GetApp().GetCommand()),
+			"Turn on append-only persistence for "+p.ref.Name,
+			"Write the live data to an append-only file before restarting the cache. Apps reconnect after the restart")
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&v1.AddDatabaseReplicaResponse{Change: change}), nil
+	}
+	name := pgreplica.Name(engine)
 	candidates, enabled, err := h.replicaCandidates(ctx, p)
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
 	if !enabled {
-		return nil, replicaProblem("mesh_off", "The primary has no fleet mesh, so the replica cannot receive WAL. Enable the private network on Servers")
+		return nil, replicaProblem("mesh_off", "The primary has no fleet mesh, so the replica cannot receive changes. Enable the private network on Servers")
+	}
+	if !h.replicaSupported(p.servers[0].ID, engine) {
+		return nil, replicaProblem("replica_primary_agent", "The primary's agent cannot manage replicas for this engine. Reconnect or update that agent")
 	}
 	if m.GetServer() == p.servers[0].ID || m.GetServer() == p.servers[0].Name {
 		return nil, replicaProblem("same_server", "A standby needs a different server so it can serve when the primary is away. Choose another server")
@@ -178,10 +206,10 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 	image := p.spec.GetApp().GetImage()
 	major := database.Major(image)
 	if m.GetMajor() != 0 && int(m.GetMajor()) != major {
-		return nil, replicaProblem("replica_version_mismatch", "The requested PostgreSQL major differs from the primary, so streaming cannot start. Choose the primary's major version")
+		return nil, replicaProblem("replica_version_mismatch", fmt.Sprintf("The requested %s major differs from the primary, so streaming cannot start. Choose the primary’s major version", name))
 	}
-	if major < 14 || major > 18 || !strings.Contains(image, "@sha256:") {
-		return nil, replicaProblem("replica_unpinned_image", "The primary has no supported pinned PostgreSQL image. Deploy PostgreSQL 14–18 by digest before adding a replica")
+	if !pgreplica.SupportsMajor(engine, major) || !strings.Contains(image, "@sha256:") {
+		return nil, replicaProblem("replica_unpinned_image", fmt.Sprintf("The primary has no supported pinned %s image. Deploy a supported official image by digest before adding a replica", name))
 	}
 	if err := promotionLayout(p, major); err != nil {
 		return nil, err
@@ -196,33 +224,143 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 	}
 	replica := &spec.PostgresReplica{
 		DatabaseId: p.db.GetId(), Service: p.ref.Name, Server: target.GetServerId(), PrimaryServer: p.servers[0].ID,
-		Image: image, Major: uint32(major), FirstUser: cmp.Or(p.firstUser, "postgres"),
+		Image: image, Major: uint32(major), FirstUser: cmp.Or(p.firstUser, "default"), Engine: engine, //nolint:gosec // supported majors range from 7 to 18.
 		Slot: "dw_rep_" + hex.EncodeToString(serial[:]), Password: password,
+	}
+	if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		replica.FirstUser = cmp.Or(p.firstUser, "postgres")
+	} else {
+		replica.SourcePassword, err = h.replicaSourcePassword(ctx, p)
+		if err != nil {
+			return nil, err
+		}
 	}
 	source, err := h.replicaCall(ctx, replica.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY, replica, "")
 	if err != nil {
 		return nil, replicaProblem("replica_primary_unready", fmt.Sprintf("The primary cannot start replication. %s", err))
 	}
 	if source.GetMajor() != replica.GetMajor() || source.GetImage() != image {
-		return nil, replicaProblem("replica_version_mismatch", "The primary's running image differs from the reviewed image. Deploy the intended PostgreSQL major and try again")
+		return nil, replicaProblem("replica_version_mismatch", "The primary's running image differs from the reviewed image. Deploy the intended database major and try again")
 	}
 	replica.PrimaryAddress, replica.PrimaryContainer, replica.Port = source.GetAddress(), source.GetContainer(), source.GetPort()
-	replica.PrimaryVolume = source.GetPrimaryVolume()
-	replica.WalLimitMib = source.GetWalLimitMib()
-	if replica.WalLimitMib == 0 || replica.PrimaryVolume == "" {
-		return nil, replicaProblem("replica_primary_unready", "The primary did not report a bounded WAL budget or managed volume. Check its storage and update its agent")
+	replica.PrimaryVolume, replica.PrimaryVolumeCreated = source.GetPrimaryVolume(), source.GetPrimaryVolumeCreated()
+	if replica.PrimaryVolume == "" {
+		return nil, replicaProblem("replica_primary_unready", "The primary did not report a managed volume. Check its storage and update its agent")
 	}
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: p.ref.Scope, Name: replicaName(p.db.GetId(), replica.GetServer(), replica.GetPrimaryVolume())}
-	// Keep each demotion's own record, even if the same server is later seeded again.
-	change, err := h.planReplica(ctx, ref, replica, 0, "Add a PostgreSQL replica on "+target.GetServerName(), []revision.Note{
-		{Reason: "postgres_replica_seed", Ref: ref, Message: fmt.Sprintf("Create a private replication login and WAL slot on %s. Copy a base backup to a separate volume on %s, then start streaming", p.servers[0].Name, target.GetServerName())},
-		{Reason: "postgres_replica_wal_limit", Ref: ref, Message: fmt.Sprintf("Cap slot retention on the primary's WAL disk at %d MiB at checkpoints. If the slot loses required WAL, remove the replica and seed it again", replica.GetWalLimitMib())},
-		{Reason: "postgres_replica_promotion_limits", Ref: ref, Message: "Before promoting, remove other standbys and move any links from other environments to this environment"},
-	})
+	notes := []revision.Note{{Reason: "database_replica_promotion_limits", Ref: ref, Message: "Before promoting, remove other standbys and move any links from other environments to this environment"}}
+	var edits []revision.Edit
+	switch {
+	case engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		replica.WalLimitMib = source.GetWalLimitMib()
+		if replica.WalLimitMib == 0 {
+			return nil, replicaProblem("replica_primary_unready", "The primary did not report a bounded WAL budget. Check its storage and update its agent")
+		}
+		notes = append(notes, revision.Note{Reason: "postgres_replica_seed", Ref: ref, Message: fmt.Sprintf("Create a private replication login and WAL slot on %s. Copy a base backup to a separate volume on %s, then start streaming", p.servers[0].Name, target.GetServerName())},
+			revision.Note{Reason: "postgres_replica_wal_limit", Ref: ref, Message: fmt.Sprintf("Cap slot retention on the primary's WAL disk at %d MiB at checkpoints. If the slot loses required WAL, remove the replica and seed it again", replica.GetWalLimitMib())})
+		if current := source.GetCurrentRetention(); current > int64(replica.WalLimitMib) {
+			notes = append(notes, revision.Note{Reason: "postgres_replica_wal_limit_lowered", Ref: ref, Message: fmt.Sprintf("Lowers slot retention on %s from %d to %d MiB for every standby", p.servers[0].Name, current, replica.WalLimitMib)})
+		}
+	case database.ReplicaSQL(engine):
+		replica.Retention = database.ReplicaBinlogSeconds
+		if current := source.GetCurrentRetention(); current > 0 {
+			replica.Retention = min(replica.Retention, current)
+		}
+		replica.SourceServerId = source.GetSourceServerId()
+		if replica.SourceServerId == 0 {
+			replica.SourceServerId = database.ReplicaServerID(replica.GetPrimaryServer() + replica.GetDatabaseId())
+		}
+		retention := "Expire binary logs on " + p.servers[0].Name + " after " + replicaDuration(replica.Retention)
+		seed := "Take a consistent InnoDB snapshot and import it on " + target.GetServerName()
+		if engine == spec.ReplicaEngine_REPLICA_ENGINE_MARIADB {
+			replica.BinlogSizeLimit = database.ReplicaBinlogBytes
+			if bound := source.GetBinlogSizeLimit(); bound > 0 {
+				replica.BinlogSizeLimit = min(replica.BinlogSizeLimit, bound)
+			}
+			retention += " or when it reaches " + replicaSize(replica.GetBinlogSizeLimit())
+			seed += fmt.Sprintf(". Writes on %s may wait up to %d seconds while Dockwell aligns the account definitions with the snapshot",
+				p.servers[0].Name, database.MariaReplicaSeedWriteWaitSeconds)
+		}
+		notes = append(notes, revision.Note{Reason: "database_replica_seed", Ref: ref, Message: seed + ". Start GTID replication using a login restricted to its private address"},
+			revision.Note{Reason: "database_replica_binlog_limit", Ref: ref, Message: retention + ". A standby that misses expired logs needs a new seed"})
+	default:
+		if !source.GetCachePersistent() {
+			return nil, replicaProblem("replica_cache_persistence", "The primary has no saved data. Restarting it can empty the cache. Turn on append-only persistence before adding a replica")
+		}
+		if p.spec.GetApp().GetPostgresPrimaryAddress() == "" && !source.GetCacheAppendonly() {
+			return nil, replicaProblem("replica_cache_persistence", "The cache saves snapshots. Pinning its address requires a restart that could lose changes since the last snapshot. Turn on append-only persistence before adding a replica")
+		}
+		replica.Retention = min(source.GetCurrentRetention(), database.ReplicaBacklogBytes)
+		if replica.Retention == 0 {
+			return nil, replicaProblem("replica_primary_unready", "The primary did not report its backlog limit. Check its replication settings")
+		}
+		notes = append(notes, revision.Note{Reason: "database_replica_seed", Ref: ref, Message: fmt.Sprintf("Copy the data to a separate volume on %s. Set the live backlog on %s to at most %s", target.GetServerName(), p.servers[0].Name, replicaSize(replica.Retention))},
+			revision.Note{Reason: "database_replica_async", Ref: ref, Message: name + " replicates asynchronously. If the primary is unreachable, acknowledged writes that have not reached the replica can be lost"})
+	}
+	pinPrimary := p.spec.GetApp().GetPostgresPrimaryAddress() == ""
+	configuresSQL := database.ReplicaSQL(engine) && !source.GetReplicationConfigured()
+	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && (configuresSQL || pinPrimary) {
+		if configuresSQL && slices.ContainsFunc(rows, func(row replicaStoreRow) bool { return !row.spec.GetPromoted() }) {
+			return nil, replicaProblem("replica_retention_changed", "The primary's replication settings changed with replicas still attached. Restore the settings before adding a replica")
+		}
+		replica.ConfiguresPrimary = true
+		app := proto.CloneOf(p.spec)
+		app.Revisions = nil
+		if configuresSQL || cacheReplicaEngine(engine) {
+			app.GetApp().Command = database.ReplicaPrimaryCommand(replica, app.GetApp().GetCommand(), false)
+		}
+		if cacheReplicaEngine(engine) {
+			app.GetApp().Command = database.AppendOnlyCacheCommand(app.GetApp().GetCommand())
+		}
+		app.GetApp().PostgresPrimaryAddress = replica.GetPrimaryAddress()
+		edits = append(edits, revision.Edit{Ref: p.ref, Spec: app, Base: p.revision, Servers: []string{replica.GetPrimaryServer()}})
+		message := "Restart " + p.servers[0].Name + "'s database to keep its private address. Apps reconnect after the restart"
+		if configuresSQL {
+			message += ". Enable binary logging with " + replicaDuration(replica.Retention) + " of retention"
+			if replica.GetBinlogSizeLimit() != 0 {
+				message += " or a " + replicaSize(replica.GetBinlogSizeLimit()) + " cap"
+			}
+			if engine == spec.ReplicaEngine_REPLICA_ENGINE_MYSQL {
+				message += ". MySQL will also enforce GTID consistency on statements"
+			}
+		}
+		notes = append(notes, revision.Note{Reason: "database_replica_configure_primary", Ref: p.ref, Message: message})
+	}
+	change, err := h.planReplica(ctx, ref, replica, 0, "Add a "+name+" replica on "+target.GetServerName(), notes, edits...)
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(&v1.AddDatabaseReplicaResponse{Change: change}), nil
+}
+
+func (h *Handler) replicaSourcePassword(ctx context.Context, p *placed) (string, error) {
+	name := p.db.GetPasswordSecret()
+	var value string
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		if name == "" {
+			return store.ErrNotFound
+		}
+		row, err := tx.GetResource(ctx, string(variable.SecretKind), p.ref.Scope, name)
+		if err != nil {
+			return err
+		}
+		decoded, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec}})
+		if err != nil {
+			return err
+		}
+		if rejected[0] != nil {
+			return rejected[0]
+		}
+		value = decoded[0].(*spec.Secret).GetValue()
+		return nil
+	})
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", h.fail(ctx, err)
+	}
+	if value == "" || strings.ContainsAny(value, "\x00\r\n") {
+		return "", replicaProblem("replica_source_password", "The primary needs its administrator password in a Dockwell secret before another server can seed a replica")
+	}
+	return value, nil
 }
 
 func (h *Handler) replicaTargetProblem(ctx context.Context, scope, target string) error {
@@ -259,17 +397,17 @@ func replicaName(databaseID, server, primaryVolume string) string {
 	return "replica-" + hex.EncodeToString(sum[:12])
 }
 
-func (h *Handler) planReplica(ctx context.Context, ref resource.Ref, next *spec.PostgresReplica, base int, summary string, notes []revision.Note) (*v1.Change, error) {
+func (h *Handler) planReplica(ctx context.Context, ref resource.Ref, next *spec.PostgresReplica, base int, summary string, notes []revision.Note, extra ...revision.Edit) (*v1.Change, error) {
 	planner, ok := h.changes.(replicaPlanner)
 	if !ok || h.replicaEngine == nil {
-		return nil, replicaProblem("replicas_unavailable", "This control plane cannot plan PostgreSQL replicas. Connect the control server's mesh agent")
+		return nil, replicaProblem("replicas_unavailable", "This control plane cannot plan database replicas. Connect the control server's mesh agent")
 	}
 	edit := revision.Edit{Ref: ref, Base: base, MustCreate: base == 0}
 	if next != nil {
 		edit.Spec, edit.Servers = next, []string{next.GetServer()}
 	}
 	return planner.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
-		return h.replicaEngine.Propose(ctx, revision.Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: []revision.Edit{edit}, Notes: notes, Records: h.recordReplicaPlan(by, ref, summary)})
+		return h.replicaEngine.Propose(ctx, revision.Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: append([]revision.Edit{edit}, extra...), Notes: notes, Records: h.recordReplicaPlan(by, ref, summary)})
 	})
 }
 
@@ -281,7 +419,8 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 		return nil, err
 	}
 	out := &v1.ListDatabaseReplicasResponse{}
-	if p.db.GetEngine() != v1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL {
+	engine, ok := database.ReplicaEngine(p.db.GetEngine())
+	if !ok {
 		return connect.NewResponse(out), nil
 	}
 	rows, err := h.replicas(ctx, p)
@@ -293,6 +432,9 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 		return nil, h.fail(ctx, err)
 	}
 	out.MeshEnabled = enabled
+	out.CanDisablePrimaryReplication = len(p.servers) == 1 && database.ReplicaSQL(engine) &&
+		database.HasSQLReplicaSettings(p.spec.GetApp().GetCommand()) &&
+		!slices.ContainsFunc(rows, func(row replicaStoreRow) bool { return !row.spec.GetPromoted() })
 	for _, candidate := range candidates {
 		if !slices.ContainsFunc(rows, func(row replicaStoreRow) bool {
 			return !row.spec.GetPromoted() && row.spec.GetServer() == candidate.GetServerId()
@@ -300,43 +442,63 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 			out.Candidates = append(out.Candidates, candidate)
 		}
 	}
+	if len(out.Candidates) > 0 && cacheReplicaEngine(engine) && p.spec.GetApp().GetPostgresPrimaryAddress() == "" {
+		out.CacheAppendonly = h.cachePersistence(ctx, p, engine)
+	}
 	out.Replicas = h.replicaStatuses(ctx, rows)
 	return connect.NewResponse(out), nil
 }
 
 func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.PostgresReplica) *v1.DatabaseReplica {
-	out := &v1.DatabaseReplica{ServerId: p.GetServer(), ServerName: h.replicaServerName(ctx, p.GetServer()), PrimaryServerId: p.GetPrimaryServer(), Port: p.GetPort(), State: "broken", EnvironmentId: scope}
+	out := &v1.DatabaseReplica{ServerId: p.GetServer(), ServerName: h.replicaServerName(ctx, p.GetServer()), PrimaryServerId: p.GetPrimaryServer(), Port: p.GetPort(), State: "unknown", EnvironmentId: scope}
 	if p.GetPromoted() {
 		out.ServerId, out.ServerName, out.PrimaryServerId = p.GetPrimaryServer(), h.replicaServerName(ctx, p.GetPrimaryServer()), p.GetServer()
 		out.State = "retired"
-		if p.GetPrimaryAway() && !h.fenceRecorded(ctx, p) {
-			out.State = "fence_pending"
+		if p.GetPrimaryAway() {
+			switch h.fenceReceipt(ctx, p) {
+			case "":
+				out.State = "fence_pending"
+			case "revoked":
+				out.State = "fence_revoked"
+			}
 		}
 		return out
 	}
 	var primary, status *agentv1.PostgresReplicaResult
-	var calls errgroup.Group
-	calls.Go(func() error {
-		status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
-		return nil
-	})
 	online := h.replicaOnline(p.GetPrimaryServer())
-	if online {
+	keyValue := p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY
+	if online && !keyValue {
+		var calls errgroup.Group
+		calls.Go(func() error {
+			status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
+			return nil
+		})
 		calls.Go(func() error {
 			primary, _ = h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, p, "")
 			return nil
 		})
+		_ = calls.Wait()
+	} else {
+		status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
+		if online && status.GetAddress() != "" {
+			probe := proto.CloneOf(p)
+			probe.ReplicaAddress = status.GetAddress()
+			primary, _ = h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
+		}
 	}
-	_ = calls.Wait()
 	if status != nil {
 		out.State, out.Host = status.GetState(), status.GetAddress()
 		out.ReceivedLsn, out.ReplayUnix = status.GetReceivedLsn(), status.GetReplayUnix()
+		out.LagBytes, out.LagSeconds = status.LagBytes, status.LagSeconds
 		out.CanPromote = status.GetInRecovery() && status.GetAddress() != "" &&
-			(!online && p.GetPrimaryVolume() != "" || status.GetState() == "streaming" && primary != nil && primary.LagBytes != nil)
+			(!online && p.GetPrimaryVolume() != "" || replicaIsStreaming(p, status, primary))
 	}
 	if primary != nil {
-		out.LagBytes, out.LagSeconds = primary.LagBytes, primary.LagSeconds
+		if !database.ReplicaSQL(p.GetEngine()) {
+			out.LagBytes, out.LagSeconds = primary.LagBytes, primary.LagSeconds
+		}
 		out.RetainedWalBytes, out.SafeWalBytes, out.WalStatus = primary.RetainedWalBytes, primary.SafeWalBytes, primary.GetWalStatus()
+		out.CurrentRetention = primary.CurrentRetention
 	}
 	return out
 }
@@ -383,7 +545,7 @@ func (h *Handler) findReplica(ctx context.Context, db *placed, server string) (r
 			return row, nil
 		}
 	}
-	return replicaStoreRow{}, connect.NewError(connect.CodeNotFound, errors.New("there is no PostgreSQL replica on that server"))
+	return replicaStoreRow{}, connect.NewError(connect.CodeNotFound, errors.New("there is no database replica on that server"))
 }
 
 // RemoveDatabaseReplica plans dropping the standby, its volume and its upstream slot.
@@ -393,6 +555,25 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
+	rows, err := h.replicas(ctx, p)
+	if err != nil {
+		return nil, h.fail(ctx, err)
+	}
+	if m.GetDisablePrimaryReplication() {
+		engine, _ := database.ReplicaEngine(p.db.GetEngine())
+		if m.GetServer() != "" || len(p.servers) != 1 || !database.ReplicaSQL(engine) ||
+			!database.HasSQLReplicaSettings(p.spec.GetApp().GetCommand()) ||
+			slices.ContainsFunc(rows, func(row replicaStoreRow) bool { return !row.spec.GetPromoted() }) {
+			return nil, replicaProblem("replica_primary_settings", "Remove all replicas before turning off SQL replication settings on the primary")
+		}
+		change, err := h.planPrimaryReplicaSettings(ctx, p, database.WithoutSQLReplicaSettings(p.spec.GetApp().GetCommand()),
+			"Turn off primary replication settings for "+p.ref.Name,
+			"Restart the primary with binary logging and GTID replication off. Apps reconnect after the restart. Previous binary logs stay on the volume")
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&v1.RemoveDatabaseReplicaResponse{Change: change}), nil
+	}
 	row, err := h.findReplica(ctx, p, m.GetServer())
 	if err != nil {
 		return nil, err
@@ -401,16 +582,57 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		return nil, replicaProblem("replica_promoted", "This replica became the primary. Remove the retired volume from Volumes when you no longer need its data")
 	}
 	if !h.replicaOnline(row.spec.GetPrimaryServer()) {
-		return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot remove the replica's WAL slot. Reconnect the primary and review the plan again")
+		return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot clean up replication there. Reconnect the primary and review the plan again")
 	}
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: p.ref.Scope, Name: row.row.Name}
-	change, err := h.planReplica(ctx, ref, nil, row.row.Revision, "Remove the PostgreSQL replica on "+h.replicaServerName(ctx, row.spec.GetServer()), []revision.Note{
-		{Reason: "postgres_replica_remove", Ref: ref, Message: "Drop the WAL slot and replication login from the primary first. Stop the standby and delete its volume when its agent is available"},
-	})
+	message := "Stop the standby and delete its volume when its agent is available"
+	switch {
+	case row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		message = "Drop the WAL slot and replication login from the primary first. " + message
+	case database.ReplicaSQL(row.spec.GetEngine()):
+		message = "Drop the replication login from the primary first. " + message
+	}
+	notes := []revision.Note{{Reason: "database_replica_remove", Ref: ref, Message: message}}
+	if !slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() && r.row.ID != row.row.ID }) {
+		if database.ReplicaSQL(row.spec.GetEngine()) {
+			notes = append(notes, revision.Note{Reason: "database_replica_settings", Ref: p.ref, Message: "The primary keeps binary logging, GTID settings and its private address. You can turn off replication settings from Replicas"})
+		} else if cacheReplicaEngine(row.spec.GetEngine()) {
+			notes = append(notes, revision.Note{Reason: "database_replica_settings", Ref: p.ref, Message: "The primary keeps its private address, live backlog setting and persistence"})
+		}
+	}
+	extra, err := h.removeCacheReplicaUsers(ctx, p.ref.Scope, row.spec)
+	if err != nil {
+		return nil, h.fail(ctx, err)
+	}
+	change, err := h.planReplica(ctx, ref, nil, row.row.Revision, "Remove the "+pgreplica.Name(row.spec.GetEngine())+" replica on "+h.replicaServerName(ctx, row.spec.GetServer()), notes, extra...)
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(&v1.RemoveDatabaseReplicaResponse{Change: change}), nil
+}
+
+func (h *Handler) removeCacheReplicaUsers(ctx context.Context, scope string, replica *spec.PostgresReplica) ([]revision.Edit, error) {
+	if !cacheReplicaEngine(replica.GetEngine()) {
+		return nil, nil
+	}
+	var edits []revision.Edit
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListResources(ctx, scope, string(database.UserKind))
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			var user spec.DatabaseUser
+			if err := proto.Unmarshal(row.Spec, &user); err != nil {
+				return err
+			}
+			if user.GetService() == replica.GetService() && user.GetCacheReplicaSlot() == replica.GetSlot() {
+				edits = append(edits, revision.Edit{Ref: resource.Ref{Kind: database.UserKind, Scope: scope, Name: row.Name}, Base: row.Revision})
+			}
+		}
+		return nil
+	})
+	return edits, err
 }
 
 func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agentv1.PostgresReplicaCall_Operation, p *spec.PostgresReplica, address string) (*agentv1.PostgresReplicaResult, error) {
@@ -418,8 +640,12 @@ func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agen
 	if op != agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
 		ask.Accounts = nil
 	}
-	if op != agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE && op != agentv1.PostgresReplicaCall_OPERATION_SEED {
+	needsObserver := op == agentv1.PostgresReplicaCall_OPERATION_FENCE && database.ReplicaSQL(p.GetEngine()) && !p.GetPrimaryAway()
+	if !needsObserver && op != agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE && op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
 		ask.Password = ""
+	}
+	if op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
+		ask.SourcePassword = ""
 	}
 	call := &agentv1.PostgresReplicaCall{Scope: scope, Operation: op, Replica: ask, ReplicaAddress: address}
 	if h.replicaRPC != nil {
@@ -443,7 +669,7 @@ func (h *Handler) replicaOnline(server string) bool {
 func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spec.PostgresReplica) (string, error) {
 	switch {
 	case was == nil && next.GetPromoted():
-		return "Restored the retired PostgreSQL placement record", nil
+		return "Restored the retired database placement record", nil
 	case was == nil && next != nil:
 		return h.addReplica(ctx, scope, next)
 	case was != nil && next != nil && next.GetPromoted():
@@ -458,7 +684,7 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 				return "", err
 			}
 		}
-		return "Cleared the retired PostgreSQL placement record", nil
+		return "Cleared the retired database placement record", nil
 	case was != nil && next == nil:
 		if err := h.dropReplicaSlot(ctx, scope, was); err != nil {
 			if !errors.Is(err, resource.ErrNotConnected) && !errors.Is(err, resource.ErrLost) {
@@ -467,15 +693,15 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 			if err := h.queueSlotCleanup(ctx, scope, was); err != nil {
 				return "", err
 			}
-			return "Dockwell will remove the WAL slot when the primary reconnects, then clean up the standby", nil
+			return "Dockwell will clean up replication when the primary reconnects, then remove the standby", nil
 		}
 		pending, err := h.cleanReplicaVolume(ctx, scope, was)
 		if pending {
-			return "Dropped the primary's WAL slot and login. The standby volume is scheduled for removal when the server returns", err
+			return "Cleaned up replication on the primary. Dockwell will remove the standby volume when its server returns", err
 		}
-		return "Removed the standby volume, replication login and WAL slot", err
+		return "Removed the standby volume and its replication settings", err
 	default:
-		return "", errors.New("the requested PostgreSQL replica transition is unsupported")
+		return "", errors.New("the requested database replica transition is unsupported")
 	}
 }
 
@@ -502,12 +728,30 @@ func (h *Handler) cleanReplicaVolume(ctx context.Context, scope string, p *spec.
 }
 
 func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.PostgresReplica) (message string, err error) {
-	source, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY, p, "")
-	if err != nil {
-		return "", err
+	probe := p
+	if p.GetConfiguresPrimary() {
+		probe = proto.CloneOf(p)
+		probe.PrimaryContainer = ""
 	}
-	if source.GetAddress() != p.GetPrimaryAddress() || source.GetPort() != p.GetPort() || source.GetMajor() != p.GetMajor() || source.GetImage() != p.GetImage() {
-		return "", errors.New("the primary's address or PostgreSQL version changed. Review a new replica plan")
+	ready, cancelReady := context.WithTimeout(ctx, 45*time.Second)
+	defer cancelReady()
+	var source *agentv1.PostgresReplicaResult
+	for {
+		source, err = h.replicaCall(ready, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY, probe, "")
+		if err == nil {
+			break
+		}
+		if !p.GetConfiguresPrimary() {
+			return "", err
+		}
+		select {
+		case <-ready.Done():
+			return "", err
+		case <-time.After(time.Second):
+		}
+	}
+	if source.GetAddress() != p.GetPrimaryAddress() || source.GetPort() != p.GetPort() || source.GetMajor() != p.GetMajor() || source.GetImage() != p.GetImage() || source.GetPrimaryVolume() != "" && source.GetPrimaryVolume() != p.GetPrimaryVolume() || p.GetPrimaryVolumeCreated() != "" && source.GetPrimaryVolumeCreated() != p.GetPrimaryVolumeCreated() {
+		return "", errors.New("the primary's address, volume or database version changed. Review a new replica plan")
 	}
 	authorizing := false
 	defer func() {
@@ -520,7 +764,7 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 		err = errors.New(err.Error()) // This add failed. A new plan uses a new slot.
 		if authorizing {
 			if dropErr := h.dropReplicaSlot(cleanup, scope, p); dropErr != nil {
-				err = errors.Join(err, errors.New("the WAL slot could not be dropped immediately"), h.queueSlotCleanup(cleanup, scope, p))
+				err = errors.Join(err, errors.New("the primary’s replication settings could not be removed immediately"), h.queueSlotCleanup(cleanup, scope, p))
 				return
 			}
 		}
@@ -532,11 +776,19 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 		return "", err
 	}
 	authorizing = true
+	p = proto.CloneOf(p)
+	p.PrimaryContainer = source.GetContainer()
+	p.ReplicaAddress = standby.GetAddress()
 	if _, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, p, standby.GetAddress()); err != nil {
 		return "", err
 	}
 	if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_SEED, p, ""); err != nil {
 		return "", err
+	}
+	if database.ReplicaSQL(p.GetEngine()) {
+		if _, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_FINISH_SEED, p, standby.GetAddress()); err != nil {
+			return "", err
+		}
 	}
 	wait, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -546,11 +798,11 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 			return "", err
 		}
 		if got.GetState() == "streaming" {
-			return "PostgreSQL is streaming to the standby", nil
+			return pgreplica.Name(p.GetEngine()) + " is streaming to the standby", nil
 		}
 		select {
 		case <-wait.Done():
-			return "", errors.New("the standby did not start streaming. Check PostgreSQL and the private network, then review a new plan")
+			return "", errors.New("the standby did not start streaming. Check the database and the private network, then review a new plan")
 		case <-time.After(time.Second):
 		}
 	}
@@ -591,11 +843,15 @@ func (h *Handler) ReplicaReadings(ctx context.Context) ([]alerts.ReplicaReading,
 	out := make([]alerts.ReplicaReading, len(rows))
 	for i, state := range states {
 		row := rows[i]
+		var backlog int64
+		if row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY {
+			backlog = state.GetCurrentRetention()
+		}
 		out[i] = alerts.ReplicaReading{
 			DatabaseID: row.spec.GetDatabaseId(), ServerID: state.GetServerId(),
-			ReplicaID: row.row.ID, Database: row.spec.GetService(), State: state.GetState(), LagSeconds: state.LagSeconds,
+			ReplicaID: row.row.ID, Database: row.spec.GetService(), State: state.GetState(), LagSeconds: state.LagSeconds, LagBytes: state.LagBytes, BacklogBytes: backlog,
 			RetainedWAL: state.RetainedWalBytes, SafeWAL: state.SafeWalBytes, WalStatus: state.GetWalStatus(),
-			Primary: h.replicaServerName(ctx, row.spec.GetPrimaryServer()), Replica: state.GetServerName(), WalLimitMiB: row.spec.GetWalLimitMib(),
+			Primary: h.replicaServerName(ctx, row.spec.GetPrimaryServer()), Replica: state.GetServerName(), WalLimitMiB: replicaCurrentWAL(row.spec, state),
 		}
 	}
 	return out, nil
@@ -608,4 +864,17 @@ func (h *Handler) recordReplicaPlan(by revision.By, ref resource.Ref, summary st
 			Action: "database_replica.plan", Target: change, Subject: ref.Scope, Detail: summary,
 		}}
 	}
+}
+
+func replicaCurrentWAL(p *spec.PostgresReplica, state *v1.DatabaseReplica) uint32 {
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return 0
+	}
+	if state.CurrentRetention != nil {
+		if current := state.GetCurrentRetention(); current >= 0 && current <= int64(^uint32(0)) {
+			return uint32(current)
+		}
+		return 0
+	}
+	return p.GetWalLimitMib()
 }

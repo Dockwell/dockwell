@@ -752,6 +752,8 @@ type Way struct {
 	Existing                 *Candidate
 	Why                      string
 	Database, User, Password string
+	// KeyPrefix keeps a cache link within the app’s existing key and channel namespace.
+	KeyPrefix string
 	// Alias is the name a server it shares answers to on its link network, where the
 	// need's own is taken beside the app, as by the database that met it before.
 	Alias string
@@ -1944,7 +1946,7 @@ func needValues(n *catalogv1.Need, w Way) map[catalogv1.Part]string {
 	// its alone, its need's name.
 	prefix := ""
 	if keyValue(w.Engine) {
-		prefix = cmp.Or(user, strings.ReplaceAll(n.GetName(), "-", "_")) + ":"
+		prefix = cmp.Or(w.KeyPrefix, cmp.Or(user, strings.ReplaceAll(n.GetName(), "-", "_"))+":")
 	}
 	tls := ""
 	for _, s := range n.GetSets() {

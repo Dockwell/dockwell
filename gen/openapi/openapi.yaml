@@ -12587,8 +12587,11 @@ components:
                     type: string
                 major:
                     type: integer
-                    description: PostgreSQL major to use. Unset uses the primary's pinned image.
+                    description: Database major to use. Unset uses the primary's pinned image.
                     format: uint32
+                enableCachePersistence:
+                    type: boolean
+                    description: Review turning on append-only persistence on a cache primary.
             description: AddDatabaseReplicaRequest selects the server to seed with the primary's data.
         AddDatabaseReplicaResponse:
             type: object
@@ -18236,7 +18239,7 @@ components:
             properties:
                 postgresPrimaryAddress:
                     type: string
-                    description: A promoted PostgreSQL instance keeps the standby's address on its private bridge.
+                    description: A database primary can keep its address on the private bridge.
                 image:
                     type: string
                     description: The image to run, such as "ghcr.io/acme/web:1.4.2".
@@ -19640,6 +19643,9 @@ components:
                 placementId:
                     type: string
                     description: Identifies a placement across successive promotions between the same servers.
+                currentRetention:
+                    type: string
+                    description: The live source retention in MiB for PostgreSQL, seconds for SQL logs, or bytes for cache backlog.
             description: DatabaseReplica is a PostgreSQL standby and the latest reading from its agent.
         DatabaseUser:
             type: object
@@ -19711,6 +19717,12 @@ components:
                          checks the user signs in with the password, and keeps it, but never makes the
                          user or its database, changes its rights, or drops either. See
                          docs/adr/0084-what-an-app-needs-met-by-a-new-service-one-you-run-or-a-connection.md.
+                cacheReadOnly:
+                    type: boolean
+                    description: A cache link may read only through its own scoped ACL.
+                cacheReplicaSlot:
+                    type: string
+                    description: The standby container that holds the ACL until promotion.
             description: |-
                 DatabaseUser is a database inside a database server that a service of its
                  environment runs, with the user who owns it, who signs in with a secret of the
@@ -28384,6 +28396,10 @@ components:
                     description: Same-environment servers reachable over the mesh, without a standby yet.
                 meshEnabled:
                     type: boolean
+                cacheAppendonly:
+                    type: boolean
+                canDisablePrimaryReplication:
+                    type: boolean
             description: ListDatabaseReplicasResponse gives current standbys and eligible servers.
         ListDatabasesResponse:
             type: object
@@ -32723,7 +32739,33 @@ components:
                     format: uint32
                 staleConfirm:
                     type: boolean
-            description: PostgresReplica records one physical PostgreSQL standby's desired state.
+                engine:
+                    enum:
+                        - REPLICA_ENGINE_UNSPECIFIED
+                        - REPLICA_ENGINE_MYSQL
+                        - REPLICA_ENGINE_MARIADB
+                        - REPLICA_ENGINE_REDIS
+                        - REPLICA_ENGINE_VALKEY
+                    type: string
+                    format: enum
+                sourcePassword:
+                    type: string
+                replicaAddress:
+                    type: string
+                retention:
+                    type: string
+                primaryVolumeCreated:
+                    type: string
+                sourceServerId:
+                    type: integer
+                    format: uint32
+                configuresPrimary:
+                    type: boolean
+                binlogSizeLimit:
+                    type: string
+            description: |-
+                PostgresReplica records a database standby's desired state. The message name
+                 is retained for existing database.replica revisions.
         PostgresReplicaAccount:
             type: object
             properties:
@@ -33624,6 +33666,9 @@ components:
                     type: string
                 environment:
                     type: string
+                disablePrimaryReplication:
+                    type: boolean
+                    description: Review turning off primary GTID replication settings after the last replica is removed.
             description: RemoveDatabaseReplicaRequest selects a standby and its volume to remove.
         RemoveDatabaseReplicaResponse:
             type: object

@@ -437,6 +437,7 @@ message Draining {}
 // Hello introduces the agent at the start of a stream.
 message Hello {
   bool postgres_replicas = 550;
+  bool database_replica_engines = 590;
   // This agent can use an SFTP destination for sealed backup copies.
   bool sftp_backups = 520;
   // This agent can also test SFTP destinations from its own network.
@@ -3952,6 +3953,8 @@ message PostgresReplicaCall {
     OPERATION_PROMOTE = 9;
     OPERATION_STOP = 10;
     OPERATION_PRIMARY_STATUS = 11;
+    OPERATION_FINISH_SEED = 12;
+    OPERATION_REFRESH_ACL = 13;
   }
   Operation operation = 1;
   string scope = 2;
@@ -3979,4 +3982,11 @@ message PostgresReplicaResult {
   int64 replay_unix = 17;
   // The write gate reopened before a fence or promotion was recorded.
   bool drain_aborted = 18;
+  optional int64 current_retention = 19;
+  string primary_volume_created = 20;
+  uint32 source_server_id = 21;
+  bool replication_configured = 22;
+  int64 binlog_size_limit = 23;
+  optional bool cache_appendonly = 24;
+  optional bool cache_persistent = 25;
 }

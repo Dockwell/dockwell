@@ -5047,6 +5047,9 @@ msgstr "{0} · An admin chooses this"
 msgid "A new one for {name}"
 msgstr "A new one for {name}"
 
+msgid "Add a replica"
+msgstr "Add a replica"
+
 #. placeholder {0}: firstUser(server, readOf(firstReading(server)))
 msgid "Administrator <0>{0}</0> can read and change every database. Only one app link can use this administrator."
 msgstr "Administrator <0>{0}</0> can read and change every database. Only one app link can use this administrator."
@@ -5100,6 +5103,9 @@ msgstr "Its password is in"
 msgid "Its values come from the link, and follow the database"
 msgstr "Its values come from the link, and follow the database"
 
+msgid "Key prefix"
+msgstr "Key prefix"
+
 msgid "Native port"
 msgstr "Native port"
 
@@ -5109,6 +5115,9 @@ msgstr "Never its administrator"
 #. placeholder {0}: serversOf(service).length > 1 ? t`its servers` : (service.deployments[0]?.serverName ?? t`its server`)
 msgid "No database on {0}"
 msgstr "No database on {0}"
+
+msgid "No streaming replica"
+msgstr "No streaming replica"
 
 msgid "Not set"
 msgstr "Not set"
@@ -5140,6 +5149,9 @@ msgstr "Signs in"
 
 msgid "Signs in as"
 msgstr "Signs in as"
+
+msgid "This app needs a streaming replica for its read-only connection."
+msgstr "This app needs a streaming replica for its read-only connection."
 
 msgid "This connection is read-only"
 msgstr "This connection is read-only"
@@ -16611,8 +16623,11 @@ msgstr "{servers}, and sealed on {destination}"
 msgid "{servers}, unencrypted"
 msgstr "{servers}, unencrypted"
 
-msgid "Add a replica"
-msgstr "Add a replica"
+msgid "Adding a replica restarts the cache, which can lose recent writes."
+msgstr "Adding a replica restarts the cache, which can lose recent writes."
+
+msgid "Append-only persistence is off"
+msgstr "Append-only persistence is off"
 
 msgid "Broken"
 msgstr "Broken"
@@ -16623,12 +16638,15 @@ msgstr "Catching up"
 msgid "Check the server and private network. If streaming cannot resume, remove and add the replica again."
 msgstr "Check the server and private network. If streaming cannot resume, remove and add the replica again."
 
+msgid "Database replicas"
+msgstr "Database replicas"
+
 msgid "Fencing pending"
 msgstr "Fencing pending"
 
 #. placeholder {0}: row.receivedLsn
-msgid "Last WAL received: {0}"
-msgstr "Last WAL received: {0}"
+msgid "Last position received: {0}"
+msgstr "Last position received: {0}"
 
 #. placeholder {0}: formatDateTime(new Date(Number(row.replayUnix) * 1000), i18n.locale)
 msgid "Last replayed write: {0}"
@@ -16638,8 +16656,8 @@ msgstr "Last replayed write: {0}"
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 msgstr "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 
-msgid "PostgreSQL replicas"
-msgstr "PostgreSQL replicas"
+msgid "Open server to stop the old primary"
+msgstr "Open server to stop the old primary"
 
 msgid "Private network is off"
 msgstr "Private network is off"
@@ -16647,14 +16665,11 @@ msgstr "Private network is off"
 msgid "Promote replica"
 msgstr "Promote replica"
 
-msgid "Promotion becomes available once the standby can replay WAL."
-msgstr "Promotion becomes available once the standby can replay WAL."
+msgid "Promotion becomes available once the standby can apply changes."
+msgstr "Promotion becomes available once the standby can apply changes."
 
 msgid "Remove replica"
 msgstr "Remove replica"
-
-msgid "Replay lag"
-msgstr "Replay lag"
 
 msgid "Replica server"
 msgstr "Replica server"
@@ -16665,8 +16680,14 @@ msgstr "Replicas could not be read"
 msgid "Replicas follow the primary. Keep backups to recover earlier data."
 msgstr "Replicas follow the primary. Keep backups to recover earlier data."
 
+msgid "Replication lag"
+msgstr "Replication lag"
+
 msgid "Retired primary"
 msgstr "Retired primary"
+
+msgid "Server revoked before fencing"
+msgstr "Server revoked before fencing"
 
 msgid "Streaming"
 msgstr "Streaming"
@@ -16674,8 +16695,14 @@ msgstr "Streaming"
 msgid "The slot lost required WAL. Remove the replica and add it again."
 msgstr "The slot lost required WAL. Remove the replica and add it again."
 
-msgid "Turn on the private network on Servers so replicas can receive WAL."
-msgstr "Turn on the private network on Servers so replicas can receive WAL."
+msgid "Turn off primary replication settings"
+msgstr "Turn off primary replication settings"
+
+msgid "Turn on persistence"
+msgstr "Turn on persistence"
+
+msgid "Turn on the private network on Servers so replicas can receive changes."
+msgstr "Turn on the private network on Servers so replicas can receive changes."
 
 #. placeholder {0}: String(row.lagSeconds)
 #. placeholder {0}: entry.ttl

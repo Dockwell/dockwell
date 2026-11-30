@@ -441,6 +441,23 @@ func TestARedisUserChangedByHandIsntTheAgentsOwn(t *testing.T) {
 	}
 }
 
+func TestPromotedUnscopedCacheReaderPreventsKeepingAppsApart(t *testing.T) {
+	d, redis, client, cid := redisStand(t)
+	ctx := resource.WithValues(t.Context(), map[string]string{passwordUse: "fixture-password"})
+	reader := &resourcev1.DatabaseUser{Service: "cache", Password: "READER_PASSWORD", Shared: true, CacheReadOnly: true}
+	redis.users["reader"] = redisReadOnlyRules(redisHash("fixture-reader"), "", redisServer{Subcommands: true})
+	r := &ReplicaRuntime{Client: client, Users: d}
+	placement := &resourcev1.PostgresReplica{Port: 6379}
+	if err := r.recordReplicaACL(ctx, "env_1", cid, placement, "reader", reader); err != nil {
+		t.Fatal(err)
+	}
+	step := resource.Step{Ref: resource.Ref{Kind: UserKind, Scope: "env_1", Name: "shop"}, Action: resource.ActionCreate}
+	scoped := &resourcev1.DatabaseUser{Service: "cache", Password: "SHOP_PASSWORD", Shared: true, KeyPrefix: "shop:", KeepsApart: true}
+	if err := d.Apply(ctx, step, scoped); err == nil || !strings.Contains(err.Error(), "reader is there now") {
+		t.Fatalf("the promoted cache allowed a keeps-apart share beside its unscoped reader: %v", err)
+	}
+}
+
 // A Redis that isn't listening yet, as one loading its modules just after it starts,
 // is waited for: redis-cli says it can't connect, whatever it exits with, or says
 // nothing at all. One that never listens fails as not taking connections, and one

@@ -99,7 +99,15 @@ func (c *Client) CreateVolume(ctx context.Context, v *VolumeCreate) (*Volume, er
 // RemoveVolume removes a volume and its data. One a container uses is
 // refused, which IsConflict reports.
 func (c *Client) RemoveVolume(ctx context.Context, name string) error {
-	return c.do(ctx, http.MethodDelete, "/volumes/"+esc(name), url.Values{"force": {"false"}}, nil, nil)
+	var finish func(bool) error
+	if c.GuardVolumeRemoval != nil {
+		finish = c.GuardVolumeRemoval(name)
+	}
+	err := c.do(ctx, http.MethodDelete, "/volumes/"+esc(name), url.Values{"force": {"false"}}, nil, nil)
+	if finish != nil {
+		return errors.Join(err, finish(err == nil || IsNotFound(err)))
+	}
+	return err
 }
 
 // InventoryVolumes reads volume metadata within the inventory byte budget.

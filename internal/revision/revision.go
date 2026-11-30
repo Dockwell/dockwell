@@ -2771,6 +2771,9 @@ func (e *Engine) check(ctx context.Context, tx *store.Tx, items []item) error {
 	if err := e.checkExternalAccess(ctx, tx, items); err != nil {
 		return err
 	}
+	if err := e.checkCacheReadLinks(ctx, tx, items); err != nil {
+		return err
+	}
 	if err := e.checkReferences(ctx, tx, items); err != nil {
 		return err
 	}
@@ -5331,8 +5334,15 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	queue := accessBetween(e, plan, builds, deletes, func(q queued) (string, resource.Kind) { return q.server, q.step.Ref.Kind })
 	slices.SortStableFunc(queue, func(a, b queued) int {
 		replicaCleanup := func(q queued) int {
-			if q.step.Action == resource.ActionDelete && q.step.Ref.Kind == pgreplica.Kind {
-				return 0
+			if q.step.Ref.Kind == pgreplica.Kind {
+				if q.step.Action == resource.ActionDelete {
+					return 0
+				}
+				if it := byRef[q.step.Ref]; it != nil {
+					if p, ok := it.spec.(*resourcev1.PostgresReplica); ok && p.GetConfiguresPrimary() && !p.GetPromoted() {
+						return 2
+					}
+				}
 			}
 			return 1
 		}

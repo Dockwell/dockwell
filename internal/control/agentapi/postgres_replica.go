@@ -8,15 +8,19 @@ import (
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // PostgresReplicas reports whether the agent manages PostgreSQL replication.
 func (s *Session) PostgresReplicas() bool { return s.postgresReplicas }
 
+// DatabaseReplicaEngines reports support for replicas beyond PostgreSQL.
+func (s *Session) DatabaseReplicaEngines() bool { return s.databaseReplicaEngines }
+
 // PostgresReplica runs a typed replication operation on the authenticated server.
 func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
-	if !s.PostgresReplicas() {
+	if !s.PostgresReplicas() || ask.GetReplica().GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !s.DatabaseReplicaEngines() {
 		return nil, ErrOlderAgent
 	}
 	timeout := 30 * time.Second

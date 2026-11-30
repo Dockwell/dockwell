@@ -352,6 +352,8 @@ const (
 	PostgresReplicaCall_OPERATION_PROMOTE         PostgresReplicaCall_Operation = 9
 	PostgresReplicaCall_OPERATION_STOP            PostgresReplicaCall_Operation = 10
 	PostgresReplicaCall_OPERATION_PRIMARY_STATUS  PostgresReplicaCall_Operation = 11
+	PostgresReplicaCall_OPERATION_FINISH_SEED     PostgresReplicaCall_Operation = 12
+	PostgresReplicaCall_OPERATION_REFRESH_ACL     PostgresReplicaCall_Operation = 13
 )
 
 // Enum value maps for PostgresReplicaCall_Operation.
@@ -369,6 +371,8 @@ var (
 		9:  "OPERATION_PROMOTE",
 		10: "OPERATION_STOP",
 		11: "OPERATION_PRIMARY_STATUS",
+		12: "OPERATION_FINISH_SEED",
+		13: "OPERATION_REFRESH_ACL",
 	}
 	PostgresReplicaCall_Operation_value = map[string]int32{
 		"OPERATION_UNSPECIFIED":     0,
@@ -383,6 +387,8 @@ var (
 		"OPERATION_PROMOTE":         9,
 		"OPERATION_STOP":            10,
 		"OPERATION_PRIMARY_STATUS":  11,
+		"OPERATION_FINISH_SEED":     12,
+		"OPERATION_REFRESH_ACL":     13,
 	}
 )
 
@@ -2178,8 +2184,9 @@ func (*Draining) Descriptor() ([]byte, []int) {
 
 // Hello introduces the agent at the start of a stream.
 type Hello struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	PostgresReplicas bool                   `protobuf:"varint,550,opt,name=postgres_replicas,json=postgresReplicas,proto3" json:"postgres_replicas,omitempty"`
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	PostgresReplicas       bool                   `protobuf:"varint,550,opt,name=postgres_replicas,json=postgresReplicas,proto3" json:"postgres_replicas,omitempty"`
+	DatabaseReplicaEngines bool                   `protobuf:"varint,590,opt,name=database_replica_engines,json=databaseReplicaEngines,proto3" json:"database_replica_engines,omitempty"`
 	// This agent can use an SFTP destination for sealed backup copies.
 	SftpBackups bool `protobuf:"varint,520,opt,name=sftp_backups,json=sftpBackups,proto3" json:"sftp_backups,omitempty"`
 	// This agent can also test SFTP destinations from its own network.
@@ -2479,6 +2486,13 @@ func (*Hello) Descriptor() ([]byte, []int) {
 func (x *Hello) GetPostgresReplicas() bool {
 	if x != nil {
 		return x.PostgresReplicas
+	}
+	return false
+}
+
+func (x *Hello) GetDatabaseReplicaEngines() bool {
+	if x != nil {
+		return x.DatabaseReplicaEngines
 	}
 	return false
 }
@@ -24218,9 +24232,16 @@ type PostgresReplicaResult struct {
 	ReceivedLsn      string                 `protobuf:"bytes,16,opt,name=received_lsn,json=receivedLsn,proto3" json:"received_lsn,omitempty"`
 	ReplayUnix       int64                  `protobuf:"varint,17,opt,name=replay_unix,json=replayUnix,proto3" json:"replay_unix,omitempty"`
 	// The write gate reopened before a fence or promotion was recorded.
-	DrainAborted  bool `protobuf:"varint,18,opt,name=drain_aborted,json=drainAborted,proto3" json:"drain_aborted,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DrainAborted          bool   `protobuf:"varint,18,opt,name=drain_aborted,json=drainAborted,proto3" json:"drain_aborted,omitempty"`
+	CurrentRetention      *int64 `protobuf:"varint,19,opt,name=current_retention,json=currentRetention,proto3,oneof" json:"current_retention,omitempty"`
+	PrimaryVolumeCreated  string `protobuf:"bytes,20,opt,name=primary_volume_created,json=primaryVolumeCreated,proto3" json:"primary_volume_created,omitempty"`
+	SourceServerId        uint32 `protobuf:"varint,21,opt,name=source_server_id,json=sourceServerId,proto3" json:"source_server_id,omitempty"`
+	ReplicationConfigured bool   `protobuf:"varint,22,opt,name=replication_configured,json=replicationConfigured,proto3" json:"replication_configured,omitempty"`
+	BinlogSizeLimit       int64  `protobuf:"varint,23,opt,name=binlog_size_limit,json=binlogSizeLimit,proto3" json:"binlog_size_limit,omitempty"`
+	CacheAppendonly       *bool  `protobuf:"varint,24,opt,name=cache_appendonly,json=cacheAppendonly,proto3,oneof" json:"cache_appendonly,omitempty"`
+	CachePersistent       *bool  `protobuf:"varint,25,opt,name=cache_persistent,json=cachePersistent,proto3,oneof" json:"cache_persistent,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *PostgresReplicaResult) Reset() {
@@ -24379,6 +24400,55 @@ func (x *PostgresReplicaResult) GetDrainAborted() bool {
 	return false
 }
 
+func (x *PostgresReplicaResult) GetCurrentRetention() int64 {
+	if x != nil && x.CurrentRetention != nil {
+		return *x.CurrentRetention
+	}
+	return 0
+}
+
+func (x *PostgresReplicaResult) GetPrimaryVolumeCreated() string {
+	if x != nil {
+		return x.PrimaryVolumeCreated
+	}
+	return ""
+}
+
+func (x *PostgresReplicaResult) GetSourceServerId() uint32 {
+	if x != nil {
+		return x.SourceServerId
+	}
+	return 0
+}
+
+func (x *PostgresReplicaResult) GetReplicationConfigured() bool {
+	if x != nil {
+		return x.ReplicationConfigured
+	}
+	return false
+}
+
+func (x *PostgresReplicaResult) GetBinlogSizeLimit() int64 {
+	if x != nil {
+		return x.BinlogSizeLimit
+	}
+	return 0
+}
+
+func (x *PostgresReplicaResult) GetCacheAppendonly() bool {
+	if x != nil && x.CacheAppendonly != nil {
+		return *x.CacheAppendonly
+	}
+	return false
+}
+
+func (x *PostgresReplicaResult) GetCachePersistent() bool {
+	if x != nil && x.CachePersistent != nil {
+		return *x.CachePersistent
+	}
+	return false
+}
+
 var File_dockwell_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
@@ -24517,9 +24587,10 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\xdb\x18\n" +
+	"\bDraining\"\x96\x19\n" +
 	"\x05Hello\x12,\n" +
-	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x12\"\n" +
+	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
+	"\x18database_replica_engines\x18\xce\x04 \x01(\bR\x16databaseReplicaEngines\x12\"\n" +
 	"\fsftp_backups\x18\x88\x04 \x01(\bR\vsftpBackups\x127\n" +
 	"\x17tests_sftp_destinations\x18\x89\x04 \x01(\bR\x15testsSftpDestinations\x12/\n" +
 	"\x13backup_seal_version\x18\x8a\x04 \x01(\rR\x11backupSealVersion\x12+\n" +
@@ -26081,12 +26152,12 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlocal_scope\x18\x02 \x01(\tR\n" +
 	"localScope\x12#\n" +
 	"\rremote_subnet\x18\x03 \x01(\tR\fremoteSubnet\x12!\n" +
-	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\x9c\x04\n" +
+	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\xd2\x04\n" +
 	"\x13PostgresReplicaCall\x12N\n" +
 	"\toperation\x18\x01 \x01(\x0e20.dockwell.agent.v1.PostgresReplicaCall.OperationR\toperation\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12E\n" +
 	"\areplica\x18\x03 \x01(\v2+.dockwell.resource.v1alpha1.PostgresReplicaR\areplica\x12'\n" +
-	"\x0freplica_address\x18\x04 \x01(\tR\x0ereplicaAddress\"\xae\x02\n" +
+	"\x0freplica_address\x18\x04 \x01(\tR\x0ereplicaAddress\"\xe4\x02\n" +
 	"\tOperation\x12\x19\n" +
 	"\x15OPERATION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19OPERATION_INSPECT_PRIMARY\x10\x01\x12\x15\n" +
@@ -26100,7 +26171,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x11OPERATION_PROMOTE\x10\t\x12\x12\n" +
 	"\x0eOPERATION_STOP\x10\n" +
 	"\x12\x1c\n" +
-	"\x18OPERATION_PRIMARY_STATUS\x10\v\"\x9d\x05\n" +
+	"\x18OPERATION_PRIMARY_STATUS\x10\v\x12\x19\n" +
+	"\x15OPERATION_FINISH_SEED\x10\f\x12\x19\n" +
+	"\x15OPERATION_REFRESH_ACL\x10\r\"\xb2\b\n" +
 	"\x15PostgresReplicaResult\x12%\n" +
 	"\x0eprimary_volume\x18\n" +
 	" \x01(\tR\rprimaryVolume\x12\x1f\n" +
@@ -26124,12 +26197,22 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\freceived_lsn\x18\x10 \x01(\tR\vreceivedLsn\x12\x1f\n" +
 	"\vreplay_unix\x18\x11 \x01(\x03R\n" +
 	"replayUnix\x12#\n" +
-	"\rdrain_aborted\x18\x12 \x01(\bR\fdrainAbortedB\f\n" +
+	"\rdrain_aborted\x18\x12 \x01(\bR\fdrainAborted\x120\n" +
+	"\x11current_retention\x18\x13 \x01(\x03H\x04R\x10currentRetention\x88\x01\x01\x124\n" +
+	"\x16primary_volume_created\x18\x14 \x01(\tR\x14primaryVolumeCreated\x12(\n" +
+	"\x10source_server_id\x18\x15 \x01(\rR\x0esourceServerId\x125\n" +
+	"\x16replication_configured\x18\x16 \x01(\bR\x15replicationConfigured\x12*\n" +
+	"\x11binlog_size_limit\x18\x17 \x01(\x03R\x0fbinlogSizeLimit\x12.\n" +
+	"\x10cache_appendonly\x18\x18 \x01(\bH\x05R\x0fcacheAppendonly\x88\x01\x01\x12.\n" +
+	"\x10cache_persistent\x18\x19 \x01(\bH\x06R\x0fcachePersistent\x88\x01\x01B\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +
 	"\x13_retained_wal_bytesB\x11\n" +
-	"\x0f_safe_wal_bytes*\x8f\x01\n" +
+	"\x0f_safe_wal_bytesB\x14\n" +
+	"\x12_current_retentionB\x13\n" +
+	"\x11_cache_appendonlyB\x13\n" +
+	"\x11_cache_persistent*\x8f\x01\n" +
 	"\vLocalAction\x12\x1c\n" +
 	"\x18LOCAL_ACTION_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11LOCAL_ACTION_MADE\x10\x01\x12\x18\n" +

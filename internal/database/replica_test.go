@@ -15,6 +15,19 @@ import (
 
 const replicaFixtureImage = "postgres:17.11@sha256:748a18a54d3842d43bc156f0840d78029b8d349e0feca98c12b9c4ce3404a6b3"
 
+func TestMySQLReplicaNeedsAutoPurgeSupport(t *testing.T) {
+	for _, version := range []string{"8.0.28", "8.0.28-log"} {
+		if err := checkMySQLReplicaVersion(version); err == nil || !strings.Contains(err.Error(), "Upgrade to MySQL 8.0.29 or later") {
+			t.Fatalf("MySQL %s was not refused with the minimum version: %v", version, err)
+		}
+	}
+	for _, version := range []string{"8.0.29", "8.4.11-log"} {
+		if err := checkMySQLReplicaVersion(version); err != nil {
+			t.Fatalf("MySQL %s supports automatic binary log purge: %v", version, err)
+		}
+	}
+}
+
 func TestPostgresReplicaPrepareCreatesAndReusesItsPlacement(t *testing.T) {
 	const image = replicaFixtureImage
 	const bridge = "replica-fixture"
@@ -108,6 +121,16 @@ func TestPostgresReplicaFencesReturningPrimaryByVolume(t *testing.T) {
 	if _, err := client.CreateContainer(ctx, docker.ContainerName(project, "renamed-db"), req); !errors.Is(err, errPrimaryFenced) {
 		t.Fatalf("a new service can mount the fenced volume: %v", err)
 	}
+	if err := client.RemoveVolume(ctx, volume); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CreateVolume(ctx, &docker.VolumeCreate{Name: volume, Driver: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CreateContainer(ctx, docker.ContainerName(project, "renamed-db"), req); err != nil {
+		t.Fatalf("an intentionally replaced volume kept the retired volume fence: %v", err)
+	}
+
 	req.Labels[docker.LabelService] = "db"
 	req.HostConfig.Mounts[0].Source = docker.ScopedName(project, "new-pgdata")
 	if err := restarted.clearPriorFences(&spec.PostgresReplica{DatabaseId: retired.GetDatabaseId(), PrimaryVolume: req.HostConfig.Mounts[0].Source}); err != nil {

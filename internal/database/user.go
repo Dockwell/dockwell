@@ -33,6 +33,7 @@ import (
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/lazyre"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 )
 
@@ -144,6 +145,14 @@ func (*UserDriver) Validate(spec proto.Message) error {
 	if p := u.GetKeyPrefix(); p != "" && !KeyPrefix(p) {
 		return fmt.Errorf("%q isn't a key prefix Dockwell keeps a user to: use up to 64 letters, digits, _, -, . and :, such as %q", p, "shop:")
 	}
+	if u.GetCacheReadOnly() {
+		if !u.GetShared() || u.GetTakenOn() || u.GetCopyFrom() != nil ||
+			u.GetCacheReplicaSlot() != "" && !pgreplica.ValidSlot(u.GetCacheReplicaSlot()) {
+			return errors.New("a read-only cache link needs a managed cache placement")
+		}
+	} else if u.GetCacheReplicaSlot() != "" {
+		return errors.New("a cache replica only accepts read-only link users")
+	}
 	if err := variable.CheckName("secret", u.GetPassword()); err != nil {
 		return fmt.Errorf("a database user needs the secret its password is in: %w", err)
 	}
@@ -215,6 +224,10 @@ func (*UserDriver) Plan(actual, desired proto.Message, changes []resource.Change
 	case desired == nil:
 		return resource.Decision{Action: resource.ActionDelete, Destroys: true}, nil
 	}
+	was, next := actual.(*resourcev1.DatabaseUser), desired.(*resourcev1.DatabaseUser)
+	if was.GetCacheReadOnly() != next.GetCacheReadOnly() || was.GetCacheReadOnly() && was.GetKeyPrefix() != next.GetKeyPrefix() {
+		return resource.Decision{}, errors.New("a read-only cache user's access cannot change. Review a new cache link")
+	}
 	for _, c := range changes {
 		if c.Path == "service" || c.Path == "database_name" {
 			return resource.Decision{}, errors.New("a database user's service and database can't change. Make another user, then delete this one")
@@ -248,7 +261,7 @@ func (d *UserDriver) Judge(ctx context.Context, ref resource.Ref, actual, desire
 			dec.Leaves = Owned(ref.Name, &resourcev1.DatabaseUser{DatabaseName: g.Database})
 		case ok && !deletedHere(ctx, ref.Scope, g.Service):
 			db := Owned(ref.Name, &resourcev1.DatabaseUser{DatabaseName: g.Database})
-			if c, e, serr := d.server(ctx, ref, g.Service); serr == nil && e.SQL() {
+			if c, e, serr := d.server(ctx, ref, g.Service, g.CacheReplicaSlot); serr == nil && e.SQL() {
 				if users, uerr := activeDatabaseUsers(ctx, d.Client, c, e, db); uerr == nil && len(users) > 0 {
 					return resource.Decision{}, fmt.Errorf("%s on %s still has active connections from %s, so it can't be deleted while apps are connected. Stop or disconnect them first", db, g.Service, strings.Join(users, ", "))
 				}
@@ -266,7 +279,7 @@ func (d *UserDriver) Judge(ctx context.Context, ref resource.Ref, actual, desire
 	if _, ok, err := d.recorded(ref); err != nil || ok {
 		return dec, err
 	}
-	c, e, err := d.server(ctx, ref, u.GetService())
+	c, e, err := d.server(ctx, ref, u.GetService(), u.GetCacheReplicaSlot())
 	var gone noContainer
 	switch {
 	case errors.As(err, &gone) && madeHere(ctx, ref.Scope, u.GetService()):
@@ -322,9 +335,23 @@ func (d *UserDriver) Judge(ctx context.Context, ref resource.Ref, actual, desire
 }
 
 // server finds the running container of a database server, and its engine.
-func (d *UserDriver) server(ctx context.Context, ref resource.Ref, service string) (*docker.Container, *Engine, error) {
+func (d *UserDriver) server(ctx context.Context, ref resource.Ref, service, slot string) (*docker.Container, *Engine, error) {
 	if d.Client == nil {
 		return nil, nil, errors.New("this agent can't reach Docker")
+	}
+	if slot != "" {
+		c, err := d.Client.InspectContainer(ctx, slot)
+		if docker.IsNotFound(err) {
+			return nil, nil, noContainer(service)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		e := Recognise(c.Config.Image)
+		if !c.State.Running || e == nil || !e.KeyValue() || !strings.HasPrefix(c.Config.Labels[replicaLabel], ref.Scope+"/") {
+			return nil, nil, errors.New("the read-only link needs its running cache replica. Start the replica and review the link")
+		}
+		return c, e, nil
 	}
 	c, err := d.Client.ContainerOf(ctx, docker.Project(ref.Scope), service, 1)
 	switch {
@@ -538,8 +565,10 @@ func (d *UserDriver) there(ctx context.Context, c *docker.Container, e *Engine, 
 
 // given is what a user was given, which the agent keeps beside its other state.
 type given struct {
-	Service  string `json:"service"`
-	Database string `json:"database"`
+	CacheReadOnly    bool   `json:"cache_read_only,omitempty"`
+	CacheReplicaSlot string `json:"cache_replica_slot,omitempty"`
+	Service          string `json:"service"`
+	Database         string `json:"database"`
 	// Uses names the secret the password is in, never the password.
 	Uses     string `json:"uses"`
 	Revision int64  `json:"revision"`
@@ -621,6 +650,7 @@ func (d *UserDriver) notOurs(users map[string]string, ref resource.Ref, service 
 	}
 	// One of the agent's own that the server has otherwise than the agent left it,
 	// changed or made anew by hand, is no longer its own.
+	// A read-only link carried over at promotion still needs a prefix to count.
 	ours := map[string]bool{}
 	for key := range all {
 		if g := all[key]; g.Env == ref.Scope && g.Service == service && g.KeyPrefix != "" && g.Redis != "" && (g.Line == "" || users[g.User] == g.Line) {
@@ -716,14 +746,14 @@ func (d *UserDriver) Observe(ctx context.Context, ref resource.Ref) (proto.Messa
 	if err != nil || !ok || g.Copying {
 		return nil, err
 	}
-	out := &resourcev1.DatabaseUser{Service: g.Service, DatabaseName: g.Database, Password: g.Uses, Shared: g.Shared, KeyPrefix: g.KeyPrefix, KeepsApart: g.KeepsApart, EndsApart: g.EndsApart, TakenOn: g.TakenOn}
+	out := &resourcev1.DatabaseUser{Service: g.Service, DatabaseName: g.Database, Password: g.Uses, Shared: g.Shared, KeyPrefix: g.KeyPrefix, KeepsApart: g.KeepsApart, EndsApart: g.EndsApart, TakenOn: g.TakenOn, CacheReadOnly: g.CacheReadOnly, CacheReplicaSlot: g.CacheReplicaSlot}
 	if c := g.CopiedFrom; len(c) == 3 {
 		out.CopyFrom = &resourcev1.DatabaseCopy{Environment: c[0], Service: c[1], Database: c[2]}
 	}
 	if g.Revision > 0 {
 		out.Revisions = map[string]int64{passwordUse: g.Revision}
 	}
-	c, e, err := d.server(ctx, ref, g.Service)
+	c, e, err := d.server(ctx, ref, g.Service, g.CacheReplicaSlot)
 	if err != nil {
 		// What can't be read is as it was given: a server that's stopped hasn't lost it.
 		return out, nil //nolint:nilerr // a stopped server reads as it was left
@@ -795,7 +825,7 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 	var e *Engine
 	err := d.whileStarting(ctx, func() error {
 		var err error
-		c, e, err = d.server(ctx, ref, u.GetService())
+		c, e, err = d.server(ctx, ref, u.GetService(), u.GetCacheReplicaSlot())
 		return err
 	})
 	if err != nil {
@@ -818,6 +848,9 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 	if u.GetTakenOn() {
 		return d.takeOn(ctx, ref, u, db, password, c, e)
 	}
+	if u.GetCacheReadOnly() && !e.KeyValue() {
+		return errors.New("a read-only cache link requires Redis or Valkey")
+	}
 	if e.KeyValue() {
 		// An ACL user, kept with its rules, so the agent puts it back after a restart.
 		// A user of its own keeps no one out where any user asks no password, made now
@@ -832,7 +865,7 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 		}); err != nil {
 			return err
 		}
-		if u.GetKeepsApart() {
+		if u.GetKeepsApart() && u.GetCacheReplicaSlot() == "" {
 			if strangers, err := d.notOurs(users, ref, u.GetService()); err != nil {
 				return err
 			} else if len(strangers) > 0 {
@@ -854,6 +887,10 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 		g := &given{
 			Service: u.GetService(), Uses: u.GetPassword(), Revision: u.GetRevisions()[passwordUse], Shared: u.GetShared(), KeyPrefix: u.GetKeyPrefix(),
 			Env: ref.Scope, User: ref.Name, Hash: hash, MadeFor: srv, Redis: redisRules(hash, u.GetShared(), u.GetKeyPrefix(), srv), KeepsApart: u.GetKeepsApart(), EndsApart: u.GetEndsApart(),
+		}
+		if u.GetCacheReadOnly() {
+			g.CacheReadOnly, g.CacheReplicaSlot = true, u.GetCacheReplicaSlot()
+			g.Redis = redisReadOnlyRules(hash, u.GetKeyPrefix(), srv)
 		}
 		d.redisMu.Lock()
 		defer d.redisMu.Unlock()
@@ -1216,7 +1253,7 @@ func (d *UserDriver) drop(ctx context.Context, ref resource.Ref) error {
 	if err := checkNames(ref.Name, db); err != nil {
 		return err
 	}
-	c, e, err := d.server(ctx, ref, g.Service)
+	c, e, err := d.server(ctx, ref, g.Service, g.CacheReplicaSlot)
 	var gone noContainer
 	switch {
 	case errors.As(err, &gone):
@@ -1267,7 +1304,7 @@ func (d *UserDriver) run(ctx context.Context, c *docker.Container, e *Engine, sq
 // Verify checks the database server has the user, and that it owns its database.
 func (d *UserDriver) Verify(ctx context.Context, ref resource.Ref, desired proto.Message) error {
 	u := desired.(*resourcev1.DatabaseUser)
-	c, e, err := d.server(ctx, ref, u.GetService())
+	c, e, err := d.server(ctx, ref, u.GetService(), u.GetCacheReplicaSlot())
 	if err != nil {
 		return err
 	}

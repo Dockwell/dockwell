@@ -871,6 +871,8 @@ message DatabaseReplica {
   string wal_status = 15;
   // Identifies a placement across successive promotions between the same servers.
   string placement_id = 16;
+  // The live source retention in MiB for PostgreSQL, seconds for SQL logs, or bytes for cache backlog.
+  optional int64 current_retention = 17;
 }
 
 // AddDatabaseReplicaRequest selects the server to seed with the primary's data.
@@ -879,8 +881,10 @@ message AddDatabaseReplicaRequest {
   string server = 2;
   string project = 3;
   string environment = 4;
-  // PostgreSQL major to use. Unset uses the primary's pinned image.
+  // Database major to use. Unset uses the primary's pinned image.
   uint32 major = 5;
+  // Review turning on append-only persistence on a cache primary.
+  bool enable_cache_persistence = 6;
 }
 // AddDatabaseReplicaResponse returns the reviewed standby creation plan.
 message AddDatabaseReplicaResponse {
@@ -898,6 +902,8 @@ message ListDatabaseReplicasResponse {
   // Same-environment servers reachable over the mesh, without a standby yet.
   repeated DatabaseReplica candidates = 2;
   bool mesh_enabled = 3;
+  optional bool cache_appendonly = 4;
+  bool can_disable_primary_replication = 5;
 }
 // PromoteDatabaseReplicaRequest selects a standby to make writable.
 message PromoteDatabaseReplicaRequest {
@@ -916,6 +922,8 @@ message RemoveDatabaseReplicaRequest {
   string server = 2;
   string project = 3;
   string environment = 4;
+  // Review turning off primary GTID replication settings after the last replica is removed.
+  bool disable_primary_replication = 5;
 }
 // RemoveDatabaseReplicaResponse returns the destructive removal plan.
 message RemoveDatabaseReplicaResponse {

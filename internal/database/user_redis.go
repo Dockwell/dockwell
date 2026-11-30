@@ -3,6 +3,7 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // An app's own user on Redis 6.2 and later, or Valkey: an ACL user, signed in with a
@@ -92,6 +94,20 @@ func redisRules(hash string, shared bool, prefix string, srv redisServer) string
 	}
 	if srv.Timeseries {
 		// Each reads series by their labels, past any key pattern.
+		rules += " -ts.queryindex -ts.mget -ts.mrange -ts.mrevrange"
+	}
+	return rules
+}
+
+// redisReadOnlyRules uses the app's key and channel prefix on a scoped cache.
+func redisReadOnlyRules(hash, prefix string, srv redisServer) string {
+	rules := "reset on #" + hash + " ~" + prefix + "* resetchannels &" + prefix +
+		"* +@read +@connection -@admin -@dangerous -scan -randomkey -dbsize -client|tracking" +
+		" -config -replicaof -slaveof -flushall -flushdb -script -module -debug -function -@scripting"
+	if srv.Search {
+		rules += " -@search"
+	}
+	if srv.Timeseries {
 		rules += " -ts.queryindex -ts.mget -ts.mrange -ts.mrevrange"
 	}
 	return rules
@@ -182,7 +198,15 @@ func (d *UserDriver) redisAsk(ctx context.Context, c *docker.Container, e *Engin
 	if pw := FlagValue(c.Config.Cmd, "--requirepass"); pw != "" {
 		commands, authed = "AUTH "+redisQuoted(pw)+"\n"+commands, true
 	}
-	said, err := Reader{Client: d.Client}.ask(ctx, c.ID, e, withPort("DW_PORT", PortOf(e, c.Config.Cmd), redisCommands), commands)
+	port := PortOf(e, c.Config.Cmd)
+	cmd := withPort("DW_PORT", port, redisCommands)
+	if c.Config.Labels[replicaLabel] != "" {
+		cmd = []string{"sh", "-ceu", `export REDISCLI_AUTH="$(cat /data/.dockwell-replica/root)"
+tool=redis-cli
+command -v valkey-cli >/dev/null 2>&1 && tool=valkey-cli
+exec "$tool" --raw -p "$1"`, "cache-replica-user", strconv.FormatUint(uint64(cmp.Or(port, e.Port)), 10)}
+	}
+	said, err := Reader{Client: d.Client}.ask(ctx, c.ID, e, cmd, commands)
 	if err != nil {
 		return nil, err
 	}
@@ -298,14 +322,15 @@ func (d *UserDriver) putRedisUsersBack(ctx context.Context, started map[string]t
 		if g.Redis == "" || g.Env == "" {
 			continue
 		}
-		c, err := d.Client.ContainerOf(ctx, docker.Project(g.Env), g.Service, 1)
+		ref := resource.Ref{Kind: UserKind, Scope: g.Env, Name: g.User}
+		c, engine, err := d.server(ctx, ref, g.Service, g.CacheReplicaSlot)
 		if err != nil || !c.State.Running {
 			continue
 		}
 		seen[c.ID] = true
 		s, ok := servers[c.ID]
 		if !ok {
-			s = &server{c: c, e: Recognise(c.Config.Image)}
+			s = &server{c: c, e: engine}
 			if s.e != nil {
 				s.srv, s.lines, s.err = d.redisInfo(ctx, c, s.e, false)
 			}
@@ -357,7 +382,11 @@ func (d *UserDriver) putRedisUserBack(ctx context.Context, c *docker.Container, 
 		return err
 	}
 	if g.Hash != "" {
-		g.Redis = redisRules(g.Hash, g.Shared, g.KeyPrefix, srv)
+		if g.CacheReadOnly {
+			g.Redis = redisReadOnlyRules(g.Hash, g.KeyPrefix, srv)
+		} else {
+			g.Redis = redisRules(g.Hash, g.Shared, g.KeyPrefix, srv)
+		}
 	}
 	if err := d.redisSet(ctx, c, e, g.User, g.Redis); err != nil {
 		return err

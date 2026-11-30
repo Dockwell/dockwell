@@ -1300,6 +1300,63 @@ func (ContainerLoggingMode) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{20}
 }
 
+// ReplicaEngine identifies the database implementation. Zero is PostgreSQL for
+// compatibility with replica revisions created before other engines were supported.
+type ReplicaEngine int32
+
+const (
+	ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED ReplicaEngine = 0
+	ReplicaEngine_REPLICA_ENGINE_MYSQL       ReplicaEngine = 1
+	ReplicaEngine_REPLICA_ENGINE_MARIADB     ReplicaEngine = 2
+	ReplicaEngine_REPLICA_ENGINE_REDIS       ReplicaEngine = 3
+	ReplicaEngine_REPLICA_ENGINE_VALKEY      ReplicaEngine = 4
+)
+
+// Enum value maps for ReplicaEngine.
+var (
+	ReplicaEngine_name = map[int32]string{
+		0: "REPLICA_ENGINE_UNSPECIFIED",
+		1: "REPLICA_ENGINE_MYSQL",
+		2: "REPLICA_ENGINE_MARIADB",
+		3: "REPLICA_ENGINE_REDIS",
+		4: "REPLICA_ENGINE_VALKEY",
+	}
+	ReplicaEngine_value = map[string]int32{
+		"REPLICA_ENGINE_UNSPECIFIED": 0,
+		"REPLICA_ENGINE_MYSQL":       1,
+		"REPLICA_ENGINE_MARIADB":     2,
+		"REPLICA_ENGINE_REDIS":       3,
+		"REPLICA_ENGINE_VALKEY":      4,
+	}
+)
+
+func (x ReplicaEngine) Enum() *ReplicaEngine {
+	p := new(ReplicaEngine)
+	*p = x
+	return p
+}
+
+func (x ReplicaEngine) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReplicaEngine) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21].Descriptor()
+}
+
+func (ReplicaEngine) Type() protoreflect.EnumType {
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21]
+}
+
+func (x ReplicaEngine) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReplicaEngine.Descriptor instead.
+func (ReplicaEngine) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{21}
+}
+
 // Which updates it takes.
 type AutoUpdate_Level int32
 
@@ -1341,11 +1398,11 @@ func (x AutoUpdate_Level) String() string {
 }
 
 func (AutoUpdate_Level) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22].Descriptor()
 }
 
 func (AutoUpdate_Level) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22]
 }
 
 func (x AutoUpdate_Level) Number() protoreflect.EnumNumber {
@@ -1397,11 +1454,11 @@ func (x ImageBuild_Builder) String() string {
 }
 
 func (ImageBuild_Builder) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23].Descriptor()
 }
 
 func (ImageBuild_Builder) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23]
 }
 
 func (x ImageBuild_Builder) Number() protoreflect.EnumNumber {
@@ -1453,11 +1510,11 @@ func (x BackupPolicy_Every) String() string {
 }
 
 func (BackupPolicy_Every) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24].Descriptor()
 }
 
 func (BackupPolicy_Every) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24]
 }
 
 func (x BackupPolicy_Every) Number() protoreflect.EnumNumber {
@@ -1511,11 +1568,11 @@ func (x BackupPolicy_Drill) String() string {
 }
 
 func (BackupPolicy_Drill) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25].Descriptor()
 }
 
 func (BackupPolicy_Drill) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25]
 }
 
 func (x BackupPolicy_Drill) Number() protoreflect.EnumNumber {
@@ -1629,11 +1686,11 @@ func (x AlertRule_Condition) String() string {
 }
 
 func (AlertRule_Condition) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26].Descriptor()
 }
 
 func (AlertRule_Condition) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26]
 }
 
 func (x AlertRule_Condition) Number() protoreflect.EnumNumber {
@@ -1681,11 +1738,11 @@ func (x AlertRule_Severity) String() string {
 }
 
 func (AlertRule_Severity) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27].Descriptor()
 }
 
 func (AlertRule_Severity) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27]
 }
 
 func (x AlertRule_Severity) Number() protoreflect.EnumNumber {
@@ -1738,11 +1795,11 @@ func (x AlertEmail_Security) String() string {
 }
 
 func (AlertEmail_Security) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[28].Descriptor()
 }
 
 func (AlertEmail_Security) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[28]
 }
 
 func (x AlertEmail_Security) Number() protoreflect.EnumNumber {
@@ -1759,7 +1816,7 @@ func (AlertEmail_Security) EnumDescriptor() ([]byte, []int) {
 // out, such as its command or working directory, and that isn't drift.
 type Container struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A promoted PostgreSQL instance keeps the standby's address on its private bridge.
+	// A database primary can keep its address on the private bridge.
 	PostgresPrimaryAddress string `protobuf:"bytes,432,opt,name=postgres_primary_address,json=postgresPrimaryAddress,proto3" json:"postgres_primary_address,omitempty"`
 	// The image to run, such as "ghcr.io/acme/web:1.4.2".
 	Image string `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
@@ -7345,9 +7402,13 @@ type DatabaseUser struct {
 	// checks the user signs in with the password, and keeps it, but never makes the
 	// user or its database, changes its rights, or drops either. See
 	// docs/adr/0084-what-an-app-needs-met-by-a-new-service-one-you-run-or-a-connection.md.
-	TakenOn       bool `protobuf:"varint,85,opt,name=taken_on,json=takenOn,proto3" json:"taken_on,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TakenOn bool `protobuf:"varint,85,opt,name=taken_on,json=takenOn,proto3" json:"taken_on,omitempty"`
+	// A cache link may read only through its own scoped ACL.
+	CacheReadOnly bool `protobuf:"varint,86,opt,name=cache_read_only,json=cacheReadOnly,proto3" json:"cache_read_only,omitempty"`
+	// The standby container that holds the ACL until promotion.
+	CacheReplicaSlot string `protobuf:"bytes,87,opt,name=cache_replica_slot,json=cacheReplicaSlot,proto3" json:"cache_replica_slot,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DatabaseUser) Reset() {
@@ -7448,6 +7509,20 @@ func (x *DatabaseUser) GetTakenOn() bool {
 		return x.TakenOn
 	}
 	return false
+}
+
+func (x *DatabaseUser) GetCacheReadOnly() bool {
+	if x != nil {
+		return x.CacheReadOnly
+	}
+	return false
+}
+
+func (x *DatabaseUser) GetCacheReplicaSlot() string {
+	if x != nil {
+		return x.CacheReplicaSlot
+	}
+	return ""
 }
 
 // DatabaseCopy names a database to copy from: the service that runs its server, in
@@ -14471,7 +14546,8 @@ func (x *FleetMeshRetired) GetServerName() string {
 	return ""
 }
 
-// PostgresReplica records one physical PostgreSQL standby's desired state.
+// PostgresReplica records a database standby's desired state. The message name
+// is retained for existing database.replica revisions.
 type PostgresReplica struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	DatabaseId       string                 `protobuf:"bytes,1,opt,name=database_id,json=databaseId,proto3" json:"database_id,omitempty"`
@@ -14488,13 +14564,21 @@ type PostgresReplica struct {
 	FirstUser        string                 `protobuf:"bytes,12,opt,name=first_user,json=firstUser,proto3" json:"first_user,omitempty"`
 	Promoted         bool                   `protobuf:"varint,13,opt,name=promoted,proto3" json:"promoted,omitempty"`
 	// The old primary's exact Engine volume survives a container replacement.
-	PrimaryVolume string                    `protobuf:"bytes,14,opt,name=primary_volume,json=primaryVolume,proto3" json:"primary_volume,omitempty"`
-	PrimaryAway   bool                      `protobuf:"varint,15,opt,name=primary_away,json=primaryAway,proto3" json:"primary_away,omitempty"`
-	Accounts      []*PostgresReplicaAccount `protobuf:"bytes,16,rep,name=accounts,proto3" json:"accounts,omitempty"`
-	WalLimitMib   uint32                    `protobuf:"varint,17,opt,name=wal_limit_mib,json=walLimitMib,proto3" json:"wal_limit_mib,omitempty"`
-	StaleConfirm  bool                      `protobuf:"varint,18,opt,name=stale_confirm,json=staleConfirm,proto3" json:"stale_confirm,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PrimaryVolume        string                    `protobuf:"bytes,14,opt,name=primary_volume,json=primaryVolume,proto3" json:"primary_volume,omitempty"`
+	PrimaryAway          bool                      `protobuf:"varint,15,opt,name=primary_away,json=primaryAway,proto3" json:"primary_away,omitempty"`
+	Accounts             []*PostgresReplicaAccount `protobuf:"bytes,16,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	WalLimitMib          uint32                    `protobuf:"varint,17,opt,name=wal_limit_mib,json=walLimitMib,proto3" json:"wal_limit_mib,omitempty"`
+	StaleConfirm         bool                      `protobuf:"varint,18,opt,name=stale_confirm,json=staleConfirm,proto3" json:"stale_confirm,omitempty"`
+	Engine               ReplicaEngine             `protobuf:"varint,19,opt,name=engine,proto3,enum=dockwell.resource.v1alpha1.ReplicaEngine" json:"engine,omitempty"`
+	SourcePassword       string                    `protobuf:"bytes,20,opt,name=source_password,json=sourcePassword,proto3" json:"source_password,omitempty"`
+	ReplicaAddress       string                    `protobuf:"bytes,21,opt,name=replica_address,json=replicaAddress,proto3" json:"replica_address,omitempty"`
+	Retention            int64                     `protobuf:"varint,22,opt,name=retention,proto3" json:"retention,omitempty"`
+	PrimaryVolumeCreated string                    `protobuf:"bytes,23,opt,name=primary_volume_created,json=primaryVolumeCreated,proto3" json:"primary_volume_created,omitempty"`
+	SourceServerId       uint32                    `protobuf:"varint,24,opt,name=source_server_id,json=sourceServerId,proto3" json:"source_server_id,omitempty"`
+	ConfiguresPrimary    bool                      `protobuf:"varint,25,opt,name=configures_primary,json=configuresPrimary,proto3" json:"configures_primary,omitempty"`
+	BinlogSizeLimit      int64                     `protobuf:"varint,26,opt,name=binlog_size_limit,json=binlogSizeLimit,proto3" json:"binlog_size_limit,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *PostgresReplica) Reset() {
@@ -14651,6 +14735,62 @@ func (x *PostgresReplica) GetStaleConfirm() bool {
 		return x.StaleConfirm
 	}
 	return false
+}
+
+func (x *PostgresReplica) GetEngine() ReplicaEngine {
+	if x != nil {
+		return x.Engine
+	}
+	return ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED
+}
+
+func (x *PostgresReplica) GetSourcePassword() string {
+	if x != nil {
+		return x.SourcePassword
+	}
+	return ""
+}
+
+func (x *PostgresReplica) GetReplicaAddress() string {
+	if x != nil {
+		return x.ReplicaAddress
+	}
+	return ""
+}
+
+func (x *PostgresReplica) GetRetention() int64 {
+	if x != nil {
+		return x.Retention
+	}
+	return 0
+}
+
+func (x *PostgresReplica) GetPrimaryVolumeCreated() string {
+	if x != nil {
+		return x.PrimaryVolumeCreated
+	}
+	return ""
+}
+
+func (x *PostgresReplica) GetSourceServerId() uint32 {
+	if x != nil {
+		return x.SourceServerId
+	}
+	return 0
+}
+
+func (x *PostgresReplica) GetConfiguresPrimary() bool {
+	if x != nil {
+		return x.ConfiguresPrimary
+	}
+	return false
+}
+
+func (x *PostgresReplica) GetBinlogSizeLimit() int64 {
+	if x != nil {
+		return x.BinlogSizeLimit
+	}
+	return 0
 }
 
 // PostgresReplicaAccount is a management record for an account already in the copied WAL.
@@ -15290,7 +15430,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xdd\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbf\x04\n" +
 	"\fDatabaseUser\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12#\n" +
 	"\rdatabase_name\x18\x02 \x01(\tR\fdatabaseName\x12\x1a\n" +
@@ -15304,7 +15444,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"keepsApart\x12\x1d\n" +
 	"\n" +
 	"ends_apart\x18T \x01(\bR\tendsApart\x12\x19\n" +
-	"\btaken_on\x18U \x01(\bR\atakenOn\x1a<\n" +
+	"\btaken_on\x18U \x01(\bR\atakenOn\x12,\n" +
+	"\x0fcache_read_only\x18V \x01(\bB\x04\xd0\xf3\x18\x01R\rcacheReadOnly\x122\n" +
+	"\x12cache_replica_slot\x18W \x01(\tB\x04\xd0\xf3\x18\x01R\x10cacheReplicaSlot\x1a<\n" +
 	"\x0eRevisionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"f\n" +
@@ -15934,7 +16076,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"generation\x12\x19\n" +
 	"\bwait_for\x18\x04 \x03(\tR\awaitFor\x12\x1f\n" +
 	"\vserver_name\x18\x05 \x01(\tR\n" +
-	"serverName\"\xf5\x04\n" +
+	"serverName\"\xe9\a\n" +
 	"\x0fPostgresReplica\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x18\n" +
@@ -15956,7 +16098,15 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\fprimary_away\x18\x0f \x01(\bR\vprimaryAway\x12N\n" +
 	"\baccounts\x18\x10 \x03(\v22.dockwell.resource.v1alpha1.PostgresReplicaAccountR\baccounts\x12\"\n" +
 	"\rwal_limit_mib\x18\x11 \x01(\rR\vwalLimitMib\x12#\n" +
-	"\rstale_confirm\x18\x12 \x01(\bR\fstaleConfirm\"\xbf\x01\n" +
+	"\rstale_confirm\x18\x12 \x01(\bR\fstaleConfirm\x12A\n" +
+	"\x06engine\x18\x13 \x01(\x0e2).dockwell.resource.v1alpha1.ReplicaEngineR\x06engine\x12-\n" +
+	"\x0fsource_password\x18\x14 \x01(\tB\x04\xc8\xf3\x18\x01R\x0esourcePassword\x12'\n" +
+	"\x0freplica_address\x18\x15 \x01(\tR\x0ereplicaAddress\x12\x1c\n" +
+	"\tretention\x18\x16 \x01(\x03R\tretention\x124\n" +
+	"\x16primary_volume_created\x18\x17 \x01(\tR\x14primaryVolumeCreated\x12(\n" +
+	"\x10source_server_id\x18\x18 \x01(\rR\x0esourceServerId\x12-\n" +
+	"\x12configures_primary\x18\x19 \x01(\bR\x11configuresPrimary\x12*\n" +
+	"\x11binlog_size_limit\x18\x1a \x01(\x03R\x0fbinlogSizeLimit\"\xbf\x01\n" +
 	"\x16PostgresReplicaAccount\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
 	"\x04user\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.DatabaseUserH\x00R\x04user\x12I\n" +
@@ -16101,7 +16251,13 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x14ContainerLoggingMode\x12&\n" +
 	"\"CONTAINER_LOGGING_MODE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eCONTAINER_LOGGING_MODE_INHERIT\x10\x01\x12!\n" +
-	"\x1dCONTAINER_LOGGING_MODE_LIMITS\x10\x02:=\n" +
+	"\x1dCONTAINER_LOGGING_MODE_LIMITS\x10\x02*\x9a\x01\n" +
+	"\rReplicaEngine\x12\x1e\n" +
+	"\x1aREPLICA_ENGINE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14REPLICA_ENGINE_MYSQL\x10\x01\x12\x1a\n" +
+	"\x16REPLICA_ENGINE_MARIADB\x10\x02\x12\x18\n" +
+	"\x14REPLICA_ENGINE_REDIS\x10\x03\x12\x19\n" +
+	"\x15REPLICA_ENGINE_VALKEY\x10\x04:=\n" +
 	"\tsensitive\x12\x1d.google.protobuf.FieldOptions\x18\xb9\x8e\x03 \x01(\bR\tsensitive:8\n" +
 	"\ano_flag\x12\x1d.google.protobuf.FieldOptions\x18\xba\x8e\x03 \x01(\bR\x06noFlagB\x84\x02\n" +
 	"\x1ecom.dockwell.resource.v1alpha1B\n" +
@@ -16119,7 +16275,7 @@ func file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP() []byte {
 	return file_dockwell_resource_v1alpha1_specs_proto_rawDescData
 }
 
-var file_dockwell_resource_v1alpha1_specs_proto_enumTypes = make([]protoimpl.EnumInfo, 28)
+var file_dockwell_resource_v1alpha1_specs_proto_enumTypes = make([]protoimpl.EnumInfo, 29)
 var file_dockwell_resource_v1alpha1_specs_proto_msgTypes = make([]protoimpl.MessageInfo, 154)
 var file_dockwell_resource_v1alpha1_specs_proto_goTypes = []any{
 	(DesiredRunState)(0),              // 0: dockwell.resource.v1alpha1.DesiredRunState
@@ -16143,373 +16299,375 @@ var file_dockwell_resource_v1alpha1_specs_proto_goTypes = []any{
 	(LinkEngine)(0),                   // 18: dockwell.resource.v1alpha1.LinkEngine
 	(LinkPart)(0),                     // 19: dockwell.resource.v1alpha1.LinkPart
 	(ContainerLoggingMode)(0),         // 20: dockwell.resource.v1alpha1.ContainerLoggingMode
-	(AutoUpdate_Level)(0),             // 21: dockwell.resource.v1alpha1.AutoUpdate.Level
-	(ImageBuild_Builder)(0),           // 22: dockwell.resource.v1alpha1.ImageBuild.Builder
-	(BackupPolicy_Every)(0),           // 23: dockwell.resource.v1alpha1.BackupPolicy.Every
-	(BackupPolicy_Drill)(0),           // 24: dockwell.resource.v1alpha1.BackupPolicy.Drill
-	(AlertRule_Condition)(0),          // 25: dockwell.resource.v1alpha1.AlertRule.Condition
-	(AlertRule_Severity)(0),           // 26: dockwell.resource.v1alpha1.AlertRule.Severity
-	(AlertEmail_Security)(0),          // 27: dockwell.resource.v1alpha1.AlertEmail.Security
-	(*Container)(nil),                 // 28: dockwell.resource.v1alpha1.Container
-	(*Device)(nil),                    // 29: dockwell.resource.v1alpha1.Device
-	(*Gpus)(nil),                      // 30: dockwell.resource.v1alpha1.Gpus
-	(*Ulimit)(nil),                    // 31: dockwell.resource.v1alpha1.Ulimit
-	(*Tmpfs)(nil),                     // 32: dockwell.resource.v1alpha1.Tmpfs
-	(*Resources)(nil),                 // 33: dockwell.resource.v1alpha1.Resources
-	(*Rollout)(nil),                   // 34: dockwell.resource.v1alpha1.Rollout
-	(*Mount)(nil),                     // 35: dockwell.resource.v1alpha1.Mount
-	(*MountFile)(nil),                 // 36: dockwell.resource.v1alpha1.MountFile
-	(*SecretFileMount)(nil),           // 37: dockwell.resource.v1alpha1.SecretFileMount
-	(*Healthcheck)(nil),               // 38: dockwell.resource.v1alpha1.Healthcheck
-	(*HttpCheck)(nil),                 // 39: dockwell.resource.v1alpha1.HttpCheck
-	(*TcpCheck)(nil),                  // 40: dockwell.resource.v1alpha1.TcpCheck
-	(*PortMapping)(nil),               // 41: dockwell.resource.v1alpha1.PortMapping
-	(*FirewallRule)(nil),              // 42: dockwell.resource.v1alpha1.FirewallRule
-	(*FirewallPolicy)(nil),            // 43: dockwell.resource.v1alpha1.FirewallPolicy
-	(*Jail)(nil),                      // 44: dockwell.resource.v1alpha1.Jail
-	(*Project)(nil),                   // 45: dockwell.resource.v1alpha1.Project
-	(*Website)(nil),                   // 46: dockwell.resource.v1alpha1.Website
-	(*WebsiteRules)(nil),              // 47: dockwell.resource.v1alpha1.WebsiteRules
-	(*WebsiteBasicAuth)(nil),          // 48: dockwell.resource.v1alpha1.WebsiteBasicAuth
-	(*WebsiteBasicAuthUser)(nil),      // 49: dockwell.resource.v1alpha1.WebsiteBasicAuthUser
-	(*WebsiteCors)(nil),               // 50: dockwell.resource.v1alpha1.WebsiteCors
-	(*WebsiteRateLimit)(nil),          // 51: dockwell.resource.v1alpha1.WebsiteRateLimit
-	(*WebsitePathRule)(nil),           // 52: dockwell.resource.v1alpha1.WebsitePathRule
-	(*WebsiteSubpathProxy)(nil),       // 53: dockwell.resource.v1alpha1.WebsiteSubpathProxy
-	(*WebsiteHeader)(nil),             // 54: dockwell.resource.v1alpha1.WebsiteHeader
-	(*WebsiteStaticCache)(nil),        // 55: dockwell.resource.v1alpha1.WebsiteStaticCache
-	(*WebsitePhp)(nil),                // 56: dockwell.resource.v1alpha1.WebsitePhp
-	(*WebsiteFolder)(nil),             // 57: dockwell.resource.v1alpha1.WebsiteFolder
-	(*WebsiteProxy)(nil),              // 58: dockwell.resource.v1alpha1.WebsiteProxy
-	(*CatalogPin)(nil),                // 59: dockwell.resource.v1alpha1.CatalogPin
-	(*AppOwner)(nil),                  // 60: dockwell.resource.v1alpha1.AppOwner
-	(*OwnerRun)(nil),                  // 61: dockwell.resource.v1alpha1.OwnerRun
-	(*OwnerStep)(nil),                 // 62: dockwell.resource.v1alpha1.OwnerStep
-	(*OwnerCommand)(nil),              // 63: dockwell.resource.v1alpha1.OwnerCommand
-	(*OwnerRequest)(nil),              // 64: dockwell.resource.v1alpha1.OwnerRequest
-	(*OwnerCheck)(nil),                // 65: dockwell.resource.v1alpha1.OwnerCheck
-	(*PinnedNeed)(nil),                // 66: dockwell.resource.v1alpha1.PinnedNeed
-	(*Environment)(nil),               // 67: dockwell.resource.v1alpha1.Environment
-	(*Service)(nil),                   // 68: dockwell.resource.v1alpha1.Service
-	(*Placement)(nil),                 // 69: dockwell.resource.v1alpha1.Placement
-	(*AutoUpdate)(nil),                // 70: dockwell.resource.v1alpha1.AutoUpdate
-	(*ImageBuild)(nil),                // 71: dockwell.resource.v1alpha1.ImageBuild
-	(*GitSource)(nil),                 // 72: dockwell.resource.v1alpha1.GitSource
-	(*Runtime)(nil),                   // 73: dockwell.resource.v1alpha1.Runtime
-	(*Variable)(nil),                  // 74: dockwell.resource.v1alpha1.Variable
-	(*Secret)(nil),                    // 75: dockwell.resource.v1alpha1.Secret
-	(*ValueFrom)(nil),                 // 76: dockwell.resource.v1alpha1.ValueFrom
-	(*ConnectionRef)(nil),             // 77: dockwell.resource.v1alpha1.ConnectionRef
-	(*ValueTemplate)(nil),             // 78: dockwell.resource.v1alpha1.ValueTemplate
-	(*TemplateName)(nil),              // 79: dockwell.resource.v1alpha1.TemplateName
-	(*ValueRef)(nil),                  // 80: dockwell.resource.v1alpha1.ValueRef
-	(*Volume)(nil),                    // 81: dockwell.resource.v1alpha1.Volume
-	(*DatabaseUser)(nil),              // 82: dockwell.resource.v1alpha1.DatabaseUser
-	(*DatabaseCopy)(nil),              // 83: dockwell.resource.v1alpha1.DatabaseCopy
-	(*LogicalDatabase)(nil),           // 84: dockwell.resource.v1alpha1.LogicalDatabase
-	(*BackupPolicy)(nil),              // 85: dockwell.resource.v1alpha1.BackupPolicy
-	(*BackupDestination)(nil),         // 86: dockwell.resource.v1alpha1.BackupDestination
-	(*BackupDestinationSftp)(nil),     // 87: dockwell.resource.v1alpha1.BackupDestinationSftp
-	(*Network)(nil),                   // 88: dockwell.resource.v1alpha1.Network
-	(*NetworkIPAM)(nil),               // 89: dockwell.resource.v1alpha1.NetworkIPAM
-	(*NetworkIPAMPool)(nil),           // 90: dockwell.resource.v1alpha1.NetworkIPAMPool
-	(*NetworkMember)(nil),             // 91: dockwell.resource.v1alpha1.NetworkMember
-	(*RouteSetup)(nil),                // 92: dockwell.resource.v1alpha1.RouteSetup
-	(*Route)(nil),                     // 93: dockwell.resource.v1alpha1.Route
-	(*RouteFleet)(nil),                // 94: dockwell.resource.v1alpha1.RouteFleet
-	(*RouteRateLimit)(nil),            // 95: dockwell.resource.v1alpha1.RouteRateLimit
-	(*RouteCustomCert)(nil),           // 96: dockwell.resource.v1alpha1.RouteCustomCert
-	(*RoutePublish)(nil),              // 97: dockwell.resource.v1alpha1.RoutePublish
-	(*TakeOver)(nil),                  // 98: dockwell.resource.v1alpha1.TakeOver
-	(*RouteRedirect)(nil),             // 99: dockwell.resource.v1alpha1.RouteRedirect
-	(*RouteAccess)(nil),               // 100: dockwell.resource.v1alpha1.RouteAccess
-	(*RouteSignIn)(nil),               // 101: dockwell.resource.v1alpha1.RouteSignIn
-	(*RouteSignInProvider)(nil),       // 102: dockwell.resource.v1alpha1.RouteSignInProvider
-	(*RouteUser)(nil),                 // 103: dockwell.resource.v1alpha1.RouteUser
-	(*CatalogSource)(nil),             // 104: dockwell.resource.v1alpha1.CatalogSource
-	(*ComposeTemplate)(nil),           // 105: dockwell.resource.v1alpha1.ComposeTemplate
-	(*ComposeTemplateInput)(nil),      // 106: dockwell.resource.v1alpha1.ComposeTemplateInput
-	(*ComposeTemplateGit)(nil),        // 107: dockwell.resource.v1alpha1.ComposeTemplateGit
-	(*Spec)(nil),                      // 108: dockwell.resource.v1alpha1.Spec
-	(*SshConfig)(nil),                 // 109: dockwell.resource.v1alpha1.SshConfig
-	(*DnsCertificate)(nil),            // 110: dockwell.resource.v1alpha1.DnsCertificate
-	(*DnsProvider)(nil),               // 111: dockwell.resource.v1alpha1.DnsProvider
-	(*ConnectionSpec)(nil),            // 112: dockwell.resource.v1alpha1.ConnectionSpec
-	(*ConnectionCustom)(nil),          // 113: dockwell.resource.v1alpha1.ConnectionCustom
-	(*ConnectionCustomField)(nil),     // 114: dockwell.resource.v1alpha1.ConnectionCustomField
-	(*ConnectionCustomCheck)(nil),     // 115: dockwell.resource.v1alpha1.ConnectionCustomCheck
-	(*ConnectionCustomTCP)(nil),       // 116: dockwell.resource.v1alpha1.ConnectionCustomTCP
-	(*ConnectionS3)(nil),              // 117: dockwell.resource.v1alpha1.ConnectionS3
-	(*GivenNames)(nil),                // 118: dockwell.resource.v1alpha1.GivenNames
-	(*ConnectionSmtp)(nil),            // 119: dockwell.resource.v1alpha1.ConnectionSmtp
-	(*RegistryLogin)(nil),             // 120: dockwell.resource.v1alpha1.RegistryLogin
-	(*RegistryLoginEcr)(nil),          // 121: dockwell.resource.v1alpha1.RegistryLoginEcr
-	(*SigninProvider)(nil),            // 122: dockwell.resource.v1alpha1.SigninProvider
-	(*GitHubApp)(nil),                 // 123: dockwell.resource.v1alpha1.GitHubApp
-	(*GitHubInstallationReach)(nil),   // 124: dockwell.resource.v1alpha1.GitHubInstallationReach
-	(*GitLabConnection)(nil),          // 125: dockwell.resource.v1alpha1.GitLabConnection
-	(*Task)(nil),                      // 126: dockwell.resource.v1alpha1.Task
-	(*TaskShell)(nil),                 // 127: dockwell.resource.v1alpha1.TaskShell
-	(*TaskApp)(nil),                   // 128: dockwell.resource.v1alpha1.TaskApp
-	(*TaskRequest)(nil),               // 129: dockwell.resource.v1alpha1.TaskRequest
-	(*AlertRule)(nil),                 // 130: dockwell.resource.v1alpha1.AlertRule
-	(*AlertCheck)(nil),                // 131: dockwell.resource.v1alpha1.AlertCheck
-	(*AlertChannel)(nil),              // 132: dockwell.resource.v1alpha1.AlertChannel
-	(*AlertWebhook)(nil),              // 133: dockwell.resource.v1alpha1.AlertWebhook
-	(*AlertEmail)(nil),                // 134: dockwell.resource.v1alpha1.AlertEmail
-	(*AlertNtfy)(nil),                 // 135: dockwell.resource.v1alpha1.AlertNtfy
-	(*AlertSlack)(nil),                // 136: dockwell.resource.v1alpha1.AlertSlack
-	(*AlertDiscord)(nil),              // 137: dockwell.resource.v1alpha1.AlertDiscord
-	(*AlertTelegram)(nil),             // 138: dockwell.resource.v1alpha1.AlertTelegram
-	(*ServerHost)(nil),                // 139: dockwell.resource.v1alpha1.ServerHost
-	(*Link)(nil),                      // 140: dockwell.resource.v1alpha1.Link
-	(*LinkAccept)(nil),                // 141: dockwell.resource.v1alpha1.LinkAccept
-	(*LinkSet)(nil),                   // 142: dockwell.resource.v1alpha1.LinkSet
-	(*DockerDaemon)(nil),              // 143: dockwell.resource.v1alpha1.DockerDaemon
-	(*DockerRegistryMirrors)(nil),     // 144: dockwell.resource.v1alpha1.DockerRegistryMirrors
-	(*DockerDaemonLogging)(nil),       // 145: dockwell.resource.v1alpha1.DockerDaemonLogging
-	(*DockerDefaultAddressPools)(nil), // 146: dockwell.resource.v1alpha1.DockerDefaultAddressPools
-	(*DockerAddressPool)(nil),         // 147: dockwell.resource.v1alpha1.DockerAddressPool
-	(*ContainerLogging)(nil),          // 148: dockwell.resource.v1alpha1.ContainerLogging
-	(*GitDeployKey)(nil),              // 149: dockwell.resource.v1alpha1.GitDeployKey
-	(*FleetMesh)(nil),                 // 150: dockwell.resource.v1alpha1.FleetMesh
-	(*FleetMeshMember)(nil),           // 151: dockwell.resource.v1alpha1.FleetMeshMember
-	(*FleetMeshLink)(nil),             // 152: dockwell.resource.v1alpha1.FleetMeshLink
-	(*FleetMeshRetired)(nil),          // 153: dockwell.resource.v1alpha1.FleetMeshRetired
-	(*PostgresReplica)(nil),           // 154: dockwell.resource.v1alpha1.PostgresReplica
-	(*PostgresReplicaAccount)(nil),    // 155: dockwell.resource.v1alpha1.PostgresReplicaAccount
-	nil,                               // 156: dockwell.resource.v1alpha1.Container.EnvEntry
-	nil,                               // 157: dockwell.resource.v1alpha1.Container.LabelsEntry
-	nil,                               // 158: dockwell.resource.v1alpha1.Container.SysctlsEntry
-	nil,                               // 159: dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
-	nil,                               // 160: dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
-	nil,                               // 161: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
-	nil,                               // 162: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
-	nil,                               // 163: dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
-	nil,                               // 164: dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
-	nil,                               // 165: dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
-	nil,                               // 166: dockwell.resource.v1alpha1.Service.VariablesEntry
-	nil,                               // 167: dockwell.resource.v1alpha1.Service.SecretsEntry
-	nil,                               // 168: dockwell.resource.v1alpha1.Service.RevisionsEntry
-	nil,                               // 169: dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
-	nil,                               // 170: dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
-	nil,                               // 171: dockwell.resource.v1alpha1.Runtime.WroteEntry
-	nil,                               // 172: dockwell.resource.v1alpha1.Variable.RevisionsEntry
-	nil,                               // 173: dockwell.resource.v1alpha1.Secret.RevisionsEntry
-	nil,                               // 174: dockwell.resource.v1alpha1.Volume.OptionsEntry
-	nil,                               // 175: dockwell.resource.v1alpha1.Volume.LabelsEntry
-	nil,                               // 176: dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
-	nil,                               // 177: dockwell.resource.v1alpha1.Network.OptionsEntry
-	nil,                               // 178: dockwell.resource.v1alpha1.Network.LabelsEntry
-	nil,                               // 179: dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
-	nil,                               // 180: dockwell.resource.v1alpha1.ServerHost.LabelsEntry
-	nil,                               // 181: dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
-	(*descriptorpb.FieldOptions)(nil), // 182: google.protobuf.FieldOptions
+	(ReplicaEngine)(0),                // 21: dockwell.resource.v1alpha1.ReplicaEngine
+	(AutoUpdate_Level)(0),             // 22: dockwell.resource.v1alpha1.AutoUpdate.Level
+	(ImageBuild_Builder)(0),           // 23: dockwell.resource.v1alpha1.ImageBuild.Builder
+	(BackupPolicy_Every)(0),           // 24: dockwell.resource.v1alpha1.BackupPolicy.Every
+	(BackupPolicy_Drill)(0),           // 25: dockwell.resource.v1alpha1.BackupPolicy.Drill
+	(AlertRule_Condition)(0),          // 26: dockwell.resource.v1alpha1.AlertRule.Condition
+	(AlertRule_Severity)(0),           // 27: dockwell.resource.v1alpha1.AlertRule.Severity
+	(AlertEmail_Security)(0),          // 28: dockwell.resource.v1alpha1.AlertEmail.Security
+	(*Container)(nil),                 // 29: dockwell.resource.v1alpha1.Container
+	(*Device)(nil),                    // 30: dockwell.resource.v1alpha1.Device
+	(*Gpus)(nil),                      // 31: dockwell.resource.v1alpha1.Gpus
+	(*Ulimit)(nil),                    // 32: dockwell.resource.v1alpha1.Ulimit
+	(*Tmpfs)(nil),                     // 33: dockwell.resource.v1alpha1.Tmpfs
+	(*Resources)(nil),                 // 34: dockwell.resource.v1alpha1.Resources
+	(*Rollout)(nil),                   // 35: dockwell.resource.v1alpha1.Rollout
+	(*Mount)(nil),                     // 36: dockwell.resource.v1alpha1.Mount
+	(*MountFile)(nil),                 // 37: dockwell.resource.v1alpha1.MountFile
+	(*SecretFileMount)(nil),           // 38: dockwell.resource.v1alpha1.SecretFileMount
+	(*Healthcheck)(nil),               // 39: dockwell.resource.v1alpha1.Healthcheck
+	(*HttpCheck)(nil),                 // 40: dockwell.resource.v1alpha1.HttpCheck
+	(*TcpCheck)(nil),                  // 41: dockwell.resource.v1alpha1.TcpCheck
+	(*PortMapping)(nil),               // 42: dockwell.resource.v1alpha1.PortMapping
+	(*FirewallRule)(nil),              // 43: dockwell.resource.v1alpha1.FirewallRule
+	(*FirewallPolicy)(nil),            // 44: dockwell.resource.v1alpha1.FirewallPolicy
+	(*Jail)(nil),                      // 45: dockwell.resource.v1alpha1.Jail
+	(*Project)(nil),                   // 46: dockwell.resource.v1alpha1.Project
+	(*Website)(nil),                   // 47: dockwell.resource.v1alpha1.Website
+	(*WebsiteRules)(nil),              // 48: dockwell.resource.v1alpha1.WebsiteRules
+	(*WebsiteBasicAuth)(nil),          // 49: dockwell.resource.v1alpha1.WebsiteBasicAuth
+	(*WebsiteBasicAuthUser)(nil),      // 50: dockwell.resource.v1alpha1.WebsiteBasicAuthUser
+	(*WebsiteCors)(nil),               // 51: dockwell.resource.v1alpha1.WebsiteCors
+	(*WebsiteRateLimit)(nil),          // 52: dockwell.resource.v1alpha1.WebsiteRateLimit
+	(*WebsitePathRule)(nil),           // 53: dockwell.resource.v1alpha1.WebsitePathRule
+	(*WebsiteSubpathProxy)(nil),       // 54: dockwell.resource.v1alpha1.WebsiteSubpathProxy
+	(*WebsiteHeader)(nil),             // 55: dockwell.resource.v1alpha1.WebsiteHeader
+	(*WebsiteStaticCache)(nil),        // 56: dockwell.resource.v1alpha1.WebsiteStaticCache
+	(*WebsitePhp)(nil),                // 57: dockwell.resource.v1alpha1.WebsitePhp
+	(*WebsiteFolder)(nil),             // 58: dockwell.resource.v1alpha1.WebsiteFolder
+	(*WebsiteProxy)(nil),              // 59: dockwell.resource.v1alpha1.WebsiteProxy
+	(*CatalogPin)(nil),                // 60: dockwell.resource.v1alpha1.CatalogPin
+	(*AppOwner)(nil),                  // 61: dockwell.resource.v1alpha1.AppOwner
+	(*OwnerRun)(nil),                  // 62: dockwell.resource.v1alpha1.OwnerRun
+	(*OwnerStep)(nil),                 // 63: dockwell.resource.v1alpha1.OwnerStep
+	(*OwnerCommand)(nil),              // 64: dockwell.resource.v1alpha1.OwnerCommand
+	(*OwnerRequest)(nil),              // 65: dockwell.resource.v1alpha1.OwnerRequest
+	(*OwnerCheck)(nil),                // 66: dockwell.resource.v1alpha1.OwnerCheck
+	(*PinnedNeed)(nil),                // 67: dockwell.resource.v1alpha1.PinnedNeed
+	(*Environment)(nil),               // 68: dockwell.resource.v1alpha1.Environment
+	(*Service)(nil),                   // 69: dockwell.resource.v1alpha1.Service
+	(*Placement)(nil),                 // 70: dockwell.resource.v1alpha1.Placement
+	(*AutoUpdate)(nil),                // 71: dockwell.resource.v1alpha1.AutoUpdate
+	(*ImageBuild)(nil),                // 72: dockwell.resource.v1alpha1.ImageBuild
+	(*GitSource)(nil),                 // 73: dockwell.resource.v1alpha1.GitSource
+	(*Runtime)(nil),                   // 74: dockwell.resource.v1alpha1.Runtime
+	(*Variable)(nil),                  // 75: dockwell.resource.v1alpha1.Variable
+	(*Secret)(nil),                    // 76: dockwell.resource.v1alpha1.Secret
+	(*ValueFrom)(nil),                 // 77: dockwell.resource.v1alpha1.ValueFrom
+	(*ConnectionRef)(nil),             // 78: dockwell.resource.v1alpha1.ConnectionRef
+	(*ValueTemplate)(nil),             // 79: dockwell.resource.v1alpha1.ValueTemplate
+	(*TemplateName)(nil),              // 80: dockwell.resource.v1alpha1.TemplateName
+	(*ValueRef)(nil),                  // 81: dockwell.resource.v1alpha1.ValueRef
+	(*Volume)(nil),                    // 82: dockwell.resource.v1alpha1.Volume
+	(*DatabaseUser)(nil),              // 83: dockwell.resource.v1alpha1.DatabaseUser
+	(*DatabaseCopy)(nil),              // 84: dockwell.resource.v1alpha1.DatabaseCopy
+	(*LogicalDatabase)(nil),           // 85: dockwell.resource.v1alpha1.LogicalDatabase
+	(*BackupPolicy)(nil),              // 86: dockwell.resource.v1alpha1.BackupPolicy
+	(*BackupDestination)(nil),         // 87: dockwell.resource.v1alpha1.BackupDestination
+	(*BackupDestinationSftp)(nil),     // 88: dockwell.resource.v1alpha1.BackupDestinationSftp
+	(*Network)(nil),                   // 89: dockwell.resource.v1alpha1.Network
+	(*NetworkIPAM)(nil),               // 90: dockwell.resource.v1alpha1.NetworkIPAM
+	(*NetworkIPAMPool)(nil),           // 91: dockwell.resource.v1alpha1.NetworkIPAMPool
+	(*NetworkMember)(nil),             // 92: dockwell.resource.v1alpha1.NetworkMember
+	(*RouteSetup)(nil),                // 93: dockwell.resource.v1alpha1.RouteSetup
+	(*Route)(nil),                     // 94: dockwell.resource.v1alpha1.Route
+	(*RouteFleet)(nil),                // 95: dockwell.resource.v1alpha1.RouteFleet
+	(*RouteRateLimit)(nil),            // 96: dockwell.resource.v1alpha1.RouteRateLimit
+	(*RouteCustomCert)(nil),           // 97: dockwell.resource.v1alpha1.RouteCustomCert
+	(*RoutePublish)(nil),              // 98: dockwell.resource.v1alpha1.RoutePublish
+	(*TakeOver)(nil),                  // 99: dockwell.resource.v1alpha1.TakeOver
+	(*RouteRedirect)(nil),             // 100: dockwell.resource.v1alpha1.RouteRedirect
+	(*RouteAccess)(nil),               // 101: dockwell.resource.v1alpha1.RouteAccess
+	(*RouteSignIn)(nil),               // 102: dockwell.resource.v1alpha1.RouteSignIn
+	(*RouteSignInProvider)(nil),       // 103: dockwell.resource.v1alpha1.RouteSignInProvider
+	(*RouteUser)(nil),                 // 104: dockwell.resource.v1alpha1.RouteUser
+	(*CatalogSource)(nil),             // 105: dockwell.resource.v1alpha1.CatalogSource
+	(*ComposeTemplate)(nil),           // 106: dockwell.resource.v1alpha1.ComposeTemplate
+	(*ComposeTemplateInput)(nil),      // 107: dockwell.resource.v1alpha1.ComposeTemplateInput
+	(*ComposeTemplateGit)(nil),        // 108: dockwell.resource.v1alpha1.ComposeTemplateGit
+	(*Spec)(nil),                      // 109: dockwell.resource.v1alpha1.Spec
+	(*SshConfig)(nil),                 // 110: dockwell.resource.v1alpha1.SshConfig
+	(*DnsCertificate)(nil),            // 111: dockwell.resource.v1alpha1.DnsCertificate
+	(*DnsProvider)(nil),               // 112: dockwell.resource.v1alpha1.DnsProvider
+	(*ConnectionSpec)(nil),            // 113: dockwell.resource.v1alpha1.ConnectionSpec
+	(*ConnectionCustom)(nil),          // 114: dockwell.resource.v1alpha1.ConnectionCustom
+	(*ConnectionCustomField)(nil),     // 115: dockwell.resource.v1alpha1.ConnectionCustomField
+	(*ConnectionCustomCheck)(nil),     // 116: dockwell.resource.v1alpha1.ConnectionCustomCheck
+	(*ConnectionCustomTCP)(nil),       // 117: dockwell.resource.v1alpha1.ConnectionCustomTCP
+	(*ConnectionS3)(nil),              // 118: dockwell.resource.v1alpha1.ConnectionS3
+	(*GivenNames)(nil),                // 119: dockwell.resource.v1alpha1.GivenNames
+	(*ConnectionSmtp)(nil),            // 120: dockwell.resource.v1alpha1.ConnectionSmtp
+	(*RegistryLogin)(nil),             // 121: dockwell.resource.v1alpha1.RegistryLogin
+	(*RegistryLoginEcr)(nil),          // 122: dockwell.resource.v1alpha1.RegistryLoginEcr
+	(*SigninProvider)(nil),            // 123: dockwell.resource.v1alpha1.SigninProvider
+	(*GitHubApp)(nil),                 // 124: dockwell.resource.v1alpha1.GitHubApp
+	(*GitHubInstallationReach)(nil),   // 125: dockwell.resource.v1alpha1.GitHubInstallationReach
+	(*GitLabConnection)(nil),          // 126: dockwell.resource.v1alpha1.GitLabConnection
+	(*Task)(nil),                      // 127: dockwell.resource.v1alpha1.Task
+	(*TaskShell)(nil),                 // 128: dockwell.resource.v1alpha1.TaskShell
+	(*TaskApp)(nil),                   // 129: dockwell.resource.v1alpha1.TaskApp
+	(*TaskRequest)(nil),               // 130: dockwell.resource.v1alpha1.TaskRequest
+	(*AlertRule)(nil),                 // 131: dockwell.resource.v1alpha1.AlertRule
+	(*AlertCheck)(nil),                // 132: dockwell.resource.v1alpha1.AlertCheck
+	(*AlertChannel)(nil),              // 133: dockwell.resource.v1alpha1.AlertChannel
+	(*AlertWebhook)(nil),              // 134: dockwell.resource.v1alpha1.AlertWebhook
+	(*AlertEmail)(nil),                // 135: dockwell.resource.v1alpha1.AlertEmail
+	(*AlertNtfy)(nil),                 // 136: dockwell.resource.v1alpha1.AlertNtfy
+	(*AlertSlack)(nil),                // 137: dockwell.resource.v1alpha1.AlertSlack
+	(*AlertDiscord)(nil),              // 138: dockwell.resource.v1alpha1.AlertDiscord
+	(*AlertTelegram)(nil),             // 139: dockwell.resource.v1alpha1.AlertTelegram
+	(*ServerHost)(nil),                // 140: dockwell.resource.v1alpha1.ServerHost
+	(*Link)(nil),                      // 141: dockwell.resource.v1alpha1.Link
+	(*LinkAccept)(nil),                // 142: dockwell.resource.v1alpha1.LinkAccept
+	(*LinkSet)(nil),                   // 143: dockwell.resource.v1alpha1.LinkSet
+	(*DockerDaemon)(nil),              // 144: dockwell.resource.v1alpha1.DockerDaemon
+	(*DockerRegistryMirrors)(nil),     // 145: dockwell.resource.v1alpha1.DockerRegistryMirrors
+	(*DockerDaemonLogging)(nil),       // 146: dockwell.resource.v1alpha1.DockerDaemonLogging
+	(*DockerDefaultAddressPools)(nil), // 147: dockwell.resource.v1alpha1.DockerDefaultAddressPools
+	(*DockerAddressPool)(nil),         // 148: dockwell.resource.v1alpha1.DockerAddressPool
+	(*ContainerLogging)(nil),          // 149: dockwell.resource.v1alpha1.ContainerLogging
+	(*GitDeployKey)(nil),              // 150: dockwell.resource.v1alpha1.GitDeployKey
+	(*FleetMesh)(nil),                 // 151: dockwell.resource.v1alpha1.FleetMesh
+	(*FleetMeshMember)(nil),           // 152: dockwell.resource.v1alpha1.FleetMeshMember
+	(*FleetMeshLink)(nil),             // 153: dockwell.resource.v1alpha1.FleetMeshLink
+	(*FleetMeshRetired)(nil),          // 154: dockwell.resource.v1alpha1.FleetMeshRetired
+	(*PostgresReplica)(nil),           // 155: dockwell.resource.v1alpha1.PostgresReplica
+	(*PostgresReplicaAccount)(nil),    // 156: dockwell.resource.v1alpha1.PostgresReplicaAccount
+	nil,                               // 157: dockwell.resource.v1alpha1.Container.EnvEntry
+	nil,                               // 158: dockwell.resource.v1alpha1.Container.LabelsEntry
+	nil,                               // 159: dockwell.resource.v1alpha1.Container.SysctlsEntry
+	nil,                               // 160: dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
+	nil,                               // 161: dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
+	nil,                               // 162: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
+	nil,                               // 163: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
+	nil,                               // 164: dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
+	nil,                               // 165: dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
+	nil,                               // 166: dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
+	nil,                               // 167: dockwell.resource.v1alpha1.Service.VariablesEntry
+	nil,                               // 168: dockwell.resource.v1alpha1.Service.SecretsEntry
+	nil,                               // 169: dockwell.resource.v1alpha1.Service.RevisionsEntry
+	nil,                               // 170: dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
+	nil,                               // 171: dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
+	nil,                               // 172: dockwell.resource.v1alpha1.Runtime.WroteEntry
+	nil,                               // 173: dockwell.resource.v1alpha1.Variable.RevisionsEntry
+	nil,                               // 174: dockwell.resource.v1alpha1.Secret.RevisionsEntry
+	nil,                               // 175: dockwell.resource.v1alpha1.Volume.OptionsEntry
+	nil,                               // 176: dockwell.resource.v1alpha1.Volume.LabelsEntry
+	nil,                               // 177: dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
+	nil,                               // 178: dockwell.resource.v1alpha1.Network.OptionsEntry
+	nil,                               // 179: dockwell.resource.v1alpha1.Network.LabelsEntry
+	nil,                               // 180: dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
+	nil,                               // 181: dockwell.resource.v1alpha1.ServerHost.LabelsEntry
+	nil,                               // 182: dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
+	(*descriptorpb.FieldOptions)(nil), // 183: google.protobuf.FieldOptions
 }
 var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
-	156, // 0: dockwell.resource.v1alpha1.Container.env:type_name -> dockwell.resource.v1alpha1.Container.EnvEntry
-	41,  // 1: dockwell.resource.v1alpha1.Container.ports:type_name -> dockwell.resource.v1alpha1.PortMapping
+	157, // 0: dockwell.resource.v1alpha1.Container.env:type_name -> dockwell.resource.v1alpha1.Container.EnvEntry
+	42,  // 1: dockwell.resource.v1alpha1.Container.ports:type_name -> dockwell.resource.v1alpha1.PortMapping
 	3,   // 2: dockwell.resource.v1alpha1.Container.restart:type_name -> dockwell.resource.v1alpha1.RestartPolicy
-	157, // 3: dockwell.resource.v1alpha1.Container.labels:type_name -> dockwell.resource.v1alpha1.Container.LabelsEntry
-	35,  // 4: dockwell.resource.v1alpha1.Container.mounts:type_name -> dockwell.resource.v1alpha1.Mount
-	38,  // 5: dockwell.resource.v1alpha1.Container.healthcheck:type_name -> dockwell.resource.v1alpha1.Healthcheck
-	34,  // 6: dockwell.resource.v1alpha1.Container.rollout:type_name -> dockwell.resource.v1alpha1.Rollout
-	33,  // 7: dockwell.resource.v1alpha1.Container.resources:type_name -> dockwell.resource.v1alpha1.Resources
-	32,  // 8: dockwell.resource.v1alpha1.Container.tmpfs:type_name -> dockwell.resource.v1alpha1.Tmpfs
-	31,  // 9: dockwell.resource.v1alpha1.Container.ulimits:type_name -> dockwell.resource.v1alpha1.Ulimit
-	29,  // 10: dockwell.resource.v1alpha1.Container.devices:type_name -> dockwell.resource.v1alpha1.Device
-	30,  // 11: dockwell.resource.v1alpha1.Container.gpus:type_name -> dockwell.resource.v1alpha1.Gpus
-	158, // 12: dockwell.resource.v1alpha1.Container.sysctls:type_name -> dockwell.resource.v1alpha1.Container.SysctlsEntry
+	158, // 3: dockwell.resource.v1alpha1.Container.labels:type_name -> dockwell.resource.v1alpha1.Container.LabelsEntry
+	36,  // 4: dockwell.resource.v1alpha1.Container.mounts:type_name -> dockwell.resource.v1alpha1.Mount
+	39,  // 5: dockwell.resource.v1alpha1.Container.healthcheck:type_name -> dockwell.resource.v1alpha1.Healthcheck
+	35,  // 6: dockwell.resource.v1alpha1.Container.rollout:type_name -> dockwell.resource.v1alpha1.Rollout
+	34,  // 7: dockwell.resource.v1alpha1.Container.resources:type_name -> dockwell.resource.v1alpha1.Resources
+	33,  // 8: dockwell.resource.v1alpha1.Container.tmpfs:type_name -> dockwell.resource.v1alpha1.Tmpfs
+	32,  // 9: dockwell.resource.v1alpha1.Container.ulimits:type_name -> dockwell.resource.v1alpha1.Ulimit
+	30,  // 10: dockwell.resource.v1alpha1.Container.devices:type_name -> dockwell.resource.v1alpha1.Device
+	31,  // 11: dockwell.resource.v1alpha1.Container.gpus:type_name -> dockwell.resource.v1alpha1.Gpus
+	159, // 12: dockwell.resource.v1alpha1.Container.sysctls:type_name -> dockwell.resource.v1alpha1.Container.SysctlsEntry
 	0,   // 13: dockwell.resource.v1alpha1.Container.desired_run_state:type_name -> dockwell.resource.v1alpha1.DesiredRunState
-	148, // 14: dockwell.resource.v1alpha1.Container.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
+	149, // 14: dockwell.resource.v1alpha1.Container.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
 	1,   // 15: dockwell.resource.v1alpha1.Rollout.order:type_name -> dockwell.resource.v1alpha1.RolloutOrder
-	36,  // 16: dockwell.resource.v1alpha1.Mount.file:type_name -> dockwell.resource.v1alpha1.MountFile
-	37,  // 17: dockwell.resource.v1alpha1.Mount.secret_file:type_name -> dockwell.resource.v1alpha1.SecretFileMount
+	37,  // 16: dockwell.resource.v1alpha1.Mount.file:type_name -> dockwell.resource.v1alpha1.MountFile
+	38,  // 17: dockwell.resource.v1alpha1.Mount.secret_file:type_name -> dockwell.resource.v1alpha1.SecretFileMount
 	2,   // 18: dockwell.resource.v1alpha1.Mount.relabel:type_name -> dockwell.resource.v1alpha1.Relabel
-	39,  // 19: dockwell.resource.v1alpha1.Healthcheck.http:type_name -> dockwell.resource.v1alpha1.HttpCheck
-	40,  // 20: dockwell.resource.v1alpha1.Healthcheck.tcp:type_name -> dockwell.resource.v1alpha1.TcpCheck
+	40,  // 19: dockwell.resource.v1alpha1.Healthcheck.http:type_name -> dockwell.resource.v1alpha1.HttpCheck
+	41,  // 20: dockwell.resource.v1alpha1.Healthcheck.tcp:type_name -> dockwell.resource.v1alpha1.TcpCheck
 	4,   // 21: dockwell.resource.v1alpha1.PortMapping.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
 	5,   // 22: dockwell.resource.v1alpha1.FirewallRule.action:type_name -> dockwell.resource.v1alpha1.FirewallAction
 	4,   // 23: dockwell.resource.v1alpha1.FirewallRule.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
-	59,  // 24: dockwell.resource.v1alpha1.Project.catalog:type_name -> dockwell.resource.v1alpha1.CatalogPin
-	46,  // 25: dockwell.resource.v1alpha1.Project.website:type_name -> dockwell.resource.v1alpha1.Website
-	58,  // 26: dockwell.resource.v1alpha1.Website.proxy:type_name -> dockwell.resource.v1alpha1.WebsiteProxy
-	57,  // 27: dockwell.resource.v1alpha1.Website.folder:type_name -> dockwell.resource.v1alpha1.WebsiteFolder
-	56,  // 28: dockwell.resource.v1alpha1.Website.php:type_name -> dockwell.resource.v1alpha1.WebsitePhp
+	60,  // 24: dockwell.resource.v1alpha1.Project.catalog:type_name -> dockwell.resource.v1alpha1.CatalogPin
+	47,  // 25: dockwell.resource.v1alpha1.Project.website:type_name -> dockwell.resource.v1alpha1.Website
+	59,  // 26: dockwell.resource.v1alpha1.Website.proxy:type_name -> dockwell.resource.v1alpha1.WebsiteProxy
+	58,  // 27: dockwell.resource.v1alpha1.Website.folder:type_name -> dockwell.resource.v1alpha1.WebsiteFolder
+	57,  // 28: dockwell.resource.v1alpha1.Website.php:type_name -> dockwell.resource.v1alpha1.WebsitePhp
 	6,   // 29: dockwell.resource.v1alpha1.Website.pause_mode:type_name -> dockwell.resource.v1alpha1.WebsitePauseMode
-	47,  // 30: dockwell.resource.v1alpha1.Website.rules:type_name -> dockwell.resource.v1alpha1.WebsiteRules
-	48,  // 31: dockwell.resource.v1alpha1.WebsiteRules.basic_auth:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuth
-	50,  // 32: dockwell.resource.v1alpha1.WebsiteRules.cors:type_name -> dockwell.resource.v1alpha1.WebsiteCors
-	51,  // 33: dockwell.resource.v1alpha1.WebsiteRules.rate_limit:type_name -> dockwell.resource.v1alpha1.WebsiteRateLimit
-	52,  // 34: dockwell.resource.v1alpha1.WebsiteRules.path_rules:type_name -> dockwell.resource.v1alpha1.WebsitePathRule
-	53,  // 35: dockwell.resource.v1alpha1.WebsiteRules.subpath_proxies:type_name -> dockwell.resource.v1alpha1.WebsiteSubpathProxy
-	54,  // 36: dockwell.resource.v1alpha1.WebsiteRules.headers:type_name -> dockwell.resource.v1alpha1.WebsiteHeader
-	55,  // 37: dockwell.resource.v1alpha1.WebsiteRules.static_cache:type_name -> dockwell.resource.v1alpha1.WebsiteStaticCache
-	49,  // 38: dockwell.resource.v1alpha1.WebsiteBasicAuth.users:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuthUser
+	48,  // 30: dockwell.resource.v1alpha1.Website.rules:type_name -> dockwell.resource.v1alpha1.WebsiteRules
+	49,  // 31: dockwell.resource.v1alpha1.WebsiteRules.basic_auth:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuth
+	51,  // 32: dockwell.resource.v1alpha1.WebsiteRules.cors:type_name -> dockwell.resource.v1alpha1.WebsiteCors
+	52,  // 33: dockwell.resource.v1alpha1.WebsiteRules.rate_limit:type_name -> dockwell.resource.v1alpha1.WebsiteRateLimit
+	53,  // 34: dockwell.resource.v1alpha1.WebsiteRules.path_rules:type_name -> dockwell.resource.v1alpha1.WebsitePathRule
+	54,  // 35: dockwell.resource.v1alpha1.WebsiteRules.subpath_proxies:type_name -> dockwell.resource.v1alpha1.WebsiteSubpathProxy
+	55,  // 36: dockwell.resource.v1alpha1.WebsiteRules.headers:type_name -> dockwell.resource.v1alpha1.WebsiteHeader
+	56,  // 37: dockwell.resource.v1alpha1.WebsiteRules.static_cache:type_name -> dockwell.resource.v1alpha1.WebsiteStaticCache
+	50,  // 38: dockwell.resource.v1alpha1.WebsiteBasicAuth.users:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuthUser
 	7,   // 39: dockwell.resource.v1alpha1.WebsitePathRule.kind:type_name -> dockwell.resource.v1alpha1.WebsitePathRuleKind
-	159, // 40: dockwell.resource.v1alpha1.CatalogPin.values:type_name -> dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
-	160, // 41: dockwell.resource.v1alpha1.CatalogPin.companions:type_name -> dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
-	161, // 42: dockwell.resource.v1alpha1.CatalogPin.needs:type_name -> dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
-	162, // 43: dockwell.resource.v1alpha1.CatalogPin.written:type_name -> dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
-	118, // 44: dockwell.resource.v1alpha1.CatalogPin.given:type_name -> dockwell.resource.v1alpha1.GivenNames
-	62,  // 45: dockwell.resource.v1alpha1.OwnerRun.steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
-	65,  // 46: dockwell.resource.v1alpha1.OwnerRun.done:type_name -> dockwell.resource.v1alpha1.OwnerCheck
-	62,  // 47: dockwell.resource.v1alpha1.OwnerRun.signups_steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
-	65,  // 48: dockwell.resource.v1alpha1.OwnerRun.signups_check:type_name -> dockwell.resource.v1alpha1.OwnerCheck
-	63,  // 49: dockwell.resource.v1alpha1.OwnerStep.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
-	64,  // 50: dockwell.resource.v1alpha1.OwnerStep.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
-	65,  // 51: dockwell.resource.v1alpha1.OwnerStep.unless:type_name -> dockwell.resource.v1alpha1.OwnerCheck
-	163, // 52: dockwell.resource.v1alpha1.OwnerCommand.capture:type_name -> dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
-	164, // 53: dockwell.resource.v1alpha1.OwnerRequest.headers:type_name -> dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
-	165, // 54: dockwell.resource.v1alpha1.OwnerRequest.capture:type_name -> dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
-	64,  // 55: dockwell.resource.v1alpha1.OwnerCheck.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
-	63,  // 56: dockwell.resource.v1alpha1.OwnerCheck.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
-	64,  // 57: dockwell.resource.v1alpha1.OwnerCheck.before:type_name -> dockwell.resource.v1alpha1.OwnerRequest
+	160, // 40: dockwell.resource.v1alpha1.CatalogPin.values:type_name -> dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
+	161, // 41: dockwell.resource.v1alpha1.CatalogPin.companions:type_name -> dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
+	162, // 42: dockwell.resource.v1alpha1.CatalogPin.needs:type_name -> dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
+	163, // 43: dockwell.resource.v1alpha1.CatalogPin.written:type_name -> dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
+	119, // 44: dockwell.resource.v1alpha1.CatalogPin.given:type_name -> dockwell.resource.v1alpha1.GivenNames
+	63,  // 45: dockwell.resource.v1alpha1.OwnerRun.steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
+	66,  // 46: dockwell.resource.v1alpha1.OwnerRun.done:type_name -> dockwell.resource.v1alpha1.OwnerCheck
+	63,  // 47: dockwell.resource.v1alpha1.OwnerRun.signups_steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
+	66,  // 48: dockwell.resource.v1alpha1.OwnerRun.signups_check:type_name -> dockwell.resource.v1alpha1.OwnerCheck
+	64,  // 49: dockwell.resource.v1alpha1.OwnerStep.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
+	65,  // 50: dockwell.resource.v1alpha1.OwnerStep.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
+	66,  // 51: dockwell.resource.v1alpha1.OwnerStep.unless:type_name -> dockwell.resource.v1alpha1.OwnerCheck
+	164, // 52: dockwell.resource.v1alpha1.OwnerCommand.capture:type_name -> dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
+	165, // 53: dockwell.resource.v1alpha1.OwnerRequest.headers:type_name -> dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
+	166, // 54: dockwell.resource.v1alpha1.OwnerRequest.capture:type_name -> dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
+	65,  // 55: dockwell.resource.v1alpha1.OwnerCheck.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
+	64,  // 56: dockwell.resource.v1alpha1.OwnerCheck.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
+	65,  // 57: dockwell.resource.v1alpha1.OwnerCheck.before:type_name -> dockwell.resource.v1alpha1.OwnerRequest
 	18,  // 58: dockwell.resource.v1alpha1.PinnedNeed.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
 	8,   // 59: dockwell.resource.v1alpha1.Environment.protection:type_name -> dockwell.resource.v1alpha1.Protection
-	28,  // 60: dockwell.resource.v1alpha1.Service.app:type_name -> dockwell.resource.v1alpha1.Container
-	166, // 61: dockwell.resource.v1alpha1.Service.variables:type_name -> dockwell.resource.v1alpha1.Service.VariablesEntry
-	167, // 62: dockwell.resource.v1alpha1.Service.secrets:type_name -> dockwell.resource.v1alpha1.Service.SecretsEntry
-	168, // 63: dockwell.resource.v1alpha1.Service.revisions:type_name -> dockwell.resource.v1alpha1.Service.RevisionsEntry
-	71,  // 64: dockwell.resource.v1alpha1.Service.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
-	73,  // 65: dockwell.resource.v1alpha1.Service.runtime:type_name -> dockwell.resource.v1alpha1.Runtime
-	70,  // 66: dockwell.resource.v1alpha1.Service.auto_update:type_name -> dockwell.resource.v1alpha1.AutoUpdate
-	69,  // 67: dockwell.resource.v1alpha1.Service.placement:type_name -> dockwell.resource.v1alpha1.Placement
-	21,  // 68: dockwell.resource.v1alpha1.AutoUpdate.level:type_name -> dockwell.resource.v1alpha1.AutoUpdate.Level
-	72,  // 69: dockwell.resource.v1alpha1.ImageBuild.git:type_name -> dockwell.resource.v1alpha1.GitSource
-	169, // 70: dockwell.resource.v1alpha1.ImageBuild.args:type_name -> dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
-	170, // 71: dockwell.resource.v1alpha1.ImageBuild.secrets:type_name -> dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
-	22,  // 72: dockwell.resource.v1alpha1.ImageBuild.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
-	171, // 73: dockwell.resource.v1alpha1.Runtime.wrote:type_name -> dockwell.resource.v1alpha1.Runtime.WroteEntry
-	76,  // 74: dockwell.resource.v1alpha1.Variable.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
-	172, // 75: dockwell.resource.v1alpha1.Variable.revisions:type_name -> dockwell.resource.v1alpha1.Variable.RevisionsEntry
-	76,  // 76: dockwell.resource.v1alpha1.Secret.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
-	173, // 77: dockwell.resource.v1alpha1.Secret.revisions:type_name -> dockwell.resource.v1alpha1.Secret.RevisionsEntry
-	78,  // 78: dockwell.resource.v1alpha1.ValueFrom.template:type_name -> dockwell.resource.v1alpha1.ValueTemplate
-	80,  // 79: dockwell.resource.v1alpha1.ValueFrom.value:type_name -> dockwell.resource.v1alpha1.ValueRef
-	77,  // 80: dockwell.resource.v1alpha1.ValueFrom.connection:type_name -> dockwell.resource.v1alpha1.ConnectionRef
+	29,  // 60: dockwell.resource.v1alpha1.Service.app:type_name -> dockwell.resource.v1alpha1.Container
+	167, // 61: dockwell.resource.v1alpha1.Service.variables:type_name -> dockwell.resource.v1alpha1.Service.VariablesEntry
+	168, // 62: dockwell.resource.v1alpha1.Service.secrets:type_name -> dockwell.resource.v1alpha1.Service.SecretsEntry
+	169, // 63: dockwell.resource.v1alpha1.Service.revisions:type_name -> dockwell.resource.v1alpha1.Service.RevisionsEntry
+	72,  // 64: dockwell.resource.v1alpha1.Service.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
+	74,  // 65: dockwell.resource.v1alpha1.Service.runtime:type_name -> dockwell.resource.v1alpha1.Runtime
+	71,  // 66: dockwell.resource.v1alpha1.Service.auto_update:type_name -> dockwell.resource.v1alpha1.AutoUpdate
+	70,  // 67: dockwell.resource.v1alpha1.Service.placement:type_name -> dockwell.resource.v1alpha1.Placement
+	22,  // 68: dockwell.resource.v1alpha1.AutoUpdate.level:type_name -> dockwell.resource.v1alpha1.AutoUpdate.Level
+	73,  // 69: dockwell.resource.v1alpha1.ImageBuild.git:type_name -> dockwell.resource.v1alpha1.GitSource
+	170, // 70: dockwell.resource.v1alpha1.ImageBuild.args:type_name -> dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
+	171, // 71: dockwell.resource.v1alpha1.ImageBuild.secrets:type_name -> dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
+	23,  // 72: dockwell.resource.v1alpha1.ImageBuild.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
+	172, // 73: dockwell.resource.v1alpha1.Runtime.wrote:type_name -> dockwell.resource.v1alpha1.Runtime.WroteEntry
+	77,  // 74: dockwell.resource.v1alpha1.Variable.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
+	173, // 75: dockwell.resource.v1alpha1.Variable.revisions:type_name -> dockwell.resource.v1alpha1.Variable.RevisionsEntry
+	77,  // 76: dockwell.resource.v1alpha1.Secret.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
+	174, // 77: dockwell.resource.v1alpha1.Secret.revisions:type_name -> dockwell.resource.v1alpha1.Secret.RevisionsEntry
+	79,  // 78: dockwell.resource.v1alpha1.ValueFrom.template:type_name -> dockwell.resource.v1alpha1.ValueTemplate
+	81,  // 79: dockwell.resource.v1alpha1.ValueFrom.value:type_name -> dockwell.resource.v1alpha1.ValueRef
+	78,  // 80: dockwell.resource.v1alpha1.ValueFrom.connection:type_name -> dockwell.resource.v1alpha1.ConnectionRef
 	19,  // 81: dockwell.resource.v1alpha1.ConnectionRef.part:type_name -> dockwell.resource.v1alpha1.LinkPart
-	79,  // 82: dockwell.resource.v1alpha1.ValueTemplate.names:type_name -> dockwell.resource.v1alpha1.TemplateName
+	80,  // 82: dockwell.resource.v1alpha1.ValueTemplate.names:type_name -> dockwell.resource.v1alpha1.TemplateName
 	9,   // 83: dockwell.resource.v1alpha1.TemplateName.encoding:type_name -> dockwell.resource.v1alpha1.Encoding
-	174, // 84: dockwell.resource.v1alpha1.Volume.options:type_name -> dockwell.resource.v1alpha1.Volume.OptionsEntry
-	175, // 85: dockwell.resource.v1alpha1.Volume.labels:type_name -> dockwell.resource.v1alpha1.Volume.LabelsEntry
-	176, // 86: dockwell.resource.v1alpha1.DatabaseUser.revisions:type_name -> dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
-	83,  // 87: dockwell.resource.v1alpha1.DatabaseUser.copy_from:type_name -> dockwell.resource.v1alpha1.DatabaseCopy
-	23,  // 88: dockwell.resource.v1alpha1.BackupPolicy.every:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Every
-	24,  // 89: dockwell.resource.v1alpha1.BackupPolicy.drill:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Drill
-	87,  // 90: dockwell.resource.v1alpha1.BackupDestination.sftp:type_name -> dockwell.resource.v1alpha1.BackupDestinationSftp
-	177, // 91: dockwell.resource.v1alpha1.Network.options:type_name -> dockwell.resource.v1alpha1.Network.OptionsEntry
-	178, // 92: dockwell.resource.v1alpha1.Network.labels:type_name -> dockwell.resource.v1alpha1.Network.LabelsEntry
-	91,  // 93: dockwell.resource.v1alpha1.Network.members:type_name -> dockwell.resource.v1alpha1.NetworkMember
-	89,  // 94: dockwell.resource.v1alpha1.Network.ipam:type_name -> dockwell.resource.v1alpha1.NetworkIPAM
-	90,  // 95: dockwell.resource.v1alpha1.NetworkIPAM.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
-	92,  // 96: dockwell.resource.v1alpha1.Route.setup:type_name -> dockwell.resource.v1alpha1.RouteSetup
-	100, // 97: dockwell.resource.v1alpha1.Route.access:type_name -> dockwell.resource.v1alpha1.RouteAccess
-	99,  // 98: dockwell.resource.v1alpha1.Route.redirect:type_name -> dockwell.resource.v1alpha1.RouteRedirect
-	97,  // 99: dockwell.resource.v1alpha1.Route.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
-	95,  // 100: dockwell.resource.v1alpha1.Route.rate_limit:type_name -> dockwell.resource.v1alpha1.RouteRateLimit
-	96,  // 101: dockwell.resource.v1alpha1.Route.custom_cert:type_name -> dockwell.resource.v1alpha1.RouteCustomCert
-	94,  // 102: dockwell.resource.v1alpha1.Route.fleet:type_name -> dockwell.resource.v1alpha1.RouteFleet
+	175, // 84: dockwell.resource.v1alpha1.Volume.options:type_name -> dockwell.resource.v1alpha1.Volume.OptionsEntry
+	176, // 85: dockwell.resource.v1alpha1.Volume.labels:type_name -> dockwell.resource.v1alpha1.Volume.LabelsEntry
+	177, // 86: dockwell.resource.v1alpha1.DatabaseUser.revisions:type_name -> dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
+	84,  // 87: dockwell.resource.v1alpha1.DatabaseUser.copy_from:type_name -> dockwell.resource.v1alpha1.DatabaseCopy
+	24,  // 88: dockwell.resource.v1alpha1.BackupPolicy.every:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Every
+	25,  // 89: dockwell.resource.v1alpha1.BackupPolicy.drill:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Drill
+	88,  // 90: dockwell.resource.v1alpha1.BackupDestination.sftp:type_name -> dockwell.resource.v1alpha1.BackupDestinationSftp
+	178, // 91: dockwell.resource.v1alpha1.Network.options:type_name -> dockwell.resource.v1alpha1.Network.OptionsEntry
+	179, // 92: dockwell.resource.v1alpha1.Network.labels:type_name -> dockwell.resource.v1alpha1.Network.LabelsEntry
+	92,  // 93: dockwell.resource.v1alpha1.Network.members:type_name -> dockwell.resource.v1alpha1.NetworkMember
+	90,  // 94: dockwell.resource.v1alpha1.Network.ipam:type_name -> dockwell.resource.v1alpha1.NetworkIPAM
+	91,  // 95: dockwell.resource.v1alpha1.NetworkIPAM.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
+	93,  // 96: dockwell.resource.v1alpha1.Route.setup:type_name -> dockwell.resource.v1alpha1.RouteSetup
+	101, // 97: dockwell.resource.v1alpha1.Route.access:type_name -> dockwell.resource.v1alpha1.RouteAccess
+	100, // 98: dockwell.resource.v1alpha1.Route.redirect:type_name -> dockwell.resource.v1alpha1.RouteRedirect
+	98,  // 99: dockwell.resource.v1alpha1.Route.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
+	96,  // 100: dockwell.resource.v1alpha1.Route.rate_limit:type_name -> dockwell.resource.v1alpha1.RouteRateLimit
+	97,  // 101: dockwell.resource.v1alpha1.Route.custom_cert:type_name -> dockwell.resource.v1alpha1.RouteCustomCert
+	95,  // 102: dockwell.resource.v1alpha1.Route.fleet:type_name -> dockwell.resource.v1alpha1.RouteFleet
 	10,  // 103: dockwell.resource.v1alpha1.RoutePublish.way:type_name -> dockwell.resource.v1alpha1.RouteWay
-	98,  // 104: dockwell.resource.v1alpha1.RoutePublish.takes_over:type_name -> dockwell.resource.v1alpha1.TakeOver
-	103, // 105: dockwell.resource.v1alpha1.RouteAccess.users:type_name -> dockwell.resource.v1alpha1.RouteUser
-	101, // 106: dockwell.resource.v1alpha1.RouteAccess.sign_in:type_name -> dockwell.resource.v1alpha1.RouteSignIn
-	102, // 107: dockwell.resource.v1alpha1.RouteSignIn.filled:type_name -> dockwell.resource.v1alpha1.RouteSignInProvider
+	99,  // 104: dockwell.resource.v1alpha1.RoutePublish.takes_over:type_name -> dockwell.resource.v1alpha1.TakeOver
+	104, // 105: dockwell.resource.v1alpha1.RouteAccess.users:type_name -> dockwell.resource.v1alpha1.RouteUser
+	102, // 106: dockwell.resource.v1alpha1.RouteAccess.sign_in:type_name -> dockwell.resource.v1alpha1.RouteSignIn
+	103, // 107: dockwell.resource.v1alpha1.RouteSignIn.filled:type_name -> dockwell.resource.v1alpha1.RouteSignInProvider
 	11,  // 108: dockwell.resource.v1alpha1.CatalogSource.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	106, // 109: dockwell.resource.v1alpha1.ComposeTemplate.inputs:type_name -> dockwell.resource.v1alpha1.ComposeTemplateInput
-	107, // 110: dockwell.resource.v1alpha1.ComposeTemplate.git:type_name -> dockwell.resource.v1alpha1.ComposeTemplateGit
+	107, // 109: dockwell.resource.v1alpha1.ComposeTemplate.inputs:type_name -> dockwell.resource.v1alpha1.ComposeTemplateInput
+	108, // 110: dockwell.resource.v1alpha1.ComposeTemplate.git:type_name -> dockwell.resource.v1alpha1.ComposeTemplateGit
 	12,  // 111: dockwell.resource.v1alpha1.ComposeTemplateInput.kind:type_name -> dockwell.resource.v1alpha1.ComposeTemplateInputKind
-	154, // 112: dockwell.resource.v1alpha1.Spec.postgres_replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
-	143, // 113: dockwell.resource.v1alpha1.Spec.docker_daemon:type_name -> dockwell.resource.v1alpha1.DockerDaemon
-	105, // 114: dockwell.resource.v1alpha1.Spec.compose_template:type_name -> dockwell.resource.v1alpha1.ComposeTemplate
-	45,  // 115: dockwell.resource.v1alpha1.Spec.project:type_name -> dockwell.resource.v1alpha1.Project
-	67,  // 116: dockwell.resource.v1alpha1.Spec.environment:type_name -> dockwell.resource.v1alpha1.Environment
-	68,  // 117: dockwell.resource.v1alpha1.Spec.service:type_name -> dockwell.resource.v1alpha1.Service
-	28,  // 118: dockwell.resource.v1alpha1.Spec.container:type_name -> dockwell.resource.v1alpha1.Container
-	42,  // 119: dockwell.resource.v1alpha1.Spec.firewall_rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
-	43,  // 120: dockwell.resource.v1alpha1.Spec.firewall_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
-	109, // 121: dockwell.resource.v1alpha1.Spec.ssh_config:type_name -> dockwell.resource.v1alpha1.SshConfig
-	44,  // 122: dockwell.resource.v1alpha1.Spec.fail2ban_jail:type_name -> dockwell.resource.v1alpha1.Jail
-	81,  // 123: dockwell.resource.v1alpha1.Spec.volume:type_name -> dockwell.resource.v1alpha1.Volume
-	88,  // 124: dockwell.resource.v1alpha1.Spec.network:type_name -> dockwell.resource.v1alpha1.Network
-	74,  // 125: dockwell.resource.v1alpha1.Spec.variable:type_name -> dockwell.resource.v1alpha1.Variable
-	75,  // 126: dockwell.resource.v1alpha1.Spec.secret:type_name -> dockwell.resource.v1alpha1.Secret
-	93,  // 127: dockwell.resource.v1alpha1.Spec.route:type_name -> dockwell.resource.v1alpha1.Route
-	85,  // 128: dockwell.resource.v1alpha1.Spec.backup_policy:type_name -> dockwell.resource.v1alpha1.BackupPolicy
-	86,  // 129: dockwell.resource.v1alpha1.Spec.backup_destination:type_name -> dockwell.resource.v1alpha1.BackupDestination
-	82,  // 130: dockwell.resource.v1alpha1.Spec.database_user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
-	84,  // 131: dockwell.resource.v1alpha1.Spec.logical_database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
-	130, // 132: dockwell.resource.v1alpha1.Spec.alert_rule:type_name -> dockwell.resource.v1alpha1.AlertRule
-	132, // 133: dockwell.resource.v1alpha1.Spec.alert_channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
-	131, // 134: dockwell.resource.v1alpha1.Spec.alert_check:type_name -> dockwell.resource.v1alpha1.AlertCheck
-	104, // 135: dockwell.resource.v1alpha1.Spec.catalog_source:type_name -> dockwell.resource.v1alpha1.CatalogSource
-	139, // 136: dockwell.resource.v1alpha1.Spec.server_host:type_name -> dockwell.resource.v1alpha1.ServerHost
-	126, // 137: dockwell.resource.v1alpha1.Spec.task:type_name -> dockwell.resource.v1alpha1.Task
-	60,  // 138: dockwell.resource.v1alpha1.Spec.app_owner:type_name -> dockwell.resource.v1alpha1.AppOwner
-	140, // 139: dockwell.resource.v1alpha1.Spec.link:type_name -> dockwell.resource.v1alpha1.Link
-	120, // 140: dockwell.resource.v1alpha1.Spec.registry_login:type_name -> dockwell.resource.v1alpha1.RegistryLogin
-	112, // 141: dockwell.resource.v1alpha1.Spec.connection:type_name -> dockwell.resource.v1alpha1.ConnectionSpec
-	111, // 142: dockwell.resource.v1alpha1.Spec.dns_provider:type_name -> dockwell.resource.v1alpha1.DnsProvider
-	110, // 143: dockwell.resource.v1alpha1.Spec.certificate:type_name -> dockwell.resource.v1alpha1.DnsCertificate
-	122, // 144: dockwell.resource.v1alpha1.Spec.signin_provider:type_name -> dockwell.resource.v1alpha1.SigninProvider
-	123, // 145: dockwell.resource.v1alpha1.Spec.github_app:type_name -> dockwell.resource.v1alpha1.GitHubApp
-	125, // 146: dockwell.resource.v1alpha1.Spec.gitlab_connection:type_name -> dockwell.resource.v1alpha1.GitLabConnection
-	149, // 147: dockwell.resource.v1alpha1.Spec.git_deploy_key:type_name -> dockwell.resource.v1alpha1.GitDeployKey
+	155, // 112: dockwell.resource.v1alpha1.Spec.postgres_replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
+	144, // 113: dockwell.resource.v1alpha1.Spec.docker_daemon:type_name -> dockwell.resource.v1alpha1.DockerDaemon
+	106, // 114: dockwell.resource.v1alpha1.Spec.compose_template:type_name -> dockwell.resource.v1alpha1.ComposeTemplate
+	46,  // 115: dockwell.resource.v1alpha1.Spec.project:type_name -> dockwell.resource.v1alpha1.Project
+	68,  // 116: dockwell.resource.v1alpha1.Spec.environment:type_name -> dockwell.resource.v1alpha1.Environment
+	69,  // 117: dockwell.resource.v1alpha1.Spec.service:type_name -> dockwell.resource.v1alpha1.Service
+	29,  // 118: dockwell.resource.v1alpha1.Spec.container:type_name -> dockwell.resource.v1alpha1.Container
+	43,  // 119: dockwell.resource.v1alpha1.Spec.firewall_rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
+	44,  // 120: dockwell.resource.v1alpha1.Spec.firewall_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
+	110, // 121: dockwell.resource.v1alpha1.Spec.ssh_config:type_name -> dockwell.resource.v1alpha1.SshConfig
+	45,  // 122: dockwell.resource.v1alpha1.Spec.fail2ban_jail:type_name -> dockwell.resource.v1alpha1.Jail
+	82,  // 123: dockwell.resource.v1alpha1.Spec.volume:type_name -> dockwell.resource.v1alpha1.Volume
+	89,  // 124: dockwell.resource.v1alpha1.Spec.network:type_name -> dockwell.resource.v1alpha1.Network
+	75,  // 125: dockwell.resource.v1alpha1.Spec.variable:type_name -> dockwell.resource.v1alpha1.Variable
+	76,  // 126: dockwell.resource.v1alpha1.Spec.secret:type_name -> dockwell.resource.v1alpha1.Secret
+	94,  // 127: dockwell.resource.v1alpha1.Spec.route:type_name -> dockwell.resource.v1alpha1.Route
+	86,  // 128: dockwell.resource.v1alpha1.Spec.backup_policy:type_name -> dockwell.resource.v1alpha1.BackupPolicy
+	87,  // 129: dockwell.resource.v1alpha1.Spec.backup_destination:type_name -> dockwell.resource.v1alpha1.BackupDestination
+	83,  // 130: dockwell.resource.v1alpha1.Spec.database_user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
+	85,  // 131: dockwell.resource.v1alpha1.Spec.logical_database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
+	131, // 132: dockwell.resource.v1alpha1.Spec.alert_rule:type_name -> dockwell.resource.v1alpha1.AlertRule
+	133, // 133: dockwell.resource.v1alpha1.Spec.alert_channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
+	132, // 134: dockwell.resource.v1alpha1.Spec.alert_check:type_name -> dockwell.resource.v1alpha1.AlertCheck
+	105, // 135: dockwell.resource.v1alpha1.Spec.catalog_source:type_name -> dockwell.resource.v1alpha1.CatalogSource
+	140, // 136: dockwell.resource.v1alpha1.Spec.server_host:type_name -> dockwell.resource.v1alpha1.ServerHost
+	127, // 137: dockwell.resource.v1alpha1.Spec.task:type_name -> dockwell.resource.v1alpha1.Task
+	61,  // 138: dockwell.resource.v1alpha1.Spec.app_owner:type_name -> dockwell.resource.v1alpha1.AppOwner
+	141, // 139: dockwell.resource.v1alpha1.Spec.link:type_name -> dockwell.resource.v1alpha1.Link
+	121, // 140: dockwell.resource.v1alpha1.Spec.registry_login:type_name -> dockwell.resource.v1alpha1.RegistryLogin
+	113, // 141: dockwell.resource.v1alpha1.Spec.connection:type_name -> dockwell.resource.v1alpha1.ConnectionSpec
+	112, // 142: dockwell.resource.v1alpha1.Spec.dns_provider:type_name -> dockwell.resource.v1alpha1.DnsProvider
+	111, // 143: dockwell.resource.v1alpha1.Spec.certificate:type_name -> dockwell.resource.v1alpha1.DnsCertificate
+	123, // 144: dockwell.resource.v1alpha1.Spec.signin_provider:type_name -> dockwell.resource.v1alpha1.SigninProvider
+	124, // 145: dockwell.resource.v1alpha1.Spec.github_app:type_name -> dockwell.resource.v1alpha1.GitHubApp
+	126, // 146: dockwell.resource.v1alpha1.Spec.gitlab_connection:type_name -> dockwell.resource.v1alpha1.GitLabConnection
+	150, // 147: dockwell.resource.v1alpha1.Spec.git_deploy_key:type_name -> dockwell.resource.v1alpha1.GitDeployKey
 	16,  // 148: dockwell.resource.v1alpha1.ConnectionSpec.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
-	117, // 149: dockwell.resource.v1alpha1.ConnectionSpec.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
+	118, // 149: dockwell.resource.v1alpha1.ConnectionSpec.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
 	14,  // 150: dockwell.resource.v1alpha1.ConnectionSpec.reach:type_name -> dockwell.resource.v1alpha1.ConnectionReach
-	119, // 151: dockwell.resource.v1alpha1.ConnectionSpec.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
-	113, // 152: dockwell.resource.v1alpha1.ConnectionSpec.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
-	114, // 153: dockwell.resource.v1alpha1.ConnectionCustom.fields:type_name -> dockwell.resource.v1alpha1.ConnectionCustomField
-	115, // 154: dockwell.resource.v1alpha1.ConnectionCustom.check:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
-	179, // 155: dockwell.resource.v1alpha1.ConnectionCustom.templates:type_name -> dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
+	120, // 151: dockwell.resource.v1alpha1.ConnectionSpec.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
+	114, // 152: dockwell.resource.v1alpha1.ConnectionSpec.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
+	115, // 153: dockwell.resource.v1alpha1.ConnectionCustom.fields:type_name -> dockwell.resource.v1alpha1.ConnectionCustomField
+	116, // 154: dockwell.resource.v1alpha1.ConnectionCustom.check:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
+	180, // 155: dockwell.resource.v1alpha1.ConnectionCustom.templates:type_name -> dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
 	13,  // 156: dockwell.resource.v1alpha1.ConnectionCustomField.type:type_name -> dockwell.resource.v1alpha1.ConnectionCustomType
-	116, // 157: dockwell.resource.v1alpha1.ConnectionCustomCheck.tcp:type_name -> dockwell.resource.v1alpha1.ConnectionCustomTCP
+	117, // 157: dockwell.resource.v1alpha1.ConnectionCustomCheck.tcp:type_name -> dockwell.resource.v1alpha1.ConnectionCustomTCP
 	15,  // 158: dockwell.resource.v1alpha1.ConnectionSmtp.security:type_name -> dockwell.resource.v1alpha1.SmtpSecurity
-	121, // 159: dockwell.resource.v1alpha1.RegistryLogin.ecr:type_name -> dockwell.resource.v1alpha1.RegistryLoginEcr
-	124, // 160: dockwell.resource.v1alpha1.GitHubApp.reaches:type_name -> dockwell.resource.v1alpha1.GitHubInstallationReach
-	127, // 161: dockwell.resource.v1alpha1.Task.shell:type_name -> dockwell.resource.v1alpha1.TaskShell
-	128, // 162: dockwell.resource.v1alpha1.Task.app:type_name -> dockwell.resource.v1alpha1.TaskApp
-	129, // 163: dockwell.resource.v1alpha1.Task.request:type_name -> dockwell.resource.v1alpha1.TaskRequest
-	25,  // 164: dockwell.resource.v1alpha1.AlertRule.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
-	26,  // 165: dockwell.resource.v1alpha1.AlertRule.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
-	133, // 166: dockwell.resource.v1alpha1.AlertChannel.webhook:type_name -> dockwell.resource.v1alpha1.AlertWebhook
-	134, // 167: dockwell.resource.v1alpha1.AlertChannel.email:type_name -> dockwell.resource.v1alpha1.AlertEmail
-	135, // 168: dockwell.resource.v1alpha1.AlertChannel.ntfy:type_name -> dockwell.resource.v1alpha1.AlertNtfy
-	136, // 169: dockwell.resource.v1alpha1.AlertChannel.slack:type_name -> dockwell.resource.v1alpha1.AlertSlack
-	137, // 170: dockwell.resource.v1alpha1.AlertChannel.discord:type_name -> dockwell.resource.v1alpha1.AlertDiscord
-	138, // 171: dockwell.resource.v1alpha1.AlertChannel.telegram:type_name -> dockwell.resource.v1alpha1.AlertTelegram
-	27,  // 172: dockwell.resource.v1alpha1.AlertEmail.security:type_name -> dockwell.resource.v1alpha1.AlertEmail.Security
-	180, // 173: dockwell.resource.v1alpha1.ServerHost.labels:type_name -> dockwell.resource.v1alpha1.ServerHost.LabelsEntry
+	122, // 159: dockwell.resource.v1alpha1.RegistryLogin.ecr:type_name -> dockwell.resource.v1alpha1.RegistryLoginEcr
+	125, // 160: dockwell.resource.v1alpha1.GitHubApp.reaches:type_name -> dockwell.resource.v1alpha1.GitHubInstallationReach
+	128, // 161: dockwell.resource.v1alpha1.Task.shell:type_name -> dockwell.resource.v1alpha1.TaskShell
+	129, // 162: dockwell.resource.v1alpha1.Task.app:type_name -> dockwell.resource.v1alpha1.TaskApp
+	130, // 163: dockwell.resource.v1alpha1.Task.request:type_name -> dockwell.resource.v1alpha1.TaskRequest
+	26,  // 164: dockwell.resource.v1alpha1.AlertRule.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	27,  // 165: dockwell.resource.v1alpha1.AlertRule.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
+	134, // 166: dockwell.resource.v1alpha1.AlertChannel.webhook:type_name -> dockwell.resource.v1alpha1.AlertWebhook
+	135, // 167: dockwell.resource.v1alpha1.AlertChannel.email:type_name -> dockwell.resource.v1alpha1.AlertEmail
+	136, // 168: dockwell.resource.v1alpha1.AlertChannel.ntfy:type_name -> dockwell.resource.v1alpha1.AlertNtfy
+	137, // 169: dockwell.resource.v1alpha1.AlertChannel.slack:type_name -> dockwell.resource.v1alpha1.AlertSlack
+	138, // 170: dockwell.resource.v1alpha1.AlertChannel.discord:type_name -> dockwell.resource.v1alpha1.AlertDiscord
+	139, // 171: dockwell.resource.v1alpha1.AlertChannel.telegram:type_name -> dockwell.resource.v1alpha1.AlertTelegram
+	28,  // 172: dockwell.resource.v1alpha1.AlertEmail.security:type_name -> dockwell.resource.v1alpha1.AlertEmail.Security
+	181, // 173: dockwell.resource.v1alpha1.ServerHost.labels:type_name -> dockwell.resource.v1alpha1.ServerHost.LabelsEntry
 	18,  // 174: dockwell.resource.v1alpha1.Link.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
-	141, // 175: dockwell.resource.v1alpha1.Link.accepts:type_name -> dockwell.resource.v1alpha1.LinkAccept
-	142, // 176: dockwell.resource.v1alpha1.Link.sets:type_name -> dockwell.resource.v1alpha1.LinkSet
+	142, // 175: dockwell.resource.v1alpha1.Link.accepts:type_name -> dockwell.resource.v1alpha1.LinkAccept
+	143, // 176: dockwell.resource.v1alpha1.Link.sets:type_name -> dockwell.resource.v1alpha1.LinkSet
 	16,  // 177: dockwell.resource.v1alpha1.Link.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
 	17,  // 178: dockwell.resource.v1alpha1.Link.features:type_name -> dockwell.resource.v1alpha1.LinkFeature
 	18,  // 179: dockwell.resource.v1alpha1.LinkAccept.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
 	19,  // 180: dockwell.resource.v1alpha1.LinkSet.part:type_name -> dockwell.resource.v1alpha1.LinkPart
-	144, // 181: dockwell.resource.v1alpha1.DockerDaemon.mirrors:type_name -> dockwell.resource.v1alpha1.DockerRegistryMirrors
-	145, // 182: dockwell.resource.v1alpha1.DockerDaemon.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
-	146, // 183: dockwell.resource.v1alpha1.DockerDaemon.address_pools:type_name -> dockwell.resource.v1alpha1.DockerDefaultAddressPools
-	147, // 184: dockwell.resource.v1alpha1.DockerDefaultAddressPools.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
+	145, // 181: dockwell.resource.v1alpha1.DockerDaemon.mirrors:type_name -> dockwell.resource.v1alpha1.DockerRegistryMirrors
+	146, // 182: dockwell.resource.v1alpha1.DockerDaemon.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
+	147, // 183: dockwell.resource.v1alpha1.DockerDaemon.address_pools:type_name -> dockwell.resource.v1alpha1.DockerDefaultAddressPools
+	148, // 184: dockwell.resource.v1alpha1.DockerDefaultAddressPools.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
 	20,  // 185: dockwell.resource.v1alpha1.ContainerLogging.mode:type_name -> dockwell.resource.v1alpha1.ContainerLoggingMode
-	145, // 186: dockwell.resource.v1alpha1.ContainerLogging.limits:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
-	151, // 187: dockwell.resource.v1alpha1.FleetMesh.members:type_name -> dockwell.resource.v1alpha1.FleetMeshMember
-	152, // 188: dockwell.resource.v1alpha1.FleetMesh.links:type_name -> dockwell.resource.v1alpha1.FleetMeshLink
-	181, // 189: dockwell.resource.v1alpha1.FleetMesh.endpoint_overrides:type_name -> dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
-	153, // 190: dockwell.resource.v1alpha1.FleetMesh.retired:type_name -> dockwell.resource.v1alpha1.FleetMeshRetired
-	155, // 191: dockwell.resource.v1alpha1.PostgresReplica.accounts:type_name -> dockwell.resource.v1alpha1.PostgresReplicaAccount
-	82,  // 192: dockwell.resource.v1alpha1.PostgresReplicaAccount.user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
-	84,  // 193: dockwell.resource.v1alpha1.PostgresReplicaAccount.database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
-	66,  // 194: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry.value:type_name -> dockwell.resource.v1alpha1.PinnedNeed
-	78,  // 195: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry.value:type_name -> dockwell.resource.v1alpha1.ValueTemplate
-	182, // 196: dockwell.resource.v1alpha1.sensitive:extendee -> google.protobuf.FieldOptions
-	182, // 197: dockwell.resource.v1alpha1.no_flag:extendee -> google.protobuf.FieldOptions
-	198, // [198:198] is the sub-list for method output_type
-	198, // [198:198] is the sub-list for method input_type
-	198, // [198:198] is the sub-list for extension type_name
-	196, // [196:198] is the sub-list for extension extendee
-	0,   // [0:196] is the sub-list for field type_name
+	146, // 186: dockwell.resource.v1alpha1.ContainerLogging.limits:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
+	152, // 187: dockwell.resource.v1alpha1.FleetMesh.members:type_name -> dockwell.resource.v1alpha1.FleetMeshMember
+	153, // 188: dockwell.resource.v1alpha1.FleetMesh.links:type_name -> dockwell.resource.v1alpha1.FleetMeshLink
+	182, // 189: dockwell.resource.v1alpha1.FleetMesh.endpoint_overrides:type_name -> dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
+	154, // 190: dockwell.resource.v1alpha1.FleetMesh.retired:type_name -> dockwell.resource.v1alpha1.FleetMeshRetired
+	156, // 191: dockwell.resource.v1alpha1.PostgresReplica.accounts:type_name -> dockwell.resource.v1alpha1.PostgresReplicaAccount
+	21,  // 192: dockwell.resource.v1alpha1.PostgresReplica.engine:type_name -> dockwell.resource.v1alpha1.ReplicaEngine
+	83,  // 193: dockwell.resource.v1alpha1.PostgresReplicaAccount.user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
+	85,  // 194: dockwell.resource.v1alpha1.PostgresReplicaAccount.database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
+	67,  // 195: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry.value:type_name -> dockwell.resource.v1alpha1.PinnedNeed
+	79,  // 196: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry.value:type_name -> dockwell.resource.v1alpha1.ValueTemplate
+	183, // 197: dockwell.resource.v1alpha1.sensitive:extendee -> google.protobuf.FieldOptions
+	183, // 198: dockwell.resource.v1alpha1.no_flag:extendee -> google.protobuf.FieldOptions
+	199, // [199:199] is the sub-list for method output_type
+	199, // [199:199] is the sub-list for method input_type
+	199, // [199:199] is the sub-list for extension type_name
+	197, // [197:199] is the sub-list for extension extendee
+	0,   // [0:197] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_resource_v1alpha1_specs_proto_init() }
@@ -16612,7 +16770,7 @@ func file_dockwell_resource_v1alpha1_specs_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_resource_v1alpha1_specs_proto_rawDesc), len(file_dockwell_resource_v1alpha1_specs_proto_rawDesc)),
-			NumEnums:      28,
+			NumEnums:      29,
 			NumMessages:   154,
 			NumExtensions: 2,
 			NumServices:   0,

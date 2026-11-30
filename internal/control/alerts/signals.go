@@ -1008,18 +1008,20 @@ func (s *signals) updates(ctx context.Context, r rule) []finding {
 
 // ReplicaReading is the condition of a standby for one alert evaluation.
 type ReplicaReading struct {
-	DatabaseID  string
-	ServerID    string
-	ReplicaID   string
-	Database    string
-	State       string
-	LagSeconds  *int64
-	RetainedWAL *int64
-	SafeWAL     *int64
-	WalStatus   string
-	Primary     string
-	Replica     string
-	WalLimitMiB uint32
+	DatabaseID   string
+	ServerID     string
+	ReplicaID    string
+	Database     string
+	State        string
+	LagSeconds   *int64
+	LagBytes     *int64
+	BacklogBytes int64
+	RetainedWAL  *int64
+	SafeWAL      *int64
+	WalStatus    string
+	Primary      string
+	Replica      string
+	WalLimitMiB  uint32
 }
 
 func (s *signals) databaseReplicas(ctx context.Context, r rule) ([]finding, error) {
@@ -1038,7 +1040,7 @@ func (s *signals) databaseReplicas(ctx context.Context, r rule) ([]finding, erro
 			subjectName: row.Database, path: "/databases/" + row.DatabaseID, verdict: fine,
 		}
 		switch {
-		case row.State == "retired":
+		case row.State == "retired" || row.State == "fence_revoked":
 			// A completed fence resolves the alert.
 		case row.State == "fence_pending":
 			f.verdict = holds
@@ -1054,11 +1056,15 @@ func (s *signals) databaseReplicas(ctx context.Context, r rule) ([]finding, erro
 				f.title = fmt.Sprintf("%s's WAL disk is holding %d MiB for the replica on %s", row.Primary, *row.RetainedWAL/(1<<20), row.Replica)
 				f.detail = "The slot can lose required WAL at a checkpoint. Remove the replica to release the retained WAL."
 			}
+		case row.LagBytes != nil && row.BacklogBytes > 0 && *row.LagBytes >= row.BacklogBytes*3/4:
+			f.verdict = holds
+			f.title = row.Database + "'s replica is nearing its backlog limit"
+			f.detail = "If the replica disconnects, it may need a full sync. Check the replica's load and private network."
 		case row.State == "stopped" || row.State == "broken" || row.State == "target_fenced":
 			f.verdict = holds
 			f.title = row.Database + "'s standby stopped streaming"
 			f.detail = "Reads can fail or return old data. Open the database to check its replica and private network."
-		case row.State == "catching_up" || row.LagSeconds == nil:
+		case row.State == "unknown" || row.State == "catching_up" || row.LagSeconds == nil:
 			f.verdict = unknown
 		case *row.LagSeconds > int64(r.spec.GetThreshold()):
 			f.verdict = holds

@@ -46,12 +46,13 @@ Apps in the same environment reach each other at `<service>.<environment>.dockwe
 
 ## Database replicas
 
-A PostgreSQL database can have a read replica on another server over the private network ([ADR 0119](adr/0119-postgresql-read-replicas.md)):
+PostgreSQL, MySQL, MariaDB, Redis and Valkey databases can have a read replica on another server over the private network ([ADR 0119](adr/0119-postgresql-read-replicas.md), [ADR 0123](adr/0123-sql-and-key-value-read-replicas.md)):
 
-- **Add a replica** in the database's **Replicas** section. The plan shows the first copy and the disk it can use on the primary.
+- **Add a replica** in the database's **Replicas** section. The plan shows the first copy and how much of the primary's disk replication may use. On MySQL, MariaDB, Redis and Valkey the first replica restarts the primary once, and the plan says what apps see.
+- A Redis or Valkey primary that doesn't save to disk is refused, with an action that turns on append-only persistence first.
 - The page shows each replica's lag, and an alert says when one falls behind.
-- An app can connect to a replica for reads only.
-- **Promote replica** makes a replica the primary, with a passkey. Dockwell stops writes on the old primary first when it can reach it, and keeps it from starting writable again until you rebuild it.
+- An app can connect to a replica for reads only. On Redis and Valkey its read-only user sees only that app's keys when apps on the cache keep to their own.
+- **Promote replica** makes a replica the primary, with a passkey. Dockwell stops writes on the old primary first when it can reach it, and keeps it from starting writable again until you rebuild it. Redis and Valkey replicate asynchronously, so their plan says which recent writes can be lost.
 - Dockwell never promotes a replica by itself.
 
 Replicas follow the primary, mistakes included. Keep backups to recover earlier data.
@@ -61,7 +62,6 @@ Replicas follow the primary, mistakes included. Keep backups to recover earlier 
 - Moving an app with data to another server, and replacing replicas of a lost server automatically.
 - Creating servers at a cloud provider, and provider load balancers or floating IPs in front of a fleet.
 - DNS providers other than Cloudflare for fleet domains.
-- Replicas for MySQL, MariaDB, Redis and Valkey, which are in review.
 - Automatic database failover.
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
