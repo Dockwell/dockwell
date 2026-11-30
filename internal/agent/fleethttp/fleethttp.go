@@ -12,9 +12,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,6 +101,12 @@ func Listen(ctx context.Context, host string, port int, opts Options, handler ht
 
 func serve(ctx context.Context, conn net.Conn, writeTimeout time.Duration, handler http.Handler) {
 	defer conn.Close()
+	// A handler's panic ends its connection, not the agent, as net/http's does.
+	defer func() {
+		if v := recover(); v != nil {
+			slog.Warn("A transfer request failed", "remote", conn.RemoteAddr().String(), "panic", v, "stack", string(debug.Stack()))
+		}
+	}()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))

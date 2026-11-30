@@ -94,9 +94,6 @@ func (m *FleetVolumes) Call(ctx context.Context, ask *agentv1.FleetVolumeCall) (
 		if validVolumeTransferID(ask.GetTransferId()) {
 			m.removePartials(ask.GetTransferId())
 		}
-		// A move closes its transfer on both servers. The archive, HTTP and
-		// Docker code it ran goes back to the file until the next move (ADR 0109).
-		pageout.Executable()
 		return &agentv1.FleetVolumeResult{}, nil
 	}
 	local, peer, err := m.Mesh.VolumeEndpoints(ask.GetPeerServer())
@@ -217,6 +214,10 @@ func (m *FleetVolumes) Call(ctx context.Context, ask *agentv1.FleetVolumeCall) (
 		if chunk <= 0 {
 			chunk = 32 << 20
 		}
+		// A copy arrives over several calls a moment apart. Each holds pageout
+		// off while it runs, and the archive, HTTP and Docker code go back to
+		// the file once the copy and any other transfer end (ADR 0109).
+		defer pageout.Hold()()
 		if missing > 0 {
 			release, err := m.Mesh.openVolumePath(ctx, meshPath, true)
 			if err != nil {
@@ -287,6 +288,7 @@ func (m *FleetVolumes) importVolume(ctx context.Context, ask *agentv1.FleetVolum
 		m.imports = make(map[string]*fleetImport)
 	}
 	m.imports[transfer] = job
+	release := pageout.Hold()
 	job.expires = time.AfterFunc(4*time.Hour, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -296,6 +298,7 @@ func (m *FleetVolumes) importVolume(ctx context.Context, ask *agentv1.FleetVolum
 		}
 	})
 	go func() {
+		defer release()
 		defer close(job.done)
 		defer cancel()
 		defer file.Close()
@@ -318,7 +321,9 @@ func (m *FleetVolumes) startPublication(ctx context.Context, ask *agentv1.FleetV
 	if err != nil {
 		return nil, err
 	}
-	closeFile := func() { _ = file.Close(); _ = os.Remove(file.Name()) }
+	// The publication holds pageout off until it closes (ADR 0109).
+	release := pageout.Hold()
+	closeFile := func() { _ = file.Close(); _ = os.Remove(file.Name()); release() }
 	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	p := &fleetPublication{id: ask.GetTransferId(), peer: ask.GetPeerServer(), ticket: ask.GetTicket(), close: closeFile, cancel: cancel}
 	m.active = p

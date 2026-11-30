@@ -3,12 +3,15 @@
 package mesh
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,6 +30,76 @@ import (
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/volumetool"
 )
+
+// A peer that reconnects while its copy still runs hears the volume is busy, and
+// once the copy's connection drops, a retry resumes at once. The publication
+// runs on fleethttp's server, not net/http's (#996).
+func TestVolumeServerAnswersBusyThenResumesAfterADrop(t *testing.T) {
+	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	file, err := os.CreateTemp(t.TempDir(), "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	// Larger than loopback's buffers, so a copy the peer stops reading stays busy.
+	const size = 64 << 20
+	if err := file.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	ticket := sha256.Sum256([]byte("allowed"))
+	closePublication, err := serveVolume(source, target, ticket[:], file, size, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closePublication()
+	request := func(ranged string) (net.Conn, *http.Response) {
+		t.Helper()
+		d := net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(target, 0)), Timeout: time.Second}
+		conn, err := d.DialContext(t.Context(), "tcp4", netip.AddrPortFrom(source, fleet.VolumePort).String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		fmt.Fprintf(conn, "GET /volume HTTP/1.1\r\nHost: volume\r\nAuthorization: %s\r\n%s\r\n",
+			base64.RawURLEncoding.EncodeToString(ticket[:]), ranged)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn, resp
+	}
+	copying, resp := request("")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the copy got %s, want 200", resp.Status)
+	}
+	if _, err := io.ReadFull(resp.Body, make([]byte, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	busy, busyResp := request("")
+	_ = busyResp.Body.Close()
+	if busyResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("a second request during the copy got %s, want 429", busyResp.Status)
+	}
+	busy.Close()
+	copying.Close()
+	deadline := time.Now().Add(time.Second)
+	for {
+		retry, resp := request("Range: bytes=65536-\r\n")
+		_ = resp.Body.Close()
+		retry.Close()
+		if resp.StatusCode == http.StatusPartialContent {
+			if got, want := resp.Header.Get("Content-Range"), fmt.Sprintf("bytes 65536-%d/%d", size-1, size); got != want {
+				t.Fatalf("the retry resumed at %q, want %q", got, want)
+			}
+			return
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || time.Now().After(deadline) {
+			t.Fatalf("a retry after the copy dropped got %s, want 206 within a second", resp.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 
 func TestReceiveVolumeResumesAndChecksPeerTicketAndChecksum(t *testing.T) {
 	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")

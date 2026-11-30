@@ -9,3 +9,6 @@ func Enable() {}
 
 // Executable is a no-op on systems without Linux MADV_PAGEOUT.
 func Executable() {}
+
+// Hold is a no-op on systems without Linux MADV_PAGEOUT.
+func Hold() (release func()) { return func() {} }

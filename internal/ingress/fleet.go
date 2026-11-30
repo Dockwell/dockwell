@@ -189,8 +189,10 @@ func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
 	m.fleet.mu.Lock()
 	m.fleet.loaded, m.fleet.fleet, m.fleet.status = true, f, nil
 	m.fleet.mu.Unlock()
-	// RunFleet waits for routes on a server that had none.
-	m.KickFleet()
+	// RunFleet waits for routes on a server that had none. It looks once these are
+	// probed and applied, so it doesn't apply them a second time against no probes,
+	// and still looks when the apply fails.
+	defer m.KickFleet()
 	// A replica on another server isn't sent to before it's been seen to answer: what
 	// it hasn't probed yet, it probes now.
 	m.probeNew(ctx, f)

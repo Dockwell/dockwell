@@ -125,3 +125,32 @@ func TestRateLimitsPageout(t *testing.T) {
 		t.Errorf("advice called %d times, want 2", advised)
 	}
 }
+
+// A fleet move runs several transfers a few seconds apart, and an image pull
+// can end while a volume copy still runs. Nothing pages out while any is held,
+// and only the last release settles, once (#996).
+func TestHeldTransfersDeferPageout(t *testing.T) {
+	var r reclaimer
+	r.enabled.Store(true)
+	at := time.Unix(1, 0)
+	advised, settled := 0, 0
+	mappings := func() []mapping { return []mapping{{0x400000, 0x401000}} }
+	advise := func(mapping) error { advised++; return nil }
+	pull := r.hold(func() { settled++ })
+	copying := r.hold(func() { settled++ })
+	r.reclaim(at, mappings, advise)
+	pull()
+	pull()
+	r.reclaim(at.Add(interval), mappings, advise)
+	if advised != 0 || settled != 0 {
+		t.Fatalf("with a transfer held, got %d advice calls and %d settles, want none", advised, settled)
+	}
+	copying()
+	if settled != 1 {
+		t.Fatalf("after the last release, settled %d times, want once", settled)
+	}
+	r.reclaim(at.Add(2*interval), mappings, advise)
+	if advised != 1 {
+		t.Errorf("once nothing is held, advice called %d times, want 1", advised)
+	}
+}
