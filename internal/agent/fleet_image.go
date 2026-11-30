@@ -247,7 +247,7 @@ func (c *calls) serveFleetImage(ctx context.Context, owner string, info *v1.Dock
 	ready := make(chan read, 1)
 	// The registry, HTTP and archive code the publication runs stays resident
 	// until it and any other transfer end, then goes back to the file (ADR 0109).
-	release := pageout.Hold()
+	settle := pageout.Hold()
 	go func() {
 		defer func() {
 			cancel()
@@ -256,7 +256,7 @@ func (c *calls) serveFleetImage(ctx context.Context, owner string, info *v1.Dock
 			p.id, p.cancel, p.done = "", nil, nil
 			close(done)
 			p.Unlock()
-			release()
+			settle()
 		}()
 		signalled := false
 		err := c.cfg.artifacts.WithFleetPush(serveCtx, lease, owner, info.GetSha256(), func(d *artifact.Distribution) error {

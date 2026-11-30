@@ -111,4 +111,4 @@ In two follow-up forwarding pairs, total agent CPU was 6.67 and 9.61 s with page
 
 [SFTP backups](0112-sealed-backups-to-sftp.md) also request pageout when the standalone agent finishes sending or fetching an archive, before it releases transfer admission. The same five-second limit applies. In three alternating pairs, both SFTP phases topped out at 36.0 MB. Whole-run peaks were 36.0, 35.7 and 35.8 MB with SFTP, and 35.9, 35.9 and 36.3 MB on the pageout baseline.
 
-Fleet transfers (an image publication or pull between servers, and each step of a volume move) hold pageout off while they run, so paging out never takes code a transfer is still running (#996). Three seconds after the last one ends, if none is running then, the agent pages out what they ran, under the same five-second limit.
+Fleet transfers (an image publication or pull between servers, and each step of a volume move) hold pageout off while they run, so paging out never takes code a transfer is still running (#996). Three seconds after the last one ends, unless another has started since, the agent pages out what they ran, under the same five-second limit.

@@ -128,26 +128,40 @@ func TestRateLimitsPageout(t *testing.T) {
 
 // A fleet move runs several transfers a few seconds apart, and an image pull
 // can end while a volume copy still runs. Nothing pages out while any is held,
-// and only the last release settles, once (#996).
+// and only the newest end of the last hold pages out, once (#996).
 func TestHeldTransfersDeferPageout(t *testing.T) {
 	var r reclaimer
 	r.enabled.Store(true)
 	at := time.Unix(1, 0)
-	advised, settled := 0, 0
+	advised, pagedOut := 0, 0
 	mappings := func() []mapping { return []mapping{{0x400000, 0x401000}} }
 	advise := func(mapping) error { advised++; return nil }
-	pull := r.hold(func() { settled++ })
-	copying := r.hold(func() { settled++ })
+	var waits []func()
+	later := func(settled func()) { waits = append(waits, settled) }
+	pageout := func() { pagedOut++ }
+
+	pull := r.hold(later, pageout)
+	copying := r.hold(later, pageout)
 	r.reclaim(at, mappings, advise)
 	pull()
 	pull()
 	r.reclaim(at.Add(interval), mappings, advise)
-	if advised != 0 || settled != 0 {
-		t.Fatalf("with a transfer held, got %d advice calls and %d settles, want none", advised, settled)
+	if advised != 0 || len(waits) != 0 {
+		t.Fatalf("with a transfer held, got %d advice calls and %d waits, want none", advised, len(waits))
 	}
 	copying()
-	if settled != 1 {
-		t.Fatalf("after the last release, settled %d times, want once", settled)
+	if len(waits) != 1 {
+		t.Fatalf("after the last release, %d waits started, want 1", len(waits))
+	}
+	// The next step of the move starts and ends before the first wait is up.
+	r.hold(later, pageout)()
+	waits[0]()
+	if pagedOut != 0 {
+		t.Fatal("an older wait paged out between two steps of a move")
+	}
+	waits[1]()
+	if pagedOut != 1 {
+		t.Fatalf("the newest wait paged out %d times, want once", pagedOut)
 	}
 	r.reclaim(at.Add(2*interval), mappings, advise)
 	if advised != 1 {

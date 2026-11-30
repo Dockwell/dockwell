@@ -41,26 +41,36 @@ func Executable() {
 // returned release ends the hold, and once none is held a few seconds later
 // the agent pages out what they ran. Release may be called more than once.
 func Hold() (release func()) {
-	return executable.hold(func() { time.AfterFunc(settle, Executable) })
+	return executable.hold(func(settled func()) { time.AfterFunc(settle, settled) }, Executable)
 }
 
 type reclaimer struct {
 	enabled  atomic.Bool
 	held     atomic.Int64
+	settles  atomic.Uint64 // counts the times the last hold ended
 	mu       sync.Mutex
 	last     time.Time
 	disabled bool
 }
 
-// hold counts a transfer, and calls settled when the last one held ends.
-func (r *reclaimer) hold(settled func()) func() {
+// hold counts a transfer. When the last one held ends, it hands later a
+// function that calls pageout, unless a transfer has ended since: only the
+// newest end's wait counts, so one move's steps don't page out between them.
+// One that has started since and still runs makes pageout do nothing.
+func (r *reclaimer) hold(later func(settled func()), pageout func()) func() {
 	r.held.Add(1)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			if r.held.Add(-1) == 0 && r.enabled.Load() {
-				settled()
+			if r.held.Add(-1) != 0 || !r.enabled.Load() {
+				return
 			}
+			n := r.settles.Add(1)
+			later(func() {
+				if r.settles.Load() == n {
+					pageout()
+				}
+			})
 		})
 	}
 }

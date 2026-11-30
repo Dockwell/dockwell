@@ -91,10 +91,10 @@ func (m *Manager) Maintain(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case now := <-tick.C:
 			m.repair(ctx)
-			if time.Since(probed) >= probeInterval-repairInterval/2 {
-				probed = time.Now()
+			if now.Sub(probed) >= probeInterval-repairInterval/2 {
+				probed = now
 				m.probeDNS()
 				m.probeDNSBridges(ctx)
 			}
