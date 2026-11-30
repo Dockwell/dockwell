@@ -57,6 +57,7 @@ func PeerFrom(ctx context.Context) (Peer, bool) {
 type meshControl interface {
 	Connect(context.Context, string, func(*agentv1.MeshDesired) error) func(*agentv1.MeshReport)
 	HealthChanged(server string)
+	Wake()
 }
 
 // Handler implements AgentService.
@@ -65,6 +66,8 @@ type Handler struct {
 
 	auth          *identity.Authority
 	fleet         *fleet.Hub
+	beginAdmit    func(context.Context, string) (bool, func(), error)
+	admit         func(context.Context, string) error
 	agents        *Agents
 	artifactPlans *store.DB
 	// history keeps each server's samples a minute at a time (ADR 0065); nil keeps none.
@@ -93,6 +96,13 @@ const (
 
 // Option adjusts a Handler.
 type Option func(*Handler)
+
+// WithAdmission lets returning agents finish stale deletions before fleet publication.
+func WithAdmission(begin func(context.Context, string) (bool, func(), error), wait func(context.Context, string) error) Option {
+	return func(h *Handler) {
+		h.beginAdmit, h.admit = begin, wait
+	}
+}
 
 // WithStreamTiming sets how long a stream may stay silent, and how often a
 // connected server's revocation is checked.
@@ -276,21 +286,64 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	}
 	silence.Reset(h.silence)
 
-	detach, err := h.fleet.Attach(ctx, srv, hello.GetInventory(), hello.GetBuild())
-	if err != nil {
-		return h.rpcError(ctx, err)
-	}
-	h.fleet.SeenConnecting(peer.ServerID, stream.Peer().Addr)
+	var detach func()
+	var heldStats *dockwellv1.ServerStats
 	var session *Session
 	var meshReport func(*agentv1.MeshReport)
+	var needsCleanup bool
+	var releaseAdmission func()
+	if h.beginAdmit != nil {
+		var err error
+		needsCleanup, releaseAdmission, err = h.beginAdmit(ctx, peer.ServerID)
+		if err != nil {
+			return h.rpcError(ctx, err)
+		}
+		defer func() {
+			if releaseAdmission != nil {
+				releaseAdmission()
+			}
+		}()
+	}
+	if needsCleanup {
+		h.fleet.HoldAdmission(peer.ServerID)
+		if h.agents != nil {
+			h.agents.forgetHealth(peer.ServerID)
+		}
+		if h.mesh != nil {
+			h.mesh.Wake()
+		}
+	}
+	attach := func() error {
+		var err error
+		detach, err = h.fleet.Attach(ctx, srv, hello.GetInventory(), hello.GetBuild())
+		if err != nil {
+			return err
+		}
+		h.fleet.SeenConnecting(peer.ServerID, stream.Peer().Addr)
+		h.fleet.FinishAdmission(peer.ServerID)
+		if h.mesh != nil {
+			h.mesh.Wake()
+		}
+		if h.history != nil {
+			h.history.Connected(peer.ServerID)
+		}
+		return nil
+	}
+	if !needsCleanup {
+		if err := attach(); err != nil {
+			return h.rpcError(ctx, err)
+		}
+	}
 	defer func() {
 		// An agent moving to a new stream, as each renewed certificate has it do,
 		// opens the next within a second, so its server doesn't read as gone in
 		// between, unless it isn't back within MoveGrace.
-		if session != nil && session.leftMoving() {
+		if detach != nil && session != nil && session.leftMoving() {
 			h.fleet.Hold(peer.ServerID, h.agents.moveGracePeriod())
 		}
-		detach()
+		if detach != nil {
+			detach()
+		}
 	}()
 	// An agent from before paces follows none, and its samples say none: it's
 	// welcomed at the pace for watching and stays there, as before paces, and its
@@ -305,13 +358,15 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	}}}); err != nil {
 		return err
 	}
-	if h.history != nil {
-		h.history.Connected(peer.ServerID)
-	}
 	log := h.logger.With(slog.String("server", peer.ServerID), slog.String("name", srv.Name))
-	log.InfoContext(ctx, "server connected", slog.String("agent", hello.GetBuild().GetVersion()),
-		slog.String("build", string(buildinfo.EditionOf(hello.GetBuild()))), slog.Any("kinds", hello.GetKinds()),
-		slog.Int("unavailable_kinds", len(hello.GetUnavailable())))
+	logConnected := func() {
+		log.InfoContext(ctx, "server connected", slog.String("agent", hello.GetBuild().GetVersion()),
+			slog.String("build", string(buildinfo.EditionOf(hello.GetBuild()))), slog.Any("kinds", hello.GetKinds()),
+			slog.Int("unavailable_kinds", len(hello.GetUnavailable())))
+	}
+	if !needsCleanup {
+		logConnected()
+	}
 	if !hello.GetWritesReferences() {
 		log.WarnContext(ctx, "the agent is from before a command could name a value, so nothing on this server that names one is read, planned or applied until you update the agent",
 			slog.String("agent", hello.GetBuild().GetVersion()))
@@ -334,6 +389,19 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 		}
 	}
 
+	if releaseAdmission != nil {
+		releaseAdmission()
+		releaseAdmission = nil
+	}
+	var admission <-chan error
+	if needsCleanup {
+		admissionCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		result := make(chan error, 1)
+		admission = result
+		go func() { result <- h.admit(admissionCtx, peer.ServerID) }()
+	}
+
 	recheck := time.NewTicker(h.recheck)
 	defer recheck.Stop()
 	var kicked <-chan struct{}
@@ -349,6 +417,19 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				return nil
 			}
 			return err
+		case err := <-admission:
+			admission = nil
+			if err != nil {
+				return h.rpcError(ctx, err)
+			}
+			if err := attach(); err != nil {
+				return h.rpcError(ctx, err)
+			}
+			logConnected()
+			if heldStats != nil {
+				h.fleet.Record(peer.ServerID, heldStats)
+				heldStats = nil
+			}
 		case msg := <-msgs:
 			silence.Reset(h.silence)
 			switch {
@@ -363,7 +444,11 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 					h.history.Sample(peer.ServerID, stats)
 				}
 				stats.Containers = h.placeContainers(ctx, peer.ServerID, stats.GetContainers())
-				h.fleet.Record(peer.ServerID, stats)
+				if detach == nil {
+					heldStats = stats
+				} else {
+					h.fleet.Record(peer.ServerID, stats)
+				}
 			case msg.GetMeshReport() != nil && meshReport != nil:
 				meshReport(msg.GetMeshReport())
 			case msg.GetNetwork() != nil:
@@ -402,7 +487,7 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				h.agents.reportBuild(peer.ServerID, msg.GetBuild())
 			case msg.GetReconciled() != nil && session != nil:
 				go h.agents.reconciled(context.WithoutCancel(ctx), peer.ServerID, session, msg.GetReconciled())
-			case msg.GetHealth() != nil && h.agents != nil:
+			case msg.GetHealth() != nil && h.agents != nil && detach != nil:
 				h.agents.ReportHealth(peer.ServerID, msg.GetHealth())
 				h.fleet.RecordDocker(peer.ServerID, msg.GetHealth().GetDockerUnreadableSince())
 				if meshReport != nil {

@@ -41,6 +41,7 @@ type ContainerTracker interface {
 // Service answers ServerService calls.
 type Service struct {
 	provision *provision.Manager
+	scheduler *revision.Engine
 	mesh      interface {
 		Status(context.Context) (*dockwellv1.GetServerMeshResponse, error)
 	}

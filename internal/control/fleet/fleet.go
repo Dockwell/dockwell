@@ -137,11 +137,12 @@ type Hub struct {
 	// taken before mu, and held across a write to the store, which mu never is.
 	saving sync.Mutex
 
-	mu       sync.Mutex
-	servers  map[string]*live
-	cloud    map[string]*dockwellv1.CloudServer
-	control  string
-	watchers map[*watcher]struct{}
+	mu        sync.Mutex
+	servers   map[string]*live
+	cloud     map[string]*dockwellv1.CloudServer
+	control   string
+	watchers  map[*watcher]struct{}
+	admitting map[string]bool
 	// controlMoved signals that the control server's public address may have changed.
 	controlMoved chan struct{}
 
@@ -155,6 +156,35 @@ type Hub struct {
 	// the pace as it then stands, so the last word is always the latest.
 	pacing sync.Mutex
 	onPace []func(time.Duration)
+}
+
+// HoldAdmission keeps a returning server out of ingress until its stale copies
+// are removed. The hold survives a dropped stream during cleanup.
+func (h *Hub) HoldAdmission(server string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.admitting == nil {
+		h.admitting = make(map[string]bool)
+	}
+	h.admitting[server] = true
+}
+
+// FinishAdmission releases the ingress hold after the engine clears the server.
+func (h *Hub) FinishAdmission(server string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.admitting, server)
+}
+
+// Admissions is a snapshot of the fleet servers still removing stale copies.
+func (h *Hub) Admissions() map[string]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]bool, len(h.admitting))
+	for server := range h.admitting {
+		out[server] = true
+	}
+	return out
 }
 
 // New loads the servers the store knows.
@@ -251,6 +281,7 @@ func (h *Hub) Joined(s store.Server) {
 func (h *Hub) Removed(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	delete(h.admitting, id)
 	l, ok := h.servers[id]
 	if !ok {
 		return

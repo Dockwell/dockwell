@@ -39,6 +39,20 @@ An app built from Git can run replicas on several servers ([ADR 0122](adr/0122-f
 - When the private network can't reach every server, set a private **Build registry** for the project and the image goes through it.
 - An app on one server builds where it runs, as before.
 
+## Move an app with data
+
+In the app's **Replicas** panel, select **Move**, choose a destination server, and select **Review move**. The plan shows the volume sizes, disk space required on both servers and estimated downtime. Both servers must be reachable over the private network, and the app must be the only writer to its managed volumes.
+
+Dockwell stages a copy while the app is running. It stops the source, copies and verifies the final data, then starts the destination. Traffic and private names follow the destination after it passes its health check. Dockwell retains the old volumes for seven days. **Move back** reviews a move in the other direction using the app's current data. [ADR 0124](adr/0124-moving-service-data-between-servers.md)
+
+## Replace replicas after server loss
+
+Automatic recovery is off by default. An install admin can review a service policy in the app's **Replicas** panel or a pool policy under **Server loss → Preview placements** on a server in that pool. Under **When a server is lost**, choose **Replace stateless replicas** and set how long to wait. The default wait is five minutes, with a minimum of two. The service policy can override the pool policy.
+
+Dockwell replaces eligible replicas when a server has been away long enough and a destination fits. Stateful and pinned apps stay on their current servers. Recovery pauses when more than half the source pool is unreachable. Alerts show the replacement, capacity shortfall or pending cleanup. When a server returns, Dockwell removes its replaced copies before readmitting it to fleet ingress, Hetzner entries and private discovery.
+
+Use **Rebalance** to review moving one replica to the scheduler's preferred server. Dockwell checks the new replica's health before removing the old copy.
+
 ## Serve one domain from every server
 
 Once a second server is on the private network, a domain's row offers **Serve from every server** ([ADR 0120](adr/0120-fleet-ingress.md)):
@@ -78,7 +92,6 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 ## Not yet
 
-- Moving an app with data to another server, and replacing replicas of a lost server automatically.
 - DNS providers other than Cloudflare for fleet domains.
 - Automatic database failover.
 

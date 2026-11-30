@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type Alert, AlertRule_Condition as Condition, type Domain, type ServiceInfo } from "@dockwell/api";
-import { ButtonLink, CopyButton } from "@dockwell/ui";
+import { createClient } from "@connectrpc/connect";
+import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
+import {
+  type Alert,
+  AlertService,
+  ChangeService,
+  AlertRule_Condition as Condition,
+  type Domain,
+  type ServiceInfo,
+} from "@dockwell/api";
+import { Button, ButtonLink, type ButtonProps, CopyButton } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
 
+import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { environmentOf, nameOf } from "../apps/app";
 import { useAllDomains } from "../apps/domains";
 import { useServices } from "../apps/useServices";
+import { useMay } from "../auth/may";
 import { serviceCommands } from "../servers/commands";
 import { useFleet } from "../servers/useFleet";
 import { CheckNow } from "./CheckNow";
@@ -138,6 +150,9 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
     case Condition.CHANGE_FAILED:
       if (alert.subjectId)
         actions = [
+          alert.variant === "fleet_move_cleanup_retry" ? (
+            <RetryFleetMoveCleanup key="retry" change={alert.subjectId} size={size} />
+          ) : null,
           <RouterButtonLink
             key="change"
             to="/changes/$changeId"
@@ -196,4 +211,48 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
   const shown = actions.filter((a) => a !== null && a !== undefined);
   if (shown.length === 0 && alert.condition !== Condition.SERVER_UNREACHABLE && server) shown.push(server);
   return shown.length > 0 ? <span className="alerts-actions">{shown}</span> : null;
+}
+
+function RetryFleetMoveCleanup({ change, size }: { change: string; size: ButtonProps["size"] }) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const query = useQueryClient();
+  const may = useMay()(ChangeService.method.retryFleetMoveCleanup, { install: true });
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  if (!may.allowed) return null;
+  const retry = async () => {
+    setBusy(true);
+    setSaid("");
+    try {
+      await createClient(ChangeService, transport).retryFleetMoveCleanup({ id: change });
+      setSaid(t`Cleanup retry requested`);
+      await query.invalidateQueries({
+        queryKey: createConnectQueryKey({ schema: AlertService, cardinality: undefined }),
+      });
+    } catch (error) {
+      setSaid(sentence(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="alerts-check-now">
+      <Button
+        size={size}
+        variant="secondary"
+        icon="refresh"
+        loading={busy}
+        onClick={(event) => {
+          event.stopPropagation();
+          void retry();
+        }}
+      >
+        <Trans>Retry cleanup</Trans>
+      </Button>
+      <span role="status" className="alerts-check-now-said">
+        {said}
+      </span>
+    </span>
+  );
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/dockwell/dockwell/internal/labels"
 	"github.com/dockwell/dockwell/internal/registry"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/fleetloss"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/website"
 )
@@ -45,9 +46,10 @@ const (
 	DefaultEnvironment  = "production"
 )
 
-// Types returns the types of the project and environment kinds, for a
-// registry.
-func Types() []resource.Type { return []resource.Type{ProjectType{}, EnvironmentType{}} }
+// Types returns the types that every control-plane registry needs.
+func Types() []resource.Type {
+	return []resource.Type{ProjectType{}, EnvironmentType{}, fleetloss.Type{}}
+}
 
 // ProjectType is the project kind. Projects live in the organization.
 type ProjectType struct{}

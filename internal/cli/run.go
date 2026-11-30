@@ -585,6 +585,8 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	}
 	if privateMesh != nil {
 		cfg.Mesh = privateMesh
+		cfg.FleetVolumes = &mesh.FleetVolumes{Mesh: privateMesh, Backup: backups, Dir: filepath.Join(dir.Agent(), "fleet-volumes")}
+		cfg.FleetVolumes.Sweep()
 		replicas := &database.ReplicaRuntime{Client: client, Users: users, Logicals: logicals, Bridge: privateMesh.DefaultBridge, Address: privateMesh.ContainerAddress, FenceDir: filepath.Join(dir.Agent(), "postgres-fences")}
 		replicas.InstallFence()
 		cfg.PostgresReplicas = replicas

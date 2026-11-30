@@ -82,6 +82,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare.
 - Create servers on Hetzner Cloud and put a load balancer or floating IP in front of a fleet domain.
 - Apps call each other by private name, and PostgreSQL, MySQL, MariaDB, Redis and Valkey get read replicas on other servers with a passkey-confirmed promotion.
+- Move an app with its data, opt in to replacing lost stateless replicas, and review replica rebalances.
 
 **Your team**
 

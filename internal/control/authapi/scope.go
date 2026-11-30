@@ -60,6 +60,7 @@ var idNames = map[string]string{
 	dockwellv1connect.ServiceServiceMoveServiceProcedure:                       "service",
 	dockwellv1connect.ServiceServiceCheckServicePortsProcedure:                 "service",
 	dockwellv1connect.ServiceServiceScaleServiceProcedure:                      "service",
+	dockwellv1connect.ServiceServiceRelocateServiceProcedure:                   "service",
 	dockwellv1connect.ServiceServiceGetServicePlacementProcedure:               "service",
 	dockwellv1connect.ChangeServiceRestartServiceProcedure:                     "service",
 	dockwellv1connect.LogServiceListLogSourcesProcedure:                        "service",
@@ -168,6 +169,7 @@ var requestBound = map[string]bool{
 	dockwellv1connect.ServiceServiceCheckServicePortsProcedure: true,
 	// A service's placement lists the servers it could run on, for the service the
 	// request named; servers are named on the install, by name and state (ADR 0118).
+	dockwellv1connect.ServiceServiceRelocateServiceProcedure:     true,
 	dockwellv1connect.ServiceServiceGetServicePlacementProcedure: true,
 	// A fleet domain's traffic path is the domain the request named: its records, the
 	// servers that serve it and its service's replicas, servers by name and state

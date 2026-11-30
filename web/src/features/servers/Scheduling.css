@@ -6,3 +6,32 @@
   align-items: center;
   gap: var(--space-1);
 }
+
+.loss-preview-detail {
+  color: var(--ink-muted);
+}
+
+.loss-preview-list {
+  margin: 0;
+}
+
+.loss-preview-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.loss-preview-list dt {
+  flex: 0 1 10rem;
+  font-weight: 600;
+}
+
+.loss-preview-list dd {
+  flex: 1 1 12rem;
+  margin: 0;
+  min-width: 0;
+  color: var(--ink-muted);
+}

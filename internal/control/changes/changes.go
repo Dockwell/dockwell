@@ -572,6 +572,14 @@ func (h *Handler) ListChanges(ctx context.Context, req *connect.Request[dockwell
 	return connect.NewResponse(res), nil
 }
 
+// RetryFleetMoveCleanup asks the engine to finish the steps after a healthy cutover.
+func (h *Handler) RetryFleetMoveCleanup(ctx context.Context, req *connect.Request[dockwellv1.RetryFleetMoveCleanupRequest]) (*connect.Response[dockwellv1.RetryFleetMoveCleanupResponse], error) {
+	if err := h.engine.RetryFleetMoveCleanup(ctx, req.Msg.GetId()); err != nil {
+		return nil, h.rpcError(ctx, err)
+	}
+	return connect.NewResponse(&dockwellv1.RetryFleetMoveCleanupResponse{}), nil
+}
+
 // ApplyChange starts applying a planned change, and returns it applying.
 func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwellv1.ApplyChangeRequest]) (*connect.Response[dockwellv1.ApplyChangeResponse], error) {
 	who, p, err := by(ctx)
@@ -636,6 +644,8 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("review the Hetzner change, then apply it with its plan fingerprint"), "needs_confirmation")
 	case pushPermission && fp == "":
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("review the registry permission change, then apply it with its plan fingerprint"), "needs_confirmation")
+	case r.State == store.ChangePlanned && r.Plan.HasFleetMove() && fp == "":
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("review the service move, then apply it with its plan fingerprint"), "needs_confirmation")
 	case promotes && fp == "":
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			errors.New("review the PostgreSQL promotion, then apply it with its plan fingerprint"), "needs_confirmation")

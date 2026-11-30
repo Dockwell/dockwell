@@ -440,6 +440,7 @@ message Hello {
   bool fleet_images = 580;
   bool postgres_replicas = 550;
   bool database_replica_engines = 590;
+  bool fleet_volume_moves = 600;
   // This agent can use an SFTP destination for sealed backup copies.
   bool sftp_backups = 520;
   // This agent can also test SFTP destinations from its own network.
@@ -1037,6 +1038,7 @@ message Call {
     DatabaseImportControlCall database_import = 472;
     PostgresReplicaCall postgres_replica = 550;
     FleetImageCall fleet_image = 580;
+    FleetVolumeCall fleet_volume = 600;
     HostToolboxReadCall host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsRequest list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionRequest disconnect_ssh_session = 443;
@@ -3098,6 +3100,7 @@ message CallResult {
     DatabaseImportControlResult database_import = 472;
     PostgresReplicaResult postgres_replica = 550;
     FleetImageResult fleet_image = 580;
+    FleetVolumeResult fleet_volume = 600;
     dockwell.v1.HostToolboxStatus host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsResponse list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionResponse disconnect_ssh_session = 443;
@@ -4048,3 +4051,46 @@ message ConfigureCloudEntryCall {
 
 // ConfigureCloudEntryResult confirms that the agent installed the entry settings.
 message ConfigureCloudEntryResult {}
+
+// FleetVolumeCall moves one exact managed volume archive between approved peers.
+message FleetVolumeCall {
+  // Operation chooses the side and phase of a peer volume transfer.
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    OPERATION_MEASURE = 1;
+    OPERATION_ROOM = 2;
+    OPERATION_PUBLISH = 3;
+    OPERATION_RECEIVE = 4;
+    OPERATION_CLOSE = 5;
+    OPERATION_ENDPOINT = 6;
+    OPERATION_IMPORT = 7;
+  }
+  Operation operation = 1;
+  string environment = 2;
+  string volume = 3;
+  string peer_server = 4;
+  string transfer_id = 5;
+  bytes ticket = 6;
+  int64 archive_bytes = 7;
+  bytes checksum = 8;
+  bool final_copy = 9;
+  int64 data_bytes = 10;
+  bool measure_link = 11;
+  string service = 12;
+  repeated string mounted_volumes = 13;
+  int64 chunk_bytes = 14;
+  bool spool_only = 15;
+  string expected_endpoint = 16;
+}
+
+// FleetVolumeResult reports a volume measurement or a copy receipt.
+message FleetVolumeResult {
+  int64 data_bytes = 1;
+  int64 free_bytes = 2;
+  int64 archive_bytes = 3;
+  bytes checksum = 4;
+  string endpoint = 5;
+  int64 offset = 6;
+  int64 sent_bytes = 7;
+  bool preparing = 8;
+}

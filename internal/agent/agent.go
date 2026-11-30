@@ -42,6 +42,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/enroll"
 	"github.com/dockwell/dockwell/internal/agent/files"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/agent/mesh"
 	"github.com/dockwell/dockwell/internal/agent/system"
 	"github.com/dockwell/dockwell/internal/agent/terminal"
 	"github.com/dockwell/dockwell/internal/agent/tunnels"
@@ -166,6 +167,7 @@ type Config struct {
 	// Databases reads this server's databases, each in its own container (ADR
 	// 0038). Nil reads none.
 	Databases        DatabaseReader
+	FleetVolumes     *mesh.FleetVolumes
 	PostgresReplicas interface {
 		Call(context.Context, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
 	}
@@ -866,6 +868,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.DatabaseImports = hasImports
 	hello.PostgresReplicas = cfg.PostgresReplicas != nil
 	hello.DatabaseReplicaEngines = hello.PostgresReplicas
+	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.KeepsControlBackups = cfg.Dir != ""
 	if cfg.Desired != nil {
 		hello.Desired = cfg.Desired.Holds()

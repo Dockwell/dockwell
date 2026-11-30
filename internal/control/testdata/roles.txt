@@ -103,6 +103,7 @@ ChangeService.PlanCordonServer                       plan         admin      adm
 ChangeService.PlanDeleteCloudServer                  plan         admin      admin      install  session
 ChangeService.PlanDrainServer                        plan         admin      admin      install
 ChangeService.PlanFleetEntry                         plan         admin      admin      install  session
+ChangeService.PlanFleetPlacement                     plan         admin      admin      install
 ChangeService.PlanHetznerProject                     plan         admin      admin      install  session
 ChangeService.PlanHostToolbox                        plan         admin      admin      install  session
 ChangeService.PlanInstallUpdates                     plan         admin      admin      install  session
@@ -116,6 +117,7 @@ ChangeService.PlanUncordonServer                     plan         admin      adm
 ChangeService.ProposeChange                          plan         developer  developer  project
 ChangeService.RestartService                         plan         developer  developer  project
 ChangeService.RetryDeployStatus                      apply        developer  developer  project
+ChangeService.RetryFleetMoveCleanup                  apply        admin      admin      install  session
 ChangeService.RevertDrift                            plan         developer  developer  project
 ChangeService.UndoChange                             plan         developer  developer  project
 ChangeService.WatchChange                            read         viewer     viewer     project
@@ -300,6 +302,7 @@ ServerService.GetServerMesh                          read         admin      adm
 ServerService.ListHetznerOptions                     read         admin      admin      install
 ServerService.ListJoinTickets                        read         admin      admin      install
 ServerService.ListServers                            read         viewer     viewer     named
+ServerService.PreviewServerLoss                      read         admin      admin      install
 ServerService.ReadSystemLog                          read         admin      admin      install  session
 ServerService.RevokeJoinTicket                       apply        admin      admin      install
 ServerService.SetServerPublicAddress                 apply        admin      admin      install
@@ -315,6 +318,7 @@ ServiceService.ListServiceRevisions                  read         viewer     vie
 ServiceService.ListServices                          read         viewer     viewer     project
 ServiceService.MoveService                           plan         developer  developer  project
 ServiceService.OpenService                           read         developer  admin      project  session
+ServiceService.RelocateService                       plan         admin      admin      install
 ServiceService.RollBackService                       plan         developer  developer  project
 ServiceService.ScaleService                          plan         developer  developer  project
 ServiceService.UpgradeService                        plan         developer  developer  project

@@ -75,6 +75,17 @@ service ServerService {
     option (google.api.http) = {get: "/v1/servers/mesh"};
   }
 
+  // PreviewServerLoss shows where eligible stateless replicas could move after a server loss.
+  rpc PreviewServerLoss(PreviewServerLossRequest) returns (PreviewServerLossResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {verb: "loss-preview"};
+    option (google.api.http) = {get: "/v1/servers/{server_id}/loss-preview"};
+  }
+
   // ListServers returns every server, connected or not, without history.
   rpc ListServers(ListServersRequest) returns (ListServersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -1516,4 +1527,35 @@ message CloudServer {
   string server_id = 4;
   string provider_id = 5;
   bool cleanup_needed = 6;
+}
+
+// PreviewServerLossRequest identifies the source server to exclude in the preview.
+message PreviewServerLossRequest {
+  string server_id = 1;
+}
+
+// PreviewServerLossResponse lists the effects on services currently placed on the source.
+message PreviewServerLossResponse {
+  repeated ServerLossCandidate candidates = 1;
+  string pool = 2;
+  bool pool_enabled = 3;
+  uint32 pool_bound_seconds = 4;
+  // Source and destination names when a reviewed rebalance can move a replica here.
+  repeated string rebalance_servers = 5;
+}
+
+// ServerLossCandidate explains what can happen to one service on the source.
+message ServerLossCandidate {
+  string service_id = 1;
+  string service_name = 2;
+  string stays_reason = 3;
+  bool pinned = 4;
+  repeated ServerLossTarget targets = 5;
+}
+
+// ServerLossTarget names a possible destination and why it was selected.
+message ServerLossTarget {
+  string server_id = 1;
+  string server_name = 2;
+  string reason = 3;
 }

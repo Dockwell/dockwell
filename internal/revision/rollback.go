@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -75,6 +76,16 @@ func (e *Engine) RollBackTo(ctx context.Context, resourceID string, number int, 
 		}
 		if ed.Servers, err = inFleet(ctx, tx, ref, resourceID, number, latest.ChangeID); err != nil {
 			return err
+		}
+		if svc, ok := ed.Spec.(*resourcev1.Service); ok {
+			current, err := tx.Placement(ctx, resourceID, latest.Revision)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(slices.Sorted(slices.Values(current)), slices.Sorted(slices.Values(ed.Servers))) &&
+				slices.ContainsFunc(svc.GetApp().GetMounts(), func(m *resourcev1.Mount) bool { return m.GetVolume() != "" }) {
+				return fault.New(ErrCantUndo, "%s's data now lives on another server. Review a move before restoring this placement", latest.Name)
+			}
 		}
 		matches, err := e.matcher(ctx, tx, latest)
 		if err != nil {

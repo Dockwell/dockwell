@@ -82,6 +82,8 @@ type Keeper struct {
 	Mesh Mesh
 	// Servers are the fleet's servers as the hub has them.
 	Servers func() []*dockwellv1.Server
+	// Excluded snapshots servers that the hub is holding for stale-copy cleanup.
+	Excluded func() map[string]bool
 	// Routes reads the fleet routes; nil reads them from DB with Decoder.
 	Routes func(ctx context.Context) ([]Route, error)
 	Logger *slog.Logger
@@ -224,9 +226,50 @@ func (k *Keeper) idle() bool {
 
 // paths are the private network's paths a server is an end of, for the mesh.
 func (k *Keeper) paths(server string) []*agentv1.MeshIngress {
+	var excluded map[string]bool
+	if k.Excluded != nil {
+		excluded = k.Excluded()
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.plan.Paths[server]
+	list := k.plan.Paths[server]
+	if len(excluded) == 0 {
+		return list
+	}
+	held := admissionPaths(k.plan, excluded)
+	return slices.DeleteFunc(slices.Clone(list), func(p *agentv1.MeshIngress) bool { return held[pathKey(p)] })
+}
+
+func admissionPaths(plan Plan, excluded map[string]bool) map[string]bool {
+	paths := make(map[string]bool)
+	for server := range excluded {
+		for _, path := range plan.Paths[server] {
+			paths[pathKey(path)] = true
+		}
+	}
+	return paths
+}
+
+func excludeAdmissions(plan Plan, excluded map[string]bool) {
+	if len(excluded) == 0 {
+		return
+	}
+	held := admissionPaths(plan, excluded)
+	for server, paths := range plan.Paths {
+		plan.Paths[server] = slices.DeleteFunc(paths, func(p *agentv1.MeshIngress) bool { return held[pathKey(p)] })
+		if len(plan.Paths[server]) == 0 {
+			delete(plan.Paths, server)
+		}
+	}
+	for server, call := range plan.Calls {
+		if excluded[server] {
+			delete(plan.Calls, server)
+			continue
+		}
+		for _, route := range call.GetRoutes() {
+			route.Upstreams = slices.DeleteFunc(route.Upstreams, func(u *agentv1.FleetUpstream) bool { return excluded[u.GetServerId()] })
+		}
+	}
 }
 
 // lingered is a path kept open after its replica left the lists, on the servers
@@ -250,7 +293,7 @@ func pathKey(p *agentv1.MeshIngress) string {
 //
 // It returns what LingerFile is to hold where what lingers changed, nil where it
 // didn't, for its caller to write once k.mu is let go (N30).
-func (k *Keeper) linger(plan Plan) (save []byte) {
+func (k *Keeper) linger(plan Plan, excluded map[string]bool) (save []byte) {
 	now := k.now()
 	// k.mu: nothing outside the keeper is called while it's held, and nothing is
 	// written to disk.
@@ -266,6 +309,7 @@ func (k *Keeper) linger(plan Plan) (save []byte) {
 		}
 	}()
 	has := map[string]bool{}
+	held := admissionPaths(k.plan, excluded)
 	for _, list := range plan.Paths {
 		for _, p := range list {
 			has[pathKey(p)] = true
@@ -274,7 +318,7 @@ func (k *Keeper) linger(plan Plan) (save []byte) {
 	for server, list := range k.plan.Paths {
 		for _, p := range list {
 			key := pathKey(p)
-			if has[key] {
+			if has[key] || held[key] {
 				continue
 			}
 			l, ok := k.lingering[key]
@@ -288,7 +332,7 @@ func (k *Keeper) linger(plan Plan) (save []byte) {
 		}
 	}
 	for key, l := range k.lingering {
-		if has[key] || now.After(l.until) {
+		if has[key] || held[key] || slices.ContainsFunc(l.servers, func(s string) bool { return excluded[s] }) || now.After(l.until) {
 			delete(k.lingering, key)
 			continue
 		}
@@ -332,10 +376,7 @@ func (k *Keeper) holdAtStart(plan Plan) Plan {
 	// its own lock, and asks the keeper for paths under it (N25).
 	h, _ := k.Mesh.(hearer)
 	r, _ := k.Health.(reporter)
-	var connected []string
-	if k.Agents != nil {
-		connected = k.Agents.Connected()
-	}
+	connected := k.connected()
 	heardNow := map[string]bool{}
 	for _, server := range servers {
 		// Heard from: its agent connected, its health arrived, and it reported to
@@ -669,7 +710,12 @@ func (k *Keeper) Refresh(ctx context.Context) error {
 	}
 	plan := Compute(in)
 	plan = k.holdAtStart(plan)
-	k.writeLingering(k.linger(plan))
+	var excluded map[string]bool
+	if k.Excluded != nil {
+		excluded = k.Excluded()
+	}
+	excludeAdmissions(plan, excluded)
+	k.writeLingering(k.linger(plan, excluded))
 	k.mu.Lock()
 	pathsChanged := !samePaths(k.plan.Paths, plan.Paths)
 	k.plan, k.routes, k.read = plan, in.Routes, true
@@ -695,7 +741,7 @@ func (k *Keeper) push(ctx context.Context, plan Plan) {
 	if k.Agents == nil {
 		return
 	}
-	connected := k.Agents.Connected()
+	connected := k.connected()
 	k.mu.Lock()
 	for server := range k.sent {
 		if !slices.Contains(connected, server) {
@@ -731,6 +777,18 @@ func (k *Keeper) push(ctx context.Context, plan Plan) {
 		k.sent[server] = next
 		k.mu.Unlock()
 	}
+}
+
+func (k *Keeper) connected() []string {
+	if k.Agents == nil {
+		return nil
+	}
+	connected := k.Agents.Connected()
+	if k.Excluded != nil {
+		excluded := k.Excluded()
+		connected = slices.DeleteFunc(slices.Clone(connected), func(s string) bool { return excluded[s] })
+	}
+	return connected
 }
 
 func sameCall(a, b *agentv1.PutFleetCall) bool {
@@ -1012,7 +1070,7 @@ func (k *Keeper) drained(ctx context.Context, replica Replica, addresses []strin
 	plan := k.plan
 	sent := maps.Clone(k.sent)
 	k.mu.Unlock()
-	for _, server := range k.Agents.Connected() {
+	for _, server := range k.connected() {
 		b, ok := k.Agents.Balancer(server)
 		if !ok || !b.BalancesFleet() {
 			continue

@@ -61,6 +61,9 @@ const (
 	// ChangeServiceApplyChangeProcedure is the fully-qualified name of the ChangeService's ApplyChange
 	// RPC.
 	ChangeServiceApplyChangeProcedure = "/dockwell.v1.ChangeService/ApplyChange"
+	// ChangeServiceRetryFleetMoveCleanupProcedure is the fully-qualified name of the ChangeService's
+	// RetryFleetMoveCleanup RPC.
+	ChangeServiceRetryFleetMoveCleanupProcedure = "/dockwell.v1.ChangeService/RetryFleetMoveCleanup"
 	// ChangeServiceWatchChangeProcedure is the fully-qualified name of the ChangeService's WatchChange
 	// RPC.
 	ChangeServiceWatchChangeProcedure = "/dockwell.v1.ChangeService/WatchChange"
@@ -100,6 +103,9 @@ const (
 	// ChangeServicePlanUncordonServerProcedure is the fully-qualified name of the ChangeService's
 	// PlanUncordonServer RPC.
 	ChangeServicePlanUncordonServerProcedure = "/dockwell.v1.ChangeService/PlanUncordonServer"
+	// ChangeServicePlanFleetPlacementProcedure is the fully-qualified name of the ChangeService's
+	// PlanFleetPlacement RPC.
+	ChangeServicePlanFleetPlacementProcedure = "/dockwell.v1.ChangeService/PlanFleetPlacement"
 	// ChangeServicePlanDrainServerProcedure is the fully-qualified name of the ChangeService's
 	// PlanDrainServer RPC.
 	ChangeServicePlanDrainServerProcedure = "/dockwell.v1.ChangeService/PlanDrainServer"
@@ -166,6 +172,8 @@ type ChangeServiceClient interface {
 	// write to one place needs the fingerprint of the plan you reviewed, and a
 	// signed-in session: no API token may apply one.
 	ApplyChange(context.Context, *connect.Request[v1.ApplyChangeRequest]) (*connect.Response[v1.ApplyChangeResponse], error)
+	// RetryFleetMoveCleanup retries the remaining steps of a move whose destination is healthy.
+	RetryFleetMoveCleanup(context.Context, *connect.Request[v1.RetryFleetMoveCleanupRequest]) (*connect.Response[v1.RetryFleetMoveCleanupResponse], error)
 	// WatchChange streams a change: first the change as it stands, then each
 	// step's progress as it moves on, and the change again whenever its state
 	// does. It ends once the change is applied, failed or discarded, so a
@@ -257,6 +265,8 @@ type ChangeServiceClient interface {
 	// PlanUncordonServer plans taking cordoned servers back: the scheduler may
 	// place replicas on them again. Nothing moves back on its own.
 	PlanUncordonServer(context.Context, *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error)
+	// PlanFleetPlacement reviews a loss policy change or one rebalance.
+	PlanFleetPlacement(context.Context, *connect.Request[v1.PlanFleetPlacementRequest]) (*connect.Response[v1.PlanFleetPlacementResponse], error)
 	// PlanDrainServer plans draining servers: each is cordoned, and each replica
 	// of a service the scheduler places moves to another server that may take
 	// it, the new one healthy before the old one goes. What keeps data on the
@@ -356,6 +366,12 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(changeServiceMethods.ByName("ApplyChange")),
 			connect.WithClientOptions(opts...),
 		),
+		retryFleetMoveCleanup: connect.NewClient[v1.RetryFleetMoveCleanupRequest, v1.RetryFleetMoveCleanupResponse](
+			httpClient,
+			baseURL+ChangeServiceRetryFleetMoveCleanupProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("RetryFleetMoveCleanup")),
+			connect.WithClientOptions(opts...),
+		),
 		watchChange: connect.NewClient[v1.WatchChangeRequest, v1.WatchChangeResponse](
 			httpClient,
 			baseURL+ChangeServiceWatchChangeProcedure,
@@ -434,6 +450,12 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(changeServiceMethods.ByName("PlanUncordonServer")),
 			connect.WithClientOptions(opts...),
 		),
+		planFleetPlacement: connect.NewClient[v1.PlanFleetPlacementRequest, v1.PlanFleetPlacementResponse](
+			httpClient,
+			baseURL+ChangeServicePlanFleetPlacementProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanFleetPlacement")),
+			connect.WithClientOptions(opts...),
+		),
 		planDrainServer: connect.NewClient[v1.PlanDrainServerRequest, v1.PlanDrainServerResponse](
 			httpClient,
 			baseURL+ChangeServicePlanDrainServerProcedure,
@@ -485,6 +507,7 @@ type changeServiceClient struct {
 	getChange               *connect.Client[v1.GetChangeRequest, v1.GetChangeResponse]
 	listChanges             *connect.Client[v1.ListChangesRequest, v1.ListChangesResponse]
 	applyChange             *connect.Client[v1.ApplyChangeRequest, v1.ApplyChangeResponse]
+	retryFleetMoveCleanup   *connect.Client[v1.RetryFleetMoveCleanupRequest, v1.RetryFleetMoveCleanupResponse]
 	watchChange             *connect.Client[v1.WatchChangeRequest, v1.WatchChangeResponse]
 	undoChange              *connect.Client[v1.UndoChangeRequest, v1.UndoChangeResponse]
 	confirmChange           *connect.Client[v1.ConfirmChangeRequest, v1.ConfirmChangeResponse]
@@ -498,6 +521,7 @@ type changeServiceClient struct {
 	planSystemServiceAction *connect.Client[v1.PlanSystemServiceActionRequest, v1.PlanSystemServiceActionResponse]
 	planCordonServer        *connect.Client[v1.PlanCordonServerRequest, v1.PlanCordonServerResponse]
 	planUncordonServer      *connect.Client[v1.PlanUncordonServerRequest, v1.PlanUncordonServerResponse]
+	planFleetPlacement      *connect.Client[v1.PlanFleetPlacementRequest, v1.PlanFleetPlacementResponse]
 	planDrainServer         *connect.Client[v1.PlanDrainServerRequest, v1.PlanDrainServerResponse]
 	planServerLabels        *connect.Client[v1.PlanServerLabelsRequest, v1.PlanServerLabelsResponse]
 	listDrift               *connect.Client[v1.ListDriftRequest, v1.ListDriftResponse]
@@ -549,6 +573,11 @@ func (c *changeServiceClient) ListChanges(ctx context.Context, req *connect.Requ
 // ApplyChange calls dockwell.v1.ChangeService.ApplyChange.
 func (c *changeServiceClient) ApplyChange(ctx context.Context, req *connect.Request[v1.ApplyChangeRequest]) (*connect.Response[v1.ApplyChangeResponse], error) {
 	return c.applyChange.CallUnary(ctx, req)
+}
+
+// RetryFleetMoveCleanup calls dockwell.v1.ChangeService.RetryFleetMoveCleanup.
+func (c *changeServiceClient) RetryFleetMoveCleanup(ctx context.Context, req *connect.Request[v1.RetryFleetMoveCleanupRequest]) (*connect.Response[v1.RetryFleetMoveCleanupResponse], error) {
+	return c.retryFleetMoveCleanup.CallUnary(ctx, req)
 }
 
 // WatchChange calls dockwell.v1.ChangeService.WatchChange.
@@ -614,6 +643,11 @@ func (c *changeServiceClient) PlanCordonServer(ctx context.Context, req *connect
 // PlanUncordonServer calls dockwell.v1.ChangeService.PlanUncordonServer.
 func (c *changeServiceClient) PlanUncordonServer(ctx context.Context, req *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error) {
 	return c.planUncordonServer.CallUnary(ctx, req)
+}
+
+// PlanFleetPlacement calls dockwell.v1.ChangeService.PlanFleetPlacement.
+func (c *changeServiceClient) PlanFleetPlacement(ctx context.Context, req *connect.Request[v1.PlanFleetPlacementRequest]) (*connect.Response[v1.PlanFleetPlacementResponse], error) {
+	return c.planFleetPlacement.CallUnary(ctx, req)
 }
 
 // PlanDrainServer calls dockwell.v1.ChangeService.PlanDrainServer.
@@ -693,6 +727,8 @@ type ChangeServiceHandler interface {
 	// write to one place needs the fingerprint of the plan you reviewed, and a
 	// signed-in session: no API token may apply one.
 	ApplyChange(context.Context, *connect.Request[v1.ApplyChangeRequest]) (*connect.Response[v1.ApplyChangeResponse], error)
+	// RetryFleetMoveCleanup retries the remaining steps of a move whose destination is healthy.
+	RetryFleetMoveCleanup(context.Context, *connect.Request[v1.RetryFleetMoveCleanupRequest]) (*connect.Response[v1.RetryFleetMoveCleanupResponse], error)
 	// WatchChange streams a change: first the change as it stands, then each
 	// step's progress as it moves on, and the change again whenever its state
 	// does. It ends once the change is applied, failed or discarded, so a
@@ -784,6 +820,8 @@ type ChangeServiceHandler interface {
 	// PlanUncordonServer plans taking cordoned servers back: the scheduler may
 	// place replicas on them again. Nothing moves back on its own.
 	PlanUncordonServer(context.Context, *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error)
+	// PlanFleetPlacement reviews a loss policy change or one rebalance.
+	PlanFleetPlacement(context.Context, *connect.Request[v1.PlanFleetPlacementRequest]) (*connect.Response[v1.PlanFleetPlacementResponse], error)
 	// PlanDrainServer plans draining servers: each is cordoned, and each replica
 	// of a service the scheduler places moves to another server that may take
 	// it, the new one healthy before the old one goes. What keeps data on the
@@ -879,6 +917,12 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(changeServiceMethods.ByName("ApplyChange")),
 		connect.WithHandlerOptions(opts...),
 	)
+	changeServiceRetryFleetMoveCleanupHandler := connect.NewUnaryHandler(
+		ChangeServiceRetryFleetMoveCleanupProcedure,
+		svc.RetryFleetMoveCleanup,
+		connect.WithSchema(changeServiceMethods.ByName("RetryFleetMoveCleanup")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServiceWatchChangeHandler := connect.NewServerStreamHandler(
 		ChangeServiceWatchChangeProcedure,
 		svc.WatchChange,
@@ -957,6 +1001,12 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(changeServiceMethods.ByName("PlanUncordonServer")),
 		connect.WithHandlerOptions(opts...),
 	)
+	changeServicePlanFleetPlacementHandler := connect.NewUnaryHandler(
+		ChangeServicePlanFleetPlacementProcedure,
+		svc.PlanFleetPlacement,
+		connect.WithSchema(changeServiceMethods.ByName("PlanFleetPlacement")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServicePlanDrainServerHandler := connect.NewUnaryHandler(
 		ChangeServicePlanDrainServerProcedure,
 		svc.PlanDrainServer,
@@ -1014,6 +1064,8 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 			changeServiceListChangesHandler.ServeHTTP(w, r)
 		case ChangeServiceApplyChangeProcedure:
 			changeServiceApplyChangeHandler.ServeHTTP(w, r)
+		case ChangeServiceRetryFleetMoveCleanupProcedure:
+			changeServiceRetryFleetMoveCleanupHandler.ServeHTTP(w, r)
 		case ChangeServiceWatchChangeProcedure:
 			changeServiceWatchChangeHandler.ServeHTTP(w, r)
 		case ChangeServiceUndoChangeProcedure:
@@ -1040,6 +1092,8 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 			changeServicePlanCordonServerHandler.ServeHTTP(w, r)
 		case ChangeServicePlanUncordonServerProcedure:
 			changeServicePlanUncordonServerHandler.ServeHTTP(w, r)
+		case ChangeServicePlanFleetPlacementProcedure:
+			changeServicePlanFleetPlacementHandler.ServeHTTP(w, r)
 		case ChangeServicePlanDrainServerProcedure:
 			changeServicePlanDrainServerHandler.ServeHTTP(w, r)
 		case ChangeServicePlanServerLabelsProcedure:
@@ -1097,6 +1151,10 @@ func (UnimplementedChangeServiceHandler) ApplyChange(context.Context, *connect.R
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.ApplyChange is not implemented"))
 }
 
+func (UnimplementedChangeServiceHandler) RetryFleetMoveCleanup(context.Context, *connect.Request[v1.RetryFleetMoveCleanupRequest]) (*connect.Response[v1.RetryFleetMoveCleanupResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.RetryFleetMoveCleanup is not implemented"))
+}
+
 func (UnimplementedChangeServiceHandler) WatchChange(context.Context, *connect.Request[v1.WatchChangeRequest], *connect.ServerStream[v1.WatchChangeResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.WatchChange is not implemented"))
 }
@@ -1147,6 +1205,10 @@ func (UnimplementedChangeServiceHandler) PlanCordonServer(context.Context, *conn
 
 func (UnimplementedChangeServiceHandler) PlanUncordonServer(context.Context, *connect.Request[v1.PlanUncordonServerRequest]) (*connect.Response[v1.PlanUncordonServerResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanUncordonServer is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanFleetPlacement(context.Context, *connect.Request[v1.PlanFleetPlacementRequest]) (*connect.Response[v1.PlanFleetPlacementResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanFleetPlacement is not implemented"))
 }
 
 func (UnimplementedChangeServiceHandler) PlanDrainServer(context.Context, *connect.Request[v1.PlanDrainServerRequest]) (*connect.Response[v1.PlanDrainServerResponse], error) {

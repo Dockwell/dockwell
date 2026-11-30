@@ -8,6 +8,8 @@ import (
 	"connectrpc.com/connect"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/revision"
 )
 
 // PlanCordonServer plans cordoning servers: the scheduler places no new replica on
@@ -58,4 +60,25 @@ func (h *Handler) PlanDrainServer(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.PlanDrainServerResponse{Change: c}), nil
+}
+
+// PlanFleetPlacement reviews a loss policy or a one-replica rebalance.
+func (h *Handler) PlanFleetPlacement(ctx context.Context, req *connect.Request[dockwellv1.PlanFleetPlacementRequest]) (*connect.Response[dockwellv1.PlanFleetPlacementResponse], error) {
+	m := req.Msg
+	c, err := h.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
+		if m.GetRebalance() {
+			if m.Enabled != nil || m.GetPool() != "" || m.GetBoundSeconds() != 0 {
+				return nil, fault.New(revision.ErrInvalid, "review a rebalance separately from a loss policy")
+			}
+			return h.engine.PlanRebalance(ctx, m.GetServiceId(), m.GetServerId(), by)
+		}
+		if m.GetServerId() != "" {
+			return nil, fault.New(revision.ErrInvalid, "choose a service or pool for its policy")
+		}
+		return h.engine.PlanLossPolicy(ctx, m.GetServiceId(), m.GetPool(), m.Enabled, m.GetBoundSeconds(), by)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&dockwellv1.PlanFleetPlacementResponse{Change: c}), nil
 }

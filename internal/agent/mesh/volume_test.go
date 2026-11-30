@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/backup"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/volumetool"
+)
+
+func TestReceiveVolumeResumesAndChecksPeerTicketAndChecksum(t *testing.T) {
+	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	file, err := os.CreateTemp(t.TempDir(), "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	partial, err := os.CreateTemp(t.TempDir(), "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer partial.Close()
+	body := bytes.Repeat([]byte("a piece of the archive\n"), 1024)
+	checksum := sha256.Sum256(body)
+	ticket := sha256.Sum256([]byte("allowed"))
+	wrong := sha256.Sum256([]byte("refused"))
+	if _, err := file.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := partial.Write(body[:31]); err != nil {
+		t.Fatal(err)
+	}
+	var sent atomic.Int64
+	closePublication, err := serveVolume(source, target, ticket[:], file, int64(len(body)), &sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closePublication()
+	if err := ReceiveVolume(t.Context(), target, source, wrong[:], partial, int64(len(body)), checksum[:]); err == nil {
+		t.Fatal("a wrong ticket reached the archive")
+	}
+	if err := ReceiveVolume(t.Context(), source, source, ticket[:], partial, int64(len(body)), checksum[:]); err == nil {
+		t.Fatal("a different peer used the ticket")
+	}
+	if size, err := partial.Stat(); err != nil || size.Size() != 31 {
+		t.Fatalf("a refused transfer changed the saved offset: %v, %v", size, err)
+	}
+	if err := ReceiveVolume(t.Context(), target, source, ticket[:], partial, int64(len(body)), checksum[:]); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sent.Load(), int64(len(body)-31); got != want {
+		t.Fatalf("served %d bytes, want the %d missing bytes", got, want)
+	}
+	got, err := os.ReadFile(partial.Name())
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatal("the resumed archive differs")
+	}
+	if err := partial.Truncate(31); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := partial.WriteAt([]byte{body[0] ^ 1}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReceiveVolume(t.Context(), target, source, ticket[:], partial, int64(len(body)), checksum[:]); err == nil {
+		t.Fatal("the saved prefix bypassed checksum verification")
+	}
+	if size, err := partial.Stat(); err != nil || size.Size() != 0 {
+		t.Fatalf("a corrupt archive was kept: %v, %v", size, err)
+	}
+}
+
+func TestFleetImportReturnsTheSameReceiptAfterTheCallerLeaves(t *testing.T) {
+	ctx := t.Context()
+	engine := dockertest.New(t)
+	engine.Mountpoints = true
+	client := engine.Client()
+	const environment, key = "env_move", "data"
+	project := docker.Project(environment)
+	volume := docker.ScopedName(project, key)
+	if _, err := client.CreateVolume(ctx, &docker.VolumeCreate{Name: volume, Labels: map[string]string{
+		docker.LabelProject: project, docker.LabelVolume: key,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	helper := filepath.Join(root, "dockwell")
+	if err := os.WriteFile(helper, []byte("#!agent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := t.TempDir()
+	const data = "writes from the source"
+	if err := os.WriteFile(filepath.Join(source, "orders"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if _, err := volumetool.Pack(&archive, source, nil); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(archive.Bytes())
+	transfer := hex.EncodeToString(digest[:])
+	stage := filepath.Join(root, transfer+"-"+transfer+".partial")
+	if err := os.WriteFile(stage, archive.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &FleetVolumes{
+		Dir: root, Backup: &backup.Runner{Client: client, Binary: helper},
+		Mesh: &Manager{running: true, desired: &agentv1.MeshDesired{
+			Address: "127.0.0.2/32", Peers: []*agentv1.MeshPeer{{ServerId: "source", Address: "127.0.0.1/32"}},
+		}},
+	}
+	ask := &agentv1.FleetVolumeCall{
+		Operation: agentv1.FleetVolumeCall_OPERATION_IMPORT, Environment: environment, Volume: key,
+		TransferId: transfer, Ticket: digest[:], PeerServer: "source", Checksum: digest[:], ArchiveBytes: int64(archive.Len()), FinalCopy: true,
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := m.Call(cleanup, &agentv1.FleetVolumeCall{Operation: agentv1.FleetVolumeCall_OPERATION_CLOSE, TransferId: transfer}); err != nil {
+			t.Error(err)
+		}
+	})
+	stream, cancel := context.WithCancel(ctx)
+	first, err := m.Call(stream, ask)
+	cancel()
+	if err != nil || !first.GetPreparing() {
+		t.Fatalf("the import did not start asynchronously: %v, %v", first, err)
+	}
+	// The one job holds the open archive. Any import started by a later poll would fail.
+	if err := os.Remove(stage); err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(10 * time.Second); ; {
+		result, err := m.Call(ctx, ask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Equal(result.GetChecksum(), digest[:]) {
+			break
+		}
+		if !result.GetPreparing() || time.Now().After(until) {
+			t.Fatalf("import did not return a completion receipt: %v", result)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if out, err := os.ReadFile(filepath.Join(engine.VolumeDir(volume), "orders")); err != nil || string(out) != data {
+		t.Fatalf("imported data = %q, %v", out, err)
+	}
+	if got := len(engine.Helpers()); got != 1 {
+		t.Fatalf("import ran %d helpers", got)
+	}
+}
+
+func TestFleetReceiveUsesSavedOffsetsAcrossCalls(t *testing.T) {
+	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	listen, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.AddrPortFrom(source, fleet.VolumePort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("0123456789abcdefghijklmn")
+	ranges := make(chan string, 10)
+	httpd := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked := r.Header.Get("Range")
+		ranges <- asked
+		if asked == "bytes=0-9" {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-9/%d", len(body)))
+			w.Header().Set("Content-Length", "10")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(body[:4])
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Error(err)
+				return
+			}
+			<-r.Context().Done()
+			return
+		}
+		http.ServeContent(w, r, "archive", time.Time{}, bytes.NewReader(body))
+	})}
+	go func() {
+		if err := httpd.Serve(listen); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { _ = httpd.Close() })
+	file, err := os.CreateTemp(t.TempDir(), "partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	digest := sha256.Sum256(body)
+	call := &agentv1.FleetVolumeCall{
+		ArchiveBytes: int64(len(body)), Checksum: digest[:], Ticket: digest[:],
+	}
+	receive := func(ctx context.Context) (*agentv1.FleetVolumeResult, error) {
+		info, err := file.Stat()
+		if err != nil {
+			return nil, err
+		}
+		return receiveFleetChunk(ctx, source, call, file, info.Size(), 10, volumeDialer(target, source, func() bool { return true }))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 750*time.Millisecond)
+	first, err := receive(ctx)
+	cancel()
+	if err != nil || first.GetOffset() != 4 || len(first.GetChecksum()) != 0 {
+		t.Fatalf("interrupted range: %v, %v", first, err)
+	}
+	for _, offset := range []int64{14, int64(len(body))} {
+		part, err := receive(t.Context())
+		if err != nil || part.GetOffset() != offset {
+			t.Fatalf("wanted offset %d: %v, %v", offset, part, err)
+		}
+		if bytes.Equal(part.GetChecksum(), digest[:]) != (offset == int64(len(body))) {
+			t.Fatalf("checksum state at offset %d: %x", offset, part.GetChecksum())
+		}
+	}
+	var actual []string
+	for len(ranges) != 0 {
+		actual = append(actual, <-ranges)
+	}
+	if want := []string{"bytes=0-9", "bytes=4-13", "bytes=14-23"}; !slices.Equal(actual, want) {
+		t.Fatalf("range requests = %v, want %v", actual, want)
+	}
+}
+
+func TestVolumeDialerRequiresTheApprovedLiteralEndpoint(t *testing.T) {
+	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	endpoint := netip.AddrPortFrom(source, fleet.VolumePort)
+	listener, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	path := volumePath{server: "source", local: target, peer: source}
+	m := &Manager{running: true, volumePull: path, desired: &agentv1.MeshDesired{
+		Address: target.String() + "/32", Peers: []*agentv1.MeshPeer{{ServerId: "source", Address: source.String() + "/32"}},
+	}}
+	dial := m.volumeDialer(path)
+	reject := func(network, address string) {
+		t.Helper()
+		c, err := dial(t.Context(), network, address)
+		if err == nil {
+			c.Close()
+			t.Fatalf("connected to %s on %s", address, network)
+		}
+		if !strings.Contains(err.Error(), "doesn't match the reviewed private path") {
+			t.Fatalf("attempted a dial to %s on %s: %v", address, network, err)
+		}
+	}
+	reject("udp", endpoint.String())
+	reject("tcp", "localhost:51824")
+	reject("tcp", "127.0.0.3:51824")
+	reject("tcp", "127.0.0.1:51823")
+	c, err := dial(t.Context(), "tcp", endpoint.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if got := c.LocalAddr().(*net.TCPAddr).AddrPort().Addr(); got != target {
+		t.Fatalf("dial bound %s, want %s", got, target)
+	}
+	m.desired.Peers = nil
+	reject("tcp", endpoint.String())
+}

@@ -948,6 +948,15 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			return callFailed(err)
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_DockerLifecyclePreview{DockerLifecyclePreview: out}}
+	case call.GetFleetVolume() != nil:
+		if c.cfg.FleetVolumes == nil {
+			return callFailed(errors.New("the agent does not support moving volumes over the private network"))
+		}
+		out, err := c.cfg.FleetVolumes.Call(ctx, call.GetFleetVolume())
+		if err != nil {
+			return callFailed(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_FleetVolume{FleetVolume: out}}
 	case call.GetPostgresReplica() != nil:
 		if c.cfg.PostgresReplicas == nil {
 			return &agentv1.CallResult{Result: &agentv1.CallResult_PostgresReplica{PostgresReplica: &agentv1.PostgresReplicaResult{Error: "this agent has no fleet mesh for PostgreSQL replicas"}}}

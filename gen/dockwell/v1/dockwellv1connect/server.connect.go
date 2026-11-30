@@ -44,6 +44,9 @@ const (
 	// ServerServiceGetServerMeshProcedure is the fully-qualified name of the ServerService's
 	// GetServerMesh RPC.
 	ServerServiceGetServerMeshProcedure = "/dockwell.v1.ServerService/GetServerMesh"
+	// ServerServicePreviewServerLossProcedure is the fully-qualified name of the ServerService's
+	// PreviewServerLoss RPC.
+	ServerServicePreviewServerLossProcedure = "/dockwell.v1.ServerService/PreviewServerLoss"
 	// ServerServiceListServersProcedure is the fully-qualified name of the ServerService's ListServers
 	// RPC.
 	ServerServiceListServersProcedure = "/dockwell.v1.ServerService/ListServers"
@@ -98,6 +101,8 @@ type ServerServiceClient interface {
 	GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error)
 	// GetServerMesh reads the fleet's private network and recent peer health.
 	GetServerMesh(context.Context, *connect.Request[v1.GetServerMeshRequest]) (*connect.Response[v1.GetServerMeshResponse], error)
+	// PreviewServerLoss shows where eligible stateless replicas could move after a server loss.
+	PreviewServerLoss(context.Context, *connect.Request[v1.PreviewServerLossRequest]) (*connect.Response[v1.PreviewServerLossResponse], error)
 	// ListServers returns every server, connected or not, without history.
 	ListServers(context.Context, *connect.Request[v1.ListServersRequest]) (*connect.Response[v1.ListServersResponse], error)
 	// GetServer returns one server, with its recent history.
@@ -224,6 +229,13 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		previewServerLoss: connect.NewClient[v1.PreviewServerLossRequest, v1.PreviewServerLossResponse](
+			httpClient,
+			baseURL+ServerServicePreviewServerLossProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("PreviewServerLoss")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		listServers: connect.NewClient[v1.ListServersRequest, v1.ListServersResponse](
 			httpClient,
 			baseURL+ServerServiceListServersProcedure,
@@ -331,6 +343,7 @@ type serverServiceClient struct {
 	listHetznerOptions     *connect.Client[v1.ListHetznerOptionsRequest, v1.ListHetznerOptionsResponse]
 	getHostToolbox         *connect.Client[v1.GetHostToolboxRequest, v1.GetHostToolboxResponse]
 	getServerMesh          *connect.Client[v1.GetServerMeshRequest, v1.GetServerMeshResponse]
+	previewServerLoss      *connect.Client[v1.PreviewServerLossRequest, v1.PreviewServerLossResponse]
 	listServers            *connect.Client[v1.ListServersRequest, v1.ListServersResponse]
 	getServer              *connect.Client[v1.GetServerRequest, v1.GetServerResponse]
 	watchServers           *connect.Client[v1.WatchServersRequest, v1.WatchServersResponse]
@@ -361,6 +374,11 @@ func (c *serverServiceClient) GetHostToolbox(ctx context.Context, req *connect.R
 // GetServerMesh calls dockwell.v1.ServerService.GetServerMesh.
 func (c *serverServiceClient) GetServerMesh(ctx context.Context, req *connect.Request[v1.GetServerMeshRequest]) (*connect.Response[v1.GetServerMeshResponse], error) {
 	return c.getServerMesh.CallUnary(ctx, req)
+}
+
+// PreviewServerLoss calls dockwell.v1.ServerService.PreviewServerLoss.
+func (c *serverServiceClient) PreviewServerLoss(ctx context.Context, req *connect.Request[v1.PreviewServerLossRequest]) (*connect.Response[v1.PreviewServerLossResponse], error) {
+	return c.previewServerLoss.CallUnary(ctx, req)
 }
 
 // ListServers calls dockwell.v1.ServerService.ListServers.
@@ -446,6 +464,8 @@ type ServerServiceHandler interface {
 	GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error)
 	// GetServerMesh reads the fleet's private network and recent peer health.
 	GetServerMesh(context.Context, *connect.Request[v1.GetServerMeshRequest]) (*connect.Response[v1.GetServerMeshResponse], error)
+	// PreviewServerLoss shows where eligible stateless replicas could move after a server loss.
+	PreviewServerLoss(context.Context, *connect.Request[v1.PreviewServerLossRequest]) (*connect.Response[v1.PreviewServerLossResponse], error)
 	// ListServers returns every server, connected or not, without history.
 	ListServers(context.Context, *connect.Request[v1.ListServersRequest]) (*connect.Response[v1.ListServersResponse], error)
 	// GetServer returns one server, with its recent history.
@@ -568,6 +588,13 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	serverServicePreviewServerLossHandler := connect.NewUnaryHandler(
+		ServerServicePreviewServerLossProcedure,
+		svc.PreviewServerLoss,
+		connect.WithSchema(serverServiceMethods.ByName("PreviewServerLoss")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	serverServiceListServersHandler := connect.NewUnaryHandler(
 		ServerServiceListServersProcedure,
 		svc.ListServers,
@@ -675,6 +702,8 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 			serverServiceGetHostToolboxHandler.ServeHTTP(w, r)
 		case ServerServiceGetServerMeshProcedure:
 			serverServiceGetServerMeshHandler.ServeHTTP(w, r)
+		case ServerServicePreviewServerLossProcedure:
+			serverServicePreviewServerLossHandler.ServeHTTP(w, r)
 		case ServerServiceListServersProcedure:
 			serverServiceListServersHandler.ServeHTTP(w, r)
 		case ServerServiceGetServerProcedure:
@@ -724,6 +753,10 @@ func (UnimplementedServerServiceHandler) GetHostToolbox(context.Context, *connec
 
 func (UnimplementedServerServiceHandler) GetServerMesh(context.Context, *connect.Request[v1.GetServerMeshRequest]) (*connect.Response[v1.GetServerMeshResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.GetServerMesh is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) PreviewServerLoss(context.Context, *connect.Request[v1.PreviewServerLossRequest]) (*connect.Response[v1.PreviewServerLossResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.PreviewServerLoss is not implemented"))
 }
 
 func (UnimplementedServerServiceHandler) ListServers(context.Context, *connect.Request[v1.ListServersRequest]) (*connect.Response[v1.ListServersResponse], error) {

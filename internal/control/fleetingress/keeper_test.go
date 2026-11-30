@@ -561,6 +561,36 @@ func TestAStartShrinksNothingWhileAgentsComeBack(t *testing.T) {
 	}
 }
 
+func TestAdmissionKeepsStaleReplicasOutOfUpstreamsAndPaths(t *testing.T) {
+	k, agents, mesh := newKeeper(t)
+	k.Excluded = func() map[string]bool { return map[string]bool{"srv_2": true} }
+	held := Compute(threeServers())
+	k.Init()
+	k.mu.Lock()
+	k.held, k.plan, k.holding = held, held, true
+	k.startedAt = k.now()
+	k.mu.Unlock()
+	for range 2 {
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := agents.agents["srv_3"].last()
+	if got == nil || len(got.GetRoutes()) == 0 || len(got.GetRoutes()[0].GetUpstreams()) != 1 ||
+		got.GetRoutes()[0].GetUpstreams()[0].GetServerId() != "srv_1" {
+		t.Fatalf("another ingress received a stale replica: %v", got)
+	}
+	if got := mesh.fn("srv_2"); len(got) != 0 {
+		t.Fatalf("the returning server was sent mesh paths: %v", got)
+	}
+	if got := mesh.fn("srv_3"); len(got) != 1 {
+		t.Fatalf("another server got paths to the returning replica: %v", got)
+	}
+	if got := agents.agents["srv_2"].last(); got != nil {
+		t.Fatalf("the returning server got an ingress list: %v", got)
+	}
+}
+
 // N13: a start holds to the old plan for StartHold at most, as a server that never
 // comes back, removed while the control plane was away, would hold it forever.
 func TestAStartHoldsTheOldPlanForAWhileAtMost(t *testing.T) {

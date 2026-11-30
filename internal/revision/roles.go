@@ -102,6 +102,17 @@ func installAdmin(ctx context.Context) bool {
 func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c *store.Change, asked *planRead, items []item, a act) error {
 	caller, ok := place.CallerFrom(ctx)
 	person := aPerson(actor)
+	if person && !installAdmin(ctx) {
+		for i := range items {
+			it := &items[i]
+			if it.ref.Kind == lossPolicyKind || lossPolicyChanged(it.current, it.spec) {
+				return fault.New(ErrNeedsRole, "only an install admin can change loss recovery policies")
+			}
+		}
+	}
+	if person && fleetMoveIn(asked) != nil && !installAdmin(ctx) {
+		return fault.New(ErrNeedsRole, "only an install admin can apply or discard a move of service data between servers")
+	}
 	switch {
 	case !ok && person && e.roles:
 		e.logger.ErrorContext(ctx, "a person's change reached the engine without who they are", "actor", actor)

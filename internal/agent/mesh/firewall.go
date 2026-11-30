@@ -29,8 +29,10 @@ type network struct {
 // process on the server's own network, a container's included, can't. Nothing a
 // process sets on its own sockets, such as a mark, counts.
 type ingressSockets struct {
-	proxy cgroupRef
-	agent cgroupRef
+	proxy        cgroupRef
+	agent        cgroupRef
+	volumeSource volumePath
+	volumePull   volumePath
 }
 
 // matches are nft's expressions for each cgroup that's known.
@@ -53,7 +55,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	writeTransitRules(&b, transit, "input")
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\n", w, ^uint32(nftables.MeshIngressMark))
 	localAddress, _ := netip.ParsePrefix(desired.GetAddress())
-	// Host traffic is restricted to scoped probes and active image transfers.
+	// Host traffic is restricted to scoped probes and active image and volume transfers.
 	for _, peer := range desired.GetPeers() {
 		if p, err := netip.ParsePrefix(peer.GetAddress()); err == nil && p.Bits() == 32 && p.Addr().Is4() && localAddress.Bits() == 32 && localAddress.Addr().Is4() {
 			fmt.Fprintf(&b, "iifname %s ip saddr %s ip daddr %s icmp type { echo-request, echo-reply } limit rate 2/second burst 4 packets meta mark set meta mark | %#x accept\n",
@@ -61,6 +63,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 		}
 	}
 	writeBuildRules(&b, builds, sockets.agent, w, false)
+	writeVolumeRules(&b, w, sockets, false)
 	paths := ingressPaths(desired, local)
 	for _, p := range paths.out {
 		// Replies to this server's ingress, from a replica on another server.
@@ -98,6 +101,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 		}
 	}
 	writeBuildRules(&b, builds, sockets.agent, w, true)
+	writeVolumeRules(&b, w, sockets, true)
 	for _, p := range paths.out {
 		// This server's ingress proxy, and the agent's probe, to a replica on another
 		// server, and no other process here (ADR 0120).

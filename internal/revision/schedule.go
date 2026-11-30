@@ -33,6 +33,8 @@ import (
 // Live is what the control plane knows of a server now, beside what's stored: its
 // agent's connection and its latest sample.
 type Live struct {
+	Admitting bool
+	LastSeen  time.Time
 	Connected bool
 	// Known says FreeBytes, MemoryFree and CPUFree hold its latest sample: its
 	// memory free in bytes, and shares from 0 to 1.

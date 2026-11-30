@@ -1138,6 +1138,8 @@ func (*meshHealthChanges) Connect(context.Context, string, func(*agentv1.MeshDes
 
 func (m *meshHealthChanges) HealthChanged(string) { m.heard.Add(1) }
 
+func (*meshHealthChanges) Wake() {}
+
 // How a server's services are reaches the control plane as the stream opens and
 // as it changes, whoever listens, and stays, marked as such, once the agent has
 // gone.

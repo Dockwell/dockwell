@@ -51,6 +51,7 @@ table inet dockwell {
 		udp dport { 51820, 51821 } meta mark & 0x100 == 0x100 accept
 		iifname "dockwell-mesh" icmp type { echo-request, echo-reply } meta mark & 0x100 == 0x100 accept
 		iifname "dockwell-mesh" tcp dport 51823 meta mark & 0x100 == 0x100 accept
+		iifname "dockwell-mesh" tcp dport 51824 meta mark & 0x100 == 0x100 accept
 		ct status dnat meta l4proto { tcp, udp } th dport { 53, 1053 } meta mark & 0x400 == 0x400 accept
 		iifname { "br-1a2b3c4d5e6f", "docker0" } accept
 		ip saddr 203.0.113.7/32 tcp dport 22 accept comment "pin ssh"
