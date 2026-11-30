@@ -15,7 +15,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-> **Status: early.** v0.3.0 is the first release you can install and use day to day. It isn't ready for production yet: expect rough edges, and keep backups of anything that matters. The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
+> **Status: early.** v0.4.0 adds running apps across several servers: a private network between them, replicas, one domain served from every server, and PostgreSQL read replicas. It isn't ready for production yet: expect rough edges, and keep backups of anything that matters. The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
 
 ![The app catalog in Dockwell's panel](docs/screenshots/catalog/catalog-light.webp)
 
@@ -42,7 +42,7 @@ ssh -L 7600:127.0.0.1:7600 root@your-server
 
 Open the one-time link the install printed, `http://localhost:7600/claim#…`, and create your account with a passkey. Lost the link? Run `sudo dockwell claim` on the server for a new one. To reach the panel on your own domain with HTTPS, set the domain under **Settings → General**.
 
-**Add another server** from **Servers → Add server**. It gives you one command to run on the new server. The new server needs no open ports.
+**Add another server** from **Servers → Add server**. It gives you one command to run on the new server. The new server needs no open ports. [Running on several servers](docs/fleet.md) covers what you can do then.
 
 The [install guide](docs/install.md) covers every option: a particular version, mirrors, Cloudflare Tunnel, moving off another panel, and uninstalling.
 
@@ -51,24 +51,35 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 **Apps**
 
 - Install apps from Dockwell's catalog, or from the Coolify, Dokploy, 1Panel, Runtipi and CasaOS stores.
-- Deploy an image, a Compose file or a Git repository. Push to GitHub and it deploys.
+- Deploy an image, a Compose file or a Git repository, public or private over SSH, from GitHub or GitLab. Push and it deploys, or deploy from your CI with the GitHub Action or the GitLab template.
 - See when a new version is out, and upgrade with a plan you can undo.
+- Connect an app to databases, storage, mail or anything else through connections you set up once.
 
 **Websites and domains**
 
-- Static and PHP websites, with HTTPS from Let's Encrypt.
-- Domains and redirects, including `www`, with DNS checked as you type.
+- Static and PHP websites, with HTTPS from Let's Encrypt, your own Caddy rules, and folder backups.
+- Domains and redirects, including `www`, with DNS checked as you type. A domain in a connected Cloudflare zone is published there for you, through a tunnel or directly.
 
 **Databases and storage**
 
-- PostgreSQL, MySQL, MariaDB, Redis and MongoDB, each app with its own user.
+- PostgreSQL, MySQL, MariaDB, Redis, MongoDB and ClickHouse, each app with its own user, with a console, connection strings and dump imports.
 - Share one database between apps, or connect S3-compatible storage.
-- Backups by hand or on a schedule.
+- Backups by hand or daily by default, to S3 or SFTP. Restore into a new database beside the one that runs.
+- Back up the control server itself, sealed with a recovery passphrase.
 
 **Servers**
 
 - Many servers from one panel. Each runs a small agent that dials out, so it needs no open ports.
-- A terminal, files, a firewall, system services and alerts.
+- Every Docker container, image, network and volume on each server, the ones Dockwell didn't make included, with cleanup that shows what it frees.
+- A terminal you can share live, files, SSH settings, a firewall with Fail2ban, swap, DNS, time and system services.
+- History over 30 days, uptime checks, and alerts that say what happened and offer the fix.
+
+**Several servers as one**
+
+- A private WireGuard network between servers, switched on by a plan you approve, with a relay for servers behind NAT.
+- Run an app's replicas across servers or a pool, rolled one at a time, with cordon and drain.
+- Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare.
+- Apps call each other by private name, and PostgreSQL gets read replicas on other servers with a passkey-confirmed promotion.
 
 **Your team**
 
@@ -90,6 +101,7 @@ Every server runs one `dockwell` binary.
 - **The first server is your control server.** It runs the panel, the API and the agent.
 - **Servers you add run the agent alone.** It dials out over mutual TLS, so they work behind NAT with no ports open.
 - **Each agent keeps its own desired state.** If the control server goes away, your apps keep serving.
+- **Servers reach each other over a private WireGuard network** you approve, so a domain served from every server reaches replicas wherever they run.
 
 Underneath, it's plain Docker, Compose, Caddy and systemd. Uninstalling Dockwell leaves your apps running.
 
@@ -98,6 +110,8 @@ Underneath, it's plain Docker, Compose, Caddy and systemd. Uninstalling Dockwell
 | Read | For |
 | --- | --- |
 | [Install guide](docs/install.md) | Installing, upgrading, options, mirrors and uninstalling |
+| [Running on several servers](docs/fleet.md) | The private network, replicas, serving a domain from every server, and database replicas |
+| [Deploy from CI](docs/deploy-from-ci.md) | Deploying an image from GitHub Actions or GitLab CI |
 | [Product requirements](docs/product/prd.md) | What Dockwell is for, its principles and its plan |
 | [Decision records](docs/adr/) | Why things are built the way they are |
 | [Releasing](docs/releasing.md) | How releases are built, signed and verified |

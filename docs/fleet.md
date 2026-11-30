@@ -1,0 +1,67 @@
+# Running on several servers
+
+Dockwell runs one server or many from the same panel. With one server nothing on this page shows. When a second server joins, the panel offers each step below, and every one is a plan you review before it changes anything.
+
+## Add a server
+
+Open **Servers → Add server** and run the command it gives you on the new server. The new server needs no open ports: its agent dials out to the control server over mutual TLS. Labels such as `region:eu` or `pool:web` group servers for placement.
+
+## Connect the servers privately
+
+Servers reach each other's containers over a private WireGuard network ([ADR 0117](adr/0117-a-private-network-between-servers.md)). It doesn't switch on by itself.
+
+- **Set up mesh** on Servers shows a plan: which servers join, their private addresses, and which apps change Docker networks on their next deploy. An admin approves it with a passkey.
+- Each server's key stays on that server. Only public keys travel.
+- Traffic is allowed only between the same environment's containers, and between environments only through a link you approve.
+- A server behind NAT reaches the others through one that has a public address. When both servers of a pair are behind NAT, a public server in the fleet relays their encrypted traffic without being able to read it ([ADR 0121](adr/0121-private-service-names-relay-and-key-rotation.md)).
+- Servers shows each peer's path, its last handshake and what to fix when one is down. `dockwell servers mesh` shows the same.
+
+You need Docker Engine 28.2 or later and the WireGuard kernel module on each server.
+
+## Run an app on several servers
+
+An app's **Placement** sets how many replicas it runs and where ([ADR 0118](adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md)):
+
+- A count, from 1 to 250, with at most one replica on each server.
+- Any server, a pool such as `pool:web`, or any label selector such as `pool:web region:eu`. Dockwell says why it chose each server.
+- A deploy rolls replicas one at a time, and a new one has to pass its health check before the next old one stops.
+- An app with data volumes stays pinned to its server, and the plan says why.
+
+**Cordon** a server to keep new replicas off it. **Drain** a server to move its replicas elsewhere, one at a time, before maintenance. Both can be undone.
+
+## Serve one domain from every server
+
+Once a second server is on the private network, a domain's row offers **Serve from every server** ([ADR 0120](adr/0120-fleet-ingress.md)):
+
+- Every server that can serve the domain takes its traffic and sends each request to a healthy replica: one on the same server first, others over the private network.
+- Unhealthy replicas leave the list within seconds. Before a replica stops for a deploy, a drain or a scale-down, every server stops sending it new requests and waits for its open ones to finish.
+- One certificate is issued for the domain and installed on every server.
+- For a domain in a connected Cloudflare zone, Dockwell keeps A and AAAA records for every server that can serve it, with a 60 s TTL. A failing server leaves the records within about 30 s, and the last record is never removed.
+- **Traffic path** shows the records, the servers with their health and share of requests, and the replicas.
+- If the control server goes away, every server keeps serving with what it had.
+
+## Call another app by name
+
+Apps in the same environment reach each other at `<service>.<environment>.dockwell.internal`, such as `api.production.dockwell.internal`, wherever their replicas run. An app in another environment needs an approved link, and then uses the name with the project, `api.production.shop.dockwell.internal`. Names an environment can't see don't resolve. An app's **Variables** shows its name.
+
+## Database replicas
+
+A PostgreSQL database can have a read replica on another server over the private network ([ADR 0119](adr/0119-postgresql-read-replicas.md)):
+
+- **Add a replica** in the database's **Replicas** section. The plan shows the first copy and the disk it can use on the primary.
+- The page shows each replica's lag, and an alert says when one falls behind.
+- An app can connect to a replica for reads only.
+- **Promote replica** makes a replica the primary, with a passkey. Dockwell stops writes on the old primary first when it can reach it, and keeps it from starting writable again until you rebuild it.
+- Dockwell never promotes a replica by itself.
+
+Replicas follow the primary, mistakes included. Keep backups to recover earlier data.
+
+## Not yet
+
+- Moving an app with data to another server, and replacing replicas of a lost server automatically.
+- Creating servers at a cloud provider, and provider load balancers or floating IPs in front of a fleet.
+- DNS providers other than Cloudflare for fleet domains.
+- Replicas for MySQL, MariaDB, Redis and Valkey, which are in review.
+- Automatic database failover.
+
+The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
