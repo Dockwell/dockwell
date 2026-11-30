@@ -420,3 +420,38 @@ func TestAHandEditedRouteStopsTheLooksReadingTheProxy(t *testing.T) {
 		t.Errorf("a route edited by hand had the looks read the proxy's routes %d times", read)
 	}
 }
+
+// A server with no fleet route keeps no timer for them, and starts looking at its
+// replicas as soon as the control plane gives it a route (#996).
+func TestFleetLooksStartWhenTheFirstRouteArrives(t *testing.T) {
+	ref := resource.Ref{Kind: "route", Scope: "env_a", Name: "www"}
+	proxy := &fakeProxy{status: Status{Exists: true, Running: true}, inFlight: map[string]int{}}
+	proxy.routes = []Route{{ID: RouteID(ref), Domain: "app.example.com", Balance: &Balance{}}}
+	var probes atomic.Int32
+	m := &Manager{
+		Dir: t.TempDir(), Proxy: proxy, PathsReady: func() bool { return true },
+		FleetProbe: func(context.Context, string) bool { probes.Add(1); return true },
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); m.RunFleet(ctx) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(3 * FleetProbeEvery / 2)
+	if n := probes.Load(); n != 0 {
+		t.Fatalf("with no fleet route the agent probed %d times", n)
+	}
+	f := Fleet{Generation: 1, Routes: []FleetRoute{{Environment: "env_a", Name: "www", Service: "web", Port: 8080, Upstreams: []FleetUpstream{
+		{Server: "srv_2", Address: "10.112.16.5:8080"}, {Server: "srv_3", Address: "10.112.32.5:8080"},
+	}}}}
+	if err := m.PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	// PutFleet probes each new replica once, and the looks probe them again.
+	deadline := time.Now().Add(5 * FleetProbeEvery)
+	for probes.Load() < 4 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fleet's looks didn't start once a route arrived: %d probes", probes.Load())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

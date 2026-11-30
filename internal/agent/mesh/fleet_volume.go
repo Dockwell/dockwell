@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/agent/pageout"
 	"github.com/dockwell/dockwell/internal/backup"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/netguard"
@@ -93,6 +94,9 @@ func (m *FleetVolumes) Call(ctx context.Context, ask *agentv1.FleetVolumeCall) (
 		if validVolumeTransferID(ask.GetTransferId()) {
 			m.removePartials(ask.GetTransferId())
 		}
+		// A move closes its transfer on both servers. The archive, HTTP and
+		// Docker code it ran goes back to the file until the next move (ADR 0109).
+		pageout.Executable()
 		return &agentv1.FleetVolumeResult{}, nil
 	}
 	local, peer, err := m.Mesh.VolumeEndpoints(ask.GetPeerServer())

@@ -189,6 +189,8 @@ func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
 	m.fleet.mu.Lock()
 	m.fleet.loaded, m.fleet.fleet, m.fleet.status = true, f, nil
 	m.fleet.mu.Unlock()
+	// RunFleet waits for routes on a server that had none.
+	m.KickFleet()
 	// A replica on another server isn't sent to before it's been seen to answer: what
 	// it hasn't probed yet, it probes now.
 	m.probeNew(ctx, f)
@@ -532,27 +534,41 @@ func (m *Manager) RunFleet(ctx context.Context) {
 	var closed *bool
 	kick := m.fleetKick()
 	for {
-		if f := m.loadFleet(); len(f.Routes) > 0 {
-			changed := m.ejectFailing(ctx)
-			if probe {
-				changed = m.probeFleet(ctx) || changed
+		// A server with no fleet route, which is every server outside a fleet,
+		// keeps no timer for them: it waits for PutFleet to give it one (#996).
+		f := m.loadFleet()
+		if len(f.Routes) == 0 {
+			tick.Stop()
+			fails.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-kick:
 			}
-			changed = m.decidePassive() || changed
-			// What a route lists of the others, against what it would now: a list put
-			// while the mesh rules loaded, or anything else, is mended here (N17).
-			changed = m.listsStale(f) || changed
-			// The paths opening or closing to the proxy changes what it lists.
-			if now := m.RemotesClosed(); closed == nil || *closed != now {
-				changed, closed = changed || closed != nil, &now
-				remote := slices.ContainsFunc(f.Routes, func(r FleetRoute) bool { return len(r.Upstreams) > 0 })
-				if now && remote {
-					m.logger().Warn("the proxy lists no fleet replicas on other servers, as the private network doesn't let it through to them yet; it lists them once the mesh rules name its cgroup")
-				}
+			tick.Reset(FleetProbeEvery)
+			fails.Reset(failsEvery)
+			probe = false
+			continue
+		}
+		changed := m.ejectFailing(ctx)
+		if probe {
+			changed = m.probeFleet(ctx) || changed
+		}
+		changed = m.decidePassive() || changed
+		// What a route lists of the others, against what it would now: a list put
+		// while the mesh rules loaded, or anything else, is mended here (N17).
+		changed = m.listsStale(f) || changed
+		// The paths opening or closing to the proxy changes what it lists.
+		if now := m.RemotesClosed(); closed == nil || *closed != now {
+			changed, closed = changed || closed != nil, &now
+			remote := slices.ContainsFunc(f.Routes, func(r FleetRoute) bool { return len(r.Upstreams) > 0 })
+			if now && remote {
+				m.logger().Warn("the proxy lists no fleet replicas on other servers, as the private network doesn't let it through to them yet; it lists them once the mesh rules name its cgroup")
 			}
-			if changed {
-				if err := m.applyFleet(ctx); err != nil && ctx.Err() == nil {
-					m.logger().Warn("can't have the proxy follow its fleet routes' replicas; it tries again at the next probe", slog.String("error", err.Error()))
-				}
+		}
+		if changed {
+			if err := m.applyFleet(ctx); err != nil && ctx.Err() == nil {
+				m.logger().Warn("can't have the proxy follow its fleet routes' replicas; it tries again at the next probe", slog.String("error", err.Error()))
 			}
 		}
 		select {

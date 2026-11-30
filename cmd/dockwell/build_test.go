@@ -39,6 +39,7 @@ var agentPackages = []string{
 	"internal/agent/mesh",    // kernel WireGuard, encrypted keys and mesh firewall (ADR 0117)
 	"internal/agent/desired", // what the server should run, kept sealed (ADR 0054)
 	"internal/agent/enroll",
+	"internal/agent/fleethttp",    // one bodyless request per connection, for image and volume transfers (#996)
 	"internal/agent/files",        // a server's files, for a person (ADR 0032)
 	"internal/agent/hosttool",     // running the server's own tools, such as ufw and nft (ADR 0043, ADR 0052)
 	"internal/agent/jails",        // fail2ban's jails Dockwell writes (ADR 0052)
