@@ -82,7 +82,12 @@ func (h *Handler) UndoControlMove(ctx context.Context, req *connect.Request[agen
 	if err != nil {
 		return nil, err
 	}
-	if _, err := h.auth.CheckConnection(ctx, peer.ServerID, peer.Serial); err != nil {
+	// The old control server asks with its own agent's certificate, which it
+	// may have renewed with the control plane it took back, so this store never
+	// saw it: the install's CA signed it for a server this store knows and hasn't
+	// removed, and the generation's MAC, which only the install's key makes, is
+	// what lets it undo the move (ADR 0126).
+	if _, err := h.auth.CheckServer(ctx, peer.ServerID); err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
 	res, err := h.mover.Undo(ctx, peer.ServerID, req.Msg)

@@ -7,11 +7,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,10 +47,11 @@ type twoMachines struct {
 	joinedCert *x509.Certificate
 	agentURL   string
 
-	bDB     *store.DB
-	bKey    *seal.Key
-	bAuth   *identity.Authority
-	bLeader *Leader
+	bDB       *store.DB
+	bKey      *seal.Key
+	bAuth     *identity.Authority
+	bLeader   *Leader
+	bHandover *Handover
 	// listen starts b's agent listener, and dial reaches it once it's up.
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -153,6 +156,7 @@ func (m *twoMachines) listen(t *testing.T) {
 		DB: m.bDB, Key: m.bKey, Install: m.bAuth.InstallID(), ControlDir: m.b.Control(),
 		ControlServer: func() string { return "srv_newcontrol" }, Agents: agents, Leader: m.bLeader, Logger: logger,
 	})
+	m.bHandover = h
 	handler := agentapi.NewHandler(m.bAuth, hub, logger, agentapi.WithAgents(agents), agentapi.WithMover(h), agentapi.WithGenerations(m.bLeader))
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -219,6 +223,8 @@ func TestAnUndoStopsTheNewControlServerFirstAndTakesWhatItRenewed(t *testing.T) 
 	_, joinedBefore := m.renewOnB(t, m.joined, m.joinedCert)
 	_, joinedCert := m.renewOnB(t, m.joined, joinedBefore)
 
+	// The undo comes at once, in the same second as the renewals: the window
+	// still takes what the new control server signed before it stopped leading.
 	undone, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: m.dial})
 	if err != nil {
 		t.Fatal(err)
@@ -362,5 +368,221 @@ func TestAnUndoGoesOnWhenTheNewControlServerIsStoppedForGood(t *testing.T) {
 	}
 	if _, err := os.Stat(m.a.SealKey()); err != nil {
 		t.Fatalf("the control plane isn't back: %v", err)
+	}
+}
+
+// openBack opens the control plane the undo put back on the old control
+// server, as dockwell run does.
+func (m *twoMachines) openBack(t *testing.T) (*store.DB, *seal.Key, *identity.Authority) {
+	t.Helper()
+	back, err := store.Open(t.Context(), m.a.StateDB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = back.Close() })
+	key, err := seal.Load(m.a.SealKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := identity.Open(t.Context(), back, key, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return back, key, auth
+}
+
+// The re-checker's scenario: after an undo, a server renews three times with
+// the control plane taken back. A copy of its earliest certificate since, as
+// from a snapshot of the machine, is never taken, and the genuine agent's
+// newest still renews: the undo's window takes only what the new control
+// server signed while it led (#1003's re-check, N1).
+func TestACopiedKeyStaysRefusedAfterAnUndo(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	m.listen(t)
+	if _, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: m.dial}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, auth := m.openBack(t)
+	renew := func(current *x509.Certificate) *x509.Certificate {
+		t.Helper()
+		_, csr, err := pki.NewServerKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := auth.Renew(ctx, m.joined, pki.SerialString(current), csr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
+	s2 := renew(m.joinedCert)
+	s3 := renew(s2)
+	s4 := renew(s3)
+	if took, err := auth.TakeOnce(ctx, m.joined, s2); err != nil || took {
+		t.Fatalf("a copy of the first certificate the control plane signed after the undo = %v, %v; want it refused", took, err)
+	}
+	if _, err := auth.CheckConnection(ctx, m.joined, pki.SerialString(s2)); !errors.Is(err, identity.ErrStaleCertificate) {
+		t.Fatalf("connecting with the copy = %v, want stale", err)
+	}
+	if renew(s4) == nil {
+		t.Fatal("the genuine agent's newest certificate doesn't renew")
+	}
+}
+
+// An undo that went on without the new control server, as it couldn't be
+// reached, goes on asking it to stop leading: once it's back, it stops for good
+// and sends its servers back, though the old control server's own agent renewed
+// its certificate with the control plane taken back meanwhile (#1003's
+// re-check, N2).
+func TestAnUndoWithoutTheNewControlServerStopsItOnceItsBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	var said []string
+	undone, err := Undo(ctx, UndoConfig{
+		Dir: m.a, Hostname: "old", Dial: away, NewServerStopped: true,
+		Say: func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) },
+	})
+	if err != nil || undone.Told != -1 {
+		t.Fatalf("Undo with --new-server-stopped = %+v, %v", undone, err)
+	}
+	if !strings.Contains(strings.Join(said, " "), "asks the new control server every minute to stop leading") {
+		t.Fatalf("the undo says %q, want it to say it keeps asking", said)
+	}
+	if _, err := os.Stat(filepath.Join(m.a.Control(), PendingUndoFile)); err != nil {
+		t.Fatalf("the pending undo isn't kept with the control plane: %v", err)
+	}
+	back, key, auth := m.openBack(t)
+
+	// The old control server's own agent renews with the control plane taken
+	// back, so the new control server never saw its certificate.
+	self, err := enroll.Load(m.a.Agent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, csr, _ := pki.NewServerKey()
+	renewed, err := auth.Renew(ctx, m.own, pki.SerialString(self.Cert()), csr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.Replace(next, renewed)
+	if err := self.Save(m.a.Agent()); err != nil {
+		t.Fatal(err)
+	}
+
+	// The new control server is out of reach, then back.
+	var reachable atomic.Bool
+	var tries atomic.Int32
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		tries.Add(1)
+		if reachable.Load() {
+			return m.dial(ctx, network, addr)
+		}
+		return away(ctx, network, addr)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		KeepUndoing(ctx, PendingUndoConfig{
+			DB: back, Key: key, Install: auth.InstallID(), ControlDir: m.a.Control(), AgentDir: m.a.Agent(),
+			Logger: slog.New(slog.DiscardHandler), Dial: dial, Every: 10 * time.Millisecond,
+		})
+	}()
+	for deadline := time.Now().Add(10 * time.Second); tries.Load() < 3; {
+		if time.Now().After(deadline) {
+			t.Fatal("the control plane taken back doesn't ask the new control server again")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if m.bDB.Fenced() != nil {
+		t.Fatal("the new control server stopped before it could be reached")
+	}
+	m.listen(t)
+	reachable.Store(true)
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the control plane taken back didn't stop asking once the new control server answered")
+	}
+
+	if !errors.Is(m.bDB.Fenced(), store.ErrFenced) || CheckSuperseded(m.b.Control()) == nil {
+		t.Fatal("the new control server still leads once it's back")
+	}
+	if moved, err := m.bLeader.Admit(ctx, m.joined, m.movedGen, true); err != nil || moved.GetControlUrl() != m.agentURL {
+		t.Fatalf("a server reaching the new control server after = %v, %v; want sent back to %s", moved, err, m.agentURL)
+	}
+	if _, err := os.Stat(filepath.Join(m.a.Control(), PendingUndoFile)); !os.IsNotExist(err) {
+		t.Fatalf("the pending undo is still kept once the new control server answered: %v", err)
+	}
+	var events []store.Event
+	if err := back.View(ctx, func(tx *store.Tx) (err error) { events, err = tx.ListEvents(ctx, 100); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var stopped bool
+	for _, e := range events {
+		stopped = stopped || e.Action == ActionNewServerStopped && e.Subject == m.move
+	}
+	if !stopped {
+		t.Fatal("Activity on the control plane taken back doesn't say the new control server stopped")
+	}
+}
+
+// A pending undo ends with the way back, and says so.
+func TestAPendingUndoEndsWithTheWayBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	if _, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: away, NewServerStopped: true}); err != nil {
+		t.Fatal(err)
+	}
+	back, key, auth := m.openBack(t)
+	KeepUndoing(ctx, PendingUndoConfig{
+		DB: back, Key: key, Install: auth.InstallID(), ControlDir: m.a.Control(), AgentDir: m.a.Agent(),
+		Logger: slog.New(slog.DiscardHandler), Dial: away, Now: func() time.Time { return time.Now().Add(WayBack + time.Hour) },
+	})
+	if _, err := os.Stat(filepath.Join(m.a.Control(), PendingUndoFile)); !os.IsNotExist(err) {
+		t.Fatalf("the pending undo outlived the way back: %v", err)
+	}
+	var events []store.Event
+	if err := back.View(ctx, func(tx *store.Tx) (err error) { events, err = tx.ListEvents(ctx, 100); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var leads bool
+	for _, e := range events {
+		leads = leads || e.Action == ActionNewServerLeads
+	}
+	if !leads {
+		t.Fatal("Activity doesn't say the new control server wasn't stopped")
+	}
+}
+
+// An undo that races the owner's confirm on the new control server: the
+// fence goes up before the move is read, so a confirm can't land between the
+// read and the stop, and the owner's confirmation is never silently overridden
+// (#1003's re-check, N5).
+func TestAnUndoRacingAConfirmLeavesOneAnswer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	m.listen(t)
+	var confirmErr error
+	m.bHandover.cfg.afterUndoRead = func() {
+		confirmErr = m.bDB.Update(ctx, func(tx *store.Tx) error { _, err := tx.ConfirmControlMove(ctx, m.move, time.Now()); return err })
+	}
+	undone, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: m.dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(confirmErr, store.ErrFenced) {
+		t.Fatalf("a confirm landing as the undo read the move = %v, want it refused as the store is fenced", confirmErr)
+	}
+	var row store.ControlMove
+	if err := m.bDB.View(ctx, func(tx *store.Tx) (err error) { row, err = tx.ControlMove(ctx, m.move); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if row.State == store.ControlMoveConfirmed || undone.Told < 0 || CheckSuperseded(m.b.Control()) == nil {
+		t.Fatalf("after the race the move is %s and the undo told %d; want it unconfirmed, and the new control server stopped", row.State, undone.Told)
 	}
 }

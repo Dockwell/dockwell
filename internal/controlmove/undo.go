@@ -164,16 +164,6 @@ func Undo(ctx context.Context, cfg UndoConfig) (Undone, error) {
 		for i := range servers {
 			out.Servers = append(out.Servers, servers[i].Name)
 		}
-		// Servers renewed their certificates with the new control server while
-		// it led. Each is taken once as it connects, and this server's own agent
-		// now, as it starts before it connects (ADR 0073).
-		after := m.PreparedAt
-		if after.IsZero() {
-			after = n.MovedAt
-		}
-		if err := identity.TakeCertificatesAfter(ctx, tx, after, now.Add(WayBack)); err != nil {
-			return err
-		}
 		return tx.RecordEvent(ctx, store.Event{
 			ID: id.New(id.Event), At: now, Actor: "root on " + cfg.Hostname, Surface: store.SurfaceCLI,
 			Action: ActionUndone, Subject: n.Move,
@@ -192,7 +182,7 @@ func Undo(ctx context.Context, cfg UndoConfig) (Undone, error) {
 
 	// The new control server stops leading before this one leads again.
 	out.Told = -1
-	told, err := fenceNewServer(ctx, cfg, self, n, gen, out.AgentURL)
+	told, err := fenceNewServer(ctx, cfg.Dial, self, n.Address, n.Move, gen, out.AgentURL)
 	switch {
 	case errors.Is(err, ErrConfirmed):
 		// The way back ended there: this server drops its key, as it would have
@@ -200,16 +190,42 @@ func Undo(ctx context.Context, cfg UndoConfig) (Undone, error) {
 		_ = os.Remove(filepath.Join(moved, n.Move+".key"))
 		return fail(err)
 	case err != nil && neverArrived(err) && cfg.NewServerStopped:
-		cfg.Say("Can't reach the new control server at %s, which you said is stopped for good. It stops leading if it starts again and a server shows it this undo.", n.Address)
+		// It may only be out of reach: the control plane goes on asking it to stop
+		// leading until it answers (ADR 0126).
+		if err := writePendingUndo(stage, pendingUndo{
+			Move: n.Move, Address: n.Address, Generation: gen.GetNumber(), ID: gen.GetId(), ControlURL: out.AgentURL, Until: n.WayBackUntil,
+		}); err != nil {
+			return fail(err)
+		}
+		cfg.Say("Can't reach the new control server at %s, so this server takes the control plane back without it. "+
+			"Once Dockwell starts here, it asks the new control server every minute to stop leading for good, until it answers or the way back ends.", n.Address)
 	case err != nil && neverArrived(err):
 		return fail(fmt.Errorf("%w. This server takes the control plane back only once the new control server stops leading, so the two never lead at once. "+
-			"Run this again once it's reachable. If it's stopped for good and won't start again, run sudo dockwell control move undo --new-server-stopped",
+			"Run this again once it's reachable. If it's stopped, or can't be reached for long, run sudo dockwell control move undo --new-server-stopped, and this server goes on asking it to stop",
 			describeAt("the new control server", n.Address, err)))
 	case err != nil:
 		return fail(fmt.Errorf("the new control server at %s didn't stop leading, so the control plane stays there: %w", n.Address, describeAt("the new control server", n.Address, err)))
 	default:
 		out.Told = told
 		cfg.Say("The new control server at %s stopped leading for good, and sent %d of its servers back here.", n.Address, told)
+	}
+
+	// Servers renewed their certificates with the new control server while it
+	// led. Each is taken once as it connects, if it was signed before the new
+	// control server stopped leading, or the undo went on without it: what this
+	// store signs once it's back is its own (ADR 0073). Certificates keep their
+	// time to the second, so the window ends at the next whole second, which this
+	// server waits for before it puts the store back.
+	after := m.PreparedAt
+	if after.IsZero() {
+		after = n.MovedAt
+	}
+	before := cfg.Now().Truncate(time.Second).Add(time.Second)
+	if err := openTakeWindow(ctx, filepath.Join(stage, "state.db"), after, before, now.Add(WayBack)); err != nil {
+		return fail(fmt.Errorf("can't record which certificates the control plane taken back takes: %w. The new control server already stopped leading, so run sudo dockwell control move undo again", err))
+	}
+	if wait := before.Sub(cfg.Now()); wait > 0 {
+		time.Sleep(wait)
 	}
 
 	// This server's own agent follows no control plane below the undo's.
@@ -258,26 +274,36 @@ func takeOwnCertificate(ctx context.Context, db *store.DB, key *seal.Key, self *
 	return nil
 }
 
-// fenceNewServer tells the new control server the generation this server takes
-// the control plane back under, with its own server's certificate, and returns
-// how many servers it sent back here.
-func fenceNewServer(ctx context.Context, cfg UndoConfig, self *enroll.Identity, n Notice, gen *agentv1.Generation, back string) (int, error) {
-	tlsCfg, err := self.ClientTLSFor(n.Address)
+// openTakeWindow has the store taken back take, once for each server, the
+// certificates the new control server signed between after and before.
+func openTakeWindow(ctx context.Context, path string, after, before, until time.Time) error {
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	err = db.Update(ctx, func(tx *store.Tx) error { return identity.TakeCertificatesAfter(ctx, tx, after, before, until) })
+	return errors.Join(err, db.Close())
+}
+
+// fenceNewServer tells the new control server at address the generation this
+// server takes the control plane back under, with its own server's
+// certificate, and returns how many servers it sent back here.
+func fenceNewServer(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), self *enroll.Identity, address, move string, gen *agentv1.Generation, back string) (int, error) {
+	tlsCfg, err := self.ClientTLSFor(address)
 	if err != nil {
 		return 0, err
 	}
 	transport := enroll.ControlTransport(tlsCfg)
-	dial := cfg.Dial
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 	}
 	transport.DialContext = dial
 	hc := &http.Client{Transport: transport}
 	defer hc.CloseIdleConnections()
-	c := agentv1connect.NewAgentServiceClient(hc, n.Address, connect.WithGRPC())
+	c := agentv1connect.NewAgentServiceClient(hc, address, connect.WithGRPC())
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := c.UndoControlMove(attempt, connect.NewRequest(&agentv1.UndoControlMoveRequest{MoveId: n.Move, Generation: gen, ControlUrl: back}))
+	res, err := c.UndoControlMove(attempt, connect.NewRequest(&agentv1.UndoControlMoveRequest{MoveId: move, Generation: gen, ControlUrl: back}))
 	if err != nil {
 		var netErr net.Error
 		if errors.As(err, &netErr) && connect.CodeOf(err) == connect.CodeUnknown {

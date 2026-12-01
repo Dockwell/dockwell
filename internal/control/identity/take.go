@@ -26,20 +26,65 @@ const settingTookPrefix = "identity.took_certificate."
 
 type takeWindow struct {
 	After time.Time `json:"after"`
-	Until time.Time `json:"until"`
+	// Before is when the store led again: a certificate signed from then on is
+	// one it signed itself, never taken. Zero bounds nothing, as for the old
+	// control server's own agent before the store leads.
+	Before time.Time `json:"before,omitzero"`
+	Until  time.Time `json:"until"`
 }
 
 // TakeCertificatesAfter has a store that went back to how it was at after take,
 // once for each server and until until, a certificate the install's CA signed
-// for it after then, as another control plane of the install signed while this
-// store didn't lead. Without it, every server that renewed meanwhile would read
-// as another machine holding its key.
-func TakeCertificatesAfter(ctx context.Context, tx *store.Tx, after, until time.Time) error {
-	raw, err := json.Marshal(takeWindow{After: after.UTC(), Until: until.UTC()})
+// for it after then and before before, as another control plane of the install
+// signed while this store didn't lead. Without it, every server that renewed
+// meanwhile would read as another machine holding its key. What the store
+// signs once it leads again, from before on, is never taken: a copy of a key it
+// replaced since stays refused.
+func TakeCertificatesAfter(ctx context.Context, tx *store.Tx, after, before, until time.Time) error {
+	raw, err := json.Marshal(takeWindow{After: after.UTC(), Before: before.UTC(), Until: until.UTC()})
 	if err != nil {
 		return err
 	}
 	return tx.PutSetting(ctx, settingTakeAfter, raw)
+}
+
+// dropTakeWindow forgets a window that ended, and which servers it took a
+// certificate for, so a bundle or a later move doesn't carry it.
+func dropTakeWindow(ctx context.Context, tx *store.Tx) error {
+	if err := tx.DeleteSetting(ctx, settingTakeAfter); err != nil {
+		return err
+	}
+	servers, err := tx.ListServers(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range servers {
+		if err := tx.DeleteSetting(ctx, settingTookPrefix+servers[i].ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// KeepTakeWindow forgets the window in which certificates are taken once it
+// ends, while the control plane runs.
+func (a *Authority) KeepTakeWindow(ctx context.Context) {
+	w := a.take.Load()
+	if w == nil {
+		return
+	}
+	timer := time.NewTimer(max(0, w.Until.Sub(a.now())))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	a.take.Store(nil)
+	if err := a.db.Update(ctx, func(tx *store.Tx) error { return dropTakeWindow(ctx, tx) }); err != nil {
+		a.logger.WarnContext(ctx, "can't forget the window in which certificates signed while another control plane led were taken; it's forgotten at the next start",
+			slog.String("error", err.Error()))
+	}
 }
 
 func readTakeWindow(ctx context.Context, tx *store.Tx) (*takeWindow, error) {
@@ -78,7 +123,7 @@ func (a *Authority) TakeOnce(ctx context.Context, serverID string, cert *x509.Ce
 	var took bool
 	err := a.db.Update(ctx, func(tx *store.Tx) error {
 		var err error
-		took, err = a.takeIn(ctx, tx, serverID, cert, w.After, true)
+		took, err = a.takeIn(ctx, tx, serverID, cert, *w, true)
 		return err
 	})
 	if err != nil || !took {
@@ -93,7 +138,7 @@ func (a *Authority) TakeOnce(ctx context.Context, serverID string, cert *x509.Ce
 // does for the old control server's own agent before it starts: it checks the
 // certificate as TakeOnce does.
 func (a *Authority) TakeOwn(ctx context.Context, tx *store.Tx, serverID string, cert *x509.Certificate, after time.Time) (bool, error) {
-	return a.takeIn(ctx, tx, serverID, cert, after, false)
+	return a.takeIn(ctx, tx, serverID, cert, takeWindow{After: after}, false)
 }
 
 // signedFor reports whether the install's CA signed cert for serverID, as a
@@ -106,9 +151,14 @@ func (a *Authority) signedFor(cert *x509.Certificate, serverID string, now time.
 	return err == nil && idErr == nil && id == serverID
 }
 
-func (a *Authority) takeIn(ctx context.Context, tx *store.Tx, serverID string, cert *x509.Certificate, after time.Time, once bool) (bool, error) {
+func (a *Authority) takeIn(ctx context.Context, tx *store.Tx, serverID string, cert *x509.Certificate, w takeWindow, once bool) (bool, error) {
 	now := a.now()
-	if !pki.IssuedAfter(cert, after) || !now.Before(cert.NotAfter) {
+	if !pki.IssuedAfter(cert, w.After) || !now.Before(cert.NotAfter) {
+		return false, nil
+	}
+	// One this store signed once it led again is its own: a copy of it is a
+	// copy of a key it replaced, never taken.
+	if !w.Before.IsZero() && pki.IssuedAfter(cert, w.Before) {
 		return false, nil
 	}
 	if !a.signedFor(cert, serverID, now) {

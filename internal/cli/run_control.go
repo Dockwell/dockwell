@@ -607,6 +607,15 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	})
 	wg.Go(func() { recorder.Run(ctx) })
 	wg.Go(func() { moves.KeepEndingWayBack(ctx) })
+	// An undo that went on without reaching the new control server goes on
+	// asking it to stop leading, and the certificates it signed are taken only
+	// while the way back lasts (ADR 0126).
+	wg.Go(func() {
+		controlmove.KeepUndoing(ctx, controlmove.PendingUndoConfig{
+			DB: db, Key: key, Install: authority.InstallID(), ControlDir: dir.Control(), AgentDir: dir.Agent(), Logger: logger,
+		})
+	})
+	wg.Go(func() { authority.KeepTakeWindow(ctx) })
 	if following {
 		wg.Go(func() { followPublicAddress(ctx, logger, hub, srv.AddAgentHost, authority, portOf(ls.Agents.Addr())) })
 	}

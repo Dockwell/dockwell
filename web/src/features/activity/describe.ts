@@ -98,6 +98,10 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           return { title: t`Took the control plane back on the old control server`, icon: "server", tone: "warning" };
         case "control_move.superseded":
           return { title: t`A newer control plane leads, so this one stopped`, icon: "server", tone: "critical" };
+        case "control_move.new_server_stopped":
+          return { title: t`The new control server stopped leading after the undo`, icon: "server" };
+        case "control_move.new_server_leads":
+          return { title: t`The new control server still leads after the undo`, icon: "server", tone: "critical" };
       }
       const volume = event.backup?.volume ?? name;
       if (event.action === "backup.taken") return { title: t`Backed up ${volume}`, icon: "archive" };
@@ -217,6 +221,8 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             : { title: t`${server} joined the fleet`, icon: "server" };
         case "server.renew":
           return { title: t`${server} renewed its certificate`, icon: "server" };
+        case "server.certificate_taken":
+          return { title: t`Took the certificate ${server} renewed with the other control server`, icon: "server" };
         case "server.revoke":
           return { title: t`Removed ${server} from the fleet`, icon: "server", tone: "warning" };
         case "server.public_address": {

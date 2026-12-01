@@ -1596,6 +1596,12 @@ msgstr "The control plane moved here"
 msgid "The health of {name} changed on {server}"
 msgstr "The health of {name} changed on {server}"
 
+msgid "The new control server still leads after the undo"
+msgstr "The new control server still leads after the undo"
+
+msgid "The new control server stopped leading after the undo"
+msgstr "The new control server stopped leading after the undo"
+
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "The newest checked backup of {subject} doesn't restore"
 
@@ -1632,6 +1638,9 @@ msgstr "Took on {name} in the tunnel {where}"
 
 msgid "Took over the alert from {from}: {title}"
 msgstr "Took over the alert from {from}: {title}"
+
+msgid "Took the certificate {server} renewed with the other control server"
+msgstr "Took the certificate {server} renewed with the other control server"
 
 msgid "Took the control plane back on the old control server"
 msgstr "Took the control plane back on the old control server"

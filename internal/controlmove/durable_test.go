@@ -3,6 +3,7 @@
 package controlmove
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -311,6 +312,78 @@ func TestServersThatConnectAfterTheCommitAreTold(t *testing.T) {
 func TestAReceiveWithoutTheAnswerLeadsOnlyOnProof(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	w := waitingForProof(t)
+	f, tk, gen, db, key, dir, l := w.f, w.tk, w.gen, w.db, w.key, w.dir, w.l
+	if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, "tests.unproven", []byte("x")) }); !errors.Is(err, store.ErrFenced) {
+		t.Fatalf("a write before the proof = %v, want ErrFenced", err)
+	}
+	for name, seen := range map[string]*agentv1.Generation{
+		"none":            nil,
+		"the old one":     Signed(f.key, tk.GetInstallId(), 1, "gen_old"),
+		"a forged one":    {Number: gen.GetNumber(), Id: gen.GetId(), Mac: []byte("forged")},
+		"another install": Signed(f.key, "ins_other", gen.GetNumber(), gen.GetId()),
+	} {
+		if _, err := l.Admit(ctx, "srv_x", seen, true); err == nil {
+			t.Fatalf("an agent showing %s generation was welcomed before the proof", name)
+		}
+	}
+	if db.Fenced() == nil {
+		t.Fatal("the fence came down without the proof")
+	}
+	// The old control server's own agent shows the move's generation.
+	if moved, err := l.Admit(ctx, f.own, gen, true); err != nil || moved != nil {
+		t.Fatalf("the agent with the move's generation = %v, %v; want welcomed", moved, err)
+	}
+	if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, "tests.proven", []byte("x")) }); err != nil {
+		t.Fatalf("a write after the proof: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir.Control(), AwaitingFile)); !os.IsNotExist(err) {
+		t.Fatalf("the mark of the wait is still there: %v", err)
+	}
+	if waits, _ := NewLeader(db, key, tk.GetInstallId(), dir.Control(), f.logger).Await(ctx); waits {
+		t.Fatal("a restart after the proof waits again")
+	}
+}
+
+// A control plane that waits for proof, then is taken back by an undo, stays
+// stopped when a server that heard of the move but not of the undo shows the
+// move's generation after: the undo's fence stays up (#1003's re-check, N4).
+func TestATakenBackControlPlaneDoesntLeadOnALaterProof(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	w := waitingForProof(t)
+	undo := Signed(w.f.key, w.tk.GetInstallId(), w.gen.GetNumber()+10, "gen_undo")
+	w.l.TakenBack(ctx, w.f.own, undo, "https://203.0.113.1:7443", "srv_newcontrol")
+	moved, err := w.l.Admit(ctx, "srv_heard_of_the_move", w.gen, true)
+	if err != nil || moved.GetControlUrl() != "https://203.0.113.1:7443" {
+		t.Fatalf("a server showing the move's generation after the undo = %v, %v; want sent back", moved, err)
+	}
+	if w.db.Fenced() == nil {
+		t.Fatal("a proof after the undo lifted its fence, so the control plane taken back takes writes again")
+	}
+	if _, err := w.l.Admit(ctx, "srv_newcontrol", w.gen, true); err == nil {
+		t.Fatal("the control plane taken back welcomed its own agent on a later proof")
+	}
+	if w.l.Lift() || w.db.Fenced() == nil {
+		t.Fatal("the fence of a control plane taken back came down")
+	}
+}
+
+// awaitingSetUp is a control plane a move brought here whose old control
+// server's answer was lost, waiting for proof that the move finished.
+type awaitingSetUp struct {
+	f   *fixture
+	tk  *agentv1.ControlMoveTicket
+	gen *agentv1.Generation
+	db  *store.DB
+	key *seal.Key
+	dir datadir.Dir
+	l   *Leader
+}
+
+func waitingForProof(t *testing.T) awaitingSetUp {
+	t.Helper()
+	ctx := t.Context()
 	f := newFixture(t, store.SQLite)
 	started, tk := f.start(t, "203.0.113.75")
 	h := f.handover(filepath.Join(f.dir, "control"), nil)
@@ -345,40 +418,96 @@ func TestAReceiveWithoutTheAnswerLeadsOnlyOnProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	l := NewLeader(db, key, tk.GetInstallId(), dir.Control(), f.logger)
 	if waits, err := l.Await(ctx); err != nil || !waits {
 		t.Fatalf("Await = %v, %v; want it waiting", waits, err)
 	}
-	if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, "tests.unproven", []byte("x")) }); !errors.Is(err, store.ErrFenced) {
-		t.Fatalf("a write before the proof = %v, want ErrFenced", err)
-	}
-	for name, seen := range map[string]*agentv1.Generation{
-		"none":            nil,
-		"the old one":     Signed(f.key, tk.GetInstallId(), 1, "gen_old"),
-		"a forged one":    {Number: gen.GetNumber(), Id: gen.GetId(), Mac: []byte("forged")},
-		"another install": Signed(f.key, "ins_other", gen.GetNumber(), gen.GetId()),
-	} {
-		if _, err := l.Admit(ctx, "srv_x", seen, true); err == nil {
-			t.Fatalf("an agent showing %s generation was welcomed before the proof", name)
+	return awaitingSetUp{f: f, tk: tk, gen: gen, db: db, key: key, dir: dir, l: l}
+}
+
+// A commit that can't be made durable is never answered nor told until it is:
+// its mark goes before the commit is taken back, so a start never converts this
+// server for a move the new machine was told is given back; and when the commit
+// can't be taken back either, a finish asked again makes it durable first, then
+// tells the agents and the restart (#1003's re-check, N3).
+func TestACommitThatIsntDurableIsToldOnlyOnceItIs(t *testing.T) {
+	t.Parallel()
+	failing := func(context.Context) error { return errors.New("the disk is full") }
+	t.Run("the mark goes first", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		f, dir := oldControlServer(t)
+		_, tk := f.start(t, "203.0.113.76")
+		h := f.handover(dir.Control(), nil)
+		h.cfg.checkpoint = failing
+		// The mark lands whole, but its sync fails.
+		h.cfg.markCommit = func(controlDir string, m store.ControlMove) error {
+			if err := writeCommitted(controlDir, m); err != nil {
+				return err
+			}
+			return errors.New("can't sync the mark")
 		}
-	}
-	if db.Fenced() == nil {
-		t.Fatal("the fence came down without the proof")
-	}
-	// The old control server's own agent shows the move's generation.
-	if moved, err := l.Admit(ctx, f.own, gen, true); err != nil || moved != nil {
-		t.Fatalf("the agent with the move's generation = %v, %v; want welcomed", moved, err)
-	}
-	if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, "tests.proven", []byte("x")) }); err != nil {
-		t.Fatalf("a write after the proof: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir.Control(), AwaitingFile)); !os.IsNotExist(err) {
-		t.Fatalf("the mark of the wait is still there: %v", err)
-	}
-	if waits, _ := NewLeader(db, key, tk.GetInstallId(), dir.Control(), f.logger).Await(ctx); waits {
-		t.Fatal("a restart after the proof waits again")
-	}
+		h.cfg.beforeUncommit = func() error {
+			if _, ok := readCommitted(dir.Control(), ""); ok {
+				t.Error("the commit is taken back while its mark is still on disk")
+			}
+			return nil
+		}
+		rk, _ := NewReceiverKey()
+		got, err := receive(t, h, tk, rk, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.Finish(ctx, &agentv1.FinishControlMoveRequest{MoveId: tk.GetMoveId(), Secret: tk.GetSecret(), Digest: got.digest}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("a finish whose commit isn't durable = %v, want the handover given back", err)
+		}
+		if _, ok := readCommitted(dir.Control(), ""); ok {
+			t.Fatal("a mark of a commit taken back is left for the next start")
+		}
+	})
+	t.Run("asked again", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		f, dir := oldControlServer(t)
+		_, tk := f.start(t, "203.0.113.77")
+		var restarts atomic.Int32
+		h := f.handover(dir.Control(), func(string) { restarts.Add(1) })
+		leader := NewLeader(f.db, f.key, f.auth.InstallID(), dir.Control(), f.logger)
+		h.cfg.Leader = leader
+		h.cfg.checkpoint = failing
+		h.cfg.markCommit = func(string, store.ControlMove) error { return errors.New("the disk is full") }
+		h.cfg.beforeUncommit = func() error { return errors.New("the disk is full") }
+		rk, _ := NewReceiverKey()
+		got, err := receive(t, h, tk, rk, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		finish := func() (*agentv1.FinishControlMoveResponse, error) {
+			return h.Finish(ctx, &agentv1.FinishControlMoveRequest{MoveId: tk.GetMoveId(), Secret: tk.GetSecret(), Digest: got.digest})
+		}
+		if _, err := finish(); connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("a finish whose commit is neither durable nor taken back = %v, want Unavailable", err)
+		}
+		if moved, _ := leader.Admit(ctx, "srv_other", nil, true); moved != nil || restarts.Load() != 0 {
+			t.Fatal("agents or the restart heard of a commit that isn't durable")
+		}
+		// The disk has room again; the new machine asks again.
+		h.cfg.checkpoint, h.cfg.markCommit = nil, nil
+		res, err := finish()
+		if err != nil || res.GetGeneration().GetId() != got.header.GetGeneration().GetId() {
+			t.Fatalf("the finish asked again = %v, %v", res, err)
+		}
+		if _, ok := readCommitted(dir.Control(), tk.GetMoveId()); !ok {
+			t.Fatal("the finish asked again answered before the commit's mark was on disk")
+		}
+		if moved, _ := leader.Admit(ctx, "srv_other", nil, true); moved == nil || restarts.Load() != 1 {
+			t.Fatalf("after the finish asked again, agents are told %v and the restart was asked %d times; want both once", moved, restarts.Load())
+		}
+		if _, err := finish(); err != nil || restarts.Load() != 1 {
+			t.Fatalf("a third finish = %v, with %d restarts; want the same answer and no second restart", err, restarts.Load())
+		}
+	})
 }
 
 // A move of a control plane that keeps its state in Postgres is refused, in the

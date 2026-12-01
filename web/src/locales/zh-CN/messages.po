@@ -1596,6 +1596,12 @@ msgstr "控制平面已迁移到此处"
 msgid "The health of {name} changed on {server}"
 msgstr "{name} 在 {server} 上的健康状态发生了变化"
 
+msgid "The new control server still leads after the undo"
+msgstr "撤销迁移后，新控制服务器仍在主导"
+
+msgid "The new control server stopped leading after the undo"
+msgstr "撤销迁移后，新控制服务器已停止主导"
+
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "{subject} 最新检查过的备份无法恢复"
 
@@ -1632,6 +1638,9 @@ msgstr "已接管隧道 {where} 中的 {name}"
 
 msgid "Took over the alert from {from}: {title}"
 msgstr "已从 {from} 接手告警：{title}"
+
+msgid "Took the certificate {server} renewed with the other control server"
+msgstr "已采用 {server} 在另一台控制服务器上更新的证书"
 
 msgid "Took the control plane back on the old control server"
 msgstr "已在旧控制服务器上收回控制平面"

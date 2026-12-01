@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -96,6 +97,15 @@ type HandoverConfig struct {
 	// beforeApplyingCheck, in a test, runs just before a handover reads whether
 	// a change is applying.
 	beforeApplyingCheck func()
+	// checkpoint and markCommit, in a test, stand in for the store's checkpoint
+	// and the commit's mark.
+	checkpoint func(context.Context) error
+	markCommit func(controlDir string, m store.ControlMove) error
+	// beforeUncommit, in a test, runs just before a commit that isn't durable
+	// is taken back, and fails that with what it returns.
+	beforeUncommit func() error
+	// afterUndoRead, in a test, runs just after an undo read the move.
+	afterUndoRead func()
 }
 
 // TestCrashAfterCommit has a handover stop the process at once after a move's
@@ -108,9 +118,17 @@ var TestCrashAfterCommit func()
 type Handover struct {
 	cfg HandoverConfig
 
+	// telling orders a commit and its answer with a finish asked again, so the
+	// second never answers before the first made the commit durable.
+	telling sync.Mutex
+
 	mu sync.Mutex
 	// under is the handover under way, at most one.
 	under *underWay
+	// untold is a move committed in the store whose commit couldn't be made
+	// durable nor taken back, so nobody heard of it: a finish asked again makes
+	// it durable, then tells.
+	untold string
 }
 
 type underWay struct {
@@ -132,6 +150,34 @@ func NewHandover(cfg HandoverConfig) *Handover {
 }
 
 func refused(code connect.Code, msg string) error { return connect.NewError(code, errors.New(msg)) }
+
+// fence stops the store taking writes for a handover.
+func (h *Handover) fence(why string) {
+	if h.cfg.Leader != nil {
+		h.cfg.Leader.Fence(why)
+		return
+	}
+	h.cfg.DB.Fence(why)
+}
+
+// lift lets the store take writes again, unless the control plane stopped
+// leading for good, whose fence stays.
+func (h *Handover) lift() {
+	if h.cfg.Leader != nil {
+		h.cfg.Leader.Lift()
+		return
+	}
+	h.cfg.DB.Lift()
+}
+
+// stopped refuses a handover from a control plane that stopped leading for
+// good.
+func (h *Handover) stopped() error {
+	if h.cfg.Leader != nil && h.cfg.Leader.Superseded() != nil {
+		return refused(connect.CodeFailedPrecondition, "this control server stopped leading, as a newer control plane leads, so it can't hand the control plane over")
+	}
+	return nil
+}
 
 var errBadTicket = refused(connect.CodePermissionDenied, "this move ticket isn't valid here. Make a new one with Move control server on the control server")
 
@@ -180,6 +226,9 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 	}
 	if h.cfg.DB.Backend() != store.SQLite {
 		return refused(connect.CodeFailedPrecondition, errPostgres)
+	}
+	if err := h.stopped(); err != nil {
+		return err
 	}
 
 	// One handover at a time: this one holds the place before it fences anything,
@@ -230,7 +279,7 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 		return err
 	}); err != nil {
 		release()
-		h.cfg.DB.Lift()
+		h.lift()
 		_ = os.RemoveAll(dir)
 		return err
 	}
@@ -251,7 +300,7 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 		})
 	}); err != nil || !prepared {
 		release()
-		h.cfg.DB.Lift()
+		h.lift()
 		_ = os.RemoveAll(dir)
 		if err == nil {
 			err = refused(connect.CodeFailedPrecondition, "this move ticket was used, cancelled or ran out. Make a new one with Move control server on the control server")
@@ -287,7 +336,7 @@ func (h *Handover) fenceWhenNoneApplies(ctx context.Context, to string, send fun
 	deadline := h.cfg.Now().Add(ApplyingWait)
 	told := false
 	for {
-		h.cfg.DB.Fence("the control plane is being handed over to " + to)
+		h.fence("the control plane is being handed over to " + to)
 		if h.cfg.beforeApplyingCheck != nil {
 			h.cfg.beforeApplyingCheck()
 		}
@@ -297,13 +346,13 @@ func (h *Handover) fenceWhenNoneApplies(ctx context.Context, to string, send fun
 			applying, err = tx.AnyApplying(ctx)
 			return err
 		}); err != nil {
-			h.cfg.DB.Lift()
+			h.lift()
 			return err
 		}
 		if !applying {
 			return nil
 		}
-		h.cfg.DB.Lift()
+		h.lift()
 		if !h.cfg.Now().Before(deadline) {
 			return refused(connect.CodeUnavailable, "a change has been applying for ten minutes, so the control plane wasn't handed over. Let it finish or cancel it on Changes, then run the command again; the ticket still works")
 		}
@@ -411,7 +460,7 @@ func (h *Handover) giveBack(ctx context.Context, u *underWay, why string) {
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(h.cfg.ControlDir, MovingFolder))
-	h.cfg.DB.Lift()
+	h.lift()
 	h.cfg.Logger.WarnContext(ctx, "a handover didn't finish, so the control plane leads again", slog.String("move", u.move), slog.String("why", why))
 }
 
@@ -427,7 +476,23 @@ func (h *Handover) Finish(ctx context.Context, req *agentv1.FinishControlMoveReq
 		if !bytes.Equal(m.BundleDigest, req.GetDigest()) {
 			return nil, errBadTicket
 		}
-		return &agentv1.FinishControlMoveResponse{Generation: gen}, nil
+		h.telling.Lock()
+		defer h.telling.Unlock()
+		h.mu.Lock()
+		untold := h.untold == m.ID
+		if untold {
+			h.untold = ""
+		}
+		h.mu.Unlock()
+		if !untold {
+			return &agentv1.FinishControlMoveResponse{Generation: gen}, nil
+		}
+		// The commit stands, but nobody heard of it, as it wasn't durable: it is
+		// made so first, as at the commit.
+		return h.tell(ctx, m, gen)
+	}
+	if err := h.stopped(); err != nil {
+		return nil, err
 	}
 	h.mu.Lock()
 	u := h.under
@@ -445,6 +510,8 @@ func (h *Handover) Finish(ctx context.Context, req *agentv1.FinishControlMoveReq
 	}
 	h.mu.Unlock()
 
+	h.telling.Lock()
+	defer h.telling.Unlock()
 	now := h.cfg.Now()
 	committed := false
 	if err := h.cfg.DB.Update(store.ThroughFence(ctx), func(tx *store.Tx) error {
@@ -466,28 +533,29 @@ func (h *Handover) Finish(ctx context.Context, req *agentv1.FinishControlMoveReq
 		}
 		return nil, err
 	}
-	// Nothing outside this server hears of the commit until it's durable: the
-	// store's own checkpoint, and a mark beside the bundle that the start honours
-	// even if the store lost the commit to a power cut.
 	m.State, m.BundleDigest, m.MovedAt, m.WayBackUntil = store.ControlMoveMoved, req.GetDigest(), now, now.Add(WayBack)
-	checkpointErr := h.cfg.DB.Checkpoint(ctx)
-	markErr := writeCommitted(h.cfg.ControlDir, m)
+	return h.tell(ctx, m, gen)
+}
+
+// tell makes a committed move durable, then tells the agents, the new machine
+// and the restart. Nothing outside this server hears of the commit until it's
+// durable: the store's own checkpoint, and a mark beside the bundle that the
+// start honours even if the store lost the commit to a power cut. The caller
+// holds h.telling.
+func (h *Handover) tell(ctx context.Context, m store.ControlMove, gen *agentv1.Generation) (*agentv1.FinishControlMoveResponse, error) {
+	checkpoint, mark := h.cfg.DB.Checkpoint, writeCommitted
+	if h.cfg.checkpoint != nil {
+		checkpoint = h.cfg.checkpoint
+	}
+	if h.cfg.markCommit != nil {
+		mark = h.cfg.markCommit
+	}
+	checkpointErr := checkpoint(ctx)
+	markErr := mark(h.cfg.ControlDir, m)
 	if checkpointErr != nil && markErr != nil {
 		h.cfg.Logger.ErrorContext(ctx, "the move's commit couldn't be made durable, so it's given back",
 			slog.String("move", m.ID), slog.String("checkpoint", checkpointErr.Error()), slog.String("mark", markErr.Error()))
-		through := store.ThroughFence(context.WithoutCancel(ctx))
-		if err := h.cfg.DB.Update(through, func(tx *store.Tx) error {
-			_, err := tx.UncommitControlMove(ctx, m.ID)
-			return err
-		}); err != nil {
-			// The commit stands in the store, and nobody heard of it: the next
-			// start converts this server, and the new machine finishes with
-			// --old-server-moved once it shows the move's generation.
-			h.cfg.Logger.ErrorContext(ctx, "can't take back a commit that isn't durable; this server becomes an agent of the new control server as it starts again", slog.String("error", err.Error()))
-			return nil, refused(connect.CodeUnavailable, "the old control server couldn't make the move durable. Run the command again with the same ticket")
-		}
-		h.giveBack(context.WithoutCancel(ctx), &underWay{move: m.ID}, "The move couldn't be made durable on disk")
-		return nil, refused(connect.CodeFailedPrecondition, "the old control server couldn't make the move durable on disk, so it leads again. Run the command again with the same ticket while it works")
+		return nil, h.notDurable(ctx, m)
 	}
 	if h.cfg.testCrash != nil {
 		h.cfg.testCrash()
@@ -509,6 +577,39 @@ func (h *Handover) Finish(ctx context.Context, req *agentv1.FinishControlMoveReq
 	return &agentv1.FinishControlMoveResponse{Generation: gen, Told: int32(len(told))}, nil //nolint:gosec // servers fit
 }
 
+// notDurable takes back a commit nobody heard of, which couldn't be made
+// durable, and gives the handover back. A mark partly written, or written
+// whole with its sync failing, would convert this server as it starts, so it
+// goes first. When either fails, the commit stands, untold, and a finish asked
+// again makes it durable before it answers.
+func (h *Handover) notDurable(ctx context.Context, m store.ControlMove) error {
+	ctx = context.WithoutCancel(ctx)
+	keep := func(why error) error {
+		h.mu.Lock()
+		h.untold = m.ID
+		h.mu.Unlock()
+		h.cfg.Logger.ErrorContext(ctx, "can't take back a commit that isn't durable, so it stands, and nobody hears of it until a finish asked again makes it durable",
+			slog.String("move", m.ID), slog.String("error", why.Error()))
+		return refused(connect.CodeUnavailable, "the old control server couldn't make the move durable. Run the command again with the same ticket")
+	}
+	if err := removeCommitted(h.cfg.ControlDir); err != nil {
+		return keep(err)
+	}
+	if h.cfg.beforeUncommit != nil {
+		if err := h.cfg.beforeUncommit(); err != nil {
+			return keep(err)
+		}
+	}
+	if err := h.cfg.DB.Update(store.ThroughFence(ctx), func(tx *store.Tx) error {
+		_, err := tx.UncommitControlMove(ctx, m.ID)
+		return err
+	}); err != nil {
+		return keep(err)
+	}
+	h.giveBack(ctx, &underWay{move: m.ID}, "The move couldn't be made durable on disk")
+	return refused(connect.CodeFailedPrecondition, "the old control server couldn't make the move durable on disk, so it leads again. Run the command again with the same ticket while it works")
+}
+
 // CommittedFile marks, in the handover's folder, a move whose commit is
 // durable: the start converts the old control server with what it says, even
 // when the store lost the commit (ADR 0126).
@@ -524,6 +625,18 @@ func writeCommitted(controlDir string, m store.ControlMove) error {
 		return err
 	}
 	return syncDir(dir)
+}
+
+// removeCommitted removes a commit's mark, for good.
+func removeCommitted(controlDir string) error {
+	dir := filepath.Join(controlDir, MovingFolder)
+	if err := os.Remove(filepath.Join(dir, CommittedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := syncDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func readCommitted(controlDir, move string) (store.ControlMove, bool) {
@@ -553,31 +666,43 @@ func syncDir(dir string) error {
 // with the install's MAC, this control plane stops leading for good and sends
 // its servers back; a move the owner confirmed here isn't undone.
 func (h *Handover) Undo(ctx context.Context, server string, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error) {
-	var m store.ControlMove
-	err := h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return nil, refused(connect.CodeNotFound, "this control server has no record of that move, so it can't be undone here")
-	case err != nil:
-		return nil, err
-	case !m.Here():
-		return nil, refused(connect.CodeFailedPrecondition, "that move didn't bring the control plane here, so it can't be undone here")
-	case m.FromServer != server:
-		return nil, refused(connect.CodePermissionDenied, "only the old control server can undo the move")
-	case m.State == store.ControlMoveConfirmed:
-		return &agentv1.UndoControlMoveResponse{Confirmed: true}, nil
-	case !Valid(h.cfg.Key, h.cfg.Install, req.GetGeneration()):
-		return nil, refused(connect.CodePermissionDenied, "the generation the old control server named isn't one this install made")
-	}
-	if err := validControlURL(req.GetControlUrl()); err != nil {
-		return nil, refused(connect.CodeInvalidArgument, err.Error())
-	}
 	if h.cfg.Leader == nil {
 		return nil, errors.New("this control plane can't stop leading")
 	}
-	if cur := h.cfg.Leader.Current(); cur != nil && !Above(req.GetGeneration(), cur) {
-		return nil, refused(connect.CodeFailedPrecondition, "the generation the old control server named isn't above this control server's")
+	// The fence goes up before the move is read, as a confirm is a write: one
+	// that landed is read here, and none lands between the read and the stop.
+	release := h.cfg.Leader.Hold("the old control server is taking the control plane back")
+	refuse := func(err error) (*agentv1.UndoControlMoveResponse, error) {
+		release()
+		return nil, err
 	}
+	var m store.ControlMove
+	err := h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
+	if h.cfg.afterUndoRead != nil {
+		h.cfg.afterUndoRead()
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return refuse(refused(connect.CodeNotFound, "this control server has no record of that move, so it can't be undone here"))
+	case err != nil:
+		return refuse(err)
+	case !m.Here():
+		return refuse(refused(connect.CodeFailedPrecondition, "that move didn't bring the control plane here, so it can't be undone here"))
+	case m.FromServer != server:
+		return refuse(refused(connect.CodePermissionDenied, "only the old control server can undo the move"))
+	case m.State == store.ControlMoveConfirmed:
+		release()
+		return &agentv1.UndoControlMoveResponse{Confirmed: true}, nil
+	case !Valid(h.cfg.Key, h.cfg.Install, req.GetGeneration()):
+		return refuse(refused(connect.CodePermissionDenied, "the generation the old control server named isn't one this install made"))
+	}
+	if err := validControlURL(req.GetControlUrl()); err != nil {
+		return refuse(refused(connect.CodeInvalidArgument, err.Error()))
+	}
+	if cur := h.cfg.Leader.Current(); cur != nil && !Above(req.GetGeneration(), cur) {
+		return refuse(refused(connect.CodeFailedPrecondition, "the generation the old control server named isn't above this control server's"))
+	}
+	// The fence stays: this control plane stops leading for good.
 	h.cfg.Leader.TakenBack(ctx, server, req.GetGeneration(), req.GetControlUrl(), h.cfg.ControlServer())
 	moved := &agentv1.ControlMoved{ControlUrl: req.GetControlUrl(), Generation: req.GetGeneration()}
 	told := h.cfg.Agents.TellControlMoved(moved, h.cfg.ControlServer())

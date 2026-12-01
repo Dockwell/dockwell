@@ -12,16 +12,18 @@
 # server leading, which sends its servers back on their own, and the certificates
 # they renewed there meanwhile still work. A crash right after a move's commit
 # leaves the move standing, and the new machine leads only once the old control
-# server's own agent shows it.
+# server's own agent shows it. An undo while the new control server is out of
+# reach goes on only when the person says so, and stops it once it's back.
 #
 #   scripts/control-move.sh bin/dockwell bin/dockwell-agent bin/fakedocker
 set -euo pipefail
 # Anything this starts asks nothing beyond this machine (DOCKWELL_TEST, ADR 0034).
 export DOCKWELL_TEST=1
 # A handover that doesn't finish is given back in 4 s, the old control server
-# starts again as an agent 1 s after a move finishes, and the new machine asks
-# for a lost answer for 3 s.
-export DOCKWELL_TEST_MOVE=prepare=4s,restart=1s,finish=3s
+# starts again as an agent 1 s after a move finishes, the new machine asks for a
+# lost answer for 3 s, and an undo that went on without the new control server
+# asks it to stop each second.
+export DOCKWELL_TEST_MOVE=prepare=4s,restart=1s,finish=3s,undo=1s
 
 usage="usage: scripts/control-move.sh path/to/dockwell path/to/dockwell-agent path/to/fakedocker"
 full=$(realpath "${1:?$usage}")
@@ -107,6 +109,10 @@ start_d() {
     "$full" run --listen "127.0.0.1:$d_api" --agent-listen "127.0.0.1:$d_agents" --data-dir "$work/d" --log-format json >>"$work/d.log" 2>&1 &
   d_pid=$!
   pids+=("$d_pid")
+}
+stop_d() {
+  kill "$d_pid" 2>/dev/null || true
+  wait "$d_pid" 2>/dev/null || true
 }
 # start_c starts the server that joined, which has no Docker.
 start_c() {
@@ -315,4 +321,29 @@ d_dw token create >"$work/proven-token.log" 2>&1 || fail "the third machine does
 [[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted through the crash"
 say "a crash right after the commit leaves the move standing, and the new machine leads once shown it"
 
-echo "control-move: a handover that doesn't finish leaves one leader; a move keeps the old control server's apps placed and running and fences it; an undo stops the new control server first and takes renewed certificates; a crash after the commit leaves the move standing"
+# An undo while the third machine is out of reach is refused, unless the person
+# says to go on: the old control server then leads again at once, and stops the
+# third machine leading once it's back, on its own.
+stop_d
+stop_a
+code=0
+a_dw control move undo >"$work/undo-away.log" 2>&1 || code=$?
+((code != 0)) || fail "an undo went on though the third machine couldn't be reached"
+grep -q -- "--new-server-stopped" "$work/undo-away.log" || fail "the refused undo didn't say how to go on: $(cat "$work/undo-away.log")"
+a_dw control move undo --new-server-stopped >"$work/undo-stopped.log" 2>&1 || fail "the undo with --new-server-stopped failed: $(cat "$work/undo-stopped.log")"
+grep -q "asks the new control server every minute to stop leading" "$work/undo-stopped.log" || fail "the undo didn't say it goes on asking the third machine to stop: $(cat "$work/undo-stopped.log")"
+[[ -e "$work/a/control/undo-pending.json" ]] || fail "the old control server keeps no pending undo"
+start_a
+wait_for 300 healthy "$a_api" || fail "the old control server didn't lead again after the undo without the third machine"
+wait_for 100 grep -q "can't reach the new control server yet to stop it leading" "$work/a.log" || fail "the old control server didn't try to stop the third machine"
+start_d
+wait_for 300 grep -q 'the old control server took the control plane back, so this one stopped leading' "$work/d.log" || fail "the third machine didn't stop leading once it was back"
+wait_for 100 grep -q 'the new control server stopped leading for good, and sent its servers back here' "$work/a.log" || fail "the old control server didn't say the third machine stopped"
+wait_for 100 sh -c "! test -e '$work/a/control/undo-pending.json'" || fail "the old control server still keeps the pending undo once the third machine answered"
+[[ -e "$work/d/control/superseded.json" ]] || fail "the third machine would lead again as it starts"
+if d_dw token create >"$work/stopped-token.log" 2>&1; then fail "the third machine made a join ticket after the undo"; fi
+a_dw token create >"$work/back-token.log" 2>&1 || fail "the old control server doesn't take changes after the undo: $(cat "$work/back-token.log")"
+[[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted through the undo without the third machine"
+say "an undo without the third machine leads again at once, and stops it once it's back"
+
+echo "control-move: a handover that doesn't finish leaves one leader; a move keeps the old control server's apps placed and running and fences it; an undo stops the new control server first and takes renewed certificates; a crash after the commit leaves the move standing; an undo without the new control server stops it once it's back"

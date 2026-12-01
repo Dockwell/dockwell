@@ -471,6 +471,11 @@ func install(ctx context.Context, cfg ReceiveConfig, t *agentv1.ControlMoveTicke
 	if err := os.Rename(staged, cfg.Dir.Control()); err != nil {
 		return Received{}, fmt.Errorf("can't put the control plane in place at %s: %w", cfg.Dir.Control(), err)
 	}
+	// The control plane is in place for good, with awaiting.json in it when it
+	// leads only once proven.
+	if err := syncDir(cfg.Dir.Root); err != nil {
+		return Received{}, err
+	}
 	if err := os.RemoveAll(stage); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Received{}, err
 	}

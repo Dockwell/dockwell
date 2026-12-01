@@ -11,12 +11,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/agent/enroll"
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/control/identity"
@@ -375,7 +378,7 @@ func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&newServerStopped, "new-server-stopped", false,
-		"take the control plane back though the new control server can't be reached, as it's stopped for good and won't start again")
+		"take the control plane back though the new control server can't be reached now; this server goes on asking it to stop leading until it answers")
 	return cmd
 }
 
@@ -462,7 +465,7 @@ func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 			fmt.Fprintf(out, "This machine is the control server now, leading under generation %d.\n", got.Generation)
 			if got.Unproven {
 				fmt.Fprintln(out, "It takes no changes until the old control server's own agent reaches it, which shows the move finished there. "+
-					"If sudo dockwell role on the old control server prints control instead, it leads again: remove "+dir.Control()+" here, and make a new ticket there.")
+					"If sudo dockwell role on the old control server prints control instead, it leads again: make a new ticket there, and run this again here, which sets this one aside.")
 			}
 			switch started := startService(stdio, dir); {
 			case started != "":
@@ -495,6 +498,9 @@ func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 func setAsideNewInstall(ctx context.Context, stdio IO, dir datadir.Dir, out io.Writer) (bool, error) {
 	if !hasControlPlane(dir) {
 		return false, nil
+	}
+	if why := controlmove.StoppedLeading(dir.Control()); why != "" {
+		return setAsideStopped(stdio, dir, out, why)
 	}
 	if !exists(dir.StateDB()) {
 		return false, fmt.Errorf("this machine runs a control plane whose state is kept elsewhere, as in PostgreSQL, with its key in %s. "+
@@ -542,6 +548,56 @@ func setAsideNewInstall(ctx context.Context, stdio IO, dir datadir.Dir, out io.W
 	}
 	fmt.Fprintf(out, "Set aside the empty control plane this machine made at its install, in %s.unused-%s.\n", dir.Control(), suffix)
 	return stopped, nil
+}
+
+// setAsideStopped sets aside a control plane that doesn't lead here, as one an
+// undo took back or one that waits for a proof the old control server never
+// gave, with its own server's identity, when nothing was placed on that
+// server, so the machine can take a control plane over again (ADR 0126).
+func setAsideStopped(stdio IO, dir datadir.Dir, out io.Writer, why string) (bool, error) {
+	self, err := enroll.Load(dir.Agent())
+	switch {
+	case errors.Is(err, enroll.ErrNotJoined):
+	case err != nil:
+		return false, err
+	case !loopbackAddress(self.URL()):
+		return false, fmt.Errorf("this machine's control plane %s, and this machine is a server of the control plane at %s. Take the control plane over on a new machine", why, self.URL())
+	default:
+		placed, err := desired.Any(dir.Agent())
+		if err != nil {
+			return false, err
+		}
+		if placed {
+			return false, fmt.Errorf("this machine's control plane %s, and its own server holds what was placed on it, so neither is set aside. Use a new machine, or remove %s and %s once nothing in them is needed",
+				why, dir.Control(), dir.Agent())
+		}
+	}
+	stopped := stopService(stdio, dir)
+	suffix := time.Now().UTC().Format("20060102-150405")
+	for _, path := range []string{dir.Control(), dir.Agent()} {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if err := os.Rename(path, path+".unused-"+suffix); err != nil {
+			return stopped, fmt.Errorf("can't set aside the control plane that %s, in %s: %w", why, path, err)
+		}
+	}
+	fmt.Fprintf(out, "Set aside the control plane that %s here, with its own server's identity, in %s.unused-%s.\n", why, dir.Control(), suffix)
+	return stopped, nil
+}
+
+// loopbackAddress reports a control plane address on this machine's loopback, as
+// the control server's own agent reaches it.
+func loopbackAddress(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	if u.Hostname() == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return ip != nil && ip.IsLoopback()
 }
 
 // checkMovedAway refuses to lead a store whose control plane moved to another
@@ -637,8 +693,10 @@ func testMoves(stdio IO) error {
 			controlmove.RestartAfter = d
 		case "finish":
 			controlmove.FinishTries = d
+		case "undo":
+			controlmove.UndoRetry = d
 		default:
-			return usageError{fmt.Errorf("%s names %q, which is neither prepare, restart nor finish", envTestMove, name)}
+			return usageError{fmt.Errorf("%s names %q, which is none of prepare, restart, finish and undo", envTestMove, name)}
 		}
 	}
 	return nil

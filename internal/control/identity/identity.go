@@ -135,6 +135,10 @@ func load(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger,
 		if err != nil {
 			return err
 		}
+		if w != nil && !a.now().Before(w.Until) {
+			// The window ended while the control plane was stopped.
+			return dropTakeWindow(ctx, tx)
+		}
 		a.take.Store(w)
 		return nil
 	})

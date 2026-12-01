@@ -8,11 +8,16 @@ import (
 	"bytes"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/agent/desired"
+	"github.com/dockwell/dockwell/internal/agent/enroll"
+	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/datadir"
+	"github.com/dockwell/dockwell/internal/pki"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -147,4 +152,88 @@ func TestAStoreThatMovedAwayDoesntLeadAgain(t *testing.T) {
 	if err := checkMovedAway(ctx, logger, db); err == nil || !strings.Contains(err.Error(), "moved to https://203.0.113.9:7443") {
 		t.Fatalf("a store that moved away = %v, want refused, naming where it went", err)
 	}
+}
+
+// A machine left with a control plane that doesn't lead, as one an undo took
+// back or one that waits for a proof that never came, takes a control plane
+// over again: it's set aside with its own server's identity, though it holds the
+// moved store's owner and servers, when nothing was placed on that server
+// (#1003's re-check, N6).
+func TestAControlPlaneThatDoesntLeadIsSetAsideForAMove(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	quiet := IO{Getenv: func(string) string { return "" }}
+	ca, err := pki.NewCA("ins_test", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := func(t *testing.T, mark, controlURL string) datadir.Dir {
+		t.Helper()
+		dir, db := newControlPlane(t)
+		now := time.Now()
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, id := range []string{"srv_old", "srv_new"} {
+				if err := tx.CreateServer(ctx, store.Server{ID: id, Name: id, CreatedAt: now, CertSerial: id, CertNotAfter: now.Add(time.Hour), CertKeyHash: []byte(id)}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		if err := os.WriteFile(filepath.Join(dir.Control(), mark), []byte(`{"generation":5,"generation_id":"gen_5"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		key, csr, _ := pki.NewServerKey()
+		cert, err := ca.SignServer(csr, "srv_new", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := enroll.New("srv_new", "new", controlURL, key, cert, ca.Certificate()).Save(dir.Agent()); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for _, mark := range []string{controlmove.SupersededFile, controlmove.AwaitingFile} {
+		t.Run(mark, func(t *testing.T) {
+			t.Parallel()
+			dir := stopped(t, mark, "https://127.0.0.1:7443")
+			out := &bytes.Buffer{}
+			if _, err := setAsideNewInstall(ctx, quiet, dir, out); err != nil || !strings.Contains(out.String(), "Set aside") {
+				t.Fatalf("a control plane with %s = %v, %q; want it set aside", mark, err, out.String())
+			}
+			for _, path := range []string{dir.Control(), dir.Agent()} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("%s is still in place: %v", path, err)
+				}
+				if aside, _ := filepath.Glob(path + ".unused-*"); len(aside) != 1 {
+					t.Fatalf("%s wasn't set aside, only %v", path, aside)
+				}
+			}
+		})
+	}
+	t.Run("its server holds something", func(t *testing.T) {
+		t.Parallel()
+		dir := stopped(t, controlmove.SupersededFile, "https://127.0.0.1:7443")
+		if err := os.MkdirAll(filepath.Join(dir.Agent(), desired.Folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir.Agent(), desired.Folder, "abc.rec"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := setAsideNewInstall(ctx, quiet, dir, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "holds what was placed on it") {
+			t.Fatalf("a control plane whose own server holds something = %v, want refused", err)
+		}
+		if _, err := os.Stat(dir.Agent()); err != nil {
+			t.Fatalf("a refused server's identity was set aside: %v", err)
+		}
+	})
+	t.Run("a server of another control plane", func(t *testing.T) {
+		t.Parallel()
+		dir := stopped(t, controlmove.SupersededFile, "https://198.51.100.4:7443")
+		if _, err := setAsideNewInstall(ctx, quiet, dir, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "is a server of the control plane at") {
+			t.Fatalf("a machine that's a server of another control plane = %v, want refused", err)
+		}
+	})
 }
