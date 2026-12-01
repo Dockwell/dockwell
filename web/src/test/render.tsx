@@ -14,6 +14,7 @@ import {
   ConnectionService,
   ContainerService,
   ControlBackupService,
+  ControlMoveService,
   DatabaseService,
   DockerService,
   DomainService,
@@ -79,6 +80,7 @@ export type Api = {
   files?: Partial<ServiceImpl<typeof FileService>>;
   backups?: Partial<ServiceImpl<typeof BackupService>>;
   controlBackup?: Partial<ServiceImpl<typeof ControlBackupService>>;
+  controlMove?: Partial<ServiceImpl<typeof ControlMoveService>>;
   processes?: Partial<ServiceImpl<typeof ProcessService>>;
   settings?: Partial<ServiceImpl<typeof SettingsService>>;
   updates?: Partial<ServiceImpl<typeof UpdateService>>;
@@ -201,6 +203,7 @@ function apiWrapper(api: Api, cache: CacheOptions = {}) {
         ...api.backups,
       });
       service(ControlBackupService, api.controlBackup ?? {});
+      service(ControlMoveService, { getControlMove: () => ({}), ...api.controlMove });
       service(DatabaseService, { listDatabases: () => ({}), ...api.databases });
       service(ConnectionService, { listConnections: () => ({}), ...api.connections });
       service(WebsiteService, { listWebsites: () => ({}), ...api.websites });

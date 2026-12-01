@@ -142,6 +142,12 @@ func ClearPanelDomain(ctx context.Context, db *store.DB, actor string, now time.
 	return previous.Domain, err
 }
 
+// PutPanelSet keeps the panel's domain and how it's served in tx, as a move
+// does on the control server it brings the control plane to (ADR 0126).
+func PutPanelSet(ctx context.Context, tx *store.Tx, set PanelSet) error {
+	return putPanelSet(ctx, tx, set)
+}
+
 // putPanelSet keeps the domain and how it's served, or clears both.
 func putPanelSet(ctx context.Context, tx *store.Tx, set PanelSet) error {
 	if set.Domain == "" {

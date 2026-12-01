@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ type destination struct {
 	pin    string
 	prefix string
 	bucket s3.Bucket
+	// succeeds are the generations the store took over from, whose marker gives
+	// way to its own (Succeeds).
+	succeeds []Generation
 }
 
 func (m *Manager) destination(ctx context.Context, tx *store.Tx, name string) (destination, error) {
@@ -147,6 +151,27 @@ func (d destination) ensureMarker(ctx context.Context, h Header, selection, trus
 	if err != nil {
 		return "", err
 	}
+	if got.Install == want.Install && got.Generation < want.Generation && slices.Contains(d.succeeds, Generation{Number: got.Generation, ID: got.GenerationID}) &&
+		(trusted == "" || got.Nonce == trusted) {
+		// The store took over from the marker's generation, by a move or an
+		// undo: its own takes the marker's place, keeping the pinned nonce, with
+		// a write conditional on the marker read, so a newer one isn't replaced.
+		if trusted != "" {
+			want.Nonce = trusted
+		}
+		data, _ = json.Marshal(want)
+		if err := d.bucket.PutIfMatch(ctx, key, data, got.info.ETag); err != nil {
+			if !s3.IsNotImplemented(err) {
+				return "", err
+			}
+			// Older stores support neither conditional write; the marker just
+			// read is the one replaced.
+			if err := d.bucket.Put(ctx, key, data); err != nil {
+				return "", err
+			}
+		}
+		return want.Nonce, nil
+	}
 	if got.Install != want.Install || got.Generation != want.Generation || got.GenerationID != want.GenerationID ||
 		(trusted != "" && got.Nonce != trusted) {
 		return "", errDestinationChanged
@@ -188,7 +213,10 @@ func (m *Manager) deliverOffsite(ctx context.Context, s store.ControlBackup, b t
 			return nil
 		}
 		s.DestinationMarker = current.DestinationMarker
-		d, err = m.destination(ctx, tx, s.Destination)
+		if d, err = m.destination(ctx, tx, s.Destination); err != nil {
+			return err
+		}
+		d.succeeds, err = succeeded(ctx, tx)
 		return err
 	})
 	if superseded {

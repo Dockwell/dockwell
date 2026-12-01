@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/dockwell/dockwell/internal/agent"
 	"github.com/dockwell/dockwell/internal/agent/enroll"
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/cli/apinames"
@@ -107,12 +109,32 @@ func addAPICommands(root *cobra.Command, _ IO, _ *globalFlags, args []string) er
 		Hidden:             true,
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if name == "control" {
+				return usageError{fmt.Errorf("%s isn't in the agent build of dockwell, which this server runs. "+
+					"On a server the control plane moved from, undoing the move takes the full build: run the install script again, "+
+					"which installs it while the way back lasts, then sudo dockwell control move undo", typed(cmd, args))}
+			}
 			return usageError{fmt.Errorf("%s isn't in the agent build of dockwell, which this server runs: "+
 				"the API commands, with dockwell login and logout, are in the full build. "+
 				"Run it on the control server, or with the full build anywhere else", typed(cmd, args))}
 		},
 	})
 	return nil
+}
+
+// wayBackNote says that a control plane moved from this server can be taken
+// back with the full build alone, while its way back lasts (ADR 0126).
+const wayBackNote = "The control plane moved from this server, and the move can still be undone here, with the full build alone. " +
+	"Run the install script again, which installs the full build while the way back lasts, then sudo dockwell control move undo"
+
+// editionNote says wayBackNote, in the agent build, on a server that holds a
+// move's key.
+func editionNote(dir datadir.Dir) string {
+	keys, _ := filepath.Glob(filepath.Join(dir.Agent(), agent.MovedFolder, "*.key"))
+	if len(keys) == 0 {
+		return ""
+	}
+	return wayBackNote
 }
 
 // apiCommand reports whether the full build has a command of this name
@@ -166,6 +188,9 @@ func runCommand(cmd *cobra.Command, stdio IO, g *globalFlags) runRole {
 			return errors.New("this server hasn't joined a control plane, and this is the agent build of dockwell, which runs only an agent, so there's nothing to run. " +
 				"Join one with dockwell join <ticket>, with a ticket from dockwell token create on the control server. " +
 				"To make this server a control server instead, run the install script without --join, which installs the full build")
+		}
+		if editionNote(dir) != "" {
+			logger.Warn(wayBackNote)
 		}
 		return runAgentAlone(ctx, stdio, g, logger, dir, id, build)
 	}

@@ -70,6 +70,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 **Servers**
 
 - Many servers from one panel. Each runs a small agent that dials out, so it needs no open ports.
+- Move the control server to a machine of its own when you outgrow one VPS: the old one stays a server, with every app still running on it ([how](docs/install.md#move-the-control-server)).
 - Every Docker container, image, network and volume on each server, the ones Dockwell didn't make included, with cleanup that shows what it frees.
 - A terminal you can share live, files, SSH settings, a firewall with Fail2ban, swap, DNS, time and system services.
 - History over 30 days, uptime checks, and alerts that say what happened and offer the fix.

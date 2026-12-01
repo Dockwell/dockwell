@@ -45,7 +45,7 @@ func (t *hostToolbox) probeControl(id *enroll.Identity) func(context.Context) er
 		if err != nil {
 			return err
 		}
-		return t.probeControlURL(ctx, id.ControlURL, conf)
+		return t.probeControlURL(ctx, id.URL(), conf)
 	}
 }
 

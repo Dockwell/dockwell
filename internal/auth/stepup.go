@@ -59,6 +59,12 @@ const (
 	StepUpControlBackupDestination StepUpAction = "control_backup.destination"
 	StepUpControlBackupShow        StepUpAction = "control_backup.show_passphrase"
 	StepUpControlBackupSet         StepUpAction = "control_backup.set_passphrase"
+	// StepUpStartControlMove starts moving the control plane to another machine
+	// (ADR 0126). Its target is the plan's digest.
+	StepUpStartControlMove StepUpAction = "control_move.start"
+	// StepUpConfirmControlMove confirms a move, which ends the way back from the
+	// old control server. Its target is the move's ID.
+	StepUpConfirmControlMove StepUpAction = "control_move.confirm"
 	// StepUpAddPasskey adds a passkey.
 	StepUpAddPasskey StepUpAction = "passkey.add"
 	// StepUpRemovePasskey removes a passkey. Its target is the passkey's
@@ -223,6 +229,8 @@ var stepUpActions = map[StepUpAction]struct {
 	StepUpControlBackupDestination: {"choosing where to keep control plane backups", true},
 	StepUpControlBackupShow:        {"showing the recovery passphrase", false},
 	StepUpControlBackupSet:         {"setting the recovery passphrase", false},
+	StepUpStartControlMove:         {"moving the control plane, by the plan", true},
+	StepUpConfirmControlMove:       {"confirming the control plane's move", true},
 	StepUpAddPasskey:               {"adding a passkey", false},
 	StepUpRemovePasskey:            {"removing passkey", true},
 	StepUpSetUpCodes:               {"setting up code sign-in", false},

@@ -1023,6 +1023,10 @@ enum StepUpAction {
   STEP_UP_ACTION_CONTROL_BACKUP_DESTINATION = 190;
   STEP_UP_ACTION_CONTROL_BACKUP_SHOW_PASSPHRASE = 191;
   STEP_UP_ACTION_CONTROL_BACKUP_SET_PASSPHRASE = 192;
+  // ADR 0126. Starting a move binds the proof to the plan's digest; confirming
+  // one binds it to the move's ID.
+  STEP_UP_ACTION_START_CONTROL_MOVE = 620;
+  STEP_UP_ACTION_CONFIRM_CONTROL_MOVE = 621;
   // Revealing a secret's value, with RevealSecret. The target is the
   // secret's ID.
   STEP_UP_ACTION_REVEAL_SECRET = 1;

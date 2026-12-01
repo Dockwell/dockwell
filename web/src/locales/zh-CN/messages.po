@@ -736,6 +736,12 @@ msgstr "控制平面备份未能存入 {copyPlace}"
 msgid "A major update of {subject} is out: {where}"
 msgstr "{subject} 有主要版本更新：{where}"
 
+msgid "A move of the control plane didn't go ahead"
+msgstr "控制平面的迁移没有进行"
+
+msgid "A newer control plane leads, so this one stopped"
+msgstr "已有更新的控制平面在主导，此控制平面已停止"
+
 msgid "A newer push to {ref} took the place of one for {name}"
 msgstr "推送到 {ref} 的更新的推送取代了 {name} 的一次推送"
 
@@ -859,6 +865,9 @@ msgstr "已在 {server} 上通过 Fail2ban 封禁地址"
 msgid "Banned an SSH address on {server}"
 msgstr "已在 {server} 上封禁 SSH 地址"
 
+msgid "Began handing the control plane over"
+msgstr "开始移交控制平面"
+
 msgid "Cancelled download of {path} to {server}"
 msgstr "取消了下载到 {server} 的 {path}"
 
@@ -951,6 +960,9 @@ msgstr "压缩了 {server} 上的 {path}，该路径可用于重新进入服务�
 
 msgid "Compressed {path} on {server}, {size}"
 msgstr "压缩了 {server} 上的 {path}，{size}"
+
+msgid "Confirmed the control plane's move"
+msgstr "已确认控制平面的迁移"
 
 msgid "Confirmed the recovery passphrase was kept"
 msgstr "已确认保存恢复口令"
@@ -1218,6 +1230,9 @@ msgstr "可能已保存 {server} 上的 {path}"
 
 msgid "Moved ownership of this install"
 msgstr "转移了此安装的所有权"
+
+msgid "Moved the control plane to another machine"
+msgstr "已将控制平面迁移到另一台机器"
 
 msgid "Moved {name} in the tunnel {where} to the server's proxy"
 msgstr "已将隧道 {where} 中的 {name} 改为经由服务器的代理"
@@ -1542,6 +1557,9 @@ msgstr "开始在 {server} 上解压 {path}"
 msgid "Started extracting {path} on {server}, which can let someone back in"
 msgstr "开始在 {server} 上解压 {path}（可能让人重新进入服务器）"
 
+msgid "Started moving the control plane to another machine"
+msgstr "开始将控制平面迁移到另一台机器"
+
 msgid "Stopped serving the panel on {previous}"
 msgstr "不再在 {previous} 上提供面板"
 
@@ -1572,8 +1590,17 @@ msgstr "{volume} 的备份失败了"
 msgid "The catalog {subject} can't follow its branch"
 msgstr "目录 {subject} 无法跟随它的分支"
 
+msgid "The control plane moved here"
+msgstr "控制平面已迁移到此处"
+
 msgid "The health of {name} changed on {server}"
 msgstr "{name} 在 {server} 上的健康状态发生了变化"
+
+msgid "The new control server still leads after the undo"
+msgstr "撤销迁移后，新控制服务器仍在主导"
+
+msgid "The new control server stopped leading after the undo"
+msgstr "撤销迁移后，新控制服务器已停止主导"
 
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "{subject} 最新检查过的备份无法恢复"
@@ -1611,6 +1638,12 @@ msgstr "已接管隧道 {where} 中的 {name}"
 
 msgid "Took over the alert from {from}: {title}"
 msgstr "已从 {from} 接手告警：{title}"
+
+msgid "Took the certificate {server} renewed with the other control server"
+msgstr "已采用 {server} 在另一台控制服务器上更新的证书"
+
+msgid "Took the control plane back on the old control server"
+msgstr "已在旧控制服务器上收回控制平面"
 
 msgid "Turned off codes from an authenticator app"
 msgstr "关闭了身份验证器应用验证码"
@@ -25758,6 +25791,130 @@ msgstr "共 {count} 个事件，这是全部。"
 
 msgid "{name} and {more} more"
 msgstr "{name} 等 {more} 项"
+
+msgid "A tunnel serves it"
+msgstr "由隧道提供"
+
+#. placeholder {0}: until.toLocaleTimeString(i18n.locale, { hour: "2-digit", minute: "2-digit" })
+msgid "As root, within 30 minutes. The ticket works once, until {0}."
+msgstr "以 root 身份在 30 分钟内运行。凭证仅可使用一次，有效期至 {0}。"
+
+msgid "As root, within 30 minutes. The ticket works once."
+msgstr "以 root 身份在 30 分钟内运行。凭证仅可使用一次。"
+
+msgid "As your servers will reach it: a domain, or an IP address"
+msgstr "填写你的服务器访问它所用的地址：域名或 IP 地址"
+
+msgctxt "a server reached the new control server"
+msgid "Back"
+msgstr "已回来"
+
+msgid "Can't start yet"
+msgstr "暂时无法开始"
+
+msgid "Cancel move"
+msgstr "取消迁移"
+
+msgid "Confirm move"
+msgstr "确认迁移"
+
+msgid "Follows by DNS"
+msgstr "通过 DNS 跟随"
+
+#. placeholder {0}: move.receiver || move.address
+msgid "Handing the control plane over to {0}. Changes wait until it's done."
+msgstr "正在将控制平面移交给 {0}。完成前，变更会等待。"
+
+msgctxt "moving the control plane to another machine"
+msgid "Move"
+msgstr "迁移"
+
+msgid "Move control server"
+msgstr "迁移控制服务器"
+
+msgid "Move the panel and API to another machine. This server stays as one of its servers, with everything on it."
+msgstr "将面板和 API 迁移到另一台机器。此服务器会保留为其中一台服务器，上面的一切保持不变。"
+
+#. placeholder {0}: move.fromServerName || move.fromServer
+#. placeholder {1}: formatDay(timestampDate(move.movedAt), i18n.locale)
+msgid "Moved here from {0} on {1}."
+msgstr "已于 {1} 从 {0} 迁移到此处。"
+
+msgid "Needs a command once it's done"
+msgstr "完成后需要运行一条命令"
+
+msgid "New machine's address"
+msgstr "新机器的地址"
+
+msgid "Not back yet"
+msgstr "尚未回来"
+
+msgid "On a new machine"
+msgstr "在新机器上"
+
+msgid "Once the new machine has the control plane, open the panel there."
+msgstr "新机器接管控制平面后，请在那里打开面板。"
+
+msgid "Panel at {panelDomain}"
+msgstr "{panelDomain} 上的面板"
+
+msgid "Run this on the new machine"
+msgstr "在新机器上运行此命令"
+
+#. placeholder {0}: move.servers.length
+msgid "Servers since the move, {back} of {0} back"
+msgstr "迁移后的服务器，{0} 台中已有 {back} 台回来"
+
+msgid "Start move"
+msgstr "开始迁移"
+
+msgid "Stays as a server, with everything on it"
+msgstr "保留为服务器，上面的一切保持不变"
+
+msgid "The control plane moved here from {from}"
+msgstr "控制平面已从 {from} 迁移到此处"
+
+#. placeholder {0}: move.address
+#. placeholder {1}: move.problem
+msgid "The last move, to {0}, didn't happen: {1}."
+msgstr "上一次迁移到 {0} 的操作未完成：{1}。"
+
+msgid "The move didn't go ahead"
+msgstr "迁移没有进行"
+
+msgid "The new machine serves it"
+msgstr "由新机器提供"
+
+#. placeholder {0}: move.address
+#. placeholder {1}: until.toLocaleTimeString(i18n.locale, { hour: "2-digit", minute: "2-digit" })
+msgid "The ticket for {0} works once, until {1}."
+msgstr "{0} 的凭证仅可使用一次，有效期至 {1}。"
+
+#. placeholder {0}: move.address
+msgid "The ticket for {0} works once."
+msgstr "{0} 的凭证仅可使用一次。"
+
+msgid "This panel goes away during the handover"
+msgstr "移交期间此面板将不可用"
+
+msgid "Ticket, which the command asks for"
+msgstr "凭证，命令会要求你粘贴"
+
+msgid "Told the new address"
+msgstr "已告知新地址"
+
+#. placeholder {0}: formatDay(timestampDate(move.wayBackUntil), i18n.locale)
+msgid "Until you confirm it, the old control server can undo it, until {0}."
+msgstr "在你确认之前，旧控制服务器可以撤销此迁移，期限至 {0}。"
+
+msgid "Until you confirm it, the old control server can undo it."
+msgstr "在你确认之前，旧控制服务器可以撤销此迁移。"
+
+msgid "What the move does"
+msgstr "迁移会做什么"
+
+msgid "Where Dockwell is installed"
+msgstr "已安装 Dockwell 的机器上"
 
 msgid "A file beside the control plane, for one control plane"
 msgstr "控制平面旁的一个文件，适用于单个控制平面"

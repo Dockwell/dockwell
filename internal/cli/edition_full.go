@@ -90,10 +90,11 @@ func addAPICommands(root *cobra.Command, stdio IO, g *globalFlags, _ []string) e
 			// Keep the generated flags and rendering on the backup command.
 			cmd.Use, cmd.GroupID = "backup", ""
 			for _, verb := range cmd.Commands() {
-				verb.Hidden = verb.Name() != "status" && verb.Name() != "now"
+				verb.Hidden = verb.Name() != "status" && verb.Name() != "now" && verb.Name() != "move-status"
 			}
-			control := &cobra.Command{Use: "control", Short: "Manage the control plane", GroupID: apicli.GroupID}
+			control := &cobra.Command{Use: "control", Short: "Read the control plane's backup, or move it and receive it on another machine", GroupID: apicli.GroupID}
 			control.AddCommand(cmd)
+			control.AddCommand(controlMoveCommands(stdio, g)...)
 			cmd = control
 		}
 		root.AddCommand(cmd)
@@ -108,6 +109,9 @@ const roleLong = "Prints the role dockwell run takes with this data directory, f
 
 // editionRole is the role dockwell run takes in the full build: either.
 func editionRole(dir datadir.Dir) (string, *enroll.Identity, error) { return decideRole(dir) }
+
+// editionNote says nothing in the full build, which can undo a move.
+func editionNote(datadir.Dir) string { return "" }
 
 // apiUsage reports whether an error is an API command's usage error.
 func apiUsage(err error) bool {

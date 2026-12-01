@@ -1626,3 +1626,64 @@
   flex-direction: column;
   gap: var(--space-6);
 }
+
+/* Moving the control plane (ADR 0126): the plan's steps, each server with how it
+   follows or whether it's back, and the commands for the new machine. */
+.cp-move-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cp-move-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.cp-move-servers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.cp-move-server {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.cp-move-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-move-command {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.cp-move-command code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.cp-move-started {
+  min-width: 0;
+}

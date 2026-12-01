@@ -56,6 +56,11 @@ type DB struct {
 	// badChunks tracks unreadable history chunks already logged on this store.
 	badChunksMu sync.Mutex
 	badChunks   map[chunkKey]struct{}
+	// gate is held for reading by each write under way, and for writing while a
+	// fence goes up, so Fence returns once no write is under way.
+	gate sync.RWMutex
+	// fence is why the store takes no writes, once a move fences it (ADR 0126).
+	fence atomic.Pointer[error]
 }
 
 // Opener opens a stored spec that may be sealed, as the control plane's keeper
@@ -422,6 +427,13 @@ func (db *DB) writeTx(ctx context.Context, fn func(*Tx) error) error {
 }
 
 func (db *DB) update(ctx context.Context, fn func(*sql.Tx) error) error {
+	if !throughFence(ctx) {
+		db.gate.RLock()
+		defer db.gate.RUnlock()
+		if why := db.fence.Load(); why != nil {
+			return *why
+		}
+	}
 	tx, err := db.write.BeginTx(ctx, nil)
 	if err != nil {
 		return stopped(ctx, fmt.Errorf("can't begin a write: %w", err))

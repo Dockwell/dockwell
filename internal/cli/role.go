@@ -55,6 +55,9 @@ func newRoleCmd(stdio IO, g *globalFlags) *cobra.Command {
 			} else {
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), role)
 			}
+			if note := editionNote(dir); note != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), note+".")
+			}
 			return err
 		},
 	}

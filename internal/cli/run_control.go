@@ -44,6 +44,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/reconciled"
 	"github.com/dockwell/dockwell/internal/control/settings"
 	"github.com/dockwell/dockwell/internal/control/updates"
+	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/datadir"
 	"github.com/dockwell/dockwell/internal/gitref"
@@ -145,17 +146,28 @@ func runCommand(cmd *cobra.Command, stdio IO, g *globalFlags) runRole {
 			"Dockwell then gets no certificate and holds no port 80 or 443 for the panel (env "+envBehindProxy+")")
 
 	return func(ctx context.Context, logger *slog.Logger, dir datadir.Dir, build buildinfo.Info) error {
+		location, err := g.databaseOf(stdio, dir)
+		if err != nil {
+			return err
+		}
+		if err := testMoves(stdio); err != nil {
+			return err
+		}
+		// A control plane that moved to another machine starts as one of its
+		// servers, with the same identity (ADR 0126).
+		controlmove.SweepMovedFolders(dir)
+		if _, err := controlmove.Convert(ctx, controlmove.ConvertConfig{Dir: dir, Database: location, Logger: logger}); err != nil {
+			return err
+		}
 		role, id, err := decideRole(dir)
 		if err != nil {
 			return err
 		}
 		if role == roleAgent {
-			return runAgentAlone(ctx, stdio, g, logger, dir, id, build)
+			return runMovedAgent(ctx, stdio, g, logger, dir, id, build)
 		}
 		f.listenFromEnv = !cmd.Flags().Changed("listen") && stdio.Getenv(envListen) != ""
-		if f.database, err = g.databaseOf(stdio, dir); err != nil {
-			return err
-		}
+		f.database = location
 		err = runControl(ctx, stdio, g, logger, dir, build, f)
 		if errors.Is(err, errRestart) {
 			// Everything has stopped and closed: start again as started.
@@ -182,11 +194,33 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	if err := datadir.Ensure(dir.Control()); err != nil {
 		return err
 	}
+	if err := controlmove.CheckSuperseded(dir.Control()); err != nil {
+		return err
+	}
 	db, authority, key, err := openState(ctx, logger, dir, f.database)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	if err := checkMovedAway(ctx, logger, db); err != nil {
+		return err
+	}
+	// A control server a move brought the control plane to goes on giving its
+	// servers the address the move named (ADR 0126).
+	if f.advertise == "" {
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			raw, err := tx.GetSetting(ctx, controlmove.SettingAdvertise)
+			if err == nil {
+				f.advertise = string(raw)
+			}
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+	}
 	// What reads routes before the control plane is up opens them with the install's
 	// key, as a route that holds users' password hashes is sealed (ADR 0087). The
 	// keeper made below takes over from this one.
@@ -444,15 +478,48 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	restarted := make(chan struct{})
 	var stopForRestart context.CancelFunc
 	var restartOnce sync.Once
-	restart := func() {
+	restartFor := func(why string) {
 		restartOnce.Do(func() {
-			logger.Info("restarting, as Settings changed the panel's domain; apps and websites keep running")
+			logger.Info("restarting; apps and websites keep running", slog.String("why", why))
 			close(restarted)
 			if stopForRestart != nil {
 				stopForRestart()
 			}
 		})
 	}
+	restart := func() { restartFor("Settings changed the panel's domain") }
+
+	// Moving the control plane to another machine (ADR 0126): the generation it
+	// leads under, the handover on the agent listener, and the public API.
+	leader := controlmove.NewLeader(db, key, authority.InstallID(), dir.Control(), logger)
+	handover := controlmove.NewHandover(controlmove.HandoverConfig{
+		DB: db, Key: key, KeyFile: dir.SealKey(), Install: authority.InstallID(), Build: build, ControlDir: dir.Control(),
+		ControlServer: func() string { return own.ServerID }, Agents: agents, Leader: leader, Logger: logger,
+		Moved: func(string) {
+			time.AfterFunc(controlmove.RestartAfter, func() {
+				restartFor("this control plane moved, so this server runs as one of its servers")
+			})
+		},
+	})
+	moves := controlmove.NewAPI(controlmove.APIConfig{
+		DB: db, Auth: people, Agents: agents, Install: authority.InstallID(),
+		ControlServer: func() string { return own.ServerID }, AgentURL: authority.AgentURL,
+		JoinURLs: func(ctx context.Context) ([]string, error) {
+			urls, err := authority.JoinURLs(ctx)
+			out := make([]string, 0, len(urls))
+			for _, u := range urls {
+				out = append(out, u.URL)
+			}
+			return out, err
+		},
+		CAPin:       authority.CA().Pin(),
+		PanelDomain: func() (string, bool) { return f.domain, f.behindProxy },
+		ControlDir:  dir.Control(),
+		Logger:      logger,
+	})
+	// The old control server drops the key that undoes a confirmed move as it
+	// connects, if it wasn't connected as the move was confirmed.
+	agents.OnConnect(func(server string) { go moves.EndWayBack(resumeCtx, server) })
 
 	srv, err := control.New(control.Config{
 		// A test's Git server is on this machine, which a control plane's lookups
@@ -507,6 +574,9 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		CertificateClient:      caClient(stdio.Getenv(envACMERoots)),
 		CertificatePropagation: certificatePropagation(stdio.Getenv),
 		CertificatesOff:        isSet(stdio.Getenv(envTest)) && f.acmeDirector == "",
+		ControlMove:            moves,
+		Mover:                  handover,
+		Generations:            leader,
 	})
 	if err != nil {
 		closeAll()
@@ -522,6 +592,12 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	// than failing because its agent left first.
 	agentCtx, stopAgent := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopAgent()
+	// A control plane a move brought here whose old control server's answer was
+	// lost takes no writes until a server shows the move finished (ADR 0126).
+	if _, err := leader.Await(ctx); err != nil {
+		closeAll()
+		return err
+	}
 	go resume()
 	var wg sync.WaitGroup
 	var controlErr, agentErr error
@@ -531,6 +607,16 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		stopAgent()
 	})
 	wg.Go(func() { recorder.Run(ctx) })
+	wg.Go(func() { moves.KeepEndingWayBack(ctx) })
+	// An undo that went on without reaching the new control server goes on
+	// asking it to stop leading, and the certificates it signed are taken only
+	// while the way back lasts (ADR 0126).
+	wg.Go(func() {
+		controlmove.KeepUndoing(ctx, controlmove.PendingUndoConfig{
+			DB: db, Key: key, Install: authority.InstallID(), ControlDir: dir.Control(), AgentDir: dir.Agent(), Logger: logger,
+		})
+	})
+	wg.Go(func() { authority.KeepTakeWindow(ctx) })
 	if following {
 		wg.Go(func() { followPublicAddress(ctx, logger, hub, srv.AddAgentHost, authority, portOf(ls.Agents.Addr())) })
 	}

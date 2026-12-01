@@ -211,6 +211,14 @@ func Open(dir, server string, logger *slog.Logger) (*Store, error) {
 	return s, nil
 }
 
+// Any reports whether the cache in dir, the agent's data folder, keeps a record
+// of any resource, a deletion's included: whether anything was placed on its
+// server. It opens none of them.
+func Any(dir string) (bool, error) {
+	matches, err := filepath.Glob(filepath.Join(dir, Folder, "*"+suffix))
+	return len(matches) > 0, err
+}
+
 // cacheID names this cache, for the control plane to tell a new one: it is
 // derived from the key, so it changes when the key does and says nothing of it.
 func cacheID(key []byte) string {

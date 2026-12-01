@@ -1432,6 +1432,13 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 	if put := call.GetPutFleet(); put != nil {
 		return c.putFleet(ctx, put)
 	}
+	if end := call.GetEndControlWayBack(); end != nil {
+		dropped, err := endControlWayBack(c.cfg.Dir, end.GetMoveId())
+		if err != nil {
+			return fail(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_EndControlWayBack{EndControlWayBack: &agentv1.EndControlWayBackResult{Dropped: dropped}}}
+	}
 	if entry := call.GetConfigureCloudEntry(); entry != nil {
 		configure, ok := c.cfg.Fleet.(interface {
 			ConfigureCloudEntry(context.Context, string, ingress.CloudEntry) error

@@ -80,6 +80,12 @@ Options:
   --join <ticket>      add this server to a control plane, with a ticket from
                        dockwell token create; it runs only the agent, with the
                        agent build (env DOCKWELL_JOIN)
+  --receive            take the control plane over on this machine, with a
+                       ticket from Move control server, which it asks for; the
+                       old control server stays as one of its servers. The
+                       ticket isn't taken on the command line, where other
+                       users of this machine could read it (env DOCKWELL_RECEIVE
+                       holds it)
   --version <version>  install that release, such as 0.1.0, instead of the
                        latest (env DOCKWELL_VERSION)
   --mirror <url>       download Dockwell from a mirror of its GitHub releases, and
@@ -297,15 +303,33 @@ has_control_plane() {
 pick_build() {
 	if has_control_plane; then
 		build=full
+	elif way_back_open; then
+		# A control plane moved from here can be taken back, with the full build
+		# alone, until the move is confirmed or its way back ends (ADR 0126).
+		build=full
+		[ "$installed_build" = full ] ||
+			build_note="This server keeps the way back from its control plane's move, which needs the full build, so it gets the full build until the move is confirmed."
 	elif [ -e "$DATA/agent/agent.json" ]; then
 		build=agent
 		[ "$installed_build" != full ] ||
 			build_note="This server has joined a control plane and runs only its agent, so it switches to the agent build, which idles in about a third less memory."
+	elif [ -n "${receiving:-}" ]; then
+		build=full
 	elif [ -n "$ticket" ]; then
 		build=agent
 	else
 		build=full
 	fi
+}
+
+# way_back_open says whether a control plane moved from this server can still
+# be taken back from it: it keeps the key that opens its sealed copy until the
+# move is confirmed, or its way back ends.
+way_back_open() {
+	for key in "$DATA"/agent/control-moved/*.key; do
+		[ -e "$key" ] && return 0
+	done
+	return 1
 }
 
 valid_version() {
@@ -672,6 +696,35 @@ join() {
 	sed -n 1p "$tmp/join.log"
 }
 
+# receive takes the control plane over with a move's ticket, before the service
+# starts, so it starts as the control server it took over. A control plane this
+# machine made at an earlier install, with no owner yet, is set aside first.
+receive() {
+	[ -n "${receiving:-}" ] || return 0
+	# The ticket goes in the command's environment, which only root reads, and
+	# not on its command line, which every user of this machine can.
+	if ! DOCKWELL_RECEIVE=$receive_ticket DOCKWELL_INSTALLING=1 "$BIN" control receive --data-dir "$DATA" </dev/null; then
+		fail "This machine didn't take the control plane over. Fix what dockwell control receive says above, then run this again; the ticket still works unless it was used or ran out."
+	fi
+}
+
+# ask_receive_ticket reads a move's ticket from the terminal, as the script
+# itself comes in on standard input.
+ask_receive_ticket() {
+	# A subshell, as sh stops altogether when a redirection fails on :.
+	if ! (: </dev/tty) 2>/dev/null; then
+		fail "--receive asks for the move's ticket in a terminal, and there's none. Give it in DOCKWELL_RECEIVE instead."
+	fi
+	printf 'Paste the ticket from Move control server: ' >&2
+	IFS= read -r receive_ticket </dev/tty || true
+	receive_ticket=$(printf '%s' "$receive_ticket" | tr -d ' \r\t')
+	case $receive_ticket in
+	dwm1.*) ;;
+	'') fail "No ticket was pasted, so nothing changed. Run this again, and paste the ticket from Move control server when it asks." ;;
+	*) fail "That isn't a move's ticket, which starts with dwm1. Make one with Move control server on the control server." ;;
+	esac
+}
+
 # role prints what dockwell run does on this server, as the binary decides:
 # "control", or "agent <control plane URL>".
 role() {
@@ -862,6 +915,7 @@ install_dockwell() {
 	fi
 
 	join
+	receive
 	write_service
 	case $init in
 	systemd) service="The systemd service dockwell.service" ;;
@@ -1143,6 +1197,7 @@ options() {
 	[ "$action" != uninstall ] || printf ' --uninstall'
 	[ -z "${remove_ingress:-}" ] || printf ' --remove-ingress'
 	[ -z "$ticket" ] || printf ' --join <ticket>'
+	[ -z "${receiving:-}" ] || printf ' --receive'
 	[ -z "$version" ] || printf ' --version %s' "$(quote "$version")"
 	[ -z "$mirror" ] || printf ' --mirror %s' "$(quote "$mirror")"
 	[ -z "$cosign_mirror" ] || printf ' --cosign-mirror %s' "$(quote "$cosign_mirror")"
@@ -1160,12 +1215,15 @@ quote() {
 
 main() {
 	ticket=${DOCKWELL_JOIN:-}
+	receive_ticket=${DOCKWELL_RECEIVE:-}
+	receiving=
+	[ -z "$receive_ticket" ] || receiving=1
 	version=${DOCKWELL_VERSION:-}
 	mirror=${DOCKWELL_MIRROR:-}
 	cosign_mirror=${DOCKWELL_COSIGN_MIRROR:-}
 	downgrade=
 	[ "${DOCKWELL_DOWNGRADE:-}" != 1 ] || downgrade=1
-	from_env=${DOCKWELL_JOIN:-${DOCKWELL_VERSION:-${DOCKWELL_MIRROR:-${DOCKWELL_COSIGN_MIRROR:-$downgrade}}}}
+	from_env=${DOCKWELL_RECEIVE:-${DOCKWELL_JOIN:-${DOCKWELL_VERSION:-${DOCKWELL_MIRROR:-${DOCKWELL_COSIGN_MIRROR:-$downgrade}}}}}
 	action=install
 	remove_ingress=
 	while [ $# -gt 0 ]; do
@@ -1178,6 +1236,16 @@ main() {
 		--join=*)
 			ticket=${1#--join=}
 			shift
+			;;
+		--receive)
+			receiving=1
+			shift
+			case ${1:-} in
+			dwm1.*) fail "--receive doesn't take the ticket on the command line, where other users of this machine could read it. Run this again without it, and paste the ticket when it asks." ;;
+			esac
+			;;
+		--receive=*)
+			fail "--receive doesn't take the ticket on the command line, where other users of this machine could read it. Run this again with --receive alone, and paste the ticket when it asks."
 			;;
 		--version)
 			[ $# -ge 2 ] || fail "--version needs a version, such as 0.1.0."
@@ -1229,6 +1297,9 @@ main() {
 	mirror=${mirror%/}
 	cosign_mirror=${cosign_mirror%/}
 	[ -z "$remove_ingress" ] || [ "$action" = uninstall ] || fail "--remove-ingress goes with --uninstall: run this with both to remove Dockwell and its ingress."
+	[ -z "$receiving" ] || [ -z "$ticket" ] || fail "--receive and --join go to different machines: --receive takes the control plane over, and --join adds a server to it. Run this with one."
+	[ -z "$receiving" ] || [ "$action" = install ] || fail "--receive goes with an install, not --uninstall."
+	[ -z "$receiving" ] || [ -n "$receive_ticket" ] || ask_receive_ticket
 
 	detect
 	case $action in

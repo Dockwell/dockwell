@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -83,6 +84,9 @@ type Authority struct {
 	installID string
 	logger    *slog.Logger
 	now       func() time.Time
+	// take is the window in which a certificate signed after the store went
+	// back is taken once for its server, or nil (take.go).
+	take atomic.Pointer[takeWindow]
 }
 
 // Bootstrap loads the install's identity, creating the install ID and CA on
@@ -127,6 +131,15 @@ func load(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger,
 			return err
 		}
 		a.installID, a.ca = string(installID), ca
+		w, err := readTakeWindow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if w != nil && !a.now().Before(w.Until) {
+			// The window ended while the control plane was stopped.
+			return dropTakeWindow(ctx, tx)
+		}
+		a.take.Store(w)
 		return nil
 	})
 	if err != nil {

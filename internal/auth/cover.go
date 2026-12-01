@@ -91,6 +91,8 @@ var alwaysAsks = map[StepUpAction]bool{
 	StepUpControlBackupDestination: true,
 	StepUpControlBackupShow:        true,
 	StepUpControlBackupSet:         true,
+	StepUpStartControlMove:         true,
+	StepUpConfirmControlMove:       true,
 	StepUpAddPasskey:               true,
 	StepUpRemovePasskey:            true,
 	StepUpSetUpCodes:               true,
