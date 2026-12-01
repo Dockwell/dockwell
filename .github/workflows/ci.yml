@@ -106,7 +106,9 @@ jobs:
         run: go test -race -tags agent,fullapi $AGENT_PKGS
       - name: Coverage summary
         if: steps.pick.outputs.run == 'true'
-        run: go tool cover -func=coverage.out | tail -1 >> "$GITHUB_STEP_SUMMARY"
+        # internal/control's own tests are in Go control plane's summaries (#998).
+        run: |
+          echo "Every package but internal/control: $(go tool cover -func=coverage.out | tail -1)" >> "$GITHUB_STEP_SUMMARY"
       - name: Static builds of both builds
         if: steps.pick.outputs.run == 'true'
         run: |
@@ -123,6 +125,8 @@ jobs:
   # busy, mostly in SQLite under the race detector, and took 1075 to over 1800 s beside
   # the other packages, past go test's 30 minutes on a slow runner. So they're dealt
   # to two shards, each on a runner of its own (#998).
+  # The shard count is in each check's name, and main requires both checks: a change
+  # to the count renames them, so change the required checks in the same step.
   control-go:
     name: Go control plane (${{ matrix.shard }} of 2)
     runs-on: ubuntu-24.04
@@ -171,7 +175,8 @@ jobs:
         run: scripts/slow-packages.sh "$RUNNER_TEMP/go-test.out" 900
       - name: Coverage summary
         if: steps.pick.outputs.run == 'true'
-        run: go tool cover -func=coverage.out | tail -1 >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "internal/control, shard ${{ matrix.shard }} of 2: $(go tool cover -func=coverage.out | tail -1)" >> "$GITHUB_STEP_SUMMARY"
 
   # What needs a real Docker Engine or a real Caddy, in four jobs that run side by
   # side. Each limit is twice what the job takes at its slowest: the slowest of

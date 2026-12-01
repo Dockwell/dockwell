@@ -36,6 +36,8 @@ pattern() {
 }
 
 if ((of == 1)); then
+  # One shard runs every test: a flag go test reads as running them all.
+  printf -- '-run=.\n'
   exit 0
 fi
 if ((shard < of)); then

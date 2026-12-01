@@ -31,11 +31,11 @@ The picker maps each path to the jobs that read it, and its rules are written fr
 | `LICENSE`, `README.md`, which the release archives carry | Release snapshot |
 | `web/`, `packages/` but the mock viewer, the panel's package files, the design system's fonts | API schema, Panel, Panel end to end, Panel end to end on Docker |
 | The rest of `design/`, `packages/mockview/` | API schema, Panel |
-| A catalog entry | Go, Service end to end on Docker, Catalog on Docker, Panel end to end |
-| A Go test, `*_test.go` | Go, Go on Docker, Go on Caddy |
+| A catalog entry | Go, Go control plane, Service end to end on Docker, Catalog on Docker, Panel end to end |
+| A Go test, `*_test.go` | Go, Go control plane, Go on Docker, Go on Caddy |
 | Other Go code, anywhere, `proto/`, `gen/`, most of `scripts/` | Every CI job, the Memory budgets, and three install legs |
 | `go.mod`, `go.sum`, `tools/`, which build the release | The same, with every install leg |
-| `scripts/install.sh` | Go, Hundreds of containers, Transfer load, Service end to end on Docker, the budgets, and every install leg |
+| `scripts/install.sh` | Go, Go control plane, Hundreds of containers, Transfer load, Service end to end on Docker, the budgets, and every install leg |
 | `scripts/connected.awk`, which runs inside the legs | As Go code, with every install leg |
 | `scripts/install-test/`, the trust root | Every install leg |
 | `.goreleaser.yaml` | The budgets and every install leg |
