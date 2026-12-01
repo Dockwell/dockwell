@@ -89,14 +89,15 @@ jobs:
         run: $GOTOOL golangci-lint fmt --diff
       - name: Test
         if: steps.pick.outputs.run == 'true'
-        # Packages run side by side, so this takes as long as the slowest, internal/control: about 6 minutes on
-        # a runner's 4 cores (#197). Its tests run 8 at a time, twice the cores, as many wait on a control plane
-        # of their own. The SQLite driver is C made into Go, and checking its pointer conversions, as -race does
-        # for every package, took a quarter of internal/control's time; the check stays on for Dockwell's own
-        # code, and the race detector runs everywhere.
+        # Packages run side by side, so this takes as long as the slowest. Tests run 8 at a time, twice the
+        # cores, as many wait on a control plane of their own. The SQLite driver is C made into Go, and checking
+        # its pointer conversions, as -race does for every package, took a quarter of internal/control's time;
+        # the check stays on for Dockwell's own code, and the race detector runs everywhere. internal/control's
+        # own tests run in Go control plane, on runners of their own (#998).
         run: |
           set -o pipefail
-          go test -timeout 30m -race -gcflags='modernc.org/...=-d=checkptr=0' -parallel 8 -coverprofile=coverage.out ./... | tee "$RUNNER_TEMP/go-test.out"
+          pkgs=$(go list ./... | grep -vx github.com/dockwell/dockwell/internal/control)
+          go test -timeout 30m -race -gcflags='modernc.org/...=-d=checkptr=0' -parallel 8 -coverprofile=coverage.out $pkgs | tee "$RUNNER_TEMP/go-test.out"
       - name: Packages near the job's time
         if: steps.pick.outputs.run == 'true' && !cancelled()
         run: scripts/slow-packages.sh "$RUNNER_TEMP/go-test.out"
@@ -105,7 +106,9 @@ jobs:
         run: go test -race -tags agent,fullapi $AGENT_PKGS
       - name: Coverage summary
         if: steps.pick.outputs.run == 'true'
-        run: go tool cover -func=coverage.out | tail -1 >> "$GITHUB_STEP_SUMMARY"
+        # internal/control's own tests are in Go control plane's summaries (#998).
+        run: |
+          echo "Every package but internal/control: $(go tool cover -func=coverage.out | tail -1)" >> "$GITHUB_STEP_SUMMARY"
       - name: Static builds of both builds
         if: steps.pick.outputs.run == 'true'
         run: |
@@ -117,6 +120,63 @@ jobs:
       - name: The agent build joins the full build
         if: steps.pick.outputs.run == 'true'
         run: scripts/smoke-agent.sh bin/dockwell-linux-amd64 bin/dockwell-agent-linux-amd64
+
+  # internal/control's tests, for whatever needs the Go job. They keep a runner's 4 cores
+  # busy, mostly in SQLite under the race detector, and took 1075 to over 1800 s beside
+  # the other packages, past go test's 30 minutes on a slow runner. So they're dealt
+  # to two shards, each on a runner of its own (#998).
+  # The shard count is in each check's name, and main requires both checks: a change
+  # to the count renames them, so change the required checks in the same step.
+  control-go:
+    name: Go control plane (${{ matrix.shard }} of 2)
+    runs-on: ubuntu-24.04
+    # Past go test's own -timeout, which prints what each test was doing, and its build.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    services:
+      postgres:
+        image: postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+        env:
+          POSTGRES_PASSWORD: dockwell-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DOCKWELL_TEST_POSTGRES: postgres://postgres:dockwell-ci@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Whether this change needs this job
+        id: pick
+        run: scripts/ci-jobs.sh needs control-go
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.pick.outputs.run == 'true'
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Test
+        if: steps.pick.outputs.run == 'true'
+        # As the Go job runs the other packages: 8 tests at a time, and the SQLite driver's pointer checks off.
+        run: |
+          set -o pipefail
+          shard=$(scripts/go-shard.sh internal/control ${{ matrix.shard }} 2)
+          go test -timeout 30m -race -gcflags='modernc.org/...=-d=checkptr=0' -parallel 8 -coverprofile=coverage.out "$shard" ./internal/control | tee "$RUNNER_TEMP/go-test.out"
+      - name: A shard near its time
+        if: steps.pick.outputs.run == 'true' && !cancelled()
+        # Each shard is meant to stay under 15 minutes on a slow runner (#998).
+        run: scripts/slow-packages.sh "$RUNNER_TEMP/go-test.out" 900
+      - name: Coverage summary
+        if: steps.pick.outputs.run == 'true'
+        run: |
+          echo "internal/control, shard ${{ matrix.shard }} of 2: $(go tool cover -func=coverage.out | tail -1)" >> "$GITHUB_STEP_SUMMARY"
 
   # What needs a real Docker Engine or a real Caddy, in four jobs that run side by
   # side. Each limit is twice what the job takes at its slowest: the slowest of

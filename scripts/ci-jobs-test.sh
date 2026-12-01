@@ -20,9 +20,9 @@ failed=0
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-all="go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel small-host swarm-docker snapshot budgets install systemd every-leg"
+all="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel small-host swarm-docker snapshot budgets install systemd every-leg"
 # Go code: every CI job, the budgets, and some install legs.
-go="go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel snapshot budgets install systemd"
+go="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel snapshot budgets install systemd"
 other_jobs=${all/ small-host/}
 web="schema panel e2e docker-panel"
 install="snapshot install systemd every-leg"
@@ -95,7 +95,7 @@ picks "$go swarm-docker" internal/revision/units.go
 picks "$go" internal/revision/revision.go internal/resource/resource.go
 # What the agent reads of each container is measured by Hundreds of containers, among the Go jobs (#797).
 picks "$go" internal/agent/collect/containers.go
-picks "go docker-go caddy-go" internal/agent/panels/stop_test.go
+picks "go control-go docker-go caddy-go" internal/agent/panels/stop_test.go
 picks "$go" scripts/transfers-load.sh
 picks "$go small-host" scripts/load-files.sh scripts/logfixture/server.go
 picks "$go small-host" internal/build/build.go
@@ -109,9 +109,9 @@ picks "$go" proto/dockwell/v1/file.proto
 picks "small-host" scripts/small-host.py
 picks "small-host" scripts/small-host.sh
 picks "$go" scripts/fakedocker/main.go
-picks "go" ci/github/action.yml ci/gitlab/dockwell-deploy.yml ci/deploy.sh
-picks "go chaos" scripts/chaos/main.go scripts/chaos.sh
-picks "go chaos" scripts/chaos/recovery_test.go
+picks "go control-go" ci/github/action.yml ci/gitlab/dockwell-deploy.yml ci/deploy.sh
+picks "go control-go chaos" scripts/chaos/main.go scripts/chaos.sh
+picks "go control-go chaos" scripts/chaos/recovery_test.go
 picks "chaos" scripts/docker-stops-evidence.sh
 picks "$go" scripts/check-panel-size.sh
 picks "$go" internal/catalog/catalog.go
@@ -121,10 +121,10 @@ picks "$go" internal/catalog/convert/rates.json
 picks "$go" scripts/store-e2e.sh
 # go vet ./... compiles a Go file anywhere.
 picks "$go" docs/example/main.go
-picks "go docker-go caddy-go" internal/agent/files/stuck_test.go
-picks "go docker-go caddy-go" internal/cli/api_test.go cmd/dockwell/build_test.go
+picks "go control-go docker-go caddy-go" internal/agent/files/stuck_test.go
+picks "go control-go docker-go caddy-go" internal/cli/api_test.go cmd/dockwell/build_test.go
 picks "$go" internal/agent/files/stuck_test.go internal/docker/dockertest/fake.go
-picks "go docker-go caddy-go $web" internal/control/changes_test.go web/src/main.tsx
+picks "go control-go docker-go caddy-go $web" internal/control/changes_test.go web/src/main.tsx
 picks "$go every-leg" go.mod go.sum
 picks "$go every-leg" tools/go.mod
 picks "$web" web/src/features/apps/AppsPage.tsx
@@ -135,13 +135,13 @@ picks "$web" pnpm-lock.yaml package.json
 picks "$web" design/system/fonts/HostGrotesk-Variable.woff2
 picks "schema panel" design/mocks/apps.dc.html design/system/tokens.json
 picks "schema panel" packages/mockview/src/mocks.ts
-picks "go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml
-picks "go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml internal/catalog/snapshot/entries/mariadb.yaml
-picks "go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/media/redis-icon.webp
-picks "go docker-e2e catalog-docker e2e" internal/catalog/snapshot/commit
-picks "go docker-e2e catalog-docker e2e" internal/catalog/snapshot/checks/redis.sh
+picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml
+picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml internal/catalog/snapshot/entries/mariadb.yaml
+picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/media/redis-icon.webp
+picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/commit
+picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/checks/redis.sh
 # Service end to end on Docker uninstalls with it.
-picks "go containers-load transfers-load docker-e2e small-host snapshot budgets $install" scripts/install.sh
+picks "go control-go containers-load transfers-load docker-e2e small-host snapshot budgets $install" scripts/install.sh
 # It runs inside the install legs, under mawk, gawk and busybox awk.
 picks "$go $install" scripts/connected.awk
 picks "$install" scripts/install-test/run.sh
@@ -211,6 +211,11 @@ every_leg='install-matrix={"include":[{"image":"debian:13","arch":"amd64"},{"ima
 asks "go=false run=false" go web/src/main.tsx
 asks "go=true run=true" go internal/control/server.go
 asks "panel=true run=true" panel internal/control/server.go
+# Go control plane runs internal/control's tests for whatever needs the Go job (#998).
+asks "control-go=true run=true" control-go internal/control/server.go
+asks "control-go=true run=true" control-go internal/catalog/snapshot/entries/redis.yaml
+asks "control-go=true run=true" control-go ci/deploy.sh
+asks "control-go=false run=false" control-go web/src/main.tsx
 asks "snapshot=true run=true budgets=true install=true systemd=true $some_legs systemd-matrix={\"arch\":[\"arm64\"]}" \
   "snapshot budgets install systemd" internal/control/server.go
 asks "snapshot=true run=true budgets=false install=true systemd=true $every_leg systemd-matrix={\"arch\":[\"amd64\",\"arm64\"]}" \
