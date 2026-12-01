@@ -182,6 +182,11 @@ smoke: build build-agent ## Start the built binaries: the full build serves the 
 	scripts/smoke.sh $(BIN)
 	scripts/smoke-agent.sh $(BIN) $(AGENT_BIN)
 
+.PHONY: control-move
+control-move: build-go build-agent ## Move a control plane between two full builds on this machine, each on a fake Docker, and undo it (ADR 0126)
+	go build -o bin/fakedocker ./scripts/fakedocker
+	scripts/control-move.sh $(BIN) $(AGENT_BIN) bin/fakedocker
+
 .PHONY: e2e
 e2e: build ## Claim, sign in, run the panel's flows, follow logs, walk a server's files, read its updates, use its terminal and invite someone in headless Chromium, with a virtual passkey and a fake Docker Engine (SHOTS=dir saves screenshots)
 	go build -o bin/fakedocker ./scripts/fakedocker
@@ -272,7 +277,7 @@ budgets: build build-agent ## Fail if the builds are over their idle memory budg
 	scripts/budgets.sh $(BIN) $(AGENT_BIN)
 
 .PHONY: check
-check: lint test check-generated check-breaking smoke ## Run everything CI runs, except the Install workflow
+check: lint test check-generated check-breaking smoke control-move ## Run everything CI runs, except the Install workflow
 
 .PHONY: release-check
 release-check: ## Validate the release configuration

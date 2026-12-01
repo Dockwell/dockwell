@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package dockwell.v1;
+
+import "dockwell/v1/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+// ControlMoveService moves the control plane to another machine, keeping the
+// old control server as one of its servers (ADR 0126). The handover itself
+// runs between the two machines, on the agent listener; this service plans a
+// move, starts it, follows it and confirms it. No token can start, cancel or
+// confirm one.
+service ControlMoveService {
+  // GetControlMove says whether a move waits for the new machine, or brought
+  // the control plane here and waits to be confirmed. An install admin's
+  // read-only token may use it.
+  rpc GetControlMove(GetControlMoveRequest) returns (GetControlMoveResponse) {
+    option (dockwell.v1.command) = {
+      noun: "control"
+      verb: "move-status"
+    };
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (google.api.http) = {get: "/v1/control-move"};
+  }
+
+  // PlanControlMove says what moving the control plane to an address would do,
+  // for the owner, in a session. It changes nothing.
+  rpc PlanControlMove(PlanControlMoveRequest) returns (PlanControlMoveResponse) {
+    option (dockwell.v1.command) = {
+      noun: "control"
+      verb: "move-plan"
+    };
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.min_role) = NEEDS_OWNER;
+    option (dockwell.v1.min_role_protected) = NEEDS_OWNER;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (google.api.http) = {get: "/v1/control-move/plan"};
+  }
+
+  // StartControlMove makes a move's one-time ticket, with the owner's session
+  // and a fresh passkey bound to the plan. It is on Activity.
+  rpc StartControlMove(StartControlMoveRequest) returns (StartControlMoveResponse) {
+    option (dockwell.v1.command) = {
+      noun: "control"
+      verb: "move-start"
+    };
+    option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.min_role) = NEEDS_OWNER;
+    option (dockwell.v1.min_role_protected) = NEEDS_OWNER;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (google.api.http) = {
+      post: "/v1/control-move:start"
+      body: "*"
+    };
+  }
+
+  // CancelControlMove voids a move's ticket before the new machine takes the
+  // control plane, in the owner's session.
+  rpc CancelControlMove(CancelControlMoveRequest) returns (CancelControlMoveResponse) {
+    option (dockwell.v1.command) = {
+      noun: "control"
+      verb: "move-cancel"
+    };
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.min_role) = NEEDS_OWNER;
+    option (dockwell.v1.min_role_protected) = NEEDS_OWNER;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (google.api.http) = {
+      post: "/v1/control-move:cancel"
+      body: "*"
+    };
+  }
+
+  // ConfirmControlMove says a move that brought the control plane here is done,
+  // with the owner's session and a fresh passkey: the old control server drops
+  // the key that undoes it there. It is on Activity.
+  rpc ConfirmControlMove(ConfirmControlMoveRequest) returns (ConfirmControlMoveResponse) {
+    option (dockwell.v1.command) = {
+      noun: "control"
+      verb: "move-confirm"
+    };
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.min_role) = NEEDS_OWNER;
+    option (dockwell.v1.min_role_protected) = NEEDS_OWNER;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (google.api.http) = {
+      post: "/v1/control-move:confirm"
+      body: "*"
+    };
+  }
+}
+
+// ControlMovePanel says how the panel's domain is served once the control
+// plane moved, when it has one.
+enum ControlMovePanel {
+  CONTROL_MOVE_PANEL_UNSPECIFIED = 0;
+  // The new machine serves the domain itself, once its DNS points there, over
+  // HTTPS on ports 80 and 443 while they're free. When other software holds
+  // them, the panel answers on loopback and Settings says why.
+  CONTROL_MOVE_PANEL_DNS = 1;
+  // A tunnel or a proxy the owner runs on the new machine serves the domain
+  // and sends it to the panel's loopback address. Dockwell takes no port.
+  CONTROL_MOVE_PANEL_PROXY = 2;
+}
+
+// ControlMoveState is where a move stands.
+enum ControlMoveState {
+  CONTROL_MOVE_STATE_UNSPECIFIED = 0;
+  // The ticket waits for the new machine.
+  CONTROL_MOVE_STATE_READY = 1;
+  // The new machine is taking the control plane over; nothing is written here
+  // meanwhile.
+  CONTROL_MOVE_STATE_HANDING_OVER = 2;
+  // The control plane moved.
+  CONTROL_MOVE_STATE_MOVED = 3;
+  // The move was confirmed on the new control server.
+  CONTROL_MOVE_STATE_CONFIRMED = 4;
+  // The ticket was voided, ran out, or the handover didn't finish.
+  CONTROL_MOVE_STATE_CANCELLED = 5;
+}
+
+// GetControlMoveRequest asks for the newest move.
+message GetControlMoveRequest {}
+
+// GetControlMoveResponse is the newest move, if any.
+message GetControlMoveResponse {
+  // Unset when there's none to show.
+  ControlMove move = 1;
+}
+
+// ControlMove is a move of the control plane.
+message ControlMove {
+  string id = 1;
+  ControlMoveState state = 2;
+  // The new machine's agent endpoint, as the servers reach it.
+  string address = 3;
+  // True on the control server the move brought the control plane to.
+  bool here = 4;
+  // When the ticket stops working, while it's ready.
+  google.protobuf.Timestamp expires = 5;
+  google.protobuf.Timestamp moved_at = 6;
+  google.protobuf.Timestamp confirmed_at = 7;
+  // The old control server, which stays as a server.
+  string from_server = 8;
+  string from_server_name = 9;
+  // Until when the old control server keeps its sealed copy.
+  google.protobuf.Timestamp way_back_until = 10;
+  // Each server, and whether it reached this control plane since the move.
+  repeated ControlMoveServer servers = 11;
+  // Why a move was cancelled, when it was.
+  string problem = 12;
+  ControlMovePanel panel = 13;
+  string panel_domain = 14;
+  // Who started it.
+  string actor = 15;
+  // The new machine's hostname, once it took the control plane.
+  string receiver = 16;
+}
+
+// ControlMoveServer is a server, as a move left it.
+message ControlMoveServer {
+  string id = 1;
+  string name = 2;
+  // How it finds the new control server.
+  ControlMoveFollow follow = 3;
+  // True once it's connected here since the move, on the new control server.
+  bool arrived = 4;
+  // The command that points it here, for a server that can't follow on its
+  // own, such as one that was offline.
+  string repoint_command = 5;
+}
+
+// ControlMoveFollow says how a server finds the new control server.
+enum ControlMoveFollow {
+  CONTROL_MOVE_FOLLOW_UNSPECIFIED = 0;
+  // The control plane is reached by a domain, which DNS points at the new one.
+  CONTROL_MOVE_FOLLOW_DNS = 1;
+  // It's connected and its agent follows a move: it's told the new address.
+  CONTROL_MOVE_FOLLOW_TOLD = 2;
+  // It's offline, or its agent is too old: it needs dockwell agent repoint.
+  CONTROL_MOVE_FOLLOW_COMMAND = 3;
+  // The old control server itself, which follows as part of the move.
+  CONTROL_MOVE_FOLLOW_OLD_CONTROL_SERVER = 4;
+}
+
+// PlanControlMoveRequest names where the control plane would move.
+message PlanControlMoveRequest {
+  // The new machine as the servers will reach it: a domain or an address,
+  // with a port when it isn't 7443.
+  string address = 1;
+  // How the panel's domain is served afterwards, when it has one.
+  ControlMovePanel panel = 2;
+}
+
+// PlanControlMoveResponse is what the move would do.
+message PlanControlMoveResponse {
+  ControlMovePlan plan = 1;
+}
+
+// ControlMovePlan is what moving the control plane does.
+message ControlMovePlan {
+  // The new machine's agent endpoint, as the servers will reach it.
+  string address = 1;
+  // Binds a passkey and a ticket to this plan.
+  string digest = 2;
+  // What happens, in order, one line each.
+  repeated string steps = 3;
+  // Each server and how it follows.
+  repeated ControlMoveServer servers = 4;
+  // What to repoint for the panel's domain, when it has one.
+  string panel_domain = 5;
+  ControlMovePanel panel = 6;
+  // What stops the move now, each with its fix. A plan with any can't start.
+  repeated string blockers = 7;
+  // What to know before starting, each with what to do.
+  repeated string warnings = 8;
+  // How long the old control server keeps its sealed copy, in days.
+  int32 way_back_days = 9;
+}
+
+// StartControlMoveRequest starts the plan its digest names.
+message StartControlMoveRequest {
+  string address = 1;
+  ControlMovePanel panel = 2;
+  // The digest of the plan the owner read.
+  string digest = 3;
+  string proof = 4 [(dockwell.v1.from_file) = true];
+}
+
+// StartControlMoveResponse is the ticket and the commands for the new machine.
+message StartControlMoveResponse {
+  ControlMove move = 1;
+  // The one-time ticket, starting "dwm1.".
+  string ticket = 2;
+  // Installs Dockwell on the new machine and takes the control plane over.
+  string install_command = 3;
+  // Takes the control plane over where Dockwell is already installed.
+  string receive_command = 4;
+}
+
+// CancelControlMoveRequest names the move to cancel.
+message CancelControlMoveRequest {
+  string move_id = 1;
+}
+
+// CancelControlMoveResponse confirms the ticket no longer works.
+message CancelControlMoveResponse {}
+
+// ConfirmControlMoveRequest names the move to confirm.
+message ConfirmControlMoveRequest {
+  string move_id = 1;
+  string proof = 2 [(dockwell.v1.from_file) = true];
+}
+
+// ConfirmControlMoveResponse says whether the old control server dropped its
+// key yet. One that's away drops it when it next connects.
+message ConfirmControlMoveResponse {
+  bool way_back_ended = 1;
+}

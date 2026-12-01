@@ -120,6 +120,13 @@ jobs:
       - name: The agent build joins the full build
         if: steps.pick.outputs.run == 'true'
         run: scripts/smoke-agent.sh bin/dockwell-linux-amd64 bin/dockwell-agent-linux-amd64
+      - name: The control plane moves between two full builds
+        if: steps.pick.outputs.run == 'true'
+        # ADR 0126: a handover that doesn't finish, a move that keeps the old control
+        # server's app placed and running, the fence, and an undo, each on a fake Docker.
+        run: |
+          go build -o bin/fakedocker ./scripts/fakedocker
+          scripts/control-move.sh bin/dockwell-linux-amd64 bin/dockwell-agent-linux-amd64 bin/fakedocker
 
   # internal/control's tests, for whatever needs the Go job. They keep a runner's 4 cores
   # busy, mostly in SQLite under the race detector, and took 1075 to over 1800 s beside

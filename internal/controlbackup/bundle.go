@@ -175,36 +175,69 @@ func readHeader(r io.Reader) (Header, []byte, error) {
 
 // SealBundle writes the install key and snapshot in one sealed stream.
 func SealBundle(w io.Writer, r io.Reader, size int64, installKey []byte, h Header, recovery Recovery) error {
+	key, _, err := sealBundle(w, r, size, installKey, h, recovery)
+	clear(key)
+	return err
+}
+
+// sealBundle is SealBundle, returning the bundle's own key, which opens it
+// without the passphrase, and the header it wrote.
+func sealBundle(w io.Writer, r io.Reader, size int64, installKey []byte, h Header, recovery Recovery) ([]byte, Header, error) {
 	if len(installKey) != keySize || size <= 0 {
-		return errors.New("the snapshot or install key has an invalid size")
+		return nil, h, errors.New("the snapshot or install key has an invalid size")
 	}
 	h.KDF, h.PassphraseAt, h.Salt = recovery.KDF, recovery.SetAt, randomSalt()
 	raw, err := json.Marshal(h)
 	if err != nil {
-		return err
+		return nil, h, err
 	}
 	if !h.valid() || len(raw) > maxHeader-len(magic)-4 {
-		return errors.New("the control plane backup header has invalid values")
+		return nil, h, errors.New("the control plane backup header has invalid values")
 	}
 	head := binary.BigEndian.AppendUint32([]byte(magic), uint32(len(raw))) //nolint:gosec // bounded above
 	head = append(head, raw...)
 	key, err := h.key(recovery.Base)
 	if err != nil {
-		return err
+		return nil, h, err
 	}
 	sealer, err := chunks.WithKey(key, head)
-	clear(key)
 	if err != nil {
-		return err
+		clear(key)
+		return nil, h, err
 	}
-	return sealer.Write(w, io.MultiReader(bytes.NewReader(installKey), r), size+keySize)
+	if err := sealer.Write(w, io.MultiReader(bytes.NewReader(installKey), r), size+keySize); err != nil {
+		clear(key)
+		return nil, h, err
+	}
+	return key, h, nil
 }
 
 func openBundle(w io.Writer, r io.Reader, passphrase string) (Header, error) {
+	return openBundleWith(r, func(h Header, head []byte, r io.Reader) error {
+		return openWithPhrase(w, r, h, head, passphrase)
+	})
+}
+
+// openBundleWith reads a bundle's header, then has open read the rest.
+func openBundleWith(r io.Reader, open func(h Header, head []byte, r io.Reader) error) (Header, error) {
 	h, head, err := readHeader(r)
 	if err != nil {
 		return h, err
 	}
+	return h, open(h, head, r)
+}
+
+// openWithKey opens what follows a bundle's header with the bundle's own key,
+// as a move hands it over (ADR 0126).
+func openWithKey(w io.Writer, r io.Reader, head, key []byte) error {
+	s, err := chunks.WithKey(key, head)
+	if err != nil {
+		return err
+	}
+	return s.Read(w, r)
+}
+
+func openWithPhrase(w io.Writer, r io.Reader, h Header, head []byte, passphrase string) error {
 	sealer := func(phrase string) (*chunks.Sealer, error) {
 		base := h.KDF.derive(phrase)
 		defer clear(base)
@@ -218,13 +251,13 @@ func openBundle(w io.Writer, r io.Reader, passphrase string) (Header, error) {
 	canonical := canonicalPhrase(passphrase)
 	s, err := sealer(canonical)
 	if err != nil {
-		return h, err
+		return err
 	}
 	if canonical != passphrase {
 		// Before canonicalization, a custom phrase could resemble a recovery code.
-		return h, s.ReadWithFallback(w, r, func() (*chunks.Sealer, error) { return sealer(passphrase) })
+		return s.ReadWithFallback(w, r, func() (*chunks.Sealer, error) { return sealer(passphrase) })
 	}
-	return h, s.Read(w, r)
+	return s.Read(w, r)
 }
 
 type splitKey struct {
@@ -245,6 +278,18 @@ func (s *splitKey) Write(p []byte) (int, error) {
 // Extract verifies the entire bundle before exposing its database and key in a
 // new directory. It is an offline operation and does not start a control plane.
 func Extract(ctx context.Context, r io.Reader, passphrase, dir string) (Header, error) {
+	return extract(ctx, dir, func(w io.Writer) (Header, error) { return openBundle(w, r, passphrase) })
+}
+
+// ExtractWithKey is Extract with the bundle's own key, as a move hands it over
+// and the old control server keeps it until the move is confirmed (ADR 0126).
+func ExtractWithKey(ctx context.Context, r io.Reader, key []byte, dir string) (Header, error) {
+	return extract(ctx, dir, func(w io.Writer) (Header, error) {
+		return openBundleWith(r, func(_ Header, head []byte, r io.Reader) error { return openWithKey(w, r, head, key) })
+	})
+}
+
+func extract(ctx context.Context, dir string, open func(io.Writer) (Header, error)) (Header, error) {
 	stage, err := os.MkdirTemp(filepath.Dir(dir), ".dockwell-open-")
 	if err != nil {
 		return Header{}, err
@@ -257,7 +302,7 @@ func Extract(ctx context.Context, r io.Reader, passphrase, dir string) (Header, 
 	}
 	out := &splitKey{db: f}
 	defer func() { clear(out.key) }()
-	h, err := openBundle(out, r, passphrase)
+	h, err := open(out)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return h, err
 	}

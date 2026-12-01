@@ -500,3 +500,20 @@ func TestTheServiceKeepsTheMirror(t *testing.T) {
 		}
 	}
 }
+
+// A move's ticket takes the control plane over, so the machine gets the full build,
+// and a join ticket beside it is refused, as the two go to different machines (ADR 0126).
+func TestTheInstallScriptReceivesTheControlPlaneWithTheFullBuild(t *testing.T) {
+	steps := installSteps(t)
+	bin := filepath.Join(t.TempDir(), "dockwell")
+	out := installScript(t, steps, bin, layout(t), "",
+		`receive_ticket=dwm1.x; action=install; version=; mirror=; cosign_mirror=; downgrade=; read_installed; build_note=; pick_build; printf '%s|' "$build"; options`)
+	if !strings.HasPrefix(out, "full|") || !strings.Contains(out, "--receive <ticket>") || strings.Contains(out, "dwm1.x") {
+		t.Errorf("with a move's ticket the steps printed %q, want the full build and --receive <ticket>, with the ticket left out", out)
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `. "$1"; main --receive dwm1.x --join dwj1.y`, "sh", steps)
+	said, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(said), "--receive and --join go to different machines") {
+		t.Errorf("--receive with --join = %v:\n%s", err, said)
+	}
+}

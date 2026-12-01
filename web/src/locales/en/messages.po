@@ -736,6 +736,12 @@ msgstr "A control plane backup failed at {copyPlace}"
 msgid "A major update of {subject} is out: {where}"
 msgstr "A major update of {subject} is out: {where}"
 
+msgid "A move of the control plane didn't go ahead"
+msgstr "A move of the control plane didn't go ahead"
+
+msgid "A newer control plane leads, so this one stopped"
+msgstr "A newer control plane leads, so this one stopped"
+
 msgid "A newer push to {ref} took the place of one for {name}"
 msgstr "A newer push to {ref} took the place of one for {name}"
 
@@ -859,6 +865,9 @@ msgstr "Banned a Fail2ban address on {server}"
 msgid "Banned an SSH address on {server}"
 msgstr "Banned an SSH address on {server}"
 
+msgid "Began handing the control plane over"
+msgstr "Began handing the control plane over"
+
 msgid "Cancelled download of {path} to {server}"
 msgstr "Cancelled download of {path} to {server}"
 
@@ -951,6 +960,9 @@ msgstr "Compressed {path} on {server}, which can let someone back in"
 
 msgid "Compressed {path} on {server}, {size}"
 msgstr "Compressed {path} on {server}, {size}"
+
+msgid "Confirmed the control plane's move"
+msgstr "Confirmed the control plane's move"
 
 msgid "Confirmed the recovery passphrase was kept"
 msgstr "Confirmed the recovery passphrase was kept"
@@ -1218,6 +1230,9 @@ msgstr "May have saved {path} on {server}"
 
 msgid "Moved ownership of this install"
 msgstr "Moved ownership of this install"
+
+msgid "Moved the control plane to another machine"
+msgstr "Moved the control plane to another machine"
 
 msgid "Moved {name} in the tunnel {where} to the server's proxy"
 msgstr "Moved {name} in the tunnel {where} to the server's proxy"
@@ -1542,6 +1557,9 @@ msgstr "Started extracting {path} on {server}"
 msgid "Started extracting {path} on {server}, which can let someone back in"
 msgstr "Started extracting {path} on {server}, which can let someone back in"
 
+msgid "Started moving the control plane to another machine"
+msgstr "Started moving the control plane to another machine"
+
 msgid "Stopped serving the panel on {previous}"
 msgstr "Stopped serving the panel on {previous}"
 
@@ -1571,6 +1589,9 @@ msgstr "The backup of {volume} failed"
 
 msgid "The catalog {subject} can't follow its branch"
 msgstr "The catalog {subject} can't follow its branch"
+
+msgid "The control plane moved here"
+msgstr "The control plane moved here"
 
 msgid "The health of {name} changed on {server}"
 msgstr "The health of {name} changed on {server}"
@@ -1611,6 +1632,9 @@ msgstr "Took on {name} in the tunnel {where}"
 
 msgid "Took over the alert from {from}: {title}"
 msgstr "Took over the alert from {from}: {title}"
+
+msgid "Took the control plane back on the old control server"
+msgstr "Took the control plane back on the old control server"
 
 msgid "Turned off codes from an authenticator app"
 msgstr "Turned off codes from an authenticator app"
@@ -25758,6 +25782,127 @@ msgstr "{count} events, all there are."
 
 msgid "{name} and {more} more"
 msgstr "{name} and {more} more"
+
+msgid "A tunnel serves it"
+msgstr "A tunnel serves it"
+
+#. placeholder {0}: until.toLocaleTimeString(i18n.locale, { hour: "2-digit", minute: "2-digit" })
+msgid "As root, within 30 minutes. The ticket works once, until {0}."
+msgstr "As root, within 30 minutes. The ticket works once, until {0}."
+
+msgid "As root, within 30 minutes. The ticket works once."
+msgstr "As root, within 30 minutes. The ticket works once."
+
+msgid "As your servers will reach it: a domain, or an IP address"
+msgstr "As your servers will reach it: a domain, or an IP address"
+
+msgctxt "a server reached the new control server"
+msgid "Back"
+msgstr "Back"
+
+msgid "Can't start yet"
+msgstr "Can't start yet"
+
+msgid "Cancel move"
+msgstr "Cancel move"
+
+msgid "Confirm move"
+msgstr "Confirm move"
+
+msgid "Follows by DNS"
+msgstr "Follows by DNS"
+
+#. placeholder {0}: move.receiver || move.address
+msgid "Handing the control plane over to {0}. Changes wait until it's done."
+msgstr "Handing the control plane over to {0}. Changes wait until it's done."
+
+msgctxt "moving the control plane to another machine"
+msgid "Move"
+msgstr "Move"
+
+msgid "Move control server"
+msgstr "Move control server"
+
+msgid "Move the panel and API to another machine. This server stays as one of its servers, with everything on it."
+msgstr "Move the panel and API to another machine. This server stays as one of its servers, with everything on it."
+
+#. placeholder {0}: move.fromServerName || move.fromServer
+#. placeholder {1}: formatDay(timestampDate(move.movedAt), i18n.locale)
+msgid "Moved here from {0} on {1}."
+msgstr "Moved here from {0} on {1}."
+
+msgid "Needs a command once it's done"
+msgstr "Needs a command once it's done"
+
+msgid "New machine's address"
+msgstr "New machine's address"
+
+msgid "Not back yet"
+msgstr "Not back yet"
+
+msgid "On a new machine"
+msgstr "On a new machine"
+
+msgid "Once the new machine has the control plane, open the panel there."
+msgstr "Once the new machine has the control plane, open the panel there."
+
+msgid "Panel at {panelDomain}"
+msgstr "Panel at {panelDomain}"
+
+msgid "Run this on the new machine"
+msgstr "Run this on the new machine"
+
+#. placeholder {0}: move.servers.length
+msgid "Servers since the move, {back} of {0} back"
+msgstr "Servers since the move, {back} of {0} back"
+
+msgid "Start move"
+msgstr "Start move"
+
+msgid "Stays as a server, with everything on it"
+msgstr "Stays as a server, with everything on it"
+
+msgid "The control plane moved here from {from}"
+msgstr "The control plane moved here from {from}"
+
+#. placeholder {0}: move.address
+#. placeholder {1}: move.problem
+msgid "The last move, to {0}, didn't happen: {1}."
+msgstr "The last move, to {0}, didn't happen: {1}."
+
+msgid "The move didn't go ahead"
+msgstr "The move didn't go ahead"
+
+msgid "The new machine serves it"
+msgstr "The new machine serves it"
+
+#. placeholder {0}: move.address
+#. placeholder {1}: until.toLocaleTimeString(i18n.locale, { hour: "2-digit", minute: "2-digit" })
+msgid "The ticket for {0} works once, until {1}."
+msgstr "The ticket for {0} works once, until {1}."
+
+#. placeholder {0}: move.address
+msgid "The ticket for {0} works once."
+msgstr "The ticket for {0} works once."
+
+msgid "This panel goes away during the handover"
+msgstr "This panel goes away during the handover"
+
+msgid "Told the new address"
+msgstr "Told the new address"
+
+#. placeholder {0}: formatDay(timestampDate(move.wayBackUntil), i18n.locale)
+msgid "Until you confirm it, the old control server can undo it, until {0}."
+msgstr "Until you confirm it, the old control server can undo it, until {0}."
+
+msgid "Until you confirm it, the old control server can undo it."
+msgstr "Until you confirm it, the old control server can undo it."
+
+msgid "What the move does"
+msgstr "What the move does"
+
+msgid "Where Dockwell is installed"
+msgstr "Where Dockwell is installed"
 
 msgid "A file beside the control plane, for one control plane"
 msgstr "A file beside the control plane, for one control plane"

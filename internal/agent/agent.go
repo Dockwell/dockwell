@@ -222,6 +222,9 @@ type Config struct {
 	disks *diskUse
 	// keepingControlBackup serializes bundles across this agent's streams.
 	keepingControlBackup *sync.Mutex
+	// generations is the highest generation of a control plane the agent has
+	// seen, which it follows none below (ADR 0126).
+	generations *generations
 	// procs lists and ends processes, when asked.
 	procs *processes
 	// images reads images from their registries, when asked, and keeps what it
@@ -583,6 +586,11 @@ func Run(ctx context.Context, cfg Config) error {
 	cfg.firewall = newFirewallReader(cfg)
 	cfg.disks = &diskUse{lifetime: ctx, docker: cfg.Docker, collector: cfg.Collector, now: time.Now}
 	cfg.keepingControlBackup = new(sync.Mutex)
+	gens, err := loadGenerations(cfg.Dir)
+	if err != nil {
+		return err
+	}
+	cfg.generations = gens
 	cfg.procs = newProcesses(cfg.Collector, cfg.Docker)
 	cfg.ssh = newSSHReader(cfg)
 	if m, ok := cfg.Access.(*access.Manager); ok {
@@ -633,7 +641,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 
-	cfg.Logger.Info("agent running", slog.String("name", id.ServerName), slog.String("control_plane", id.ControlURL),
+	cfg.Logger.Info("agent running", slog.String("name", id.ServerName), slog.String("control_plane", id.URL()),
 		slog.Time("certificate_expires", id.Cert().NotAfter))
 
 	if cfg.Files != nil {
@@ -786,6 +794,10 @@ func keepConnected(ctx context.Context, cfg Config) {
 			cfg.Logger.Info("moving the stream to the renewed certificate")
 			continue
 		}
+		if errors.Is(err, errMoved) {
+			cfg.Logger.Info("the control plane moved; connecting to where it went", slog.String("control_plane", cfg.Identity.URL()))
+			continue
+		}
 		if time.Since(start) >= stableSession {
 			backoff = minBackoff
 		}
@@ -870,6 +882,8 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.DatabaseReplicaEngines = hello.PostgresReplicas
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.KeepsControlBackups = cfg.Dir != ""
+	hello.SeenGeneration = cfg.generations.Seen()
+	hello.FollowsControlMoves = cfg.Dir != ""
 	if cfg.Desired != nil {
 		hello.Desired = cfg.Desired.Holds()
 	}
@@ -895,6 +909,11 @@ func session(ctx context.Context, cfg Config) (err error) {
 	welcome := first.GetWelcome()
 	if welcome == nil {
 		return errors.New("the control plane didn't answer the hello with a welcome")
+	}
+	// A control plane below the generation this agent follows was replaced by a
+	// move or a restore: the agent takes nothing from it (ADR 0126).
+	if err := cfg.generations.Accept(welcome.GetGeneration()); err != nil {
+		return err
 	}
 	interval := defaultStatsInterval
 	if d := welcome.GetStatsInterval().AsDuration(); d >= minStatsInterval {
@@ -965,6 +984,13 @@ func session(ctx context.Context, cfg Config) (err error) {
 				default:
 				}
 				meshQueue <- msg.GetMeshDesired()
+			case msg.GetControlMoved() != nil:
+				if err := followMove(cfg, msg.GetControlMoved()); err != nil {
+					cfg.Logger.Error("the control plane moved, and the agent can't follow it", slog.String("error", err.Error()))
+					continue
+				}
+				recvErr <- errMoved
+				return
 			case msg.GetPublicAddress() != nil && cfg.Public != nil:
 				cfg.Public.SetPublicAddress(msg.GetPublicAddress())
 			case msg.GetPace() != nil:

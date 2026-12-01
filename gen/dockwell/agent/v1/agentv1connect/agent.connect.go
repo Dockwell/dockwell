@@ -56,6 +56,12 @@ const (
 	// AgentServiceCheckDockerArtifactPinsProcedure is the fully-qualified name of the AgentService's
 	// CheckDockerArtifactPins RPC.
 	AgentServiceCheckDockerArtifactPinsProcedure = "/dockwell.agent.v1.AgentService/CheckDockerArtifactPins"
+	// AgentServiceReceiveControlProcedure is the fully-qualified name of the AgentService's
+	// ReceiveControl RPC.
+	AgentServiceReceiveControlProcedure = "/dockwell.agent.v1.AgentService/ReceiveControl"
+	// AgentServiceFinishControlMoveProcedure is the fully-qualified name of the AgentService's
+	// FinishControlMove RPC.
+	AgentServiceFinishControlMoveProcedure = "/dockwell.agent.v1.AgentService/FinishControlMove"
 )
 
 // AgentServiceClient is a client for the dockwell.agent.v1.AgentService service.
@@ -102,6 +108,19 @@ type AgentServiceClient interface {
 	Forward(context.Context) *connect.BidiStreamForClient[v1.ForwardRequest, v1.ForwardResponse]
 	// CheckDockerArtifactPins identifies completed plans for this server's staged archives.
 	CheckDockerArtifactPins(context.Context, *connect.Request[v1.CheckDockerArtifactPinsRequest]) (*connect.Response[v1.CheckDockerArtifactPinsResponse], error)
+	// ReceiveControl hands the control plane to a new machine for a move (ADR
+	// 0126). The new machine sends the move's ticket and a key it made for this
+	// move alone; the control plane stops taking writes and sends its bundle,
+	// sealed, with the bundle's key sealed to that key. Like Join, it works
+	// without a client certificate: the ticket's secret is what lets it in, and
+	// the new machine checks the control plane against the CA pin it holds.
+	ReceiveControl(context.Context, *connect.Request[v1.ReceiveControlRequest]) (*connect.ServerStreamForClient[v1.ReceiveControlResponse], error)
+	// FinishControlMove ends a move once the new machine holds the whole bundle:
+	// the old control plane stops leading for good, tells its agents where the
+	// control plane went, and answers with the generation the new one leads
+	// under. It answers the same again for the same move, so a lost answer is
+	// asked for again.
+	FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error)
 }
 
 // NewAgentServiceClient constructs a client for the dockwell.agent.v1.AgentService service. By
@@ -169,6 +188,18 @@ func NewAgentServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(agentServiceMethods.ByName("CheckDockerArtifactPins")),
 			connect.WithClientOptions(opts...),
 		),
+		receiveControl: connect.NewClient[v1.ReceiveControlRequest, v1.ReceiveControlResponse](
+			httpClient,
+			baseURL+AgentServiceReceiveControlProcedure,
+			connect.WithSchema(agentServiceMethods.ByName("ReceiveControl")),
+			connect.WithClientOptions(opts...),
+		),
+		finishControlMove: connect.NewClient[v1.FinishControlMoveRequest, v1.FinishControlMoveResponse](
+			httpClient,
+			baseURL+AgentServiceFinishControlMoveProcedure,
+			connect.WithSchema(agentServiceMethods.ByName("FinishControlMove")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -183,6 +214,8 @@ type agentServiceClient struct {
 	sendFile                *connect.Client[v1.SendFileRequest, v1.SendFileResponse]
 	forward                 *connect.Client[v1.ForwardRequest, v1.ForwardResponse]
 	checkDockerArtifactPins *connect.Client[v1.CheckDockerArtifactPinsRequest, v1.CheckDockerArtifactPinsResponse]
+	receiveControl          *connect.Client[v1.ReceiveControlRequest, v1.ReceiveControlResponse]
+	finishControlMove       *connect.Client[v1.FinishControlMoveRequest, v1.FinishControlMoveResponse]
 }
 
 // Join calls dockwell.agent.v1.AgentService.Join.
@@ -230,6 +263,16 @@ func (c *agentServiceClient) CheckDockerArtifactPins(ctx context.Context, req *c
 	return c.checkDockerArtifactPins.CallUnary(ctx, req)
 }
 
+// ReceiveControl calls dockwell.agent.v1.AgentService.ReceiveControl.
+func (c *agentServiceClient) ReceiveControl(ctx context.Context, req *connect.Request[v1.ReceiveControlRequest]) (*connect.ServerStreamForClient[v1.ReceiveControlResponse], error) {
+	return c.receiveControl.CallServerStream(ctx, req)
+}
+
+// FinishControlMove calls dockwell.agent.v1.AgentService.FinishControlMove.
+func (c *agentServiceClient) FinishControlMove(ctx context.Context, req *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error) {
+	return c.finishControlMove.CallUnary(ctx, req)
+}
+
 // AgentServiceHandler is an implementation of the dockwell.agent.v1.AgentService service.
 type AgentServiceHandler interface {
 	// Join spends a join ticket to give a new server its identity: the
@@ -274,6 +317,19 @@ type AgentServiceHandler interface {
 	Forward(context.Context, *connect.BidiStream[v1.ForwardRequest, v1.ForwardResponse]) error
 	// CheckDockerArtifactPins identifies completed plans for this server's staged archives.
 	CheckDockerArtifactPins(context.Context, *connect.Request[v1.CheckDockerArtifactPinsRequest]) (*connect.Response[v1.CheckDockerArtifactPinsResponse], error)
+	// ReceiveControl hands the control plane to a new machine for a move (ADR
+	// 0126). The new machine sends the move's ticket and a key it made for this
+	// move alone; the control plane stops taking writes and sends its bundle,
+	// sealed, with the bundle's key sealed to that key. Like Join, it works
+	// without a client certificate: the ticket's secret is what lets it in, and
+	// the new machine checks the control plane against the CA pin it holds.
+	ReceiveControl(context.Context, *connect.Request[v1.ReceiveControlRequest], *connect.ServerStream[v1.ReceiveControlResponse]) error
+	// FinishControlMove ends a move once the new machine holds the whole bundle:
+	// the old control plane stops leading for good, tells its agents where the
+	// control plane went, and answers with the generation the new one leads
+	// under. It answers the same again for the same move, so a lost answer is
+	// asked for again.
+	FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error)
 }
 
 // NewAgentServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -337,6 +393,18 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(agentServiceMethods.ByName("CheckDockerArtifactPins")),
 		connect.WithHandlerOptions(opts...),
 	)
+	agentServiceReceiveControlHandler := connect.NewServerStreamHandler(
+		AgentServiceReceiveControlProcedure,
+		svc.ReceiveControl,
+		connect.WithSchema(agentServiceMethods.ByName("ReceiveControl")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentServiceFinishControlMoveHandler := connect.NewUnaryHandler(
+		AgentServiceFinishControlMoveProcedure,
+		svc.FinishControlMove,
+		connect.WithSchema(agentServiceMethods.ByName("FinishControlMove")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dockwell.agent.v1.AgentService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AgentServiceJoinProcedure:
@@ -357,6 +425,10 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 			agentServiceForwardHandler.ServeHTTP(w, r)
 		case AgentServiceCheckDockerArtifactPinsProcedure:
 			agentServiceCheckDockerArtifactPinsHandler.ServeHTTP(w, r)
+		case AgentServiceReceiveControlProcedure:
+			agentServiceReceiveControlHandler.ServeHTTP(w, r)
+		case AgentServiceFinishControlMoveProcedure:
+			agentServiceFinishControlMoveHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -400,4 +472,12 @@ func (UnimplementedAgentServiceHandler) Forward(context.Context, *connect.BidiSt
 
 func (UnimplementedAgentServiceHandler) CheckDockerArtifactPins(context.Context, *connect.Request[v1.CheckDockerArtifactPinsRequest]) (*connect.Response[v1.CheckDockerArtifactPinsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.agent.v1.AgentService.CheckDockerArtifactPins is not implemented"))
+}
+
+func (UnimplementedAgentServiceHandler) ReceiveControl(context.Context, *connect.Request[v1.ReceiveControlRequest], *connect.ServerStream[v1.ReceiveControlResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.agent.v1.AgentService.ReceiveControl is not implemented"))
+}
+
+func (UnimplementedAgentServiceHandler) FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.agent.v1.AgentService.FinishControlMove is not implemented"))
 }

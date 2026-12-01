@@ -31,6 +31,7 @@ var noBackupTrigger = map[string]string{
 	"server_history":        "metric history omitted from bundles",
 	"file_access_undo":      "short-lived undo records for filesystem operations",
 	"mesh_networks":         "runtime advertisements and acknowledgments rebuild from connected agents",
+	"control_moves":         "a move's own record, written through the fence while the store takes no other writes (ADR 0126)",
 }
 
 func TestEveryTableHasAControlBackupTriggerOrExclusion(t *testing.T) {

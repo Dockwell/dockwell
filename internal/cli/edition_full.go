@@ -90,10 +90,11 @@ func addAPICommands(root *cobra.Command, stdio IO, g *globalFlags, _ []string) e
 			// Keep the generated flags and rendering on the backup command.
 			cmd.Use, cmd.GroupID = "backup", ""
 			for _, verb := range cmd.Commands() {
-				verb.Hidden = verb.Name() != "status" && verb.Name() != "now"
+				verb.Hidden = verb.Name() != "status" && verb.Name() != "now" && verb.Name() != "move-status"
 			}
-			control := &cobra.Command{Use: "control", Short: "Manage the control plane", GroupID: apicli.GroupID}
+			control := &cobra.Command{Use: "control", Short: "Read the control plane's backup, or move it and receive it on another machine", GroupID: apicli.GroupID}
 			control.AddCommand(cmd)
+			control.AddCommand(controlMoveCommands(stdio, g)...)
 			cmd = control
 		}
 		root.AddCommand(cmd)

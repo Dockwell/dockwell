@@ -231,7 +231,13 @@ type Config struct {
 	ControlBackupKey              *seal.Key
 	ControlBackupAddress          string
 	ControlBackupLocalS3          bool
-	ServiceManager                dockwellv1.ServiceManager
+	// ControlMove serves the public API of moves, Mover hands the control plane
+	// over on the agent listener, and Generations welcomes agents with the
+	// generation it leads under (ADR 0126). Each may be nil.
+	ControlMove    dockwellv1connect.ControlMoveServiceHandler
+	Mover          agentapi.Mover
+	Generations    agentapi.Generations
+	ServiceManager dockwellv1.ServiceManager
 	// PublicAddress is this server's public IP address, shown on the claim
 	// screen for pointing a domain at. Empty when it isn't known.
 	PublicAddress string
@@ -637,6 +643,12 @@ func New(cfg Config) (*Server, error) {
 		}
 		if cfg.Changes != nil && cfg.Agents != nil {
 			opts = append(opts, agentapi.WithAdmission(cfg.Changes.BeginFleetAdmission, cfg.Changes.AdmitFleetServer))
+		}
+		if cfg.Mover != nil {
+			opts = append(opts, agentapi.WithMover(cfg.Mover))
+		}
+		if cfg.Generations != nil {
+			opts = append(opts, agentapi.WithGenerations(cfg.Generations))
 		}
 		s.agents = agentapi.NewHandler(cfg.Identity, cfg.Fleet, cfg.Logger, opts...)
 		s.agentTLS, s.addAgentHost = agentapi.TLSConfig(cfg.Identity, cfg.AgentHosts)
@@ -1143,6 +1155,11 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			controlBackupHandler = manager
 		}
 		handle(dockwellv1connect.NewControlBackupServiceHandler(controlBackupHandler, opts...))
+		var controlMoveHandler dockwellv1connect.ControlMoveServiceHandler = dockwellv1connect.UnimplementedControlMoveServiceHandler{}
+		if cfg.ControlMove != nil {
+			controlMoveHandler = cfg.ControlMove
+		}
+		handle(dockwellv1connect.NewControlMoveServiceHandler(controlMoveHandler, opts...))
 		dbs := databases.New(ch, cfg.Agents, *backupsOut, cfg.Store, cfg.Secrets, cfg.Logger)
 		dbs.ImportWith(func(ctx context.Context, ref resource.Ref, source resource.RestoreSource, summary string) (*dockwellv1.Change, error) {
 			return ch.Planned(ctx, func(who revision.By) (*revision.Plan, error) {

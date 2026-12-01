@@ -286,6 +286,38 @@ With OpenRC, run the same as root, with `rc-service dockwell stop` and `rc-servi
 
 The control plane comes back as it was when you copied it: the same install, the same sign-in, and the same servers, which reconnect to it at the address they joined with. What you changed after the copy is gone from the control plane, even where a server still runs it. Restoring onto a different server isn't supported yet, as the servers that joined reach the control plane at the old one's address.
 
+## Move the control server
+
+Start on one VPS, and give the panel and API a machine of their own later: the control plane moves there, and the old control server stays as one of its servers, with every app, volume, domain and database still placed on it. Nothing restarts. The panel and API are away for about a minute while it hands over; apps keep serving throughout ([ADR 0126](adr/0126-moving-the-control-server-to-another-machine.md)).
+
+1. On the control server, open **Settings → Control plane** and choose **Move control server**. Type the new machine's address as your servers will reach it, a domain or an IP address. The plan says what happens, how each server follows, and what to point at the new machine for the panel's domain. Start it with your passkey. Or, on the control server:
+
+   ```sh
+   sudo dockwell control move --address cp.example.com
+   ```
+
+2. Run the command it gives on the new machine, as root, within 30 minutes. On a new machine, the install script installs Dockwell and takes the control plane over in one go:
+
+   ```sh
+   curl -fsSL https://get.dockwell.dev | sudo sh -s -- --receive dwm1.…
+   ```
+
+   Where Dockwell is installed already, run `sudo dockwell control receive dwm1.…`. The new machine reaches the old control server, so it can be behind NAT. Dockwell takes none of its ports 80 and 443 unless the panel's domain is served there and they're free, or you later place an app with a domain on it.
+
+3. Servers follow. When the control plane keeps its domain, point that domain at the new machine. Otherwise each connected server is told the new address as the move finishes; one that was offline shows a command in the panel to run on it, `sudo dockwell agent repoint https://<new machine>:7443`.
+
+4. Once your servers are back, confirm the move on the new control server, under **Settings → Control plane**, with your passkey.
+
+Until you confirm it, you can take the control plane back on the old control server, as it was when it moved:
+
+```sh
+sudo dockwell control move undo
+```
+
+What changed on the new control server since isn't in it. The old control server keeps its sealed copy for 30 days; once the move is confirmed, only your recovery passphrase opens it, with `dockwell open-backup`. A move takes over into SQLite on the new machine. Moving the control plane onto a machine that is already one of its servers isn't supported yet.
+
+`sudo dockwell control move status` says where a move stands, on either machine.
+
 ## Uninstall
 
 ```sh
@@ -311,6 +343,7 @@ To delete your data too, run `rm -rf /var/lib/dockwell`. Do it after removing th
 | Option | Environment | What it does |
 | --- | --- | --- |
 | `--join <ticket>` | `DOCKWELL_JOIN` | Join a control plane with a ticket from `dockwell token create`, and run only the agent |
+| `--receive <ticket>` | `DOCKWELL_RECEIVE` | Take the control plane over on this machine with a ticket from **Move control server**, and keep the old control server as one of its servers ([how](#move-the-control-server)) |
 | `--version <version>` | `DOCKWELL_VERSION` | Install that release, such as `0.1.0`, instead of the latest |
 | `--downgrade` | `DOCKWELL_DOWNGRADE=1` | Install a release older than the one installed, or over a build whose version it can't read, which it otherwise refuses. On a control server an older control plane doesn't start on a database a newer one has moved on, and on a server that joined, an older agent can lack what the control plane relies on |
 | `--mirror <url>` | `DOCKWELL_MIRROR` | Download Dockwell from a [mirror](#install-through-a-mirror) of its GitHub releases, and check it without reaching Sigstore |

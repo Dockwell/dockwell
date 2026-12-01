@@ -410,6 +410,8 @@ var stepUpActions = map[dockwellv1.StepUpAction]auth.StepUpAction{
 	dockwellv1.StepUpAction_STEP_UP_ACTION_CONTROL_BACKUP_DESTINATION:            auth.StepUpControlBackupDestination,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_CONTROL_BACKUP_SHOW_PASSPHRASE:        auth.StepUpControlBackupShow,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_CONTROL_BACKUP_SET_PASSPHRASE:         auth.StepUpControlBackupSet,
+	dockwellv1.StepUpAction_STEP_UP_ACTION_START_CONTROL_MOVE:                    auth.StepUpStartControlMove,
+	dockwellv1.StepUpAction_STEP_UP_ACTION_CONFIRM_CONTROL_MOVE:                  auth.StepUpConfirmControlMove,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_REVEAL_SECRET:                         auth.StepUpRevealSecret,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_ADD_PASSKEY:                           auth.StepUpAddPasskey,
 	dockwellv1.StepUpAction_STEP_UP_ACTION_REMOVE_PASSKEY:                        auth.StepUpRemovePasskey,

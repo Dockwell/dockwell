@@ -27,6 +27,7 @@ import { useControlPlaneNow, useFleet } from "../servers/useFleet";
 import { Page } from "../shell/Page";
 import { shortVersion } from "../shell/version";
 import { CopyCommand } from "../system/CopyCommand";
+import { MovePanel } from "./ControlMove";
 import "./Settings.css";
 import { ReadFailed } from "../shell/ReadFailed";
 
@@ -99,6 +100,7 @@ export function ControlPlanePage() {
             <UpdatesPanel cp={cp} />
             <AgentsPanel cp={cp} servers={servers} />
             <AddressesPanel cp={cp} />
+            <MovePanel panelDomain={cp?.panel?.domain ?? ""} />
           </div>
         </>
       )}

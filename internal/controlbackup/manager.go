@@ -104,8 +104,14 @@ func (m *Manager) deriveRecovery(phrase string, at time.Time) (string, []byte, e
 }
 
 func (m *Manager) openRecovery(s store.ControlBackup) (Recovery, error) {
+	return OpenRecovery(m.cfg.Key, m.cfg.Install, s)
+}
+
+// OpenRecovery opens the recovery passphrase the store keeps sealed under the
+// install's key.
+func OpenRecovery(key *seal.Key, install string, s store.ControlBackup) (Recovery, error) {
 	var r Recovery
-	raw, err := m.cfg.Key.Open(m.recoveryPurpose(), s.Recovery)
+	raw, err := key.Open("control backup recovery/"+install, s.Recovery)
 	if err != nil {
 		return r, err
 	}

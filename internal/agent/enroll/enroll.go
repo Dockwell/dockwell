@@ -71,8 +71,27 @@ type Identity struct {
 	dir     string
 	renewed chan struct{} // closed when the certificate is next replaced
 
-	logsOnce sync.Once
-	logsRPC  *connect.Client[agentv1.SendLogsRequest, agentv1.SendLogsResponse]
+	// logsRPC is the SendLogs client, made for logsURL, and made again when the
+	// control plane's address changes, as after a move (ADR 0126).
+	logsMu  sync.Mutex
+	logsURL string
+	logsRPC *connect.Client[agentv1.SendLogsRequest, agentv1.SendLogsResponse]
+}
+
+// URL is where the control plane is: ControlURL, read under the identity's
+// lock, as a move can change it while the agent runs.
+func (i *Identity) URL() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.ControlURL
+}
+
+// SetControlURL changes where the control plane is, as a move does (ADR 0126).
+// Connections made after it go there. Call Save to keep it.
+func (i *Identity) SetControlURL(u string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.ControlURL = u
 }
 
 // New makes an identity from its parts, for the control server's own agent,
@@ -250,7 +269,7 @@ func rpcError(controlURL, doing string, err error) error {
 // The config goes last, so a crash midway leaves no half-joined identity.
 func (i *Identity) Save(dir string) error {
 	i.mu.Lock()
-	key, cert, next := i.key, i.cert, i.next
+	key, cert, next, controlURL := i.key, i.cert, i.next, i.ControlURL
 	i.dir = dir
 	i.mu.Unlock()
 
@@ -261,7 +280,7 @@ func (i *Identity) Save(dir string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := json.MarshalIndent(config{ServerID: i.ServerID, ServerName: i.ServerName, ControlURL: i.ControlURL, JoinedAt: i.JoinedAt}, "", "  ")
+	cfg, err := json.MarshalIndent(config{ServerID: i.ServerID, ServerName: i.ServerName, ControlURL: controlURL, JoinedAt: i.JoinedAt}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -382,7 +401,7 @@ func (i *Identity) Renew(ctx context.Context) error {
 	defer release()
 	res, err := service.RenewCertificate(ctx, connect.NewRequest(&agentv1.RenewCertificateRequest{Csr: csr}))
 	if err != nil {
-		return rpcError(i.ControlURL, "renewing the certificate", err)
+		return rpcError(i.URL(), "renewing the certificate", err)
 	}
 	cert, err := checkIssued(res.Msg.GetCertificate(), next, i.CA)
 	if err != nil {
@@ -395,7 +414,11 @@ func (i *Identity) Renew(ctx context.Context) error {
 // ClientTLS is the TLS configuration for talking to the control plane:
 // this server's current certificate, and only the install's CA trusted.
 func (i *Identity) ClientTLS() (*tls.Config, error) {
-	u, err := url.Parse(i.ControlURL)
+	return i.clientTLS(i.URL())
+}
+
+func (i *Identity) clientTLS(controlURL string) (*tls.Config, error) {
+	u, err := url.Parse(controlURL)
 	if err != nil {
 		return nil, err
 	}
@@ -419,34 +442,45 @@ func (i *Identity) ClientTLS() (*tls.Config, error) {
 // handshake, so a renewed certificate only reaches the control plane on
 // connections made after it.
 func (i *Identity) Client() (client agentv1connect.AgentServiceClient, release func(), err error) {
-	cfg, err := i.ClientTLS()
+	controlURL := i.URL()
+	cfg, err := i.clientTLS(controlURL)
 	if err != nil {
 		return nil, nil, err
 	}
 	hc := httpClient(cfg)
-	return agentv1connect.NewAgentServiceClient(hc, i.ControlURL, connect.WithGRPC()), hc.CloseIdleConnections, nil
+	return agentv1connect.NewAgentServiceClient(hc, controlURL, connect.WithGRPC()), hc.CloseIdleConnections, nil
 }
 
 // LogUpload prepares a dedicated transport. Opening the stream uses the
 // SendLogs client shared by all readers, so its encoder pool can reuse
 // buffers between sends even when each reader sends infrequently.
 func (i *Identity) LogUpload(ctx context.Context) (open func() *connect.ClientStreamForClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse], release func(), err error) {
-	cfg, err := i.ClientTLS()
+	controlURL := i.URL()
+	cfg, err := i.clientTLS(controlURL)
 	if err != nil {
 		return nil, nil, err
 	}
 	hc := httpClient(cfg)
 	ctx = context.WithValue(ctx, logHTTPClientKey{}, hc)
 	return sync.OnceValue(func() *connect.ClientStreamForClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse] {
-		i.logsOnce.Do(func() {
-			method := agentv1.File_dockwell_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SendLogs")
-			i.logsRPC = connect.NewClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse](
-				logHTTPClient{}, strings.TrimRight(i.ControlURL, "/")+agentv1connect.AgentServiceSendLogsProcedure,
-				connect.WithGRPC(), connect.WithSchema(method),
-			)
-		})
-		return i.logsRPC.CallClientStream(ctx)
+		return i.logsClient(controlURL).CallClientStream(ctx)
 	}), hc.CloseIdleConnections, nil
+}
+
+// logsClient is the SendLogs client for controlURL, shared by every reader while
+// the address stays the same.
+func (i *Identity) logsClient(controlURL string) *connect.Client[agentv1.SendLogsRequest, agentv1.SendLogsResponse] {
+	i.logsMu.Lock()
+	defer i.logsMu.Unlock()
+	if i.logsRPC == nil || i.logsURL != controlURL {
+		method := agentv1.File_dockwell_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SendLogs")
+		i.logsRPC = connect.NewClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse](
+			logHTTPClient{}, strings.TrimRight(controlURL, "/")+agentv1connect.AgentServiceSendLogsProcedure,
+			connect.WithGRPC(), connect.WithSchema(method),
+		)
+		i.logsURL = controlURL
+	}
+	return i.logsRPC
 }
 
 type logHTTPClientKey struct{}
@@ -465,12 +499,13 @@ func (logHTTPClient) Do(req *http.Request) (*http.Response, error) {
 // windows leave room for older 128 KiB parts and their headers. Parts arrive
 // without gzip, in one buffer each upload stream keeps (Transfers).
 func (i *Identity) TransferClient(artifact bool) (client *Transfers, release func(), err error) {
-	cfg, err := i.ClientTLS()
+	controlURL := i.URL()
+	cfg, err := i.clientTLS(controlURL)
 	if err != nil {
 		return nil, nil, err
 	}
 	hc := transferHTTPClient(cfg, artifact)
-	return newTransfers(hc, i.ControlURL), hc.CloseIdleConnections, nil
+	return newTransfers(hc, controlURL), hc.CloseIdleConnections, nil
 }
 
 // transferHTTPClient is httpClient with a transfer's windows. They're set on
@@ -503,7 +538,8 @@ const (
 // reads slowly waits there, so 16 forwards hold 1 MiB at most, where a
 // transfer's window took an agent past its 40 MB (ADR 0061).
 func (i *Identity) ForwardClient() (client agentv1connect.AgentServiceClient, release func(), err error) {
-	cfg, err := i.ClientTLS()
+	controlURL := i.URL()
+	cfg, err := i.clientTLS(controlURL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -512,7 +548,7 @@ func (i *Identity) ForwardClient() (client agentv1connect.AgentServiceClient, re
 		MaxReceiveBufferPerStream:     ForwardWindow,
 		MaxReceiveBufferPerConnection: ForwardWindow * ForwardsPerConn,
 	}
-	return agentv1connect.NewAgentServiceClient(hc, i.ControlURL, connect.WithGRPC()), hc.CloseIdleConnections, nil
+	return agentv1connect.NewAgentServiceClient(hc, controlURL, connect.WithGRPC()), hc.CloseIdleConnections, nil
 }
 
 const (

@@ -283,7 +283,7 @@ func (x FileRefusal_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileRefusal_Kind.Descriptor instead.
 func (FileRefusal_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{125, 0}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{135, 0}
 }
 
 // WindowOrder chooses which end of the time window supplies the lines.
@@ -333,7 +333,7 @@ func (x LogsCall_WindowOrder) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LogsCall_WindowOrder.Descriptor instead.
 func (LogsCall_WindowOrder) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{164, 0}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{174, 0}
 }
 
 // Operation selects a fixed PostgreSQL or Docker action.
@@ -416,7 +416,7 @@ func (x PostgresReplicaCall_Operation) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PostgresReplicaCall_Operation.Descriptor instead.
 func (PostgresReplicaCall_Operation) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{276, 0}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{286, 0}
 }
 
 // Operation chooses the side and phase of a peer volume transfer.
@@ -481,7 +481,7 @@ func (x FleetVolumeCall_Operation) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FleetVolumeCall_Operation.Descriptor instead.
 func (FleetVolumeCall_Operation) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{283, 0}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{293, 0}
 }
 
 // ConnectRequest is one message from the agent.
@@ -2265,6 +2265,12 @@ type Hello struct {
 	ReadsLogWindows bool `protobuf:"varint,523,opt,name=reads_log_windows,json=readsLogWindows,proto3" json:"reads_log_windows,omitempty"`
 	// This agent can keep sealed control plane backups (ADR 0073).
 	KeepsControlBackups bool `protobuf:"varint,190,opt,name=keeps_control_backups,json=keepsControlBackups,proto3" json:"keeps_control_backups,omitempty"`
+	// The highest generation of a control plane this agent has seen, with that
+	// control plane's MAC over it, which it follows no control plane below (ADR
+	// 0126). A control plane that finds a valid one above its own stops leading.
+	SeenGeneration *Generation `protobuf:"bytes,620,opt,name=seen_generation,json=seenGeneration,proto3" json:"seen_generation,omitempty"`
+	// This agent follows a ControlMoved to the new control server's address.
+	FollowsControlMoves bool `protobuf:"varint,621,opt,name=follows_control_moves,json=followsControlMoves,proto3" json:"follows_control_moves,omitempty"`
 	HostToolbox         bool `protobuf:"varint,510,opt,name=host_toolbox,json=hostToolbox,proto3" json:"host_toolbox,omitempty"`
 	// A guarded host edit could not yet be restored on startup.
 	HostToolboxRecoveryError string `protobuf:"bytes,513,opt,name=host_toolbox_recovery_error,json=hostToolboxRecoveryError,proto3" json:"host_toolbox_recovery_error,omitempty"`
@@ -2610,6 +2616,20 @@ func (x *Hello) GetReadsLogWindows() bool {
 func (x *Hello) GetKeepsControlBackups() bool {
 	if x != nil {
 		return x.KeepsControlBackups
+	}
+	return false
+}
+
+func (x *Hello) GetSeenGeneration() *Generation {
+	if x != nil {
+		return x.SeenGeneration
+	}
+	return nil
+}
+
+func (x *Hello) GetFollowsControlMoves() bool {
+	if x != nil {
+		return x.FollowsControlMoves
 	}
 	return false
 }
@@ -3228,6 +3248,7 @@ type ConnectResponse struct {
 	//	*ConnectResponse_Pace
 	//	*ConnectResponse_Heard
 	//	*ConnectResponse_MeshDesired
+	//	*ConnectResponse_ControlMoved
 	Message       isConnectResponse_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3342,6 +3363,15 @@ func (x *ConnectResponse) GetMeshDesired() *MeshDesired {
 	return nil
 }
 
+func (x *ConnectResponse) GetControlMoved() *ControlMoved {
+	if x != nil {
+		if x, ok := x.Message.(*ConnectResponse_ControlMoved); ok {
+			return x.ControlMoved
+		}
+	}
+	return nil
+}
+
 type isConnectResponse_Message interface {
 	isConnectResponse_Message()
 }
@@ -3391,6 +3421,13 @@ type ConnectResponse_MeshDesired struct {
 	MeshDesired *MeshDesired `protobuf:"bytes,530,opt,name=mesh_desired,json=meshDesired,proto3,oneof"`
 }
 
+type ConnectResponse_ControlMoved struct {
+	// The control plane moved to another machine (ADR 0126): the agent keeps
+	// the generation, connects to the new address from now on, and ends this
+	// stream. The move takes 620 to 629 in agent messages.
+	ControlMoved *ControlMoved `protobuf:"bytes,620,opt,name=control_moved,json=controlMoved,proto3,oneof"`
+}
+
 func (*ConnectResponse_Welcome) isConnectResponse_Message() {}
 
 func (*ConnectResponse_Call) isConnectResponse_Message() {}
@@ -3406,6 +3443,8 @@ func (*ConnectResponse_Pace) isConnectResponse_Message() {}
 func (*ConnectResponse_Heard) isConnectResponse_Message() {}
 
 func (*ConnectResponse_MeshDesired) isConnectResponse_Message() {}
+
+func (*ConnectResponse_ControlMoved) isConnectResponse_Message() {}
 
 // Pace says how often the agent sends stats: often while someone watches, and
 // only as often as its stream needs to stay open while nobody does. See
@@ -3625,6 +3664,11 @@ type Welcome struct {
 	// How often the agent should send stats, until a Pace says otherwise. An
 	// agent that doesn't follow a pace hears the pace for watching.
 	StatsInterval *durationpb.Duration `protobuf:"bytes,2,opt,name=stats_interval,json=statsInterval,proto3" json:"stats_interval,omitempty"`
+	// The generation the control plane leads under (ADR 0073, ADR 0126): a
+	// number and a random ID, which a move or a restore moves on. An agent
+	// keeps the highest it has seen and follows no control plane below it. The
+	// move takes 620 to 629 in agent messages.
+	Generation    *Generation `protobuf:"bytes,620,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3673,6 +3717,642 @@ func (x *Welcome) GetStatsInterval() *durationpb.Duration {
 	return nil
 }
 
+func (x *Welcome) GetGeneration() *Generation {
+	if x != nil {
+		return x.Generation
+	}
+	return nil
+}
+
+// Generation is a control plane's generation, with the MAC the control plane
+// makes over it under a key from the install's key, so an agent can report it
+// back and no one without that key can claim one.
+type Generation struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Number        int64                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Mac           []byte                 `protobuf:"bytes,3,opt,name=mac,proto3" json:"mac,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Generation) Reset() {
+	*x = Generation{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Generation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Generation) ProtoMessage() {}
+
+func (x *Generation) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Generation.ProtoReflect.Descriptor instead.
+func (*Generation) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *Generation) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *Generation) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Generation) GetMac() []byte {
+	if x != nil {
+		return x.Mac
+	}
+	return nil
+}
+
+// ControlMoved says where the control plane went (ADR 0126).
+type ControlMoved struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new control server's agent endpoint, such as
+	// "https://203.0.113.9:7443".
+	ControlUrl string `protobuf:"bytes,1,opt,name=control_url,json=controlUrl,proto3" json:"control_url,omitempty"`
+	// The generation the new control plane leads under.
+	Generation    *Generation `protobuf:"bytes,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ControlMoved) Reset() {
+	*x = ControlMoved{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ControlMoved) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ControlMoved) ProtoMessage() {}
+
+func (x *ControlMoved) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ControlMoved.ProtoReflect.Descriptor instead.
+func (*ControlMoved) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ControlMoved) GetControlUrl() string {
+	if x != nil {
+		return x.ControlUrl
+	}
+	return ""
+}
+
+func (x *ControlMoved) GetGeneration() *Generation {
+	if x != nil {
+		return x.Generation
+	}
+	return nil
+}
+
+// ControlMoveTicket is what `dockwell control receive` takes, encoded as
+// "dwm1." followed by the message in unpadded base64url (ADR 0126).
+type ControlMoveTicket struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Where the old control plane's agent listener answers, in the order to try.
+	ControlUrls []string `protobuf:"bytes,1,rep,name=control_urls,json=controlUrls,proto3" json:"control_urls,omitempty"`
+	// The install CA's public key, "sha256:<hex>", which the old control plane
+	// must prove it holds.
+	CaPin string `protobuf:"bytes,2,opt,name=ca_pin,json=caPin,proto3" json:"ca_pin,omitempty"`
+	// The move.
+	MoveId string `protobuf:"bytes,3,opt,name=move_id,json=moveId,proto3" json:"move_id,omitempty"`
+	// The move's secret. Only its hash is stored.
+	Secret []byte `protobuf:"bytes,4,opt,name=secret,proto3" json:"secret,omitempty"`
+	// When the ticket stops working, in Unix seconds.
+	Expires int64 `protobuf:"varint,5,opt,name=expires,proto3" json:"expires,omitempty"`
+	// The new machine's agent endpoint as the servers will reach it.
+	Address string `protobuf:"bytes,6,opt,name=address,proto3" json:"address,omitempty"`
+	// The install, so the new machine says which one it takes over.
+	InstallId     string `protobuf:"bytes,7,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ControlMoveTicket) Reset() {
+	*x = ControlMoveTicket{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ControlMoveTicket) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ControlMoveTicket) ProtoMessage() {}
+
+func (x *ControlMoveTicket) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ControlMoveTicket.ProtoReflect.Descriptor instead.
+func (*ControlMoveTicket) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ControlMoveTicket) GetControlUrls() []string {
+	if x != nil {
+		return x.ControlUrls
+	}
+	return nil
+}
+
+func (x *ControlMoveTicket) GetCaPin() string {
+	if x != nil {
+		return x.CaPin
+	}
+	return ""
+}
+
+func (x *ControlMoveTicket) GetMoveId() string {
+	if x != nil {
+		return x.MoveId
+	}
+	return ""
+}
+
+func (x *ControlMoveTicket) GetSecret() []byte {
+	if x != nil {
+		return x.Secret
+	}
+	return nil
+}
+
+func (x *ControlMoveTicket) GetExpires() int64 {
+	if x != nil {
+		return x.Expires
+	}
+	return 0
+}
+
+func (x *ControlMoveTicket) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *ControlMoveTicket) GetInstallId() string {
+	if x != nil {
+		return x.InstallId
+	}
+	return ""
+}
+
+// ReceiveControlRequest asks for the control plane, with a move's ticket.
+type ReceiveControlRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	MoveId string                 `protobuf:"bytes,1,opt,name=move_id,json=moveId,proto3" json:"move_id,omitempty"`
+	Secret []byte                 `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	// An X25519 public key the new machine made for this move alone, which the
+	// bundle's key is sealed to with HPKE.
+	ReceiverKey []byte `protobuf:"bytes,3,opt,name=receiver_key,json=receiverKey,proto3" json:"receiver_key,omitempty"`
+	// The newest store schema the new machine's build can open. A store newer
+	// than that is refused before the old control plane stops taking writes.
+	Schema int32 `protobuf:"varint,4,opt,name=schema,proto3" json:"schema,omitempty"`
+	// The new machine's hostname, for the record.
+	Hostname      string        `protobuf:"bytes,5,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	Build         *v1.BuildInfo `protobuf:"bytes,6,opt,name=build,proto3" json:"build,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReceiveControlRequest) Reset() {
+	*x = ReceiveControlRequest{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReceiveControlRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReceiveControlRequest) ProtoMessage() {}
+
+func (x *ReceiveControlRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReceiveControlRequest.ProtoReflect.Descriptor instead.
+func (*ReceiveControlRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ReceiveControlRequest) GetMoveId() string {
+	if x != nil {
+		return x.MoveId
+	}
+	return ""
+}
+
+func (x *ReceiveControlRequest) GetSecret() []byte {
+	if x != nil {
+		return x.Secret
+	}
+	return nil
+}
+
+func (x *ReceiveControlRequest) GetReceiverKey() []byte {
+	if x != nil {
+		return x.ReceiverKey
+	}
+	return nil
+}
+
+func (x *ReceiveControlRequest) GetSchema() int32 {
+	if x != nil {
+		return x.Schema
+	}
+	return 0
+}
+
+func (x *ReceiveControlRequest) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *ReceiveControlRequest) GetBuild() *v1.BuildInfo {
+	if x != nil {
+		return x.Build
+	}
+	return nil
+}
+
+// ReceiveControlResponse is one message of the handover: a header, then the
+// bundle in parts, then its digest.
+type ReceiveControlResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*ReceiveControlResponse_Header
+	//	*ReceiveControlResponse_Part
+	//	*ReceiveControlResponse_Digest
+	//	*ReceiveControlResponse_Waiting
+	Message       isReceiveControlResponse_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReceiveControlResponse) Reset() {
+	*x = ReceiveControlResponse{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReceiveControlResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReceiveControlResponse) ProtoMessage() {}
+
+func (x *ReceiveControlResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReceiveControlResponse.ProtoReflect.Descriptor instead.
+func (*ReceiveControlResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *ReceiveControlResponse) GetMessage() isReceiveControlResponse_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *ReceiveControlResponse) GetHeader() *ControlMoveHeader {
+	if x != nil {
+		if x, ok := x.Message.(*ReceiveControlResponse_Header); ok {
+			return x.Header
+		}
+	}
+	return nil
+}
+
+func (x *ReceiveControlResponse) GetPart() []byte {
+	if x != nil {
+		if x, ok := x.Message.(*ReceiveControlResponse_Part); ok {
+			return x.Part
+		}
+	}
+	return nil
+}
+
+func (x *ReceiveControlResponse) GetDigest() []byte {
+	if x != nil {
+		if x, ok := x.Message.(*ReceiveControlResponse_Digest); ok {
+			return x.Digest
+		}
+	}
+	return nil
+}
+
+func (x *ReceiveControlResponse) GetWaiting() string {
+	if x != nil {
+		if x, ok := x.Message.(*ReceiveControlResponse_Waiting); ok {
+			return x.Waiting
+		}
+	}
+	return ""
+}
+
+type isReceiveControlResponse_Message interface {
+	isReceiveControlResponse_Message()
+}
+
+type ReceiveControlResponse_Header struct {
+	Header *ControlMoveHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
+}
+
+type ReceiveControlResponse_Part struct {
+	// Part of the sealed bundle, at most 1 MiB.
+	Part []byte `protobuf:"bytes,2,opt,name=part,proto3,oneof"`
+}
+
+type ReceiveControlResponse_Digest struct {
+	// The SHA-256 of the whole bundle as sent.
+	Digest []byte `protobuf:"bytes,3,opt,name=digest,proto3,oneof"`
+}
+
+type ReceiveControlResponse_Waiting struct {
+	// The handover waits, as for a change that's applying, and says why.
+	Waiting string `protobuf:"bytes,4,opt,name=waiting,proto3,oneof"`
+}
+
+func (*ReceiveControlResponse_Header) isReceiveControlResponse_Message() {}
+
+func (*ReceiveControlResponse_Part) isReceiveControlResponse_Message() {}
+
+func (*ReceiveControlResponse_Digest) isReceiveControlResponse_Message() {}
+
+func (*ReceiveControlResponse_Waiting) isReceiveControlResponse_Message() {}
+
+// ControlMoveHeader is what comes before a move's bundle.
+type ControlMoveHeader struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The bundle's size in bytes.
+	Size int64 `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`
+	// The generation the new control plane is to lead under.
+	Generation *Generation `protobuf:"bytes,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	// The bundle's key, sealed to the receiver's key with HPKE after it was
+	// sealed under a key from the ticket's secret.
+	SealedKey []byte `protobuf:"bytes,3,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	// The store schema of the bundle.
+	Schema int32 `protobuf:"varint,4,opt,name=schema,proto3" json:"schema,omitempty"`
+	// The old control server, which stays as a server of the new control plane.
+	FromServer    string `protobuf:"bytes,5,opt,name=from_server,json=fromServer,proto3" json:"from_server,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ControlMoveHeader) Reset() {
+	*x = ControlMoveHeader{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ControlMoveHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ControlMoveHeader) ProtoMessage() {}
+
+func (x *ControlMoveHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ControlMoveHeader.ProtoReflect.Descriptor instead.
+func (*ControlMoveHeader) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *ControlMoveHeader) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ControlMoveHeader) GetGeneration() *Generation {
+	if x != nil {
+		return x.Generation
+	}
+	return nil
+}
+
+func (x *ControlMoveHeader) GetSealedKey() []byte {
+	if x != nil {
+		return x.SealedKey
+	}
+	return nil
+}
+
+func (x *ControlMoveHeader) GetSchema() int32 {
+	if x != nil {
+		return x.Schema
+	}
+	return 0
+}
+
+func (x *ControlMoveHeader) GetFromServer() string {
+	if x != nil {
+		return x.FromServer
+	}
+	return ""
+}
+
+// FinishControlMoveRequest commits a move.
+type FinishControlMoveRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	MoveId string                 `protobuf:"bytes,1,opt,name=move_id,json=moveId,proto3" json:"move_id,omitempty"`
+	Secret []byte                 `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	// The SHA-256 of the bundle as the new machine received it.
+	Digest        []byte `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishControlMoveRequest) Reset() {
+	*x = FinishControlMoveRequest{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishControlMoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishControlMoveRequest) ProtoMessage() {}
+
+func (x *FinishControlMoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishControlMoveRequest.ProtoReflect.Descriptor instead.
+func (*FinishControlMoveRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *FinishControlMoveRequest) GetMoveId() string {
+	if x != nil {
+		return x.MoveId
+	}
+	return ""
+}
+
+func (x *FinishControlMoveRequest) GetSecret() []byte {
+	if x != nil {
+		return x.Secret
+	}
+	return nil
+}
+
+func (x *FinishControlMoveRequest) GetDigest() []byte {
+	if x != nil {
+		return x.Digest
+	}
+	return nil
+}
+
+// FinishControlMoveResponse confirms a move committed.
+type FinishControlMoveResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Generation *Generation            `protobuf:"bytes,1,opt,name=generation,proto3" json:"generation,omitempty"`
+	// How many connected servers were told where the control plane went.
+	Told          int32 `protobuf:"varint,2,opt,name=told,proto3" json:"told,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishControlMoveResponse) Reset() {
+	*x = FinishControlMoveResponse{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishControlMoveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishControlMoveResponse) ProtoMessage() {}
+
+func (x *FinishControlMoveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishControlMoveResponse.ProtoReflect.Descriptor instead.
+func (*FinishControlMoveResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *FinishControlMoveResponse) GetGeneration() *Generation {
+	if x != nil {
+		return x.Generation
+	}
+	return nil
+}
+
+func (x *FinishControlMoveResponse) GetTold() int32 {
+	if x != nil {
+		return x.Told
+	}
+	return 0
+}
+
 // JoinTicket is what `dockwell join` takes, encoded as "dwj1." followed by
 // the message in unpadded base64url. It carries everything a new server
 // needs to find and trust the control plane, so adding a server is one paste.
@@ -3697,7 +4377,7 @@ type JoinTicket struct {
 
 func (x *JoinTicket) Reset() {
 	*x = JoinTicket{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[28]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3709,7 +4389,7 @@ func (x *JoinTicket) String() string {
 func (*JoinTicket) ProtoMessage() {}
 
 func (x *JoinTicket) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[28]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3722,7 +4402,7 @@ func (x *JoinTicket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinTicket.ProtoReflect.Descriptor instead.
 func (*JoinTicket) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *JoinTicket) GetControlUrl() string {
@@ -3781,7 +4461,7 @@ type JoinRequest struct {
 
 func (x *JoinRequest) Reset() {
 	*x = JoinRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[29]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3793,7 +4473,7 @@ func (x *JoinRequest) String() string {
 func (*JoinRequest) ProtoMessage() {}
 
 func (x *JoinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[29]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3806,7 +4486,7 @@ func (x *JoinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinRequest.ProtoReflect.Descriptor instead.
 func (*JoinRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *JoinRequest) GetTokenId() string {
@@ -3863,7 +4543,7 @@ type JoinResponse struct {
 
 func (x *JoinResponse) Reset() {
 	*x = JoinResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[30]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3875,7 +4555,7 @@ func (x *JoinResponse) String() string {
 func (*JoinResponse) ProtoMessage() {}
 
 func (x *JoinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[30]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3888,7 +4568,7 @@ func (x *JoinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinResponse.ProtoReflect.Descriptor instead.
 func (*JoinResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{30}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *JoinResponse) GetServerId() string {
@@ -3931,7 +4611,7 @@ type RenewCertificateRequest struct {
 
 func (x *RenewCertificateRequest) Reset() {
 	*x = RenewCertificateRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[31]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3943,7 +4623,7 @@ func (x *RenewCertificateRequest) String() string {
 func (*RenewCertificateRequest) ProtoMessage() {}
 
 func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[31]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3956,7 +4636,7 @@ func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateRequest.ProtoReflect.Descriptor instead.
 func (*RenewCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{31}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *RenewCertificateRequest) GetCsr() []byte {
@@ -3977,7 +4657,7 @@ type RenewCertificateResponse struct {
 
 func (x *RenewCertificateResponse) Reset() {
 	*x = RenewCertificateResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[32]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3989,7 +4669,7 @@ func (x *RenewCertificateResponse) String() string {
 func (*RenewCertificateResponse) ProtoMessage() {}
 
 func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[32]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4002,7 +4682,7 @@ func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateResponse.ProtoReflect.Descriptor instead.
 func (*RenewCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{32}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RenewCertificateResponse) GetCertificate() []byte {
@@ -4130,6 +4810,7 @@ type Call struct {
 	//	*Call_PutFleet
 	//	*Call_ConfigureCloudEntry
 	//	*Call_FleetStatus
+	//	*Call_EndControlWayBack
 	Call          isCall_Call `protobuf_oneof:"call"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4137,7 +4818,7 @@ type Call struct {
 
 func (x *Call) Reset() {
 	*x = Call{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[33]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4149,7 +4830,7 @@ func (x *Call) String() string {
 func (*Call) ProtoMessage() {}
 
 func (x *Call) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[33]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4162,7 +4843,7 @@ func (x *Call) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Call.ProtoReflect.Descriptor instead.
 func (*Call) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{33}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *Call) GetId() uint64 {
@@ -5113,6 +5794,15 @@ func (x *Call) GetFleetStatus() *FleetStatusCall {
 	return nil
 }
 
+func (x *Call) GetEndControlWayBack() *EndControlWayBackCall {
+	if x != nil {
+		if x, ok := x.Call.(*Call_EndControlWayBack); ok {
+			return x.EndControlWayBack
+		}
+	}
+	return nil
+}
+
 type isCall_Call interface {
 	isCall_Call()
 }
@@ -5619,6 +6309,12 @@ type Call_FleetStatus struct {
 	FleetStatus *FleetStatusCall `protobuf:"bytes,561,opt,name=fleet_status,json=fleetStatus,proto3,oneof"`
 }
 
+type Call_EndControlWayBack struct {
+	// A move was confirmed: the old control server drops the key it kept to undo
+	// it, so its sealed copy opens only with the recovery passphrase (ADR 0126).
+	EndControlWayBack *EndControlWayBackCall `protobuf:"bytes,622,opt,name=end_control_way_back,json=endControlWayBack,proto3,oneof"`
+}
+
 func (*Call_Plan) isCall_Call() {}
 
 func (*Call_Apply) isCall_Call() {}
@@ -5825,6 +6521,98 @@ func (*Call_ConfigureCloudEntry) isCall_Call() {}
 
 func (*Call_FleetStatus) isCall_Call() {}
 
+func (*Call_EndControlWayBack) isCall_Call() {}
+
+// EndControlWayBackCall ends the way back from a move on the old control server.
+type EndControlWayBackCall struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MoveId        string                 `protobuf:"bytes,1,opt,name=move_id,json=moveId,proto3" json:"move_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndControlWayBackCall) Reset() {
+	*x = EndControlWayBackCall{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndControlWayBackCall) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndControlWayBackCall) ProtoMessage() {}
+
+func (x *EndControlWayBackCall) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndControlWayBackCall.ProtoReflect.Descriptor instead.
+func (*EndControlWayBackCall) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *EndControlWayBackCall) GetMoveId() string {
+	if x != nil {
+		return x.MoveId
+	}
+	return ""
+}
+
+// EndControlWayBackResult says whether a key was there to drop.
+type EndControlWayBackResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Dropped       bool                   `protobuf:"varint,1,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndControlWayBackResult) Reset() {
+	*x = EndControlWayBackResult{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndControlWayBackResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndControlWayBackResult) ProtoMessage() {}
+
+func (x *EndControlWayBackResult) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndControlWayBackResult.ProtoReflect.Descriptor instead.
+func (*EndControlWayBackResult) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *EndControlWayBackResult) GetDropped() bool {
+	if x != nil {
+		return x.Dropped
+	}
+	return false
+}
+
 // ReadTunnelsCall asks which Cloudflare tunnels cloudflared runs on the server now,
 // each with the connector ID of its run, which changes as cloudflared restarts.
 type ReadTunnelsCall struct {
@@ -5835,7 +6623,7 @@ type ReadTunnelsCall struct {
 
 func (x *ReadTunnelsCall) Reset() {
 	*x = ReadTunnelsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[34]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5847,7 +6635,7 @@ func (x *ReadTunnelsCall) String() string {
 func (*ReadTunnelsCall) ProtoMessage() {}
 
 func (x *ReadTunnelsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[34]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5860,7 +6648,7 @@ func (x *ReadTunnelsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadTunnelsCall.ProtoReflect.Descriptor instead.
 func (*ReadTunnelsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{34}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{44}
 }
 
 // ReadTunnelsResult is what the agent found: each tunnel's ID, the ID of the run of
@@ -5875,7 +6663,7 @@ type ReadTunnelsResult struct {
 
 func (x *ReadTunnelsResult) Reset() {
 	*x = ReadTunnelsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[35]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5887,7 +6675,7 @@ func (x *ReadTunnelsResult) String() string {
 func (*ReadTunnelsResult) ProtoMessage() {}
 
 func (x *ReadTunnelsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[35]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5900,7 +6688,7 @@ func (x *ReadTunnelsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadTunnelsResult.ProtoReflect.Descriptor instead.
 func (*ReadTunnelsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{35}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ReadTunnelsResult) GetTunnels() []*v1.CloudflaredTunnel {
@@ -5936,7 +6724,7 @@ type MakeAppOwnerCall struct {
 
 func (x *MakeAppOwnerCall) Reset() {
 	*x = MakeAppOwnerCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[36]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5948,7 +6736,7 @@ func (x *MakeAppOwnerCall) String() string {
 func (*MakeAppOwnerCall) ProtoMessage() {}
 
 func (x *MakeAppOwnerCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[36]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5961,7 +6749,7 @@ func (x *MakeAppOwnerCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MakeAppOwnerCall.ProtoReflect.Descriptor instead.
 func (*MakeAppOwnerCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{36}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *MakeAppOwnerCall) GetEnvironment() string {
@@ -6019,7 +6807,7 @@ type MakeAppOwnerResult struct {
 
 func (x *MakeAppOwnerResult) Reset() {
 	*x = MakeAppOwnerResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[37]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6031,7 +6819,7 @@ func (x *MakeAppOwnerResult) String() string {
 func (*MakeAppOwnerResult) ProtoMessage() {}
 
 func (x *MakeAppOwnerResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[37]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6044,7 +6832,7 @@ func (x *MakeAppOwnerResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MakeAppOwnerResult.ProtoReflect.Descriptor instead.
 func (*MakeAppOwnerResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{37}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *MakeAppOwnerResult) GetMade() bool {
@@ -6091,7 +6879,7 @@ type ReadAppOwnerCall struct {
 
 func (x *ReadAppOwnerCall) Reset() {
 	*x = ReadAppOwnerCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[38]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6103,7 +6891,7 @@ func (x *ReadAppOwnerCall) String() string {
 func (*ReadAppOwnerCall) ProtoMessage() {}
 
 func (x *ReadAppOwnerCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[38]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6116,7 +6904,7 @@ func (x *ReadAppOwnerCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadAppOwnerCall.ProtoReflect.Descriptor instead.
 func (*ReadAppOwnerCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{38}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ReadAppOwnerCall) GetEnvironment() string {
@@ -6166,7 +6954,7 @@ type ReadAppOwnerResult struct {
 
 func (x *ReadAppOwnerResult) Reset() {
 	*x = ReadAppOwnerResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[39]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6178,7 +6966,7 @@ func (x *ReadAppOwnerResult) String() string {
 func (*ReadAppOwnerResult) ProtoMessage() {}
 
 func (x *ReadAppOwnerResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[39]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6191,7 +6979,7 @@ func (x *ReadAppOwnerResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadAppOwnerResult.ProtoReflect.Descriptor instead.
 func (*ReadAppOwnerResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{39}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ReadAppOwnerResult) GetYes() bool {
@@ -6226,7 +7014,7 @@ type AppPortsCall struct {
 
 func (x *AppPortsCall) Reset() {
 	*x = AppPortsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[40]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6238,7 +7026,7 @@ func (x *AppPortsCall) String() string {
 func (*AppPortsCall) ProtoMessage() {}
 
 func (x *AppPortsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[40]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6251,7 +7039,7 @@ func (x *AppPortsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppPortsCall.ProtoReflect.Descriptor instead.
 func (*AppPortsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{40}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *AppPortsCall) GetEnvironment() string {
@@ -6285,7 +7073,7 @@ type AppPortsResult struct {
 
 func (x *AppPortsResult) Reset() {
 	*x = AppPortsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[41]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6297,7 +7085,7 @@ func (x *AppPortsResult) String() string {
 func (*AppPortsResult) ProtoMessage() {}
 
 func (x *AppPortsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[41]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6310,7 +7098,7 @@ func (x *AppPortsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppPortsResult.ProtoReflect.Descriptor instead.
 func (*AppPortsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{41}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *AppPortsResult) GetPorts() []*v1.ServicePortCheck {
@@ -6355,7 +7143,7 @@ type ProbeConnectionCall struct {
 
 func (x *ProbeConnectionCall) Reset() {
 	*x = ProbeConnectionCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[42]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6367,7 +7155,7 @@ func (x *ProbeConnectionCall) String() string {
 func (*ProbeConnectionCall) ProtoMessage() {}
 
 func (x *ProbeConnectionCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[42]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6380,7 +7168,7 @@ func (x *ProbeConnectionCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeConnectionCall.ProtoReflect.Descriptor instead.
 func (*ProbeConnectionCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{42}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ProbeConnectionCall) GetEnvironment() string {
@@ -6429,7 +7217,7 @@ type ProbeConnectionResult struct {
 
 func (x *ProbeConnectionResult) Reset() {
 	*x = ProbeConnectionResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[43]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6441,7 +7229,7 @@ func (x *ProbeConnectionResult) String() string {
 func (*ProbeConnectionResult) ProtoMessage() {}
 
 func (x *ProbeConnectionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[43]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6454,7 +7242,7 @@ func (x *ProbeConnectionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeConnectionResult.ProtoReflect.Descriptor instead.
 func (*ProbeConnectionResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{43}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ProbeConnectionResult) GetPassed() bool {
@@ -6523,7 +7311,7 @@ type ProbeCall struct {
 
 func (x *ProbeCall) Reset() {
 	*x = ProbeCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[44]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6535,7 +7323,7 @@ func (x *ProbeCall) String() string {
 func (*ProbeCall) ProtoMessage() {}
 
 func (x *ProbeCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[44]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6548,7 +7336,7 @@ func (x *ProbeCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeCall.ProtoReflect.Descriptor instead.
 func (*ProbeCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{44}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ProbeCall) GetTarget() isProbeCall_Target {
@@ -6605,7 +7393,7 @@ type FirewallCall struct {
 
 func (x *FirewallCall) Reset() {
 	*x = FirewallCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[45]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6617,7 +7405,7 @@ func (x *FirewallCall) String() string {
 func (*FirewallCall) ProtoMessage() {}
 
 func (x *FirewallCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[45]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6630,7 +7418,7 @@ func (x *FirewallCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FirewallCall.ProtoReflect.Descriptor instead.
 func (*FirewallCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{45}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{55}
 }
 
 // SshCall asks how SSH lets people in: the values sshd says are in effect, with
@@ -6643,7 +7431,7 @@ type SshCall struct {
 
 func (x *SshCall) Reset() {
 	*x = SshCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[46]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6655,7 +7443,7 @@ func (x *SshCall) String() string {
 func (*SshCall) ProtoMessage() {}
 
 func (x *SshCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[46]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6668,7 +7456,7 @@ func (x *SshCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshCall.ProtoReflect.Descriptor instead.
 func (*SshCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{46}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{56}
 }
 
 // Fail2banCall asks what fail2ban does: whether it's there and running, its
@@ -6681,7 +7469,7 @@ type Fail2BanCall struct {
 
 func (x *Fail2BanCall) Reset() {
 	*x = Fail2BanCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[47]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6693,7 +7481,7 @@ func (x *Fail2BanCall) String() string {
 func (*Fail2BanCall) ProtoMessage() {}
 
 func (x *Fail2BanCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[47]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6706,7 +7494,7 @@ func (x *Fail2BanCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fail2BanCall.ProtoReflect.Descriptor instead.
 func (*Fail2BanCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{47}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{57}
 }
 
 // ConfirmAccessCall confirms a change to the firewall that waits on this server
@@ -6722,7 +7510,7 @@ type ConfirmAccessCall struct {
 
 func (x *ConfirmAccessCall) Reset() {
 	*x = ConfirmAccessCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[48]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6734,7 +7522,7 @@ func (x *ConfirmAccessCall) String() string {
 func (*ConfirmAccessCall) ProtoMessage() {}
 
 func (x *ConfirmAccessCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[48]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6747,7 +7535,7 @@ func (x *ConfirmAccessCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmAccessCall.ProtoReflect.Descriptor instead.
 func (*ConfirmAccessCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{48}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ConfirmAccessCall) GetChangeId() string {
@@ -6770,7 +7558,7 @@ type ConfirmAccessResult struct {
 
 func (x *ConfirmAccessResult) Reset() {
 	*x = ConfirmAccessResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[49]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6782,7 +7570,7 @@ func (x *ConfirmAccessResult) String() string {
 func (*ConfirmAccessResult) ProtoMessage() {}
 
 func (x *ConfirmAccessResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[49]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6795,7 +7583,7 @@ func (x *ConfirmAccessResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmAccessResult.ProtoReflect.Descriptor instead.
 func (*ConfirmAccessResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{49}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ConfirmAccessResult) GetVerdict() AccessVerdict {
@@ -6823,7 +7611,7 @@ type ProcessesCall struct {
 
 func (x *ProcessesCall) Reset() {
 	*x = ProcessesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[50]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6835,7 +7623,7 @@ func (x *ProcessesCall) String() string {
 func (*ProcessesCall) ProtoMessage() {}
 
 func (x *ProcessesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[50]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6848,7 +7636,7 @@ func (x *ProcessesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessesCall.ProtoReflect.Descriptor instead.
 func (*ProcessesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{50}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{60}
 }
 
 // ProcessesResult is what runs on the server.
@@ -6862,7 +7650,7 @@ type ProcessesResult struct {
 
 func (x *ProcessesResult) Reset() {
 	*x = ProcessesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[51]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6874,7 +7662,7 @@ func (x *ProcessesResult) String() string {
 func (*ProcessesResult) ProtoMessage() {}
 
 func (x *ProcessesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[51]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6887,7 +7675,7 @@ func (x *ProcessesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessesResult.ProtoReflect.Descriptor instead.
 func (*ProcessesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{51}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ProcessesResult) GetList() *v1.ProcessList {
@@ -6913,7 +7701,7 @@ type PutCertificatesCall struct {
 
 func (x *PutCertificatesCall) Reset() {
 	*x = PutCertificatesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[52]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6925,7 +7713,7 @@ func (x *PutCertificatesCall) String() string {
 func (*PutCertificatesCall) ProtoMessage() {}
 
 func (x *PutCertificatesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[52]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6938,7 +7726,7 @@ func (x *PutCertificatesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutCertificatesCall.ProtoReflect.Descriptor instead.
 func (*PutCertificatesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{52}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *PutCertificatesCall) GetSealed() []byte {
@@ -6975,7 +7763,7 @@ type PutCertificate struct {
 
 func (x *PutCertificate) Reset() {
 	*x = PutCertificate{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[53]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6987,7 +7775,7 @@ func (x *PutCertificate) String() string {
 func (*PutCertificate) ProtoMessage() {}
 
 func (x *PutCertificate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[53]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7000,7 +7788,7 @@ func (x *PutCertificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutCertificate.ProtoReflect.Descriptor instead.
 func (*PutCertificate) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{53}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *PutCertificate) GetId() string {
@@ -7048,7 +7836,7 @@ type PutFleetCall struct {
 
 func (x *PutFleetCall) Reset() {
 	*x = PutFleetCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[54]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7060,7 +7848,7 @@ func (x *PutFleetCall) String() string {
 func (*PutFleetCall) ProtoMessage() {}
 
 func (x *PutFleetCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[54]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7073,7 +7861,7 @@ func (x *PutFleetCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutFleetCall.ProtoReflect.Descriptor instead.
 func (*PutFleetCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{54}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *PutFleetCall) GetGeneration() uint64 {
@@ -7119,7 +7907,7 @@ type FleetRoute struct {
 
 func (x *FleetRoute) Reset() {
 	*x = FleetRoute{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[55]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7131,7 +7919,7 @@ func (x *FleetRoute) String() string {
 func (*FleetRoute) ProtoMessage() {}
 
 func (x *FleetRoute) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[55]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7144,7 +7932,7 @@ func (x *FleetRoute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetRoute.ProtoReflect.Descriptor instead.
 func (*FleetRoute) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{55}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *FleetRoute) GetEnvironment() string {
@@ -7213,7 +8001,7 @@ type FleetUpstream struct {
 
 func (x *FleetUpstream) Reset() {
 	*x = FleetUpstream{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[56]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7225,7 +8013,7 @@ func (x *FleetUpstream) String() string {
 func (*FleetUpstream) ProtoMessage() {}
 
 func (x *FleetUpstream) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[56]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7238,7 +8026,7 @@ func (x *FleetUpstream) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetUpstream.ProtoReflect.Descriptor instead.
 func (*FleetUpstream) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{56}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *FleetUpstream) GetServerId() string {
@@ -7279,7 +8067,7 @@ type PutFleetResult struct {
 
 func (x *PutFleetResult) Reset() {
 	*x = PutFleetResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[57]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7291,7 +8079,7 @@ func (x *PutFleetResult) String() string {
 func (*PutFleetResult) ProtoMessage() {}
 
 func (x *PutFleetResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[57]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7304,7 +8092,7 @@ func (x *PutFleetResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutFleetResult.ProtoReflect.Descriptor instead.
 func (*PutFleetResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{57}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *PutFleetResult) GetGeneration() uint64 {
@@ -7324,7 +8112,7 @@ type FleetStatusCall struct {
 
 func (x *FleetStatusCall) Reset() {
 	*x = FleetStatusCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[58]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7336,7 +8124,7 @@ func (x *FleetStatusCall) String() string {
 func (*FleetStatusCall) ProtoMessage() {}
 
 func (x *FleetStatusCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[58]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7349,7 +8137,7 @@ func (x *FleetStatusCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetStatusCall.ProtoReflect.Descriptor instead.
 func (*FleetStatusCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{58}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{68}
 }
 
 // FleetStatusResult is each fleet route's replicas, local and remote, as this
@@ -7368,7 +8156,7 @@ type FleetStatusResult struct {
 
 func (x *FleetStatusResult) Reset() {
 	*x = FleetStatusResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[59]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7380,7 +8168,7 @@ func (x *FleetStatusResult) String() string {
 func (*FleetStatusResult) ProtoMessage() {}
 
 func (x *FleetStatusResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[59]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7393,7 +8181,7 @@ func (x *FleetStatusResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetStatusResult.ProtoReflect.Descriptor instead.
 func (*FleetStatusResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{59}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *FleetStatusResult) GetGeneration() uint64 {
@@ -7442,7 +8230,7 @@ type FleetUpstreamStatus struct {
 
 func (x *FleetUpstreamStatus) Reset() {
 	*x = FleetUpstreamStatus{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[60]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7454,7 +8242,7 @@ func (x *FleetUpstreamStatus) String() string {
 func (*FleetUpstreamStatus) ProtoMessage() {}
 
 func (x *FleetUpstreamStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[60]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7467,7 +8255,7 @@ func (x *FleetUpstreamStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetUpstreamStatus.ProtoReflect.Descriptor instead.
 func (*FleetUpstreamStatus) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{60}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *FleetUpstreamStatus) GetEnvironment() string {
@@ -7545,7 +8333,7 @@ type PutCertificatesResult struct {
 
 func (x *PutCertificatesResult) Reset() {
 	*x = PutCertificatesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[61]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7557,7 +8345,7 @@ func (x *PutCertificatesResult) String() string {
 func (*PutCertificatesResult) ProtoMessage() {}
 
 func (x *PutCertificatesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[61]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7570,7 +8358,7 @@ func (x *PutCertificatesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutCertificatesResult.ProtoReflect.Descriptor instead.
 func (*PutCertificatesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{61}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *PutCertificatesResult) GetLoaded() int32 {
@@ -7600,7 +8388,7 @@ type CheckDatabaseSignInCall struct {
 
 func (x *CheckDatabaseSignInCall) Reset() {
 	*x = CheckDatabaseSignInCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[62]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7612,7 +8400,7 @@ func (x *CheckDatabaseSignInCall) String() string {
 func (*CheckDatabaseSignInCall) ProtoMessage() {}
 
 func (x *CheckDatabaseSignInCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[62]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7625,7 +8413,7 @@ func (x *CheckDatabaseSignInCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDatabaseSignInCall.ProtoReflect.Descriptor instead.
 func (*CheckDatabaseSignInCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{62}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CheckDatabaseSignInCall) GetEnvironment() string {
@@ -7681,7 +8469,7 @@ type CheckDatabaseSignInResult struct {
 
 func (x *CheckDatabaseSignInResult) Reset() {
 	*x = CheckDatabaseSignInResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[63]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7693,7 +8481,7 @@ func (x *CheckDatabaseSignInResult) String() string {
 func (*CheckDatabaseSignInResult) ProtoMessage() {}
 
 func (x *CheckDatabaseSignInResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[63]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7706,7 +8494,7 @@ func (x *CheckDatabaseSignInResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDatabaseSignInResult.ProtoReflect.Descriptor instead.
 func (*CheckDatabaseSignInResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{63}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CheckDatabaseSignInResult) GetSignsIn() bool {
@@ -7756,7 +8544,7 @@ type CheckRegistryLoginCall struct {
 
 func (x *CheckRegistryLoginCall) Reset() {
 	*x = CheckRegistryLoginCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[64]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7768,7 +8556,7 @@ func (x *CheckRegistryLoginCall) String() string {
 func (*CheckRegistryLoginCall) ProtoMessage() {}
 
 func (x *CheckRegistryLoginCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[64]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7781,7 +8569,7 @@ func (x *CheckRegistryLoginCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRegistryLoginCall.ProtoReflect.Descriptor instead.
 func (*CheckRegistryLoginCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{64}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *CheckRegistryLoginCall) GetRegistryAuth() []byte {
@@ -7819,7 +8607,7 @@ type CheckRegistryLoginResult struct {
 
 func (x *CheckRegistryLoginResult) Reset() {
 	*x = CheckRegistryLoginResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[65]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7831,7 +8619,7 @@ func (x *CheckRegistryLoginResult) String() string {
 func (*CheckRegistryLoginResult) ProtoMessage() {}
 
 func (x *CheckRegistryLoginResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[65]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7844,7 +8632,7 @@ func (x *CheckRegistryLoginResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRegistryLoginResult.ProtoReflect.Descriptor instead.
 func (*CheckRegistryLoginResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{65}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *CheckRegistryLoginResult) GetState() v1.RegistryLoginState {
@@ -7880,7 +8668,7 @@ type SystemServicesCall struct {
 
 func (x *SystemServicesCall) Reset() {
 	*x = SystemServicesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[66]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7892,7 +8680,7 @@ func (x *SystemServicesCall) String() string {
 func (*SystemServicesCall) ProtoMessage() {}
 
 func (x *SystemServicesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[66]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7905,7 +8693,7 @@ func (x *SystemServicesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemServicesCall.ProtoReflect.Descriptor instead.
 func (*SystemServicesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{66}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{76}
 }
 
 // SystemServicesResult is the server's system services.
@@ -7919,7 +8707,7 @@ type SystemServicesResult struct {
 
 func (x *SystemServicesResult) Reset() {
 	*x = SystemServicesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[67]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7931,7 +8719,7 @@ func (x *SystemServicesResult) String() string {
 func (*SystemServicesResult) ProtoMessage() {}
 
 func (x *SystemServicesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[67]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7944,7 +8732,7 @@ func (x *SystemServicesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemServicesResult.ProtoReflect.Descriptor instead.
 func (*SystemServicesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{67}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *SystemServicesResult) GetList() *v1.SystemServiceList {
@@ -7979,7 +8767,7 @@ type SystemLogCall struct {
 
 func (x *SystemLogCall) Reset() {
 	*x = SystemLogCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[68]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7991,7 +8779,7 @@ func (x *SystemLogCall) String() string {
 func (*SystemLogCall) ProtoMessage() {}
 
 func (x *SystemLogCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[68]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8004,7 +8792,7 @@ func (x *SystemLogCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemLogCall.ProtoReflect.Descriptor instead.
 func (*SystemLogCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{68}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *SystemLogCall) GetUnit() string {
@@ -8076,7 +8864,7 @@ type SystemLogResult struct {
 
 func (x *SystemLogResult) Reset() {
 	*x = SystemLogResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[69]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8088,7 +8876,7 @@ func (x *SystemLogResult) String() string {
 func (*SystemLogResult) ProtoMessage() {}
 
 func (x *SystemLogResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[69]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8101,7 +8889,7 @@ func (x *SystemLogResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemLogResult.ProtoReflect.Descriptor instead.
 func (*SystemLogResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{69}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *SystemLogResult) GetLines() []*v1.SystemLogLine {
@@ -8154,7 +8942,7 @@ type EndProcessCall struct {
 
 func (x *EndProcessCall) Reset() {
 	*x = EndProcessCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[70]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8166,7 +8954,7 @@ func (x *EndProcessCall) String() string {
 func (*EndProcessCall) ProtoMessage() {}
 
 func (x *EndProcessCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[70]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8179,7 +8967,7 @@ func (x *EndProcessCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndProcessCall.ProtoReflect.Descriptor instead.
 func (*EndProcessCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{70}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *EndProcessCall) GetPid() uint32 {
@@ -8210,7 +8998,7 @@ type EndProcessResult struct {
 
 func (x *EndProcessResult) Reset() {
 	*x = EndProcessResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[71]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8222,7 +9010,7 @@ func (x *EndProcessResult) String() string {
 func (*EndProcessResult) ProtoMessage() {}
 
 func (x *EndProcessResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[71]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8235,7 +9023,7 @@ func (x *EndProcessResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndProcessResult.ProtoReflect.Descriptor instead.
 func (*EndProcessResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{71}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *EndProcessResult) GetKilled() bool {
@@ -8263,7 +9051,7 @@ type DiskUseCall struct {
 
 func (x *DiskUseCall) Reset() {
 	*x = DiskUseCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[72]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8275,7 +9063,7 @@ func (x *DiskUseCall) String() string {
 func (*DiskUseCall) ProtoMessage() {}
 
 func (x *DiskUseCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[72]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8288,7 +9076,7 @@ func (x *DiskUseCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskUseCall.ProtoReflect.Descriptor instead.
 func (*DiskUseCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{72}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *DiskUseCall) GetDockerCleanupProtection() *DockerCleanupProtection {
@@ -8312,7 +9100,7 @@ type TaskRunsCall struct {
 
 func (x *TaskRunsCall) Reset() {
 	*x = TaskRunsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[73]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8324,7 +9112,7 @@ func (x *TaskRunsCall) String() string {
 func (*TaskRunsCall) ProtoMessage() {}
 
 func (x *TaskRunsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[73]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8337,7 +9125,7 @@ func (x *TaskRunsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskRunsCall.ProtoReflect.Descriptor instead.
 func (*TaskRunsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{73}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *TaskRunsCall) GetAfter() string {
@@ -8366,7 +9154,7 @@ type TaskRunsResult struct {
 
 func (x *TaskRunsResult) Reset() {
 	*x = TaskRunsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[74]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8378,7 +9166,7 @@ func (x *TaskRunsResult) String() string {
 func (*TaskRunsResult) ProtoMessage() {}
 
 func (x *TaskRunsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[74]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8391,7 +9179,7 @@ func (x *TaskRunsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskRunsResult.ProtoReflect.Descriptor instead.
 func (*TaskRunsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{74}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *TaskRunsResult) GetRuns() []*AgentTaskRun {
@@ -8435,7 +9223,7 @@ type AgentTaskRun struct {
 
 func (x *AgentTaskRun) Reset() {
 	*x = AgentTaskRun{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[75]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8447,7 +9235,7 @@ func (x *AgentTaskRun) String() string {
 func (*AgentTaskRun) ProtoMessage() {}
 
 func (x *AgentTaskRun) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[75]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8460,7 +9248,7 @@ func (x *AgentTaskRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTaskRun.ProtoReflect.Descriptor instead.
 func (*AgentTaskRun) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{75}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *AgentTaskRun) GetTask() *v1.ResourceRef {
@@ -8487,7 +9275,7 @@ type RunTaskCall struct {
 
 func (x *RunTaskCall) Reset() {
 	*x = RunTaskCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[76]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8499,7 +9287,7 @@ func (x *RunTaskCall) String() string {
 func (*RunTaskCall) ProtoMessage() {}
 
 func (x *RunTaskCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[76]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8512,7 +9300,7 @@ func (x *RunTaskCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunTaskCall.ProtoReflect.Descriptor instead.
 func (*RunTaskCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{76}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *RunTaskCall) GetTask() *v1.ResourceRef {
@@ -8532,7 +9320,7 @@ type RunTaskResult struct {
 
 func (x *RunTaskResult) Reset() {
 	*x = RunTaskResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[77]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8544,7 +9332,7 @@ func (x *RunTaskResult) String() string {
 func (*RunTaskResult) ProtoMessage() {}
 
 func (x *RunTaskResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[77]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8557,7 +9345,7 @@ func (x *RunTaskResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunTaskResult.ProtoReflect.Descriptor instead.
 func (*RunTaskResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{77}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *RunTaskResult) GetRun() *v1.TaskRun {
@@ -8599,7 +9387,7 @@ type OpenTerminalCall struct {
 
 func (x *OpenTerminalCall) Reset() {
 	*x = OpenTerminalCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[78]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8611,7 +9399,7 @@ func (x *OpenTerminalCall) String() string {
 func (*OpenTerminalCall) ProtoMessage() {}
 
 func (x *OpenTerminalCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[78]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8624,7 +9412,7 @@ func (x *OpenTerminalCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenTerminalCall.ProtoReflect.Descriptor instead.
 func (*OpenTerminalCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{78}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *OpenTerminalCall) GetId() string {
@@ -8724,7 +9512,7 @@ type OpenTerminalResult struct {
 
 func (x *OpenTerminalResult) Reset() {
 	*x = OpenTerminalResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[79]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8736,7 +9524,7 @@ func (x *OpenTerminalResult) String() string {
 func (*OpenTerminalResult) ProtoMessage() {}
 
 func (x *OpenTerminalResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[79]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8749,7 +9537,7 @@ func (x *OpenTerminalResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenTerminalResult.ProtoReflect.Descriptor instead.
 func (*OpenTerminalResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{79}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *OpenTerminalResult) GetTitle() string {
@@ -8812,7 +9600,7 @@ type AttachTerminalCall struct {
 
 func (x *AttachTerminalCall) Reset() {
 	*x = AttachTerminalCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[80]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8824,7 +9612,7 @@ func (x *AttachTerminalCall) String() string {
 func (*AttachTerminalCall) ProtoMessage() {}
 
 func (x *AttachTerminalCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[80]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8837,7 +9625,7 @@ func (x *AttachTerminalCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachTerminalCall.ProtoReflect.Descriptor instead.
 func (*AttachTerminalCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{80}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *AttachTerminalCall) GetId() string {
@@ -8902,7 +9690,7 @@ type AttachTerminalResult struct {
 
 func (x *AttachTerminalResult) Reset() {
 	*x = AttachTerminalResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[81]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8914,7 +9702,7 @@ func (x *AttachTerminalResult) String() string {
 func (*AttachTerminalResult) ProtoMessage() {}
 
 func (x *AttachTerminalResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[81]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8927,7 +9715,7 @@ func (x *AttachTerminalResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachTerminalResult.ProtoReflect.Descriptor instead.
 func (*AttachTerminalResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{81}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *AttachTerminalResult) GetMoved() bool {
@@ -8958,7 +9746,7 @@ type SetTerminalWriterCall struct {
 
 func (x *SetTerminalWriterCall) Reset() {
 	*x = SetTerminalWriterCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[82]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8970,7 +9758,7 @@ func (x *SetTerminalWriterCall) String() string {
 func (*SetTerminalWriterCall) ProtoMessage() {}
 
 func (x *SetTerminalWriterCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[82]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8983,7 +9771,7 @@ func (x *SetTerminalWriterCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTerminalWriterCall.ProtoReflect.Descriptor instead.
 func (*SetTerminalWriterCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{82}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *SetTerminalWriterCall) GetId() string {
@@ -9016,7 +9804,7 @@ type SetTerminalWriterResult struct {
 
 func (x *SetTerminalWriterResult) Reset() {
 	*x = SetTerminalWriterResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[83]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9028,7 +9816,7 @@ func (x *SetTerminalWriterResult) String() string {
 func (*SetTerminalWriterResult) ProtoMessage() {}
 
 func (x *SetTerminalWriterResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[83]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9041,7 +9829,7 @@ func (x *SetTerminalWriterResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTerminalWriterResult.ProtoReflect.Descriptor instead.
 func (*SetTerminalWriterResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{83}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{93}
 }
 
 // CloseTerminalCall hangs up a terminal's shell.
@@ -9057,7 +9845,7 @@ type CloseTerminalCall struct {
 
 func (x *CloseTerminalCall) Reset() {
 	*x = CloseTerminalCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[84]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9069,7 +9857,7 @@ func (x *CloseTerminalCall) String() string {
 func (*CloseTerminalCall) ProtoMessage() {}
 
 func (x *CloseTerminalCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[84]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9082,7 +9870,7 @@ func (x *CloseTerminalCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseTerminalCall.ProtoReflect.Descriptor instead.
 func (*CloseTerminalCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{84}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *CloseTerminalCall) GetId() string {
@@ -9109,7 +9897,7 @@ type CloseTerminalResult struct {
 
 func (x *CloseTerminalResult) Reset() {
 	*x = CloseTerminalResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[85]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9121,7 +9909,7 @@ func (x *CloseTerminalResult) String() string {
 func (*CloseTerminalResult) ProtoMessage() {}
 
 func (x *CloseTerminalResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[85]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9134,7 +9922,7 @@ func (x *CloseTerminalResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseTerminalResult.ProtoReflect.Descriptor instead.
 func (*CloseTerminalResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{85}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *CloseTerminalResult) GetEnd() *v1.TerminalEnd {
@@ -9165,7 +9953,7 @@ type ForwardCall struct {
 
 func (x *ForwardCall) Reset() {
 	*x = ForwardCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[86]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9177,7 +9965,7 @@ func (x *ForwardCall) String() string {
 func (*ForwardCall) ProtoMessage() {}
 
 func (x *ForwardCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[86]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9190,7 +9978,7 @@ func (x *ForwardCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardCall.ProtoReflect.Descriptor instead.
 func (*ForwardCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{86}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ForwardCall) GetProject() string {
@@ -9233,7 +10021,7 @@ type ForwardResult struct {
 
 func (x *ForwardResult) Reset() {
 	*x = ForwardResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[87]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9245,7 +10033,7 @@ func (x *ForwardResult) String() string {
 func (*ForwardResult) ProtoMessage() {}
 
 func (x *ForwardResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[87]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9258,7 +10046,7 @@ func (x *ForwardResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardResult.ProtoReflect.Descriptor instead.
 func (*ForwardResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{87}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ForwardResult) GetSent() uint64 {
@@ -9290,7 +10078,7 @@ type ForwardRequest struct {
 
 func (x *ForwardRequest) Reset() {
 	*x = ForwardRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[88]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9302,7 +10090,7 @@ func (x *ForwardRequest) String() string {
 func (*ForwardRequest) ProtoMessage() {}
 
 func (x *ForwardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[88]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9315,7 +10103,7 @@ func (x *ForwardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardRequest.ProtoReflect.Descriptor instead.
 func (*ForwardRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{88}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ForwardRequest) GetStream() uint64 {
@@ -9352,7 +10140,7 @@ type ForwardResponse struct {
 
 func (x *ForwardResponse) Reset() {
 	*x = ForwardResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[89]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9364,7 +10152,7 @@ func (x *ForwardResponse) String() string {
 func (*ForwardResponse) ProtoMessage() {}
 
 func (x *ForwardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[89]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9377,7 +10165,7 @@ func (x *ForwardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardResponse.ProtoReflect.Descriptor instead.
 func (*ForwardResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{89}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *ForwardResponse) GetData() []byte {
@@ -9423,7 +10211,7 @@ type TerminalRequest struct {
 
 func (x *TerminalRequest) Reset() {
 	*x = TerminalRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[90]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9435,7 +10223,7 @@ func (x *TerminalRequest) String() string {
 func (*TerminalRequest) ProtoMessage() {}
 
 func (x *TerminalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[90]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9448,7 +10236,7 @@ func (x *TerminalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalRequest.ProtoReflect.Descriptor instead.
 func (*TerminalRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{90}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *TerminalRequest) GetStream() uint64 {
@@ -9540,7 +10328,7 @@ type TerminalResponse struct {
 
 func (x *TerminalResponse) Reset() {
 	*x = TerminalResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[91]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9552,7 +10340,7 @@ func (x *TerminalResponse) String() string {
 func (*TerminalResponse) ProtoMessage() {}
 
 func (x *TerminalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[91]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9565,7 +10353,7 @@ func (x *TerminalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalResponse.ProtoReflect.Descriptor instead.
 func (*TerminalResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{91}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *TerminalResponse) GetOffset() uint64 {
@@ -9630,7 +10418,7 @@ type RememberCall struct {
 
 func (x *RememberCall) Reset() {
 	*x = RememberCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[92]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9642,7 +10430,7 @@ func (x *RememberCall) String() string {
 func (*RememberCall) ProtoMessage() {}
 
 func (x *RememberCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[92]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9655,7 +10443,7 @@ func (x *RememberCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RememberCall.ProtoReflect.Descriptor instead.
 func (*RememberCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{92}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *RememberCall) GetDesired() *DesiredResource {
@@ -9699,7 +10487,7 @@ type RememberResult struct {
 
 func (x *RememberResult) Reset() {
 	*x = RememberResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[93]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9711,7 +10499,7 @@ func (x *RememberResult) String() string {
 func (*RememberResult) ProtoMessage() {}
 
 func (x *RememberResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[93]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9724,7 +10512,7 @@ func (x *RememberResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RememberResult.ProtoReflect.Descriptor instead.
 func (*RememberResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{93}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *RememberResult) GetKept() bool {
@@ -9748,7 +10536,7 @@ type AdoptionCall struct {
 
 func (x *AdoptionCall) Reset() {
 	*x = AdoptionCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[94]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9760,7 +10548,7 @@ func (x *AdoptionCall) String() string {
 func (*AdoptionCall) ProtoMessage() {}
 
 func (x *AdoptionCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[94]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9773,7 +10561,7 @@ func (x *AdoptionCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionCall.ProtoReflect.Descriptor instead.
 func (*AdoptionCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{94}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *AdoptionCall) GetContainer() string {
@@ -9803,7 +10591,7 @@ type BackupPreviewCall struct {
 
 func (x *BackupPreviewCall) Reset() {
 	*x = BackupPreviewCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[95]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9815,7 +10603,7 @@ func (x *BackupPreviewCall) String() string {
 func (*BackupPreviewCall) ProtoMessage() {}
 
 func (x *BackupPreviewCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[95]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9828,7 +10616,7 @@ func (x *BackupPreviewCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupPreviewCall.ProtoReflect.Descriptor instead.
 func (*BackupPreviewCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{95}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *BackupPreviewCall) GetVolume() *v1.ResourceRef {
@@ -9865,7 +10653,7 @@ type BackupCall struct {
 
 func (x *BackupCall) Reset() {
 	*x = BackupCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[96]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9877,7 +10665,7 @@ func (x *BackupCall) String() string {
 func (*BackupCall) ProtoMessage() {}
 
 func (x *BackupCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[96]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9890,7 +10678,7 @@ func (x *BackupCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupCall.ProtoReflect.Descriptor instead.
 func (*BackupCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{96}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *BackupCall) GetId() string {
@@ -9942,7 +10730,7 @@ type ListUpdatesCall struct {
 
 func (x *ListUpdatesCall) Reset() {
 	*x = ListUpdatesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[97]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9954,7 +10742,7 @@ func (x *ListUpdatesCall) String() string {
 func (*ListUpdatesCall) ProtoMessage() {}
 
 func (x *ListUpdatesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[97]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9967,7 +10755,7 @@ func (x *ListUpdatesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUpdatesCall.ProtoReflect.Descriptor instead.
 func (*ListUpdatesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{97}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *ListUpdatesCall) GetRefresh() bool {
@@ -9995,7 +10783,7 @@ type ListUpdatesResult struct {
 
 func (x *ListUpdatesResult) Reset() {
 	*x = ListUpdatesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[98]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10007,7 +10795,7 @@ func (x *ListUpdatesResult) String() string {
 func (*ListUpdatesResult) ProtoMessage() {}
 
 func (x *ListUpdatesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[98]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10020,7 +10808,7 @@ func (x *ListUpdatesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUpdatesResult.ProtoReflect.Descriptor instead.
 func (*ListUpdatesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{98}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *ListUpdatesResult) GetUpdates() *v1.ServerUpdates {
@@ -10041,7 +10829,7 @@ type PortsCall struct {
 
 func (x *PortsCall) Reset() {
 	*x = PortsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[99]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10053,7 +10841,7 @@ func (x *PortsCall) String() string {
 func (*PortsCall) ProtoMessage() {}
 
 func (x *PortsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[99]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10066,7 +10854,7 @@ func (x *PortsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortsCall.ProtoReflect.Descriptor instead.
 func (*PortsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{99}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *PortsCall) GetPorts() []*v1.ServerPortAsk {
@@ -10086,7 +10874,7 @@ type PortsResult struct {
 
 func (x *PortsResult) Reset() {
 	*x = PortsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[100]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10098,7 +10886,7 @@ func (x *PortsResult) String() string {
 func (*PortsResult) ProtoMessage() {}
 
 func (x *PortsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[100]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10111,7 +10899,7 @@ func (x *PortsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortsResult.ProtoReflect.Descriptor instead.
 func (*PortsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{100}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *PortsResult) GetPorts() []*v1.ServerPortHeld {
@@ -10146,7 +10934,7 @@ type ImageCall struct {
 
 func (x *ImageCall) Reset() {
 	*x = ImageCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[101]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10158,7 +10946,7 @@ func (x *ImageCall) String() string {
 func (*ImageCall) ProtoMessage() {}
 
 func (x *ImageCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[101]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10171,7 +10959,7 @@ func (x *ImageCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageCall.ProtoReflect.Descriptor instead.
 func (*ImageCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{101}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ImageCall) GetAsk() isImageCall_Ask {
@@ -10282,7 +11070,7 @@ type ImageDigestsCall struct {
 
 func (x *ImageDigestsCall) Reset() {
 	*x = ImageDigestsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[102]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10294,7 +11082,7 @@ func (x *ImageDigestsCall) String() string {
 func (*ImageDigestsCall) ProtoMessage() {}
 
 func (x *ImageDigestsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[102]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10307,7 +11095,7 @@ func (x *ImageDigestsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageDigestsCall.ProtoReflect.Descriptor instead.
 func (*ImageDigestsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{102}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ImageDigestsCall) GetReferences() []string {
@@ -10327,7 +11115,7 @@ type ImageDigests struct {
 
 func (x *ImageDigests) Reset() {
 	*x = ImageDigests{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[103]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10339,7 +11127,7 @@ func (x *ImageDigests) String() string {
 func (*ImageDigests) ProtoMessage() {}
 
 func (x *ImageDigests) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[103]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10352,7 +11140,7 @@ func (x *ImageDigests) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageDigests.ProtoReflect.Descriptor instead.
 func (*ImageDigests) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{103}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *ImageDigests) GetDigests() []*ImageDigest {
@@ -10377,7 +11165,7 @@ type ImageDigest struct {
 
 func (x *ImageDigest) Reset() {
 	*x = ImageDigest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[104]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10389,7 +11177,7 @@ func (x *ImageDigest) String() string {
 func (*ImageDigest) ProtoMessage() {}
 
 func (x *ImageDigest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[104]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10402,7 +11190,7 @@ func (x *ImageDigest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageDigest.ProtoReflect.Descriptor instead.
 func (*ImageDigest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{104}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *ImageDigest) GetReference() string {
@@ -10443,7 +11231,7 @@ type ImageResult struct {
 
 func (x *ImageResult) Reset() {
 	*x = ImageResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[105]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10455,7 +11243,7 @@ func (x *ImageResult) String() string {
 func (*ImageResult) ProtoMessage() {}
 
 func (x *ImageResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[105]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10468,7 +11256,7 @@ func (x *ImageResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageResult.ProtoReflect.Descriptor instead.
 func (*ImageResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{105}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *ImageResult) GetAnswer() isImageResult_Answer {
@@ -10583,7 +11371,7 @@ type ImageUpdatesCall struct {
 
 func (x *ImageUpdatesCall) Reset() {
 	*x = ImageUpdatesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[106]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10595,7 +11383,7 @@ func (x *ImageUpdatesCall) String() string {
 func (*ImageUpdatesCall) ProtoMessage() {}
 
 func (x *ImageUpdatesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[106]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10608,7 +11396,7 @@ func (x *ImageUpdatesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageUpdatesCall.ProtoReflect.Descriptor instead.
 func (*ImageUpdatesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{106}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *ImageUpdatesCall) GetReference() string {
@@ -10671,7 +11459,7 @@ type ImageUpdatesResult struct {
 
 func (x *ImageUpdatesResult) Reset() {
 	*x = ImageUpdatesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[107]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10683,7 +11471,7 @@ func (x *ImageUpdatesResult) String() string {
 func (*ImageUpdatesResult) ProtoMessage() {}
 
 func (x *ImageUpdatesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[107]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10696,7 +11484,7 @@ func (x *ImageUpdatesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageUpdatesResult.ProtoReflect.Descriptor instead.
 func (*ImageUpdatesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{107}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *ImageUpdatesResult) GetAnswer() v1.ImageAnswer {
@@ -10786,7 +11574,7 @@ type NewerTag struct {
 
 func (x *NewerTag) Reset() {
 	*x = NewerTag{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[108]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10798,7 +11586,7 @@ func (x *NewerTag) String() string {
 func (*NewerTag) ProtoMessage() {}
 
 func (x *NewerTag) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[108]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10811,7 +11599,7 @@ func (x *NewerTag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewerTag.ProtoReflect.Descriptor instead.
 func (*NewerTag) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{108}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *NewerTag) GetName() string {
@@ -10853,7 +11641,7 @@ type ReadOnePanelCall struct {
 
 func (x *ReadOnePanelCall) Reset() {
 	*x = ReadOnePanelCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[109]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10865,7 +11653,7 @@ func (x *ReadOnePanelCall) String() string {
 func (*ReadOnePanelCall) ProtoMessage() {}
 
 func (x *ReadOnePanelCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[109]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10878,7 +11666,7 @@ func (x *ReadOnePanelCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadOnePanelCall.ProtoReflect.Descriptor instead.
 func (*ReadOnePanelCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{109}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{119}
 }
 
 // ReadOnePanelResult is what 1Panel keeps, or why there's nothing to read.
@@ -10895,7 +11683,7 @@ type ReadOnePanelResult struct {
 
 func (x *ReadOnePanelResult) Reset() {
 	*x = ReadOnePanelResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[110]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10907,7 +11695,7 @@ func (x *ReadOnePanelResult) String() string {
 func (*ReadOnePanelResult) ProtoMessage() {}
 
 func (x *ReadOnePanelResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[110]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10920,7 +11708,7 @@ func (x *ReadOnePanelResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadOnePanelResult.ProtoReflect.Descriptor instead.
 func (*ReadOnePanelResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{110}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *ReadOnePanelResult) GetFound() *v1.OnePanel {
@@ -10953,7 +11741,7 @@ type ReadPanelCall struct {
 
 func (x *ReadPanelCall) Reset() {
 	*x = ReadPanelCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[111]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10965,7 +11753,7 @@ func (x *ReadPanelCall) String() string {
 func (*ReadPanelCall) ProtoMessage() {}
 
 func (x *ReadPanelCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[111]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10978,7 +11766,7 @@ func (x *ReadPanelCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPanelCall.ProtoReflect.Descriptor instead.
 func (*ReadPanelCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{111}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *ReadPanelCall) GetPanel() v1.PanelKind {
@@ -11008,7 +11796,7 @@ type ReadPanelResult struct {
 
 func (x *ReadPanelResult) Reset() {
 	*x = ReadPanelResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[112]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11020,7 +11808,7 @@ func (x *ReadPanelResult) String() string {
 func (*ReadPanelResult) ProtoMessage() {}
 
 func (x *ReadPanelResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[112]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11033,7 +11821,7 @@ func (x *ReadPanelResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPanelResult.ProtoReflect.Descriptor instead.
 func (*ReadPanelResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{112}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *ReadPanelResult) GetFound() *v1.Panel {
@@ -11070,7 +11858,7 @@ type DrillBackupCall struct {
 
 func (x *DrillBackupCall) Reset() {
 	*x = DrillBackupCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[113]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11082,7 +11870,7 @@ func (x *DrillBackupCall) String() string {
 func (*DrillBackupCall) ProtoMessage() {}
 
 func (x *DrillBackupCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[113]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11095,7 +11883,7 @@ func (x *DrillBackupCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrillBackupCall.ProtoReflect.Descriptor instead.
 func (*DrillBackupCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{113}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *DrillBackupCall) GetId() string {
@@ -11137,7 +11925,7 @@ type TestSftpDestinationCall struct {
 
 func (x *TestSftpDestinationCall) Reset() {
 	*x = TestSftpDestinationCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[114]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11149,7 +11937,7 @@ func (x *TestSftpDestinationCall) String() string {
 func (*TestSftpDestinationCall) ProtoMessage() {}
 
 func (x *TestSftpDestinationCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[114]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11162,7 +11950,7 @@ func (x *TestSftpDestinationCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestSftpDestinationCall.ProtoReflect.Descriptor instead.
 func (*TestSftpDestinationCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{114}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *TestSftpDestinationCall) GetDestination() []byte {
@@ -11191,7 +11979,7 @@ type SendBackupCall struct {
 
 func (x *SendBackupCall) Reset() {
 	*x = SendBackupCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[115]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11203,7 +11991,7 @@ func (x *SendBackupCall) String() string {
 func (*SendBackupCall) ProtoMessage() {}
 
 func (x *SendBackupCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[115]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11216,7 +12004,7 @@ func (x *SendBackupCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendBackupCall.ProtoReflect.Descriptor instead.
 func (*SendBackupCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{115}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *SendBackupCall) GetId() string {
@@ -11269,7 +12057,7 @@ type FetchBackupCall struct {
 
 func (x *FetchBackupCall) Reset() {
 	*x = FetchBackupCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[116]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11281,7 +12069,7 @@ func (x *FetchBackupCall) String() string {
 func (*FetchBackupCall) ProtoMessage() {}
 
 func (x *FetchBackupCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[116]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11294,7 +12082,7 @@ func (x *FetchBackupCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchBackupCall.ProtoReflect.Descriptor instead.
 func (*FetchBackupCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{116}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *FetchBackupCall) GetId() string {
@@ -11358,7 +12146,7 @@ type DeleteBackupCall struct {
 
 func (x *DeleteBackupCall) Reset() {
 	*x = DeleteBackupCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[117]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11370,7 +12158,7 @@ func (x *DeleteBackupCall) String() string {
 func (*DeleteBackupCall) ProtoMessage() {}
 
 func (x *DeleteBackupCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[117]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11383,7 +12171,7 @@ func (x *DeleteBackupCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteBackupCall.ProtoReflect.Descriptor instead.
 func (*DeleteBackupCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{117}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *DeleteBackupCall) GetId() string {
@@ -11449,7 +12237,7 @@ type RestoreSource struct {
 
 func (x *RestoreSource) Reset() {
 	*x = RestoreSource{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[118]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11461,7 +12249,7 @@ func (x *RestoreSource) String() string {
 func (*RestoreSource) ProtoMessage() {}
 
 func (x *RestoreSource) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[118]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11474,7 +12262,7 @@ func (x *RestoreSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSource.ProtoReflect.Descriptor instead.
 func (*RestoreSource) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{118}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *RestoreSource) GetBackupId() string {
@@ -11553,7 +12341,7 @@ type DatabaseCall struct {
 
 func (x *DatabaseCall) Reset() {
 	*x = DatabaseCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[119]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11565,7 +12353,7 @@ func (x *DatabaseCall) String() string {
 func (*DatabaseCall) ProtoMessage() {}
 
 func (x *DatabaseCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[119]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11578,7 +12366,7 @@ func (x *DatabaseCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseCall.ProtoReflect.Descriptor instead.
 func (*DatabaseCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{119}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *DatabaseCall) GetDatabases() []*DatabaseAsked {
@@ -11601,7 +12389,7 @@ type DatabaseAsked struct {
 
 func (x *DatabaseAsked) Reset() {
 	*x = DatabaseAsked{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[120]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11613,7 +12401,7 @@ func (x *DatabaseAsked) String() string {
 func (*DatabaseAsked) ProtoMessage() {}
 
 func (x *DatabaseAsked) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[120]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11626,7 +12414,7 @@ func (x *DatabaseAsked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseAsked.ProtoReflect.Descriptor instead.
 func (*DatabaseAsked) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{120}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *DatabaseAsked) GetService() *v1.ResourceRef {
@@ -11655,7 +12443,7 @@ type ContainersCall struct {
 
 func (x *ContainersCall) Reset() {
 	*x = ContainersCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[121]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11667,7 +12455,7 @@ func (x *ContainersCall) String() string {
 func (*ContainersCall) ProtoMessage() {}
 
 func (x *ContainersCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[121]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11680,7 +12468,7 @@ func (x *ContainersCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainersCall.ProtoReflect.Descriptor instead.
 func (*ContainersCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{121}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *ContainersCall) GetContainer() string {
@@ -11706,7 +12494,7 @@ type ListFilesCall struct {
 
 func (x *ListFilesCall) Reset() {
 	*x = ListFilesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[122]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11718,7 +12506,7 @@ func (x *ListFilesCall) String() string {
 func (*ListFilesCall) ProtoMessage() {}
 
 func (x *ListFilesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[122]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11731,7 +12519,7 @@ func (x *ListFilesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesCall.ProtoReflect.Descriptor instead.
 func (*ListFilesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{122}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *ListFilesCall) GetPath() string {
@@ -11770,7 +12558,7 @@ type ReadFileCall struct {
 
 func (x *ReadFileCall) Reset() {
 	*x = ReadFileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[123]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11782,7 +12570,7 @@ func (x *ReadFileCall) String() string {
 func (*ReadFileCall) ProtoMessage() {}
 
 func (x *ReadFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[123]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11795,7 +12583,7 @@ func (x *ReadFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileCall.ProtoReflect.Descriptor instead.
 func (*ReadFileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{123}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *ReadFileCall) GetPath() string {
@@ -11832,7 +12620,7 @@ type SaveFileCall struct {
 
 func (x *SaveFileCall) Reset() {
 	*x = SaveFileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[124]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11844,7 +12632,7 @@ func (x *SaveFileCall) String() string {
 func (*SaveFileCall) ProtoMessage() {}
 
 func (x *SaveFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[124]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11857,7 +12645,7 @@ func (x *SaveFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveFileCall.ProtoReflect.Descriptor instead.
 func (*SaveFileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{124}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *SaveFileCall) GetPath() string {
@@ -11911,7 +12699,7 @@ type FileRefusal struct {
 
 func (x *FileRefusal) Reset() {
 	*x = FileRefusal{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[125]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11923,7 +12711,7 @@ func (x *FileRefusal) String() string {
 func (*FileRefusal) ProtoMessage() {}
 
 func (x *FileRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[125]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11936,7 +12724,7 @@ func (x *FileRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileRefusal.ProtoReflect.Descriptor instead.
 func (*FileRefusal) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{125}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *FileRefusal) GetKind() FileRefusal_Kind {
@@ -11975,7 +12763,7 @@ type MakeFileCall struct {
 
 func (x *MakeFileCall) Reset() {
 	*x = MakeFileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[126]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11987,7 +12775,7 @@ func (x *MakeFileCall) String() string {
 func (*MakeFileCall) ProtoMessage() {}
 
 func (x *MakeFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[126]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12000,7 +12788,7 @@ func (x *MakeFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MakeFileCall.ProtoReflect.Descriptor instead.
 func (*MakeFileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{126}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *MakeFileCall) GetPath() string {
@@ -12037,7 +12825,7 @@ type MakeFileResult struct {
 
 func (x *MakeFileResult) Reset() {
 	*x = MakeFileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[127]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12049,7 +12837,7 @@ func (x *MakeFileResult) String() string {
 func (*MakeFileResult) ProtoMessage() {}
 
 func (x *MakeFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[127]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12062,7 +12850,7 @@ func (x *MakeFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MakeFileResult.ProtoReflect.Descriptor instead.
 func (*MakeFileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{127}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *MakeFileResult) GetMade() *v1.MakeFileResponse {
@@ -12097,7 +12885,7 @@ type MoveFileCall struct {
 
 func (x *MoveFileCall) Reset() {
 	*x = MoveFileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[128]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12109,7 +12897,7 @@ func (x *MoveFileCall) String() string {
 func (*MoveFileCall) ProtoMessage() {}
 
 func (x *MoveFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[128]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12122,7 +12910,7 @@ func (x *MoveFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveFileCall.ProtoReflect.Descriptor instead.
 func (*MoveFileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{128}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *MoveFileCall) GetFrom() string {
@@ -12166,7 +12954,7 @@ type MoveFileResult struct {
 
 func (x *MoveFileResult) Reset() {
 	*x = MoveFileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[129]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12178,7 +12966,7 @@ func (x *MoveFileResult) String() string {
 func (*MoveFileResult) ProtoMessage() {}
 
 func (x *MoveFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[129]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12191,7 +12979,7 @@ func (x *MoveFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveFileResult.ProtoReflect.Descriptor instead.
 func (*MoveFileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{129}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *MoveFileResult) GetMoved() *v1.MoveFileResponse {
@@ -12223,7 +13011,7 @@ type DeleteFileCall struct {
 
 func (x *DeleteFileCall) Reset() {
 	*x = DeleteFileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[130]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12235,7 +13023,7 @@ func (x *DeleteFileCall) String() string {
 func (*DeleteFileCall) ProtoMessage() {}
 
 func (x *DeleteFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[130]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12248,7 +13036,7 @@ func (x *DeleteFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteFileCall.ProtoReflect.Descriptor instead.
 func (*DeleteFileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{130}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *DeleteFileCall) GetPath() string {
@@ -12285,7 +13073,7 @@ type DeleteFileResult struct {
 
 func (x *DeleteFileResult) Reset() {
 	*x = DeleteFileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[131]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12297,7 +13085,7 @@ func (x *DeleteFileResult) String() string {
 func (*DeleteFileResult) ProtoMessage() {}
 
 func (x *DeleteFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[131]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12310,7 +13098,7 @@ func (x *DeleteFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteFileResult.ProtoReflect.Descriptor instead.
 func (*DeleteFileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{131}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *DeleteFileResult) GetDeleted() *v1.DeleteFileResponse {
@@ -12336,7 +13124,7 @@ type ListDeletedCall struct {
 
 func (x *ListDeletedCall) Reset() {
 	*x = ListDeletedCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[132]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12348,7 +13136,7 @@ func (x *ListDeletedCall) String() string {
 func (*ListDeletedCall) ProtoMessage() {}
 
 func (x *ListDeletedCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[132]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12361,7 +13149,7 @@ func (x *ListDeletedCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeletedCall.ProtoReflect.Descriptor instead.
 func (*ListDeletedCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{132}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{142}
 }
 
 // ListDeletedResult answers a ListDeletedCall.
@@ -12375,7 +13163,7 @@ type ListDeletedResult struct {
 
 func (x *ListDeletedResult) Reset() {
 	*x = ListDeletedResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[133]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12387,7 +13175,7 @@ func (x *ListDeletedResult) String() string {
 func (*ListDeletedResult) ProtoMessage() {}
 
 func (x *ListDeletedResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[133]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12400,7 +13188,7 @@ func (x *ListDeletedResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeletedResult.ProtoReflect.Descriptor instead.
 func (*ListDeletedResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{133}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *ListDeletedResult) GetListing() *v1.ListDeletedFilesResponse {
@@ -12423,7 +13211,7 @@ type RestoreFileCall struct {
 
 func (x *RestoreFileCall) Reset() {
 	*x = RestoreFileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[134]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12435,7 +13223,7 @@ func (x *RestoreFileCall) String() string {
 func (*RestoreFileCall) ProtoMessage() {}
 
 func (x *RestoreFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[134]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12448,7 +13236,7 @@ func (x *RestoreFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreFileCall.ProtoReflect.Descriptor instead.
 func (*RestoreFileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{134}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *RestoreFileCall) GetId() string {
@@ -12478,7 +13266,7 @@ type RestoreFileResult struct {
 
 func (x *RestoreFileResult) Reset() {
 	*x = RestoreFileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[135]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12490,7 +13278,7 @@ func (x *RestoreFileResult) String() string {
 func (*RestoreFileResult) ProtoMessage() {}
 
 func (x *RestoreFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[135]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12503,7 +13291,7 @@ func (x *RestoreFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreFileResult.ProtoReflect.Descriptor instead.
 func (*RestoreFileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{135}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *RestoreFileResult) GetRestored() *v1.RestoreFileResponse {
@@ -12531,7 +13319,7 @@ type PurgeDeletedCall struct {
 
 func (x *PurgeDeletedCall) Reset() {
 	*x = PurgeDeletedCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[136]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12543,7 +13331,7 @@ func (x *PurgeDeletedCall) String() string {
 func (*PurgeDeletedCall) ProtoMessage() {}
 
 func (x *PurgeDeletedCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[136]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12556,7 +13344,7 @@ func (x *PurgeDeletedCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeDeletedCall.ProtoReflect.Descriptor instead.
 func (*PurgeDeletedCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{136}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *PurgeDeletedCall) GetId() string {
@@ -12579,7 +13367,7 @@ type PurgeDeletedResult struct {
 
 func (x *PurgeDeletedResult) Reset() {
 	*x = PurgeDeletedResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[137]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12591,7 +13379,7 @@ func (x *PurgeDeletedResult) String() string {
 func (*PurgeDeletedResult) ProtoMessage() {}
 
 func (x *PurgeDeletedResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[137]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12604,7 +13392,7 @@ func (x *PurgeDeletedResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeDeletedResult.ProtoReflect.Descriptor instead.
 func (*PurgeDeletedResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{137}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *PurgeDeletedResult) GetPurged() *v1.DeletedFile {
@@ -12645,7 +13433,7 @@ type BeginUploadCall struct {
 
 func (x *BeginUploadCall) Reset() {
 	*x = BeginUploadCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[138]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12657,7 +13445,7 @@ func (x *BeginUploadCall) String() string {
 func (*BeginUploadCall) ProtoMessage() {}
 
 func (x *BeginUploadCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[138]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12670,7 +13458,7 @@ func (x *BeginUploadCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginUploadCall.ProtoReflect.Descriptor instead.
 func (*BeginUploadCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{138}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *BeginUploadCall) GetPath() string {
@@ -12728,7 +13516,7 @@ type UploadResult struct {
 
 func (x *UploadResult) Reset() {
 	*x = UploadResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[139]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12740,7 +13528,7 @@ func (x *UploadResult) String() string {
 func (*UploadResult) ProtoMessage() {}
 
 func (x *UploadResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[139]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12753,7 +13541,7 @@ func (x *UploadResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadResult.ProtoReflect.Descriptor instead.
 func (*UploadResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{139}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *UploadResult) GetUpload() *v1.Upload {
@@ -12787,7 +13575,7 @@ type WriteUploadCall struct {
 
 func (x *WriteUploadCall) Reset() {
 	*x = WriteUploadCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[140]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12799,7 +13587,7 @@ func (x *WriteUploadCall) String() string {
 func (*WriteUploadCall) ProtoMessage() {}
 
 func (x *WriteUploadCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[140]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12812,7 +13600,7 @@ func (x *WriteUploadCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteUploadCall.ProtoReflect.Descriptor instead.
 func (*WriteUploadCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{140}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *WriteUploadCall) GetStream() uint64 {
@@ -12859,7 +13647,7 @@ type FinishUploadCall struct {
 
 func (x *FinishUploadCall) Reset() {
 	*x = FinishUploadCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[141]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12871,7 +13659,7 @@ func (x *FinishUploadCall) String() string {
 func (*FinishUploadCall) ProtoMessage() {}
 
 func (x *FinishUploadCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[141]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12884,7 +13672,7 @@ func (x *FinishUploadCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishUploadCall.ProtoReflect.Descriptor instead.
 func (*FinishUploadCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{141}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *FinishUploadCall) GetUploadId() string {
@@ -12921,7 +13709,7 @@ type FinishUploadResult struct {
 
 func (x *FinishUploadResult) Reset() {
 	*x = FinishUploadResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[142]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12933,7 +13721,7 @@ func (x *FinishUploadResult) String() string {
 func (*FinishUploadResult) ProtoMessage() {}
 
 func (x *FinishUploadResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[142]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12946,7 +13734,7 @@ func (x *FinishUploadResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishUploadResult.ProtoReflect.Descriptor instead.
 func (*FinishUploadResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{142}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *FinishUploadResult) GetFinished() *v1.FinishUploadResponse {
@@ -12980,7 +13768,7 @@ type DownloadFileCall struct {
 
 func (x *DownloadFileCall) Reset() {
 	*x = DownloadFileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[143]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12992,7 +13780,7 @@ func (x *DownloadFileCall) String() string {
 func (*DownloadFileCall) ProtoMessage() {}
 
 func (x *DownloadFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[143]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13005,7 +13793,7 @@ func (x *DownloadFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadFileCall.ProtoReflect.Descriptor instead.
 func (*DownloadFileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{143}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *DownloadFileCall) GetStream() uint64 {
@@ -13053,7 +13841,7 @@ type CompressFilesCall struct {
 
 func (x *CompressFilesCall) Reset() {
 	*x = CompressFilesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[144]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13065,7 +13853,7 @@ func (x *CompressFilesCall) String() string {
 func (*CompressFilesCall) ProtoMessage() {}
 
 func (x *CompressFilesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[144]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13078,7 +13866,7 @@ func (x *CompressFilesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompressFilesCall.ProtoReflect.Descriptor instead.
 func (*CompressFilesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{144}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *CompressFilesCall) GetPaths() []string {
@@ -13136,7 +13924,7 @@ type CompressFilesResult struct {
 
 func (x *CompressFilesResult) Reset() {
 	*x = CompressFilesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[145]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13148,7 +13936,7 @@ func (x *CompressFilesResult) String() string {
 func (*CompressFilesResult) ProtoMessage() {}
 
 func (x *CompressFilesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[145]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13161,7 +13949,7 @@ func (x *CompressFilesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompressFilesResult.ProtoReflect.Descriptor instead.
 func (*CompressFilesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{145}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *CompressFilesResult) GetJob() *v1.ArchiveJob {
@@ -13202,7 +13990,7 @@ type ExtractArchiveCall struct {
 
 func (x *ExtractArchiveCall) Reset() {
 	*x = ExtractArchiveCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[146]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13214,7 +14002,7 @@ func (x *ExtractArchiveCall) String() string {
 func (*ExtractArchiveCall) ProtoMessage() {}
 
 func (x *ExtractArchiveCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[146]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13227,7 +14015,7 @@ func (x *ExtractArchiveCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtractArchiveCall.ProtoReflect.Descriptor instead.
 func (*ExtractArchiveCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{146}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *ExtractArchiveCall) GetPath() string {
@@ -13285,7 +14073,7 @@ type ExtractArchiveResult struct {
 
 func (x *ExtractArchiveResult) Reset() {
 	*x = ExtractArchiveResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[147]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13297,7 +14085,7 @@ func (x *ExtractArchiveResult) String() string {
 func (*ExtractArchiveResult) ProtoMessage() {}
 
 func (x *ExtractArchiveResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[147]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13310,7 +14098,7 @@ func (x *ExtractArchiveResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtractArchiveResult.ProtoReflect.Descriptor instead.
 func (*ExtractArchiveResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{147}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *ExtractArchiveResult) GetJob() *v1.ArchiveJob {
@@ -13339,7 +14127,7 @@ type GetArchiveJobCall struct {
 
 func (x *GetArchiveJobCall) Reset() {
 	*x = GetArchiveJobCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[148]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13351,7 +14139,7 @@ func (x *GetArchiveJobCall) String() string {
 func (*GetArchiveJobCall) ProtoMessage() {}
 
 func (x *GetArchiveJobCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[148]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13364,7 +14152,7 @@ func (x *GetArchiveJobCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetArchiveJobCall.ProtoReflect.Descriptor instead.
 func (*GetArchiveJobCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{148}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *GetArchiveJobCall) GetJobId() string {
@@ -13399,7 +14187,7 @@ type GetArchiveJobResult struct {
 
 func (x *GetArchiveJobResult) Reset() {
 	*x = GetArchiveJobResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[149]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13411,7 +14199,7 @@ func (x *GetArchiveJobResult) String() string {
 func (*GetArchiveJobResult) ProtoMessage() {}
 
 func (x *GetArchiveJobResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[149]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13424,7 +14212,7 @@ func (x *GetArchiveJobResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetArchiveJobResult.ProtoReflect.Descriptor instead.
 func (*GetArchiveJobResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{149}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *GetArchiveJobResult) GetJob() *v1.ArchiveJob {
@@ -13452,7 +14240,7 @@ type ListArchiveJobsCall struct {
 
 func (x *ListArchiveJobsCall) Reset() {
 	*x = ListArchiveJobsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[150]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13464,7 +14252,7 @@ func (x *ListArchiveJobsCall) String() string {
 func (*ListArchiveJobsCall) ProtoMessage() {}
 
 func (x *ListArchiveJobsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[150]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13477,7 +14265,7 @@ func (x *ListArchiveJobsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArchiveJobsCall.ProtoReflect.Descriptor instead.
 func (*ListArchiveJobsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{150}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *ListArchiveJobsCall) GetOwner() string {
@@ -13504,7 +14292,7 @@ type ListArchiveJobsResult struct {
 
 func (x *ListArchiveJobsResult) Reset() {
 	*x = ListArchiveJobsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[151]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13516,7 +14304,7 @@ func (x *ListArchiveJobsResult) String() string {
 func (*ListArchiveJobsResult) ProtoMessage() {}
 
 func (x *ListArchiveJobsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[151]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13529,7 +14317,7 @@ func (x *ListArchiveJobsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArchiveJobsResult.ProtoReflect.Descriptor instead.
 func (*ListArchiveJobsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{151}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *ListArchiveJobsResult) GetJobs() []*v1.ArchiveJob {
@@ -13556,7 +14344,7 @@ type DownloadFileResult struct {
 
 func (x *DownloadFileResult) Reset() {
 	*x = DownloadFileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[152]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13568,7 +14356,7 @@ func (x *DownloadFileResult) String() string {
 func (*DownloadFileResult) ProtoMessage() {}
 
 func (x *DownloadFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[152]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13581,7 +14369,7 @@ func (x *DownloadFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadFileResult.ProtoReflect.Descriptor instead.
 func (*DownloadFileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{152}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *DownloadFileResult) GetSentBytes() uint64 {
@@ -13623,7 +14411,7 @@ type ReceiveFileRequest struct {
 
 func (x *ReceiveFileRequest) Reset() {
 	*x = ReceiveFileRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[153]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13635,7 +14423,7 @@ func (x *ReceiveFileRequest) String() string {
 func (*ReceiveFileRequest) ProtoMessage() {}
 
 func (x *ReceiveFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[153]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13648,7 +14436,7 @@ func (x *ReceiveFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiveFileRequest.ProtoReflect.Descriptor instead.
 func (*ReceiveFileRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{153}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *ReceiveFileRequest) GetStream() uint64 {
@@ -13669,7 +14457,7 @@ type ReceiveFileResponse struct {
 
 func (x *ReceiveFileResponse) Reset() {
 	*x = ReceiveFileResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[154]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13681,7 +14469,7 @@ func (x *ReceiveFileResponse) String() string {
 func (*ReceiveFileResponse) ProtoMessage() {}
 
 func (x *ReceiveFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[154]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13694,7 +14482,7 @@ func (x *ReceiveFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiveFileResponse.ProtoReflect.Descriptor instead.
 func (*ReceiveFileResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{154}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *ReceiveFileResponse) GetData() []byte {
@@ -13730,7 +14518,7 @@ type SendFileRequest struct {
 
 func (x *SendFileRequest) Reset() {
 	*x = SendFileRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[155]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13742,7 +14530,7 @@ func (x *SendFileRequest) String() string {
 func (*SendFileRequest) ProtoMessage() {}
 
 func (x *SendFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[155]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13755,7 +14543,7 @@ func (x *SendFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendFileRequest.ProtoReflect.Descriptor instead.
 func (*SendFileRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{155}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *SendFileRequest) GetStream() uint64 {
@@ -13816,7 +14604,7 @@ type SendFileResponse struct {
 
 func (x *SendFileResponse) Reset() {
 	*x = SendFileResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[156]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13828,7 +14616,7 @@ func (x *SendFileResponse) String() string {
 func (*SendFileResponse) ProtoMessage() {}
 
 func (x *SendFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[156]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13841,7 +14629,7 @@ func (x *SendFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendFileResponse.ProtoReflect.Descriptor instead.
 func (*SendFileResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{156}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{166}
 }
 
 // ListFilesResult answers a ListFilesCall.
@@ -13857,7 +14645,7 @@ type ListFilesResult struct {
 
 func (x *ListFilesResult) Reset() {
 	*x = ListFilesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[157]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13869,7 +14657,7 @@ func (x *ListFilesResult) String() string {
 func (*ListFilesResult) ProtoMessage() {}
 
 func (x *ListFilesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[157]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13882,7 +14670,7 @@ func (x *ListFilesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesResult.ProtoReflect.Descriptor instead.
 func (*ListFilesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{157}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *ListFilesResult) GetListing() *v1.ListFilesResponse {
@@ -13912,7 +14700,7 @@ type ReadFileResult struct {
 
 func (x *ReadFileResult) Reset() {
 	*x = ReadFileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[158]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13924,7 +14712,7 @@ func (x *ReadFileResult) String() string {
 func (*ReadFileResult) ProtoMessage() {}
 
 func (x *ReadFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[158]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13937,7 +14725,7 @@ func (x *ReadFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileResult.ProtoReflect.Descriptor instead.
 func (*ReadFileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{158}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *ReadFileResult) GetFile() *v1.ReadFileResponse {
@@ -13967,7 +14755,7 @@ type SaveFileResult struct {
 
 func (x *SaveFileResult) Reset() {
 	*x = SaveFileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[159]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13979,7 +14767,7 @@ func (x *SaveFileResult) String() string {
 func (*SaveFileResult) ProtoMessage() {}
 
 func (x *SaveFileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[159]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13992,7 +14780,7 @@ func (x *SaveFileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveFileResult.ProtoReflect.Descriptor instead.
 func (*SaveFileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{159}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *SaveFileResult) GetSaved() *v1.SaveFileResponse {
@@ -14025,7 +14813,7 @@ type LogSourcesCall struct {
 
 func (x *LogSourcesCall) Reset() {
 	*x = LogSourcesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[160]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14037,7 +14825,7 @@ func (x *LogSourcesCall) String() string {
 func (*LogSourcesCall) ProtoMessage() {}
 
 func (x *LogSourcesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[160]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14050,7 +14838,7 @@ func (x *LogSourcesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogSourcesCall.ProtoReflect.Descriptor instead.
 func (*LogSourcesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{160}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *LogSourcesCall) GetResource() *v1.ResourceRef {
@@ -14088,7 +14876,7 @@ type ForgottenCall struct {
 
 func (x *ForgottenCall) Reset() {
 	*x = ForgottenCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[161]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14100,7 +14888,7 @@ func (x *ForgottenCall) String() string {
 func (*ForgottenCall) ProtoMessage() {}
 
 func (x *ForgottenCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[161]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14113,7 +14901,7 @@ func (x *ForgottenCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgottenCall.ProtoReflect.Descriptor instead.
 func (*ForgottenCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{161}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *ForgottenCall) GetServices() []*ForgottenService {
@@ -14138,7 +14926,7 @@ type ForgottenService struct {
 
 func (x *ForgottenService) Reset() {
 	*x = ForgottenService{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[162]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14150,7 +14938,7 @@ func (x *ForgottenService) String() string {
 func (*ForgottenService) ProtoMessage() {}
 
 func (x *ForgottenService) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[162]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14163,7 +14951,7 @@ func (x *ForgottenService) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgottenService.ProtoReflect.Descriptor instead.
 func (*ForgottenService) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{162}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *ForgottenService) GetResource() *v1.ResourceRef {
@@ -14196,7 +14984,7 @@ type ForgottenResult struct {
 
 func (x *ForgottenResult) Reset() {
 	*x = ForgottenResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[163]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14208,7 +14996,7 @@ func (x *ForgottenResult) String() string {
 func (*ForgottenResult) ProtoMessage() {}
 
 func (x *ForgottenResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[163]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14221,7 +15009,7 @@ func (x *ForgottenResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgottenResult.ProtoReflect.Descriptor instead.
 func (*ForgottenResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{163}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{173}
 }
 
 // LogsCall asks the agent to read a service's logs.
@@ -14292,7 +15080,7 @@ type LogsCall struct {
 
 func (x *LogsCall) Reset() {
 	*x = LogsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[164]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14304,7 +15092,7 @@ func (x *LogsCall) String() string {
 func (*LogsCall) ProtoMessage() {}
 
 func (x *LogsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[164]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14317,7 +15105,7 @@ func (x *LogsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogsCall.ProtoReflect.Descriptor instead.
 func (*LogsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{164}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *LogsCall) GetStream() uint64 {
@@ -14493,7 +15281,7 @@ type SystemLogFollow struct {
 
 func (x *SystemLogFollow) Reset() {
 	*x = SystemLogFollow{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[165]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14505,7 +15293,7 @@ func (x *SystemLogFollow) String() string {
 func (*SystemLogFollow) ProtoMessage() {}
 
 func (x *SystemLogFollow) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[165]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14518,7 +15306,7 @@ func (x *SystemLogFollow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemLogFollow.ProtoReflect.Descriptor instead.
 func (*SystemLogFollow) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{165}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *SystemLogFollow) GetUnit() string {
@@ -14566,7 +15354,7 @@ type LogCursor struct {
 
 func (x *LogCursor) Reset() {
 	*x = LogCursor{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[166]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14578,7 +15366,7 @@ func (x *LogCursor) String() string {
 func (*LogCursor) ProtoMessage() {}
 
 func (x *LogCursor) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[166]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14591,7 +15379,7 @@ func (x *LogCursor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogCursor.ProtoReflect.Descriptor instead.
 func (*LogCursor) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{166}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{176}
 }
 
 func (x *LogCursor) GetSourceId() string {
@@ -14638,7 +15426,7 @@ type LogScan struct {
 
 func (x *LogScan) Reset() {
 	*x = LogScan{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[167]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[177]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14650,7 +15438,7 @@ func (x *LogScan) String() string {
 func (*LogScan) ProtoMessage() {}
 
 func (x *LogScan) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[167]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[177]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14663,7 +15451,7 @@ func (x *LogScan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogScan.ProtoReflect.Descriptor instead.
 func (*LogScan) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{167}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{177}
 }
 
 func (x *LogScan) GetSourceId() string {
@@ -14738,7 +15526,7 @@ type SendLogsRequest struct {
 
 func (x *SendLogsRequest) Reset() {
 	*x = SendLogsRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[168]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[178]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14750,7 +15538,7 @@ func (x *SendLogsRequest) String() string {
 func (*SendLogsRequest) ProtoMessage() {}
 
 func (x *SendLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[168]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[178]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14763,7 +15551,7 @@ func (x *SendLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendLogsRequest.ProtoReflect.Descriptor instead.
 func (*SendLogsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{168}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{178}
 }
 
 func (x *SendLogsRequest) GetStream() uint64 {
@@ -14838,7 +15626,7 @@ type SendLogsResponse struct {
 
 func (x *SendLogsResponse) Reset() {
 	*x = SendLogsResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[169]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[179]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14850,7 +15638,7 @@ func (x *SendLogsResponse) String() string {
 func (*SendLogsResponse) ProtoMessage() {}
 
 func (x *SendLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[169]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[179]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14863,7 +15651,7 @@ func (x *SendLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendLogsResponse.ProtoReflect.Descriptor instead.
 func (*SendLogsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{169}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{179}
 }
 
 // PlanCall asks what moving each resource to its desired spec would take.
@@ -14878,7 +15666,7 @@ type PlanCall struct {
 
 func (x *PlanCall) Reset() {
 	*x = PlanCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[170]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[180]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14890,7 +15678,7 @@ func (x *PlanCall) String() string {
 func (*PlanCall) ProtoMessage() {}
 
 func (x *PlanCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[170]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[180]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14903,7 +15691,7 @@ func (x *PlanCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanCall.ProtoReflect.Descriptor instead.
 func (*PlanCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{170}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{180}
 }
 
 func (x *PlanCall) GetDesired() []*DesiredResource {
@@ -14948,7 +15736,7 @@ type ApplyCall struct {
 
 func (x *ApplyCall) Reset() {
 	*x = ApplyCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[171]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[181]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14960,7 +15748,7 @@ func (x *ApplyCall) String() string {
 func (*ApplyCall) ProtoMessage() {}
 
 func (x *ApplyCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[171]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[181]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14973,7 +15761,7 @@ func (x *ApplyCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyCall.ProtoReflect.Descriptor instead.
 func (*ApplyCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{171}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{181}
 }
 
 func (x *ApplyCall) GetFleetImage() *FleetImagePrepare {
@@ -15063,7 +15851,7 @@ type Deploy struct {
 
 func (x *Deploy) Reset() {
 	*x = Deploy{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[172]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[182]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15075,7 +15863,7 @@ func (x *Deploy) String() string {
 func (*Deploy) ProtoMessage() {}
 
 func (x *Deploy) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[172]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[182]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15088,7 +15876,7 @@ func (x *Deploy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Deploy.ProtoReflect.Descriptor instead.
 func (*Deploy) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{172}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{182}
 }
 
 func (x *Deploy) GetRevision() int64 {
@@ -15138,7 +15926,7 @@ type Values struct {
 
 func (x *Values) Reset() {
 	*x = Values{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[173]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[183]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15150,7 +15938,7 @@ func (x *Values) String() string {
 func (*Values) ProtoMessage() {}
 
 func (x *Values) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[173]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[183]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15163,7 +15951,7 @@ func (x *Values) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Values.ProtoReflect.Descriptor instead.
 func (*Values) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{173}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{183}
 }
 
 func (x *Values) GetValues() map[string]string {
@@ -15184,7 +15972,7 @@ type ObserveCall struct {
 
 func (x *ObserveCall) Reset() {
 	*x = ObserveCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[174]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[184]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15196,7 +15984,7 @@ func (x *ObserveCall) String() string {
 func (*ObserveCall) ProtoMessage() {}
 
 func (x *ObserveCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[174]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[184]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15209,7 +15997,7 @@ func (x *ObserveCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObserveCall.ProtoReflect.Descriptor instead.
 func (*ObserveCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{174}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{184}
 }
 
 func (x *ObserveCall) GetResources() []*v1.ResourceRef {
@@ -15243,7 +16031,7 @@ type UpgradeAgent struct {
 
 func (x *UpgradeAgent) Reset() {
 	*x = UpgradeAgent{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[175]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[185]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15255,7 +16043,7 @@ func (x *UpgradeAgent) String() string {
 func (*UpgradeAgent) ProtoMessage() {}
 
 func (x *UpgradeAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[175]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[185]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15268,7 +16056,7 @@ func (x *UpgradeAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpgradeAgent.ProtoReflect.Descriptor instead.
 func (*UpgradeAgent) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{175}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{185}
 }
 
 func (x *UpgradeAgent) GetChange() string {
@@ -15409,7 +16197,7 @@ type DesiredResource struct {
 
 func (x *DesiredResource) Reset() {
 	*x = DesiredResource{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[176]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[186]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15421,7 +16209,7 @@ func (x *DesiredResource) String() string {
 func (*DesiredResource) ProtoMessage() {}
 
 func (x *DesiredResource) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[176]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[186]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15434,7 +16222,7 @@ func (x *DesiredResource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DesiredResource.ProtoReflect.Descriptor instead.
 func (*DesiredResource) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{176}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{186}
 }
 
 func (x *DesiredResource) GetHostToolbox() *v1.HostToolboxPlan {
@@ -15664,7 +16452,7 @@ type PanelAction struct {
 
 func (x *PanelAction) Reset() {
 	*x = PanelAction{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[177]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[187]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15676,7 +16464,7 @@ func (x *PanelAction) String() string {
 func (*PanelAction) ProtoMessage() {}
 
 func (x *PanelAction) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[177]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[187]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15689,7 +16477,7 @@ func (x *PanelAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PanelAction.ProtoReflect.Descriptor instead.
 func (*PanelAction) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{177}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{187}
 }
 
 func (x *PanelAction) GetChangeId() string {
@@ -15760,7 +16548,7 @@ type DatabaseDump struct {
 
 func (x *DatabaseDump) Reset() {
 	*x = DatabaseDump{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[178]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[188]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15772,7 +16560,7 @@ func (x *DatabaseDump) String() string {
 func (*DatabaseDump) ProtoMessage() {}
 
 func (x *DatabaseDump) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[178]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[188]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15785,7 +16573,7 @@ func (x *DatabaseDump) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseDump.ProtoReflect.Descriptor instead.
 func (*DatabaseDump) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{178}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{188}
 }
 
 func (x *DatabaseDump) GetBackupId() string {
@@ -15817,7 +16605,7 @@ type UnitAction struct {
 
 func (x *UnitAction) Reset() {
 	*x = UnitAction{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[179]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[189]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15829,7 +16617,7 @@ func (x *UnitAction) String() string {
 func (*UnitAction) ProtoMessage() {}
 
 func (x *UnitAction) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[179]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[189]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15842,7 +16630,7 @@ func (x *UnitAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnitAction.ProtoReflect.Descriptor instead.
 func (*UnitAction) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{179}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{189}
 }
 
 func (x *UnitAction) GetChangeId() string {
@@ -15886,7 +16674,7 @@ type MoveDatabase struct {
 
 func (x *MoveDatabase) Reset() {
 	*x = MoveDatabase{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[180]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[190]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15898,7 +16686,7 @@ func (x *MoveDatabase) String() string {
 func (*MoveDatabase) ProtoMessage() {}
 
 func (x *MoveDatabase) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[180]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[190]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15911,7 +16699,7 @@ func (x *MoveDatabase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveDatabase.ProtoReflect.Descriptor instead.
 func (*MoveDatabase) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{180}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{190}
 }
 
 func (x *MoveDatabase) GetBackupId() string {
@@ -15969,7 +16757,7 @@ type InstallUpdates struct {
 
 func (x *InstallUpdates) Reset() {
 	*x = InstallUpdates{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[181]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[191]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15981,7 +16769,7 @@ func (x *InstallUpdates) String() string {
 func (*InstallUpdates) ProtoMessage() {}
 
 func (x *InstallUpdates) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[181]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[191]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15994,7 +16782,7 @@ func (x *InstallUpdates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallUpdates.ProtoReflect.Descriptor instead.
 func (*InstallUpdates) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{181}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{191}
 }
 
 func (x *InstallUpdates) GetChangeId() string {
@@ -16041,7 +16829,7 @@ type CancelBuildCall struct {
 
 func (x *CancelBuildCall) Reset() {
 	*x = CancelBuildCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[182]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[192]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16053,7 +16841,7 @@ func (x *CancelBuildCall) String() string {
 func (*CancelBuildCall) ProtoMessage() {}
 
 func (x *CancelBuildCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[182]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[192]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16066,7 +16854,7 @@ func (x *CancelBuildCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelBuildCall.ProtoReflect.Descriptor instead.
 func (*CancelBuildCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{182}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{192}
 }
 
 func (x *CancelBuildCall) GetChangeId() string {
@@ -16114,7 +16902,7 @@ type DetectBuildCall struct {
 
 func (x *DetectBuildCall) Reset() {
 	*x = DetectBuildCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[183]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[193]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16126,7 +16914,7 @@ func (x *DetectBuildCall) String() string {
 func (*DetectBuildCall) ProtoMessage() {}
 
 func (x *DetectBuildCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[183]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[193]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16139,7 +16927,7 @@ func (x *DetectBuildCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetectBuildCall.ProtoReflect.Descriptor instead.
 func (*DetectBuildCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{183}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{193}
 }
 
 func (x *DetectBuildCall) GetBuild() *v1alpha1.ImageBuild {
@@ -16181,7 +16969,7 @@ type DetectBuildResult struct {
 
 func (x *DetectBuildResult) Reset() {
 	*x = DetectBuildResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[184]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[194]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16193,7 +16981,7 @@ func (x *DetectBuildResult) String() string {
 func (*DetectBuildResult) ProtoMessage() {}
 
 func (x *DetectBuildResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[184]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[194]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16206,7 +16994,7 @@ func (x *DetectBuildResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetectBuildResult.ProtoReflect.Descriptor instead.
 func (*DetectBuildResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{184}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{194}
 }
 
 func (x *DetectBuildResult) GetDetection() *v1.BuildDetection {
@@ -16227,7 +17015,7 @@ type CancelBuildResult struct {
 
 func (x *CancelBuildResult) Reset() {
 	*x = CancelBuildResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[185]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[195]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16239,7 +17027,7 @@ func (x *CancelBuildResult) String() string {
 func (*CancelBuildResult) ProtoMessage() {}
 
 func (x *CancelBuildResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[185]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[195]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16252,7 +17040,7 @@ func (x *CancelBuildResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelBuildResult.ProtoReflect.Descriptor instead.
 func (*CancelBuildResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{185}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{195}
 }
 
 func (x *CancelBuildResult) GetStopping() bool {
@@ -16273,7 +17061,7 @@ type CancelCall struct {
 
 func (x *CancelCall) Reset() {
 	*x = CancelCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[186]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[196]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16285,7 +17073,7 @@ func (x *CancelCall) String() string {
 func (*CancelCall) ProtoMessage() {}
 
 func (x *CancelCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[186]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[196]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16298,7 +17086,7 @@ func (x *CancelCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelCall.ProtoReflect.Descriptor instead.
 func (*CancelCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{186}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{196}
 }
 
 func (x *CancelCall) GetId() uint64 {
@@ -16420,6 +17208,7 @@ type CallResult struct {
 	//	*CallResult_ReadCertificate
 	//	*CallResult_PutFleet
 	//	*CallResult_ConfigureCloudEntry
+	//	*CallResult_EndControlWayBack
 	//	*CallResult_FleetStatus
 	Result        isCallResult_Result `protobuf_oneof:"result"`
 	unknownFields protoimpl.UnknownFields
@@ -16428,7 +17217,7 @@ type CallResult struct {
 
 func (x *CallResult) Reset() {
 	*x = CallResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[187]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[197]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16440,7 +17229,7 @@ func (x *CallResult) String() string {
 func (*CallResult) ProtoMessage() {}
 
 func (x *CallResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[187]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[197]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16453,7 +17242,7 @@ func (x *CallResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallResult.ProtoReflect.Descriptor instead.
 func (*CallResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{187}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{197}
 }
 
 func (x *CallResult) GetId() uint64 {
@@ -17397,6 +18186,15 @@ func (x *CallResult) GetConfigureCloudEntry() *ConfigureCloudEntryResult {
 	return nil
 }
 
+func (x *CallResult) GetEndControlWayBack() *EndControlWayBackResult {
+	if x != nil {
+		if x, ok := x.Result.(*CallResult_EndControlWayBack); ok {
+			return x.EndControlWayBack
+		}
+	}
+	return nil
+}
+
 func (x *CallResult) GetFleetStatus() *FleetStatusResult {
 	if x != nil {
 		if x, ok := x.Result.(*CallResult_FleetStatus); ok {
@@ -17883,6 +18681,10 @@ type CallResult_ConfigureCloudEntry struct {
 	ConfigureCloudEntry *ConfigureCloudEntryResult `protobuf:"bytes,610,opt,name=configure_cloud_entry,json=configureCloudEntry,proto3,oneof"`
 }
 
+type CallResult_EndControlWayBack struct {
+	EndControlWayBack *EndControlWayBackResult `protobuf:"bytes,622,opt,name=end_control_way_back,json=endControlWayBack,proto3,oneof"`
+}
+
 type CallResult_FleetStatus struct {
 	FleetStatus *FleetStatusResult `protobuf:"bytes,561,opt,name=fleet_status,json=fleetStatus,proto3,oneof"`
 }
@@ -18093,6 +18895,8 @@ func (*CallResult_PutFleet) isCallResult_Result() {}
 
 func (*CallResult_ConfigureCloudEntry) isCallResult_Result() {}
 
+func (*CallResult_EndControlWayBack) isCallResult_Result() {}
+
 func (*CallResult_FleetStatus) isCallResult_Result() {}
 
 // ProbeResult says whether what a probe asked answered.
@@ -18110,7 +18914,7 @@ type ProbeResult struct {
 
 func (x *ProbeResult) Reset() {
 	*x = ProbeResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[188]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[198]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18122,7 +18926,7 @@ func (x *ProbeResult) String() string {
 func (*ProbeResult) ProtoMessage() {}
 
 func (x *ProbeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[188]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[198]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18135,7 +18939,7 @@ func (x *ProbeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResult.ProtoReflect.Descriptor instead.
 func (*ProbeResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{188}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{198}
 }
 
 func (x *ProbeResult) GetAnswered() bool {
@@ -18187,7 +18991,7 @@ type AdoptionResult struct {
 
 func (x *AdoptionResult) Reset() {
 	*x = AdoptionResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[189]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[199]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18199,7 +19003,7 @@ func (x *AdoptionResult) String() string {
 func (*AdoptionResult) ProtoMessage() {}
 
 func (x *AdoptionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[189]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[199]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18212,7 +19016,7 @@ func (x *AdoptionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionResult.ProtoReflect.Descriptor instead.
 func (*AdoptionResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{189}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{199}
 }
 
 func (x *AdoptionResult) GetSpec() []byte {
@@ -18290,7 +19094,7 @@ type LinkAlias struct {
 
 func (x *LinkAlias) Reset() {
 	*x = LinkAlias{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[190]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[200]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18302,7 +19106,7 @@ func (x *LinkAlias) String() string {
 func (*LinkAlias) ProtoMessage() {}
 
 func (x *LinkAlias) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[190]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[200]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18315,7 +19119,7 @@ func (x *LinkAlias) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkAlias.ProtoReflect.Descriptor instead.
 func (*LinkAlias) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{190}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{200}
 }
 
 func (x *LinkAlias) GetContainer() string {
@@ -18367,7 +19171,7 @@ type BackupPreviewResult struct {
 
 func (x *BackupPreviewResult) Reset() {
 	*x = BackupPreviewResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[191]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[201]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18379,7 +19183,7 @@ func (x *BackupPreviewResult) String() string {
 func (*BackupPreviewResult) ProtoMessage() {}
 
 func (x *BackupPreviewResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[191]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[201]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18392,7 +19196,7 @@ func (x *BackupPreviewResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupPreviewResult.ProtoReflect.Descriptor instead.
 func (*BackupPreviewResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{191}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{201}
 }
 
 func (x *BackupPreviewResult) GetMethod() v1.BackupMethod {
@@ -18462,7 +19266,7 @@ type BackupResult struct {
 
 func (x *BackupResult) Reset() {
 	*x = BackupResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[192]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[202]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18474,7 +19278,7 @@ func (x *BackupResult) String() string {
 func (*BackupResult) ProtoMessage() {}
 
 func (x *BackupResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[192]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[202]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18487,7 +19291,7 @@ func (x *BackupResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupResult.ProtoReflect.Descriptor instead.
 func (*BackupResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{192}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{202}
 }
 
 func (x *BackupResult) GetMethod() v1.BackupMethod {
@@ -18561,7 +19365,7 @@ type DrillBackupResult struct {
 
 func (x *DrillBackupResult) Reset() {
 	*x = DrillBackupResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[193]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[203]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18573,7 +19377,7 @@ func (x *DrillBackupResult) String() string {
 func (*DrillBackupResult) ProtoMessage() {}
 
 func (x *DrillBackupResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[193]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[203]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18586,7 +19390,7 @@ func (x *DrillBackupResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrillBackupResult.ProtoReflect.Descriptor instead.
 func (*DrillBackupResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{193}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{203}
 }
 
 func (x *DrillBackupResult) GetResult() v1.DrillResult {
@@ -18646,7 +19450,7 @@ type SendBackupResult struct {
 
 func (x *SendBackupResult) Reset() {
 	*x = SendBackupResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[194]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[204]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18658,7 +19462,7 @@ func (x *SendBackupResult) String() string {
 func (*SendBackupResult) ProtoMessage() {}
 
 func (x *SendBackupResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[194]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[204]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18671,7 +19475,7 @@ func (x *SendBackupResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendBackupResult.ProtoReflect.Descriptor instead.
 func (*SendBackupResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{194}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{204}
 }
 
 func (x *SendBackupResult) GetKey() string {
@@ -18706,7 +19510,7 @@ type DeleteBackupResult struct {
 
 func (x *DeleteBackupResult) Reset() {
 	*x = DeleteBackupResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[195]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[205]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18718,7 +19522,7 @@ func (x *DeleteBackupResult) String() string {
 func (*DeleteBackupResult) ProtoMessage() {}
 
 func (x *DeleteBackupResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[195]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[205]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18731,7 +19535,7 @@ func (x *DeleteBackupResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteBackupResult.ProtoReflect.Descriptor instead.
 func (*DeleteBackupResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{195}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{205}
 }
 
 func (x *DeleteBackupResult) GetCopyError() string {
@@ -18753,7 +19557,7 @@ type DatabaseResult struct {
 
 func (x *DatabaseResult) Reset() {
 	*x = DatabaseResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[196]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[206]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18765,7 +19569,7 @@ func (x *DatabaseResult) String() string {
 func (*DatabaseResult) ProtoMessage() {}
 
 func (x *DatabaseResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[196]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[206]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18778,7 +19582,7 @@ func (x *DatabaseResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseResult.ProtoReflect.Descriptor instead.
 func (*DatabaseResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{196}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{206}
 }
 
 func (x *DatabaseResult) GetReadings() []*v1.DatabaseReading {
@@ -18805,7 +19609,7 @@ type ContainersResult struct {
 
 func (x *ContainersResult) Reset() {
 	*x = ContainersResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[197]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[207]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18817,7 +19621,7 @@ func (x *ContainersResult) String() string {
 func (*ContainersResult) ProtoMessage() {}
 
 func (x *ContainersResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[197]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[207]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18830,7 +19634,7 @@ func (x *ContainersResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainersResult.ProtoReflect.Descriptor instead.
 func (*ContainersResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{197}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{207}
 }
 
 func (x *ContainersResult) GetContainers() []*v1.ServerContainer {
@@ -18865,7 +19669,7 @@ type LogSourcesResult struct {
 
 func (x *LogSourcesResult) Reset() {
 	*x = LogSourcesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[198]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[208]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18877,7 +19681,7 @@ func (x *LogSourcesResult) String() string {
 func (*LogSourcesResult) ProtoMessage() {}
 
 func (x *LogSourcesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[198]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[208]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18890,7 +19694,7 @@ func (x *LogSourcesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogSourcesResult.ProtoReflect.Descriptor instead.
 func (*LogSourcesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{198}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{208}
 }
 
 func (x *LogSourcesResult) GetSources() []*v1.LogSource {
@@ -18909,7 +19713,7 @@ type LogsResult struct {
 
 func (x *LogsResult) Reset() {
 	*x = LogsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[199]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[209]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18921,7 +19725,7 @@ func (x *LogsResult) String() string {
 func (*LogsResult) ProtoMessage() {}
 
 func (x *LogsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[199]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[209]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18934,7 +19738,7 @@ func (x *LogsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogsResult.ProtoReflect.Descriptor instead.
 func (*LogsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{199}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{209}
 }
 
 // CallError says why a call failed.
@@ -18968,7 +19772,7 @@ type CallError struct {
 
 func (x *CallError) Reset() {
 	*x = CallError{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[200]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[210]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18980,7 +19784,7 @@ func (x *CallError) String() string {
 func (*CallError) ProtoMessage() {}
 
 func (x *CallError) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[200]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[210]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18993,7 +19797,7 @@ func (x *CallError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallError.ProtoReflect.Descriptor instead.
 func (*CallError) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{200}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{210}
 }
 
 func (x *CallError) GetMessage() string {
@@ -19058,7 +19862,7 @@ type PlanResult struct {
 
 func (x *PlanResult) Reset() {
 	*x = PlanResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[201]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[211]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19070,7 +19874,7 @@ func (x *PlanResult) String() string {
 func (*PlanResult) ProtoMessage() {}
 
 func (x *PlanResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[201]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[211]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19083,7 +19887,7 @@ func (x *PlanResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanResult.ProtoReflect.Descriptor instead.
 func (*PlanResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{201}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{211}
 }
 
 func (x *PlanResult) GetSteps() []*v1.PlanStep {
@@ -19119,7 +19923,7 @@ type PathVia struct {
 
 func (x *PathVia) Reset() {
 	*x = PathVia{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[202]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[212]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19131,7 +19935,7 @@ func (x *PathVia) String() string {
 func (*PathVia) ProtoMessage() {}
 
 func (x *PathVia) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[202]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[212]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19144,7 +19948,7 @@ func (x *PathVia) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PathVia.ProtoReflect.Descriptor instead.
 func (*PathVia) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{202}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{212}
 }
 
 func (x *PathVia) GetPath() string {
@@ -19177,7 +19981,7 @@ type UnmanagedMounts struct {
 
 func (x *UnmanagedMounts) Reset() {
 	*x = UnmanagedMounts{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[203]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[213]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19189,7 +19993,7 @@ func (x *UnmanagedMounts) String() string {
 func (*UnmanagedMounts) ProtoMessage() {}
 
 func (x *UnmanagedMounts) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[203]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[213]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19202,7 +20006,7 @@ func (x *UnmanagedMounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnmanagedMounts.ProtoReflect.Descriptor instead.
 func (*UnmanagedMounts) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{203}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{213}
 }
 
 func (x *UnmanagedMounts) GetName() string {
@@ -19241,7 +20045,7 @@ type ApplyResult struct {
 
 func (x *ApplyResult) Reset() {
 	*x = ApplyResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[204]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[214]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19253,7 +20057,7 @@ func (x *ApplyResult) String() string {
 func (*ApplyResult) ProtoMessage() {}
 
 func (x *ApplyResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[204]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[214]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19266,7 +20070,7 @@ func (x *ApplyResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyResult.ProtoReflect.Descriptor instead.
 func (*ApplyResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{204}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{214}
 }
 
 func (x *ApplyResult) GetFleetImage() *FleetImageResult {
@@ -19294,7 +20098,7 @@ type ObserveResult struct {
 
 func (x *ObserveResult) Reset() {
 	*x = ObserveResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[205]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[215]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19306,7 +20110,7 @@ func (x *ObserveResult) String() string {
 func (*ObserveResult) ProtoMessage() {}
 
 func (x *ObserveResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[205]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[215]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19319,7 +20123,7 @@ func (x *ObserveResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObserveResult.ProtoReflect.Descriptor instead.
 func (*ObserveResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{205}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{215}
 }
 
 func (x *ObserveResult) GetResources() []*ObservedResource {
@@ -19341,7 +20145,7 @@ type ObservedResource struct {
 
 func (x *ObservedResource) Reset() {
 	*x = ObservedResource{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[206]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[216]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19353,7 +20157,7 @@ func (x *ObservedResource) String() string {
 func (*ObservedResource) ProtoMessage() {}
 
 func (x *ObservedResource) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[206]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[216]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19366,7 +20170,7 @@ func (x *ObservedResource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedResource.ProtoReflect.Descriptor instead.
 func (*ObservedResource) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{206}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{216}
 }
 
 func (x *ObservedResource) GetSpec() []byte {
@@ -19400,7 +20204,7 @@ type DockerCapabilities struct {
 
 func (x *DockerCapabilities) Reset() {
 	*x = DockerCapabilities{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[207]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[217]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19412,7 +20216,7 @@ func (x *DockerCapabilities) String() string {
 func (*DockerCapabilities) ProtoMessage() {}
 
 func (x *DockerCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[207]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[217]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19425,7 +20229,7 @@ func (x *DockerCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerCapabilities.ProtoReflect.Descriptor instead.
 func (*DockerCapabilities) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{207}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{217}
 }
 
 func (x *DockerCapabilities) GetInventory() bool {
@@ -19543,7 +20347,7 @@ type DockerInventoryListCall struct {
 
 func (x *DockerInventoryListCall) Reset() {
 	*x = DockerInventoryListCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[208]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[218]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19555,7 +20359,7 @@ func (x *DockerInventoryListCall) String() string {
 func (*DockerInventoryListCall) ProtoMessage() {}
 
 func (x *DockerInventoryListCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[208]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[218]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19568,7 +20372,7 @@ func (x *DockerInventoryListCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerInventoryListCall.ProtoReflect.Descriptor instead.
 func (*DockerInventoryListCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{208}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{218}
 }
 
 func (x *DockerInventoryListCall) GetFilter() *v1.DockerObjectFilter {
@@ -19634,7 +20438,7 @@ type DockerInventoryListResult struct {
 
 func (x *DockerInventoryListResult) Reset() {
 	*x = DockerInventoryListResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[209]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[219]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19646,7 +20450,7 @@ func (x *DockerInventoryListResult) String() string {
 func (*DockerInventoryListResult) ProtoMessage() {}
 
 func (x *DockerInventoryListResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[209]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[219]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19659,7 +20463,7 @@ func (x *DockerInventoryListResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerInventoryListResult.ProtoReflect.Descriptor instead.
 func (*DockerInventoryListResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{209}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{219}
 }
 
 func (x *DockerInventoryListResult) GetObjects() []*v1.DockerObject {
@@ -19711,7 +20515,7 @@ type DockerInventoryDetailCall struct {
 
 func (x *DockerInventoryDetailCall) Reset() {
 	*x = DockerInventoryDetailCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[210]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[220]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19723,7 +20527,7 @@ func (x *DockerInventoryDetailCall) String() string {
 func (*DockerInventoryDetailCall) ProtoMessage() {}
 
 func (x *DockerInventoryDetailCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[210]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[220]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19736,7 +20540,7 @@ func (x *DockerInventoryDetailCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerInventoryDetailCall.ProtoReflect.Descriptor instead.
 func (*DockerInventoryDetailCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{210}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{220}
 }
 
 func (x *DockerInventoryDetailCall) GetContainerId() string {
@@ -19785,7 +20589,7 @@ type DockerInventoryDetailResult struct {
 
 func (x *DockerInventoryDetailResult) Reset() {
 	*x = DockerInventoryDetailResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[211]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[221]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19797,7 +20601,7 @@ func (x *DockerInventoryDetailResult) String() string {
 func (*DockerInventoryDetailResult) ProtoMessage() {}
 
 func (x *DockerInventoryDetailResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[211]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[221]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19810,7 +20614,7 @@ func (x *DockerInventoryDetailResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerInventoryDetailResult.ProtoReflect.Descriptor instead.
 func (*DockerInventoryDetailResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{211}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{221}
 }
 
 func (x *DockerInventoryDetailResult) GetObject() *v1.DockerObject {
@@ -19840,7 +20644,7 @@ type DockerInventoryWatchCall struct {
 
 func (x *DockerInventoryWatchCall) Reset() {
 	*x = DockerInventoryWatchCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[212]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[222]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19852,7 +20656,7 @@ func (x *DockerInventoryWatchCall) String() string {
 func (*DockerInventoryWatchCall) ProtoMessage() {}
 
 func (x *DockerInventoryWatchCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[212]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[222]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19865,7 +20669,7 @@ func (x *DockerInventoryWatchCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerInventoryWatchCall.ProtoReflect.Descriptor instead.
 func (*DockerInventoryWatchCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{212}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{222}
 }
 
 func (x *DockerInventoryWatchCall) GetSubscriptionId() string {
@@ -19905,7 +20709,7 @@ type DockerInventoryWatchResult struct {
 
 func (x *DockerInventoryWatchResult) Reset() {
 	*x = DockerInventoryWatchResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[213]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[223]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19917,7 +20721,7 @@ func (x *DockerInventoryWatchResult) String() string {
 func (*DockerInventoryWatchResult) ProtoMessage() {}
 
 func (x *DockerInventoryWatchResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[213]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[223]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19930,7 +20734,7 @@ func (x *DockerInventoryWatchResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerInventoryWatchResult.ProtoReflect.Descriptor instead.
 func (*DockerInventoryWatchResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{213}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{223}
 }
 
 // DockerInventoryChanged is bounded and sent only while a watch is held.
@@ -19948,7 +20752,7 @@ type DockerInventoryChanged struct {
 
 func (x *DockerInventoryChanged) Reset() {
 	*x = DockerInventoryChanged{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[214]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[224]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19960,7 +20764,7 @@ func (x *DockerInventoryChanged) String() string {
 func (*DockerInventoryChanged) ProtoMessage() {}
 
 func (x *DockerInventoryChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[214]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[224]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19973,7 +20777,7 @@ func (x *DockerInventoryChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerInventoryChanged.ProtoReflect.Descriptor instead.
 func (*DockerInventoryChanged) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{214}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{224}
 }
 
 func (x *DockerInventoryChanged) GetSubscriptionId() string {
@@ -20034,7 +20838,7 @@ type DockerMaintenancePreviewCall struct {
 
 func (x *DockerMaintenancePreviewCall) Reset() {
 	*x = DockerMaintenancePreviewCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[215]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[225]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20046,7 +20850,7 @@ func (x *DockerMaintenancePreviewCall) String() string {
 func (*DockerMaintenancePreviewCall) ProtoMessage() {}
 
 func (x *DockerMaintenancePreviewCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[215]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[225]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20059,7 +20863,7 @@ func (x *DockerMaintenancePreviewCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerMaintenancePreviewCall.ProtoReflect.Descriptor instead.
 func (*DockerMaintenancePreviewCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{215}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{225}
 }
 
 func (x *DockerMaintenancePreviewCall) GetFilters() *v1.DockerCleanupFilters {
@@ -20122,7 +20926,7 @@ type DockerMaintenancePreviewResult struct {
 
 func (x *DockerMaintenancePreviewResult) Reset() {
 	*x = DockerMaintenancePreviewResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[216]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[226]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20134,7 +20938,7 @@ func (x *DockerMaintenancePreviewResult) String() string {
 func (*DockerMaintenancePreviewResult) ProtoMessage() {}
 
 func (x *DockerMaintenancePreviewResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[216]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[226]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20147,7 +20951,7 @@ func (x *DockerMaintenancePreviewResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerMaintenancePreviewResult.ProtoReflect.Descriptor instead.
 func (*DockerMaintenancePreviewResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{216}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{226}
 }
 
 func (x *DockerMaintenancePreviewResult) GetTargets() []*v1.DockerCleanupTarget {
@@ -20178,7 +20982,7 @@ type DockerCleanupProtection struct {
 
 func (x *DockerCleanupProtection) Reset() {
 	*x = DockerCleanupProtection{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[217]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[227]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20190,7 +20994,7 @@ func (x *DockerCleanupProtection) String() string {
 func (*DockerCleanupProtection) ProtoMessage() {}
 
 func (x *DockerCleanupProtection) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[217]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[227]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20203,7 +21007,7 @@ func (x *DockerCleanupProtection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerCleanupProtection.ProtoReflect.Descriptor instead.
 func (*DockerCleanupProtection) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{217}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{227}
 }
 
 func (x *DockerCleanupProtection) GetImages() []string {
@@ -20252,7 +21056,7 @@ type CheckDockerNetworkCall struct {
 
 func (x *CheckDockerNetworkCall) Reset() {
 	*x = CheckDockerNetworkCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[218]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[228]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20264,7 +21068,7 @@ func (x *CheckDockerNetworkCall) String() string {
 func (*CheckDockerNetworkCall) ProtoMessage() {}
 
 func (x *CheckDockerNetworkCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[218]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[228]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20277,7 +21081,7 @@ func (x *CheckDockerNetworkCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerNetworkCall.ProtoReflect.Descriptor instead.
 func (*CheckDockerNetworkCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{218}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{228}
 }
 
 func (x *CheckDockerNetworkCall) GetEngineName() string {
@@ -20304,7 +21108,7 @@ type CheckDockerNetworkResult struct {
 
 func (x *CheckDockerNetworkResult) Reset() {
 	*x = CheckDockerNetworkResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[219]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[229]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20316,7 +21120,7 @@ func (x *CheckDockerNetworkResult) String() string {
 func (*CheckDockerNetworkResult) ProtoMessage() {}
 
 func (x *CheckDockerNetworkResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[219]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[229]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20329,7 +21133,7 @@ func (x *CheckDockerNetworkResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerNetworkResult.ProtoReflect.Descriptor instead.
 func (*CheckDockerNetworkResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{219}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{229}
 }
 
 func (x *CheckDockerNetworkResult) GetFindings() []*v1.DockerNetworkFinding {
@@ -20365,7 +21169,7 @@ type DockerArtifactControlCall struct {
 
 func (x *DockerArtifactControlCall) Reset() {
 	*x = DockerArtifactControlCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[220]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[230]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20377,7 +21181,7 @@ func (x *DockerArtifactControlCall) String() string {
 func (*DockerArtifactControlCall) ProtoMessage() {}
 
 func (x *DockerArtifactControlCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[220]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[230]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20390,7 +21194,7 @@ func (x *DockerArtifactControlCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArtifactControlCall.ProtoReflect.Descriptor instead.
 func (*DockerArtifactControlCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{220}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{230}
 }
 
 func (x *DockerArtifactControlCall) GetArtifactId() string {
@@ -20607,7 +21411,7 @@ type DockwellDockerArtifactEmpty struct {
 
 func (x *DockwellDockerArtifactEmpty) Reset() {
 	*x = DockwellDockerArtifactEmpty{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[221]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[231]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20619,7 +21423,7 @@ func (x *DockwellDockerArtifactEmpty) String() string {
 func (*DockwellDockerArtifactEmpty) ProtoMessage() {}
 
 func (x *DockwellDockerArtifactEmpty) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[221]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[231]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20632,7 +21436,7 @@ func (x *DockwellDockerArtifactEmpty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockwellDockerArtifactEmpty.ProtoReflect.Descriptor instead.
 func (*DockwellDockerArtifactEmpty) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{221}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{231}
 }
 
 // BeginDockerArtifactCall declares the spool lease and the optional expected digest.
@@ -20649,7 +21453,7 @@ type BeginDockerArtifactCall struct {
 
 func (x *BeginDockerArtifactCall) Reset() {
 	*x = BeginDockerArtifactCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[222]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[232]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20661,7 +21465,7 @@ func (x *BeginDockerArtifactCall) String() string {
 func (*BeginDockerArtifactCall) ProtoMessage() {}
 
 func (x *BeginDockerArtifactCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[222]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[232]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20674,7 +21478,7 @@ func (x *BeginDockerArtifactCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginDockerArtifactCall.ProtoReflect.Descriptor instead.
 func (*BeginDockerArtifactCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{222}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{232}
 }
 
 func (x *BeginDockerArtifactCall) GetKind() v1.DockerArtifactKind {
@@ -20724,7 +21528,7 @@ type DockerArtifactFolder struct {
 
 func (x *DockerArtifactFolder) Reset() {
 	*x = DockerArtifactFolder{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[223]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[233]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20736,7 +21540,7 @@ func (x *DockerArtifactFolder) String() string {
 func (*DockerArtifactFolder) ProtoMessage() {}
 
 func (x *DockerArtifactFolder) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[223]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[233]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20749,7 +21553,7 @@ func (x *DockerArtifactFolder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArtifactFolder.ProtoReflect.Descriptor instead.
 func (*DockerArtifactFolder) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{223}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{233}
 }
 
 func (x *DockerArtifactFolder) GetPath() string {
@@ -20785,7 +21589,7 @@ type DockerArtifactStream struct {
 
 func (x *DockerArtifactStream) Reset() {
 	*x = DockerArtifactStream{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[224]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[234]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20797,7 +21601,7 @@ func (x *DockerArtifactStream) String() string {
 func (*DockerArtifactStream) ProtoMessage() {}
 
 func (x *DockerArtifactStream) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[224]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[234]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20810,7 +21614,7 @@ func (x *DockerArtifactStream) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArtifactStream.ProtoReflect.Descriptor instead.
 func (*DockerArtifactStream) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{224}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{234}
 }
 
 func (x *DockerArtifactStream) GetStream() uint64 {
@@ -20848,7 +21652,7 @@ type DockerArtifactControlResult struct {
 
 func (x *DockerArtifactControlResult) Reset() {
 	*x = DockerArtifactControlResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[225]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[235]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20860,7 +21664,7 @@ func (x *DockerArtifactControlResult) String() string {
 func (*DockerArtifactControlResult) ProtoMessage() {}
 
 func (x *DockerArtifactControlResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[225]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[235]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20873,7 +21677,7 @@ func (x *DockerArtifactControlResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArtifactControlResult.ProtoReflect.Descriptor instead.
 func (*DockerArtifactControlResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{225}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{235}
 }
 
 func (x *DockerArtifactControlResult) GetArtifact() *v1.DockerArtifactInfo {
@@ -20922,7 +21726,7 @@ type DockerArtifactPin struct {
 
 func (x *DockerArtifactPin) Reset() {
 	*x = DockerArtifactPin{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[226]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[236]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20934,7 +21738,7 @@ func (x *DockerArtifactPin) String() string {
 func (*DockerArtifactPin) ProtoMessage() {}
 
 func (x *DockerArtifactPin) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[226]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[236]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20947,7 +21751,7 @@ func (x *DockerArtifactPin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArtifactPin.ProtoReflect.Descriptor instead.
 func (*DockerArtifactPin) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{226}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{236}
 }
 
 func (x *DockerArtifactPin) GetArtifactId() string {
@@ -20974,7 +21778,7 @@ type CheckDockerArtifactPinsRequest struct {
 
 func (x *CheckDockerArtifactPinsRequest) Reset() {
 	*x = CheckDockerArtifactPinsRequest{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[227]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[237]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20986,7 +21790,7 @@ func (x *CheckDockerArtifactPinsRequest) String() string {
 func (*CheckDockerArtifactPinsRequest) ProtoMessage() {}
 
 func (x *CheckDockerArtifactPinsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[227]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[237]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20999,7 +21803,7 @@ func (x *CheckDockerArtifactPinsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerArtifactPinsRequest.ProtoReflect.Descriptor instead.
 func (*CheckDockerArtifactPinsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{227}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{237}
 }
 
 func (x *CheckDockerArtifactPinsRequest) GetPins() []*DockerArtifactPin {
@@ -21020,7 +21824,7 @@ type CheckDockerArtifactPinsResponse struct {
 
 func (x *CheckDockerArtifactPinsResponse) Reset() {
 	*x = CheckDockerArtifactPinsResponse{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[228]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[238]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21032,7 +21836,7 @@ func (x *CheckDockerArtifactPinsResponse) String() string {
 func (*CheckDockerArtifactPinsResponse) ProtoMessage() {}
 
 func (x *CheckDockerArtifactPinsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[228]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[238]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21045,7 +21849,7 @@ func (x *CheckDockerArtifactPinsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerArtifactPinsResponse.ProtoReflect.Descriptor instead.
 func (*CheckDockerArtifactPinsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{228}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{238}
 }
 
 func (x *CheckDockerArtifactPinsResponse) GetEnded() []*DockerArtifactPin {
@@ -21077,7 +21881,7 @@ type DockerSettingsCall struct {
 
 func (x *DockerSettingsCall) Reset() {
 	*x = DockerSettingsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[229]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[239]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21089,7 +21893,7 @@ func (x *DockerSettingsCall) String() string {
 func (*DockerSettingsCall) ProtoMessage() {}
 
 func (x *DockerSettingsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[229]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[239]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21102,7 +21906,7 @@ func (x *DockerSettingsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerSettingsCall.ProtoReflect.Descriptor instead.
 func (*DockerSettingsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{229}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{239}
 }
 
 func (x *DockerSettingsCall) GetInput() isDockerSettingsCall_Input {
@@ -21167,7 +21971,7 @@ type DockerSettingsResult struct {
 
 func (x *DockerSettingsResult) Reset() {
 	*x = DockerSettingsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[230]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[240]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21179,7 +21983,7 @@ func (x *DockerSettingsResult) String() string {
 func (*DockerSettingsResult) ProtoMessage() {}
 
 func (x *DockerSettingsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[230]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[240]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21192,7 +21996,7 @@ func (x *DockerSettingsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerSettingsResult.ProtoReflect.Descriptor instead.
 func (*DockerSettingsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{230}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{240}
 }
 
 func (x *DockerSettingsResult) GetOutput() isDockerSettingsResult_Output {
@@ -21245,7 +22049,7 @@ type ListSocketsCall struct {
 
 func (x *ListSocketsCall) Reset() {
 	*x = ListSocketsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[231]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[241]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21257,7 +22061,7 @@ func (x *ListSocketsCall) String() string {
 func (*ListSocketsCall) ProtoMessage() {}
 
 func (x *ListSocketsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[231]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[241]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21270,7 +22074,7 @@ func (x *ListSocketsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSocketsCall.ProtoReflect.Descriptor instead.
 func (*ListSocketsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{231}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{241}
 }
 
 // ListSocketsResult carries the live network sockets read from /proc/net.
@@ -21290,7 +22094,7 @@ type ListSocketsResult struct {
 
 func (x *ListSocketsResult) Reset() {
 	*x = ListSocketsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[232]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[242]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21302,7 +22106,7 @@ func (x *ListSocketsResult) String() string {
 func (*ListSocketsResult) ProtoMessage() {}
 
 func (x *ListSocketsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[232]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[242]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21315,7 +22119,7 @@ func (x *ListSocketsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSocketsResult.ProtoReflect.Descriptor instead.
 func (*ListSocketsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{232}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{242}
 }
 
 func (x *ListSocketsResult) GetTime() *timestamppb.Timestamp {
@@ -21359,7 +22163,7 @@ type ProcessDetailCall struct {
 
 func (x *ProcessDetailCall) Reset() {
 	*x = ProcessDetailCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[233]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[243]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21371,7 +22175,7 @@ func (x *ProcessDetailCall) String() string {
 func (*ProcessDetailCall) ProtoMessage() {}
 
 func (x *ProcessDetailCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[233]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[243]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21384,7 +22188,7 @@ func (x *ProcessDetailCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessDetailCall.ProtoReflect.Descriptor instead.
 func (*ProcessDetailCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{233}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{243}
 }
 
 func (x *ProcessDetailCall) GetPid() uint32 {
@@ -21412,7 +22216,7 @@ type ProcessDetailResult struct {
 
 func (x *ProcessDetailResult) Reset() {
 	*x = ProcessDetailResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[234]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[244]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21424,7 +22228,7 @@ func (x *ProcessDetailResult) String() string {
 func (*ProcessDetailResult) ProtoMessage() {}
 
 func (x *ProcessDetailResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[234]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[244]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21437,7 +22241,7 @@ func (x *ProcessDetailResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessDetailResult.ProtoReflect.Descriptor instead.
 func (*ProcessDetailResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{234}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{244}
 }
 
 func (x *ProcessDetailResult) GetDetail() *v1.ProcessDetail {
@@ -21459,7 +22263,7 @@ type TerminalCwdCall struct {
 
 func (x *TerminalCwdCall) Reset() {
 	*x = TerminalCwdCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[235]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[245]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21471,7 +22275,7 @@ func (x *TerminalCwdCall) String() string {
 func (*TerminalCwdCall) ProtoMessage() {}
 
 func (x *TerminalCwdCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[235]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[245]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21484,7 +22288,7 @@ func (x *TerminalCwdCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalCwdCall.ProtoReflect.Descriptor instead.
 func (*TerminalCwdCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{235}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{245}
 }
 
 func (x *TerminalCwdCall) GetId() string {
@@ -21508,7 +22312,7 @@ type TerminalCwdResult struct {
 
 func (x *TerminalCwdResult) Reset() {
 	*x = TerminalCwdResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[236]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[246]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21520,7 +22324,7 @@ func (x *TerminalCwdResult) String() string {
 func (*TerminalCwdResult) ProtoMessage() {}
 
 func (x *TerminalCwdResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[236]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[246]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21533,7 +22337,7 @@ func (x *TerminalCwdResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalCwdResult.ProtoReflect.Descriptor instead.
 func (*TerminalCwdResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{236}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{246}
 }
 
 func (x *TerminalCwdResult) GetCwd() string {
@@ -21563,7 +22367,7 @@ type DockerLifecyclePreviewCall struct {
 
 func (x *DockerLifecyclePreviewCall) Reset() {
 	*x = DockerLifecyclePreviewCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[237]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[247]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21575,7 +22379,7 @@ func (x *DockerLifecyclePreviewCall) String() string {
 func (*DockerLifecyclePreviewCall) ProtoMessage() {}
 
 func (x *DockerLifecyclePreviewCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[237]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[247]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21588,7 +22392,7 @@ func (x *DockerLifecyclePreviewCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerLifecyclePreviewCall.ProtoReflect.Descriptor instead.
 func (*DockerLifecyclePreviewCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{237}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{247}
 }
 
 func (x *DockerLifecyclePreviewCall) GetKeys() []*v1.DockerObjectKey {
@@ -21629,7 +22433,7 @@ type DockerLifecyclePreviewResult struct {
 
 func (x *DockerLifecyclePreviewResult) Reset() {
 	*x = DockerLifecyclePreviewResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[238]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[248]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21641,7 +22445,7 @@ func (x *DockerLifecyclePreviewResult) String() string {
 func (*DockerLifecyclePreviewResult) ProtoMessage() {}
 
 func (x *DockerLifecyclePreviewResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[238]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[248]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21654,7 +22458,7 @@ func (x *DockerLifecyclePreviewResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerLifecyclePreviewResult.ProtoReflect.Descriptor instead.
 func (*DockerLifecyclePreviewResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{238}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{248}
 }
 
 func (x *DockerLifecyclePreviewResult) GetTargets() []*v1.DockerContainerTarget {
@@ -21685,7 +22489,7 @@ type DatabaseImportControlCall struct {
 
 func (x *DatabaseImportControlCall) Reset() {
 	*x = DatabaseImportControlCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[239]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[249]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21697,7 +22501,7 @@ func (x *DatabaseImportControlCall) String() string {
 func (*DatabaseImportControlCall) ProtoMessage() {}
 
 func (x *DatabaseImportControlCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[239]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[249]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21710,7 +22514,7 @@ func (x *DatabaseImportControlCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportControlCall.ProtoReflect.Descriptor instead.
 func (*DatabaseImportControlCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{239}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{249}
 }
 
 func (x *DatabaseImportControlCall) GetImportId() string {
@@ -21815,7 +22619,7 @@ type DatabaseImportBegin struct {
 
 func (x *DatabaseImportBegin) Reset() {
 	*x = DatabaseImportBegin{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[240]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[250]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21827,7 +22631,7 @@ func (x *DatabaseImportBegin) String() string {
 func (*DatabaseImportBegin) ProtoMessage() {}
 
 func (x *DatabaseImportBegin) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[240]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[250]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21840,7 +22644,7 @@ func (x *DatabaseImportBegin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportBegin.ProtoReflect.Descriptor instead.
 func (*DatabaseImportBegin) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{240}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{250}
 }
 
 func (x *DatabaseImportBegin) GetDatabase() string {
@@ -21896,7 +22700,7 @@ type DatabaseImportReceive struct {
 
 func (x *DatabaseImportReceive) Reset() {
 	*x = DatabaseImportReceive{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[241]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[251]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21908,7 +22712,7 @@ func (x *DatabaseImportReceive) String() string {
 func (*DatabaseImportReceive) ProtoMessage() {}
 
 func (x *DatabaseImportReceive) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[241]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[251]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21921,7 +22725,7 @@ func (x *DatabaseImportReceive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportReceive.ProtoReflect.Descriptor instead.
 func (*DatabaseImportReceive) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{241}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{251}
 }
 
 func (x *DatabaseImportReceive) GetStream() uint64 {
@@ -21947,7 +22751,7 @@ type DatabaseImportInspect struct {
 
 func (x *DatabaseImportInspect) Reset() {
 	*x = DatabaseImportInspect{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[242]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[252]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21959,7 +22763,7 @@ func (x *DatabaseImportInspect) String() string {
 func (*DatabaseImportInspect) ProtoMessage() {}
 
 func (x *DatabaseImportInspect) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[242]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[252]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21972,7 +22776,7 @@ func (x *DatabaseImportInspect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportInspect.ProtoReflect.Descriptor instead.
 func (*DatabaseImportInspect) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{242}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{252}
 }
 
 // DatabaseImportCancel removes a staged upload from disk.
@@ -21984,7 +22788,7 @@ type DatabaseImportCancel struct {
 
 func (x *DatabaseImportCancel) Reset() {
 	*x = DatabaseImportCancel{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[243]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[253]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21996,7 +22800,7 @@ func (x *DatabaseImportCancel) String() string {
 func (*DatabaseImportCancel) ProtoMessage() {}
 
 func (x *DatabaseImportCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[243]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[253]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22009,7 +22813,7 @@ func (x *DatabaseImportCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportCancel.ProtoReflect.Descriptor instead.
 func (*DatabaseImportCancel) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{243}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{253}
 }
 
 // DatabaseImportControlResult reports the staged upload state or refusal.
@@ -22033,7 +22837,7 @@ type DatabaseImportControlResult struct {
 
 func (x *DatabaseImportControlResult) Reset() {
 	*x = DatabaseImportControlResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[244]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[254]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22045,7 +22849,7 @@ func (x *DatabaseImportControlResult) String() string {
 func (*DatabaseImportControlResult) ProtoMessage() {}
 
 func (x *DatabaseImportControlResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[244]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[254]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22058,7 +22862,7 @@ func (x *DatabaseImportControlResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportControlResult.ProtoReflect.Descriptor instead.
 func (*DatabaseImportControlResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{244}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{254}
 }
 
 func (x *DatabaseImportControlResult) GetImportId() string {
@@ -22154,7 +22958,7 @@ type ListFileAccountsCall struct {
 
 func (x *ListFileAccountsCall) Reset() {
 	*x = ListFileAccountsCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[245]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[255]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22166,7 +22970,7 @@ func (x *ListFileAccountsCall) String() string {
 func (*ListFileAccountsCall) ProtoMessage() {}
 
 func (x *ListFileAccountsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[245]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[255]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22179,7 +22983,7 @@ func (x *ListFileAccountsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFileAccountsCall.ProtoReflect.Descriptor instead.
 func (*ListFileAccountsCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{245}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{255}
 }
 
 // ListFileAccountsResult returns the accounts or a refusal.
@@ -22193,7 +22997,7 @@ type ListFileAccountsResult struct {
 
 func (x *ListFileAccountsResult) Reset() {
 	*x = ListFileAccountsResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[246]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[256]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22205,7 +23009,7 @@ func (x *ListFileAccountsResult) String() string {
 func (*ListFileAccountsResult) ProtoMessage() {}
 
 func (x *ListFileAccountsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[246]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[256]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22218,7 +23022,7 @@ func (x *ListFileAccountsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFileAccountsResult.ProtoReflect.Descriptor instead.
 func (*ListFileAccountsResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{246}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{256}
 }
 
 func (x *ListFileAccountsResult) GetResponse() *v1.ListFileAccountsResponse {
@@ -22247,7 +23051,7 @@ type ChangeFileAccessCall struct {
 
 func (x *ChangeFileAccessCall) Reset() {
 	*x = ChangeFileAccessCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[247]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[257]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22259,7 +23063,7 @@ func (x *ChangeFileAccessCall) String() string {
 func (*ChangeFileAccessCall) ProtoMessage() {}
 
 func (x *ChangeFileAccessCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[247]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[257]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22272,7 +23076,7 @@ func (x *ChangeFileAccessCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeFileAccessCall.ProtoReflect.Descriptor instead.
 func (*ChangeFileAccessCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{247}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{257}
 }
 
 func (x *ChangeFileAccessCall) GetPath() string {
@@ -22308,7 +23112,7 @@ type ChangeFileAccessResult struct {
 
 func (x *ChangeFileAccessResult) Reset() {
 	*x = ChangeFileAccessResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[248]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[258]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22320,7 +23124,7 @@ func (x *ChangeFileAccessResult) String() string {
 func (*ChangeFileAccessResult) ProtoMessage() {}
 
 func (x *ChangeFileAccessResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[248]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[258]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22333,7 +23137,7 @@ func (x *ChangeFileAccessResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeFileAccessResult.ProtoReflect.Descriptor instead.
 func (*ChangeFileAccessResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{248}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{258}
 }
 
 func (x *ChangeFileAccessResult) GetResponse() *v1.ChangeFileAccessResponse {
@@ -22367,7 +23171,7 @@ type CalculateFolderSizeCall struct {
 
 func (x *CalculateFolderSizeCall) Reset() {
 	*x = CalculateFolderSizeCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[249]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[259]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22379,7 +23183,7 @@ func (x *CalculateFolderSizeCall) String() string {
 func (*CalculateFolderSizeCall) ProtoMessage() {}
 
 func (x *CalculateFolderSizeCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[249]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[259]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22392,7 +23196,7 @@ func (x *CalculateFolderSizeCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CalculateFolderSizeCall.ProtoReflect.Descriptor instead.
 func (*CalculateFolderSizeCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{249}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{259}
 }
 
 func (x *CalculateFolderSizeCall) GetPath() string {
@@ -22413,7 +23217,7 @@ type CalculateFolderSizeResult struct {
 
 func (x *CalculateFolderSizeResult) Reset() {
 	*x = CalculateFolderSizeResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[250]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[260]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22425,7 +23229,7 @@ func (x *CalculateFolderSizeResult) String() string {
 func (*CalculateFolderSizeResult) ProtoMessage() {}
 
 func (x *CalculateFolderSizeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[250]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[260]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22438,7 +23242,7 @@ func (x *CalculateFolderSizeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CalculateFolderSizeResult.ProtoReflect.Descriptor instead.
 func (*CalculateFolderSizeResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{250}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{260}
 }
 
 func (x *CalculateFolderSizeResult) GetResponse() *v1.CalculateFolderSizeResponse {
@@ -22467,7 +23271,7 @@ type SearchFilesCall struct {
 
 func (x *SearchFilesCall) Reset() {
 	*x = SearchFilesCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[251]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[261]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22479,7 +23283,7 @@ func (x *SearchFilesCall) String() string {
 func (*SearchFilesCall) ProtoMessage() {}
 
 func (x *SearchFilesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[251]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[261]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22492,7 +23296,7 @@ func (x *SearchFilesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchFilesCall.ProtoReflect.Descriptor instead.
 func (*SearchFilesCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{251}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{261}
 }
 
 func (x *SearchFilesCall) GetPath() string {
@@ -22527,7 +23331,7 @@ type SearchFilesResult struct {
 
 func (x *SearchFilesResult) Reset() {
 	*x = SearchFilesResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[252]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[262]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22539,7 +23343,7 @@ func (x *SearchFilesResult) String() string {
 func (*SearchFilesResult) ProtoMessage() {}
 
 func (x *SearchFilesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[252]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[262]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22552,7 +23356,7 @@ func (x *SearchFilesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchFilesResult.ProtoReflect.Descriptor instead.
 func (*SearchFilesResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{252}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{262}
 }
 
 func (x *SearchFilesResult) GetResponse() *v1.SearchFilesResponse {
@@ -22584,7 +23388,7 @@ type DownloadFileFromURLCall struct {
 
 func (x *DownloadFileFromURLCall) Reset() {
 	*x = DownloadFileFromURLCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[253]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[263]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22596,7 +23400,7 @@ func (x *DownloadFileFromURLCall) String() string {
 func (*DownloadFileFromURLCall) ProtoMessage() {}
 
 func (x *DownloadFileFromURLCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[253]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[263]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22609,7 +23413,7 @@ func (x *DownloadFileFromURLCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadFileFromURLCall.ProtoReflect.Descriptor instead.
 func (*DownloadFileFromURLCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{253}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{263}
 }
 
 func (x *DownloadFileFromURLCall) GetPath() string {
@@ -22666,7 +23470,7 @@ type DownloadFileFromURLResult struct {
 
 func (x *DownloadFileFromURLResult) Reset() {
 	*x = DownloadFileFromURLResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[254]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[264]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22678,7 +23482,7 @@ func (x *DownloadFileFromURLResult) String() string {
 func (*DownloadFileFromURLResult) ProtoMessage() {}
 
 func (x *DownloadFileFromURLResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[254]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[264]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22691,7 +23495,7 @@ func (x *DownloadFileFromURLResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadFileFromURLResult.ProtoReflect.Descriptor instead.
 func (*DownloadFileFromURLResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{254}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{264}
 }
 
 func (x *DownloadFileFromURLResult) GetJob() *v1.ArchiveJob {
@@ -22726,7 +23530,7 @@ type CancelFileDownloadCall struct {
 
 func (x *CancelFileDownloadCall) Reset() {
 	*x = CancelFileDownloadCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[255]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[265]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22738,7 +23542,7 @@ func (x *CancelFileDownloadCall) String() string {
 func (*CancelFileDownloadCall) ProtoMessage() {}
 
 func (x *CancelFileDownloadCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[255]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[265]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22751,7 +23555,7 @@ func (x *CancelFileDownloadCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelFileDownloadCall.ProtoReflect.Descriptor instead.
 func (*CancelFileDownloadCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{255}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{265}
 }
 
 func (x *CancelFileDownloadCall) GetJobId() string {
@@ -22779,7 +23583,7 @@ type CancelFileDownloadResult struct {
 
 func (x *CancelFileDownloadResult) Reset() {
 	*x = CancelFileDownloadResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[256]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[266]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22791,7 +23595,7 @@ func (x *CancelFileDownloadResult) String() string {
 func (*CancelFileDownloadResult) ProtoMessage() {}
 
 func (x *CancelFileDownloadResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[256]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[266]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22804,7 +23608,7 @@ func (x *CancelFileDownloadResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelFileDownloadResult.ProtoReflect.Descriptor instead.
 func (*CancelFileDownloadResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{256}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{266}
 }
 
 func (x *CancelFileDownloadResult) GetJob() *v1.ArchiveJob {
@@ -22835,7 +23639,7 @@ type ValidateCaddyfileCall struct {
 
 func (x *ValidateCaddyfileCall) Reset() {
 	*x = ValidateCaddyfileCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[257]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[267]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22847,7 +23651,7 @@ func (x *ValidateCaddyfileCall) String() string {
 func (*ValidateCaddyfileCall) ProtoMessage() {}
 
 func (x *ValidateCaddyfileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[257]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[267]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22860,7 +23664,7 @@ func (x *ValidateCaddyfileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateCaddyfileCall.ProtoReflect.Descriptor instead.
 func (*ValidateCaddyfileCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{257}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{267}
 }
 
 func (x *ValidateCaddyfileCall) GetCaddyfile() string {
@@ -22889,7 +23693,7 @@ type ValidateCaddyfileResult struct {
 
 func (x *ValidateCaddyfileResult) Reset() {
 	*x = ValidateCaddyfileResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[258]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[268]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22901,7 +23705,7 @@ func (x *ValidateCaddyfileResult) String() string {
 func (*ValidateCaddyfileResult) ProtoMessage() {}
 
 func (x *ValidateCaddyfileResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[258]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[268]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22914,7 +23718,7 @@ func (x *ValidateCaddyfileResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateCaddyfileResult.ProtoReflect.Descriptor instead.
 func (*ValidateCaddyfileResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{258}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{268}
 }
 
 func (x *ValidateCaddyfileResult) GetValid() bool {
@@ -22942,7 +23746,7 @@ type RenewCertificateCall struct {
 
 func (x *RenewCertificateCall) Reset() {
 	*x = RenewCertificateCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[259]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[269]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22954,7 +23758,7 @@ func (x *RenewCertificateCall) String() string {
 func (*RenewCertificateCall) ProtoMessage() {}
 
 func (x *RenewCertificateCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[259]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[269]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22967,7 +23771,7 @@ func (x *RenewCertificateCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateCall.ProtoReflect.Descriptor instead.
 func (*RenewCertificateCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{259}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{269}
 }
 
 func (x *RenewCertificateCall) GetDomain() string {
@@ -22997,7 +23801,7 @@ type RenewCertificateResult struct {
 
 func (x *RenewCertificateResult) Reset() {
 	*x = RenewCertificateResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[260]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[270]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23009,7 +23813,7 @@ func (x *RenewCertificateResult) String() string {
 func (*RenewCertificateResult) ProtoMessage() {}
 
 func (x *RenewCertificateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[260]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[270]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23022,7 +23826,7 @@ func (x *RenewCertificateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateResult.ProtoReflect.Descriptor instead.
 func (*RenewCertificateResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{260}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{270}
 }
 
 func (x *RenewCertificateResult) GetMessage() string {
@@ -23057,7 +23861,7 @@ type ReadCertificateCall struct {
 
 func (x *ReadCertificateCall) Reset() {
 	*x = ReadCertificateCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[261]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[271]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23069,7 +23873,7 @@ func (x *ReadCertificateCall) String() string {
 func (*ReadCertificateCall) ProtoMessage() {}
 
 func (x *ReadCertificateCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[261]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[271]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23082,7 +23886,7 @@ func (x *ReadCertificateCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadCertificateCall.ProtoReflect.Descriptor instead.
 func (*ReadCertificateCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{261}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{271}
 }
 
 func (x *ReadCertificateCall) GetDomain() string {
@@ -23119,7 +23923,7 @@ type ReadCertificateResult struct {
 
 func (x *ReadCertificateResult) Reset() {
 	*x = ReadCertificateResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[262]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[272]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23131,7 +23935,7 @@ func (x *ReadCertificateResult) String() string {
 func (*ReadCertificateResult) ProtoMessage() {}
 
 func (x *ReadCertificateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[262]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[272]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23144,7 +23948,7 @@ func (x *ReadCertificateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadCertificateResult.ProtoReflect.Descriptor instead.
 func (*ReadCertificateResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{262}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{272}
 }
 
 func (x *ReadCertificateResult) GetCertPem() string {
@@ -23233,7 +24037,7 @@ type HostToolboxReadCall struct {
 
 func (x *HostToolboxReadCall) Reset() {
 	*x = HostToolboxReadCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[263]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[273]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23245,7 +24049,7 @@ func (x *HostToolboxReadCall) String() string {
 func (*HostToolboxReadCall) ProtoMessage() {}
 
 func (x *HostToolboxReadCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[263]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[273]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23258,7 +24062,7 @@ func (x *HostToolboxReadCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostToolboxReadCall.ProtoReflect.Descriptor instead.
 func (*HostToolboxReadCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{263}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{273}
 }
 
 // KeepControlBackupCall asks how much fits, or streams one finished bundle over
@@ -23277,7 +24081,7 @@ type KeepControlBackupCall struct {
 
 func (x *KeepControlBackupCall) Reset() {
 	*x = KeepControlBackupCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[264]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[274]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23289,7 +24093,7 @@ func (x *KeepControlBackupCall) String() string {
 func (*KeepControlBackupCall) ProtoMessage() {}
 
 func (x *KeepControlBackupCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[264]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[274]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23302,7 +24106,7 @@ func (x *KeepControlBackupCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepControlBackupCall.ProtoReflect.Descriptor instead.
 func (*KeepControlBackupCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{264}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{274}
 }
 
 func (x *KeepControlBackupCall) GetInstall() string {
@@ -23360,7 +24164,7 @@ type KeepControlBackupResult struct {
 
 func (x *KeepControlBackupResult) Reset() {
 	*x = KeepControlBackupResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[265]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[275]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23372,7 +24176,7 @@ func (x *KeepControlBackupResult) String() string {
 func (*KeepControlBackupResult) ProtoMessage() {}
 
 func (x *KeepControlBackupResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[265]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[275]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23385,7 +24189,7 @@ func (x *KeepControlBackupResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepControlBackupResult.ProtoReflect.Descriptor instead.
 func (*KeepControlBackupResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{265}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{275}
 }
 
 func (x *KeepControlBackupResult) GetRoom() int64 {
@@ -23444,7 +24248,7 @@ type MeshDesired struct {
 
 func (x *MeshDesired) Reset() {
 	*x = MeshDesired{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[266]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[276]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23456,7 +24260,7 @@ func (x *MeshDesired) String() string {
 func (*MeshDesired) ProtoMessage() {}
 
 func (x *MeshDesired) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[266]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[276]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23469,7 +24273,7 @@ func (x *MeshDesired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDesired.ProtoReflect.Descriptor instead.
 func (*MeshDesired) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{266}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{276}
 }
 
 func (x *MeshDesired) GetProbe() bool {
@@ -23576,7 +24380,7 @@ type MeshDNSRecord struct {
 
 func (x *MeshDNSRecord) Reset() {
 	*x = MeshDNSRecord{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[267]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[277]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23588,7 +24392,7 @@ func (x *MeshDNSRecord) String() string {
 func (*MeshDNSRecord) ProtoMessage() {}
 
 func (x *MeshDNSRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[267]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[277]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23601,7 +24405,7 @@ func (x *MeshDNSRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDNSRecord.ProtoReflect.Descriptor instead.
 func (*MeshDNSRecord) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{267}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{277}
 }
 
 func (x *MeshDNSRecord) GetName() string {
@@ -23645,7 +24449,7 @@ type MeshTransit struct {
 
 func (x *MeshTransit) Reset() {
 	*x = MeshTransit{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[268]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[278]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23657,7 +24461,7 @@ func (x *MeshTransit) String() string {
 func (*MeshTransit) ProtoMessage() {}
 
 func (x *MeshTransit) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[268]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[278]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23670,7 +24474,7 @@ func (x *MeshTransit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshTransit.ProtoReflect.Descriptor instead.
 func (*MeshTransit) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{268}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{278}
 }
 
 func (x *MeshTransit) GetAddress() string {
@@ -23709,7 +24513,7 @@ type MeshIngress struct {
 
 func (x *MeshIngress) Reset() {
 	*x = MeshIngress{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[269]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[279]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23721,7 +24525,7 @@ func (x *MeshIngress) String() string {
 func (*MeshIngress) ProtoMessage() {}
 
 func (x *MeshIngress) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[269]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[279]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23734,7 +24538,7 @@ func (x *MeshIngress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshIngress.ProtoReflect.Descriptor instead.
 func (*MeshIngress) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{269}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{279}
 }
 
 func (x *MeshIngress) GetFrom() string {
@@ -23777,7 +24581,7 @@ type MeshPeer struct {
 
 func (x *MeshPeer) Reset() {
 	*x = MeshPeer{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[270]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[280]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23789,7 +24593,7 @@ func (x *MeshPeer) String() string {
 func (*MeshPeer) ProtoMessage() {}
 
 func (x *MeshPeer) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[270]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[280]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23802,7 +24606,7 @@ func (x *MeshPeer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshPeer.ProtoReflect.Descriptor instead.
 func (*MeshPeer) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{270}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{280}
 }
 
 func (x *MeshPeer) GetServerId() string {
@@ -23886,7 +24690,7 @@ type MeshNetwork struct {
 
 func (x *MeshNetwork) Reset() {
 	*x = MeshNetwork{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[271]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[281]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23898,7 +24702,7 @@ func (x *MeshNetwork) String() string {
 func (*MeshNetwork) ProtoMessage() {}
 
 func (x *MeshNetwork) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[271]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[281]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23911,7 +24715,7 @@ func (x *MeshNetwork) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshNetwork.ProtoReflect.Descriptor instead.
 func (*MeshNetwork) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{271}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{281}
 }
 
 func (x *MeshNetwork) GetScope() string {
@@ -23956,7 +24760,7 @@ type MeshReport struct {
 
 func (x *MeshReport) Reset() {
 	*x = MeshReport{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[272]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[282]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23968,7 +24772,7 @@ func (x *MeshReport) String() string {
 func (*MeshReport) ProtoMessage() {}
 
 func (x *MeshReport) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[272]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[282]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23981,7 +24785,7 @@ func (x *MeshReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshReport.ProtoReflect.Descriptor instead.
 func (*MeshReport) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{272}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{282}
 }
 
 func (x *MeshReport) GetPublicKey() []byte {
@@ -24104,7 +24908,7 @@ type MeshDNSObservation struct {
 
 func (x *MeshDNSObservation) Reset() {
 	*x = MeshDNSObservation{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[273]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[283]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24116,7 +24920,7 @@ func (x *MeshDNSObservation) String() string {
 func (*MeshDNSObservation) ProtoMessage() {}
 
 func (x *MeshDNSObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[273]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[283]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24129,7 +24933,7 @@ func (x *MeshDNSObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDNSObservation.ProtoReflect.Descriptor instead.
 func (*MeshDNSObservation) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{273}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{283}
 }
 
 func (x *MeshDNSObservation) GetScope() string {
@@ -24190,7 +24994,7 @@ type MeshHandshake struct {
 
 func (x *MeshHandshake) Reset() {
 	*x = MeshHandshake{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[274]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[284]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24202,7 +25006,7 @@ func (x *MeshHandshake) String() string {
 func (*MeshHandshake) ProtoMessage() {}
 
 func (x *MeshHandshake) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[274]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[284]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24215,7 +25019,7 @@ func (x *MeshHandshake) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshHandshake.ProtoReflect.Descriptor instead.
 func (*MeshHandshake) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{274}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{284}
 }
 
 func (x *MeshHandshake) GetServerId() string {
@@ -24280,7 +25084,7 @@ type MeshLink struct {
 
 func (x *MeshLink) Reset() {
 	*x = MeshLink{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[275]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[285]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24292,7 +25096,7 @@ func (x *MeshLink) String() string {
 func (*MeshLink) ProtoMessage() {}
 
 func (x *MeshLink) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[275]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[285]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24305,7 +25109,7 @@ func (x *MeshLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshLink.ProtoReflect.Descriptor instead.
 func (*MeshLink) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{275}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{285}
 }
 
 func (x *MeshLink) GetLocalSubnet() string {
@@ -24349,7 +25153,7 @@ type PostgresReplicaCall struct {
 
 func (x *PostgresReplicaCall) Reset() {
 	*x = PostgresReplicaCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[276]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[286]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24361,7 +25165,7 @@ func (x *PostgresReplicaCall) String() string {
 func (*PostgresReplicaCall) ProtoMessage() {}
 
 func (x *PostgresReplicaCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[276]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[286]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24374,7 +25178,7 @@ func (x *PostgresReplicaCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostgresReplicaCall.ProtoReflect.Descriptor instead.
 func (*PostgresReplicaCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{276}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{286}
 }
 
 func (x *PostgresReplicaCall) GetOperation() PostgresReplicaCall_Operation {
@@ -24440,7 +25244,7 @@ type PostgresReplicaResult struct {
 
 func (x *PostgresReplicaResult) Reset() {
 	*x = PostgresReplicaResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[277]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[287]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24452,7 +25256,7 @@ func (x *PostgresReplicaResult) String() string {
 func (*PostgresReplicaResult) ProtoMessage() {}
 
 func (x *PostgresReplicaResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[277]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[287]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24465,7 +25269,7 @@ func (x *PostgresReplicaResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostgresReplicaResult.ProtoReflect.Descriptor instead.
 func (*PostgresReplicaResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{277}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{287}
 }
 
 func (x *PostgresReplicaResult) GetPrimaryVolume() string {
@@ -24661,7 +25465,7 @@ type FleetImagePrepare struct {
 
 func (x *FleetImagePrepare) Reset() {
 	*x = FleetImagePrepare{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[278]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[288]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24673,7 +25477,7 @@ func (x *FleetImagePrepare) String() string {
 func (*FleetImagePrepare) ProtoMessage() {}
 
 func (x *FleetImagePrepare) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[278]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[288]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24686,7 +25490,7 @@ func (x *FleetImagePrepare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetImagePrepare.ProtoReflect.Descriptor instead.
 func (*FleetImagePrepare) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{278}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{288}
 }
 
 func (x *FleetImagePrepare) GetBuild() bool {
@@ -24761,7 +25565,7 @@ type FleetImageCall struct {
 
 func (x *FleetImageCall) Reset() {
 	*x = FleetImageCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[279]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[289]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24773,7 +25577,7 @@ func (x *FleetImageCall) String() string {
 func (*FleetImageCall) ProtoMessage() {}
 
 func (x *FleetImageCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[279]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[289]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24786,7 +25590,7 @@ func (x *FleetImageCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetImageCall.ProtoReflect.Descriptor instead.
 func (*FleetImageCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{279}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{289}
 }
 
 func (x *FleetImageCall) GetResource() *v1.ResourceRef {
@@ -24878,7 +25682,7 @@ type FleetImageResult struct {
 
 func (x *FleetImageResult) Reset() {
 	*x = FleetImageResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[280]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[290]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24890,7 +25694,7 @@ func (x *FleetImageResult) String() string {
 func (*FleetImageResult) ProtoMessage() {}
 
 func (x *FleetImageResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[280]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[290]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24903,7 +25707,7 @@ func (x *FleetImageResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetImageResult.ProtoReflect.Descriptor instead.
 func (*FleetImageResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{280}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{290}
 }
 
 func (x *FleetImageResult) GetDigest() string {
@@ -24941,7 +25745,7 @@ type ConfigureCloudEntryCall struct {
 
 func (x *ConfigureCloudEntryCall) Reset() {
 	*x = ConfigureCloudEntryCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[281]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[291]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24953,7 +25757,7 @@ func (x *ConfigureCloudEntryCall) String() string {
 func (*ConfigureCloudEntryCall) ProtoMessage() {}
 
 func (x *ConfigureCloudEntryCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[281]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[291]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24966,7 +25770,7 @@ func (x *ConfigureCloudEntryCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigureCloudEntryCall.ProtoReflect.Descriptor instead.
 func (*ConfigureCloudEntryCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{281}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{291}
 }
 
 func (x *ConfigureCloudEntryCall) GetId() string {
@@ -24999,7 +25803,7 @@ type ConfigureCloudEntryResult struct {
 
 func (x *ConfigureCloudEntryResult) Reset() {
 	*x = ConfigureCloudEntryResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[282]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[292]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25011,7 +25815,7 @@ func (x *ConfigureCloudEntryResult) String() string {
 func (*ConfigureCloudEntryResult) ProtoMessage() {}
 
 func (x *ConfigureCloudEntryResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[282]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[292]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25024,7 +25828,7 @@ func (x *ConfigureCloudEntryResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigureCloudEntryResult.ProtoReflect.Descriptor instead.
 func (*ConfigureCloudEntryResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{282}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{292}
 }
 
 // FleetVolumeCall moves one exact managed volume archive between approved peers.
@@ -25052,7 +25856,7 @@ type FleetVolumeCall struct {
 
 func (x *FleetVolumeCall) Reset() {
 	*x = FleetVolumeCall{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[283]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[293]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25064,7 +25868,7 @@ func (x *FleetVolumeCall) String() string {
 func (*FleetVolumeCall) ProtoMessage() {}
 
 func (x *FleetVolumeCall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[283]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[293]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25077,7 +25881,7 @@ func (x *FleetVolumeCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetVolumeCall.ProtoReflect.Descriptor instead.
 func (*FleetVolumeCall) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{283}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{293}
 }
 
 func (x *FleetVolumeCall) GetOperation() FleetVolumeCall_Operation {
@@ -25209,7 +26013,7 @@ type FleetVolumeResult struct {
 
 func (x *FleetVolumeResult) Reset() {
 	*x = FleetVolumeResult{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[284]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[294]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25221,7 +26025,7 @@ func (x *FleetVolumeResult) String() string {
 func (*FleetVolumeResult) ProtoMessage() {}
 
 func (x *FleetVolumeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[284]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[294]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25234,7 +26038,7 @@ func (x *FleetVolumeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetVolumeResult.ProtoReflect.Descriptor instead.
 func (*FleetVolumeResult) Descriptor() ([]byte, []int) {
-	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{284}
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{294}
 }
 
 func (x *FleetVolumeResult) GetDataBytes() int64 {
@@ -25431,7 +26235,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\xe9\x19\n" +
+	"\bDraining\"\xe7\x1a\n" +
 	"\x05Hello\x12\"\n" +
 	"\ffleet_images\x18\xc4\x04 \x01(\bR\vfleetImages\x12,\n" +
 	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
@@ -25441,7 +26245,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x17tests_sftp_destinations\x18\x89\x04 \x01(\bR\x15testsSftpDestinations\x12/\n" +
 	"\x13backup_seal_version\x18\x8a\x04 \x01(\rR\x11backupSealVersion\x12+\n" +
 	"\x11reads_log_windows\x18\x8b\x04 \x01(\bR\x0freadsLogWindows\x123\n" +
-	"\x15keeps_control_backups\x18\xbe\x01 \x01(\bR\x13keepsControlBackups\x12\"\n" +
+	"\x15keeps_control_backups\x18\xbe\x01 \x01(\bR\x13keepsControlBackups\x12G\n" +
+	"\x0fseen_generation\x18\xec\x04 \x01(\v2\x1d.dockwell.agent.v1.GenerationR\x0eseenGeneration\x123\n" +
+	"\x15follows_control_moves\x18\xed\x04 \x01(\bR\x13followsControlMoves\x12\"\n" +
 	"\fhost_toolbox\x18\xfe\x03 \x01(\bR\vhostToolbox\x12>\n" +
 	"\x1bhost_toolbox_recovery_error\x18\x81\x04 \x01(\tR\x18hostToolboxRecoveryError\x12,\n" +
 	"\x05build\x18\x01 \x01(\v2\x16.dockwell.v1.BuildInfoR\x05build\x12:\n" +
@@ -25518,7 +26324,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05cache\x18\x03 \x01(\tR\x05cache\"`\n" +
 	"\fHeldResource\x124\n" +
 	"\bresource\x18\x01 \x01(\v2\x18.dockwell.v1.ResourceRefR\bresource\x12\x1a\n" +
-	"\brevision\x18\x02 \x01(\x03R\brevision\"\xe7\x03\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision\"\xb0\x04\n" +
 	"\x0fConnectResponse\x126\n" +
 	"\awelcome\x18\x01 \x01(\v2\x1a.dockwell.agent.v1.WelcomeH\x00R\awelcome\x12-\n" +
 	"\x04call\x18\x02 \x01(\v2\x17.dockwell.agent.v1.CallH\x00R\x04call\x127\n" +
@@ -25527,7 +26333,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0epublic_address\x18\x05 \x01(\v2 .dockwell.agent.v1.PublicAddressH\x00R\rpublicAddress\x12-\n" +
 	"\x04pace\x18( \x01(\v2\x17.dockwell.agent.v1.PaceH\x00R\x04pace\x121\n" +
 	"\x05heard\x18\xa4\x01 \x01(\v2\x18.dockwell.agent.v1.HeardH\x00R\x05heard\x12D\n" +
-	"\fmesh_desired\x18\x92\x04 \x01(\v2\x1e.dockwell.agent.v1.MeshDesiredH\x00R\vmeshDesiredB\t\n" +
+	"\fmesh_desired\x18\x92\x04 \x01(\v2\x1e.dockwell.agent.v1.MeshDesiredH\x00R\vmeshDesired\x12G\n" +
+	"\rcontrol_moved\x18\xec\x04 \x01(\v2\x1f.dockwell.agent.v1.ControlMovedH\x00R\fcontrolMovedB\t\n" +
 	"\amessage\"H\n" +
 	"\x04Pace\x12@\n" +
 	"\x0estats_interval\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\rstatsInterval\"\xa7\x01\n" +
@@ -25539,11 +26346,66 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fKnownAddress\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x15\n" +
 	"\x06way_in\x18\x02 \x01(\bR\x05wayIn\"\t\n" +
-	"\aDrained\"l\n" +
+	"\aDrained\"\xac\x01\n" +
 	"\aWelcome\x12\x1f\n" +
 	"\vserver_name\x18\x01 \x01(\tR\n" +
 	"serverName\x12@\n" +
-	"\x0estats_interval\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\rstatsInterval\"\x96\x01\n" +
+	"\x0estats_interval\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\rstatsInterval\x12>\n" +
+	"\n" +
+	"generation\x18\xec\x04 \x01(\v2\x1d.dockwell.agent.v1.GenerationR\n" +
+	"generation\"F\n" +
+	"\n" +
+	"Generation\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x10\n" +
+	"\x03mac\x18\x03 \x01(\fR\x03mac\"n\n" +
+	"\fControlMoved\x12\x1f\n" +
+	"\vcontrol_url\x18\x01 \x01(\tR\n" +
+	"controlUrl\x12=\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\v2\x1d.dockwell.agent.v1.GenerationR\n" +
+	"generation\"\xd1\x01\n" +
+	"\x11ControlMoveTicket\x12!\n" +
+	"\fcontrol_urls\x18\x01 \x03(\tR\vcontrolUrls\x12\x15\n" +
+	"\x06ca_pin\x18\x02 \x01(\tR\x05caPin\x12\x17\n" +
+	"\amove_id\x18\x03 \x01(\tR\x06moveId\x12\x16\n" +
+	"\x06secret\x18\x04 \x01(\fR\x06secret\x12\x18\n" +
+	"\aexpires\x18\x05 \x01(\x03R\aexpires\x12\x18\n" +
+	"\aaddress\x18\x06 \x01(\tR\aaddress\x12\x1d\n" +
+	"\n" +
+	"install_id\x18\a \x01(\tR\tinstallId\"\xcd\x01\n" +
+	"\x15ReceiveControlRequest\x12\x17\n" +
+	"\amove_id\x18\x01 \x01(\tR\x06moveId\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\fR\x06secret\x12!\n" +
+	"\freceiver_key\x18\x03 \x01(\fR\vreceiverKey\x12\x16\n" +
+	"\x06schema\x18\x04 \x01(\x05R\x06schema\x12\x1a\n" +
+	"\bhostname\x18\x05 \x01(\tR\bhostname\x12,\n" +
+	"\x05build\x18\x06 \x01(\v2\x16.dockwell.v1.BuildInfoR\x05build\"\xaf\x01\n" +
+	"\x16ReceiveControlResponse\x12>\n" +
+	"\x06header\x18\x01 \x01(\v2$.dockwell.agent.v1.ControlMoveHeaderH\x00R\x06header\x12\x14\n" +
+	"\x04part\x18\x02 \x01(\fH\x00R\x04part\x12\x18\n" +
+	"\x06digest\x18\x03 \x01(\fH\x00R\x06digest\x12\x1a\n" +
+	"\awaiting\x18\x04 \x01(\tH\x00R\awaitingB\t\n" +
+	"\amessage\"\xbe\x01\n" +
+	"\x11ControlMoveHeader\x12\x12\n" +
+	"\x04size\x18\x01 \x01(\x03R\x04size\x12=\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\v2\x1d.dockwell.agent.v1.GenerationR\n" +
+	"generation\x12\x1d\n" +
+	"\n" +
+	"sealed_key\x18\x03 \x01(\fR\tsealedKey\x12\x16\n" +
+	"\x06schema\x18\x04 \x01(\x05R\x06schema\x12\x1f\n" +
+	"\vfrom_server\x18\x05 \x01(\tR\n" +
+	"fromServer\"c\n" +
+	"\x18FinishControlMoveRequest\x12\x17\n" +
+	"\amove_id\x18\x01 \x01(\tR\x06moveId\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\fR\x06secret\x12\x16\n" +
+	"\x06digest\x18\x03 \x01(\fR\x06digest\"n\n" +
+	"\x19FinishControlMoveResponse\x12=\n" +
+	"\n" +
+	"generation\x18\x01 \x01(\v2\x1d.dockwell.agent.v1.GenerationR\n" +
+	"generation\x12\x12\n" +
+	"\x04told\x18\x02 \x01(\x05R\x04told\"\x96\x01\n" +
 	"\n" +
 	"JoinTicket\x12\x1f\n" +
 	"\vcontrol_url\x18\x01 \x01(\tR\n" +
@@ -25568,7 +26430,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x17RenewCertificateRequest\x12\x10\n" +
 	"\x03csr\x18\x01 \x01(\fR\x03csr\"<\n" +
 	"\x18RenewCertificateResponse\x12 \n" +
-	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"\x86?\n" +
+	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"\xe4?\n" +
 	"\x04Call\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x123\n" +
 	"\atimeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x121\n" +
@@ -25686,8 +26548,13 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x10read_certificate\x18\xf7\x03 \x01(\v2&.dockwell.agent.v1.ReadCertificateCallH\x00R\x0freadCertificate\x12?\n" +
 	"\tput_fleet\x18\xb0\x04 \x01(\v2\x1f.dockwell.agent.v1.PutFleetCallH\x00R\bputFleet\x12a\n" +
 	"\x15configure_cloud_entry\x18\xe2\x04 \x01(\v2*.dockwell.agent.v1.ConfigureCloudEntryCallH\x00R\x13configureCloudEntry\x12H\n" +
-	"\ffleet_status\x18\xb1\x04 \x01(\v2\".dockwell.agent.v1.FleetStatusCallH\x00R\vfleetStatusB\x06\n" +
-	"\x04call\"\x11\n" +
+	"\ffleet_status\x18\xb1\x04 \x01(\v2\".dockwell.agent.v1.FleetStatusCallH\x00R\vfleetStatus\x12\\\n" +
+	"\x14end_control_way_back\x18\xee\x04 \x01(\v2(.dockwell.agent.v1.EndControlWayBackCallH\x00R\x11endControlWayBackB\x06\n" +
+	"\x04call\"0\n" +
+	"\x15EndControlWayBackCall\x12\x17\n" +
+	"\amove_id\x18\x01 \x01(\tR\x06moveId\"3\n" +
+	"\x17EndControlWayBackResult\x12\x18\n" +
+	"\adropped\x18\x01 \x01(\bR\adropped\"\x11\n" +
 	"\x0fReadTunnelsCall\"M\n" +
 	"\x11ReadTunnelsResult\x128\n" +
 	"\atunnels\x18\x01 \x03(\v2\x1e.dockwell.v1.CloudflaredTunnelR\atunnels\"\xc3\x01\n" +
@@ -26416,7 +27283,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\bstopping\x18\x01 \x01(\bR\bstopping\"\x1c\n" +
 	"\n" +
 	"CancelCall\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x04R\x02id\"\xa3@\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\"\x83A\n" +
 	"\n" +
 	"CallResult\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x124\n" +
@@ -26534,7 +27401,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x11renew_certificate\x18\xf6\x03 \x01(\v2).dockwell.agent.v1.RenewCertificateResultH\x00R\x10renewCertificate\x12V\n" +
 	"\x10read_certificate\x18\xf7\x03 \x01(\v2(.dockwell.agent.v1.ReadCertificateResultH\x00R\x0freadCertificate\x12A\n" +
 	"\tput_fleet\x18\xb0\x04 \x01(\v2!.dockwell.agent.v1.PutFleetResultH\x00R\bputFleet\x12c\n" +
-	"\x15configure_cloud_entry\x18\xe2\x04 \x01(\v2,.dockwell.agent.v1.ConfigureCloudEntryResultH\x00R\x13configureCloudEntry\x12J\n" +
+	"\x15configure_cloud_entry\x18\xe2\x04 \x01(\v2,.dockwell.agent.v1.ConfigureCloudEntryResultH\x00R\x13configureCloudEntry\x12^\n" +
+	"\x14end_control_way_back\x18\xee\x04 \x01(\v2*.dockwell.agent.v1.EndControlWayBackResultH\x00R\x11endControlWayBack\x12J\n" +
 	"\ffleet_status\x18\xb1\x04 \x01(\v2$.dockwell.agent.v1.FleetStatusResultH\x00R\vfleetStatusB\b\n" +
 	"\x06result\"=\n" +
 	"\vProbeResult\x12\x1a\n" +
@@ -27162,7 +28030,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x1aACCESS_VERDICT_ROLLED_BACK\x10\x02\x12\x1e\n" +
 	"\x1aACCESS_VERDICT_NOT_WAITING\x10\x03\x12\x1b\n" +
 	"\x17ACCESS_VERDICT_NOT_KEPT\x10\x04\x12\x1d\n" +
-	"\x19ACCESS_VERDICT_NOT_PROVED\x10\x052\x90\a\n" +
+	"\x19ACCESS_VERDICT_NOT_PROVED\x10\x052\xf5\b\n" +
 	"\fAgentService\x12M\n" +
 	"\x04Join\x12\x1e.dockwell.agent.v1.JoinRequest\x1a\x1f.dockwell.agent.v1.JoinResponse\"\x04\xa0\xbb\x18\x03\x12q\n" +
 	"\x10RenewCertificate\x12*.dockwell.agent.v1.RenewCertificateRequest\x1a+.dockwell.agent.v1.RenewCertificateResponse\"\x04\xa0\xbb\x18\x03\x12Z\n" +
@@ -27172,7 +28040,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vReceiveFile\x12%.dockwell.agent.v1.ReceiveFileRequest\x1a&.dockwell.agent.v1.ReceiveFileResponse\"\x04\xa0\xbb\x18\x030\x01\x12[\n" +
 	"\bSendFile\x12\".dockwell.agent.v1.SendFileRequest\x1a#.dockwell.agent.v1.SendFileResponse\"\x04\xa0\xbb\x18\x01(\x01\x12Z\n" +
 	"\aForward\x12!.dockwell.agent.v1.ForwardRequest\x1a\".dockwell.agent.v1.ForwardResponse\"\x04\xa0\xbb\x18\x01(\x010\x01\x12\x86\x01\n" +
-	"\x17CheckDockerArtifactPins\x121.dockwell.agent.v1.CheckDockerArtifactPinsRequest\x1a2.dockwell.agent.v1.CheckDockerArtifactPinsResponse\"\x04\xa0\xbb\x18\x01B\xc5\x01\n" +
+	"\x17CheckDockerArtifactPins\x121.dockwell.agent.v1.CheckDockerArtifactPinsRequest\x1a2.dockwell.agent.v1.CheckDockerArtifactPinsResponse\"\x04\xa0\xbb\x18\x01\x12m\n" +
+	"\x0eReceiveControl\x12(.dockwell.agent.v1.ReceiveControlRequest\x1a).dockwell.agent.v1.ReceiveControlResponse\"\x04\xa0\xbb\x18\x040\x01\x12t\n" +
+	"\x11FinishControlMove\x12+.dockwell.agent.v1.FinishControlMoveRequest\x1a,.dockwell.agent.v1.FinishControlMoveResponse\"\x04\xa0\xbb\x18\x04B\xc5\x01\n" +
 	"\x15com.dockwell.agent.v1B\n" +
 	"AgentProtoP\x01Z:github.com/dockwell/dockwell/gen/dockwell/agent/v1;agentv1\xa2\x02\x03DAX\xaa\x02\x11Dockwell.Agent.V1\xca\x02\x11Dockwell\\Agent\\V1\xe2\x02\x1dDockwell\\Agent\\V1\\GPBMetadata\xea\x02\x13Dockwell::Agent::V1b\x06proto3"
 
@@ -27189,7 +28059,7 @@ func file_dockwell_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_dockwell_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 288)
+var file_dockwell_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 298)
 var file_dockwell_agent_v1_agent_proto_goTypes = []any{
 	(LocalAction)(0),                              // 0: dockwell.agent.v1.LocalAction
 	(AccessVerdict)(0),                            // 1: dockwell.agent.v1.AccessVerdict
@@ -27225,396 +28095,406 @@ var file_dockwell_agent_v1_agent_proto_goTypes = []any{
 	(*KnownAddress)(nil),                          // 31: dockwell.agent.v1.KnownAddress
 	(*Drained)(nil),                               // 32: dockwell.agent.v1.Drained
 	(*Welcome)(nil),                               // 33: dockwell.agent.v1.Welcome
-	(*JoinTicket)(nil),                            // 34: dockwell.agent.v1.JoinTicket
-	(*JoinRequest)(nil),                           // 35: dockwell.agent.v1.JoinRequest
-	(*JoinResponse)(nil),                          // 36: dockwell.agent.v1.JoinResponse
-	(*RenewCertificateRequest)(nil),               // 37: dockwell.agent.v1.RenewCertificateRequest
-	(*RenewCertificateResponse)(nil),              // 38: dockwell.agent.v1.RenewCertificateResponse
-	(*Call)(nil),                                  // 39: dockwell.agent.v1.Call
-	(*ReadTunnelsCall)(nil),                       // 40: dockwell.agent.v1.ReadTunnelsCall
-	(*ReadTunnelsResult)(nil),                     // 41: dockwell.agent.v1.ReadTunnelsResult
-	(*MakeAppOwnerCall)(nil),                      // 42: dockwell.agent.v1.MakeAppOwnerCall
-	(*MakeAppOwnerResult)(nil),                    // 43: dockwell.agent.v1.MakeAppOwnerResult
-	(*ReadAppOwnerCall)(nil),                      // 44: dockwell.agent.v1.ReadAppOwnerCall
-	(*ReadAppOwnerResult)(nil),                    // 45: dockwell.agent.v1.ReadAppOwnerResult
-	(*AppPortsCall)(nil),                          // 46: dockwell.agent.v1.AppPortsCall
-	(*AppPortsResult)(nil),                        // 47: dockwell.agent.v1.AppPortsResult
-	(*ProbeConnectionCall)(nil),                   // 48: dockwell.agent.v1.ProbeConnectionCall
-	(*ProbeConnectionResult)(nil),                 // 49: dockwell.agent.v1.ProbeConnectionResult
-	(*ProbeCall)(nil),                             // 50: dockwell.agent.v1.ProbeCall
-	(*FirewallCall)(nil),                          // 51: dockwell.agent.v1.FirewallCall
-	(*SshCall)(nil),                               // 52: dockwell.agent.v1.SshCall
-	(*Fail2BanCall)(nil),                          // 53: dockwell.agent.v1.Fail2banCall
-	(*ConfirmAccessCall)(nil),                     // 54: dockwell.agent.v1.ConfirmAccessCall
-	(*ConfirmAccessResult)(nil),                   // 55: dockwell.agent.v1.ConfirmAccessResult
-	(*ProcessesCall)(nil),                         // 56: dockwell.agent.v1.ProcessesCall
-	(*ProcessesResult)(nil),                       // 57: dockwell.agent.v1.ProcessesResult
-	(*PutCertificatesCall)(nil),                   // 58: dockwell.agent.v1.PutCertificatesCall
-	(*PutCertificate)(nil),                        // 59: dockwell.agent.v1.PutCertificate
-	(*PutFleetCall)(nil),                          // 60: dockwell.agent.v1.PutFleetCall
-	(*FleetRoute)(nil),                            // 61: dockwell.agent.v1.FleetRoute
-	(*FleetUpstream)(nil),                         // 62: dockwell.agent.v1.FleetUpstream
-	(*PutFleetResult)(nil),                        // 63: dockwell.agent.v1.PutFleetResult
-	(*FleetStatusCall)(nil),                       // 64: dockwell.agent.v1.FleetStatusCall
-	(*FleetStatusResult)(nil),                     // 65: dockwell.agent.v1.FleetStatusResult
-	(*FleetUpstreamStatus)(nil),                   // 66: dockwell.agent.v1.FleetUpstreamStatus
-	(*PutCertificatesResult)(nil),                 // 67: dockwell.agent.v1.PutCertificatesResult
-	(*CheckDatabaseSignInCall)(nil),               // 68: dockwell.agent.v1.CheckDatabaseSignInCall
-	(*CheckDatabaseSignInResult)(nil),             // 69: dockwell.agent.v1.CheckDatabaseSignInResult
-	(*CheckRegistryLoginCall)(nil),                // 70: dockwell.agent.v1.CheckRegistryLoginCall
-	(*CheckRegistryLoginResult)(nil),              // 71: dockwell.agent.v1.CheckRegistryLoginResult
-	(*SystemServicesCall)(nil),                    // 72: dockwell.agent.v1.SystemServicesCall
-	(*SystemServicesResult)(nil),                  // 73: dockwell.agent.v1.SystemServicesResult
-	(*SystemLogCall)(nil),                         // 74: dockwell.agent.v1.SystemLogCall
-	(*SystemLogResult)(nil),                       // 75: dockwell.agent.v1.SystemLogResult
-	(*EndProcessCall)(nil),                        // 76: dockwell.agent.v1.EndProcessCall
-	(*EndProcessResult)(nil),                      // 77: dockwell.agent.v1.EndProcessResult
-	(*DiskUseCall)(nil),                           // 78: dockwell.agent.v1.DiskUseCall
-	(*TaskRunsCall)(nil),                          // 79: dockwell.agent.v1.TaskRunsCall
-	(*TaskRunsResult)(nil),                        // 80: dockwell.agent.v1.TaskRunsResult
-	(*AgentTaskRun)(nil),                          // 81: dockwell.agent.v1.AgentTaskRun
-	(*RunTaskCall)(nil),                           // 82: dockwell.agent.v1.RunTaskCall
-	(*RunTaskResult)(nil),                         // 83: dockwell.agent.v1.RunTaskResult
-	(*OpenTerminalCall)(nil),                      // 84: dockwell.agent.v1.OpenTerminalCall
-	(*OpenTerminalResult)(nil),                    // 85: dockwell.agent.v1.OpenTerminalResult
-	(*AttachTerminalCall)(nil),                    // 86: dockwell.agent.v1.AttachTerminalCall
-	(*AttachTerminalResult)(nil),                  // 87: dockwell.agent.v1.AttachTerminalResult
-	(*SetTerminalWriterCall)(nil),                 // 88: dockwell.agent.v1.SetTerminalWriterCall
-	(*SetTerminalWriterResult)(nil),               // 89: dockwell.agent.v1.SetTerminalWriterResult
-	(*CloseTerminalCall)(nil),                     // 90: dockwell.agent.v1.CloseTerminalCall
-	(*CloseTerminalResult)(nil),                   // 91: dockwell.agent.v1.CloseTerminalResult
-	(*ForwardCall)(nil),                           // 92: dockwell.agent.v1.ForwardCall
-	(*ForwardResult)(nil),                         // 93: dockwell.agent.v1.ForwardResult
-	(*ForwardRequest)(nil),                        // 94: dockwell.agent.v1.ForwardRequest
-	(*ForwardResponse)(nil),                       // 95: dockwell.agent.v1.ForwardResponse
-	(*TerminalRequest)(nil),                       // 96: dockwell.agent.v1.TerminalRequest
-	(*TerminalResponse)(nil),                      // 97: dockwell.agent.v1.TerminalResponse
-	(*RememberCall)(nil),                          // 98: dockwell.agent.v1.RememberCall
-	(*RememberResult)(nil),                        // 99: dockwell.agent.v1.RememberResult
-	(*AdoptionCall)(nil),                          // 100: dockwell.agent.v1.AdoptionCall
-	(*BackupPreviewCall)(nil),                     // 101: dockwell.agent.v1.BackupPreviewCall
-	(*BackupCall)(nil),                            // 102: dockwell.agent.v1.BackupCall
-	(*ListUpdatesCall)(nil),                       // 103: dockwell.agent.v1.ListUpdatesCall
-	(*ListUpdatesResult)(nil),                     // 104: dockwell.agent.v1.ListUpdatesResult
-	(*PortsCall)(nil),                             // 105: dockwell.agent.v1.PortsCall
-	(*PortsResult)(nil),                           // 106: dockwell.agent.v1.PortsResult
-	(*ImageCall)(nil),                             // 107: dockwell.agent.v1.ImageCall
-	(*ImageDigestsCall)(nil),                      // 108: dockwell.agent.v1.ImageDigestsCall
-	(*ImageDigests)(nil),                          // 109: dockwell.agent.v1.ImageDigests
-	(*ImageDigest)(nil),                           // 110: dockwell.agent.v1.ImageDigest
-	(*ImageResult)(nil),                           // 111: dockwell.agent.v1.ImageResult
-	(*ImageUpdatesCall)(nil),                      // 112: dockwell.agent.v1.ImageUpdatesCall
-	(*ImageUpdatesResult)(nil),                    // 113: dockwell.agent.v1.ImageUpdatesResult
-	(*NewerTag)(nil),                              // 114: dockwell.agent.v1.NewerTag
-	(*ReadOnePanelCall)(nil),                      // 115: dockwell.agent.v1.ReadOnePanelCall
-	(*ReadOnePanelResult)(nil),                    // 116: dockwell.agent.v1.ReadOnePanelResult
-	(*ReadPanelCall)(nil),                         // 117: dockwell.agent.v1.ReadPanelCall
-	(*ReadPanelResult)(nil),                       // 118: dockwell.agent.v1.ReadPanelResult
-	(*DrillBackupCall)(nil),                       // 119: dockwell.agent.v1.DrillBackupCall
-	(*TestSftpDestinationCall)(nil),               // 120: dockwell.agent.v1.TestSftpDestinationCall
-	(*SendBackupCall)(nil),                        // 121: dockwell.agent.v1.SendBackupCall
-	(*FetchBackupCall)(nil),                       // 122: dockwell.agent.v1.FetchBackupCall
-	(*DeleteBackupCall)(nil),                      // 123: dockwell.agent.v1.DeleteBackupCall
-	(*RestoreSource)(nil),                         // 124: dockwell.agent.v1.RestoreSource
-	(*DatabaseCall)(nil),                          // 125: dockwell.agent.v1.DatabaseCall
-	(*DatabaseAsked)(nil),                         // 126: dockwell.agent.v1.DatabaseAsked
-	(*ContainersCall)(nil),                        // 127: dockwell.agent.v1.ContainersCall
-	(*ListFilesCall)(nil),                         // 128: dockwell.agent.v1.ListFilesCall
-	(*ReadFileCall)(nil),                          // 129: dockwell.agent.v1.ReadFileCall
-	(*SaveFileCall)(nil),                          // 130: dockwell.agent.v1.SaveFileCall
-	(*FileRefusal)(nil),                           // 131: dockwell.agent.v1.FileRefusal
-	(*MakeFileCall)(nil),                          // 132: dockwell.agent.v1.MakeFileCall
-	(*MakeFileResult)(nil),                        // 133: dockwell.agent.v1.MakeFileResult
-	(*MoveFileCall)(nil),                          // 134: dockwell.agent.v1.MoveFileCall
-	(*MoveFileResult)(nil),                        // 135: dockwell.agent.v1.MoveFileResult
-	(*DeleteFileCall)(nil),                        // 136: dockwell.agent.v1.DeleteFileCall
-	(*DeleteFileResult)(nil),                      // 137: dockwell.agent.v1.DeleteFileResult
-	(*ListDeletedCall)(nil),                       // 138: dockwell.agent.v1.ListDeletedCall
-	(*ListDeletedResult)(nil),                     // 139: dockwell.agent.v1.ListDeletedResult
-	(*RestoreFileCall)(nil),                       // 140: dockwell.agent.v1.RestoreFileCall
-	(*RestoreFileResult)(nil),                     // 141: dockwell.agent.v1.RestoreFileResult
-	(*PurgeDeletedCall)(nil),                      // 142: dockwell.agent.v1.PurgeDeletedCall
-	(*PurgeDeletedResult)(nil),                    // 143: dockwell.agent.v1.PurgeDeletedResult
-	(*BeginUploadCall)(nil),                       // 144: dockwell.agent.v1.BeginUploadCall
-	(*UploadResult)(nil),                          // 145: dockwell.agent.v1.UploadResult
-	(*WriteUploadCall)(nil),                       // 146: dockwell.agent.v1.WriteUploadCall
-	(*FinishUploadCall)(nil),                      // 147: dockwell.agent.v1.FinishUploadCall
-	(*FinishUploadResult)(nil),                    // 148: dockwell.agent.v1.FinishUploadResult
-	(*DownloadFileCall)(nil),                      // 149: dockwell.agent.v1.DownloadFileCall
-	(*CompressFilesCall)(nil),                     // 150: dockwell.agent.v1.CompressFilesCall
-	(*CompressFilesResult)(nil),                   // 151: dockwell.agent.v1.CompressFilesResult
-	(*ExtractArchiveCall)(nil),                    // 152: dockwell.agent.v1.ExtractArchiveCall
-	(*ExtractArchiveResult)(nil),                  // 153: dockwell.agent.v1.ExtractArchiveResult
-	(*GetArchiveJobCall)(nil),                     // 154: dockwell.agent.v1.GetArchiveJobCall
-	(*GetArchiveJobResult)(nil),                   // 155: dockwell.agent.v1.GetArchiveJobResult
-	(*ListArchiveJobsCall)(nil),                   // 156: dockwell.agent.v1.ListArchiveJobsCall
-	(*ListArchiveJobsResult)(nil),                 // 157: dockwell.agent.v1.ListArchiveJobsResult
-	(*DownloadFileResult)(nil),                    // 158: dockwell.agent.v1.DownloadFileResult
-	(*ReceiveFileRequest)(nil),                    // 159: dockwell.agent.v1.ReceiveFileRequest
-	(*ReceiveFileResponse)(nil),                   // 160: dockwell.agent.v1.ReceiveFileResponse
-	(*SendFileRequest)(nil),                       // 161: dockwell.agent.v1.SendFileRequest
-	(*SendFileResponse)(nil),                      // 162: dockwell.agent.v1.SendFileResponse
-	(*ListFilesResult)(nil),                       // 163: dockwell.agent.v1.ListFilesResult
-	(*ReadFileResult)(nil),                        // 164: dockwell.agent.v1.ReadFileResult
-	(*SaveFileResult)(nil),                        // 165: dockwell.agent.v1.SaveFileResult
-	(*LogSourcesCall)(nil),                        // 166: dockwell.agent.v1.LogSourcesCall
-	(*ForgottenCall)(nil),                         // 167: dockwell.agent.v1.ForgottenCall
-	(*ForgottenService)(nil),                      // 168: dockwell.agent.v1.ForgottenService
-	(*ForgottenResult)(nil),                       // 169: dockwell.agent.v1.ForgottenResult
-	(*LogsCall)(nil),                              // 170: dockwell.agent.v1.LogsCall
-	(*SystemLogFollow)(nil),                       // 171: dockwell.agent.v1.SystemLogFollow
-	(*LogCursor)(nil),                             // 172: dockwell.agent.v1.LogCursor
-	(*LogScan)(nil),                               // 173: dockwell.agent.v1.LogScan
-	(*SendLogsRequest)(nil),                       // 174: dockwell.agent.v1.SendLogsRequest
-	(*SendLogsResponse)(nil),                      // 175: dockwell.agent.v1.SendLogsResponse
-	(*PlanCall)(nil),                              // 176: dockwell.agent.v1.PlanCall
-	(*ApplyCall)(nil),                             // 177: dockwell.agent.v1.ApplyCall
-	(*Deploy)(nil),                                // 178: dockwell.agent.v1.Deploy
-	(*Values)(nil),                                // 179: dockwell.agent.v1.Values
-	(*ObserveCall)(nil),                           // 180: dockwell.agent.v1.ObserveCall
-	(*UpgradeAgent)(nil),                          // 181: dockwell.agent.v1.UpgradeAgent
-	(*DesiredResource)(nil),                       // 182: dockwell.agent.v1.DesiredResource
-	(*PanelAction)(nil),                           // 183: dockwell.agent.v1.PanelAction
-	(*DatabaseDump)(nil),                          // 184: dockwell.agent.v1.DatabaseDump
-	(*UnitAction)(nil),                            // 185: dockwell.agent.v1.UnitAction
-	(*MoveDatabase)(nil),                          // 186: dockwell.agent.v1.MoveDatabase
-	(*InstallUpdates)(nil),                        // 187: dockwell.agent.v1.InstallUpdates
-	(*CancelBuildCall)(nil),                       // 188: dockwell.agent.v1.CancelBuildCall
-	(*DetectBuildCall)(nil),                       // 189: dockwell.agent.v1.DetectBuildCall
-	(*DetectBuildResult)(nil),                     // 190: dockwell.agent.v1.DetectBuildResult
-	(*CancelBuildResult)(nil),                     // 191: dockwell.agent.v1.CancelBuildResult
-	(*CancelCall)(nil),                            // 192: dockwell.agent.v1.CancelCall
-	(*CallResult)(nil),                            // 193: dockwell.agent.v1.CallResult
-	(*ProbeResult)(nil),                           // 194: dockwell.agent.v1.ProbeResult
-	(*AdoptionResult)(nil),                        // 195: dockwell.agent.v1.AdoptionResult
-	(*LinkAlias)(nil),                             // 196: dockwell.agent.v1.LinkAlias
-	(*BackupPreviewResult)(nil),                   // 197: dockwell.agent.v1.BackupPreviewResult
-	(*BackupResult)(nil),                          // 198: dockwell.agent.v1.BackupResult
-	(*DrillBackupResult)(nil),                     // 199: dockwell.agent.v1.DrillBackupResult
-	(*SendBackupResult)(nil),                      // 200: dockwell.agent.v1.SendBackupResult
-	(*DeleteBackupResult)(nil),                    // 201: dockwell.agent.v1.DeleteBackupResult
-	(*DatabaseResult)(nil),                        // 202: dockwell.agent.v1.DatabaseResult
-	(*ContainersResult)(nil),                      // 203: dockwell.agent.v1.ContainersResult
-	(*LogSourcesResult)(nil),                      // 204: dockwell.agent.v1.LogSourcesResult
-	(*LogsResult)(nil),                            // 205: dockwell.agent.v1.LogsResult
-	(*CallError)(nil),                             // 206: dockwell.agent.v1.CallError
-	(*PlanResult)(nil),                            // 207: dockwell.agent.v1.PlanResult
-	(*PathVia)(nil),                               // 208: dockwell.agent.v1.PathVia
-	(*UnmanagedMounts)(nil),                       // 209: dockwell.agent.v1.UnmanagedMounts
-	(*ApplyResult)(nil),                           // 210: dockwell.agent.v1.ApplyResult
-	(*ObserveResult)(nil),                         // 211: dockwell.agent.v1.ObserveResult
-	(*ObservedResource)(nil),                      // 212: dockwell.agent.v1.ObservedResource
-	(*DockerCapabilities)(nil),                    // 213: dockwell.agent.v1.DockerCapabilities
-	(*DockerInventoryListCall)(nil),               // 214: dockwell.agent.v1.DockerInventoryListCall
-	(*DockerInventoryListResult)(nil),             // 215: dockwell.agent.v1.DockerInventoryListResult
-	(*DockerInventoryDetailCall)(nil),             // 216: dockwell.agent.v1.DockerInventoryDetailCall
-	(*DockerInventoryDetailResult)(nil),           // 217: dockwell.agent.v1.DockerInventoryDetailResult
-	(*DockerInventoryWatchCall)(nil),              // 218: dockwell.agent.v1.DockerInventoryWatchCall
-	(*DockerInventoryWatchResult)(nil),            // 219: dockwell.agent.v1.DockerInventoryWatchResult
-	(*DockerInventoryChanged)(nil),                // 220: dockwell.agent.v1.DockerInventoryChanged
-	(*DockerMaintenancePreviewCall)(nil),          // 221: dockwell.agent.v1.DockerMaintenancePreviewCall
-	(*DockerMaintenancePreviewResult)(nil),        // 222: dockwell.agent.v1.DockerMaintenancePreviewResult
-	(*DockerCleanupProtection)(nil),               // 223: dockwell.agent.v1.DockerCleanupProtection
-	(*CheckDockerNetworkCall)(nil),                // 224: dockwell.agent.v1.CheckDockerNetworkCall
-	(*CheckDockerNetworkResult)(nil),              // 225: dockwell.agent.v1.CheckDockerNetworkResult
-	(*DockerArtifactControlCall)(nil),             // 226: dockwell.agent.v1.DockerArtifactControlCall
-	(*DockwellDockerArtifactEmpty)(nil),           // 227: dockwell.agent.v1.DockwellDockerArtifactEmpty
-	(*BeginDockerArtifactCall)(nil),               // 228: dockwell.agent.v1.BeginDockerArtifactCall
-	(*DockerArtifactFolder)(nil),                  // 229: dockwell.agent.v1.DockerArtifactFolder
-	(*DockerArtifactStream)(nil),                  // 230: dockwell.agent.v1.DockerArtifactStream
-	(*DockerArtifactControlResult)(nil),           // 231: dockwell.agent.v1.DockerArtifactControlResult
-	(*DockerArtifactPin)(nil),                     // 232: dockwell.agent.v1.DockerArtifactPin
-	(*CheckDockerArtifactPinsRequest)(nil),        // 233: dockwell.agent.v1.CheckDockerArtifactPinsRequest
-	(*CheckDockerArtifactPinsResponse)(nil),       // 234: dockwell.agent.v1.CheckDockerArtifactPinsResponse
-	(*DockerSettingsCall)(nil),                    // 235: dockwell.agent.v1.DockerSettingsCall
-	(*DockerSettingsResult)(nil),                  // 236: dockwell.agent.v1.DockerSettingsResult
-	(*ListSocketsCall)(nil),                       // 237: dockwell.agent.v1.ListSocketsCall
-	(*ListSocketsResult)(nil),                     // 238: dockwell.agent.v1.ListSocketsResult
-	(*ProcessDetailCall)(nil),                     // 239: dockwell.agent.v1.ProcessDetailCall
-	(*ProcessDetailResult)(nil),                   // 240: dockwell.agent.v1.ProcessDetailResult
-	(*TerminalCwdCall)(nil),                       // 241: dockwell.agent.v1.TerminalCwdCall
-	(*TerminalCwdResult)(nil),                     // 242: dockwell.agent.v1.TerminalCwdResult
-	(*DockerLifecyclePreviewCall)(nil),            // 243: dockwell.agent.v1.DockerLifecyclePreviewCall
-	(*DockerLifecyclePreviewResult)(nil),          // 244: dockwell.agent.v1.DockerLifecyclePreviewResult
-	(*DatabaseImportControlCall)(nil),             // 245: dockwell.agent.v1.DatabaseImportControlCall
-	(*DatabaseImportBegin)(nil),                   // 246: dockwell.agent.v1.DatabaseImportBegin
-	(*DatabaseImportReceive)(nil),                 // 247: dockwell.agent.v1.DatabaseImportReceive
-	(*DatabaseImportInspect)(nil),                 // 248: dockwell.agent.v1.DatabaseImportInspect
-	(*DatabaseImportCancel)(nil),                  // 249: dockwell.agent.v1.DatabaseImportCancel
-	(*DatabaseImportControlResult)(nil),           // 250: dockwell.agent.v1.DatabaseImportControlResult
-	(*ListFileAccountsCall)(nil),                  // 251: dockwell.agent.v1.ListFileAccountsCall
-	(*ListFileAccountsResult)(nil),                // 252: dockwell.agent.v1.ListFileAccountsResult
-	(*ChangeFileAccessCall)(nil),                  // 253: dockwell.agent.v1.ChangeFileAccessCall
-	(*ChangeFileAccessResult)(nil),                // 254: dockwell.agent.v1.ChangeFileAccessResult
-	(*CalculateFolderSizeCall)(nil),               // 255: dockwell.agent.v1.CalculateFolderSizeCall
-	(*CalculateFolderSizeResult)(nil),             // 256: dockwell.agent.v1.CalculateFolderSizeResult
-	(*SearchFilesCall)(nil),                       // 257: dockwell.agent.v1.SearchFilesCall
-	(*SearchFilesResult)(nil),                     // 258: dockwell.agent.v1.SearchFilesResult
-	(*DownloadFileFromURLCall)(nil),               // 259: dockwell.agent.v1.DownloadFileFromURLCall
-	(*DownloadFileFromURLResult)(nil),             // 260: dockwell.agent.v1.DownloadFileFromURLResult
-	(*CancelFileDownloadCall)(nil),                // 261: dockwell.agent.v1.CancelFileDownloadCall
-	(*CancelFileDownloadResult)(nil),              // 262: dockwell.agent.v1.CancelFileDownloadResult
-	(*ValidateCaddyfileCall)(nil),                 // 263: dockwell.agent.v1.ValidateCaddyfileCall
-	(*ValidateCaddyfileResult)(nil),               // 264: dockwell.agent.v1.ValidateCaddyfileResult
-	(*RenewCertificateCall)(nil),                  // 265: dockwell.agent.v1.RenewCertificateCall
-	(*RenewCertificateResult)(nil),                // 266: dockwell.agent.v1.RenewCertificateResult
-	(*ReadCertificateCall)(nil),                   // 267: dockwell.agent.v1.ReadCertificateCall
-	(*ReadCertificateResult)(nil),                 // 268: dockwell.agent.v1.ReadCertificateResult
-	(*HostToolboxReadCall)(nil),                   // 269: dockwell.agent.v1.HostToolboxReadCall
-	(*KeepControlBackupCall)(nil),                 // 270: dockwell.agent.v1.KeepControlBackupCall
-	(*KeepControlBackupResult)(nil),               // 271: dockwell.agent.v1.KeepControlBackupResult
-	(*MeshDesired)(nil),                           // 272: dockwell.agent.v1.MeshDesired
-	(*MeshDNSRecord)(nil),                         // 273: dockwell.agent.v1.MeshDNSRecord
-	(*MeshTransit)(nil),                           // 274: dockwell.agent.v1.MeshTransit
-	(*MeshIngress)(nil),                           // 275: dockwell.agent.v1.MeshIngress
-	(*MeshPeer)(nil),                              // 276: dockwell.agent.v1.MeshPeer
-	(*MeshNetwork)(nil),                           // 277: dockwell.agent.v1.MeshNetwork
-	(*MeshReport)(nil),                            // 278: dockwell.agent.v1.MeshReport
-	(*MeshDNSObservation)(nil),                    // 279: dockwell.agent.v1.MeshDNSObservation
-	(*MeshHandshake)(nil),                         // 280: dockwell.agent.v1.MeshHandshake
-	(*MeshLink)(nil),                              // 281: dockwell.agent.v1.MeshLink
-	(*PostgresReplicaCall)(nil),                   // 282: dockwell.agent.v1.PostgresReplicaCall
-	(*PostgresReplicaResult)(nil),                 // 283: dockwell.agent.v1.PostgresReplicaResult
-	(*FleetImagePrepare)(nil),                     // 284: dockwell.agent.v1.FleetImagePrepare
-	(*FleetImageCall)(nil),                        // 285: dockwell.agent.v1.FleetImageCall
-	(*FleetImageResult)(nil),                      // 286: dockwell.agent.v1.FleetImageResult
-	(*ConfigureCloudEntryCall)(nil),               // 287: dockwell.agent.v1.ConfigureCloudEntryCall
-	(*ConfigureCloudEntryResult)(nil),             // 288: dockwell.agent.v1.ConfigureCloudEntryResult
-	(*FleetVolumeCall)(nil),                       // 289: dockwell.agent.v1.FleetVolumeCall
-	(*FleetVolumeResult)(nil),                     // 290: dockwell.agent.v1.FleetVolumeResult
-	nil,                                           // 291: dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
-	nil,                                           // 292: dockwell.agent.v1.Values.ValuesEntry
-	nil,                                           // 293: dockwell.agent.v1.FleetImagePrepare.PeersEntry
-	(*v1.ServerStats)(nil),                        // 294: dockwell.v1.ServerStats
-	(*v1.ArchiveJob)(nil),                         // 295: dockwell.v1.ArchiveJob
-	(*v1.ResourceRef)(nil),                        // 296: dockwell.v1.ResourceRef
-	(v1.BuildState)(0),                            // 297: dockwell.v1.BuildState
-	(*v1.BuildLine)(nil),                          // 298: dockwell.v1.BuildLine
-	(*timestamppb.Timestamp)(nil),                 // 299: google.protobuf.Timestamp
-	(*v1.BuildDetection)(nil),                     // 300: dockwell.v1.BuildDetection
-	(*v1.TerminalEnd)(nil),                        // 301: dockwell.v1.TerminalEnd
-	(v1.CloudProvider)(0),                         // 302: dockwell.v1.CloudProvider
-	(*v1.InstanceHealth)(nil),                     // 303: dockwell.v1.InstanceHealth
-	(*v1.DomainStatus)(nil),                       // 304: dockwell.v1.DomainStatus
-	(*v1.IngressStatus)(nil),                      // 305: dockwell.v1.IngressStatus
-	(v1.StepPhase)(0),                             // 306: dockwell.v1.StepPhase
-	(*v1.DockerReceipt)(nil),                      // 307: dockwell.v1.DockerReceipt
-	(*v1.DockerImageReceipt)(nil),                 // 308: dockwell.v1.DockerImageReceipt
-	(v1.PlanAction)(0),                            // 309: dockwell.v1.PlanAction
-	(*durationpb.Duration)(nil),                   // 310: google.protobuf.Duration
-	(*v1.BuildInfo)(nil),                          // 311: dockwell.v1.BuildInfo
-	(*v1.ServerInventory)(nil),                    // 312: dockwell.v1.ServerInventory
-	(*v1.ListServerSshKeysRequest)(nil),           // 313: dockwell.v1.ListServerSshKeysRequest
-	(*v1.EditServerSshKeyRequest)(nil),            // 314: dockwell.v1.EditServerSshKeyRequest
-	(*v1.ListServerSshSessionsRequest)(nil),       // 315: dockwell.v1.ListServerSshSessionsRequest
-	(*v1.DisconnectServerSshSessionRequest)(nil),  // 316: dockwell.v1.DisconnectServerSshSessionRequest
-	(*v1.ListServerSshLoginsRequest)(nil),         // 317: dockwell.v1.ListServerSshLoginsRequest
-	(*v1.BanServerSshAddressRequest)(nil),         // 318: dockwell.v1.BanServerSshAddressRequest
-	(*v1.SetFail2BanAddressBanRequest)(nil),       // 319: dockwell.v1.SetFail2banAddressBanRequest
-	(*v1.CloudflaredTunnel)(nil),                  // 320: dockwell.v1.CloudflaredTunnel
-	(*v1alpha1.OwnerRun)(nil),                     // 321: dockwell.resource.v1alpha1.OwnerRun
-	(*v1.ServicePortCheck)(nil),                   // 322: dockwell.v1.ServicePortCheck
-	(*v1.ProcessList)(nil),                        // 323: dockwell.v1.ProcessList
-	(v1.RegistryLoginState)(0),                    // 324: dockwell.v1.RegistryLoginState
-	(*v1.SystemServiceList)(nil),                  // 325: dockwell.v1.SystemServiceList
-	(v1.LogLevel)(0),                              // 326: dockwell.v1.LogLevel
-	(*v1.SystemLogLine)(nil),                      // 327: dockwell.v1.SystemLogLine
-	(v1.SystemLogSource)(0),                       // 328: dockwell.v1.SystemLogSource
-	(*v1.Process)(nil),                            // 329: dockwell.v1.Process
-	(*v1.TaskRun)(nil),                            // 330: dockwell.v1.TaskRun
-	(v1.TerminalEndReason)(0),                     // 331: dockwell.v1.TerminalEndReason
-	(*v1.ServerUpdates)(nil),                      // 332: dockwell.v1.ServerUpdates
-	(*v1.ServerPortAsk)(nil),                      // 333: dockwell.v1.ServerPortAsk
-	(*v1.ServerPortHeld)(nil),                     // 334: dockwell.v1.ServerPortHeld
-	(*v1.SearchImagesRequest)(nil),                // 335: dockwell.v1.SearchImagesRequest
-	(*v1.ListImageTagsRequest)(nil),               // 336: dockwell.v1.ListImageTagsRequest
-	(*v1.GetImageRequest)(nil),                    // 337: dockwell.v1.GetImageRequest
-	(*v1.ListRegistryRepositoriesRequest)(nil),    // 338: dockwell.v1.ListRegistryRepositoriesRequest
-	(v1.ImageAnswer)(0),                           // 339: dockwell.v1.ImageAnswer
-	(*v1.SearchImagesResponse)(nil),               // 340: dockwell.v1.SearchImagesResponse
-	(*v1.ListImageTagsResponse)(nil),              // 341: dockwell.v1.ListImageTagsResponse
-	(*v1.GetImageResponse)(nil),                   // 342: dockwell.v1.GetImageResponse
-	(*v1.ListRegistryRepositoriesResponse)(nil),   // 343: dockwell.v1.ListRegistryRepositoriesResponse
-	(v1.UpdateKind)(0),                            // 344: dockwell.v1.UpdateKind
-	(*v1.OnePanel)(nil),                           // 345: dockwell.v1.OnePanel
-	(v1.PanelKind)(0),                             // 346: dockwell.v1.PanelKind
-	(*v1.Panel)(nil),                              // 347: dockwell.v1.Panel
-	(v1.DatabaseEngine)(0),                        // 348: dockwell.v1.DatabaseEngine
-	(v1.FileType)(0),                              // 349: dockwell.v1.FileType
-	(*v1.MakeFileResponse)(nil),                   // 350: dockwell.v1.MakeFileResponse
-	(*v1.MoveFileResponse)(nil),                   // 351: dockwell.v1.MoveFileResponse
-	(*v1.DeleteFileResponse)(nil),                 // 352: dockwell.v1.DeleteFileResponse
-	(*v1.ListDeletedFilesResponse)(nil),           // 353: dockwell.v1.ListDeletedFilesResponse
-	(*v1.RestoreFileResponse)(nil),                // 354: dockwell.v1.RestoreFileResponse
-	(*v1.DeletedFile)(nil),                        // 355: dockwell.v1.DeletedFile
-	(v1.Unpack)(0),                                // 356: dockwell.v1.Unpack
-	(*v1.Upload)(nil),                             // 357: dockwell.v1.Upload
-	(*v1.FinishUploadResponse)(nil),               // 358: dockwell.v1.FinishUploadResponse
-	(*v1.ListFilesResponse)(nil),                  // 359: dockwell.v1.ListFilesResponse
-	(*v1.ReadFileResponse)(nil),                   // 360: dockwell.v1.ReadFileResponse
-	(*v1.SaveFileResponse)(nil),                   // 361: dockwell.v1.SaveFileResponse
-	(*v1.LogSource)(nil),                          // 362: dockwell.v1.LogSource
-	(*v1.LogChunk)(nil),                           // 363: dockwell.v1.LogChunk
-	(*v1.PlanStep)(nil),                           // 364: dockwell.v1.PlanStep
-	(*v1.HostToolboxPlan)(nil),                    // 365: dockwell.v1.HostToolboxPlan
-	(*v1.DockerMaintenance)(nil),                  // 366: dockwell.v1.DockerMaintenance
-	(*v1.HostPanelPart)(nil),                      // 367: dockwell.v1.HostPanelPart
-	(v1.SystemServiceAction)(0),                   // 368: dockwell.v1.SystemServiceAction
-	(*v1.PackageUpdate)(nil),                      // 369: dockwell.v1.PackageUpdate
-	(*v1alpha1.ImageBuild)(nil),                   // 370: dockwell.resource.v1alpha1.ImageBuild
-	(*v1.ServerFirewall)(nil),                     // 371: dockwell.v1.ServerFirewall
-	(*v1.ServerSsh)(nil),                          // 372: dockwell.v1.ServerSsh
-	(*v1.ServerFail2Ban)(nil),                     // 373: dockwell.v1.ServerFail2ban
-	(*v1.ServerDiskUse)(nil),                      // 374: dockwell.v1.ServerDiskUse
-	(*v1.TestBackupDestinationResponse)(nil),      // 375: dockwell.v1.TestBackupDestinationResponse
-	(*v1.ListServerSshKeysResponse)(nil),          // 376: dockwell.v1.ListServerSshKeysResponse
-	(*v1.EditServerSshKeyResponse)(nil),           // 377: dockwell.v1.EditServerSshKeyResponse
-	(*v1.HostToolboxStatus)(nil),                  // 378: dockwell.v1.HostToolboxStatus
-	(*v1.ListServerSshSessionsResponse)(nil),      // 379: dockwell.v1.ListServerSshSessionsResponse
-	(*v1.DisconnectServerSshSessionResponse)(nil), // 380: dockwell.v1.DisconnectServerSshSessionResponse
-	(*v1.ListServerSshLoginsResponse)(nil),        // 381: dockwell.v1.ListServerSshLoginsResponse
-	(*v1.BanServerSshAddressResponse)(nil),        // 382: dockwell.v1.BanServerSshAddressResponse
-	(*v1.SetFail2BanAddressBanResponse)(nil),      // 383: dockwell.v1.SetFail2banAddressBanResponse
-	(v1.BackupMethod)(0),                          // 384: dockwell.v1.BackupMethod
-	(v1.DrillResult)(0),                           // 385: dockwell.v1.DrillResult
-	(*v1.DatabaseReading)(nil),                    // 386: dockwell.v1.DatabaseReading
-	(*v1.ServerContainer)(nil),                    // 387: dockwell.v1.ServerContainer
-	(*v1.DockerObjectFilter)(nil),                 // 388: dockwell.v1.DockerObjectFilter
-	(v1.DockerObjectKind)(0),                      // 389: dockwell.v1.DockerObjectKind
-	(*v1.DockerObject)(nil),                       // 390: dockwell.v1.DockerObject
-	(*v1.DockerServerSummary)(nil),                // 391: dockwell.v1.DockerServerSummary
-	(*v1.DockerObjectKey)(nil),                    // 392: dockwell.v1.DockerObjectKey
-	(*v1.DockerSample)(nil),                       // 393: dockwell.v1.DockerSample
-	(*v1.DockerHealthUpdate)(nil),                 // 394: dockwell.v1.DockerHealthUpdate
-	(*v1.DockerCleanupFilters)(nil),               // 395: dockwell.v1.DockerCleanupFilters
-	(*v1.DockerCleanupTarget)(nil),                // 396: dockwell.v1.DockerCleanupTarget
-	(*v1.DockerCleanupPause)(nil),                 // 397: dockwell.v1.DockerCleanupPause
-	(*v1alpha1.Network)(nil),                      // 398: dockwell.resource.v1alpha1.Network
-	(*v1.DockerNetworkFinding)(nil),               // 399: dockwell.v1.DockerNetworkFinding
-	(*v1.DockerImageExport)(nil),                  // 400: dockwell.v1.DockerImageExport
-	(v1.DockerArtifactKind)(0),                    // 401: dockwell.v1.DockerArtifactKind
-	(*v1.DockerArtifactInfo)(nil),                 // 402: dockwell.v1.DockerArtifactInfo
-	(*v1.DockerRegistryDescriptor)(nil),           // 403: dockwell.v1.DockerRegistryDescriptor
-	(v1.DockerImageReason)(0),                     // 404: dockwell.v1.DockerImageReason
-	(*v1.DockerArtifactSpace)(nil),                // 405: dockwell.v1.DockerArtifactSpace
-	(*v1alpha1.DockerDaemon)(nil),                 // 406: dockwell.resource.v1alpha1.DockerDaemon
-	(*v1.DockerSettings)(nil),                     // 407: dockwell.v1.DockerSettings
-	(*v1.CheckDockerSettingsResponse)(nil),        // 408: dockwell.v1.CheckDockerSettingsResponse
-	(*v1.SocketConnection)(nil),                   // 409: dockwell.v1.SocketConnection
-	(*v1.ProcessDetail)(nil),                      // 410: dockwell.v1.ProcessDetail
-	(v1.DockerContainerAction)(0),                 // 411: dockwell.v1.DockerContainerAction
-	(*v1.DockerContainerTarget)(nil),              // 412: dockwell.v1.DockerContainerTarget
-	(*v1.ListFileAccountsResponse)(nil),           // 413: dockwell.v1.ListFileAccountsResponse
-	(*v1.FileAccessChange)(nil),                   // 414: dockwell.v1.FileAccessChange
-	(*v1.ChangeFileAccessResponse)(nil),           // 415: dockwell.v1.ChangeFileAccessResponse
-	(*v1.CalculateFolderSizeResponse)(nil),        // 416: dockwell.v1.CalculateFolderSizeResponse
-	(*v1.SearchFilesResponse)(nil),                // 417: dockwell.v1.SearchFilesResponse
-	(*v1alpha1.PostgresReplica)(nil),              // 418: dockwell.resource.v1alpha1.PostgresReplica
+	(*Generation)(nil),                            // 34: dockwell.agent.v1.Generation
+	(*ControlMoved)(nil),                          // 35: dockwell.agent.v1.ControlMoved
+	(*ControlMoveTicket)(nil),                     // 36: dockwell.agent.v1.ControlMoveTicket
+	(*ReceiveControlRequest)(nil),                 // 37: dockwell.agent.v1.ReceiveControlRequest
+	(*ReceiveControlResponse)(nil),                // 38: dockwell.agent.v1.ReceiveControlResponse
+	(*ControlMoveHeader)(nil),                     // 39: dockwell.agent.v1.ControlMoveHeader
+	(*FinishControlMoveRequest)(nil),              // 40: dockwell.agent.v1.FinishControlMoveRequest
+	(*FinishControlMoveResponse)(nil),             // 41: dockwell.agent.v1.FinishControlMoveResponse
+	(*JoinTicket)(nil),                            // 42: dockwell.agent.v1.JoinTicket
+	(*JoinRequest)(nil),                           // 43: dockwell.agent.v1.JoinRequest
+	(*JoinResponse)(nil),                          // 44: dockwell.agent.v1.JoinResponse
+	(*RenewCertificateRequest)(nil),               // 45: dockwell.agent.v1.RenewCertificateRequest
+	(*RenewCertificateResponse)(nil),              // 46: dockwell.agent.v1.RenewCertificateResponse
+	(*Call)(nil),                                  // 47: dockwell.agent.v1.Call
+	(*EndControlWayBackCall)(nil),                 // 48: dockwell.agent.v1.EndControlWayBackCall
+	(*EndControlWayBackResult)(nil),               // 49: dockwell.agent.v1.EndControlWayBackResult
+	(*ReadTunnelsCall)(nil),                       // 50: dockwell.agent.v1.ReadTunnelsCall
+	(*ReadTunnelsResult)(nil),                     // 51: dockwell.agent.v1.ReadTunnelsResult
+	(*MakeAppOwnerCall)(nil),                      // 52: dockwell.agent.v1.MakeAppOwnerCall
+	(*MakeAppOwnerResult)(nil),                    // 53: dockwell.agent.v1.MakeAppOwnerResult
+	(*ReadAppOwnerCall)(nil),                      // 54: dockwell.agent.v1.ReadAppOwnerCall
+	(*ReadAppOwnerResult)(nil),                    // 55: dockwell.agent.v1.ReadAppOwnerResult
+	(*AppPortsCall)(nil),                          // 56: dockwell.agent.v1.AppPortsCall
+	(*AppPortsResult)(nil),                        // 57: dockwell.agent.v1.AppPortsResult
+	(*ProbeConnectionCall)(nil),                   // 58: dockwell.agent.v1.ProbeConnectionCall
+	(*ProbeConnectionResult)(nil),                 // 59: dockwell.agent.v1.ProbeConnectionResult
+	(*ProbeCall)(nil),                             // 60: dockwell.agent.v1.ProbeCall
+	(*FirewallCall)(nil),                          // 61: dockwell.agent.v1.FirewallCall
+	(*SshCall)(nil),                               // 62: dockwell.agent.v1.SshCall
+	(*Fail2BanCall)(nil),                          // 63: dockwell.agent.v1.Fail2banCall
+	(*ConfirmAccessCall)(nil),                     // 64: dockwell.agent.v1.ConfirmAccessCall
+	(*ConfirmAccessResult)(nil),                   // 65: dockwell.agent.v1.ConfirmAccessResult
+	(*ProcessesCall)(nil),                         // 66: dockwell.agent.v1.ProcessesCall
+	(*ProcessesResult)(nil),                       // 67: dockwell.agent.v1.ProcessesResult
+	(*PutCertificatesCall)(nil),                   // 68: dockwell.agent.v1.PutCertificatesCall
+	(*PutCertificate)(nil),                        // 69: dockwell.agent.v1.PutCertificate
+	(*PutFleetCall)(nil),                          // 70: dockwell.agent.v1.PutFleetCall
+	(*FleetRoute)(nil),                            // 71: dockwell.agent.v1.FleetRoute
+	(*FleetUpstream)(nil),                         // 72: dockwell.agent.v1.FleetUpstream
+	(*PutFleetResult)(nil),                        // 73: dockwell.agent.v1.PutFleetResult
+	(*FleetStatusCall)(nil),                       // 74: dockwell.agent.v1.FleetStatusCall
+	(*FleetStatusResult)(nil),                     // 75: dockwell.agent.v1.FleetStatusResult
+	(*FleetUpstreamStatus)(nil),                   // 76: dockwell.agent.v1.FleetUpstreamStatus
+	(*PutCertificatesResult)(nil),                 // 77: dockwell.agent.v1.PutCertificatesResult
+	(*CheckDatabaseSignInCall)(nil),               // 78: dockwell.agent.v1.CheckDatabaseSignInCall
+	(*CheckDatabaseSignInResult)(nil),             // 79: dockwell.agent.v1.CheckDatabaseSignInResult
+	(*CheckRegistryLoginCall)(nil),                // 80: dockwell.agent.v1.CheckRegistryLoginCall
+	(*CheckRegistryLoginResult)(nil),              // 81: dockwell.agent.v1.CheckRegistryLoginResult
+	(*SystemServicesCall)(nil),                    // 82: dockwell.agent.v1.SystemServicesCall
+	(*SystemServicesResult)(nil),                  // 83: dockwell.agent.v1.SystemServicesResult
+	(*SystemLogCall)(nil),                         // 84: dockwell.agent.v1.SystemLogCall
+	(*SystemLogResult)(nil),                       // 85: dockwell.agent.v1.SystemLogResult
+	(*EndProcessCall)(nil),                        // 86: dockwell.agent.v1.EndProcessCall
+	(*EndProcessResult)(nil),                      // 87: dockwell.agent.v1.EndProcessResult
+	(*DiskUseCall)(nil),                           // 88: dockwell.agent.v1.DiskUseCall
+	(*TaskRunsCall)(nil),                          // 89: dockwell.agent.v1.TaskRunsCall
+	(*TaskRunsResult)(nil),                        // 90: dockwell.agent.v1.TaskRunsResult
+	(*AgentTaskRun)(nil),                          // 91: dockwell.agent.v1.AgentTaskRun
+	(*RunTaskCall)(nil),                           // 92: dockwell.agent.v1.RunTaskCall
+	(*RunTaskResult)(nil),                         // 93: dockwell.agent.v1.RunTaskResult
+	(*OpenTerminalCall)(nil),                      // 94: dockwell.agent.v1.OpenTerminalCall
+	(*OpenTerminalResult)(nil),                    // 95: dockwell.agent.v1.OpenTerminalResult
+	(*AttachTerminalCall)(nil),                    // 96: dockwell.agent.v1.AttachTerminalCall
+	(*AttachTerminalResult)(nil),                  // 97: dockwell.agent.v1.AttachTerminalResult
+	(*SetTerminalWriterCall)(nil),                 // 98: dockwell.agent.v1.SetTerminalWriterCall
+	(*SetTerminalWriterResult)(nil),               // 99: dockwell.agent.v1.SetTerminalWriterResult
+	(*CloseTerminalCall)(nil),                     // 100: dockwell.agent.v1.CloseTerminalCall
+	(*CloseTerminalResult)(nil),                   // 101: dockwell.agent.v1.CloseTerminalResult
+	(*ForwardCall)(nil),                           // 102: dockwell.agent.v1.ForwardCall
+	(*ForwardResult)(nil),                         // 103: dockwell.agent.v1.ForwardResult
+	(*ForwardRequest)(nil),                        // 104: dockwell.agent.v1.ForwardRequest
+	(*ForwardResponse)(nil),                       // 105: dockwell.agent.v1.ForwardResponse
+	(*TerminalRequest)(nil),                       // 106: dockwell.agent.v1.TerminalRequest
+	(*TerminalResponse)(nil),                      // 107: dockwell.agent.v1.TerminalResponse
+	(*RememberCall)(nil),                          // 108: dockwell.agent.v1.RememberCall
+	(*RememberResult)(nil),                        // 109: dockwell.agent.v1.RememberResult
+	(*AdoptionCall)(nil),                          // 110: dockwell.agent.v1.AdoptionCall
+	(*BackupPreviewCall)(nil),                     // 111: dockwell.agent.v1.BackupPreviewCall
+	(*BackupCall)(nil),                            // 112: dockwell.agent.v1.BackupCall
+	(*ListUpdatesCall)(nil),                       // 113: dockwell.agent.v1.ListUpdatesCall
+	(*ListUpdatesResult)(nil),                     // 114: dockwell.agent.v1.ListUpdatesResult
+	(*PortsCall)(nil),                             // 115: dockwell.agent.v1.PortsCall
+	(*PortsResult)(nil),                           // 116: dockwell.agent.v1.PortsResult
+	(*ImageCall)(nil),                             // 117: dockwell.agent.v1.ImageCall
+	(*ImageDigestsCall)(nil),                      // 118: dockwell.agent.v1.ImageDigestsCall
+	(*ImageDigests)(nil),                          // 119: dockwell.agent.v1.ImageDigests
+	(*ImageDigest)(nil),                           // 120: dockwell.agent.v1.ImageDigest
+	(*ImageResult)(nil),                           // 121: dockwell.agent.v1.ImageResult
+	(*ImageUpdatesCall)(nil),                      // 122: dockwell.agent.v1.ImageUpdatesCall
+	(*ImageUpdatesResult)(nil),                    // 123: dockwell.agent.v1.ImageUpdatesResult
+	(*NewerTag)(nil),                              // 124: dockwell.agent.v1.NewerTag
+	(*ReadOnePanelCall)(nil),                      // 125: dockwell.agent.v1.ReadOnePanelCall
+	(*ReadOnePanelResult)(nil),                    // 126: dockwell.agent.v1.ReadOnePanelResult
+	(*ReadPanelCall)(nil),                         // 127: dockwell.agent.v1.ReadPanelCall
+	(*ReadPanelResult)(nil),                       // 128: dockwell.agent.v1.ReadPanelResult
+	(*DrillBackupCall)(nil),                       // 129: dockwell.agent.v1.DrillBackupCall
+	(*TestSftpDestinationCall)(nil),               // 130: dockwell.agent.v1.TestSftpDestinationCall
+	(*SendBackupCall)(nil),                        // 131: dockwell.agent.v1.SendBackupCall
+	(*FetchBackupCall)(nil),                       // 132: dockwell.agent.v1.FetchBackupCall
+	(*DeleteBackupCall)(nil),                      // 133: dockwell.agent.v1.DeleteBackupCall
+	(*RestoreSource)(nil),                         // 134: dockwell.agent.v1.RestoreSource
+	(*DatabaseCall)(nil),                          // 135: dockwell.agent.v1.DatabaseCall
+	(*DatabaseAsked)(nil),                         // 136: dockwell.agent.v1.DatabaseAsked
+	(*ContainersCall)(nil),                        // 137: dockwell.agent.v1.ContainersCall
+	(*ListFilesCall)(nil),                         // 138: dockwell.agent.v1.ListFilesCall
+	(*ReadFileCall)(nil),                          // 139: dockwell.agent.v1.ReadFileCall
+	(*SaveFileCall)(nil),                          // 140: dockwell.agent.v1.SaveFileCall
+	(*FileRefusal)(nil),                           // 141: dockwell.agent.v1.FileRefusal
+	(*MakeFileCall)(nil),                          // 142: dockwell.agent.v1.MakeFileCall
+	(*MakeFileResult)(nil),                        // 143: dockwell.agent.v1.MakeFileResult
+	(*MoveFileCall)(nil),                          // 144: dockwell.agent.v1.MoveFileCall
+	(*MoveFileResult)(nil),                        // 145: dockwell.agent.v1.MoveFileResult
+	(*DeleteFileCall)(nil),                        // 146: dockwell.agent.v1.DeleteFileCall
+	(*DeleteFileResult)(nil),                      // 147: dockwell.agent.v1.DeleteFileResult
+	(*ListDeletedCall)(nil),                       // 148: dockwell.agent.v1.ListDeletedCall
+	(*ListDeletedResult)(nil),                     // 149: dockwell.agent.v1.ListDeletedResult
+	(*RestoreFileCall)(nil),                       // 150: dockwell.agent.v1.RestoreFileCall
+	(*RestoreFileResult)(nil),                     // 151: dockwell.agent.v1.RestoreFileResult
+	(*PurgeDeletedCall)(nil),                      // 152: dockwell.agent.v1.PurgeDeletedCall
+	(*PurgeDeletedResult)(nil),                    // 153: dockwell.agent.v1.PurgeDeletedResult
+	(*BeginUploadCall)(nil),                       // 154: dockwell.agent.v1.BeginUploadCall
+	(*UploadResult)(nil),                          // 155: dockwell.agent.v1.UploadResult
+	(*WriteUploadCall)(nil),                       // 156: dockwell.agent.v1.WriteUploadCall
+	(*FinishUploadCall)(nil),                      // 157: dockwell.agent.v1.FinishUploadCall
+	(*FinishUploadResult)(nil),                    // 158: dockwell.agent.v1.FinishUploadResult
+	(*DownloadFileCall)(nil),                      // 159: dockwell.agent.v1.DownloadFileCall
+	(*CompressFilesCall)(nil),                     // 160: dockwell.agent.v1.CompressFilesCall
+	(*CompressFilesResult)(nil),                   // 161: dockwell.agent.v1.CompressFilesResult
+	(*ExtractArchiveCall)(nil),                    // 162: dockwell.agent.v1.ExtractArchiveCall
+	(*ExtractArchiveResult)(nil),                  // 163: dockwell.agent.v1.ExtractArchiveResult
+	(*GetArchiveJobCall)(nil),                     // 164: dockwell.agent.v1.GetArchiveJobCall
+	(*GetArchiveJobResult)(nil),                   // 165: dockwell.agent.v1.GetArchiveJobResult
+	(*ListArchiveJobsCall)(nil),                   // 166: dockwell.agent.v1.ListArchiveJobsCall
+	(*ListArchiveJobsResult)(nil),                 // 167: dockwell.agent.v1.ListArchiveJobsResult
+	(*DownloadFileResult)(nil),                    // 168: dockwell.agent.v1.DownloadFileResult
+	(*ReceiveFileRequest)(nil),                    // 169: dockwell.agent.v1.ReceiveFileRequest
+	(*ReceiveFileResponse)(nil),                   // 170: dockwell.agent.v1.ReceiveFileResponse
+	(*SendFileRequest)(nil),                       // 171: dockwell.agent.v1.SendFileRequest
+	(*SendFileResponse)(nil),                      // 172: dockwell.agent.v1.SendFileResponse
+	(*ListFilesResult)(nil),                       // 173: dockwell.agent.v1.ListFilesResult
+	(*ReadFileResult)(nil),                        // 174: dockwell.agent.v1.ReadFileResult
+	(*SaveFileResult)(nil),                        // 175: dockwell.agent.v1.SaveFileResult
+	(*LogSourcesCall)(nil),                        // 176: dockwell.agent.v1.LogSourcesCall
+	(*ForgottenCall)(nil),                         // 177: dockwell.agent.v1.ForgottenCall
+	(*ForgottenService)(nil),                      // 178: dockwell.agent.v1.ForgottenService
+	(*ForgottenResult)(nil),                       // 179: dockwell.agent.v1.ForgottenResult
+	(*LogsCall)(nil),                              // 180: dockwell.agent.v1.LogsCall
+	(*SystemLogFollow)(nil),                       // 181: dockwell.agent.v1.SystemLogFollow
+	(*LogCursor)(nil),                             // 182: dockwell.agent.v1.LogCursor
+	(*LogScan)(nil),                               // 183: dockwell.agent.v1.LogScan
+	(*SendLogsRequest)(nil),                       // 184: dockwell.agent.v1.SendLogsRequest
+	(*SendLogsResponse)(nil),                      // 185: dockwell.agent.v1.SendLogsResponse
+	(*PlanCall)(nil),                              // 186: dockwell.agent.v1.PlanCall
+	(*ApplyCall)(nil),                             // 187: dockwell.agent.v1.ApplyCall
+	(*Deploy)(nil),                                // 188: dockwell.agent.v1.Deploy
+	(*Values)(nil),                                // 189: dockwell.agent.v1.Values
+	(*ObserveCall)(nil),                           // 190: dockwell.agent.v1.ObserveCall
+	(*UpgradeAgent)(nil),                          // 191: dockwell.agent.v1.UpgradeAgent
+	(*DesiredResource)(nil),                       // 192: dockwell.agent.v1.DesiredResource
+	(*PanelAction)(nil),                           // 193: dockwell.agent.v1.PanelAction
+	(*DatabaseDump)(nil),                          // 194: dockwell.agent.v1.DatabaseDump
+	(*UnitAction)(nil),                            // 195: dockwell.agent.v1.UnitAction
+	(*MoveDatabase)(nil),                          // 196: dockwell.agent.v1.MoveDatabase
+	(*InstallUpdates)(nil),                        // 197: dockwell.agent.v1.InstallUpdates
+	(*CancelBuildCall)(nil),                       // 198: dockwell.agent.v1.CancelBuildCall
+	(*DetectBuildCall)(nil),                       // 199: dockwell.agent.v1.DetectBuildCall
+	(*DetectBuildResult)(nil),                     // 200: dockwell.agent.v1.DetectBuildResult
+	(*CancelBuildResult)(nil),                     // 201: dockwell.agent.v1.CancelBuildResult
+	(*CancelCall)(nil),                            // 202: dockwell.agent.v1.CancelCall
+	(*CallResult)(nil),                            // 203: dockwell.agent.v1.CallResult
+	(*ProbeResult)(nil),                           // 204: dockwell.agent.v1.ProbeResult
+	(*AdoptionResult)(nil),                        // 205: dockwell.agent.v1.AdoptionResult
+	(*LinkAlias)(nil),                             // 206: dockwell.agent.v1.LinkAlias
+	(*BackupPreviewResult)(nil),                   // 207: dockwell.agent.v1.BackupPreviewResult
+	(*BackupResult)(nil),                          // 208: dockwell.agent.v1.BackupResult
+	(*DrillBackupResult)(nil),                     // 209: dockwell.agent.v1.DrillBackupResult
+	(*SendBackupResult)(nil),                      // 210: dockwell.agent.v1.SendBackupResult
+	(*DeleteBackupResult)(nil),                    // 211: dockwell.agent.v1.DeleteBackupResult
+	(*DatabaseResult)(nil),                        // 212: dockwell.agent.v1.DatabaseResult
+	(*ContainersResult)(nil),                      // 213: dockwell.agent.v1.ContainersResult
+	(*LogSourcesResult)(nil),                      // 214: dockwell.agent.v1.LogSourcesResult
+	(*LogsResult)(nil),                            // 215: dockwell.agent.v1.LogsResult
+	(*CallError)(nil),                             // 216: dockwell.agent.v1.CallError
+	(*PlanResult)(nil),                            // 217: dockwell.agent.v1.PlanResult
+	(*PathVia)(nil),                               // 218: dockwell.agent.v1.PathVia
+	(*UnmanagedMounts)(nil),                       // 219: dockwell.agent.v1.UnmanagedMounts
+	(*ApplyResult)(nil),                           // 220: dockwell.agent.v1.ApplyResult
+	(*ObserveResult)(nil),                         // 221: dockwell.agent.v1.ObserveResult
+	(*ObservedResource)(nil),                      // 222: dockwell.agent.v1.ObservedResource
+	(*DockerCapabilities)(nil),                    // 223: dockwell.agent.v1.DockerCapabilities
+	(*DockerInventoryListCall)(nil),               // 224: dockwell.agent.v1.DockerInventoryListCall
+	(*DockerInventoryListResult)(nil),             // 225: dockwell.agent.v1.DockerInventoryListResult
+	(*DockerInventoryDetailCall)(nil),             // 226: dockwell.agent.v1.DockerInventoryDetailCall
+	(*DockerInventoryDetailResult)(nil),           // 227: dockwell.agent.v1.DockerInventoryDetailResult
+	(*DockerInventoryWatchCall)(nil),              // 228: dockwell.agent.v1.DockerInventoryWatchCall
+	(*DockerInventoryWatchResult)(nil),            // 229: dockwell.agent.v1.DockerInventoryWatchResult
+	(*DockerInventoryChanged)(nil),                // 230: dockwell.agent.v1.DockerInventoryChanged
+	(*DockerMaintenancePreviewCall)(nil),          // 231: dockwell.agent.v1.DockerMaintenancePreviewCall
+	(*DockerMaintenancePreviewResult)(nil),        // 232: dockwell.agent.v1.DockerMaintenancePreviewResult
+	(*DockerCleanupProtection)(nil),               // 233: dockwell.agent.v1.DockerCleanupProtection
+	(*CheckDockerNetworkCall)(nil),                // 234: dockwell.agent.v1.CheckDockerNetworkCall
+	(*CheckDockerNetworkResult)(nil),              // 235: dockwell.agent.v1.CheckDockerNetworkResult
+	(*DockerArtifactControlCall)(nil),             // 236: dockwell.agent.v1.DockerArtifactControlCall
+	(*DockwellDockerArtifactEmpty)(nil),           // 237: dockwell.agent.v1.DockwellDockerArtifactEmpty
+	(*BeginDockerArtifactCall)(nil),               // 238: dockwell.agent.v1.BeginDockerArtifactCall
+	(*DockerArtifactFolder)(nil),                  // 239: dockwell.agent.v1.DockerArtifactFolder
+	(*DockerArtifactStream)(nil),                  // 240: dockwell.agent.v1.DockerArtifactStream
+	(*DockerArtifactControlResult)(nil),           // 241: dockwell.agent.v1.DockerArtifactControlResult
+	(*DockerArtifactPin)(nil),                     // 242: dockwell.agent.v1.DockerArtifactPin
+	(*CheckDockerArtifactPinsRequest)(nil),        // 243: dockwell.agent.v1.CheckDockerArtifactPinsRequest
+	(*CheckDockerArtifactPinsResponse)(nil),       // 244: dockwell.agent.v1.CheckDockerArtifactPinsResponse
+	(*DockerSettingsCall)(nil),                    // 245: dockwell.agent.v1.DockerSettingsCall
+	(*DockerSettingsResult)(nil),                  // 246: dockwell.agent.v1.DockerSettingsResult
+	(*ListSocketsCall)(nil),                       // 247: dockwell.agent.v1.ListSocketsCall
+	(*ListSocketsResult)(nil),                     // 248: dockwell.agent.v1.ListSocketsResult
+	(*ProcessDetailCall)(nil),                     // 249: dockwell.agent.v1.ProcessDetailCall
+	(*ProcessDetailResult)(nil),                   // 250: dockwell.agent.v1.ProcessDetailResult
+	(*TerminalCwdCall)(nil),                       // 251: dockwell.agent.v1.TerminalCwdCall
+	(*TerminalCwdResult)(nil),                     // 252: dockwell.agent.v1.TerminalCwdResult
+	(*DockerLifecyclePreviewCall)(nil),            // 253: dockwell.agent.v1.DockerLifecyclePreviewCall
+	(*DockerLifecyclePreviewResult)(nil),          // 254: dockwell.agent.v1.DockerLifecyclePreviewResult
+	(*DatabaseImportControlCall)(nil),             // 255: dockwell.agent.v1.DatabaseImportControlCall
+	(*DatabaseImportBegin)(nil),                   // 256: dockwell.agent.v1.DatabaseImportBegin
+	(*DatabaseImportReceive)(nil),                 // 257: dockwell.agent.v1.DatabaseImportReceive
+	(*DatabaseImportInspect)(nil),                 // 258: dockwell.agent.v1.DatabaseImportInspect
+	(*DatabaseImportCancel)(nil),                  // 259: dockwell.agent.v1.DatabaseImportCancel
+	(*DatabaseImportControlResult)(nil),           // 260: dockwell.agent.v1.DatabaseImportControlResult
+	(*ListFileAccountsCall)(nil),                  // 261: dockwell.agent.v1.ListFileAccountsCall
+	(*ListFileAccountsResult)(nil),                // 262: dockwell.agent.v1.ListFileAccountsResult
+	(*ChangeFileAccessCall)(nil),                  // 263: dockwell.agent.v1.ChangeFileAccessCall
+	(*ChangeFileAccessResult)(nil),                // 264: dockwell.agent.v1.ChangeFileAccessResult
+	(*CalculateFolderSizeCall)(nil),               // 265: dockwell.agent.v1.CalculateFolderSizeCall
+	(*CalculateFolderSizeResult)(nil),             // 266: dockwell.agent.v1.CalculateFolderSizeResult
+	(*SearchFilesCall)(nil),                       // 267: dockwell.agent.v1.SearchFilesCall
+	(*SearchFilesResult)(nil),                     // 268: dockwell.agent.v1.SearchFilesResult
+	(*DownloadFileFromURLCall)(nil),               // 269: dockwell.agent.v1.DownloadFileFromURLCall
+	(*DownloadFileFromURLResult)(nil),             // 270: dockwell.agent.v1.DownloadFileFromURLResult
+	(*CancelFileDownloadCall)(nil),                // 271: dockwell.agent.v1.CancelFileDownloadCall
+	(*CancelFileDownloadResult)(nil),              // 272: dockwell.agent.v1.CancelFileDownloadResult
+	(*ValidateCaddyfileCall)(nil),                 // 273: dockwell.agent.v1.ValidateCaddyfileCall
+	(*ValidateCaddyfileResult)(nil),               // 274: dockwell.agent.v1.ValidateCaddyfileResult
+	(*RenewCertificateCall)(nil),                  // 275: dockwell.agent.v1.RenewCertificateCall
+	(*RenewCertificateResult)(nil),                // 276: dockwell.agent.v1.RenewCertificateResult
+	(*ReadCertificateCall)(nil),                   // 277: dockwell.agent.v1.ReadCertificateCall
+	(*ReadCertificateResult)(nil),                 // 278: dockwell.agent.v1.ReadCertificateResult
+	(*HostToolboxReadCall)(nil),                   // 279: dockwell.agent.v1.HostToolboxReadCall
+	(*KeepControlBackupCall)(nil),                 // 280: dockwell.agent.v1.KeepControlBackupCall
+	(*KeepControlBackupResult)(nil),               // 281: dockwell.agent.v1.KeepControlBackupResult
+	(*MeshDesired)(nil),                           // 282: dockwell.agent.v1.MeshDesired
+	(*MeshDNSRecord)(nil),                         // 283: dockwell.agent.v1.MeshDNSRecord
+	(*MeshTransit)(nil),                           // 284: dockwell.agent.v1.MeshTransit
+	(*MeshIngress)(nil),                           // 285: dockwell.agent.v1.MeshIngress
+	(*MeshPeer)(nil),                              // 286: dockwell.agent.v1.MeshPeer
+	(*MeshNetwork)(nil),                           // 287: dockwell.agent.v1.MeshNetwork
+	(*MeshReport)(nil),                            // 288: dockwell.agent.v1.MeshReport
+	(*MeshDNSObservation)(nil),                    // 289: dockwell.agent.v1.MeshDNSObservation
+	(*MeshHandshake)(nil),                         // 290: dockwell.agent.v1.MeshHandshake
+	(*MeshLink)(nil),                              // 291: dockwell.agent.v1.MeshLink
+	(*PostgresReplicaCall)(nil),                   // 292: dockwell.agent.v1.PostgresReplicaCall
+	(*PostgresReplicaResult)(nil),                 // 293: dockwell.agent.v1.PostgresReplicaResult
+	(*FleetImagePrepare)(nil),                     // 294: dockwell.agent.v1.FleetImagePrepare
+	(*FleetImageCall)(nil),                        // 295: dockwell.agent.v1.FleetImageCall
+	(*FleetImageResult)(nil),                      // 296: dockwell.agent.v1.FleetImageResult
+	(*ConfigureCloudEntryCall)(nil),               // 297: dockwell.agent.v1.ConfigureCloudEntryCall
+	(*ConfigureCloudEntryResult)(nil),             // 298: dockwell.agent.v1.ConfigureCloudEntryResult
+	(*FleetVolumeCall)(nil),                       // 299: dockwell.agent.v1.FleetVolumeCall
+	(*FleetVolumeResult)(nil),                     // 300: dockwell.agent.v1.FleetVolumeResult
+	nil,                                           // 301: dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
+	nil,                                           // 302: dockwell.agent.v1.Values.ValuesEntry
+	nil,                                           // 303: dockwell.agent.v1.FleetImagePrepare.PeersEntry
+	(*v1.ServerStats)(nil),                        // 304: dockwell.v1.ServerStats
+	(*v1.ArchiveJob)(nil),                         // 305: dockwell.v1.ArchiveJob
+	(*v1.ResourceRef)(nil),                        // 306: dockwell.v1.ResourceRef
+	(v1.BuildState)(0),                            // 307: dockwell.v1.BuildState
+	(*v1.BuildLine)(nil),                          // 308: dockwell.v1.BuildLine
+	(*timestamppb.Timestamp)(nil),                 // 309: google.protobuf.Timestamp
+	(*v1.BuildDetection)(nil),                     // 310: dockwell.v1.BuildDetection
+	(*v1.TerminalEnd)(nil),                        // 311: dockwell.v1.TerminalEnd
+	(v1.CloudProvider)(0),                         // 312: dockwell.v1.CloudProvider
+	(*v1.InstanceHealth)(nil),                     // 313: dockwell.v1.InstanceHealth
+	(*v1.DomainStatus)(nil),                       // 314: dockwell.v1.DomainStatus
+	(*v1.IngressStatus)(nil),                      // 315: dockwell.v1.IngressStatus
+	(v1.StepPhase)(0),                             // 316: dockwell.v1.StepPhase
+	(*v1.DockerReceipt)(nil),                      // 317: dockwell.v1.DockerReceipt
+	(*v1.DockerImageReceipt)(nil),                 // 318: dockwell.v1.DockerImageReceipt
+	(v1.PlanAction)(0),                            // 319: dockwell.v1.PlanAction
+	(*durationpb.Duration)(nil),                   // 320: google.protobuf.Duration
+	(*v1.BuildInfo)(nil),                          // 321: dockwell.v1.BuildInfo
+	(*v1.ServerInventory)(nil),                    // 322: dockwell.v1.ServerInventory
+	(*v1.ListServerSshKeysRequest)(nil),           // 323: dockwell.v1.ListServerSshKeysRequest
+	(*v1.EditServerSshKeyRequest)(nil),            // 324: dockwell.v1.EditServerSshKeyRequest
+	(*v1.ListServerSshSessionsRequest)(nil),       // 325: dockwell.v1.ListServerSshSessionsRequest
+	(*v1.DisconnectServerSshSessionRequest)(nil),  // 326: dockwell.v1.DisconnectServerSshSessionRequest
+	(*v1.ListServerSshLoginsRequest)(nil),         // 327: dockwell.v1.ListServerSshLoginsRequest
+	(*v1.BanServerSshAddressRequest)(nil),         // 328: dockwell.v1.BanServerSshAddressRequest
+	(*v1.SetFail2BanAddressBanRequest)(nil),       // 329: dockwell.v1.SetFail2banAddressBanRequest
+	(*v1.CloudflaredTunnel)(nil),                  // 330: dockwell.v1.CloudflaredTunnel
+	(*v1alpha1.OwnerRun)(nil),                     // 331: dockwell.resource.v1alpha1.OwnerRun
+	(*v1.ServicePortCheck)(nil),                   // 332: dockwell.v1.ServicePortCheck
+	(*v1.ProcessList)(nil),                        // 333: dockwell.v1.ProcessList
+	(v1.RegistryLoginState)(0),                    // 334: dockwell.v1.RegistryLoginState
+	(*v1.SystemServiceList)(nil),                  // 335: dockwell.v1.SystemServiceList
+	(v1.LogLevel)(0),                              // 336: dockwell.v1.LogLevel
+	(*v1.SystemLogLine)(nil),                      // 337: dockwell.v1.SystemLogLine
+	(v1.SystemLogSource)(0),                       // 338: dockwell.v1.SystemLogSource
+	(*v1.Process)(nil),                            // 339: dockwell.v1.Process
+	(*v1.TaskRun)(nil),                            // 340: dockwell.v1.TaskRun
+	(v1.TerminalEndReason)(0),                     // 341: dockwell.v1.TerminalEndReason
+	(*v1.ServerUpdates)(nil),                      // 342: dockwell.v1.ServerUpdates
+	(*v1.ServerPortAsk)(nil),                      // 343: dockwell.v1.ServerPortAsk
+	(*v1.ServerPortHeld)(nil),                     // 344: dockwell.v1.ServerPortHeld
+	(*v1.SearchImagesRequest)(nil),                // 345: dockwell.v1.SearchImagesRequest
+	(*v1.ListImageTagsRequest)(nil),               // 346: dockwell.v1.ListImageTagsRequest
+	(*v1.GetImageRequest)(nil),                    // 347: dockwell.v1.GetImageRequest
+	(*v1.ListRegistryRepositoriesRequest)(nil),    // 348: dockwell.v1.ListRegistryRepositoriesRequest
+	(v1.ImageAnswer)(0),                           // 349: dockwell.v1.ImageAnswer
+	(*v1.SearchImagesResponse)(nil),               // 350: dockwell.v1.SearchImagesResponse
+	(*v1.ListImageTagsResponse)(nil),              // 351: dockwell.v1.ListImageTagsResponse
+	(*v1.GetImageResponse)(nil),                   // 352: dockwell.v1.GetImageResponse
+	(*v1.ListRegistryRepositoriesResponse)(nil),   // 353: dockwell.v1.ListRegistryRepositoriesResponse
+	(v1.UpdateKind)(0),                            // 354: dockwell.v1.UpdateKind
+	(*v1.OnePanel)(nil),                           // 355: dockwell.v1.OnePanel
+	(v1.PanelKind)(0),                             // 356: dockwell.v1.PanelKind
+	(*v1.Panel)(nil),                              // 357: dockwell.v1.Panel
+	(v1.DatabaseEngine)(0),                        // 358: dockwell.v1.DatabaseEngine
+	(v1.FileType)(0),                              // 359: dockwell.v1.FileType
+	(*v1.MakeFileResponse)(nil),                   // 360: dockwell.v1.MakeFileResponse
+	(*v1.MoveFileResponse)(nil),                   // 361: dockwell.v1.MoveFileResponse
+	(*v1.DeleteFileResponse)(nil),                 // 362: dockwell.v1.DeleteFileResponse
+	(*v1.ListDeletedFilesResponse)(nil),           // 363: dockwell.v1.ListDeletedFilesResponse
+	(*v1.RestoreFileResponse)(nil),                // 364: dockwell.v1.RestoreFileResponse
+	(*v1.DeletedFile)(nil),                        // 365: dockwell.v1.DeletedFile
+	(v1.Unpack)(0),                                // 366: dockwell.v1.Unpack
+	(*v1.Upload)(nil),                             // 367: dockwell.v1.Upload
+	(*v1.FinishUploadResponse)(nil),               // 368: dockwell.v1.FinishUploadResponse
+	(*v1.ListFilesResponse)(nil),                  // 369: dockwell.v1.ListFilesResponse
+	(*v1.ReadFileResponse)(nil),                   // 370: dockwell.v1.ReadFileResponse
+	(*v1.SaveFileResponse)(nil),                   // 371: dockwell.v1.SaveFileResponse
+	(*v1.LogSource)(nil),                          // 372: dockwell.v1.LogSource
+	(*v1.LogChunk)(nil),                           // 373: dockwell.v1.LogChunk
+	(*v1.PlanStep)(nil),                           // 374: dockwell.v1.PlanStep
+	(*v1.HostToolboxPlan)(nil),                    // 375: dockwell.v1.HostToolboxPlan
+	(*v1.DockerMaintenance)(nil),                  // 376: dockwell.v1.DockerMaintenance
+	(*v1.HostPanelPart)(nil),                      // 377: dockwell.v1.HostPanelPart
+	(v1.SystemServiceAction)(0),                   // 378: dockwell.v1.SystemServiceAction
+	(*v1.PackageUpdate)(nil),                      // 379: dockwell.v1.PackageUpdate
+	(*v1alpha1.ImageBuild)(nil),                   // 380: dockwell.resource.v1alpha1.ImageBuild
+	(*v1.ServerFirewall)(nil),                     // 381: dockwell.v1.ServerFirewall
+	(*v1.ServerSsh)(nil),                          // 382: dockwell.v1.ServerSsh
+	(*v1.ServerFail2Ban)(nil),                     // 383: dockwell.v1.ServerFail2ban
+	(*v1.ServerDiskUse)(nil),                      // 384: dockwell.v1.ServerDiskUse
+	(*v1.TestBackupDestinationResponse)(nil),      // 385: dockwell.v1.TestBackupDestinationResponse
+	(*v1.ListServerSshKeysResponse)(nil),          // 386: dockwell.v1.ListServerSshKeysResponse
+	(*v1.EditServerSshKeyResponse)(nil),           // 387: dockwell.v1.EditServerSshKeyResponse
+	(*v1.HostToolboxStatus)(nil),                  // 388: dockwell.v1.HostToolboxStatus
+	(*v1.ListServerSshSessionsResponse)(nil),      // 389: dockwell.v1.ListServerSshSessionsResponse
+	(*v1.DisconnectServerSshSessionResponse)(nil), // 390: dockwell.v1.DisconnectServerSshSessionResponse
+	(*v1.ListServerSshLoginsResponse)(nil),        // 391: dockwell.v1.ListServerSshLoginsResponse
+	(*v1.BanServerSshAddressResponse)(nil),        // 392: dockwell.v1.BanServerSshAddressResponse
+	(*v1.SetFail2BanAddressBanResponse)(nil),      // 393: dockwell.v1.SetFail2banAddressBanResponse
+	(v1.BackupMethod)(0),                          // 394: dockwell.v1.BackupMethod
+	(v1.DrillResult)(0),                           // 395: dockwell.v1.DrillResult
+	(*v1.DatabaseReading)(nil),                    // 396: dockwell.v1.DatabaseReading
+	(*v1.ServerContainer)(nil),                    // 397: dockwell.v1.ServerContainer
+	(*v1.DockerObjectFilter)(nil),                 // 398: dockwell.v1.DockerObjectFilter
+	(v1.DockerObjectKind)(0),                      // 399: dockwell.v1.DockerObjectKind
+	(*v1.DockerObject)(nil),                       // 400: dockwell.v1.DockerObject
+	(*v1.DockerServerSummary)(nil),                // 401: dockwell.v1.DockerServerSummary
+	(*v1.DockerObjectKey)(nil),                    // 402: dockwell.v1.DockerObjectKey
+	(*v1.DockerSample)(nil),                       // 403: dockwell.v1.DockerSample
+	(*v1.DockerHealthUpdate)(nil),                 // 404: dockwell.v1.DockerHealthUpdate
+	(*v1.DockerCleanupFilters)(nil),               // 405: dockwell.v1.DockerCleanupFilters
+	(*v1.DockerCleanupTarget)(nil),                // 406: dockwell.v1.DockerCleanupTarget
+	(*v1.DockerCleanupPause)(nil),                 // 407: dockwell.v1.DockerCleanupPause
+	(*v1alpha1.Network)(nil),                      // 408: dockwell.resource.v1alpha1.Network
+	(*v1.DockerNetworkFinding)(nil),               // 409: dockwell.v1.DockerNetworkFinding
+	(*v1.DockerImageExport)(nil),                  // 410: dockwell.v1.DockerImageExport
+	(v1.DockerArtifactKind)(0),                    // 411: dockwell.v1.DockerArtifactKind
+	(*v1.DockerArtifactInfo)(nil),                 // 412: dockwell.v1.DockerArtifactInfo
+	(*v1.DockerRegistryDescriptor)(nil),           // 413: dockwell.v1.DockerRegistryDescriptor
+	(v1.DockerImageReason)(0),                     // 414: dockwell.v1.DockerImageReason
+	(*v1.DockerArtifactSpace)(nil),                // 415: dockwell.v1.DockerArtifactSpace
+	(*v1alpha1.DockerDaemon)(nil),                 // 416: dockwell.resource.v1alpha1.DockerDaemon
+	(*v1.DockerSettings)(nil),                     // 417: dockwell.v1.DockerSettings
+	(*v1.CheckDockerSettingsResponse)(nil),        // 418: dockwell.v1.CheckDockerSettingsResponse
+	(*v1.SocketConnection)(nil),                   // 419: dockwell.v1.SocketConnection
+	(*v1.ProcessDetail)(nil),                      // 420: dockwell.v1.ProcessDetail
+	(v1.DockerContainerAction)(0),                 // 421: dockwell.v1.DockerContainerAction
+	(*v1.DockerContainerTarget)(nil),              // 422: dockwell.v1.DockerContainerTarget
+	(*v1.ListFileAccountsResponse)(nil),           // 423: dockwell.v1.ListFileAccountsResponse
+	(*v1.FileAccessChange)(nil),                   // 424: dockwell.v1.FileAccessChange
+	(*v1.ChangeFileAccessResponse)(nil),           // 425: dockwell.v1.ChangeFileAccessResponse
+	(*v1.CalculateFolderSizeResponse)(nil),        // 426: dockwell.v1.CalculateFolderSizeResponse
+	(*v1.SearchFilesResponse)(nil),                // 427: dockwell.v1.SearchFilesResponse
+	(*v1alpha1.PostgresReplica)(nil),              // 428: dockwell.resource.v1alpha1.PostgresReplica
 }
 var file_dockwell_agent_v1_agent_proto_depIdxs = []int32{
 	25,  // 0: dockwell.agent.v1.ConnectRequest.hello:type_name -> dockwell.agent.v1.Hello
-	294, // 1: dockwell.agent.v1.ConnectRequest.stats:type_name -> dockwell.v1.ServerStats
-	193, // 2: dockwell.agent.v1.ConnectRequest.result:type_name -> dockwell.agent.v1.CallResult
+	304, // 1: dockwell.agent.v1.ConnectRequest.stats:type_name -> dockwell.v1.ServerStats
+	203, // 2: dockwell.agent.v1.ConnectRequest.result:type_name -> dockwell.agent.v1.CallResult
 	24,  // 3: dockwell.agent.v1.ConnectRequest.draining:type_name -> dockwell.agent.v1.Draining
 	16,  // 4: dockwell.agent.v1.ConnectRequest.progress:type_name -> dockwell.agent.v1.CallProgress
 	19,  // 5: dockwell.agent.v1.ConnectRequest.kinds:type_name -> dockwell.agent.v1.Kinds
@@ -27627,534 +28507,548 @@ var file_dockwell_agent_v1_agent_proto_depIdxs = []int32{
 	10,  // 12: dockwell.agent.v1.ConnectRequest.terminal_ended:type_name -> dockwell.agent.v1.TerminalEnded
 	9,   // 13: dockwell.agent.v1.ConnectRequest.task_runs_ready:type_name -> dockwell.agent.v1.TaskRunsReady
 	21,  // 14: dockwell.agent.v1.ConnectRequest.reconciled:type_name -> dockwell.agent.v1.Reconciled
-	220, // 15: dockwell.agent.v1.ConnectRequest.docker_inventory_changed:type_name -> dockwell.agent.v1.DockerInventoryChanged
+	230, // 15: dockwell.agent.v1.ConnectRequest.docker_inventory_changed:type_name -> dockwell.agent.v1.DockerInventoryChanged
 	7,   // 16: dockwell.agent.v1.ConnectRequest.archive_job_ended:type_name -> dockwell.agent.v1.ArchiveJobEnded
-	278, // 17: dockwell.agent.v1.ConnectRequest.mesh_report:type_name -> dockwell.agent.v1.MeshReport
-	295, // 18: dockwell.agent.v1.ArchiveJobEnded.job:type_name -> dockwell.v1.ArchiveJob
-	296, // 19: dockwell.agent.v1.BuildUpdate.resource:type_name -> dockwell.v1.ResourceRef
-	297, // 20: dockwell.agent.v1.BuildUpdate.state:type_name -> dockwell.v1.BuildState
-	298, // 21: dockwell.agent.v1.BuildUpdate.lines:type_name -> dockwell.v1.BuildLine
-	299, // 22: dockwell.agent.v1.BuildUpdate.start_time:type_name -> google.protobuf.Timestamp
-	299, // 23: dockwell.agent.v1.BuildUpdate.end_time:type_name -> google.protobuf.Timestamp
-	300, // 24: dockwell.agent.v1.BuildUpdate.detection:type_name -> dockwell.v1.BuildDetection
-	301, // 25: dockwell.agent.v1.TerminalEnded.end:type_name -> dockwell.v1.TerminalEnd
-	299, // 26: dockwell.agent.v1.TerminalEnded.opened:type_name -> google.protobuf.Timestamp
-	302, // 27: dockwell.agent.v1.Network.provider:type_name -> dockwell.v1.CloudProvider
-	299, // 28: dockwell.agent.v1.Network.looked_up_time:type_name -> google.protobuf.Timestamp
-	302, // 29: dockwell.agent.v1.Network.machine_provider:type_name -> dockwell.v1.CloudProvider
-	303, // 30: dockwell.agent.v1.Health.instances:type_name -> dockwell.v1.InstanceHealth
-	299, // 31: dockwell.agent.v1.Health.scanned_at:type_name -> google.protobuf.Timestamp
-	299, // 32: dockwell.agent.v1.Health.reported_at:type_name -> google.protobuf.Timestamp
-	299, // 33: dockwell.agent.v1.Health.docker_unreadable_since:type_name -> google.protobuf.Timestamp
-	304, // 34: dockwell.agent.v1.Domains.domains:type_name -> dockwell.v1.DomainStatus
-	305, // 35: dockwell.agent.v1.Domains.ingress:type_name -> dockwell.v1.IngressStatus
+	288, // 17: dockwell.agent.v1.ConnectRequest.mesh_report:type_name -> dockwell.agent.v1.MeshReport
+	305, // 18: dockwell.agent.v1.ArchiveJobEnded.job:type_name -> dockwell.v1.ArchiveJob
+	306, // 19: dockwell.agent.v1.BuildUpdate.resource:type_name -> dockwell.v1.ResourceRef
+	307, // 20: dockwell.agent.v1.BuildUpdate.state:type_name -> dockwell.v1.BuildState
+	308, // 21: dockwell.agent.v1.BuildUpdate.lines:type_name -> dockwell.v1.BuildLine
+	309, // 22: dockwell.agent.v1.BuildUpdate.start_time:type_name -> google.protobuf.Timestamp
+	309, // 23: dockwell.agent.v1.BuildUpdate.end_time:type_name -> google.protobuf.Timestamp
+	310, // 24: dockwell.agent.v1.BuildUpdate.detection:type_name -> dockwell.v1.BuildDetection
+	311, // 25: dockwell.agent.v1.TerminalEnded.end:type_name -> dockwell.v1.TerminalEnd
+	309, // 26: dockwell.agent.v1.TerminalEnded.opened:type_name -> google.protobuf.Timestamp
+	312, // 27: dockwell.agent.v1.Network.provider:type_name -> dockwell.v1.CloudProvider
+	309, // 28: dockwell.agent.v1.Network.looked_up_time:type_name -> google.protobuf.Timestamp
+	312, // 29: dockwell.agent.v1.Network.machine_provider:type_name -> dockwell.v1.CloudProvider
+	313, // 30: dockwell.agent.v1.Health.instances:type_name -> dockwell.v1.InstanceHealth
+	309, // 31: dockwell.agent.v1.Health.scanned_at:type_name -> google.protobuf.Timestamp
+	309, // 32: dockwell.agent.v1.Health.reported_at:type_name -> google.protobuf.Timestamp
+	309, // 33: dockwell.agent.v1.Health.docker_unreadable_since:type_name -> google.protobuf.Timestamp
+	314, // 34: dockwell.agent.v1.Domains.domains:type_name -> dockwell.v1.DomainStatus
+	315, // 35: dockwell.agent.v1.Domains.ingress:type_name -> dockwell.v1.IngressStatus
 	17,  // 36: dockwell.agent.v1.CallProgress.outcome:type_name -> dockwell.agent.v1.StepOutcome
-	306, // 37: dockwell.agent.v1.CallProgress.phase:type_name -> dockwell.v1.StepPhase
-	307, // 38: dockwell.agent.v1.StepOutcome.docker_receipt:type_name -> dockwell.v1.DockerReceipt
-	308, // 39: dockwell.agent.v1.StepOutcome.docker_image_receipt:type_name -> dockwell.v1.DockerImageReceipt
-	309, // 40: dockwell.agent.v1.StepOutcome.did:type_name -> dockwell.v1.PlanAction
-	198, // 41: dockwell.agent.v1.StepOutcome.backup:type_name -> dockwell.agent.v1.BackupResult
+	316, // 37: dockwell.agent.v1.CallProgress.phase:type_name -> dockwell.v1.StepPhase
+	317, // 38: dockwell.agent.v1.StepOutcome.docker_receipt:type_name -> dockwell.v1.DockerReceipt
+	318, // 39: dockwell.agent.v1.StepOutcome.docker_image_receipt:type_name -> dockwell.v1.DockerImageReceipt
+	319, // 40: dockwell.agent.v1.StepOutcome.did:type_name -> dockwell.v1.PlanAction
+	208, // 41: dockwell.agent.v1.StepOutcome.backup:type_name -> dockwell.agent.v1.BackupResult
 	18,  // 42: dockwell.agent.v1.StepOutcome.waits:type_name -> dockwell.agent.v1.AccessWait
-	299, // 43: dockwell.agent.v1.AccessWait.deadline:type_name -> google.protobuf.Timestamp
-	310, // 44: dockwell.agent.v1.AccessWait.left:type_name -> google.protobuf.Duration
+	309, // 43: dockwell.agent.v1.AccessWait.deadline:type_name -> google.protobuf.Timestamp
+	320, // 44: dockwell.agent.v1.AccessWait.left:type_name -> google.protobuf.Duration
 	20,  // 45: dockwell.agent.v1.Kinds.unavailable:type_name -> dockwell.agent.v1.UnavailableKind
 	22,  // 46: dockwell.agent.v1.Reconciled.entries:type_name -> dockwell.agent.v1.LocalEntry
-	296, // 47: dockwell.agent.v1.LocalEntry.resource:type_name -> dockwell.v1.ResourceRef
+	306, // 47: dockwell.agent.v1.LocalEntry.resource:type_name -> dockwell.v1.ResourceRef
 	0,   // 48: dockwell.agent.v1.LocalEntry.action:type_name -> dockwell.agent.v1.LocalAction
-	299, // 49: dockwell.agent.v1.LocalEntry.time:type_name -> google.protobuf.Timestamp
-	311, // 50: dockwell.agent.v1.Hello.build:type_name -> dockwell.v1.BuildInfo
-	312, // 51: dockwell.agent.v1.Hello.inventory:type_name -> dockwell.v1.ServerInventory
-	20,  // 52: dockwell.agent.v1.Hello.unavailable:type_name -> dockwell.agent.v1.UnavailableKind
-	26,  // 53: dockwell.agent.v1.Hello.desired:type_name -> dockwell.agent.v1.DesiredHeld
-	213, // 54: dockwell.agent.v1.Hello.docker_capabilities:type_name -> dockwell.agent.v1.DockerCapabilities
-	27,  // 55: dockwell.agent.v1.DesiredHeld.held:type_name -> dockwell.agent.v1.HeldResource
-	296, // 56: dockwell.agent.v1.HeldResource.resource:type_name -> dockwell.v1.ResourceRef
-	33,  // 57: dockwell.agent.v1.ConnectResponse.welcome:type_name -> dockwell.agent.v1.Welcome
-	39,  // 58: dockwell.agent.v1.ConnectResponse.call:type_name -> dockwell.agent.v1.Call
-	192, // 59: dockwell.agent.v1.ConnectResponse.cancel:type_name -> dockwell.agent.v1.CancelCall
-	32,  // 60: dockwell.agent.v1.ConnectResponse.drained:type_name -> dockwell.agent.v1.Drained
-	30,  // 61: dockwell.agent.v1.ConnectResponse.public_address:type_name -> dockwell.agent.v1.PublicAddress
-	29,  // 62: dockwell.agent.v1.ConnectResponse.pace:type_name -> dockwell.agent.v1.Pace
-	23,  // 63: dockwell.agent.v1.ConnectResponse.heard:type_name -> dockwell.agent.v1.Heard
-	272, // 64: dockwell.agent.v1.ConnectResponse.mesh_desired:type_name -> dockwell.agent.v1.MeshDesired
-	310, // 65: dockwell.agent.v1.Pace.stats_interval:type_name -> google.protobuf.Duration
-	31,  // 66: dockwell.agent.v1.PublicAddress.addresses:type_name -> dockwell.agent.v1.KnownAddress
-	302, // 67: dockwell.agent.v1.PublicAddress.provider:type_name -> dockwell.v1.CloudProvider
-	310, // 68: dockwell.agent.v1.Welcome.stats_interval:type_name -> google.protobuf.Duration
-	311, // 69: dockwell.agent.v1.JoinRequest.build:type_name -> dockwell.v1.BuildInfo
-	310, // 70: dockwell.agent.v1.Call.timeout:type_name -> google.protobuf.Duration
-	176, // 71: dockwell.agent.v1.Call.plan:type_name -> dockwell.agent.v1.PlanCall
-	177, // 72: dockwell.agent.v1.Call.apply:type_name -> dockwell.agent.v1.ApplyCall
-	180, // 73: dockwell.agent.v1.Call.observe:type_name -> dockwell.agent.v1.ObserveCall
-	166, // 74: dockwell.agent.v1.Call.log_sources:type_name -> dockwell.agent.v1.LogSourcesCall
-	170, // 75: dockwell.agent.v1.Call.logs:type_name -> dockwell.agent.v1.LogsCall
-	167, // 76: dockwell.agent.v1.Call.forgotten:type_name -> dockwell.agent.v1.ForgottenCall
-	127, // 77: dockwell.agent.v1.Call.containers:type_name -> dockwell.agent.v1.ContainersCall
-	128, // 78: dockwell.agent.v1.Call.list_files:type_name -> dockwell.agent.v1.ListFilesCall
-	129, // 79: dockwell.agent.v1.Call.read_file:type_name -> dockwell.agent.v1.ReadFileCall
-	130, // 80: dockwell.agent.v1.Call.save_file:type_name -> dockwell.agent.v1.SaveFileCall
-	100, // 81: dockwell.agent.v1.Call.adoption:type_name -> dockwell.agent.v1.AdoptionCall
-	101, // 82: dockwell.agent.v1.Call.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewCall
-	102, // 83: dockwell.agent.v1.Call.backup:type_name -> dockwell.agent.v1.BackupCall
-	123, // 84: dockwell.agent.v1.Call.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupCall
-	122, // 85: dockwell.agent.v1.Call.fetch_backup:type_name -> dockwell.agent.v1.FetchBackupCall
-	121, // 86: dockwell.agent.v1.Call.send_backup:type_name -> dockwell.agent.v1.SendBackupCall
-	270, // 87: dockwell.agent.v1.Call.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupCall
-	119, // 88: dockwell.agent.v1.Call.drill_backup:type_name -> dockwell.agent.v1.DrillBackupCall
-	103, // 89: dockwell.agent.v1.Call.list_updates:type_name -> dockwell.agent.v1.ListUpdatesCall
-	125, // 90: dockwell.agent.v1.Call.database:type_name -> dockwell.agent.v1.DatabaseCall
-	51,  // 91: dockwell.agent.v1.Call.firewall:type_name -> dockwell.agent.v1.FirewallCall
-	54,  // 92: dockwell.agent.v1.Call.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessCall
-	52,  // 93: dockwell.agent.v1.Call.ssh:type_name -> dockwell.agent.v1.SshCall
-	53,  // 94: dockwell.agent.v1.Call.fail2ban:type_name -> dockwell.agent.v1.Fail2banCall
-	50,  // 95: dockwell.agent.v1.Call.probe:type_name -> dockwell.agent.v1.ProbeCall
-	188, // 96: dockwell.agent.v1.Call.cancel_build:type_name -> dockwell.agent.v1.CancelBuildCall
-	189, // 97: dockwell.agent.v1.Call.detect_build:type_name -> dockwell.agent.v1.DetectBuildCall
-	78,  // 98: dockwell.agent.v1.Call.disk_use:type_name -> dockwell.agent.v1.DiskUseCall
-	56,  // 99: dockwell.agent.v1.Call.processes:type_name -> dockwell.agent.v1.ProcessesCall
-	76,  // 100: dockwell.agent.v1.Call.end_process:type_name -> dockwell.agent.v1.EndProcessCall
-	84,  // 101: dockwell.agent.v1.Call.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalCall
-	86,  // 102: dockwell.agent.v1.Call.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalCall
-	90,  // 103: dockwell.agent.v1.Call.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalCall
-	88,  // 104: dockwell.agent.v1.Call.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterCall
-	79,  // 105: dockwell.agent.v1.Call.task_runs:type_name -> dockwell.agent.v1.TaskRunsCall
-	82,  // 106: dockwell.agent.v1.Call.run_task:type_name -> dockwell.agent.v1.RunTaskCall
-	115, // 107: dockwell.agent.v1.Call.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelCall
-	107, // 108: dockwell.agent.v1.Call.image:type_name -> dockwell.agent.v1.ImageCall
-	105, // 109: dockwell.agent.v1.Call.ports:type_name -> dockwell.agent.v1.PortsCall
-	92,  // 110: dockwell.agent.v1.Call.forward:type_name -> dockwell.agent.v1.ForwardCall
-	132, // 111: dockwell.agent.v1.Call.make_file:type_name -> dockwell.agent.v1.MakeFileCall
-	134, // 112: dockwell.agent.v1.Call.move_file:type_name -> dockwell.agent.v1.MoveFileCall
-	136, // 113: dockwell.agent.v1.Call.delete_file:type_name -> dockwell.agent.v1.DeleteFileCall
-	138, // 114: dockwell.agent.v1.Call.list_deleted:type_name -> dockwell.agent.v1.ListDeletedCall
-	140, // 115: dockwell.agent.v1.Call.restore_file:type_name -> dockwell.agent.v1.RestoreFileCall
-	142, // 116: dockwell.agent.v1.Call.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedCall
-	144, // 117: dockwell.agent.v1.Call.begin_upload:type_name -> dockwell.agent.v1.BeginUploadCall
-	146, // 118: dockwell.agent.v1.Call.write_upload:type_name -> dockwell.agent.v1.WriteUploadCall
-	147, // 119: dockwell.agent.v1.Call.finish_upload:type_name -> dockwell.agent.v1.FinishUploadCall
-	149, // 120: dockwell.agent.v1.Call.download_file:type_name -> dockwell.agent.v1.DownloadFileCall
-	98,  // 121: dockwell.agent.v1.Call.remember:type_name -> dockwell.agent.v1.RememberCall
-	72,  // 122: dockwell.agent.v1.Call.system_services:type_name -> dockwell.agent.v1.SystemServicesCall
-	74,  // 123: dockwell.agent.v1.Call.system_log:type_name -> dockwell.agent.v1.SystemLogCall
-	70,  // 124: dockwell.agent.v1.Call.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginCall
-	68,  // 125: dockwell.agent.v1.Call.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInCall
-	58,  // 126: dockwell.agent.v1.Call.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesCall
-	117, // 127: dockwell.agent.v1.Call.read_panel:type_name -> dockwell.agent.v1.ReadPanelCall
-	112, // 128: dockwell.agent.v1.Call.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesCall
-	48,  // 129: dockwell.agent.v1.Call.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionCall
-	120, // 130: dockwell.agent.v1.Call.test_sftp_destination:type_name -> dockwell.agent.v1.TestSftpDestinationCall
-	40,  // 131: dockwell.agent.v1.Call.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsCall
-	42,  // 132: dockwell.agent.v1.Call.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerCall
-	44,  // 133: dockwell.agent.v1.Call.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerCall
-	46,  // 134: dockwell.agent.v1.Call.app_ports:type_name -> dockwell.agent.v1.AppPortsCall
-	235, // 135: dockwell.agent.v1.Call.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsCall
-	214, // 136: dockwell.agent.v1.Call.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListCall
-	243, // 137: dockwell.agent.v1.Call.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewCall
-	216, // 138: dockwell.agent.v1.Call.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailCall
-	218, // 139: dockwell.agent.v1.Call.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchCall
-	221, // 140: dockwell.agent.v1.Call.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewCall
-	224, // 141: dockwell.agent.v1.Call.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkCall
-	226, // 142: dockwell.agent.v1.Call.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlCall
-	150, // 143: dockwell.agent.v1.Call.compress_files:type_name -> dockwell.agent.v1.CompressFilesCall
-	152, // 144: dockwell.agent.v1.Call.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveCall
-	154, // 145: dockwell.agent.v1.Call.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobCall
-	313, // 146: dockwell.agent.v1.Call.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysRequest
-	314, // 147: dockwell.agent.v1.Call.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyRequest
-	245, // 148: dockwell.agent.v1.Call.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlCall
-	282, // 149: dockwell.agent.v1.Call.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaCall
-	285, // 150: dockwell.agent.v1.Call.fleet_image:type_name -> dockwell.agent.v1.FleetImageCall
-	289, // 151: dockwell.agent.v1.Call.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeCall
-	269, // 152: dockwell.agent.v1.Call.host_toolbox_read:type_name -> dockwell.agent.v1.HostToolboxReadCall
-	315, // 153: dockwell.agent.v1.Call.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsRequest
-	316, // 154: dockwell.agent.v1.Call.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionRequest
-	317, // 155: dockwell.agent.v1.Call.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsRequest
-	318, // 156: dockwell.agent.v1.Call.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressRequest
-	319, // 157: dockwell.agent.v1.Call.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanRequest
-	156, // 158: dockwell.agent.v1.Call.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsCall
-	251, // 159: dockwell.agent.v1.Call.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsCall
-	253, // 160: dockwell.agent.v1.Call.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessCall
-	255, // 161: dockwell.agent.v1.Call.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeCall
-	257, // 162: dockwell.agent.v1.Call.search_files:type_name -> dockwell.agent.v1.SearchFilesCall
-	259, // 163: dockwell.agent.v1.Call.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLCall
-	261, // 164: dockwell.agent.v1.Call.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadCall
-	237, // 165: dockwell.agent.v1.Call.list_sockets:type_name -> dockwell.agent.v1.ListSocketsCall
-	239, // 166: dockwell.agent.v1.Call.process_detail:type_name -> dockwell.agent.v1.ProcessDetailCall
-	241, // 167: dockwell.agent.v1.Call.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdCall
-	263, // 168: dockwell.agent.v1.Call.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileCall
-	265, // 169: dockwell.agent.v1.Call.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateCall
-	267, // 170: dockwell.agent.v1.Call.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateCall
-	60,  // 171: dockwell.agent.v1.Call.put_fleet:type_name -> dockwell.agent.v1.PutFleetCall
-	287, // 172: dockwell.agent.v1.Call.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryCall
-	64,  // 173: dockwell.agent.v1.Call.fleet_status:type_name -> dockwell.agent.v1.FleetStatusCall
-	320, // 174: dockwell.agent.v1.ReadTunnelsResult.tunnels:type_name -> dockwell.v1.CloudflaredTunnel
-	321, // 175: dockwell.agent.v1.MakeAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
-	321, // 176: dockwell.agent.v1.ReadAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
-	322, // 177: dockwell.agent.v1.AppPortsResult.ports:type_name -> dockwell.v1.ServicePortCheck
-	1,   // 178: dockwell.agent.v1.ConfirmAccessResult.verdict:type_name -> dockwell.agent.v1.AccessVerdict
-	323, // 179: dockwell.agent.v1.ProcessesResult.list:type_name -> dockwell.v1.ProcessList
-	59,  // 180: dockwell.agent.v1.PutCertificatesCall.certificates:type_name -> dockwell.agent.v1.PutCertificate
-	61,  // 181: dockwell.agent.v1.PutFleetCall.routes:type_name -> dockwell.agent.v1.FleetRoute
-	62,  // 182: dockwell.agent.v1.FleetRoute.upstreams:type_name -> dockwell.agent.v1.FleetUpstream
-	66,  // 183: dockwell.agent.v1.FleetStatusResult.upstreams:type_name -> dockwell.agent.v1.FleetUpstreamStatus
-	324, // 184: dockwell.agent.v1.CheckRegistryLoginResult.state:type_name -> dockwell.v1.RegistryLoginState
-	325, // 185: dockwell.agent.v1.SystemServicesResult.list:type_name -> dockwell.v1.SystemServiceList
-	326, // 186: dockwell.agent.v1.SystemLogCall.level:type_name -> dockwell.v1.LogLevel
-	299, // 187: dockwell.agent.v1.SystemLogCall.since:type_name -> google.protobuf.Timestamp
-	299, // 188: dockwell.agent.v1.SystemLogCall.until:type_name -> google.protobuf.Timestamp
-	327, // 189: dockwell.agent.v1.SystemLogResult.lines:type_name -> dockwell.v1.SystemLogLine
-	328, // 190: dockwell.agent.v1.SystemLogResult.source:type_name -> dockwell.v1.SystemLogSource
-	299, // 191: dockwell.agent.v1.SystemLogResult.searched_to:type_name -> google.protobuf.Timestamp
-	329, // 192: dockwell.agent.v1.EndProcessResult.process:type_name -> dockwell.v1.Process
-	223, // 193: dockwell.agent.v1.DiskUseCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
-	81,  // 194: dockwell.agent.v1.TaskRunsResult.runs:type_name -> dockwell.agent.v1.AgentTaskRun
-	296, // 195: dockwell.agent.v1.AgentTaskRun.task:type_name -> dockwell.v1.ResourceRef
-	330, // 196: dockwell.agent.v1.AgentTaskRun.run:type_name -> dockwell.v1.TaskRun
-	296, // 197: dockwell.agent.v1.RunTaskCall.task:type_name -> dockwell.v1.ResourceRef
-	330, // 198: dockwell.agent.v1.RunTaskResult.run:type_name -> dockwell.v1.TaskRun
-	299, // 199: dockwell.agent.v1.OpenTerminalResult.opened:type_name -> google.protobuf.Timestamp
-	301, // 200: dockwell.agent.v1.AttachTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
-	331, // 201: dockwell.agent.v1.CloseTerminalCall.reason:type_name -> dockwell.v1.TerminalEndReason
-	301, // 202: dockwell.agent.v1.CloseTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
-	301, // 203: dockwell.agent.v1.TerminalRequest.end:type_name -> dockwell.v1.TerminalEnd
-	182, // 204: dockwell.agent.v1.RememberCall.desired:type_name -> dockwell.agent.v1.DesiredResource
-	178, // 205: dockwell.agent.v1.RememberCall.deploy:type_name -> dockwell.agent.v1.Deploy
-	296, // 206: dockwell.agent.v1.AdoptionCall.resource:type_name -> dockwell.v1.ResourceRef
-	296, // 207: dockwell.agent.v1.BackupPreviewCall.volume:type_name -> dockwell.v1.ResourceRef
-	296, // 208: dockwell.agent.v1.BackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	332, // 209: dockwell.agent.v1.ListUpdatesResult.updates:type_name -> dockwell.v1.ServerUpdates
-	333, // 210: dockwell.agent.v1.PortsCall.ports:type_name -> dockwell.v1.ServerPortAsk
-	334, // 211: dockwell.agent.v1.PortsResult.ports:type_name -> dockwell.v1.ServerPortHeld
-	335, // 212: dockwell.agent.v1.ImageCall.search:type_name -> dockwell.v1.SearchImagesRequest
-	336, // 213: dockwell.agent.v1.ImageCall.tags:type_name -> dockwell.v1.ListImageTagsRequest
-	337, // 214: dockwell.agent.v1.ImageCall.image:type_name -> dockwell.v1.GetImageRequest
-	338, // 215: dockwell.agent.v1.ImageCall.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesRequest
-	108, // 216: dockwell.agent.v1.ImageCall.digests:type_name -> dockwell.agent.v1.ImageDigestsCall
-	110, // 217: dockwell.agent.v1.ImageDigests.digests:type_name -> dockwell.agent.v1.ImageDigest
-	339, // 218: dockwell.agent.v1.ImageDigest.answer:type_name -> dockwell.v1.ImageAnswer
-	340, // 219: dockwell.agent.v1.ImageResult.search:type_name -> dockwell.v1.SearchImagesResponse
-	341, // 220: dockwell.agent.v1.ImageResult.tags:type_name -> dockwell.v1.ListImageTagsResponse
-	342, // 221: dockwell.agent.v1.ImageResult.image:type_name -> dockwell.v1.GetImageResponse
-	343, // 222: dockwell.agent.v1.ImageResult.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesResponse
-	109, // 223: dockwell.agent.v1.ImageResult.digests:type_name -> dockwell.agent.v1.ImageDigests
-	339, // 224: dockwell.agent.v1.ImageUpdatesResult.answer:type_name -> dockwell.v1.ImageAnswer
-	299, // 225: dockwell.agent.v1.ImageUpdatesResult.push_time:type_name -> google.protobuf.Timestamp
-	114, // 226: dockwell.agent.v1.ImageUpdatesResult.newer:type_name -> dockwell.agent.v1.NewerTag
-	339, // 227: dockwell.agent.v1.ImageUpdatesResult.tags_answer:type_name -> dockwell.v1.ImageAnswer
-	299, // 228: dockwell.agent.v1.ImageUpdatesResult.running_build_time:type_name -> google.protobuf.Timestamp
-	299, // 229: dockwell.agent.v1.ImageUpdatesResult.build_time:type_name -> google.protobuf.Timestamp
-	344, // 230: dockwell.agent.v1.NewerTag.kind:type_name -> dockwell.v1.UpdateKind
-	299, // 231: dockwell.agent.v1.NewerTag.push_time:type_name -> google.protobuf.Timestamp
-	345, // 232: dockwell.agent.v1.ReadOnePanelResult.found:type_name -> dockwell.v1.OnePanel
-	346, // 233: dockwell.agent.v1.ReadPanelCall.panel:type_name -> dockwell.v1.PanelKind
-	347, // 234: dockwell.agent.v1.ReadPanelResult.found:type_name -> dockwell.v1.Panel
-	296, // 235: dockwell.agent.v1.DrillBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	296, // 236: dockwell.agent.v1.SendBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	296, // 237: dockwell.agent.v1.FetchBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	296, // 238: dockwell.agent.v1.DeleteBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	296, // 239: dockwell.agent.v1.RestoreSource.from:type_name -> dockwell.v1.ResourceRef
-	126, // 240: dockwell.agent.v1.DatabaseCall.databases:type_name -> dockwell.agent.v1.DatabaseAsked
-	296, // 241: dockwell.agent.v1.DatabaseAsked.service:type_name -> dockwell.v1.ResourceRef
-	348, // 242: dockwell.agent.v1.DatabaseAsked.engine:type_name -> dockwell.v1.DatabaseEngine
-	2,   // 243: dockwell.agent.v1.FileRefusal.kind:type_name -> dockwell.agent.v1.FileRefusal.Kind
-	349, // 244: dockwell.agent.v1.MakeFileCall.type:type_name -> dockwell.v1.FileType
-	350, // 245: dockwell.agent.v1.MakeFileResult.made:type_name -> dockwell.v1.MakeFileResponse
-	131, // 246: dockwell.agent.v1.MakeFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	351, // 247: dockwell.agent.v1.MoveFileResult.moved:type_name -> dockwell.v1.MoveFileResponse
-	131, // 248: dockwell.agent.v1.MoveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	352, // 249: dockwell.agent.v1.DeleteFileResult.deleted:type_name -> dockwell.v1.DeleteFileResponse
-	131, // 250: dockwell.agent.v1.DeleteFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	353, // 251: dockwell.agent.v1.ListDeletedResult.listing:type_name -> dockwell.v1.ListDeletedFilesResponse
-	354, // 252: dockwell.agent.v1.RestoreFileResult.restored:type_name -> dockwell.v1.RestoreFileResponse
-	131, // 253: dockwell.agent.v1.RestoreFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	355, // 254: dockwell.agent.v1.PurgeDeletedResult.purged:type_name -> dockwell.v1.DeletedFile
-	131, // 255: dockwell.agent.v1.PurgeDeletedResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	356, // 256: dockwell.agent.v1.BeginUploadCall.unpack:type_name -> dockwell.v1.Unpack
-	357, // 257: dockwell.agent.v1.UploadResult.upload:type_name -> dockwell.v1.Upload
-	131, // 258: dockwell.agent.v1.UploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	358, // 259: dockwell.agent.v1.FinishUploadResult.finished:type_name -> dockwell.v1.FinishUploadResponse
-	131, // 260: dockwell.agent.v1.FinishUploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	295, // 261: dockwell.agent.v1.CompressFilesResult.job:type_name -> dockwell.v1.ArchiveJob
-	131, // 262: dockwell.agent.v1.CompressFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	295, // 263: dockwell.agent.v1.ExtractArchiveResult.job:type_name -> dockwell.v1.ArchiveJob
-	131, // 264: dockwell.agent.v1.ExtractArchiveResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	295, // 265: dockwell.agent.v1.GetArchiveJobResult.job:type_name -> dockwell.v1.ArchiveJob
-	131, // 266: dockwell.agent.v1.GetArchiveJobResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	295, // 267: dockwell.agent.v1.ListArchiveJobsResult.jobs:type_name -> dockwell.v1.ArchiveJob
-	131, // 268: dockwell.agent.v1.DownloadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	359, // 269: dockwell.agent.v1.ListFilesResult.listing:type_name -> dockwell.v1.ListFilesResponse
-	131, // 270: dockwell.agent.v1.ListFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	360, // 271: dockwell.agent.v1.ReadFileResult.file:type_name -> dockwell.v1.ReadFileResponse
-	131, // 272: dockwell.agent.v1.ReadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	361, // 273: dockwell.agent.v1.SaveFileResult.saved:type_name -> dockwell.v1.SaveFileResponse
-	131, // 274: dockwell.agent.v1.SaveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	296, // 275: dockwell.agent.v1.LogSourcesCall.resource:type_name -> dockwell.v1.ResourceRef
-	168, // 276: dockwell.agent.v1.ForgottenCall.services:type_name -> dockwell.agent.v1.ForgottenService
-	296, // 277: dockwell.agent.v1.ForgottenService.resource:type_name -> dockwell.v1.ResourceRef
-	296, // 278: dockwell.agent.v1.LogsCall.resource:type_name -> dockwell.v1.ResourceRef
-	299, // 279: dockwell.agent.v1.LogsCall.since:type_name -> google.protobuf.Timestamp
-	299, // 280: dockwell.agent.v1.LogsCall.until:type_name -> google.protobuf.Timestamp
-	326, // 281: dockwell.agent.v1.LogsCall.levels:type_name -> dockwell.v1.LogLevel
-	172, // 282: dockwell.agent.v1.LogsCall.after:type_name -> dockwell.agent.v1.LogCursor
-	172, // 283: dockwell.agent.v1.LogsCall.before:type_name -> dockwell.agent.v1.LogCursor
-	299, // 284: dockwell.agent.v1.LogsCall.resume_from:type_name -> google.protobuf.Timestamp
-	310, // 285: dockwell.agent.v1.LogsCall.last:type_name -> google.protobuf.Duration
-	3,   // 286: dockwell.agent.v1.LogsCall.window_order:type_name -> dockwell.agent.v1.LogsCall.WindowOrder
-	171, // 287: dockwell.agent.v1.LogsCall.system:type_name -> dockwell.agent.v1.SystemLogFollow
-	326, // 288: dockwell.agent.v1.SystemLogFollow.level:type_name -> dockwell.v1.LogLevel
-	299, // 289: dockwell.agent.v1.LogCursor.time:type_name -> google.protobuf.Timestamp
-	299, // 290: dockwell.agent.v1.LogScan.oldest_time:type_name -> google.protobuf.Timestamp
-	362, // 291: dockwell.agent.v1.SendLogsRequest.sources:type_name -> dockwell.v1.LogSource
-	363, // 292: dockwell.agent.v1.SendLogsRequest.chunks:type_name -> dockwell.v1.LogChunk
-	173, // 293: dockwell.agent.v1.SendLogsRequest.scans:type_name -> dockwell.agent.v1.LogScan
-	299, // 294: dockwell.agent.v1.SendLogsRequest.started:type_name -> google.protobuf.Timestamp
-	327, // 295: dockwell.agent.v1.SendLogsRequest.system_lines:type_name -> dockwell.v1.SystemLogLine
-	182, // 296: dockwell.agent.v1.PlanCall.desired:type_name -> dockwell.agent.v1.DesiredResource
-	284, // 297: dockwell.agent.v1.ApplyCall.fleet_image:type_name -> dockwell.agent.v1.FleetImagePrepare
-	223, // 298: dockwell.agent.v1.ApplyCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
-	364, // 299: dockwell.agent.v1.ApplyCall.step:type_name -> dockwell.v1.PlanStep
-	182, // 300: dockwell.agent.v1.ApplyCall.desired:type_name -> dockwell.agent.v1.DesiredResource
-	178, // 301: dockwell.agent.v1.ApplyCall.deploy:type_name -> dockwell.agent.v1.Deploy
-	291, // 302: dockwell.agent.v1.ApplyCall.planned_leads:type_name -> dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
-	292, // 303: dockwell.agent.v1.Values.values:type_name -> dockwell.agent.v1.Values.ValuesEntry
-	296, // 304: dockwell.agent.v1.ObserveCall.resources:type_name -> dockwell.v1.ResourceRef
-	365, // 305: dockwell.agent.v1.DesiredResource.host_toolbox:type_name -> dockwell.v1.HostToolboxPlan
-	366, // 306: dockwell.agent.v1.DesiredResource.docker_maintenance:type_name -> dockwell.v1.DockerMaintenance
-	296, // 307: dockwell.agent.v1.DesiredResource.resource:type_name -> dockwell.v1.ResourceRef
-	124, // 308: dockwell.agent.v1.DesiredResource.restore:type_name -> dockwell.agent.v1.RestoreSource
-	184, // 309: dockwell.agent.v1.DesiredResource.backup_also:type_name -> dockwell.agent.v1.DatabaseDump
-	187, // 310: dockwell.agent.v1.DesiredResource.install_updates:type_name -> dockwell.agent.v1.InstallUpdates
-	186, // 311: dockwell.agent.v1.DesiredResource.move_database:type_name -> dockwell.agent.v1.MoveDatabase
-	185, // 312: dockwell.agent.v1.DesiredResource.unit:type_name -> dockwell.agent.v1.UnitAction
-	183, // 313: dockwell.agent.v1.DesiredResource.panel:type_name -> dockwell.agent.v1.PanelAction
-	181, // 314: dockwell.agent.v1.DesiredResource.upgrade_agent:type_name -> dockwell.agent.v1.UpgradeAgent
-	346, // 315: dockwell.agent.v1.PanelAction.panel:type_name -> dockwell.v1.PanelKind
-	367, // 316: dockwell.agent.v1.PanelAction.parts:type_name -> dockwell.v1.HostPanelPart
-	368, // 317: dockwell.agent.v1.UnitAction.action:type_name -> dockwell.v1.SystemServiceAction
-	369, // 318: dockwell.agent.v1.InstallUpdates.packages:type_name -> dockwell.v1.PackageUpdate
-	296, // 319: dockwell.agent.v1.CancelBuildCall.resource:type_name -> dockwell.v1.ResourceRef
-	370, // 320: dockwell.agent.v1.DetectBuildCall.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
-	300, // 321: dockwell.agent.v1.DetectBuildResult.detection:type_name -> dockwell.v1.BuildDetection
-	206, // 322: dockwell.agent.v1.CallResult.error:type_name -> dockwell.agent.v1.CallError
-	207, // 323: dockwell.agent.v1.CallResult.plan:type_name -> dockwell.agent.v1.PlanResult
-	210, // 324: dockwell.agent.v1.CallResult.apply:type_name -> dockwell.agent.v1.ApplyResult
-	211, // 325: dockwell.agent.v1.CallResult.observe:type_name -> dockwell.agent.v1.ObserveResult
-	204, // 326: dockwell.agent.v1.CallResult.log_sources:type_name -> dockwell.agent.v1.LogSourcesResult
-	205, // 327: dockwell.agent.v1.CallResult.logs:type_name -> dockwell.agent.v1.LogsResult
-	169, // 328: dockwell.agent.v1.CallResult.forgotten:type_name -> dockwell.agent.v1.ForgottenResult
-	203, // 329: dockwell.agent.v1.CallResult.containers:type_name -> dockwell.agent.v1.ContainersResult
-	163, // 330: dockwell.agent.v1.CallResult.list_files:type_name -> dockwell.agent.v1.ListFilesResult
-	164, // 331: dockwell.agent.v1.CallResult.read_file:type_name -> dockwell.agent.v1.ReadFileResult
-	165, // 332: dockwell.agent.v1.CallResult.save_file:type_name -> dockwell.agent.v1.SaveFileResult
-	195, // 333: dockwell.agent.v1.CallResult.adoption:type_name -> dockwell.agent.v1.AdoptionResult
-	197, // 334: dockwell.agent.v1.CallResult.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewResult
-	198, // 335: dockwell.agent.v1.CallResult.backup:type_name -> dockwell.agent.v1.BackupResult
-	201, // 336: dockwell.agent.v1.CallResult.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupResult
-	198, // 337: dockwell.agent.v1.CallResult.fetch_backup:type_name -> dockwell.agent.v1.BackupResult
-	200, // 338: dockwell.agent.v1.CallResult.send_backup:type_name -> dockwell.agent.v1.SendBackupResult
-	271, // 339: dockwell.agent.v1.CallResult.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupResult
-	199, // 340: dockwell.agent.v1.CallResult.drill_backup:type_name -> dockwell.agent.v1.DrillBackupResult
-	104, // 341: dockwell.agent.v1.CallResult.list_updates:type_name -> dockwell.agent.v1.ListUpdatesResult
-	202, // 342: dockwell.agent.v1.CallResult.database:type_name -> dockwell.agent.v1.DatabaseResult
-	371, // 343: dockwell.agent.v1.CallResult.firewall:type_name -> dockwell.v1.ServerFirewall
-	55,  // 344: dockwell.agent.v1.CallResult.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessResult
-	372, // 345: dockwell.agent.v1.CallResult.ssh:type_name -> dockwell.v1.ServerSsh
-	373, // 346: dockwell.agent.v1.CallResult.fail2ban:type_name -> dockwell.v1.ServerFail2ban
-	194, // 347: dockwell.agent.v1.CallResult.probe:type_name -> dockwell.agent.v1.ProbeResult
-	191, // 348: dockwell.agent.v1.CallResult.cancel_build:type_name -> dockwell.agent.v1.CancelBuildResult
-	190, // 349: dockwell.agent.v1.CallResult.detect_build:type_name -> dockwell.agent.v1.DetectBuildResult
-	374, // 350: dockwell.agent.v1.CallResult.disk_use:type_name -> dockwell.v1.ServerDiskUse
-	57,  // 351: dockwell.agent.v1.CallResult.processes:type_name -> dockwell.agent.v1.ProcessesResult
-	77,  // 352: dockwell.agent.v1.CallResult.end_process:type_name -> dockwell.agent.v1.EndProcessResult
-	85,  // 353: dockwell.agent.v1.CallResult.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalResult
-	87,  // 354: dockwell.agent.v1.CallResult.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalResult
-	91,  // 355: dockwell.agent.v1.CallResult.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalResult
-	89,  // 356: dockwell.agent.v1.CallResult.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterResult
-	80,  // 357: dockwell.agent.v1.CallResult.task_runs:type_name -> dockwell.agent.v1.TaskRunsResult
-	83,  // 358: dockwell.agent.v1.CallResult.run_task:type_name -> dockwell.agent.v1.RunTaskResult
-	116, // 359: dockwell.agent.v1.CallResult.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelResult
-	111, // 360: dockwell.agent.v1.CallResult.image:type_name -> dockwell.agent.v1.ImageResult
-	106, // 361: dockwell.agent.v1.CallResult.ports:type_name -> dockwell.agent.v1.PortsResult
-	93,  // 362: dockwell.agent.v1.CallResult.forward:type_name -> dockwell.agent.v1.ForwardResult
-	133, // 363: dockwell.agent.v1.CallResult.make_file:type_name -> dockwell.agent.v1.MakeFileResult
-	135, // 364: dockwell.agent.v1.CallResult.move_file:type_name -> dockwell.agent.v1.MoveFileResult
-	137, // 365: dockwell.agent.v1.CallResult.delete_file:type_name -> dockwell.agent.v1.DeleteFileResult
-	139, // 366: dockwell.agent.v1.CallResult.list_deleted:type_name -> dockwell.agent.v1.ListDeletedResult
-	141, // 367: dockwell.agent.v1.CallResult.restore_file:type_name -> dockwell.agent.v1.RestoreFileResult
-	143, // 368: dockwell.agent.v1.CallResult.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedResult
-	145, // 369: dockwell.agent.v1.CallResult.begin_upload:type_name -> dockwell.agent.v1.UploadResult
-	145, // 370: dockwell.agent.v1.CallResult.write_upload:type_name -> dockwell.agent.v1.UploadResult
-	148, // 371: dockwell.agent.v1.CallResult.finish_upload:type_name -> dockwell.agent.v1.FinishUploadResult
-	158, // 372: dockwell.agent.v1.CallResult.download_file:type_name -> dockwell.agent.v1.DownloadFileResult
-	99,  // 373: dockwell.agent.v1.CallResult.remember:type_name -> dockwell.agent.v1.RememberResult
-	73,  // 374: dockwell.agent.v1.CallResult.system_services:type_name -> dockwell.agent.v1.SystemServicesResult
-	75,  // 375: dockwell.agent.v1.CallResult.system_log:type_name -> dockwell.agent.v1.SystemLogResult
-	71,  // 376: dockwell.agent.v1.CallResult.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginResult
-	69,  // 377: dockwell.agent.v1.CallResult.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInResult
-	67,  // 378: dockwell.agent.v1.CallResult.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesResult
-	118, // 379: dockwell.agent.v1.CallResult.read_panel:type_name -> dockwell.agent.v1.ReadPanelResult
-	113, // 380: dockwell.agent.v1.CallResult.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesResult
-	49,  // 381: dockwell.agent.v1.CallResult.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionResult
-	375, // 382: dockwell.agent.v1.CallResult.test_sftp_destination:type_name -> dockwell.v1.TestBackupDestinationResponse
-	41,  // 383: dockwell.agent.v1.CallResult.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsResult
-	43,  // 384: dockwell.agent.v1.CallResult.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerResult
-	45,  // 385: dockwell.agent.v1.CallResult.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerResult
-	47,  // 386: dockwell.agent.v1.CallResult.app_ports:type_name -> dockwell.agent.v1.AppPortsResult
-	236, // 387: dockwell.agent.v1.CallResult.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsResult
-	215, // 388: dockwell.agent.v1.CallResult.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListResult
-	244, // 389: dockwell.agent.v1.CallResult.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewResult
-	217, // 390: dockwell.agent.v1.CallResult.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailResult
-	219, // 391: dockwell.agent.v1.CallResult.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchResult
-	222, // 392: dockwell.agent.v1.CallResult.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewResult
-	225, // 393: dockwell.agent.v1.CallResult.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkResult
-	231, // 394: dockwell.agent.v1.CallResult.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlResult
-	151, // 395: dockwell.agent.v1.CallResult.compress_files:type_name -> dockwell.agent.v1.CompressFilesResult
-	153, // 396: dockwell.agent.v1.CallResult.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveResult
-	155, // 397: dockwell.agent.v1.CallResult.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobResult
-	376, // 398: dockwell.agent.v1.CallResult.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysResponse
-	377, // 399: dockwell.agent.v1.CallResult.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyResponse
-	250, // 400: dockwell.agent.v1.CallResult.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlResult
-	283, // 401: dockwell.agent.v1.CallResult.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaResult
-	286, // 402: dockwell.agent.v1.CallResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
-	290, // 403: dockwell.agent.v1.CallResult.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeResult
-	378, // 404: dockwell.agent.v1.CallResult.host_toolbox_read:type_name -> dockwell.v1.HostToolboxStatus
-	379, // 405: dockwell.agent.v1.CallResult.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsResponse
-	380, // 406: dockwell.agent.v1.CallResult.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionResponse
-	381, // 407: dockwell.agent.v1.CallResult.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsResponse
-	382, // 408: dockwell.agent.v1.CallResult.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressResponse
-	383, // 409: dockwell.agent.v1.CallResult.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanResponse
-	157, // 410: dockwell.agent.v1.CallResult.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsResult
-	252, // 411: dockwell.agent.v1.CallResult.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsResult
-	254, // 412: dockwell.agent.v1.CallResult.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessResult
-	256, // 413: dockwell.agent.v1.CallResult.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeResult
-	258, // 414: dockwell.agent.v1.CallResult.search_files:type_name -> dockwell.agent.v1.SearchFilesResult
-	260, // 415: dockwell.agent.v1.CallResult.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLResult
-	262, // 416: dockwell.agent.v1.CallResult.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadResult
-	238, // 417: dockwell.agent.v1.CallResult.list_sockets:type_name -> dockwell.agent.v1.ListSocketsResult
-	240, // 418: dockwell.agent.v1.CallResult.process_detail:type_name -> dockwell.agent.v1.ProcessDetailResult
-	242, // 419: dockwell.agent.v1.CallResult.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdResult
-	264, // 420: dockwell.agent.v1.CallResult.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileResult
-	266, // 421: dockwell.agent.v1.CallResult.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateResult
-	268, // 422: dockwell.agent.v1.CallResult.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateResult
-	63,  // 423: dockwell.agent.v1.CallResult.put_fleet:type_name -> dockwell.agent.v1.PutFleetResult
-	288, // 424: dockwell.agent.v1.CallResult.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryResult
-	65,  // 425: dockwell.agent.v1.CallResult.fleet_status:type_name -> dockwell.agent.v1.FleetStatusResult
-	196, // 426: dockwell.agent.v1.AdoptionResult.link_aliases:type_name -> dockwell.agent.v1.LinkAlias
-	384, // 427: dockwell.agent.v1.BackupPreviewResult.method:type_name -> dockwell.v1.BackupMethod
-	384, // 428: dockwell.agent.v1.BackupResult.method:type_name -> dockwell.v1.BackupMethod
-	385, // 429: dockwell.agent.v1.DrillBackupResult.result:type_name -> dockwell.v1.DrillResult
-	386, // 430: dockwell.agent.v1.DatabaseResult.readings:type_name -> dockwell.v1.DatabaseReading
-	387, // 431: dockwell.agent.v1.ContainersResult.containers:type_name -> dockwell.v1.ServerContainer
-	362, // 432: dockwell.agent.v1.LogSourcesResult.sources:type_name -> dockwell.v1.LogSource
-	364, // 433: dockwell.agent.v1.PlanResult.steps:type_name -> dockwell.v1.PlanStep
-	209, // 434: dockwell.agent.v1.PlanResult.unmanaged:type_name -> dockwell.agent.v1.UnmanagedMounts
-	208, // 435: dockwell.agent.v1.PlanResult.via:type_name -> dockwell.agent.v1.PathVia
-	286, // 436: dockwell.agent.v1.ApplyResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
-	212, // 437: dockwell.agent.v1.ObserveResult.resources:type_name -> dockwell.agent.v1.ObservedResource
-	388, // 438: dockwell.agent.v1.DockerInventoryListCall.filter:type_name -> dockwell.v1.DockerObjectFilter
-	389, // 439: dockwell.agent.v1.DockerInventoryListCall.kind:type_name -> dockwell.v1.DockerObjectKind
-	390, // 440: dockwell.agent.v1.DockerInventoryListResult.objects:type_name -> dockwell.v1.DockerObject
-	391, // 441: dockwell.agent.v1.DockerInventoryListResult.overview:type_name -> dockwell.v1.DockerServerSummary
-	390, // 442: dockwell.agent.v1.DockerInventoryDetailResult.object:type_name -> dockwell.v1.DockerObject
-	392, // 443: dockwell.agent.v1.DockerInventoryDetailResult.replacement_key:type_name -> dockwell.v1.DockerObjectKey
-	389, // 444: dockwell.agent.v1.DockerInventoryWatchCall.kind:type_name -> dockwell.v1.DockerObjectKind
-	392, // 445: dockwell.agent.v1.DockerInventoryChanged.changed_keys:type_name -> dockwell.v1.DockerObjectKey
-	393, // 446: dockwell.agent.v1.DockerInventoryChanged.samples:type_name -> dockwell.v1.DockerSample
-	394, // 447: dockwell.agent.v1.DockerInventoryChanged.health_updates:type_name -> dockwell.v1.DockerHealthUpdate
-	395, // 448: dockwell.agent.v1.DockerMaintenancePreviewCall.filters:type_name -> dockwell.v1.DockerCleanupFilters
-	396, // 449: dockwell.agent.v1.DockerMaintenancePreviewResult.targets:type_name -> dockwell.v1.DockerCleanupTarget
-	397, // 450: dockwell.agent.v1.DockerMaintenancePreviewResult.pause:type_name -> dockwell.v1.DockerCleanupPause
-	398, // 451: dockwell.agent.v1.CheckDockerNetworkCall.spec:type_name -> dockwell.resource.v1alpha1.Network
-	399, // 452: dockwell.agent.v1.CheckDockerNetworkResult.findings:type_name -> dockwell.v1.DockerNetworkFinding
-	228, // 453: dockwell.agent.v1.DockerArtifactControlCall.begin_upload:type_name -> dockwell.agent.v1.BeginDockerArtifactCall
-	227, // 454: dockwell.agent.v1.DockerArtifactControlCall.status:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	230, // 455: dockwell.agent.v1.DockerArtifactControlCall.receive:type_name -> dockwell.agent.v1.DockerArtifactStream
-	227, // 456: dockwell.agent.v1.DockerArtifactControlCall.seal:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	230, // 457: dockwell.agent.v1.DockerArtifactControlCall.send:type_name -> dockwell.agent.v1.DockerArtifactStream
-	227, // 458: dockwell.agent.v1.DockerArtifactControlCall.abort:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	229, // 459: dockwell.agent.v1.DockerArtifactControlCall.snapshot_folder:type_name -> dockwell.agent.v1.DockerArtifactFolder
-	400, // 460: dockwell.agent.v1.DockerArtifactControlCall.prepare_push:type_name -> dockwell.v1.DockerImageExport
-	227, // 461: dockwell.agent.v1.DockerArtifactControlCall.list:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	227, // 462: dockwell.agent.v1.DockerArtifactControlCall.discard_export:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	232, // 463: dockwell.agent.v1.DockerArtifactControlCall.pin:type_name -> dockwell.agent.v1.DockerArtifactPin
-	232, // 464: dockwell.agent.v1.DockerArtifactControlCall.release_pin:type_name -> dockwell.agent.v1.DockerArtifactPin
-	401, // 465: dockwell.agent.v1.BeginDockerArtifactCall.kind:type_name -> dockwell.v1.DockerArtifactKind
-	402, // 466: dockwell.agent.v1.DockerArtifactControlResult.artifact:type_name -> dockwell.v1.DockerArtifactInfo
-	403, // 467: dockwell.agent.v1.DockerArtifactControlResult.descriptor:type_name -> dockwell.v1.DockerRegistryDescriptor
-	404, // 468: dockwell.agent.v1.DockerArtifactControlResult.reason:type_name -> dockwell.v1.DockerImageReason
-	402, // 469: dockwell.agent.v1.DockerArtifactControlResult.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
-	405, // 470: dockwell.agent.v1.DockerArtifactControlResult.space:type_name -> dockwell.v1.DockerArtifactSpace
-	232, // 471: dockwell.agent.v1.CheckDockerArtifactPinsRequest.pins:type_name -> dockwell.agent.v1.DockerArtifactPin
-	232, // 472: dockwell.agent.v1.CheckDockerArtifactPinsResponse.ended:type_name -> dockwell.agent.v1.DockerArtifactPin
-	232, // 473: dockwell.agent.v1.CheckDockerArtifactPinsResponse.absent:type_name -> dockwell.agent.v1.DockerArtifactPin
-	406, // 474: dockwell.agent.v1.DockerSettingsCall.check:type_name -> dockwell.resource.v1alpha1.DockerDaemon
-	407, // 475: dockwell.agent.v1.DockerSettingsResult.settings:type_name -> dockwell.v1.DockerSettings
-	408, // 476: dockwell.agent.v1.DockerSettingsResult.checked:type_name -> dockwell.v1.CheckDockerSettingsResponse
-	299, // 477: dockwell.agent.v1.ListSocketsResult.time:type_name -> google.protobuf.Timestamp
-	409, // 478: dockwell.agent.v1.ListSocketsResult.connections:type_name -> dockwell.v1.SocketConnection
-	410, // 479: dockwell.agent.v1.ProcessDetailResult.detail:type_name -> dockwell.v1.ProcessDetail
-	392, // 480: dockwell.agent.v1.DockerLifecyclePreviewCall.keys:type_name -> dockwell.v1.DockerObjectKey
-	411, // 481: dockwell.agent.v1.DockerLifecyclePreviewCall.action:type_name -> dockwell.v1.DockerContainerAction
-	412, // 482: dockwell.agent.v1.DockerLifecyclePreviewResult.targets:type_name -> dockwell.v1.DockerContainerTarget
-	246, // 483: dockwell.agent.v1.DatabaseImportControlCall.begin:type_name -> dockwell.agent.v1.DatabaseImportBegin
-	247, // 484: dockwell.agent.v1.DatabaseImportControlCall.receive:type_name -> dockwell.agent.v1.DatabaseImportReceive
-	248, // 485: dockwell.agent.v1.DatabaseImportControlCall.inspect:type_name -> dockwell.agent.v1.DatabaseImportInspect
-	249, // 486: dockwell.agent.v1.DatabaseImportControlCall.cancel:type_name -> dockwell.agent.v1.DatabaseImportCancel
-	413, // 487: dockwell.agent.v1.ListFileAccountsResult.response:type_name -> dockwell.v1.ListFileAccountsResponse
-	131, // 488: dockwell.agent.v1.ListFileAccountsResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	414, // 489: dockwell.agent.v1.ChangeFileAccessCall.change:type_name -> dockwell.v1.FileAccessChange
-	415, // 490: dockwell.agent.v1.ChangeFileAccessResult.response:type_name -> dockwell.v1.ChangeFileAccessResponse
-	131, // 491: dockwell.agent.v1.ChangeFileAccessResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	416, // 492: dockwell.agent.v1.CalculateFolderSizeResult.response:type_name -> dockwell.v1.CalculateFolderSizeResponse
-	131, // 493: dockwell.agent.v1.CalculateFolderSizeResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	417, // 494: dockwell.agent.v1.SearchFilesResult.response:type_name -> dockwell.v1.SearchFilesResponse
-	131, // 495: dockwell.agent.v1.SearchFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	295, // 496: dockwell.agent.v1.DownloadFileFromURLResult.job:type_name -> dockwell.v1.ArchiveJob
-	131, // 497: dockwell.agent.v1.DownloadFileFromURLResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	295, // 498: dockwell.agent.v1.CancelFileDownloadResult.job:type_name -> dockwell.v1.ArchiveJob
-	131, // 499: dockwell.agent.v1.CancelFileDownloadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	299, // 500: dockwell.agent.v1.RenewCertificateResult.previous_expire_time:type_name -> google.protobuf.Timestamp
-	299, // 501: dockwell.agent.v1.ReadCertificateResult.not_before:type_name -> google.protobuf.Timestamp
-	299, // 502: dockwell.agent.v1.ReadCertificateResult.not_after:type_name -> google.protobuf.Timestamp
-	276, // 503: dockwell.agent.v1.MeshDesired.peers:type_name -> dockwell.agent.v1.MeshPeer
-	277, // 504: dockwell.agent.v1.MeshDesired.release_allocations:type_name -> dockwell.agent.v1.MeshNetwork
-	275, // 505: dockwell.agent.v1.MeshDesired.ingress:type_name -> dockwell.agent.v1.MeshIngress
-	273, // 506: dockwell.agent.v1.MeshDesired.dns_records:type_name -> dockwell.agent.v1.MeshDNSRecord
-	274, // 507: dockwell.agent.v1.MeshDesired.transit:type_name -> dockwell.agent.v1.MeshTransit
-	276, // 508: dockwell.agent.v1.MeshTransit.peers:type_name -> dockwell.agent.v1.MeshPeer
-	277, // 509: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	281, // 510: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
-	280, // 511: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
-	277, // 512: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	277, // 513: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
-	279, // 514: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
-	4,   // 515: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
-	418, // 516: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
-	293, // 517: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
-	296, // 518: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
-	5,   // 519: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
-	35,  // 520: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
-	37,  // 521: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
-	6,   // 522: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
-	174, // 523: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
-	96,  // 524: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
-	159, // 525: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
-	161, // 526: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
-	94,  // 527: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
-	233, // 528: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
-	36,  // 529: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
-	38,  // 530: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
-	28,  // 531: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
-	175, // 532: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
-	97,  // 533: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
-	160, // 534: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
-	162, // 535: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
-	95,  // 536: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
-	234, // 537: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
-	529, // [529:538] is the sub-list for method output_type
-	520, // [520:529] is the sub-list for method input_type
-	520, // [520:520] is the sub-list for extension type_name
-	520, // [520:520] is the sub-list for extension extendee
-	0,   // [0:520] is the sub-list for field type_name
+	309, // 49: dockwell.agent.v1.LocalEntry.time:type_name -> google.protobuf.Timestamp
+	34,  // 50: dockwell.agent.v1.Hello.seen_generation:type_name -> dockwell.agent.v1.Generation
+	321, // 51: dockwell.agent.v1.Hello.build:type_name -> dockwell.v1.BuildInfo
+	322, // 52: dockwell.agent.v1.Hello.inventory:type_name -> dockwell.v1.ServerInventory
+	20,  // 53: dockwell.agent.v1.Hello.unavailable:type_name -> dockwell.agent.v1.UnavailableKind
+	26,  // 54: dockwell.agent.v1.Hello.desired:type_name -> dockwell.agent.v1.DesiredHeld
+	223, // 55: dockwell.agent.v1.Hello.docker_capabilities:type_name -> dockwell.agent.v1.DockerCapabilities
+	27,  // 56: dockwell.agent.v1.DesiredHeld.held:type_name -> dockwell.agent.v1.HeldResource
+	306, // 57: dockwell.agent.v1.HeldResource.resource:type_name -> dockwell.v1.ResourceRef
+	33,  // 58: dockwell.agent.v1.ConnectResponse.welcome:type_name -> dockwell.agent.v1.Welcome
+	47,  // 59: dockwell.agent.v1.ConnectResponse.call:type_name -> dockwell.agent.v1.Call
+	202, // 60: dockwell.agent.v1.ConnectResponse.cancel:type_name -> dockwell.agent.v1.CancelCall
+	32,  // 61: dockwell.agent.v1.ConnectResponse.drained:type_name -> dockwell.agent.v1.Drained
+	30,  // 62: dockwell.agent.v1.ConnectResponse.public_address:type_name -> dockwell.agent.v1.PublicAddress
+	29,  // 63: dockwell.agent.v1.ConnectResponse.pace:type_name -> dockwell.agent.v1.Pace
+	23,  // 64: dockwell.agent.v1.ConnectResponse.heard:type_name -> dockwell.agent.v1.Heard
+	282, // 65: dockwell.agent.v1.ConnectResponse.mesh_desired:type_name -> dockwell.agent.v1.MeshDesired
+	35,  // 66: dockwell.agent.v1.ConnectResponse.control_moved:type_name -> dockwell.agent.v1.ControlMoved
+	320, // 67: dockwell.agent.v1.Pace.stats_interval:type_name -> google.protobuf.Duration
+	31,  // 68: dockwell.agent.v1.PublicAddress.addresses:type_name -> dockwell.agent.v1.KnownAddress
+	312, // 69: dockwell.agent.v1.PublicAddress.provider:type_name -> dockwell.v1.CloudProvider
+	320, // 70: dockwell.agent.v1.Welcome.stats_interval:type_name -> google.protobuf.Duration
+	34,  // 71: dockwell.agent.v1.Welcome.generation:type_name -> dockwell.agent.v1.Generation
+	34,  // 72: dockwell.agent.v1.ControlMoved.generation:type_name -> dockwell.agent.v1.Generation
+	321, // 73: dockwell.agent.v1.ReceiveControlRequest.build:type_name -> dockwell.v1.BuildInfo
+	39,  // 74: dockwell.agent.v1.ReceiveControlResponse.header:type_name -> dockwell.agent.v1.ControlMoveHeader
+	34,  // 75: dockwell.agent.v1.ControlMoveHeader.generation:type_name -> dockwell.agent.v1.Generation
+	34,  // 76: dockwell.agent.v1.FinishControlMoveResponse.generation:type_name -> dockwell.agent.v1.Generation
+	321, // 77: dockwell.agent.v1.JoinRequest.build:type_name -> dockwell.v1.BuildInfo
+	320, // 78: dockwell.agent.v1.Call.timeout:type_name -> google.protobuf.Duration
+	186, // 79: dockwell.agent.v1.Call.plan:type_name -> dockwell.agent.v1.PlanCall
+	187, // 80: dockwell.agent.v1.Call.apply:type_name -> dockwell.agent.v1.ApplyCall
+	190, // 81: dockwell.agent.v1.Call.observe:type_name -> dockwell.agent.v1.ObserveCall
+	176, // 82: dockwell.agent.v1.Call.log_sources:type_name -> dockwell.agent.v1.LogSourcesCall
+	180, // 83: dockwell.agent.v1.Call.logs:type_name -> dockwell.agent.v1.LogsCall
+	177, // 84: dockwell.agent.v1.Call.forgotten:type_name -> dockwell.agent.v1.ForgottenCall
+	137, // 85: dockwell.agent.v1.Call.containers:type_name -> dockwell.agent.v1.ContainersCall
+	138, // 86: dockwell.agent.v1.Call.list_files:type_name -> dockwell.agent.v1.ListFilesCall
+	139, // 87: dockwell.agent.v1.Call.read_file:type_name -> dockwell.agent.v1.ReadFileCall
+	140, // 88: dockwell.agent.v1.Call.save_file:type_name -> dockwell.agent.v1.SaveFileCall
+	110, // 89: dockwell.agent.v1.Call.adoption:type_name -> dockwell.agent.v1.AdoptionCall
+	111, // 90: dockwell.agent.v1.Call.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewCall
+	112, // 91: dockwell.agent.v1.Call.backup:type_name -> dockwell.agent.v1.BackupCall
+	133, // 92: dockwell.agent.v1.Call.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupCall
+	132, // 93: dockwell.agent.v1.Call.fetch_backup:type_name -> dockwell.agent.v1.FetchBackupCall
+	131, // 94: dockwell.agent.v1.Call.send_backup:type_name -> dockwell.agent.v1.SendBackupCall
+	280, // 95: dockwell.agent.v1.Call.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupCall
+	129, // 96: dockwell.agent.v1.Call.drill_backup:type_name -> dockwell.agent.v1.DrillBackupCall
+	113, // 97: dockwell.agent.v1.Call.list_updates:type_name -> dockwell.agent.v1.ListUpdatesCall
+	135, // 98: dockwell.agent.v1.Call.database:type_name -> dockwell.agent.v1.DatabaseCall
+	61,  // 99: dockwell.agent.v1.Call.firewall:type_name -> dockwell.agent.v1.FirewallCall
+	64,  // 100: dockwell.agent.v1.Call.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessCall
+	62,  // 101: dockwell.agent.v1.Call.ssh:type_name -> dockwell.agent.v1.SshCall
+	63,  // 102: dockwell.agent.v1.Call.fail2ban:type_name -> dockwell.agent.v1.Fail2banCall
+	60,  // 103: dockwell.agent.v1.Call.probe:type_name -> dockwell.agent.v1.ProbeCall
+	198, // 104: dockwell.agent.v1.Call.cancel_build:type_name -> dockwell.agent.v1.CancelBuildCall
+	199, // 105: dockwell.agent.v1.Call.detect_build:type_name -> dockwell.agent.v1.DetectBuildCall
+	88,  // 106: dockwell.agent.v1.Call.disk_use:type_name -> dockwell.agent.v1.DiskUseCall
+	66,  // 107: dockwell.agent.v1.Call.processes:type_name -> dockwell.agent.v1.ProcessesCall
+	86,  // 108: dockwell.agent.v1.Call.end_process:type_name -> dockwell.agent.v1.EndProcessCall
+	94,  // 109: dockwell.agent.v1.Call.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalCall
+	96,  // 110: dockwell.agent.v1.Call.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalCall
+	100, // 111: dockwell.agent.v1.Call.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalCall
+	98,  // 112: dockwell.agent.v1.Call.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterCall
+	89,  // 113: dockwell.agent.v1.Call.task_runs:type_name -> dockwell.agent.v1.TaskRunsCall
+	92,  // 114: dockwell.agent.v1.Call.run_task:type_name -> dockwell.agent.v1.RunTaskCall
+	125, // 115: dockwell.agent.v1.Call.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelCall
+	117, // 116: dockwell.agent.v1.Call.image:type_name -> dockwell.agent.v1.ImageCall
+	115, // 117: dockwell.agent.v1.Call.ports:type_name -> dockwell.agent.v1.PortsCall
+	102, // 118: dockwell.agent.v1.Call.forward:type_name -> dockwell.agent.v1.ForwardCall
+	142, // 119: dockwell.agent.v1.Call.make_file:type_name -> dockwell.agent.v1.MakeFileCall
+	144, // 120: dockwell.agent.v1.Call.move_file:type_name -> dockwell.agent.v1.MoveFileCall
+	146, // 121: dockwell.agent.v1.Call.delete_file:type_name -> dockwell.agent.v1.DeleteFileCall
+	148, // 122: dockwell.agent.v1.Call.list_deleted:type_name -> dockwell.agent.v1.ListDeletedCall
+	150, // 123: dockwell.agent.v1.Call.restore_file:type_name -> dockwell.agent.v1.RestoreFileCall
+	152, // 124: dockwell.agent.v1.Call.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedCall
+	154, // 125: dockwell.agent.v1.Call.begin_upload:type_name -> dockwell.agent.v1.BeginUploadCall
+	156, // 126: dockwell.agent.v1.Call.write_upload:type_name -> dockwell.agent.v1.WriteUploadCall
+	157, // 127: dockwell.agent.v1.Call.finish_upload:type_name -> dockwell.agent.v1.FinishUploadCall
+	159, // 128: dockwell.agent.v1.Call.download_file:type_name -> dockwell.agent.v1.DownloadFileCall
+	108, // 129: dockwell.agent.v1.Call.remember:type_name -> dockwell.agent.v1.RememberCall
+	82,  // 130: dockwell.agent.v1.Call.system_services:type_name -> dockwell.agent.v1.SystemServicesCall
+	84,  // 131: dockwell.agent.v1.Call.system_log:type_name -> dockwell.agent.v1.SystemLogCall
+	80,  // 132: dockwell.agent.v1.Call.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginCall
+	78,  // 133: dockwell.agent.v1.Call.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInCall
+	68,  // 134: dockwell.agent.v1.Call.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesCall
+	127, // 135: dockwell.agent.v1.Call.read_panel:type_name -> dockwell.agent.v1.ReadPanelCall
+	122, // 136: dockwell.agent.v1.Call.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesCall
+	58,  // 137: dockwell.agent.v1.Call.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionCall
+	130, // 138: dockwell.agent.v1.Call.test_sftp_destination:type_name -> dockwell.agent.v1.TestSftpDestinationCall
+	50,  // 139: dockwell.agent.v1.Call.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsCall
+	52,  // 140: dockwell.agent.v1.Call.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerCall
+	54,  // 141: dockwell.agent.v1.Call.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerCall
+	56,  // 142: dockwell.agent.v1.Call.app_ports:type_name -> dockwell.agent.v1.AppPortsCall
+	245, // 143: dockwell.agent.v1.Call.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsCall
+	224, // 144: dockwell.agent.v1.Call.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListCall
+	253, // 145: dockwell.agent.v1.Call.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewCall
+	226, // 146: dockwell.agent.v1.Call.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailCall
+	228, // 147: dockwell.agent.v1.Call.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchCall
+	231, // 148: dockwell.agent.v1.Call.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewCall
+	234, // 149: dockwell.agent.v1.Call.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkCall
+	236, // 150: dockwell.agent.v1.Call.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlCall
+	160, // 151: dockwell.agent.v1.Call.compress_files:type_name -> dockwell.agent.v1.CompressFilesCall
+	162, // 152: dockwell.agent.v1.Call.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveCall
+	164, // 153: dockwell.agent.v1.Call.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobCall
+	323, // 154: dockwell.agent.v1.Call.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysRequest
+	324, // 155: dockwell.agent.v1.Call.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyRequest
+	255, // 156: dockwell.agent.v1.Call.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlCall
+	292, // 157: dockwell.agent.v1.Call.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaCall
+	295, // 158: dockwell.agent.v1.Call.fleet_image:type_name -> dockwell.agent.v1.FleetImageCall
+	299, // 159: dockwell.agent.v1.Call.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeCall
+	279, // 160: dockwell.agent.v1.Call.host_toolbox_read:type_name -> dockwell.agent.v1.HostToolboxReadCall
+	325, // 161: dockwell.agent.v1.Call.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsRequest
+	326, // 162: dockwell.agent.v1.Call.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionRequest
+	327, // 163: dockwell.agent.v1.Call.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsRequest
+	328, // 164: dockwell.agent.v1.Call.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressRequest
+	329, // 165: dockwell.agent.v1.Call.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanRequest
+	166, // 166: dockwell.agent.v1.Call.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsCall
+	261, // 167: dockwell.agent.v1.Call.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsCall
+	263, // 168: dockwell.agent.v1.Call.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessCall
+	265, // 169: dockwell.agent.v1.Call.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeCall
+	267, // 170: dockwell.agent.v1.Call.search_files:type_name -> dockwell.agent.v1.SearchFilesCall
+	269, // 171: dockwell.agent.v1.Call.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLCall
+	271, // 172: dockwell.agent.v1.Call.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadCall
+	247, // 173: dockwell.agent.v1.Call.list_sockets:type_name -> dockwell.agent.v1.ListSocketsCall
+	249, // 174: dockwell.agent.v1.Call.process_detail:type_name -> dockwell.agent.v1.ProcessDetailCall
+	251, // 175: dockwell.agent.v1.Call.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdCall
+	273, // 176: dockwell.agent.v1.Call.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileCall
+	275, // 177: dockwell.agent.v1.Call.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateCall
+	277, // 178: dockwell.agent.v1.Call.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateCall
+	70,  // 179: dockwell.agent.v1.Call.put_fleet:type_name -> dockwell.agent.v1.PutFleetCall
+	297, // 180: dockwell.agent.v1.Call.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryCall
+	74,  // 181: dockwell.agent.v1.Call.fleet_status:type_name -> dockwell.agent.v1.FleetStatusCall
+	48,  // 182: dockwell.agent.v1.Call.end_control_way_back:type_name -> dockwell.agent.v1.EndControlWayBackCall
+	330, // 183: dockwell.agent.v1.ReadTunnelsResult.tunnels:type_name -> dockwell.v1.CloudflaredTunnel
+	331, // 184: dockwell.agent.v1.MakeAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
+	331, // 185: dockwell.agent.v1.ReadAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
+	332, // 186: dockwell.agent.v1.AppPortsResult.ports:type_name -> dockwell.v1.ServicePortCheck
+	1,   // 187: dockwell.agent.v1.ConfirmAccessResult.verdict:type_name -> dockwell.agent.v1.AccessVerdict
+	333, // 188: dockwell.agent.v1.ProcessesResult.list:type_name -> dockwell.v1.ProcessList
+	69,  // 189: dockwell.agent.v1.PutCertificatesCall.certificates:type_name -> dockwell.agent.v1.PutCertificate
+	71,  // 190: dockwell.agent.v1.PutFleetCall.routes:type_name -> dockwell.agent.v1.FleetRoute
+	72,  // 191: dockwell.agent.v1.FleetRoute.upstreams:type_name -> dockwell.agent.v1.FleetUpstream
+	76,  // 192: dockwell.agent.v1.FleetStatusResult.upstreams:type_name -> dockwell.agent.v1.FleetUpstreamStatus
+	334, // 193: dockwell.agent.v1.CheckRegistryLoginResult.state:type_name -> dockwell.v1.RegistryLoginState
+	335, // 194: dockwell.agent.v1.SystemServicesResult.list:type_name -> dockwell.v1.SystemServiceList
+	336, // 195: dockwell.agent.v1.SystemLogCall.level:type_name -> dockwell.v1.LogLevel
+	309, // 196: dockwell.agent.v1.SystemLogCall.since:type_name -> google.protobuf.Timestamp
+	309, // 197: dockwell.agent.v1.SystemLogCall.until:type_name -> google.protobuf.Timestamp
+	337, // 198: dockwell.agent.v1.SystemLogResult.lines:type_name -> dockwell.v1.SystemLogLine
+	338, // 199: dockwell.agent.v1.SystemLogResult.source:type_name -> dockwell.v1.SystemLogSource
+	309, // 200: dockwell.agent.v1.SystemLogResult.searched_to:type_name -> google.protobuf.Timestamp
+	339, // 201: dockwell.agent.v1.EndProcessResult.process:type_name -> dockwell.v1.Process
+	233, // 202: dockwell.agent.v1.DiskUseCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
+	91,  // 203: dockwell.agent.v1.TaskRunsResult.runs:type_name -> dockwell.agent.v1.AgentTaskRun
+	306, // 204: dockwell.agent.v1.AgentTaskRun.task:type_name -> dockwell.v1.ResourceRef
+	340, // 205: dockwell.agent.v1.AgentTaskRun.run:type_name -> dockwell.v1.TaskRun
+	306, // 206: dockwell.agent.v1.RunTaskCall.task:type_name -> dockwell.v1.ResourceRef
+	340, // 207: dockwell.agent.v1.RunTaskResult.run:type_name -> dockwell.v1.TaskRun
+	309, // 208: dockwell.agent.v1.OpenTerminalResult.opened:type_name -> google.protobuf.Timestamp
+	311, // 209: dockwell.agent.v1.AttachTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
+	341, // 210: dockwell.agent.v1.CloseTerminalCall.reason:type_name -> dockwell.v1.TerminalEndReason
+	311, // 211: dockwell.agent.v1.CloseTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
+	311, // 212: dockwell.agent.v1.TerminalRequest.end:type_name -> dockwell.v1.TerminalEnd
+	192, // 213: dockwell.agent.v1.RememberCall.desired:type_name -> dockwell.agent.v1.DesiredResource
+	188, // 214: dockwell.agent.v1.RememberCall.deploy:type_name -> dockwell.agent.v1.Deploy
+	306, // 215: dockwell.agent.v1.AdoptionCall.resource:type_name -> dockwell.v1.ResourceRef
+	306, // 216: dockwell.agent.v1.BackupPreviewCall.volume:type_name -> dockwell.v1.ResourceRef
+	306, // 217: dockwell.agent.v1.BackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	342, // 218: dockwell.agent.v1.ListUpdatesResult.updates:type_name -> dockwell.v1.ServerUpdates
+	343, // 219: dockwell.agent.v1.PortsCall.ports:type_name -> dockwell.v1.ServerPortAsk
+	344, // 220: dockwell.agent.v1.PortsResult.ports:type_name -> dockwell.v1.ServerPortHeld
+	345, // 221: dockwell.agent.v1.ImageCall.search:type_name -> dockwell.v1.SearchImagesRequest
+	346, // 222: dockwell.agent.v1.ImageCall.tags:type_name -> dockwell.v1.ListImageTagsRequest
+	347, // 223: dockwell.agent.v1.ImageCall.image:type_name -> dockwell.v1.GetImageRequest
+	348, // 224: dockwell.agent.v1.ImageCall.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesRequest
+	118, // 225: dockwell.agent.v1.ImageCall.digests:type_name -> dockwell.agent.v1.ImageDigestsCall
+	120, // 226: dockwell.agent.v1.ImageDigests.digests:type_name -> dockwell.agent.v1.ImageDigest
+	349, // 227: dockwell.agent.v1.ImageDigest.answer:type_name -> dockwell.v1.ImageAnswer
+	350, // 228: dockwell.agent.v1.ImageResult.search:type_name -> dockwell.v1.SearchImagesResponse
+	351, // 229: dockwell.agent.v1.ImageResult.tags:type_name -> dockwell.v1.ListImageTagsResponse
+	352, // 230: dockwell.agent.v1.ImageResult.image:type_name -> dockwell.v1.GetImageResponse
+	353, // 231: dockwell.agent.v1.ImageResult.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesResponse
+	119, // 232: dockwell.agent.v1.ImageResult.digests:type_name -> dockwell.agent.v1.ImageDigests
+	349, // 233: dockwell.agent.v1.ImageUpdatesResult.answer:type_name -> dockwell.v1.ImageAnswer
+	309, // 234: dockwell.agent.v1.ImageUpdatesResult.push_time:type_name -> google.protobuf.Timestamp
+	124, // 235: dockwell.agent.v1.ImageUpdatesResult.newer:type_name -> dockwell.agent.v1.NewerTag
+	349, // 236: dockwell.agent.v1.ImageUpdatesResult.tags_answer:type_name -> dockwell.v1.ImageAnswer
+	309, // 237: dockwell.agent.v1.ImageUpdatesResult.running_build_time:type_name -> google.protobuf.Timestamp
+	309, // 238: dockwell.agent.v1.ImageUpdatesResult.build_time:type_name -> google.protobuf.Timestamp
+	354, // 239: dockwell.agent.v1.NewerTag.kind:type_name -> dockwell.v1.UpdateKind
+	309, // 240: dockwell.agent.v1.NewerTag.push_time:type_name -> google.protobuf.Timestamp
+	355, // 241: dockwell.agent.v1.ReadOnePanelResult.found:type_name -> dockwell.v1.OnePanel
+	356, // 242: dockwell.agent.v1.ReadPanelCall.panel:type_name -> dockwell.v1.PanelKind
+	357, // 243: dockwell.agent.v1.ReadPanelResult.found:type_name -> dockwell.v1.Panel
+	306, // 244: dockwell.agent.v1.DrillBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	306, // 245: dockwell.agent.v1.SendBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	306, // 246: dockwell.agent.v1.FetchBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	306, // 247: dockwell.agent.v1.DeleteBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	306, // 248: dockwell.agent.v1.RestoreSource.from:type_name -> dockwell.v1.ResourceRef
+	136, // 249: dockwell.agent.v1.DatabaseCall.databases:type_name -> dockwell.agent.v1.DatabaseAsked
+	306, // 250: dockwell.agent.v1.DatabaseAsked.service:type_name -> dockwell.v1.ResourceRef
+	358, // 251: dockwell.agent.v1.DatabaseAsked.engine:type_name -> dockwell.v1.DatabaseEngine
+	2,   // 252: dockwell.agent.v1.FileRefusal.kind:type_name -> dockwell.agent.v1.FileRefusal.Kind
+	359, // 253: dockwell.agent.v1.MakeFileCall.type:type_name -> dockwell.v1.FileType
+	360, // 254: dockwell.agent.v1.MakeFileResult.made:type_name -> dockwell.v1.MakeFileResponse
+	141, // 255: dockwell.agent.v1.MakeFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	361, // 256: dockwell.agent.v1.MoveFileResult.moved:type_name -> dockwell.v1.MoveFileResponse
+	141, // 257: dockwell.agent.v1.MoveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	362, // 258: dockwell.agent.v1.DeleteFileResult.deleted:type_name -> dockwell.v1.DeleteFileResponse
+	141, // 259: dockwell.agent.v1.DeleteFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	363, // 260: dockwell.agent.v1.ListDeletedResult.listing:type_name -> dockwell.v1.ListDeletedFilesResponse
+	364, // 261: dockwell.agent.v1.RestoreFileResult.restored:type_name -> dockwell.v1.RestoreFileResponse
+	141, // 262: dockwell.agent.v1.RestoreFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	365, // 263: dockwell.agent.v1.PurgeDeletedResult.purged:type_name -> dockwell.v1.DeletedFile
+	141, // 264: dockwell.agent.v1.PurgeDeletedResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	366, // 265: dockwell.agent.v1.BeginUploadCall.unpack:type_name -> dockwell.v1.Unpack
+	367, // 266: dockwell.agent.v1.UploadResult.upload:type_name -> dockwell.v1.Upload
+	141, // 267: dockwell.agent.v1.UploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	368, // 268: dockwell.agent.v1.FinishUploadResult.finished:type_name -> dockwell.v1.FinishUploadResponse
+	141, // 269: dockwell.agent.v1.FinishUploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	305, // 270: dockwell.agent.v1.CompressFilesResult.job:type_name -> dockwell.v1.ArchiveJob
+	141, // 271: dockwell.agent.v1.CompressFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	305, // 272: dockwell.agent.v1.ExtractArchiveResult.job:type_name -> dockwell.v1.ArchiveJob
+	141, // 273: dockwell.agent.v1.ExtractArchiveResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	305, // 274: dockwell.agent.v1.GetArchiveJobResult.job:type_name -> dockwell.v1.ArchiveJob
+	141, // 275: dockwell.agent.v1.GetArchiveJobResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	305, // 276: dockwell.agent.v1.ListArchiveJobsResult.jobs:type_name -> dockwell.v1.ArchiveJob
+	141, // 277: dockwell.agent.v1.DownloadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	369, // 278: dockwell.agent.v1.ListFilesResult.listing:type_name -> dockwell.v1.ListFilesResponse
+	141, // 279: dockwell.agent.v1.ListFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	370, // 280: dockwell.agent.v1.ReadFileResult.file:type_name -> dockwell.v1.ReadFileResponse
+	141, // 281: dockwell.agent.v1.ReadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	371, // 282: dockwell.agent.v1.SaveFileResult.saved:type_name -> dockwell.v1.SaveFileResponse
+	141, // 283: dockwell.agent.v1.SaveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	306, // 284: dockwell.agent.v1.LogSourcesCall.resource:type_name -> dockwell.v1.ResourceRef
+	178, // 285: dockwell.agent.v1.ForgottenCall.services:type_name -> dockwell.agent.v1.ForgottenService
+	306, // 286: dockwell.agent.v1.ForgottenService.resource:type_name -> dockwell.v1.ResourceRef
+	306, // 287: dockwell.agent.v1.LogsCall.resource:type_name -> dockwell.v1.ResourceRef
+	309, // 288: dockwell.agent.v1.LogsCall.since:type_name -> google.protobuf.Timestamp
+	309, // 289: dockwell.agent.v1.LogsCall.until:type_name -> google.protobuf.Timestamp
+	336, // 290: dockwell.agent.v1.LogsCall.levels:type_name -> dockwell.v1.LogLevel
+	182, // 291: dockwell.agent.v1.LogsCall.after:type_name -> dockwell.agent.v1.LogCursor
+	182, // 292: dockwell.agent.v1.LogsCall.before:type_name -> dockwell.agent.v1.LogCursor
+	309, // 293: dockwell.agent.v1.LogsCall.resume_from:type_name -> google.protobuf.Timestamp
+	320, // 294: dockwell.agent.v1.LogsCall.last:type_name -> google.protobuf.Duration
+	3,   // 295: dockwell.agent.v1.LogsCall.window_order:type_name -> dockwell.agent.v1.LogsCall.WindowOrder
+	181, // 296: dockwell.agent.v1.LogsCall.system:type_name -> dockwell.agent.v1.SystemLogFollow
+	336, // 297: dockwell.agent.v1.SystemLogFollow.level:type_name -> dockwell.v1.LogLevel
+	309, // 298: dockwell.agent.v1.LogCursor.time:type_name -> google.protobuf.Timestamp
+	309, // 299: dockwell.agent.v1.LogScan.oldest_time:type_name -> google.protobuf.Timestamp
+	372, // 300: dockwell.agent.v1.SendLogsRequest.sources:type_name -> dockwell.v1.LogSource
+	373, // 301: dockwell.agent.v1.SendLogsRequest.chunks:type_name -> dockwell.v1.LogChunk
+	183, // 302: dockwell.agent.v1.SendLogsRequest.scans:type_name -> dockwell.agent.v1.LogScan
+	309, // 303: dockwell.agent.v1.SendLogsRequest.started:type_name -> google.protobuf.Timestamp
+	337, // 304: dockwell.agent.v1.SendLogsRequest.system_lines:type_name -> dockwell.v1.SystemLogLine
+	192, // 305: dockwell.agent.v1.PlanCall.desired:type_name -> dockwell.agent.v1.DesiredResource
+	294, // 306: dockwell.agent.v1.ApplyCall.fleet_image:type_name -> dockwell.agent.v1.FleetImagePrepare
+	233, // 307: dockwell.agent.v1.ApplyCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
+	374, // 308: dockwell.agent.v1.ApplyCall.step:type_name -> dockwell.v1.PlanStep
+	192, // 309: dockwell.agent.v1.ApplyCall.desired:type_name -> dockwell.agent.v1.DesiredResource
+	188, // 310: dockwell.agent.v1.ApplyCall.deploy:type_name -> dockwell.agent.v1.Deploy
+	301, // 311: dockwell.agent.v1.ApplyCall.planned_leads:type_name -> dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
+	302, // 312: dockwell.agent.v1.Values.values:type_name -> dockwell.agent.v1.Values.ValuesEntry
+	306, // 313: dockwell.agent.v1.ObserveCall.resources:type_name -> dockwell.v1.ResourceRef
+	375, // 314: dockwell.agent.v1.DesiredResource.host_toolbox:type_name -> dockwell.v1.HostToolboxPlan
+	376, // 315: dockwell.agent.v1.DesiredResource.docker_maintenance:type_name -> dockwell.v1.DockerMaintenance
+	306, // 316: dockwell.agent.v1.DesiredResource.resource:type_name -> dockwell.v1.ResourceRef
+	134, // 317: dockwell.agent.v1.DesiredResource.restore:type_name -> dockwell.agent.v1.RestoreSource
+	194, // 318: dockwell.agent.v1.DesiredResource.backup_also:type_name -> dockwell.agent.v1.DatabaseDump
+	197, // 319: dockwell.agent.v1.DesiredResource.install_updates:type_name -> dockwell.agent.v1.InstallUpdates
+	196, // 320: dockwell.agent.v1.DesiredResource.move_database:type_name -> dockwell.agent.v1.MoveDatabase
+	195, // 321: dockwell.agent.v1.DesiredResource.unit:type_name -> dockwell.agent.v1.UnitAction
+	193, // 322: dockwell.agent.v1.DesiredResource.panel:type_name -> dockwell.agent.v1.PanelAction
+	191, // 323: dockwell.agent.v1.DesiredResource.upgrade_agent:type_name -> dockwell.agent.v1.UpgradeAgent
+	356, // 324: dockwell.agent.v1.PanelAction.panel:type_name -> dockwell.v1.PanelKind
+	377, // 325: dockwell.agent.v1.PanelAction.parts:type_name -> dockwell.v1.HostPanelPart
+	378, // 326: dockwell.agent.v1.UnitAction.action:type_name -> dockwell.v1.SystemServiceAction
+	379, // 327: dockwell.agent.v1.InstallUpdates.packages:type_name -> dockwell.v1.PackageUpdate
+	306, // 328: dockwell.agent.v1.CancelBuildCall.resource:type_name -> dockwell.v1.ResourceRef
+	380, // 329: dockwell.agent.v1.DetectBuildCall.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
+	310, // 330: dockwell.agent.v1.DetectBuildResult.detection:type_name -> dockwell.v1.BuildDetection
+	216, // 331: dockwell.agent.v1.CallResult.error:type_name -> dockwell.agent.v1.CallError
+	217, // 332: dockwell.agent.v1.CallResult.plan:type_name -> dockwell.agent.v1.PlanResult
+	220, // 333: dockwell.agent.v1.CallResult.apply:type_name -> dockwell.agent.v1.ApplyResult
+	221, // 334: dockwell.agent.v1.CallResult.observe:type_name -> dockwell.agent.v1.ObserveResult
+	214, // 335: dockwell.agent.v1.CallResult.log_sources:type_name -> dockwell.agent.v1.LogSourcesResult
+	215, // 336: dockwell.agent.v1.CallResult.logs:type_name -> dockwell.agent.v1.LogsResult
+	179, // 337: dockwell.agent.v1.CallResult.forgotten:type_name -> dockwell.agent.v1.ForgottenResult
+	213, // 338: dockwell.agent.v1.CallResult.containers:type_name -> dockwell.agent.v1.ContainersResult
+	173, // 339: dockwell.agent.v1.CallResult.list_files:type_name -> dockwell.agent.v1.ListFilesResult
+	174, // 340: dockwell.agent.v1.CallResult.read_file:type_name -> dockwell.agent.v1.ReadFileResult
+	175, // 341: dockwell.agent.v1.CallResult.save_file:type_name -> dockwell.agent.v1.SaveFileResult
+	205, // 342: dockwell.agent.v1.CallResult.adoption:type_name -> dockwell.agent.v1.AdoptionResult
+	207, // 343: dockwell.agent.v1.CallResult.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewResult
+	208, // 344: dockwell.agent.v1.CallResult.backup:type_name -> dockwell.agent.v1.BackupResult
+	211, // 345: dockwell.agent.v1.CallResult.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupResult
+	208, // 346: dockwell.agent.v1.CallResult.fetch_backup:type_name -> dockwell.agent.v1.BackupResult
+	210, // 347: dockwell.agent.v1.CallResult.send_backup:type_name -> dockwell.agent.v1.SendBackupResult
+	281, // 348: dockwell.agent.v1.CallResult.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupResult
+	209, // 349: dockwell.agent.v1.CallResult.drill_backup:type_name -> dockwell.agent.v1.DrillBackupResult
+	114, // 350: dockwell.agent.v1.CallResult.list_updates:type_name -> dockwell.agent.v1.ListUpdatesResult
+	212, // 351: dockwell.agent.v1.CallResult.database:type_name -> dockwell.agent.v1.DatabaseResult
+	381, // 352: dockwell.agent.v1.CallResult.firewall:type_name -> dockwell.v1.ServerFirewall
+	65,  // 353: dockwell.agent.v1.CallResult.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessResult
+	382, // 354: dockwell.agent.v1.CallResult.ssh:type_name -> dockwell.v1.ServerSsh
+	383, // 355: dockwell.agent.v1.CallResult.fail2ban:type_name -> dockwell.v1.ServerFail2ban
+	204, // 356: dockwell.agent.v1.CallResult.probe:type_name -> dockwell.agent.v1.ProbeResult
+	201, // 357: dockwell.agent.v1.CallResult.cancel_build:type_name -> dockwell.agent.v1.CancelBuildResult
+	200, // 358: dockwell.agent.v1.CallResult.detect_build:type_name -> dockwell.agent.v1.DetectBuildResult
+	384, // 359: dockwell.agent.v1.CallResult.disk_use:type_name -> dockwell.v1.ServerDiskUse
+	67,  // 360: dockwell.agent.v1.CallResult.processes:type_name -> dockwell.agent.v1.ProcessesResult
+	87,  // 361: dockwell.agent.v1.CallResult.end_process:type_name -> dockwell.agent.v1.EndProcessResult
+	95,  // 362: dockwell.agent.v1.CallResult.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalResult
+	97,  // 363: dockwell.agent.v1.CallResult.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalResult
+	101, // 364: dockwell.agent.v1.CallResult.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalResult
+	99,  // 365: dockwell.agent.v1.CallResult.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterResult
+	90,  // 366: dockwell.agent.v1.CallResult.task_runs:type_name -> dockwell.agent.v1.TaskRunsResult
+	93,  // 367: dockwell.agent.v1.CallResult.run_task:type_name -> dockwell.agent.v1.RunTaskResult
+	126, // 368: dockwell.agent.v1.CallResult.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelResult
+	121, // 369: dockwell.agent.v1.CallResult.image:type_name -> dockwell.agent.v1.ImageResult
+	116, // 370: dockwell.agent.v1.CallResult.ports:type_name -> dockwell.agent.v1.PortsResult
+	103, // 371: dockwell.agent.v1.CallResult.forward:type_name -> dockwell.agent.v1.ForwardResult
+	143, // 372: dockwell.agent.v1.CallResult.make_file:type_name -> dockwell.agent.v1.MakeFileResult
+	145, // 373: dockwell.agent.v1.CallResult.move_file:type_name -> dockwell.agent.v1.MoveFileResult
+	147, // 374: dockwell.agent.v1.CallResult.delete_file:type_name -> dockwell.agent.v1.DeleteFileResult
+	149, // 375: dockwell.agent.v1.CallResult.list_deleted:type_name -> dockwell.agent.v1.ListDeletedResult
+	151, // 376: dockwell.agent.v1.CallResult.restore_file:type_name -> dockwell.agent.v1.RestoreFileResult
+	153, // 377: dockwell.agent.v1.CallResult.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedResult
+	155, // 378: dockwell.agent.v1.CallResult.begin_upload:type_name -> dockwell.agent.v1.UploadResult
+	155, // 379: dockwell.agent.v1.CallResult.write_upload:type_name -> dockwell.agent.v1.UploadResult
+	158, // 380: dockwell.agent.v1.CallResult.finish_upload:type_name -> dockwell.agent.v1.FinishUploadResult
+	168, // 381: dockwell.agent.v1.CallResult.download_file:type_name -> dockwell.agent.v1.DownloadFileResult
+	109, // 382: dockwell.agent.v1.CallResult.remember:type_name -> dockwell.agent.v1.RememberResult
+	83,  // 383: dockwell.agent.v1.CallResult.system_services:type_name -> dockwell.agent.v1.SystemServicesResult
+	85,  // 384: dockwell.agent.v1.CallResult.system_log:type_name -> dockwell.agent.v1.SystemLogResult
+	81,  // 385: dockwell.agent.v1.CallResult.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginResult
+	79,  // 386: dockwell.agent.v1.CallResult.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInResult
+	77,  // 387: dockwell.agent.v1.CallResult.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesResult
+	128, // 388: dockwell.agent.v1.CallResult.read_panel:type_name -> dockwell.agent.v1.ReadPanelResult
+	123, // 389: dockwell.agent.v1.CallResult.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesResult
+	59,  // 390: dockwell.agent.v1.CallResult.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionResult
+	385, // 391: dockwell.agent.v1.CallResult.test_sftp_destination:type_name -> dockwell.v1.TestBackupDestinationResponse
+	51,  // 392: dockwell.agent.v1.CallResult.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsResult
+	53,  // 393: dockwell.agent.v1.CallResult.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerResult
+	55,  // 394: dockwell.agent.v1.CallResult.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerResult
+	57,  // 395: dockwell.agent.v1.CallResult.app_ports:type_name -> dockwell.agent.v1.AppPortsResult
+	246, // 396: dockwell.agent.v1.CallResult.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsResult
+	225, // 397: dockwell.agent.v1.CallResult.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListResult
+	254, // 398: dockwell.agent.v1.CallResult.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewResult
+	227, // 399: dockwell.agent.v1.CallResult.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailResult
+	229, // 400: dockwell.agent.v1.CallResult.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchResult
+	232, // 401: dockwell.agent.v1.CallResult.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewResult
+	235, // 402: dockwell.agent.v1.CallResult.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkResult
+	241, // 403: dockwell.agent.v1.CallResult.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlResult
+	161, // 404: dockwell.agent.v1.CallResult.compress_files:type_name -> dockwell.agent.v1.CompressFilesResult
+	163, // 405: dockwell.agent.v1.CallResult.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveResult
+	165, // 406: dockwell.agent.v1.CallResult.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobResult
+	386, // 407: dockwell.agent.v1.CallResult.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysResponse
+	387, // 408: dockwell.agent.v1.CallResult.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyResponse
+	260, // 409: dockwell.agent.v1.CallResult.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlResult
+	293, // 410: dockwell.agent.v1.CallResult.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaResult
+	296, // 411: dockwell.agent.v1.CallResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
+	300, // 412: dockwell.agent.v1.CallResult.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeResult
+	388, // 413: dockwell.agent.v1.CallResult.host_toolbox_read:type_name -> dockwell.v1.HostToolboxStatus
+	389, // 414: dockwell.agent.v1.CallResult.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsResponse
+	390, // 415: dockwell.agent.v1.CallResult.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionResponse
+	391, // 416: dockwell.agent.v1.CallResult.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsResponse
+	392, // 417: dockwell.agent.v1.CallResult.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressResponse
+	393, // 418: dockwell.agent.v1.CallResult.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanResponse
+	167, // 419: dockwell.agent.v1.CallResult.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsResult
+	262, // 420: dockwell.agent.v1.CallResult.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsResult
+	264, // 421: dockwell.agent.v1.CallResult.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessResult
+	266, // 422: dockwell.agent.v1.CallResult.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeResult
+	268, // 423: dockwell.agent.v1.CallResult.search_files:type_name -> dockwell.agent.v1.SearchFilesResult
+	270, // 424: dockwell.agent.v1.CallResult.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLResult
+	272, // 425: dockwell.agent.v1.CallResult.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadResult
+	248, // 426: dockwell.agent.v1.CallResult.list_sockets:type_name -> dockwell.agent.v1.ListSocketsResult
+	250, // 427: dockwell.agent.v1.CallResult.process_detail:type_name -> dockwell.agent.v1.ProcessDetailResult
+	252, // 428: dockwell.agent.v1.CallResult.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdResult
+	274, // 429: dockwell.agent.v1.CallResult.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileResult
+	276, // 430: dockwell.agent.v1.CallResult.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateResult
+	278, // 431: dockwell.agent.v1.CallResult.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateResult
+	73,  // 432: dockwell.agent.v1.CallResult.put_fleet:type_name -> dockwell.agent.v1.PutFleetResult
+	298, // 433: dockwell.agent.v1.CallResult.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryResult
+	49,  // 434: dockwell.agent.v1.CallResult.end_control_way_back:type_name -> dockwell.agent.v1.EndControlWayBackResult
+	75,  // 435: dockwell.agent.v1.CallResult.fleet_status:type_name -> dockwell.agent.v1.FleetStatusResult
+	206, // 436: dockwell.agent.v1.AdoptionResult.link_aliases:type_name -> dockwell.agent.v1.LinkAlias
+	394, // 437: dockwell.agent.v1.BackupPreviewResult.method:type_name -> dockwell.v1.BackupMethod
+	394, // 438: dockwell.agent.v1.BackupResult.method:type_name -> dockwell.v1.BackupMethod
+	395, // 439: dockwell.agent.v1.DrillBackupResult.result:type_name -> dockwell.v1.DrillResult
+	396, // 440: dockwell.agent.v1.DatabaseResult.readings:type_name -> dockwell.v1.DatabaseReading
+	397, // 441: dockwell.agent.v1.ContainersResult.containers:type_name -> dockwell.v1.ServerContainer
+	372, // 442: dockwell.agent.v1.LogSourcesResult.sources:type_name -> dockwell.v1.LogSource
+	374, // 443: dockwell.agent.v1.PlanResult.steps:type_name -> dockwell.v1.PlanStep
+	219, // 444: dockwell.agent.v1.PlanResult.unmanaged:type_name -> dockwell.agent.v1.UnmanagedMounts
+	218, // 445: dockwell.agent.v1.PlanResult.via:type_name -> dockwell.agent.v1.PathVia
+	296, // 446: dockwell.agent.v1.ApplyResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
+	222, // 447: dockwell.agent.v1.ObserveResult.resources:type_name -> dockwell.agent.v1.ObservedResource
+	398, // 448: dockwell.agent.v1.DockerInventoryListCall.filter:type_name -> dockwell.v1.DockerObjectFilter
+	399, // 449: dockwell.agent.v1.DockerInventoryListCall.kind:type_name -> dockwell.v1.DockerObjectKind
+	400, // 450: dockwell.agent.v1.DockerInventoryListResult.objects:type_name -> dockwell.v1.DockerObject
+	401, // 451: dockwell.agent.v1.DockerInventoryListResult.overview:type_name -> dockwell.v1.DockerServerSummary
+	400, // 452: dockwell.agent.v1.DockerInventoryDetailResult.object:type_name -> dockwell.v1.DockerObject
+	402, // 453: dockwell.agent.v1.DockerInventoryDetailResult.replacement_key:type_name -> dockwell.v1.DockerObjectKey
+	399, // 454: dockwell.agent.v1.DockerInventoryWatchCall.kind:type_name -> dockwell.v1.DockerObjectKind
+	402, // 455: dockwell.agent.v1.DockerInventoryChanged.changed_keys:type_name -> dockwell.v1.DockerObjectKey
+	403, // 456: dockwell.agent.v1.DockerInventoryChanged.samples:type_name -> dockwell.v1.DockerSample
+	404, // 457: dockwell.agent.v1.DockerInventoryChanged.health_updates:type_name -> dockwell.v1.DockerHealthUpdate
+	405, // 458: dockwell.agent.v1.DockerMaintenancePreviewCall.filters:type_name -> dockwell.v1.DockerCleanupFilters
+	406, // 459: dockwell.agent.v1.DockerMaintenancePreviewResult.targets:type_name -> dockwell.v1.DockerCleanupTarget
+	407, // 460: dockwell.agent.v1.DockerMaintenancePreviewResult.pause:type_name -> dockwell.v1.DockerCleanupPause
+	408, // 461: dockwell.agent.v1.CheckDockerNetworkCall.spec:type_name -> dockwell.resource.v1alpha1.Network
+	409, // 462: dockwell.agent.v1.CheckDockerNetworkResult.findings:type_name -> dockwell.v1.DockerNetworkFinding
+	238, // 463: dockwell.agent.v1.DockerArtifactControlCall.begin_upload:type_name -> dockwell.agent.v1.BeginDockerArtifactCall
+	237, // 464: dockwell.agent.v1.DockerArtifactControlCall.status:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	240, // 465: dockwell.agent.v1.DockerArtifactControlCall.receive:type_name -> dockwell.agent.v1.DockerArtifactStream
+	237, // 466: dockwell.agent.v1.DockerArtifactControlCall.seal:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	240, // 467: dockwell.agent.v1.DockerArtifactControlCall.send:type_name -> dockwell.agent.v1.DockerArtifactStream
+	237, // 468: dockwell.agent.v1.DockerArtifactControlCall.abort:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	239, // 469: dockwell.agent.v1.DockerArtifactControlCall.snapshot_folder:type_name -> dockwell.agent.v1.DockerArtifactFolder
+	410, // 470: dockwell.agent.v1.DockerArtifactControlCall.prepare_push:type_name -> dockwell.v1.DockerImageExport
+	237, // 471: dockwell.agent.v1.DockerArtifactControlCall.list:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	237, // 472: dockwell.agent.v1.DockerArtifactControlCall.discard_export:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	242, // 473: dockwell.agent.v1.DockerArtifactControlCall.pin:type_name -> dockwell.agent.v1.DockerArtifactPin
+	242, // 474: dockwell.agent.v1.DockerArtifactControlCall.release_pin:type_name -> dockwell.agent.v1.DockerArtifactPin
+	411, // 475: dockwell.agent.v1.BeginDockerArtifactCall.kind:type_name -> dockwell.v1.DockerArtifactKind
+	412, // 476: dockwell.agent.v1.DockerArtifactControlResult.artifact:type_name -> dockwell.v1.DockerArtifactInfo
+	413, // 477: dockwell.agent.v1.DockerArtifactControlResult.descriptor:type_name -> dockwell.v1.DockerRegistryDescriptor
+	414, // 478: dockwell.agent.v1.DockerArtifactControlResult.reason:type_name -> dockwell.v1.DockerImageReason
+	412, // 479: dockwell.agent.v1.DockerArtifactControlResult.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
+	415, // 480: dockwell.agent.v1.DockerArtifactControlResult.space:type_name -> dockwell.v1.DockerArtifactSpace
+	242, // 481: dockwell.agent.v1.CheckDockerArtifactPinsRequest.pins:type_name -> dockwell.agent.v1.DockerArtifactPin
+	242, // 482: dockwell.agent.v1.CheckDockerArtifactPinsResponse.ended:type_name -> dockwell.agent.v1.DockerArtifactPin
+	242, // 483: dockwell.agent.v1.CheckDockerArtifactPinsResponse.absent:type_name -> dockwell.agent.v1.DockerArtifactPin
+	416, // 484: dockwell.agent.v1.DockerSettingsCall.check:type_name -> dockwell.resource.v1alpha1.DockerDaemon
+	417, // 485: dockwell.agent.v1.DockerSettingsResult.settings:type_name -> dockwell.v1.DockerSettings
+	418, // 486: dockwell.agent.v1.DockerSettingsResult.checked:type_name -> dockwell.v1.CheckDockerSettingsResponse
+	309, // 487: dockwell.agent.v1.ListSocketsResult.time:type_name -> google.protobuf.Timestamp
+	419, // 488: dockwell.agent.v1.ListSocketsResult.connections:type_name -> dockwell.v1.SocketConnection
+	420, // 489: dockwell.agent.v1.ProcessDetailResult.detail:type_name -> dockwell.v1.ProcessDetail
+	402, // 490: dockwell.agent.v1.DockerLifecyclePreviewCall.keys:type_name -> dockwell.v1.DockerObjectKey
+	421, // 491: dockwell.agent.v1.DockerLifecyclePreviewCall.action:type_name -> dockwell.v1.DockerContainerAction
+	422, // 492: dockwell.agent.v1.DockerLifecyclePreviewResult.targets:type_name -> dockwell.v1.DockerContainerTarget
+	256, // 493: dockwell.agent.v1.DatabaseImportControlCall.begin:type_name -> dockwell.agent.v1.DatabaseImportBegin
+	257, // 494: dockwell.agent.v1.DatabaseImportControlCall.receive:type_name -> dockwell.agent.v1.DatabaseImportReceive
+	258, // 495: dockwell.agent.v1.DatabaseImportControlCall.inspect:type_name -> dockwell.agent.v1.DatabaseImportInspect
+	259, // 496: dockwell.agent.v1.DatabaseImportControlCall.cancel:type_name -> dockwell.agent.v1.DatabaseImportCancel
+	423, // 497: dockwell.agent.v1.ListFileAccountsResult.response:type_name -> dockwell.v1.ListFileAccountsResponse
+	141, // 498: dockwell.agent.v1.ListFileAccountsResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	424, // 499: dockwell.agent.v1.ChangeFileAccessCall.change:type_name -> dockwell.v1.FileAccessChange
+	425, // 500: dockwell.agent.v1.ChangeFileAccessResult.response:type_name -> dockwell.v1.ChangeFileAccessResponse
+	141, // 501: dockwell.agent.v1.ChangeFileAccessResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	426, // 502: dockwell.agent.v1.CalculateFolderSizeResult.response:type_name -> dockwell.v1.CalculateFolderSizeResponse
+	141, // 503: dockwell.agent.v1.CalculateFolderSizeResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	427, // 504: dockwell.agent.v1.SearchFilesResult.response:type_name -> dockwell.v1.SearchFilesResponse
+	141, // 505: dockwell.agent.v1.SearchFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	305, // 506: dockwell.agent.v1.DownloadFileFromURLResult.job:type_name -> dockwell.v1.ArchiveJob
+	141, // 507: dockwell.agent.v1.DownloadFileFromURLResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	305, // 508: dockwell.agent.v1.CancelFileDownloadResult.job:type_name -> dockwell.v1.ArchiveJob
+	141, // 509: dockwell.agent.v1.CancelFileDownloadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	309, // 510: dockwell.agent.v1.RenewCertificateResult.previous_expire_time:type_name -> google.protobuf.Timestamp
+	309, // 511: dockwell.agent.v1.ReadCertificateResult.not_before:type_name -> google.protobuf.Timestamp
+	309, // 512: dockwell.agent.v1.ReadCertificateResult.not_after:type_name -> google.protobuf.Timestamp
+	286, // 513: dockwell.agent.v1.MeshDesired.peers:type_name -> dockwell.agent.v1.MeshPeer
+	287, // 514: dockwell.agent.v1.MeshDesired.release_allocations:type_name -> dockwell.agent.v1.MeshNetwork
+	285, // 515: dockwell.agent.v1.MeshDesired.ingress:type_name -> dockwell.agent.v1.MeshIngress
+	283, // 516: dockwell.agent.v1.MeshDesired.dns_records:type_name -> dockwell.agent.v1.MeshDNSRecord
+	284, // 517: dockwell.agent.v1.MeshDesired.transit:type_name -> dockwell.agent.v1.MeshTransit
+	286, // 518: dockwell.agent.v1.MeshTransit.peers:type_name -> dockwell.agent.v1.MeshPeer
+	287, // 519: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	291, // 520: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
+	290, // 521: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
+	287, // 522: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	287, // 523: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
+	289, // 524: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
+	4,   // 525: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
+	428, // 526: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
+	303, // 527: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
+	306, // 528: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
+	5,   // 529: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
+	43,  // 530: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
+	45,  // 531: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
+	6,   // 532: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
+	184, // 533: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
+	106, // 534: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
+	169, // 535: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
+	171, // 536: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
+	104, // 537: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
+	243, // 538: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
+	37,  // 539: dockwell.agent.v1.AgentService.ReceiveControl:input_type -> dockwell.agent.v1.ReceiveControlRequest
+	40,  // 540: dockwell.agent.v1.AgentService.FinishControlMove:input_type -> dockwell.agent.v1.FinishControlMoveRequest
+	44,  // 541: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
+	46,  // 542: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
+	28,  // 543: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
+	185, // 544: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
+	107, // 545: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
+	170, // 546: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
+	172, // 547: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
+	105, // 548: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
+	244, // 549: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
+	38,  // 550: dockwell.agent.v1.AgentService.ReceiveControl:output_type -> dockwell.agent.v1.ReceiveControlResponse
+	41,  // 551: dockwell.agent.v1.AgentService.FinishControlMove:output_type -> dockwell.agent.v1.FinishControlMoveResponse
+	541, // [541:552] is the sub-list for method output_type
+	530, // [530:541] is the sub-list for method input_type
+	530, // [530:530] is the sub-list for extension type_name
+	530, // [530:530] is the sub-list for extension extendee
+	0,   // [0:530] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_agent_v1_agent_proto_init() }
@@ -28192,8 +29086,15 @@ func file_dockwell_agent_v1_agent_proto_init() {
 		(*ConnectResponse_Pace)(nil),
 		(*ConnectResponse_Heard)(nil),
 		(*ConnectResponse_MeshDesired)(nil),
+		(*ConnectResponse_ControlMoved)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[33].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[32].OneofWrappers = []any{
+		(*ReceiveControlResponse_Header)(nil),
+		(*ReceiveControlResponse_Part)(nil),
+		(*ReceiveControlResponse_Digest)(nil),
+		(*ReceiveControlResponse_Waiting)(nil),
+	}
+	file_dockwell_agent_v1_agent_proto_msgTypes[41].OneofWrappers = []any{
 		(*Call_Plan)(nil),
 		(*Call_Apply)(nil),
 		(*Call_Observe)(nil),
@@ -28297,27 +29198,28 @@ func file_dockwell_agent_v1_agent_proto_init() {
 		(*Call_PutFleet)(nil),
 		(*Call_ConfigureCloudEntry)(nil),
 		(*Call_FleetStatus)(nil),
+		(*Call_EndControlWayBack)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[44].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[54].OneofWrappers = []any{
 		(*ProbeCall_Port)(nil),
 		(*ProbeCall_Url)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[101].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[111].OneofWrappers = []any{
 		(*ImageCall_Search)(nil),
 		(*ImageCall_Tags)(nil),
 		(*ImageCall_Image)(nil),
 		(*ImageCall_Repositories)(nil),
 		(*ImageCall_Digests)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[105].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[115].OneofWrappers = []any{
 		(*ImageResult_Search)(nil),
 		(*ImageResult_Tags)(nil),
 		(*ImageResult_Image)(nil),
 		(*ImageResult_Repositories)(nil),
 		(*ImageResult_Digests)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[176].OneofWrappers = []any{}
-	file_dockwell_agent_v1_agent_proto_msgTypes[187].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[186].OneofWrappers = []any{}
+	file_dockwell_agent_v1_agent_proto_msgTypes[197].OneofWrappers = []any{
 		(*CallResult_Error)(nil),
 		(*CallResult_Plan)(nil),
 		(*CallResult_Apply)(nil),
@@ -28421,11 +29323,12 @@ func file_dockwell_agent_v1_agent_proto_init() {
 		(*CallResult_ReadCertificate)(nil),
 		(*CallResult_PutFleet)(nil),
 		(*CallResult_ConfigureCloudEntry)(nil),
+		(*CallResult_EndControlWayBack)(nil),
 		(*CallResult_FleetStatus)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[206].OneofWrappers = []any{}
-	file_dockwell_agent_v1_agent_proto_msgTypes[214].OneofWrappers = []any{}
-	file_dockwell_agent_v1_agent_proto_msgTypes[220].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[216].OneofWrappers = []any{}
+	file_dockwell_agent_v1_agent_proto_msgTypes[224].OneofWrappers = []any{}
+	file_dockwell_agent_v1_agent_proto_msgTypes[230].OneofWrappers = []any{
 		(*DockerArtifactControlCall_BeginUpload)(nil),
 		(*DockerArtifactControlCall_Status)(nil),
 		(*DockerArtifactControlCall_Receive)(nil),
@@ -28439,28 +29342,28 @@ func file_dockwell_agent_v1_agent_proto_init() {
 		(*DockerArtifactControlCall_Pin)(nil),
 		(*DockerArtifactControlCall_ReleasePin)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[229].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[239].OneofWrappers = []any{
 		(*DockerSettingsCall_Read)(nil),
 		(*DockerSettingsCall_Check)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[230].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[240].OneofWrappers = []any{
 		(*DockerSettingsResult_Settings)(nil),
 		(*DockerSettingsResult_Checked)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[239].OneofWrappers = []any{
+	file_dockwell_agent_v1_agent_proto_msgTypes[249].OneofWrappers = []any{
 		(*DatabaseImportControlCall_Begin)(nil),
 		(*DatabaseImportControlCall_Receive)(nil),
 		(*DatabaseImportControlCall_Inspect)(nil),
 		(*DatabaseImportControlCall_Cancel)(nil),
 	}
-	file_dockwell_agent_v1_agent_proto_msgTypes[277].OneofWrappers = []any{}
+	file_dockwell_agent_v1_agent_proto_msgTypes[287].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_agent_v1_agent_proto_rawDesc), len(file_dockwell_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   288,
+			NumMessages:   298,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -147,6 +147,11 @@ ControlBackupService.SetControlBackupPassphrase      apply        owner      own
 ControlBackupService.SetControlBackupServers         apply        owner      owner      install  session
 ControlBackupService.ShowControlBackupPassphrase     read         owner      owner      install  session
 ControlBackupService.TakeControlBackup               apply        admin      admin      install
+ControlMoveService.CancelControlMove                 apply        owner      owner      install  session
+ControlMoveService.ConfirmControlMove                apply        owner      owner      install  session
+ControlMoveService.GetControlMove                    read         admin      admin      install
+ControlMoveService.PlanControlMove                   read         owner      owner      install  session
+ControlMoveService.StartControlMove                  destructive  owner      owner      install  session
 DatabaseService.AddDatabaseReplica                   plan         admin      admin      project
 DatabaseService.BeginDatabaseImport                  apply        admin      admin      project  session
 DatabaseService.BoundClickHouseLogs                  plan         developer  developer  project

@@ -63,6 +63,10 @@ type meshControl interface {
 // Handler implements AgentService.
 type Handler struct {
 	mesh meshControl
+	// mover hands the control plane over for a move, and generations says the
+	// generation it leads under (ADR 0126). Either may be nil.
+	mover       Mover
+	generations Generations
 
 	auth          *identity.Authority
 	fleet         *fleet.Hub
@@ -352,10 +356,17 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	if hello.GetFollowsPace() {
 		told = h.paceFor(h.fleet.Pace())
 	}
-	if err := stream.Send(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_Welcome{Welcome: &agentv1.Welcome{
-		ServerName:    srv.Name,
-		StatsInterval: durationpb.New(told),
-	}}}); err != nil {
+	welcome := &agentv1.Welcome{ServerName: srv.Name, StatsInterval: durationpb.New(told)}
+	if h.generations != nil {
+		// An agent that saw a generation above this control plane's, with a MAC
+		// only the install's key makes, means a move or a restore replaced it: it
+		// stops leading, and says so (ADR 0126).
+		if h.generations.Seen(ctx, peer.ServerID, hello.GetSeenGeneration()) {
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New("a newer control plane leads this server, so this one no longer does"))
+		}
+		welcome.Generation = h.generations.Current()
+	}
+	if err := stream.Send(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_Welcome{Welcome: welcome}}); err != nil {
 		return err
 	}
 	log := h.logger.With(slog.String("server", peer.ServerID), slog.String("name", srv.Name))

@@ -82,6 +82,22 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           return { title: t`Set the recovery passphrase`, icon: "key" };
         case "control_backup.confirm_passphrase":
           return { title: t`Confirmed the recovery passphrase was kept`, icon: "key" };
+        case "control_move.started":
+          return { title: t`Started moving the control plane to another machine`, icon: "server" };
+        case "control_move.handing_over":
+          return { title: t`Began handing the control plane over`, icon: "server" };
+        case "control_move.moved":
+          return { title: t`Moved the control plane to another machine`, icon: "server" };
+        case "control_move.received":
+          return { title: t`The control plane moved here`, icon: "server" };
+        case "control_move.cancelled":
+          return { title: t`A move of the control plane didn't go ahead`, icon: "server", tone: "warning" };
+        case "control_move.confirmed":
+          return { title: t`Confirmed the control plane's move`, icon: "server" };
+        case "control_move.undone":
+          return { title: t`Took the control plane back on the old control server`, icon: "server", tone: "warning" };
+        case "control_move.superseded":
+          return { title: t`A newer control plane leads, so this one stopped`, icon: "server", tone: "critical" };
       }
       const volume = event.backup?.volume ?? name;
       if (event.action === "backup.taken") return { title: t`Backed up ${volume}`, icon: "archive" };

@@ -50,6 +50,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/tasks"
 	"github.com/dockwell/dockwell/internal/control/terminals"
 	"github.com/dockwell/dockwell/internal/controlbackup"
+	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -127,7 +128,7 @@ var (
 	changeActions = []string{publish.ActionWrite, cistatus.ActionFailed, cistatus.ActionRetried}
 	// A setting of the install isn't managed state, so it's an event, not a change (ADR 0042).
 	// Shared terminal commands live in settings too and are audited there (ADR 0108).
-	settingsActions = slices.Concat(settings.Actions, terminals.CommandActions)
+	settingsActions = slices.Concat(settings.Actions, terminals.CommandActions, controlmove.Actions)
 	// Taking a backup is an event, and a restore is a change (ADR 0033).
 	backupActions = slices.Concat(backups.Actions, controlbackup.Actions)
 	// A scheduled task's run is an event; making or changing the task is a change (ADR 0053).
@@ -179,7 +180,7 @@ var (
 	}
 	// adminActions are on the timeline for admins and the owner alone: what each
 	// person was called, the emails they signed in with, and their chosen time zone.
-	adminActions = slices.Concat([]string{auth.ActionAccountName, auth.ActionAccountEmail, auth.ActionAccountTimeZone}, controlbackup.Actions)
+	adminActions = slices.Concat([]string{auth.ActionAccountName, auth.ActionAccountEmail, auth.ActionAccountTimeZone}, controlbackup.Actions, controlmove.Actions)
 )
 
 // forReader leaves out of f what only admins see on the timeline, for a caller

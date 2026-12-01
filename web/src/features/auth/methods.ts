@@ -94,6 +94,12 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ControlBackupService.showControlBackupPassphrase": "may",
   "ControlBackupService.takeControlBackup": "may",
 
+  "ControlMoveService.cancelControlMove": "may",
+  "ControlMoveService.confirmControlMove": "may",
+  "ControlMoveService.getControlMove": { within: "SettingsService.getControlPlane" },
+  "ControlMoveService.planControlMove": { within: "ControlMoveService.startControlMove" },
+  "ControlMoveService.startControlMove": "may",
+
   "BuildService.cancelBuild": "may",
   "BuildService.detectBuild": "may",
   "BuildService.getBuild": "unused",

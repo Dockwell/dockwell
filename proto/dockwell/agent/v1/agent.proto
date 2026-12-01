@@ -101,6 +101,25 @@ service AgentService {
   rpc CheckDockerArtifactPins(CheckDockerArtifactPinsRequest) returns (CheckDockerArtifactPinsResponse) {
     option (dockwell.v1.effect) = EFFECT_READ;
   }
+
+  // ReceiveControl hands the control plane to a new machine for a move (ADR
+  // 0126). The new machine sends the move's ticket and a key it made for this
+  // move alone; the control plane stops taking writes and sends its bundle,
+  // sealed, with the bundle's key sealed to that key. Like Join, it works
+  // without a client certificate: the ticket's secret is what lets it in, and
+  // the new machine checks the control plane against the CA pin it holds.
+  rpc ReceiveControl(ReceiveControlRequest) returns (stream ReceiveControlResponse) {
+    option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
+  }
+
+  // FinishControlMove ends a move once the new machine holds the whole bundle:
+  // the old control plane stops leading for good, tells its agents where the
+  // control plane went, and answers with the generation the new one leads
+  // under. It answers the same again for the same move, so a lost answer is
+  // asked for again.
+  rpc FinishControlMove(FinishControlMoveRequest) returns (FinishControlMoveResponse) {
+    option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
+  }
 }
 
 // ConnectRequest is one message from the agent.
@@ -451,6 +470,12 @@ message Hello {
   bool reads_log_windows = 523;
   // This agent can keep sealed control plane backups (ADR 0073).
   bool keeps_control_backups = 190;
+  // The highest generation of a control plane this agent has seen, with that
+  // control plane's MAC over it, which it follows no control plane below (ADR
+  // 0126). A control plane that finds a valid one above its own stops leading.
+  Generation seen_generation = 620;
+  // This agent follows a ControlMoved to the new control server's address.
+  bool follows_control_moves = 621;
   bool host_toolbox = 510;
   // A guarded host edit could not yet be restored on startup.
   string host_toolbox_recovery_error = 513;
@@ -752,6 +777,10 @@ message ConnectResponse {
     // Says the control plane has what the agent sent of what it did on its own.
     Heard heard = 164;
     MeshDesired mesh_desired = 530;
+    // The control plane moved to another machine (ADR 0126): the agent keeps
+    // the generation, connects to the new address from now on, and ends this
+    // stream. The move takes 620 to 629 in agent messages.
+    ControlMoved control_moved = 620;
   }
 }
 
@@ -797,6 +826,108 @@ message Welcome {
   // How often the agent should send stats, until a Pace says otherwise. An
   // agent that doesn't follow a pace hears the pace for watching.
   google.protobuf.Duration stats_interval = 2;
+  // The generation the control plane leads under (ADR 0073, ADR 0126): a
+  // number and a random ID, which a move or a restore moves on. An agent
+  // keeps the highest it has seen and follows no control plane below it. The
+  // move takes 620 to 629 in agent messages.
+  Generation generation = 620;
+}
+
+// Generation is a control plane's generation, with the MAC the control plane
+// makes over it under a key from the install's key, so an agent can report it
+// back and no one without that key can claim one.
+message Generation {
+  int64 number = 1;
+  string id = 2;
+  bytes mac = 3;
+}
+
+// ControlMoved says where the control plane went (ADR 0126).
+message ControlMoved {
+  // The new control server's agent endpoint, such as
+  // "https://203.0.113.9:7443".
+  string control_url = 1;
+  // The generation the new control plane leads under.
+  Generation generation = 2;
+}
+
+// ControlMoveTicket is what `dockwell control receive` takes, encoded as
+// "dwm1." followed by the message in unpadded base64url (ADR 0126).
+message ControlMoveTicket {
+  // Where the old control plane's agent listener answers, in the order to try.
+  repeated string control_urls = 1;
+  // The install CA's public key, "sha256:<hex>", which the old control plane
+  // must prove it holds.
+  string ca_pin = 2;
+  // The move.
+  string move_id = 3;
+  // The move's secret. Only its hash is stored.
+  bytes secret = 4;
+  // When the ticket stops working, in Unix seconds.
+  int64 expires = 5;
+  // The new machine's agent endpoint as the servers will reach it.
+  string address = 6;
+  // The install, so the new machine says which one it takes over.
+  string install_id = 7;
+}
+
+// ReceiveControlRequest asks for the control plane, with a move's ticket.
+message ReceiveControlRequest {
+  string move_id = 1;
+  bytes secret = 2;
+  // An X25519 public key the new machine made for this move alone, which the
+  // bundle's key is sealed to with HPKE.
+  bytes receiver_key = 3;
+  // The newest store schema the new machine's build can open. A store newer
+  // than that is refused before the old control plane stops taking writes.
+  int32 schema = 4;
+  // The new machine's hostname, for the record.
+  string hostname = 5;
+  dockwell.v1.BuildInfo build = 6;
+}
+
+// ReceiveControlResponse is one message of the handover: a header, then the
+// bundle in parts, then its digest.
+message ReceiveControlResponse {
+  oneof message {
+    ControlMoveHeader header = 1;
+    // Part of the sealed bundle, at most 1 MiB.
+    bytes part = 2;
+    // The SHA-256 of the whole bundle as sent.
+    bytes digest = 3;
+    // The handover waits, as for a change that's applying, and says why.
+    string waiting = 4;
+  }
+}
+
+// ControlMoveHeader is what comes before a move's bundle.
+message ControlMoveHeader {
+  // The bundle's size in bytes.
+  int64 size = 1;
+  // The generation the new control plane is to lead under.
+  Generation generation = 2;
+  // The bundle's key, sealed to the receiver's key with HPKE after it was
+  // sealed under a key from the ticket's secret.
+  bytes sealed_key = 3;
+  // The store schema of the bundle.
+  int32 schema = 4;
+  // The old control server, which stays as a server of the new control plane.
+  string from_server = 5;
+}
+
+// FinishControlMoveRequest commits a move.
+message FinishControlMoveRequest {
+  string move_id = 1;
+  bytes secret = 2;
+  // The SHA-256 of the bundle as the new machine received it.
+  bytes digest = 3;
+}
+
+// FinishControlMoveResponse confirms a move committed.
+message FinishControlMoveResponse {
+  Generation generation = 1;
+  // How many connected servers were told where the control plane went.
+  int32 told = 2;
 }
 
 // JoinTicket is what `dockwell join` takes, encoded as "dwj1." followed by
@@ -1066,7 +1197,20 @@ message Call {
     PutFleetCall put_fleet = 560;
     ConfigureCloudEntryCall configure_cloud_entry = 610;
     FleetStatusCall fleet_status = 561;
+    // A move was confirmed: the old control server drops the key it kept to undo
+    // it, so its sealed copy opens only with the recovery passphrase (ADR 0126).
+    EndControlWayBackCall end_control_way_back = 622;
   }
+}
+
+// EndControlWayBackCall ends the way back from a move on the old control server.
+message EndControlWayBackCall {
+  string move_id = 1;
+}
+
+// EndControlWayBackResult says whether a key was there to drop.
+message EndControlWayBackResult {
+  bool dropped = 1;
 }
 
 // ReadTunnelsCall asks which Cloudflare tunnels cloudflared runs on the server now,
@@ -3127,6 +3271,7 @@ message CallResult {
     // Fleet ingress results (560 to 569).
     PutFleetResult put_fleet = 560;
     ConfigureCloudEntryResult configure_cloud_entry = 610;
+    EndControlWayBackResult end_control_way_back = 622;
     FleetStatusResult fleet_status = 561;
   }
 }

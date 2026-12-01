@@ -6,6 +6,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -154,6 +155,24 @@ func openControl(ctx context.Context, dir datadir.Dir, location string) (*seal.K
 	}
 	db, err := openLocalState(ctx, dir, location)
 	if err != nil {
+		return nil, nil, err
+	}
+	// A control plane that's handing over, or moved away, takes no changes from
+	// beside it either: they wouldn't reach the one that leads (ADR 0126).
+	if err := db.View(ctx, func(tx *store.Tx) error {
+		m, err := tx.FencingControlMove(ctx)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return nil
+		case err != nil:
+			return err
+		case m.State == store.ControlMoveHandingOver:
+			return fmt.Errorf("the control plane is being handed over to %s, so it takes no changes. Wait for the move to finish, or to time out within two minutes", m.Address)
+		default:
+			return fmt.Errorf("the control plane moved to %s, so this server no longer runs it. Run this on the new control server", m.Address)
+		}
+	}); err != nil {
+		_ = db.Close()
 		return nil, nil, err
 	}
 	return key, db, nil

@@ -80,6 +80,9 @@ Options:
   --join <ticket>      add this server to a control plane, with a ticket from
                        dockwell token create; it runs only the agent, with the
                        agent build (env DOCKWELL_JOIN)
+  --receive <ticket>   take the control plane over on this machine, with a
+                       ticket from Move control server; the old control server
+                       stays as one of its servers (env DOCKWELL_RECEIVE)
   --version <version>  install that release, such as 0.1.0, instead of the
                        latest (env DOCKWELL_VERSION)
   --mirror <url>       download Dockwell from a mirror of its GitHub releases, and
@@ -301,6 +304,8 @@ pick_build() {
 		build=agent
 		[ "$installed_build" != full ] ||
 			build_note="This server has joined a control plane and runs only its agent, so it switches to the agent build, which idles in about a third less memory."
+	elif [ -n "${receive_ticket:-}" ]; then
+		build=full
 	elif [ -n "$ticket" ]; then
 		build=agent
 	else
@@ -672,6 +677,16 @@ join() {
 	sed -n 1p "$tmp/join.log"
 }
 
+# receive takes the control plane over with a move's ticket, before the service
+# starts, so it starts as the control server it took over. A control plane this
+# machine made at an earlier install, with no owner yet, is set aside first.
+receive() {
+	[ -n "${receive_ticket:-}" ] || return 0
+	if ! "$BIN" control receive "$receive_ticket" --data-dir "$DATA" </dev/null; then
+		fail "This machine didn't take the control plane over. Fix what dockwell control receive says above, then run this again; the ticket still works unless it was used or ran out."
+	fi
+}
+
 # role prints what dockwell run does on this server, as the binary decides:
 # "control", or "agent <control plane URL>".
 role() {
@@ -862,6 +877,7 @@ install_dockwell() {
 	fi
 
 	join
+	receive
 	write_service
 	case $init in
 	systemd) service="The systemd service dockwell.service" ;;
@@ -1143,6 +1159,7 @@ options() {
 	[ "$action" != uninstall ] || printf ' --uninstall'
 	[ -z "${remove_ingress:-}" ] || printf ' --remove-ingress'
 	[ -z "$ticket" ] || printf ' --join <ticket>'
+	[ -z "${receive_ticket:-}" ] || printf ' --receive <ticket>'
 	[ -z "$version" ] || printf ' --version %s' "$(quote "$version")"
 	[ -z "$mirror" ] || printf ' --mirror %s' "$(quote "$mirror")"
 	[ -z "$cosign_mirror" ] || printf ' --cosign-mirror %s' "$(quote "$cosign_mirror")"
@@ -1160,12 +1177,13 @@ quote() {
 
 main() {
 	ticket=${DOCKWELL_JOIN:-}
+	receive_ticket=${DOCKWELL_RECEIVE:-}
 	version=${DOCKWELL_VERSION:-}
 	mirror=${DOCKWELL_MIRROR:-}
 	cosign_mirror=${DOCKWELL_COSIGN_MIRROR:-}
 	downgrade=
 	[ "${DOCKWELL_DOWNGRADE:-}" != 1 ] || downgrade=1
-	from_env=${DOCKWELL_JOIN:-${DOCKWELL_VERSION:-${DOCKWELL_MIRROR:-${DOCKWELL_COSIGN_MIRROR:-$downgrade}}}}
+	from_env=${DOCKWELL_RECEIVE:-${DOCKWELL_JOIN:-${DOCKWELL_VERSION:-${DOCKWELL_MIRROR:-${DOCKWELL_COSIGN_MIRROR:-$downgrade}}}}}
 	action=install
 	remove_ingress=
 	while [ $# -gt 0 ]; do
@@ -1177,6 +1195,15 @@ main() {
 			;;
 		--join=*)
 			ticket=${1#--join=}
+			shift
+			;;
+		--receive)
+			[ $# -ge 2 ] || fail "--receive needs a ticket. Make one with Move control server on the control server."
+			receive_ticket=$2
+			shift 2
+			;;
+		--receive=*)
+			receive_ticket=${1#--receive=}
 			shift
 			;;
 		--version)
@@ -1229,6 +1256,7 @@ main() {
 	mirror=${mirror%/}
 	cosign_mirror=${cosign_mirror%/}
 	[ -z "$remove_ingress" ] || [ "$action" = uninstall ] || fail "--remove-ingress goes with --uninstall: run this with both to remove Dockwell and its ingress."
+	[ -z "$receive_ticket" ] || [ -z "$ticket" ] || fail "--receive and --join go to different machines: --receive takes the control plane over, and --join adds a server to it. Run this with one."
 
 	detect
 	case $action in
