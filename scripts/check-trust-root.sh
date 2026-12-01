@@ -73,7 +73,7 @@ check_sigstore() {
   note "scripts/sigstore_trusted_root.json is the trust root Sigstore publishes now."
 
   for file in cosign_checksums.txt cosign_checksums.txt.sigstore.json; do
-    curl -fsSL --retry 3 -o "$work/$file" "$cosign_releases/download/$cosign_version/$file"
+    curl -fsSL --retry 3 --retry-all-errors -o "$work/$file" "$cosign_releases/download/$cosign_version/$file"
   done
   local cosign_release=(--bundle "$work/cosign_checksums.txt.sigstore.json"
     --certificate-identity keyless@projectsigstore.iam.gserviceaccount.com
