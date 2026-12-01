@@ -16,6 +16,7 @@
       "!internal/panel/dist",
       "!**/*.svg",
       "!scripts/sigstore_trusted_root.json",
+      "!scripts/install-test/keyless",
       "!**/testdata"
     ]
   },

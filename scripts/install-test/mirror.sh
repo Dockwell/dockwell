@@ -20,7 +20,8 @@
 #   <out>/cosign/bad/download/<version>/cosign-linux-<arch>
 #                       a cosign that doesn't match its pin
 #   <out>/keyless/      cosign's own release checksums and their bundle, signed
-#                       keyless on Sigstore's public instance, to verify offline
+#                       keyless on Sigstore's public instance, to verify offline,
+#                       from keyless/<version>/ beside this script
 #
 #   scripts/install-test/mirror.sh <releases> <cosign> <out>
 #
@@ -85,8 +86,14 @@ for tree in good bad; do
 done
 printf 'tampered' >>"$out/cosign/bad/download/$cosign_version/cosign-linux-$arch"
 
+# cosign's own checksums and their bundle are kept beside this script for the
+# version install.sh pins, so the test asks nothing of GitHub's releases.
+keyless="$(dirname "$0")/keyless/$cosign_version"
+if [[ ! -f $keyless/cosign_checksums.txt || ! -f $keyless/cosign_checksums.txt.sigstore.json ]]; then
+  echo "mirror: there's no keyless fixture for cosign $cosign_version, which install.sh pins." >&2
+  echo "Download cosign_checksums.txt and cosign_checksums.txt.sigstore.json from $cosign_releases/download/$cosign_version/ into scripts/install-test/keyless/$cosign_version/, and remove the old version's folder." >&2
+  exit 1
+fi
 mkdir -p "$out/keyless"
-for file in cosign_checksums.txt cosign_checksums.txt.sigstore.json; do
-  curl -fsSL --retry 3 -o "$out/keyless/$file" "$cosign_releases/download/$cosign_version/$file"
-done
+cp "$keyless/cosign_checksums.txt" "$keyless/cosign_checksums.txt.sigstore.json" "$out/keyless/"
 echo "mirror: v$OLD, v$NEW and cosign $cosign_version for linux/$arch in $out"

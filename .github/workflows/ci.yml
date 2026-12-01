@@ -195,8 +195,11 @@ jobs:
     # 9 minutes at most since the owner proof on real Docker (#812) and #815's
     # setup-link tests joined it, and half a minute for nftables. Tests that pull
     # app images swing with the registry: internal/agent took 274 s on one run and
-    # passed Go's 600 s default on the next (2026-11-24), hence -timeout 20m below.
-    timeout-minutes: 25
+    # passed Go's 600 s default on the next (2026-11-24), hence the -timeout below.
+    # The fleet's replica tests made it longer: on 2026-12-01 setup took 5 minutes,
+    # the tests 15 (internal/agent 726 s, internal/database 450 s) and the steps after
+    # them 4, and the job ran out at 25 minutes with every test passing.
+    timeout-minutes: 40
     # The drivers' tests against the runner's Docker Engine, beside docker compose
     # (ADR 0021).
     env:
@@ -277,7 +280,7 @@ jobs:
           echo "dafb704d3e602980ef6dcadfbd9ca8b8660736cdbfbcbd1cdd5c0638ab097cfd  $RUNNER_TEMP/mysql-server-core.deb" | sha256sum -c -
           dpkg-deb -x "$RUNNER_TEMP/mysql-server-core.deb" "$RUNNER_TEMP/mysql-server-core"
           export DOCKWELL_TEST_MYSQLBINLOG="$RUNNER_TEMP/mysql-server-core/usr/bin/mysqlbinlog"
-          go test -timeout 20m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
+          go test -timeout 25m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestReviewedImagePushOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for test in TestSQLReplicasStreamAndFenceOnRealDocker TestKeyValueReplicasStreamAndFenceOnRealDocker; do
