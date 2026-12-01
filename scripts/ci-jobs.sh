@@ -39,13 +39,13 @@ shopt -s inherit_errexit
 # listed. Licenses and links and Install, every job always run, and Build of
 # main runs on every pull request, as it can't run this before it builds.
 # every-leg isn't a job: it runs every install leg, not only some.
-ci_jobs="go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel small-host swarm-docker"
+ci_jobs="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel small-host swarm-docker"
 install_jobs="snapshot budgets install systemd every-leg"
 every_job="$ci_jobs $install_jobs"
 
 # What each job is called in its workflow.
 declare -A names=(
-  [go]="Go" [docker-go]="Go on Docker" [caddy-go]="Go on Caddy" [docker-e2e]="Service end to end on Docker"
+  [go]="Go" [control-go]="Go control plane" [docker-go]="Go on Docker" [caddy-go]="Go on Caddy" [docker-e2e]="Service end to end on Docker"
   [catalog-docker]="Catalog on Docker" [store-docker]="Other stores on Docker" [docker-panel]="Panel end to end on Docker" [logs-load]="Log load"
   [containers-load]="Hundreds of containers" [transfers-load]="Transfer load" [e2e]="Panel end to end" [schema]="API schema" [panel]="Panel"
   [small-host]="Small host" [chaos]="Chaos on Docker" [swarm-docker]="Swarm import on Docker"
@@ -199,6 +199,9 @@ reasons() {
         [[ -n ${why[$job]:-} ]] || why[$job]="\`$path\` needs it"
       done
     done
+    # Go control plane runs internal/control's tests, which the Go job leaves to it
+    # as they need runners of their own (#998), for whatever needs the Go job.
+    [[ -z ${why[go]:-} ]] || why[control-go]=${why[go]}
   fi
   for job in $every_job; do
     if [[ -n ${why[$job]:-} ]]; then printf '%s\t%s\n' "$job" "${why[$job]}"; fi
