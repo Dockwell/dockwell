@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/control/identity"
 )
 
 // Mover hands the control plane to a new machine for a move (ADR 0126). Its
@@ -20,8 +21,10 @@ type Mover interface {
 	Receive(ctx context.Context, req *agentv1.ReceiveControlRequest, peer string, send func(*agentv1.ReceiveControlResponse) error) error
 	Finish(ctx context.Context, req *agentv1.FinishControlMoveRequest) (*agentv1.FinishControlMoveResponse, error)
 	// Undo hands the control plane a move brought here back to the old control
-	// server, server, which asks with its own certificate.
-	Undo(ctx context.Context, server string, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error)
+	// server, server, which asks with its own certificate. replaced says that
+	// certificate is one this store replaced, which only the move's old control
+	// server may ask with.
+	Undo(ctx context.Context, server string, replaced bool, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error)
 }
 
 // Generations says the generation the control plane leads under, for each
@@ -84,13 +87,21 @@ func (h *Handler) UndoControlMove(ctx context.Context, req *connect.Request[agen
 	}
 	// The old control server asks with its own agent's certificate, which it
 	// may have renewed with the control plane it took back, so this store never
-	// saw it: the install's CA signed it for a server this store knows and hasn't
-	// removed, and the generation's MAC, which only the install's key makes, is
-	// what lets it undo the move (ADR 0126).
-	if _, err := h.auth.CheckServer(ctx, peer.ServerID); err != nil {
-		return nil, h.rpcError(ctx, err)
+	// saw it. Such a certificate passes here when the install's CA signed it for
+	// a server this store knows and hasn't removed, and the undo then takes it
+	// only from the move's old control server, whose generation's MAC, which
+	// only the install's key makes, is what lets it undo the move (ADR 0126).
+	replaced := false
+	if _, err := h.auth.CheckConnection(ctx, peer.ServerID, peer.Serial); err != nil {
+		if !errors.Is(err, identity.ErrStaleCertificate) {
+			return nil, h.rpcError(ctx, err)
+		}
+		if _, err := h.auth.CheckServer(ctx, peer.ServerID); err != nil {
+			return nil, h.rpcError(ctx, err)
+		}
+		replaced = true
 	}
-	res, err := h.mover.Undo(ctx, peer.ServerID, req.Msg)
+	res, err := h.mover.Undo(ctx, peer.ServerID, replaced, req.Msg)
 	if err != nil {
 		return nil, err
 	}

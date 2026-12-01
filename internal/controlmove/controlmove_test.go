@@ -360,6 +360,57 @@ func TestTheLeaderStopsForAValidNewerGeneration(t *testing.T) {
 	})
 }
 
+// A look under the fence (Hold) lifts only its own fence when it ends: a
+// handover's, raised before or during the look, stays up until the handover
+// lifts it, and a control plane taken back stays fenced (#1003's re-check 2,
+// R1).
+func TestAHoldLiftsOnlyItsOwnFence(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFixture(t, store.SQLite)
+	l := NewLeader(f.db, f.key, f.auth.InstallID(), t.TempDir(), f.logger)
+	fenced := func(want string) {
+		t.Helper()
+		why := f.db.Fenced()
+		switch {
+		case want == "" && why != nil:
+			t.Fatalf("the store is fenced: %v", why)
+		case want != "" && (why == nil || !strings.Contains(why.Error(), want)):
+			t.Fatalf("the store's fence = %v, want %q", why, want)
+		}
+	}
+
+	release := l.Hold("a look")
+	fenced("a look")
+	l.Fence("a handover")
+	release()
+	fenced("a handover")
+	release()
+	fenced("a handover")
+	if !l.Lift() {
+		t.Fatal("the handover's fence didn't come down once it was lifted")
+	}
+	fenced("")
+
+	l.Fence("a handover")
+	release = l.Hold("a look")
+	fenced("a handover")
+	if l.Lift() {
+		t.Fatal("a handover's lift took the fence down while a look was under way")
+	}
+	fenced("a handover")
+	release()
+	fenced("")
+
+	release = l.Hold("a look")
+	l.TakenBack(ctx, "srv_old", Signed(f.key, f.auth.InstallID(), l.Current().GetNumber()+1, "gen_back"), "https://203.0.113.1:7443", f.own)
+	release()
+	fenced("newer control plane leads")
+	if l.Lift() {
+		t.Fatal("the fence of a control plane taken back came down")
+	}
+}
+
 func TestAgentAddressNamesTheAgentListener(t *testing.T) {
 	t.Parallel()
 	for given, want := range map[string]string{

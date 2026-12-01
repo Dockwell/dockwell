@@ -24,6 +24,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/control/identity"
 	"github.com/dockwell/dockwell/internal/controlbackup"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/seal"
@@ -104,8 +105,11 @@ type HandoverConfig struct {
 	// beforeUncommit, in a test, runs just before a commit that isn't durable
 	// is taken back, and fails that with what it returns.
 	beforeUncommit func() error
-	// afterUndoRead, in a test, runs just after an undo read the move.
-	afterUndoRead func()
+	// beforeUndoHold, in a test, runs once an undo passed its checks, just
+	// before it fences the store; afterUndoRead runs just after it read the
+	// move again under the fence.
+	beforeUndoHold func()
+	afterUndoRead  func()
 }
 
 // TestCrashAfterCommit has a handover stop the process at once after a move's
@@ -661,49 +665,47 @@ func syncDir(dir string) error {
 }
 
 // Undo hands the control plane a move brought here back to the old control
-// server, which asks with its own certificate (agentapi.Mover). Once the old
-// control server shows the generation it takes it back under, above this one's,
-// with the install's MAC, this control plane stops leading for good and sends
-// its servers back; a move the owner confirmed here isn't undone.
-func (h *Handover) Undo(ctx context.Context, server string, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error) {
+// server, which asks with its own certificate (agentapi.Mover); replaced says
+// that certificate isn't the one this store holds for the server, nor the one
+// it replaced, which only the move's old control server may ask with. Once the
+// old control server shows the generation it takes it back under, above this
+// one's, with the install's MAC, this control plane stops leading for good and
+// sends its servers back; a move the owner confirmed here isn't undone.
+func (h *Handover) Undo(ctx context.Context, server string, replaced bool, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error) {
 	if h.cfg.Leader == nil {
 		return nil, errors.New("this control plane can't stop leading")
 	}
-	// The fence goes up before the move is read, as a confirm is a write: one
-	// that landed is read here, and none lands between the read and the stop.
-	release := h.cfg.Leader.Hold("the old control server is taking the control plane back")
-	refuse := func(err error) (*agentv1.UndoControlMoveResponse, error) {
-		release()
+	// Every refusal comes before the fence, so no caller can keep the store
+	// from taking writes by asking.
+	m, err := h.undoable(ctx, server, replaced, req)
+	if err != nil {
 		return nil, err
 	}
-	var m store.ControlMove
-	err := h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
+	if m.State == store.ControlMoveConfirmed {
+		return &agentv1.UndoControlMoveResponse{Confirmed: true}, nil
+	}
+	if h.cfg.beforeUndoHold != nil {
+		h.cfg.beforeUndoHold()
+	}
+	// Then the move is read again under the fence, as a confirm is a write: one
+	// that landed since is read here, and none lands between this read and the
+	// stop.
+	release := h.cfg.Leader.Hold("the old control server is taking the control plane back")
+	err = h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
 	if h.cfg.afterUndoRead != nil {
 		h.cfg.afterUndoRead()
 	}
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return refuse(refused(connect.CodeNotFound, "this control server has no record of that move, so it can't be undone here"))
-	case err != nil:
-		return refuse(err)
-	case !m.Here():
-		return refuse(refused(connect.CodeFailedPrecondition, "that move didn't bring the control plane here, so it can't be undone here"))
-	case m.FromServer != server:
-		return refuse(refused(connect.CodePermissionDenied, "only the old control server can undo the move"))
-	case m.State == store.ControlMoveConfirmed:
+	if err != nil {
+		release()
+		return nil, err
+	}
+	if m.State == store.ControlMoveConfirmed {
 		release()
 		return &agentv1.UndoControlMoveResponse{Confirmed: true}, nil
-	case !Valid(h.cfg.Key, h.cfg.Install, req.GetGeneration()):
-		return refuse(refused(connect.CodePermissionDenied, "the generation the old control server named isn't one this install made"))
-	}
-	if err := validControlURL(req.GetControlUrl()); err != nil {
-		return refuse(refused(connect.CodeInvalidArgument, err.Error()))
-	}
-	if cur := h.cfg.Leader.Current(); cur != nil && !Above(req.GetGeneration(), cur) {
-		return refuse(refused(connect.CodeFailedPrecondition, "the generation the old control server named isn't above this control server's"))
 	}
 	// The fence stays: this control plane stops leading for good.
 	h.cfg.Leader.TakenBack(ctx, server, req.GetGeneration(), req.GetControlUrl(), h.cfg.ControlServer())
+	release()
 	moved := &agentv1.ControlMoved{ControlUrl: req.GetControlUrl(), Generation: req.GetGeneration()}
 	told := h.cfg.Agents.TellControlMoved(moved, h.cfg.ControlServer())
 	_ = h.cfg.DB.Update(store.ThroughFence(ctx), func(tx *store.Tx) error {
@@ -716,6 +718,42 @@ func (h *Handover) Undo(ctx context.Context, server string, req *agentv1.UndoCon
 	h.cfg.Logger.WarnContext(ctx, "the old control server took the control plane back, so this one stopped leading and sent its servers back there",
 		slog.String("move", m.ID), slog.String("to", req.GetControlUrl()), slog.Int("servers_told", len(told)), slog.Int64("generation", req.GetGeneration().GetNumber()))
 	return &agentv1.UndoControlMoveResponse{Told: int32(len(told))}, nil //nolint:gosec // servers fit
+}
+
+// errReplacedCertificate refuses an undo asked with a certificate this store
+// replaced, from any server but the move's old control server.
+var errReplacedCertificate = connect.NewError(connect.CodePermissionDenied, identity.ErrStaleCertificate)
+
+// undoable reads the move an undo names, without the fence, and refuses the
+// undo unless the move came here from server and the generation it names is
+// the install's and above this control plane's. A confirmed move is returned
+// as it is.
+func (h *Handover) undoable(ctx context.Context, server string, replaced bool, req *agentv1.UndoControlMoveRequest) (store.ControlMove, error) {
+	var m store.ControlMove
+	err := h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
+	switch {
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return m, err
+	case replaced && (err != nil || !m.Here() || m.FromServer != server):
+		return m, errReplacedCertificate
+	case err != nil:
+		return m, refused(connect.CodeNotFound, "this control server has no record of that move, so it can't be undone here")
+	case !m.Here():
+		return m, refused(connect.CodeFailedPrecondition, "that move didn't bring the control plane here, so it can't be undone here")
+	case m.FromServer != server:
+		return m, refused(connect.CodePermissionDenied, "only the old control server can undo the move")
+	case m.State == store.ControlMoveConfirmed:
+		return m, nil
+	case !Valid(h.cfg.Key, h.cfg.Install, req.GetGeneration()):
+		return m, refused(connect.CodePermissionDenied, "the generation the old control server named isn't one this install made")
+	}
+	if err := validControlURL(req.GetControlUrl()); err != nil {
+		return m, refused(connect.CodeInvalidArgument, err.Error())
+	}
+	if cur := h.cfg.Leader.Current(); cur != nil && !Above(req.GetGeneration(), cur) {
+		return m, refused(connect.CodeFailedPrecondition, "the generation the old control server named isn't above this control server's")
+	}
+	return m, nil
 }
 
 func validControlURL(raw string) error {

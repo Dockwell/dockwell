@@ -514,6 +514,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		},
 		CAPin:       authority.CA().Pin(),
 		PanelDomain: func() (string, bool) { return f.domain, f.behindProxy },
+		ControlDir:  dir.Control(),
 		Logger:      logger,
 	})
 	// The old control server drops the key that undoes a confirmed move as it

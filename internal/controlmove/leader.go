@@ -44,8 +44,17 @@ type Leader struct {
 
 	// fenceMu orders what raises and lowers the store's fence, so a fence that
 	// stops this control plane leading for good, or until it's proven, is never
-	// lowered by a check made just before it went up.
-	fenceMu sync.Mutex
+	// lowered by a check made just before it went up. Under it, handover says a
+	// handover's fence is up (Fence, until Lift), and holds counts the looks
+	// under way (Hold): the fence comes down only once neither is left, and the
+	// control plane neither stopped leading for good nor waits for a proof.
+	fenceMu  sync.Mutex
+	handover bool
+	holds    int
+	// raised, in a test, hears each fence this Leader raises.
+	raised func(why string)
+	// removeMark removes the mark of a wait for proof; nil is os.Remove.
+	removeMark func(path string) error
 
 	mu         sync.Mutex
 	current    *agentv1.Generation
@@ -133,7 +142,9 @@ func (l *Leader) Admit(ctx context.Context, server string, seen *agentv1.Generat
 			return nil, errors.New("this control server waits for a server to show that the old control server finished the move, and this one doesn't. " +
 				"It leads once the old control server's own agent reaches it")
 		}
-		l.proven(ctx, server)
+		if err := l.proven(ctx, server); err != nil {
+			return nil, err
+		}
 	}
 	l.mu.Lock()
 	moved, stay, superseded := l.moved, l.stay, l.superseded
@@ -165,40 +176,66 @@ func (l *Leader) TakenBack(ctx context.Context, server string, gen *agentv1.Gene
 	l.supersede(ctx, server, gen, &agentv1.ControlMoved{ControlUrl: url, Generation: gen}, stay)
 }
 
-// Fence stops the store taking writes.
+// Fence stops the store taking writes for a handover, until Lift.
 func (l *Leader) Fence(why string) {
 	l.fenceMu.Lock()
 	defer l.fenceMu.Unlock()
-	l.db.Fence(why)
+	l.handover = true
+	l.raise(why)
 }
 
-// Lift lets the store take writes again, unless this control plane stopped
-// leading for good, or waits for a server to prove the move finished: those
-// fences stay. It reports whether it lifted the fence.
+// Lift ends a handover's fence. The store takes writes again unless something
+// else keeps the fence up: a look under way (Hold), or a control plane that
+// stopped leading for good, or waits for a server to prove the move finished.
+// It reports whether the fence came down.
 func (l *Leader) Lift() bool {
 	l.fenceMu.Lock()
 	defer l.fenceMu.Unlock()
+	l.handover = false
+	return l.lower()
+}
+
+// Hold fences the store for a look that a write mustn't land beside, and
+// returns what ends that look. Ending it lifts only the look's own fence: a
+// handover's, raised before or during the look, stays up, and so does that of
+// a control plane that stopped leading for good or waits for a proof.
+func (l *Leader) Hold(why string) (release func()) {
+	l.fenceMu.Lock()
+	defer l.fenceMu.Unlock()
+	l.holds++
+	if l.db.Fenced() == nil {
+		l.raise(why)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.fenceMu.Lock()
+			defer l.fenceMu.Unlock()
+			l.holds--
+			l.lower()
+		})
+	}
+}
+
+// raise fences the store, with fenceMu held.
+func (l *Leader) raise(why string) {
+	if l.raised != nil {
+		l.raised(why)
+	}
+	l.db.Fence(why)
+}
+
+// lower lifts the store's fence, with fenceMu held, once nothing keeps it up,
+// and reports whether it did.
+func (l *Leader) lower() bool {
 	l.mu.Lock()
 	stays := l.superseded != nil || l.awaiting != nil
 	l.mu.Unlock()
-	if stays {
+	if stays || l.handover || l.holds > 0 {
 		return false
 	}
 	l.db.Lift()
 	return true
-}
-
-// Hold fences the store for a look that a write mustn't land beside, and
-// returns what lifts that fence again: nothing, if the store was fenced
-// already, as for a handover under way.
-func (l *Leader) Hold(why string) (release func()) {
-	l.fenceMu.Lock()
-	defer l.fenceMu.Unlock()
-	if l.db.Fenced() != nil {
-		return func() {}
-	}
-	l.db.Fence(why)
-	return func() { l.Lift() }
 }
 
 func (l *Leader) supersede(ctx context.Context, server string, seen *agentv1.Generation, moved *agentv1.ControlMoved, stay string) {
@@ -215,8 +252,9 @@ func (l *Leader) supersede(ctx context.Context, server string, seen *agentv1.Gen
 	if already {
 		return
 	}
-	why := fmt.Sprintf("a newer control plane leads, under generation %d", seen.GetNumber())
-	l.Fence(why)
+	l.fenceMu.Lock()
+	l.raise(fmt.Sprintf("a newer control plane leads, under generation %d", seen.GetNumber()))
+	l.fenceMu.Unlock()
 	detail := fmt.Sprintf("A server showed that a newer control plane leads it, under generation %d, so this one stopped leading", seen.GetNumber())
 	if moved != nil {
 		detail = fmt.Sprintf("The old control server took the control plane back, under generation %d, so this one stopped leading", seen.GetNumber())
@@ -327,7 +365,9 @@ func (l *Leader) Await(ctx context.Context) (bool, error) {
 	l.mu.Lock()
 	l.awaiting = &agentv1.Generation{Number: a.Generation, Id: a.ID}
 	l.mu.Unlock()
-	l.Fence("this control server waits for the old control server to show that the move finished")
+	l.fenceMu.Lock()
+	l.raise("this control server waits for the old control server to show that the move finished")
+	l.fenceMu.Unlock()
 	l.logger.WarnContext(ctx, "this control server takes no writes and leads no server until a server shows that the old control server finished the move. "+
 		"It leads once the old control server's own agent reaches it", slog.String("move", a.Move), slog.Int64("generation", a.Generation))
 	return true, nil
@@ -335,20 +375,34 @@ func (l *Leader) Await(ctx context.Context) (bool, error) {
 
 // proven lifts the wait once a server showed the move's generation, unless
 // this control plane stopped leading for good meanwhile, whose fence stays.
-func (l *Leader) proven(ctx context.Context, server string) {
+// The mark of the wait goes first: while it can't be removed, the control plane
+// goes on waiting, as it would again at its next start, and the next proof
+// tries again.
+func (l *Leader) proven(ctx context.Context, server string) error {
 	l.fenceMu.Lock()
 	l.mu.Lock()
 	if l.awaiting == nil || l.superseded != nil {
 		l.mu.Unlock()
 		l.fenceMu.Unlock()
-		return
+		return nil
 	}
+	l.mu.Unlock()
+	remove := l.removeMark
+	if remove == nil {
+		remove = os.Remove
+	}
+	mark := filepath.Join(l.controlDir, AwaitingFile)
+	if err := remove(mark); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		l.fenceMu.Unlock()
+		l.logger.ErrorContext(ctx, "a server showed that the old control server finished the move, but the mark that this control server waits for it can't be removed, so it goes on waiting. "+
+			"It tries again as a server connects again. Check the disk and the permissions of the folder named here",
+			slog.String("folder", l.controlDir), slog.String("server", server), slog.String("error", err.Error()))
+		return fmt.Errorf("this control server can't record yet that the old control server finished the move, as %s can't be removed, so it doesn't lead yet. It tries again as this server connects again", mark)
+	}
+	l.mu.Lock()
 	l.awaiting = nil
 	l.mu.Unlock()
-	if err := os.Remove(filepath.Join(l.controlDir, AwaitingFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		l.logger.ErrorContext(ctx, "can't remove the mark that this control server waits for the old control server", slog.String("error", err.Error()))
-	}
-	l.db.Lift()
+	l.lower()
 	l.fenceMu.Unlock()
 	_ = l.db.Update(ctx, func(tx *store.Tx) error {
 		return tx.RecordEvent(ctx, store.Event{
@@ -358,4 +412,5 @@ func (l *Leader) proven(ctx context.Context, server string) {
 		})
 	})
 	l.logger.InfoContext(ctx, "a server showed that the old control server finished the move, so this control server leads", slog.String("server", server))
+	return nil
 }

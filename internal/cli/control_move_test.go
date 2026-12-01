@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/agent/enroll"
 	"github.com/dockwell/dockwell/internal/controlmove"
@@ -169,31 +170,7 @@ func TestAControlPlaneThatDoesntLeadIsSetAsideForAMove(t *testing.T) {
 	}
 	stopped := func(t *testing.T, mark, controlURL string) datadir.Dir {
 		t.Helper()
-		dir, db := newControlPlane(t)
-		now := time.Now()
-		if err := db.Update(ctx, func(tx *store.Tx) error {
-			for _, id := range []string{"srv_old", "srv_new"} {
-				if err := tx.CreateServer(ctx, store.Server{ID: id, Name: id, CreatedAt: now, CertSerial: id, CertNotAfter: now.Add(time.Hour), CertKeyHash: []byte(id)}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		_ = db.Close()
-		if err := os.WriteFile(filepath.Join(dir.Control(), mark), []byte(`{"generation":5,"generation_id":"gen_5"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		key, csr, _ := pki.NewServerKey()
-		cert, err := ca.SignServer(csr, "srv_new", now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := enroll.New("srv_new", "new", controlURL, key, cert, ca.Certificate()).Save(dir.Agent()); err != nil {
-			t.Fatal(err)
-		}
-		return dir
+		return stoppedControlPlane(t, ca, mark, controlURL)
 	}
 	for _, mark := range []string{controlmove.SupersededFile, controlmove.AwaitingFile} {
 		t.Run(mark, func(t *testing.T) {
@@ -236,4 +213,94 @@ func TestAControlPlaneThatDoesntLeadIsSetAsideForAMove(t *testing.T) {
 			t.Fatalf("a machine that's a server of another control plane = %v, want refused", err)
 		}
 	})
+}
+
+// stoppedControlPlane is a data directory whose control plane doesn't lead, as
+// mark says, with the moved store's two servers and its own server's identity,
+// which reaches the control plane at controlURL.
+func stoppedControlPlane(t *testing.T, ca *pki.CA, mark, controlURL string) datadir.Dir {
+	t.Helper()
+	ctx := t.Context()
+	dir, db := newControlPlane(t)
+	now := time.Now()
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		for _, id := range []string{"srv_old", "srv_new"} {
+			if err := tx.CreateServer(ctx, store.Server{ID: id, Name: id, CreatedAt: now, CertSerial: id, CertNotAfter: now.Add(time.Hour), CertKeyHash: []byte(id)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := os.WriteFile(filepath.Join(dir.Control(), mark), []byte(`{"move":"mov_1","generation":5,"generation_id":"gen_5"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, csr, _ := pki.NewServerKey()
+	cert, err := ca.SignServer(csr, "srv_new", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := enroll.New("srv_new", "new", controlURL, key, cert, ca.Certificate()).Save(dir.Agent()); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A receive run again on a machine whose control plane waits for proof sets
+// that control plane aside, and when the receive then fails, as with a ticket
+// that ran out, puts it back, with its own server's identity, and says so:
+// the machine is never left with nothing to lead (#1003's re-check 2, R2).
+func TestAFailedReceivePutsBackWhatItSetAside(t *testing.T) {
+	t.Parallel()
+	ca, err := pki.NewCA("ins_test", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := stoppedControlPlane(t, ca, controlmove.AwaitingFile, "https://127.0.0.1:7443")
+	ranOut := controlmove.EncodeTicket(&agentv1.ControlMoveTicket{
+		ControlUrls: []string{"https://127.0.0.1:1"}, CaPin: ca.Pin(), MoveId: "mov_2", Secret: make([]byte, controlmove.SecretSize),
+		Expires: time.Now().Add(-time.Minute).Unix(), Address: "https://new.test:7443", InstallId: "ins_test",
+	})
+	r := run(t, map[string]string{"DOCKWELL_DATA_DIR": dir.Root, envReceive: ranOut}, "control", "receive")
+	if r.code == exitOK || !strings.Contains(r.err, "ticket ran out") {
+		t.Fatalf("receive with a ticket that ran out = %d, %q", r.code, r.err)
+	}
+	if !strings.Contains(r.out, "Set aside the control plane that waits") || !strings.Contains(r.out, "Put back the control plane that waits") {
+		t.Fatalf("the receive says %q, want it to say what it set aside and put back", r.out)
+	}
+	for _, path := range []string{dir.Control(), dir.Agent()} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s isn't back in place: %v", path, err)
+		}
+		if aside, _ := filepath.Glob(path + ".unused-*"); len(aside) != 0 {
+			t.Fatalf("%s is still set aside too: %v", path, aside)
+		}
+	}
+	if controlmove.StoppedLeading(dir.Control()) == "" {
+		t.Fatal("the control plane put back lost the mark that it waits for proof")
+	}
+	if _, err := enroll.Load(dir.Agent()); err != nil {
+		t.Fatalf("its own server's identity isn't back: %v", err)
+	}
+
+	// A control plane put in place meanwhile keeps its place, and neither
+	// folder set aside goes back, so the two are never mixed.
+	quiet := IO{Getenv: func(string) string { return "" }}
+	aside, err := setAsideNewInstall(t.Context(), quiet, dir, &bytes.Buffer{})
+	if err != nil || aside == nil {
+		t.Fatalf("setting aside again = %v, %v", aside, err)
+	}
+	if err := os.Mkdir(dir.Control(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	said := &bytes.Buffer{}
+	aside.putBack(quiet, dir, said, said)
+	if !strings.Contains(said.String(), "Left the control plane that waits") {
+		t.Fatalf("putting back over a control plane in place says %q", said.String())
+	}
+	if _, err := os.Stat(dir.Agent()); !os.IsNotExist(err) {
+		t.Fatalf("its own server's identity went back beside another control plane: %v", err)
+	}
 }

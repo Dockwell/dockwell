@@ -38,7 +38,7 @@ func controlMoveCommands(stdio IO, g *globalFlags) []*cobra.Command {
 
 func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 	var address, panel string
-	var yes bool
+	var yes, newServerStopped bool
 	cmd := &cobra.Command{
 		Use:   "move",
 		Short: "Move the control plane to another machine, keeping this server as one of its servers",
@@ -63,7 +63,7 @@ func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 				return err
 			}
 			defer closeDB()
-			plan, err := controlmove.MakePlan(ctx, env, controlmove.PlanInput{Address: address, Panel: panel})
+			plan, err := controlmove.MakePlan(ctx, env, controlmove.PlanInput{Address: address, Panel: panel, NewServerStopped: newServerStopped})
 			if err != nil {
 				return usageError{err}
 			}
@@ -91,7 +91,7 @@ func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 				joinURLs = append(joinURLs, u.URL)
 			}
 			started, err := controlmove.Start(ctx, env, controlmove.StartInput{
-				PlanInput: controlmove.PlanInput{Address: address, Panel: plan.Panel}, Digest: plan.Digest,
+				PlanInput: controlmove.PlanInput{Address: address, Panel: plan.Panel, NewServerStopped: newServerStopped}, Digest: plan.Digest,
 				Actor: actor(), Surface: store.SurfaceCLI, JoinURLs: joinURLs, CAPin: auth.CA().Pin(),
 			})
 			if err != nil {
@@ -109,6 +109,8 @@ func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 	cmd.Flags().StringVar(&address, "address", "", "the new machine as the servers will reach it: a domain or an IP address, with :port when it isn't 7443")
 	cmd.Flags().StringVar(&panel, "panel", "", "how the panel's domain is served on the new machine: dns, by the new machine once the domain points there, or proxy, by a tunnel or proxy you run there")
 	cmd.Flags().BoolVar(&yes, "yes", false, "start the move without asking")
+	cmd.Flags().BoolVar(&newServerStopped, "new-server-stopped", false,
+		"start the move though the new control server of a move you undid hasn't answered yet; only once that machine is stopped for good")
 	cmd.AddCommand(newControlMoveStatusCmd(stdio, g), newControlMoveCancelCmd(stdio, g), newControlMoveConfirmCmd(stdio, g), newControlMoveUndoCmd(stdio, g))
 	return cmd
 }
@@ -157,7 +159,7 @@ func moveEnv(ctx context.Context, stdio IO, g *globalFlags, command string) (con
 	}
 	return controlmove.PlanEnv{
 		DB: db, Install: auth.InstallID(), ControlServer: own, AgentURL: agentURL,
-		PanelDomain: panel.Domain, PanelBehindProxy: panel.BehindProxy, Now: time.Now,
+		PanelDomain: panel.Domain, PanelBehindProxy: panel.BehindProxy, Now: time.Now, ControlDir: dir.Control(),
 		// A command beside the control plane can't see which agents are connected:
 		// each server that isn't reached by DNS is planned as needing a command,
 		// and the move tells those that are connected anyway.
@@ -443,23 +445,23 @@ func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			ctx := cmd.Context()
-			stopped, err := setAsideNewInstall(ctx, stdio, dir, out)
+			if err := testMoves(stdio); err != nil {
+				return err
+			}
+			aside, err := setAsideNewInstall(ctx, stdio, dir, out)
 			if err != nil {
 				return err
 			}
 			hostname, _ := os.Hostname()
-			if err := testMoves(stdio); err != nil {
-				return err
-			}
 			got, err := controlmove.Receive(ctx, controlmove.ReceiveConfig{
 				Ticket: ticket, Dir: dir, Hostname: hostname, Build: buildinfo.Read(), OldServerMoved: oldServerMoved,
 				StopBeforeFinish: isSet(stdio.Getenv(envTest)) && stdio.Getenv(envTestMoveStop) == "before-finish",
 				Say:              func(format string, a ...any) { fmt.Fprintf(out, format+"\n", a...) },
 			})
 			if err != nil {
-				if stopped {
-					_ = startService(stdio, dir)
-				}
+				// Nothing was taken over, so what was set aside goes back, and the
+				// service that ran it starts again.
+				aside.putBack(stdio, dir, out, cmd.ErrOrStderr())
 				return err
 			}
 			fmt.Fprintf(out, "This machine is the control server now, leading under generation %d.\n", got.Generation)
@@ -492,23 +494,67 @@ func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 	return cmd
 }
 
+// setAside is what dockwell control receive moved out of the way of the
+// control plane it takes over: which control plane, the folders and where they
+// went, and whether it stopped the service that ran them.
+type setAside struct {
+	what    string
+	stopped bool
+	folders [][2]string
+}
+
+// putBack puts what a receive set aside back in place, as nothing was taken
+// over, then starts the service it stopped again, and says so. When something
+// took the place of a folder meanwhile, all of them stay where they went, and
+// the message says where.
+func (s *setAside) putBack(stdio IO, dir datadir.Dir, out, errOut io.Writer) {
+	if s == nil {
+		return
+	}
+	defer func() {
+		if s.stopped {
+			if started := startService(stdio, dir); started != "" {
+				fmt.Fprintln(out, started)
+			}
+		}
+	}()
+	if len(s.folders) == 0 {
+		return
+	}
+	for _, f := range s.folders {
+		if _, err := os.Lstat(f[0]); err == nil {
+			fmt.Fprintf(errOut, "Left %s set aside, in %s.unused-*, as %s is in its place now.\n", s.what, dir.Control(), f[0])
+			return
+		}
+	}
+	for i := len(s.folders) - 1; i >= 0; i-- {
+		from, to := s.folders[i][0], s.folders[i][1]
+		if err := os.Rename(to, from); err != nil {
+			fmt.Fprintf(errOut, "Can't put back %s: %v. Rename %s back to %s, and any other folder beside it, before you start Dockwell.\n", s.what, err, to, from)
+			return
+		}
+	}
+	fmt.Fprintf(out, "Put back %s, in %s, as nothing was taken over.\n", s.what, dir.Control())
+}
+
 // setAsideNewInstall moves a control plane this machine made at its install,
 // with no owner and no other server, out of the way of the one it takes over,
-// stopping the service that runs it first. It reports whether it stopped one.
-func setAsideNewInstall(ctx context.Context, stdio IO, dir datadir.Dir, out io.Writer) (bool, error) {
+// stopping the service that runs it first. It returns what it set aside, nil
+// when there was nothing to.
+func setAsideNewInstall(ctx context.Context, stdio IO, dir datadir.Dir, out io.Writer) (*setAside, error) {
 	if !hasControlPlane(dir) {
-		return false, nil
+		return nil, nil
 	}
 	if why := controlmove.StoppedLeading(dir.Control()); why != "" {
 		return setAsideStopped(stdio, dir, out, why)
 	}
 	if !exists(dir.StateDB()) {
-		return false, fmt.Errorf("this machine runs a control plane whose state is kept elsewhere, as in PostgreSQL, with its key in %s. "+
+		return nil, fmt.Errorf("this machine runs a control plane whose state is kept elsewhere, as in PostgreSQL, with its key in %s. "+
 			"A move takes the control plane over into SQLite, in the data directory, on a machine that runs none. Use a new machine", dir.Control())
 	}
 	db, err := openLocalState(ctx, dir, dir.StateDB())
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	var why string
 	err = db.View(ctx, func(tx *store.Tx) error {
@@ -531,59 +577,57 @@ func setAsideNewInstall(ctx context.Context, stdio IO, dir datadir.Dir, out io.W
 		return err
 	})
 	if err := errors.Join(err, db.Close()); err != nil {
-		return false, err
+		return nil, err
 	}
 	if why != "" {
-		return false, fmt.Errorf("this machine already runs a control plane, in %s, with %s, so it can't take another one over. Use a new machine", dir.Control(), why)
+		return nil, fmt.Errorf("this machine already runs a control plane, in %s, with %s, so it can't take another one over. Use a new machine", dir.Control(), why)
 	}
-	stopped := stopService(stdio, dir)
-	suffix := time.Now().UTC().Format("20060102-150405")
-	for _, path := range []string{dir.Control(), dir.Agent()} {
-		if _, err := os.Stat(path); err != nil {
-			continue
-		}
-		if err := os.Rename(path, path+".unused-"+suffix); err != nil {
-			return stopped, fmt.Errorf("can't set aside the new control plane this machine made at its install, in %s: %w", path, err)
-		}
-	}
-	fmt.Fprintf(out, "Set aside the empty control plane this machine made at its install, in %s.unused-%s.\n", dir.Control(), suffix)
-	return stopped, nil
+	return moveAside(stdio, dir, out, "the empty control plane this machine made at its install")
 }
 
 // setAsideStopped sets aside a control plane that doesn't lead here, as one an
 // undo took back or one that waits for a proof the old control server never
 // gave, with its own server's identity, when nothing was placed on that
 // server, so the machine can take a control plane over again (ADR 0126).
-func setAsideStopped(stdio IO, dir datadir.Dir, out io.Writer, why string) (bool, error) {
+func setAsideStopped(stdio IO, dir datadir.Dir, out io.Writer, why string) (*setAside, error) {
 	self, err := enroll.Load(dir.Agent())
 	switch {
 	case errors.Is(err, enroll.ErrNotJoined):
 	case err != nil:
-		return false, err
+		return nil, err
 	case !loopbackAddress(self.URL()):
-		return false, fmt.Errorf("this machine's control plane %s, and this machine is a server of the control plane at %s. Take the control plane over on a new machine", why, self.URL())
+		return nil, fmt.Errorf("this machine's control plane %s, and this machine is a server of the control plane at %s. Take the control plane over on a new machine", why, self.URL())
 	default:
 		placed, err := desired.Any(dir.Agent())
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		if placed {
-			return false, fmt.Errorf("this machine's control plane %s, and its own server holds what was placed on it, so neither is set aside. Use a new machine, or remove %s and %s once nothing in them is needed",
+			return nil, fmt.Errorf("this machine's control plane %s, and its own server holds what was placed on it, so neither is set aside. Use a new machine, or remove %s and %s once nothing in them is needed",
 				why, dir.Control(), dir.Agent())
 		}
 	}
-	stopped := stopService(stdio, dir)
+	return moveAside(stdio, dir, out, "the control plane that "+why+", with its own server's identity")
+}
+
+// moveAside stops the service, then renames the control plane's folder and
+// its agent's beside them, and returns what it set aside. When a rename
+// fails, what it renamed goes back.
+func moveAside(stdio IO, dir datadir.Dir, out io.Writer, what string) (*setAside, error) {
+	aside := &setAside{what: what, stopped: stopService(stdio, dir)}
 	suffix := time.Now().UTC().Format("20060102-150405")
 	for _, path := range []string{dir.Control(), dir.Agent()} {
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}
 		if err := os.Rename(path, path+".unused-"+suffix); err != nil {
-			return stopped, fmt.Errorf("can't set aside the control plane that %s, in %s: %w", why, path, err)
+			aside.putBack(stdio, dir, out, out)
+			return nil, fmt.Errorf("can't set aside %s, in %s: %w", what, path, err)
 		}
+		aside.folders = append(aside.folders, [2]string{path, path + ".unused-" + suffix})
 	}
-	fmt.Fprintf(out, "Set aside the control plane that %s here, with its own server's identity, in %s.unused-%s.\n", why, dir.Control(), suffix)
-	return stopped, nil
+	fmt.Fprintf(out, "Set aside %s, in %s.unused-%s.\n", what, dir.Control(), suffix)
+	return aside, nil
 }
 
 // loopbackAddress reports a control plane address on this machine's loopback, as

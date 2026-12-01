@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent"
 	"github.com/dockwell/dockwell/internal/agent/enroll"
@@ -45,6 +47,7 @@ type twoMachines struct {
 	own        string
 	joined     string
 	joinedCert *x509.Certificate
+	joinedKey  *ecdsa.PrivateKey
 	agentURL   string
 
 	bDB       *store.DB
@@ -89,8 +92,7 @@ func moveBetweenTwo(t *testing.T) *twoMachines {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = jk
-	m.joined, m.joinedCert = joined.Server.ID, joined.Cert
+	m.joined, m.joinedCert, m.joinedKey = joined.Server.ID, joined.Cert, jk
 
 	started, tk := f.start(t, "new.test")
 	h := f.handover(m.a.Control(), nil)
@@ -584,5 +586,154 @@ func TestAnUndoRacingAConfirmLeavesOneAnswer(t *testing.T) {
 	}
 	if row.State == store.ControlMoveConfirmed || undone.Told < 0 || CheckSuperseded(m.b.Control()) == nil {
 		t.Fatalf("after the race the move is %s and the undo told %d; want it unconfirmed, and the new control server stopped", row.State, undone.Told)
+	}
+}
+
+// asker is a server's agent identity with key and cert, as it asks the new
+// control server for an undo.
+func (m *twoMachines) asker(server string, key *ecdsa.PrivateKey, cert *x509.Certificate) *enroll.Identity {
+	return enroll.New(server, server, newAddress, key, cert, m.bAuth.CA().Certificate())
+}
+
+// No server can keep a control plane from taking writes by asking it to undo a
+// move: every refusal, of a certificate the store replaced, a move it has no
+// record of, another server, or a generation the install didn't make, comes
+// before the fence (#1003's re-check 2, R1).
+func TestARefusedUndoNeverFencesTheStore(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	var raised atomic.Int32
+	m.bLeader.raised = func(string) { raised.Add(1) }
+	m.listen(t)
+	valid := Signed(m.bKey, m.bAuth.InstallID(), m.movedGen.GetNumber()+1, "gen_undo")
+	forged := &agentv1.Generation{Number: valid.GetNumber(), Id: valid.GetId(), Mac: []byte("forged")}
+
+	// The joined server's first certificate, replaced twice on the new control
+	// server, as a snapshot or a backup of the server holds it.
+	_, c2 := m.renewOnB(t, m.joined, m.joinedCert)
+	k3, c3 := m.renewOnB(t, m.joined, c2)
+	stale := m.asker(m.joined, m.joinedKey, m.joinedCert)
+	self, err := enroll.Load(m.a.Agent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := m.asker(m.own, self.Key(), self.Cert())
+
+	for _, c := range []struct {
+		name, move string
+		who        *enroll.Identity
+		gen        *agentv1.Generation
+		code       connect.Code
+		says       string
+	}{
+		{"a replaced certificate", m.move, stale, valid, connect.CodePermissionDenied, "already replaced"},
+		{"a replaced certificate, naming no move", "mov_none", stale, valid, connect.CodePermissionDenied, "already replaced"},
+		{"another server", m.move, m.asker(m.joined, k3, c3), valid, connect.CodePermissionDenied, "only the old control server"},
+		{"a move it has no record of", "mov_none", own, valid, connect.CodeNotFound, "no record of that move"},
+		{"a generation the install didn't make", m.move, own, forged, connect.CodePermissionDenied, "isn't one this install made"},
+		{"a generation not above its own", m.move, own, m.movedGen, connect.CodeFailedPrecondition, "isn't above"},
+	} {
+		_, err := fenceNewServer(ctx, m.dial, c.who, newAddress, c.move, c.gen, m.agentURL)
+		if connect.CodeOf(err) != c.code || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("an undo from %s = %v, want %v saying %q", c.name, err, c.code, c.says)
+		}
+	}
+
+	// The old control server's own agent asking with a certificate the new
+	// control server replaced still gets only the generation's refusal.
+	_, c4 := m.renewOnB(t, m.own, self.Cert())
+	m.renewOnB(t, m.own, c4)
+	if _, err := fenceNewServer(ctx, m.dial, own, newAddress, m.move, forged, m.agentURL); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "isn't one this install made") {
+		t.Errorf("an undo from the old control server with a replaced certificate and a forged generation = %v", err)
+	}
+	if n := raised.Load(); n != 0 || m.bDB.Fenced() != nil {
+		t.Fatalf("refused undos fenced the store %d times, and it's fenced now: %v", n, m.bDB.Fenced())
+	}
+	if err := m.bDB.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, "tests.after", []byte("x")) }); err != nil {
+		t.Fatalf("a write after the refusals: %v", err)
+	}
+}
+
+// An undo that passed its checks reads the move again under its fence: a
+// confirm that landed just before is answered as confirmed, and ending the look
+// leaves a handover's fence, raised meanwhile, up (#1003's re-check 2, R1).
+func TestAnUndoReadsAgainUnderItsFenceAndLeavesOthersUp(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	m.listen(t)
+	m.bHandover.cfg.beforeUndoHold = func() {
+		if err := m.bDB.Update(ctx, func(tx *store.Tx) error { _, err := tx.ConfirmControlMove(ctx, m.move, time.Now()); return err }); err != nil {
+			t.Errorf("confirming: %v", err)
+		}
+	}
+	m.bHandover.cfg.afterUndoRead = func() { m.bLeader.Fence("the control plane is being handed over to tests") }
+	if _, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: m.dial}); !errors.Is(err, ErrConfirmed) {
+		t.Fatalf("an undo after a confirm landed = %v, want ErrConfirmed", err)
+	}
+	if CheckSuperseded(m.b.Control()) != nil {
+		t.Fatal("a confirmed move's control plane stopped leading")
+	}
+	if why := m.bDB.Fenced(); why == nil || !strings.Contains(why.Error(), "handed over to tests") {
+		t.Fatalf("the handover's fence after the undo's look = %v, want it up", why)
+	}
+	if !m.bLeader.Lift() || m.bDB.Fenced() != nil {
+		t.Fatal("the handover's fence doesn't come down once the handover lifts it")
+	}
+}
+
+// A move out of a control plane that took a move back without reaching the new
+// control server, and still asks it to stop leading, waits for its answer: the
+// move would end the asking with no word. Once the person says that machine is
+// stopped for good, the move goes on, and Activity says so (#1003's re-check 2,
+// R3).
+func TestAPendingUndoBlocksAMoveUntilTheNewServerIsSaidStopped(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	if _, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: away, NewServerStopped: true}); err != nil {
+		t.Fatal(err)
+	}
+	back, _, auth := m.openBack(t)
+	env := PlanEnv{DB: back, Install: auth.InstallID(), ControlServer: m.own, AgentURL: m.agentURL, Now: time.Now, ControlDir: m.a.Control()}
+	const asking = "still asking the new control server at " + newAddress + " to stop leading"
+	p, err := MakePlan(ctx, env, PlanInput{Address: "third.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Blockers) != 1 || !strings.Contains(p.Blockers[0], asking) || !strings.Contains(p.Blockers[0], "--new-server-stopped") {
+		t.Fatalf("a plan while the undo is pending blocks with %q, want it to say the new control server is still asked, and the way past", p.Blockers)
+	}
+	start := StartInput{PlanInput: PlanInput{Address: "third.test"}, Actor: "tests", Surface: store.SurfaceCLI, JoinURLs: []string{m.agentURL}, CAPin: auth.CA().Pin()}
+	if _, err := Start(ctx, env, start); err == nil || !strings.Contains(err.Error(), asking) {
+		t.Fatalf("a move started while the undo is pending = %v, want it refused", err)
+	}
+
+	ended := env
+	ended.Now = func() time.Time { return time.Now().Add(WayBack + time.Hour) }
+	if p, err := MakePlan(ctx, ended, PlanInput{Address: "third.test"}); err != nil || len(p.Blockers) != 0 {
+		t.Fatalf("a plan once the way back ended = %q, %v; want no blocker", p.Blockers, err)
+	}
+
+	start.NewServerStopped = true
+	p, err = MakePlan(ctx, env, start.PlanInput)
+	if err != nil || len(p.Blockers) != 0 || !strings.Contains(strings.Join(p.Warnings, " "), "Keep Dockwell stopped there for good") {
+		t.Fatalf("a plan with --new-server-stopped = blockers %q, warnings %q, %v", p.Blockers, p.Warnings, err)
+	}
+	started, err := Start(ctx, env, start)
+	if err != nil {
+		t.Fatalf("a move with --new-server-stopped: %v", err)
+	}
+	var events []store.Event
+	if err := back.View(ctx, func(tx *store.Tx) (err error) { events, err = tx.ListEvents(ctx, 100); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var said bool
+	for _, e := range events {
+		said = said || e.Action == ActionStarted && e.Subject == started.Move.ID && strings.Contains(e.Detail, "you said it's stopped for good")
+	}
+	if !said {
+		t.Fatal("Activity doesn't say the move went on without the new control server's answer")
 	}
 }

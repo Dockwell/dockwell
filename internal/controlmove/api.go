@@ -36,8 +36,10 @@ type APIConfig struct {
 	// PanelDomain is the panel's domain now, and whether a tunnel or a proxy
 	// serves it.
 	PanelDomain func() (string, bool)
-	Logger      *slog.Logger
-	Now         func() time.Time
+	// ControlDir is the control plane's folder.
+	ControlDir string
+	Logger     *slog.Logger
+	Now        func() time.Time
 }
 
 // API serves ControlMoveService.
@@ -95,7 +97,7 @@ func (a *API) env(ctx context.Context) (PlanEnv, error) {
 	domain, behind := a.cfg.PanelDomain()
 	return PlanEnv{
 		DB: a.cfg.DB, Install: a.cfg.Install, ControlServer: a.cfg.ControlServer(), AgentURL: agentURL,
-		PanelDomain: domain, PanelBehindProxy: behind, Now: a.cfg.Now,
+		PanelDomain: domain, PanelBehindProxy: behind, Now: a.cfg.Now, ControlDir: a.cfg.ControlDir,
 		Follows: func(server string) bool {
 			if a.cfg.Agents == nil {
 				return false

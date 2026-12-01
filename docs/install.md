@@ -314,7 +314,7 @@ Until you confirm it, you can take the control plane back on the old control ser
 sudo dockwell control move undo
 ```
 
-The undo first reaches the new control server, which stops leading for good and sends its servers back to the old one; then the old control server leads again, and the certificates servers renewed meanwhile still work. If the new control server can't be reached, the undo stops, so the two never lead at once. When it's stopped, or can't be reached for long, run the undo with `--new-server-stopped`: the old control server leads again, and asks the new one every minute to stop leading until it answers. What changed on the new control server since isn't in it.
+The undo first reaches the new control server, which stops leading for good and sends its servers back to the old one; then the old control server leads again, and the certificates servers renewed meanwhile still work. If the new control server can't be reached, the undo stops, so the two never lead at once. When it's stopped, or can't be reached for long, run the undo with `--new-server-stopped`: the old control server leads again, and asks the new one every minute to stop leading until it answers. Until then, a new move from the old control server waits for that answer; once the new machine is stopped for good, start the move with `sudo dockwell control move --new-server-stopped`. What changed on the new control server since isn't in it.
 
 The old control server keeps its sealed copy for 30 days, and keeps the full build through upgrades until then; once the move is confirmed, only your recovery passphrase opens the copy, with `dockwell open-backup`. Off-site backups of the control plane go on after a move and after an undo.
 

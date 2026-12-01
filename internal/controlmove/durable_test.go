@@ -369,6 +369,32 @@ func TestATakenBackControlPlaneDoesntLeadOnALaterProof(t *testing.T) {
 	}
 }
 
+// A proof that can't be recorded, as the mark of the wait can't be removed,
+// leaves the control plane waiting and fenced, as it would be at its next
+// start; the next proof records it and leads (#1003's re-check 2, R2).
+func TestAProofThatCantBeRecordedIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	w := waitingForProof(t)
+	w.l.removeMark = func(string) error { return os.ErrPermission }
+	if _, err := w.l.Admit(ctx, w.f.own, w.gen, true); err == nil || !strings.Contains(err.Error(), "tries again") {
+		t.Fatalf("a proof whose mark can't be removed = %v, want refused, saying it tries again", err)
+	}
+	if w.db.Fenced() == nil {
+		t.Fatal("the control plane leads with the mark of its wait still there")
+	}
+	if StoppedLeading(w.dir.Control()) == "" {
+		t.Fatal("the mark of the wait is gone")
+	}
+	w.l.removeMark = nil
+	if moved, err := w.l.Admit(ctx, w.f.own, w.gen, true); err != nil || moved != nil {
+		t.Fatalf("the next proof = %v, %v; want welcomed", moved, err)
+	}
+	if w.db.Fenced() != nil || StoppedLeading(w.dir.Control()) != "" {
+		t.Fatal("the next proof didn't lead")
+	}
+}
+
 // awaitingSetUp is a control plane a move brought here whose old control
 // server's answer was lost, waiting for proof that the move finished.
 type awaitingSetUp struct {
