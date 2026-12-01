@@ -39519,10 +39519,15 @@ components:
                     description: The one-time ticket, starting "dwm1.".
                 installCommand:
                     type: string
-                    description: Installs Dockwell on the new machine and takes the control plane over.
+                    description: |-
+                        Installs Dockwell on the new machine and takes the control plane over. It
+                         asks for the ticket, which stays off its command line, where other users
+                         of the machine could read it.
                 receiveCommand:
                     type: string
-                    description: Takes the control plane over where Dockwell is already installed.
+                    description: |-
+                        Takes the control plane over where Dockwell is already installed. It asks
+                         for the ticket, or reads it from standard input.
             description: StartControlMoveResponse is the ticket and the commands for the new machine.
         StartGitHubAppRequest:
             type: object

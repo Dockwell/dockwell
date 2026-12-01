@@ -120,6 +120,16 @@ service AgentService {
   rpc FinishControlMove(FinishControlMoveRequest) returns (FinishControlMoveResponse) {
     option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
   }
+
+  // UndoControlMove is the old control server taking a move back (ADR 0126):
+  // with its own server's certificate, it hands the control plane the move
+  // brought here the newer generation the undo leads under, with the install's
+  // MAC, before it leads again. This control plane then stops leading for good,
+  // and tells its agents where the control plane went back to. A move that was
+  // confirmed here isn't undone: the answer says so, and nothing stops.
+  rpc UndoControlMove(UndoControlMoveRequest) returns (UndoControlMoveResponse) {
+    option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
+  }
 }
 
 // ConnectRequest is one message from the agent.
@@ -927,6 +937,26 @@ message FinishControlMoveRequest {
 message FinishControlMoveResponse {
   Generation generation = 1;
   // How many connected servers were told where the control plane went.
+  int32 told = 2;
+}
+
+// UndoControlMoveRequest takes a move back to the old control server.
+message UndoControlMoveRequest {
+  string move_id = 1;
+  // The generation the old control server leads under once it takes the
+  // control plane back, above the move's.
+  Generation generation = 2;
+  // Where servers reach the old control server again, such as
+  // "https://203.0.113.7:7443", which this control plane's agents are told.
+  string control_url = 3;
+}
+
+// UndoControlMoveResponse says whether the move was undone here.
+message UndoControlMoveResponse {
+  // The owner confirmed the move here, so it isn't undone, and this control
+  // plane goes on leading.
+  bool confirmed = 1;
+  // How many connected servers were told where the control plane went back to.
   int32 told = 2;
 }
 

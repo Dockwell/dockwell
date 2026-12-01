@@ -25888,6 +25888,9 @@ msgstr "{0} 的凭证仅可使用一次。"
 msgid "This panel goes away during the handover"
 msgstr "移交期间此面板将不可用"
 
+msgid "Ticket, which the command asks for"
+msgstr "凭证，命令会要求你粘贴"
+
 msgid "Told the new address"
 msgstr "已告知新地址"
 

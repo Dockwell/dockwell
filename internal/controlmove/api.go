@@ -311,7 +311,7 @@ func (a *API) StartControlMove(ctx context.Context, req *connect.Request[dockwel
 		return nil, a.unavailable(ctx, err)
 	}
 	return connect.NewResponse(&dockwellv1.StartControlMoveResponse{
-		Move: out, Ticket: started.Ticket, InstallCommand: InstallCommand(started.Ticket), ReceiveCommand: ReceiveCommand(started.Ticket),
+		Move: out, Ticket: started.Ticket, InstallCommand: InstallCommand(), ReceiveCommand: ReceiveCommand(),
 	}), nil
 }
 
@@ -405,8 +405,8 @@ func (a *API) KeepEndingWayBack(ctx context.Context) {
 		case <-tick.C:
 		}
 		var m store.ControlMove
-		err := a.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.LatestControlMove(ctx); return err })
-		if err == nil && m.Here() && m.State == store.ControlMoveConfirmed && !m.WayBackEnded {
+		err := a.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.PendingWayBack(ctx); return err })
+		if err == nil {
 			a.EndWayBack(ctx, m.FromServer)
 		}
 	}
@@ -419,14 +419,15 @@ func (a *API) EndWayBack(ctx context.Context, server string) bool {
 	var m store.ControlMove
 	err := a.cfg.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
-		m, err = tx.LatestControlMove(ctx)
+		m, err = tx.PendingWayBack(ctx)
 		return err
 	})
-	if err != nil || !m.Here() || m.State != store.ControlMoveConfirmed || m.FromServer != server {
-		return err == nil && m.WayBackEnded
-	}
-	if m.WayBackEnded {
+	if errors.Is(err, store.ErrNotFound) {
+		// No confirmed move waits for its way back to end.
 		return true
+	}
+	if err != nil || m.FromServer != server {
+		return false
 	}
 	if a.cfg.Agents == nil {
 		return false

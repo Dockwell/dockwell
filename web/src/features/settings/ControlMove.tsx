@@ -273,6 +273,8 @@ function MoveSheet({ panelDomain, close }: { panelDomain: string; close: () => v
           <CopyCommand command={started.installCommand} className="cp-move-command" />
           <span className="settings-meta">{t`Where Dockwell is installed`}</span>
           <CopyCommand command={started.receiveCommand} className="cp-move-command" />
+          <span className="settings-meta">{t`Ticket, which the command asks for`}</span>
+          <CopyCommand command={started.ticket} className="cp-move-command" />
           <Callout tone="info" title={t`This panel goes away during the handover`}>
             {t`Once the new machine has the control plane, open the panel there.`}
           </Callout>

@@ -390,14 +390,17 @@ export type StartControlMoveResponse = Message<"dockwell.v1.StartControlMoveResp
   ticket: string;
 
   /**
-   * Installs Dockwell on the new machine and takes the control plane over.
+   * Installs Dockwell on the new machine and takes the control plane over. It
+   * asks for the ticket, which stays off its command line, where other users
+   * of the machine could read it.
    *
    * @generated from field: string install_command = 3;
    */
   installCommand: string;
 
   /**
-   * Takes the control plane over where Dockwell is already installed.
+   * Takes the control plane over where Dockwell is already installed. It asks
+   * for the ticket, or reads it from standard input.
    *
    * @generated from field: string receive_command = 4;
    */

@@ -62,6 +62,9 @@ const (
 	// AgentServiceFinishControlMoveProcedure is the fully-qualified name of the AgentService's
 	// FinishControlMove RPC.
 	AgentServiceFinishControlMoveProcedure = "/dockwell.agent.v1.AgentService/FinishControlMove"
+	// AgentServiceUndoControlMoveProcedure is the fully-qualified name of the AgentService's
+	// UndoControlMove RPC.
+	AgentServiceUndoControlMoveProcedure = "/dockwell.agent.v1.AgentService/UndoControlMove"
 )
 
 // AgentServiceClient is a client for the dockwell.agent.v1.AgentService service.
@@ -121,6 +124,13 @@ type AgentServiceClient interface {
 	// under. It answers the same again for the same move, so a lost answer is
 	// asked for again.
 	FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error)
+	// UndoControlMove is the old control server taking a move back (ADR 0126):
+	// with its own server's certificate, it hands the control plane the move
+	// brought here the newer generation the undo leads under, with the install's
+	// MAC, before it leads again. This control plane then stops leading for good,
+	// and tells its agents where the control plane went back to. A move that was
+	// confirmed here isn't undone: the answer says so, and nothing stops.
+	UndoControlMove(context.Context, *connect.Request[v1.UndoControlMoveRequest]) (*connect.Response[v1.UndoControlMoveResponse], error)
 }
 
 // NewAgentServiceClient constructs a client for the dockwell.agent.v1.AgentService service. By
@@ -200,6 +210,12 @@ func NewAgentServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(agentServiceMethods.ByName("FinishControlMove")),
 			connect.WithClientOptions(opts...),
 		),
+		undoControlMove: connect.NewClient[v1.UndoControlMoveRequest, v1.UndoControlMoveResponse](
+			httpClient,
+			baseURL+AgentServiceUndoControlMoveProcedure,
+			connect.WithSchema(agentServiceMethods.ByName("UndoControlMove")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -216,6 +232,7 @@ type agentServiceClient struct {
 	checkDockerArtifactPins *connect.Client[v1.CheckDockerArtifactPinsRequest, v1.CheckDockerArtifactPinsResponse]
 	receiveControl          *connect.Client[v1.ReceiveControlRequest, v1.ReceiveControlResponse]
 	finishControlMove       *connect.Client[v1.FinishControlMoveRequest, v1.FinishControlMoveResponse]
+	undoControlMove         *connect.Client[v1.UndoControlMoveRequest, v1.UndoControlMoveResponse]
 }
 
 // Join calls dockwell.agent.v1.AgentService.Join.
@@ -271,6 +288,11 @@ func (c *agentServiceClient) ReceiveControl(ctx context.Context, req *connect.Re
 // FinishControlMove calls dockwell.agent.v1.AgentService.FinishControlMove.
 func (c *agentServiceClient) FinishControlMove(ctx context.Context, req *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error) {
 	return c.finishControlMove.CallUnary(ctx, req)
+}
+
+// UndoControlMove calls dockwell.agent.v1.AgentService.UndoControlMove.
+func (c *agentServiceClient) UndoControlMove(ctx context.Context, req *connect.Request[v1.UndoControlMoveRequest]) (*connect.Response[v1.UndoControlMoveResponse], error) {
+	return c.undoControlMove.CallUnary(ctx, req)
 }
 
 // AgentServiceHandler is an implementation of the dockwell.agent.v1.AgentService service.
@@ -330,6 +352,13 @@ type AgentServiceHandler interface {
 	// under. It answers the same again for the same move, so a lost answer is
 	// asked for again.
 	FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error)
+	// UndoControlMove is the old control server taking a move back (ADR 0126):
+	// with its own server's certificate, it hands the control plane the move
+	// brought here the newer generation the undo leads under, with the install's
+	// MAC, before it leads again. This control plane then stops leading for good,
+	// and tells its agents where the control plane went back to. A move that was
+	// confirmed here isn't undone: the answer says so, and nothing stops.
+	UndoControlMove(context.Context, *connect.Request[v1.UndoControlMoveRequest]) (*connect.Response[v1.UndoControlMoveResponse], error)
 }
 
 // NewAgentServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -405,6 +434,12 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(agentServiceMethods.ByName("FinishControlMove")),
 		connect.WithHandlerOptions(opts...),
 	)
+	agentServiceUndoControlMoveHandler := connect.NewUnaryHandler(
+		AgentServiceUndoControlMoveProcedure,
+		svc.UndoControlMove,
+		connect.WithSchema(agentServiceMethods.ByName("UndoControlMove")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dockwell.agent.v1.AgentService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AgentServiceJoinProcedure:
@@ -429,6 +464,8 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 			agentServiceReceiveControlHandler.ServeHTTP(w, r)
 		case AgentServiceFinishControlMoveProcedure:
 			agentServiceFinishControlMoveHandler.ServeHTTP(w, r)
+		case AgentServiceUndoControlMoveProcedure:
+			agentServiceUndoControlMoveHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -480,4 +517,8 @@ func (UnimplementedAgentServiceHandler) ReceiveControl(context.Context, *connect
 
 func (UnimplementedAgentServiceHandler) FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.agent.v1.AgentService.FinishControlMove is not implemented"))
+}
+
+func (UnimplementedAgentServiceHandler) UndoControlMove(context.Context, *connect.Request[v1.UndoControlMoveRequest]) (*connect.Response[v1.UndoControlMoveResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.agent.v1.AgentService.UndoControlMove is not implemented"))
 }

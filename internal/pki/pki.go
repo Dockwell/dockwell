@@ -203,6 +203,13 @@ func (ca *CA) ServerID(cert *x509.Certificate) (string, error) {
 	return "", errors.New("the certificate doesn't identify a server of this install")
 }
 
+// IssuedAfter reports whether the CA signed cert at t or after: its NotBefore is
+// set back by the clock skew it allows from when it was signed, and to the
+// second, as a certificate keeps time.
+func IssuedAfter(cert *x509.Certificate, t time.Time) bool {
+	return !cert.NotBefore.Add(clockSkew).Before(t.Truncate(time.Second))
+}
+
 // KeyHash is the SHA-256 of a certificate's public key.
 func KeyHash(cert *x509.Certificate) []byte {
 	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)

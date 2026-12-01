@@ -244,9 +244,12 @@ message StartControlMoveResponse {
   ControlMove move = 1;
   // The one-time ticket, starting "dwm1.".
   string ticket = 2;
-  // Installs Dockwell on the new machine and takes the control plane over.
+  // Installs Dockwell on the new machine and takes the control plane over. It
+  // asks for the ticket, which stays off its command line, where other users
+  // of the machine could read it.
   string install_command = 3;
-  // Takes the control plane over where Dockwell is already installed.
+  // Takes the control plane over where Dockwell is already installed. It asks
+  // for the ticket, or reads it from standard input.
   string receive_command = 4;
 }
 

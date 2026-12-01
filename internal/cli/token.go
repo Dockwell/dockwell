@@ -12,12 +12,14 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/dockwell/dockwell/internal/control/identity"
+	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/datadir"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/labels"
@@ -148,6 +150,15 @@ func actor() string {
 func openControl(ctx context.Context, dir datadir.Dir, location string) (*seal.Key, *store.DB, error) {
 	if err := controlState(dir, location); err != nil {
 		return nil, nil, err
+	}
+	// A control plane a newer one replaced, or one a move brought here that waits
+	// for the old control server to show it finished, takes no changes from beside
+	// it either (ADR 0126).
+	if err := controlmove.CheckSuperseded(dir.Control()); err != nil {
+		return nil, nil, err
+	}
+	if _, err := os.Stat(filepath.Join(dir.Control(), controlmove.AwaitingFile)); err == nil {
+		return nil, nil, errors.New("this control server waits for the old control server's own agent to reach it, which shows the move finished there, so it takes no changes yet")
 	}
 	key, err := seal.Load(dir.SealKey())
 	if err != nil {

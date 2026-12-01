@@ -199,7 +199,10 @@ func MakePlan(ctx context.Context, env PlanEnv, in PlanInput) (Plan, error) {
 		p.Blockers = append(p.Blockers, "The last move to this control server isn't confirmed yet. Confirm it first, so its way back ends before another move starts")
 	}
 	if gen.GenerationID == "" || len(gen.Recovery) == 0 {
-		p.Blockers = append(p.Blockers, "The control plane has no recovery passphrase yet, which seals what it hands over. Start it once more and try again")
+		p.Blockers = append(p.Blockers, "The control plane has no recovery passphrase yet, which seals what it hands over. Restart Dockwell on this server, which makes one, then try again")
+	}
+	if env.DB.Backend() != store.SQLite {
+		p.Blockers = append(p.Blockers, "This control plane keeps its state in PostgreSQL, and moving one isn't supported yet. A control plane that keeps its state in SQLite, in its data directory, can move")
 	}
 	needCommand := 0
 	for i := range servers {
@@ -345,10 +348,12 @@ func Start(ctx context.Context, env PlanEnv, in StartInput) (Started, error) {
 const installScript = "https://raw.githubusercontent.com/Dockwell/dockwell/main/scripts/install.sh"
 
 // InstallCommand installs Dockwell on the new machine and takes the control
-// plane over there.
-func InstallCommand(ticket string) string {
-	return "curl -fsSL " + installScript + " | sudo sh -s -- --receive " + ticket
+// plane over there. It asks for the ticket, which isn't on its command line,
+// where other users of the machine could read it.
+func InstallCommand() string {
+	return "curl -fsSL " + installScript + " | sudo sh -s -- --receive"
 }
 
-// ReceiveCommand takes the control plane over where Dockwell is installed.
-func ReceiveCommand(ticket string) string { return "sudo dockwell control receive " + ticket }
+// ReceiveCommand takes the control plane over where Dockwell is installed. It
+// asks for the ticket, or reads it from standard input.
+func ReceiveCommand() string { return "sudo dockwell control receive" }

@@ -51,3 +51,22 @@ func throughFence(ctx context.Context) bool {
 	through, _ := ctx.Value(throughFenceKey{}).(bool)
 	return through
 }
+
+// Checkpoint makes every write committed so far durable on disk, beyond a
+// process's crash: SQLite in WAL mode with synchronous=NORMAL can lose its last
+// commits to a power cut or a kernel's crash until the WAL is checkpointed. A
+// move's commit is made durable this way before anyone hears of it (ADR 0126).
+// Postgres commits durably already.
+func (db *DB) Checkpoint(ctx context.Context) error {
+	if db.Backend() != SQLite {
+		return nil
+	}
+	var busy, logged, checkpointed int
+	if err := db.write.QueryRowContext(ctx, "PRAGMA wal_checkpoint(FULL)").Scan(&busy, &logged, &checkpointed); err != nil {
+		return fmt.Errorf("can't checkpoint the store: %w", err)
+	}
+	if busy != 0 {
+		return errors.New("can't checkpoint the store: a reader held it")
+	}
+	return nil
+}

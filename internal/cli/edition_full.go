@@ -110,6 +110,9 @@ const roleLong = "Prints the role dockwell run takes with this data directory, f
 // editionRole is the role dockwell run takes in the full build: either.
 func editionRole(dir datadir.Dir) (string, *enroll.Identity, error) { return decideRole(dir) }
 
+// editionNote says nothing in the full build, which can undo a move.
+func editionNote(datadir.Dir) string { return "" }
+
 // apiUsage reports whether an error is an API command's usage error.
 func apiUsage(err error) bool {
 	var usage apicli.UsageError

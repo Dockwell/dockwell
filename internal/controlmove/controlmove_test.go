@@ -145,7 +145,7 @@ func receive(t *testing.T, h *Handover, tk *agentv1.ControlMoveTicket, key *Rece
 // and finishing commits it for good, answering the same again for a lost answer.
 func TestAMoveHandsOverOnceAndFencesTheStore(t *testing.T) {
 	t.Parallel()
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
+	onSQLite(t, func(t *testing.T, b store.Backend) {
 		t.Parallel()
 		f := newFixture(t, b)
 		ctx := t.Context()
@@ -236,6 +236,13 @@ func TestAMoveHandsOverOnceAndFencesTheStore(t *testing.T) {
 	})
 }
 
+// onSQLite runs fn on SQLite alone: a control plane in Postgres doesn't move
+// yet (ADR 0126, Not yet), which TestAPostgresControlPlaneDoesntMove proves.
+func onSQLite(t *testing.T, fn func(t *testing.T, b store.Backend)) {
+	t.Helper()
+	t.Run(string(store.SQLite), func(t *testing.T) { fn(t, store.SQLite) })
+}
+
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -251,7 +258,7 @@ func TestAHandoverThatDoesntFinishIsGivenBack(t *testing.T) { //nolint:parallelt
 	was := PrepareTimeout
 	PrepareTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { PrepareTimeout = was })
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
+	onSQLite(t, func(t *testing.T, b store.Backend) {
 		f := newFixture(t, b)
 		ctx := t.Context()
 		_, tk := f.start(t, "203.0.113.20")
@@ -284,7 +291,7 @@ func TestAHandoverThatDoesntFinishIsGivenBack(t *testing.T) { //nolint:parallelt
 // build can't open the store are refused before anything is fenced.
 func TestReceiveRefusesBeforeFencing(t *testing.T) {
 	t.Parallel()
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
+	onSQLite(t, func(t *testing.T, b store.Backend) {
 		t.Parallel()
 		f := newFixture(t, b)
 		_, tk := f.start(t, "203.0.113.21")
@@ -380,7 +387,7 @@ func TestAgentAddressNamesTheAgentListener(t *testing.T) {
 // and by a command otherwise.
 func TestAPlanSaysHowEachServerFollows(t *testing.T) {
 	t.Parallel()
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
+	onSQLite(t, func(t *testing.T, b store.Backend) {
 		t.Parallel()
 		f := newFixture(t, b)
 		ctx := t.Context()
@@ -514,7 +521,7 @@ func TestConvertThenUndo(t *testing.T) {
 		t.Fatalf("notice = %+v, %v; want the move with its way back open", n, ok)
 	}
 
-	undone, err := Undo(ctx, UndoConfig{Dir: dir, Hostname: "old"})
+	undone, err := Undo(ctx, UndoConfig{Dir: dir, Hostname: "old", Dial: away, NewServerStopped: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +540,7 @@ func TestConvertThenUndo(t *testing.T) {
 	if again, err := Convert(ctx, ConvertConfig{Dir: dir, Database: dir.StateDB(), Logger: f.logger}); err != nil || again {
 		t.Fatalf("Convert after the undo = %v, %v; want nothing to do", again, err)
 	}
-	if _, err := Undo(ctx, UndoConfig{Dir: dir}); err == nil {
+	if _, err := Undo(ctx, UndoConfig{Dir: dir, Dial: away, NewServerStopped: true}); err == nil {
 		t.Fatal("a second undo found something to undo")
 	}
 }

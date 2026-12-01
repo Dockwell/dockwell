@@ -417,6 +417,13 @@ func (i *Identity) ClientTLS() (*tls.Config, error) {
 	return i.clientTLS(i.URL())
 }
 
+// ClientTLSFor is ClientTLS for a control server at controlURL other than the
+// one the identity names, as an undone move reaches the control server it
+// moved to (ADR 0126).
+func (i *Identity) ClientTLSFor(controlURL string) (*tls.Config, error) {
+	return i.clientTLS(controlURL)
+}
+
 func (i *Identity) clientTLS(controlURL string) (*tls.Config, error) {
 	u, err := url.Parse(controlURL)
 	if err != nil {

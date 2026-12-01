@@ -24,6 +24,7 @@ import (
 	"github.com/dockwell/dockwell/internal/datadir"
 	"github.com/dockwell/dockwell/internal/https"
 	"github.com/dockwell/dockwell/internal/ingress"
+	"github.com/dockwell/dockwell/internal/ingress/caddy"
 	"github.com/dockwell/dockwell/internal/serve"
 )
 
@@ -85,16 +86,28 @@ func runMovedAgent(ctx context.Context, stdio IO, g *globalFlags, logger *slog.L
 				serveNotice("moved-notice-ingress", ln, serve.Options{})
 			}
 		default:
-			if ln, err := serve.Listen(ctx, ":"+cmpOr(addr.HTTPSPort, "443")); err == nil {
-				serveNotice("moved-notice-https", ln, serve.Options{TLS: acme.TLSConfig()})
-				if plain, err := serve.Listen(ctx, defaultHTTPListen); err == nil {
-					wg.Go(func() {
-						_ = serve.Serve(ctx, plain, acme.HTTPHandler(), serve.Options{Name: "moved-notice-http", Logger: logger})
-					})
-				}
-			} else {
-				logger.Info("can't say where the panel went on its domain, as its port is held", slog.String("domain", addr.Domain), slog.String("error", err.Error()))
+			// The notice holds ports 80 and 443 only until a route placed here
+			// needs them: the ingress then takes them, as from the panel, and
+			// sends the panel's domain to the notice over its socket (ADR 0024).
+			ports := &noticePorts{
+				https: ":" + cmpOr(addr.HTTPSPort, "443"), http: defaultHTTPListen, page: page, acme: acme, logger: logger, lifetime: ctx,
 			}
+			if err := ports.Retake(ctx); err != nil {
+				logger.Info("can't say where the panel went on its domain, as its port is held", slog.String("domain", addr.Domain), slog.String("error", err.Error()))
+				break
+			}
+			defer func() { _ = ports.Release(context.Background()) }()
+			panel = &ingress.Panel{Domain: addr.Domain, Release: ports.Release, Retake: ports.Retake, Certificate: func(ctx context.Context) (*ingress.PanelCert, error) {
+				chain, key, err := acme.Current(ctx)
+				if err != nil || chain == nil {
+					return nil, err
+				}
+				return &ingress.PanelCert{Chain: chain, Key: key}, nil
+			}}
+			listenCtx := ctx
+			serveNotice("moved-notice-ingress", listenForIngressWhenItCan(logger, caddy.PanelSocket(dir.Ingress()), ingressListenRetry, func() (net.Listener, error) {
+				return listenForIngress(listenCtx, dir)
+			}), serve.Options{})
 		}
 	}
 	logger.Info("the control plane moved; this server says where the panel went on its old addresses until the move is confirmed",
@@ -102,6 +115,60 @@ func runMovedAgent(ctx context.Context, stdio IO, g *globalFlags, logger *slog.L
 	defer collectAsAnAgent(stdio)()
 	defer runOnAgentCPUs(stdio)()
 	return runAgent(ctx, stdio, g, logger, dir, id, build, panel, nil, nil)
+}
+
+// noticePorts serves the moved notice on ports 80 and 443 until the ingress
+// takes them, and again once it gives them back (ingress.Panel).
+type noticePorts struct {
+	https, http string
+	page        http.Handler
+	acme        *https.ACME
+	logger      *slog.Logger
+	lifetime    context.Context
+
+	mu   sync.Mutex
+	stop context.CancelFunc
+	wg   sync.WaitGroup
+}
+
+// Retake listens on the notice's ports and serves it there.
+func (p *noticePorts) Retake(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stop != nil {
+		return nil
+	}
+	secure, err := serve.Listen(ctx, p.https)
+	if err != nil {
+		return err
+	}
+	plain, err := serve.Listen(ctx, p.http)
+	if err != nil {
+		_ = secure.Close()
+		return err
+	}
+	serving, stop := context.WithCancel(p.lifetime)
+	p.stop = stop
+	p.wg.Go(func() {
+		_ = serve.Serve(serving, secure, p.page, serve.Options{Name: "moved-notice-https", Logger: p.logger, TLS: p.acme.TLSConfig()})
+	})
+	p.wg.Go(func() {
+		_ = serve.Serve(serving, plain, p.acme.HTTPHandler(), serve.Options{Name: "moved-notice-http", Logger: p.logger})
+	})
+	return nil
+}
+
+// Release stops serving the notice on its ports, and returns once they're free.
+func (p *noticePorts) Release(context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stop == nil {
+		return nil
+	}
+	p.stop()
+	p.stop = nil
+	p.wg.Wait()
+	return nil
 }
 
 func cmpOr(v, fallback string) string {

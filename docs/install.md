@@ -296,13 +296,13 @@ Start on one VPS, and give the panel and API a machine of their own later: the c
    sudo dockwell control move --address cp.example.com
    ```
 
-2. Run the command it gives on the new machine, as root, within 30 minutes. On a new machine, the install script installs Dockwell and takes the control plane over in one go:
+2. Run the command it gives on the new machine, as root, within 30 minutes, and paste the ticket, `dwm1.…`, when it asks. The ticket stays off the command line, where other users of the machine could read it. On a new machine, the install script installs Dockwell and takes the control plane over in one go:
 
    ```sh
-   curl -fsSL https://get.dockwell.dev | sudo sh -s -- --receive dwm1.…
+   curl -fsSL https://get.dockwell.dev | sudo sh -s -- --receive
    ```
 
-   Where Dockwell is installed already, run `sudo dockwell control receive dwm1.…`. The new machine reaches the old control server, so it can be behind NAT. Dockwell takes none of its ports 80 and 443 unless the panel's domain is served there and they're free, or you later place an app with a domain on it.
+   Where Dockwell is installed already, run `sudo dockwell control receive`. The new machine reaches the old control server, so it can be behind NAT. Dockwell takes none of its ports 80 and 443 unless the panel's domain is served there and they're free, or you later place an app with a domain on it.
 
 3. Servers follow. When the control plane keeps its domain, point that domain at the new machine. Otherwise each connected server is told the new address as the move finishes; one that was offline shows a command in the panel to run on it, `sudo dockwell agent repoint https://<new machine>:7443`.
 
@@ -314,7 +314,13 @@ Until you confirm it, you can take the control plane back on the old control ser
 sudo dockwell control move undo
 ```
 
-What changed on the new control server since isn't in it. The old control server keeps its sealed copy for 30 days; once the move is confirmed, only your recovery passphrase opens it, with `dockwell open-backup`. A move takes over into SQLite on the new machine. Moving the control plane onto a machine that is already one of its servers isn't supported yet.
+The undo first reaches the new control server, which stops leading for good and sends its servers back to the old one; then the old control server leads again, and the certificates servers renewed meanwhile still work. If the new control server can't be reached, the undo stops, so the two never lead at once; when it's stopped for good and won't start again, run the undo with `--new-server-stopped`. What changed on the new control server since isn't in it.
+
+The old control server keeps its sealed copy for 30 days, and keeps the full build through upgrades until then; once the move is confirmed, only your recovery passphrase opens the copy, with `dockwell open-backup`. Off-site backups of the control plane go on after a move and after an undo.
+
+If the new machine says the old control server's answer was lost, run `sudo dockwell role` on the old control server. When it prints `agent` and the new machine's address, run the receive again with `--old-server-moved`: the new machine then leads once the old control server's own agent reaches it.
+
+A move takes over into SQLite on the new machine. A control plane that keeps its state in PostgreSQL can't move yet, nor can the control plane move onto a machine that is already one of its servers.
 
 `sudo dockwell control move status` says where a move stands, on either machine.
 

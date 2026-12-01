@@ -46,6 +46,10 @@ const receivingFolder = "control.receiving"
 // that stopped after that goes on from there.
 const finishedFile = "finished.json"
 
+// FinishTries is how long the new machine asks again for the old control
+// server's answer to finishing a move.
+var FinishTries = 2 * time.Minute
+
 // maxBundle bounds what the new machine takes in.
 const maxBundle = 8 << 30
 
@@ -73,6 +77,9 @@ type Received struct {
 	Move       store.ControlMove
 	Generation int64
 	FromServer string
+	// Unproven says the control plane leads only once an agent shows the old
+	// control server finished the move.
+	Unproven bool
 }
 
 type finished struct {
@@ -83,6 +90,9 @@ type finished struct {
 	FromServer string `json:"from_server"`
 	// At is the old control server's address that handed it over.
 	At string `json:"at,omitempty"`
+	// Unproven is a move the old control server's answer was lost for: the new
+	// control plane leads only once an agent shows the move's generation.
+	Unproven bool `json:"unproven,omitempty"`
 }
 
 // Receive takes the control plane over with a move's ticket.
@@ -94,7 +104,7 @@ func Receive(ctx context.Context, cfg ReceiveConfig) (Received, error) {
 		cfg.Say = func(string, ...any) {}
 	}
 	if cfg.FinishTries == 0 {
-		cfg.FinishTries = 2 * time.Minute
+		cfg.FinishTries = FinishTries
 	}
 	t, err := DecodeTicket(cfg.Ticket)
 	if err != nil {
@@ -109,7 +119,8 @@ func Receive(ctx context.Context, cfg ReceiveConfig) (Received, error) {
 		// The bundle arrived whole before; what's missing is the old control
 		// server's word that the move finished.
 		if cfg.OldServerMoved {
-			cfg.Say("Finishing the move from the control plane taken in, as the old control server runs as an agent of this one.")
+			cfg.Say("Finishing the move from the control plane taken in. This machine leads once the old control server's own agent shows it finished the move.")
+			taken.Unproven = true
 			return finishAndInstall(ctx, cfg, t, stage, taken)
 		}
 		res, err := finish(ctx, cfg, t, taken.At, taken.Digest)
@@ -216,7 +227,7 @@ func finishAndInstall(ctx context.Context, cfg ReceiveConfig, t *agentv1.Control
 func unfinished(at string, err error) error {
 	if neverArrived(err) {
 		return fmt.Errorf("%w. If the old control server says it moved, as sudo dockwell role there prints agent and this machine's address, "+
-			"run this again with --old-server-moved; otherwise run it again with the same ticket while it works", describe(at, err))
+			"run this again with --old-server-moved, and this machine leads once the old control server's own agent reaches it; otherwise run it again with the same ticket while it works", describe(at, err))
 	}
 	return describe(at, err)
 }
@@ -402,8 +413,19 @@ func install(ctx context.Context, cfg ReceiveConfig, t *agentv1.ControlMoveTicke
 		if m, err = tx.ControlMove(ctx, done.Move); err != nil {
 			return err
 		}
+		before, err := tx.ControlBackup(ctx)
+		if err != nil {
+			return err
+		}
 		if err := tx.SetControlGeneration(ctx, done.Generation, done.ID, now); err != nil {
 			return err
+		}
+		// The off-site copy's marker names the generation before the move, which
+		// gives way to the move's (ADR 0073).
+		if before.Generation != done.Generation || before.GenerationID != done.ID {
+			if err := controlbackup.Succeeds(ctx, tx, []controlbackup.Generation{{Number: before.Generation, ID: before.GenerationID}}); err != nil {
+				return err
+			}
 		}
 		if err := tx.PutSetting(ctx, SettingAdvertise, []byte(t.GetAddress())); err != nil {
 			return err
@@ -413,6 +435,15 @@ func install(ctx context.Context, cfg ReceiveConfig, t *agentv1.ControlMoveTicke
 				return err
 			}
 		}
+		// The old control server's record of the move stays behind with its
+		// store, so the move is on this one's Activity.
+		if err := tx.RecordEvent(ctx, store.Event{
+			ID: id.New(id.Event), At: m.PreparedAt.Add(time.Millisecond), Actor: "system", Surface: store.SurfaceAutomatic,
+			Action: ActionMoved, Subject: done.Move, Target: done.FromServer,
+			Detail: "The control plane moved to " + m.Address + "; the old control server stays as one of its servers",
+		}); err != nil {
+			return err
+		}
 		return tx.RecordEvent(ctx, store.Event{
 			ID: id.New(id.Event), At: now, Actor: "root on " + cfg.Hostname, Surface: store.SurfaceCLI,
 			Action: ActionReceived, Subject: done.Move, Target: done.FromServer,
@@ -421,6 +452,11 @@ func install(ctx context.Context, cfg ReceiveConfig, t *agentv1.ControlMoveTicke
 	})
 	if err := errors.Join(err, db.Close()); err != nil {
 		return Received{}, fmt.Errorf("can't record the move in the control plane taken in: %w", err)
+	}
+	if done.Unproven {
+		if err := writeAwaiting(staged, awaitingProof{Move: done.Move, Generation: done.Generation, ID: done.ID}); err != nil {
+			return Received{}, err
+		}
 	}
 	if err := datadir.Ensure(cfg.Dir.Root); err != nil {
 		return Received{}, err
@@ -438,7 +474,7 @@ func install(ctx context.Context, cfg ReceiveConfig, t *agentv1.ControlMoveTicke
 	if err := os.RemoveAll(stage); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Received{}, err
 	}
-	return Received{Move: m, Generation: done.Generation, FromServer: done.FromServer}, nil
+	return Received{Move: m, Generation: done.Generation, FromServer: done.FromServer, Unproven: done.Unproven}, nil
 }
 
 // placedMove reads the move a control plane put in place before a stop holds.
@@ -452,7 +488,7 @@ func placedMove(ctx context.Context, cfg ReceiveConfig, done finished) (Received
 	if err := db.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, done.Move); return err }); err != nil {
 		return Received{}, err
 	}
-	return Received{Move: m, Generation: done.Generation, FromServer: done.FromServer}, nil
+	return Received{Move: m, Generation: done.Generation, FromServer: done.FromServer, Unproven: done.Unproven}, nil
 }
 
 // neverArrived reports a call that didn't reach the old control server.
@@ -461,14 +497,17 @@ func neverArrived(err error) bool {
 	return err != nil && (code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded)
 }
 
-func describe(at string, err error) error {
+func describe(at string, err error) error { return describeAt("the old control server", at, err) }
+
+// describeAt says what went wrong reaching who, at at.
+func describeAt(who, at string, err error) error {
 	var cerr *connect.Error
 	if errors.As(err, &cerr) {
 		switch cerr.Code() {
 		case connect.CodeUnavailable:
-			return fmt.Errorf("can't reach the old control server at %s: %s. Check that its port is open from this machine", at, cerr.Message())
+			return fmt.Errorf("can't reach %s at %s: %s. Check that its port is open from this machine", who, at, cerr.Message())
 		case connect.CodeDeadlineExceeded:
-			return fmt.Errorf("the old control server at %s didn't answer in time", at)
+			return fmt.Errorf("%s at %s didn't answer in time", who, at)
 		default:
 			return errors.New(cerr.Message())
 		}

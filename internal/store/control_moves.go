@@ -161,6 +161,41 @@ func (t *Tx) ConfirmControlMove(ctx context.Context, id string, now time.Time) (
 	return affected(r, err)
 }
 
+// UncommitControlMove puts a move whose commit couldn't be made durable back to
+// handing over, so it can be given back: nothing outside the old control server
+// heard of it yet (ADR 0126).
+func (t *Tx) UncommitControlMove(ctx context.Context, id string) (bool, error) {
+	r, err := t.exec(ctx, `UPDATE control_moves SET state = ?, bundle_digest = NULL, moved_at = 0, way_back_until = 0
+		WHERE id = ? AND state = ? AND received_at = 0`, ControlMoveHandingOver, id, ControlMoveMoved)
+	return affected(r, err)
+}
+
+// PendingWayBack reads the newest move that brought the control plane here, was
+// confirmed, and whose way back the old control server hasn't ended yet, or
+// ErrNotFound. A newer move doesn't hide it.
+func (t *Tx) PendingWayBack(ctx context.Context) (ControlMove, error) {
+	return scanControlMove(t.queryRow(ctx, "SELECT "+controlMoveColumns+` FROM control_moves
+		WHERE received_at > 0 AND state = ? AND way_back_ended = 0 ORDER BY created_at DESC, id DESC LIMIT 1`, ControlMoveConfirmed))
+}
+
+// HoldsManagedState reports whether the store holds anything a person made: a
+// resource, or a change (ADR 0126 sets aside only a control plane that holds
+// neither).
+func (t *Tx) HoldsManagedState(ctx context.Context) (bool, error) {
+	for _, table := range []string{"resources", "changes"} {
+		rows, err := t.query(ctx, "SELECT 1 FROM "+table+" LIMIT 1")
+		if err != nil {
+			return false, fmt.Errorf("can't read whether the store holds %s: %w", table, err)
+		}
+		found := rows.Next()
+		err = errors.Join(rows.Err(), rows.Close())
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
 // EndControlWayBack records that the old control server dropped the key that
 // undid a move.
 func (t *Tx) EndControlWayBack(ctx context.Context, id string) error {

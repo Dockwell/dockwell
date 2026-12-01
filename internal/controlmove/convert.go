@@ -89,7 +89,7 @@ func Convert(ctx context.Context, cfg ConvertConfig) (bool, error) {
 	var panelAddress []byte
 	err = db.View(ctx, func(tx *store.Tx) error {
 		var err error
-		if m, err = tx.FencingControlMove(ctx); err != nil {
+		if m, err = tx.FencingControlMove(ctx); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		raw, err := tx.GetSetting(ctx, "install.id")
@@ -109,7 +109,22 @@ func Convert(ctx context.Context, cfg ConvertConfig) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if m.State == store.ControlMoveHandingOver {
+	// The mark a commit leaves once it's durable is the commit, even when the
+	// store lost it to a power cut: the new machine and the agents may have heard
+	// of it already.
+	if committed, ok := readCommitted(cfg.Dir.Control(), ""); ok && (m.ID == "" || m.ID == committed.ID) && m.State != store.ControlMoveMoved {
+		if m.ID != "" {
+			cfg.Logger.WarnContext(ctx, "the store lost the move's commit, as a power cut can; the move stands as the mark beside it says", slog.String("move", committed.ID))
+		}
+		m = committed
+	}
+	switch m.State {
+	case "":
+		// No move fences the store: a handover's folder left by a start that
+		// failed before it recorded one.
+		_ = os.RemoveAll(filepath.Join(cfg.Dir.Control(), MovingFolder))
+		return false, nil
+	case store.ControlMoveHandingOver:
 		now := time.Now()
 		if err := db.Update(ctx, func(tx *store.Tx) error {
 			if _, err := tx.ResetControlMove(ctx, m.ID, now); err != nil {
@@ -176,14 +191,32 @@ func Convert(ctx context.Context, cfg ConvertConfig) (bool, error) {
 	if err := db.Close(); err != nil {
 		return false, err
 	}
-	// The install's key and the store leave this server's disk in the clear:
-	// the sealed copy holds both.
-	if err := os.RemoveAll(cfg.Dir.Control()); err != nil {
-		return false, fmt.Errorf("the control plane moved, but its folder %s can't be removed, so this server would lead again: %w. Remove it by hand", cfg.Dir.Control(), err)
+	// The install's key and the store leave this server's disk in the clear: the
+	// sealed copy holds both. One rename takes the control plane's folder away,
+	// so a stop at any point leaves this server either leading as it was or an
+	// agent; what's renamed is removed after.
+	aside := cfg.Dir.Control() + ".moved-" + m.ID
+	_ = os.RemoveAll(aside)
+	if err := os.Rename(cfg.Dir.Control(), aside); err != nil {
+		return false, fmt.Errorf("the control plane moved, but its folder %s can't be set aside, so this server would lead again: %w. Remove it by hand", cfg.Dir.Control(), err)
+	}
+	_ = syncDir(cfg.Dir.Root)
+	if err := os.RemoveAll(aside); err != nil {
+		cfg.Logger.ErrorContext(ctx, "the control plane moved, but what's left of its folder can't be removed, and it holds the install's key in the clear. Remove it by hand",
+			slog.String("folder", aside), slog.String("error", err.Error()))
 	}
 	cfg.Logger.InfoContext(ctx, "the control plane moved; this server runs as one of its servers now, with what runs here still placed here",
 		slog.String("move", m.ID), slog.String("control_plane", m.Address), slog.Time("way_back_until", m.WayBackUntil))
 	return true, nil
+}
+
+// SweepMovedFolders removes what a stop left of a control plane's folder that a
+// move set aside, which holds the install's key in the clear.
+func SweepMovedFolders(dir datadir.Dir) {
+	matches, _ := filepath.Glob(dir.Control() + ".moved-*")
+	for _, m := range matches {
+		_ = os.RemoveAll(m)
+	}
 }
 
 // LatestNotice is the newest move the old control server keeps, if any.

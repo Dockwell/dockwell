@@ -840,9 +840,12 @@ type StartControlMoveResponse struct {
 	Move  *ControlMove           `protobuf:"bytes,1,opt,name=move,proto3" json:"move,omitempty"`
 	// The one-time ticket, starting "dwm1.".
 	Ticket string `protobuf:"bytes,2,opt,name=ticket,proto3" json:"ticket,omitempty"`
-	// Installs Dockwell on the new machine and takes the control plane over.
+	// Installs Dockwell on the new machine and takes the control plane over. It
+	// asks for the ticket, which stays off its command line, where other users
+	// of the machine could read it.
 	InstallCommand string `protobuf:"bytes,3,opt,name=install_command,json=installCommand,proto3" json:"install_command,omitempty"`
-	// Takes the control plane over where Dockwell is already installed.
+	// Takes the control plane over where Dockwell is already installed. It asks
+	// for the ticket, or reads it from standard input.
 	ReceiveCommand string `protobuf:"bytes,4,opt,name=receive_command,json=receiveCommand,proto3" json:"receive_command,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache

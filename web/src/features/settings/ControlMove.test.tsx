@@ -68,8 +68,8 @@ describe("Moving the control server", () => {
           expect(req.digest).toBe("d1");
           return {
             ticket: "dwm1.abc",
-            installCommand: "curl -fsSL https://get.dockwell.dev | sudo sh -s -- --receive dwm1.abc",
-            receiveCommand: "sudo dockwell control receive dwm1.abc",
+            installCommand: "curl -fsSL https://get.dockwell.dev | sudo sh -s -- --receive",
+            receiveCommand: "sudo dockwell control receive",
             move: { id: "mov_1", state: ControlMoveState.READY },
           };
         },
@@ -89,10 +89,9 @@ describe("Moving the control server", () => {
     await expectAccessible(container);
     await user.click(within(sheet).getByRole("button", { name: "Start move" }));
     const done = await screen.findByRole("dialog", { name: "Run this on the new machine" });
-    expect(within(done).getByText("sudo dockwell control receive dwm1.abc")).toBeVisible();
-    expect(
-      within(done).getByText("curl -fsSL https://get.dockwell.dev | sudo sh -s -- --receive dwm1.abc"),
-    ).toBeVisible();
+    expect(within(done).getByText("sudo dockwell control receive")).toBeVisible();
+    expect(within(done).getByText("curl -fsSL https://get.dockwell.dev | sudo sh -s -- --receive")).toBeVisible();
+    expect(within(done).getByText("dwm1.abc")).toBeVisible();
   });
 
   it("says which servers are back on the control server a move brought the control plane to, and confirms it", async () => {

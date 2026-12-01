@@ -12,6 +12,7 @@ package agentapi
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,8 @@ type Peer struct {
 	ServerID string
 	// Serial is the serial of the certificate it connected with.
 	Serial string
+	// Cert is that certificate.
+	Cert *x509.Certificate
 }
 
 // PeerFrom returns the verified server behind a request, if any.
@@ -177,7 +180,7 @@ func identify(auth *identity.Authority, next http.Handler) http.Handler {
 		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
 			leaf := r.TLS.VerifiedChains[0][0]
 			if id, err := auth.CA().ServerID(leaf); err == nil {
-				p := Peer{ServerID: id, Serial: pki.SerialString(leaf)}
+				p := Peer{ServerID: id, Serial: pki.SerialString(leaf), Cert: leaf}
 				r = r.WithContext(context.WithValue(r.Context(), peerKey{}, p))
 			}
 		}
@@ -228,6 +231,9 @@ func (h *Handler) RenewCertificate(ctx context.Context, req *connect.Request[age
 		return nil, err
 	}
 	cert, err := h.auth.Renew(ctx, peer.ServerID, peer.Serial, req.Msg.GetCsr())
+	if errors.Is(err, identity.ErrStaleCertificate) && h.takeOnce(ctx, peer) {
+		cert, err = h.auth.Renew(ctx, peer.ServerID, peer.Serial, req.Msg.GetCsr())
+	}
 	if err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
@@ -243,6 +249,9 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 		return err
 	}
 	srv, err := h.auth.CheckConnection(ctx, peer.ServerID, peer.Serial)
+	if errors.Is(err, identity.ErrStaleCertificate) && h.takeOnce(ctx, peer) {
+		srv, err = h.auth.CheckConnection(ctx, peer.ServerID, peer.Serial)
+	}
 	if err != nil {
 		return h.refuse(ctx, peer, err)
 	}
@@ -289,6 +298,25 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 		}
 	}
 	silence.Reset(h.silence)
+	if h.generations != nil {
+		// An agent that saw a generation above this control plane's, with a MAC
+		// only the install's key makes, means a move or a restore replaced it: it
+		// stops leading, and says so. One that connects once this control plane
+		// moved is told where it went, before anything is written for it, as the
+		// store takes no writes by then (ADR 0126).
+		moved, err := h.generations.Admit(ctx, peer.ServerID, hello.GetSeenGeneration(), hello.GetFollowsControlMoves())
+		if err != nil {
+			return connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		if moved != nil {
+			if err := stream.Send(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_Welcome{Welcome: &agentv1.Welcome{
+				ServerName: srv.Name, StatsInterval: durationpb.New(h.paceFor(fleet.StatsInterval)), Generation: h.generations.Current(),
+			}}}); err != nil {
+				return err
+			}
+			return stream.Send(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_ControlMoved{ControlMoved: moved}})
+		}
+	}
 
 	var detach func()
 	var heldStats *dockwellv1.ServerStats
@@ -358,12 +386,6 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	}
 	welcome := &agentv1.Welcome{ServerName: srv.Name, StatsInterval: durationpb.New(told)}
 	if h.generations != nil {
-		// An agent that saw a generation above this control plane's, with a MAC
-		// only the install's key makes, means a move or a restore replaced it: it
-		// stops leading, and says so (ADR 0126).
-		if h.generations.Seen(ctx, peer.ServerID, hello.GetSeenGeneration()) {
-			return connect.NewError(connect.CodeFailedPrecondition, errors.New("a newer control plane leads this server, so this one no longer does"))
-		}
 		welcome.Generation = h.generations.Current()
 	}
 	if err := stream.Send(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_Welcome{Welcome: welcome}}); err != nil {

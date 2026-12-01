@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Moves a control plane between two full builds on this machine, each with a
-# fake Docker Engine of its own, and checks what ADR 0126 promises: a handover
-# that doesn't finish leaves the old control server leading, and the ticket
-# working again; a move that finishes leaves the old control server running as
-# a server of the new one, with the same identity, its app still placed there
-# and its container never restarted; the old control server is fenced for good,
-# a server that joined follows the move on its own, the old control server says
-# where the panel went on its old address, and an undo from it leads there
-# again while the superseded control server stops leading.
+# Moves a control plane between full builds on this machine, each with a fake
+# Docker Engine of its own, and checks what ADR 0126 promises: a handover that
+# doesn't finish leaves the old control server leading, and the ticket working
+# again; a move that finishes leaves the old control server running as a server
+# of the new one, with the same identity, its app still placed there and its
+# container never restarted; the old control server is fenced for good, a server
+# that joined follows the move on its own, and the old control server says where
+# the panel went on its old address. An undo from it first stops the new control
+# server leading, which sends its servers back on their own, and the certificates
+# they renewed there meanwhile still work. A crash right after a move's commit
+# leaves the move standing, and the new machine leads only once the old control
+# server's own agent shows it.
 #
 #   scripts/control-move.sh bin/dockwell bin/dockwell-agent bin/fakedocker
 set -euo pipefail
 # Anything this starts asks nothing beyond this machine (DOCKWELL_TEST, ADR 0034).
 export DOCKWELL_TEST=1
-# A handover that doesn't finish is given back in 4 s, and the old control
-# server starts again as an agent 1 s after a move finishes.
-export DOCKWELL_TEST_MOVE=prepare=4s,restart=1s
+# A handover that doesn't finish is given back in 4 s, the old control server
+# starts again as an agent 1 s after a move finishes, and the new machine asks
+# for a lost answer for 3 s.
+export DOCKWELL_TEST_MOVE=prepare=4s,restart=1s,finish=3s
 
 usage="usage: scripts/control-move.sh path/to/dockwell path/to/dockwell-agent path/to/fakedocker"
 full=$(realpath "${1:?$usage}")
@@ -64,29 +68,45 @@ wait_for() {
 pids+=($!)
 "$fake" "$work/fake-b" >"$work/fake-b.log" 2>&1 &
 pids+=($!)
+"$fake" "$work/fake-d" >"$work/fake-d.log" 2>&1 &
+pids+=($!)
 a_sock=$work/fake-a/docker.sock
 b_sock=$work/fake-b/docker.sock
+d_sock=$work/fake-d/docker.sock
 wait_for 100 test -S "$a_sock" || fail "the old control server's fake Docker didn't start"
 wait_for 100 test -S "$b_sock" || fail "the new machine's fake Docker didn't start"
+wait_for 100 test -S "$d_sock" || fail "the third machine's fake Docker didn't start"
 
 a_api=$(free_port)
 a_agents=$(free_port)
 b_api=$(free_port)
 b_agents=$(free_port)
+d_api=$(free_port)
+d_agents=$(free_port)
 
 # start_a starts the old control server, or the agent it becomes, on its own
 # Docker, with its own name.
 start_a() {
-  DOCKER_HOST="unix://$a_sock" DOCKWELL_TEST_HOSTNAME=old-control \
+  env "$@" DOCKER_HOST="unix://$a_sock" DOCKWELL_TEST_HOSTNAME=old-control \
     "$full" run --listen "127.0.0.1:$a_api" --agent-listen "127.0.0.1:$a_agents" --data-dir "$work/a" --log-format json >>"$work/a.log" 2>&1 &
   a_pid=$!
   pids+=("$a_pid")
+}
+stop_a() {
+  kill "$a_pid" 2>/dev/null || true
+  wait "$a_pid" 2>/dev/null || true
 }
 start_b() {
   DOCKER_HOST="unix://$b_sock" DOCKWELL_TEST_HOSTNAME=new-control \
     "$full" run --listen "127.0.0.1:$b_api" --agent-listen "127.0.0.1:$b_agents" --data-dir "$work/b" --log-format json >>"$work/b.log" 2>&1 &
   b_pid=$!
   pids+=("$b_pid")
+}
+start_d() {
+  DOCKER_HOST="unix://$d_sock" DOCKWELL_TEST_HOSTNAME=third-control \
+    "$full" run --listen "127.0.0.1:$d_api" --agent-listen "127.0.0.1:$d_agents" --data-dir "$work/d" --log-format json >>"$work/d.log" 2>&1 &
+  d_pid=$!
+  pids+=("$d_pid")
 }
 # start_c starts the server that joined, which has no Docker.
 start_c() {
@@ -101,6 +121,14 @@ restart_c() {
 }
 a_dw() { DOCKWELL_DATA_DIR="$work/a" DOCKWELL_LOG_FORMAT=text "$full" "$@"; }
 b_dw() { DOCKWELL_DATA_DIR="$work/b" DOCKWELL_LOG_FORMAT=text "$full" "$@"; }
+d_dw() { DOCKWELL_DATA_DIR="$work/d" DOCKWELL_LOG_FORMAT=text "$full" "$@"; }
+# receive takes the control plane over on a machine with the ticket on standard
+# input, as a person pastes it, never on the command line.
+receive() {
+  local who=$1
+  shift
+  printf '%s\n' "$move_ticket" | "${who}_dw" control receive "$@"
+}
 healthy() { curl -fsS "http://127.0.0.1:$1/healthz"; }
 started_at() { curl -fsS --unix-socket "$a_sock" "http://d/containers/$1/json" | jq -r '.State.StartedAt'; }
 connections() { grep -c "\"msg\":\"server connected\".*\"name\":\"$2\"" "$work/$1.log" || true; }
@@ -115,7 +143,9 @@ stepup=$work/stepup
 claim=$(a_dw claim) || fail "dockwell claim failed"
 link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | head -1) || true
 [[ -n "$link" ]] || fail "dockwell claim printed no claim link: $claim"
-(cd "$(dirname "$0")/.." && go run ./scripts/claim "$link" "$cookie" "$passkey" && go build -o "$stepup" ./scripts/stepup) || fail "can't claim the install"
+renew=$work/renewagent
+(cd "$(dirname "$0")/.." && go run ./scripts/claim "$link" "$cookie" "$passkey" && go build -o "$stepup" ./scripts/stepup && go build -o "$renew" ./scripts/renewagent) ||
+  fail "can't claim the install"
 a_dw login --local >/dev/null || fail "dockwell login --local failed on the old control server"
 # person_call calls the API as the owner does in the panel at port $1.
 person_call() {
@@ -154,12 +184,12 @@ proof=$("$stepup" "http://localhost:$a_api" "$cookie" "$passkey" STEP_UP_ACTION_
 started=$(person_call "$a_api" ControlMoveService/StartControlMove "{\"address\":\"127.0.0.1:$b_agents\",\"digest\":\"$digest\",\"proof\":\"$proof\"}")
 move_ticket=$(jq -r '.ticket // empty' <<<"$started")
 [[ "$move_ticket" == dwm1.* ]] || fail "StartControlMove gave no ticket: $started"
-jq -e '.receiveCommand | startswith("sudo dockwell control receive dwm1.")' <<<"$started" >/dev/null || fail "StartControlMove gave no command for the new machine: $started"
+jq -e '.receiveCommand == "sudo dockwell control receive"' <<<"$started" >/dev/null || fail "StartControlMove gave no command for the new machine, or one with the ticket on it: $started"
 
 # A handover that doesn't finish: the old control server leads again once it
 # times out, and the ticket works again.
 code=0
-DOCKWELL_TEST_MOVE_STOP=before-finish b_dw control receive "$move_ticket" >"$work/receive-stopped.log" 2>&1 || code=$?
+DOCKWELL_TEST_MOVE_STOP=before-finish receive b >"$work/receive-stopped.log" 2>&1 || code=$?
 ((code == 1)) || fail "a receive told to stop before finishing exited $code: $(cat "$work/receive-stopped.log")"
 grep -q 'stopped taking changes' "$work/receive-stopped.log" || fail "the stopped receive didn't get as far as the handover: $(cat "$work/receive-stopped.log")"
 if a_dw services create fenced --on old-control --app-image nginx:1.27-alpine --yes >"$work/fenced.log" 2>&1; then
@@ -171,7 +201,7 @@ a_dw services create after --on old-control --app-image nginx:1.27-alpine --yes 
 say "a handover that didn't finish left the old control server leading"
 
 # The move, finished.
-b_dw control receive "$move_ticket" >"$work/receive.log" 2>&1 || fail "dockwell control receive failed: $(cat "$work/receive.log")"
+receive b >"$work/receive.log" 2>&1 || fail "dockwell control receive failed: $(cat "$work/receive.log")"
 grep -q 'This machine is the control server now' "$work/receive.log" || fail "the receive didn't say this machine leads: $(cat "$work/receive.log")"
 start_b
 wait_for 300 healthy "$b_api" || fail "the new control server didn't answer on 127.0.0.1:$b_api"
@@ -215,24 +245,74 @@ cgen=$(jq -r .number "$work/c/agent/control-generation.json")
 [[ "$gen" == "$cgen" && "$gen" -gt 1 ]] || fail "the servers don't keep the move's generation: old control server $gen, joined server $cgen"
 say "the old control server is fenced at generation $gen and says where the panel went"
 
-# Undo from the old control server, before the move is confirmed: it leads
-# again under a newer generation, and the new control server stops leading once
-# a server that saw it reaches it.
-kill "$a_pid"
-wait "$a_pid" 2>/dev/null || true
+# Days pass: the joined server and the old control server's own agent renew
+# their certificates with the new control server.
+c_before=$(connections b joined)
+kill "$c_pid" 2>/dev/null || true
+wait "$c_pid" 2>/dev/null || true
+"$renew" "$work/c/agent" >"$work/renew-c.log" 2>&1 || fail "the joined server didn't renew with the new control server: $(cat "$work/renew-c.log")"
+start_c
+wait_for 300 sh -c "test \$(grep -c '\"msg\":\"server connected\".*\"name\":\"joined\"' '$work/b.log') -gt $c_before" ||
+  fail "the joined server didn't connect to the new control server with its renewed certificate"
+stop_a
+"$renew" "$work/a/agent" >"$work/renew-a.log" 2>&1 || fail "the old control server's agent didn't renew with the new control server: $(cat "$work/renew-a.log")"
+say "both servers renewed their certificates with the new control server"
+
+# Undo from the old control server, before the move is confirmed: it first
+# stops the new control server leading, which sends the joined server back on
+# its own, then leads again, under a newer generation, taking the certificates
+# renewed meanwhile.
+a_own_before=$(connections a old-control)
+c_before=$(connections a joined)
 a_dw control move undo >"$work/undo.log" 2>&1 || fail "dockwell control move undo failed: $(cat "$work/undo.log")"
+grep -q "stopped leading for good, and sent 1 of its servers back here" "$work/undo.log" || fail "the undo didn't stop the new control server first: $(cat "$work/undo.log")"
+wait_for 100 grep -q 'the old control server took the control plane back, so this one stopped leading' "$work/b.log" || fail "the new control server didn't say it stopped leading"
+if b_dw services create late --on old-control --app-image nginx:1.27-alpine --yes >"$work/late.log" 2>&1; then fail "the new control server took a change after the undo"; fi
 start_a
 wait_for 300 healthy "$a_api" || fail "the old control server didn't lead again after the undo"
-before=$(connections a joined)
-"$agent" agent repoint --data-dir "$work/c" "https://127.0.0.1:$a_agents" >"$work/repoint.log" 2>&1 || fail "dockwell agent repoint failed: $(cat "$work/repoint.log")"
-restart_c
-wait_for 300 sh -c "test \$(grep -c '\"msg\":\"server connected\".*\"name\":\"joined\"' '$work/a.log') -gt $before" || fail "the joined server didn't come back to the old control server"
+wait_for 300 sh -c "test \$(grep -c '\"msg\":\"server connected\".*\"name\":\"old-control\"' '$work/a.log') -gt $a_own_before" ||
+  fail "the old control server's own agent, renewed on the new control server, didn't connect after the undo"
+wait_for 300 sh -c "test \$(grep -c '\"msg\":\"server connected\".*\"name\":\"joined\"' '$work/a.log') -gt $c_before" ||
+  fail "the joined server didn't come back to the old control server on its own"
+grep -q "took a server's certificate signed while another control plane of the install led" "$work/a.log" || fail "the old control server didn't say it took the joined server's renewed certificate"
 undo_gen=$(jq -r .number "$work/c/agent/control-generation.json")
 ((undo_gen > gen)) || fail "the joined server keeps generation $undo_gen after the undo, want above $gen"
-"$agent" agent repoint --data-dir "$work/c" "https://127.0.0.1:$b_agents" >"$work/repoint-b.log" 2>&1 || fail "dockwell agent repoint to the new control server failed"
-restart_c
-wait_for 300 grep -q 'a server showed that a newer control plane leads' "$work/b.log" || fail "the new control server didn't stop leading once a server showed a newer generation"
-if b_dw services create late --on old-control --app-image nginx:1.27-alpine --yes >"$work/late.log" 2>&1; then fail "the superseded control server took a change"; fi
-say "an undo leads again from the old control server, and the superseded one stops leading"
+[[ "$(jq -r .number "$work/a/agent/control-generation.json")" == "$undo_gen" ]] || fail "the old control server's own agent doesn't keep the undo's generation"
+[[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted through the undo"
+say "an undo stops the new control server first, sends its servers back on their own, and takes their renewed certificates"
 
-echo "control-move: a handover that doesn't finish leaves one leader; a move keeps the old control server's apps placed and running, fences it, and is undone"
+# A crash right after a move's commit: the old control server stops at once, as
+# a power cut would stop it, before it answers. It starts again as an agent of
+# the new machine all the same, and the new machine, which lost the answer,
+# leads only once the old control server's own agent shows it the move.
+a_dw control move --address "127.0.0.1:$d_agents" --yes >"$work/plan-d.log" 2>&1 || fail "dockwell control move to the third machine failed: $(cat "$work/plan-d.log")"
+move_ticket=$(grep -o 'dwm1\.[A-Za-z0-9_-]*' "$work/plan-d.log" | head -1)
+[[ -n "$move_ticket" ]] || fail "dockwell control move printed no ticket: $(cat "$work/plan-d.log")"
+grep -q "sudo dockwell control receive$" "$work/plan-d.log" || fail "dockwell control move printed a command with the ticket on it: $(cat "$work/plan-d.log")"
+stop_a
+start_a DOCKWELL_TEST_MOVE_CRASH=after-commit
+wait_for 300 healthy "$a_api" || fail "the old control server didn't start again before the move to the third machine"
+code=0
+receive d >"$work/receive-crash.log" 2>&1 || code=$?
+((code != 0)) || fail "the receive finished though the old control server stopped before it answered"
+grep -q -- "--old-server-moved" "$work/receive-crash.log" || fail "the receive didn't say how to finish once the old control server moved: $(cat "$work/receive-crash.log")"
+code=0
+wait "$a_pid" 2>/dev/null || code=$?
+((code == 3)) || fail "the old control server exited $code, want 3 as it stopped right after the commit"
+start_a
+wait_for 300 sh -c "! test -e '$work/a/control'" || fail "the old control server led again after a crash right after the commit"
+role=$(a_dw role)
+[[ "$role" == "agent https://127.0.0.1:$d_agents" ]] || fail "after the crash the old control server's role is \"$role\", want agent of the third machine"
+receive d --old-server-moved >"$work/receive-unproven.log" 2>&1 || fail "receive --old-server-moved failed: $(cat "$work/receive-unproven.log")"
+grep -q "takes no changes until the old control server's own agent reaches it" "$work/receive-unproven.log" || fail "the receive didn't say it waits for proof: $(cat "$work/receive-unproven.log")"
+if d_dw token create >"$work/unproven-token.log" 2>&1; then fail "the third machine made a join ticket before the old control server showed the move"; fi
+start_d
+wait_for 300 healthy "$d_api" || fail "the third machine didn't answer"
+wait_for 300 grep -q 'a server showed that the old control server finished the move, so this control server leads' "$work/d.log" ||
+  fail "the third machine didn't lead once the old control server's own agent reached it"
+wait_for 300 grep -q '"msg":"server connected".*"name":"old-control"' "$work/d.log" || fail "the old control server didn't connect to the third machine"
+d_dw token create >"$work/proven-token.log" 2>&1 || fail "the third machine doesn't take changes once proven: $(cat "$work/proven-token.log")"
+[[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted through the crash"
+say "a crash right after the commit leaves the move standing, and the new machine leads once shown it"
+
+echo "control-move: a handover that doesn't finish leaves one leader; a move keeps the old control server's apps placed and running and fences it; an undo stops the new control server first and takes renewed certificates; a crash after the commit leaves the move standing"

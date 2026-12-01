@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -95,9 +96,10 @@ func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 			}
 			fmt.Fprintf(out, "\nOn the new machine, as root, install Dockwell and take the control plane over:\n\n  %s\n\n"+
 				"Or, where Dockwell is installed already:\n\n  %s\n\n"+
-				"The ticket works once, until %s. Cancel it with sudo dockwell control move cancel.\n",
-				controlmove.InstallCommand(started.Ticket), controlmove.ReceiveCommand(started.Ticket),
-				started.Move.ExpiresAt.UTC().Format("15:04 MST on 2 Jan"))
+				"Each asks for this ticket, which works once, until %s:\n\n  %s\n\n"+
+				"Cancel it with sudo dockwell control move cancel.\n",
+				controlmove.InstallCommand(), controlmove.ReceiveCommand(),
+				started.Move.ExpiresAt.UTC().Format("15:04 MST on 2 Jan"), started.Ticket)
 			return nil
 		},
 	}
@@ -332,11 +334,13 @@ func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 }
 
 func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
-	return &cobra.Command{
+	var newServerStopped bool
+	cmd := &cobra.Command{
 		Use:   "undo",
 		Short: "On the old control server, take the control plane back from a move that isn't confirmed",
-		Long: "Takes the control plane back as it was when it moved, under a newer generation, so every server that reaches " +
-			"this one again follows it, and none follows the new machine after. What changed on the new control server since isn't in it.",
+		Long: "Takes the control plane back as it was when it moved, under a newer generation. First the new control server is told, " +
+			"so it stops leading for good and sends its servers back here; then this server leads again. " +
+			"What changed on the new control server since isn't in it.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dir, err := g.dir(stdio)
@@ -344,11 +348,14 @@ func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
 				return err
 			}
 			hostname, _ := os.Hostname()
-			undone, err := controlmove.Undo(cmd.Context(), controlmove.UndoConfig{Dir: dir, Hostname: hostname})
+			out := cmd.OutOrStdout()
+			undone, err := controlmove.Undo(cmd.Context(), controlmove.UndoConfig{
+				Dir: dir, Hostname: hostname, NewServerStopped: newServerStopped,
+				Say: func(format string, a ...any) { fmt.Fprintf(out, format+"\n", a...) },
+			})
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Took the control plane back from %s, as it was on %s. What changed there since isn't here.\n",
 				undone.Notice.Address, undone.Notice.MovedAt.UTC().Format("2 Jan 2006 15:04 MST"))
 			if restarted := restartService(stdio, dir); restarted != "" {
@@ -356,38 +363,80 @@ func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
 			} else {
 				fmt.Fprintln(out, "Start Dockwell again so it leads: sudo systemctl restart dockwell, or dockwell run.")
 			}
-			if host := hostOfURL(undone.Notice.Address); host != "" && undone.AgentURL != "" && hostOfURL(undone.AgentURL) != host {
+			switch {
+			case undone.Told < 0 && hostOfURL(undone.Notice.Address) != hostOfURL(undone.AgentURL):
 				fmt.Fprintf(out, "Servers that moved come back once each reaches this server again. On each, run:\n\n  %s\n\n", controlmove.RepointCommand(undone.AgentURL))
-			} else {
+			case undone.Told < 0:
 				fmt.Fprintf(out, "Point %s back at this server, and the servers follow it.\n", hostOfURL(undone.Notice.Address))
+			default:
+				fmt.Fprintln(out, "Servers that were offline, or that joined the new control server, need sudo dockwell agent repoint "+undone.AgentURL+" on each.")
 			}
-			fmt.Fprintln(out, "The new machine stops leading once a server that reached this one again reaches it. To stop it at once, run sudo systemctl disable --now dockwell there.")
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&newServerStopped, "new-server-stopped", false,
+		"take the control plane back though the new control server can't be reached, as it's stopped for good and won't start again")
+	return cmd
+}
+
+// envReceive holds a move's ticket for dockwell control receive, as the install
+// script passes it, off the command line.
+const envReceive = "DOCKWELL_RECEIVE"
+
+// envInstalling says the install script runs a command, and starts the service
+// itself after.
+const envInstalling = "DOCKWELL_INSTALLING"
+
+// receiveTicket reads a move's ticket: from DOCKWELL_RECEIVE, or standard
+// input, asking for it at a terminal. It's never on the command line, where
+// every user of the machine can read it (ADR 0126).
+func receiveTicket(stdio IO) (string, error) {
+	if t := strings.TrimSpace(stdio.Getenv(envReceive)); t != "" {
+		return t, nil
+	}
+	in := stdio.In
+	if in == nil {
+		in = os.Stdin
+	}
+	if stdio.Interactive() {
+		fmt.Fprint(stdio.Err, "Paste the ticket from Move control server: ")
+	}
+	line, err := bufio.NewReader(io.LimitReader(in, 64<<10)).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if t := strings.TrimSpace(line); t != "" {
+		return t, nil
+	}
+	return "", usageError{errors.New("no ticket arrived. Paste the ticket from Move control server when asked, or pipe it in")}
 }
 
 func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 	var oldServerMoved bool
 	cmd := &cobra.Command{
-		Use:   "receive <ticket>",
+		Use:   "receive",
 		Short: "Take the control plane over on this machine, with a ticket from Move control server",
-		Long: "Reaches the old control server, which stops taking changes and hands the control plane over, sealed. " +
+		Long: "Asks for the ticket from Move control server, or reads it from standard input, then reaches the old control server, " +
+			"which stops taking changes and hands the control plane over, sealed. " +
 			"This machine then leads, and the old control server stays as one of its servers. This machine can be behind NAT, " +
 			"and Dockwell takes none of its ports 80 and 443 unless the panel's domain is served here and they're free.",
 		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 1 {
-				return usageError{fmt.Errorf("%s takes one ticket. Make one with Move control server on the control server", cmd.CommandPath())}
+			if len(args) != 0 {
+				return usageError{fmt.Errorf("%s doesn't take the ticket on the command line, where other users of this machine could read it. Run it alone and paste the ticket when it asks, or pipe it in", cmd.CommandPath())}
 			}
 			return nil
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			dir, err := g.dir(stdio)
 			if err != nil {
 				return err
 			}
 			if location, err := g.databaseOf(stdio, dir); err == nil && store.IsPostgres(location) {
 				return usageError{errors.New("the control plane is taken over into SQLite, in the data directory; moving it to Postgres isn't supported yet. Unset --database and " + envDatabase)}
+			}
+			ticket, err := receiveTicket(stdio)
+			if err != nil {
+				return err
 			}
 			out := cmd.OutOrStdout()
 			ctx := cmd.Context()
@@ -400,7 +449,7 @@ func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 				return err
 			}
 			got, err := controlmove.Receive(ctx, controlmove.ReceiveConfig{
-				Ticket: args[0], Dir: dir, Hostname: hostname, Build: buildinfo.Read(), OldServerMoved: oldServerMoved,
+				Ticket: ticket, Dir: dir, Hostname: hostname, Build: buildinfo.Read(), OldServerMoved: oldServerMoved,
 				StopBeforeFinish: isSet(stdio.Getenv(envTest)) && stdio.Getenv(envTestMoveStop) == "before-finish",
 				Say:              func(format string, a ...any) { fmt.Fprintf(out, format+"\n", a...) },
 			})
@@ -411,9 +460,16 @@ func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(out, "This machine is the control server now, leading under generation %d.\n", got.Generation)
-			if started := startService(stdio, dir); started != "" {
+			if got.Unproven {
+				fmt.Fprintln(out, "It takes no changes until the old control server's own agent reaches it, which shows the move finished there. "+
+					"If sudo dockwell role on the old control server prints control instead, it leads again: remove "+dir.Control()+" here, and make a new ticket there.")
+			}
+			switch started := startService(stdio, dir); {
+			case started != "":
 				fmt.Fprintln(out, started)
-			} else {
+			case isSet(stdio.Getenv(envInstalling)):
+				// The install script starts the service next.
+			default:
 				fmt.Fprintln(out, "Start Dockwell so it leads: sudo systemctl enable --now dockwell, or dockwell run.")
 			}
 			switch {
@@ -429,7 +485,7 @@ func newControlReceiveCmd(stdio IO, g *globalFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&oldServerMoved, "old-server-moved", false,
-		"finish a move whose answer was lost, once sudo dockwell role on the old control server prints agent and this machine's address")
+		"finish a move whose answer was lost; this machine then leads once the old control server's own agent reaches it, which shows the move finished")
 	return cmd
 }
 
@@ -440,28 +496,39 @@ func setAsideNewInstall(ctx context.Context, stdio IO, dir datadir.Dir, out io.W
 	if !hasControlPlane(dir) {
 		return false, nil
 	}
+	if !exists(dir.StateDB()) {
+		return false, fmt.Errorf("this machine runs a control plane whose state is kept elsewhere, as in PostgreSQL, with its key in %s. "+
+			"A move takes the control plane over into SQLite, in the data directory, on a machine that runs none. Use a new machine", dir.Control())
+	}
 	db, err := openLocalState(ctx, dir, dir.StateDB())
 	if err != nil {
 		return false, err
 	}
-	fresh := true
+	var why string
 	err = db.View(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Owner(ctx); !errors.Is(err, store.ErrNotFound) {
-			fresh = false
-			return nil
+			why = "an owner"
+			return err
 		}
 		servers, err := tx.ListServers(ctx)
 		if err != nil {
 			return err
 		}
-		fresh = len(servers) <= 1
-		return nil
+		if len(servers) > 1 {
+			why = "servers"
+			return nil
+		}
+		held, err := tx.HoldsManagedState(ctx)
+		if held {
+			why = "services or changes"
+		}
+		return err
 	})
 	if err := errors.Join(err, db.Close()); err != nil {
 		return false, err
 	}
-	if !fresh {
-		return false, fmt.Errorf("this machine already runs a control plane, in %s, with an owner or servers, so it can't take another one over. Use a new machine", dir.Control())
+	if why != "" {
+		return false, fmt.Errorf("this machine already runs a control plane, in %s, with %s, so it can't take another one over. Use a new machine", dir.Control(), why)
 	}
 	stopped := stopService(stdio, dir)
 	suffix := time.Now().UTC().Format("20060102-150405")
@@ -475,6 +542,40 @@ func setAsideNewInstall(ctx context.Context, stdio IO, dir datadir.Dir, out io.W
 	}
 	fmt.Fprintf(out, "Set aside the empty control plane this machine made at its install, in %s.unused-%s.\n", dir.Control(), suffix)
 	return stopped, nil
+}
+
+// checkMovedAway refuses to lead a store whose control plane moved to another
+// machine, as one restored from a file backup or a snapshot of the machine is,
+// and gives back a handover a stop left behind without its folder (ADR 0126).
+func checkMovedAway(ctx context.Context, logger *slog.Logger, db *store.DB) error {
+	var m store.ControlMove
+	err := db.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.FencingControlMove(ctx); return err })
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case m.State == store.ControlMoveHandingOver:
+		now := time.Now()
+		if err := db.Update(store.ThroughFence(ctx), func(tx *store.Tx) error {
+			if _, err := tx.ResetControlMove(ctx, m.ID, now); err != nil {
+				return err
+			}
+			return tx.RecordEvent(ctx, store.Event{
+				ID: id.New(id.Event), At: now, Actor: "system", Surface: store.SurfaceAutomatic,
+				Action: controlmove.ActionCancelled, Subject: m.ID, Target: m.FromServer,
+				Detail: "The control server started again while it handed the control plane over, so it leads again",
+			})
+		}); err != nil {
+			return err
+		}
+		logger.Warn("this control server stopped while it handed the control plane over, so the move was given back and it leads again", slog.String("move", m.ID))
+		return nil
+	default:
+		return fmt.Errorf("this control plane moved to %s on %s, so it doesn't lead here again: its store came back from before the move, as from a backup of its files or a snapshot of the machine. "+
+			"Run this server as a server of the new control plane with sudo dockwell agent repoint %s, or undo the move from the server it moved from",
+			m.Address, m.MovedAt.UTC().Format("2 Jan 2006"), m.Address)
+	}
 }
 
 func stopService(stdio IO, dir datadir.Dir) bool { return runService(stdio, dir, "stop") }
@@ -503,6 +604,10 @@ const envTestMove = "DOCKWELL_TEST_MOVE"
 // "before-finish", for a test of a handover that doesn't (DOCKWELL_TEST).
 const envTestMoveStop = "DOCKWELL_TEST_MOVE_STOP"
 
+// envTestMoveCrash stops the old control server at once after a move's commit is
+// durable, as "after-commit", for a test of a crash there (DOCKWELL_TEST).
+const envTestMoveCrash = "DOCKWELL_TEST_MOVE_CRASH"
+
 // testMoves takes a test's timing and addresses for moves, under DOCKWELL_TEST
 // alone.
 func testMoves(stdio IO) error {
@@ -510,6 +615,12 @@ func testMoves(stdio IO) error {
 		return nil
 	}
 	controlmove.TestAddresses = true
+	if stdio.Getenv(envTestMoveCrash) == "after-commit" {
+		controlmove.TestCrashAfterCommit = func() {
+			fmt.Fprintln(stdio.Err, "stopping at once after the move's commit, as "+envTestMoveCrash+" says")
+			os.Exit(3)
+		}
+	}
 	for part := range strings.SplitSeq(stdio.Getenv(envTestMove), ",") {
 		if part == "" {
 			continue
@@ -524,8 +635,10 @@ func testMoves(stdio IO) error {
 			controlmove.PrepareTimeout = d
 		case "restart":
 			controlmove.RestartAfter = d
+		case "finish":
+			controlmove.FinishTries = d
 		default:
-			return usageError{fmt.Errorf("%s names %q, which is neither prepare nor restart", envTestMove, name)}
+			return usageError{fmt.Errorf("%s names %q, which is neither prepare, restart nor finish", envTestMove, name)}
 		}
 	}
 	return nil

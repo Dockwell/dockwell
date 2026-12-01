@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -79,12 +81,27 @@ type HandoverConfig struct {
 	// ControlServer is this server's ID, which stays as a server.
 	ControlServer func() string
 	Agents        *agentapi.Agents
-	Logger        *slog.Logger
-	Now           func() time.Time
+	// Leader is the control plane's generation keeper, which sends agents that
+	// connect once a move committed to where it went, and stops leading when the
+	// old control server takes a move back.
+	Leader *Leader
+	Logger *slog.Logger
+	Now    func() time.Time
 	// Moved is called once a move finished, to start again as an agent of the
 	// new control plane after RestartAfter.
 	Moved func(moveID string)
+	// testCrash, in a test, stops the process right after a move's commit was
+	// made durable, before anyone hears of it (DOCKWELL_TEST).
+	testCrash func()
+	// beforeApplyingCheck, in a test, runs just before a handover reads whether
+	// a change is applying.
+	beforeApplyingCheck func()
 }
+
+// TestCrashAfterCommit has a handover stop the process at once after a move's
+// commit is durable and before anyone hears of it, for a test of a crash there
+// (DOCKWELL_TEST).
+var TestCrashAfterCommit func()
 
 // Handover hands the control plane to a new machine. It implements
 // agentapi.Mover.
@@ -161,8 +178,8 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 			"the new machine's Dockwell is older than this control server's, so it can't open this store. Install %s or newer on the new machine, then run the command again; the ticket still works",
 			h.cfg.Build.Version))
 	}
-	if err := h.waitForChanges(ctx, send); err != nil {
-		return err
+	if h.cfg.DB.Backend() != store.SQLite {
+		return refused(connect.CodeFailedPrecondition, errPostgres)
 	}
 
 	// One handover at a time: this one holds the place before it fences anything,
@@ -181,6 +198,31 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 		h.mu.Unlock()
 	}
 
+	// The folder a handover keeps is made before the move is recorded as handing
+	// over, so a start finds it whenever the record says so, and gives the
+	// handover back.
+	dir := filepath.Join(h.cfg.ControlDir, MovingFolder)
+	if err := os.RemoveAll(dir); err != nil {
+		release()
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		release()
+		return err
+	}
+
+	// Nothing is written from here on but the move's own record, so the bundle
+	// is the whole control plane as it stops. The fence goes up before looking
+	// for a change that's applying, since starting one is a write: none can start
+	// once it's up, and one that is applying is waited for with the fence down.
+	if err := h.fenceWhenNoneApplies(ctx, m.Address, send); err != nil {
+		release()
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	// The wait for a change may have been long: the ticket's life and the
+	// generation go by the time the fence went up.
+	now = h.cfg.Now()
 	var current store.ControlBackup
 	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -188,14 +230,12 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 		return err
 	}); err != nil {
 		release()
+		h.cfg.DB.Lift()
+		_ = os.RemoveAll(dir)
 		return err
 	}
 	gen := Signed(h.cfg.Key, h.cfg.Install, Next(now, current.Generation), NewGenerationID())
 	u.gen = gen
-
-	// Nothing is written from here on but the move's own record, so the bundle
-	// is the whole control plane as it stops.
-	h.cfg.DB.Fence("the control plane is being handed over to " + m.Address)
 	through := store.ThroughFence(ctx)
 	prepared := false
 	if err := h.cfg.DB.Update(through, func(tx *store.Tx) error {
@@ -212,6 +252,7 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 	}); err != nil || !prepared {
 		release()
 		h.cfg.DB.Lift()
+		_ = os.RemoveAll(dir)
 		if err == nil {
 			err = refused(connect.CodeFailedPrecondition, "this move ticket was used, cancelled or ran out. Make a new one with Move control server on the control server")
 		}
@@ -237,23 +278,32 @@ func (h *Handover) Receive(ctx context.Context, req *agentv1.ReceiveControlReque
 	return nil
 }
 
-// waitForChanges waits, up to ApplyingWait, for no change to be applying, so a
-// handover never cuts one in half.
-func (h *Handover) waitForChanges(ctx context.Context, send func(*agentv1.ReceiveControlResponse) error) error {
+// fenceWhenNoneApplies fences the store once no change is applying, waiting up
+// to ApplyingWait for one that is, so a handover never cuts one in half. The
+// fence goes up first, then the store is read under it: starting a change is a
+// write, so none starts after, and while one applies the fence comes down again
+// until it ends.
+func (h *Handover) fenceWhenNoneApplies(ctx context.Context, to string, send func(*agentv1.ReceiveControlResponse) error) error {
 	deadline := h.cfg.Now().Add(ApplyingWait)
 	told := false
 	for {
+		h.cfg.DB.Fence("the control plane is being handed over to " + to)
+		if h.cfg.beforeApplyingCheck != nil {
+			h.cfg.beforeApplyingCheck()
+		}
 		var applying bool
 		if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
 			var err error
 			applying, err = tx.AnyApplying(ctx)
 			return err
 		}); err != nil {
+			h.cfg.DB.Lift()
 			return err
 		}
 		if !applying {
 			return nil
 		}
+		h.cfg.DB.Lift()
 		if !h.cfg.Now().Before(deadline) {
 			return refused(connect.CodeUnavailable, "a change has been applying for ten minutes, so the control plane wasn't handed over. Let it finish or cancel it on Changes, then run the command again; the ticket still works")
 		}
@@ -274,12 +324,6 @@ func (h *Handover) waitForChanges(ctx context.Context, send func(*agentv1.Receiv
 // send seals the store and sends it.
 func (h *Handover) send(ctx context.Context, m store.ControlMove, req *agentv1.ReceiveControlRequest, u *underWay, gen *agentv1.Generation, send func(*agentv1.ReceiveControlResponse) error) error {
 	dir := filepath.Join(h.cfg.ControlDir, MovingFolder)
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	bundle, err := controlbackup.SealForMove(ctx, h.cfg.DB, h.cfg.Key, h.cfg.KeyFile, h.cfg.Install, h.cfg.Build, dir, h.cfg.Now())
 	if err != nil {
 		return fmt.Errorf("can't seal the control plane: %w", err)
@@ -359,12 +403,15 @@ func (h *Handover) giveBack(ctx context.Context, u *underWay, why string) {
 			Action: ActionCancelled, Subject: u.move, Target: m.FromServer, Detail: why,
 		})
 	})
-	_ = os.RemoveAll(filepath.Join(h.cfg.ControlDir, MovingFolder))
-	h.cfg.DB.Lift()
 	if err != nil {
-		h.cfg.Logger.ErrorContext(ctx, "a handover didn't finish, and the control plane couldn't record it; it leads again", slog.String("move", u.move), slog.String("error", err.Error()))
+		// The handover's folder stays, so the next start gives the move back
+		// before this control plane leads again.
+		h.cfg.Logger.ErrorContext(ctx, "a handover didn't finish, and the control plane couldn't record that it leads again, so it stays fenced. Restart Dockwell on this server, which gives the handover back",
+			slog.String("move", u.move), slog.String("error", err.Error()))
 		return
 	}
+	_ = os.RemoveAll(filepath.Join(h.cfg.ControlDir, MovingFolder))
+	h.cfg.DB.Lift()
 	h.cfg.Logger.WarnContext(ctx, "a handover didn't finish, so the control plane leads again", slog.String("move", u.move), slog.String("why", why))
 }
 
@@ -419,7 +466,41 @@ func (h *Handover) Finish(ctx context.Context, req *agentv1.FinishControlMoveReq
 		}
 		return nil, err
 	}
-	told := h.cfg.Agents.TellControlMoved(&agentv1.ControlMoved{ControlUrl: m.Address, Generation: gen}, h.cfg.ControlServer())
+	// Nothing outside this server hears of the commit until it's durable: the
+	// store's own checkpoint, and a mark beside the bundle that the start honours
+	// even if the store lost the commit to a power cut.
+	m.State, m.BundleDigest, m.MovedAt, m.WayBackUntil = store.ControlMoveMoved, req.GetDigest(), now, now.Add(WayBack)
+	checkpointErr := h.cfg.DB.Checkpoint(ctx)
+	markErr := writeCommitted(h.cfg.ControlDir, m)
+	if checkpointErr != nil && markErr != nil {
+		h.cfg.Logger.ErrorContext(ctx, "the move's commit couldn't be made durable, so it's given back",
+			slog.String("move", m.ID), slog.String("checkpoint", checkpointErr.Error()), slog.String("mark", markErr.Error()))
+		through := store.ThroughFence(context.WithoutCancel(ctx))
+		if err := h.cfg.DB.Update(through, func(tx *store.Tx) error {
+			_, err := tx.UncommitControlMove(ctx, m.ID)
+			return err
+		}); err != nil {
+			// The commit stands in the store, and nobody heard of it: the next
+			// start converts this server, and the new machine finishes with
+			// --old-server-moved once it shows the move's generation.
+			h.cfg.Logger.ErrorContext(ctx, "can't take back a commit that isn't durable; this server becomes an agent of the new control server as it starts again", slog.String("error", err.Error()))
+			return nil, refused(connect.CodeUnavailable, "the old control server couldn't make the move durable. Run the command again with the same ticket")
+		}
+		h.giveBack(context.WithoutCancel(ctx), &underWay{move: m.ID}, "The move couldn't be made durable on disk")
+		return nil, refused(connect.CodeFailedPrecondition, "the old control server couldn't make the move durable on disk, so it leads again. Run the command again with the same ticket while it works")
+	}
+	if h.cfg.testCrash != nil {
+		h.cfg.testCrash()
+	} else if TestCrashAfterCommit != nil {
+		TestCrashAfterCommit()
+	}
+	moved := &agentv1.ControlMoved{ControlUrl: m.Address, Generation: gen}
+	if h.cfg.Leader != nil {
+		// Servers that connect before this one starts again as an agent are told
+		// too.
+		h.cfg.Leader.Moved(moved, h.cfg.ControlServer())
+	}
+	told := h.cfg.Agents.TellControlMoved(moved, h.cfg.ControlServer())
 	h.cfg.Logger.WarnContext(ctx, "the control plane moved; this server starts again as one of its servers shortly, and what runs here keeps running",
 		slog.String("move", m.ID), slog.String("to", m.Address), slog.Int("servers_told", len(told)), slog.Int64("generation", gen.GetNumber()))
 	if h.cfg.Moved != nil {
@@ -427,6 +508,101 @@ func (h *Handover) Finish(ctx context.Context, req *agentv1.FinishControlMoveReq
 	}
 	return &agentv1.FinishControlMoveResponse{Generation: gen, Told: int32(len(told))}, nil //nolint:gosec // servers fit
 }
+
+// CommittedFile marks, in the handover's folder, a move whose commit is
+// durable: the start converts the old control server with what it says, even
+// when the store lost the commit (ADR 0126).
+const CommittedFile = "committed.json"
+
+func writeCommitted(controlDir string, m store.ControlMove) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(controlDir, MovingFolder)
+	if err := writePrivate(filepath.Join(dir, CommittedFile), raw); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func readCommitted(controlDir, move string) (store.ControlMove, bool) {
+	raw, err := os.ReadFile(filepath.Join(controlDir, MovingFolder, CommittedFile)) //nolint:gosec // the handover's own folder
+	if err != nil {
+		return store.ControlMove{}, false
+	}
+	var m store.ControlMove
+	if json.Unmarshal(raw, &m) != nil || m.ID == "" || move != "" && m.ID != move || m.State != store.ControlMoveMoved || m.Generation <= 0 {
+		return store.ControlMove{}, false
+	}
+	return m, true
+}
+
+// syncDir makes a folder's entries durable, as a file made or renamed in it.
+func syncDir(dir string) error {
+	f, err := os.Open(dir) //nolint:gosec // a folder Dockwell keeps
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
+// Undo hands the control plane a move brought here back to the old control
+// server, which asks with its own certificate (agentapi.Mover). Once the old
+// control server shows the generation it takes it back under, above this one's,
+// with the install's MAC, this control plane stops leading for good and sends
+// its servers back; a move the owner confirmed here isn't undone.
+func (h *Handover) Undo(ctx context.Context, server string, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error) {
+	var m store.ControlMove
+	err := h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, refused(connect.CodeNotFound, "this control server has no record of that move, so it can't be undone here")
+	case err != nil:
+		return nil, err
+	case !m.Here():
+		return nil, refused(connect.CodeFailedPrecondition, "that move didn't bring the control plane here, so it can't be undone here")
+	case m.FromServer != server:
+		return nil, refused(connect.CodePermissionDenied, "only the old control server can undo the move")
+	case m.State == store.ControlMoveConfirmed:
+		return &agentv1.UndoControlMoveResponse{Confirmed: true}, nil
+	case !Valid(h.cfg.Key, h.cfg.Install, req.GetGeneration()):
+		return nil, refused(connect.CodePermissionDenied, "the generation the old control server named isn't one this install made")
+	}
+	if err := validControlURL(req.GetControlUrl()); err != nil {
+		return nil, refused(connect.CodeInvalidArgument, err.Error())
+	}
+	if h.cfg.Leader == nil {
+		return nil, errors.New("this control plane can't stop leading")
+	}
+	if cur := h.cfg.Leader.Current(); cur != nil && !Above(req.GetGeneration(), cur) {
+		return nil, refused(connect.CodeFailedPrecondition, "the generation the old control server named isn't above this control server's")
+	}
+	h.cfg.Leader.TakenBack(ctx, server, req.GetGeneration(), req.GetControlUrl(), h.cfg.ControlServer())
+	moved := &agentv1.ControlMoved{ControlUrl: req.GetControlUrl(), Generation: req.GetGeneration()}
+	told := h.cfg.Agents.TellControlMoved(moved, h.cfg.ControlServer())
+	_ = h.cfg.DB.Update(store.ThroughFence(ctx), func(tx *store.Tx) error {
+		return tx.RecordEvent(ctx, store.Event{
+			ID: id.New(id.Event), At: h.cfg.Now(), Actor: "system", Surface: store.SurfaceAutomatic,
+			Action: ActionUndone, Subject: m.ID, Target: m.FromServer,
+			Detail: fmt.Sprintf("The old control server took the control plane back; %d servers were sent back to it", len(told)),
+		})
+	})
+	h.cfg.Logger.WarnContext(ctx, "the old control server took the control plane back, so this one stopped leading and sent its servers back there",
+		slog.String("move", m.ID), slog.String("to", req.GetControlUrl()), slog.Int("servers_told", len(told)), slog.Int64("generation", req.GetGeneration().GetNumber()))
+	return &agentv1.UndoControlMoveResponse{Told: int32(len(told))}, nil //nolint:gosec // servers fit
+}
+
+func validControlURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return fmt.Errorf("%q isn't an https address of a control server", raw)
+	}
+	return nil
+}
+
+// errPostgres refuses a move of a control plane whose store is in Postgres.
+const errPostgres = "this control plane keeps its state in PostgreSQL, and moving one isn't supported yet. Move a control plane that keeps its state in SQLite, in its data directory"
 
 func writePrivate(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // inside the control plane's private folder

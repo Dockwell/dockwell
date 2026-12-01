@@ -155,6 +155,7 @@ func runCommand(cmd *cobra.Command, stdio IO, g *globalFlags) runRole {
 		}
 		// A control plane that moved to another machine starts as one of its
 		// servers, with the same identity (ADR 0126).
+		controlmove.SweepMovedFolders(dir)
 		if _, err := controlmove.Convert(ctx, controlmove.ConvertConfig{Dir: dir, Database: location, Logger: logger}); err != nil {
 			return err
 		}
@@ -201,6 +202,9 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		return err
 	}
 	defer db.Close()
+	if err := checkMovedAway(ctx, logger, db); err != nil {
+		return err
+	}
 	// A control server a move brought the control plane to goes on giving its
 	// servers the address the move named (ADR 0126).
 	if f.advertise == "" {
@@ -490,7 +494,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	leader := controlmove.NewLeader(db, key, authority.InstallID(), dir.Control(), logger)
 	handover := controlmove.NewHandover(controlmove.HandoverConfig{
 		DB: db, Key: key, KeyFile: dir.SealKey(), Install: authority.InstallID(), Build: build, ControlDir: dir.Control(),
-		ControlServer: func() string { return own.ServerID }, Agents: agents, Logger: logger,
+		ControlServer: func() string { return own.ServerID }, Agents: agents, Leader: leader, Logger: logger,
 		Moved: func(string) {
 			time.AfterFunc(controlmove.RestartAfter, func() {
 				restartFor("this control plane moved, so this server runs as one of its servers")
@@ -587,6 +591,12 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	// than failing because its agent left first.
 	agentCtx, stopAgent := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopAgent()
+	// A control plane a move brought here whose old control server's answer was
+	// lost takes no writes until a server shows the move finished (ADR 0126).
+	if _, err := leader.Await(ctx); err != nil {
+		closeAll()
+		return err
+	}
 	go resume()
 	var wg sync.WaitGroup
 	var controlErr, agentErr error

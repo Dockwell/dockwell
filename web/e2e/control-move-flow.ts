@@ -27,9 +27,9 @@ export const flow: Flow = {
     step("control move: a passkey bound to the plan starts it, and the panel gives the command for the new machine");
     await sheet.getByRole("button", { name: "Start move" }).click();
     const done = page.getByRole("dialog", { name: "Run this on the new machine" });
-    const receive = done.getByText(/^sudo dockwell control receive dwm1\./);
-    await receive.waitFor();
-    await done.getByText(/--receive dwm1\./).waitFor();
+    await done.getByText("sudo dockwell control receive", { exact: true }).waitFor();
+    await done.getByText(/sudo sh -s -- --receive$/).waitFor();
+    await done.getByText(/^dwm1\./).waitFor();
     await shoot(page, "control-move-ticket");
     await done.getByRole("button", { name: "Done" }).click();
     await done.waitFor({ state: "hidden" });

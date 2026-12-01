@@ -188,6 +188,20 @@ func TestTheInstallScriptPicksTheBuild(t *testing.T) {
 			build: "agent", has: "full", version: "0.3.0",
 		},
 		{name: "a binary that isn't dockwell", files: []string{"agent/agent.json"}, build: "agent"},
+		{
+			// A control plane moved from here can be taken back with the full
+			// build alone, so an upgrade keeps it while the way back lasts (ADR 0126).
+			name: "an old control server whose move can be undone", json: versionFull, files: []string{"agent/agent.json", "agent/control-moved/mov_1.key", "agent/control-moved/mov_1.bundle"},
+			build: "full", has: "full", version: "0.3.0",
+		},
+		{
+			name: "an old control server on the agent build, whose move can be undone", json: versionAgent, files: []string{"agent/agent.json", "agent/control-moved/mov_1.key"},
+			build: "full", has: "agent", version: "0.3.0", note: "This server keeps the way back from its control plane's move",
+		},
+		{
+			name: "an old control server whose move was confirmed", json: versionFull, files: []string{"agent/agent.json", "agent/control-moved/mov_1.bundle"},
+			build: "agent", has: "full", version: "0.3.0", note: switches,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			bin := filepath.Join(t.TempDir(), "dockwell")
@@ -502,18 +516,33 @@ func TestTheServiceKeepsTheMirror(t *testing.T) {
 }
 
 // A move's ticket takes the control plane over, so the machine gets the full build,
-// and a join ticket beside it is refused, as the two go to different machines (ADR 0126).
+// and a join ticket beside it is refused, as the two go to different machines. The
+// ticket is never taken on the command line, where every user of the machine can
+// read it, nor said back (ADR 0126).
 func TestTheInstallScriptReceivesTheControlPlaneWithTheFullBuild(t *testing.T) {
 	steps := installSteps(t)
 	bin := filepath.Join(t.TempDir(), "dockwell")
 	out := installScript(t, steps, bin, layout(t), "",
-		`receive_ticket=dwm1.x; action=install; version=; mirror=; cosign_mirror=; downgrade=; read_installed; build_note=; pick_build; printf '%s|' "$build"; options`)
-	if !strings.HasPrefix(out, "full|") || !strings.Contains(out, "--receive <ticket>") || strings.Contains(out, "dwm1.x") {
-		t.Errorf("with a move's ticket the steps printed %q, want the full build and --receive <ticket>, with the ticket left out", out)
+		`receiving=1; receive_ticket=dwm1.x; action=install; version=; mirror=; cosign_mirror=; downgrade=; read_installed; build_note=; pick_build; printf '%s|' "$build"; options`)
+	if !strings.HasPrefix(out, "full|") || !strings.Contains(out, "--receive") || strings.Contains(out, "dwm1.x") {
+		t.Errorf("with a move's ticket the steps printed %q, want the full build and --receive, with the ticket left out", out)
 	}
-	cmd := exec.CommandContext(t.Context(), "sh", "-c", `. "$1"; main --receive dwm1.x --join dwj1.y`, "sh", steps)
-	said, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(said), "--receive and --join go to different machines") {
-		t.Errorf("--receive with --join = %v:\n%s", err, said)
+	for args, want := range map[string]string{
+		"--receive --join dwj1.y":   "--receive and --join go to different machines",
+		"--receive dwm1.secret":     "doesn't take the ticket on the command line",
+		"--receive=dwm1.secret":     "doesn't take the ticket on the command line",
+		"--receive --uninstall":     "--receive goes with an install",
+		"--receive --version 0.1.0": "asks for the move's ticket in a terminal",
+	} {
+		cmd := exec.CommandContext(t.Context(), "sh", append([]string{"-c", `. "$1"; shift; main "$@"`, "sh", steps}, strings.Fields(args)...)...)
+		cmd.Stdin = strings.NewReader("")
+		cmd.Env = append(os.Environ(), "DOCKWELL_RECEIVE=")
+		said, err := cmd.CombinedOutput()
+		if strings.HasSuffix(args, "0.1.0") && err == nil {
+			t.Skip("this machine has a terminal for the script to ask in")
+		}
+		if err == nil || !strings.Contains(string(said), want) || strings.Contains(string(said), "secret") {
+			t.Errorf("%s = %v:\n%s\nwant %q, with the ticket not said back", args, err, said, want)
+		}
 	}
 }

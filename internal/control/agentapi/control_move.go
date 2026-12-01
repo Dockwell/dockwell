@@ -5,6 +5,7 @@ package agentapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -18,6 +19,9 @@ import (
 type Mover interface {
 	Receive(ctx context.Context, req *agentv1.ReceiveControlRequest, peer string, send func(*agentv1.ReceiveControlResponse) error) error
 	Finish(ctx context.Context, req *agentv1.FinishControlMoveRequest) (*agentv1.FinishControlMoveResponse, error)
+	// Undo hands the control plane a move brought here back to the old control
+	// server, server, which asks with its own certificate.
+	Undo(ctx context.Context, server string, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error)
 }
 
 // Generations says the generation the control plane leads under, for each
@@ -26,10 +30,12 @@ type Generations interface {
 	// Current is the generation to welcome agents with, nil before the
 	// control plane knows it.
 	Current() *agentv1.Generation
-	// Seen hears the highest generation an agent says it has seen, and reports
-	// whether that is a valid generation above this control plane's, which
-	// stops it leading.
-	Seen(ctx context.Context, server string, seen *agentv1.Generation) (superseded bool)
+	// Admit hears the highest generation a server's agent says it has seen, and
+	// says how to answer its hello: welcome it, tell it where the control plane
+	// went (moved), or refuse it, as when that generation is a valid one above
+	// this control plane's, which stops it leading. follows says the agent
+	// follows a ControlMoved.
+	Admit(ctx context.Context, server string, seen *agentv1.Generation, follows bool) (moved *agentv1.ControlMoved, err error)
 }
 
 // WithMover has the agent listener hand the control plane over for moves.
@@ -64,6 +70,40 @@ func (h *Handler) FinishControlMove(ctx context.Context, req *connect.Request[ag
 		return nil, err
 	}
 	return connect.NewResponse(res), nil
+}
+
+// UndoControlMove hands the control plane a move brought here back to the old
+// control server, which asks with its own server's certificate.
+func (h *Handler) UndoControlMove(ctx context.Context, req *connect.Request[agentv1.UndoControlMoveRequest]) (*connect.Response[agentv1.UndoControlMoveResponse], error) {
+	if h.mover == nil {
+		return nil, errNoMove
+	}
+	peer, err := requireServer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := h.auth.CheckConnection(ctx, peer.ServerID, peer.Serial); err != nil {
+		return nil, h.rpcError(ctx, err)
+	}
+	res, err := h.mover.Undo(ctx, peer.ServerID, req.Msg)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res), nil
+}
+
+// takeOnce takes the certificate a server connected with as its current one,
+// once, when the control plane went back to a store from before the CA signed
+// it, as an undone move does (ADR 0073, ADR 0126). It reports whether it did.
+func (h *Handler) takeOnce(ctx context.Context, peer Peer) bool {
+	if !h.auth.TakesCertificates() {
+		return false
+	}
+	took, err := h.auth.TakeOnce(ctx, peer.ServerID, peer.Cert)
+	if err != nil {
+		h.logger.WarnContext(ctx, "can't take a certificate signed while another control plane of the install led", slog.String("server", peer.ServerID), slog.String("error", err.Error()))
+	}
+	return took
 }
 
 // FollowsControlMoves reports an agent that follows a ControlMoved.

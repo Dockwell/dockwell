@@ -165,3 +165,106 @@ func TestAFenceStopsWritesButTheMovesOwn(t *testing.T) {
 		}
 	})
 }
+
+// A confirmed move's way back is ended even once a newer move exists: the old
+// control server is asked for the newest confirmed move whose way back it
+// hasn't ended, not the newest move (L8). A commit that couldn't be made
+// durable goes back to handing over, so it can be given back.
+func TestAConfirmedMovesWayBackOutlivesANewerMove(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		t.Parallel()
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		update := func(fn func(tx *store.Tx) error) {
+			t.Helper()
+			if err := db.Update(ctx, fn); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pending := func() (store.ControlMove, error) {
+			var m store.ControlMove
+			err := db.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.PendingWayBack(ctx); return err })
+			return m, err
+		}
+		create := func(id string, at time.Time) {
+			t.Helper()
+			update(func(tx *store.Tx) error {
+				return tx.CreateControlMove(ctx, store.ControlMove{
+					ID: id, Address: "https://203.0.113.9:7443", PlanDigest: "d", SecretHash: []byte("h"),
+					ExpiresAt: at.Add(time.Hour), Actor: "tests", CreatedAt: at, FromServer: "srv_old",
+				})
+			})
+		}
+		// The move that brought the control plane here, confirmed.
+		create("mov_here", now)
+		update(func(tx *store.Tx) error {
+			if _, err := tx.PrepareControlMove(ctx, "mov_here", "new", []byte("k"), 5, "gen_5", now); err != nil {
+				return err
+			}
+			if _, err := tx.ReceiveControlMove(ctx, "mov_here", []byte("d"), now, now.Add(time.Hour)); err != nil {
+				return err
+			}
+			_, err := tx.ConfirmControlMove(ctx, "mov_here", now)
+			return err
+		})
+		// A newer move from here, waiting for its new machine.
+		create("mov_next", now.Add(time.Minute))
+		if m, err := pending(); err != nil || m.ID != "mov_here" {
+			t.Fatalf("pending way back with a newer move = %+v, %v; want mov_here", m, err)
+		}
+		update(func(tx *store.Tx) error { return tx.EndControlWayBack(ctx, "mov_here") })
+		if _, err := pending(); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("pending way back once ended = %v, want none", err)
+		}
+
+		// A commit taken back.
+		update(func(tx *store.Tx) error {
+			if _, err := tx.PrepareControlMove(ctx, "mov_next", "new", []byte("k"), 6, "gen_6", now); err != nil {
+				return err
+			}
+			_, err := tx.CommitControlMove(ctx, "mov_next", []byte("d"), now, now.Add(time.Hour))
+			return err
+		})
+		var back bool
+		update(func(tx *store.Tx) (err error) { back, err = tx.UncommitControlMove(ctx, "mov_next"); return err })
+		var m store.ControlMove
+		if err := db.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, "mov_next"); return err }); err != nil || !back ||
+			m.State != store.ControlMoveHandingOver || !m.MovedAt.IsZero() || m.Generation != 6 {
+			t.Fatalf("a commit taken back = %+v, %v, %v; want handing over again, with its generation", m, back, err)
+		}
+		if err := db.Checkpoint(ctx); err != nil {
+			t.Fatalf("checkpoint: %v", err)
+		}
+	})
+}
+
+// An empty store holds nothing a person made; a change is something (L10).
+func TestAStoreSaysWhetherItHoldsManagedState(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		t.Parallel()
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		held := func() bool {
+			t.Helper()
+			var h bool
+			if err := db.View(ctx, func(tx *store.Tx) (err error) { h, err = tx.HoldsManagedState(ctx); return err }); err != nil {
+				t.Fatal(err)
+			}
+			return h
+		}
+		if held() {
+			t.Fatal("an empty store holds managed state")
+		}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.CreateChange(ctx, store.Change{ID: "chg_1", Summary: "s", Actor: "tests", State: store.ChangePlanned, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: time.Now()})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !held() {
+			t.Fatal("a store with a change holds no managed state")
+		}
+	})
+}

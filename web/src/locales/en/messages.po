@@ -25888,6 +25888,9 @@ msgstr "The ticket for {0} works once."
 msgid "This panel goes away during the handover"
 msgstr "This panel goes away during the handover"
 
+msgid "Ticket, which the command asks for"
+msgstr "Ticket, which the command asks for"
+
 msgid "Told the new address"
 msgstr "Told the new address"
 
