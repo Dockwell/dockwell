@@ -38,13 +38,23 @@ import (
 
 func ownFleetSpikeProcess(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	log, err := os.Create(filepath.Join(t.TempDir(), "process.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		if t.Failed() {
+			if out, err := os.ReadFile(log.Name()); err == nil {
+				t.Logf("%s\n%s", cmd.Path, out)
+			}
+		}
 	})
 }
 
@@ -402,6 +412,7 @@ func fleetFixtureAgent(t *testing.T, exe, nodePID string, cfg *fleetKernelCase) 
 	cmd := exec.Command("nsenter", "-t", nodePID, "-n", "-p", "--", "unshare", "--mount", "--mount-proc",
 		exe, "-test.run=^TestFleetKernelNamespaceHelper$")
 	cmd.Env = append(os.Environ(), "DOCKWELL_FLEET_KERNEL_FIXTURE="+string(b), "GORACE=atexit_sleep_ms=0")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -416,7 +427,9 @@ func fleetFixtureAgent(t *testing.T, exe, nodePID string, cfg *fleetKernelCase) 
 	}
 	t.Cleanup(func() {
 		_ = in.Close()
-		_, _ = io.Copy(io.Discard, out)
+		// nsenter forks into the target PID namespace. Reap the whole fixture
+		// group even if its helper is stopped and still holds stdout open.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
 	})
 	line, err := bufio.NewReader(out).ReadString('\n')

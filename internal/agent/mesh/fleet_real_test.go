@@ -625,7 +625,6 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				time.Sleep(700 * time.Millisecond)
 				process := strconv.Itoa(sourcePID)
 				d("exec", a.id, "kill", "-STOP", process)
-				t.Cleanup(func() { d("exec", a.id, "kill", "-CONT", process) })
 				agents.offline = true
 				go func() {
 					drained <- keeper.Drain(t.Context(), resource.Ref{Kind: "service", Scope: env[0], Name: "replica-1"}, "to", false)
