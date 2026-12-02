@@ -213,8 +213,18 @@ func TestARebootThatFailsIsSaidAtTheNextLook(t *testing.T) {
 	started := waiting.GetSteps()[0].GetStartTime().AsTime()
 
 	// Still on its way down: a look asks again, reboots nothing more, and waits on.
-	if waits, err := f.engine.RebootsWaiting(t.Context()); err != nil || !waits {
-		t.Fatalf("a reboot waiting on a connected server reads %t, %v", waits, err)
+	// GetChange can show the live waiting step before it is on record.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		waits, err := f.engine.RebootsWaiting(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waits {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for a reboot on a connected server")
+		}
 	}
 	if err := f.engine.Resume(t.Context()); err != nil && !strings.Contains(err.Error(), "reconnect") {
 		t.Logf("resume: %v", err)

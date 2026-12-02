@@ -20,26 +20,25 @@ import (
 // that store's time is taken once for its server (ADR 0073, ADR 0126).
 const settingTakeAfter = "identity.take_certificates_after"
 
-// settingTookPrefix marks, for a server, that a certificate was taken for it in
-// that window, which happens once.
+// settingTookPrefix closes the window for a server after its first take or
+// local renewal. A renewal records this even if the signing clock went back.
 const settingTookPrefix = "identity.took_certificate."
 
 type takeWindow struct {
 	After time.Time `json:"after"`
-	// Before is when the store led again: a certificate signed from then on is
-	// one it signed itself, never taken. Zero bounds nothing, as for the old
-	// control server's own agent before the store leads.
+	// Before is when the store led again. A take can only replace a current
+	// certificate from before then. Zero leaves that check out, as for the
+	// old control server's own agent before the store leads.
 	Before time.Time `json:"before,omitzero"`
 	Until  time.Time `json:"until"`
 }
 
 // TakeCertificatesAfter has a store that went back to how it was at after take,
 // once for each server and until until, a certificate the install's CA signed
-// for it after then and before before, as another control plane of the install
-// signed while this store didn't lead. Without it, every server that renewed
-// meanwhile would read as another machine holding its key. What the store
-// signs once it leads again, from before on, is never taken: a copy of a key it
-// replaced since stays refused.
+// for it after then, while the current certificate in this store predates
+// before. This also takes certificates signed by the other control plane
+// during a pending undo. Renewals in this store close the window for their
+// server, so a copy of a key they replaced stays refused.
 func TakeCertificatesAfter(ctx context.Context, tx *store.Tx, after, before, until time.Time) error {
 	raw, err := json.Marshal(takeWindow{After: after.UTC(), Before: before.UTC(), Until: until.UTC()})
 	if err != nil {
@@ -153,12 +152,10 @@ func (a *Authority) signedFor(cert *x509.Certificate, serverID string, now time.
 
 func (a *Authority) takeIn(ctx context.Context, tx *store.Tx, serverID string, cert *x509.Certificate, w takeWindow, once bool) (bool, error) {
 	now := a.now()
-	if !pki.IssuedAfter(cert, w.After) || !now.Before(cert.NotAfter) {
+	if once && !now.Before(w.Until) {
 		return false, nil
 	}
-	// One this store signed once it led again is its own: a copy of it is a
-	// copy of a key it replaced, never taken.
-	if !w.Before.IsZero() && pki.IssuedAfter(cert, w.Before) {
+	if !pki.IssuedAfter(cert, w.After) || !now.Before(cert.NotAfter) {
 		return false, nil
 	}
 	if !a.signedFor(cert, serverID, now) {
@@ -176,6 +173,9 @@ func (a *Authority) takeIn(ctx context.Context, tx *store.Tx, serverID string, c
 		return true, nil
 	}
 	if once {
+		if !w.Before.IsZero() && !s.CertNotAfter.Add(-pki.ServerLifetime).Before(w.Before) {
+			return false, nil
+		}
 		if _, err := tx.GetSetting(ctx, settingTookPrefix+serverID); err == nil {
 			return false, nil
 		} else if !errors.Is(err, store.ErrNotFound) {

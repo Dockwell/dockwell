@@ -43,8 +43,9 @@ func testTheTakeWindowEndsWhereTheStoreLeadsAgain(t *testing.T, backend store.Ba
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The server renews three times with this store once it leads again.
-	a.now = func() time.Time { return before.Add(2 * time.Second) }
+	// The server renews three times with this store after it leads again,
+	// with a signing clock that has moved back past the undo.
+	a.now = func() time.Time { return before.Add(-2 * time.Second) }
 	s2, err := a.Renew(ctx, server, pki.SerialString(joined.Cert), csr(t))
 	if err != nil {
 		t.Fatal(err)

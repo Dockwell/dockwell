@@ -153,6 +153,17 @@ func runCommand(cmd *cobra.Command, stdio IO, g *globalFlags) runRole {
 		if err := testMoves(stdio); err != nil {
 			return err
 		}
+		if err := datadir.Ensure(dir.Root); err != nil {
+			return err
+		}
+		lock, err := controlmove.LockLocal(dir.Root)
+		if err != nil {
+			return fmt.Errorf("Can't lock the data directory (%w), so Dockwell can't start. Check that you can access %s and try again", err, dir.Root) //nolint:staticcheck // User-facing sentence case.
+		}
+		if lock == nil {
+			return fmt.Errorf("Dockwell is already using %s, so this instance can't start there. Wait for the other command to finish, or use another --data-dir", dir.Root) //nolint:staticcheck // Dockwell is a proper noun.
+		}
+		defer lock.Close()
 		// A control plane that moved to another machine starts as one of its
 		// servers, with the same identity (ADR 0126).
 		controlmove.SweepMovedFolders(dir)
@@ -164,13 +175,15 @@ func runCommand(cmd *cobra.Command, stdio IO, g *globalFlags) runRole {
 			return err
 		}
 		if role == roleAgent {
+			_ = lock.Close()
 			return runMovedAgent(ctx, stdio, g, logger, dir, id, build)
 		}
 		f.listenFromEnv = !cmd.Flags().Changed("listen") && stdio.Getenv(envListen) != ""
 		f.database = location
-		err = runControl(ctx, stdio, g, logger, dir, build, f)
+		err = runControl(ctx, stdio, g, logger, dir, build, f, lock)
 		if errors.Is(err, errRestart) {
 			// Everything has stopped and closed: start again as started.
+			_ = lock.Close()
 			return reexec()
 		}
 		return err
@@ -184,7 +197,7 @@ const (
 )
 
 // runControl runs the control plane and this server's own agent.
-func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger, dir datadir.Dir, build buildinfo.Info, f runFlags) error {
+func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger, dir datadir.Dir, build buildinfo.Info, f runFlags, lock *os.File) error {
 	compose.UseGuard()
 	if f.domain != "" {
 		if err := auth.ValidDomain(f.domain); err != nil {
@@ -598,13 +611,23 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		closeAll()
 		return err
 	}
+	local, err := controlmove.ListenLocal(ctx, lock)
+	if err != nil {
+		closeAll()
+		return fmt.Errorf("Can't open the local command socket (%w), so Dockwell can't start the control plane. Check access to %s and try again", err, dir.Root) //nolint:staticcheck // User-facing sentence case.
+	}
+	defer local.Close()
 	go resume()
 	var wg sync.WaitGroup
-	var controlErr, agentErr error
+	var controlErr, agentErr, localErr error
 	wg.Go(func() {
 		controlErr = srv.Run(ctx, ls)
 		cancel()
 		stopAgent()
+	})
+	wg.Go(func() {
+		localErr = serve.Serve(ctx, local, controlmove.LocalHandler(db), serve.Options{Name: "local commands", Logger: logger})
+		cancel()
 	})
 	wg.Go(func() { recorder.Run(ctx) })
 	wg.Go(func() { moves.KeepEndingWayBack(ctx) })
@@ -651,7 +674,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		return errRestart
 	default:
 	}
-	return errors.Join(controlErr, agentErr)
+	return errors.Join(controlErr, agentErr, localErr)
 }
 
 // ownPorts are the TCP ports the control plane listens on, or will when it takes

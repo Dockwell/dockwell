@@ -34,14 +34,15 @@ import (
 // fixture is a control plane's store, key and install, as a running control
 // server has them, with its own server enrolled.
 type fixture struct {
-	db      *store.DB
-	key     *seal.Key
-	keyFile string
-	dir     string
-	auth    *identity.Authority
-	own     string
-	agents  *agentapi.Agents
-	logger  *slog.Logger
+	db       *store.DB
+	key      *seal.Key
+	keyFile  string
+	dir      string
+	auth     *identity.Authority
+	own      string
+	ownAgent *enroll.Identity
+	agents   *agentapi.Agents
+	logger   *slog.Logger
 }
 
 func newFixture(t *testing.T, backend store.Backend) *fixture {
@@ -67,7 +68,7 @@ func setUp(t *testing.T, db *store.DB, key *seal.Key, keyFile, dir string) *fixt
 	if err := controlbackup.New(controlbackup.Config{DB: db, Key: key, Install: auth.InstallID(), Logger: logger}).Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, csr, err := pki.NewServerKey()
+	agentKey, csr, err := pki.NewServerKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,8 @@ func setUp(t *testing.T, db *store.DB, key *seal.Key, keyFile, dir string) *fixt
 	}
 	return &fixture{
 		db: db, key: key, keyFile: keyFile, dir: dir, auth: auth, own: joined.Server.ID,
-		agents: agentapi.NewAgents(resource.NewRegistry(), logger), logger: logger,
+		ownAgent: enroll.New(joined.Server.ID, joined.Server.Name, "https://127.0.0.1:7443", agentKey, joined.Cert, auth.CA().Certificate()),
+		agents:   agentapi.NewAgents(resource.NewRegistry(), logger), logger: logger,
 	}
 }
 

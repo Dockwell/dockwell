@@ -592,6 +592,11 @@ func (a *Authority) Renew(ctx context.Context, serverID, presentedSerial string,
 		}); err != nil {
 			return err
 		}
+		if a.TakesCertificates() {
+			if err := tx.PutSetting(ctx, settingTookPrefix+serverID, []byte(pki.SerialString(cert))); err != nil {
+				return err
+			}
+		}
 		return a.audit(ctx, tx, "server:"+serverID, store.SurfaceAutomatic, "server.renew", serverID, serverID, "certificate "+pki.SerialString(cert))
 	})
 	if errors.Is(err, ErrStaleCertificate) {

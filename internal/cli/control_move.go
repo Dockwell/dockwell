@@ -307,28 +307,33 @@ func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			env, _, closeDB, err := moveEnv(ctx, stdio, g, "dockwell control move confirm")
+			dir, err := g.controlDir(stdio, "dockwell control move confirm")
 			if err != nil {
 				return err
 			}
-			defer closeDB()
-			err = env.DB.Update(ctx, func(tx *store.Tx) error {
-				m, err := tx.LatestControlMove(ctx)
-				if errors.Is(err, store.ErrNotFound) || err == nil && (!m.Here() || m.State != store.ControlMoveMoved) {
-					return errors.New("no move that brought the control plane here waits to be confirmed")
-				}
+			lock, err := controlmove.LockLocal(dir.Root)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				return fmt.Errorf("There's no control plane in %s. Run this on the control server, or pass its --data-dir", dir.Root) //nolint:staticcheck // User-facing sentence case.
+			case err != nil:
+				return fmt.Errorf("Can't lock the control server's data directory (%w), so you can't confirm the move. Check that you can access %s and try again", err, dir.Root) //nolint:staticcheck // User-facing sentence case.
+			case lock == nil:
+				err = controlmove.ConfirmOverLocal(ctx, dir.Root, actor())
+			default:
+				defer lock.Close()
+				location, err := g.databaseOf(stdio, dir)
 				if err != nil {
 					return err
 				}
-				if _, err := tx.ConfirmControlMove(ctx, m.ID, time.Now()); err != nil {
+				_, db, err := openControl(ctx, dir, location)
+				if err != nil {
 					return err
 				}
-				return tx.RecordEvent(ctx, store.Event{
-					ID: id.New(id.Event), At: time.Now(), Actor: actor(), Surface: store.SurfaceCLI,
-					Action: controlmove.ActionConfirmed, Subject: m.ID, Target: m.FromServer,
-					Detail: "Confirmed the move; the old control server can't undo it any more",
-				})
-			})
+				defer db.Close()
+				if err := controlmove.ConfirmLocal(ctx, db, actor()); err != nil {
+					return err
+				}
+			}
 			if err != nil {
 				return err
 			}

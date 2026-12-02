@@ -210,12 +210,10 @@ func Undo(ctx context.Context, cfg UndoConfig) (Undone, error) {
 		cfg.Say("The new control server at %s stopped leading for good, and sent %d of its servers back here.", n.Address, told)
 	}
 
-	// Servers renewed their certificates with the new control server while it
-	// led. Each is taken once as it connects, if it was signed before the new
-	// control server stopped leading, or the undo went on without it: what this
-	// store signs once it's back is its own (ADR 0073). Certificates keep their
-	// time to the second, so the window ends at the next whole second, which this
-	// server waits for before it puts the store back.
+	// Servers can renew with the new control server even while an undo is
+	// pending. Take one of its certificates only if the restored store's
+	// current certificate predates the undo. Certificates keep time to the
+	// second, so start leading at or after the next whole second.
 	after := m.PreparedAt
 	if after.IsZero() {
 		after = n.MovedAt
@@ -274,8 +272,8 @@ func takeOwnCertificate(ctx context.Context, db *store.DB, key *seal.Key, self *
 	return nil
 }
 
-// openTakeWindow has the store taken back take, once for each server, the
-// certificates the new control server signed between after and before.
+// openTakeWindow lets the store taken back take a certificate the new control
+// server signed from after on, while the store's current one predates before.
 func openTakeWindow(ctx context.Context, path string, after, before, until time.Time) error {
 	db, err := store.Open(ctx, path)
 	if err != nil {

@@ -105,10 +105,10 @@ type HandoverConfig struct {
 	// beforeUncommit, in a test, runs just before a commit that isn't durable
 	// is taken back, and fails that with what it returns.
 	beforeUncommit func() error
-	// beforeUndoHold, in a test, runs once an undo passed its checks, just
-	// before it fences the store; afterUndoRead runs just after it read the
-	// move again under the fence.
+	// beforeUndoHold and afterUndoHold bracket the undo's fence in tests.
+	// afterUndoRead runs after the undo reads the move again under the fence.
 	beforeUndoHold func()
+	afterUndoHold  func()
 	afterUndoRead  func()
 }
 
@@ -691,6 +691,9 @@ func (h *Handover) Undo(ctx context.Context, server string, replaced bool, req *
 	// that landed since is read here, and none lands between this read and the
 	// stop.
 	release := h.cfg.Leader.Hold("the old control server is taking the control plane back")
+	if h.cfg.afterUndoHold != nil {
+		h.cfg.afterUndoHold()
+	}
 	err = h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
 	if h.cfg.afterUndoRead != nil {
 		h.cfg.afterUndoRead()

@@ -8,10 +8,13 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -53,6 +56,8 @@ type twoMachines struct {
 	bDB       *store.DB
 	bKey      *seal.Key
 	bAuth     *identity.Authority
+	bOwn      string
+	bAgents   *agentapi.Agents
 	bLeader   *Leader
 	bHandover *Handover
 	// listen starts b's agent listener, and dial reaches it once it's up.
@@ -78,13 +83,8 @@ func moveBetweenTwo(t *testing.T) *twoMachines {
 	}
 	f := setUp(t, db, key, m.a.SealKey(), m.a.Root)
 	m.agentURL = "https://203.0.113.1:7443"
-	sk, csr, _ := pki.NewServerKey()
-	own, err := f.auth.EnrollLocal(ctx, csr, "own")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.own, m.own = own.Server.ID, own.Server.ID
-	if err := enroll.New(own.Server.ID, own.Server.Name, "https://127.0.0.1:7443", sk, own.Cert, f.auth.CA().Certificate()).Save(m.a.Agent()); err != nil {
+	m.own = f.own
+	if err := f.ownAgent.Save(m.a.Agent()); err != nil {
 		t.Fatal(err)
 	}
 	jk, jcsr, _ := pki.NewServerKey()
@@ -93,6 +93,24 @@ func moveBetweenTwo(t *testing.T) *twoMachines {
 		t.Fatal(err)
 	}
 	m.joined, m.joinedCert, m.joinedKey = joined.Server.ID, joined.Cert, jk
+	if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+		now := time.Now()
+		if err := tx.CreateChange(ctx, store.Change{
+			ID: "chg_web", Summary: "Place web", Actor: "tests", State: store.ChangeApplied,
+			Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now, AppliedAt: now,
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.AddRevision(ctx, store.NewRevision{
+			ID: "svc_web", Kind: "service", Scope: "env_test", Name: "web", Change: "chg_web", At: now,
+			Spec: []byte("{}"),
+		}); err != nil {
+			return err
+		}
+		return tx.PlaceRevision(ctx, "svc_web", 1, []string{m.joined}, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	started, tk := f.start(t, "new.test")
 	h := f.handover(m.a.Control(), nil)
@@ -141,12 +159,21 @@ func moveBetweenTwo(t *testing.T) *twoMachines {
 	if m.bAuth, err = identity.Open(ctx, m.bDB, m.bKey, f.logger); err != nil {
 		t.Fatal(err)
 	}
+	_, csr, err := pki.NewServerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bOwn, err := m.bAuth.EnrollLocal(ctx, csr, "new-control")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.bOwn = bOwn.Server.ID
 	m.bLeader = NewLeader(m.bDB, m.bKey, m.bAuth.InstallID(), m.b.Control(), f.logger)
 	return m
 }
 
 // listen serves b's agent listener for new.test, as dockwell run does.
-func (m *twoMachines) listen(t *testing.T) {
+func (m *twoMachines) listen(t *testing.T) string {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	hub, err := fleet.New(t.Context(), m.bDB, logger)
@@ -154,12 +181,23 @@ func (m *twoMachines) listen(t *testing.T) {
 		t.Fatal(err)
 	}
 	agents := agentapi.NewAgents(resource.NewRegistry(), logger)
+	m.bAgents = agents
 	h := NewHandover(HandoverConfig{
 		DB: m.bDB, Key: m.bKey, Install: m.bAuth.InstallID(), ControlDir: m.b.Control(),
-		ControlServer: func() string { return "srv_newcontrol" }, Agents: agents, Leader: m.bLeader, Logger: logger,
+		ControlServer: func() string { return m.bOwn }, Agents: agents, Leader: m.bLeader, Logger: logger,
 	})
 	m.bHandover = h
 	handler := agentapi.NewHandler(m.bAuth, hub, logger, agentapi.WithAgents(agents), agentapi.WithMover(h), agentapi.WithGenerations(m.bLeader))
+	addr := listenForMoveAgents(t, m.bAuth, handler, "new.test")
+	m.dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}
+	return "https://" + addr
+}
+
+func listenForMoveAgents(t *testing.T, auth *identity.Authority, handler http.Handler, host string) string {
+	t.Helper()
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -167,20 +205,17 @@ func (m *twoMachines) listen(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	cfg, _ := agentapi.TLSConfig(m.bAuth, []string{"new.test"})
+	cfg, _ := agentapi.TLSConfig(auth, []string{host, "127.0.0.1"})
 	go func() {
-		done <- serve.Serve(ctx, ln, handler, serve.Options{Name: "new control server", Logger: logger, TLS: cfg})
+		done <- serve.Serve(ctx, ln, handler, serve.Options{Name: host, Logger: slog.New(slog.DiscardHandler), TLS: cfg})
 	}()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
-			t.Errorf("the new control server's agent listener: %v", err)
+			t.Errorf("agent listener on %s: %v", host, err)
 		}
 	})
-	m.dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, network, ln.Addr().String())
-	}
+	return ln.Addr().String()
 }
 
 // renewOnB renews a server's certificate with the new control server, as an
@@ -246,7 +281,7 @@ func TestAnUndoStopsTheNewControlServerFirstAndTakesWhatItRenewed(t *testing.T) 
 	if err != nil || moved.GetControlUrl() != m.agentURL || moved.GetGeneration().GetNumber() != undone.Generation {
 		t.Fatalf("a server connecting to the new control server after the undo = %v, %v; want sent to %s under %d", moved, err, m.agentURL, undone.Generation)
 	}
-	if _, err := m.bLeader.Admit(ctx, "srv_newcontrol", nil, true); err == nil {
+	if _, err := m.bLeader.Admit(ctx, m.bOwn, nil, true); err == nil {
 		t.Fatal("the new control server's own agent is welcomed after the undo")
 	}
 	if _, err := m.bLeader.Admit(ctx, m.joined, m.movedGen, false); err == nil || !strings.Contains(err.Error(), "repoint") {
@@ -433,11 +468,10 @@ func TestACopiedKeyStaysRefusedAfterAnUndo(t *testing.T) {
 	}
 }
 
-// An undo that went on without the new control server, as it couldn't be
-// reached, goes on asking it to stop leading: once it's back, it stops for good
-// and sends its servers back, though the old control server's own agent renewed
-// its certificate with the control plane taken back meanwhile (#1003's
-// re-check, N2).
+// In a three-machine fleet, the joined server can renew with the new control
+// server during a pending undo. Once sent back, it connects with that
+// certificate and keeps its placements. The old control server's own agent can
+// also renew with the restored store and still ask the new one to stop.
 func TestAnUndoWithoutTheNewControlServerStopsItOnceItsBack(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -464,12 +498,22 @@ func TestAnUndoWithoutTheNewControlServerStopsItOnceItsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, csr, _ := pki.NewServerKey()
-	renewed, err := auth.Renew(ctx, m.own, pki.SerialString(self.Cert()), csr)
-	if err != nil {
-		t.Fatal(err)
+	var copiedKey *ecdsa.PrivateKey
+	var copiedCert *x509.Certificate
+	for i := range 3 {
+		next, csr, err := pki.NewServerKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		renewed, err := auth.Renew(ctx, m.own, pki.SerialString(self.Cert()), csr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			copiedKey, copiedCert = next, renewed
+		}
+		self.Replace(next, renewed)
 	}
-	self.Replace(next, renewed)
 	if err := self.Save(m.a.Agent()); err != nil {
 		t.Fatal(err)
 	}
@@ -501,7 +545,19 @@ func TestAnUndoWithoutTheNewControlServerStopsItOnceItsBack(t *testing.T) {
 	if m.bDB.Fenced() != nil {
 		t.Fatal("the new control server stopped before it could be reached")
 	}
-	m.listen(t)
+	newURL := m.listen(t)
+	olderKey, olderCert := m.renewOnB(t, m.joined, m.joinedCert)
+	joinedKey, joinedCert := m.renewOnB(t, m.joined, olderCert)
+	joined := enroll.New(m.joined, "joined", newURL, joinedKey, joinedCert, self.CA)
+	stream := connectMoveAgent(t, joined, m.movedGen)
+	if res, err := stream.Receive(); err != nil || res.GetWelcome().GetServerName() != "joined" {
+		t.Fatalf("the server that renewed during the pending undo couldn't connect to the new control server: %v, %v", res, err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := m.bAgents.WaitSession(waitCtx, m.joined); err != nil {
+		t.Fatal(err)
+	}
 	reachable.Store(true)
 	select {
 	case <-done:
@@ -512,8 +568,49 @@ func TestAnUndoWithoutTheNewControlServerStopsItOnceItsBack(t *testing.T) {
 	if !errors.Is(m.bDB.Fenced(), store.ErrFenced) || CheckSuperseded(m.b.Control()) == nil {
 		t.Fatal("the new control server still leads once it's back")
 	}
-	if moved, err := m.bLeader.Admit(ctx, m.joined, m.movedGen, true); err != nil || moved.GetControlUrl() != m.agentURL {
-		t.Fatalf("a server reaching the new control server after = %v, %v; want sent back to %s", moved, err, m.agentURL)
+	var moved *agentv1.ControlMoved
+	for moved == nil {
+		res, err := stream.Receive()
+		if err != nil {
+			t.Fatalf("the new control server didn't send the joined server back: %v", err)
+		}
+		moved = res.GetControlMoved()
+	}
+	if moved.GetControlUrl() != m.agentURL {
+		t.Fatalf("the new control server sent the joined server to %s, want %s", moved.GetControlUrl(), m.agentURL)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	hub, err := fleet.New(ctx, back, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader := NewLeader(back, key, auth.InstallID(), m.a.Control(), logger)
+	handler := agentapi.NewHandler(auth, hub, logger, agentapi.WithGenerations(leader))
+	backURL := "https://" + listenForMoveAgents(t, auth, handler, "old.test")
+	joined.SetControlURL(backURL)
+	if res, err := connectMoveAgent(t, joined, moved.GetGeneration()).Receive(); err != nil || res.GetWelcome().GetServerName() != "joined" {
+		t.Fatalf("the restored control server refused the joined server's certificate: %v, %v", res, err)
+	}
+	if err := back.View(ctx, func(tx *store.Tx) error {
+		placed, err := tx.Placement(ctx, "svc_web", 1)
+		if err == nil && !slices.Equal(placed, []string{m.joined}) {
+			t.Errorf("web is placed on %v after the undo, want [%s]", placed, m.joined)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, attempt := range []struct {
+		name string
+		id   *enroll.Identity
+	}{
+		{"a second take", enroll.New(m.joined, "joined", backURL, olderKey, olderCert, self.CA)},
+		{"a copied key the restored store replaced", enroll.New(m.own, "own", backURL, copiedKey, copiedCert, self.CA)},
+	} {
+		if res, err := connectMoveAgent(t, attempt.id, moved.GetGeneration()).Receive(); connect.CodeOf(err) != connect.CodePermissionDenied ||
+			!strings.Contains(err.Error(), "already replaced") {
+			t.Errorf("%s = %v, %v; want the certificate refused as replaced", attempt.name, res, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(m.a.Control(), PendingUndoFile)); !os.IsNotExist(err) {
 		t.Fatalf("the pending undo is still kept once the new control server answered: %v", err)
@@ -529,6 +626,28 @@ func TestAnUndoWithoutTheNewControlServerStopsItOnceItsBack(t *testing.T) {
 	if !stopped {
 		t.Fatal("Activity on the control plane taken back doesn't say the new control server stopped")
 	}
+}
+
+func connectMoveAgent(t *testing.T, id *enroll.Identity, seen *agentv1.Generation) *connect.BidiStreamForClient[agentv1.ConnectRequest, agentv1.ConnectResponse] {
+	t.Helper()
+	client, release, err := id.Client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	stream := client.Connect(ctx)
+	t.Cleanup(func() {
+		cancel()
+		_ = stream.CloseRequest()
+		_ = stream.CloseResponse()
+	})
+	if err := stream.Send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Hello{Hello: &agentv1.Hello{
+		FollowsControlMoves: true, WritesReferences: true, SeenGeneration: seen,
+	}}}); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	return stream
 }
 
 // A pending undo ends with the way back, and says so.
@@ -560,25 +679,33 @@ func TestAPendingUndoEndsWithTheWayBack(t *testing.T) {
 	}
 }
 
-// An undo that races the owner's confirm on the new control server: the
-// fence goes up before the move is read, so a confirm can't land between the
-// read and the stop, and the owner's confirmation is never silently overridden
-// (#1003's re-check, N5).
+// A CLI confirm sent while the undo holds its fence reaches the running
+// control plane and is refused, before the undo reads the move and after.
 func TestAnUndoRacingAConfirmLeavesOneAnswer(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	m := moveBetweenTwo(t)
 	m.listen(t)
-	var confirmErr error
+	m.listenLocal(t)
+	confirmations := make(chan error, 2)
+	m.bHandover.cfg.afterUndoHold = func() {
+		confirmations <- ConfirmOverLocal(ctx, m.b.Root, "cli:root@new-control")
+	}
 	m.bHandover.cfg.afterUndoRead = func() {
-		confirmErr = m.bDB.Update(ctx, func(tx *store.Tx) error { _, err := tx.ConfirmControlMove(ctx, m.move, time.Now()); return err })
+		confirmations <- ConfirmOverLocal(ctx, m.b.Root, "cli:root@new-control")
 	}
 	undone, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: m.dial})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(confirmErr, store.ErrFenced) {
-		t.Fatalf("a confirm landing as the undo read the move = %v, want it refused as the store is fenced", confirmErr)
+	if len(confirmations) != 2 {
+		t.Fatal("the undo didn't run both confirmation checks")
+	}
+	for range 2 {
+		err := <-confirmations
+		if err == nil || !strings.Contains(err.Error(), store.ErrFenced.Error()) {
+			t.Fatalf("a CLI confirm while the undo holds the fence = %v, want it refused", err)
+		}
 	}
 	var row store.ControlMove
 	if err := m.bDB.View(ctx, func(tx *store.Tx) (err error) { row, err = tx.ControlMove(ctx, m.move); return err }); err != nil {
@@ -587,6 +714,30 @@ func TestAnUndoRacingAConfirmLeavesOneAnswer(t *testing.T) {
 	if row.State == store.ControlMoveConfirmed || undone.Told < 0 || CheckSuperseded(m.b.Control()) == nil {
 		t.Fatalf("after the race the move is %s and the undo told %d; want it unconfirmed, and the new control server stopped", row.State, undone.Told)
 	}
+}
+
+func (m *twoMachines) listenLocal(t *testing.T) {
+	t.Helper()
+	lock, err := LockLocal(m.b.Root)
+	if err != nil || lock == nil {
+		t.Fatalf("locking the new control server's data directory: %v, %v", lock, err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	ln, err := ListenLocal(t.Context(), lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve.Serve(ctx, ln, LocalHandler(m.bDB), serve.Options{Name: "local commands", Logger: slog.New(slog.DiscardHandler)})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // asker is a server's agent identity with key and cert, as it asks the new
@@ -663,8 +814,9 @@ func TestAnUndoReadsAgainUnderItsFenceAndLeavesOthersUp(t *testing.T) {
 	ctx := t.Context()
 	m := moveBetweenTwo(t)
 	m.listen(t)
+	m.listenLocal(t)
 	m.bHandover.cfg.beforeUndoHold = func() {
-		if err := m.bDB.Update(ctx, func(tx *store.Tx) error { _, err := tx.ConfirmControlMove(ctx, m.move, time.Now()); return err }); err != nil {
+		if err := ConfirmOverLocal(ctx, m.b.Root, "cli:root@new-control"); err != nil {
 			t.Errorf("confirming: %v", err)
 		}
 	}

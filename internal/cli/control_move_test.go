@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,8 +20,105 @@ import (
 	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/datadir"
 	"github.com/dockwell/dockwell/internal/pki"
+	"github.com/dockwell/dockwell/internal/serve"
 	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
+
+func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		dir := datadir.Dir{Root: t.TempDir()}
+		if err := datadir.Ensure(dir.Control()); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{"DOCKWELL_DATA_DIR": dir.Root}
+		location := dir.StateDB()
+		if backend == store.Postgres {
+			location = storetest.New(t, backend)
+			env[envDatabase] = location
+		}
+		logger := slog.New(slog.DiscardHandler)
+		db, _, _, err := openState(ctx, logger, dir, location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		const move = "mov_1"
+		now := time.Now()
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.CreateControlMove(ctx, store.ControlMove{
+				ID: move, Address: "https://203.0.113.9:7443", PlanDigest: "d", SecretHash: []byte("h"),
+				ExpiresAt: now.Add(time.Hour), Actor: "tests", CreatedAt: now, FromServer: "srv_old",
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.PrepareControlMove(ctx, move, "new", []byte("k"), 5, "gen_5", now); err != nil {
+				return err
+			}
+			_, err := tx.ReceiveControlMove(ctx, move, []byte("d"), now, now.Add(time.Hour))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Run("running", func(t *testing.T) {
+			lock, err := controlmove.LockLocal(dir.Root)
+			if err != nil || lock == nil {
+				t.Fatalf("lock = %v, %v", lock, err)
+			}
+			defer lock.Close()
+			confirm := func() result { return run(t, env, "control", "move", "confirm") }
+			if r := confirm(); r.code == exitOK || !strings.Contains(r.err, "socket didn't answer") {
+				t.Fatalf("confirm while the control plane is starting = %d %q", r.code, r.err)
+			}
+			ln, err := controlmove.ListenLocal(t.Context(), lock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serving, stop := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- serve.Serve(serving, ln, controlmove.LocalHandler(db), serve.Options{Name: "local commands", Logger: logger})
+			}()
+			defer func() {
+				stop()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}()
+			db.Fence("the old control server is taking the control plane back")
+			defer db.Lift()
+			if r := confirm(); r.code == exitOK || !strings.Contains(r.err, "taking the control plane back") {
+				t.Fatalf("confirm while the running store is fenced = %d %q", r.code, r.err)
+			}
+		})
+
+		if r := run(t, env, "control", "move", "confirm"); r.code != exitOK || !strings.Contains(r.out, "Confirmed the move.") {
+			t.Fatalf("confirm with the control plane stopped = %d %q %q", r.code, r.out, r.err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			m, err := tx.ControlMove(ctx, move)
+			if err != nil {
+				return err
+			}
+			if m.State != store.ControlMoveConfirmed {
+				t.Errorf("the move is %s after confirmation", m.State)
+			}
+			events, err := tx.ListEvents(ctx, 20)
+			for _, event := range events {
+				if event.Action == controlmove.ActionConfirmed && event.Actor == actor() && event.Surface == store.SurfaceCLI {
+					return err
+				}
+			}
+			t.Error("the CLI confirmation is missing from Activity")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
 
 // The move's ticket never goes on a command line, where every user of the
 // machine can read it: receive takes it from DOCKWELL_RECEIVE, as the install
