@@ -114,13 +114,13 @@ func recoverControlMove(ctx context.Context, client *http.Client, origin, receiv
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/control-move-recovery/"+path, bytes.NewReader(raw))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/control-move-recovery/"+path, bytes.NewReader(raw)) //nolint:gosec // the fixture's transport only dials loopback
 		if err != nil {
 			return err
 		}
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req)
+		resp, err := client.Do(req) //nolint:gosec // the fixture's transport only dials loopback
 		if err != nil {
 			return err
 		}

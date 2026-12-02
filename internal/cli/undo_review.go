@@ -167,7 +167,7 @@ func proxyUndoReview(root string) http.Handler {
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				dir, err := os.Open(root)
+				dir, err := os.Open(root) //nolint:gosec // the operator's data directory
 				if err != nil {
 					return nil, err
 				}
