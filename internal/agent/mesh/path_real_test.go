@@ -519,9 +519,9 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		}
 		commands = append(commands, cmd)
 	}
-	readCount := func(want int) int {
+	readCount := func(want int, wait time.Duration) int {
 		t.Helper()
-		deadline := time.Now().Add(15 * time.Second)
+		deadline := time.Now().Add(wait)
 		for time.Now().Before(deadline) {
 			raw, _ := os.ReadFile(count)
 			if i, err := strconv.Atoi(string(raw)); err == nil && i > want {
@@ -529,10 +529,11 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 			}
 			time.Sleep(30 * time.Millisecond)
 		}
-		t.Fatalf("the original TCP connection stopped after frame %d", want)
+		diagnostics, _ := exec.CommandContext(ctx, "ip", "netns", "exec", ns[0], "ss", "-tino").CombinedOutput()
+		t.Fatalf("the original TCP connection stopped after frame %d: %s", want, diagnostics)
 		return 0
 	}
-	first := readCount(5)
+	first := readCount(5, 15*time.Second)
 	blockMeshWAN(ctx, t, ns...)
 
 	check := func(kind string, generation uint64, waitUntil time.Time) {
@@ -610,17 +611,20 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		t.Fatalf("did not reach %s at revision %d", kind, generation)
 	}
 	check(paths.PathTailscale, 3, time.Time{})
-	afterFallback := readCount(first)
+	// New traffic can use the tunnel as soon as both inner echoes pass.
+	// The established TCP socket retransmits on its own backed-off timer.
+	afterFallback := readCount(first, 50*time.Second)
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, `flush chain inet upstream inbound
 add rule inet upstream inbound iifname "wan0" udp dport 51820 ct zone 0 drop`)
 	}
 	check(paths.PathTailscale, 3, time.Now().Add(150*time.Second))
+	beforeRecovery := readCount(afterFallback, 5*time.Second)
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, "delete table inet upstream")
 	}
 	check(paths.PathIPv4, 4, time.Time{})
-	readCount(afterFallback)
+	readCount(beforeRecovery, 5*time.Second)
 	if err := os.WriteFile(done, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +676,7 @@ func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 		if _, err := os.Stat(filepath.Join(c.Self, "done")); err == nil {
 			return
 		}
-		if err := conn.SetDeadline(time.Now().Add(70 * time.Second)); err != nil {
+		if err := conn.SetDeadline(time.Now().Add(120 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		sent := fmt.Sprintf("%06d %s\n", i, strings.Repeat("x", 8192))
