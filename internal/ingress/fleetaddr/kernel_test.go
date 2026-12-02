@@ -6,16 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/docker"
 )
 
 // The Docker job runs this test as a service under both supported init systems.
@@ -119,5 +125,37 @@ func TestFailedStampCheckpointKeepsThePendingRecord(t *testing.T) {
 	}
 	if saved.Applied[address] != next || len(saved.Pending) != 0 {
 		t.Fatalf("retry did not commit the applied stamp: %+v", saved)
+	}
+}
+
+func TestIncompleteReplicaInventoryCannotProveWithdrawal(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"ApiVersion":"1.47","MinAPIVersion":"1.24"}`)
+		case strings.HasSuffix(r.URL.Path, "/incomplete/json"):
+			_, _ = io.WriteString(w, `{"Id":"incomplete"}`)
+		case strings.HasSuffix(r.URL.Path, "/exited/json"):
+			_, _ = io.WriteString(w, `{"Id":"exited","State":{"Status":"exited"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	client := docker.New(socket)
+	t.Cleanup(client.Close)
+	if _, err := liveStampedContainer(t.Context(), client, "incomplete"); err == nil {
+		t.Fatal("a partial inspection was treated as a stopped replica")
+	}
+	for _, id := range []string{"exited", "absent"} {
+		if got, err := liveStampedContainer(t.Context(), client, id); err != nil || got != nil {
+			t.Fatalf("%s was not confirmed gone: %v %v", id, got, err)
+		}
 	}
 }

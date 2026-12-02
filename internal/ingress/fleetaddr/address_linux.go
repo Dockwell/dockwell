@@ -305,6 +305,23 @@ func localContainer(c *docker.Container, project, service string) bool {
 		!strings.HasPrefix(c.HostConfig.NetworkMode, "container:")
 }
 
+// liveStampedContainer distinguishes a known disappearance from incomplete
+// engine state. Only the former can release a stamp or establish an empty drain.
+func liveStampedContainer(ctx context.Context, client *docker.Client, id string) (*docker.Container, error) {
+	c, err := client.InspectContainer(ctx, id)
+	switch {
+	case docker.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case c.ID != id || c.State.Status == "":
+		return nil, fmt.Errorf("the Docker engine returned incomplete state for replica %s", id)
+	case !c.State.Running:
+		return nil, nil
+	}
+	return c, nil
+}
+
 func namespace(ctx context.Context, client *docker.Client, c *docker.Container) (*os.File, error) {
 	ns, err := os.Open("/proc/" + strconv.Itoa(c.State.Pid) + "/ns/net")
 	if err != nil {
@@ -386,17 +403,11 @@ func readStampRemoval(ctx context.Context, client *docker.Client, address string
 		return stampRemoval{}, err
 	}
 	r := stampRemoval{addr: addr, stamp: was, neighbor: n}
-	c, err := client.InspectContainer(ctx, was.Container)
-	if docker.IsNotFound(err) {
-		return r, nil
-	}
+	c, err := liveStampedContainer(ctx, client, was.Container)
 	if err != nil {
 		return stampRemoval{}, err
 	}
-	if c.ID != was.Container {
-		return stampRemoval{}, errors.New("the Docker engine returned a different container for the stamped replica")
-	}
-	if !c.State.Running {
+	if c == nil {
 		return r, nil
 	}
 	ns, err := namespace(ctx, client, c)
@@ -471,11 +482,8 @@ func openConnections(ctx context.Context, client *docker.Client, target Target, 
 	if stamp.Container == "" {
 		return connections{}, nil
 	}
-	c, err := client.InspectContainer(ctx, stamp.Container)
-	if docker.IsNotFound(err) || err == nil && !c.State.Running {
-		return connections{}, nil
-	}
-	if err != nil {
+	c, err := liveStampedContainer(ctx, client, stamp.Container)
+	if err != nil || c == nil {
 		return connections{}, err
 	}
 	ns, err := namespace(ctx, client, c)

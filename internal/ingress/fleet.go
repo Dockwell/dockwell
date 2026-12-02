@@ -491,6 +491,8 @@ func (m *Manager) isLocalLegacy(ctx context.Context, r FleetRoute, dial string) 
 		return false, nil
 	case err != nil:
 		return false, err
+	case c.ID == "" || c.State.Status == "" || c.State.Running && c.NetworkSettings.Networks == nil:
+		return false, errors.New("the Docker engine returned incomplete state for a legacy fleet replica")
 	}
 	endpoint := c.NetworkSettings.Networks[docker.IngressNetwork]
 	return c.State.Running && endpoint != nil && endpoint.IPAddress == ap.Addr().String(), nil

@@ -126,15 +126,12 @@ func legacyFenceElements(ctx context.Context, client *docker.Client, t Target, s
 	if stamp.Container == "" {
 		return nil, nil
 	}
-	c, err := client.InspectContainer(ctx, stamp.Container)
-	if docker.IsNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
+	c, err := liveStampedContainer(ctx, client, stamp.Container)
+	if err != nil || c == nil {
 		return nil, err
 	}
-	if !c.State.Running {
-		return nil, nil
+	if c.NetworkSettings.Networks == nil {
+		return nil, errors.New("the Docker engine returned no endpoint inventory for a running replica")
 	}
 	ns, err := namespace(ctx, client, c)
 	if err != nil {
@@ -150,11 +147,14 @@ func legacyFenceElements(ctx context.Context, client *docker.Client, t Target, s
 	}
 	var out []string
 	for _, endpoint := range c.NetworkSettings.Networks {
-		if endpoint == nil || endpoint.IPAddress == "" {
+		if endpoint == nil || len(endpoint.NetworkID) < 12 {
+			return nil, errors.New("the Docker engine returned an incomplete replica endpoint")
+		}
+		if endpoint.IPAddress == "" {
 			continue
 		}
 		a, err := netip.ParseAddr(endpoint.IPAddress)
-		if err != nil || !a.Is4() || len(endpoint.NetworkID) < 12 {
+		if err != nil || !a.Is4() {
 			return nil, errors.New("the Docker engine returned an incomplete replica endpoint")
 		}
 		n, err := client.InspectNetwork(ctx, endpoint.NetworkID)

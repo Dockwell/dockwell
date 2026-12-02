@@ -222,6 +222,10 @@ func TestFleetLegacyChurnAndRetirementKeepIdleClientsOnRealCaddy(t *testing.T) {
 			t.Fatalf("config copy %d after cutover: empty=%t legacy=%t replacement=%t", i, copy == "", strings.Contains(copy, legacy), strings.Contains(copy, replacement))
 		}
 	}
+	files, err := filepath.Glob(filepath.Join(c.bootDir(), fleetServingDir, "*", legacy))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("Caddy kept a serving marker for the retired endpoint: %v %v", files, err)
+	}
 	// Simulate an unrelated reload before the controller records retirement.
 	// Both old listeners still answer, so any reintroduced dial can misroute.
 	if _, _, err := c.call(t.Context(), http.MethodPost, "/load", saved, http.Header{"Cache-Control": {"must-revalidate"}}); err != nil {
