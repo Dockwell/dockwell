@@ -127,17 +127,23 @@ func Compute(in Inputs) Plan {
 	})
 	for iR := range routes {
 		r := &routes[iR]
-		for _, server := range r.Replicas {
+		targets := slices.Concat(r.Replicas, r.Candidates)
+		slices.Sort(targets)
+		for _, server := range slices.Compact(targets) {
 			a := in.endpoint(server, r.Slot)
 			if !a.IsValid() {
 				continue
 			}
 			replica := Replica{Server: server, Environment: r.Environment, Service: r.Service}
-			t := &agentv1.FleetTarget{FleetAddress: a.String(), Environment: r.Environment, Service: r.Service, Ports: []uint32{r.Port}, Draining: in.Fencing[replica]}
-			for _, observed := range in.Addresses(replica) {
-				if observed.Container != "" && !in.Gone[observed.Container] {
-					t.ContainerId, t.DockerAddress = observed.Container, observed.Address
-					break
+			t := &agentv1.FleetTarget{FleetAddress: a.String(), Environment: r.Environment, Service: r.Service}
+			if slices.Contains(r.Replicas, server) {
+				t.Ports = []uint32{r.Port}
+				t.Draining = in.Fencing[replica]
+				for _, observed := range in.Addresses(replica) {
+					if observed.Container != "" && !in.Gone[observed.Container] {
+						t.ContainerId, t.DockerAddress = observed.Container, observed.Address
+						break
+					}
 				}
 			}
 			ensureCall(out.Calls, in.Servers, server)
@@ -150,11 +156,8 @@ func Compute(in Inputs) Plan {
 			fr := &agentv1.FleetRoute{Environment: r.Environment, Name: r.Name, Service: r.Service, Port: r.Port, Sticky: r.Sticky, AddressOnlyRetired: r.Protected}
 			local := slices.Contains(r.Replicas, at)
 			if a := in.endpoint(at, r.Slot); a.IsValid() && (local || slices.Contains(r.Candidates, at)) {
-				dial := netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String()
-				fr.Candidates = append(fr.Candidates, dial)
-				if local {
-					fr.LocalAddress = dial
-				}
+				fr.LocalAddress = netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String()
+				fr.Candidates = append(fr.Candidates, fr.LocalAddress)
 			}
 			if in.Capable[at] && in.Mesh[at].Block.IsValid() {
 				for _, server := range append(slices.Clone(r.Replicas), r.Candidates...) {
@@ -257,12 +260,17 @@ func ensureCall(calls map[string]*agentv1.PutFleetCall, servers map[string]Serve
 
 func addTarget(call *agentv1.PutFleetCall, next *agentv1.FleetTarget) {
 	for _, t := range call.GetTargets() {
-		if t.GetFleetAddress() == next.GetFleetAddress() {
-			t.Ports = append(t.Ports, next.Ports...)
-			slices.Sort(t.Ports)
-			t.Ports = slices.Compact(t.Ports)
-			return
+		if t.GetFleetAddress() != next.GetFleetAddress() {
+			continue
 		}
+		t.Ports = append(t.Ports, next.Ports...)
+		slices.Sort(t.Ports)
+		t.Ports = slices.Compact(t.Ports)
+		if next.GetContainerId() != "" {
+			t.ContainerId, t.DockerAddress = next.GetContainerId(), next.GetDockerAddress()
+		}
+		t.Draining = t.GetDraining() || next.GetDraining()
+		return
 	}
 	call.Targets = append(call.Targets, next)
 }

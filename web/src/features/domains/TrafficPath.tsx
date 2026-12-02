@@ -418,6 +418,7 @@ function ReplicaRow({ replica, mesh }: { replica: TrafficReplica; mesh: boolean 
         )}
         {mesh && !replica.reachable ? <span>{t`Its own server alone reaches it`}</span> : null}
       </span>
+      {replica.fleetAddressProblem ? <span className="traffic-meta">{replica.fleetAddressProblem}</span> : null}
     </li>
   );
 }

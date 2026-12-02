@@ -1186,6 +1186,8 @@ message TrafficReplica {
   // Other servers reach it over the private network. False for one only its own
   // server reaches, as with the private network off.
   bool reachable = 8;
+  // What to check when this replica cannot use its fleet address.
+  string fleet_address_problem = 9;
 }
 
 // RenewCertificateResponse says what happened to the renewal request.

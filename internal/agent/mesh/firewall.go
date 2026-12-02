@@ -203,6 +203,8 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 			peers[a.Addr()] = block
 		}
 	}
+	ownBlock, _ := netip.ParsePrefix(desired.GetContainerBlock())
+	fleetRange := fleet.FleetRange(ownBlock)
 	for _, in := range desired.GetIngress() {
 		from, err1 := netip.ParseAddr(in.GetFrom())
 		to, err2 := netip.ParseAddr(in.GetTo())
@@ -220,11 +222,14 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 				}
 			}
 		case isPeer && !block.Contains(to):
+			dockerAddr, _ := netip.ParseAddr(in.GetDockerAddress())
+			direct := in.GetDockerAddress() != ""
+			if direct && (!fleetRange.Contains(to) || slices.ContainsFunc(local, func(n network) bool { return n.subnet.Contains(to) })) {
+				// Existing Docker subnets take precedence over the fleet range.
+				continue
+			}
 			for _, n := range local {
-				dockerAddr, _ := netip.ParseAddr(in.GetDockerAddress())
-				ownBlock, _ := netip.ParsePrefix(desired.GetContainerBlock())
-				isFleet := fleet.FleetRange(ownBlock).Contains(to) && n.subnet.Contains(dockerAddr)
-				if n.subnet.Contains(to) || isFleet {
+				if direct && n.subnet.Contains(dockerAddr) || !direct && n.subnet.Contains(to) {
 					p.bridge = n.bridge
 					out.in = append(out.in, p)
 					break

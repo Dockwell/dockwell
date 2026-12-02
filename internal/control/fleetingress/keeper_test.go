@@ -877,6 +877,7 @@ func TestFleetProtectionKeepsTheControlFirstUpgradeServing(t *testing.T) {
 	r := in.Routes[0]
 	r.Ingress = []string{"srv_1"}
 	r.Replicas = []string{"srv_2"}
+	r.Candidates = []string{"srv_3"}
 	k.Routes = func(context.Context) ([]Route, error) { return []Route{r}, nil }
 	ingress, replica := agents.agents["srv_1"], agents.agents["srv_2"]
 	read := func() *agentv1.FleetUpstream {
@@ -902,6 +903,10 @@ func TestFleetProtectionKeepsTheControlFirstUpgradeServing(t *testing.T) {
 		t.Fatal("probe success without an active serving file retired the old path")
 	}
 	ingress.selected = true
+	if u := read(); u.GetAddress() == "" {
+		t.Fatal("a placement candidate with an old agent did not retain the fallback")
+	}
+	agents.agents["srv_3"].direct = true
 	if u := read(); u.GetAddress() != "" || u.GetFleetAddress() == "" {
 		t.Fatal("the verified direct address did not become permanent")
 	}
@@ -936,4 +941,21 @@ func TestFleetDrainRequiresTwoFreshEmptyTargetSamples(t *testing.T) {
 			t.Fatalf("the keeper waited %s and took %d namespace readings, want four readings within %s", time.Since(start), target.targetPolls, k.DrainBound)
 		}
 	})
+}
+
+func TestFleetProtectionOnlyExpectsLocalProbesForOffMeshServers(t *testing.T) {
+	k, _, mesh := newKeeper(t)
+	member := mesh.in.Mesh["srv_1"]
+	member.Block = netip.MustParsePrefix("10.112.0.0/20")
+	members := map[string]Member{"srv_1": member}
+	r := Route{Environment: "env_a", Name: "www", Service: "web", Ingress: []string{"srv_1", "srv_2"}, Replicas: []string{"srv_1", "srv_2"}}
+	status := map[string]*agentv1.FleetStatusResult{}
+	for _, server := range r.Ingress {
+		status[server] = &agentv1.FleetStatusResult{Upstreams: []*agentv1.FleetUpstreamStatus{{
+			Environment: r.Environment, Name: r.Name, FleetAddressReady: true, FleetAddressSelected: true,
+		}}}
+	}
+	if !k.protectionReady(t.Context(), []Route{r}, r.Environment, r.Service, map[string]bool{"srv_1": true, "srv_2": true}, members, status) {
+		t.Fatal("the off-mesh route could not finish cutover after both local probes passed")
+	}
 }

@@ -72,6 +72,7 @@ const kept = {
       health: HealthState.HEALTHY,
       share: 0.5,
       reachable: true,
+      fleetAddressProblem: "Update the agent on web-2 to check its replicas",
     },
     {
       service: "shop",
@@ -141,6 +142,7 @@ describe("a fleet domain's traffic path", () => {
 
     const replicas = screen.getByRole("listitem", { name: "Replicas" });
     expect(within(replicas).getAllByText("50% of requests")).toHaveLength(2);
+    expect(within(replicas).getByText("Update the agent on web-2 to check its replicas")).toBeInTheDocument();
     expect(within(replicas).getByText("Draining")).toBeInTheDocument();
     expect(screen.getByText("30 s before a replica stops")).toBeInTheDocument();
     expect(screen.getByText("Connects every 2 s")).toBeInTheDocument();

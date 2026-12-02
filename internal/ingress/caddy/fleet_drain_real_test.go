@@ -101,6 +101,87 @@ func (meshUp) Members() map[string]fleetingress.Member {
 func (meshUp) SetIngress(func(string) []*agentv1.MeshIngress) {}
 func (meshUp) Wake()                                          {}
 
+func TestControlFirstUpgradeDuringTrafficOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	remote, local := replica(t, "remote"), replica(t, "local")
+	host, portText, err := net.SplitHostPort(remote.dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := resource.Ref{Kind: "route", Scope: "env_a", Name: "www"}
+	put(t, c, ingress.Route{ID: ingress.RouteID(ref), Domain: "fleet.example.net", Balance: &ingress.Balance{}, Remote: []string{remote.dial}})
+	put(t, c, ingress.Route{ID: "dockwell.env_a.local", Domain: "local.example.net", Upstreams: []string{local.dial}})
+	m := &ingress.Manager{
+		Dir: shortDir(t), Proxy: c.Caddy, PathsReady: func() bool { return true },
+		AcceptFleet: func(ap netip.AddrPort) bool { return ap.Addr().IsLoopback() },
+	}
+	keeper := &fleetingress.Keeper{
+		Agents: oneIngress{agentOf{m}}, Mesh: meshUp{}, Health: &replicasAt{at: map[string]string{"srv_b": host}},
+		Routes: func(context.Context) ([]fleetingress.Route, error) {
+			return []fleetingress.Route{{
+				Environment: "env_a", Name: "www", Service: "web", Port: uint32(port), Slot: 1,
+				Ingress: []string{"srv_a"}, Replicas: []string{"srv_b"},
+			}}, nil
+		},
+	}
+	domains := []struct{ name, backend string }{{"fleet.example.net", "remote"}, {"local.example.net", "local"}}
+	for _, domain := range domains {
+		res := c.waitServing(t, domain.name, "/")
+		_ = res.Body.Close()
+	}
+	before := fleetConfig(t, c)
+	started, finished := make(chan error, len(domains)), make(chan error, len(domains))
+	traffic, stop := context.WithCancel(t.Context())
+	defer stop()
+	for _, domain := range domains {
+		go func() {
+			client := c.client(domain.name)
+			defer client.CloseIdleConnections()
+			for i := 0; i < 250 || traffic.Err() == nil; i++ {
+				res, err := client.Post("https://"+domain.name+"/", "text/plain", io.NopCloser(strings.NewReader("x")))
+				if err == nil {
+					body, readErr := io.ReadAll(res.Body)
+					_ = res.Body.Close()
+					err = readErr
+					if res.StatusCode != http.StatusOK || string(body) != domain.backend {
+						err = fmt.Errorf("%s got %s and body %q", domain.name, res.Status, body)
+					}
+				}
+				if i == 0 {
+					started <- err
+				}
+				if err != nil {
+					finished <- err
+					return
+				}
+			}
+			finished <- nil
+		}()
+	}
+	for range domains {
+		if err := <-started; err != nil {
+			t.Fatal(err)
+		}
+	}
+	keeper.Init()
+	if err := keeper.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	for range domains {
+		if err := <-finished; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := fleetConfig(t, c); after != before {
+		t.Fatal("the control-first upgrade reloaded Caddy")
+	}
+}
+
 // slowReplica is a replica on one address that counts what's open on it.
 type slowReplica struct {
 	open, served atomic.Int64

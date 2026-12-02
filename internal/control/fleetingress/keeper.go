@@ -916,7 +916,7 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 		slices.Sort(r.Replicas)
 	}
 	if len(in.Capable) > 0 && len(routes) > 0 && k.DB != nil {
-		if err := k.addressLeases(ctx, routes, in.Capable); err != nil {
+		if err := k.addressLeases(ctx, routes, in.Capable, in.Mesh); err != nil {
 			return in, err
 		}
 	}
@@ -970,7 +970,7 @@ func removeAddressOnly(plan Plan, route *Route) {
 	}
 }
 
-func (k *Keeper) addressLeases(ctx context.Context, routes []Route, capable map[string]bool) error {
+func (k *Keeper) addressLeases(ctx context.Context, routes []Route, capable map[string]bool, members map[string]Member) error {
 	type scope struct{ environment, service string }
 	leases := make(map[scope]store.FleetAddressLease)
 	var needed []scope
@@ -1012,7 +1012,7 @@ func (k *Keeper) addressLeases(ctx context.Context, routes []Route, capable map[
 	status := map[string]*agentv1.FleetStatusResult{}
 	for _, s := range needed {
 		l := leases[s]
-		if l.Slot == 0 || l.Protected || !k.protectionReady(ctx, routes, s.environment, s.service, capable, status) {
+		if l.Slot == 0 || l.Protected || !k.protectionReady(ctx, routes, s.environment, s.service, capable, members, status) {
 			continue
 		}
 		if err := k.DB.Update(ctx, func(tx *store.Tx) error {
@@ -1038,7 +1038,7 @@ func (k *Keeper) addressLeases(ctx context.Context, routes []Route, capable map[
 	return nil
 }
 
-func (k *Keeper) protectionReady(ctx context.Context, routes []Route, env, svc string, capable map[string]bool, status map[string]*agentv1.FleetStatusResult) bool {
+func (k *Keeper) protectionReady(ctx context.Context, routes []Route, env, svc string, capable map[string]bool, members map[string]Member, status map[string]*agentv1.FleetStatusResult) bool {
 	connected := k.connected()
 	for i := range routes {
 		r := &routes[i]
@@ -1048,7 +1048,7 @@ func (k *Keeper) protectionReady(ctx context.Context, routes []Route, env, svc s
 		if len(r.Replicas) == 0 {
 			return false
 		}
-		for _, server := range append(slices.Clone(r.Ingress), r.Replicas...) {
+		for _, server := range slices.Concat(r.Ingress, r.Replicas, r.Candidates) {
 			if !capable[server] || !slices.Contains(connected, server) {
 				return false
 			}
@@ -1068,6 +1068,10 @@ func (k *Keeper) protectionReady(ctx context.Context, routes []Route, env, svc s
 				return false
 			}
 			for _, replica := range r.Replicas {
+				// Off-mesh addresses are only dialed by their own ingress.
+				if replica != server && (!members[server].Block.IsValid() || !members[replica].Block.IsValid()) {
+					continue
+				}
 				replicaID := replica
 				if replicaID == server {
 					replicaID = ""
@@ -1106,29 +1110,49 @@ func (k *Keeper) withdrawn(replica Replica, told map[string]bool) bool {
 	return true
 }
 
-func (k *Keeper) targetClear(ctx context.Context, replica Replica) bool {
+func (k *Keeper) targetDrainStatus(ctx context.Context, replica Replica) *agentv1.FleetTargetStatus {
 	k.mu.Lock()
 	sent := k.sent[replica.Server]
 	k.mu.Unlock()
 	if !slices.ContainsFunc(sent.GetTargets(), func(t *agentv1.FleetTarget) bool {
 		return t.GetEnvironment() == replica.Environment && t.GetService() == replica.Service && t.GetDraining()
 	}) {
-		return false
+		return nil
 	}
 	b, ok := k.Agents.Balancer(replica.Server)
 	if !ok {
-		return false
+		return nil
 	}
 	status, err := b.FleetStatus(ctx)
 	if err != nil || sent.GetGeneration() != status.GetGeneration() {
-		return false
+		return nil
 	}
 	for _, t := range status.GetTargets() {
-		if t.GetEnvironment() == replica.Environment && t.GetService() == replica.Service {
-			return t.GetDraining() && t.GetOpenSockets() == 0
+		if t.GetEnvironment() == replica.Environment && t.GetService() == replica.Service && t.GetDraining() {
+			return t
 		}
 	}
-	return false
+	return nil
+}
+
+func (k *Keeper) drainIngressNames(addresses []string) []string {
+	if k.Mesh == nil || len(addresses) == 0 {
+		return nil
+	}
+	names := map[string]string{}
+	if k.Servers != nil {
+		for _, s := range k.Servers() {
+			names[s.GetId()] = s.GetName()
+		}
+	}
+	var ingresses []string
+	for server, member := range k.Mesh.Members() {
+		if member.Address.IsValid() && slices.Contains(addresses, member.Address.String()) {
+			ingresses = append(ingresses, cmp.Or(names[server], server))
+		}
+	}
+	slices.Sort(ingresses)
+	return ingresses
 }
 
 // ReadRoutes reads every fleet route, with the servers it runs on and those its
@@ -1247,6 +1271,7 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 		addresses = append(addresses, a.Address)
 	}
 	var pushed, withdrawn time.Time
+	var holding []string
 	told := map[string]bool{}
 	useFence := k.protectedReplica(replica)
 	var confirmedEmpty bool
@@ -1280,7 +1305,11 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 					pushed = time.Time{}
 					continue
 				}
-				empty := k.targetClear(ctx, replica)
+				sample := k.targetDrainStatus(ctx, replica)
+				if sample != nil {
+					holding = sample.GetPeerAddresses()
+				}
+				empty := sample != nil && sample.GetOpenSockets() == 0
 				if empty && confirmedEmpty {
 					return release
 				}
@@ -1293,7 +1322,8 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 		select {
 		case <-ctx.Done():
 			k.logger().Info("a replica still had requests on their way at the end of its drain; it stops now, and what's left ends with it",
-				slog.String("server", server), slog.String("service", ref.Name), slog.Duration("waited", bound))
+				slog.String("server", server), slog.String("service", ref.Name), slog.Duration("waited", bound),
+				slog.Any("ingresses", k.drainIngressNames(holding)), slog.Any("peer_addresses", holding))
 			return release
 		case <-time.After(drainPoll(useFence)):
 		}

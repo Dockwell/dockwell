@@ -12,7 +12,7 @@
 
 ### Direct addresses
 
-Each fleet service has a stable slot, shown when you plan the domain. A server's highest mesh /26 supplies the addresses for those slots. Current bridge leases take precedence. New mesh bridge allocations reserve the last /26. A server outside the mesh uses the final /26 in the existing local link range. New link allocations skip its eight /29s, and the agent checks Docker's existing networks before it uses the range. Off-mesh addresses are for local ingress only.
+Each fleet service has a stable slot, shown when you plan the domain. A server's highest mesh /26 supplies the addresses for those slots. Current bridge leases take precedence. New mesh bridge allocations reserve the last /26. A server outside the mesh uses the final /26 in the existing local link range. New link allocations skip its eight /29s, and the agent checks Docker's existing networks before it uses the range. Off-mesh addresses are for local ingress only. Placement candidates reserve the range before they start replicas. Caddy can select a local fleet address after the kernel reserves it. A peer's fleet path through the firewall is refused when its destination belongs to an existing Docker subnet.
 
 The service keeps its slot after its final fleet route is removed. An ingress that was away might still have the old configuration, so the slot cannot go to another service. The first slice supports 62 stable service slots. The leases and the upgrade state travel with the control plane's store and its backups.
 
@@ -30,13 +30,13 @@ The candidate list and visitor rules determine the file group. The agent stages 
 
 ### Drain
 
-The controller withdraws the replica's file on each connected ingress, waits for acknowledgement and gives Caddy a full health check period to observe the withdrawal. The receiving kernel then rejects new TCP connections to the fleet address and app port. The agent reads matching TCP sockets in the replica namespace on each poll. Two fresh empty readings, at least 100 ms apart, let the normal rollout stop the replica. The existing drain bound still applies when requests remain.
+The controller withdraws the replica's file on each connected ingress, waits for acknowledgement and gives Caddy a full health check period to observe the withdrawal. The receiving kernel then rejects new TCP connections to the fleet address and app port. The agent reads matching TCP sockets in the replica namespace on each poll. Two fresh empty readings, at least 100 ms apart, let the normal rollout stop the replica. At the drain bound the controller logs sockets' peer addresses and the known mesh ingress names.
 
 Caddy keeps client connections, including upgrades and uploads. Fleet upstream connections are per request. The spike confirmed that withdrawing a file lets a 3 s idle timeout expire, and that a Caddy with a stale serving file can keep sending POSTs over an established connection indefinitely despite that timeout. Per-request upstream connections let the kernel's new-connection fence take effect at a disconnected ingress. A refused dial can retry before the request body is sent.
 
 ### Upgrade
 
-The controller keeps existing address-only lists and DNS eligibility until the direct addresses have been verified. During a mixed upgrade, capable pairs can try the fleet address while the old path remains available. A route retains its working address-only candidates if either side lacks support or the direct probe fails. After the installed ingresses verify all the service's replica addresses, the control plane records the transition in Activity and durably withdraws address-only upstreams for that service. First contact with a capable agent reconciles the full target set, including an empty set.
+The controller keeps existing address-only lists and DNS eligibility until the direct addresses have been verified. During a mixed upgrade, capable pairs can try the fleet address while the old path remains available. A route retains its working address-only candidates if either side lacks support or the direct probe fails. Cutover requires capable agents throughout the placement pool and a selected fleet address at every ingress. Each ingress verifies all the replica addresses it can reach, with the off-mesh case using its local address. Then the control plane records the transition in Activity and durably withdraws address-only upstreams for that service. Traffic path names replica agents that need updating and reports stamp or probe problems. First contact with a capable agent reconciles the full target set, including an empty set.
 
 ## Alternatives
 
@@ -46,4 +46,4 @@ Caddy admin PATCH still replaces the HTTP app and can close idle client connecti
 
 ## Numbers
 
-Agent Hello uses 570 for `fleet_address`. `PutFleetCall.targets` is 4, `FleetRoute` uses 8 to 10, `FleetUpstream` uses 5 and 6, `FleetStatusResult.targets` is 4, `FleetUpstreamStatus` uses 10 to 12, and `MeshIngress.docker_address` is 4. New target and target status messages number from 1. `RouteFleet.address_slot` is 4. Migration 0070 stores address leases. No RPC or permission changes.
+Agent Hello uses 570 for `fleet_address`. `PutFleetCall.targets` is 4, `FleetRoute` uses 8 to 10, `FleetUpstream` uses 5 and 6, `FleetStatusResult.targets` is 4, `FleetUpstreamStatus` uses 10 to 12, and `MeshIngress.docker_address` is 4. New target and target status messages number from 1. `FleetTargetStatus.peer_addresses` is 8. `RouteFleet.address_slot` is 4 and `TrafficReplica.fleet_address_problem` is 9. Migration 0070 stores address leases. The existing RPCs carry these fields.

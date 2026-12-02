@@ -3,6 +3,7 @@
 package fleetaddr
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,10 +27,11 @@ import (
 
 // Status gives the target's current state. Open is read live from its namespace.
 type Status struct {
-	Target  Target
-	Stamped bool
-	Problem string
-	Open    int
+	Target        Target
+	Stamped       bool
+	Problem       string
+	Open          int
+	PeerAddresses []string
 }
 
 // Kernel reconciles fleet addresses and fences. Only the kernel and Caddy
@@ -39,14 +41,27 @@ type Kernel struct {
 	Tools  *hosttool.Runner
 	Dir    string
 
-	ready   sync.Once
-	support bool
-	mu      sync.Mutex
-	loaded  bool
-	owned   bool
-	stamps  map[string]Stamp
-	issues  map[string]string
-	fence   string
+	ready        sync.Once
+	support      bool
+	mu           sync.Mutex
+	loaded       bool
+	owned        bool
+	stamps       map[string]Stamp
+	issues       map[string]string
+	fence        string
+	ranges       map[netip.Prefix]bool
+	rangeProblem string
+}
+
+// Reserved reports whether this server successfully reserved the range before
+// offering a local address to the proxy.
+func (k *Kernel) Reserved(addr netip.Addr) bool {
+	if k == nil {
+		return false
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.ranges[netip.PrefixFrom(addr, 26).Masked()]
 }
 
 // Supported checks whether this host can manage a fleet endpoint.
@@ -108,11 +123,13 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 		return err
 	}
 	if err := k.installRangeRoutes(ctx, targets); err != nil {
+		k.rangeProblem = err.Error()
 		return err
 	}
+	k.rangeProblem = ""
 	changed := false
 	for addr, stamp := range k.stamps {
-		if !slices.ContainsFunc(targets, func(t Target) bool { return t.Address == addr }) {
+		if !slices.ContainsFunc(targets, func(t Target) bool { return t.Address == addr && len(t.Ports) > 0 }) {
 			if err := Remove(ctx, k.Client, addr, stamp); err != nil {
 				return err
 			}
@@ -122,6 +139,9 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 	}
 	k.issues = nil
 	for _, t := range targets {
+		if len(t.Ports) == 0 {
+			continue // This host is eligible for placement and reserves the range.
+		}
 		stamp, err := Install(ctx, k.Client, t, k.stamps[t.Address])
 		if err != nil {
 			if k.issues == nil {
@@ -191,13 +211,17 @@ func (k *Kernel) save(active bool) error {
 }
 
 func (k *Kernel) installRangeRoutes(ctx context.Context, targets []Target) error {
+	k.ranges = nil
 	ranges := map[string]*netlink.Route{}
+	reserved := map[netip.Prefix]bool{}
 	for _, target := range targets {
 		a, err := netip.ParseAddr(target.Address)
 		if err != nil || !a.Is4() {
 			return errors.New("the fleet address is invalid")
 		}
-		cidr := netip.PrefixFrom(a, 26).Masked().String()
+		block := netip.PrefixFrom(a, 26).Masked()
+		reserved[block] = true
+		cidr := block.String()
 		_, prefix, err := net.ParseCIDR(cidr)
 		if err != nil {
 			return err
@@ -243,6 +267,9 @@ func (k *Kernel) installRangeRoutes(ctx context.Context, targets []Target) error
 		if err := netlink.RouteReplace(r); err != nil {
 			return err
 		}
+	}
+	if len(reserved) > 0 {
+		k.ranges = reserved
 	}
 	return nil
 }
@@ -306,13 +333,14 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 	var out []Status
 	for _, target := range targets {
 		stamp, stamped := k.stamps[target.Address]
-		status := Status{Target: target, Stamped: stamped && k.issues[target.Address] == "", Problem: k.issues[target.Address]}
+		problem := cmp.Or(k.rangeProblem, k.issues[target.Address])
+		status := Status{Target: target, Stamped: stamped && problem == "", Problem: problem}
 		if target.Draining {
-			n, err := Open(ctx, k.Client, target, stamp)
+			open, err := openConnections(ctx, k.Client, target, stamp)
 			if err != nil {
 				return nil, err
 			}
-			status.Open = n
+			status.Open, status.PeerAddresses = open.count, open.peers
 		}
 		out = append(out, status)
 	}

@@ -8025,14 +8025,15 @@ func (x *PutFleetCall) GetTargets() []*FleetTarget {
 
 // FleetTarget is one reviewed replica address on this server.
 type FleetTarget struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	FleetAddress  string                 `protobuf:"bytes,1,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
-	Service       string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
-	Ports         []uint32               `protobuf:"varint,3,rep,packed,name=ports,proto3" json:"ports,omitempty"`
-	ContainerId   string                 `protobuf:"bytes,4,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
-	Draining      bool                   `protobuf:"varint,5,opt,name=draining,proto3" json:"draining,omitempty"`
-	Environment   string                 `protobuf:"bytes,6,opt,name=environment,proto3" json:"environment,omitempty"`
-	DockerAddress string                 `protobuf:"bytes,7,opt,name=docker_address,json=dockerAddress,proto3" json:"docker_address,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	FleetAddress string                 `protobuf:"bytes,1,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
+	Service      string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	// Empty for a placement candidate that only reserves the address range.
+	Ports         []uint32 `protobuf:"varint,3,rep,packed,name=ports,proto3" json:"ports,omitempty"`
+	ContainerId   string   `protobuf:"bytes,4,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	Draining      bool     `protobuf:"varint,5,opt,name=draining,proto3" json:"draining,omitempty"`
+	Environment   string   `protobuf:"bytes,6,opt,name=environment,proto3" json:"environment,omitempty"`
+	DockerAddress string   `protobuf:"bytes,7,opt,name=docker_address,json=dockerAddress,proto3" json:"docker_address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8487,14 +8488,16 @@ func (x *FleetStatusResult) GetTargets() []*FleetTargetStatus {
 
 // FleetTargetStatus is read from the receiving server for each drain poll.
 type FleetTargetStatus struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	FleetAddress  string                 `protobuf:"bytes,1,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
-	Stamped       bool                   `protobuf:"varint,2,opt,name=stamped,proto3" json:"stamped,omitempty"`
-	Problem       string                 `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
-	OpenSockets   uint32                 `protobuf:"varint,4,opt,name=open_sockets,json=openSockets,proto3" json:"open_sockets,omitempty"`
-	Draining      bool                   `protobuf:"varint,5,opt,name=draining,proto3" json:"draining,omitempty"`
-	Environment   string                 `protobuf:"bytes,6,opt,name=environment,proto3" json:"environment,omitempty"`
-	Service       string                 `protobuf:"bytes,7,opt,name=service,proto3" json:"service,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	FleetAddress string                 `protobuf:"bytes,1,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
+	Stamped      bool                   `protobuf:"varint,2,opt,name=stamped,proto3" json:"stamped,omitempty"`
+	Problem      string                 `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
+	OpenSockets  uint32                 `protobuf:"varint,4,opt,name=open_sockets,json=openSockets,proto3" json:"open_sockets,omitempty"`
+	Draining     bool                   `protobuf:"varint,5,opt,name=draining,proto3" json:"draining,omitempty"`
+	Environment  string                 `protobuf:"bytes,6,opt,name=environment,proto3" json:"environment,omitempty"`
+	Service      string                 `protobuf:"bytes,7,opt,name=service,proto3" json:"service,omitempty"`
+	// Remote addresses of the sockets still open during a drain.
+	PeerAddresses []string `protobuf:"bytes,8,rep,name=peer_addresses,json=peerAddresses,proto3" json:"peer_addresses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8576,6 +8579,13 @@ func (x *FleetTargetStatus) GetService() string {
 		return x.Service
 	}
 	return ""
+}
+
+func (x *FleetTargetStatus) GetPeerAddresses() []string {
+	if x != nil {
+		return x.PeerAddresses
+	}
+	return nil
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.
@@ -27502,7 +27512,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"generation\x12D\n" +
 	"\tupstreams\x18\x02 \x03(\v2&.dockwell.agent.v1.FleetUpstreamStatusR\tupstreams\x12%\n" +
 	"\x0eremotes_closed\x18\x03 \x01(\bR\rremotesClosed\x12>\n" +
-	"\atargets\x18\x04 \x03(\v2$.dockwell.agent.v1.FleetTargetStatusR\atargets\"\xe7\x01\n" +
+	"\atargets\x18\x04 \x03(\v2$.dockwell.agent.v1.FleetTargetStatusR\atargets\"\x8e\x02\n" +
 	"\x11FleetTargetStatus\x12#\n" +
 	"\rfleet_address\x18\x01 \x01(\tR\ffleetAddress\x12\x18\n" +
 	"\astamped\x18\x02 \x01(\bR\astamped\x12\x18\n" +
@@ -27510,7 +27520,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fopen_sockets\x18\x04 \x01(\rR\vopenSockets\x12\x1a\n" +
 	"\bdraining\x18\x05 \x01(\bR\bdraining\x12 \n" +
 	"\venvironment\x18\x06 \x01(\tR\venvironment\x12\x18\n" +
-	"\aservice\x18\a \x01(\tR\aservice\"\x9b\x03\n" +
+	"\aservice\x18\a \x01(\tR\aservice\x12%\n" +
+	"\x0epeer_addresses\x18\b \x03(\tR\rpeerAddresses\"\x9b\x03\n" +
 	"\x13FleetUpstreamStatus\x12 \n" +
 	"\venvironment\x18\x01 \x01(\tR\venvironment\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +

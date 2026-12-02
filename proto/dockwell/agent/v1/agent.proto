@@ -1486,6 +1486,7 @@ message PutFleetCall {
 message FleetTarget {
   string fleet_address = 1;
   string service = 2;
+  // Empty for a placement candidate that only reserves the address range.
   repeated uint32 ports = 3;
   string container_id = 4;
   bool draining = 5;
@@ -1558,6 +1559,8 @@ message FleetTargetStatus {
   bool draining = 5;
   string environment = 6;
   string service = 7;
+  // Remote addresses of the sockets still open during a drain.
+  repeated string peer_addresses = 8;
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.

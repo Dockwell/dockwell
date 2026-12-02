@@ -567,6 +567,7 @@ func (a *directDrainAgent) FleetStatus(context.Context) (*agentv1.FleetStatusRes
 		res.Targets = append(res.Targets, &agentv1.FleetTargetStatus{
 			FleetAddress: t.Address, Environment: t.Environment, Service: t.Service,
 			Stamped: s.Stamped, Draining: t.Draining, OpenSockets: uint32(max(0, min(s.Open, math.MaxInt32))), Problem: s.Problem,
+			PeerAddresses: s.PeerAddresses,
 		})
 	}
 	return res, nil

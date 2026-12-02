@@ -251,7 +251,7 @@ func (m *Manager) probeNew(ctx context.Context, f Fleet) {
 	}
 	for i := range f.Routes {
 		r := &f.Routes[i]
-		if !r.LocalDraining {
+		if !r.LocalDraining && m.localFleetReserved(r.LocalAddress) {
 			add(r.LocalAddress)
 		}
 		for _, u := range r.Upstreams {
@@ -398,13 +398,13 @@ func (m *Manager) localDials(ctx context.Context, r FleetRoute, have []string) (
 	if r.LocalDraining || r.Service == "" {
 		return nil, nil
 	}
-	if r.LocalAddress != "" {
+	if m.localFleetReserved(r.LocalAddress) {
 		if healthy, _ := m.health(r.LocalAddress); healthy {
 			return []string{r.LocalAddress}, nil
 		}
-		if r.AddressOnlyRetired {
-			return nil, nil
-		}
+	}
+	if r.AddressOnlyRetired {
+		return nil, nil
 	}
 	s := Service{Project: docker.Project(r.Environment), Name: r.Service}
 	running, err := m.runsHere(ctx, s)
@@ -532,11 +532,11 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		m.fleet.own[r.ID], m.fleet.listed[r.ID] = slices.Clone(local), slices.Clone(remote)
 		noPassive := m.fleet.passiveOff[r.ID]
 		m.fleet.mu.Unlock()
-		candidates := slices.Clone(fr.Candidates)
+		candidates := m.fleetCandidates(fr)
 		if len(candidates) > 0 {
 			if !fr.AddressOnlyRetired {
 				for _, u := range r.FleetCandidates {
-					if m.knownLocal(u) {
+					if u != fr.LocalAddress && m.knownLocal(u) {
 						candidates = append(candidates, u)
 					}
 				}
@@ -933,7 +933,7 @@ func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string) 
 	}
 	for i := range f.Routes {
 		r := &f.Routes[i]
-		if !r.LocalDraining && r.LocalAddress != "" {
+		if !r.LocalDraining && m.localFleetReserved(r.LocalAddress) {
 			add(&live, r.LocalAddress)
 		}
 		for _, u := range r.Upstreams {
@@ -1109,14 +1109,33 @@ func (m *Manager) fleetRouteFor(id, service string, port uint32, local []string,
 	if !ok || fr.Service != "" && (fr.Service != service || fr.Port != port) {
 		return &Balance{Sticky: sticky}, local, nil, nil
 	}
-	if fr.LocalAddress != "" {
-		if healthy, _ := m.health(fr.LocalAddress); healthy && !fr.LocalDraining {
-			local = []string{fr.LocalAddress}
-		} else if fr.AddressOnlyRetired || fr.LocalDraining {
-			local = nil
-		}
+	if healthy, _ := m.health(fr.LocalAddress); healthy && !fr.LocalDraining && m.localFleetReserved(fr.LocalAddress) {
+		local = []string{fr.LocalAddress}
+	} else if fr.AddressOnlyRetired || fr.LocalDraining {
+		local = nil
 	}
-	return &Balance{Sticky: sticky}, local, m.remote(fr, region, local), fr.Candidates
+	remote := m.remote(fr, region, local)
+	candidates := m.fleetCandidates(fr)
+	if len(candidates) > 0 {
+		candidates = slices.Concat(candidates, local, remote)
+	}
+	return &Balance{Sticky: sticky}, local, remote, candidates
+}
+
+func (m *Manager) localFleetReserved(dial string) bool {
+	ap, err := netip.ParseAddrPort(dial)
+	return err == nil && m.FleetKernel.Reserved(ap.Addr())
+}
+
+func (m *Manager) fleetCandidates(route FleetRoute) []string {
+	candidates := slices.Clone(route.Candidates)
+	if route.LocalAddress != "" && !m.localFleetReserved(route.LocalAddress) {
+		candidates = slices.DeleteFunc(candidates, func(dial string) bool { return dial == route.LocalAddress })
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	return candidates
 }
 
 func fleetOwner(service string, port uint32) string {

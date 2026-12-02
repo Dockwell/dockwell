@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -633,6 +634,9 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				case first := <-samples:
 					if !first.Target.Draining || first.Open < 2 {
 						t.Fatalf("the fenced namespace reported %d streams; wanted the upload and WebSocket", first.Open)
+					}
+					if !slices.Contains(first.PeerAddresses, aIP.Addr().String()) {
+						t.Fatalf("the fenced namespace did not identify the ingress holding those streams: %v", first.PeerAddresses)
 					}
 				case <-time.After(8 * time.Second):
 					t.Fatal("the keeper did not fence the replica while the ingress agent was stopped")

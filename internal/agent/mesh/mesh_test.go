@@ -415,6 +415,22 @@ func TestMeshBuildRulesTrackTheTransferAndItsPeer(t *testing.T) {
 	}
 }
 
+func TestFleetIngressRefusesAnAddressInAnExistingBridge(t *testing.T) {
+	desired := &agentv1.MeshDesired{
+		Address: "10.111.255.1/32", ContainerBlock: "10.112.0.0/20",
+		Peers:   []*agentv1.MeshPeer{{Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20"}},
+		Ingress: []*agentv1.MeshIngress{{From: "10.111.255.2", To: "10.112.15.193", Port: 8080, DockerAddress: "10.112.0.5"}},
+	}
+	local := []network{{bridge: "replica", subnet: netip.MustParsePrefix("10.112.0.0/26")}}
+	if paths := ingressPaths(desired, local).in; len(paths) != 1 || paths[0].bridge != "replica" {
+		t.Fatalf("the fleet address did not use its replica's bridge: %v", paths)
+	}
+	local = append(local, network{bridge: "existing", subnet: netip.MustParsePrefix("10.112.15.192/26")})
+	if paths := ingressPaths(desired, local).in; len(paths) != 0 {
+		t.Fatalf("the fleet address was opened inside an existing Docker subnet: %v", paths)
+	}
+}
+
 func TestVolumeFirewallScopesBothEndsOfTheTransfer(t *testing.T) {
 	path := volumePath{server: "peer", local: netip.MustParseAddr("10.111.255.1"), peer: netip.MustParseAddr("10.111.255.2")}
 	agent := cgroupRef{path: "system.slice/dockwell.service", level: 2, inode: 9}

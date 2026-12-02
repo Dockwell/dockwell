@@ -6,6 +6,7 @@ package fleetaddr
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -272,51 +273,61 @@ func ignoreGone(err error) error {
 	return err
 }
 
-// Open counts live TCP streams on the stamped IP and app ports in the replica's
-// namespace. An absent container has no open sockets.
-func Open(ctx context.Context, client *docker.Client, target Target, stamp Stamp) (int, error) {
+type connections struct {
+	count int
+	peers []string
+}
+
+// openConnections reads live TCP streams on the stamped IP and app ports in
+// the replica's namespace. An absent container has no open sockets.
+func openConnections(ctx context.Context, client *docker.Client, target Target, stamp Stamp) (connections, error) {
 	if stamp.Container == "" {
-		return 0, nil
+		return connections{}, nil
 	}
 	c, err := client.InspectContainer(ctx, stamp.Container)
 	if docker.IsNotFound(err) || err == nil && !c.State.Running {
-		return 0, nil
+		return connections{}, nil
 	}
 	if err != nil {
-		return 0, err
+		return connections{}, err
 	}
 	ns, err := namespace(ctx, client, c)
 	if err != nil {
-		return 0, err
+		return connections{}, err
 	}
 	defer ns.Close()
 	addr, err := netip.ParseAddr(target.Address)
 	if err != nil || !addr.Is4() {
-		return 0, errors.New("the stamped fleet address is invalid")
+		return connections{}, errors.New("the stamped fleet address is invalid")
 	}
-	return netif.InNetwork(int(ns.Fd()), func() (int, error) {
+	return netif.InNetwork(int(ns.Fd()), func() (connections, error) {
 		const (
 			timeWait = 6
 			closed   = 7
 			listen   = 10
 		)
-		n := 0
+		var open connections
+		peers := map[string]bool{}
 		for _, family := range []uint8{unix.AF_INET, unix.AF_INET6} {
 			sockets, err := netlink.SocketDiagTCP(family)
 			if family == unix.AF_INET6 && errors.Is(err, unix.EAFNOSUPPORT) {
 				continue
 			}
 			if err != nil {
-				return 0, err
+				return connections{}, err
 			}
 			for _, socket := range sockets {
 				a, _ := netip.AddrFromSlice(socket.ID.Source)
 				if a.Unmap() == addr && slices.Contains(target.Ports, uint32(socket.ID.SourcePort)) &&
 					socket.State != timeWait && socket.State != closed && socket.State != listen {
-					n++
+					open.count++
+					if peer, ok := netip.AddrFromSlice(socket.ID.Destination); ok {
+						peers[peer.Unmap().String()] = true
+					}
 				}
 			}
 		}
-		return n, nil
+		open.peers = slices.Sorted(maps.Keys(peers))
+		return open, nil
 	})
 }
