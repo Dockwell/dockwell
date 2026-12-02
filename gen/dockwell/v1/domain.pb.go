@@ -4634,9 +4634,11 @@ type TrafficReplica struct {
 	Share float64 `protobuf:"fixed64,7,opt,name=share,proto3" json:"share,omitempty"`
 	// Other servers reach it over the private network. False for one only its own
 	// server reaches, as with the private network off.
-	Reachable     bool `protobuf:"varint,8,opt,name=reachable,proto3" json:"reachable,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Reachable bool `protobuf:"varint,8,opt,name=reachable,proto3" json:"reachable,omitempty"`
+	// What to check when this replica cannot use its fleet address.
+	FleetAddressProblem string `protobuf:"bytes,9,opt,name=fleet_address_problem,json=fleetAddressProblem,proto3" json:"fleet_address_problem,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *TrafficReplica) Reset() {
@@ -4723,6 +4725,13 @@ func (x *TrafficReplica) GetReachable() bool {
 		return x.Reachable
 	}
 	return false
+}
+
+func (x *TrafficReplica) GetFleetAddressProblem() string {
+	if x != nil {
+		return x.FleetAddressProblem
+	}
+	return ""
 }
 
 // RenewCertificateResponse says what happened to the renewal request.
@@ -5507,7 +5516,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"service_id\x18\x03 \x01(\tR\tserviceId\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\x12\x18\n" +
 	"\aproject\x18\x05 \x01(\tR\aproject\x12\x16\n" +
-	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\x82\x02\n" +
+	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\xb6\x02\n" +
 	"\x0eTrafficReplica\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1f\n" +
@@ -5517,7 +5526,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x06health\x18\x05 \x01(\x0e2\x18.dockwell.v1.HealthStateR\x06health\x12\x1a\n" +
 	"\bdraining\x18\x06 \x01(\bR\bdraining\x12\x14\n" +
 	"\x05share\x18\a \x01(\x01R\x05share\x12\x1c\n" +
-	"\treachable\x18\b \x01(\bR\treachable\"\x82\x01\n" +
+	"\treachable\x18\b \x01(\bR\treachable\x122\n" +
+	"\x15fleet_address_problem\x18\t \x01(\tR\x13fleetAddressProblem\"\x82\x01\n" +
 	"\x18RenewCertificateResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12L\n" +
 	"\x14previous_expire_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x12previousExpireTime\"\x9f\x01\n" +

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -24,6 +25,8 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/labels"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -111,6 +114,7 @@ type Keeper struct {
 	routes   []Route
 	sent     map[string]*agentv1.PutFleetCall
 	draining map[Replica]int
+	fencing  map[Replica]bool
 	gone     map[string]time.Time // container ID → when it left
 	// read says the keeper has read the fleet since it started.
 	read bool
@@ -148,6 +152,7 @@ func (k *Keeper) init() {
 	k.once.Do(func() {
 		k.wake = make(chan struct{}, 1)
 		k.sent, k.draining, k.gone = map[string]*agentv1.PutFleetCall{}, map[Replica]int{}, map[string]time.Time{}
+		k.fencing = map[Replica]bool{}
 		k.lingering = k.loadLingering()
 		k.held, k.startedAt, k.heard = k.loadPlan(), k.now(), map[string]time.Time{}
 		k.holding = len(k.held.Calls)+len(k.held.Paths) > 0
@@ -318,7 +323,7 @@ func (k *Keeper) linger(plan Plan, excluded map[string]bool) (save []byte) {
 	for server, list := range k.plan.Paths {
 		for _, p := range list {
 			key := pathKey(p)
-			if has[key] || held[key] {
+			if has[key] || held[key] || p.GetDockerAddress() != "" {
 				continue
 			}
 			l, ok := k.lingering[key]
@@ -332,7 +337,7 @@ func (k *Keeper) linger(plan Plan, excluded map[string]bool) (save []byte) {
 		}
 	}
 	for key, l := range k.lingering {
-		if has[key] || held[key] || slices.ContainsFunc(l.servers, func(s string) bool { return excluded[s] }) || now.After(l.until) {
+		if has[key] || held[key] || l.path.GetDockerAddress() != "" || slices.ContainsFunc(l.servers, func(s string) bool { return excluded[s] }) || now.After(l.until) {
 			delete(k.lingering, key)
 			continue
 		}
@@ -440,13 +445,18 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 		for _, c := range p.Calls {
 			for _, r := range c.GetRoutes() {
 				for _, u := range r.GetUpstreams() {
-					replicaAt[hostOf(u.GetAddress())] = u.GetServerId()
+					if a := u.GetAddress(); a != "" {
+						replicaAt[hostOf(a)] = u.GetServerId()
+					}
+					if a := u.GetFleetAddress(); a != "" {
+						replicaAt[hostOf(a)] = u.GetServerId()
+					}
 				}
 			}
 		}
 	}
 	keep := func(u *agentv1.FleetUpstream) bool { return !settled[u.GetServerId()] }
-	out := Plan{Calls: map[string]*agentv1.PutFleetCall{}, Paths: map[string][]*agentv1.MeshIngress{}}
+	out := Plan{Calls: map[string]*agentv1.PutFleetCall{}, Paths: map[string][]*agentv1.MeshIngress{}, Members: now.Members}
 	for s, c := range now.Calls {
 		out.Calls[s] = proto.CloneOf(c)
 	}
@@ -455,6 +465,11 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 		if call == nil {
 			call = &agentv1.PutFleetCall{Region: old.GetRegion()}
 			out.Calls[s] = call
+		}
+		if !settled[s] {
+			for _, t := range old.GetTargets() {
+				addTarget(call, proto.CloneOf(t))
+			}
 		}
 		for _, oldRoute := range old.GetRoutes() {
 			i := slices.IndexFunc(call.GetRoutes(), func(r *agentv1.FleetRoute) bool {
@@ -468,11 +483,13 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 			}
 			r := call.GetRoutes()[i]
 			for _, u := range oldRoute.GetUpstreams() {
-				if keep(u) && !slices.ContainsFunc(r.GetUpstreams(), func(v *agentv1.FleetUpstream) bool { return v.GetAddress() == u.GetAddress() }) {
+				if keep(u) && !slices.ContainsFunc(r.GetUpstreams(), func(v *agentv1.FleetUpstream) bool {
+					return sameUpstream(v, u)
+				}) {
 					r.Upstreams = append(r.Upstreams, proto.CloneOf(u))
 				}
 			}
-			slices.SortFunc(r.Upstreams, func(a, b *agentv1.FleetUpstream) int { return strings.Compare(a.GetAddress(), b.GetAddress()) })
+			slices.SortFunc(r.Upstreams, func(a, b *agentv1.FleetUpstream) int { return strings.Compare(upstreamDial(a), upstreamDial(b)) })
 		}
 		slices.SortFunc(call.Routes, func(a, b *agentv1.FleetRoute) int {
 			return cmp.Or(strings.Compare(a.GetEnvironment(), b.GetEnvironment()), strings.Compare(a.GetName(), b.GetName()))
@@ -495,16 +512,32 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 	return out
 }
 
+func sameUpstream(a, b *agentv1.FleetUpstream) bool {
+	if a.GetServerId() != b.GetServerId() {
+		return false
+	}
+	if a.GetFleetAddress() != "" && b.GetFleetAddress() != "" {
+		return a.GetFleetAddress() == b.GetFleetAddress()
+	}
+	return a.GetAddress() != "" && a.GetAddress() == b.GetAddress()
+}
+
+func upstreamDial(u *agentv1.FleetUpstream) string {
+	return cmp.Or(u.GetFleetAddress(), u.GetAddress())
+}
+
 // planFile is what PlanFile holds: each server's list, as protojson, and paths.
 type planFile struct {
-	Calls map[string]json.RawMessage `json:"calls"`
-	Paths map[string][]pathEntry     `json:"paths"`
+	Members map[string]Member          `json:"members,omitempty"`
+	Calls   map[string]json.RawMessage `json:"calls"`
+	Paths   map[string][]pathEntry     `json:"paths"`
 }
 
 type pathEntry struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	Port uint32 `json:"port"`
+	From          string `json:"from"`
+	To            string `json:"to"`
+	Port          uint32 `json:"port"`
+	DockerAddress string `json:"docker_address,omitempty"`
 }
 
 // loadPlan reads the plan the control plane last ran with.
@@ -525,6 +558,7 @@ func (k *Keeper) loadPlan() Plan {
 		k.logger().Warn("can't read the fleet ingress plan from before the control plane started; servers not heard from yet may lose replicas for a moment", slog.String("error", err.Error()))
 		return out
 	}
+	out.Members = f.Members
 	for s, c := range f.Calls {
 		call := &agentv1.PutFleetCall{}
 		if protojson.Unmarshal(c, call) == nil {
@@ -533,7 +567,7 @@ func (k *Keeper) loadPlan() Plan {
 	}
 	for s, list := range f.Paths {
 		for _, e := range list {
-			out.Paths[s] = append(out.Paths[s], &agentv1.MeshIngress{From: e.From, To: e.To, Port: e.Port})
+			out.Paths[s] = append(out.Paths[s], &agentv1.MeshIngress{From: e.From, To: e.To, Port: e.Port, DockerAddress: e.DockerAddress})
 		}
 	}
 	return out
@@ -545,12 +579,12 @@ func (k *Keeper) savePlan(plan Plan) {
 		return
 	}
 	k.mu.Lock()
-	same := samePaths(k.saved.Paths, plan.Paths) && maps.EqualFunc(k.saved.Calls, plan.Calls, sameCall)
+	same := maps.Equal(k.saved.Members, plan.Members) && samePaths(k.saved.Paths, plan.Paths) && maps.EqualFunc(k.saved.Calls, plan.Calls, sameCall)
 	k.mu.Unlock()
 	if same {
 		return
 	}
-	f := planFile{Calls: map[string]json.RawMessage{}, Paths: map[string][]pathEntry{}}
+	f := planFile{Members: plan.Members, Calls: map[string]json.RawMessage{}, Paths: map[string][]pathEntry{}}
 	var err error
 	for s, c := range plan.Calls {
 		if f.Calls[s], err = protojson.Marshal(c); err != nil {
@@ -559,7 +593,7 @@ func (k *Keeper) savePlan(plan Plan) {
 	}
 	for s, list := range plan.Paths {
 		for _, p := range list {
-			f.Paths[s] = append(f.Paths[s], pathEntry{From: p.GetFrom(), To: p.GetTo(), Port: p.GetPort()})
+			f.Paths[s] = append(f.Paths[s], pathEntry{From: p.GetFrom(), To: p.GetTo(), Port: p.GetPort(), DockerAddress: p.GetDockerAddress()})
 		}
 	}
 	var raw []byte
@@ -615,11 +649,12 @@ type lingerFile struct {
 }
 
 type lingerEntry struct {
-	From    string    `json:"from"`
-	To      string    `json:"to"`
-	Port    uint32    `json:"port"`
-	Servers []string  `json:"servers"`
-	Until   time.Time `json:"until"`
+	From          string    `json:"from"`
+	To            string    `json:"to"`
+	Port          uint32    `json:"port"`
+	DockerAddress string    `json:"docker_address,omitempty"`
+	Servers       []string  `json:"servers"`
+	Until         time.Time `json:"until"`
 }
 
 // loadLingering reads the paths that lingered when the control plane last ran,
@@ -646,7 +681,7 @@ func (k *Keeper) loadLingering() map[string]lingered {
 		if !e.Until.After(now) || len(e.Servers) == 0 {
 			continue
 		}
-		p := &agentv1.MeshIngress{From: e.From, To: e.To, Port: e.Port}
+		p := &agentv1.MeshIngress{From: e.From, To: e.To, Port: e.Port, DockerAddress: e.DockerAddress}
 		out[pathKey(p)] = lingered{path: p, servers: slices.Clone(e.Servers), until: e.Until}
 	}
 	return out
@@ -662,7 +697,7 @@ func (k *Keeper) lingeringFile() []byte {
 	}
 	var f lingerFile
 	for _, l := range k.lingering {
-		f.Paths = append(f.Paths, lingerEntry{From: l.path.GetFrom(), To: l.path.GetTo(), Port: l.path.GetPort(), Servers: l.servers, Until: l.until})
+		f.Paths = append(f.Paths, lingerEntry{From: l.path.GetFrom(), To: l.path.GetTo(), Port: l.path.GetPort(), DockerAddress: l.path.GetDockerAddress(), Servers: l.servers, Until: l.until})
 	}
 	slices.SortFunc(f.Paths, func(a, b lingerEntry) int {
 		return strings.Compare(a.From+">"+a.To+":"+strconv.Itoa(int(a.Port)), b.From+">"+b.To+":"+strconv.Itoa(int(b.Port)))
@@ -710,6 +745,12 @@ func (k *Keeper) Refresh(ctx context.Context) error {
 	}
 	plan := Compute(in)
 	plan = k.holdAtStart(plan)
+	for i := range in.Routes {
+		route := &in.Routes[i]
+		if route.Protected {
+			removeAddressOnly(plan, route)
+		}
+	}
 	var excluded map[string]bool
 	if k.Excluded != nil {
 		excluded = k.Excluded()
@@ -759,7 +800,7 @@ func (k *Keeper) push(ctx context.Context, plan Plan) {
 		was, had := k.sent[server]
 		k.mu.Unlock()
 		if call == nil {
-			if !had || len(was.GetRoutes()) == 0 {
+			if !had && !hasFleetAddress(b) || had && len(was.GetRoutes())+len(was.GetTargets()) == 0 {
 				continue
 			}
 			call = &agentv1.PutFleetCall{}
@@ -799,10 +840,15 @@ func sameCall(a, b *agentv1.PutFleetCall) bool {
 
 // inputs reads what the plan is made from.
 func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
-	in := Inputs{Servers: map[string]Server{}, Mesh: map[string]Member{}, Draining: map[Replica]bool{}, Gone: map[string]bool{}}
+	in := Inputs{
+		Servers: map[string]Server{}, Mesh: map[string]Member{}, Draining: map[Replica]bool{},
+		Gone: map[string]bool{}, Capable: k.capable(),
+	}
 	var all []string
+	var inventory []*dockwellv1.Server
 	if k.Servers != nil {
-		for _, s := range k.Servers() {
+		inventory = k.Servers()
+		for _, s := range inventory {
 			in.Servers[s.GetId()] = Server{ID: s.GetId(), Name: s.GetName(), Region: s.GetLabels()[RegionLabel]}
 			all = append(all, s.GetId())
 		}
@@ -829,11 +875,14 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 	}
 	k.mu.Lock()
 	given := map[string]map[string]bool{}
-	for server, call := range k.sent {
+	previous := k.plan
+	for server, call := range previous.Calls {
 		given[server] = map[string]bool{}
 		for _, r := range call.GetRoutes() {
 			for _, u := range r.GetUpstreams() {
-				given[server][r.GetEnvironment()+"/"+r.GetName()+"/"+u.GetAddress()] = true
+				base := r.GetEnvironment() + "/" + r.GetName() + "/"
+				given[server][base+u.GetAddress()] = true
+				given[server][base+u.GetFleetAddress()] = true
 			}
 		}
 	}
@@ -851,6 +900,7 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 	}
 	now := k.now()
 	k.mu.Lock()
+	in.Fencing = maps.Clone(k.fencing)
 	for r, n := range k.draining {
 		if n > 0 {
 			in.Draining[r] = true
@@ -874,6 +924,16 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 	// serves still, as a replica a change moves serves until it's drained.
 	for i := range routes {
 		r := &routes[i]
+		if r.Scheduled {
+			if selector, err := labels.ParseSelector(r.Selector); err == nil {
+				for _, s := range inventory {
+					if selector.Matches(s.GetLabels()) {
+						r.Candidates = append(r.Candidates, s.GetId())
+					}
+				}
+			}
+		}
+		r.Declared = append([]string{}, r.Replicas...)
 		for _, s := range all {
 			if !slices.Contains(r.Replicas, s) && len(in.Addresses(Replica{Server: s, Environment: r.Environment, Service: r.Service})) > 0 {
 				r.Replicas = append(r.Replicas, s)
@@ -881,8 +941,326 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 		}
 		slices.Sort(r.Replicas)
 	}
+	if len(in.Capable) > 0 && len(routes) > 0 && k.DB != nil {
+		if err := k.addressLeases(ctx, routes, in.Capable, in.Mesh); err != nil {
+			return in, err
+		}
+	}
+	k.keepUnreportedDirect(&in, previous, routes)
+	if k.DB != nil {
+		in.Legacy = k.legacyHandoff(ctx, previous)
+	}
 	in.Routes = routes
 	return in, nil
+}
+
+// Keep the last direct attachment through missing reports. An explicit
+// unplacement, a fresh unhealthy report, and ingress probes can withdraw it.
+func (k *Keeper) keepUnreportedDirect(in *Inputs, previous Plan, routes []Route) {
+	reported, checksReports := k.Health.(reporter)
+	connected := k.connected()
+	if !checksReports {
+		return
+	}
+	stillPlaced := map[Replica]bool{}
+	for i := range routes {
+		r := &routes[i]
+		for _, server := range r.Declared {
+			stillPlaced[Replica{Server: server, Environment: r.Environment, Service: r.Service}] = true
+		}
+	}
+	last := map[Replica][]Address{}
+	for server, call := range previous.Calls {
+		if slices.Contains(connected, server) && reported.Reported(server) {
+			continue
+		}
+		for _, t := range call.GetTargets() {
+			replica := Replica{Server: server, Environment: t.GetEnvironment(), Service: t.GetService()}
+			if stillPlaced[replica] && len(t.GetPorts()) > 0 && t.GetDockerAddress() != "" && !in.Gone[t.GetContainerId()] {
+				last[replica] = []Address{{Address: t.GetDockerAddress(), Container: t.GetContainerId()}}
+				member := in.Mesh[server]
+				if !member.Address.IsValid() {
+					member = previous.Members[server]
+				}
+				if member.Address.IsValid() && member.Block.IsValid() {
+					member.Running = true
+					in.Mesh[server] = member
+				}
+			}
+		}
+	}
+	addresses := in.Addresses
+	in.Addresses = func(replica Replica) []Address {
+		if observed := addresses(replica); len(observed) > 0 {
+			return observed
+		}
+		return last[replica]
+	}
+}
+
+func (k *Keeper) legacyHandoff(ctx context.Context, previous Plan) func(string, *Route, string, string, string) bool {
+	status := map[string]*agentv1.FleetStatusResult{}
+	connected := k.connected()
+	return func(ingress string, route *Route, replica, address, container string) bool {
+		call := previous.Calls[ingress]
+		i := slices.IndexFunc(call.GetRoutes(), func(r *agentv1.FleetRoute) bool {
+			return r.GetEnvironment() == route.Environment && r.GetName() == route.Name && r.GetService() == route.Service && r.GetPort() == route.Port
+		})
+		if i < 0 {
+			return false
+		}
+		old := call.GetRoutes()[i]
+		if old.GetAddressOnlyRetired() || !slices.ContainsFunc(old.GetUpstreams(), func(u *agentv1.FleetUpstream) bool {
+			return u.GetServerId() == replica && u.GetAddress() == address && (u.GetContainerId() == "" || u.GetContainerId() == container)
+		}) {
+			return false
+		}
+		st, checked := status[ingress]
+		if !checked {
+			if slices.Contains(connected, ingress) {
+				if agent, ok := k.Agents.Balancer(ingress); ok && hasFleetAddress(agent) {
+					st, _ = agent.FleetStatus(ctx)
+				}
+			}
+			status[ingress] = st
+		}
+		return !slices.ContainsFunc(st.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
+			return u.GetEnvironment() == route.Environment && u.GetName() == route.Name && u.GetServerId() == replica && u.GetFleetAddressSelected()
+		})
+	}
+}
+
+func hasFleetAddress(b Balancer) bool {
+	a, ok := b.(interface{ FleetAddress() bool })
+	return ok && a.FleetAddress()
+}
+
+func (k *Keeper) capable() map[string]bool {
+	var out map[string]bool
+	k.mu.Lock()
+	for server, call := range k.plan.Calls {
+		if len(call.GetTargets()) != 0 || slices.ContainsFunc(call.GetRoutes(), func(r *agentv1.FleetRoute) bool { return len(r.GetCandidates()) > 0 }) {
+			if out == nil {
+				out = make(map[string]bool)
+			}
+			out[server] = true
+		}
+	}
+	k.mu.Unlock()
+	for _, server := range k.connected() {
+		b, ok := k.Agents.Balancer(server)
+		if ok && hasFleetAddress(b) {
+			if out == nil {
+				out = make(map[string]bool)
+			}
+			out[server] = true
+		} else {
+			delete(out, server)
+		}
+	}
+	return out
+}
+
+func removeAddressOnly(plan Plan, route *Route) {
+	for _, call := range plan.Calls {
+		for _, r := range call.GetRoutes() {
+			if r.GetEnvironment() != route.Environment || r.GetName() != route.Name {
+				continue
+			}
+			r.AddressOnlyRetired = true
+			for _, u := range r.GetUpstreams() {
+				u.Address = ""
+			}
+			r.Upstreams = slices.DeleteFunc(r.Upstreams, func(u *agentv1.FleetUpstream) bool { return u.GetFleetAddress() == "" })
+		}
+	}
+}
+
+func (k *Keeper) addressLeases(ctx context.Context, routes []Route, capable map[string]bool, members map[string]Member) error {
+	type scope struct{ environment, service string }
+	leases := make(map[scope]store.FleetAddressLease)
+	var needed []scope
+	for i := range routes {
+		r := &routes[i]
+		s := scope{r.Environment, r.Service}
+		if _, known := leases[s]; !known {
+			leases[s] = store.FleetAddressLease{}
+			needed = append(needed, s)
+		}
+	}
+	if err := k.DB.View(ctx, func(tx *store.Tx) error {
+		for _, s := range needed {
+			l, err := tx.FleetAddress(ctx, s.environment, s.service)
+			if err != nil {
+				return err
+			}
+			leases[s] = l
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, s := range needed {
+		l := leases[s]
+		if l.Slot != 0 {
+			continue
+		}
+		if err := k.DB.Update(ctx, func(tx *store.Tx) error {
+			var err error
+			l, err = tx.LeaseFleetAddress(ctx, s.environment, s.service)
+			return err
+		}); err != nil {
+			k.logger().WarnContext(ctx, "could not reserve a fleet address for a legacy route", slog.String("service", s.service), slog.String("error", err.Error()))
+			continue
+		}
+		leases[s] = l
+	}
+	status := map[string]*agentv1.FleetStatusResult{}
+	for _, s := range needed {
+		l := leases[s]
+		if l.Slot == 0 || l.Protected || !k.protectionReady(ctx, routes, s.environment, s.service, capable, members, status) {
+			continue
+		}
+		if err := k.DB.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.ProtectFleetAddress(ctx, s.environment, s.service); err != nil {
+				return err
+			}
+			return tx.RecordEvent(ctx, store.Event{
+				ID: id.New(id.Event), At: k.now(), Actor: "system", Action: "fleet.address_only_retired",
+				Subject: s.environment, Target: s.service, Surface: store.SurfaceAutomatic,
+				Detail: "Every ingress verified its fleet addresses, so address-only upstreams were withdrawn",
+			})
+		}); err != nil {
+			return err
+		}
+		l.Protected = true
+		leases[s] = l
+	}
+	for i := range routes {
+		r := &routes[i]
+		l := leases[scope{r.Environment, r.Service}]
+		r.Protected = r.Slot != 0 || l.Protected
+		r.Slot = l.Slot
+	}
+	return nil
+}
+
+func (k *Keeper) protectionReady(ctx context.Context, routes []Route, env, svc string, capable map[string]bool, members map[string]Member, status map[string]*agentv1.FleetStatusResult) bool {
+	connected := k.connected()
+	for i := range routes {
+		r := &routes[i]
+		if r.Environment != env || r.Service != svc {
+			continue
+		}
+		if len(r.Replicas) == 0 {
+			return false
+		}
+		for _, server := range slices.Concat(r.Ingress, r.Replicas) {
+			if !capable[server] || !slices.Contains(connected, server) {
+				return false
+			}
+		}
+		for _, server := range r.Ingress {
+			st, known := status[server]
+			if !known {
+				if b, ok := k.Agents.Balancer(server); ok {
+					st, _ = b.FleetStatus(ctx)
+				}
+				status[server] = st
+			}
+			serving := slices.ContainsFunc(st.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
+				return u.GetEnvironment() == env && u.GetName() == r.Name && u.GetFleetAddressSelected()
+			})
+			if !serving {
+				return false
+			}
+			for _, replica := range r.Replicas {
+				// Off-mesh addresses are only dialed by their own ingress.
+				if replica != server && (!members[server].Block.IsValid() || !members[replica].Block.IsValid()) {
+					continue
+				}
+				replicaID := replica
+				if replicaID == server {
+					replicaID = ""
+				}
+				if !slices.ContainsFunc(st.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
+					return u.GetEnvironment() == env && u.GetName() == r.Name && u.GetServerId() == replicaID && u.GetFleetAddressSelected()
+				}) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func (k *Keeper) protectedReplica(replica Replica) bool {
+	routes := k.routesOf(replica.Environment, replica.Service)
+	return len(routes) > 0 && !slices.ContainsFunc(routes, func(r Route) bool { return !r.Protected })
+}
+
+func (k *Keeper) withdrawn(replica Replica, told map[string]bool) bool {
+	connected := k.connected()
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, server := range connected {
+		call, sent := k.plan.Calls[server], k.sent[server]
+		planned, serving := replicaSelection(call, replica, server)
+		previous, _ := replicaSelection(sent, replica, server)
+		told[server] = told[server] || planned || previous
+		if !told[server] {
+			continue
+		}
+		if serving || sent == nil || (call != nil && !sameCall(sent, call)) || (call == nil && len(sent.GetRoutes()) != 0) {
+			return false
+		}
+	}
+	return true
+}
+
+func (k *Keeper) targetDrainStatus(ctx context.Context, replica Replica) *agentv1.FleetTargetStatus {
+	k.mu.Lock()
+	sent := k.sent[replica.Server]
+	k.mu.Unlock()
+	if !slices.ContainsFunc(sent.GetTargets(), func(t *agentv1.FleetTarget) bool {
+		return t.GetEnvironment() == replica.Environment && t.GetService() == replica.Service && t.GetDraining()
+	}) {
+		return nil
+	}
+	b, ok := k.Agents.Balancer(replica.Server)
+	if !ok {
+		return nil
+	}
+	status, err := b.FleetStatus(ctx)
+	if err != nil || sent.GetGeneration() != status.GetGeneration() {
+		return nil
+	}
+	for _, t := range status.GetTargets() {
+		if t.GetEnvironment() == replica.Environment && t.GetService() == replica.Service && t.GetDraining() {
+			return t
+		}
+	}
+	return nil
+}
+
+func (k *Keeper) drainIngressNames(addresses []string) []string {
+	if k.Mesh == nil || len(addresses) == 0 {
+		return nil
+	}
+	names := map[string]string{}
+	if k.Servers != nil {
+		for _, s := range k.Servers() {
+			names[s.GetId()] = s.GetName()
+		}
+	}
+	var ingresses []string
+	for server, member := range k.Mesh.Members() {
+		if member.Address.IsValid() && slices.Contains(addresses, member.Address.String()) {
+			ingresses = append(ingresses, cmp.Or(names[server], server))
+		}
+	}
+	slices.Sort(ingresses)
+	return ingresses
 }
 
 // ReadRoutes reads every fleet route, with the servers it runs on and those its
@@ -913,11 +1291,19 @@ func ReadRoutes(ctx context.Context, db *store.DB, dec Decoder) ([]Route, error)
 			}
 			route := Route{
 				ID: r.ID, Environment: r.Scope, Name: r.Name, Domain: rt.GetDomain(), Path: rt.GetPath(),
-				Service: rt.GetService(), Port: rt.GetPort(), Sticky: rt.GetFleet().GetSticky(), Ingress: placed,
+				Service: rt.GetService(), Port: rt.GetPort(), Sticky: rt.GetFleet().GetSticky(), Slot: rt.GetFleet().GetAddressSlot(), Ingress: placed,
+				Protected: rt.GetFleet().GetAddressSlot() != 0,
 			}
 			if svc, err := tx.GetResource(ctx, "service", r.Scope, rt.GetService()); err == nil && svc.Spec != nil {
 				if route.Replicas, err = tx.Placement(ctx, svc.ID, svc.Revision); err != nil {
 					return err
+				}
+				decoded, err := dec.Decode(ctx, tx, store.InRevision(svc.ID, svc.Kind, svc.Revision), svc.Spec)
+				if err != nil {
+					return err
+				}
+				if s, ok := decoded.(*resourcev1.Service); ok && s.GetPlacement() != nil {
+					route.Scheduled, route.Selector = true, s.GetPlacement().GetSelector()
 				}
 			}
 			out = append(out, route)
@@ -941,14 +1327,10 @@ func (k *Keeper) routesOf(environment, service string) []Route {
 	return out
 }
 
-// Drain takes a service's replica on server out of every ingress that sends to it,
-// and waits until what's on its way there has finished on every connected one, or
-// DrainFor (RollbackDrainFor for a rollback), before the step that stops it goes on
-// (ADR 0120). An ingress that is connected but hasn't taken the list that drains it,
-// or can't say what's in flight, isn't drained until the bound. release puts it
-// back, once the step is done; a container it stopped stays out, as a report a
-// moment old may still say it. A service with no fleet route has nothing to drain.
-func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rollback bool) (release func()) {
+// Drain withdraws the replica at connected ingresses, fences the receiving
+// namespace, and returns a release function only after it proves the replica is
+// idle. Release records whether the step actually stopped the replica.
+func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rollback, preserve bool) (func(bool), error) {
 	k.init()
 	bound := cmp.Or(k.DrainBound, DrainFor)
 	if rollback {
@@ -958,12 +1340,22 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 	// before its first read, as just after the control plane starts, it reads now,
 	// and again until the drain's bound if it can't.
 	if !k.hasRead() && !k.firstRead(ctx, ref, server, bound) {
-		return func() {}
+		return nil, errors.New("fleet routes could not be read, so the replica stays running. Check the control store and retry the change")
 	}
 	if len(k.routesOf(ref.Scope, ref.Name)) == 0 {
-		return func() {}
+		return func(bool) {}, nil
 	}
 	replica := Replica{Server: server, Environment: ref.Scope, Service: ref.Name}
+	if !k.protectedReplica(replica) {
+		return nil, errors.New("legacy fleet traffic cannot be fenced, so the replica stays running. Complete the fleet address cutover and retry the change")
+	}
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	if preserve {
+		if err := k.checkDrainCoverage(ctx, replica); err != nil {
+			return nil, err
+		}
+	}
 	var leaving []Address
 	if k.Health != nil {
 		leaving = k.Health.Addresses(ref, server)
@@ -971,29 +1363,29 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 	k.mu.Lock()
 	k.draining[replica]++
 	k.mu.Unlock()
-	release = func() {
+	finish := func(stopped bool) {
 		k.mu.Lock()
 		k.draining[replica]--
 		if k.draining[replica] <= 0 {
 			delete(k.draining, replica)
+			delete(k.fencing, replica)
 		}
 		now := k.now()
 		for _, a := range leaving {
-			if a.Container != "" {
+			if stopped && a.Container != "" {
 				k.gone[a.Container] = now
 			}
 		}
 		k.mu.Unlock()
 		k.Wake()
 	}
-	ctx, cancel := context.WithTimeout(ctx, bound)
-	defer cancel()
-	var addresses []string
-	for _, a := range leaving {
-		addresses = append(addresses, a.Address)
-	}
-	var pushed time.Time
+	var pushed, withdrawn time.Time
+	var holding []string
 	told := map[string]bool{}
+	var emptyFence string
+	var emptySince time.Time
+	var streams uint32
+	var confirmed bool
 	for {
 		// The list that drains it goes out now, and again every Every to one that
 		// hasn't taken it.
@@ -1003,17 +1395,74 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 				k.logger().WarnContext(ctx, "can't give every ingress the list that drains a replica; it tries again until the drain's bound", slog.String("server", server), slog.String("service", ref.Name), slog.String("error", err.Error()))
 			}
 		}
-		if k.drained(ctx, replica, addresses, told) {
-			return release
+		if k.withdrawn(replica, told) {
+			if withdrawn.IsZero() {
+				withdrawn = time.Now()
+			}
+			if time.Since(withdrawn) >= 900*time.Millisecond {
+				k.mu.Lock()
+				fenced := k.fencing[replica]
+				k.fencing[replica] = true
+				k.mu.Unlock()
+				if !fenced {
+					pushed = time.Time{}
+					continue
+				}
+				sample := k.targetDrainStatus(ctx, replica)
+				confirmed = sample.GetFence() != ""
+				if confirmed {
+					holding, streams = sample.GetPeerAddresses(), sample.GetOpenSockets()
+				}
+				if confirmed && streams == 0 {
+					if emptyFence != sample.GetFence() {
+						emptyFence, emptySince = sample.GetFence(), time.Now()
+					} else if ctx.Err() == nil && time.Since(emptySince) >= 100*time.Millisecond {
+						return finish, nil
+					}
+				} else {
+					emptyFence = ""
+				}
+			}
+		} else {
+			emptyFence, confirmed = "", false
+			withdrawn = time.Time{}
 		}
 		select {
 		case <-ctx.Done():
-			k.logger().Info("a replica still had requests on their way at the end of its drain; it stops now, and what's left ends with it",
-				slog.String("server", server), slog.String("service", ref.Name), slog.Duration("waited", bound))
-			return release
-		case <-time.After(250 * time.Millisecond):
+			k.logger().Info("the replica stays running because its drain could not be proved",
+				slog.String("server", server), slog.String("service", ref.Name), slog.Duration("waited", bound),
+				slog.Any("ingresses", k.drainIngressNames(holding)), slog.Any("peer_addresses", holding))
+			finish(false)
+			if confirmed && streams > 0 {
+				return nil, fmt.Errorf("%d upstream connections are still open, so the replica stays running. Let them finish and retry the change", streams)
+			}
+			return nil, errors.New("the fleet drain could not verify a live fence and two empty socket readings, so the replica stays running. Check the replica agent and firewall, then retry the change")
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func (k *Keeper) checkDrainCoverage(ctx context.Context, replica Replica) error {
+	routes := k.routesOf(replica.Environment, replica.Service)
+	for i := range routes {
+		route := &routes[i]
+		for _, ingress := range route.Ingress {
+			var status *agentv1.FleetStatusResult
+			if k.Agents != nil {
+				if agent, ok := k.Agents.Balancer(ingress); ok {
+					status, _ = agent.FleetStatus(ctx)
+				}
+			}
+			if !slices.ContainsFunc(status.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
+				server := cmp.Or(u.GetServerId(), ingress)
+				return server != replica.Server && u.GetEnvironment() == route.Environment && u.GetName() == route.Name &&
+					u.GetHealthy() && u.GetFleetAddressReady() && !u.GetDraining()
+			}) {
+				return fmt.Errorf("the fleet route %s has no verified alternate replica on ingress %s. Bring up a healthy replica that this ingress can reach and retry the change", route.Name, ingress)
+			}
+		}
+	}
+	return nil
 }
 
 // RollbackDrainFor is a rollback's bound on a drain: it puts back what ran, so it
@@ -1042,7 +1491,7 @@ func (k *Keeper) firstRead(ctx context.Context, ref resource.Ref, server string,
 		}
 		select {
 		case <-ctx.Done():
-			k.logger().Warn("couldn't read the fleet within a drain's bound, so the replica stops without a drain; what's on its way to it may fail",
+			k.logger().Warn("couldn't read the fleet within a drain's bound, so the replica stays running",
 				slog.String("server", server), slog.String("service", ref.Name))
 			return false
 		case <-time.After(250 * time.Millisecond):
@@ -1057,71 +1506,25 @@ func (k *Keeper) hasRead() bool {
 	return k.read
 }
 
-// drained says whether every connected ingress that was told the replica is
-// draining, by a list it was given in this drain or the one it's to be given now,
-// has taken the list that drains it and says, for that list, that nothing is on its
-// way to it. One that was told and would be given a list that doesn't drain it
-// isn't drained (ADR 0120, N6). told keeps who was told, across looks.
-func (k *Keeper) drained(ctx context.Context, replica Replica, addresses []string, told map[string]bool) bool {
-	if k.Agents == nil {
-		return true
-	}
-	k.mu.Lock()
-	plan := k.plan
-	sent := maps.Clone(k.sent)
-	k.mu.Unlock()
-	for _, server := range k.connected() {
-		b, ok := k.Agents.Balancer(server)
-		if !ok || !b.BalancesFleet() {
-			continue
-		}
-		call := plan.Calls[server]
-		was, had := sent[server]
-		drains := drainsAt(call, replica, server)
-		if drains || had && drainsAt(was, replica, server) {
-			told[server] = true
-		}
-		if !told[server] {
-			continue // it doesn't send to the replica, or keeps it as all it has
-		}
-		if !drains || !had || !sameCall(was, call) {
-			return false // it hasn't taken the list that drains it yet
-		}
-		st, err := b.FleetStatus(ctx)
-		if err != nil || st.GetGeneration() != was.GetGeneration() {
-			return false
-		}
-		for _, u := range st.GetUpstreams() {
-			if u.GetEnvironment() != replica.Environment {
-				continue
-			}
-			remote := u.GetServerId() == replica.Server && slices.ContainsFunc(addresses, func(a string) bool { return hostOf(u.GetAddress()) == a })
-			local := server == replica.Server && u.GetServerId() == "" && u.GetDraining()
-			if remote && (!u.GetDraining() || u.GetInFlight() > 0) || local && u.GetInFlight() > 0 {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// drainsAt says whether a server's list takes the replica out: one of its routes to
-// the service marks it draining.
-func drainsAt(call *agentv1.PutFleetCall, replica Replica, server string) bool {
+// replicaSelection reports whether a call names the replica and whether any
+// route still lets Caddy pick it.
+func replicaSelection(call *agentv1.PutFleetCall, replica Replica, server string) (listed, serving bool) {
 	for _, r := range call.GetRoutes() {
 		if r.GetEnvironment() != replica.Environment || r.GetService() != replica.Service {
 			continue
 		}
-		if server == replica.Server && r.GetLocalDraining() {
-			return true
+		if server == replica.Server {
+			listed = true
+			serving = serving || !r.GetLocalDraining()
 		}
 		for _, u := range r.GetUpstreams() {
-			if u.GetServerId() == replica.Server && u.GetDraining() {
-				return true
+			if u.GetServerId() == replica.Server {
+				listed = true
+				serving = serving || !u.GetDraining()
 			}
 		}
 	}
-	return false
+	return listed, serving
 }
 
 func hostOf(address string) string {

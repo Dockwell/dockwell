@@ -25,6 +25,16 @@ const (
 	Name   = "dockwell"
 )
 
+// FleetRouteMark selects a receiver's fleet routing table for managed dials.
+const FleetRouteMark = 0x0080
+
+// FleetConnProxy and FleetConnReplica reserve two conntrack bits. These
+// assignments are disjoint from the host networking allocations in ADR 0129.
+const (
+	FleetConnProxy   = 0x0020
+	FleetConnReplica = 0x0040
+)
+
 // MeshIngressMark is set by Dockwell's earlier mesh input hook after it
 // matches a WireGuard datagram or an authenticated tunnel health probe.
 const MeshIngressMark = 0x0100

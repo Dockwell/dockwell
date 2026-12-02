@@ -29,6 +29,7 @@ type network struct {
 // process on the server's own network, a container's included, can't. Nothing a
 // process sets on its own sockets, such as a mark, counts.
 type ingressSockets struct {
+	noFleet      bool
 	proxy        cgroupRef
 	agent        cgroupRef
 	volumeSource volumePath
@@ -65,6 +66,9 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	writeBuildRules(&b, builds, sockets.agent, w, false)
 	writeVolumeRules(&b, w, sockets, false)
 	paths := ingressPaths(desired, local)
+	if !sockets.noFleet {
+		writeFleetContinuations(&b, desired, local, "input")
+	}
 	for _, p := range paths.out {
 		// Replies to this server's ingress, from a replica on another server.
 		fmt.Fprintf(&b, "iifname %s ip saddr %s tcp sport %d ip daddr %s ct state established meta mark set meta mark | %#x accept\n",
@@ -102,13 +106,20 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	}
 	writeBuildRules(&b, builds, sockets.agent, w, true)
 	writeVolumeRules(&b, w, sockets, true)
+	if !sockets.noFleet {
+		writeFleetContinuations(&b, desired, local, "output")
+	}
 	for _, p := range paths.out {
 		// This server's ingress proxy, and the agent's probe, to a replica on another
 		// server, and no other process here (ADR 0120).
 		for _, who := range sockets.matches() {
-			fmt.Fprintf(&b, "oifname %s ip saddr %s ip daddr %s tcp dport %d %s meta mark set meta mark | %#x accept\n",
-				w, p.from, p.to, p.port, who, nftables.MeshIngressMark)
+			fmt.Fprintf(&b, "oifname %s ip saddr %s ip daddr %s tcp dport %d %s %smeta mark set meta mark | %#x accept\n",
+				w, p.from, p.to, p.port, who, fleetConnectionMark(nftables.FleetConnProxy), nftables.MeshIngressMark)
 		}
+	}
+	for _, p := range paths.in {
+		fmt.Fprintf(&b, "oifname %s ip saddr %s tcp sport %d ip daddr %s tcp flags & rst == rst ct direction reply meta mark set meta mark | %#x accept\n",
+			w, p.to, p.port, p.from, nftables.MeshIngressMark)
 	}
 	fmt.Fprintf(&b, "oifname %s drop\n}\n", w)
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
@@ -126,6 +137,9 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	}
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n",
 		w, ^uint32(nftables.MeshForwardMark), w, ^uint32(nftables.MeshForwardMark))
+	if !sockets.noFleet {
+		writeFleetContinuations(&b, desired, local, "forward")
+	}
 	for _, n := range local {
 		bridge := strconv.Quote(n.bridge)
 		var allowed []string
@@ -146,18 +160,88 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	for _, p := range paths.in {
 		// Another server's ingress, to a replica here, and its replies (ADR 0120).
 		bridge := strconv.Quote(p.bridge)
-		fmt.Fprintf(&b, "iifname %s oifname %s ip saddr %s ip daddr %s tcp dport %d meta mark set meta mark | %#x accept\n",
-			w, bridge, p.from, p.to, p.port, nftables.MeshForwardMark)
+		fmt.Fprintf(&b, "iifname %s oifname %s ip saddr %s ip daddr %s tcp dport %d %smeta mark set meta mark | %#x accept\n",
+			w, bridge, p.from, p.to, p.port, fleetConnectionMark(nftables.FleetConnReplica), nftables.MeshForwardMark)
 		fmt.Fprintf(&b, "iifname %s oifname %s ip saddr %s tcp sport %d ip daddr %s ct state established meta mark set meta mark | %#x accept\n",
 			bridge, w, p.to, p.port, p.from, nftables.MeshForwardMark)
 	}
 	fmt.Fprintf(&b, "iifname %s drop\noifname %s drop\n}\n", w, w)
+	if !sockets.noFleet {
+		writeFleetRouting(&b, desired, paths.in)
+	}
 	// Install a source NAT binding with the packet's own address before
 	// Docker's srcnat hook. Later NAT chains cannot replace this binding.
 	fmt.Fprintln(&b, "chain preserve_source { type nat hook postrouting priority 90; policy accept;")
 	fmt.Fprintf(&b, "oifname %s meta mark & %#x == %#x snat ip to ip saddr\n}\n}\n",
 		w, nftables.MeshForwardMark, nftables.MeshForwardMark)
 	return b.String()
+}
+
+// Run after the fleet table clears its reserved bit. Only reviewed direct
+// tuples and their established continuations use the receiver's fleet lookup.
+func writeFleetRouting(b *strings.Builder, desired *agentv1.MeshDesired, paths []ingressPath) {
+	block, _ := netip.ParsePrefix(desired.GetContainerBlock())
+	pool := fleet.FleetRange(block)
+	if !pool.IsValid() {
+		return
+	}
+	w := strconv.Quote(fleet.Interface)
+	fmt.Fprintln(b, "chain fleet_route { type filter hook prerouting priority mangle + 1; policy accept;")
+	for _, p := range paths {
+		if p.direct {
+			fmt.Fprintf(b, "iifname %s ip saddr %s ip daddr %s tcp dport %d meta mark set meta mark | %#x\n", w, p.from, p.to, p.port, nftables.FleetRouteMark)
+		}
+	}
+	for _, peer := range desired.GetPeers() {
+		a, err := netip.ParsePrefix(peer.GetAddress())
+		if err == nil && a.Addr().Is4() && a.Bits() == 32 {
+			fmt.Fprintf(b, "iifname %s ip saddr %s ip daddr %s meta l4proto tcp ct state established ct direction original ct mark & %#x == %#x meta mark set meta mark | %#x\n", w, a, pool,
+				nftables.FleetConnReplica, nftables.FleetConnReplica, nftables.FleetRouteMark)
+		}
+	}
+	fmt.Fprintln(b, "}")
+}
+
+func fleetConnectionMark(mark uint32) string {
+	return fmt.Sprintf("ct mark set ct mark | %#x ", mark)
+}
+
+// Forward only connections admitted by an exact mesh tuple. Direct endpoints
+// keep their bridge mapping until the last socket closes.
+func writeFleetContinuations(b *strings.Builder, desired *agentv1.MeshDesired, local []network, hook string) {
+	w := strconv.Quote(fleet.Interface)
+	own, err := netip.ParsePrefix(desired.GetAddress())
+	if err != nil || !own.Addr().Is4() || own.Bits() != 32 {
+		return
+	}
+	block, _ := netip.ParsePrefix(desired.GetContainerBlock())
+	for _, peer := range desired.GetPeers() {
+		addr, _ := netip.ParsePrefix(peer.GetAddress())
+		remote, _ := netip.ParsePrefix(peer.GetContainerBlock())
+		switch hook {
+		case "input":
+			if remote.IsValid() && remote.Addr().Is4() {
+				fmt.Fprintf(b, "iifname %s ip saddr %s ip daddr %s ct state established ct direction reply ct mark & %#x == %#x meta mark set meta mark | %#x accept\n",
+					w, remote, own, nftables.FleetConnProxy, nftables.FleetConnProxy, nftables.MeshIngressMark)
+			}
+		case "output":
+			if remote.IsValid() && remote.Addr().Is4() {
+				fmt.Fprintf(b, "oifname %s ip saddr %s ip daddr %s ct state established ct direction original ct mark & %#x == %#x meta mark set meta mark | %#x accept\n",
+					w, own, remote, nftables.FleetConnProxy, nftables.FleetConnProxy, nftables.MeshIngressMark)
+			}
+		case "forward":
+			if !block.IsValid() || !block.Addr().Is4() || !addr.Addr().Is4() || addr.Bits() != 32 {
+				continue
+			}
+			for _, n := range local {
+				bridge := strconv.Quote(n.bridge)
+				fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s ct state established ct direction original ct mark & %#x == %#x meta mark set meta mark | %#x accept\n",
+					w, bridge, addr, block, nftables.FleetConnReplica, nftables.FleetConnReplica, nftables.MeshForwardMark)
+				fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s ct state established ct direction reply ct mark & %#x == %#x meta mark set meta mark | %#x accept\n",
+					bridge, w, block, addr, nftables.FleetConnReplica, nftables.FleetConnReplica, nftables.MeshForwardMark)
+			}
+		}
+	}
 }
 
 func permits(local network, remote *agentv1.MeshNetwork, links []*agentv1.MeshLink) bool {
@@ -175,6 +259,7 @@ type ingressPath struct {
 	port     uint16
 	// bridge is the replica's bridge, for one on this server.
 	bridge string
+	direct bool
 }
 
 // ingressPathsOf are the ways this server is an end of: out, from its own ingress
@@ -199,6 +284,8 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 			peers[a.Addr()] = block
 		}
 	}
+	ownBlock, _ := netip.ParsePrefix(desired.GetContainerBlock())
+	fleetRange := fleet.FleetRange(ownBlock)
 	for _, in := range desired.GetIngress() {
 		from, err1 := netip.ParseAddr(in.GetFrom())
 		to, err2 := netip.ParseAddr(in.GetTo())
@@ -216,8 +303,15 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 				}
 			}
 		case isPeer && !block.Contains(to):
+			dockerAddr, _ := netip.ParseAddr(in.GetDockerAddress())
+			direct := in.GetDockerAddress() != ""
+			p.direct = direct
+			if direct && (!fleetRange.Contains(to) || slices.ContainsFunc(local, func(n network) bool { return n.subnet.Contains(to) })) {
+				// Existing Docker subnets take precedence over the fleet range.
+				continue
+			}
 			for _, n := range local {
-				if n.subnet.Contains(to) {
+				if direct && n.subnet.Contains(dockerAddr) || !direct && n.subnet.Contains(to) {
 					p.bridge = n.bridge
 					out.in = append(out.in, p)
 					break

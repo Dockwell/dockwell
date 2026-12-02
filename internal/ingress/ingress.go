@@ -28,6 +28,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -102,6 +103,9 @@ type Status struct {
 	Running bool
 	// Outdated is true when it isn't the version this build pins.
 	Outdated bool
+	// CgroupMigration means the proxy needs a new container to attach it to
+	// its persistent fleet cgroup. A reviewed fleet route can authorize it.
+	CgroupMigration bool
 	// Version is the version it runs, and Pinned the one this build pins, for
 	// people. Version is empty when it isn't known.
 	Version, Pinned string
@@ -131,6 +135,8 @@ type Route struct {
 	// network, which it sends to beside Upstreams (ADR 0120). A proxy reads them
 	// back among Upstreams, which only the manager tells apart.
 	Remote []string
+	// FleetCandidates is the stable, configured list for a file-backed route.
+	FleetCandidates []string
 	// Balance is set for a fleet route: it balances across what it dials, and
 	// tries a safe request once more on another (ADR 0120).
 	Balance *Balance
@@ -183,7 +189,8 @@ type Route struct {
 // Balance is how a fleet route picks among what it dials (ADR 0120): the fewest
 // connections, or for Sticky, the replica that served a visitor before.
 type Balance struct {
-	Sticky bool
+	Sticky                bool
+	HealthURI, HealthDial string
 	// NoPassive turns the proxy's passive check off, while every upstream of the
 	// route is failing, so it doesn't pass over them all.
 	NoPassive bool
@@ -284,12 +291,17 @@ type Manager struct {
 	// answers the proxy. Nil refuses a route that signs people in (ADR 0087).
 	SignIns SignIns
 	// FleetProbe probes a fleet route's replica. Nil connects over TCP (ADR 0120).
-	FleetProbe FleetProbe
+	FleetProbe  FleetProbe
+	FleetKernel *fleetaddr.Kernel
 	// PathsReady says the private network lets the proxy through to a replica on
 	// another server whose path is open: it names the proxy's cgroup as it is now.
 	// While it doesn't, a fleet route lists no remote replicas, as a probe the
 	// agent passes wouldn't mean the proxy could dial. Nil is never ready.
 	PathsReady func() bool
+	// PathsInspected holds the on-disk serving set through mesh startup.
+	PathsInspected func() bool
+	// ProxyRestarted reconciles the network selectors after replacing Caddy.
+	ProxyRestarted func(context.Context) error
 	// AcceptFleet takes a replica's address that isn't a private IPv4 one, as a test's
 	// on loopback. Nil takes private IPv4 addresses alone.
 	AcceptFleet func(netip.AddrPort) bool
@@ -654,7 +666,9 @@ func (m *Manager) Judge(ctx context.Context, ref resource.Ref, spec *resourcev1.
 	switch {
 	case spec != nil && !st.Running && first == ref:
 		effect = &resource.IngressEffect{Change: resource.IngressStarts, Proxy: proxy, Ports: portNames(after)}
-	case spec != nil && st.Outdated && first == ref:
+	case spec != nil && (st.Outdated || st.CgroupMigration && slices.ContainsFunc(desired, func(d resource.Desired) bool {
+		return routeSpec(d).GetFleet() != nil
+	})) && first == ref:
 		effect = &resource.IngressEffect{Change: resource.IngressRestarts, Proxy: proxy}
 	case spec == nil && left == 0 && last == ref:
 		effect = &resource.IngressEffect{Change: resource.IngressStops, Proxy: proxy, Ports: portNames(held)}
@@ -1142,7 +1156,7 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 			return err
 		}
 	}
-	start := !st.Running || (st.Outdated && effect != nil && effect.Change == resource.IngressRestarts)
+	start := !st.Running || (st.Outdated || st.CgroupMigration) && effect != nil && effect.Change == resource.IngressRestarts
 	if start {
 		if err := m.start(ctx, st, have, want); err != nil {
 			m.leaveAsItWas(ctx)
@@ -1157,7 +1171,7 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 		Allow: allow, Users: users, Redirect: RedirectOf(spec),
 	}
 	if f := spec.GetFleet(); f != nil && spec.GetRedirect() == nil && spec.GetHostPort() == 0 {
-		r.Balance, r.Remote = m.fleetRouteFor(r.ID, dials, f.GetSticky())
+		r.Balance, r.Upstreams, r.Remote, r.FleetCandidates = m.fleetRouteFor(r.ID, spec.GetService(), spec.GetPort(), dials, f.GetSticky(), f.GetAddressSlot() != 0)
 		if err := m.ownFleet(r.ID, spec.GetService(), spec.GetPort()); err != nil {
 			return err
 		}
@@ -1590,6 +1604,25 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			return errors.Join(err, networkErr)
 		}
 	}
+	// Upgrade the old container once after restoring the last mesh policy.
+	// Caddy keeps its live and saved routes and mounts when it is recreated.
+	if st.Running && st.CgroupMigration && (m.PathsInspected == nil || m.PathsInspected()) &&
+		slices.ContainsFunc(routes, func(r Route) bool { return r.Balance != nil && !r.Edited }) {
+		if networkErr != nil {
+			return networkErr
+		}
+		want := m.portsFor(needsHTTPS(routes, nil))
+		if err := m.Proxy.Start(ctx, m.panelSite(ctx), m.plainOnly(want)); err != nil {
+			return err
+		}
+		if m.ProxyRestarted != nil {
+			if err := m.ProxyRestarted(ctx); err != nil {
+				return err
+			}
+		}
+		m.KickFleet()
+	}
+
 	// With the proxy started or not, as one resuming its last config ignores
 	// what it was started with. Within a minute of its own certificate coming,
 	// this is what drops the panel's.

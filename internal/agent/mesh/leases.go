@@ -93,7 +93,7 @@ func (m *Manager) allocate(ctx context.Context, name string) (netip.Prefix, erro
 			occupied = append(occupied, p)
 		}
 	}
-	for slot := range uint32(1 << (fleet.NetworkBits - fleet.BlockBits)) {
+	for slot := range uint32((1 << (fleet.NetworkBits - fleet.BlockBits)) - 1) {
 		p := fleet.Network(block, slot)
 		if slices.ContainsFunc(occupied, p.Overlaps) {
 			continue
@@ -101,7 +101,7 @@ func (m *Manager) allocate(ctx context.Context, name string) (netip.Prefix, erro
 		leases[name] = p.String()
 		return p, m.writeAllocations(leases)
 	}
-	return netip.Prefix{}, errors.New("this server's 64 mesh subnets are in use or waiting for peer acknowledgement. Remove an unused environment or place the network on another server")
+	return netip.Prefix{}, errors.New("this server's 63 mesh bridge subnets are in use or waiting for peer acknowledgement. Remove an unused environment or place the network on another server")
 }
 
 func (m *Manager) reclaim(ctx context.Context, desired *agentv1.MeshDesired) error {

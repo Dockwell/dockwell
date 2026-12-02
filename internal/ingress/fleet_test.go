@@ -455,3 +455,22 @@ func TestFleetLooksStartWhenTheFirstRouteArrives(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestDrainingFleetStatusReadsTheNextConnection(t *testing.T) {
+	addr := "10.112.16.5:8080"
+	proxy := &fakeProxy{reads: []int{0, 1}}
+	m := &Manager{Dir: t.TempDir(), Proxy: proxy}
+	f := Fleet{Generation: 2, Routes: []FleetRoute{{
+		Environment: "env_example", Name: "web",
+		Upstreams: []FleetUpstream{{Server: "srv_b", Address: addr, Draining: true}},
+	}}}
+	if err := m.PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{0, 1} {
+		gen, found, err := m.FleetStatus(t.Context())
+		if err != nil || gen != 2 || len(found) != 1 || found[0].InFlight != want {
+			t.Fatalf("drain generation %d returned %+v and %v, want %d open", gen, found, err, want)
+		}
+	}
+}

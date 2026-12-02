@@ -29,6 +29,10 @@ const (
 
 var linkPool = netip.MustParsePrefix("10.233.0.0/16")
 
+// LocalFleetRange is used only by a server's own ingress. Link allocation
+// leaves these eight /29s available and the agent checks existing bridges.
+var LocalFleetRange = netip.MustParsePrefix("10.233.255.192/26")
+
 // Ranges accepts canonical private IPv4 prefixes with enough room for the fleet.
 func Ranges(overlay, pool string) (netip.Prefix, netip.Prefix, error) {
 	host, err := privatePrefix(overlay, 24)
@@ -66,6 +70,23 @@ func Server(overlay, pool netip.Prefix, slot uint32) (netip.Prefix, netip.Prefix
 // Network returns one of the 64 network subnets in a server's block.
 func Network(block netip.Prefix, slot uint32) netip.Prefix {
 	return netip.PrefixFrom(add(block.Addr(), slot<<(32-NetworkBits)), NetworkBits)
+}
+
+// FleetRange reserves the upper /26 of a reviewed server block for replica
+// addresses. An existing bridge lease there takes precedence until it is freed.
+func FleetRange(block netip.Prefix) netip.Prefix {
+	if !block.IsValid() || !block.Addr().Is4() || block.Bits() != BlockBits {
+		return netip.Prefix{}
+	}
+	return Network(block, (1<<(NetworkBits-BlockBits))-1)
+}
+
+// FleetAddress returns the reviewed service slot in a reserved /26.
+func FleetAddress(block netip.Prefix, slot uint32) netip.Addr {
+	if !block.IsValid() || !block.Addr().Is4() || block.Bits() != NetworkBits || slot == 0 || slot >= 63 {
+		return netip.Addr{}
+	}
+	return add(block.Addr(), slot)
 }
 
 func add(addr netip.Addr, offset uint32) netip.Addr {

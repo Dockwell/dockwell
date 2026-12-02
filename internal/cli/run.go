@@ -51,6 +51,7 @@ import (
 	"github.com/dockwell/dockwell/internal/health"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/ingress/caddy"
+	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/probe"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -403,20 +404,39 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// directory, Docker's, and where symlinks lead.
 	secretFiles := container.NewSecretFiles(dir.Agent(), client)
 	paths := &container.Paths{Client: client, DataDir: dir.Root, Files: filepath.Join(dir.Agent(), "files"), SecretFiles: secretFiles.Dir}
-	proxy := &caddy.Container{Client: client, Dir: dir.Ingress(), Mirror: stdio.Getenv(envIngressImage)}
+	proxy := &caddy.Container{Client: client, Dir: dir.Ingress(), Mirror: stdio.Getenv(envIngressImage), StableCgroup: !isSet(stdio.Getenv(envTest))}
 	signIns := &signin.Keep{Dir: filepath.Join(dir.Agent(), "signin-keys")}
 	go serveSignIn(ctx, logger, dir, signIns)
-	// The private network starts below; until it does, no container is on it, and
-	// no fleet route lists a replica on another server.
+	// Keep Caddy's existing serving files until mesh restoration has checked the
+	// saved policy and the fleet loop has had a chance to probe its paths.
 	var meshOf atomic.Pointer[mesh.Manager]
 	routes := &ingress.Manager{
-		PathsReady: func() bool { return meshOf.Load().IngressReady() },
-		Client:     client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
+		PathsReady:     func() bool { return meshOf.Load().IngressReady() },
+		PathsInspected: func() bool { return meshOf.Load().IngressInspected() },
+		ProxyRestarted: func(ctx context.Context) error {
+			if mesh := meshOf.Load(); mesh != nil {
+				return mesh.Reload(ctx)
+			}
+			return nil
+		},
+		Client: client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
 		Proxy: &caddy.Caddy{
 			Dir: dir.Ingress(), Runtime: proxy,
 			ACMEDirectory: stdio.Getenv(envACMEDirectory), ACMERoots: stdio.Getenv(envACMERoots),
 			ACMEAccounts: acmeAccounts,
 		},
+	}
+	if !isSet(stdio.Getenv(envTest)) {
+		routes.FleetKernel = &fleetaddr.Kernel{
+			Client: client, Dir: dir.Ingress(), Tools: &hosttool.Runner{}, ProxyGroup: proxy.FleetCgroup,
+			MeshAdmissions: func(ctx context.Context) ([]*agentv1.MeshIngress, error) {
+				private := meshOf.Load()
+				if private == nil {
+					return nil, errors.New("the agent is still restoring the mesh ingress policy")
+				}
+				return private.FleetAdmissions(ctx)
+			},
+		}
 	}
 	archive := &logs.Archive{Dir: filepath.Join(dir.Agent(), "kept-logs"), Client: client, Logger: logger}
 	keptImages := &container.KeptImages{Path: filepath.Join(dir.Agent(), "kept-images.json"), Client: client}
@@ -556,9 +576,9 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	}
 	units.AfterFirewall = func(ctx context.Context) error {
 		if privateMesh == nil {
-			return firewalls.Reload(ctx)
+			return errors.Join(firewalls.Reload(ctx), routes.RefreshFleetFence(ctx))
 		}
-		return errors.Join(privateMesh.Reload(ctx), firewalls.Reload(ctx))
+		return errors.Join(privateMesh.Reload(ctx), firewalls.Reload(ctx), routes.RefreshFleetFence(ctx))
 	}
 	networks := &network.Driver{Client: client}
 	if privateMesh != nil {

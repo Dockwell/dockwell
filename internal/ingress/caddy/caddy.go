@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -142,6 +143,8 @@ type Caddy struct {
 	ACMEAccounts ingress.ACMEAccountKeeper
 	// HTTPPort and HTTPSPort are the public ports. Zero means 80 and 443.
 	HTTPPort, HTTPSPort int
+	FleetHealthPort     int
+	fleetPort           atomic.Int32
 
 	// AdminWait bounds one call of the admin API. Zero means adminWait.
 	AdminWait time.Duration
@@ -414,7 +417,8 @@ type methodMatch struct {
 // healthChecks are a fleet route's: an upstream that fails a request is passed over
 // for a while, between the agent's own probes (ADR 0120).
 type healthChecks struct {
-	Passive *passiveHealth `json:"passive,omitempty"`
+	Passive *passiveHealth     `json:"passive,omitempty"`
+	Active  *activeFleetHealth `json:"active,omitempty"`
 }
 
 type passiveHealth struct {
@@ -456,7 +460,11 @@ func balancing(b *ingress.Balance) *loadBalancing {
 	if b.Sticky {
 		policy = &selectionPolicy{Policy: "cookie", Name: stickyCookie, Fallback: &selectionPolicy{Policy: "least_conn"}}
 	}
-	return &loadBalancing{SelectionPolicy: policy, Retries: 1, TryDuration: tryDuration, TryInterval: tryInterval, RetryMatch: []methodMatch{{Method: retried}}}
+	retries := 1
+	if b.HealthURI != "" {
+		retries = 3
+	}
+	return &loadBalancing{SelectionPolicy: policy, Retries: retries, TryDuration: tryDuration, TryInterval: tryInterval, RetryMatch: []methodMatch{{Method: retried}}}
 }
 
 type transport struct {
@@ -468,6 +476,7 @@ type transport struct {
 
 // keepAlive is how long Caddy keeps a connection to an upstream it isn't using.
 type keepAlive struct {
+	Enabled         *bool  `json:"enabled,omitempty"`
 	IdleConnTimeout string `json:"idle_timeout,omitempty"`
 }
 
@@ -836,6 +845,10 @@ func routeJSON(r ingress.Route) route {
 			h.HealthChecks = fleetPassive()
 		}
 		h.Transport = fleetTransport()
+		if r.Balance.HealthURI != "" {
+			h.HealthChecks = fleetChecks(r.Balance.HealthDial, r.Balance.HealthURI)
+			h.Transport = directFleetTransport()
+		}
 	}
 	var handle []handler
 	if believes(r) {
@@ -1548,6 +1561,9 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 		_, _, err := c.call(wait, http.MethodGet, routesPath, nil, nil)
 		if err == nil {
 			c.keepRunning(wait)
+			if servers, _, up, err := c.readServers(wait); err == nil && up {
+				c.sweepFleetFiles(servers)
+			}
 			return nil
 		}
 		if (!errors.Is(err, errDown) || answeredByAnother(err)) && wait.Err() == nil {
@@ -1851,9 +1867,12 @@ const maxUpstreamFile = 1 << 10
 // and no connection to any site on the server is touched by it, whichever protocol
 // it speaks. Caddy needs to be there for none of this, and starts with what the file
 // says (ADR 0027). A route with several upstreams dials them as they are.
-func (c *Caddy) throughFile(r ingress.Route) (ingress.Route, error) {
+func (c *Caddy) throughFile(ctx context.Context, r ingress.Route) (ingress.Route, error) {
 	// A fleet route balances across what it dials, as they are (ADR 0120).
-	if len(r.Upstreams) != 1 || r.Balance != nil {
+	if r.Balance != nil {
+		return c.stageFleet(ctx, r)
+	}
+	if len(r.Upstreams) != 1 {
 		return r, nil
 	}
 	name := filepath.Join(upstreamsDir, r.ID)
@@ -1872,6 +1891,9 @@ func dialFile(run, id string) string {
 // dialed reads what a route dials through its file. That is Caddy's directory, so
 // what isn't an address reads as a hand edit, as drift, and a revert writes it again.
 func (c *Caddy) dialed(r ingress.Route) ingress.Route {
+	if r.Balance != nil && r.Balance.HealthURI != "" {
+		return c.readFleetFiles(r)
+	}
 	for i, up := range r.Upstreams {
 		if !strings.HasPrefix(up, "{file.") {
 			continue
@@ -2049,11 +2071,18 @@ func readBalance(h handler) (*ingress.Balance, bool) {
 		return nil, plain && h.HealthChecks == nil
 	}
 	b := &ingress.Balance{Sticky: lb.SelectionPolicy.Policy == "cookie", NoPassive: h.HealthChecks == nil}
+	if h.HealthChecks != nil && h.HealthChecks.Active != nil {
+		b.HealthURI, b.HealthDial = h.HealthChecks.Active.URI, h.HealthChecks.Active.Upstream
+	}
 	want, err1 := json.Marshal(balancing(b))
 	have, err2 := json.Marshal(lb)
 	ok := err1 == nil && err2 == nil && sameJSON(want, have)
 	if h.HealthChecks != nil {
-		wantHealth, err3 := json.Marshal(fleetPassive())
+		health := fleetPassive()
+		if b.HealthURI != "" {
+			health = fleetChecks(b.HealthDial, b.HealthURI)
+		}
+		wantHealth, err3 := json.Marshal(health)
 		haveHealth, err4 := json.Marshal(h.HealthChecks)
 		ok = ok && err3 == nil && err4 == nil && sameJSON(wantHealth, haveHealth)
 	}
@@ -2193,7 +2222,8 @@ func transportIsOurs(raw json.RawMessage) bool {
 	}
 	ours, err := json.Marshal(upstreamTransport())
 	fleet, err2 := json.Marshal(fleetTransport())
-	return err == nil && err2 == nil && (sameJSON(transport, ours) || sameJSON(transport, fleet))
+	direct, err3 := json.Marshal(directFleetTransport())
+	return err == nil && err2 == nil && err3 == nil && (sameJSON(transport, ours) || sameJSON(transport, fleet) || sameJSON(transport, direct))
 }
 
 func onlyKnownKeys(raw json.RawMessage) bool {
@@ -2257,6 +2287,11 @@ func (c *Caddy) mutateServers(ctx context.Context, edit func(map[string]json.Raw
 		if err != nil {
 			return err
 		}
+		hadFleetHealth := servers[fleetHealthServer] != nil
+		if err := c.useInstalledFleetPort(servers[fleetHealthServer]); err != nil {
+			c.forgetGeneration(generation)
+			return err
+		}
 		if err := edit(servers, generation); err != nil {
 			c.forgetGeneration(generation)
 			return err
@@ -2278,10 +2313,20 @@ func (c *Caddy) mutateServers(ctx context.Context, edit func(map[string]json.Raw
 		}
 		if err != nil {
 			c.forgetGeneration(generation)
+			port := c.fleetPort.Load()
+			if !hadFleetHealth && servers[fleetHealthServer] != nil && c.FleetHealthPort == 0 && port != 0 &&
+				strings.Contains(err.Error(), "address already in use") && strings.Contains(err.Error(), c.fleetHealthAddress()) {
+				c.fleetPort.CompareAndSwap(port, 0)
+				if portErr := c.chooseFleetPortAfter(port); portErr != nil {
+					return errors.Join(portErr, err)
+				}
+				continue
+			}
 			return err
 		}
 		c.keepOnlyGeneration(generation)
 		c.keepRunning(ctx)
+		c.sweepFleetFiles(servers)
 		return nil
 	}
 }
@@ -2385,6 +2430,20 @@ func (c *Caddy) editServers(servers map[string]json.RawMessage, edit func([]json
 	}
 	next, err := edit(all)
 	if err != nil {
+		return err
+	}
+	for i, raw := range next {
+		r, ok := readRoute(raw)
+		if !ok || r.Edited || r.Balance == nil || r.Balance.HealthURI == "" || r.Balance.HealthDial == c.fleetHealthAddress() {
+			continue
+		}
+		// An initial bind retry changes only the active check dial. Keep the
+		// staged files, routes and group names from the original edit.
+		from, _ := json.Marshal(r.Balance.HealthDial)
+		to, _ := json.Marshal(c.fleetHealthAddress())
+		next[i] = bytes.Replace(raw, append([]byte(`"upstream":`), from...), append([]byte(`"upstream":`), to...), 1)
+	}
+	if err := c.editFleetHealth(servers, next); err != nil {
 		return err
 	}
 	var secure []json.RawMessage
@@ -2848,7 +2907,7 @@ func replacedBy(raw json.RawMessage, r ingress.Route) bool {
 // PutRoute adds a route, or changes the one with its ID, in one reload, and
 // takes out any left from before that it can't stand beside.
 func (c *Caddy) PutRoute(ctx context.Context, r ingress.Route) error {
-	r, err := c.throughFile(r)
+	r, err := c.throughFile(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -2878,7 +2937,7 @@ func (c *Caddy) PutRoutes(ctx context.Context, list []ingress.Route) error {
 	bodies := make(map[string]json.RawMessage, len(list))
 	order := make([]string, 0, len(list))
 	for i := range list {
-		r, err := c.throughFile(list[i])
+		r, err := c.throughFile(ctx, list[i])
 		if err != nil {
 			return err
 		}

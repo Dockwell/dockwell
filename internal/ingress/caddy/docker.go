@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -70,6 +71,8 @@ type Container struct {
 	Mirror string
 	// Proc is where the server's processes are; empty is /proc.
 	Proc string
+	// StableCgroup gives the managed proxy a dedicated parent on real hosts.
+	StableCgroup bool
 
 	mu sync.Mutex
 	// pastMemory is what Docker's events said of the restart memoryAsked counts to.
@@ -118,8 +121,9 @@ func (c *Container) Status(ctx context.Context) (ingress.Status, error) {
 	outOfMemory, unread := c.restartedForMemory(ctx, got)
 	return ingress.Status{
 		Exists: true, Running: got.State.Running && !got.State.Restarting,
-		Outdated: !strings.HasSuffix(got.Config.Image, "@"+Digest),
-		Version:  got.Config.Labels[versionLabel], Pinned: Tag, Image: got.Config.Image,
+		Outdated:        !strings.HasSuffix(got.Config.Image, "@"+Digest),
+		CgroupMigration: c.StableCgroup && cgroupV2Mount() != "" && persistentProxyCgroup(got.HostConfig.CgroupParent) == "",
+		Version:         got.Config.Labels[versionLabel], Pinned: Tag, Image: got.Config.Image,
 		Restarts: got.RestartCount, OutOfMemory: outOfMemory, RestartUnread: unread,
 	}, nil
 }
@@ -179,6 +183,14 @@ func (c *Container) Run(ctx context.Context, config string) error {
 		return err
 	}
 	ref := c.Reference()
+	req := c.request(ref, config)
+	if c.StableCgroup {
+		parent, err := c.prepareCgroup(ctx)
+		if err != nil {
+			return err
+		}
+		req.HostConfig.CgroupParent = parent
+	}
 	old, err := c.found(ctx)
 	if err != nil {
 		return err
@@ -192,7 +204,7 @@ func (c *Container) Run(ctx context.Context, config string) error {
 			return fmt.Errorf("can't remove the old Caddy: %w", err)
 		}
 	}
-	id, err := c.Client.CreateContainer(ctx, ingress.ContainerName, c.request(ref, config))
+	id, err := c.Client.CreateContainer(ctx, ingress.ContainerName, req)
 	if err != nil {
 		return fmt.Errorf("docker can't create %s: %w", ingress.ContainerName, err)
 	}
@@ -365,11 +377,154 @@ func (c *Container) Remove(ctx context.Context) error {
 // run: what the private network lets alone of this server's processes send on a
 // fleet ingress path (ADR 0120).
 func (c *Container) Cgroup(ctx context.Context) string {
+	group, _ := c.FleetCgroup(ctx)
+	return group
+}
+
+// FleetCgroup reads the cgroup used by the fleet firewall, distinguishing an
+// absent proxy from an unavailable Docker Engine.
+func (c *Container) FleetCgroup(ctx context.Context) (string, error) {
 	got, err := c.found(ctx)
-	if err != nil || got == nil || !got.State.Running || got.State.Pid <= 0 {
-		return ""
+	if err != nil || got == nil {
+		return "", err
 	}
-	return cgroupOf(c.proc(), got.State.Pid)
+	parent := persistentProxyCgroup(got.HostConfig.CgroupParent)
+	if !got.State.Running || got.State.Pid <= 0 {
+		return parent, nil
+	}
+	path := cgroupOf(c.proc(), got.State.Pid)
+	if path == "" && cgroupV2Mount() != "" {
+		return "", errors.New("could not read Caddy's running cgroup. Check its process and retry")
+	}
+	if parent != "" && strings.HasPrefix(path, parent+"/") {
+		return parent, nil
+	}
+	return path, nil
+}
+
+const (
+	cgroupfsParent = "dockwellproxy"
+	systemdParent  = "dockwellproxy.slice"
+	proxySliceUnit = "[Unit]\nDescription=Dockwell ingress proxy cgroup\nStopWhenUnneeded=no\n"
+	proxySlicePath = "/etc/systemd/system/" + systemdParent
+)
+
+var systemctlTool = hosttool.Tool{Name: "systemctl", Paths: []string{"/usr/bin/systemctl", "/bin/systemctl"}}
+
+func persistentProxyCgroup(parent string) string {
+	switch parent {
+	case "/" + cgroupfsParent:
+		return parent
+	case systemdParent:
+		return "/" + parent
+	}
+	return ""
+}
+
+func cgroupV2Mount() string {
+	mount := "/sys/fs/cgroup"
+	if _, err := os.Stat(filepath.Join(mount, "cgroup.controllers")); err != nil {
+		mount = filepath.Join(mount, "unified")
+		if _, err := os.Stat(filepath.Join(mount, "cgroup.controllers")); err != nil {
+			return ""
+		}
+	}
+	return mount
+}
+
+func (c *Container) prepareCgroup(ctx context.Context) (string, error) {
+	mount := cgroupV2Mount()
+	if mount == "" {
+		return "", nil // cgroup v1 hosts can still run all local routes
+	}
+	info, err := c.Client.Info(ctx)
+	if err != nil {
+		return "", err
+	}
+	if info.Rootless() {
+		return "", nil
+	}
+	switch info.CgroupDriver {
+	case "cgroupfs":
+		if err := os.MkdirAll(filepath.Join(mount, cgroupfsParent), 0o750); err != nil {
+			return "", fmt.Errorf("could not create Caddy's cgroup parent: %w", err)
+		}
+		return "/" + cgroupfsParent, nil
+	case "systemd":
+		old, err := os.ReadFile(proxySlicePath)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			f, err := os.OpenFile(proxySlicePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return "", err
+			}
+			_, writeErr := f.WriteString(proxySliceUnit)
+			if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
+				return "", err
+			}
+		case err != nil:
+			return "", err
+		case string(old) != proxySliceUnit:
+			return "", fmt.Errorf("systemd unit %s is already in use. Free the Dockwell ingress slice and retry", systemdParent)
+		}
+		runner := &hosttool.Runner{}
+		for _, args := range [][]string{{"daemon-reload"}, {"start", systemdParent}} {
+			res, err := runner.Run(ctx, systemctlTool, 15*time.Second, nil, args...)
+			if err != nil {
+				return "", err
+			}
+			if res.Code != 0 {
+				return "", hosttool.Fail("systemctl", res)
+			}
+		}
+		return systemdParent, nil
+	default:
+		return "", nil
+	}
+}
+
+// RemoveEmptyParent removes the dedicated parent after its proxy is gone.
+func RemoveEmptyParent(ctx context.Context, runner *hosttool.Runner) error {
+	mount := cgroupV2Mount()
+	if mount == "" {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(mount, cgroupfsParent)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("could not remove the fleet proxy cgroup: %w", err)
+	}
+	body, err := os.ReadFile(proxySlicePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if string(body) != proxySliceUnit {
+		return nil
+	}
+	events, err := os.ReadFile(filepath.Join(mount, systemdParent, "cgroup.events")) //nolint:gosec // fixed kernel mount and slice
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if strings.Contains(string(events), "populated 1") {
+		return errors.New("the Dockwell proxy slice still has processes. Remove its ingress container and retry")
+	}
+	if _, err := os.Stat("/run/systemd/system"); err == nil {
+		result, err := runner.Run(ctx, systemctlTool, 15*time.Second, nil, "stop", systemdParent)
+		if err != nil || result.Code != 0 {
+			return errors.Join(err, hosttool.Fail("systemctl", result))
+		}
+	}
+	if err := os.Remove(proxySlicePath); err != nil {
+		return err
+	}
+	if _, err := os.Stat("/run/systemd/system"); err == nil {
+		result, err := runner.Run(ctx, systemctlTool, 15*time.Second, nil, "daemon-reload")
+		if err != nil || result.Code != 0 {
+			return errors.Join(err, hosttool.Fail("systemctl", result))
+		}
+	}
+	return nil
 }
 
 // proc is where the server's processes are.

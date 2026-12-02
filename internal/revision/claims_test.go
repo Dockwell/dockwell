@@ -658,15 +658,15 @@ func TestAReplicaIsDrainedBeforeItsStepStopsIt(t *testing.T) {
 				mu.Unlock()
 			}, nil
 		})
-		e.SetReplicaDrain(func(_ context.Context, ref resource.Ref, server string, _ bool) func() {
+		e.SetReplicaDrain(func(_ context.Context, ref resource.Ref, server string, _, _ bool) (func(bool), error) {
 			mu.Lock()
 			said = append(said, "drain "+ref.Name+" on "+server)
 			mu.Unlock()
-			return func() {
+			return func(bool) {
 				mu.Lock()
 				said = append(said, "release "+ref.Name+" on "+server)
 				mu.Unlock()
-			}
+			}, nil
 		})
 		apply(t, e, propose(t, e, "Run web on srv_A alone", webIn(prod, "srv_A")))
 		mu.Lock()
@@ -716,9 +716,9 @@ func TestReplicaDrainsOnFailureAndRollback(t *testing.T) {
 					}
 					return func(applied bool) { record(fmt.Sprintf("finish %t", applied)) }, nil
 				})
-				e.SetReplicaDrain(func(_ context.Context, _ resource.Ref, _ string, rollback bool) func() {
+				e.SetReplicaDrain(func(_ context.Context, _ resource.Ref, _ string, rollback, _ bool) (func(bool), error) {
 					record(fmt.Sprintf("drain %t", rollback))
-					return func() { record("release") }
+					return func(bool) { record("release") }, nil
 				})
 				agents := e.agents.(onDocker)
 				agent := agents[server]

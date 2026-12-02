@@ -60,6 +60,7 @@ type Manager struct {
 	IngressLoaded func()
 	// loaded are the cgroups the rules that are loaded resolved, nil while none are.
 	loaded       atomic.Pointer[ingressSockets]
+	inspected    atomic.Bool
 	lastLocal    []network
 	mu           sync.Mutex
 	desired      *agentv1.MeshDesired
@@ -258,6 +259,7 @@ func (m *Manager) Restore(ctx context.Context) error {
 	defer m.mu.Unlock()
 	body, err := m.readFile("desired.pb")
 	if errors.Is(err, os.ErrNotExist) {
+		m.inspected.Store(true)
 		return cleanup
 	}
 	if err != nil {
@@ -267,7 +269,11 @@ func (m *Manager) Restore(ctx context.Context) error {
 	if err := proto.Unmarshal(body, &desired); err != nil {
 		return errors.Join(cleanup, err)
 	}
-	return errors.Join(cleanup, m.apply(ctx, &desired, false))
+	applyErr := m.apply(ctx, &desired, false)
+	if applyErr == nil {
+		m.inspected.Store(true)
+	}
+	return errors.Join(cleanup, applyErr)
 }
 
 // Apply checkpoints the full peer set and then converges the local data plane.
@@ -564,6 +570,11 @@ func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool
 		return errors.Join(err, retry)
 	}
 	return nil
+}
+
+// IngressInspected reports whether startup has inspected the saved policy.
+func (m *Manager) IngressInspected() bool {
+	return m != nil && (m.Fake || m.inspected.Load() || m.IngressReady())
 }
 
 // IngressReady says this server's ingress proxy can reach a replica on another

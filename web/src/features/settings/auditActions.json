@@ -118,6 +118,7 @@
   "file.upload",
   "file.upload_failed",
   "file.upload_unconfirmed",
+  "fleet.address_only_retired",
   "fleet.replacement_blocked",
   "fleet.replica_replaced",
   "git_deploy_key.created",

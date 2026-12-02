@@ -752,7 +752,17 @@ func connectionReason(err error) string {
 // 0054). The certificates by DNS it was given go from its ingress first, as their
 // keys are revoked (ADR 0090). Joining again starts afresh.
 func forget(ctx context.Context, cfg Config) {
-	if cfg.presence == nil || !cfg.presence.remove() {
+	if cfg.presence == nil {
+		return
+	}
+	first := cfg.presence.remove()
+	// A later denial can retry ingress cleanup after transient inventory errors.
+	if fleet, ok := cfg.Fleet.(interface{ ForgetFleet(context.Context) error }); ok {
+		if err := fleet.ForgetFleet(ctx); err != nil {
+			cfg.Logger.WarnContext(ctx, "could not remove the server's fleet ingress state", "error", err)
+		}
+	}
+	if !first {
 		return
 	}
 	if cfg.Mesh != nil {
@@ -859,6 +869,12 @@ func session(ctx context.Context, cfg Config) (err error) {
 		inventory.Tunnels = cfg.Tunnels.Find(ctx)
 	}
 	hello := &agentv1.Hello{SftpBackups: cfg.Backups != nil, TestsSftpDestinations: cfg.Backups != nil, HostToolbox: cfg.toolbox != nil, Build: cfg.Build.Proto(), Inventory: inventory, ReadsTunnels: cfg.Tunnels != nil, DeliveryKey: key.Public(), WritesReferences: true, ServesRedirects: true, GuardsWaysIn: true, MakesFolders: true, OwnSettings: true, WritesFiles: true, MountsSecretFiles: cfg.mountsSecretFiles(), OwnsVolumes: true, Updates: cfg.Updates != nil, FollowsPace: true, ReadsOnepanel: cfg.OnePanel != nil, ManagesFiles: true, TransfersFiles: true, ArchivesFiles: true, FilesRest: true, ManagesSsh: cfg.ssh != nil, ManagesFirewall: true, GuardsDockerUdp: true, PagesListings: true, FirstPasswords: true, Forwards: cfg.Docker != nil, Drills: cfg.Backups != nil, ClickhouseBackups: cfg.Backups != nil, ActsOnUnits: cfg.System != nil, RegistryLogins: true, BuildLogins: true, BuildGitAuth: true, BuildGitBundle: true, Links: cfg.Docker != nil, ReadsPanels: cfg.Panels != nil, StopsPanels: cfg.Docker != nil, RemakesSwarmApps: cfg.Docker != nil, RunsHostAccess: cfg.Docker != nil, ReadsTakenReferences: true, ChecksPanelDomains: cfg.Panels != nil, KeepsRoutesPrivate: true, SignsIn: true, OneDatabaseBackups: cfg.Backups != nil, VolumeMoves: cfg.Backups != nil, LoadsCertificates: cfg.Certificates != nil, UpgradesItself: cfg.UpgradesItself, ProbesConnections: cfg.Probes != nil, MakesAppOwners: cfg.Docker != nil, ReadsAppPorts: cfg.Docker != nil, ReadsSockets: true, ReadsLogWindows: true, WebsiteHandy: true, BalancesFleet: cfg.Fleet != nil}
+	if fleet, ok := cfg.Fleet.(interface{ FleetAddress() bool }); ok {
+		hello.FleetAddress = fleet.FleetAddress()
+	}
+	if fleet, ok := cfg.Fleet.(interface{ FleetAddressProblem() string }); ok && !hello.FleetAddress {
+		hello.FleetAddressProblem = fleet.FleetAddressProblem()
+	}
 	if cfg.Backups != nil {
 		hello.BackupSealVersion = backupseal.ArchiveVersion
 	}

@@ -35,6 +35,7 @@ import (
 	"github.com/dockwell/dockwell/internal/delivery"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress"
+	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	"github.com/dockwell/dockwell/internal/registry"
 	"github.com/dockwell/dockwell/internal/resource"
 	containerkind "github.com/dockwell/dockwell/internal/resource/container"
@@ -2229,10 +2230,16 @@ func (c *calls) putFleet(ctx context.Context, put *agentv1.PutFleetCall) *agentv
 		return callFailed(errors.New("this agent has no ingress to balance fleet routes with"))
 	}
 	f := ingress.Fleet{Generation: put.GetGeneration(), Region: put.GetRegion()}
+	for _, target := range put.GetTargets() {
+		f.Targets = append(f.Targets, fleetaddr.Target{
+			Address: target.GetFleetAddress(), Environment: target.GetEnvironment(), Service: target.GetService(),
+			Container: target.GetContainerId(), DockerAddress: target.GetDockerAddress(), Ports: target.GetPorts(), Draining: target.GetDraining(),
+		})
+	}
 	for _, r := range put.GetRoutes() {
-		fr := ingress.FleetRoute{Environment: r.GetEnvironment(), Name: r.GetName(), Service: r.GetService(), Port: r.GetPort(), Sticky: r.GetSticky(), LocalDraining: r.GetLocalDraining()}
+		fr := ingress.FleetRoute{Environment: r.GetEnvironment(), Name: r.GetName(), Service: r.GetService(), Port: r.GetPort(), Sticky: r.GetSticky(), LocalDraining: r.GetLocalDraining(), Candidates: r.GetCandidates(), LocalAddress: r.GetLocalAddress(), AddressOnlyRetired: r.GetAddressOnlyRetired()}
 		for _, u := range r.GetUpstreams() {
-			fr.Upstreams = append(fr.Upstreams, ingress.FleetUpstream{Server: u.GetServerId(), Address: u.GetAddress(), Region: u.GetRegion(), Draining: u.GetDraining()})
+			fr.Upstreams = append(fr.Upstreams, ingress.FleetUpstream{Server: u.GetServerId(), Address: u.GetAddress(), Region: u.GetRegion(), Draining: u.GetDraining(), Container: u.GetContainerId(), FleetAddress: u.GetFleetAddress()})
 		}
 		f.Routes = append(f.Routes, fr)
 	}
@@ -2253,9 +2260,25 @@ func (c *calls) fleetStatus(ctx context.Context) *agentv1.CallResult {
 		return callFailed(err)
 	}
 	out := &agentv1.FleetStatusResult{Generation: gen, RemotesClosed: c.cfg.Fleet.RemotesClosed()}
+	if fleet, ok := c.cfg.Fleet.(interface {
+		FleetTargets(context.Context) ([]fleetaddr.Status, error)
+	}); ok {
+		list, err := fleet.FleetTargets(ctx)
+		if err != nil {
+			return callFailed(err)
+		}
+		for i := range list {
+			s := &list[i]
+			out.Targets = append(out.Targets, &agentv1.FleetTargetStatus{
+				FleetAddress: s.Target.Address, Environment: s.Target.Environment, Service: s.Target.Service,
+				Stamped: s.Stamped, Problem: s.Problem, OpenSockets: uint32(min(max(s.Open, 0), math.MaxInt32)), Draining: s.Target.Draining,
+				PeerAddresses: s.PeerAddresses, Fence: s.Fence,
+			})
+		}
+	}
 	for _, s := range list {
 		out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
-			Environment: s.Environment, Name: s.Name, Address: s.Address, ServerId: s.Server, Healthy: s.Healthy,
+			Environment: s.Environment, Name: s.Name, Address: s.Address, ServerId: s.Server, Healthy: s.Healthy, FleetAddress: s.FleetAddress, FleetAddressReady: s.FleetAddressReady, FleetAddressSelected: s.FleetAddressSelected,
 			InFlight: uint32(min(max(s.InFlight, 0), math.MaxInt32)), Sampled: s.Sampled, Draining: s.Draining, SameRegion: s.SameRegion,
 		})
 	}

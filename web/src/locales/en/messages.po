@@ -1575,6 +1575,9 @@ msgstr "Stopped serving the panel on {previous}"
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "Stopped {what} (PID {pid}) on {server}"
 
+msgid "Switched fleet ingress to verified replica addresses"
+msgstr "Switched fleet ingress to verified replica addresses"
+
 msgid "Tested backup storage"
 msgstr "Tested backup storage"
 

@@ -13,6 +13,7 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog/snapshot"
+	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/network"
@@ -317,6 +318,12 @@ func appendMountedVolumes(dst []string, kind, scope string, app *spec.Container,
 }
 
 func (e *Engine) applyStep(ctx context.Context, agent resource.Agent, server string, step resource.Step, desired proto.Message) error {
+	if route, ok := desired.(*spec.Route); ok && route.GetFleet().GetAddressSlot() != 0 {
+		if capable, ok := agent.(interface{ FleetAddress() bool }); ok && !capable.FleetAddress() {
+			resource.Report(ctx, resource.Outcome{Untouched: true})
+			return fault.New(ErrUnavailable, "the agent on %s cannot serve the reviewed fleet address. Update it and check its network privileges, then retry the change", server)
+		}
+	}
 	if step.DockerMaintenance != nil && step.DockerMaintenance.GetResumeCleanupToken() == "" && step.DockerMaintenance.GetImageAction().GetPush() == nil {
 		var wantImages, wantNetworks, wantVolumes bool
 		var onlyVolumes map[string]bool

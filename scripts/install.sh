@@ -1083,17 +1083,40 @@ uninstall() {
 		rm -f "$INITD"
 	fi
 	uninstall_ssh_restore
+	if [ -n "${remove_ingress:-}" ]; then
+		take_ingress_away
+	fi
+	fleet_retired=
+	for marker in "$DATA"/ingress/fleet-retired-*; do
+		if [ -e "$marker" ]; then
+			fleet_retired=1
+			break
+		fi
+	done
+	if [ -n "$fleet_retired" ] || [ -e "$DATA/ingress/fleet-cutover-pending" ] ||
+		[ -e "$DATA/ingress/fleet.json" ] || [ -e "$DATA/ingress/fleet-stamps.json" ] ||
+		[ -e "$DATA/ingress/fleet-fence.json" ] || [ -d "$DATA/ingress/boot/serving" ] ||
+		{ [ -x "$BIN" ] && [ -e "$DATA/agent/mesh/desired.pb" ]; }; then
+		[ -x "$BIN" ] || fail "Dockwell's binary is needed to remove the fleet ingress state. Restore it and run uninstall again."
+		if [ -n "${remove_ingress:-}" ]; then
+			"$BIN" cleanup-fleet-ingress --data-dir "$DATA" --remove-parent
+		else
+			"$BIN" cleanup-fleet-ingress --data-dir "$DATA"
+		fi
+	elif [ -n "${remove_ingress:-}" ]; then
+		take_empty_ingress_parent_away /etc/systemd/system/dockwellproxy.slice /sys/fs/cgroup
+	fi
 	if [ -e "$BIN" ]; then
 		found=1
 		rm -f "$BIN"
 	fi
 	if [ -z "$found" ]; then
 		say "Dockwell isn't installed on this server, so there's nothing to remove."
-		ingress_after_uninstall
+		[ -n "${remove_ingress:-}" ] || ingress_after_uninstall
 		return 0
 	fi
 	say "Removed Dockwell: $BIN and its service. Your workloads keep running."
-	ingress_after_uninstall
+	[ -n "${remove_ingress:-}" ] || ingress_after_uninstall
 	if [ -d "$DATA" ]; then
 		cat <<EOF
 Its data is still in $DATA, so installing again picks up where it left off.
@@ -1146,7 +1169,7 @@ ingress_after_uninstall() {
 	[ -n "$left" ] || return 0
 	cat <<EOF
 
-Dockwell's ingress is still here, so your routes keep answering: Caddy, in the
+Dockwell's ingress is still here, so your remaining routes keep answering: Caddy, in the
 container dockwell-ingress, holds the ports they need, 80 and perhaps 443, beside
 the container dockwell-ingress-keep and the network dockwell_ingress.
 To free those ports and remove them, run this again with --uninstall --remove-ingress.
@@ -1189,6 +1212,29 @@ set its restart policy back, as with docker update --restart=always <name>, and
 start it. Its certificates stay in $DATA/ingress, and if you install
 Dockwell again with this data, it takes the ports back for your routes.
 EOF
+}
+
+# Default uninstall can leave a running Caddy in its parent. A later explicit
+# ingress uninstall removes the empty parent even after the binary is gone.
+take_empty_ingress_parent_away() {
+	proxy_slice=$1
+	proxy_cgroups=$2
+	for parent in "$proxy_cgroups/dockwellproxy" "$proxy_cgroups/unified/dockwellproxy"; do
+		[ ! -d "$parent" ] || rmdir "$parent" || fail "The Dockwell proxy cgroup is still in use. Remove the ingress container and retry."
+	done
+	[ -f "$proxy_slice" ] || return 0
+	slice_body=$(cat "$proxy_slice")
+	[ "$slice_body" = "$(printf '%s\n' '[Unit]' 'Description=Dockwell ingress proxy cgroup' 'StopWhenUnneeded=no')" ] || return 0
+	for events in "$proxy_cgroups/dockwellproxy.slice/cgroup.events" "$proxy_cgroups/unified/dockwellproxy.slice/cgroup.events"; do
+		if [ -f "$events" ] && grep -qx 'populated 1' "$events"; then
+			fail "The Dockwell proxy slice is still in use. Remove the ingress container and retry."
+		fi
+	done
+	if [ -n "$booted" ] && [ "$init" = systemd ]; then
+		systemctl stop dockwellproxy.slice
+	fi
+	rm -f "$proxy_slice"
+	[ -z "$booted" ] || [ "$init" != systemd ] || systemctl daemon-reload
 }
 
 # options prints the options this run was given, for a command to run again,

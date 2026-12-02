@@ -6618,6 +6618,7 @@ func Kinds() []*apicli.Kind {
 				{Path: "fleet.sticky", Help: "Sends a visitor back to the replica that served them first, by a cookie, while it stays healthy. Unset, each request goes to the replica with the fewest connections, in the ingress server's region first."},
 				{Path: "fleet.sign_in_key", Help: "The key every server signs the route's sign-in cookies with, 32 random bytes in base64, so a visitor who signs in on one server is signed in on the others (ADR 0087, ADR 0120). Sealed at rest and given to each server sealed; a plan makes it, and planning the domain again with rotate_sign_in_key replaces it, signing everyone out.", Sensitive: true},
 				{Path: "fleet.sign_in_key_fingerprint", Help: "The key's SHA-256 fingerprint, which a server reads back in its place."},
+				{Path: "fleet.address_slot", Help: "The reviewed stable address slot for this route's service (ADR 0129)."},
 			},
 		},
 		{

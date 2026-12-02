@@ -120,6 +120,22 @@ func (c *Caddy) keepRunning(ctx context.Context) {
 	}
 }
 
+// CheckpointFleetConfig durably replaces both restart copies before the fleet
+// controller can retire a legacy endpoint.
+func (c *Caddy) CheckpointFleetConfig(ctx context.Context) error {
+	running, _, err := c.call(ctx, http.MethodGet, "/config/", nil, nil)
+	if err != nil {
+		return err
+	}
+	if !c.usable(running) {
+		return errors.New("the live Caddy configuration cannot be saved for fleet retirement")
+	}
+	if err := c.writeLastConfig(running); err != nil {
+		return err
+	}
+	return c.keepGood(running)
+}
+
 // readGood reads the agent's copy, or nil if it has none or can't use it.
 func (c *Caddy) readGood() []byte {
 	b, err := readIn(c.Dir, goodFile, maxConfigFile)

@@ -3,6 +3,7 @@
 package nftables
 
 import (
+	"math/bits"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -206,5 +207,21 @@ func TestAddressRulesAndDockerGuard(t *testing.T) {
 	script, err = table.Script()
 	if err != nil || !strings.Contains(script, "\t\tdrop comment \"policy guard Docker ports\"") {
 		t.Fatalf("guard with UDP included: %v\n%s", err, script)
+	}
+}
+
+func TestFleetMarksDoNotOverlapHostAllocations(t *testing.T) {
+	fleet := uint32(FleetRouteMark | FleetConnProxy | FleetConnReplica)
+	for name, reserved := range map[string]uint32{
+		"Calico": 0xffff0000, "kube-proxy": 0xc000, "Cilium": 0x0f00,
+		"Tailscale": 0x00ff0000, "Docker bridge accept example": 0x0001,
+		"Dockwell mesh": MeshIngressMark | MeshForwardMark | MeshDNSMark,
+	} {
+		if overlap := fleet & reserved; overlap != 0 {
+			t.Errorf("fleet uses %s bits %#x", name, overlap)
+		}
+	}
+	if bits.OnesCount32(fleet) != 3 {
+		t.Errorf("fleet needs three distinct bits, got %#x", fleet)
 	}
 }

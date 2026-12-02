@@ -319,11 +319,11 @@ func TestMeshFirewallOpensOnlyIngressPathsToReplicas(t *testing.T) {
 	}
 	got := firewall(conf, local, true, sockets, nil)
 	for _, rule := range []string{
-		`iifname "dockwell-mesh" oifname "br-app" ip saddr 10.111.255.2 ip daddr 10.112.0.5 tcp dport 8080 meta mark set meta mark | 0x200 accept`,
+		`iifname "dockwell-mesh" oifname "br-app" ip saddr 10.111.255.2 ip daddr 10.112.0.5 tcp dport 8080 ct mark set ct mark | 0x40 meta mark set meta mark | 0x200 accept`,
 		`iifname "br-app" oifname "dockwell-mesh" ip saddr 10.112.0.5 tcp sport 8080 ip daddr 10.111.255.2 ct state established meta mark set meta mark | 0x200 accept`,
 		// The ingress proxy and the agent's probes, each by its cgroup (M4, N8).
-		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/docker-abc.scope" meta mark set meta mark | 0x100 accept`,
-		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/dockwell.service" meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/docker-abc.scope" ct mark set ct mark | 0x20 meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/dockwell.service" ct mark set ct mark | 0x20 meta mark set meta mark | 0x100 accept`,
 		`iifname "dockwell-mesh" ip saddr 10.112.16.7 tcp sport 3000 ip daddr 10.111.255.1 ct state established meta mark set meta mark | 0x100 accept`,
 	} {
 		if !strings.Contains(got, rule) {
@@ -362,7 +362,7 @@ func TestMeshFirewallOpensOnlyIngressPathsToReplicas(t *testing.T) {
 		t.Errorf("with no cgroup known, a path out opens:\n%s", none)
 	}
 	conf.Ingress = nil
-	if got := firewall(conf, local, true, ingressSockets{}, nil); strings.Contains(got, "tcp ") {
+	if got := firewall(conf, local, true, ingressSockets{}, nil); strings.Contains(got, "tcp dport ") || strings.Contains(got, "tcp sport ") {
 		t.Errorf("with no ingress path, the tunnel still opens a TCP port:\n%s", got)
 	}
 }
@@ -412,6 +412,22 @@ func TestMeshBuildRulesTrackTheTransferAndItsPeer(t *testing.T) {
 	desired.Peers = nil
 	if got := firewall(desired, nil, true, sockets, m.activeBuildPaths()); strings.Contains(got, "51823") {
 		t.Fatalf("withdrawn peers still have build paths:\n%s", got)
+	}
+}
+
+func TestFleetIngressRefusesAnAddressInAnExistingBridge(t *testing.T) {
+	desired := &agentv1.MeshDesired{
+		Address: "10.111.255.1/32", ContainerBlock: "10.112.0.0/20",
+		Peers:   []*agentv1.MeshPeer{{Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20"}},
+		Ingress: []*agentv1.MeshIngress{{From: "10.111.255.2", To: "10.112.15.193", Port: 8080, DockerAddress: "10.112.0.5"}},
+	}
+	local := []network{{bridge: "replica", subnet: netip.MustParsePrefix("10.112.0.0/26")}}
+	if paths := ingressPaths(desired, local).in; len(paths) != 1 || paths[0].bridge != "replica" {
+		t.Fatalf("the fleet address did not use its replica's bridge: %v", paths)
+	}
+	local = append(local, network{bridge: "existing", subnet: netip.MustParsePrefix("10.112.15.192/26")})
+	if paths := ingressPaths(desired, local).in; len(paths) != 0 {
+		t.Fatalf("the fleet address was opened inside an existing Docker subnet: %v", paths)
 	}
 }
 
@@ -563,5 +579,27 @@ func TestApprovedRotationSurvivesAgentRestart(t *testing.T) {
 	}
 	if err := m.selectKey(first.GetPublicKey()); err == nil {
 		t.Fatal("the retired key was still usable")
+	}
+}
+
+func TestFleetRoutingClassifiesOnlyReviewedNewTuples(t *testing.T) {
+	desired := &agentv1.MeshDesired{
+		Address: "10.111.255.1/32", ContainerBlock: "10.112.0.0/20",
+		Peers: []*agentv1.MeshPeer{{Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20"}},
+		Ingress: []*agentv1.MeshIngress{
+			{From: "10.111.255.2", To: "10.112.15.193", Port: 8080, DockerAddress: "10.112.0.5"},
+			{From: "10.111.255.2", To: "10.112.0.5", Port: 8081},
+		},
+	}
+	local := []network{{bridge: "br-app", subnet: netip.MustParsePrefix("10.112.0.0/26")}}
+	_, rules, ok := strings.Cut(firewall(desired, local, true, ingressSockets{}, nil), "chain fleet_route {")
+	if !ok {
+		t.Fatal("fleet routing classifier is absent")
+	}
+	rules, _, _ = strings.Cut(rules, "\n}")
+	want := `iifname "dockwell-mesh" ip saddr 10.111.255.2 ip daddr 10.112.15.193 tcp dport 8080 meta mark set meta mark | 0x80`
+	if !strings.Contains(rules, want) || strings.Count(rules, "tcp dport") != 1 ||
+		strings.Contains(rules, "8081") || !strings.Contains(rules, "ct state established ct direction original ct mark") {
+		t.Fatalf("unexpected fleet classifier:\n%s", rules)
 	}
 }

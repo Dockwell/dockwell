@@ -1575,6 +1575,9 @@ msgstr "不再在 {previous} 上提供面板"
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "已在 {server} 上停止 {what}（PID {pid}）"
 
+msgid "Switched fleet ingress to verified replica addresses"
+msgstr "已切换集群入口，使用已验证的副本地址"
+
 msgid "Tested backup storage"
 msgstr "测试了备份存储"
 

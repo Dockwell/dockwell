@@ -37096,6 +37096,11 @@ components:
                     type: string
                     description: The key's SHA-256 fingerprint, which a server reads
                         back in its place.
+                addressSlot:
+                    type: integer
+                    description: The reviewed stable address slot for this route's
+                        service (ADR 0129).
+                    format: uint32
             description: RouteFleet is how a fleet route balances (ADR 0120).
         RouteGoes:
             type: object
@@ -42670,6 +42675,10 @@ components:
                     description: |-
                         Other servers reach it over the private network. False for one only its own
                          server reaches, as with the private network off.
+                fleetAddressProblem:
+                    type: string
+                    description: What to check when this replica cannot use its fleet
+                        address.
             description: TrafficReplica is one replica a fleet domain reaches.
         TrafficRoute:
             type: object

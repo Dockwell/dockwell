@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/authapi"
@@ -90,6 +91,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	var edits []*dockwellv1.Edit
+	type addressOwner struct{ environment, service string }
+	predicted := map[addressOwner]uint32{}
+	proposed := map[uint32]bool{}
 	var notes []revision.Note
 	ref := resource.Ref{Kind: route.Kind, Scope: b.envID, Name: b.routes[0].res.Name}
 	summary := strings.TrimSpace(m.GetSummary())
@@ -158,10 +162,10 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	var able []string
 	for _, srv := range chosen {
 		if h.Agents != nil {
-			if session, ok := h.Agents.Session(srv); ok && !session.BalancesFleet() {
+			if session, ok := h.Agents.Session(srv); ok && (!session.BalancesFleet() || !session.FleetAddress()) {
 				notes = append(notes, revision.Note{
 					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain},
-					Message: nameOf(srv) + "'s agent is older than serving a domain from every server, so it isn't ingress for " + domain + ". Update the agent on " + nameOf(srv) + ", then plan this again",
+					Message: nameOf(srv) + " cannot serve fleet addresses, so it isn't ingress for " + domain + ". Update its agent and check its network privileges, then plan this again",
 				})
 				continue
 			}
@@ -213,6 +217,23 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		next := proto.CloneOf(br.spec)
 		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint}
+		owner := addressOwner{br.res.Scope, br.spec.GetService()}
+		slot := predicted[owner]
+		if slot == 0 {
+			if err := h.db.View(ctx, func(tx *store.Tx) error {
+				var err error
+				slot, err = tx.PreviewFleetAddress(ctx, owner.environment, owner.service, proposed)
+				return err
+			}); err != nil {
+				return nil, authapi.Invalid(err)
+			}
+			predicted[owner], proposed[slot] = slot, true
+		}
+		next.Fleet.AddressSlot = slot
+		notes = append(notes, revision.Note{
+			Reason: "fleet_address_slot", Ref: ref, Names: []string{domain},
+			Message: fmt.Sprintf("%s uses fleet address slot %d on each replica server", br.spec.GetService(), slot),
+		})
 		next.Proof = ""
 		edits = append(edits, &dockwellv1.Edit{
 			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: br.res.Scope, Name: br.res.Name},
@@ -343,20 +364,33 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		return nil, err
 	}
 	slices.Sort(entries)
-	// What each entries server's proxy says of the replicas, asked side by side.
-	statuses := make([]*fleetStatus, len(entries))
+	// Ingresses report traffic and replica probes. Targets also report stamping
+	// problems when they run on servers that don't serve the domain themselves.
+	reporters := slices.Clone(entries)
+	byRoute := make(map[string]string, len(b.routes))
+	for i := range b.routes {
+		r := &b.routes[i]
+		byRoute[r.res.Name] = r.spec.GetService()
+	}
+	for i := range replicas {
+		if s := replicas[i].server; !slices.Contains(reporters, s) {
+			reporters = append(reporters, s)
+		}
+	}
+	statuses := make([]*fleetStatus, len(reporters))
 	var wg sync.WaitGroup
-	for i, s := range entries {
+	for i, s := range reporters {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, statusWait)
 			defer cancel()
 			st, err := h.Fleet.Status(ctx, s)
-			statuses[i] = &fleetStatus{server: s, ok: err == nil, remotesClosed: st.GetRemotesClosed()}
+			statuses[i] = &fleetStatus{server: s, ok: err == nil, remotesClosed: st.GetRemotesClosed(), targets: st.GetTargets()}
 			if err != nil {
 				return
 			}
 			for _, u := range st.GetUpstreams() {
-				if u.GetEnvironment() != b.envID || !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.res.Name == u.GetName() }) {
+				service := byRoute[u.GetName()]
+				if u.GetEnvironment() != b.envID || service == "" {
 					continue
 				}
 				to := u.GetServerId()
@@ -364,13 +398,17 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 					to = s
 				}
 				statuses[i].sampled += u.GetSampled()
-				statuses[i].to = append(statuses[i].to, sampledAt{server: to, sampled: u.GetSampled()})
+				statuses[i].to = append(statuses[i].to, sampledAt{
+					server: to, service: service, sampled: u.GetSampled(),
+					direct: u.GetFleetAddress() != "", ready: u.GetFleetAddressReady(),
+					legacy: u.GetAddress() != "" && !u.GetFleetAddressSelected(),
+				})
 			}
 		})
 	}
 	wg.Wait()
 	var total uint64
-	for _, st := range statuses {
+	for _, st := range statuses[:len(entries)] {
 		total += st.sampled
 	}
 	share := func(n uint64) float64 {
@@ -411,7 +449,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		r := &replicas[iR]
 		srv := servers[r.server]
 		var n uint64
-		for _, st := range statuses {
+		for _, st := range statuses[:len(entries)] {
 			for _, to := range st.to {
 				if to.server == r.server {
 					n += to.sampled
@@ -422,7 +460,8 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
 			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
 			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: b.envID, Name: r.service}, r.server),
-			Draining: h.Fleet.Draining(replica), Share: share(n), Reachable: mesh[r.server],
+			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
+			FleetAddressProblem: h.fleetAddressProblem(replica, srv.GetName(), statuses),
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
@@ -446,8 +485,10 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 }
 
 type sampledAt struct {
-	server  string
-	sampled uint64
+	server, service string
+	sampled         uint64
+	direct, ready   bool
+	legacy          bool
 }
 
 type fleetStatus struct {
@@ -455,8 +496,58 @@ type fleetStatus struct {
 	ok      bool
 	sampled uint64
 	to      []sampledAt
+	targets []*agentv1.FleetTargetStatus
 	// remotesClosed says its proxy lists no replica on another server now.
 	remotesClosed bool
+}
+
+func fleetReplicaDraining(replica fleetingress.Replica, statuses []*fleetStatus) bool {
+	for _, status := range statuses {
+		if status.server != replica.Server || !status.ok {
+			continue
+		}
+		for _, target := range status.targets {
+			if target.GetEnvironment() == replica.Environment && target.GetService() == replica.Service && target.GetDraining() && target.GetFence() != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName string, statuses []*fleetStatus) string {
+	if h.Agents != nil {
+		if session, ok := h.Agents.Session(replica.Server); ok && !session.FleetAddress() {
+			if problem := session.FleetAddressProblem(); problem != "" {
+				return problem
+			}
+			return "Update the agent on " + serverName + " to check its replicas"
+		}
+	}
+	checked, ready, legacy := false, false, false
+	for _, st := range statuses {
+		if st.server == replica.Server {
+			for _, target := range st.targets {
+				if target.GetEnvironment() == replica.Environment && target.GetService() == replica.Service && target.GetProblem() != "" {
+					return target.GetProblem()
+				}
+			}
+		}
+		for _, up := range st.to {
+			if up.server == replica.Server && up.service == replica.Service {
+				checked = checked || up.direct
+				ready = ready || up.ready
+				legacy = legacy || up.legacy
+			}
+		}
+	}
+	if legacy {
+		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica"
+	}
+	if checked && !ready {
+		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses"
+	}
+	return ""
 }
 
 // trafficEntry is how clients find an entries server: the records Dockwell keeps
