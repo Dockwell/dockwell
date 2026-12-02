@@ -58,8 +58,6 @@ import (
 	"os"
 	"syscall"
 	"time"
-
-	"golang.org/x/net/websocket"
 )
 
 func main() {

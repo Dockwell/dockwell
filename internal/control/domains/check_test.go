@@ -16,6 +16,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 )
 
 // aServer is one with a private address of its own, Docker's bridge, a TUN's address
@@ -118,5 +119,26 @@ func TestEachCallerHasItsOwnMinute(t *testing.T) {
 	now = now.Add(time.Minute)
 	if !c.allow("token:a") {
 		t.Error("a new minute didn't let it check again")
+	}
+}
+
+func TestFleetTrafficPathRequiresALiveFence(t *testing.T) {
+	replica := fleetingress.Replica{Server: "replica", Environment: "env_one", Service: "web"}
+	target := &agentv1.FleetTargetStatus{Environment: replica.Environment, Service: replica.Service, Draining: true}
+	from := &fleetStatus{server: "ingress", ok: true, targets: []*agentv1.FleetTargetStatus{target}}
+	to := &fleetStatus{server: replica.Server, ok: true, targets: []*agentv1.FleetTargetStatus{target}}
+	if fleetReplicaDraining(replica, []*fleetStatus{from, to}) {
+		t.Fatal("reported a drain without a fence")
+	}
+	target.Fence = "verified"
+	if fleetReplicaDraining(replica, []*fleetStatus{from}) {
+		t.Fatal("used the wrong server's fence")
+	}
+	if !fleetReplicaDraining(replica, []*fleetStatus{from, to}) {
+		t.Fatal("failed to report the receiver's live fence")
+	}
+	to.ok = false
+	if fleetReplicaDraining(replica, []*fleetStatus{from, to}) {
+		t.Fatal("reported a fence after the live receiver status was lost")
 	}
 }

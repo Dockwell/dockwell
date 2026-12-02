@@ -2288,6 +2288,10 @@ func (c *Caddy) mutateServers(ctx context.Context, edit func(map[string]json.Raw
 			return err
 		}
 		hadFleetHealth := servers[fleetHealthServer] != nil
+		if err := c.useInstalledFleetPort(servers[fleetHealthServer]); err != nil {
+			c.forgetGeneration(generation)
+			return err
+		}
 		if err := edit(servers, generation); err != nil {
 			c.forgetGeneration(generation)
 			return err

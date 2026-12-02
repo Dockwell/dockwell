@@ -57,7 +57,9 @@ func prefix(addr netip.Addr) *net.IPNet {
 
 // Probe verifies namespace setup and route and neighbor privileges on a scratch
 // network. It leaves the host's network state alone.
-func Probe() error {
+func Probe() error { return inScratchNetwork(probeNetwork) }
+
+func inScratchNetwork(work func() error) error {
 	done := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -73,7 +75,7 @@ func Probe() error {
 			done <- err
 			return
 		}
-		err = probeNetwork()
+		err = work()
 		if restore := unix.Setns(own, unix.CLONE_NEWNET); restore != nil {
 			done <- errors.Join(err, restore)
 			return
@@ -225,12 +227,33 @@ func checkStamp(addr netip.Addr, next, old Stamp, ns *os.File) error {
 	})
 }
 
-func ensureStamp(addr netip.Addr, stamp Stamp, ns *os.File) error {
-	if err := namespaceAddress(ns, addr, func(lo netlink.Link, expected *netlink.Addr) error {
-		if err := netlink.AddrAdd(lo, expected); !errors.Is(err, unix.EEXIST) {
-			return err
+func ensureStamp(addr netip.Addr, stamp Stamp, ns *os.File) (retErr error) {
+	var addedAddress, addedNeighbor bool
+	defer func() {
+		if retErr == nil {
+			return
 		}
-		return nil
+		if addedNeighbor {
+			n, err := stampNeighbor(addr, stamp)
+			if err == nil && n != nil && sameNeighbor(n, stamp) {
+				err = ignoreGone(netlink.NeighDel(n))
+			}
+			retErr = errors.Join(retErr, err)
+		}
+		if addedAddress {
+			err := namespaceAddress(ns, addr, func(lo netlink.Link, expected *netlink.Addr) error {
+				return ignoreGone(netlink.AddrDel(lo, expected))
+			})
+			retErr = errors.Join(retErr, err)
+		}
+	}()
+	if err := namespaceAddress(ns, addr, func(lo netlink.Link, expected *netlink.Addr) error {
+		err := netlink.AddrAdd(lo, expected)
+		addedAddress = err == nil
+		if errors.Is(err, unix.EEXIST) {
+			return nil
+		}
+		return err
 	}); err != nil {
 		return err
 	}
@@ -247,6 +270,7 @@ func ensureStamp(addr netip.Addr, stamp Stamp, ns *os.File) error {
 		if err := netlink.NeighAdd(n); err != nil {
 			return err
 		}
+		addedNeighbor = true
 	} else if !sameNeighbor(n, stamp) {
 		return fmt.Errorf("the neighbor for fleet address %s changed. Restore the owned neighbor or remove the conflict and retry", addr)
 	}

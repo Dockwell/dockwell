@@ -484,7 +484,7 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 			r := call.GetRoutes()[i]
 			for _, u := range oldRoute.GetUpstreams() {
 				if keep(u) && !slices.ContainsFunc(r.GetUpstreams(), func(v *agentv1.FleetUpstream) bool {
-					return v.GetServerId() == u.GetServerId() && upstreamDial(v) == upstreamDial(u)
+					return sameUpstream(v, u)
 				}) {
 					r.Upstreams = append(r.Upstreams, proto.CloneOf(u))
 				}
@@ -510,6 +510,16 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 		slices.SortFunc(out.Paths[s], func(a, b *agentv1.MeshIngress) int { return strings.Compare(pathKey(a), pathKey(b)) })
 	}
 	return out
+}
+
+func sameUpstream(a, b *agentv1.FleetUpstream) bool {
+	if a.GetServerId() != b.GetServerId() {
+		return false
+	}
+	if a.GetFleetAddress() != "" && b.GetFleetAddress() != "" {
+		return a.GetFleetAddress() == b.GetFleetAddress()
+	}
+	return a.GetAddress() != "" && a.GetAddress() == b.GetAddress()
 }
 
 func upstreamDial(u *agentv1.FleetUpstream) string {

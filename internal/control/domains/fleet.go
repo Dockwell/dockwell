@@ -401,6 +401,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 				statuses[i].to = append(statuses[i].to, sampledAt{
 					server: to, service: service, sampled: u.GetSampled(),
 					direct: u.GetFleetAddress() != "", ready: u.GetFleetAddressReady(),
+					legacy: u.GetAddress() != "" && !u.GetFleetAddressSelected(),
 				})
 			}
 		})
@@ -459,7 +460,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
 			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
 			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: b.envID, Name: r.service}, r.server),
-			Draining: h.Fleet.Draining(replica), Share: share(n), Reachable: mesh[r.server],
+			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
 			FleetAddressProblem: h.fleetAddressProblem(replica, srv.GetName(), statuses),
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
@@ -487,6 +488,7 @@ type sampledAt struct {
 	server, service string
 	sampled         uint64
 	direct, ready   bool
+	legacy          bool
 }
 
 type fleetStatus struct {
@@ -499,13 +501,27 @@ type fleetStatus struct {
 	remotesClosed bool
 }
 
+func fleetReplicaDraining(replica fleetingress.Replica, statuses []*fleetStatus) bool {
+	for _, status := range statuses {
+		if status.server != replica.Server || !status.ok {
+			continue
+		}
+		for _, target := range status.targets {
+			if target.GetEnvironment() == replica.Environment && target.GetService() == replica.Service && target.GetDraining() && target.GetFence() != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName string, statuses []*fleetStatus) string {
 	if h.Agents != nil {
 		if session, ok := h.Agents.Session(replica.Server); ok && !session.FleetAddress() {
 			return "Update the agent on " + serverName + " to check its replicas"
 		}
 	}
-	checked, ready := false, false
+	checked, ready, legacy := false, false, false
 	for _, st := range statuses {
 		if st.server == replica.Server {
 			for _, target := range st.targets {
@@ -515,10 +531,15 @@ func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName s
 			}
 		}
 		for _, up := range st.to {
-			if up.server == replica.Server && up.service == replica.Service && up.direct {
-				checked, ready = true, ready || up.ready
+			if up.server == replica.Server && up.service == replica.Service {
+				checked = checked || up.direct
+				ready = ready || up.ready
+				legacy = legacy || up.legacy
 			}
 		}
+	}
+	if legacy {
+		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica"
 	}
 	if checked && !ready {
 		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses"

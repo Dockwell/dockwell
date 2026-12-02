@@ -129,6 +129,12 @@ func TestFleetHealthPortClaimedAfterProbeOnRealCaddy(t *testing.T) {
 	if err != nil || len(routes) != 1 || routes[0].Edited || routes[0].Balance.HealthDial != c.fleetHealthAddress() {
 		t.Fatalf("active check did not follow the retried listener: %v, %v", routes, err)
 	}
+	installed, config := c.fleetHealthAddress(), fleetConfig(t, c)
+	c.fleetPort.Store(0) // a fresh agent has no process-local port
+	put(t, c, r)
+	if c.fleetHealthAddress() != installed || fleetConfig(t, c) != config {
+		t.Fatal("first operation after agent restart displaced the live listener")
+	}
 }
 
 func TestFleetLegacyChurnAndRetirementKeepIdleClientsOnRealCaddy(t *testing.T) {

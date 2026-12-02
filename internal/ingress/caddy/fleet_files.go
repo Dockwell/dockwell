@@ -96,6 +96,29 @@ func (c *Caddy) adoptFleetPort(dial string) {
 	}
 }
 
+// useInstalledFleetPort reads Caddy's listener even on the first operation of
+// a new agent. A probe or a bind retry cannot displace a running listener.
+func (c *Caddy) useInstalledFleetPort(raw json.RawMessage) error {
+	if c.FleetHealthPort != 0 || len(raw) == 0 {
+		return nil
+	}
+	var server struct {
+		Listen []string
+	}
+	if err := json.Unmarshal(raw, &server); err != nil {
+		return err
+	}
+	if len(server.Listen) != 1 {
+		return errors.New("the fleet health listener in Caddy changed. Restore the loopback listener and retry")
+	}
+	ap, err := netip.ParseAddrPort(server.Listen[0])
+	if err != nil || ap.Addr() != netip.MustParseAddr("127.0.0.1") || ap.Port() < fleetHealthPort || ap.Port() >= fleetHealthPort+fleetHealthPorts {
+		return errors.New("the fleet health port in Caddy changed. Restore the loopback listener and retry")
+	}
+	c.fleetPort.Store(int32(ap.Port()))
+	return nil
+}
+
 // stageFleet publishes the group's serving files before Caddy can use it.
 // The group changes with the route's access rules or candidate set. An old
 // config therefore continues using its own files if a new load is refused.
@@ -105,6 +128,15 @@ func (c *Caddy) stageFleet(ctx context.Context, r ingress.Route) (ingress.Route,
 	}
 	r.Paused = false
 	c.adoptFleetPort(r.Balance.HealthDial)
+	if c.FleetHealthPort == 0 && c.fleetPort.Load() == 0 {
+		servers, _, _, err := c.readServers(ctx)
+		if err != nil {
+			return r, err
+		}
+		if err := c.useInstalledFleetPort(servers[fleetHealthServer]); err != nil {
+			return r, err
+		}
+	}
 	if err := c.chooseFleetPort(); err != nil {
 		return r, err
 	}

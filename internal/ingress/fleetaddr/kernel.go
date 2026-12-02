@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -51,6 +52,7 @@ type Kernel struct {
 	pending      map[string]Stamp
 	allocated    map[netip.Prefix]bool
 	retained     bool
+	boot         string
 	issues       map[string]string
 	fence        string
 	fenceHash    string
@@ -117,6 +119,11 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 		return errors.New("this server cannot configure fleet replica addresses. Check its network namespace and route privileges")
 	}
 	if !k.loaded {
+		boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		if err != nil {
+			return fmt.Errorf("could not identify the fleet routing host boot: %w", err)
+		}
+		k.boot = strings.TrimSpace(string(boot))
 		raw, err := os.ReadFile(k.checkpoint())
 		k.stamps, k.pending, k.allocated = map[string]Stamp{}, map[string]Stamp{}, map[netip.Prefix]bool{}
 		if err == nil {
@@ -124,8 +131,10 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 			if err := json.Unmarshal(raw, &saved); err != nil {
 				return err
 			}
-			if saved.Version == 1 {
-				k.stamps, k.pending, k.allocated = saved.Applied, saved.Pending, saved.Ranges
+			if saved.Version == 1 && (saved.Boot == k.boot || saved.Boot == "") {
+				maps.Copy(k.stamps, saved.Applied)
+				maps.Copy(k.pending, saved.Pending)
+				maps.Copy(k.allocated, saved.Ranges)
 			}
 			k.owned = true
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -223,6 +232,7 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 
 type stampCheckpoint struct {
 	Version int
+	Boot    string
 	Applied map[string]Stamp
 	Pending map[string]Stamp
 	Ranges  map[netip.Prefix]bool
@@ -275,15 +285,20 @@ func (k *Kernel) syncStamp(ctx context.Context, t Target) error {
 	if err := ensureStamp(address, stamp, ns); err != nil {
 		return errors.Join(err, removeStamp(ctx, k.Client, t.Address, stamp))
 	}
-	k.stamps[t.Address] = stamp
-	delete(k.pending, t.Address)
+	return k.commitStamp(t.Address, old, stamp)
+}
+
+// Keep the pending journal entry until an applied record has reached disk.
+func (k *Kernel) commitStamp(address string, old, next Stamp) error {
+	k.stamps[address] = next
+	delete(k.pending, address)
 	if err := k.save(true); err != nil {
 		if old.Container == "" {
-			delete(k.stamps, t.Address)
+			delete(k.stamps, address)
 		} else {
-			k.stamps[t.Address] = old
+			k.stamps[address] = old
 		}
-		k.pending[t.Address] = stamp
+		k.pending[address] = next
 		return err
 	}
 	return nil
@@ -297,7 +312,7 @@ func (k *Kernel) save(active bool) error {
 		k.owned = false
 		return nil
 	}
-	raw, err := json.Marshal(stampCheckpoint{Version: 1, Applied: k.stamps, Pending: k.pending, Ranges: k.allocated})
+	raw, err := json.Marshal(stampCheckpoint{Version: 1, Boot: k.boot, Applied: k.stamps, Pending: k.pending, Ranges: k.allocated})
 	if err != nil {
 		return err
 	}
@@ -370,7 +385,7 @@ func (k *Kernel) installFence(ctx context.Context, targets []Target, held []stri
 		var witness [16]byte
 		rand.Read(witness[:])
 		k.fenceWitness = hex.EncodeToString(witness[:])
-		installed = strings.Replace(installed, "table inet dockwell_fleet {\n", "table inet dockwell_fleet {\ncomment \""+k.fenceWitness+"\"\n", 1)
+		installed = strings.ReplaceAll(installed, "reject with tcp reset\n", "reject with tcp reset comment \""+k.fenceWitness+"\"\n")
 	}
 	result, err := k.Tools.Run(ctx, nftables.Tool, 10*time.Second, []byte(installed), "-f", "-")
 	if err != nil || result.Code != 0 {

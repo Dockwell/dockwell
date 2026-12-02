@@ -65,16 +65,6 @@ func (v *View) Replica(ref resource.Ref, server string) dockwellv1.HealthState {
 	return v.Health.Replica(ref, server)
 }
 
-// Draining says whether a replica is being drained from every ingress now.
-func (v *View) Draining(r Replica) bool {
-	if v == nil || v.Keeper == nil {
-		return false
-	}
-	v.Keeper.mu.Lock()
-	defer v.Keeper.mu.Unlock()
-	return v.Keeper.draining[r] > 0
-}
-
 // Addresses are a replica's containers that serve, by their private address.
 func (v *View) Addresses(r Replica) []Address {
 	if v == nil || v.Health == nil {
