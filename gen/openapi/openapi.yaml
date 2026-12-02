@@ -25687,6 +25687,9 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/ServerMeshRetirement'
+                mtu:
+                    type: integer
+                    format: uint32
             description: GetServerMeshResponse reports the installation's mesh ranges, servers and links.
         GetServerResponse:
             type: object
@@ -37049,7 +37052,20 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/ServerMeshNetwork'
+                action:
+                    $ref: '#/components/schemas/ServerMeshAction'
+                blockedPeer:
+                    type: string
+                    description: Peer to which the server has no usable path, when state is no_path.
             description: ServerMesh is a server's allocation and recent view of its mesh peers.
+        ServerMeshAction:
+            type: object
+            properties:
+                kind:
+                    type: string
+                changeId:
+                    type: string
+            description: ServerMeshAction is a fix a client can open for this network state.
         ServerMeshLink:
             type: object
             properties:
@@ -37074,6 +37090,26 @@ components:
                 environment:
                     type: string
             description: ServerMeshNetwork names a managed environment subnet on one server.
+        ServerMeshPathTest:
+            type: object
+            properties:
+                fromServer:
+                    type: string
+                toServer:
+                    type: string
+                kind:
+                    type: string
+                endpoint:
+                    type: string
+                outcome:
+                    type: string
+                rttMicros:
+                    type: integer
+                    format: uint32
+                checkedAt:
+                    type: string
+                    format: date-time
+            description: ServerMeshPathTest shows which direction was tested and what the agent saw.
         ServerMeshPeer:
             type: object
             properties:
@@ -37097,6 +37133,14 @@ components:
                     type: string
                 running:
                     type: boolean
+                path:
+                    type: string
+                plannedPath:
+                    type: string
+                tests:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMeshPathTest'
             description: ServerMeshPeer describes a peer handshake, transfer and observed problem.
         ServerMeshRetirement:
             type: object

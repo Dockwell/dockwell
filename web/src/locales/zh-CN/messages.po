@@ -23894,12 +23894,15 @@ msgstr "服务器失联时"
 msgid "Addresses held after removal"
 msgstr "移除后保留的地址"
 
-msgid "Awaiting handshake"
-msgstr "等待握手"
+msgid "Answered"
+msgstr "已响应"
 
 #. placeholder {0}: removal.server
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "正在等待 {waiting} 确认移除，之后才能重新使用 {0} 的地址。"
+
+msgid "Checking paths"
+msgstr "正在检查路径"
 
 msgid "Choose a link"
 msgstr "选择一个链接"
@@ -23922,6 +23925,9 @@ msgstr "容器子网"
 msgid "Could not read mesh status"
 msgstr "无法读取私有网络状态"
 
+msgid "Dockwell relay"
+msgstr "Dockwell 中继"
+
 msgid "Endpoint override"
 msgstr "自定义端点"
 
@@ -23940,14 +23946,36 @@ msgstr "要移除的链接"
 msgid "Link two subnets"
 msgstr "连接两个子网"
 
+#. placeholder {0}: server.blockedPeer
+msgid "No path to {0}"
+msgstr "无法连接到 {0}"
+
+msgid "No route"
+msgstr "无可用路由"
+
+msgid "Not in the network yet"
+msgstr "尚未加入专用网络"
+
 msgid "Observed endpoint"
 msgstr "检测到的端点"
 
 msgid "Offline agents: {away}."
 msgstr "代理已离线：{away}。"
 
+msgid "Previously reviewed"
+msgstr "先前审核的路径"
+
 msgid "Private network"
 msgstr "私有网络"
+
+msgid "Proposed path {planned}"
+msgstr "建议使用 {planned}"
+
+msgid "Public IPv4"
+msgstr "公网 IPv4"
+
+msgid "Public IPv6"
+msgstr "公网 IPv6"
 
 msgid "Relay server"
 msgstr "中继服务器"
@@ -23955,8 +23983,14 @@ msgstr "中继服务器"
 msgid "Remove a link"
 msgstr "移除链接"
 
+msgid "Review Tailscale plan"
+msgstr "审核 Tailscale 方案"
+
 msgid "Review mesh plan"
 msgstr "查看私有网络计划"
+
+msgid "Review options"
+msgstr "查看可选方案"
 
 msgid "Rotate WireGuard key"
 msgstr "轮换 WireGuard 密钥"
@@ -23973,8 +24007,17 @@ msgstr "要自定义端点的服务器"
 msgid "Set up mesh"
 msgstr "设置私有网络"
 
+msgid "Starting WireGuard"
+msgstr "正在启动 WireGuard"
+
+msgid "Tailscale"
+msgstr "Tailscale"
+
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
+
+msgid "Waiting for agent"
+msgstr "正在等待代理连接"
 
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
@@ -23982,6 +24025,9 @@ msgstr "经由 {0}"
 
 msgid "{received} received · {sent} sent"
 msgstr "已接收 {received} · 已发送 {sent}"
+
+msgid "{rtt} ms"
+msgstr "{rtt} 毫秒"
 
 msgid "All activity"
 msgstr "全部动态"
@@ -24707,12 +24753,6 @@ msgstr "私有地址"
 
 msgid "Processor"
 msgstr "处理器"
-
-msgid "Public IPv4"
-msgstr "公网 IPv4"
-
-msgid "Public IPv6"
-msgstr "公网 IPv6"
 
 msgid "Reachable"
 msgstr "可访问"

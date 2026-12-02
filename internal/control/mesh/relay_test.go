@@ -58,7 +58,7 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 			}
 			t.Cleanup(detach)
 			report := &agentv1.MeshReport{
-				PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), SupportsMeshTransit: true,
+				PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), SupportsMeshTransit: true, SupportsPathProbes: true,
 				TransitPublicKey: bytes.Repeat([]byte{byte(i + 10)}, 32),
 			}
 			if i == 0 {
@@ -82,6 +82,7 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 			}
 			return s
 		}
+		reportPathTests(t, m, reporters, passPaths)
 		run()
 		if m.pending == "" || state().config.GetRelayServer() != "" || m.streams["nat-a"].last.GetTransit() != nil {
 			t.Fatal("relay setup did not wait for plan approval")

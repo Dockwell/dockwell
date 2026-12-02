@@ -155,7 +155,13 @@ export function needsPasskey(plan: Plan | undefined): boolean {
       reboots(plan) ||
       // A removal cuts a server off and revokes what it holds (ADR 0090).
       plan.removes !== undefined ||
-      plan.resources.some((resource) => resource.resource?.kind === "fleet.mesh") ||
+      plan.resources.some(
+        (r) =>
+          r.resource?.kind === "fleet.mesh" &&
+          (r.action !== PlanAction.UPDATE ||
+            !r.changes.length ||
+            r.changes.some((c) => c.path !== "reviewed_paths" && c.path !== "paths" && !c.path.startsWith("paths["))),
+      ) ||
       cleansDocker(plan) ||
       dockerImagePasskey(plan) ||
       plan.resources.some((r) => {

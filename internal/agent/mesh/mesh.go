@@ -91,6 +91,7 @@ type Manager struct {
 	buildPaths   map[buildPath]int
 	buildDirty   bool
 	endpoints    map[string]endpointReservation
+	pathResults  atomic.Pointer[pathResults]
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -263,6 +264,10 @@ func (m *Manager) Restore(ctx context.Context) error {
 
 // Apply checkpoints the full peer set and then converges the local data plane.
 func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
+	if desired.GetPathProbes() != nil {
+		desired = proto.CloneOf(desired)
+		desired.PathProbes = nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if desired.GetProbe() {
@@ -608,7 +613,12 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 	out := &agentv1.MeshReport{
 		Unavailable: m.probeProblem, Running: m.running,
 		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
-		DnsProblem: m.dnsStatus(),
+		DnsProblem:         m.dnsStatus(),
+		SupportsPathProbes: true,
+		TailscaleAddresses: tailscaleAddresses(),
+	}
+	if results := m.pathResults.Load(); results != nil {
+		out.PathResults = results.rows
 	}
 	if m.key != (wgtypes.Key{}) {
 		key, relayPublic := m.keys.derive(&m.key)
@@ -703,10 +713,14 @@ func (m *Manager) ConfigureNetwork(ctx context.Context, req *docker.NetworkCreat
 	}
 	req.Labels[labelScope], req.Labels[labelSubnet] = networkkind.EnvironmentOf(scope), pool.String()
 	req.IPAM = &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: pool.String()}}}
+	mtu := fleet.MTU
+	if m.desired.GetPathMtu() == fleet.TailscaleMTU {
+		mtu = fleet.TailscaleMTU
+	}
 	req.Options = map[string]string{
 		"com.docker.network.bridge.gateway_mode_ipv4":       "nat",
 		"com.docker.network.bridge.trusted_host_interfaces": fleet.Interface,
-		"com.docker.network.driver.mtu":                     strconv.Itoa(fleet.MTU),
+		"com.docker.network.driver.mtu":                     strconv.Itoa(mtu),
 	}
 	return nil
 }

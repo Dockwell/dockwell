@@ -13,6 +13,10 @@ import (
 
 // PolicyDigest acknowledges one exact desired policy, including withdrawals.
 func PolicyDigest(desired *agentv1.MeshDesired) []byte {
+	if desired.GetPathProbes() != nil {
+		desired = proto.CloneOf(desired)
+		desired.PathProbes = nil
+	}
 	raw, err := (proto.MarshalOptions{Deterministic: true}).Marshal(desired)
 	if err != nil {
 		return nil

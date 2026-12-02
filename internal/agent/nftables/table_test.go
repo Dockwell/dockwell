@@ -49,6 +49,7 @@ table inet dockwell {
 		icmp type echo-request limit rate 5/second burst 10 packets accept
 		icmpv6 type echo-request limit rate 5/second burst 10 packets accept
 		udp dport { 51820, 51821 } meta mark & 0x100 == 0x100 accept
+		udp dport 51825 ct status dnat ct original proto-dst { 51820, 51821 } meta mark & 0x100 == 0x100 accept
 		iifname "dockwell-mesh" icmp type { echo-request, echo-reply } meta mark & 0x100 == 0x100 accept
 		iifname "dockwell-mesh" tcp dport 51823 meta mark & 0x100 == 0x100 accept
 		iifname "dockwell-mesh" tcp dport 51824 meta mark & 0x100 == 0x100 accept

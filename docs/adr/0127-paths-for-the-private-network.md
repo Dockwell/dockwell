@@ -1,0 +1,60 @@
+# 0127. Paths for the private network
+
+- Status: Proposed
+- Date: 2026-12-01
+
+## Context
+
+A cloud server can have a public IPv4 address and drop every inbound UDP packet in its provider firewall. A home server can know the address its router uses and have no forwarded port. Both can already reach each other through a private network. The endpoint inventory in [ADR 0034](0034-a-servers-public-address.md) can suggest where to test. A proven address for DNS or an HTTPS connection does not establish that WireGuard traffic can reach that port.
+
+[ADR 0117](0117-a-private-network-between-servers.md) supplies the kernel WireGuard identities, server and container addresses, and environment isolation. [ADR 0121](0121-private-service-names-relay-and-key-rotation.md) supplies private names, the encrypted relay and reviewed key rotation. [Fleet ingress](0120-fleet-ingress.md) and [build distribution](0122-fleet-builders-and-image-distribution.md) continue to use the inner network, its health signals, and their narrowly scoped firewall exceptions. The path between agents can change while all of those addresses and permissions stay the same.
+
+## 1. Test paths and explain the plan
+
+An updated agent advertises the IPv4 addresses on an up `tailscale0` in `100.64.0.0/10`. The list is capped at two. Dockwell needs no Tailscale API credential. Both agents must advertise an address before this path is tested, and the sender binds to its own Tailscale address and device. A signed reply proves the specific peer can be reached, so an address alone never establishes that two servers share a tailnet. Tailnet ACLs still govern whether the peer can answer.
+
+The control plane uses the known way-in candidate for each public family under ADR 0034, plus any reviewed endpoint override. Overrides pin the server's own candidate, and a new override can be tested once it is approved. Its endpoint does not enter the peer policy until a test passes. No raw port or arbitrary destination comes from the panel, a probe request or an agent's claimed test result. A public candidate must come from the fleet's address inventory, a tailnet candidate from the named peer's reported interface, and a custom port from a reviewed override. The installation already trusts joined agents to report their own inventory. WireGuard's local address ranges are excluded from the outer destinations.
+
+For connected agents with different WireGuard keys, the control plane issues directional HMAC keys over the authenticated agent streams. The keys derive from a control-process random secret and ordered server IDs and expire within two minutes. The agents forget the grants at stream close. A removed server also disappears from connected peers' grants. Keys stay in memory and never enter the saved policy, plan, Activity or response for a person. A probe contains a protocol magic value, a key selector, a random nonce and a SHA-256 HMAC. A response covers the same nonce with a different HMAC domain. The sender uses a connected UDP socket and accepts only a matching authenticated answer from the literal candidate. The receiver ignores failed authentication, expired grants and excess packets. Responses are the same size as requests. A per-key limit of six replies per second and a shared input limit of 256 packets per second bound reflection and verification cost. Outbound probe work is paced to 40 destinations per second with at most 40 tests in flight. Each test waits one second at most. Endpoints are refreshed periodically while the agents are connected, and evidence older than 75 seconds ages out.
+
+### The WireGuard port
+
+The test addresses the same UDP port that WireGuard will use, 51820. A stock userspace listener on 51820 and kernel WireGuard cannot hold the socket together. Instead, a small expiring nftables table redirects only local-destination packets with the fixed probe header and exact length to the agent's UDP socket at 51825. This works before WireGuard is configured and while it is running. Conntrack restores the original source port on the response. Dockwell's firewall admits the redirected packet only with that original port, the NAT state and the earlier probe mark. The local socket port is blocked for direct traffic. The rule also covers UDP 51821 for eligible relay candidates. WireGuard datagrams retain their existing path. No new upstream port is required. A separately administered host firewall that filters the translated destination needs to recognize the original conntrack port to pass this probe. A provider firewall or router still has to pass the same UDP traffic it would pass for WireGuard.
+
+Each result records who tested which endpoint, the elapsed time for an answer, or no answer, refused, no route or no address of that family. A missing or expired result is shown as unchecked. Evidence from the outer port does not replace ADR 0117's live handshake and authenticated inner echo before a peer is reported running.
+
+### Choosing and reviewing
+
+For a new pair, take an answered public IPv4 endpoint first, then public IPv6, then a Tailscale endpoint. A round trip in either direction suffices. If only one direction answers, the other side initiates and keeps the mapping open under the existing roaming policy. Use one family for both endpoints. An accepted override remains the server's candidate. A relay can be proposed for a pair with no direct or tailnet path when both agents can reach the relay's UDP 51821. Those tests prove the two legs. The inner handshake still verifies the encrypted route after apply.
+
+The plan shows each pair's path and evidence, or the tested failures and available fix. The plan stores the selected endpoints with the membership under the existing mesh resource, while recent probe observations stay in memory. Previously approved mesh policies remain usable without fresh probe data. Switching away from a reviewed path takes a new plan in this slice. Changing only the paths among already approved identities is recorded in Activity and does not take a second passkey. Membership, keys, overrides, relay selection, ranges and explicit links still require the existing admin review and passkey. Removing a member purges its paths and retains the existing withdrawal acknowledgements and address holds.
+
+`GetServerMesh`, the Private network card and `dockwell servers mesh` use the same path evidence and actions. They say whether the agent is connected, a path is being checked, a peer is unreachable, the server still needs to join, WireGuard is starting, or the network runs. A pair with an answered Tailscale endpoint and blocked public paths has a Review Tailscale plan action. A pair with no working candidate exposes the configuration review and the tested reasons. A failed outer test leaves the applied policy in place. If the inner tunnel still passes its own probe, it remains running.
+
+### Packet size
+
+Tailscale's default Linux interface MTU is 1280. IPv4 WireGuard adds 60 bytes, so the existing 1380-byte inner packet does not fit. This slice uses an inner MTU of 1220 across the mesh when the plan selects a Tailscale path. New automatically managed bridges use 1220 too. Existing bridges retain their settings. The tunnel advertises its smaller MTU and the firewall clamps forwarded IPv4 TCP SYN MSS to 1180 on the mesh interface to accommodate existing bridges. Oversized UDP applications still need to respect the route MTU or use PMTU discovery. The relay's 1400 outer tunnel remains as before, and relayed clients keep the existing 1336 inner MTU when no Tailscale path requires a smaller size.
+
+## 2. Recover and fall back per pair
+
+Persist the selected and last-known-good paths for each approved identity pair across control restarts. Prefer working public IPv4 or IPv6, then Tailscale and then a relay. Decouple probe outcome and display from the selection state so one missed response does not rewrite an endpoint. Take several consecutive failures or failed inner health checks before switching, require repeated success before returning to a preferred path, and back off repeated transitions. Keep the current path through control disconnects and replace it only after both agents can take the next policy. Surface the last change, the reason and the paths still being retried. Record every effective path transition in Activity with the old and new path, both servers and the evidence.
+
+Keep one primary WireGuard interface and select MTU per installed peer route with route MTU or a route-specific MSS clamp. Make the effective inner MTU the smallest applicable underlay limit minus WireGuard overhead, 60 bytes over IPv4 and 80 bytes over IPv6. Account for both layers on a relay. Discover path MTU within safe bounds without relying on a single ICMP response. Validate TCP and UDP across mixed paths, including existing bridges, during failure and recovery. Move existing installations away from the fleet-wide 1220 setting once agents support the new policy. Preserve the independent firewall guard and inner health checks.
+
+## 3. Connect through NAT when possible
+
+Coordinate a simultaneous UDP exchange between two authorized agents over their existing streams. Use short-lived rendezvous credentials, a bound probe schedule and the exact UDP source mapping WireGuard will use. Candidates and observed mappings belong to the two approved members. Authenticate each packet and keep the outbound rate and reply limits. Refresh mappings only while the path is in use. Try the exchange for a bounded period and retain Tailscale or relay when NAT or firewalls prevent it. Verify both ends and their packet size before promoting the path. Test port-preserving, randomized and symmetric NAT plus loss, restart and revocation. Report the failed attempt with the reason and the available fallback.
+
+## 4. Use Cloudflare Mesh
+
+Use the existing Cloudflare connection from [ADR 0104](0104-adding-a-domain-publishes-it.md) and [ADR 0088](0088-certificates-by-dns-01-and-wildcard-domains.md), with authorization for Mesh enrollment separate from DNS and certificate scopes. Cloudflare Mesh, formerly WARP Connector, carries IP traffic including TCP, UDP and ICMP. Discover the actual local Mesh interface and addresses and probe the peer on that path. A Cloudflare Tunnel for a website is a separate capability. Show Mesh enrollment and the routes it needs in a reviewed plan, keep enrollment credentials in the existing secret handling, and use bilateral probe and inner health evidence before choosing it.
+
+Mesh's default `100.96.0.0/12` lies inside the range Tailscale's Linux netfilter normally drops when it arrives off `tailscale0`. Offer an unused RFC 1918 Mesh range on servers with both agents. A deliberately narrowed Tailscale `ipPool` can also avoid the conflict when the installed version supports it. Check both route tables and the reserved Dockwell ranges before offering the plan. Keep the checks scoped to the documented Mesh interfaces and never open CGNAT traffic broadly to compensate.
+
+## 5. Open supported cloud firewalls
+
+Extend the provider connection in [ADR 0125](0125-hetzner-provisioning-and-fleet-entry.md), starting with Hetzner. Use inventory to identify the server and the governing provider firewall. When the probes give evidence of a blocked candidate, offer a plan that shows the protocol, port, source addresses, provider object and how to undo the rule. Use the least privilege available and limit source CIDRs to peer addresses where stable. Prefer an existing proven tailnet path until the provider change is approved and a new probe passes. Preserving access to other ports and reconciling a failed or partially applied provider write are part of the change. An unavailable provider credential leaves the existing path and shows an explicit fix.
+
+## Numbers
+
+Issue #1007. No storage migration. FleetMesh uses fields 7 and 8. Agent MeshDesired uses 561 and 562, and MeshReport uses 560 through 562. MeshTransit adds 560. Public GetServerMeshResponse adds 7, ServerMesh adds 11 and 12, and ServerMeshPeer adds 9 through 11. New messages number from 1.

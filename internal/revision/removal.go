@@ -17,6 +17,7 @@ import (
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/store"
@@ -149,10 +150,14 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		before := len(config.Members)
 		_, hadOverride := config.EndpointOverrides[r.Server]
 		delete(config.EndpointOverrides, r.Server)
-		if config.GetRelayServer() == r.Server {
+		wasRelay := config.GetRelayServer() == r.Server
+		if wasRelay {
 			config.RelayServer = ""
 		}
 		config.Members = slices.DeleteFunc(config.Members, func(m *resourcev1.FleetMeshMember) bool { return m.GetServerId() == r.Server })
+		config.Paths = slices.DeleteFunc(config.Paths, func(p *resourcev1.FleetMeshPath) bool {
+			return p.GetFirstServer() == r.Server || p.GetSecondServer() == r.Server || wasRelay && p.GetKind() == mesh.PathRelay
+		})
 		if len(config.Members) != before {
 			index := slices.IndexFunc(originalMembers, func(m *resourcev1.FleetMeshMember) bool { return m.GetServerId() == r.Server })
 			retired := &resourcev1.FleetMeshRetired{

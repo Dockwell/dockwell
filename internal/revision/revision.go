@@ -41,6 +41,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/scheduler"
@@ -7947,6 +7948,12 @@ func accessBetween[Q any](e *Engine, plan *Plan, builds, deletes []Q, of func(Q)
 // passkey to apply (ADR 0052).
 func (e *Engine) TouchesAccess(p *Plan) bool {
 	return p != nil && slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
+		if r.Ref.Kind == fleetmesh.Kind && r.Action == resource.ActionUpdate && len(r.Changes) > 0 &&
+			!slices.ContainsFunc(r.Changes, func(c resource.Change) bool {
+				return c.Path != "reviewed_paths" && c.Path != "paths" && !strings.HasPrefix(c.Path, "paths[")
+			}) {
+			return false
+		}
 		return e.TakesAPerson(string(r.Ref.Kind)) || resource.ToolboxNeedsKeep(r.Toolbox.Proto().GetOperation())
 	})
 }

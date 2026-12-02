@@ -286,6 +286,11 @@ func (e *Engine) fleetBuildPlans(ctx context.Context, items []item, change strin
 	}
 	canTransfer := func(source, destination string) bool {
 		a, b := members[source], members[destination]
+		if mesh.GetReviewedPaths() {
+			path := addresses.ReviewedPath(mesh, source, destination)
+			return path != nil && (path.GetKind() != addresses.PathRelay ||
+				e.meshPeerPath != nil && e.meshPeerPath(source, destination))
+		}
 		return addresses.CanPair(a, b) ||
 			a != nil && b != nil && mesh.GetRelayServer() != "" && e.meshPeerPath != nil && e.meshPeerPath(source, destination)
 	}

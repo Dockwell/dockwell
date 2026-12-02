@@ -1426,6 +1426,7 @@ message GetServerMeshResponse {
   string change_id = 4;
   repeated ServerMeshLink links = 5;
   repeated ServerMeshRetirement retirements = 6;
+  uint32 mtu = 7;
 }
 
 // ServerMesh is a server's allocation and recent view of its mesh peers.
@@ -1444,6 +1445,9 @@ message ServerMesh {
   repeated ServerMeshPeer peers = 8;
   string endpoint_override = 9;
   repeated ServerMeshNetwork networks = 10;
+  ServerMeshAction action = 11;
+  // Peer to which the server has no usable path, when state is no_path.
+  string blocked_peer = 12;
 }
 
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.
@@ -1458,6 +1462,26 @@ message ServerMeshPeer {
   string problem = 6;
   string observed_endpoint = 7;
   bool running = 8;
+  string path = 9;
+  string planned_path = 10;
+  repeated ServerMeshPathTest tests = 11;
+}
+
+// ServerMeshAction is a fix a client can open for this network state.
+message ServerMeshAction {
+  string kind = 1;
+  string change_id = 2;
+}
+
+// ServerMeshPathTest shows which direction was tested and what the agent saw.
+message ServerMeshPathTest {
+  string from_server = 1;
+  string to_server = 2;
+  string kind = 3;
+  string endpoint = 4;
+  string outcome = 5;
+  uint32 rtt_micros = 6;
+  google.protobuf.Timestamp checked_at = 7;
 }
 
 // ServerMeshNetwork names a managed environment subnet on one server.

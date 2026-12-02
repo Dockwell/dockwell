@@ -4,9 +4,7 @@ package mesh
 
 import (
 	"bytes"
-	"cmp"
 	"net/netip"
-	"slices"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -23,29 +21,6 @@ func (s snapshot) relayCandidate(members []*spec.FleetMeshMember, id string) *sp
 		if member.GetServerId() == id && member.GetEndpoint() != "" &&
 			s.transitSupported(id) && len(member.GetTransitPublicKey()) == 32 {
 			return member
-		}
-	}
-	return nil
-}
-
-func (s snapshot) pickRelay(pending []*spec.FleetMeshMember) *spec.FleetMeshMember {
-	outbound := 0
-	for _, member := range pending {
-		if member.GetEndpoint() == "" && s.transitSupported(member.GetServerId()) {
-			outbound++
-		}
-	}
-	if outbound < 2 {
-		return nil
-	}
-	order := slices.Clone(pending)
-	slices.SortFunc(order, func(a, b *spec.FleetMeshMember) int {
-		return cmp.Or(cmp.Compare(s.server(a.GetServerId()).GetName(), s.server(b.GetServerId()).GetName()),
-			cmp.Compare(a.GetServerId(), b.GetServerId()))
-	})
-	for _, member := range order {
-		if candidate := s.relayCandidate(pending, member.GetServerId()); candidate != nil {
-			return candidate
 		}
 	}
 	return nil
@@ -78,9 +53,18 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 		return nil
 	}
 	var clients []*spec.FleetMeshMember
+	clientsByID := map[string]bool{}
+	if s.config.GetReviewedPaths() {
+		for _, path := range s.config.GetPaths() {
+			if path.GetKind() == addresses.PathRelay && members[path.GetFirstServer()] != nil && members[path.GetSecondServer()] != nil {
+				clientsByID[path.GetFirstServer()], clientsByID[path.GetSecondServer()] = true, true
+			}
+		}
+	}
 	for _, approved := range s.config.GetMembers() {
 		p := members[approved.GetServerId()]
-		if p != nil && p.GetEndpoint() == "" && len(p.GetTransitPublicKey()) == 32 && s.transitSupported(p.GetServerId()) {
+		if p != nil && (clientsByID[p.GetServerId()] || !s.config.GetReviewedPaths() && p.GetEndpoint() == "") &&
+			len(p.GetTransitPublicKey()) == 32 && s.transitSupported(p.GetServerId()) {
 			clients = append(clients, p)
 		}
 	}
@@ -96,7 +80,15 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 			peer.Roaming = true
 			out.Peers = append(out.Peers, peer)
 		}
-	case member.GetEndpoint() == "":
+		for _, p := range s.config.GetPaths() {
+			a, b := members[p.GetFirstServer()], members[p.GetSecondServer()]
+			if p.GetKind() == addresses.PathRelay && a != nil && b != nil && clientsByID[a.GetServerId()] && clientsByID[b.GetServerId()] {
+				out.Pairs = append(out.Pairs, &agentv1.MeshTransitPair{
+					First: addresses.TransitAddress(pool, a.GetSlot()).String(), Second: addresses.TransitAddress(pool, b.GetSlot()).String(),
+				})
+			}
+		}
+	case clientsByID[member.GetServerId()] || !s.config.GetReviewedPaths() && member.GetEndpoint() == "":
 		peer := transitPeer(relay, pool)
 		outer, err := netip.ParseAddr(relay.GetOuterAddress())
 		if err != nil {
@@ -108,7 +100,9 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 		// Send all other transport addresses to the relay; it can forward
 		// encrypted datagrams only among the approved outbound-only peers.
 		for _, other := range clients {
-			if other.GetServerId() != member.GetServerId() {
+			pair := pairOf(member.GetServerId(), other.GetServerId())
+			if other.GetServerId() != member.GetServerId() &&
+				(!s.config.GetReviewedPaths() || s.paths.approved[pair].GetKind() == addresses.PathRelay) {
 				out.Forward = append(out.Forward, addresses.TransitAddress(pool, other.GetSlot()).String())
 			}
 		}

@@ -96,21 +96,31 @@ export const flow: Flow = {
       await atWidth(page, { width: 1440, height: 900 });
       await page.goto(`${origin}/servers`);
       const network = page.getByRole("region", { name: "Private network" });
+      const applyMeshPlan = async () => {
+        const plan = onTop(page.getByRole("dialog", { name: "Review plan" }));
+        await plan.getByRole("button", { name: /^Apply plan/ }).click();
+        const done = page.getByRole("dialog").last().getByRole("button", { name: "Done", exact: true });
+        const confirm = page.getByRole("button", { name: "Confirm with your passkey" });
+        await Promise.race([
+          done.waitFor({ timeout: 60_000 }),
+          confirm.waitFor({ timeout: 60_000 }).then(() => confirm.click()),
+        ]);
+        await done.click({ timeout: 60_000 });
+      };
       await network.getByRole("button", { name: /Configure mesh|Set up mesh/ }).click({ timeout: 30_000 });
       const settings = page.getByRole("dialog", { name: "Configure mesh" });
       await settings.getByText("Advanced", { exact: true }).click();
       await settings.getByLabel("Server to override").selectOption({ label: "build-web-2" });
       await settings.getByLabel("Endpoint override").fill("192.0.2.10:51820");
       await settings.getByRole("button", { name: "Review plan" }).click();
-      const plan = onTop(page.getByRole("dialog", { name: "Review plan" }));
-      await plan.getByRole("button", { name: /^Apply plan/ }).click();
-      const done = page.getByRole("dialog").last().getByRole("button", { name: "Done", exact: true });
-      const confirm = page.getByRole("button", { name: "Confirm with your passkey" });
-      await Promise.race([
-        done.waitFor({ timeout: 60_000 }),
-        confirm.waitFor({ timeout: 60_000 }).then(() => confirm.click()),
-      ]);
-      await done.click({ timeout: 60_000 });
+      await applyMeshPlan();
+
+      // An override authorizes testing its endpoint. The membership plan
+      // comes once the probes answer.
+      const builder = network.locator(".mesh-server-row").filter({ hasText: "build-web-2" });
+      await builder.getByRole("button", { name: "Review mesh plan", exact: true }).click({ timeout: 60_000 });
+      await applyMeshPlan();
+      await builder.getByText("Running", { exact: true }).waitFor({ timeout: 30_000 });
 
       step("fleet builders: a Git deployment builds once and starts three replicas with the same image");
       cli(

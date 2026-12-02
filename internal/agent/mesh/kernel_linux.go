@@ -98,6 +98,9 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 	if transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
 		mtu = fleet.RelayedMTU
 	}
+	if desired.GetPathMtu() == fleet.TailscaleMTU {
+		mtu = min(mtu, fleet.TailscaleMTU)
+	}
 	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), nil, key)
 }
 

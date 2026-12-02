@@ -113,8 +113,12 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	fmt.Fprintf(&b, "oifname %s drop\n}\n", w)
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
 	writeTransitRules(&b, transit, "forward")
-	if transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
-		mss := fleet.RelayedMTU - 40
+	mtu := desired.GetPathMtu()
+	if mtu == 0 && transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
+		mtu = fleet.RelayedMTU
+	}
+	if mtu == fleet.RelayedMTU || mtu == fleet.TailscaleMTU {
+		mss := mtu - 40
 		for _, direction := range []string{"iifname", "oifname"} {
 			fmt.Fprintf(&b, "%s %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n",
 				direction, w, mss, mss)
@@ -291,8 +295,21 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 	case "forward":
 		fmt.Fprintf(b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n", w, ^forward, w, ^forward)
 		if isRelay {
-			fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
-				w, w, peers, peers, fleet.Port, fleet.Port, forward)
+			if len(transit.GetPairs()) == 0 {
+				fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+					w, w, peers, peers, fleet.Port, fleet.Port, forward)
+			} else {
+				for _, pair := range transit.GetPairs() {
+					a, z := pair.GetFirst(), pair.GetSecond()
+					if a == z || !slices.Contains(allowed, a) || !slices.Contains(allowed, z) {
+						continue
+					}
+					for _, ends := range [][2]string{{a, z}, {z, a}} {
+						fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+							w, w, ends[0], ends[1], fleet.Port, fleet.Port, forward)
+					}
+				}
+			}
 		}
 		fmt.Fprintf(b, "iifname %s drop\noifname %s drop\n", w, w)
 	}

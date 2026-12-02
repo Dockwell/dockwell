@@ -37,6 +37,9 @@ func (s snapshot) waitingFor(r *spec.FleetMeshRetired) []string {
 
 func (s snapshot) effectiveMembers() map[string]*spec.FleetMeshMember {
 	members := s.membersInFleet()
+	if s.config.GetReviewedPaths() {
+		return members
+	}
 	overlay, pool, _ := addresses.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
 	for id, approved := range members {
 		if approved.GetEndpoint() == "" || approved.GetOverride() != "" || s.config.GetEndpointOverrides()[id] != "" {
@@ -143,19 +146,16 @@ func (s snapshot) subnetWords(subnet, env string) string {
 	return fmt.Sprintf("%s / %s (%s)", n.project, n.environment, subnet)
 }
 
-func pairProblem(a, b *spec.FleetMeshMember) string {
-	if a.GetEndpoint() == "" && b.GetEndpoint() == "" {
-		return "neither server has an inbound UDP endpoint, so this pair can't connect. Add a public relay or forward a UDP port on one side and review its endpoint override"
-	}
-	return "the reviewed endpoints use different address families or the same key, so this pair can't connect. Check the servers' endpoints and keys"
-}
-
-func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.FleetMeshMember, notes []revision.Note) []revision.Note {
+func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.FleetMeshMember, paths map[pathPair]*spec.FleetMeshPath, notes []revision.Note) []revision.Note {
 	old := s.membersInFleet()
 	if slices.ContainsFunc(out.GetMembers(), func(m *spec.FleetMeshMember) bool { return old[m.GetServerId()] == nil }) {
 		notes = append(notes, revision.Note{Reason: "mesh_bridge_options", Message: fmt.Sprintf(
 			"Reserve %s for server addresses and %s for container addresses. New automatic Docker bridges on these members use gateway_mode_ipv4=nat, trusted_host_interfaces=%s, and MTU %d. Docker masquerades public egress. Dockwell permits reviewed container traffic over the mesh and preserves its source addresses",
-			out.GetOverlay(), out.GetContainerPool(), addresses.Interface, addresses.MTU)})
+			out.GetOverlay(), out.GetContainerPool(), addresses.Interface, meshPathMTU(out))})
+	}
+	if meshPathMTU(out) == addresses.TailscaleMTU {
+		notes = append(notes, revision.Note{Reason: "mesh_tailnet_mtu", Message: fmt.Sprintf(
+			"Use MTU %d on updated members’ private network interfaces and new automatic bridges so Tailscale can carry WireGuard packets. Existing bridges keep their settings", addresses.TailscaleMTU)})
 	}
 	for _, member := range out.GetMembers() {
 		if old[member.GetServerId()] != nil || len(s.implicit[member.GetServerId()]) == 0 {
@@ -165,16 +165,40 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 		notes = append(notes, revision.Note{Reason: "mesh_default_bridge", Message: fmt.Sprintf("%s will use private names after a redeploy to %s, which also moves them onto their environment bridge",
 			human.List(s.implicit[member.GetServerId()]), server)})
 	}
-	relay := s.relayCandidate(out.GetMembers(), out.GetRelayServer())
 	for i, a := range considered {
-		var blocked []string
 		for _, b := range considered[i+1:] {
-			if !canPair(a, b) && !s.canRelay(a, b, relay) {
-				blocked = append(blocked, s.server(b.GetServerId()).GetName())
+			aID, bID := a.GetServerId(), b.GetServerId()
+			names := s.server(aID).GetName() + " and " + s.server(bID).GetName()
+			path := paths[pairOf(aID, bID)]
+			tests := s.pairTests(aID, bID, out.GetRelayServer())
+			if path == nil {
+				if bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) {
+					notes = append(notes, revision.Note{
+						Reason:  "mesh_pair_unreachable",
+						Message: names + " have the same WireGuard public key. Give each agent its own WireGuard identity",
+					})
+					continue
+				}
+				notes = append(notes, revision.Note{Reason: "mesh_pair_unreachable", Message: fmt.Sprintf(
+					"No tested path connects %s. %s. Check the upstream UDP firewall or review an endpoint override", names, testEvidence(tests, ""))})
+				continue
 			}
-		}
-		if len(blocked) > 0 {
-			notes = append(notes, revision.Note{Reason: "mesh_pair_unreachable", Message: fmt.Sprintf("%s can't form a direct tunnel with %s. Review their address families, keys and inbound UDP endpoints", s.server(a.GetServerId()).GetName(), human.List(blocked))})
+			name := pathName(path.GetKind())
+			if path.GetKind() == addresses.PathRelay {
+				name += " via " + s.server(out.GetRelayServer()).GetName()
+			}
+			endpoints := human.List(slices.DeleteFunc([]string{path.GetFirstEndpoint(), path.GetSecondEndpoint()}, func(ep string) bool { return ep == "" }))
+			if endpoints != "" {
+				name += " (" + endpoints + ")"
+			}
+			evidence := testEvidence(tests, path.GetKind())
+			if path.GetKind() == addresses.PathTailscale {
+				evidence = testEvidence(tests, "")
+			}
+			if evidence == "" {
+				evidence = "The current approved path stays in use"
+			}
+			notes = append(notes, revision.Note{Reason: "mesh_pair_path", Message: fmt.Sprintf("%s will use %s. %s", names, name, evidence)})
 		}
 	}
 	return notes

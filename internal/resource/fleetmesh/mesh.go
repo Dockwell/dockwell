@@ -94,6 +94,9 @@ func (Type) Validate(m proto.Message) error {
 			return errors.New("the relay must be a mesh member with a public UDP endpoint")
 		}
 	}
+	if err := validatePaths(s, servers, overlay, pool); err != nil {
+		return err
+	}
 	for server, endpoint := range s.GetEndpointOverrides() {
 		if server == "" {
 			return errors.New("each mesh endpoint override needs a server")
@@ -121,6 +124,55 @@ func (Type) Validate(m proto.Message) error {
 		if !first || !second || link.GetFirstServer() == link.GetSecondServer() ||
 			link.GetFirstScope() == "" || link.GetSecondScope() == "" || link.GetFirstScope() == link.GetSecondScope() {
 			return errors.New("an explicit link needs two managed subnets in different environments and on different servers")
+		}
+	}
+	return nil
+}
+
+func validatePaths(s *spec.FleetMesh, servers map[string]bool, overlay, pool netip.Prefix) error {
+	seen := map[[2]string]bool{}
+	for _, path := range s.GetPaths() {
+		a, b := path.GetFirstServer(), path.GetSecondServer()
+		pair := [2]string{a, b}
+		if !s.GetReviewedPaths() || !servers[a] || !servers[b] || a >= b || seen[pair] {
+			return errors.New("each private path needs two different fleet members and one reviewed entry")
+		}
+		seen[pair] = true
+		first, second, kind := path.GetFirstEndpoint(), path.GetSecondEndpoint(), path.GetKind()
+		if kind == mesh.PathRelay {
+			if relay := s.GetRelayServer(); relay == "" || relay == a || relay == b || first != "" || second != "" {
+				return errors.New("a relayed pair needs a third server as its relay")
+			}
+			continue
+		}
+		if first == "" && second == "" {
+			return errors.New("a private path needs a reachable endpoint")
+		}
+		for _, raw := range []string{first, second} {
+			if raw == "" {
+				continue
+			}
+			ep, err := mesh.Endpoint(raw)
+			if err != nil || mesh.EndpointInRanges(raw, overlay, pool) {
+				return errors.New("use a private network endpoint outside its reserved mesh ranges")
+			}
+			switch kind {
+			case mesh.PathIPv4:
+				if ep.Addr().Is4() {
+					continue
+				}
+			case mesh.PathIPv6:
+				if ep.Addr().Is6() {
+					continue
+				}
+			case mesh.PathTailscale:
+				if mesh.IsTailscaleAddress(ep.Addr()) && ep.Port() == mesh.Port {
+					continue
+				}
+			case mesh.PathLegacy:
+				continue
+			}
+			return errors.New("a private network endpoint must match its path type")
 		}
 	}
 	return nil

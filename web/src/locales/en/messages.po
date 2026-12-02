@@ -23894,12 +23894,15 @@ msgstr "When a server is lost"
 msgid "Addresses held after removal"
 msgstr "Addresses held after removal"
 
-msgid "Awaiting handshake"
-msgstr "Awaiting handshake"
+msgid "Answered"
+msgstr "Answered"
 
 #. placeholder {0}: removal.server
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
+
+msgid "Checking paths"
+msgstr "Checking paths"
 
 msgid "Choose a link"
 msgstr "Choose a link"
@@ -23922,6 +23925,9 @@ msgstr "Container subnet"
 msgid "Could not read mesh status"
 msgstr "Could not read mesh status"
 
+msgid "Dockwell relay"
+msgstr "Dockwell relay"
+
 msgid "Endpoint override"
 msgstr "Endpoint override"
 
@@ -23940,14 +23946,36 @@ msgstr "Link to remove"
 msgid "Link two subnets"
 msgstr "Link two subnets"
 
+#. placeholder {0}: server.blockedPeer
+msgid "No path to {0}"
+msgstr "No path to {0}"
+
+msgid "No route"
+msgstr "No route"
+
+msgid "Not in the network yet"
+msgstr "Not in the network yet"
+
 msgid "Observed endpoint"
 msgstr "Observed endpoint"
 
 msgid "Offline agents: {away}."
 msgstr "Offline agents: {away}."
 
+msgid "Previously reviewed"
+msgstr "Previously reviewed"
+
 msgid "Private network"
 msgstr "Private network"
+
+msgid "Proposed path {planned}"
+msgstr "Proposed path {planned}"
+
+msgid "Public IPv4"
+msgstr "Public IPv4"
+
+msgid "Public IPv6"
+msgstr "Public IPv6"
 
 msgid "Relay server"
 msgstr "Relay server"
@@ -23955,8 +23983,14 @@ msgstr "Relay server"
 msgid "Remove a link"
 msgstr "Remove a link"
 
+msgid "Review Tailscale plan"
+msgstr "Review Tailscale plan"
+
 msgid "Review mesh plan"
 msgstr "Review mesh plan"
+
+msgid "Review options"
+msgstr "Review options"
 
 msgid "Rotate WireGuard key"
 msgstr "Rotate WireGuard key"
@@ -23973,8 +24007,17 @@ msgstr "Server to override"
 msgid "Set up mesh"
 msgstr "Set up mesh"
 
+msgid "Starting WireGuard"
+msgstr "Starting WireGuard"
+
+msgid "Tailscale"
+msgstr "Tailscale"
+
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
+
+msgid "Waiting for agent"
+msgstr "Waiting for agent"
 
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
@@ -23982,6 +24025,9 @@ msgstr "via {0}"
 
 msgid "{received} received · {sent} sent"
 msgstr "{received} received · {sent} sent"
+
+msgid "{rtt} ms"
+msgstr "{rtt} ms"
 
 msgid "All activity"
 msgstr "All activity"
@@ -24707,12 +24753,6 @@ msgstr "Private addresses"
 
 msgid "Processor"
 msgstr "Processor"
-
-msgid "Public IPv4"
-msgstr "Public IPv4"
-
-msgid "Public IPv6"
-msgstr "Public IPv6"
 
 msgid "Reachable"
 msgstr "Reachable"

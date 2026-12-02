@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/hmac"
+	"crypto/sha256"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	addresses "github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/resource"
+)
+
+type pathPair struct{ first, second string }
+
+func pairOf(a, b string) pathPair { return pathPair{min(a, b), max(a, b)} }
+
+type pathProbeKey struct{ from, to, kind, endpoint string }
+
+type pathInventory struct {
+	now       time.Time
+	connected map[string]bool
+	endpoints map[string][]*agentv1.MeshPathProbeEndpoint
+	results   map[pathProbeKey]*agentv1.MeshPathProbeResult
+	approved  map[pathPair]*spec.FleetMeshPath
+}
+
+func (s *snapshot) inventoryPaths(now time.Time) {
+	s.paths.now = now
+	s.paths.endpoints = make(map[string][]*agentv1.MeshPathProbeEndpoint, len(s.servers))
+	s.paths.approved = make(map[pathPair]*spec.FleetMeshPath, len(s.config.GetPaths()))
+	for _, path := range s.config.GetPaths() {
+		s.paths.approved[pairOf(path.GetFirstServer(), path.GetSecondServer())] = path
+	}
+	for _, server := range s.servers {
+		id := server.GetId()
+		s.paths.endpoints[id] = s.pathEndpoints(server)
+	}
+	s.paths.results = map[pathProbeKey]*agentv1.MeshPathProbeResult{}
+	for from, report := range s.reports {
+		if !s.paths.connected[from] {
+			continue
+		}
+		for _, result := range report.GetPathResults() {
+			ep := result.GetEndpoint()
+			to := result.GetServerId()
+			if !s.paths.connected[to] || now.Sub(time.Unix(result.GetCheckedUnix(), 0)) > addresses.ProbeFreshness {
+				continue
+			}
+			if slices.ContainsFunc(s.paths.endpoints[to], func(e *agentv1.MeshPathProbeEndpoint) bool {
+				return e.GetKind() == ep.GetKind() && e.GetAddress() == ep.GetAddress()
+			}) {
+				s.paths.results[pathProbeKey{from, to, ep.GetKind(), ep.GetAddress()}] = result
+			}
+		}
+	}
+}
+
+func (s snapshot) pathEndpoints(server *v1.Server) []*agentv1.MeshPathProbeEndpoint {
+	id := server.GetId()
+	overlay, pool, _ := addresses.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
+	var endpoints []*agentv1.MeshPathProbeEndpoint
+	put := func(kind, raw string) {
+		if !addresses.EndpointInRanges(raw, overlay, pool) {
+			endpoints = append(endpoints, &agentv1.MeshPathProbeEndpoint{Kind: kind, Address: raw})
+		}
+	}
+	override := s.config.GetEndpointOverrides()[id]
+	if override != "" {
+		if ep, err := addresses.Endpoint(override); err == nil {
+			kind := addresses.PathIPv6
+			if ep.Addr().Is4() {
+				kind = addresses.PathIPv4
+			}
+			put(kind, ep.String())
+		}
+	} else {
+		network := server.GetNetwork()
+		for _, a := range []struct {
+			address *v1.PublicAddress
+			kind    string
+		}{{network.GetIpv4(), addresses.PathIPv4}, {network.GetIpv6(), addresses.PathIPv6}} {
+			ip, err := netip.ParseAddr(a.address.GetAddress())
+			if err == nil && !a.address.GetUnproven() && resource.IsPublicAddress(ip) {
+				put(a.kind, netip.AddrPortFrom(ip, addresses.Port).String())
+			}
+		}
+		for _, raw := range s.reports[id].GetTailscaleAddresses() {
+			if ip, err := netip.ParseAddr(raw); err == nil && addresses.IsTailscaleAddress(ip) {
+				put(addresses.PathTailscale, netip.AddrPortFrom(ip, addresses.Port).String())
+			}
+		}
+	}
+	if s.reports[id].GetSupportsMeshTransit() {
+		// The existing relay policy uses the first way in and its fixed port.
+		outer, _ := networkAddress(server.GetNetwork(), override)
+		if ip, err := netip.ParseAddr(outer); err == nil && resource.IsPublicAddress(ip) {
+			put(addresses.PathRelay, netip.AddrPortFrom(ip, addresses.TransitPort).String())
+		}
+	}
+	return endpoints
+}
+
+func (s snapshot) canProbe(id string) bool {
+	report := s.reports[id]
+	return s.paths.connected[id] && report.GetSupportsPathProbes() &&
+		len(report.GetPublicKey()) == 32 && report.GetUnavailable() == ""
+}
+
+func (m *Manager) probeConfig(s snapshot, id string) *agentv1.MeshPathProbeConfig {
+	if !s.canProbe(id) {
+		return nil
+	}
+	interval := addresses.ProbeLifetime / 2
+	start := s.paths.now.Truncate(interval)
+	expires := start.Add(addresses.ProbeLifetime).Unix()
+	config := &agentv1.MeshPathProbeConfig{ExpiresUnix: expires}
+	for _, server := range s.servers {
+		other := server.GetId()
+		if other == id || m.removed[other] || !s.canProbe(other) ||
+			bytes.Equal(s.reports[id].GetPublicKey(), s.reports[other].GetPublicKey()) {
+			continue
+		}
+		var endpoints []*agentv1.MeshPathProbeEndpoint
+		for _, ep := range s.paths.endpoints[other] {
+			if ep.GetKind() != addresses.PathTailscale || s.hasTailscale(id) {
+				endpoints = append(endpoints, ep)
+			}
+		}
+		if len(endpoints) == 0 && len(s.paths.endpoints[id]) == 0 {
+			continue
+		}
+		key := func(from, to string) []byte {
+			h := hmac.New(sha256.New, m.probeSecret[:])
+			_, _ = fmt.Fprintf(h, "dockwell mesh path v1 %d %q %q", expires, from, to)
+			return h.Sum(nil)
+		}
+		config.Peers = append(config.Peers, &agentv1.MeshPathProbePeer{
+			ServerId: other, SendKey: key(id, other), ReceiveKey: key(other, id), Endpoints: endpoints,
+		})
+		if len(config.Peers) == addresses.MaxServers-1 {
+			break
+		}
+	}
+	if len(config.Peers) == 0 {
+		return nil
+	}
+	return config
+}
+
+func (s snapshot) hasTailscale(id string) bool {
+	return slices.ContainsFunc(s.paths.endpoints[id], func(ep *agentv1.MeshPathProbeEndpoint) bool {
+		return ep.GetKind() == addresses.PathTailscale
+	})
+}
+
+func authorizedPathResults(report *agentv1.MeshReport, config *agentv1.MeshPathProbeConfig, now time.Time) []*agentv1.MeshPathProbeResult {
+	if config == nil || config.GetExpiresUnix() <= now.Unix() {
+		return nil
+	}
+	grants := make(map[string][]*agentv1.MeshPathProbeEndpoint, len(config.GetPeers()))
+	for _, peer := range config.GetPeers() {
+		grants[peer.GetServerId()] = peer.GetEndpoints()
+	}
+	var rows []*agentv1.MeshPathProbeResult
+	seen := map[pathProbeKey]bool{}
+	for _, row := range report.GetPathResults() {
+		ep := row.GetEndpoint()
+		k := pathProbeKey{to: row.GetServerId(), kind: ep.GetKind(), endpoint: ep.GetAddress()}
+		if seen[k] || row.GetCheckedUnix() > now.Add(5*time.Second).Unix() ||
+			row.GetCheckedUnix() < now.Add(-addresses.ProbeFreshness).Unix() ||
+			!slices.ContainsFunc(grants[k.to], func(candidate *agentv1.MeshPathProbeEndpoint) bool {
+				return candidate.GetKind() == k.kind && candidate.GetAddress() == k.endpoint
+			}) {
+			continue
+		}
+		switch row.GetOutcome() {
+		case addresses.ProbePassed:
+			if row.GetRttMicros() == 0 || row.GetRttMicros() > 1_100_000 {
+				continue
+			}
+		case addresses.ProbeNoAnswer, addresses.ProbeRefused, addresses.ProbeNoRoute, addresses.ProbeNoAddress:
+		default:
+			continue
+		}
+		seen[k] = true
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func samePathOutcome(a, b *agentv1.MeshPathProbeResult) bool {
+	return a.GetServerId() == b.GetServerId() && a.GetOutcome() == b.GetOutcome() && proto.Equal(a.GetEndpoint(), b.GetEndpoint())
+}
+
+func (s snapshot) testDirection(from, to, kind string) []*v1.ServerMeshPathTest {
+	var tests []*v1.ServerMeshPathTest
+	for _, ep := range s.paths.endpoints[to] {
+		if ep.GetKind() != kind {
+			continue
+		}
+		test := &v1.ServerMeshPathTest{FromServer: s.server(from).GetName(), ToServer: s.server(to).GetName(), Kind: kind, Endpoint: ep.GetAddress(), Outcome: addresses.ProbeNotChecked}
+		if r := s.paths.results[pathProbeKey{from, to, kind, ep.GetAddress()}]; r != nil {
+			test.Outcome, test.RttMicros = r.GetOutcome(), r.GetRttMicros()
+			test.CheckedAt = timestamppb.New(time.Unix(r.GetCheckedUnix(), 0))
+		} else if kind == addresses.PathTailscale && !s.hasTailscale(from) {
+			test.Outcome = addresses.ProbeNoAddress
+		}
+		tests = append(tests, test)
+	}
+	if len(tests) == 0 {
+		tests = append(tests, &v1.ServerMeshPathTest{
+			FromServer: s.server(from).GetName(), ToServer: s.server(to).GetName(), Kind: kind, Outcome: addresses.ProbeNoAddress,
+		})
+	}
+	return tests
+}
+
+func (s snapshot) pairTests(a, b, relay string) []*v1.ServerMeshPathTest {
+	var tests []*v1.ServerMeshPathTest
+	for _, kind := range []string{addresses.PathIPv4, addresses.PathIPv6, addresses.PathTailscale} {
+		tests = append(tests, s.testDirection(a, b, kind)...)
+		tests = append(tests, s.testDirection(b, a, kind)...)
+	}
+	if relay != "" && relay != a && relay != b {
+		tests = append(tests, s.testDirection(a, relay, addresses.PathRelay)...)
+		tests = append(tests, s.testDirection(b, relay, addresses.PathRelay)...)
+	}
+	return tests
+}
+
+func (s snapshot) passed(from, to, kind string) string {
+	for _, ep := range s.paths.endpoints[to] {
+		if ep.GetKind() == kind && s.paths.results[pathProbeKey{from, to, kind, ep.GetAddress()}].GetOutcome() == addresses.ProbePassed {
+			return ep.GetAddress()
+		}
+	}
+	return ""
+}
+
+func (s snapshot) chooseDirect(a, b *spec.FleetMeshMember) *spec.FleetMeshPath {
+	pair := pairOf(a.GetServerId(), b.GetServerId())
+	if a.GetServerId() != pair.first {
+		a, b = b, a
+	}
+	if bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) {
+		return nil
+	}
+	for _, member := range []*spec.FleetMeshMember{a, b} {
+		// A new manual endpoint receives probes only after its own review.
+		if member.GetOverride() != s.config.GetEndpointOverrides()[member.GetServerId()] {
+			return nil
+		}
+	}
+	for _, kind := range []string{addresses.PathIPv4, addresses.PathIPv6, addresses.PathTailscale} {
+		first := s.passed(pair.second, pair.first, kind)
+		second := s.passed(pair.first, pair.second, kind)
+		if first != "" || second != "" {
+			return &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, FirstEndpoint: first, SecondEndpoint: second, Kind: kind}
+		}
+	}
+	return nil
+}
+
+func (s snapshot) oldPath(a, b *spec.FleetMeshMember) *spec.FleetMeshPath {
+	pair := pairOf(a.GetServerId(), b.GetServerId())
+	if a.GetServerId() != pair.first {
+		a, b = b, a
+	}
+	if a == nil || b == nil {
+		return nil
+	}
+	if s.config.GetReviewedPaths() {
+		return s.paths.approved[pair]
+	}
+	if canPair(a, b) {
+		return &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, FirstEndpoint: a.GetEndpoint(), SecondEndpoint: b.GetEndpoint(), Kind: addresses.PathLegacy}
+	}
+	return nil
+}
+
+func (s snapshot) appliedPath(a, b, relay *spec.FleetMeshMember) *spec.FleetMeshPath {
+	path := s.oldPath(a, b)
+	if path != nil || s.config.GetReviewedPaths() || !s.canRelay(a, b, relay) {
+		return path
+	}
+	pair := pairOf(a.GetServerId(), b.GetServerId())
+	return &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay}
+}
+
+func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.FleetMeshMember) map[pathPair]*spec.FleetMeshPath {
+	previous := s.membersInFleet()
+	selected := make(map[pathPair]*spec.FleetMeshPath)
+	for i, a := range pending {
+		for _, b := range pending[i+1:] {
+			pair := pairOf(a.GetServerId(), b.GetServerId())
+			oldA, oldB := previous[a.GetServerId()], previous[b.GetServerId()]
+			old := s.oldPath(oldA, oldB)
+			if a.GetOverride() != oldA.GetOverride() || b.GetOverride() != oldB.GetOverride() ||
+				bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) ||
+				old.GetKind() == addresses.PathRelay && relay.GetServerId() != s.config.GetRelayServer() {
+				old = nil
+			}
+			next := s.chooseDirect(a, b)
+			// Keep a working reviewed endpoint when another direction of the
+			// same path answers later.
+			if keepPath(old, next) {
+				next = old
+			}
+			if next == nil && relay != nil && relay != a && relay != b &&
+				(old == nil || s.pathFailed(old, s.config.GetRelayServer())) && s.relayTested(a, b, relay) {
+				next = &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay}
+			}
+			if next == nil {
+				next = old // loss of evidence never takes an applied path away
+			}
+			if next == nil && !s.config.GetReviewedPaths() && s.canRelay(oldA, oldB, relay) {
+				next = &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay}
+			}
+			if next != nil {
+				selected[pair] = next
+			}
+		}
+	}
+	return selected
+}
+
+func keepPath(old, next *spec.FleetMeshPath) bool {
+	return old != nil && next != nil && old.GetKind() == next.GetKind() &&
+		(old.GetFirstEndpoint() == "" || old.GetFirstEndpoint() == next.GetFirstEndpoint()) &&
+		(old.GetSecondEndpoint() == "" || old.GetSecondEndpoint() == next.GetSecondEndpoint())
+}
+
+func (s snapshot) relayTested(a, b, relay *spec.FleetMeshMember) bool {
+	id := relay.GetServerId()
+	ip, err := netip.ParseAddr(relay.GetOuterAddress())
+	if err != nil {
+		return false
+	}
+	endpoint := netip.AddrPortFrom(ip, addresses.TransitPort).String()
+	return len(a.GetTransitPublicKey()) == 32 && len(b.GetTransitPublicKey()) == 32 &&
+		!bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) &&
+		a.GetOverride() == "" && b.GetOverride() == "" &&
+		s.transitSupported(a.GetServerId()) && s.transitSupported(b.GetServerId()) &&
+		s.paths.results[pathProbeKey{a.GetServerId(), id, addresses.PathRelay, endpoint}].GetOutcome() == addresses.ProbePassed &&
+		s.paths.results[pathProbeKey{b.GetServerId(), id, addresses.PathRelay, endpoint}].GetOutcome() == addresses.ProbePassed
+}
+
+func (s snapshot) testedRelay(members []*spec.FleetMeshMember, direct map[pathPair]*spec.FleetMeshPath) *spec.FleetMeshMember {
+	order := slices.Clone(members)
+	slices.SortFunc(order, func(a, b *spec.FleetMeshMember) int {
+		return cmp.Or(cmp.Compare(s.server(a.GetServerId()).GetName(), s.server(b.GetServerId()).GetName()), cmp.Compare(a.GetServerId(), b.GetServerId()))
+	})
+	for _, relay := range order {
+		if s.relayCandidate(members, relay.GetServerId()) == nil {
+			continue
+		}
+		var eligible []*spec.FleetMeshMember
+		for _, m := range members {
+			if m != relay && s.passed(m.GetServerId(), relay.GetServerId(), addresses.PathRelay) != "" {
+				eligible = append(eligible, m)
+			}
+		}
+		for i, a := range eligible {
+			for _, b := range eligible[i+1:] {
+				current := direct[pairOf(a.GetServerId(), b.GetServerId())]
+				if (current == nil || s.pathFailed(current, s.config.GetRelayServer())) && s.relayTested(a, b, relay) {
+					return relay
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s snapshot) pathFailed(path *spec.FleetMeshPath, relay string) bool {
+	failed := func(state string) bool {
+		switch state {
+		case addresses.ProbeNoAnswer, addresses.ProbeNoRoute, addresses.ProbeRefused, addresses.ProbeNoAddress:
+			return true
+		default:
+			return false
+		}
+	}
+	a, b := path.GetFirstServer(), path.GetSecondServer()
+	if path.GetKind() == addresses.PathRelay {
+		if relay == "" {
+			return false
+		}
+		for _, from := range []string{a, b} {
+			for _, test := range s.testDirection(from, relay, addresses.PathRelay) {
+				if failed(test.GetOutcome()) && test.GetCheckedAt() != nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	checked := 0
+	for _, to := range []string{a, b} {
+		endpoint := addresses.PathEndpoint(path, to)
+		if endpoint == "" {
+			continue
+		}
+		from := a
+		if a == to {
+			from = b
+		}
+		kind := path.GetKind()
+		if kind == addresses.PathLegacy {
+			ip, _ := netip.ParseAddrPort(endpoint)
+			kind = addresses.PathIPv4
+			if ip.Addr().Is6() {
+				kind = addresses.PathIPv6
+			}
+		}
+		if !failed(s.paths.results[pathProbeKey{from, to, kind, endpoint}].GetOutcome()) {
+			return false
+		}
+		checked++
+	}
+	return checked > 0
+}
+
+func pathName(kind string) string {
+	switch kind {
+	case addresses.PathIPv4:
+		return "Public IPv4"
+	case addresses.PathIPv6:
+		return "Public IPv6"
+	case addresses.PathTailscale:
+		return "Tailscale"
+	case addresses.PathRelay:
+		return "Dockwell relay"
+	default:
+		return "Previously reviewed"
+	}
+}
+
+func testOutcome(outcome string) string {
+	switch outcome {
+	case addresses.ProbePassed:
+		return "answered"
+	case addresses.ProbeNoRoute:
+		return "no route"
+	case addresses.ProbeRefused:
+		return "refused"
+	case addresses.ProbeNoAddress:
+		return "no address"
+	case addresses.ProbeNoAnswer:
+		return "no answer"
+	default:
+		return "not checked yet"
+	}
+}
+
+func testEvidence(tests []*v1.ServerMeshPathTest, kind string) string {
+	var words []string
+	for _, t := range tests {
+		if kind != "" && t.GetKind() != kind {
+			continue
+		}
+		details := testOutcome(t.GetOutcome())
+		if rtt := t.GetRttMicros(); rtt > 0 {
+			details = fmt.Sprintf("%s in %.1f ms", details, float64(rtt)/1000)
+		}
+		words = append(words, fmt.Sprintf("%s to %s over %s (%s)", t.GetFromServer(), t.GetToServer(), pathName(t.GetKind()), details))
+	}
+	return strings.Join(words, ", ")
+}
+
+func meshPathMTU(config *spec.FleetMesh) uint32 {
+	for _, p := range config.GetPaths() {
+		if p.GetKind() == addresses.PathTailscale {
+			return addresses.TailscaleMTU
+		}
+	}
+	return addresses.MTU
+}
