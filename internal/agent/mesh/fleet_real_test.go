@@ -51,7 +51,9 @@ const markDial = `package main
 
 import (
 	"fmt"
+	"net"
 	"os"
+	"syscall"
 	"time"
 )
 
