@@ -129,7 +129,9 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 	defer k.mu.Unlock()
 	if len(targets) == 0 && !k.loaded {
 		if _, err := os.Stat(k.checkpoint()); errors.Is(err, os.ErrNotExist) {
-			return nil
+			if _, err := os.Stat(k.fenceCheckpoint()); errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 		}
 	}
 	if !k.Supported() {
@@ -163,6 +165,7 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 			var saved fenceCheckpoint
 			if json.Unmarshal(raw, &saved) == nil {
 				k.fence, k.fenceWitness, k.fenceHash = saved.Script, saved.Witness, saved.Hash
+				k.owned = k.owned || saved.Witness != ""
 			}
 		}
 		k.loaded = true

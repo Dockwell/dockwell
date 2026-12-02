@@ -48,7 +48,7 @@ New fleet routes require direct addresses. A legacy route can keep an exact pair
 
 A controller restart matches saved replicas by server and fleet address, using the old address for compatibility. It retains direct attachments in declared placement while reports are missing and preserves the receiving bridge metadata. A known unhealthy report, explicit withdrawal, or failing ingress probe can remove a serving file. First contact with a capable agent reconciles the full target set, including an empty set.
 
-Uninstall withdraws managed fleet Caddy routes before removing the journaled kernel state and serving files. The default uninstall keeps the ordinary routes. Explicit ingress removal also drops the empty proxy parent. Cleanup runs while the agent binary and its journal are still available.
+Uninstall or removal from the fleet withdraws managed fleet Caddy routes before removing the journaled kernel state and serving files. The default uninstall keeps the ordinary routes. Explicit ingress removal also drops the empty proxy parent. Cleanup runs while the agent binary and its journal are still available.
 
 ## Alternatives
 

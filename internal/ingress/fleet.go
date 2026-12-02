@@ -314,7 +314,7 @@ func (m *Manager) fleetState() (Fleet, error) {
 	}
 	f := &Fleet{}
 	path := filepath.Join(m.Dir, fleetFile)
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // the fleet policy is in the agent data directory
 	if err == nil {
 		err = json.Unmarshal(b, &f)
 		if err == nil && f == nil {
@@ -481,8 +481,8 @@ func (m *Manager) isLocalLegacy(ctx context.Context, r FleetRoute, dial string) 
 	if m.Client == nil || !known || i.Project != docker.Project(r.Environment) || i.Service != r.Service {
 		return false, nil
 	}
-	ap, err := netip.ParseAddrPort(dial)
-	if err != nil || uint32(ap.Port()) != r.Port {
+	ap, _ := netip.ParseAddrPort(dial)
+	if !ap.IsValid() || uint32(ap.Port()) != r.Port {
 		return false, nil
 	}
 	c, err := m.Client.ContainerOf(ctx, i.Project, i.Service, i.Number)

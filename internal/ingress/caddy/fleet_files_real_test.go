@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -277,4 +278,30 @@ func readFleetApp(t *testing.T, client *http.Client, domain, body string) {
 		time.Sleep(75 * time.Millisecond)
 	}
 	t.Fatalf("wanted response %q: %s", body, last)
+}
+
+func TestForgetFleetKeepsOrdinaryRoutesOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	c.FleetHealthPort = freePort(t)
+	app := fleetTestApp(t, "app")
+	fleet := ingress.Route{ID: "dockwell.env_fleet.example", Domain: "fleet.example.com", Balance: &ingress.Balance{}, Upstreams: []string{app}, FleetCandidates: []string{app}}
+	ordinary := ingress.Route{ID: "dockwell.env_local.example", Domain: "ordinary.example.com", Upstreams: []string{app}}
+	put(t, c, fleet)
+	put(t, c, ordinary)
+	m := &ingress.Manager{Dir: c.Dir, Proxy: c.Caddy}
+	if err := m.ForgetFleet(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client := c.client(ordinary.Domain)
+	defer client.CloseIdleConnections()
+	readFleetApp(t, client, ordinary.Domain, "app")
+	routes, err := c.Routes(t.Context())
+	if err != nil || len(routes) != 1 || routes[0].ID != ordinary.ID {
+		t.Fatalf("removing the fleet left the wrong routes: %v %v", routes, err)
+	}
+	for _, file := range []string{"fleet.json", "boot/serving"} {
+		if _, err := os.Stat(filepath.Join(c.Dir, file)); !os.IsNotExist(err) {
+			t.Fatalf("removing the fleet left %s: %v", file, err)
+		}
+	}
 }

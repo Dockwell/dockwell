@@ -752,7 +752,17 @@ func connectionReason(err error) string {
 // 0054). The certificates by DNS it was given go from its ingress first, as their
 // keys are revoked (ADR 0090). Joining again starts afresh.
 func forget(ctx context.Context, cfg Config) {
-	if cfg.presence == nil || !cfg.presence.remove() {
+	if cfg.presence == nil {
+		return
+	}
+	first := cfg.presence.remove()
+	// A later denial can retry ingress cleanup after transient inventory errors.
+	if fleet, ok := cfg.Fleet.(interface{ ForgetFleet(context.Context) error }); ok {
+		if err := fleet.ForgetFleet(ctx); err != nil {
+			cfg.Logger.WarnContext(ctx, "could not remove the server's fleet ingress state", "error", err)
+		}
+	}
+	if !first {
 		return
 	}
 	if cfg.Mesh != nil {
