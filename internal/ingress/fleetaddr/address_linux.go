@@ -374,9 +374,12 @@ type stampRemoval struct {
 }
 
 func readStampRemoval(ctx context.Context, client *docker.Client, address string, was Stamp) (stampRemoval, error) {
-	addr, err := netip.ParseAddr(address)
-	if err != nil || !addr.Is4() || was.Namespace == 0 {
+	if was.Namespace == 0 {
 		return stampRemoval{}, nil
+	}
+	addr, err := netip.ParseAddr(address)
+	if err != nil || !addr.Is4() {
+		return stampRemoval{}, errors.New("the journaled fleet address is invalid")
 	}
 	n, err := stampNeighbor(addr, was)
 	if err != nil {
@@ -391,7 +394,7 @@ func readStampRemoval(ctx context.Context, client *docker.Client, address string
 		return stampRemoval{}, err
 	}
 	if c.ID != was.Container {
-		return stampRemoval{}, errors.New("Docker returned a different container for the stamped replica")
+		return stampRemoval{}, errors.New("the Docker engine returned a different container for the stamped replica")
 	}
 	if !c.State.Running {
 		return r, nil

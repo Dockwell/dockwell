@@ -50,8 +50,10 @@ func TestFleetProxyParentOnRealDocker(t *testing.T) {
 	}))
 	defer app.Close()
 	dial := strings.TrimPrefix(app.URL, "http://")
-	r := ingress.Route{ID: "dockwell.env_fleet.test", Domain: "fleet.test", Plain: true,
-		Balance: &ingress.Balance{}, Upstreams: []string{dial}, FleetCandidates: []string{dial}}
+	r := ingress.Route{
+		ID: "dockwell.env_fleet.test", Domain: "fleet.test", Plain: true,
+		Balance: &ingress.Balance{}, Upstreams: []string{dial}, FleetCandidates: []string{dial},
+	}
 	if err := proxy.PutRoutes(ctx, []ingress.Route{r}); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +77,7 @@ func TestFleetProxyParentOnRealDocker(t *testing.T) {
 				if res.StatusCode == http.StatusOK && readErr == nil && string(body) == "replica" {
 					return
 				}
-				err = fmt.Errorf("%s, body %q: %v", res.Status, body, readErr)
+				err = fmt.Errorf("%s, body %q: %w", res.Status, body, readErr)
 			}
 			if time.Now().After(until) {
 				t.Fatalf("proxy did not serve from persisted files: %v", err)

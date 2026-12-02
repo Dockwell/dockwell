@@ -11,10 +11,11 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/dockwell/dockwell/internal/agent/nftables"
-	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
+
+	"github.com/dockwell/dockwell/internal/agent/nftables"
+	"github.com/dockwell/dockwell/internal/docker"
 )
 
 func network(p netip.Prefix) *net.IPNet {
@@ -134,16 +135,16 @@ func readInventory(ctx context.Context, client *docker.Client) (inventory, error
 		return inventory{}, fmt.Errorf("could not read Docker IPAM: %w", err)
 	}
 	if networks == nil {
-		return inventory{}, errors.New("Docker returned no network inventory")
+		return inventory{}, errors.New("the Docker engine returned no network inventory")
 	}
 	for i := range networks {
 		n := &networks[i]
 		if n.ID == "" || n.Driver == "" || n.Driver == "bridge" && len(n.IPAM.Config) == 0 {
-			return inventory{}, fmt.Errorf("Docker returned incomplete IPAM for network %s", n.Name)
+			return inventory{}, fmt.Errorf("the Docker engine returned incomplete IPAM for network %s", n.Name)
 		}
 		for _, entry := range n.IPAM.Config {
 			if _, err := netip.ParsePrefix(entry.Subnet); err != nil {
-				return inventory{}, fmt.Errorf("Docker returned incomplete IPAM for network %s: %w", n.Name, err)
+				return inventory{}, fmt.Errorf("the Docker engine returned incomplete IPAM for network %s: %w", n.Name, err)
 			}
 		}
 	}

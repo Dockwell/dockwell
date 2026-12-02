@@ -96,8 +96,10 @@ const (
 	maxFleetUpstreams = 250
 )
 
-const fleetFile = "fleet.json"
-const fleetCutoverPending = "fleet-cutover-pending"
+const (
+	fleetFile           = "fleet.json"
+	fleetCutoverPending = "fleet-cutover-pending"
+)
 
 // fleetBoard is what the manager keeps of the fleet: the list, and what probing and
 // sampling found of each address.
@@ -484,10 +486,10 @@ func (m *Manager) isLocalLegacy(ctx context.Context, r FleetRoute, dial string) 
 		return false, nil
 	}
 	c, err := m.Client.ContainerOf(ctx, i.Project, i.Service, i.Number)
-	if docker.IsNotFound(err) {
+	switch {
+	case docker.IsNotFound(err):
 		return false, nil
-	}
-	if err != nil {
+	case err != nil:
 		return false, err
 	}
 	endpoint := c.NetworkSettings.Networks[docker.IngressNetwork]

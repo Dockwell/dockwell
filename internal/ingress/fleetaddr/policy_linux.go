@@ -13,10 +13,11 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/mesh"
-	"golang.org/x/sys/unix"
 )
 
 func prefixStrings(ranges map[netip.Prefix]bool) []string {
@@ -154,7 +155,7 @@ func legacyFenceElements(ctx context.Context, client *docker.Client, t Target, s
 		}
 		a, err := netip.ParseAddr(endpoint.IPAddress)
 		if err != nil || !a.Is4() || len(endpoint.NetworkID) < 12 {
-			return nil, errors.New("Docker returned an incomplete replica endpoint")
+			return nil, errors.New("the Docker engine returned an incomplete replica endpoint")
 		}
 		n, err := client.InspectNetwork(ctx, endpoint.NetworkID)
 		if err != nil {

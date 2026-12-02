@@ -234,12 +234,20 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 
 	// Read all removal inventories before changing the installed policy.
 	pending := make(map[string]stampRemoval, len(k.pending))
+	removing := make(map[string]stampRemoval, len(k.stamps))
+	defer func() {
+		for _, r := range pending {
+			r.close()
+		}
+		for _, r := range removing {
+			r.close()
+		}
+	}()
 	for address, stamp := range k.pending {
 		r, err := readStampRemoval(ctx, k.Client, address, stamp)
 		if err != nil {
 			return err
 		}
-		defer r.close()
 		pending[address] = r
 	}
 	staying := map[string]bool{}
@@ -253,13 +261,11 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		}
 	}
 	slices.Sort(withdrawing)
-	removing := make(map[string]stampRemoval, len(withdrawing))
 	for _, address := range withdrawing {
 		r, err := readStampRemoval(ctx, k.Client, address, k.stamps[address])
 		if err != nil {
 			return err
 		}
-		defer r.close()
 		removing[address] = r
 	}
 	if err := k.installFence(ctx, targets, withdrawing); err != nil {
@@ -579,7 +585,8 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 				return nil, err
 			}
 			status.Open, status.PeerAddresses = open.count, open.peers
-			if k.readFence(ctx) == proof {
+			aliases, err = legacyFenceElements(ctx, k.Client, target, stamp)
+			if err == nil && slices.Equal(aliases, k.legacy[target.Address]) && k.readFence(ctx) == proof {
 				status.Target.Draining, status.Fence = true, proof
 			}
 		}

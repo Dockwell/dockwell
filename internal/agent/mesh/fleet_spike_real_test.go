@@ -394,7 +394,8 @@ func TestFleetKernelNamespaceHelper(t *testing.T) {
 	if err := fleetaddr.Probe(); err != nil {
 		t.Fatalf("the fleet namespace self-test failed: %v", err)
 	}
-	kernel := &fleetaddr.Kernel{Dir: fixture.Dir, Client: docker.New(fixture.Docker), Tools: &hosttool.Runner{},
+	kernel := &fleetaddr.Kernel{
+		Dir: fixture.Dir, Client: docker.New(fixture.Docker), Tools: &hosttool.Runner{},
 		ProxyGroup: func(context.Context) (string, error) { return fixture.Group, nil },
 	}
 	if fixture.Cold {
