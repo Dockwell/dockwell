@@ -180,6 +180,7 @@
   "server.reconciled_paused",
   "server.reconciled_started",
   "server.reconciled_waiting",
+  "server.rename",
   "server.renew",
   "server.renew_rejected",
   "server.revoke",

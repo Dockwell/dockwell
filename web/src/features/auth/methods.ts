@@ -366,6 +366,8 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ServerService.getServerHistory": "may",
   "ServerService.listServers": "unused",
   "ServerService.setServerPublicAddress": "may",
+  // Rename, in a server's row menu and its page's header menu, for whoever may (ADR 0128).
+  "ServerService.renameServer": "may",
   "ServerService.watchServers": "read",
   "ServerService.getHostToolbox": "may",
   "ServerService.watchSystemServices": "may",

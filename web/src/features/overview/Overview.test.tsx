@@ -558,12 +558,15 @@ describe("Overview with a fleet", () => {
 });
 
 describe("the server list page", () => {
-  it("says how many servers there are under its title", async () => {
+  it("says how many servers there are once, in the summary over the list", async () => {
     const watch = feed<WatchServersResponse>();
     watch.push(changed(hz1), changed(aServer({ id: "srv_2", name: "hz-2", stats: sample(8) })), snapshotComplete);
     renderAt("/servers", { servers: { watchServers: watch.stream } });
     await screen.findByRole("button", { name: "hz-2, Healthy, CPU 8%" });
-    expect(screen.getByText("2 servers", { selector: ".page-lead" })).toBeVisible();
+    const summary = screen.getByRole("region", { name: "Servers at a glance" });
+    expect(within(summary).getByText("2 servers")).toBeVisible();
+    // Not again under the title (#1008's review, M4).
+    expect(document.querySelector(".page-lead")).toBeNull();
   });
 
   it.each([

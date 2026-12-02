@@ -1602,7 +1602,8 @@ type EventSetting struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Which: "name", "time_zone" or "panel_domain"; or, on an access event,
 	// "account.name" or "account.email" for someone changing their own, which
-	// only admins see (#801).
+	// only admins see (#801); or "server.name" on a server's "server.rename",
+	// whose subject is the server (ADR 0128).
 	Setting string `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
 	// What it is now. Empty when they cleared it.
 	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`

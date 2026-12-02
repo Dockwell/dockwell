@@ -335,7 +335,7 @@ wait:
 	case e.GetDraining():
 		return nil, s.stoppedToMove()
 	default:
-		return nil, &resource.ServerError{Server: s.name, Err: errors.New(e.GetMessage())}
+		return nil, &resource.ServerError{Server: s.name.String(), Err: errors.New(e.GetMessage())}
 	}
 }
 

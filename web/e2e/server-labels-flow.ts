@@ -43,7 +43,7 @@ export async function serverLabelsFlow(
     listed.servers?.find((s) => s.name === "second") ?? fail(`no second server: ${JSON.stringify(listed)}`);
   await page.goto(`${origin}/servers/${control.id}`);
   await page.getByRole("button", { name: "Add labels" }).click();
-  const sheet = page.getByRole("dialog", { name: `Labels of ${control.name}` });
+  const sheet = page.getByRole("dialog", { name: "Server labels" });
   const field = sheet.getByRole("combobox", { name: "Labels" });
   // A label it can't take says why as it's typed, in the server's words.
   await field.fill("re gion");
@@ -103,7 +103,7 @@ export async function serverLabelsFlow(
   cli("servers", "label", "--server-ids", second.id, "--remove", "region", "--yes");
   await page.goto(`${origin}/servers/${control.id}`);
   await page.getByRole("button", { name: `Edit ${control.name}'s labels` }).click();
-  const again = page.getByRole("dialog", { name: `Labels of ${control.name}` });
+  const again = page.getByRole("dialog", { name: "Server labels" });
   await again.getByRole("button", { name: "Remove pool:web" }).click();
   await again.getByRole("button", { name: "Remove region:eu" }).click();
   await again.getByRole("button", { name: "Review plan" }).click();

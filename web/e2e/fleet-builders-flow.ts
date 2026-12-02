@@ -205,7 +205,7 @@ export const flow: Flow = {
           await page.goto(`${origin}/servers/${id}`);
           await page.getByRole("button", { name: `Actions for ${server}` }).click({ timeout: 10_000 });
           await page.getByRole("menuitem", { name: "Remove from fleet" }).click();
-          const choosing = page.getByRole("dialog", { name: `Remove ${server}` });
+          const choosing = page.getByRole("dialog", { name: "Remove server" });
           const review = choosing.getByRole("button", { name: "Plan removal" });
           if (await review.isVisible({ timeout: 2000 }).catch(() => false)) await review.click();
           const removal = onTop(page.getByRole("dialog", { name: "Review plan" }));

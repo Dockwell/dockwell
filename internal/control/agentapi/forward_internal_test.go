@@ -35,7 +35,7 @@ func TestAForwardIsTakenOnceByItsOwnServer(t *testing.T) {
 
 // An agent too old to forward is told to update, before anything is asked of it.
 func TestAnOldAgentIsToldToUpdateToForward(t *testing.T) {
-	s := &Session{name: "web-1", server: "srv_1", agents: NewAgents(nil, slog.New(slog.DiscardHandler))}
+	s := &Session{name: newSessionName("web-1"), server: "srv_1", agents: NewAgents(nil, slog.New(slog.DiscardHandler))}
 	_, err := s.Forward(t.Context(), "default-production", "phpmyadmin", 80)
 	if err == nil || !strings.Contains(err.Error(), "too old") || !strings.Contains(err.Error(), "Update the agent on web-1") {
 		t.Errorf("an old agent's forward: %v", err)

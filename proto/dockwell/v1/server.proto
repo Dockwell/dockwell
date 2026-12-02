@@ -167,6 +167,26 @@ service ServerService {
     };
   }
 
+  // RenameServer gives a server, named by its ID or its name, another name. A
+  // name is lowercase letters, digits and hyphens, 1 to 63 of them, starting and
+  // ending with a letter or a digit, as one given at join is, and no other server
+  // has it. What it's given is trimmed and made lowercase first. A server is known by its ID
+  // everywhere, so nothing it runs moves or restarts. Build settings keep a
+  // server by its ID; one saved by name before that is named by its ID as the
+  // server is renamed, as a change of its own. It's on record in the activity
+  // log, with the name it replaced. See docs/adr/0128-renaming-a-server.md.
+  rpc RenameServer(RenameServerRequest) returns (RenameServerResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {verb: "rename"};
+    option (google.api.http) = {
+      post: "/v1/servers/{id}:rename"
+      body: "*"
+    };
+  }
+
   // CreateJoinTicket makes a ticket that adds one server: dockwell join with it,
   // on the new server, gives that server a name and a certificate, and its agent
   // connects. The ticket works once, for an hour unless ttl_seconds says otherwise,
@@ -573,6 +593,20 @@ message SetServerPublicAddressRequest {
 
 // SetServerPublicAddressResponse carries the server as it now reads.
 message SetServerPublicAddressResponse {
+  // The server, without history.
+  Server server = 1;
+}
+
+// RenameServerRequest names a server and what to call it.
+message RenameServerRequest {
+  // The server, by its ID or its name, such as "web-1".
+  string id = 1;
+  // Its new name, such as "web-2".
+  string name = 2;
+}
+
+// RenameServerResponse carries the server as it now reads.
+message RenameServerResponse {
   // The server, without history.
   Server server = 1;
 }

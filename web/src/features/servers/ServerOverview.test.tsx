@@ -651,7 +651,7 @@ describe("ServerOverview", () => {
 
       const [, six] = within(network).getAllByRole("button", { name: "Change" });
       if (six) await userEvent.click(six);
-      const sheet = await screen.findByRole("dialog", { name: "Set the public address of hz-1" });
+      const sheet = await screen.findByRole("dialog", { name: "Set public address" });
       expect(within(sheet).getByLabelText("Public address")).toHaveValue("2001:db8::5");
       await userEvent.click(within(sheet).getByRole("button", { name: "Clear" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -668,7 +668,7 @@ describe("ServerOverview", () => {
       );
       const network = await screen.findByRole("region", { name: "Network" });
       await userEvent.click(within(network).getByRole("button", { name: "Change" }));
-      const sheet = await screen.findByRole("dialog", { name: "Set the public address of hz-1" });
+      const sheet = await screen.findByRole("dialog", { name: "Set public address" });
       expect(within(sheet).getByLabelText("Public address")).toHaveValue("");
       expect(within(sheet).queryByRole("button", { name: "Clear" })).toBeNull();
     });
@@ -683,7 +683,7 @@ describe("ServerOverview", () => {
       expect(network).toHaveTextContent("ReachableNot checked");
 
       await userEvent.click(within(network).getByRole("button", { name: "Set" }));
-      const sheet = await screen.findByRole("dialog", { name: "Set the public address of hz-1" });
+      const sheet = await screen.findByRole("dialog", { name: "Set public address" });
       await userEvent.click(within(sheet).getByRole("button", { name: "Set address" }));
       expect(await within(sheet).findByText("Name the address, such as 203.0.113.7.")).toBeVisible();
       expect(set).not.toHaveBeenCalled();
@@ -703,7 +703,7 @@ describe("ServerOverview", () => {
       renderAt("/servers/srv_1", { servers: { watchServers: watch.stream, setServerPublicAddress: set } });
       const network = await screen.findByRole("region", { name: "Network" });
       await userEvent.click(within(network).getByRole("button", { name: "Set" }));
-      const sheet = await screen.findByRole("dialog", { name: "Set the public address of hz-1" });
+      const sheet = await screen.findByRole("dialog", { name: "Set public address" });
       await userEvent.type(within(sheet).getByLabelText("Public address"), "10.0.0.5{Enter}");
       expect(
         await within(sheet).findByText("10.0.0.5 is private, so the internet can't reach it there."),

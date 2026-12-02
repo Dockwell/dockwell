@@ -34,7 +34,11 @@ function BuildServerForm({ view, servers }: { view: ProjectView; servers: readon
   const { t } = useLingui();
   const sheet = useChangeSheet();
   const saved = view.project.buildServer?.selection;
-  const savedChoice = saved?.case === "server" ? (servers.find((s) => s.id === saved.value)?.name ?? saved.value) : "";
+  // Saved by its ID, which a rename leaves as it is (ADR 0128); one saved by its name before is the server of that name.
+  const savedChoice =
+    saved?.case === "server"
+      ? (servers.find((s) => s.id === saved.value || s.name === saved.value)?.id ?? saved.value)
+      : "";
   const savedSelector = saved?.case === "selector" ? saved.value : "";
   const [picked, setChoice] = useState<string>();
   const choice = picked ?? (savedSelector ? "@selector" : savedChoice);
@@ -64,9 +68,15 @@ function BuildServerForm({ view, servers }: { view: ProjectView; servers: readon
       ],
     });
   };
-  const choices = servers.map((s) => ({ value: s.name, label: s.name }));
+  const choices = servers.map((s) => ({ value: s.id, label: s.name }));
   if (savedChoice && !choices.some((option) => option.value === savedChoice)) {
-    choices.push({ value: savedChoice, label: savedChoice });
+    // A server it was set to that's left the fleet: said so, with enough of its ID to tell which.
+    choices.push({
+      value: savedChoice,
+      label: savedChoice.startsWith("srv_")
+        ? t`Removed server ${shortServerId(savedChoice)}`
+        : t`No server named ${savedChoice}`,
+    });
   }
   return (
     <form className="project-build-form" id="build-server" onSubmit={review}>
@@ -155,4 +165,9 @@ function BuildRegistryForm({ view }: { view: ProjectView }) {
       </Button>
     </form>
   );
+}
+
+/** Enough of a server's ID to tell it from another, as "srv_01M8T9…". */
+export function shortServerId(serverId: string): string {
+  return serverId.length > 10 ? `${serverId.slice(0, 10)}…` : serverId;
 }

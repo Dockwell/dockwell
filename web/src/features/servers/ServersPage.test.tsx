@@ -148,7 +148,11 @@ describe("Servers", () => {
   it("shows every server as a tile and a row, with its numbers and what runs there", async () => {
     renderServers([web1, web2()]);
 
-    expect(await screen.findByText("2 servers", { selector: ".page-lead" })).toBeVisible();
+    // The summary over the list says how many, so the page's lead doesn't say it again.
+    const summary = await screen.findByRole("region", { name: "Servers at a glance" });
+    expect(within(summary).getByText("2 servers")).toBeVisible();
+    expect(summary).toHaveClass("is-compact");
+    expect(document.querySelector(".page-lead")).toBeNull();
     expect(screen.getByRole("button", { name: "web-2, Healthy, CPU 70%" })).toBeVisible();
     const table = screen.getByRole("table", { name: "Servers, sorted by name" });
     const [, first, second] = within(table).getAllByRole("row");
@@ -303,8 +307,13 @@ describe("Servers", () => {
       aServer({ ...web1, dockerUnreadableSince: timestampFromDate(new Date()) }),
       web2({ connection: Connection.PENDING }),
     ]);
-    expect(await rowOf(/^web-1/)).toHaveTextContent("DegradedCan't read Docker · Control server");
+    const first = await rowOf(/^web-1/);
+    // Its state says why; what it is to the fleet is a tag of its own, apart from it.
+    const status = first.querySelector(".servers-table-status") as HTMLElement;
+    expect(status.querySelector(".dw-status")).toHaveTextContent(/^DegradedCan't read Docker$/);
+    expect(within(status).getByText("Control server")).toHaveClass("dw-tag");
     expect(await rowOf(/^web-2/)).toHaveTextContent("Waiting for its agent");
+    expect((await rowOf(/^web-2/)).querySelector(".dw-tag")).toBeNull();
   });
 
   it("draws the inspector's history on an even clock across the agent's sampling paces", async () => {
@@ -937,7 +946,7 @@ describe("Servers", () => {
       expect(await within(sheet).findByText("Only servers on web-1's network can join")).toBeVisible();
       expect(sheet).toHaveTextContent("It joins through 203.0.113.7:7443, a private address.");
       await user.click(within(sheet).getByRole("button", { name: "Set public address" }));
-      expect(await screen.findByRole("dialog", { name: "Set the public address of web-1" })).toBeVisible();
+      expect(await screen.findByRole("dialog", { name: "Set public address" })).toBeVisible();
     });
 
     it("gives the join and run commands, with the ticket in place, where the build has no installer", async () => {
@@ -1459,7 +1468,7 @@ describe("Servers", () => {
       const inspector = await screen.findByRole("complementary", { name: "web-1" });
       expect(inspector).toHaveTextContent("Labelspool:webregion:eu");
       await user.click(within(inspector).getByRole("button", { name: "Edit web-1's labels" }));
-      const sheet = await screen.findByRole("dialog", { name: "Labels of web-1" });
+      const sheet = await screen.findByRole("dialog", { name: "Server labels" });
       const field = within(sheet).getByRole("combobox", { name: "Labels" });
       // What the fleet uses, but what it has, is offered.
       const offered = [...(sheet.querySelectorAll("datalist option") as NodeListOf<HTMLOptionElement>)].map(
@@ -1496,7 +1505,7 @@ describe("Servers", () => {
       const user = userEvent.setup();
       renderServers([web1, web2()], "/servers/srv_1");
       await user.click(await screen.findByRole("button", { name: "Add labels" }));
-      const sheet = await screen.findByRole("dialog", { name: "Labels of web-1" });
+      const sheet = await screen.findByRole("dialog", { name: "Server labels" });
       const quick = within(sheet).getByRole("list", { name: "Labels to add" });
       expect(
         within(quick)
@@ -1768,5 +1777,118 @@ describe("join commands waiting (#800)", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(asked).not.toHaveBeenCalled();
     expect(screen.queryByRole("region", { name: "Join commands waiting" })).toBeNull();
+  });
+});
+
+describe("Servers, a long address and a rename", () => {
+  const LONG = "2001:db8:7e92:6700:2a0:98ff:fe27:77cc";
+
+  it("keeps a long address to its column, its start and end in sight, whole on hover and to copy", async () => {
+    // After userEvent's own clipboard, so the button writes to this one.
+    const user = userEvent.setup();
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderServers([
+      web1,
+      web2({ inventory: create(ServerInventorySchema, { osName: "Debian GNU/Linux 13", addresses: [LONG] }) }),
+    ]);
+    const row = await rowOf(/^web-2/);
+    const address = row.querySelector(".servers-table-address") as HTMLElement;
+    expect(address).toHaveAttribute("title", LONG);
+    // The text is the whole address, for copying by hand and for a screen reader; its last two groups always show.
+    expect(address.querySelector("code")).toHaveTextContent(LONG);
+    expect(address.querySelector(".middle-name-tail")).toHaveTextContent("fe27:77cc");
+    await user.click(within(row).getByRole("button", { name: `Copy ${LONG}` }));
+    expect(writeText).toHaveBeenCalledWith(LONG);
+    // Copying isn't choosing the row.
+    expect(screen.queryByRole("complementary")).toBeNull();
+    // An IPv4 address is short enough to show whole.
+    expect((await rowOf(/^web-1/)).querySelector(".middle-name-tail")).toBeNull();
+  });
+
+  it("renames a server from its row menu, saying as it's typed what's wrong and offering a free name", async () => {
+    const renameServer = vi.fn((req: { id: string; name: string }) => ({ server: web2({ name: req.name }) }));
+    renderServers([web1, web2()], "/servers?closed=true", { servers: { renameServer } });
+    const user = userEvent.setup();
+    const row = await rowOf(/^web-2/);
+    await user.click(within(row).getByRole("button", { name: "Actions for web-2" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const sheet = await screen.findByRole("dialog", { name: "Rename server" });
+    const field = within(sheet).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const rename = within(sheet).getByRole("button", { name: "Rename" });
+    expect(field).toHaveValue("web-2");
+    await waitFor(() => expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]));
+    expect(rename).toBeDisabled();
+
+    // Typed as a hostname becomes a name: lowercase, a space or an underscore as a hyphen.
+    await user.clear(field);
+    await user.type(field, "WEB 1");
+    expect(field).toHaveValue("web-1");
+    expect(within(sheet).getByText("Another server is named web-1.")).toBeVisible();
+    expect(rename).toBeDisabled();
+    await user.click(within(sheet).getByRole("button", { name: "Use web-1-2" }));
+    expect(field).toHaveValue("web-1-2");
+    expect(within(sheet).getByText("Free")).toBeVisible();
+
+    for (const [typed, says] of [
+      ["web!", "A name has only letters, digits and hyphens. Leave out !."],
+      ["web-", "Start and end it with a letter or a digit."],
+      ["web--3", "Use one hyphen at a time."],
+      ["a".repeat(64), "This is 64 characters, and a name has at most 63."],
+    ] as const) {
+      await user.clear(field);
+      await user.type(field, typed);
+      expect(within(sheet).getByText(says)).toBeVisible();
+      expect(rename).toBeDisabled();
+    }
+
+    await user.clear(field);
+    await user.type(field, "edge-2");
+    await user.click(rename);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename server" })).toBeNull());
+    expect(renameServer).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "srv_2", name: "edge-2" }),
+      expect.anything(),
+    );
+  });
+
+  it("says where the field is what the control plane refused, as a name another server took since", async () => {
+    const renameServer = vi.fn(() => {
+      throw new ConnectError(
+        "another server is named edge-2, so web-2 keeps its name. Choose another name",
+        Code.InvalidArgument,
+        {
+          "dockwell-error": "invalid",
+        },
+      );
+    });
+    renderServers([web1, web2()], "/servers?closed=true", { servers: { renameServer } });
+    const user = userEvent.setup();
+    await user.click(within(await rowOf(/^web-2/)).getByRole("button", { name: "Actions for web-2" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const sheet = await screen.findByRole("dialog", { name: "Rename server" });
+    const field = within(sheet).getByRole("textbox", { name: "Name" });
+    await user.clear(field);
+    await user.type(field, "edge-2");
+    await user.click(within(sheet).getByRole("button", { name: "Rename" }));
+    expect(await within(sheet).findByText(/Another server is named edge-2, so web-2 keeps its name/)).toBeVisible();
+    expect(within(sheet).getByRole("button", { name: "Rename" })).toBeDisabled();
+    await expectAccessible(sheet);
+  });
+
+  it("offers Rename only to whoever may rename a server", async () => {
+    renderServers([web1, web2()], "/servers?closed=true", {
+      auth: {
+        getAuthState: () =>
+          authState({
+            user: { ...mira, role: Role.UNSPECIFIED },
+            grants: [{ projectId: "prj_1", role: Role.DEVELOPER }],
+          }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(within(await rowOf(/^web-2/)).getByRole("button", { name: "Actions for web-2" }));
+    await screen.findByRole("menuitem", { name: "Open server" });
+    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
   });
 });

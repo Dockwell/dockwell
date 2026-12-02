@@ -567,7 +567,8 @@ it("reviews each project build setting and opens the registry setting from a ref
   await user.click(within(settings).getByRole("button", { name: "Review build server" }));
   expect(proposals[0]?.edits[0]?.spec?.kind).toMatchObject({
     case: "project",
-    value: { displayName: "Blog", buildServer: { selection: { case: "server", value: "web-2" } } },
+    // Chosen by its name, saved by its ID, which a rename leaves as it is (ADR 0128).
+    value: { displayName: "Blog", buildServer: { selection: { case: "server", value: "srv_2" } } },
   });
   const action = await screen.findByRole("link", { name: "Set build registry" });
   expect(action).toHaveAttribute("href", "/projects/prj_blog#build-registry");
@@ -580,4 +581,26 @@ it("reviews each project build setting and opens the registry setting from a ref
     case: "project",
     value: { buildRegistry: { repository: "registry.example.com/team/images", login: "ci-images" } },
   });
+});
+
+it("says a build server that left the fleet is a removed server, with enough of its ID to tell which", async () => {
+  const gone = create(ResourceSchema, {
+    id: "prj_blog",
+    resource: { kind: "project", scope: "org_1", name: "blog" },
+    displayName: "Blog",
+    buildServer: { selection: { case: "server", value: "srv_01M8T9GONE7Q" } },
+  });
+  const fixture = api();
+  const listResources = fixture.resources?.listResources;
+  fixture.resources = {
+    listResources: async (req, ctx) => {
+      const listed = await listResources?.(req, ctx);
+      const resources = (listed && "resources" in listed ? (listed.resources ?? []) : []) as Resource[];
+      return { resources: resources.map((r) => (r.id === "prj_blog" ? gone : r)) };
+    },
+  };
+  renderAt("/projects/prj_blog", fixture);
+  const settings = await screen.findByRole("region", { name: "Git builds" });
+  const picker = within(settings).getByLabelText("Build server") as HTMLSelectElement;
+  expect(picker.selectedOptions[0]).toHaveTextContent("Removed server srv_01M8T9…");
 });

@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+.server-sheet-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.server-sheet-also {
+  display: block;
+  margin-top: 2px;
+}

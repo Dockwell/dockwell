@@ -438,22 +438,6 @@ a.plan-reach-at:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/*
- * A long name kept to its line: its start, an ellipsis, and its end (#821). Inline
- * boxes, not flex items, so the page's text still reads the name whole.
- */
-.middle-name {
-  white-space: nowrap;
-}
-
-.middle-name-head {
-  display: inline-block;
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-}
-
 /* In a note, no more than the plan's server chip takes, and less on a narrow line. */
 .plan-note .middle-name-head {
   max-width: min(16ch, calc(100% - 9ch));

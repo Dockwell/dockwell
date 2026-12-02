@@ -432,7 +432,7 @@ func (e *Evaluator) Tick(ctx context.Context) error {
 	for i := range st.open {
 		byRule[st.open[i].RuleID] = append(byRule[st.open[i].RuleID], st.open[i])
 	}
-	live := map[string]bool{store.FleetLossAlertRule: true, store.FleetMoveAlertRule: true}
+	live := map[string]bool{store.FleetLossAlertRule: true, store.FleetMoveAlertRule: true, store.BuildServerGoneAlertRule: true}
 	removed := map[string]string{}
 	for _, r := range st.rules {
 		live[r.id] = !r.spec.GetDisabled()
@@ -537,7 +537,7 @@ func (e *Evaluator) resolveFleetReplacements(ctx context.Context, now time.Time,
 }
 
 func ruleIDIsCustom(ruleID string) bool {
-	return ruleID != store.FleetLossAlertRule && ruleID != store.FleetMoveAlertRule
+	return ruleID != store.FleetLossAlertRule && ruleID != store.FleetMoveAlertRule && ruleID != store.BuildServerGoneAlertRule
 }
 
 // forget drops what's held for rules that went, or were turned off, so one that
@@ -765,7 +765,7 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 	for _, r := range st.rules {
 		byID[r.id] = r
 	}
-	for id, name := range map[string]string{store.FleetLossAlertRule: "Fleet loss recovery", store.FleetMoveAlertRule: "Fleet move cleanup"} {
+	for id, name := range map[string]string{store.FleetLossAlertRule: "Fleet loss recovery", store.FleetMoveAlertRule: "Fleet move cleanup", store.BuildServerGoneAlertRule: "Build server gone"} {
 		byID[id] = rule{id: id, name: name, spec: &resourcev1.AlertRule{}}
 	}
 	byChannel := map[string]channel{}

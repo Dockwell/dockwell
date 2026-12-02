@@ -225,6 +225,12 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           return { title: t`Took the certificate ${server} renewed with the other control server`, icon: "server" };
         case "server.revoke":
           return { title: t`Removed ${server} from the fleet`, icon: "server", tone: "warning" };
+        case "server.rename": {
+          // The names it had and has, as they were then: the subject reads as it's named now (ADR 0128).
+          const was = event.setting?.previous ?? "";
+          const now = event.setting?.value ?? server;
+          return { title: was ? t`Renamed ${was} to ${now}` : t`Renamed ${server}`, icon: "server" };
+        }
         case "server.public_address": {
           const address = event.publicAddress?.address ?? "";
           const previous = event.publicAddress?.previous ?? "";

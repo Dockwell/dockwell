@@ -35,7 +35,7 @@ export const flow: Flow = {
     const rules = page.getByRole("region", { name: "Dockwell's rules" });
     step("a firewall rule can cover every port, then change in place");
     await rules.getByRole("button", { name: "Add a rule" }).click();
-    const add = page.getByRole("dialog", { name: /^Add a rule to / });
+    const add = page.getByRole("dialog", { name: "Add a firewall rule" });
     await add.getByLabel("From").fill("198.51.100.29");
     await add.getByPlaceholder("Office VPN").fill("Firewall fixture");
     await add.getByRole("button", { name: "Review plan" }).click();
@@ -134,7 +134,7 @@ export const flow: Flow = {
     if (!(await managed.count())) {
       await fails.getByRole("button", { name: "Edit the sshd jail" }).click();
       await page
-        .getByRole("dialog", { name: /^(The sshd jail on|Protect SSH on) / })
+        .getByRole("dialog", { name: /^(The sshd jail|Protect SSH)$/ })
         .getByRole("button", { name: "Review plan" })
         .click();
       await applyJail();

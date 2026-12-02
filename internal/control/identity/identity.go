@@ -699,3 +699,34 @@ func ServerName(hostname string) string {
 	}
 	return name
 }
+
+// LongestServerName is the most characters a server's name has: a DNS label's.
+const LongestServerName = 63
+
+// ErrBadServerName is a name a server can't have; its message says why.
+var ErrBadServerName = errors.New("not a server name")
+
+// CheckServerName says whether name, made lowercase and trimmed, is one a server
+// may have: what ServerName makes of a hostname, so a server renamed reads as one
+// that joined does. It returns the name as it's kept.
+func CheckServerName(name string) (string, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case name == "":
+		return "", fmt.Errorf("%w: name the server, such as web-2", ErrBadServerName)
+	case len(name) > LongestServerName:
+		return "", fmt.Errorf("%w: %s is %d characters, and a server's name has at most %d. Shorten it", ErrBadServerName, name, len(name), LongestServerName)
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return "", fmt.Errorf("%w: %s has %q, and a server's name has only letters, digits and hyphens. Leave it out", ErrBadServerName, name, r)
+		}
+	}
+	switch {
+	case name[0] == '-' || name[len(name)-1] == '-':
+		return "", fmt.Errorf("%w: %s starts or ends with a hyphen. Start and end it with a letter or a digit", ErrBadServerName, name)
+	case strings.Contains(name, "--"):
+		return "", fmt.Errorf("%w: %s has two hyphens in a row. Use one", ErrBadServerName, name)
+	}
+	return name, nil
+}

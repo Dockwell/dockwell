@@ -228,7 +228,7 @@ export async function fleetSchedulerFlow(
       await page.getByRole("button", { name: `Actions for ${name}` }).click({ timeout: SEEN_WITHIN });
       await page.getByRole("menuitem", { name: "Remove from fleet" }).click();
       // What it still runs, such as its network, is left running, the default.
-      const choosing = page.getByRole("dialog", { name: `Remove ${name}` });
+      const choosing = page.getByRole("dialog", { name: "Remove server" });
       const review = choosing.getByRole("button", { name: "Plan removal" });
       if (await review.isVisible({ timeout: 2_000 }).catch(() => false)) await review.click();
       const removal = onTop(page.getByRole("dialog", { name: "Review plan" }));

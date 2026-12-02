@@ -108,7 +108,9 @@ describe("Removing a server", () => {
     renderAt("/servers/srv_2", api(plan));
     await user.click(await screen.findByRole("button", { name: /^Actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Remove from fleet" }));
-    const sheet = await screen.findByRole("dialog", { name: "Remove hz-2" });
+    const sheet = await screen.findByRole("dialog", { name: "Remove server" });
+    // Which server, under the title in mono, never inside it, then what runs there.
+    expect(sheet.querySelector(".dw-sheet-sub .server-sheet-name")).toHaveTextContent("hz-2");
     expect(sheet).toHaveTextContent("1 app runs on it");
     expect(within(sheet).getByRole("radio", { name: /Leave them running/ })).toBeChecked();
     expect(within(sheet).getByRole("radio", { name: /Move them to hz-1/ })).toBeVisible();
@@ -161,7 +163,7 @@ describe("Removing a server", () => {
     await user.click(screen.getByRole("menuitem", { name: "Remove from fleet" }));
     await waitFor(() => expect(plan).toHaveBeenCalledTimes(1));
     expect(plan.mock.calls[0]?.[0]).toMatchObject({ serverId: "srv_2", apps: AppsOnRemoval.LEAVE, compromised: false });
-    expect(screen.queryByRole("dialog", { name: "Remove hz-2" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Remove server" })).toBeNull();
     // A plan with nothing on the server to change still has it leave: it's no plan of nothing.
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     expect(within(sheet).getByRole("button", { name: "Remove hz-2" })).toBeVisible();

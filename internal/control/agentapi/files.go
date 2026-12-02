@@ -107,7 +107,7 @@ func (s *Session) BackupSealVersion() uint32 { return s.backupSealVersion }
 func (s *Session) OneDatabaseBackups() bool { return s.oneDatabaseBackups }
 
 // Name is the server's name as this session opened.
-func (s *Session) Name() string { return s.name }
+func (s *Session) Name() string { return s.name.String() }
 
 // Version is the agent version reported in Hello, or empty if unset.
 func (s *Session) Version() string { return s.version }

@@ -64,6 +64,9 @@ const (
 	// ServerServiceSetServerPublicAddressProcedure is the fully-qualified name of the ServerService's
 	// SetServerPublicAddress RPC.
 	ServerServiceSetServerPublicAddressProcedure = "/dockwell.v1.ServerService/SetServerPublicAddress"
+	// ServerServiceRenameServerProcedure is the fully-qualified name of the ServerService's
+	// RenameServer RPC.
+	ServerServiceRenameServerProcedure = "/dockwell.v1.ServerService/RenameServer"
 	// ServerServiceCreateJoinTicketProcedure is the fully-qualified name of the ServerService's
 	// CreateJoinTicket RPC.
 	ServerServiceCreateJoinTicketProcedure = "/dockwell.v1.ServerService/CreateJoinTicket"
@@ -130,6 +133,15 @@ type ServerServiceClient interface {
 	// out for itself. It's on record in the activity log, with what it replaced.
 	// See docs/adr/0034-a-servers-public-address.md.
 	SetServerPublicAddress(context.Context, *connect.Request[v1.SetServerPublicAddressRequest]) (*connect.Response[v1.SetServerPublicAddressResponse], error)
+	// RenameServer gives a server, named by its ID or its name, another name. A
+	// name is lowercase letters, digits and hyphens, 1 to 63 of them, starting and
+	// ending with a letter or a digit, as one given at join is, and no other server
+	// has it. What it's given is trimmed and made lowercase first. A server is known by its ID
+	// everywhere, so nothing it runs moves or restarts. Build settings keep a
+	// server by its ID; one saved by name before that is named by its ID as the
+	// server is renamed, as a change of its own. It's on record in the activity
+	// log, with the name it replaced. See docs/adr/0128-renaming-a-server.md.
+	RenameServer(context.Context, *connect.Request[v1.RenameServerRequest]) (*connect.Response[v1.RenameServerResponse], error)
 	// CreateJoinTicket makes a ticket that adds one server: dockwell join with it,
 	// on the new server, gives that server a name and a certificate, and its agent
 	// connects. The ticket works once, for an hour unless ttl_seconds says otherwise,
@@ -276,6 +288,12 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(serverServiceMethods.ByName("SetServerPublicAddress")),
 			connect.WithClientOptions(opts...),
 		),
+		renameServer: connect.NewClient[v1.RenameServerRequest, v1.RenameServerResponse](
+			httpClient,
+			baseURL+ServerServiceRenameServerProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("RenameServer")),
+			connect.WithClientOptions(opts...),
+		),
 		createJoinTicket: connect.NewClient[v1.CreateJoinTicketRequest, v1.CreateJoinTicketResponse](
 			httpClient,
 			baseURL+ServerServiceCreateJoinTicketProcedure,
@@ -350,6 +368,7 @@ type serverServiceClient struct {
 	getServerDiskUse       *connect.Client[v1.GetServerDiskUseRequest, v1.GetServerDiskUseResponse]
 	checkServerPorts       *connect.Client[v1.CheckServerPortsRequest, v1.CheckServerPortsResponse]
 	setServerPublicAddress *connect.Client[v1.SetServerPublicAddressRequest, v1.SetServerPublicAddressResponse]
+	renameServer           *connect.Client[v1.RenameServerRequest, v1.RenameServerResponse]
 	createJoinTicket       *connect.Client[v1.CreateJoinTicketRequest, v1.CreateJoinTicketResponse]
 	getJoinTicket          *connect.Client[v1.GetJoinTicketRequest, v1.GetJoinTicketResponse]
 	listJoinTickets        *connect.Client[v1.ListJoinTicketsRequest, v1.ListJoinTicketsResponse]
@@ -409,6 +428,11 @@ func (c *serverServiceClient) CheckServerPorts(ctx context.Context, req *connect
 // SetServerPublicAddress calls dockwell.v1.ServerService.SetServerPublicAddress.
 func (c *serverServiceClient) SetServerPublicAddress(ctx context.Context, req *connect.Request[v1.SetServerPublicAddressRequest]) (*connect.Response[v1.SetServerPublicAddressResponse], error) {
 	return c.setServerPublicAddress.CallUnary(ctx, req)
+}
+
+// RenameServer calls dockwell.v1.ServerService.RenameServer.
+func (c *serverServiceClient) RenameServer(ctx context.Context, req *connect.Request[v1.RenameServerRequest]) (*connect.Response[v1.RenameServerResponse], error) {
+	return c.renameServer.CallUnary(ctx, req)
 }
 
 // CreateJoinTicket calls dockwell.v1.ServerService.CreateJoinTicket.
@@ -493,6 +517,15 @@ type ServerServiceHandler interface {
 	// out for itself. It's on record in the activity log, with what it replaced.
 	// See docs/adr/0034-a-servers-public-address.md.
 	SetServerPublicAddress(context.Context, *connect.Request[v1.SetServerPublicAddressRequest]) (*connect.Response[v1.SetServerPublicAddressResponse], error)
+	// RenameServer gives a server, named by its ID or its name, another name. A
+	// name is lowercase letters, digits and hyphens, 1 to 63 of them, starting and
+	// ending with a letter or a digit, as one given at join is, and no other server
+	// has it. What it's given is trimmed and made lowercase first. A server is known by its ID
+	// everywhere, so nothing it runs moves or restarts. Build settings keep a
+	// server by its ID; one saved by name before that is named by its ID as the
+	// server is renamed, as a change of its own. It's on record in the activity
+	// log, with the name it replaced. See docs/adr/0128-renaming-a-server.md.
+	RenameServer(context.Context, *connect.Request[v1.RenameServerRequest]) (*connect.Response[v1.RenameServerResponse], error)
 	// CreateJoinTicket makes a ticket that adds one server: dockwell join with it,
 	// on the new server, gives that server a name and a certificate, and its agent
 	// connects. The ticket works once, for an hour unless ttl_seconds says otherwise,
@@ -635,6 +668,12 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(serverServiceMethods.ByName("SetServerPublicAddress")),
 		connect.WithHandlerOptions(opts...),
 	)
+	serverServiceRenameServerHandler := connect.NewUnaryHandler(
+		ServerServiceRenameServerProcedure,
+		svc.RenameServer,
+		connect.WithSchema(serverServiceMethods.ByName("RenameServer")),
+		connect.WithHandlerOptions(opts...),
+	)
 	serverServiceCreateJoinTicketHandler := connect.NewUnaryHandler(
 		ServerServiceCreateJoinTicketProcedure,
 		svc.CreateJoinTicket,
@@ -716,6 +755,8 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 			serverServiceCheckServerPortsHandler.ServeHTTP(w, r)
 		case ServerServiceSetServerPublicAddressProcedure:
 			serverServiceSetServerPublicAddressHandler.ServeHTTP(w, r)
+		case ServerServiceRenameServerProcedure:
+			serverServiceRenameServerHandler.ServeHTTP(w, r)
 		case ServerServiceCreateJoinTicketProcedure:
 			serverServiceCreateJoinTicketHandler.ServeHTTP(w, r)
 		case ServerServiceGetJoinTicketProcedure:
@@ -781,6 +822,10 @@ func (UnimplementedServerServiceHandler) CheckServerPorts(context.Context, *conn
 
 func (UnimplementedServerServiceHandler) SetServerPublicAddress(context.Context, *connect.Request[v1.SetServerPublicAddressRequest]) (*connect.Response[v1.SetServerPublicAddressResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.SetServerPublicAddress is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) RenameServer(context.Context, *connect.Request[v1.RenameServerRequest]) (*connect.Response[v1.RenameServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.RenameServer is not implemented"))
 }
 
 func (UnimplementedServerServiceHandler) CreateJoinTicket(context.Context, *connect.Request[v1.CreateJoinTicketRequest]) (*connect.Response[v1.CreateJoinTicketResponse], error) {

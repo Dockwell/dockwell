@@ -539,3 +539,69 @@
   align-items: center;
   gap: var(--space-2);
 }
+
+/*
+ * A server's address under its name: its start and its end, whatever its length, as
+ * an IPv6 address is longer than the column, whole on hover, and a copy button that
+ * shows on the row's hover or focus, holding its place so nothing moves.
+ */
+.servers-table-address {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* The address takes the row, so how much of it fits doesn't follow how much is shown. */
+.servers-table-address .dw-cell-sub {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.servers-table-address .copy-button {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+}
+
+@media (hover: hover) {
+  .servers-list-table tr:not(:hover):not(:focus-within) .servers-table-address .copy-button {
+    opacity: 0;
+  }
+}
+
+/* Its state, then what it is to the fleet on a line of its own, as its name is over its address. */
+.servers-table-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.servers-table-role.dw-tag {
+  height: 18px;
+  padding: 0 6px;
+  color: var(--ink-muted);
+}
+
+/* The page's own gap sets the filter apart from what it filters, as it does every other card, without the bar's margin on top. */
+.list-bar:has(+ .servers-selector, + .servers-layout, + .servers-none) {
+  margin-bottom: 0;
+}
+
+/* A few servers' summary as one line: how many and how they are, and their tiles at its end. */
+.servers-map.is-compact {
+  padding: var(--space-3) var(--space-4);
+}
+
+.servers-map.is-compact .dw-fleet {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}

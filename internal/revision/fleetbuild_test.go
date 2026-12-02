@@ -60,6 +60,12 @@ func TestPickFleetBuilder(t *testing.T) {
 	if err != nil || got.ID != "web-1" || why != "first placed server" {
 		t.Fatalf("fallback = %s (%s), %v", got.ID, why, err)
 	}
+	// A name is no server's: a setting kept from before ADR 0128 that names one never
+	// sends a build to a server that has the name now.
+	renamed := []scheduler.Server{{ID: "srv_B", Name: "web-a", Connected: true}}
+	if got, _, err := chooseBuilder(renamed, []string{"srv_B"}, &spec.BuildServer{Selection: &spec.BuildServer_Server{Server: "web-a"}}, func(scheduler.Server) string { return "" }); err == nil {
+		t.Errorf("a name picked %s", got.ID)
+	}
 }
 
 type fleetBuildAgent struct {
