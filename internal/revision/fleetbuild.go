@@ -181,7 +181,9 @@ func chooseBuilder(fleet []scheduler.Server, placement []string, setting *spec.B
 	case setting.GetServer() != "":
 		reason = "selected builder"
 		for _, s := range fleet {
-			if s.ID == setting.GetServer() || s.Name == setting.GetServer() {
+			// By its ID alone: a name a setting still holds from before ADR 0128 is no
+			// server's, so a server that joins or is renamed with it never takes its builds.
+			if s.ID == setting.GetServer() {
 				matched = append(matched, s)
 			}
 		}
@@ -324,6 +326,14 @@ func (e *Engine) fleetBuildPlans(ctx context.Context, items []item, change strin
 			setting := svc.GetBuild().GetBuildServer()
 			if setting.GetSelection() == nil {
 				setting = project.spec.GetBuildServer()
+			}
+			if e.namesAsGiven && setting.GetServer() != "" {
+				// As an engine before ADR 0128 matched a name, for tests of what it left.
+				for _, s := range fleet {
+					if s.Name == setting.GetServer() {
+						setting = &spec.BuildServer{Selection: &spec.BuildServer_Server{Server: s.ID}}
+					}
+				}
 			}
 			source, b.Reason, err = chooseBuilder(fleet, it.servers, setting, func(s scheduler.Server) string {
 				switch {

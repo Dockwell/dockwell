@@ -548,6 +548,31 @@ describe("Activity", () => {
     await screen.findByRole("row", { name: /Set the public address of hz-1 to 198\.51\.100\.7(?!,)/ });
   });
 
+  it("says what a server was renamed from and to, as the names were then", async () => {
+    // The subject reads as it's named now; each entry keeps the names it had then (ADR 0128).
+    const on = { id: "srv_1", name: "edge-1" };
+    const events = [
+      auditEvent({
+        id: "evt_again",
+        action: "server.rename",
+        subject: on,
+        setting: { setting: "server.name", value: "edge-1", previous: "web-1" },
+      }),
+      auditEvent({
+        id: "evt_first",
+        action: "server.rename",
+        time: timestampFromDate(new Date(Date.now() - HOUR)),
+        subject: on,
+        setting: { setting: "server.name", value: "web-1", previous: "hz-1-2" },
+      }),
+    ];
+    const watch = feed<WatchEventsResponse>();
+    watch.push(snapshot(events));
+    renderActivity(watch);
+    await screen.findByRole("row", { name: /Renamed web-1 to edge-1/ });
+    await screen.findByRole("row", { name: /Renamed hz-1-2 to web-1/ });
+  });
+
   it("says when a server's agent was sent variables and secrets to keep, and what a new cache can mean", async () => {
     const on = { id: "srv_1", name: "hz-1" };
     const events = [

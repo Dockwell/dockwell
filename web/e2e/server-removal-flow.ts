@@ -77,7 +77,7 @@ export async function serverRemovalFlow(
     // It's in the server's header menu, where what acts on the server as a whole is (#800).
     await page.getByRole("button", { name: "Actions for second" }).click();
     await page.getByRole("menuitem", { name: "Remove from fleet" }).click();
-    const choosing = page.getByRole("dialog", { name: "Remove second" });
+    const choosing = page.getByRole("dialog", { name: "Remove server" });
     await choosing.getByText(/apps? runs? on it/).waitFor();
     if (!(await choosing.getByRole("radio", { name: /Leave them running/ }).isChecked())) {
       throw new Error("leaving the apps running isn't the default");

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -45,6 +46,7 @@ func (e *Engine) RollBackTo(ctx context.Context, resourceID string, number int, 
 	var pinned proto.Message
 	var pinWords, goneWords, goneFirst, goneReason, imageWord string
 	var goneNames []string
+	var namesAt time.Time
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		latest, err := tx.GetResourceByID(ctx, resourceID)
 		if err != nil {
@@ -66,6 +68,7 @@ func (e *Engine) RollBackTo(ctx context.Context, resourceID string, number int, 
 		if err != nil {
 			return err
 		}
+		namesAt = rev.CreatedAt
 		if rev.Spec == nil {
 			return fault.New(ErrCantUndo, "revision %d of %s deleted it, so there's nothing in it to go back to. Choose another revision", number, latest.Name)
 		}
@@ -141,7 +144,7 @@ func (e *Engine) RollBackTo(ctx context.Context, resourceID string, number int, 
 	if err != nil {
 		return nil, err
 	}
-	plain := Proposal{Summary: words, Actor: by.Actor, Via: by.Via, Edits: []Edit{ed}, Notes: notes, RollsBackTo: number, IfNothing: nothing, Intent: &Intent{Kind: IntentRollBack, Resource: resourceID, Revision: number}}
+	plain := Proposal{Summary: words, Actor: by.Actor, Via: by.Via, Edits: []Edit{ed}, Notes: notes, RollsBackTo: number, IfNothing: nothing, Intent: &Intent{Kind: IntentRollBack, Resource: resourceID, Revision: number}, NamesAt: namesAt}
 	gone := Note{Reason: goneReason, Message: goneWords, Ref: ed.Ref, Names: goneNames}
 	if pinned == nil {
 		if goneWords != "" {

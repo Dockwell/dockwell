@@ -233,7 +233,7 @@ export async function firewallFlow(page: Page, { origin, step, shoot, env }: Fir
 
   step("the SSH jail is set from the Fail2ban card, with a passkey, and written to Dockwell's own file");
   await f2b.getByRole("button", { name: "Edit the sshd jail" }).click();
-  const jail = page.getByRole("dialog", { name: /^(The sshd jail on|Protect SSH on) / });
+  const jail = page.getByRole("dialog", { name: /^(The sshd jail|Protect SSH)$/ });
   const tries = jail.getByLabel("Failed sign-ins that ban an address");
   await tries.fill("3");
   await jail.getByRole("button", { name: "Review plan" }).click();
@@ -263,7 +263,7 @@ export async function firewallFlow(page: Page, { origin, step, shoot, env }: Fir
   );
   const rules = page.getByRole("region", { name: "Dockwell's rules" });
   await rules.getByRole("button", { name: "Add a rule" }).click();
-  const add = page.getByRole("dialog", { name: /^Add a rule to / });
+  const add = page.getByRole("dialog", { name: "Add a firewall rule" });
   await add.getByLabel("Port").fill("8443");
   await add.getByRole("button", { name: "Review plan" }).click();
   const plan = onTop(page.getByRole("dialog", { name: "Review plan" }));

@@ -474,7 +474,7 @@ func (a *Agents) ServerAtAddress(addr netip.Addr, except string) string {
 	for _, id := range slices.Sorted(maps.Keys(a.sessions)) {
 		s := a.sessions[id]
 		if id != except && s.peerAddress == addr.Unmap() {
-			return s.name
+			return s.name.String()
 		}
 	}
 	return ""
@@ -551,7 +551,7 @@ type sessionPeer struct {
 // the stream; Session.close ends the session when the stream does.
 func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agentv1.ConnectResponse) error, peers ...sessionPeer) *Session {
 	s := &Session{
-		agents: a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: name, version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
+		agents: a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
 		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
@@ -684,8 +684,9 @@ type Session struct {
 	serial      string
 	agents      *Agents
 	server      string
-	name        string
-	version     string
+	// name is the server's name, which a rename changes while the stream is up.
+	name    *sessionName
+	version string
 	// kicked closes as the server is removed, which ends its stream at once
 	// (ADR 0090), and kickOnce closes it once.
 	kicked   chan struct{}
@@ -1408,7 +1409,7 @@ func (s *Session) callOnce(ctx context.Context, c *agentv1.Call) (*agentv1.CallR
 		if plain := e.GetPlain(); plain != "" {
 			reason = resource.PlainlyBecause(e.GetReason(), plain, reason)
 		}
-		return nil, &resource.ServerError{Server: s.name, Err: reason}
+		return nil, &resource.ServerError{Server: s.name.String(), Err: reason}
 	}
 }
 
@@ -2594,7 +2595,7 @@ wait:
 		// It can say so before it says it is moving, so this goes by the answer.
 		return s.stoppedToMove()
 	default:
-		return &resource.ServerError{Server: s.name, Err: errors.New(e.GetMessage())}
+		return &resource.ServerError{Server: s.name.String(), Err: errors.New(e.GetMessage())}
 	}
 }
 

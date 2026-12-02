@@ -203,6 +203,9 @@ type Engine struct {
 	sealer   Sealer
 	logger   *slog.Logger
 	now      func() time.Time
+	// namesAsGiven keeps a build server as a change names it, as an engine before
+	// ADR 0128 did, for tests of what such an engine left behind.
+	namesAsGiven bool
 	// clock is SetClock's, which now reads, or nil for the system's.
 	clock atomic.Pointer[func() time.Time]
 	// fills holds, for each server, a *sync.Mutex its fills take turns on, so
@@ -494,6 +497,11 @@ type Edit struct {
 	// scheduler moves its replicas there to other servers that may take them, and
 	// places none there (ADR 0118). Servers, when set, says where it goes instead.
 	Leaving []string
+	// NamesBuilder says the edit only names a service's build server by its ID
+	// where it named it by its name, as a server's rename does (ADR 0128): the
+	// same server builds, so its build settings read as unchanged and nothing is
+	// built again.
+	NamesBuilder bool
 	// SetsPlacement says the edit sets a service's placement, so leaving it out
 	// clears it, as pinning a service to servers named does; any other edit that
 	// leaves it out keeps it (ADR 0118).
@@ -558,6 +566,10 @@ type Proposal struct {
 	Rollout *Rollout
 	// RollsBackTo is the revision it puts back, for RollBackTo to record.
 	RollsBackTo int
+	// NamesAt is when the specs an undo or a roll-back puts back were current, so
+	// a build server named by its name there is the one that had that name then
+	// (ADR 0128). Zero is now.
+	NamesAt time.Time
 	// IfNothing refuses the proposal when its plan would do nothing, on the
 	// record and on every server: for someone asking for what is already so.
 	// That takes asking the servers, as a record can match what no server runs.
@@ -1028,6 +1040,8 @@ type item struct {
 	// runs says the item's kind runs on servers: a host-level or
 	// environment-level kind that isn't a valuer, such as a service.
 	runs bool
+	// namesBuilder says the edit only names its build server by its ID (Edit.NamesBuilder).
+	namesBuilder bool
 	// sealed says its kind's specs may hold secrets, so the store keeps
 	// them encrypted, and the fingerprint digests them with a key.
 	sealed bool
@@ -1476,6 +1490,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		}
 	}
 	if err := movesWhole(items); err != nil {
+		return nil, err
+	}
+	if err := e.nameBuilders(ctx, items, p.NamesAt); err != nil {
 		return nil, err
 	}
 	if err := e.pinBuilds(ctx, items, changeID); err != nil {
@@ -2247,6 +2264,7 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 				return err
 			}
 			it.pull, it.run, it.adopt, it.adoptName, it.reverses, it.observed = ed.Pull, ed.Run, ed.Adopt, ed.AdoptName, ed.Reverses, ed.Observed
+			it.namesBuilder = ed.NamesBuilder
 			it.public = ed.Public
 			it.madeForRoute = ed.MadeForRoute
 			if ed.WithContents && (ed.Spec != nil || (ed.Ref.Kind != scope.ProjectKind && ed.Ref.Kind != scope.EnvironmentKind)) {
@@ -6382,6 +6400,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				return err
 			}
 		}
+		// A build setting that names a server by its ID now, or none, or a project or
+		// an app deleted, has no build server gone (ADR 0128).
+		if err := resolveBuildersGone(ctx, tx.Tx, items, e.now()); err != nil {
+			return err
+		}
 		for i := range items {
 			it := &items[i]
 			from := byRef[it.moveFrom]
@@ -8431,7 +8454,7 @@ func (e *Engine) Undo(ctx context.Context, changeID string, by By) (*Plan, error
 	if err != nil {
 		return nil, err
 	}
-	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes}, changeID, true)
+	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes, NamesAt: c.CreatedAt}, changeID, true)
 }
 
 // undoNotes says what an undo can't put back, from what the undone plan said

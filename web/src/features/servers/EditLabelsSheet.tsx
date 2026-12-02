@@ -13,6 +13,7 @@ import { LabelsField } from "./LabelsField";
 import { labelChanges } from "./labels";
 import { useFleet } from "./useFleet";
 import "./LabelChips.css";
+import { ServerSheetName } from "./ServerSheetName";
 
 /**
  * A server's labels, to change: chips that offer what the fleet uses, then the plan,
@@ -62,8 +63,8 @@ export function EditLabelsSheet({ server, onClose }: { server: Server; onClose: 
     <Sheet
       open
       over={plan ? <PlanView opening={plan} /> : undefined}
-      title={t`Labels of ${name}`}
-      subtitle={t`What the fleet groups and selects servers by`}
+      title={t`Server labels`}
+      subtitle={<ServerSheetName name={name} also={t`What the fleet groups and selects servers by`} />}
       onClose={onClose}
       className={cx("labels-sheet", phone && "is-phone")}
       footer={

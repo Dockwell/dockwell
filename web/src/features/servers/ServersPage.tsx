@@ -17,6 +17,7 @@ import {
   StatusBadge,
   Table,
   type TableColumn,
+  Tag,
   useMediaQuery,
   useUIStrings,
 } from "@dockwell/ui";
@@ -29,12 +30,14 @@ import { RouterButtonLink } from "../../lib/links";
 import { useApps } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { addressTail, MiddleName } from "../changes/MiddleName";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { EmptyState } from "../shell/EmptyState";
 import { ListPager, type ListPlace, ListToolbar, sortableColumns, useListPlace, useRowMenu } from "../shell/ListTools";
 import { type ListPage, type ListSearch, pagedRows, sortedRows } from "../shell/list";
 import { Page } from "../shell/Page";
 import { AddServerSheet, dropHandedJoinTicket, useJoinStart } from "./AddServerSheet";
+import { CopyButton } from "./CopyButton";
 import { Connecting, FleetUnreadNote, usePageReconnecting } from "./FleetNotes";
 import { LabelChips } from "./LabelChips";
 import {
@@ -55,6 +58,7 @@ import {
 } from "./labels";
 import { MeshCard } from "./MeshCard";
 import { ProvisionServerSheet, useHetznerOptions } from "./ProvisionServer";
+import { RenameServerSheet } from "./RenameServerSheet";
 import { SchedulingState } from "./Scheduling";
 import { ServerInspector } from "./ServerInspector";
 import { byNeed, serverStatus } from "./server";
@@ -228,7 +232,8 @@ export function ServersPage({
     <Page
       width="wide"
       title={t`Servers`}
-      lead={lead}
+      // The summary over the list says how many and how they are, so the lead says only what it doesn't.
+      lead={!phone && servers.length > 1 && regions === 0 ? undefined : lead}
       phoneSub={lead}
       status={status}
       actions={
@@ -501,6 +506,7 @@ function WideServers({
   const shownPicked = servers.filter((s) => picked.has(s.id));
   const tiles = useServerTiles(mapServers, unknown);
   const tileGroups = useTileGroups(tiles, groups, groupKey);
+  const few = servers.length <= FEW_SERVERS && !tileGroups;
   const layout = useRef<HTMLDivElement>(null);
   const after = useRef<{ reveal?: boolean; focus?: string }>({});
   const choose = (id: string | undefined) => {
@@ -527,12 +533,15 @@ function WideServers({
       <div className="servers-main">
         {/* A map is for telling many apart at a glance. One server is its row, which says the same and more. */}
         {servers.length > 1 ? (
-          <section className="dw-panel servers-map" aria-label={t`Servers at a glance`}>
+          <section className={cx("dw-panel servers-map", few && "is-compact")} aria-label={t`Servers at a glance`}>
+            {/* A few servers are each a row just below: one line says how they are, with their tiles,
+                and nothing names the one hovered. */}
             <FleetGrid
               servers={tileGroups ? undefined : tiles}
               groups={tileGroups}
               selectedId={chosen?.id}
               onSelect={(s) => choose(s.id)}
+              readout={!few}
             />
           </section>
         ) : null}
@@ -557,6 +566,9 @@ function WideServers({
   );
 }
 
+/** Up to this many servers, ungrouped, the map is one line, and names none on hover, as the rows under it name each. */
+const FEW_SERVERS = 8;
+
 /** Every server as a row: its address, its state, its numbers, and what runs there. */
 function ServersTable({
   servers,
@@ -580,6 +592,9 @@ function ServersTable({
   const navigate = useNavigate();
   const context = useRowMenu<Server>();
   const runs = useRunsByServer();
+  const mayRename = useMay()(ServerService.method.renameServer).allowed;
+  const [renaming, setRenaming] = useState<string>();
+  const renamed = renaming ? servers.find((s) => s.id === renaming) : undefined;
   const byId = new Map(tiles.map((tile) => [tile.id, tile]));
   const rows = servers;
   const matching = selectorText(selector ?? []);
@@ -591,6 +606,9 @@ function ServersTable({
       icon: "server",
       onSelect: () => void navigate({ to: "/servers/$serverId", params: { serverId: server.id } }),
     },
+    ...(mayRename
+      ? [{ id: "rename", label: t`Rename`, icon: "edit" as const, onSelect: () => setRenaming(server.id) }]
+      : []),
   ];
   return (
     <section className="servers-table" aria-label={t`Server list`}>
@@ -644,38 +662,65 @@ function ServersTable({
                 ]
               : []),
             {
+              // A share of the row, as each column has, so the room spreads over all of them: a long name or
+              // address is shortened in the middle, so the name needn't take it all (#1008's review, M4). A fixed
+              // table reads percentages; it takes clamp() as no width at all.
               key: "name",
               header: t`Server`,
-              width: 200,
-              render: (s) => (
-                <span className="dw-cell">
-                  <span className="dw-cell-title servers-table-name" id={`servers-name-${s.id}`}>
-                    {s.name}
+              width: "28%",
+              render: (s) => {
+                const ip = byId.get(s.id)?.ip;
+                // A long name or address keeps its start and its end in its column, whole on hover and to copy.
+                return (
+                  <span className="dw-cell">
+                    <span className="dw-cell-title servers-table-name" id={`servers-name-${s.id}`}>
+                      <MiddleName name={s.name} fit />
+                    </span>
+                    {ip ? (
+                      <span className="servers-table-address" title={ip}>
+                        <code className="dw-cell-sub">
+                          <MiddleName name={ip} tail={addressTail(ip)} fit />
+                        </code>
+                        <CopyButton text={ip} label={t`Copy ${ip}`} />
+                      </span>
+                    ) : null}
                   </span>
-                  {byId.get(s.id)?.ip ? <code className="dw-cell-sub">{byId.get(s.id)?.ip}</code> : null}
-                </span>
-              ),
+                );
+              },
             },
             {
               key: "status",
               header: t`Status`,
-              width: 192,
+              width: "22%",
               render: (s) => {
-                // Why it isn't well, as the old list said it, then what it is.
-                const meta = [byId.get(s.id)?.note ?? "", s.controlServer ? t`Control server` : ""]
-                  .filter(Boolean)
-                  .join(" · ");
+                // Its state, with why it isn't well; then, on a line of its own, what it is to the fleet.
+                const note = byId.get(s.id)?.note;
                 const badge = (
-                  <StatusBadge status={byId.get(s.id)?.status ?? serverStatus(s)} meta={meta || undefined} />
+                  <StatusBadge status={byId.get(s.id)?.status ?? serverStatus(s)} meta={note || undefined} />
                 );
-                if (!s.cordoned && !s.drainChangeId) return badge;
+                const role = s.controlServer ? (
+                  <Tag words className="servers-table-role">
+                    {t`Control server`}
+                  </Tag>
+                ) : null;
+                if (!s.cordoned && !s.drainChangeId) {
+                  return (
+                    <span className="servers-table-status">
+                      {badge}
+                      {role}
+                    </span>
+                  );
+                }
                 // Cordoned or draining, with the way back beside it, which acts without opening the row (ADR 0118).
                 return (
-                  // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps a click on its button from opening the row
-                  // biome-ignore lint/a11y/useKeyWithClickEvents: the button inside takes the keyboard itself
-                  <span className="servers-table-state" onClick={(e) => e.stopPropagation()}>
-                    {badge}
-                    <SchedulingState server={s} />
+                  <span className="servers-table-status">
+                    {/* biome-ignore lint/a11y/noStaticElementInteractions: it only keeps a click on its button from opening the row */}
+                    {/* biome-ignore lint/a11y/useKeyWithClickEvents: the button inside takes the keyboard itself */}
+                    <span className="servers-table-state" onClick={(e) => e.stopPropagation()}>
+                      {badge}
+                      <SchedulingState server={s} />
+                    </span>
+                    {role}
                   </span>
                 );
               },
@@ -683,20 +728,21 @@ function ServersTable({
             {
               key: "cpu",
               header: t`CPU`,
-              width: 58,
+              width: "8%",
               align: "right",
               render: (s) => percent(byId.get(s.id)?.cpu),
             },
             {
               key: "memory",
               header: t`Memory`,
-              width: 72,
+              width: "10%",
               align: "right",
               render: (s) => percent(byId.get(s.id)?.mem),
             },
             {
               key: "runs",
               header: t`Runs`,
+              // What the others leave: the apps a server runs are often the row's longest words.
               muted: true,
               render: (s) => {
                 const said = runs.get(s.id) ?? "";
@@ -722,6 +768,7 @@ function ServersTable({
       />
       <ListPager page={page} onPage={place.setPage} />
       {context.element}
+      {renamed ? <RenameServerSheet server={renamed} onClose={() => setRenaming(undefined)} /> : null}
     </section>
   );
 }
@@ -885,6 +932,12 @@ function PhoneList({
                       {strings.status[status]}
                     </span>
                     {why ? <span> · {why}</span> : null}
+                    {s.controlServer ? (
+                      <span>
+                        {" · "}
+                        <Trans>Control server</Trans>
+                      </span>
+                    ) : null}
                   </span>
                 </span>
               </button>

@@ -39,6 +39,7 @@ import { useReadAgainOnceOver } from "../changes/follow";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { ListPager, type ListPlace, sortableColumns, useRowMenu } from "../shell/ListTools";
 import { pagedRows, sortedRows } from "../shell/list";
+import { ServerSheetName } from "./ServerSheetName";
 import { sourceContainsAddress } from "./server";
 
 type Edit = MessageInitShape<typeof EditSchema>;
@@ -709,8 +710,10 @@ function RuleSheet({
     <Sheet
       open
       initialFocusRef={field}
-      title={existing ? t`Edit the rule ${existing.name}` : t`Add a rule to ${server.name}`}
-      subtitle={t`It stays only once you confirm you can still reach the server`}
+      title={existing ? t`Edit the rule ${existing.name}` : t`Add a firewall rule`}
+      subtitle={
+        <ServerSheetName name={server.name} also={t`It stays only once you confirm you can still reach the server`} />
+      }
       onClose={onClose}
       footer={
         <>

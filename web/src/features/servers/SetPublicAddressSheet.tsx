@@ -8,6 +8,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { type FormEvent, useMemo, useRef, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
+import { ServerSheetName } from "./ServerSheetName";
 
 /**
  * Says what a server's public address is, for one Dockwell can't find out, as a
@@ -72,8 +73,10 @@ export function SetPublicAddressSheet({
     <Sheet
       open
       initialFocusRef={field}
-      title={t`Set the public address of ${name}`}
-      subtitle={t`What the internet knows this server by`}
+      // One field: a small sheet in the middle, as Rename is.
+      compact
+      title={t`Set public address`}
+      subtitle={<ServerSheetName name={name} />}
       onClose={onClose}
       footer={
         <>

@@ -16,6 +16,11 @@ const FleetLossAlertRule = "fleet-loss"
 // FleetMoveAlertRule identifies built-in notices about unfinished move cleanup.
 const FleetMoveAlertRule = "fleet-move-cleanup"
 
+// BuildServerGoneAlertRule identifies built-in notices about a project's or an
+// app's build server that names no server, by a name kept from before build
+// servers were kept by their ID (ADR 0128).
+const BuildServerGoneAlertRule = "build-server-gone"
+
 // Alert is one rule holding for one thing, from when it fired until it resolved.
 // It is the control plane's record, written outside the revision store (ADR 0044).
 type Alert struct {

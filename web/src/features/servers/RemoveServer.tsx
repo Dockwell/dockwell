@@ -14,6 +14,7 @@ import { useMay } from "../auth/may";
 import { appsUnfitOn, type Unfit } from "../catalog/architectures";
 import { type Opening, useChangeSheet } from "../changes/ChangeSheet";
 import type { MenuAction } from "../shell/ActionMenu";
+import { ServerSheetName } from "./ServerSheetName";
 import { useFleetView } from "./useFleet";
 import "../apps/Apps.css";
 
@@ -197,8 +198,8 @@ function RemoveServerSheet({
   return (
     <Sheet
       open
-      title={t`Remove ${serverName}`}
-      subtitle={count}
+      title={t`Remove server`}
+      subtitle={<ServerSheetName name={serverName} also={count} />}
       onClose={onClose}
       className="app-sheet"
       footer={

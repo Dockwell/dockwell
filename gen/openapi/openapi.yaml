@@ -7497,6 +7497,46 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/servers/{id}:rename:
+        post:
+            tags:
+                - ServerService
+            description: |-
+                RenameServer gives a server, named by its ID or its name, another name. A
+                 name is lowercase letters, digits and hyphens, 1 to 63 of them, starting and
+                 ending with a letter or a digit, as one given at join is, and no other server
+                 has it. What it's given is trimmed and made lowercase first. A server is known by its ID
+                 everywhere, so nothing it runs moves or restarts. Build settings keep a
+                 server by its ID; one saved by name before that is named by its ID as the
+                 server is renamed, as a change of its own. It's on record in the activity
+                 log, with the name it replaced. See docs/adr/0128-renaming-a-server.md.
+            operationId: ServerService_RenameServer
+            parameters:
+                - name: id
+                  in: path
+                  description: The server, by its ID or its name, such as "web-1".
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RenameServerRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RenameServerResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/servers/{id}:setPublicAddress:
         post:
             tags:
@@ -24200,7 +24240,8 @@ components:
                     description: |-
                         Which: "name", "time_zone" or "panel_domain"; or, on an access event,
                          "account.name" or "account.email" for someone changing their own, which
-                         only admins see (#801).
+                         only admins see (#801); or "server.name" on a server's "server.rename",
+                         whose subject is the server (ADR 0128).
                 value:
                     type: string
                     description: What it is now. Empty when they cleared it.
@@ -34719,6 +34760,24 @@ components:
             type: object
             properties: {}
             description: RemovePasskeyResponse is empty.
+        RenameServerRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: The server, by its ID or its name, such as "web-1".
+                name:
+                    type: string
+                    description: Its new name, such as "web-2".
+            description: RenameServerRequest names a server and what to call it.
+        RenameServerResponse:
+            type: object
+            properties:
+                server:
+                    allOf:
+                        - $ref: '#/components/schemas/Server'
+                    description: The server, without history.
+            description: RenameServerResponse carries the server as it now reads.
         RenewCertificateRequest:
             type: object
             properties:

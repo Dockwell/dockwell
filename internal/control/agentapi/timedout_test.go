@@ -24,7 +24,7 @@ import (
 // time ran out is always a wait of its own (#613's review, M1). An agent's plain
 // words stay first, and each is still a call out of time.
 func TestACallOutOfTimeSaysWhichTimeRanOut(t *testing.T) {
-	s := &Session{name: "hz-1"}
+	s := &Session{name: newSessionName("hz-1")}
 	agentSaid := func() error {
 		return &resource.ServerError{Server: "hz-1", Err: resource.Plainly("The step's time ran out before web started, so Dockwell stopped waiting.",
 			outOfTime{"can't create service web in env_1: context deadline exceeded"})}

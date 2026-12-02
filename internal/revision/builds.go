@@ -238,7 +238,13 @@ func (e *Engine) pinBuilds(ctx context.Context, items []item, changeID string) e
 				g.Commit = was.GetBuild().GetGit().GetCommit()
 			}
 			svc.Build.Distributed = was.GetBuild().GetDistributed()
-			builds = !proto.Equal(svc.GetBuild(), was.GetBuild())
+			compared := svc.GetBuild()
+			if it.namesBuilder {
+				// The same server builds, by its ID instead of its name (ADR 0128).
+				compared = proto.CloneOf(compared)
+				compared.BuildServer = was.GetBuild().GetBuildServer()
+			}
+			builds = !proto.Equal(compared, was.GetBuild())
 		}
 		if !builds {
 			continue

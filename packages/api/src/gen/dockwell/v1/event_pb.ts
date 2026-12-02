@@ -975,7 +975,8 @@ export type EventSetting = Message<"dockwell.v1.EventSetting"> & {
   /**
    * Which: "name", "time_zone" or "panel_domain"; or, on an access event,
    * "account.name" or "account.email" for someone changing their own, which
-   * only admins see (#801).
+   * only admins see (#801); or "server.name" on a server's "server.rename",
+   * whose subject is the server (ADR 0128).
    *
    * @generated from field: string setting = 1;
    */

@@ -469,7 +469,7 @@ describe("fail2ban on a server's Firewall tab", () => {
     });
     const card = await screen.findByRole("region", { name: "Fail2ban" });
     await user.click(await within(card).findByRole("button", { name: "Protect SSH" }));
-    const sheet = await screen.findByRole("dialog", { name: "Protect SSH on hz-1" });
+    const sheet = await screen.findByRole("dialog", { name: "Protect SSH" });
     expect(sheet).toHaveTextContent("hz-1 itself and the control server are never banned either.");
     // Nothing is said of a ban landing on you until you take yourself out.
     expect(within(sheet).queryByText(/as it applies$/)).toBeNull();
@@ -539,7 +539,7 @@ describe("fail2ban on a server's Firewall tab", () => {
     });
     const card = await screen.findByRole("region", { name: "Fail2ban" });
     await user.click(await within(card).findByRole("button", { name: "Edit the sshd jail" }));
-    const sheet = await screen.findByRole("dialog", { name: "The sshd jail on hz-1" });
+    const sheet = await screen.findByRole("dialog", { name: "The sshd jail" });
     expect(within(sheet).getByLabelText("Failed sign-ins that ban an address")).toHaveValue("4");
     // A time outside the choices stays, under an option of its own.
     expect(within(sheet).getByLabelText("Counted within")).toHaveValue("45m");
@@ -578,7 +578,7 @@ describe("fail2ban on a server's Firewall tab", () => {
     });
     const card = await screen.findByRole("region", { name: "Fail2ban" });
     await user.click(await within(card).findByRole("button", { name: "Edit the sshd jail" }));
-    const sheet = await screen.findByRole("dialog", { name: /sshd jail on hz-1|Protect SSH on hz-1/ });
+    const sheet = await screen.findByRole("dialog", { name: /^(The sshd jail|Protect SSH)$/ });
     expect(sheet).toHaveTextContent(
       "SSH's ports couldn't be read: this closes fail2ban's own sshd port, 22 unless set otherwise.",
     );
@@ -605,7 +605,7 @@ describe("fail2ban on a server's Firewall tab", () => {
     expect(within(card).queryByRole("button", { name: "Edit the nginx-http-auth jail" })).toBeNull();
     expect(card).toHaveTextContent("Dockwell writes this jail.");
     await user.click(within(card).getByRole("button", { name: "Edit the sshd jail" }));
-    const sheet = await screen.findByRole("dialog", { name: "The sshd jail on hz-1" });
+    const sheet = await screen.findByRole("dialog", { name: "The sshd jail" });
     expect(within(sheet).getByLabelText("Failed sign-ins that ban an address")).toHaveValue("5");
     expect(within(sheet).getByLabelText("Counted within")).toHaveValue("10m");
     expect(within(sheet).getByLabelText("Banned for")).toHaveValue("1h");
@@ -658,7 +658,7 @@ describe("fail2ban on a server's Firewall tab", () => {
     });
     const card = await screen.findByRole("region", { name: "Fail2ban" });
     await user.click(await within(card).findByRole("button", { name: "Edit the sshd jail" }));
-    const sheet = await screen.findByRole("dialog", { name: "Protect SSH on hz-1" });
+    const sheet = await screen.findByRole("dialog", { name: "Protect SSH" });
     await user.clear(within(sheet).getByLabelText("Failed sign-ins that ban an address"));
     await user.type(within(sheet).getByLabelText("Failed sign-ins that ban an address"), "3");
     await user.click(within(sheet).getByRole("button", { name: "Review plan" }));

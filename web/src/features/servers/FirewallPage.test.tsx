@@ -500,7 +500,7 @@ describe("a server's Firewall tab", () => {
     expect(panel).toHaveTextContent("As hz-1 starts, these are off until its agent is up, a few seconds in");
 
     await user.click(within(panel).getByRole("button", { name: "Add a rule" }));
-    const add = await screen.findByRole("dialog", { name: "Add a rule to hz-1" });
+    const add = await screen.findByRole("dialog", { name: "Add a firewall rule" });
     // What answers beyond the server and has no rule yet is one click away; loopback and ruled ports aren't offered.
     const offered = within(add).getByRole("list", { name: "What answers on hz-1" });
     expect(
@@ -552,7 +552,7 @@ describe("a server's Firewall tab", () => {
       { yourAddress: "2001:db8:5:6:a:b:c:d" },
     );
     await user.click(await screen.findByRole("button", { name: "Add a rule" }));
-    const add = await screen.findByRole("dialog", { name: "Add a rule to hz-1" });
+    const add = await screen.findByRole("dialog", { name: "Add a firewall rule" });
     await user.click(await within(add).findByRole("button", { name: "Use my address" }));
     expect(within(add).getByLabelText("From")).toHaveValue("2001:db8:5:6::/64");
   });
@@ -562,7 +562,7 @@ describe("a server's Firewall tab", () => {
     const proposed = vi.fn((_req: ProposeChangeRequest) => ({}));
     await renderFirewall({}, hz1, { changes: { proposeChange: proposed } }, { yourAddress: "2001:db8:5:6::2" });
     await user.click(await screen.findByRole("button", { name: "Add a rule" }));
-    const add = await screen.findByRole("dialog", { name: "Add a rule to hz-1" });
+    const add = await screen.findByRole("dialog", { name: "Add a firewall rule" });
     await user.selectOptions(within(add).getByLabelText("Action"), "deny");
     await user.type(within(add).getByLabelText("From"), "2001:db8:5:6::/64");
     await user.click(within(add).getByRole("button", { name: "Review plan" }));
@@ -596,7 +596,7 @@ describe("a server's Firewall tab", () => {
       changes: { proposeChange: proposed, watchChange: feed<WatchChangeResponse>().stream },
     });
     await user.click(await screen.findByRole("button", { name: "Add a rule" }));
-    const add = await screen.findByRole("dialog", { name: "Add a rule to hz-1" });
+    const add = await screen.findByRole("dialog", { name: "Add a firewall rule" });
     await user.type(within(add).getByLabelText("Port"), "70000");
     await user.click(within(add).getByRole("button", { name: "Review plan" }));
     expect(await within(add).findByText("Name a port from 1 to 65535, such as 443.")).toBeVisible();

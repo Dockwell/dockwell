@@ -26,6 +26,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/fleet"
 	"github.com/dockwell/dockwell/internal/control/identity"
 	"github.com/dockwell/dockwell/internal/control/provision"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/labels"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -63,6 +64,11 @@ type Service struct {
 	audited          map[string]time.Time
 	diskProtectionMu sync.Mutex
 	diskProtection   map[string]diskProtection
+	// renameMu makes renames on this control plane take turns. Several control-plane
+	// processes on one PostgreSQL don't share it, and nothing depends on it: a name is
+	// resolved as it's saved, and the unique index on active names orders renames
+	// (ADR 0128).
+	renameMu sync.Mutex
 }
 
 var _ dockwellv1connect.ServerServiceHandler = (*Service)(nil)
@@ -266,6 +272,88 @@ func (s *Service) SetServerPublicAddress(ctx context.Context, req *connect.Reque
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.SetServerPublicAddressResponse{Server: srv}), nil
+}
+
+// serverNamed is the server given by its ID or by its name, as --on takes one, or
+// why there's none: the names there are.
+func (s *Service) serverNamed(given string) (*dockwellv1.Server, error) {
+	if srv, err := s.fleet.Get(given); err == nil {
+		return srv, nil
+	} else if !errors.Is(err, fleet.ErrNotFound) {
+		return nil, err
+	}
+	all := s.fleet.List()
+	wanted := strings.ToLower(strings.TrimSpace(given))
+	names := make([]string, 0, len(all))
+	for _, srv := range all {
+		if srv.GetName() == wanted {
+			return srv, nil
+		}
+		names = append(names, srv.GetName())
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("there's no server %s, as the fleet has none yet. Add one first", given))
+	}
+	return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("there's no server %s in the fleet. Choose %s, by name or ID", given, human.Either(names)))
+}
+
+// RenameServer gives a server another name, by the rules a name given at join
+// follows, and keeps every setting that named it by its old name right (ADR 0128).
+func (s *Service) RenameServer(ctx context.Context, req *connect.Request[dockwellv1.RenameServerRequest]) (*connect.Response[dockwellv1.RenameServerResponse], error) {
+	p, ok := authapi.PrincipalFrom(ctx)
+	if !ok {
+		return nil, authapi.ReasonError(connect.CodeUnauthenticated, auth.ErrUnauthenticated, authapi.ReasonUnauthenticated)
+	}
+	// One at a time on this control plane (renameMu).
+	s.renameMu.Lock()
+	defer s.renameMu.Unlock()
+	current, err := s.serverNamed(req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	id := current.GetId()
+	name, err := identity.CheckServerName(req.Msg.GetName())
+	if err != nil {
+		return nil, authapi.Invalid(errors.New(strings.TrimPrefix(err.Error(), identity.ErrBadServerName.Error()+": ")))
+	}
+	if name == current.GetName() {
+		return connect.NewResponse(&dockwellv1.RenameServerResponse{Server: current}), nil
+	}
+	taken := func() error {
+		return authapi.Invalid(fmt.Errorf("another server is named %s, so %s keeps its name. Choose another name", name, current.GetName()))
+	}
+	if slices.ContainsFunc(s.fleet.List(), func(srv *dockwellv1.Server) bool { return srv.GetId() != id && srv.GetName() == name }) {
+		return nil, taken()
+	}
+	client, _ := authapi.ClientFrom(ctx)
+	by := fleet.Setting{Actor: p.Actor(), Surface: client.Surface(p)}
+	if err := s.db.View(ctx, func(tx *store.Tx) error {
+		by.Who = actors.New().In(ctx, tx).Actor(p.Actor())
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	// What names it by its old name names it by its ID first, so nothing reads a
+	// name that's gone: the ID stays right whether the rename lands or not.
+	if s.scheduler != nil {
+		if err := s.scheduler.KeepServerNamed(ctx, id, current.GetName(), name, revision.By{Actor: by.Actor, Via: by.Surface}); err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s keeps its name, as Dockwell couldn't name it by its ID in the build settings that name it: %w", current.GetName(), err))
+		}
+	}
+	srv, _, err := s.fleet.Rename(ctx, id, name, by)
+	switch {
+	case errors.Is(err, fleet.ErrNotFound):
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("there's no server "+id+". List them with ListServers"))
+	case errors.Is(err, fleet.ErrNameTaken):
+		return nil, taken()
+	case err != nil:
+		return nil, err
+	}
+	if s.agents != nil {
+		s.agents.Renamed(id, name)
+	}
+	return connect.NewResponse(&dockwellv1.RenameServerResponse{Server: srv}), nil
 }
 
 // WatchServers streams every server, marks the end of that snapshot, then

@@ -116,7 +116,7 @@ const fileDownload = "file.download"
 var (
 	jailActions   = []string{firewall.EventFail2banBanned, firewall.EventFail2banUnbanned, firewall.EventFail2banUnconfirmed}
 	serverActions = slices.Concat([]string{
-		"server.join", "server.renew", "server.revoke", fileSave, fileSaveWayBackIn, fileSaveFailed, fileSaveUnknown, fileSaveUnconfirmed, fleet.ActionPublicAddress, fleet.ActionPublicAddressClear,
+		"server.join", "server.renew", "server.revoke", fileSave, fileSaveWayBackIn, fileSaveFailed, fileSaveUnknown, fileSaveUnconfirmed, fleet.ActionPublicAddress, fleet.ActionPublicAddressClear, fleet.ActionRename,
 		firewall.EventSSHKeyAdded, firewall.EventSSHKeyRemoved, firewall.EventSSHDisconnected, firewall.EventSSHAddressBanned, firewall.EventSSHUnconfirmed, processes.EventEnd, processes.EventEndFailed, processes.EventEndUnconfirmed, revision.ActionDesiredSent, revision.ActionDesiredUnknown,
 		reconciled.ActionMade, reconciled.ActionStarted, reconciled.ActionPaused, reconciled.ActionWaiting, reconciled.ActionDropped,
 	},
@@ -926,6 +926,13 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		if cmd, ok := terminals.ReadCommandTold(a.Detail); ok {
 			e.Subject = &dockwellv1.EventSubject{Id: a.Subject, Name: cmd.Name}
 			e.Setting = &dockwellv1.EventSetting{Setting: a.Action, Value: cmd.Name, Previous: cmd.PreviousName}
+		}
+	}
+	if a.Action == fleet.ActionRename {
+		// Its detail leaves the store too: the name it had, which the server's name,
+		// read as it is now, no longer says (ADR 0128).
+		if r, ok := fleet.ReadRenaming(a.Detail); ok {
+			e.Setting = &dockwellv1.EventSetting{Setting: "server.name", Value: r.Name, Previous: r.Previous}
 		}
 	}
 	if a.Action == fleet.ActionPublicAddress || a.Action == fleet.ActionPublicAddressClear {

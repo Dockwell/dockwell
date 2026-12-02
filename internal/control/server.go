@@ -1547,6 +1547,11 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 		api.Go(func() { s.hosts.Run(apiCtx) })
 		api.Go(func() { s.hosts.FollowLabels(apiCtx) })
 	}
+	// Build settings saved by a server's name before ADR 0128 are kept by its ID,
+	// once, as the control plane starts.
+	if s.changes != nil {
+		api.Go(func() { keepBuildersByID(apiCtx, s.changes, s.logger) })
+	}
 	if s.provision != nil && !s.manualAlerts {
 		api.Go(func() { s.provision.Run(apiCtx) })
 	}

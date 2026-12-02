@@ -100,7 +100,7 @@ func (s *Session) Forward(ctx context.Context, project, service string, port uin
 			Project: project, Service: service, Port: port, Stream: link.token,
 		}}}, forwardLonger, nil)
 		if err == nil && r.GetError() != nil {
-			err = &resource.ServerError{Server: s.name, Err: errors.New(r.GetError().GetMessage())}
+			err = &resource.ServerError{Server: s.name.String(), Err: errors.New(r.GetError().GetMessage())}
 		}
 		if resource.ReasonOf(err) == enroll.ForwardsFull {
 			err = forwardsFull{err}

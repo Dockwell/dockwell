@@ -62,7 +62,7 @@ describe("Removing a server whose apps run on one architecture", () => {
     );
     await user.click(await screen.findByRole("button", { name: /^Actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Remove from fleet" }));
-    const sheet = await screen.findByRole("dialog", { name: "Remove hz-2" });
+    const sheet = await screen.findByRole("dialog", { name: "Remove server" });
     await user.click(within(sheet).getByRole("radio", { name: /Move them to another server/ }));
     const to = within(sheet).getByRole("combobox", { name: "Move them to" });
     expect(to).toHaveValue("srv_3");
@@ -76,7 +76,7 @@ describe("Removing a server whose apps run on one architecture", () => {
     renderAt("/servers/srv_2", api([server("srv_1", "hz-1", "arm64", true), server("srv_2", "hz-2", "amd64")]));
     await user.click(await screen.findByRole("button", { name: /^Actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Remove from fleet" }));
-    const sheet = await screen.findByRole("dialog", { name: "Remove hz-2" });
+    const sheet = await screen.findByRole("dialog", { name: "Remove server" });
     const move = within(sheet).getByRole("radio", { name: /Move them to hz-1/ });
     expect(move).toBeDisabled();
     expect(sheet).toHaveTextContent("web runs on amd64 alone, and no other server is amd64");
@@ -94,7 +94,7 @@ describe("Removing a server whose apps run on one architecture", () => {
     );
     await user.click(await screen.findByRole("button", { name: /^Actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Remove from fleet" }));
-    const sheet = await screen.findByRole("dialog", { name: "Remove hz-2" });
+    const sheet = await screen.findByRole("dialog", { name: "Remove server" });
     expect(within(sheet).getByRole("radio", { name: /Move them to another server/ })).toBeDisabled();
     expect(sheet).toHaveTextContent("web and api run on different architectures, so no one server takes them all");
     expect(sheet).not.toHaveTextContent(/no other server is (arm64|amd64)/);
@@ -108,7 +108,7 @@ describe("Removing a server whose apps run on one architecture", () => {
     );
     await user.click(await screen.findByRole("button", { name: /^Actions for / }));
     await user.click(screen.getByRole("menuitem", { name: "Remove from fleet" }));
-    const sheet = await screen.findByRole("dialog", { name: "Remove hz-2" });
+    const sheet = await screen.findByRole("dialog", { name: "Remove server" });
     expect(within(sheet).getByRole("radio", { name: /Move them to another server/ })).toBeDisabled();
     expect(sheet).toHaveTextContent("web runs on amd64 alone, and no other server has said it's amd64 yet");
   });

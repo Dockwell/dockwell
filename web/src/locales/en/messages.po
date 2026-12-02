@@ -1358,6 +1358,12 @@ msgstr "Removed {who}, with their sessions, tokens, invites and provider account
 msgid "Removed {who}, with their sessions, tokens, invites and provider accounts, and {changes, plural, one {# change they'd planned} other {# changes they'd planned}}"
 msgstr "Removed {who}, with their sessions, tokens, invites and provider accounts, and {changes, plural, one {# change they'd planned} other {# changes they'd planned}}"
 
+msgid "Renamed {server}"
+msgstr "Renamed {server}"
+
+msgid "Renamed {was} to {now}"
+msgstr "Renamed {was} to {now}"
+
 msgid "Replaced a lost replica of {subject}"
 msgstr "Replaced a lost replica of {subject}"
 
@@ -22419,6 +22425,13 @@ msgstr "Git builds"
 msgid "Match server labels"
 msgstr "Match server labels"
 
+msgid "No server named {savedChoice}"
+msgstr "No server named {savedChoice}"
+
+#. placeholder {0}: shortServerId(savedChoice)
+msgid "Removed server {0}"
+msgstr "Removed server {0}"
+
 msgid "Review build registry"
 msgstr "Review build registry"
 
@@ -23093,9 +23106,6 @@ msgstr "{usedShare} of {0} used"
 msgid "Edit again"
 msgstr "Edit again"
 
-msgid "Labels of {name}"
-msgstr "Labels of {name}"
-
 msgid "No plan yet"
 msgstr "No plan yet"
 
@@ -23267,9 +23277,6 @@ msgstr "Password login"
 msgid "Protect SSH"
 msgstr "Protect SSH"
 
-msgid "Protect SSH on {name}"
-msgstr "Protect SSH on {name}"
-
 msgid "Protect SSH on {name} with fail2ban"
 msgstr "Protect SSH on {name} with fail2ban"
 
@@ -23328,8 +23335,8 @@ msgstr "The agent on {name} is older than the control plane, so it can't read SS
 msgid "The agent on {name} is older than the control plane, so it can't read fail2ban."
 msgstr "The agent on {name} is older than the control plane, so it can't read fail2ban."
 
-msgid "The sshd jail on {name}"
-msgstr "The sshd jail on {name}"
+msgid "The sshd jail"
+msgstr "The sshd jail"
 
 msgid "The sshd that listens may not use these files"
 msgstr "The sshd that listens may not use these files"
@@ -23710,12 +23717,11 @@ msgstr "{count}. Its input chain drops what no rule lets in."
 msgid "A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name} puts it back."
 msgstr "A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name} puts it back."
 
+msgid "Add a firewall rule"
+msgstr "Add a firewall rule"
+
 msgid "Add a rule"
 msgstr "Add a rule"
-
-#. placeholder {0}: server.name
-msgid "Add a rule to {0}"
-msgstr "Add a rule to {0}"
 
 msgid "Addresses or ranges, separated by commas."
 msgstr "Addresses or ranges, separated by commas."
@@ -24421,6 +24427,9 @@ msgstr "Plan removal"
 msgid "Remove from fleet"
 msgstr "Remove from fleet"
 
+msgid "Remove server"
+msgstr "Remove server"
+
 msgid "Revoked now, with its keys, and no step on it"
 msgstr "Revoked now, with its keys, and no step on it"
 
@@ -24450,6 +24459,40 @@ msgstr "{unfitApp} runs on {unfitRunsOn} alone, and no other server is {unfitRun
 
 msgid "{unfitApp} runs on {unfitRunsOn} alone."
 msgstr "{unfitApp} runs on {unfitRunsOn} alone."
+
+#. placeholder {0}: problem.character
+msgid "A name has only letters, digits and hyphens. Leave out {0}."
+msgstr "A name has only letters, digits and hyphens. Leave out {0}."
+
+msgid "Another server is named {name}."
+msgstr "Another server is named {name}."
+
+msgctxt "a server name"
+msgid "Free"
+msgstr "Free"
+
+msgid "Lowercase letters, digits and hyphens. Apps keep running."
+msgstr "Lowercase letters, digits and hyphens. Apps keep running."
+
+msgid "Name the server, such as web-2."
+msgstr "Name the server, such as web-2."
+
+msgid "Rename server"
+msgstr "Rename server"
+
+msgid "Start and end it with a letter or a digit."
+msgstr "Start and end it with a letter or a digit."
+
+#. placeholder {0}: problem.length
+msgid "This is {0} characters, and a name has at most {LONGEST_SERVER_NAME}."
+msgstr "This is {0} characters, and a name has at most {LONGEST_SERVER_NAME}."
+
+msgid "Use one hyphen at a time."
+msgstr "Use one hyphen at a time."
+
+#. placeholder {0}: problem.next
+msgid "Use {0}"
+msgstr "Use {0}"
 
 msgid "Add one to reach an app at a name of yours"
 msgstr "Add one to reach an app at a name of yours"
@@ -24614,6 +24657,9 @@ msgstr "Reboot {name}"
 
 msgid "Remove {name} from the fleet"
 msgstr "Remove {name} from the fleet"
+
+msgid "Rename {name}"
+msgstr "Rename {name}"
 
 msgid "Runs the control plane"
 msgstr "Runs the control plane"
@@ -24943,14 +24989,8 @@ msgstr "Name the address, such as 203.0.113.7."
 msgid "Set address"
 msgstr "Set address"
 
-msgid "Set the public address of {name}"
-msgstr "Set the public address of {name}"
-
 msgid "The address your provider's console shows. Every word about DNS uses it from now on."
 msgstr "The address your provider's console shows. Every word about DNS uses it from now on."
-
-msgid "What the internet knows this server by"
-msgstr "What the internet knows this server by"
 
 msgid "Accepted"
 msgstr "Accepted"

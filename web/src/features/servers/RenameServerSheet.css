@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+.rename-server-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* "Free" inside the field, as a project's name says it (Check as they go). */
+.rename-server-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--healthy);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* "Use web-3" in the line that says the name is taken: a link's look, a button's job. */
+.rename-server-take {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--cobalt);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rename-server-take:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--focus-ring);
+}

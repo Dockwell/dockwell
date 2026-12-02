@@ -1358,6 +1358,12 @@ msgstr "已移除 {who}，连同其会话、令牌、邀请和登录提供方账
 msgid "Removed {who}, with their sessions, tokens, invites and provider accounts, and {changes, plural, one {# change they'd planned} other {# changes they'd planned}}"
 msgstr "已移除 {who}，连同其会话、令牌、邀请和登录提供方账户，以及其计划的 {changes, plural, other {# 项更改}}"
 
+msgid "Renamed {server}"
+msgstr "已重命名 {server}"
+
+msgid "Renamed {was} to {now}"
+msgstr "已将 {was} 重命名为 {now}"
+
 msgid "Replaced a lost replica of {subject}"
 msgstr "已替换 {subject} 的失联副本"
 
@@ -22419,6 +22425,13 @@ msgstr "Git 构建"
 msgid "Match server labels"
 msgstr "匹配服务器标签"
 
+msgid "No server named {savedChoice}"
+msgstr "没有名为 {savedChoice} 的服务器"
+
+#. placeholder {0}: shortServerId(savedChoice)
+msgid "Removed server {0}"
+msgstr "已移除的服务器 {0}"
+
 msgid "Review build registry"
 msgstr "查看构建镜像仓库计划"
 
@@ -23093,9 +23106,6 @@ msgstr "{0} 中已用 {usedShare}"
 msgid "Edit again"
 msgstr "重新编辑"
 
-msgid "Labels of {name}"
-msgstr "{name} 的标签"
-
 msgid "No plan yet"
 msgstr "还没有计划"
 
@@ -23267,9 +23277,6 @@ msgstr "密码登录"
 msgid "Protect SSH"
 msgstr "保护 SSH"
 
-msgid "Protect SSH on {name}"
-msgstr "保护 {name} 上的 SSH"
-
 msgid "Protect SSH on {name} with fail2ban"
 msgstr "用 fail2ban 保护 {name} 上的 SSH"
 
@@ -23328,8 +23335,8 @@ msgstr "{name} 上的代理版本低于控制平面，因此无法读取 SSH。"
 msgid "The agent on {name} is older than the control plane, so it can't read fail2ban."
 msgstr "{name} 上的代理版本低于控制平面，因此无法读取 fail2ban。"
 
-msgid "The sshd jail on {name}"
-msgstr "{name} 上的 sshd jail"
+msgid "The sshd jail"
+msgstr "sshd jail"
 
 msgid "The sshd that listens may not use these files"
 msgstr "正在监听的 sshd 可能并不使用这些文件"
@@ -23710,12 +23717,11 @@ msgstr "{count}。其 input 链会丢弃没有规则放行的流量。"
 msgid "A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name} puts it back."
 msgstr "此防火墙有一项更改正等待你保留，因此在它被保留或 {name} 将其恢复之前，这里的其他内容都不会更改。"
 
+msgid "Add a firewall rule"
+msgstr "添加防火墙规则"
+
 msgid "Add a rule"
 msgstr "添加规则"
-
-#. placeholder {0}: server.name
-msgid "Add a rule to {0}"
-msgstr "为 {0} 添加规则"
 
 msgid "Addresses or ranges, separated by commas."
 msgstr "用逗号分隔地址或地址范围。"
@@ -24421,6 +24427,9 @@ msgstr "规划移除"
 msgid "Remove from fleet"
 msgstr "从服务器群中移除"
 
+msgid "Remove server"
+msgstr "移除服务器"
+
 msgid "Revoked now, with its keys, and no step on it"
 msgstr "立即吊销，连同它的密钥，不在它上面执行任何步骤"
 
@@ -24450,6 +24459,40 @@ msgstr "{unfitApp} 只能在 {unfitRunsOn} 上运行，而没有其他服务器�
 
 msgid "{unfitApp} runs on {unfitRunsOn} alone."
 msgstr "{unfitApp} 只能在 {unfitRunsOn} 上运行。"
+
+#. placeholder {0}: problem.character
+msgid "A name has only letters, digits and hyphens. Leave out {0}."
+msgstr "名称只能包含字母、数字和连字符。请去掉 {0}。"
+
+msgid "Another server is named {name}."
+msgstr "已有另一台服务器名为 {name}。"
+
+msgctxt "a server name"
+msgid "Free"
+msgstr "可用"
+
+msgid "Lowercase letters, digits and hyphens. Apps keep running."
+msgstr "小写字母、数字和连字符。应用会继续运行。"
+
+msgid "Name the server, such as web-2."
+msgstr "请为服务器命名，例如 web-2。"
+
+msgid "Rename server"
+msgstr "重命名服务器"
+
+msgid "Start and end it with a letter or a digit."
+msgstr "请以字母或数字开头和结尾。"
+
+#. placeholder {0}: problem.length
+msgid "This is {0} characters, and a name has at most {LONGEST_SERVER_NAME}."
+msgstr "当前为 {0} 个字符，名称最多 {LONGEST_SERVER_NAME} 个字符。"
+
+msgid "Use one hyphen at a time."
+msgstr "不要连续使用两个连字符。"
+
+#. placeholder {0}: problem.next
+msgid "Use {0}"
+msgstr "使用 {0}"
 
 msgid "Add one to reach an app at a name of yours"
 msgstr "添加一个，用你自己的域名访问应用"
@@ -24614,6 +24657,9 @@ msgstr "重启 {name}"
 
 msgid "Remove {name} from the fleet"
 msgstr "从服务器群中移除 {name}"
+
+msgid "Rename {name}"
+msgstr "重命名 {name}"
 
 msgid "Runs the control plane"
 msgstr "运行控制平面"
@@ -24943,14 +24989,8 @@ msgstr "请填写地址，例如 203.0.113.7。"
 msgid "Set address"
 msgstr "设置地址"
 
-msgid "Set the public address of {name}"
-msgstr "设置 {name} 的公网地址"
-
 msgid "The address your provider's console shows. Every word about DNS uses it from now on."
 msgstr "即服务商控制台显示的地址。之后所有关于 DNS 的提示都会使用它。"
-
-msgid "What the internet knows this server by"
-msgstr "互联网识别此服务器所用的地址"
 
 msgid "Accepted"
 msgstr "成功"

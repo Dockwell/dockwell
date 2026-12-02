@@ -44,6 +44,7 @@ import { type Opening, useChangeSheet } from "../changes/ChangeSheet";
 import { useReadAgainOnceOver } from "../changes/follow";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { CopyButton } from "./CopyButton";
+import { ServerSheetName } from "./ServerSheetName";
 import { SshActions } from "./SshTools";
 import { useControlPlaneNow } from "./useFleet";
 
@@ -752,8 +753,8 @@ function JailSheet({
     <Sheet
       open
       initialFocusRef={field}
-      title={jail?.dockwell ? t`The sshd jail on ${name}` : t`Protect SSH on ${name}`}
-      subtitle={t`Bans an address that keeps failing to sign in over SSH.`}
+      title={jail?.dockwell ? t`The sshd jail` : t`Protect SSH`}
+      subtitle={<ServerSheetName name={name} also={t`Bans an address that keeps failing to sign in over SSH.`} />}
       onClose={onClose}
       footer={
         <>

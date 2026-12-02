@@ -185,6 +185,36 @@ func (t *Tx) ListServers(ctx context.Context) ([]Server, error) {
 	return out, rows.Err()
 }
 
+// ActionServerRename is the audit log's action for a server's rename (ADR 0128).
+// Its detail is a ServerRenaming as JSON, which says the name it had.
+const ActionServerRename = "server.rename"
+
+// ServerRenaming is what the audit log keeps of a server's rename: the name it
+// has and the one it had.
+type ServerRenaming struct {
+	Name     string `json:"name"`
+	Previous string `json:"previous"`
+}
+
+// ListServersEver returns every server that ever joined, removed ones too, oldest
+// first: what a name meant before a rename or a removal (ADR 0128).
+func (t *Tx) ListServersEver(ctx context.Context) ([]Server, error) {
+	rows, err := t.query(ctx, `SELECT `+serverColumns+` FROM servers ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("can't list servers: %w", err)
+	}
+	defer rows.Close()
+	var out []Server
+	for rows.Next() {
+		s, err := scanServer(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // CertUpdate is a renewed certificate.
 type CertUpdate struct {
 	Serial     string
@@ -238,6 +268,22 @@ func (t *Tx) TouchServer(ctx context.Context, id string, at time.Time) error {
 // RevokeServer stops a server from connecting again.
 func (t *Tx) RevokeServer(ctx context.Context, id string, at time.Time) error {
 	return t.updateServer(ctx, id, `UPDATE servers SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, millis(at), id)
+}
+
+// RenameServer gives an active server another name. ErrConflict says another
+// active server has it, and ErrNotFound that there's no active server id.
+func (t *Tx) RenameServer(ctx context.Context, id, name string) error {
+	res, err := t.exec(ctx, `UPDATE servers SET name = ? WHERE id = ? AND revoked_at IS NULL`, name, id)
+	if t.unique(err) {
+		return fmt.Errorf("a server named %s %w", name, ErrConflict)
+	}
+	if err != nil {
+		return fmt.Errorf("can't rename server %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("server %s: %w", id, ErrNotFound)
+	}
+	return nil
 }
 
 func (t *Tx) updateServer(ctx context.Context, id, query string, args ...any) error {
@@ -538,6 +584,25 @@ func scanEvent(row interface{ Scan(...any) error }) (Event, error) {
 	err := row.Scan(&e.ID, &at, &e.Actor, &e.Action, &e.Subject, &e.Detail, &e.Surface, &e.Target)
 	e.At = fromMillis(at)
 	return e, err
+}
+
+// EventsOfAction returns every audit event of one action, oldest first, as a
+// server's renames, which say what each of its names was until when.
+func (t *Tx) EventsOfAction(ctx context.Context, action string) ([]Event, error) {
+	rows, err := t.query(ctx, `SELECT `+eventColumns+` FROM audit_events WHERE action = ? ORDER BY at, id`, action)
+	if err != nil {
+		return nil, fmt.Errorf("can't list %s events: %w", action, err)
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		e, err := scanEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // ListEvents returns the newest audit events first, at most limit of them.

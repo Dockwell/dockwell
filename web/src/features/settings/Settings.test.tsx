@@ -195,7 +195,7 @@ describe("Settings", () => {
       "It has no A or AAAA record. This server's public address isn't known: set it, and Dockwell compares the two.",
     );
     await user.click(within(panel).getByRole("button", { name: "Set public address" }));
-    const sheet = await screen.findByRole("dialog", { name: "Set the public address of hz-1" });
+    const sheet = await screen.findByRole("dialog", { name: "Set public address" });
     await user.type(within(sheet).getByLabelText("Public address"), "203.0.113.10{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(setServerPublicAddress.mock.calls[0]?.at(0)).toMatchObject({ id: "srv_1", address: "203.0.113.10" });
