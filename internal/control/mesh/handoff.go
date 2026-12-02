@@ -308,7 +308,13 @@ func (s snapshot) rejectedPath(live, candidate *spec.FleetMeshPath, relay *spec.
 	retry := time.Unix(live.GetRetryAfterUnix(), 0)
 	return s.paths.now.Before(retry) || slices.ContainsFunc(s.pathKeys(candidate, relay), func(key pathProbeKey) bool {
 		start := s.paths.stable[key].since
-		return start.IsZero() || start.Before(retry) || s.paths.now.Sub(start) < pathHold
+		if start.IsZero() {
+			return true
+		}
+		if start.Before(retry) {
+			start = retry
+		}
+		return s.paths.now.Sub(start) < pathHold
 	})
 }
 

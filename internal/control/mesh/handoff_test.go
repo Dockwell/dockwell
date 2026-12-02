@@ -477,4 +477,11 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 	if changes := s.nextHandoffs(); len(changes) != 0 {
 		t.Fatalf("restart plus expiry allowed the rejected address without a fresh hold: %v", changes)
 	}
+	s.paths.stable = map[pathProbeKey]probeStability{}
+	for _, from := range []string{"a", "b", "c"} {
+		s.paths.stable[pathProbeKey{from, "relay", fleet.PathRelay, candidate}] = probeStability{since: s.paths.now.Add(-3 * pathHold)}
+	}
+	if changes := s.nextHandoffs(); len(changes) != 2 || changes[ab].GetRelayEndpoint() != candidate {
+		t.Fatalf("continuous evidence after the retry deadline did not rearm the candidate: %v", changes)
+	}
 }
