@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -112,14 +114,21 @@ func TestListenServesOneBodylessRequestPerConnection(t *testing.T) {
 
 func TestCloseEndsHandlersAndStopsListening(t *testing.T) {
 	entered := make(chan struct{})
+	var once sync.Once
+	// Only this server answers with this token, so a listener another test or
+	// process opens on the freed port can't pass for it.
+	token := strconv.FormatUint(rand.Uint64(), 36)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Dockwell-Test-Server", token)
 		w.WriteHeader(http.StatusOK)
-		close(entered)
-		<-r.Context().Done()
+		once.Do(func() { close(entered) })
+		if r.URL.Path == "/hold" {
+			<-r.Context().Done()
+		}
 	})
-	// Another test can pick up a freed port on 127.0.0.1 before we dial it.
 	host := netip.AddrFrom4([4]byte{127, byte(1 + rand.IntN(254)), byte(rand.IntN(256)), byte(rand.IntN(256))})
-	s, addr, err := Listen(t.Context(), host.String(), 0, Options{Connections: 1}, handler)
+	// Two slots, so a server that still listened would answer while /hold holds one.
+	s, addr, err := Listen(t.Context(), host.String(), 0, Options{Connections: 2}, handler)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +137,24 @@ func TestCloseEndsHandlersAndStopsListening(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(conn, "GET /hold HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	<-entered
 	s.Close()
-	if c, err := net.Dial("tcp4", addr.String()); err == nil {
-		_ = c.Close()
-		t.Fatal("the closed server still accepts connections")
+	c, err := net.DialTimeout("tcp4", addr.String(), time.Second)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); err != nil {
+		return
+	}
+	if res, err := http.ReadResponse(bufio.NewReader(c), nil); err == nil {
+		_ = res.Body.Close()
+		if res.Header.Get("Dockwell-Test-Server") == token {
+			t.Fatal("the closed server still accepts connections")
+		}
 	}
 }
