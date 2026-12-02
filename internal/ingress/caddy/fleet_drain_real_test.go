@@ -159,6 +159,7 @@ func slowReplicaAt(t *testing.T, address string) *slowReplica {
 func TestADrainWaitsForWhatsOnItsWayOnRealCaddy(t *testing.T) {
 	c := startCaddy(t)
 	c.FleetDNSPort = freePort(t)
+	c.allowUnsignedFleetForTest = true
 	t.Cleanup(c.CloseFleet)
 	port := freePort(t)
 	b := slowReplicaAt(t, "127.0.0.2:"+strconv.Itoa(port))

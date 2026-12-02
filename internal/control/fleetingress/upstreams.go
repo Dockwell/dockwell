@@ -173,7 +173,12 @@ func Compute(in Inputs) Plan {
 			var listed []found
 			for _, f := range ups {
 				addPath(f.path, at, f.to)
-				if in.Opened == nil || in.Opened(f.path, at, f.to) || in.Given != nil && in.Given(at, r.Environment, r.Name, f.up.GetAddress()) {
+				dial := f.up.GetAddress()
+				if in.Identity != nil {
+					target := fleetlink.Target{Address: dial, Container: f.up.GetContainerId(), Key: f.up.GetKey()}
+					dial = target.Wire().String()
+				}
+				if in.Opened == nil || in.Opened(f.path, at, f.to) || in.Given != nil && in.Given(at, r.Environment, r.Name, dial) {
 					listed = append(listed, f)
 				}
 			}

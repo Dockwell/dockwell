@@ -211,6 +211,7 @@ func checkFleet(f Fleet, accept func(netip.AddrPort) bool) error {
 
 func (m *Manager) requireFleetIdentity(f Fleet) Fleet {
 	if m.SecureFleet {
+		f.Routes = slices.Clone(f.Routes)
 		for i, route := range f.Routes {
 			f.Routes[i].Upstreams = slices.DeleteFunc(slices.Clone(route.Upstreams), func(u FleetUpstream) bool {
 				return !u.target().Valid()
@@ -441,8 +442,8 @@ func (m *Manager) runsHere(ctx context.Context, s Service) (bool, error) {
 }
 
 // applyFleet has each fleet route the proxy serves send to its replicas as they are
-// now: its own on this server, and those Remote picks of the others. What changes is
-// what they dial alone, in one reload, and nothing when nothing does.
+// now: its own on this server, and those Remote picks of the others. Live routes
+// update their upstream source. A static route is converted on its first update.
 func (m *Manager) applyFleet(ctx context.Context) error {
 	if err := m.mu.lock(ctx); err != nil {
 		return err
@@ -468,6 +469,9 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		}
 		applied[r.ID] = true
 		fr, region, ok := m.fleetRoute(r.ID)
+		if owner := m.table.Fleet[r.ID]; m.SecureFleet && owner != "" && owner != fleetOwner(fr.Service, fr.Port) {
+			ok = false
+		}
 		if !ok {
 			fr = FleetRoute{}
 		}
@@ -669,7 +673,9 @@ func (m *Manager) RunFleet(ctx context.Context) {
 		if probe {
 			changed = m.probeFleet(ctx) || changed || m.SecureFleet
 		}
-		changed = m.decidePassive() || changed
+		if !m.SecureFleet {
+			changed = m.decidePassive() || changed
+		}
 		// What a route lists of the others, against what it would now: a list put
 		// while the mesh rules loaded, or anything else, is mended here (N17).
 		changed = m.listsStale(f) || changed
@@ -952,10 +958,8 @@ func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string, 
 // FleetProbe stands in for a TCP connect in tests; nil connects.
 type FleetProbe func(ctx context.Context, address string) bool
 
-// probe says whether an address takes a connection within fleetProbeTimeout. The
-// private network lets it through to a replica on another server by the agent's
-// cgroup, as it lets the proxy by its own; nothing set on the socket counts (ADR
-// 0120).
+// probe says whether the replica accepts a connection within fleetProbeTimeout.
+// A remote probe verifies the same endpoint identity as a visitor connection.
 func (m *Manager) probe(ctx context.Context, address string, target fleetlink.Target) bool {
 	if m.FleetProbe != nil {
 		return m.FleetProbe(ctx, address)
@@ -1069,12 +1073,16 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 
 // fleetRouteFor is a route's Balance and its replicas on other servers, as put
 // gives a fleet route as it applies.
-func (m *Manager) fleetRouteFor(id string, local []string, sticky bool) (*Balance, []string, map[string]fleetlink.Target) {
+func (m *Manager) fleetRouteFor(id, service string, port uint32, local []string, sticky bool) (*Balance, []string, map[string]fleetlink.Target) {
 	fr, region, ok := m.fleetRoute(id)
-	if !ok {
+	if !ok || m.SecureFleet && (fr.Service != service || fr.Port != port) {
 		return &Balance{Sticky: sticky}, nil, nil
 	}
 	return &Balance{Sticky: sticky}, m.remote(fr, region, local), fr.targets()
+}
+
+func fleetOwner(service string, port uint32) string {
+	return service + ":" + strconv.FormatUint(uint64(port), 10)
 }
 
 // remote is Remote's pick, while the paths are open to the proxy, and none while
@@ -1098,7 +1106,7 @@ func (m *Manager) ownFleet(id, service string, port uint32) error {
 	if err := m.table.load(m.Dir); err != nil {
 		return err
 	}
-	owner := service + ":" + strconv.FormatUint(uint64(port), 10)
+	owner := fleetOwner(service, port)
 	if m.table.Fleet[id] == owner {
 		return nil
 	}

@@ -169,17 +169,18 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 	nbOther, pbOther := makeNetwork(b, cb, env[1])
 	workload := func(n dockerNode, name, nw, ip string, extraPorts ...uint16) {
 		t.Helper()
-		script := "mkdir -p /www/cgi-bin; echo " + name + " >/www/index.html; " +
-			"printf '#!/bin/sh\\nprintf \"Content-Type: text/plain\\\\r\\\\n\\\\r\\\\n%s\\\\n\"\\n' '" + name + "' >/www/cgi-bin/replica; " +
-			"chmod +x /www/cgi-bin/replica; httpd -p 8081 -h /www; "
+		var script strings.Builder
+		fmt.Fprintf(&script, "mkdir -p /www/cgi-bin; echo %s >/www/index.html; ", name)
+		fmt.Fprintf(&script, "printf '#!/bin/sh\\nprintf \"Content-Type: text/plain\\\\r\\\\n\\\\r\\\\n%%s\\\\n\"\\n' '%s' >/www/cgi-bin/replica; ", name)
+		script.WriteString("chmod +x /www/cgi-bin/replica; httpd -p 8081 -h /www; ")
 		for _, port := range extraPorts {
 			if port == 8081 {
 				continue
 			}
-			script += fmt.Sprintf("httpd -p %d -h /www; ", port)
+			fmt.Fprintf(&script, "httpd -p %d -h /www; ", port)
 		}
 		d("--host=unix://"+n.socket, "run", "-d", "--name", name, "--network", nw, "--ip", ip, "busybox:1.37", "sh", "-ec",
-			script+"exec httpd -f -p 8080 -h /www")
+			script.String()+"exec httpd -f -p 8080 -h /www")
 	}
 	const replica1, replica2, otherB, sameA, otherA = "10.112.16.10", "10.112.16.11", "10.112.16.70", "10.112.0.10", "10.112.0.70"
 	workload(b, "replica-1", nb, replica1)

@@ -27,11 +27,13 @@ type Target struct {
 	Key       string `json:"key"`
 }
 
+// Valid reports whether the target includes a usable endpoint and credential.
 func (t Target) Valid() bool {
 	key, err := hex.DecodeString(t.Key)
 	return t.Container != "" && err == nil && len(key) == ed25519.SeedSize && t.Wire().IsValid()
 }
 
+// Wire returns the address the mesh admits to the verified listener.
 func (t Target) Wire() netip.AddrPort {
 	addr, err := netip.ParseAddrPort(t.Address)
 	if err != nil || !addr.Addr().Is4() || addr.Port() == 0 || t.Container == "" {
@@ -76,7 +78,7 @@ func (t Target) tlsConfig(server bool) (*tls.Config, error) {
 		cfg.ClientAuth = tls.RequireAnyClientCert
 	} else {
 		// The peer proves the pinned key during TLS. No DNS name or CA is involved.
-		cfg.InsecureSkipVerify = true //nolint:gosec // VerifyConnection pins the key
+		cfg.InsecureSkipVerify = true
 	}
 	return cfg, nil
 }

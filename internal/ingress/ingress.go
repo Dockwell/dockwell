@@ -1163,7 +1163,7 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 		Allow: allow, Users: users, Redirect: RedirectOf(spec),
 	}
 	if f := spec.GetFleet(); f != nil && spec.GetRedirect() == nil && spec.GetHostPort() == 0 {
-		r.Balance, r.Remote, r.FleetTargets = m.fleetRouteFor(r.ID, dials, f.GetSticky())
+		r.Balance, r.Remote, r.FleetTargets = m.fleetRouteFor(r.ID, spec.GetService(), spec.GetPort(), dials, f.GetSticky())
 		if err := m.ownFleet(r.ID, spec.GetService(), spec.GetPort()); err != nil {
 			return err
 		}

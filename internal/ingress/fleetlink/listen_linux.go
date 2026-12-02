@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -52,9 +53,15 @@ func Listen(ctx context.Context, client *docker.Client, target Target) (*Listene
 	if err != nil {
 		return nil, err
 	}
-	after, err := inspect(ctx, client, target.Container, wire.Addr())
-	if err != nil || before.State.Pid != after.State.Pid || before.State.StartedAt != after.State.StartedAt {
+	pidFD, err := unix.PidfdOpen(before.State.Pid, 0)
+	if err != nil {
 		_ = namespace.Close()
+		return nil, err
+	}
+	after, err := inspect(ctx, client, target.Container, wire.Addr())
+	if err != nil || before.State.Pid != after.State.Pid || !before.State.StartedAt.Equal(after.State.StartedAt) || !running(pidFD) {
+		_ = namespace.Close()
+		_ = unix.Close(pidFD)
 		return nil, errors.New("the fleet replica changed while its network was opening")
 	}
 	ln, err := netif.InNetwork(int(namespace.Fd()), func() (net.Listener, error) {
@@ -62,11 +69,12 @@ func Listen(ctx context.Context, client *docker.Client, target Target) (*Listene
 	})
 	if err != nil {
 		_ = namespace.Close()
+		_ = unix.Close(pidFD)
 		return nil, err
 	}
 	serve, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	l := &Listener{Listener: ln, cancel: cancel, pid: before.State.Pid, started: before.State.StartedAt}
-	go l.accept(serve, cfg, namespace, target.Address)
+	go l.accept(serve, cfg, namespace, pidFD, target.Address)
 	return l, nil
 }
 
@@ -84,8 +92,9 @@ func inspect(ctx context.Context, client *docker.Client, id string, addr netip.A
 	if err != nil {
 		return nil, err
 	}
-	if c.ID == id && c.State.Running && c.State.Pid > 0 &&
-		c.HostConfig.NetworkMode != "host" && c.HostConfig.NetworkMode != "none" {
+	if c.ID == id && c.State.Running && !c.State.Paused && c.State.Pid > 0 &&
+		c.HostConfig.NetworkMode != "host" && c.HostConfig.NetworkMode != "none" &&
+		!strings.HasPrefix(c.HostConfig.NetworkMode, "container:") {
 		for _, n := range c.NetworkSettings.Networks {
 			if n != nil && n.IPAddress == addr.String() {
 				return c, nil
@@ -95,9 +104,16 @@ func inspect(ctx context.Context, client *docker.Client, id string, addr netip.A
 	return nil, fmt.Errorf("the running fleet replica %s does not own the expected network address", id)
 }
 
-func (l *Listener) accept(ctx context.Context, cfg *tls.Config, ns *os.File, app string) {
+func running(pidFD int) bool {
+	poll := [1]unix.PollFd{{Fd: int32(pidFD), Events: unix.POLLIN}} //nolint:gosec // the kernel returns an int32 descriptor
+	n, err := unix.Poll(poll[:], 0)
+	return err == nil && n == 0
+}
+
+func (l *Listener) accept(ctx context.Context, cfg *tls.Config, ns *os.File, pidFD int, app string) {
 	var connecting sync.WaitGroup
 	defer ns.Close()
+	defer unix.Close(pidFD)
 	defer connecting.Wait()
 	slots := make(chan struct{}, 64)
 	dialer := &net.Dialer{Control: func(_, _ string, conn syscall.RawConn) error {
@@ -129,13 +145,17 @@ func (l *Listener) accept(ctx context.Context, cfg *tls.Config, ns *os.File, app
 				bounded, cancel := context.WithTimeout(ctx, time.Second)
 				defer cancel()
 				_ = conn.SetDeadline(time.Now().Add(time.Second))
-				if err := tlsConn.HandshakeContext(bounded); err != nil {
+				if err := tlsConn.HandshakeContext(bounded); err != nil || !running(pidFD) {
 					return nil
 				}
 				backend, err := netif.InNetwork(int(ns.Fd()), func() (net.Conn, error) {
 					return dialer.DialContext(bounded, "tcp4", app)
 				})
 				if err != nil {
+					return nil
+				}
+				if !running(pidFD) {
+					_ = backend.Close()
 					return nil
 				}
 				if _, err := tlsConn.Write([]byte{1}); err != nil {

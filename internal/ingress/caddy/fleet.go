@@ -3,6 +3,7 @@
 package caddy
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -27,9 +28,11 @@ import (
 	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
 )
 
+// FleetResolverPort answers Caddy on loopback while fleet routes are active.
+const FleetResolverPort = 1054
+
 const (
-	FleetResolverPort = 1054
-	fleetSocketDir    = "f"
+	fleetSocketDir = "f"
 	// Caddy can hold a DNS answer briefly after a drain. Sockets that left
 	// remain usable for longer than that, and existing streams always finish.
 	fleetRefresh = "100ms"
@@ -45,6 +48,13 @@ type fleetSource struct {
 	Resolver    fleetResolver `json:"resolver"`
 }
 
+func (s *fleetSource) UnmarshalJSON(raw []byte) error {
+	type fields fleetSource
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode((*fields)(s))
+}
+
 type fleetResolver struct {
 	Addresses []string `json:"addresses"`
 }
@@ -57,14 +67,15 @@ type fleetView struct {
 }
 
 type fleetSocket struct {
-	addr string
-	ln   net.Listener
+	addr   string
+	ln     net.Listener
+	retire *time.Timer
 }
 
 type fleetLive struct {
 	resolver net.Listener
 	routes   map[string]fleetView // DNS name to the route's current selection
-	sockets  map[string]fleetSocket
+	sockets  map[string]*fleetSocket
 }
 
 func shortHash(s string) string {
@@ -112,12 +123,18 @@ func (c *Caddy) setFleet(ctx context.Context, r ingress.Route, source *fleetSour
 		if err != nil {
 			return fmt.Errorf("the agent could not listen for Caddy's fleet lookups, so the fleet routes cannot select replicas. Free loopback port %d: %w", c.FleetDNSPort, err)
 		}
-		c.fleetLive = &fleetLive{resolver: ln, routes: map[string]fleetView{}, sockets: map[string]fleetSocket{}}
+		c.fleetLive = &fleetLive{resolver: ln, routes: map[string]fleetView{}, sockets: map[string]*fleetSocket{}}
 		go c.serveFleetDNS(ln)
 	}
 	live := c.fleetLive
 	v := fleetView{id: r.ID, local: slices.Clone(r.Upstreams), remote: slices.Clone(r.Remote), targets: maps.Clone(r.FleetTargets)}
 	run := filepath.Join(c.bootDir(), fleetSocketDir)
+	for _, addr := range r.Remote {
+		if !c.allowUnsignedFleetForTest && !r.FleetTargets[addr].Valid() {
+			c.pruneFleet()
+			return errors.New("the remote fleet replica has no verified endpoint")
+		}
+	}
 	for _, addr := range append(slices.Clone(r.Upstreams), r.Remote...) {
 		target := r.FleetTargets[addr]
 		name := shortHash(addr+"|"+target.Key) + "."
@@ -149,8 +166,8 @@ func (c *Caddy) pruneFleet() {
 		return
 	}
 	if len(live.routes) == 0 {
-		_ = live.resolver.Close()
-		c.fleetLive = nil
+		c.closeFleet()
+		return
 	}
 	used := map[string]bool{}
 	for _, r := range live.routes {
@@ -160,22 +177,25 @@ func (c *Caddy) pruneFleet() {
 	}
 	for name, s := range live.sockets {
 		if used[name] {
+			if s.retire != nil {
+				s.retire.Stop()
+				s.retire = nil
+			}
 			continue
 		}
-		time.AfterFunc(fleetRetire, func() {
+		if s.retire != nil {
+			continue
+		}
+		var timer *time.Timer
+		timer = time.AfterFunc(fleetRetire, func() {
 			c.fleetMu.Lock()
 			defer c.fleetMu.Unlock()
-			if live.sockets[name] != s {
-				return
+			if s.retire == timer {
+				_ = s.ln.Close()
+				delete(live.sockets, name)
 			}
-			for _, r := range live.routes {
-				if slices.Contains(r.sockets, name) {
-					return
-				}
-			}
-			_ = s.ln.Close()
-			delete(live.sockets, name)
 		})
+		s.retire = timer
 	}
 }
 
@@ -196,16 +216,24 @@ func (c *Caddy) forgetFleet(id string) {
 func (c *Caddy) CloseFleet() {
 	c.fleetMu.Lock()
 	defer c.fleetMu.Unlock()
+	c.closeFleet()
+}
+
+func (c *Caddy) closeFleet() {
 	if live := c.fleetLive; live != nil {
 		_ = live.resolver.Close()
 		for _, s := range live.sockets {
+			if s.retire != nil {
+				s.retire.Stop()
+				s.retire = nil
+			}
 			_ = s.ln.Close()
 		}
 		c.fleetLive = nil
 	}
 }
 
-func openFleetSocket(ctx context.Context, run, name, addr string, target fleetlink.Target) (fleetSocket, error) {
+func openFleetSocket(ctx context.Context, run, name, addr string, target fleetlink.Target) (*fleetSocket, error) {
 	dialer := &net.Dialer{}
 	connect := func(ctx context.Context) (net.Conn, error) {
 		return dialer.DialContext(ctx, "tcp4", addr)
@@ -214,23 +242,23 @@ func openFleetSocket(ctx context.Context, run, name, addr string, target fleetli
 		var err error
 		connect, err = target.Connector()
 		if err != nil {
-			return fleetSocket{}, err
+			return nil, err
 		}
 	}
 	if err := os.MkdirAll(run, 0o755); err != nil { //nolint:gosec // directory is read-only in Caddy's container
-		return fleetSocket{}, err
+		return nil, err
 	}
 	path := filepath.Join(run, name+":1")
 	if err := ClearSocket(path); err != nil {
-		return fleetSocket{}, err
+		return nil, err
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", path)
 	if err != nil {
-		return fleetSocket{}, err
+		return nil, err
 	}
 	if err := OwnSocket(path); err != nil {
 		_ = ln.Close()
-		return fleetSocket{}, err
+		return nil, err
 	}
 	go func() {
 		for {
@@ -250,7 +278,7 @@ func openFleetSocket(ctx context.Context, run, name, addr string, target fleetli
 			}()
 		}
 	}()
-	return fleetSocket{addr: addr, ln: ln}, nil
+	return &fleetSocket{addr: addr, ln: ln}, nil
 }
 
 func (c *Caddy) serveFleetDNS(ln net.Listener) {
@@ -279,8 +307,8 @@ func (c *Caddy) serveFleetDNS(ln net.Listener) {
 					return
 				}
 				reply, err := c.answerFleetDNS(raw)
-				if err == nil {
-					binary.BigEndian.PutUint16(length[:], uint16(len(reply)))
+				if err == nil && len(reply) <= math.MaxUint16 {
+					binary.BigEndian.PutUint16(length[:], uint16(len(reply))) //nolint:gosec // the reply length is bounded above
 					_, _ = conn.Write(append(length[:], reply...))
 				}
 			}()
@@ -362,7 +390,9 @@ func (c *Caddy) fleetSocketAddress(dial string) string {
 	c.fleetMu.Lock()
 	defer c.fleetMu.Unlock()
 	if c.fleetLive != nil {
-		return c.fleetLive.sockets[strings.TrimSuffix(name, ":1")].addr
+		if s := c.fleetLive.sockets[strings.TrimSuffix(name, ":1")]; s != nil {
+			return s.addr
+		}
 	}
 	return ""
 }

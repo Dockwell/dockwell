@@ -144,9 +144,10 @@ type Caddy struct {
 	HTTPPort, HTTPSPort int
 
 	// FleetDNSPort is the loopback port used by fleet route lookups.
-	FleetDNSPort int
-	fleetMu      sync.Mutex
-	fleetLive    *fleetLive
+	FleetDNSPort              int
+	fleetMu                   sync.Mutex
+	fleetLive                 *fleetLive
+	allowUnsignedFleetForTest bool
 
 	// AdminWait bounds one call of the admin API. Zero means adminWait.
 	AdminWait time.Duration
@@ -1717,6 +1718,7 @@ func (c *Caddy) Stop(ctx context.Context) error {
 	if err := c.Runtime.Remove(ctx); err != nil {
 		return err
 	}
+	c.CloseFleet()
 	if err := c.forgetLastConfig(); err != nil {
 		return err
 	}
@@ -1875,7 +1877,7 @@ const maxUpstreamFile = 1 << 10
 // it speaks. Caddy needs to be there for none of this, and starts with what the file
 // says (ADR 0027). A route with several upstreams dials them as they are.
 func (c *Caddy) throughFile(r ingress.Route) (ingress.Route, error) {
-	// A fleet route balances across what it dials, as they are (ADR 0120).
+	// A fleet route has its own upstream representation (ADR 0129).
 	if len(r.Upstreams) != 1 || r.Balance != nil {
 		return r, nil
 	}
@@ -2912,8 +2914,9 @@ func (c *Caddy) PutRoutes(ctx context.Context, list []ingress.Route) error {
 	bodies := make(map[string]json.RawMessage, len(list))
 	order := make([]string, 0, len(list))
 	sources := make([]*fleetSource, len(list))
-	for i, r := range list {
-		body, source, err := c.encodeRoute(r)
+	for i := range list {
+		r := &list[i]
+		body, source, err := c.encodeRoute(*r)
 		if err != nil {
 			return err
 		}
@@ -2940,8 +2943,8 @@ func (c *Caddy) PutRoutes(ctx context.Context, list []ingress.Route) error {
 			return err
 		}
 	}
-	for i, r := range list {
-		if err := c.publishFleet(ctx, r, sources[i]); err != nil {
+	for i := range list {
+		if err := c.publishFleet(ctx, list[i], sources[i]); err != nil {
 			return err
 		}
 	}

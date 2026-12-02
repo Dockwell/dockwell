@@ -908,7 +908,12 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 		given[server] = map[string]bool{}
 		for _, r := range call.GetRoutes() {
 			for _, u := range r.GetUpstreams() {
-				given[server][r.GetEnvironment()+"/"+r.GetName()+"/"+u.GetAddress()] = true
+				dial := u.GetAddress()
+				if k.SecureReplicas {
+					target := fleetlink.Target{Address: dial, Container: u.GetContainerId(), Key: u.GetKey()}
+					dial = target.Wire().String()
+				}
+				given[server][r.GetEnvironment()+"/"+r.GetName()+"/"+dial] = true
 			}
 		}
 	}
@@ -1069,6 +1074,7 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 	}
 	var pushed time.Time
 	told := map[string]bool{}
+	wasEmpty := false
 	for {
 		// The list that drains it goes out now, and again every Every to one that
 		// hasn't taken it.
@@ -1078,9 +1084,13 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 				k.logger().WarnContext(ctx, "can't give every ingress the list that drains a replica; it tries again until the drain's bound", slog.String("server", server), slog.String("service", ref.Name), slog.String("error", err.Error()))
 			}
 		}
-		if k.drained(ctx, replica, addresses, told) {
+		drained := k.drained(ctx, replica, addresses, told)
+		// A Caddy resolver answer can still be cached at the first zero. Check
+		// again 250 ms later, after the upstream refresh interval has passed.
+		if drained && (wasEmpty || !k.SecureReplicas) {
 			return release
 		}
+		wasEmpty = drained
 		select {
 		case <-ctx.Done():
 			k.logger().Info("a replica still had requests on their way at the end of its drain; it stops now, and what's left ends with it",
