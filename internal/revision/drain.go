@@ -303,7 +303,7 @@ func (e *Engine) SetReplicaHealth(fn ReplicaHealth) {
 // ReplicaDrain takes a service's replica on a server out of every ingress that
 // sends to it, waits for what's on its way there to finish, and returns what puts
 // it back (ADR 0120).
-type ReplicaDrain func(ctx context.Context, ref resource.Ref, server string, rollback bool) (release func())
+type ReplicaDrain func(ctx context.Context, ref resource.Ref, server string, rollback, preserve bool) (release func(stopped bool), err error)
 
 // SetReplicaDrain has the engine drain a service's replica from every ingress before
 // a step removes or replaces it. Without it, nothing is drained.

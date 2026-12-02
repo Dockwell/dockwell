@@ -34,6 +34,8 @@ type Route struct {
 	Ingress []string
 	// Replicas are the servers its service runs on.
 	Replicas []string
+	// Declared is the reviewed placement before adding observed replicas.
+	Declared []string
 	// Pool candidates are stable when replicas move between eligible servers.
 	Scheduled  bool
 	Selector   string
@@ -84,6 +86,8 @@ type Inputs struct {
 	// open again, as a missing confirmation never takes away what a server sends
 	// to (ADR 0120). Nil gives none.
 	Given func(server, environment, name, address string) bool
+	// Legacy allows an exact, checkpointed path to remain in its handoff.
+	Legacy func(ingress string, route *Route, replica, dial, container string) bool
 }
 
 // Address is one container's address on the private network.
@@ -94,8 +98,9 @@ type Address struct {
 // Plan is what each server is given: its fleet routes, and the paths through the
 // private network it's an end of.
 type Plan struct {
-	Calls map[string]*agentv1.PutFleetCall
-	Paths map[string][]*agentv1.MeshIngress
+	Calls   map[string]*agentv1.PutFleetCall
+	Paths   map[string][]*agentv1.MeshIngress
+	Members map[string]Member
 }
 
 // meshOn says whether the private network carries traffic from and to a server.
@@ -127,7 +132,11 @@ func Compute(in Inputs) Plan {
 	})
 	for iR := range routes {
 		r := &routes[iR]
-		targets := slices.Concat(r.Replicas, r.Candidates)
+		declared := r.Declared
+		if declared == nil {
+			declared = r.Replicas
+		}
+		targets := slices.Concat(declared, r.Candidates)
 		slices.Sort(targets)
 		for _, server := range slices.Compact(targets) {
 			a := in.endpoint(server, r.Slot)
@@ -155,12 +164,12 @@ func Compute(in Inputs) Plan {
 			call := ensureCall(out.Calls, in.Servers, at)
 			fr := &agentv1.FleetRoute{Environment: r.Environment, Name: r.Name, Service: r.Service, Port: r.Port, Sticky: r.Sticky, AddressOnlyRetired: r.Protected}
 			local := slices.Contains(r.Replicas, at)
-			if a := in.endpoint(at, r.Slot); a.IsValid() && (local || slices.Contains(r.Candidates, at)) {
+			if a := in.endpoint(at, r.Slot); a.IsValid() && (slices.Contains(declared, at) || slices.Contains(r.Candidates, at)) {
 				fr.LocalAddress = netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String()
 				fr.Candidates = append(fr.Candidates, fr.LocalAddress)
 			}
 			if in.Capable[at] && in.Mesh[at].Block.IsValid() {
-				for _, server := range append(slices.Clone(r.Replicas), r.Candidates...) {
+				for _, server := range slices.Concat(declared, r.Candidates) {
 					if server == at || !in.Mesh[server].Block.IsValid() {
 						continue
 					}
@@ -191,13 +200,13 @@ func Compute(in Inputs) Plan {
 							addPath(p, at, s)
 							return in.Opened == nil || in.Opened(p, at, s) || in.Given != nil && in.Given(at, r.Environment, r.Name, dial)
 						}
-						if !r.Protected {
+						if !r.Protected && (in.Legacy == nil || in.Legacy(at, r, s, dial, a.Container)) {
 							path := &agentv1.MeshIngress{From: in.Mesh[at].Address.String(), To: addr.String(), Port: r.Port}
 							if open(path, dial) {
 								up.Address = dial
 							}
 						}
-						if direct != "" {
+						if direct != "" && slices.Contains(fr.Candidates, direct) {
 							destination, _ := netip.ParseAddrPort(direct)
 							path := &agentv1.MeshIngress{From: in.Mesh[at].Address.String(), To: destination.Addr().String(), Port: r.Port, DockerAddress: addr.String()}
 							if open(path, direct) {
@@ -215,7 +224,7 @@ func Compute(in Inputs) Plan {
 			for _, f := range listed {
 				serving = serving || !f.GetDraining()
 			}
-			if !serving {
+			if !serving && !r.Protected {
 				fr.LocalDraining = false
 				for _, f := range listed {
 					f.Draining = false
@@ -234,6 +243,14 @@ func Compute(in Inputs) Plan {
 		slices.SortFunc(out.Paths[s], func(a, b *agentv1.MeshIngress) int {
 			return cmp.Or(strings.Compare(a.GetFrom(), b.GetFrom()), strings.Compare(a.GetTo(), b.GetTo()), cmp.Compare(a.GetPort(), b.GetPort()))
 		})
+	}
+	for server := range out.Calls {
+		if member := in.Mesh[server]; member.Address.IsValid() && member.Block.IsValid() {
+			if out.Members == nil {
+				out.Members = make(map[string]Member)
+			}
+			out.Members[server] = member
+		}
 	}
 	return out
 }

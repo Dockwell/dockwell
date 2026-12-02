@@ -29,6 +29,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
@@ -68,7 +69,16 @@ func TestFleetSpikeHTTPHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var accepted atomic.Uint64
+	s := &http.Server{ReadHeaderTimeout: time.Second, ConnState: func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			accepted.Add(1)
+		}
+	}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/connections" {
+			_, _ = fmt.Fprint(w, accepted.Load())
+			return
+		}
 		if r.URL.Path == "/ws" {
 			websocket.Handler(func(stream *websocket.Conn) {
 				for {
@@ -364,6 +374,8 @@ type fleetKernelCase struct {
 	Wait        bool
 	Print       bool
 	Marker      string
+	CheckFence  bool
+	Clear       bool
 }
 
 func TestFleetKernelNamespaceHelper(t *testing.T) {
@@ -379,12 +391,41 @@ func TestFleetKernelNamespaceHelper(t *testing.T) {
 		t.Fatalf("the fleet namespace self-test failed: %v", err)
 	}
 	kernel := &fleetaddr.Kernel{Dir: fixture.Dir, Client: docker.New(fixture.Docker), Tools: &hosttool.Runner{}}
+	if fixture.Clear {
+		if err := kernel.Sync(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if fixture.Print {
+			fmt.Println("{}")
+		}
+		return
+	}
 	if err := kernel.Sync(t.Context(), []fleetaddr.Target{fixture.Target}); err != nil {
 		t.Fatal(err)
 	}
 	st, err := kernel.Status(t.Context(), []fleetaddr.Target{fixture.Target})
 	if err != nil || len(st) != 1 || !st[0].Stamped {
 		t.Fatalf("the replica did not acquire its fleet address: %+v %v", st, err)
+	}
+	if fixture.CheckFence {
+		if st[0].Fence == "" {
+			t.Fatal("the initial live fence was not reported")
+		}
+		result, err := kernel.Tools.Run(t.Context(), nftables.Tool, time.Second, nil, "delete", "table", "inet", "dockwell_fleet")
+		if err != nil || result.Code != 0 {
+			t.Fatalf("remove fixture fence: %v %+v", err, result)
+		}
+		stale, err := kernel.Status(t.Context(), []fleetaddr.Target{fixture.Target})
+		if err != nil || len(stale) != 1 || stale[0].Target.Draining || stale[0].Fence != "" {
+			t.Fatalf("a removed fence was reported live: %+v %v", stale, err)
+		}
+		if err := kernel.Sync(t.Context(), []fleetaddr.Target{fixture.Target}); err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := kernel.Status(t.Context(), []fleetaddr.Target{fixture.Target})
+		if err != nil || len(fresh) != 1 || fresh[0].Fence == "" || fresh[0].Fence == st[0].Fence {
+			t.Fatalf("a restored fence kept the old proof: %+v %v", fresh, err)
+		}
 	}
 	if fixture.Marker != "" {
 		if err := os.WriteFile(fixture.Marker, nil, 0o600); err != nil {
@@ -566,7 +607,7 @@ func (a *directDrainAgent) FleetStatus(context.Context) (*agentv1.FleetStatusRes
 		}
 		res.Targets = append(res.Targets, &agentv1.FleetTargetStatus{
 			FleetAddress: t.Address, Environment: t.Environment, Service: t.Service,
-			Stamped: s.Stamped, Draining: t.Draining, OpenSockets: uint32(max(0, min(s.Open, math.MaxInt32))), Problem: s.Problem,
+			Stamped: s.Stamped, Draining: s.Target.Draining, Fence: s.Fence, OpenSockets: uint32(max(0, min(s.Open, math.MaxInt32))), Problem: s.Problem,
 			PeerAddresses: s.PeerAddresses,
 		})
 	}

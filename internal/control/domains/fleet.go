@@ -91,6 +91,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	var edits []*dockwellv1.Edit
+	type addressOwner struct{ environment, service string }
+	predicted := map[addressOwner]uint32{}
+	proposed := map[uint32]bool{}
 	var notes []revision.Note
 	ref := resource.Ref{Kind: route.Kind, Scope: b.envID, Name: b.routes[0].res.Name}
 	summary := strings.TrimSpace(m.GetSummary())
@@ -159,10 +162,10 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	var able []string
 	for _, srv := range chosen {
 		if h.Agents != nil {
-			if session, ok := h.Agents.Session(srv); ok && !session.BalancesFleet() {
+			if session, ok := h.Agents.Session(srv); ok && (!session.BalancesFleet() || !session.FleetAddress()) {
 				notes = append(notes, revision.Note{
 					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain},
-					Message: nameOf(srv) + "'s agent is older than serving a domain from every server, so it isn't ingress for " + domain + ". Update the agent on " + nameOf(srv) + ", then plan this again",
+					Message: nameOf(srv) + " cannot serve fleet addresses, so it isn't ingress for " + domain + ". Update its agent and check its network privileges, then plan this again",
 				})
 				continue
 			}
@@ -214,18 +217,22 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		next := proto.CloneOf(br.spec)
 		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint}
-		var lease store.FleetAddressLease
-		if err := h.db.Update(ctx, func(tx *store.Tx) error {
-			var err error
-			lease, err = tx.LeaseFleetAddress(ctx, br.res.Scope, br.spec.GetService())
-			return err
-		}); err != nil {
-			return nil, authapi.Invalid(err)
+		owner := addressOwner{br.res.Scope, br.spec.GetService()}
+		slot := predicted[owner]
+		if slot == 0 {
+			if err := h.db.View(ctx, func(tx *store.Tx) error {
+				var err error
+				slot, err = tx.PreviewFleetAddress(ctx, owner.environment, owner.service, proposed)
+				return err
+			}); err != nil {
+				return nil, authapi.Invalid(err)
+			}
+			predicted[owner], proposed[slot] = slot, true
 		}
-		next.Fleet.AddressSlot = lease.Slot
+		next.Fleet.AddressSlot = slot
 		notes = append(notes, revision.Note{
 			Reason: "fleet_address_slot", Ref: ref, Names: []string{domain},
-			Message: fmt.Sprintf("%s uses fleet address slot %d on each replica server", br.spec.GetService(), lease.Slot),
+			Message: fmt.Sprintf("%s uses fleet address slot %d on each replica server", br.spec.GetService(), slot),
 		})
 		next.Proof = ""
 		edits = append(edits, &dockwellv1.Edit{

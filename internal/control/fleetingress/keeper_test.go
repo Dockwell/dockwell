@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -24,14 +25,16 @@ import (
 // fakeAgent is one server's agent: what it was given, and what its ingress says
 // is in flight to each address.
 type fakeAgent struct {
-	mu          sync.Mutex
-	given       []*agentv1.PutFleetCall
-	inFlight    map[string]uint32
-	asked       int
-	direct      bool
-	selected    bool
-	targetReads []uint32
-	targetPolls int
+	mu           sync.Mutex
+	given        []*agentv1.PutFleetCall
+	inFlight     map[string]uint32
+	asked        int
+	direct       bool
+	selected     bool
+	targetReads  []uint32
+	targetFences []string
+	targetOpen   uint32
+	targetPolls  int
 }
 
 func (f *fakeAgent) BalancesFleet() bool { return true }
@@ -73,16 +76,20 @@ func (f *fakeAgent) FleetStatus(context.Context) (*agentv1.FleetStatusResult, er
 			}
 		}
 		for _, target := range last.GetTargets() {
-			var open uint32
+			open := f.targetOpen
+			fence := "fixture-fence"
 			if target.GetDraining() {
 				f.targetPolls++
 				if len(f.targetReads) > 0 {
 					open, f.targetReads = f.targetReads[0], f.targetReads[1:]
 				}
+				if len(f.targetFences) > 0 {
+					fence, f.targetFences = f.targetFences[0], f.targetFences[1:]
+				}
 			}
 			out.Targets = append(out.Targets, &agentv1.FleetTargetStatus{
 				FleetAddress: target.GetFleetAddress(), Environment: target.GetEnvironment(), Service: target.GetService(),
-				Stamped: true, Draining: target.GetDraining(), OpenSockets: open,
+				Stamped: true, Draining: target.GetDraining(), OpenSockets: open, Fence: fence,
 			})
 		}
 	}
@@ -223,37 +230,14 @@ func TestTheKeeperGivesEachServerItsRoutesOnceAndAgainAfterAReconnect(t *testing
 	}
 }
 
-func TestADrainWaitsForEveryIngressAndPutsTheReplicaBack(t *testing.T) {
+func TestADrainRefusesUnfencedLegacyTraffic(t *testing.T) {
 	k, agents, _ := newKeeper(t)
-	if err := k.Refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	// web-3's ingress has three requests on their way to web-2's replica.
-	web3 := agents.agents["srv_3"]
-	web3.mu.Lock()
-	web3.inFlight["10.112.16.5:8080"] = 3
-	web3.mu.Unlock()
 	ref := resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}
-	started := time.Now()
-	release := k.Drain(t.Context(), ref, "srv_2", false)
-	if web3.asked < 3 {
-		t.Errorf("the drain asked web-3 %d times, so it didn't wait for the 3 in flight", web3.asked)
+	if _, err := k.Drain(t.Context(), ref, "srv_2", false, false); err == nil || !strings.Contains(err.Error(), "legacy fleet traffic") {
+		t.Fatalf("legacy drain returned %v", err)
 	}
-	if time.Since(started) > DrainFor {
-		t.Errorf("the drain took %s, past its bound", time.Since(started))
-	}
-	for _, u := range web3.last().GetRoutes()[0].GetUpstreams() {
-		if u.GetServerId() == "srv_2" && !u.GetDraining() {
-			t.Errorf("while draining, web-3 still sends to web-2's replica: %v", u)
-		}
-	}
-	release()
-	if err := k.Refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	// The container it stopped stays out, though its report still says it.
-	if got := addresses(web3.last().GetRoutes()[0].GetUpstreams()); slices.Contains(got, "10.112.16.5:8080") {
-		t.Errorf("after the drain, web-3 sends to the container that left: %v", got)
+	if u := agents.agents["srv_3"].last().GetRoutes()[0].GetUpstreams(); len(u) != 2 {
+		t.Fatalf("refused drain changed selection: %v", u)
 	}
 }
 
@@ -263,8 +247,11 @@ func TestADrainOfAServiceWithNoFleetRouteTakesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(agents.agents["srv_3"].given)
-	release := k.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "worker"}, "srv_2", false)
-	release()
+	release, err := k.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "worker"}, "srv_2", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release(true)
 	if after := len(agents.agents["srv_3"].given); after != before {
 		t.Errorf("draining a service no fleet route sends to changed web-3's list")
 	}
@@ -308,80 +295,6 @@ func TestAPathOutlivesItsReplicaForADrain(t *testing.T) {
 	}
 }
 
-// openerMesh is a private network that says which paths each server holds.
-type openerMesh struct {
-	*fakeMesh
-	held func(server string) ([]*agentv1.MeshIngress, bool)
-}
-
-func (m openerMesh) Applied(server string) ([]*agentv1.MeshIngress, bool) { return m.held(server) }
-
-// N6: a mesh policy that changes while a drain runs leaves every path unconfirmed
-// for a moment. The lists keep what each server was given, so the replica stays
-// draining everywhere, and the drain still waits for what's on its way to it.
-func TestADrainHoldsAcrossAPolicyChange(t *testing.T) {
-	k, agents, mesh := newKeeper(t)
-	var mu sync.Mutex
-	confirmed := true
-	k.Mesh = openerMesh{fakeMesh: mesh, held: func(server string) ([]*agentv1.MeshIngress, bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		if !confirmed {
-			return nil, true // a new policy is on its way, and nothing it holds is known
-		}
-		return mesh.fn(server), true
-	}}
-	k.init()
-	k.Mesh.SetIngress(k.paths)
-	for range 2 { // the first opens the paths, the second lists what they reach
-		if err := k.Refresh(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	web2, web3 := agents.agents["srv_2"], agents.agents["srv_3"]
-	if got := addresses(web3.last().GetRoutes()[0].GetUpstreams()); len(got) != 2 {
-		t.Fatalf("web-3 sends to %v before the drain", got)
-	}
-	web3.mu.Lock()
-	web3.inFlight["10.112.16.5:8080"] = 12 // 3 s of looks, past the next push
-	web3.mu.Unlock()
-	before2, before3 := len(web2.given), len(web3.given)
-	ref := resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}
-	k.DrainBound = 5 * time.Second
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		k.Drain(t.Context(), ref, "srv_2", false)()
-	}()
-	// The policy changes as the drain starts.
-	time.Sleep(50 * time.Millisecond)
-	mu.Lock()
-	confirmed = false
-	mu.Unlock()
-	<-done
-	if web3.asked < 12 {
-		t.Errorf("the drain asked web-3 %d times, so it didn't wait for the 12 in flight", web3.asked)
-	}
-	if len(web3.given) == before3 {
-		t.Fatal("web-3 wasn't given the list that drains web-2's replica")
-	}
-	for _, call := range web3.given[before3:] {
-		for _, u := range call.GetRoutes()[0].GetUpstreams() {
-			if u.GetServerId() == "srv_2" && !u.GetDraining() {
-				t.Errorf("web-3 was given web-2's replica back mid-drain: %v", call)
-			}
-		}
-		if len(call.GetRoutes()[0].GetUpstreams()) == 0 {
-			t.Errorf("web-3, which runs no replica, was given an empty list: %v", call)
-		}
-	}
-	for _, call := range web2.given[before2:] {
-		if len(call.GetRoutes()) > 0 && len(call.GetRoutes()[0].GetUpstreams()) > 0 && !call.GetRoutes()[0].GetLocalDraining() {
-			t.Errorf("web-2 was told to send to its own draining replica again: %v", call)
-		}
-	}
-}
-
 // N11: a drain just after the control plane starts reads the fleet first, and
 // tries again while it can't, up to its bound.
 func TestADrainJustAfterAStartReadsTheFleetFirst(t *testing.T) {
@@ -397,50 +310,29 @@ func TestADrainJustAfterAStartReadsTheFleetFirst(t *testing.T) {
 	}
 	k.FirstRead = 5 * time.Second
 	ref := resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}
-	release := k.Drain(t.Context(), ref, "srv_2", false)
+	if _, err := k.Drain(t.Context(), ref, "srv_2", false, false); err == nil {
+		t.Fatal("the old addresses were drained without a fence")
+	}
 	if fails != 0 || !k.hasRead() {
 		t.Fatalf("the drain didn't read the fleet again: %d failures left", fails)
 	}
-	for _, u := range agents.agents["srv_3"].last().GetRoutes()[0].GetUpstreams() {
-		if u.GetServerId() == "srv_2" && !u.GetDraining() {
-			t.Errorf("the drain read the fleet but didn't drain web-2's replica: %v", u)
-		}
+	if agents.agents["srv_3"].last() == nil {
+		t.Fatal("the fleet never read the existing route")
 	}
-	release()
 
 	// One that never reads it goes on at its bound, with nothing drained.
 	k2, agents2, _ := newKeeper(t)
 	k2.Routes = func(context.Context) ([]Route, error) { return nil, errors.New("the store isn't there") }
 	k2.FirstRead = 600 * time.Millisecond
 	started := time.Now()
-	k2.Drain(t.Context(), ref, "srv_2", false)()
+	if _, err := k2.Drain(t.Context(), ref, "srv_2", false, false); err == nil {
+		t.Fatal("an unreadable fleet was drained")
+	}
 	if took := time.Since(started); took < k2.FirstRead || took > 5*time.Second {
 		t.Errorf("a drain that can't read the fleet took %s", took)
 	}
 	if agents2.agents["srv_3"].last() != nil {
 		t.Error("a drain that couldn't read the fleet gave a server a list")
-	}
-}
-
-// N11: a rollback's drain waits RollbackDrainFor at most, less than another's.
-func TestARollbackDrainsForLess(t *testing.T) {
-	k, agents, _ := newKeeper(t)
-	if err := k.Refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	web3 := agents.agents["srv_3"]
-	web3.mu.Lock()
-	web3.inFlight["10.112.16.5:8080"] = 1 << 30 // never done
-	web3.mu.Unlock()
-	k.DrainBound, k.RollbackBound = 20*time.Second, 400*time.Millisecond
-	ref := resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}
-	started := time.Now()
-	k.Drain(t.Context(), ref, "srv_2", true)()
-	if took := time.Since(started); took < k.RollbackBound || took > 5*time.Second {
-		t.Errorf("a rollback's drain took %s, want its bound of %s", took, k.RollbackBound)
-	}
-	if RollbackDrainFor >= DrainFor {
-		t.Errorf("a rollback drains for %s, no less than another's %s", RollbackDrainFor, DrainFor)
 	}
 }
 
@@ -867,7 +759,7 @@ func TestAServerSettlesOnlyOnceItsHealthArrived(t *testing.T) {
 
 func TestFleetProtectionKeepsTheControlFirstUpgradeServing(t *testing.T) {
 	k, agents, mesh := newKeeper(t)
-	k.DB, _ = storetest.Open(t, store.SQLite)
+	db, _ := storetest.Open(t, store.SQLite)
 	in := mesh.in
 	for i, server := range []string{"srv_1", "srv_2", "srv_3"} {
 		m := in.Mesh[server]
@@ -895,6 +787,7 @@ func TestFleetProtectionKeepsTheControlFirstUpgradeServing(t *testing.T) {
 	if u := read(); u.GetAddress() == "" || u.GetFleetAddress() != "" {
 		t.Fatal("an upgraded control plane dropped the old remote replica")
 	}
+	k.DB = db // the upgraded control plane keeps the checkpoint it read above
 	replica.direct = true
 	if u := read(); u.GetAddress() == "" || u.GetFleetAddress() == "" {
 		t.Fatal("a new replica path displaced the existing path before its probe")
@@ -903,44 +796,109 @@ func TestFleetProtectionKeepsTheControlFirstUpgradeServing(t *testing.T) {
 		t.Fatal("probe success without an active serving file retired the old path")
 	}
 	ingress.selected = true
-	if u := read(); u.GetAddress() == "" {
-		t.Fatal("a placement candidate with an old agent did not retain the fallback")
-	}
-	agents.agents["srv_3"].direct = true
 	if u := read(); u.GetAddress() != "" || u.GetFleetAddress() == "" {
 		t.Fatal("the verified direct address did not become permanent")
 	}
 }
 
+func newDirectKeeper(t *testing.T, onlyRemote bool) (*Keeper, *fakeAgents, *fakeMesh) {
+	t.Helper()
+	k, agents, mesh := newKeeper(t)
+	in := mesh.in
+	for i, server := range []string{"srv_1", "srv_2", "srv_3"} {
+		m := in.Mesh[server]
+		m.Block = netip.MustParsePrefix(fmt.Sprintf("10.112.%d.0/20", 16*i))
+		in.Mesh[server] = m
+		agents.agents[server].direct = true
+	}
+	for i := range in.Routes {
+		in.Routes[i].Slot = 1
+		in.Routes[i].Protected = true
+		if onlyRemote {
+			in.Routes[i].Ingress = []string{"srv_3"}
+			in.Routes[i].Replicas = []string{"srv_2"}
+		}
+	}
+	k.Routes = func(context.Context) ([]Route, error) { return slices.Clone(in.Routes), nil }
+	return k, agents, mesh
+}
+
 func TestFleetDrainRequiresTwoFreshEmptyTargetSamples(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		k, agents, mesh := newKeeper(t)
-		in := mesh.in
-		for i, server := range []string{"srv_1", "srv_2", "srv_3"} {
-			m := in.Mesh[server]
-			m.Block = netip.MustParsePrefix(fmt.Sprintf("10.112.%d.0/20", 16*i))
-			in.Mesh[server] = m
-			agents.agents[server].direct = true
-		}
-		for i := range in.Routes {
-			in.Routes[i].Slot = 1
-			in.Routes[i].Protected = true
-		}
-		k.Routes = func(context.Context) ([]Route, error) { return slices.Clone(in.Routes), nil }
+		k, agents, _ := newDirectKeeper(t, true)
 		if err := k.Refresh(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		target := agents.agents["srv_2"]
-		target.targetReads = []uint32{0, 1, 0, 0}
-		agents.connected = []string{"srv_1", "srv_2"}
+		target.targetReads = []uint32{0, 1, 0, 0, 0, 0}
+		target.targetFences = []string{"initial", "initial", "initial", "", "restored", "restored"}
+		agents.connected = []string{"srv_1", "srv_2"} // the remote-only ingress is away
 		k.DrainBound = 4 * time.Second
 		start := time.Now()
-		release := k.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_2", false)
-		defer release()
-		if target.targetPolls != 4 || time.Since(start) >= k.DrainBound {
-			t.Fatalf("the keeper waited %s and took %d namespace readings, want four readings within %s", time.Since(start), target.targetPolls, k.DrainBound)
+		release, err := k.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_2", false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release(true)
+		if target.targetPolls != 6 || time.Since(start) >= k.DrainBound {
+			t.Fatalf("the keeper waited %s and took %d namespace readings, want six readings within %s", time.Since(start), target.targetPolls, k.DrainBound)
 		}
 	})
+}
+
+func TestFleetDrainFailsClosedOnOpenSocketsOrNoAlternative(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		k, agents, _ := newDirectKeeper(t, true)
+		k.DrainBound = 2 * time.Second
+		ref := resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}
+		if _, err := k.Drain(t.Context(), ref, "srv_2", false, true); err == nil || !strings.Contains(err.Error(), "verified alternate") {
+			t.Fatalf("availability-preserving drain without an alternate got %v", err)
+		}
+		target := agents.agents["srv_2"]
+		target.targetOpen = 1
+		if _, err := k.Drain(t.Context(), ref, "srv_2", false, false); err == nil || !strings.Contains(err.Error(), "1 upstream connections") {
+			t.Fatalf("a persistently busy pooled connection got %v", err)
+		}
+		if target.targetPolls < 2 || len(k.gone) != 0 || len(k.fencing) != 0 {
+			t.Fatalf("the failed drain kept the fence or forgot the running replica after %d reads", target.targetPolls)
+		}
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if u := agents.agents["srv_3"].last().GetRoutes()[0].GetUpstreams(); len(u) != 1 || u[0].GetDraining() {
+			t.Fatalf("the refused drain failed to restore the sole replica: %v", u)
+		}
+	})
+}
+
+func TestDirectFleetRestartKeepsUnreportedReplicaPastStartHold(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "fleet-plan.json")
+	now := time.Now()
+	first, _, _ := newDirectKeeper(t, false)
+	first.PlanFile, first.Now = file, func() time.Time { return now }
+	if err := first.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, agents, mesh := newDirectKeeper(t, false)
+	restarted.PlanFile, restarted.Now = file, func() time.Time { return now }
+	starting := &startMesh{fakeMesh: mesh, heard: map[string]bool{"srv_1": true, "srv_3": true}}
+	restarted.Mesh = starting
+	restarted.Health = lateHealth{heardHealth: heardHealth{fakeHealth: fakeHealth{in: mesh.in}, mesh: starting}, late: map[string]bool{"srv_2": true}}
+	agents.connected = []string{"srv_1", "srv_3"}
+	restarted.Init()
+	for range 2 {
+		if err := restarted.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		u := agents.agents["srv_3"].last().GetRoutes()[0].GetUpstreams()
+		if len(u) != 2 || u[0].GetAddress() != "" || u[1].GetAddress() != "" || u[0].GetFleetAddress() == u[1].GetFleetAddress() {
+			t.Fatalf("startup collapsed separately reported direct replicas: %v", u)
+		}
+		if !slices.ContainsFunc(mesh.fn("srv_3"), func(p *agentv1.MeshIngress) bool { return p.GetDockerAddress() == "10.112.16.5" }) {
+			t.Fatal("the retained path lost its receiving bridge address")
+		}
+		now = now.Add(StartHold + time.Second)
+	}
 }
 
 func TestFleetProtectionOnlyExpectsLocalProbesForOffMeshServers(t *testing.T) {

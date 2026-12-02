@@ -3,12 +3,15 @@
 package fleetaddr
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -16,9 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/vishvananda/netlink"
-	"golang.org/x/sys/unix"
 
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
@@ -32,6 +32,7 @@ type Status struct {
 	Problem       string
 	Open          int
 	PeerAddresses []string
+	Fence         string
 }
 
 // Kernel reconciles fleet addresses and fences. Only the kernel and Caddy
@@ -47,8 +48,13 @@ type Kernel struct {
 	loaded       bool
 	owned        bool
 	stamps       map[string]Stamp
+	pending      map[string]Stamp
+	allocated    map[netip.Prefix]bool
+	retained     bool
 	issues       map[string]string
 	fence        string
+	fenceHash    string
+	fenceWitness string
 	ranges       map[netip.Prefix]bool
 	rangeProblem string
 }
@@ -64,6 +70,16 @@ func (k *Kernel) Reserved(addr netip.Addr) bool {
 	return k.ranges[netip.PrefixFrom(addr, 26).Masked()]
 }
 
+// Retained reports whether a withdrawn stamp still carries live connections.
+func (k *Kernel) Retained() bool {
+	if k == nil {
+		return false
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.retained
+}
+
 // Supported checks whether this host can manage a fleet endpoint.
 func (k *Kernel) Supported() bool {
 	if k == nil {
@@ -75,7 +91,7 @@ func (k *Kernel) Supported() bool {
 		}
 		// Validate the real hooks and set type with the agent's service privileges.
 		// The check transaction leaves the host's ruleset unchanged.
-		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, []byte(fenceRules("dockwell_fleet_probe", nil)), "--check", "-f", "-")
+		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, []byte(fenceRules("dockwell_fleet_probe", nil, nil)), "--check", "-f", "-")
 		k.support = err == nil && result.Code == 0
 	})
 	return k.support
@@ -102,13 +118,24 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 	}
 	if !k.loaded {
 		raw, err := os.ReadFile(k.checkpoint())
+		k.stamps, k.pending, k.allocated = map[string]Stamp{}, map[string]Stamp{}, map[netip.Prefix]bool{}
 		if err == nil {
-			if err := json.Unmarshal(raw, &k.stamps); err != nil {
+			var saved stampCheckpoint
+			if err := json.Unmarshal(raw, &saved); err != nil {
 				return err
+			}
+			if saved.Version == 1 {
+				k.stamps, k.pending, k.allocated = saved.Applied, saved.Pending, saved.Ranges
 			}
 			k.owned = true
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if raw, err := os.ReadFile(k.fenceCheckpoint()); err == nil {
+			var saved fenceCheckpoint
+			if json.Unmarshal(raw, &saved) == nil {
+				k.fence, k.fenceWitness, k.fenceHash = saved.Script, saved.Witness, saved.Hash
+			}
 		}
 		k.loaded = true
 	}
@@ -119,74 +146,170 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 			return err
 		}
 	}
-	if err := k.installFence(ctx, targets); err != nil {
+
+	for address, stamp := range k.pending {
+		// A crash may have occurred before any effect, after all effects, or
+		// between them. Remove only the proposed resources before retrying.
+		if err := removeStamp(ctx, k.Client, address, stamp); err != nil {
+			return err
+		}
+		delete(k.pending, address)
+		if err := k.save(true); err != nil {
+			k.pending[address] = stamp
+			return err
+		}
+	}
+	staying := map[string]bool{}
+	for _, t := range targets {
+		staying[t.Address] = len(t.Ports) > 0
+	}
+	var withdrawing []string
+	for address := range k.stamps {
+		if !staying[address] {
+			withdrawing = append(withdrawing, address)
+		}
+	}
+	slices.Sort(withdrawing)
+	if err := k.installFence(ctx, targets, withdrawing); err != nil {
 		return err
 	}
-	if err := k.installRangeRoutes(ctx, targets); err != nil {
+	var held []string
+	reserved := slices.Clone(targets)
+	for _, address := range withdrawing {
+		open, err := openConnections(ctx, k.Client, Target{Address: address}, k.stamps[address])
+		if open.count > 0 || err != nil && !errors.Is(err, errNamespaceChanged) {
+			held = append(held, address)
+			reserved = append(reserved, Target{Address: address})
+			staying[address] = true
+		}
+	}
+	k.retained = len(held) > 0
+	if err := k.installRangeRoutes(ctx, reserved); err != nil {
 		k.rangeProblem = err.Error()
 		return err
 	}
 	k.rangeProblem = ""
-	changed := false
 	for addr, stamp := range k.stamps {
-		if !slices.ContainsFunc(targets, func(t Target) bool { return t.Address == addr && len(t.Ports) > 0 }) {
-			if err := Remove(ctx, k.Client, addr, stamp); err != nil {
+		if !staying[addr] {
+			if err := removeStamp(ctx, k.Client, addr, stamp); err != nil {
 				return err
 			}
 			delete(k.stamps, addr)
-			changed = true
+			if err := k.save(true); err != nil {
+				k.stamps[addr] = stamp
+				return err
+			}
 		}
 	}
-	k.issues = nil
+	k.issues = make(map[string]string)
 	for _, t := range targets {
 		if len(t.Ports) == 0 {
-			continue // This host is eligible for placement and reserves the range.
-		}
-		stamp, err := Install(ctx, k.Client, t, k.stamps[t.Address])
-		if err != nil {
-			if k.issues == nil {
-				k.issues = make(map[string]string)
-			}
-			k.issues[t.Address] = err.Error()
-			old := k.stamps[t.Address]
-			if old.Container != "" {
-				c, inspectErr := k.Client.InspectContainer(ctx, old.Container)
-				if docker.IsNotFound(inspectErr) || inspectErr == nil && !c.State.Running {
-					if err := Remove(ctx, k.Client, t.Address, old); err != nil {
-						return err
-					}
-					delete(k.stamps, t.Address)
-					changed = true
-				}
-			}
 			continue
 		}
-		if k.stamps == nil {
-			k.stamps = make(map[string]Stamp)
+		if err := k.syncStamp(ctx, t); err != nil {
+			k.issues[t.Address] = err.Error()
 		}
-		changed = changed || k.stamps[t.Address] != stamp
-		k.stamps[t.Address] = stamp
 	}
-	if changed || len(targets) == 0 {
-		return k.save(len(targets) > 0)
+	if !slices.Equal(held, withdrawing) {
+		if err := k.installFence(ctx, targets, held); err != nil {
+			return err
+		}
+	}
+	if len(reserved) == 0 {
+		return k.save(false)
+	}
+	return nil
+}
+
+type stampCheckpoint struct {
+	Version int
+	Applied map[string]Stamp
+	Pending map[string]Stamp
+	Ranges  map[netip.Prefix]bool
+}
+
+func (k *Kernel) syncStamp(ctx context.Context, t Target) error {
+	address, old := netip.MustParseAddr(t.Address), k.stamps[t.Address]
+	stamp, ns, err := inspectStamp(ctx, k.Client, t, old)
+	if err != nil {
+		if old.Container == "" {
+			return err
+		}
+		c, inspectErr := k.Client.InspectContainer(ctx, old.Container)
+		if docker.IsNotFound(inspectErr) || inspectErr == nil && !c.State.Running {
+			if removeErr := removeStamp(ctx, k.Client, t.Address, old); removeErr != nil {
+				return errors.Join(err, removeErr)
+			}
+			delete(k.stamps, t.Address)
+			if saveErr := k.save(true); saveErr != nil {
+				k.stamps[t.Address] = old
+				return errors.Join(err, saveErr)
+			}
+		}
+		return err
+	}
+	defer ns.Close()
+	if err := checkStamp(address, stamp, old, ns); err != nil {
+		return err
+	}
+	if stamp == old {
+		return ensureStamp(address, stamp, ns)
+	}
+	if old.Namespace == stamp.Namespace && old.Device == stamp.Device && old.Bridge != stamp.Bridge {
+		open, err := openConnections(ctx, k.Client, Target{Address: t.Address}, old)
+		if err != nil {
+			return err
+		}
+		if open.count > 0 {
+			return nil // established traffic still uses the old bridge
+		}
+	}
+	k.pending[t.Address] = stamp
+	if err := k.save(true); err != nil {
+		delete(k.pending, t.Address)
+		return err
+	}
+	if err := removeStamp(ctx, k.Client, t.Address, old); err != nil {
+		return err
+	}
+	if err := ensureStamp(address, stamp, ns); err != nil {
+		return errors.Join(err, removeStamp(ctx, k.Client, t.Address, stamp))
+	}
+	k.stamps[t.Address] = stamp
+	delete(k.pending, t.Address)
+	if err := k.save(true); err != nil {
+		if old.Container == "" {
+			delete(k.stamps, t.Address)
+		} else {
+			k.stamps[t.Address] = old
+		}
+		k.pending[t.Address] = stamp
+		return err
 	}
 	return nil
 }
 
 func (k *Kernel) save(active bool) error {
 	if !active {
-		k.stamps = nil
 		if err := os.Remove(k.checkpoint()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		k.owned = false
 		return nil
 	}
-	raw, err := json.Marshal(k.stamps)
+	raw, err := json.Marshal(stampCheckpoint{Version: 1, Applied: k.stamps, Pending: k.pending, Ranges: k.allocated})
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(k.Dir, ".fleet-stamps-")
+	if err := writeCheckpoint(k.checkpoint(), raw); err != nil {
+		return err
+	}
+	k.owned = true
+	return nil
+}
+
+func writeCheckpoint(path string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".fleet-state-")
 	if err != nil {
 		return err
 	}
@@ -195,86 +318,26 @@ func (k *Kernel) save(active bool) error {
 	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), k.checkpoint()); err != nil {
+	if err := os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	dir, err := os.Open(k.Dir)
+	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
-		return err
-	}
-	k.owned = true
-	return nil
+	return dir.Sync()
 }
 
-func (k *Kernel) installRangeRoutes(ctx context.Context, targets []Target) error {
-	k.ranges = nil
-	ranges := map[string]*netlink.Route{}
-	reserved := map[netip.Prefix]bool{}
-	for _, target := range targets {
-		a, err := netip.ParseAddr(target.Address)
-		if err != nil || !a.Is4() {
-			return errors.New("the fleet address is invalid")
-		}
-		block := netip.PrefixFrom(a, 26).Masked()
-		reserved[block] = true
-		cidr := block.String()
-		_, prefix, err := net.ParseCIDR(cidr)
-		if err != nil {
-			return err
-		}
-		ranges[cidr] = &netlink.Route{Dst: prefix, Type: unix.RTN_UNREACHABLE, Protocol: routeProtocol}
-	}
-	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Protocol: routeProtocol}, netlink.RT_FILTER_PROTOCOL)
-	if err != nil {
-		return err
-	}
-	for i := range routes {
-		r := &routes[i]
-		if r.Type != unix.RTN_UNREACHABLE || r.Dst == nil {
-			continue
-		}
-		name := r.Dst.String()
-		if ranges[name] != nil {
-			delete(ranges, name)
-		} else if err := ignoreGone(netlink.RouteDel(r)); err != nil {
-			return err
-		}
-	}
-	if len(ranges) > 0 {
-		live, err := k.Client.ListCleanupNetworks(ctx, 1200)
-		if err != nil {
-			return err
-		}
-		for i := range live {
-			for _, entry := range live[i].IPAM.Config {
-				ip, err := netip.ParsePrefix(entry.Subnet)
-				if err != nil {
-					continue
-				}
-				for cidr := range ranges {
-					if netip.MustParsePrefix(cidr).Overlaps(ip) {
-						return fmt.Errorf("the Docker network %s already uses the fleet address range. Free the range before moving traffic to fleet addresses", live[i].Name)
-					}
-				}
-			}
-		}
-	}
-	for _, r := range ranges {
-		if err := netlink.RouteReplace(r); err != nil {
-			return err
-		}
-	}
-	if len(reserved) > 0 {
-		k.ranges = reserved
-	}
-	return nil
+type fenceCheckpoint struct {
+	Script, Witness, Hash string
 }
 
-func (k *Kernel) installFence(ctx context.Context, targets []Target) error {
+func (k *Kernel) fenceCheckpoint() string {
+	return filepath.Join(k.Dir, "fleet-fence.json")
+}
+
+func (k *Kernel) installFence(ctx context.Context, targets []Target, held []string) error {
 	const table = "inet dockwell_fleet"
 	var elements []string
 	for _, t := range targets {
@@ -293,31 +356,73 @@ func (k *Kernel) installFence(ctx context.Context, targets []Target) error {
 		}
 	}
 	after := fmt.Sprintf("table %s {}\ndelete table %s\n", table, table)
-	if len(targets) > 0 {
-		after += fenceRules("dockwell_fleet", elements)
+	active := len(targets)+len(held) > 0
+	if active {
+		after += fenceRules("dockwell_fleet", elements, held)
 	}
-	if after == k.fence {
+	if after == k.fence && (!active || k.fenceHash != "" && k.readFence(ctx) == k.fenceHash) {
 		return nil
 	}
-	result, err := k.Tools.Run(ctx, nftables.Tool, 10*time.Second, []byte(after), "-f", "-")
+	k.fenceHash, k.fenceWitness = "", ""
+	installed := after
+	if active {
+		// A restored table gets a new witness even if its rules are identical.
+		var witness [16]byte
+		rand.Read(witness[:])
+		k.fenceWitness = hex.EncodeToString(witness[:])
+		installed = strings.Replace(installed, "table inet dockwell_fleet {\n", "table inet dockwell_fleet {\ncomment \""+k.fenceWitness+"\"\n", 1)
+	}
+	result, err := k.Tools.Run(ctx, nftables.Tool, 10*time.Second, []byte(installed), "-f", "-")
 	if err != nil || result.Code != 0 {
 		return fmt.Errorf("the kernel did not install the fleet drain fence: %w. Check nftables", errors.Join(err, errors.New(result.Errs)))
 	}
 	k.fence = after
+	if active {
+		hash := k.readFence(ctx)
+		if hash == "" {
+			return errors.New("the fleet firewall could not be read back. Check nftables and retry")
+		}
+		raw, err := json.Marshal(fenceCheckpoint{Script: after, Witness: k.fenceWitness, Hash: hash})
+		if err != nil {
+			return err
+		}
+		if err := writeCheckpoint(k.fenceCheckpoint(), raw); err != nil {
+			return err
+		}
+		k.fenceHash = hash
+		return nil
+	}
+	if err := os.Remove(k.fenceCheckpoint()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return nil
 }
 
-func fenceRules(table string, elements []string) string {
+func (k *Kernel) readFence(ctx context.Context) string {
+	result, err := k.Tools.Run(ctx, nftables.Tool, 2*time.Second, nil, "-j", "-a", "list", "table", "inet", "dockwell_fleet")
+	if err != nil || result.Code != 0 || k.fenceWitness == "" || !bytes.Contains(result.Out, []byte(k.fenceWitness)) {
+		return ""
+	}
+	sum := sha256.Sum256(result.Out)
+	return hex.EncodeToString(sum[:])
+}
+
+func fenceRules(table string, elements, held []string) string {
 	var script strings.Builder
 	fmt.Fprintf(&script, "table inet %s {\n", table)
 	script.WriteString("set draining { type ipv4_addr . inet_service;\n")
 	if len(elements) > 0 {
 		fmt.Fprintf(&script, "elements = { %s }\n", strings.Join(elements, ", "))
 	}
+	script.WriteString("}\nset withdrawn { type ipv4_addr;\n")
+	if len(held) > 0 {
+		fmt.Fprintf(&script, "elements = { %s }\n", strings.Join(held, ", "))
+	}
 	script.WriteString("}\n")
 	for _, hook := range []string{"forward", "output"} {
 		fmt.Fprintf(&script, "chain %s { type filter hook %s priority filter - 1; policy accept;\n", hook, hook)
-		script.WriteString("ct state new ip daddr . tcp dport @draining reject with tcp reset\n}\n")
+		script.WriteString("ct state new ip daddr . tcp dport @draining reject with tcp reset\n")
+		script.WriteString("ct state new ip daddr @withdrawn meta l4proto tcp reject with tcp reset\n}\n")
 	}
 	script.WriteString("}\n")
 	return script.String()
@@ -336,13 +441,38 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 		problem := cmp.Or(k.rangeProblem, k.issues[target.Address])
 		status := Status{Target: target, Stamped: stamped && problem == "", Problem: problem}
 		if target.Draining {
+			status.Target.Draining = false
+			proof := k.fenceHash
+			if !status.Stamped || proof == "" || k.readFence(ctx) != proof || !k.fencesTarget(target) {
+				status.Problem = cmp.Or(status.Problem, "The kernel fleet drain fence could not be verified. Check nftables and retry")
+				out = append(out, status)
+				continue
+			}
 			open, err := openConnections(ctx, k.Client, target, stamp)
 			if err != nil {
 				return nil, err
 			}
 			status.Open, status.PeerAddresses = open.count, open.peers
+			if k.readFence(ctx) == proof {
+				status.Target.Draining, status.Fence = true, proof
+			}
 		}
 		out = append(out, status)
 	}
 	return out, nil
+}
+
+func (k *Kernel) fencesTarget(target Target) bool {
+	if len(target.Ports) == 0 {
+		return false
+	}
+	_, elements, _ := strings.Cut(k.fence, "elements = { ")
+	elements, _, _ = strings.Cut(elements, " }")
+	installed := strings.Split(elements, ", ")
+	for _, port := range target.Ports {
+		if !slices.Contains(installed, fmt.Sprintf("%s . %d", target.Address, port)) {
+			return false
+		}
+	}
+	return true
 }

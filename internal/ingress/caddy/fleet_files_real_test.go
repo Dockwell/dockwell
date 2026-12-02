@@ -3,14 +3,17 @@
 package caddy
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -97,6 +100,131 @@ func TestFleetHealthPortRefusalKeepsTheOldRouteOnRealCaddy(t *testing.T) {
 	readFleetApp(t, client, r.Domain, "first")
 	if after := fleetConfig(t, c); after != before {
 		t.Fatal("the failed fleet load changed the Caddy config")
+	}
+}
+
+func TestFleetHealthPortClaimedAfterProbeOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	first := fleetTestApp(t, "first")
+	r := ingress.Route{ID: "dockwell.env_fleet.example", Domain: "fleet.example.com", Balance: &ingress.Balance{}, Upstreams: []string{first}}
+	put(t, c, r)
+	if err := c.chooseFleetPort(); err != nil {
+		t.Fatal(err)
+	}
+	claimed := c.fleetHealthAddress()
+	port, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", claimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer port.Close()
+	r.FleetCandidates = []string{first}
+	put(t, c, r)
+	if c.fleetHealthAddress() == claimed {
+		t.Fatal("the newly installed listener kept the occupied port")
+	}
+	client := c.client(r.Domain)
+	defer client.CloseIdleConnections()
+	readFleetApp(t, client, r.Domain, "first")
+	routes, err := c.Routes(t.Context())
+	if err != nil || len(routes) != 1 || routes[0].Edited || routes[0].Balance.HealthDial != c.fleetHealthAddress() {
+		t.Fatalf("active check did not follow the retried listener: %v, %v", routes, err)
+	}
+}
+
+func TestFleetLegacyChurnAndRetirementKeepIdleClientsOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	c.FleetHealthPort = freePort(t)
+	legacy, direct, replacement := fleetTestApp(t, "old"), fleetTestApp(t, "direct"), fleetTestApp(t, "replacement")
+	r := ingress.Route{ID: "dockwell.env_fleet.web", Domain: "fleet.example.com", Balance: &ingress.Balance{}, Remote: []string{legacy}}
+	put(t, c, r)
+	client := c.client(r.Domain)
+	defer client.CloseIdleConnections()
+	readFleetApp(t, client, r.Domain, "old")
+	var directReady atomic.Bool
+	manager := func() *ingress.Manager {
+		return &ingress.Manager{
+			Dir: c.Dir, Proxy: c.Caddy, PathsReady: func() bool { return true },
+			AcceptFleet: func(ap netip.AddrPort) bool { return ap.Addr().IsLoopback() },
+			FleetProbe:  func(_ context.Context, dial string) bool { return dial != direct || directReady.Load() },
+		}
+	}
+	m := manager()
+	f := ingress.Fleet{Routes: []ingress.FleetRoute{{
+		Environment: "env_fleet", Name: "web", Service: "app", Port: 8080, Candidates: []string{direct},
+		Upstreams: []ingress.FleetUpstream{{Server: "replica", Address: legacy, FleetAddress: direct}},
+	}}}
+	if err := m.PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	readFleetApp(t, client, r.Domain, "old")
+	before := fleetConfig(t, c)
+	conn := c.rawConn(t, r.Domain)
+	reader := bufio.NewReader(conn)
+	request := func() string {
+		t.Helper()
+		if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s\r\n\r\n", r.Domain); err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("idle connection got %s, %q, %v", res.Status, body, err)
+		}
+		return string(body)
+	}
+	expect := func(want string) {
+		t.Helper()
+		if got := request(); got != want {
+			t.Fatalf("idle client reached %s, want %s", got, want)
+		}
+	}
+	expect("old")
+	// A new manager has no probes yet. Restoring its on-disk policy must
+	// leave the old config and serving files live while the mesh is unknown.
+	directReady.Store(true)
+	m = manager()
+	var inspected atomic.Bool
+	m.PathsReady, m.PathsInspected = inspected.Load, inspected.Load
+	if err := m.PutFleet(t.Context(), f); err == nil {
+		t.Fatal("the restarted agent acknowledged an unchecked policy")
+	}
+	expect("old")
+	inspected.Store(true)
+	f.Routes[0].Upstreams[0].Address = replacement
+	f.Routes[0].Upstreams[0].Container = "new-incarnation"
+	if err := m.PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	readFleetApp(t, client, r.Domain, "direct")
+	for until := time.Now().Add(4 * time.Second); ; {
+		got := request()
+		if got == "direct" {
+			break
+		}
+		if got != "old" || time.Now().After(until) {
+			routes, _ := c.Routes(t.Context())
+			t.Fatalf("idle client reached %q after churn; serving files and candidates are %+v", got, routes)
+		}
+		time.Sleep(75 * time.Millisecond)
+	}
+	f.Routes[0].AddressOnlyRetired = true
+	f.Routes[0].Upstreams[0].Address = ""
+	if err := m.PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	// Allow the last active check of the old endpoint to age out. The
+	// same idle connection is reused for every request in the test.
+	time.Sleep(fleetCheckEvery + fleetCheckTimeout)
+	expect("direct")
+	if after := fleetConfig(t, c); after != before {
+		t.Fatal("startup, Docker IP churn or legacy retirement reloaded Caddy")
 	}
 }
 

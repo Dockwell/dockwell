@@ -473,6 +473,12 @@ func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Me
 		if sn := spec.GetSubnet(); sn != "" {
 			create.IPAM = &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: sn}}}
 		}
+		if create.IPAM != nil && create.Driver == "bridge" && slices.ContainsFunc(create.IPAM.Config, func(pool docker.IPAMConfig) bool {
+			prefix, err := netip.ParsePrefix(pool.Subnet)
+			return err == nil && mesh.LocalFleetRange.Overlaps(prefix)
+		}) {
+			return errors.New("this network overlaps the local fleet address range. Choose another subnet")
+		}
 		if guard != nil {
 			create.Labels[docker.LabelStorageCreation] = guard.GetCreationToken()
 		}

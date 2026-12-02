@@ -241,6 +241,7 @@ jobs:
         run: |
           set -o pipefail
           sudo modprobe wireguard || true
+          sudo modprobe sch_netem
           sudo ip link add dw-wg-probe type wireguard
           sudo ip link del dw-wg-probe
           echo "The runner can create an in-kernel WireGuard interface"

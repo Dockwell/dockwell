@@ -2272,7 +2272,7 @@ func (c *calls) fleetStatus(ctx context.Context) *agentv1.CallResult {
 			out.Targets = append(out.Targets, &agentv1.FleetTargetStatus{
 				FleetAddress: s.Target.Address, Environment: s.Target.Environment, Service: s.Target.Service,
 				Stamped: s.Stamped, Problem: s.Problem, OpenSockets: uint32(min(max(s.Open, 0), math.MaxInt32)), Draining: s.Target.Draining,
-				PeerAddresses: s.PeerAddresses,
+				PeerAddresses: s.PeerAddresses, Fence: s.Fence,
 			})
 		}
 	}

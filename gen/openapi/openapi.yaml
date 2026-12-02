@@ -42677,7 +42677,8 @@ components:
                          server reaches, as with the private network off.
                 fleetAddressProblem:
                     type: string
-                    description: What to check when this replica cannot use its fleet address.
+                    description: What to check when this replica cannot use its fleet
+                        address.
             description: TrafficReplica is one replica a fleet domain reaches.
         TrafficRoute:
             type: object

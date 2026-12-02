@@ -5166,6 +5166,15 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			if !it.changes() {
 				continue
 			}
+			if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetFleet().GetAddressSlot() != 0 {
+				err := tx.ReserveFleetAddress(ctx, it.ref.Scope, rt.GetService(), rt.GetFleet().GetAddressSlot())
+				if errors.Is(err, store.ErrFleetAddressSlot) {
+					return fault.New(ErrStale, "%s", err.Error())
+				}
+				if err != nil {
+					return err
+				}
+			}
 			// Sealed for the revision it makes: the next after its base,
 			// which unmoved found the latest in this transaction.
 			number := it.base + 1
@@ -5856,11 +5865,18 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			done()
 			mu.Lock()
 		}
-		if drain := e.drainFor(it, q.step); err == nil && drain != nil {
+		var releaseReplica func(bool)
+		if drain := e.drainFor(it, q.step); err == nil && drain != nil && !q.backupOnly {
+			preserve := it.spec != nil && (q.step.Action == resource.ActionDelete || len(it.servers) > 1 || q.step.Rollout != nil && q.step.Rollout.Rolling)
 			mu.Unlock()
-			release := drain(ctx, it.ref, q.server, IsRollback(c))
+			drainCtx, done := e.calling(ctx)
+			releaseReplica, err = drain(drainCtx, it.ref, q.server, IsRollback(c), preserve)
+			done()
 			mu.Lock()
-			defer release()
+		}
+		replicaStopped := false
+		if releaseReplica != nil {
+			defer func() { releaseReplica(replicaStopped) }()
 		}
 		// A reboot's step finishing on the server's new boot keeps when it started,
 		// so its time is the reboot's, from the call until the server was back. So does
@@ -5997,8 +6013,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		} else {
 			told.Untouched = true
 		}
+		replicaStopped = err == nil
 		if releaseDNS != nil {
-			releaseDNS(err == nil)
+			releaseDNS(replicaStopped)
 		}
 		mu.Lock()
 		called()

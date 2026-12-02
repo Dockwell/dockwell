@@ -103,6 +103,9 @@ type Status struct {
 	Running bool
 	// Outdated is true when it isn't the version this build pins.
 	Outdated bool
+	// CgroupMigration means the proxy needs a new container to attach it to
+	// its persistent fleet cgroup. A reviewed fleet route can authorize it.
+	CgroupMigration bool
 	// Version is the version it runs, and Pinned the one this build pins, for
 	// people. Version is empty when it isn't known.
 	Version, Pinned string
@@ -295,6 +298,8 @@ type Manager struct {
 	// While it doesn't, a fleet route lists no remote replicas, as a probe the
 	// agent passes wouldn't mean the proxy could dial. Nil is never ready.
 	PathsReady func() bool
+	// PathsInspected holds the on-disk serving set through mesh startup.
+	PathsInspected func() bool
 	// AcceptFleet takes a replica's address that isn't a private IPv4 one, as a test's
 	// on loopback. Nil takes private IPv4 addresses alone.
 	AcceptFleet func(netip.AddrPort) bool
@@ -659,7 +664,9 @@ func (m *Manager) Judge(ctx context.Context, ref resource.Ref, spec *resourcev1.
 	switch {
 	case spec != nil && !st.Running && first == ref:
 		effect = &resource.IngressEffect{Change: resource.IngressStarts, Proxy: proxy, Ports: portNames(after)}
-	case spec != nil && st.Outdated && first == ref:
+	case spec != nil && (st.Outdated || st.CgroupMigration && slices.ContainsFunc(desired, func(d resource.Desired) bool {
+		return routeSpec(d).GetFleet() != nil
+	})) && first == ref:
 		effect = &resource.IngressEffect{Change: resource.IngressRestarts, Proxy: proxy}
 	case spec == nil && left == 0 && last == ref:
 		effect = &resource.IngressEffect{Change: resource.IngressStops, Proxy: proxy, Ports: portNames(held)}
@@ -1147,7 +1154,7 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 			return err
 		}
 	}
-	start := !st.Running || (st.Outdated && effect != nil && effect.Change == resource.IngressRestarts)
+	start := !st.Running || (st.Outdated || st.CgroupMigration) && effect != nil && effect.Change == resource.IngressRestarts
 	if start {
 		if err := m.start(ctx, st, have, want); err != nil {
 			m.leaveAsItWas(ctx)
@@ -1162,7 +1169,7 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 		Allow: allow, Users: users, Redirect: RedirectOf(spec),
 	}
 	if f := spec.GetFleet(); f != nil && spec.GetRedirect() == nil && spec.GetHostPort() == 0 {
-		r.Balance, r.Upstreams, r.Remote, r.FleetCandidates = m.fleetRouteFor(r.ID, spec.GetService(), spec.GetPort(), dials, f.GetSticky())
+		r.Balance, r.Upstreams, r.Remote, r.FleetCandidates = m.fleetRouteFor(r.ID, spec.GetService(), spec.GetPort(), dials, f.GetSticky(), f.GetAddressSlot() != 0)
 		if err := m.ownFleet(r.ID, spec.GetService(), spec.GetPort()); err != nil {
 			return err
 		}

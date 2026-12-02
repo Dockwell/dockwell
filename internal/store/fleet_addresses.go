@@ -50,6 +50,56 @@ func (t *Tx) LeaseFleetAddress(ctx context.Context, environment, service string)
 	return t.FleetAddress(ctx, environment, service)
 }
 
+// PreviewFleetAddress finds a slot without writing a lease. Earlier proposals
+// within the same plan can exclude slots they already show.
+func (t *Tx) PreviewFleetAddress(ctx context.Context, environment, service string, proposed map[uint32]bool) (uint32, error) {
+	existing, err := t.FleetAddress(ctx, environment, service)
+	if err != nil || existing.Slot != 0 {
+		return existing.Slot, err
+	}
+	rows, err := t.query(ctx, "SELECT slot FROM fleet_addresses")
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var used [63]bool
+	for rows.Next() {
+		var slot uint32
+		if err := rows.Scan(&slot); err != nil {
+			return 0, err
+		}
+		used[slot] = true
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for slot := uint32(1); slot <= 62; slot++ {
+		if !used[slot] && !proposed[slot] {
+			return slot, nil
+		}
+	}
+	return 0, errors.New("all 62 fleet address slots are reserved. Use a one-server route until another fleet range is available")
+}
+
+// ErrFleetAddressSlot says a reviewed address slot has been reserved elsewhere.
+var ErrFleetAddressSlot = errors.New("the reviewed fleet address slot is no longer available. Plan the change again")
+
+// ReserveFleetAddress reserves the exact reviewed slot in the revision transaction.
+func (t *Tx) ReserveFleetAddress(ctx context.Context, environment, service string, slot uint32) error {
+	_, err := t.exec(ctx, "INSERT INTO fleet_addresses (environment, service, slot) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", environment, service, slot)
+	if err != nil {
+		return err
+	}
+	got, err := t.FleetAddress(ctx, environment, service)
+	if err != nil {
+		return err
+	}
+	if got.Slot != slot {
+		return ErrFleetAddressSlot
+	}
+	return nil
+}
+
 // ProtectFleetAddress records that every ingress has verified the direct paths.
 // Once eligible, a service never falls back to a Docker address.
 func (t *Tx) ProtectFleetAddress(ctx context.Context, environment, service string) error {

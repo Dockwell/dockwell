@@ -2287,6 +2287,7 @@ func (c *Caddy) mutateServers(ctx context.Context, edit func(map[string]json.Raw
 		if err != nil {
 			return err
 		}
+		hadFleetHealth := servers[fleetHealthServer] != nil
 		if err := edit(servers, generation); err != nil {
 			c.forgetGeneration(generation)
 			return err
@@ -2308,6 +2309,15 @@ func (c *Caddy) mutateServers(ctx context.Context, edit func(map[string]json.Raw
 		}
 		if err != nil {
 			c.forgetGeneration(generation)
+			port := c.fleetPort.Load()
+			if !hadFleetHealth && servers[fleetHealthServer] != nil && c.FleetHealthPort == 0 && port != 0 &&
+				strings.Contains(err.Error(), "address already in use") && strings.Contains(err.Error(), c.fleetHealthAddress()) {
+				c.fleetPort.CompareAndSwap(port, 0)
+				if portErr := c.chooseFleetPortAfter(port); portErr != nil {
+					return errors.Join(portErr, err)
+				}
+				continue
+			}
 			return err
 		}
 		c.keepOnlyGeneration(generation)
@@ -2417,6 +2427,17 @@ func (c *Caddy) editServers(servers map[string]json.RawMessage, edit func([]json
 	next, err := edit(all)
 	if err != nil {
 		return err
+	}
+	for i, raw := range next {
+		r, ok := readRoute(raw)
+		if !ok || r.Edited || r.Balance == nil || r.Balance.HealthURI == "" || r.Balance.HealthDial == c.fleetHealthAddress() {
+			continue
+		}
+		// An initial bind retry changes only the active check dial. Keep the
+		// staged files, routes and group names from the original edit.
+		from, _ := json.Marshal(r.Balance.HealthDial)
+		to, _ := json.Marshal(c.fleetHealthAddress())
+		next[i] = bytes.Replace(raw, append([]byte(`"upstream":`), from...), append([]byte(`"upstream":`), to...), 1)
 	}
 	if err := c.editFleetHealth(servers, next); err != nil {
 		return err

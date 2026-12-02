@@ -4,8 +4,10 @@
 package fleetaddr
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
 	"net/netip"
@@ -22,7 +24,11 @@ import (
 	"github.com/dockwell/dockwell/internal/netif"
 )
 
-const routeProtocol = 187
+// Fleet routes live in a dedicated table with per-range destination rules.
+const (
+	routeTable   = 24629
+	rulePriority = 10000
+)
 
 // Target names one service replica's reviewed address and app ports.
 type Target struct {
@@ -39,6 +45,10 @@ type Target struct {
 type Stamp struct {
 	Container string
 	Bridge    int
+	Link      string
+	MAC       string
+	Device    uint64
+	Namespace uint64
 }
 
 func prefix(addr netip.Addr) *net.IPNet {
@@ -100,20 +110,29 @@ func probeNetwork() error {
 	return route(addr, link.Attrs().Index, net.HardwareAddr{2, 0, 0, 0, 0, 2})
 }
 
-func route(addr netip.Addr, bridge int, mac net.HardwareAddr) error {
-	n := &netlink.Neigh{LinkIndex: bridge, Family: unix.AF_INET, State: netlink.NUD_PERMANENT, IP: addr.AsSlice(), HardwareAddr: mac}
-	if err := netlink.NeighSet(n); err != nil {
-		return err
+func endpointRoute(addr netip.Addr, bridge int) *netlink.Route {
+	return &netlink.Route{
+		Dst: prefix(addr), LinkIndex: bridge, Scope: netlink.SCOPE_LINK,
+		Table: routeTable, Protocol: unix.RTPROT_STATIC, Type: unix.RTN_UNICAST,
 	}
-	return netlink.RouteReplace(&netlink.Route{Dst: prefix(addr), LinkIndex: bridge, Scope: netlink.SCOPE_LINK, Protocol: routeProtocol})
 }
 
-// Install stamps an address into the current running instance of a managed
-// service. A previous running instance keeps its address through a rollout.
-func Install(ctx context.Context, client *docker.Client, target Target, was Stamp) (Stamp, error) {
+func route(addr netip.Addr, bridge int, mac net.HardwareAddr) error {
+	n := &netlink.Neigh{LinkIndex: bridge, Family: unix.AF_INET, State: netlink.NUD_PERMANENT, IP: addr.AsSlice(), HardwareAddr: mac}
+	if err := netlink.NeighAdd(n); err != nil {
+		return err
+	}
+	if err := netlink.RouteAdd(endpointRoute(addr, bridge)); err != nil {
+		return errors.Join(err, ignoreGone(netlink.NeighDel(n)))
+	}
+	return nil
+}
+
+// inspectStamp holds the namespace open while the journal and kernel change.
+func inspectStamp(ctx context.Context, client *docker.Client, target Target, was Stamp) (Stamp, *os.File, error) {
 	addr, err := netip.ParseAddr(target.Address)
 	if err != nil || !addr.Is4() || !addr.IsPrivate() || target.Environment == "" || target.Service == "" {
-		return Stamp{}, errors.New("the fleet target has no valid private IPv4 address or service")
+		return Stamp{}, nil, errors.New("the fleet target has no valid private IPv4 address or service")
 	}
 	project := docker.Project(target.Environment)
 	preferred := was.Container
@@ -122,30 +141,116 @@ func Install(ctx context.Context, client *docker.Client, target Target, was Stam
 	}
 	c, err := container(ctx, client, project, target.Service, preferred)
 	if err != nil {
-		return Stamp{}, err
+		return Stamp{}, nil, err
 	}
 	bridge, mac, err := attachment(ctx, client, c, target.DockerAddress)
 	if err != nil {
-		return Stamp{}, err
+		return Stamp{}, nil, err
+	}
+	link, err := netlink.LinkByIndex(bridge)
+	if err != nil {
+		return Stamp{}, nil, err
 	}
 	ns, err := namespace(ctx, client, c)
 	if err != nil {
-		return Stamp{}, err
+		return Stamp{}, nil, err
 	}
-	defer ns.Close()
-	if _, err := netif.InNetwork(int(ns.Fd()), func() (struct{}, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(ns.Fd()), &st); err != nil {
+		_ = ns.Close()
+		return Stamp{}, nil, err
+	}
+	return Stamp{Container: c.ID, Bridge: bridge, Link: link.Attrs().Name, MAC: mac.String(), Device: st.Dev, Namespace: st.Ino}, ns, nil
+}
+
+func namespaceAddress(ns *os.File, address netip.Addr, change func(netlink.Link, *netlink.Addr) error) error {
+	_, err := netif.InNetwork(int(ns.Fd()), func() (struct{}, error) {
 		lo, err := netlink.LinkByName("lo")
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, netlink.AddrReplace(lo, &netlink.Addr{IPNet: prefix(addr)})
+		return struct{}{}, change(lo, &netlink.Addr{IPNet: prefix(address)})
+	})
+	return err
+}
+
+func stampNeighbor(addr netip.Addr, stamp Stamp) (*netlink.Neigh, error) {
+	link, err := netlink.LinkByName(stamp.Link)
+	var missing netlink.LinkNotFoundError
+	if errors.As(err, &missing) || err == nil && (link.Attrs().Index != stamp.Bridge || link.Type() != "bridge") {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	neighbors, err := netlink.NeighList(stamp.Bridge, unix.AF_INET)
+	if err != nil {
+		return nil, err
+	}
+	for i := range neighbors {
+		if neighbors[i].IP.Equal(addr.AsSlice()) {
+			return &neighbors[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func sameNeighbor(n *netlink.Neigh, stamp Stamp) bool {
+	mac, err := net.ParseMAC(stamp.MAC)
+	return err == nil && n.State == netlink.NUD_PERMANENT && bytes.Equal(n.HardwareAddr, mac)
+}
+
+func checkStamp(addr netip.Addr, next, old Stamp, ns *os.File) error {
+	n, err := stampNeighbor(addr, next)
+	if err != nil {
+		return err
+	}
+	if n != nil && (old.Bridge != next.Bridge || old.Link != next.Link || !sameNeighbor(n, old)) {
+		return fmt.Errorf("bridge %s already has a neighbor for fleet address %s. Remove the conflicting neighbor and retry", next.Link, addr)
+	}
+	if old.Namespace == next.Namespace && old.Device == next.Device {
+		return nil
+	}
+	return namespaceAddress(ns, addr, func(lo netlink.Link, expected *netlink.Addr) error {
+		list, err := netlink.AddrList(lo, unix.AF_INET)
+		if err != nil {
+			return err
+		}
+		for _, a := range list {
+			if a.IP.Equal(expected.IP) {
+				return fmt.Errorf("the replica namespace already has fleet address %s. Remove the conflicting address and retry", addr)
+			}
+		}
+		return nil
+	})
+}
+
+func ensureStamp(addr netip.Addr, stamp Stamp, ns *os.File) error {
+	if err := namespaceAddress(ns, addr, func(lo netlink.Link, expected *netlink.Addr) error {
+		if err := netlink.AddrAdd(lo, expected); !errors.Is(err, unix.EEXIST) {
+			return err
+		}
+		return nil
 	}); err != nil {
-		return Stamp{}, err
+		return err
 	}
-	if err := route(addr, bridge, mac); err != nil {
-		return Stamp{}, err
+	n, err := stampNeighbor(addr, stamp)
+	if err != nil {
+		return err
 	}
-	return Stamp{Container: c.ID, Bridge: bridge}, nil
+	if n == nil {
+		mac, err := net.ParseMAC(stamp.MAC)
+		if err != nil {
+			return err
+		}
+		n = &netlink.Neigh{LinkIndex: stamp.Bridge, Family: unix.AF_INET, State: netlink.NUD_PERMANENT, IP: addr.AsSlice(), HardwareAddr: mac}
+		if err := netlink.NeighAdd(n); err != nil {
+			return err
+		}
+	} else if !sameNeighbor(n, stamp) {
+		return fmt.Errorf("the neighbor for fleet address %s changed. Restore the owned neighbor or remove the conflict and retry", addr)
+	}
+	return addFleetRoute(endpointRoute(addr, stamp.Bridge))
 }
 
 func container(ctx context.Context, client *docker.Client, project, service, previous string) (*docker.Container, error) {
@@ -236,33 +341,39 @@ func attachment(ctx context.Context, client *docker.Client, c *docker.Container,
 	return 0, nil, errors.New("the fleet replica has no suitable Docker bridge")
 }
 
-// Remove deletes the owned host mapping and the address in its old namespace.
-func Remove(ctx context.Context, client *docker.Client, address string, was Stamp) error {
+// removeStamp removes only the journaled route, neighbor and namespace address.
+func removeStamp(ctx context.Context, client *docker.Client, address string, was Stamp) error {
 	addr, err := netip.ParseAddr(address)
-	if err != nil || !addr.Is4() {
+	if err != nil || !addr.Is4() || was.Namespace == 0 {
 		return nil
 	}
-	var routeErr, neighErr, addrErr error
-	if was.Bridge != 0 {
-		routeErr = ignoreGone(netlink.RouteDel(&netlink.Route{Dst: prefix(addr), LinkIndex: was.Bridge, Protocol: routeProtocol}))
-		neighErr = ignoreGone(netlink.NeighDel(&netlink.Neigh{LinkIndex: was.Bridge, Family: unix.AF_INET, IP: addr.AsSlice()}))
+	routeErr := deleteFleetRoute(endpointRoute(addr, was.Bridge))
+	n, neighErr := stampNeighbor(addr, was)
+	if neighErr == nil && n != nil && sameNeighbor(n, was) {
+		neighErr = ignoreGone(netlink.NeighDel(n))
 	}
-	if was.Container != "" {
-		c, err := client.InspectContainer(ctx, was.Container)
-		if err == nil && c.ID == was.Container && c.State.Running {
-			ns, err := namespace(ctx, client, c)
-			if err == nil {
-				defer ns.Close()
-				_, addrErr = netif.InNetwork(int(ns.Fd()), func() (struct{}, error) {
-					lo, err := netlink.LinkByName("lo")
-					if err != nil {
-						return struct{}{}, err
-					}
-					return struct{}{}, ignoreGone(netlink.AddrDel(lo, &netlink.Addr{IPNet: prefix(addr)}))
-				})
-			}
-		}
+	c, err := client.InspectContainer(ctx, was.Container)
+	if docker.IsNotFound(err) || err == nil && (c.ID != was.Container || !c.State.Running) {
+		return errors.Join(routeErr, neighErr)
 	}
+	if err != nil {
+		return errors.Join(routeErr, neighErr, err)
+	}
+	ns, err := namespace(ctx, client, c)
+	if err != nil {
+		return errors.Join(routeErr, neighErr, err)
+	}
+	defer ns.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(ns.Fd()), &st); err != nil {
+		return errors.Join(routeErr, neighErr, err)
+	}
+	if st.Dev != was.Device || st.Ino != was.Namespace {
+		return errors.Join(routeErr, neighErr)
+	}
+	addrErr := namespaceAddress(ns, addr, func(lo netlink.Link, address *netlink.Addr) error {
+		return ignoreGone(netlink.AddrDel(lo, address))
+	})
 	return errors.Join(routeErr, neighErr, addrErr)
 }
 
@@ -272,6 +383,8 @@ func ignoreGone(err error) error {
 	}
 	return err
 }
+
+var errNamespaceChanged = errors.New("the replica namespace changed during the drain")
 
 type connections struct {
 	count int
@@ -296,6 +409,13 @@ func openConnections(ctx context.Context, client *docker.Client, target Target, 
 		return connections{}, err
 	}
 	defer ns.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(ns.Fd()), &st); err != nil {
+		return connections{}, err
+	}
+	if st.Dev != stamp.Device || st.Ino != stamp.Namespace {
+		return connections{}, errNamespaceChanged
+	}
 	addr, err := netip.ParseAddr(target.Address)
 	if err != nil || !addr.Is4() {
 		return connections{}, errors.New("the stamped fleet address is invalid")
@@ -318,7 +438,7 @@ func openConnections(ctx context.Context, client *docker.Client, target Target, 
 			}
 			for _, socket := range sockets {
 				a, _ := netip.AddrFromSlice(socket.ID.Source)
-				if a.Unmap() == addr && slices.Contains(target.Ports, uint32(socket.ID.SourcePort)) &&
+				if a.Unmap() == addr && (len(target.Ports) == 0 || slices.Contains(target.Ports, uint32(socket.ID.SourcePort))) &&
 					socket.State != timeWait && socket.State != closed && socket.State != listen {
 					open.count++
 					if peer, ok := netip.AddrFromSlice(socket.ID.Destination); ok {

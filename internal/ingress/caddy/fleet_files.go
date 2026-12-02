@@ -50,8 +50,7 @@ func fleetChecks(dial, uri string) *healthChecks {
 
 func directFleetTransport() *transport {
 	t := fleetTransport()
-	disabled := false
-	t.KeepAlive = &keepAlive{Enabled: &disabled}
+	t.KeepAlive = &keepAlive{IdleConnTimeout: "3s"}
 	return t
 }
 
@@ -72,11 +71,15 @@ func (c *Caddy) chooseFleetPort() error {
 	if c.FleetHealthPort != 0 || c.fleetPort.Load() != 0 {
 		return nil
 	}
-	for port := fleetHealthPort; port < fleetHealthPort+fleetHealthPorts; port++ {
-		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IP{127, 0, 0, 1}, Port: port})
+	return c.chooseFleetPortAfter(fleetHealthPort - 1)
+}
+
+func (c *Caddy) chooseFleetPortAfter(rejected int32) error {
+	for port := rejected + 1; port < fleetHealthPort+fleetHealthPorts; port++ {
+		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IP{127, 0, 0, 1}, Port: int(port)})
 		if err == nil {
 			_ = ln.Close()
-			c.fleetPort.CompareAndSwap(0, int32(port))
+			c.fleetPort.CompareAndSwap(0, port)
 			return nil
 		}
 	}

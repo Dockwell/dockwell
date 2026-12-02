@@ -4,6 +4,7 @@ package ingress
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,7 @@ type FleetRoute struct {
 	Candidates         []string `json:"candidates,omitempty"`
 	LocalAddress       string   `json:"local_address,omitempty"`
 	AddressOnlyRetired bool     `json:"address_only_retired,omitempty"`
+	LocalLegacyRetired bool     `json:"-"`
 }
 
 // ID is the route's ID in the proxy.
@@ -187,6 +189,9 @@ func checkFleet(f Fleet, accept func(netip.AddrPort) bool) error {
 				continue
 			}
 			ap, err := netip.ParseAddrPort(dial)
+			if err == nil && accept != nil && accept(ap) {
+				continue
+			}
 			if err != nil || !ap.Addr().Is4() || !ap.Addr().IsPrivate() || ap.Port() == 0 {
 				return errors.New("a fleet route came with an invalid candidate address")
 			}
@@ -222,6 +227,9 @@ func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
 	if err := m.syncFleetTargets(ctx); err != nil {
 		return err
 	}
+	if m.PathsInspected != nil && !m.PathsInspected() {
+		return errors.New("the private network is restoring its policy. Fleet serving files are kept until that finishes")
+	}
 	// A replica on another server isn't sent to before it's been seen to answer: what
 	// it hasn't probed yet, it probes now.
 	m.probeNew(ctx, f)
@@ -242,6 +250,9 @@ func (m *Manager) syncFleetTargets(ctx context.Context) error {
 // probeNew probes, side by side, each replica on another server the list names that
 // hasn't been probed yet.
 func (m *Manager) probeNew(ctx context.Context, f Fleet) {
+	if m.PathsInspected != nil && !m.PathsInspected() {
+		return
+	}
 	var fresh []string
 	m.fleet.mu.Lock()
 	add := func(a string) {
@@ -354,7 +365,9 @@ func Remote(r FleetRoute, region string, local []string, health func(string) (he
 		if addr == "" {
 			continue
 		}
-		all = append(all, addr)
+		if u.Address != "" || len(r.Candidates) == 0 || up(addr) {
+			all = append(all, addr)
+		}
 		switch {
 		case !up(addr):
 		case same(u):
@@ -403,8 +416,13 @@ func (m *Manager) localDials(ctx context.Context, r FleetRoute, have []string) (
 			return []string{r.LocalAddress}, nil
 		}
 	}
-	if r.AddressOnlyRetired {
+	if r.AddressOnlyRetired || r.LocalLegacyRetired {
 		return nil, nil
+	}
+	if len(r.Candidates) > 0 {
+		// A direct-capable legacy route may keep only its already-serving
+		// local addresses. A fresh Docker IP is never a handoff candidate.
+		return slices.DeleteFunc(slices.Clone(have), func(dial string) bool { return dial == r.LocalAddress }), nil
 	}
 	s := Service{Project: docker.Project(r.Environment), Name: r.Service}
 	running, err := m.runsHere(ctx, s)
@@ -468,6 +486,12 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.PathsInspected != nil && !m.PathsInspected() {
+		return nil
+	}
+	if !m.RemotesClosed() {
+		m.probeNew(ctx, m.loadFleet())
+	}
 	var changed []Route
 	applied := map[string]bool{}
 	for k := range routes {
@@ -501,6 +525,9 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		}
 		local := have
 		if ok {
+			if err := m.retireSelectedLegacy(&fr, append(slices.Clone(have), haveRemote...)); err != nil {
+				return err
+			}
 			if local, err = m.localDials(ctx, fr, have); err != nil {
 				return err
 			}
@@ -521,6 +548,24 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		m.fleet.mu.Unlock()
 		remote := m.remote(fr, region, local)
 		local = m.keptLocal(local, remote)
+		candidates := m.fleetCandidates(fr)
+		if r.Balance.HealthURI != "" {
+			// Keep the legacy dials from the one staged handoff in the
+			// group until an explicit route change. Files control admission.
+			for _, dial := range r.FleetCandidates {
+				if !slices.Contains(fr.Candidates, dial) {
+					candidates = append(candidates, dial)
+				}
+			}
+		} else if len(candidates) > 0 && !fr.AddressOnlyRetired {
+			candidates = slices.Concat(candidates, have, haveRemote)
+		}
+		if len(candidates) > 0 {
+			slices.Sort(candidates)
+			candidates = slices.Compact(candidates)
+			allowed := func(dial string) bool { return !slices.Contains(candidates, dial) }
+			local, remote = slices.DeleteFunc(local, allowed), slices.DeleteFunc(remote, allowed)
+		}
 		m.fleet.mu.Lock()
 		if m.fleet.dialing == nil {
 			m.fleet.dialing = map[string][]string{}
@@ -532,28 +577,7 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		m.fleet.own[r.ID], m.fleet.listed[r.ID] = slices.Clone(local), slices.Clone(remote)
 		noPassive := m.fleet.passiveOff[r.ID]
 		m.fleet.mu.Unlock()
-		candidates := m.fleetCandidates(fr)
-		if len(candidates) > 0 {
-			if !fr.AddressOnlyRetired {
-				for _, u := range r.FleetCandidates {
-					if u != fr.LocalAddress && m.knownLocal(u) {
-						candidates = append(candidates, u)
-					}
-				}
-				for _, u := range fr.Upstreams {
-					if u.Address != "" {
-						candidates = append(candidates, u.Address)
-					}
-				}
-			}
-			for _, u := range append(slices.Clone(local), remote...) {
-				if !slices.Contains(candidates, u) {
-					candidates = append(candidates, u)
-				}
-			}
-			slices.Sort(candidates)
-			candidates = slices.Compact(candidates)
-		}
+
 		if slices.Equal(local, have) && slices.Equal(remote, haveRemote) && slices.Equal(candidates, r.FleetCandidates) &&
 			(r.Balance.HealthURI != "" || r.Balance.NoPassive == noPassive) {
 			continue
@@ -643,7 +667,7 @@ func (m *Manager) RunFleet(ctx context.Context) {
 			stopEvents()
 			stopEvents = nil
 		}
-		if len(f.Routes)+len(f.Targets) == 0 {
+		if len(f.Routes)+len(f.Targets) == 0 && !m.FleetKernel.Retained() {
 			_ = m.syncFleetTargets(ctx)
 			tick.Stop()
 			fails.Stop()
@@ -663,7 +687,7 @@ func (m *Manager) RunFleet(ctx context.Context) {
 			}
 		}
 		changed := len(f.Routes) > 0 && m.ejectFailing(ctx)
-		if probe && len(f.Routes) > 0 {
+		if probe && len(f.Routes) > 0 && (m.PathsInspected == nil || m.PathsInspected()) {
 			changed = m.probeFleet(ctx) || changed || m.FleetKernel != nil
 		}
 		if slices.ContainsFunc(f.Routes, func(r FleetRoute) bool { return len(r.Candidates) == 0 }) {
@@ -1102,10 +1126,21 @@ func (m *Manager) FleetTargets(ctx context.Context) ([]fleetaddr.Status, error) 
 	return m.FleetKernel.Status(ctx, m.loadFleet().Targets)
 }
 
+// RefreshFleetFence restores any fleet rules removed by a host firewall reload.
+func (m *Manager) RefreshFleetFence(ctx context.Context) error { return m.syncFleetTargets(ctx) }
+
 // fleetRouteFor is a route's Balance and its replicas on other servers, as put
 // gives a fleet route as it applies.
-func (m *Manager) fleetRouteFor(id, service string, port uint32, local []string, sticky bool) (*Balance, []string, []string, []string) {
+func (m *Manager) fleetRouteFor(id, service string, port uint32, local []string, sticky, directOnly bool) (*Balance, []string, []string, []string) {
 	fr, region, ok := m.fleetRoute(id)
+	if directOnly {
+		local = nil
+		fr.AddressOnlyRetired = true
+		fr.Upstreams = slices.Clone(fr.Upstreams)
+		for i := range fr.Upstreams {
+			fr.Upstreams[i].Address = ""
+		}
+	}
 	if !ok || fr.Service != "" && (fr.Service != service || fr.Port != port) {
 		return &Balance{Sticky: sticky}, local, nil, nil
 	}
@@ -1117,7 +1152,8 @@ func (m *Manager) fleetRouteFor(id, service string, port uint32, local []string,
 	remote := m.remote(fr, region, local)
 	candidates := m.fleetCandidates(fr)
 	if len(candidates) > 0 {
-		candidates = slices.Concat(candidates, local, remote)
+		local = slices.DeleteFunc(slices.Clone(local), func(dial string) bool { return !slices.Contains(candidates, dial) })
+		remote = slices.DeleteFunc(remote, func(dial string) bool { return !slices.Contains(candidates, dial) })
 	}
 	return &Balance{Sticky: sticky}, local, remote, candidates
 }
@@ -1128,14 +1164,58 @@ func (m *Manager) localFleetReserved(dial string) bool {
 }
 
 func (m *Manager) fleetCandidates(route FleetRoute) []string {
-	candidates := slices.Clone(route.Candidates)
-	if route.LocalAddress != "" && !m.localFleetReserved(route.LocalAddress) {
-		candidates = slices.DeleteFunc(candidates, func(dial string) bool { return dial == route.LocalAddress })
-	}
-	if len(candidates) == 0 {
+	return slices.Clone(route.Candidates)
+}
+
+// retireSelectedLegacy records direct selections before a later failed probe
+// can select a Docker address again. The proxy's serving files are the witness.
+func (m *Manager) retireSelectedLegacy(route *FleetRoute, serving []string) error {
+	if route.AddressOnlyRetired || len(route.Candidates) == 0 {
 		return nil
 	}
-	return candidates
+	type pair struct{ Direct, Server string }
+	var pairs []pair
+	if route.LocalAddress != "" {
+		pairs = append(pairs, pair{Direct: route.LocalAddress})
+	}
+	for _, u := range route.Upstreams {
+		if u.Address != "" && u.FleetAddress != "" {
+			pairs = append(pairs, pair{Direct: u.FleetAddress, Server: u.Server})
+		}
+	}
+	for _, p := range pairs {
+		raw, err := json.Marshal([]string{route.ID(), route.Service, p.Server, p.Direct})
+		if err != nil {
+			return err
+		}
+		digest := sha256.Sum256(raw)
+		marker := filepath.Join(m.Dir, fmt.Sprintf("fleet-retired-%x", digest))
+		_, err = os.Stat(marker)
+		retired := err == nil
+		if !retired && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if !retired && slices.Contains(serving, p.Direct) {
+			if err := writeDurably(marker, nil); err != nil {
+				return err
+			}
+			retired = true
+		}
+		if !retired {
+			continue
+		}
+		if p.Server == "" {
+			route.LocalLegacyRetired = true
+		} else {
+			route.Upstreams = slices.Clone(route.Upstreams)
+			for i := range route.Upstreams {
+				if route.Upstreams[i].Server == p.Server {
+					route.Upstreams[i].Address = ""
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func fleetOwner(service string, port uint32) string {

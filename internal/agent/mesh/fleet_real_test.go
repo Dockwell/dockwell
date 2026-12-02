@@ -3,6 +3,7 @@
 package mesh
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,8 +16,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/net/websocket"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
@@ -54,6 +58,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/websocket"
 )
 
 func main() {
@@ -242,8 +248,9 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		}
 	}
 	// What runs in Caddy's cgroup, as Caddy does.
+	proxyGroup := cgroup
 	asCaddy := func(args ...string) *exec.Cmd {
-		script := "echo $$ > " + filepath.Join(cgroupRoot, cgroup, "cgroup.procs") + "; exec \"$@\""
+		script := "echo $$ > " + filepath.Join(cgroupRoot, proxyGroup, "cgroup.procs") + "; exec \"$@\""
 		return exec.CommandContext(t.Context(), "nsenter", append([]string{"-t", a.pid, "-n", "--", "sh", "-c", script, "sh"}, args...)...)
 	}
 	fromCaddy := func(url string) error {
@@ -429,6 +436,35 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			}
 			if elapsed >= 3500*time.Millisecond && in(a.pid, "ss", "-Htn", "state", "established", "dst", one) == "" {
 				t.Log("the withdrawn app's idle connection expired while the other app served POSTs")
+				t.Run("upstream keep alive under WAN delay", func(t *testing.T) {
+					netem := func(delay time.Duration) {
+						for _, n := range []dockerNode{a, b} {
+							in(n.pid, "tc", "qdisc", "replace", "dev", fleet.Interface, "root", "netem", "delay", delay.String())
+						}
+					}
+					defer func() {
+						for _, n := range []dockerNode{a, b} {
+							in(n.pid, "tc", "qdisc", "del", "dev", fleet.Interface, "root")
+						}
+					}()
+					stats := func() uint64 {
+						out, err := asCaddy("curl", "--max-time", "2", "--fail", "--silent", "http://"+one+"/connections").Output()
+						if err != nil {
+							t.Fatal(err)
+						}
+						count, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return count
+					}
+					for _, rtt := range []time.Duration{5 * time.Millisecond, 30 * time.Millisecond} {
+						netem(rtt / 2)
+						fleetMeasureCaddy(t, rtt, one, asCaddy, stats, func() {
+							in(a.pid, "nft", "insert", "rule", "inet", "dockwell", "input", "tcp", "dport", "18082", "accept")
+						})
+					}
+				})
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -445,7 +481,8 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			Address: vip, Environment: env[0], Service: "replica-1", Ports: []uint32{8080, 8081},
 			DockerAddress: replica1, Container: d("--host=unix://"+b.socket, "inspect", "-f", "{{.Id}}", "replica-1"),
 		}
-		fixture, err := json.Marshal(fleetKernelCase{Dir: t.TempDir(), Docker: b.socket, Target: target})
+		kernelDir := t.TempDir()
+		fixture, err := json.Marshal(fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -458,7 +495,26 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				t.Fatalf("the agent did not stamp the fleet address: %v\n%s", err, out)
 			}
 		}
+		rangeAt := fleet.FleetRange(block)
+		isis := "198.51.100.64/26"
+		in(b.pid, "ip", "route", "add", "unreachable", isis, "proto", "187")
+		conflict := fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target}
+		for _, args := range [][]string{
+			{"route", "add", "blackhole", rangeAt.String()},
+			{"route", "add", "unreachable", rangeAt.String(), "table", "52"},
+			{"rule", "add", "pref", "6000", "to", rangeAt.String(), "lookup", "52"},
+		} {
+			in(b.pid, append([]string{"ip"}, args...)...)
+			if _, err := sampleFleetKernel(t, exe, b.pid, conflict); err == nil || !strings.Contains(err.Error(), "conflicts with") {
+				t.Fatalf("the fleet range was claimed despite %v: %v", args, err)
+			}
+			args[1] = "del"
+			in(b.pid, append([]string{"ip"}, args...)...)
+		}
 		stamp()
+		if routes := in(b.pid, "ip", "route", "show", "proto", "187"); !strings.Contains(routes, isis) {
+			t.Fatalf("fleet reservation removed an unrelated IS-IS route: %q", routes)
+		}
 		a.d.Ingress = nil
 		for _, port := range target.Ports {
 			a.d.Ingress = append(a.d.Ingress, &agentv1.MeshIngress{
@@ -506,7 +562,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 					Environment: env[0], Service: "same-a", Ports: []uint32{8080}, DockerAddress: sameA,
 				},
 			}
-			dest := fleetKernelCase{Dir: t.TempDir(), Docker: b.socket, Target: target}
+			dest := fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target}
 			sourcePID := fleetFixtureAgent(t, exe, a.pid, &source)
 			destPID := fleetFixtureAgent(t, exe, b.pid, &dest)
 			a.d.Ingress = append(a.d.Ingress, &agentv1.MeshIngress{From: aAddress, To: vip, Port: 8082, DockerAddress: replica1})
@@ -529,10 +585,21 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			backup.Env = append(os.Environ(), "DOCKWELL_FLEET_SPIKE_ADDR="+source.Target.Address, "DOCKWELL_FLEET_SPIKE_NAME=replica-1")
 			ownFleetSpikeProcess(t, backup)
 			path := filepath.Join(dir, "caddy.json")
-			config := strings.ReplaceAll(string(fleetSpikeCaddyJSON(dir, addr, alternate)), `"idle_timeout":"3s"`, `"enabled":false`)
-			if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+			config := fleetSpikeCaddyJSON(dir, addr, alternate)
+			if err := os.WriteFile(path, config, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			layer := func(name string) {
+				t.Helper()
+				proxyGroup = filepath.Join(cgroup, name)
+				dir := filepath.Join(cgroupRoot, proxyGroup)
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(dir) })
+			}
+			layer("first-container")
+			defer func() { proxyGroup = cgroup }()
 			proxy := asCaddy(caddyBin, "run", "--config", path)
 			proxy.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
 			ownFleetSpikeProcess(t, proxy)
@@ -560,8 +627,90 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				}
 			})
 
+			if err := proxy.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			_ = proxy.Wait()
+			layer("replacement-container")
+			proxy = asCaddy(caddyBin, "run", "--config", path)
+			proxy.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+			ownFleetSpikeProcess(t, proxy)
+			url := "http://203.0.113.10:18080"
+			for until := time.Now().Add(10 * time.Second); ; {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/", http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := (&http.Client{Timeout: time.Second}).Do(req)
+				if err == nil {
+					body, _ := io.ReadAll(res.Body)
+					res.Body.Close()
+					if res.StatusCode == http.StatusOK && string(body) == "replica-1" {
+						break
+					}
+				}
+				if time.Now().After(until) {
+					t.Fatal("the restarted Caddy did not resume remote traffic from its files and ancestor cgroup")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+
+			t.Run("health withdrawal keeps the admitted WebSocket", func(t *testing.T) {
+				ws, err := websocket.NewConfig("ws://203.0.113.10:18080/ws", url)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stream, err := ws.DialContext(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stream.Close()
+				echo := func() {
+					t.Helper()
+					if err := stream.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+						t.Fatal(err)
+					}
+					if err := websocket.Message.Send(stream, "echo"); err != nil {
+						t.Fatal(err)
+					}
+					var got string
+					if err := websocket.Message.Receive(stream, &got); err != nil || got != "echo" {
+						t.Fatalf("the admitted stream stopped: %q %v", got, err)
+					}
+				}
+				echo()
+				paths := slices.Clone(a.d.Ingress)
+				if err := os.Remove(marker); err != nil {
+					t.Fatal(err)
+				}
+				a.d.Ingress = slices.DeleteFunc(a.d.Ingress, func(p *agentv1.MeshIngress) bool { return p.GetTo() == vip && p.GetPort() == 8082 })
+				b.d.Ingress = a.d.Ingress
+				for _, n := range []dockerNode{a, b} {
+					if err := apply(n, "", ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := fromCaddy("http://" + addr + "/"); err == nil {
+					t.Fatal("a new connection used the withdrawn mesh path")
+				}
+				for end := time.Now().Add(fleetingress.LingerFor + time.Second); time.Now().Before(end); {
+					echo()
+					time.Sleep(200 * time.Millisecond)
+				}
+				a.d.Ingress, b.d.Ingress = paths, paths
+				for _, n := range []dockerNode{a, b} {
+					if err := apply(n, "", ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(marker, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			})
+			time.Sleep(time.Second)
+
 			// The keeper receives live readings from the destination namespace.
-			// The stopped ingress retains both files throughout the drain.
+			// Withdraw the serving file before stopping the ingress agent.
 			if err := os.Remove(notify); err != nil {
 				t.Fatal(err)
 			}
@@ -618,17 +767,26 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if err := keeper.Refresh(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			drained := make(chan func(), 1)
+			type drainResult struct {
+				release func(bool)
+				err     error
+			}
+			drained := make(chan drainResult, 1)
 			fleetAgentDisruptions(t, "http://203.0.113.10:18080", notify, func() {
 				if err := os.WriteFile(filepath.Join(dir, "serving", "route", alternate), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(700 * time.Millisecond)
+				time.Sleep(time.Second)
+				if err := os.Remove(marker); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Second)
 				process := strconv.Itoa(sourcePID)
 				d("exec", a.id, "kill", "-STOP", process)
 				agents.offline = true
 				go func() {
-					drained <- keeper.Drain(t.Context(), resource.Ref{Kind: "service", Scope: env[0], Name: "replica-1"}, "to", false)
+					release, err := keeper.Drain(t.Context(), resource.Ref{Kind: "service", Scope: env[0], Name: "replica-1"}, "to", false, false)
+					drained <- drainResult{release, err}
 				}()
 				select {
 				case first := <-samples:
@@ -643,8 +801,11 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				}
 			})
 			select {
-			case release := <-drained:
-				defer release()
+			case got := <-drained:
+				if got.err != nil {
+					t.Fatal(got.err)
+				}
+				defer got.release(true)
 			case <-time.After(12 * time.Second):
 				t.Fatal("the keeper did not release the fenced replica after its streams finished")
 			}
@@ -656,8 +817,13 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				t.Fatalf("the keeper stopped the drain without two empty live results: %v", lastTwo)
 			}
 			// A later test still needs the original port, so remove this test fence.
-			dest.Target.Draining = false
-			dest.Wait = false
+			dest.Target.Draining = true
+			dest.Target.Ports = []uint32{8082}
+			dest.Wait, dest.CheckFence = false, true
+			if _, err := sampleFleetKernel(t, exe, b.pid, dest); err != nil {
+				t.Fatal(err)
+			}
+			dest.Target.Draining, dest.CheckFence = false, false
 			if _, err := sampleFleetKernel(t, exe, b.pid, dest); err != nil {
 				t.Fatal(err)
 			}
@@ -681,5 +847,145 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		}
 		stamp()
 		want()
+		t.Run("bridge handoff and pending journal cleanup", func(t *testing.T) {
+			oldID := d("--host=unix://"+b.socket, "network", "inspect", "-f", "{{.Id}}", nb)
+			moved := d("--host=unix://"+b.socket, "network", "create", "--subnet", "172.29.124.0/24", "fleet-moved")
+			movedBridge := "br-" + moved[:12]
+			d("--host=unix://"+b.socket, "network", "connect", "--ip", "172.29.124.10", moved, "replica-1")
+			next := fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target}
+			next.Target.DockerAddress = "172.29.124.10"
+			if _, err := sampleFleetKernel(t, exe, b.pid, next); err != nil {
+				t.Fatal(err)
+			}
+			if got := in(b.pid, "ip", "neigh", "show", "to", vip, "dev", "br-"+oldID[:12]); got != "" {
+				t.Fatalf("the old bridge still has the permanent neighbor: %s", got)
+			}
+			if got := in(b.pid, "ip", "route", "get", vip); !strings.Contains(got, "dev "+movedBridge) {
+				t.Fatalf("the fleet address did not follow its new bridge: %s", got)
+			}
+
+			// Recover the persisted, partially applied state of an install
+			// that exited after writing its address and neighbor.
+			checkpoint := filepath.Join(kernelDir, "fleet-stamps.json")
+			raw, err := os.ReadFile(checkpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var journal map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &journal); err != nil {
+				t.Fatal(err)
+			}
+			journal["Applied"], journal["Pending"] = json.RawMessage(`{}`), journal["Applied"]
+			raw, err = json.Marshal(journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(checkpoint, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			in(b.pid, "ip", "route", "del", vip+"/32", "dev", movedBridge, "table", "24629")
+			next.Clear = true
+			if _, err := sampleFleetKernel(t, exe, b.pid, next); err != nil {
+				t.Fatal(err)
+			}
+			if got := in(b.pid, "ip", "neigh", "show", "to", vip, "dev", movedBridge); got != "" {
+				t.Fatalf("recovery left a pending neighbor: %s", got)
+			}
+			if routes := in(b.pid, "ip", "route", "show", "proto", "187"); !strings.Contains(routes, isis) {
+				t.Fatalf("fleet cleanup removed an unrelated IS-IS route: %q", routes)
+			}
+		})
 	})
+}
+
+func fleetMeasureCaddy(t *testing.T, rtt time.Duration, upstream string, proxyCommand func(...string) *exec.Cmd, stats func() uint64, openPort func()) {
+	t.Helper()
+	bin := os.Getenv("DOCKWELL_TEST_CADDY")
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "serving", "route", upstream)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openPort()
+	url := "http://203.0.113.10:18082/"
+	const work = 8
+	measure := func(keepalive string) float64 {
+		t.Helper()
+		config := strings.NewReplacer(":18080", ":18082", "127.0.0.1:1054", "127.0.0.1:1056", `"idle_timeout":"3s"`, keepalive).Replace(string(fleetSpikeCaddyJSON(dir, upstream)))
+		path := filepath.Join(dir, "caddy.json")
+		if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := proxyCommand(bin, "run", "--config", path)
+		cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+		ownFleetSpikeProcess(t, cmd)
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+		client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: work}}
+		defer client.CloseIdleConnections()
+		send := func() error {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, io.NopCloser(strings.NewReader("x")))
+			if err != nil {
+				return err
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			defer res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				return fmt.Errorf("the test Caddy answered %s", res.Status)
+			}
+			_, err = io.Copy(io.Discard, res.Body)
+			return err
+		}
+		for end := time.Now().Add(5 * time.Second); ; {
+			if err := send(); err == nil {
+				break
+			} else if time.Now().After(end) {
+				t.Fatal(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		before := stats()
+		start := time.Now()
+		end := start.Add(3 * time.Second)
+		var all [work][]time.Duration
+		var wg sync.WaitGroup
+		for i := range all {
+			wg.Go(func() {
+				for time.Now().Before(end) {
+					sent := time.Now()
+					if err := send(); err != nil {
+						t.Error(err)
+						return
+					}
+					all[i] = append(all[i], time.Since(sent))
+				}
+			})
+		}
+		wg.Wait()
+		elapsed := time.Since(start)
+		opened := stats() - before - 1 // the direct stats read opens one connection
+		var times []time.Duration
+		for _, samples := range all {
+			times = append(times, samples...)
+		}
+		slices.SortFunc(times, cmp.Compare[time.Duration])
+		if len(times) == 0 {
+			t.Fatal("no requests completed")
+		}
+		connectionsPerSecond := float64(opened) / elapsed.Seconds()
+		t.Logf("mesh RTT %s, %s: %d POSTs, p95 %s, p99 %s, %.1f new upstream connections/s",
+			rtt, keepalive, len(times), times[len(times)*95/100], times[len(times)*99/100], connectionsPerSecond)
+		return connectionsPerSecond
+	}
+	baseline := measure(`"idle_timeout":"2s"`)
+	short := measure(`"idle_timeout":"3s"`)
+	disabled := measure(`"enabled":false`)
+	if disabled <= 5*max(short, baseline) {
+		t.Fatalf("the short timeout lost steady-load connection reuse: baseline %.1f/s, short %.1f/s, disabled %.1f/s", baseline, short, disabled)
+	}
 }

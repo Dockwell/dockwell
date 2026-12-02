@@ -8498,6 +8498,8 @@ type FleetTargetStatus struct {
 	Service      string                 `protobuf:"bytes,7,opt,name=service,proto3" json:"service,omitempty"`
 	// Remote addresses of the sockets still open during a drain.
 	PeerAddresses []string `protobuf:"bytes,8,rep,name=peer_addresses,json=peerAddresses,proto3" json:"peer_addresses,omitempty"`
+	// Identifies the observed receiving firewall transaction.
+	Fence         string `protobuf:"bytes,9,opt,name=fence,proto3" json:"fence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8586,6 +8588,13 @@ func (x *FleetTargetStatus) GetPeerAddresses() []string {
 		return x.PeerAddresses
 	}
 	return nil
+}
+
+func (x *FleetTargetStatus) GetFence() string {
+	if x != nil {
+		return x.Fence
+	}
+	return ""
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.
@@ -27512,7 +27521,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"generation\x12D\n" +
 	"\tupstreams\x18\x02 \x03(\v2&.dockwell.agent.v1.FleetUpstreamStatusR\tupstreams\x12%\n" +
 	"\x0eremotes_closed\x18\x03 \x01(\bR\rremotesClosed\x12>\n" +
-	"\atargets\x18\x04 \x03(\v2$.dockwell.agent.v1.FleetTargetStatusR\atargets\"\x8e\x02\n" +
+	"\atargets\x18\x04 \x03(\v2$.dockwell.agent.v1.FleetTargetStatusR\atargets\"\xa4\x02\n" +
 	"\x11FleetTargetStatus\x12#\n" +
 	"\rfleet_address\x18\x01 \x01(\tR\ffleetAddress\x12\x18\n" +
 	"\astamped\x18\x02 \x01(\bR\astamped\x12\x18\n" +
@@ -27521,7 +27530,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\bdraining\x18\x05 \x01(\bR\bdraining\x12 \n" +
 	"\venvironment\x18\x06 \x01(\tR\venvironment\x12\x18\n" +
 	"\aservice\x18\a \x01(\tR\aservice\x12%\n" +
-	"\x0epeer_addresses\x18\b \x03(\tR\rpeerAddresses\"\x9b\x03\n" +
+	"\x0epeer_addresses\x18\b \x03(\tR\rpeerAddresses\x12\x14\n" +
+	"\x05fence\x18\t \x01(\tR\x05fence\"\x9b\x03\n" +
 	"\x13FleetUpstreamStatus\x12 \n" +
 	"\venvironment\x18\x01 \x01(\tR\venvironment\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +

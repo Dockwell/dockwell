@@ -241,7 +241,7 @@ func TestADrainWaitsForWhatsOnItsWayOnRealCaddy(t *testing.T) {
 	c := startCaddy(t)
 	port := freePort(t)
 	b := slowReplicaAt(t, "127.0.0.2:"+strconv.Itoa(port))
-	cc := slowReplicaAt(t, "127.0.0.3:"+strconv.Itoa(port))
+	slowReplicaAt(t, "127.0.0.3:"+strconv.Itoa(port))
 	ref := resource.Ref{Kind: "route", Scope: "env_a", Name: "www"}
 	m := &ingress.Manager{Dir: shortDir(t), Proxy: c.Caddy, AcceptFleet: func(ap netip.AddrPort) bool { return ap.Addr().IsLoopback() }, PathsReady: func() bool { return true }}
 	// The route as its step put it: balanced, with the one replica it had then.
@@ -354,35 +354,11 @@ func TestADrainWaitsForWhatsOnItsWayOnRealCaddy(t *testing.T) {
 	at.mu.Lock()
 	at.at["srv_c"] = "127.0.0.3"
 	at.mu.Unlock()
-	started := time.Now()
-	release := keeper.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_b", false)
-	drainedAt := time.Now()
+	if _, err := keeper.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_b", false, false); err == nil {
+		t.Fatal("the address-only route drained without a kernel fence")
+	}
 	work.Wait()
-	if n := failed.Load(); n != 0 {
-		var why []string
-		failures.Range(func(k, _ any) bool { why = append(why, k.(string)); return true })
-		t.Fatalf("%d of the 7 on their way failed across the drain: %s", n, strings.Join(why, "; "))
-	}
-	if end := time.Unix(0, lastEnd.Load()); drainedAt.Before(end) {
-		t.Fatalf("the drain returned %s before the last request on its way ended (it took %s)", end.Sub(drainedAt), drainedAt.Sub(started))
-	}
-	if b.open.Load() != 0 {
-		t.Fatalf("the drain returned with %d still open on the replica", b.open.Load())
-	}
-	t.Logf("the drain waited %s for the 7 on their way", drainedAt.Sub(started))
-
-	// The replica stops, as its step goes on; what comes next goes to web-c.
-	_ = b.srv.Close()
-	release()
-	before := cc.served.Load()
-	for range 20 {
-		res, err := client.Get("https://app.example.net/")
-		if err != nil || res.StatusCode != http.StatusOK {
-			t.Fatalf("after the drain a request failed: %v %v", err, res)
-		}
-		_ = res.Body.Close()
-	}
-	if cc.served.Load()-before != 20 {
-		t.Errorf("after the drain web-c served %d of 20", cc.served.Load()-before)
+	if failed.Load() != 0 || lastEnd.Load() == 0 {
+		t.Fatalf("refusing the drain interrupted traffic: %d failures", failed.Load())
 	}
 }

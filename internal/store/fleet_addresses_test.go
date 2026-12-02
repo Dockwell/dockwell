@@ -37,3 +37,34 @@ func TestFleetAddressReservations(t *testing.T) {
 		}
 	})
 }
+
+func TestFleetPreviewDoesNotReserveAndStaleSlotRefuses(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		var slot uint32
+		if err := db.View(t.Context(), func(tx *store.Tx) error {
+			var err error
+			slot, err = tx.PreviewFleetAddress(t.Context(), "env_fleet", "first", nil)
+			if err != nil {
+				return err
+			}
+			lease, err := tx.FleetAddress(t.Context(), "env_fleet", "first")
+			if slot != 1 || lease.Slot != 0 {
+				t.Fatalf("preview returned %d and left a lease of %+v", slot, lease)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.ReserveFleetAddress(t.Context(), "env_fleet", "winner", slot)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.ReserveFleetAddress(t.Context(), "env_fleet", "first", slot)
+		}); err == nil {
+			t.Fatal("a stale draft claimed another service's reviewed slot")
+		}
+	})
+}

@@ -1561,6 +1561,8 @@ message FleetTargetStatus {
   string service = 7;
   // Remote addresses of the sockets still open during a drain.
   repeated string peer_addresses = 8;
+  // Identifies the observed receiving firewall transaction.
+  string fence = 9;
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.
