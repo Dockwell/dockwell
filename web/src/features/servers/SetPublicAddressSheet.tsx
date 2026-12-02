@@ -5,10 +5,34 @@ import { useTransport } from "@connectrpc/connect-query";
 import { type PublicAddress, PublicAddressSource, type Server, ServerService } from "@dockwell/api";
 import { Button, Callout, Sheet, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type FormEvent, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
+import { useMay } from "../auth/may";
+import type { MenuAction } from "../shell/ActionMenu";
+import { publicAddressesOf } from "./network";
 import { ServerSheetName } from "./ServerSheetName";
+
+/**
+ * Set public address, as a step in the server's header menu, with the sheet it opens on the address the
+ * server is known by now. Only for whoever may set it (ADR 0059).
+ */
+export function useSetPublicAddress(server: Server): { action: MenuAction | undefined; sheet: ReactNode } {
+  const { t } = useLingui();
+  const may = useMay()(ServerService.method.setServerPublicAddress);
+  const [open, setOpen] = useState(false);
+  if (!may.allowed) return { action: undefined, sheet: null };
+  return {
+    action: { id: "address", icon: "globe", label: t`Set public address`, onSelect: () => setOpen(true) },
+    sheet: open ? (
+      <SetPublicAddressSheet
+        server={server}
+        current={publicAddressesOf(server.network)[0]}
+        onClose={() => setOpen(false)}
+      />
+    ) : null,
+  };
+}
 
 /**
  * Says what a server's public address is, for one Dockwell can't find out, as a

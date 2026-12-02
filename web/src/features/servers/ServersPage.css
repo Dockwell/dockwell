@@ -532,14 +532,6 @@
   padding: 0;
 }
 
-/* A cordoned or draining server's status, with the way back beside it (ADR 0118). */
-.servers-table-state {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 /*
  * A server's address under its name: its start and its end, whatever its length, as
  * an IPv6 address is longer than the column, whole on hover, and a copy button that
@@ -582,7 +574,14 @@
   min-width: 0;
 }
 
-.servers-table-role.dw-tag {
+/* What the server is to the fleet and whether the scheduler places on it, under its state: tags in words, one style. */
+.servers-table-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.servers-table-tags > .dw-tag {
   height: 18px;
   padding: 0 6px;
   color: var(--ink-muted);

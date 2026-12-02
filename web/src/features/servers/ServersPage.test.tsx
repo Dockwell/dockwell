@@ -1892,3 +1892,79 @@ describe("Servers, a long address and a rename", () => {
     expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
   });
 });
+
+describe("Servers, a row's state and its tags", () => {
+  const plan = create(ChangeSchema, {
+    id: "chg_uncordon",
+    state: ChangeState.PLANNED,
+    plan: { summary: { change: 1 }, resources: [] },
+  });
+
+  it("sets a row's role and scheduling state as tags in one style, with the way back in its menu", async () => {
+    const planUncordonServer = vi.fn(() => ({ change: plan }));
+    renderServers([web1, web2({ cordoned: true })], "/servers?closed=true", {
+      changes: { planUncordonServer, watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const control = await rowOf(/^web-1/);
+    const cordoned = await rowOf(/^web-2/);
+    // Each tag is words a person reads, in sans, under the state.
+    const role = within(control).getByText("Control server");
+    const state = within(cordoned).getByText("Cordoned");
+    for (const tag of [role, state]) {
+      expect(tag).toHaveClass("dw-tag", "dw-tag-words");
+      expect(tag.parentElement).toHaveClass("servers-table-tags");
+    }
+    // No row grows a button the others don't have: Uncordon is in the row's menu.
+    expect(within(cordoned).queryByRole("button", { name: /Uncordon/ })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(within(cordoned).getByRole("button", { name: "Actions for web-2" }));
+    expect(screen.queryByRole("menuitem", { name: "Cordon" })).toBeNull();
+    await user.click(await screen.findByRole("menuitem", { name: "Uncordon" }));
+    await waitFor(() =>
+      expect(planUncordonServer).toHaveBeenCalledWith(
+        expect.objectContaining({ serverIds: ["srv_2"] }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("offers Cordon in a row's menu, and Follow the drain while one drains it", async () => {
+    renderServers([web1, web2({ cordoned: true, drainChangeId: "chg_drain" })], "/servers?closed=true", {
+      changes: { getChange: () => ({ change: plan }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const draining = await rowOf(/^web-2/);
+    expect(within(draining).getByText("Draining")).toHaveClass("dw-tag-words");
+    const user = userEvent.setup();
+    await user.click(within(draining).getByRole("button", { name: "Actions for web-2" }));
+    expect(await screen.findByRole("menuitem", { name: "Follow the drain" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Uncordon" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(within(await rowOf(/^web-1/)).getByRole("button", { name: "Actions for web-1" }));
+    expect(await screen.findByRole("menuitem", { name: "Cordon" })).toBeVisible();
+  });
+
+  it("says a server that waits for its agent is waiting, in its row, its tile and the summary, never stopped", async () => {
+    renderServers([web1, web2({ connection: Connection.PENDING })], "/servers?closed=true");
+    const row = await rowOf(/^web-2/);
+    expect(row.querySelector(".servers-table-status .dw-status")).toHaveTextContent(/^Waiting for its agent$/);
+    const summary = screen.getByRole("region", { name: "Servers at a glance" });
+    expect(summary).toHaveTextContent("1 waiting for an agent");
+    expect(within(summary).getByRole("button", { name: "web-2, Waiting for its agent" })).toBeVisible();
+    expect(summary).not.toHaveTextContent(/stopped/i);
+    expect(row).not.toHaveTextContent(/stopped/i);
+  });
+
+  it("says the same on a phone", async () => {
+    onPhone();
+    renderServers([web1, web2({ connection: Connection.PENDING })]);
+    const list = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(list).getByRole("button", { name: /web-2/ })).toHaveTextContent("web-2Waiting for its agent");
+    expect(screen.getByRole("region", { name: "Servers at a glance" })).toHaveTextContent("1 waiting for an agent");
+  });
+
+  it("offers nothing to pick with one server, as there's no fleet to act on", async () => {
+    renderServers([web1]);
+    const table = await screen.findByRole("table", { name: "Servers, sorted by name" });
+    expect(within(table).queryByRole("checkbox")).toBeNull();
+  });
+});

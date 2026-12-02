@@ -23106,6 +23106,9 @@ msgstr "{usedShare} of {0} used"
 msgid "Edit again"
 msgstr "Edit again"
 
+msgid "Edit labels"
+msgstr "Edit labels"
+
 msgid "No plan yet"
 msgstr "No plan yet"
 
@@ -23979,8 +23982,8 @@ msgstr "Container address range"
 msgid "Container subnet"
 msgstr "Container subnet"
 
-msgid "Could not read mesh status"
-msgstr "Could not read mesh status"
+msgid "Could not read the private network. Paths between your servers keep working."
+msgstr "Could not read the private network. Paths between your servers keep working."
 
 msgid "Endpoint override"
 msgstr "Endpoint override"
@@ -24019,6 +24022,9 @@ msgstr "Private network"
 msgid "Proposed path {planned}"
 msgstr "Proposed path {planned}"
 
+msgid "Reading the private network"
+msgstr "Reading the private network"
+
 msgid "Relay server"
 msgstr "Relay server"
 
@@ -24046,8 +24052,14 @@ msgstr "Server address range"
 msgid "Server to override"
 msgstr "Server to override"
 
+msgid "Servers by private network state"
+msgstr "Servers by private network state"
+
 msgid "Set up mesh"
 msgstr "Set up mesh"
+
+msgid "Show each server"
+msgstr "Show each server"
 
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
@@ -24055,12 +24067,33 @@ msgstr "Starting WireGuard"
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
 
-msgid "Waiting for agent"
-msgstr "Waiting for agent"
+msgid "Waiting for its agent"
+msgstr "Waiting for its agent"
 
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
 msgstr "via {0}"
+
+msgid "{n, plural, one {# checking paths} other {# checking paths}}"
+msgstr "{n, plural, one {# checking paths} other {# checking paths}}"
+
+msgid "{n, plural, one {# needs attention} other {# need attention}}"
+msgstr "{n, plural, one {# needs attention} other {# need attention}}"
+
+msgid "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
+msgstr "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
+
+msgid "{n, plural, one {# running} other {# running}}"
+msgstr "{n, plural, one {# running} other {# running}}"
+
+msgid "{n, plural, one {# starting WireGuard} other {# starting WireGuard}}"
+msgstr "{n, plural, one {# starting WireGuard} other {# starting WireGuard}}"
+
+msgid "{n, plural, one {# waiting for an agent} other {# waiting for an agent}}"
+msgstr "{n, plural, one {# waiting for an agent} other {# waiting for an agent}}"
+
+msgid "{n, plural, one {# with no path} other {# with no path}}"
+msgstr "{n, plural, one {# with no path} other {# with no path}}"
 
 msgid "{received} received · {sent} sent"
 msgstr "{received} received · {sent} sent"
@@ -24118,15 +24151,15 @@ msgstr "Recent"
 msgid "Runs here"
 msgstr "Runs here"
 
+msgid "Scheduling"
+msgstr "Scheduling"
+
 #. placeholder {0}: rows.length
 msgid "Show all {0}"
 msgstr "Show all {0}"
 
 msgid "Up {uptime}"
 msgstr "Up {uptime}"
-
-msgid "Waiting for its agent"
-msgstr "Waiting for its agent"
 
 msgid "{replicas, plural, one {# replica} other {# replicas}}"
 msgstr "{replicas, plural, one {# replica} other {# replicas}}"
@@ -24597,6 +24630,12 @@ msgstr "Drain"
 msgid "Drain {name}"
 msgstr "Drain {name}"
 
+msgid "Follow the drain"
+msgstr "Follow the drain"
+
+msgid "Follow the drain of {name}"
+msgstr "Follow the drain of {name}"
+
 msgid "Hide placements"
 msgstr "Hide placements"
 
@@ -24633,9 +24672,15 @@ msgstr "<0>{id}</0> may have been removed, or the link may be wrong."
 msgid "Browse the files on {name}"
 msgstr "Browse the files on {name}"
 
+msgid "Control server"
+msgstr "Control server"
+
 #. placeholder {0}: current.label
 msgid "Docker: {0}"
 msgstr "Docker: {0}"
+
+msgid "Edit the labels of {name}"
+msgstr "Edit the labels of {name}"
 
 msgid "Firewall"
 msgstr "Firewall"
@@ -24661,12 +24706,12 @@ msgstr "Remove {name} from the fleet"
 msgid "Rename {name}"
 msgstr "Rename {name}"
 
-msgid "Runs the control plane"
-msgstr "Runs the control plane"
-
 #. placeholder {0}: server.name
 msgid "Server {0}"
 msgstr "Server {0}"
+
+msgid "Set the public address of {name}"
+msgstr "Set the public address of {name}"
 
 msgid "Show the processes on {name}"
 msgstr "Show the processes on {name}"
@@ -24749,9 +24794,6 @@ msgstr "Throughput"
 msgid "Close {name}"
 msgstr "Close {name}"
 
-msgid "Control server"
-msgstr "Control server"
-
 msgid "Last heard {seen}."
 msgstr "Last heard {seen}."
 
@@ -24766,9 +24808,6 @@ msgstr "No apps run here."
 
 msgid "Provider"
 msgstr "Provider"
-
-msgid "Edit labels"
-msgstr "Edit labels"
 
 msgid "Edit {name}'s labels"
 msgstr "Edit {name}'s labels"
@@ -25838,6 +25877,9 @@ msgstr "Unknown"
 
 msgid "Last reported {seen}"
 msgstr "Last reported {seen}"
+
+msgid "{count} waiting for an agent"
+msgstr "{count} waiting for an agent"
 
 msgid "1 event in the last 24 hours."
 msgstr "1 event in the last 24 hours."

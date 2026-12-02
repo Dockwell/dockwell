@@ -2,7 +2,7 @@
 
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { Connection, type Server, ServerStrain } from "@dockwell/api";
-import type { FleetServer } from "@dockwell/ui";
+import type { FleetServer, Status } from "@dockwell/ui";
 import { useLingui } from "@lingui/react/macro";
 
 import { useTimeWords } from "../../lib/time";
@@ -36,7 +36,7 @@ export function useServerTiles(servers: readonly Server[], unknown: boolean): Fl
           ? t`Last reported ${seen}`
           : t`Agent not connected`
         : s.connection === Connection.PENDING
-          ? t`Waiting for its agent`
+          ? undefined
           : s.dockerUnreadableSince
             ? t`Can't read Docker`
             : s.strainedSince
@@ -54,6 +54,18 @@ export function useServerTiles(servers: readonly Server[], unknown: boolean): Fl
       mem: stats && total > 0 ? Math.round((Number(stats.memoryUsedBytes) / total) * 100) : null,
       ip: addressOf(s),
       note,
+      // One that joined and waits for its agent isn't one that stopped, whatever its glyph: the top bar,
+      // the legend, its row and its tile all say so in the same words.
+      ...(s.connection === Connection.PENDING ? { state: t`Waiting for its agent` } : {}),
     };
   });
+}
+
+/**
+ * The legend's words for servers, where a status's own word says less: a server drawn stopped is one
+ * that waits for its agent (serverStatus), as the top bar counts them.
+ */
+export function useServerLegendWords(): Partial<Record<Status, (count: number) => string>> {
+  const { t } = useLingui();
+  return { stopped: (count) => t`${count} waiting for an agent` };
 }

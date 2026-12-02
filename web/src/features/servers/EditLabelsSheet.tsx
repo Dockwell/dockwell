@@ -5,15 +5,29 @@ import { useTransport } from "@connectrpc/connect-query";
 import { type Change, ChangeService, ChangeState, type Server } from "@dockwell/api";
 import { Button, Callout, cx, Icon, PHONE_QUERY, Sheet, useMediaQuery } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { useMay } from "../auth/may";
 import { type Opening, PlanView } from "../changes/ChangeSheet";
+import type { MenuAction } from "../shell/ActionMenu";
 import { LabelsField } from "./LabelsField";
 import { labelChanges } from "./labels";
 import { useFleet } from "./useFleet";
 import "./LabelChips.css";
 import { ServerSheetName } from "./ServerSheetName";
+
+/** Edit labels, as a step in the server's header menu, with the sheet it opens. Only for whoever may plan it. */
+export function useEditLabels(server: Server): { action: MenuAction | undefined; sheet: ReactNode } {
+  const { t } = useLingui();
+  const may = useMay()(ChangeService.method.planServerLabels, { install: true });
+  const [open, setOpen] = useState(false);
+  if (!may.allowed) return { action: undefined, sheet: null };
+  return {
+    action: { id: "labels", icon: "layers", label: t`Edit labels`, onSelect: () => setOpen(true) },
+    sheet: open ? <EditLabelsSheet server={server} onClose={() => setOpen(false)} /> : null,
+  };
+}
 
 /**
  * A server's labels, to change: chips that offer what the fleet uses, then the plan,

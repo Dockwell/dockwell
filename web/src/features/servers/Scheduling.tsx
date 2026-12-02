@@ -17,46 +17,65 @@ import "./Scheduling.css";
 
 /**
  * Whether the scheduler places on a server (ADR 0118): Cordon, Drain and Uncordon
- * for its header menu, each a plan. With one server there's nothing to place
- * elsewhere, so there are none (PRD principle 4).
+ * for its header menu, each a plan, and Follow the drain while one runs. With one
+ * server there's nothing to place elsewhere, so there are none (PRD principle 4).
  */
 export function useSchedulingActions(server: Server, fleet: boolean): MenuAction[] {
+  return useSchedulingMenu(fleet)(server);
+}
+
+/**
+ * The same, for any server, as a list's row menu needs them for each of its rows: a row's
+ * state says it's cordoned or draining, and its menu holds the way back (ADR 0118).
+ */
+export function useSchedulingMenu(fleet: boolean): (server: Server) => MenuAction[] {
   const { t } = useLingui();
   const sheet = useChangeSheet();
   const transport = useTransport();
   const client = useMemo(() => createClient(ChangeService, transport), [transport]);
   const may = useMay();
-  const mayCordon = may(ChangeService.method.planCordonServer, { install: true });
-  const mayDrain = may(ChangeService.method.planDrainServer, { install: true });
-  const mayUncordon = may(ChangeService.method.planUncordonServer, { install: true });
-  if (!fleet) return [];
-  const serverIds = [server.id];
-  const out: MenuAction[] = [];
-  if (!server.cordoned && mayCordon.allowed) {
-    out.push({
-      id: "cordon",
-      icon: "pause",
-      label: t`Cordon`,
-      onSelect: () => sheet.open({ kind: "plan", make: () => client.planCordonServer({ serverIds }) }),
-    });
-  }
-  if (!server.drainChangeId && mayDrain.allowed) {
-    out.push({
-      id: "drain",
-      icon: "upload",
-      label: t`Drain`,
-      onSelect: () => sheet.open({ kind: "plan", make: () => client.planDrainServer({ serverIds }) }),
-    });
-  }
-  if (server.cordoned && !server.drainChangeId && mayUncordon.allowed) {
-    out.push({
-      id: "uncordon",
-      icon: "play",
-      label: t`Uncordon`,
-      onSelect: () => sheet.open({ kind: "plan", make: () => client.planUncordonServer({ serverIds }) }),
-    });
-  }
-  return out;
+  const mayCordon = may(ChangeService.method.planCordonServer, { install: true }).allowed;
+  const mayDrain = may(ChangeService.method.planDrainServer, { install: true }).allowed;
+  const mayUncordon = may(ChangeService.method.planUncordonServer, { install: true }).allowed;
+  return (server) => {
+    if (!fleet) return [];
+    const serverIds = [server.id];
+    const out: MenuAction[] = [];
+    const drain = server.drainChangeId;
+    if (drain) {
+      out.push({
+        id: "follow-drain",
+        icon: "activity",
+        label: t`Follow the drain`,
+        onSelect: () => sheet.open({ kind: "change", id: drain }),
+      });
+    }
+    if (!server.cordoned && mayCordon) {
+      out.push({
+        id: "cordon",
+        icon: "pause",
+        label: t`Cordon`,
+        onSelect: () => sheet.open({ kind: "plan", make: () => client.planCordonServer({ serverIds }) }),
+      });
+    }
+    if (!drain && mayDrain) {
+      out.push({
+        id: "drain",
+        icon: "upload",
+        label: t`Drain`,
+        onSelect: () => sheet.open({ kind: "plan", make: () => client.planDrainServer({ serverIds }) }),
+      });
+    }
+    if (server.cordoned && !drain && mayUncordon) {
+      out.push({
+        id: "uncordon",
+        icon: "play",
+        label: t`Uncordon`,
+        onSelect: () => sheet.open({ kind: "plan", make: () => client.planUncordonServer({ serverIds }) }),
+      });
+    }
+    return out;
+  };
 }
 
 /** What a menu step says in the command bar, with the server's name. */
@@ -69,15 +88,18 @@ export function useSchedulingWords(): (id: string, name: string) => string | und
         ? t`Drain ${name}`
         : id === "uncordon"
           ? t`Uncordon ${name}`
-          : undefined;
+          : id === "follow-drain"
+            ? t`Follow the drain of ${name}`
+            : undefined;
 }
 
 /**
- * A server's scheduling state, where it isn't the usual: Draining while a change
- * moves its replicas off it, with the change one step away, and Cordoned once it
- * takes no new replica, with Uncordon beside it for whoever may.
+ * A server's scheduling state, where it isn't the usual: Draining while a change moves
+ * its replicas off it, and Cordoned once it takes no new replica, as a tag in words,
+ * like the server's role beside it. The way back is in the server's menu. A phone's
+ * server page has no menu, so there the state carries it: Follow it, or Uncordon.
  */
-export function SchedulingState({ server, compact }: { server: Server; compact?: boolean }) {
+export function SchedulingState({ server, withAction = false }: { server: Server; withAction?: boolean }) {
   const { t } = useLingui();
   const sheet = useChangeSheet();
   const transport = useTransport();
@@ -86,33 +108,31 @@ export function SchedulingState({ server, compact }: { server: Server; compact?:
   const name = server.name;
   if (server.drainChangeId) {
     const id = server.drainChangeId;
+    const tag = <Tag words>{t`Draining`}</Tag>;
+    if (!withAction) return tag;
     return (
       <span className="scheduling-state">
-        <Tag label={t`Draining`} />
-        {compact ? null : (
-          <Button variant="ghost" size="sm" onClick={() => sheet.open({ kind: "change", id })}>
-            <Trans>Follow it</Trans>
-          </Button>
-        )}
+        {tag}
+        <Button variant="ghost" size="sm" onClick={() => sheet.open({ kind: "change", id })}>
+          <Trans>Follow it</Trans>
+        </Button>
       </span>
     );
   }
   if (!server.cordoned) return null;
+  const tag = <Tag words>{t`Cordoned`}</Tag>;
+  if (!withAction || !may.allowed) return tag;
   return (
     <span className="scheduling-state">
-      <Tag label={t`Cordoned`} />
-      {may.allowed && !compact ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t`Uncordon ${name}`}
-          onClick={() =>
-            sheet.open({ kind: "plan", make: () => client.planUncordonServer({ serverIds: [server.id] }) })
-          }
-        >
-          <Trans>Uncordon</Trans>
-        </Button>
-      ) : null}
+      {tag}
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={t`Uncordon ${name}`}
+        onClick={() => sheet.open({ kind: "plan", make: () => client.planUncordonServer({ serverIds: [server.id] }) })}
+      >
+        <Trans>Uncordon</Trans>
+      </Button>
     </span>
   );
 }

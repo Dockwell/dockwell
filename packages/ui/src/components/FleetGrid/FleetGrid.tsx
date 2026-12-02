@@ -19,6 +19,8 @@ export interface FleetServer {
   ip?: string;
   /** A short note for the readout, such as "memory climbing". */
   note?: string;
+  /** Its state in words more exact than its status's own, such as "Waiting for its agent" for one drawn stopped. */
+  state?: string;
 }
 
 export interface FleetGroup {
@@ -45,6 +47,11 @@ export interface FleetGridProps {
   readout?: boolean;
   /** The readout while nothing is hovered, focused or selected. */
   hint?: string;
+  /**
+   * The legend's words for a status, given how many, where the caller's are more exact than the
+   * status's own, such as "6 waiting for an agent" for servers drawn stopped.
+   */
+  legendWords?: Partial<Record<Status, (count: number) => string>>;
   /**
    * A picture of the fleet, for a phone, where a tile is too small for a finger and
    * a list beside the grid reaches each server: the tiles take no taps or focus, and
@@ -100,6 +107,7 @@ export function FleetGrid({
   legend = true,
   readout = true,
   hint,
+  legendWords,
   picture = false,
   className,
 }: FleetGridProps) {
@@ -118,7 +126,11 @@ export function FleetGrid({
           {ORDER.filter((status) => counts.has(status)).map((status) => (
             <span key={status} className={cx("dw-status", "dw-status-dot", `dw-tone-${STATUS[status].tone}`)}>
               <Glyph shape={STATUS[status].shape} />
-              <span className="dw-status-label">{strings.fleetGrid.count(counts.get(status) ?? 0, status)}</span>
+              <span className="dw-status-label">
+                {(legendWords?.[status] ?? ((n: number) => strings.fleetGrid.count(n, status)))(
+                  counts.get(status) ?? 0,
+                )}
+              </span>
             </span>
           ))}
         </div>
@@ -190,7 +202,7 @@ const Tile = memo(function Tile({ server, selected, inspection, onSelect }: Tile
       <button
         type="button"
         className={cx("dw-tile", `dw-tile-${server.status}`, selected && "is-selected")}
-        aria-label={strings.fleetGrid.tile(server.name, strings.status[server.status], server.cpu)}
+        aria-label={strings.fleetGrid.tile(server.name, server.state ?? strings.status[server.status], server.cpu)}
         aria-current={selected ? "true" : undefined}
         onMouseEnter={() => inspection.set(id)}
         onMouseLeave={() => inspection.set(null)}
@@ -221,8 +233,8 @@ function Readout({ inspection, servers, selectedId, hint }: ReadoutProps) {
     <div className="dw-fleet-readout" aria-live="polite">
       {shown ? (
         <>
-          <StatusBadge status={shown.status} label={shown.name} />
-          <span aria-hidden="true">{strings.status[shown.status]}</span>
+          <StatusBadge status={shown.status} label={shown.name} labelIsState={shown.state !== undefined} />
+          <span aria-hidden={shown.state ? undefined : "true"}>{shown.state ?? strings.status[shown.status]}</span>
           {shown.cpu != null ? (
             <span>
               {strings.fleetGrid.cpu} <b>{shown.cpu}%</b>

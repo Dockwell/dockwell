@@ -139,9 +139,10 @@ describe("fleetView", () => {
 });
 
 describe("serverStatus", () => {
-  it("draws a state it doesn't know as stopped", () => {
-    expect(serverStatus({ connection: Connection.UNSPECIFIED })).toBe("stopped");
-    expect(serverStatus({ connection: 9 as Connection })).toBe("stopped");
+  it("draws a state it doesn't know as unknown, as the top bar counts it, and only one waiting for its agent as stopped", () => {
+    expect(serverStatus({ connection: Connection.UNSPECIFIED })).toBe("unknown");
+    expect(serverStatus({ connection: 9 as Connection })).toBe("unknown");
+    expect(serverStatus({ connection: Connection.PENDING })).toBe("stopped");
   });
 
   it("never draws a server whose agent can't read Docker as healthy", () => {

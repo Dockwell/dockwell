@@ -55,6 +55,25 @@ describe("FleetGrid", () => {
     await expectAccessible(container);
   });
 
+  it("says a state in the caller's words where they are more exact, in the legend, each tile and the readout", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <FleetGrid
+        servers={[
+          { id: "a", name: "a", status: "healthy" },
+          { id: "b", name: "b", status: "stopped", state: "Waiting for its agent" },
+          { id: "c", name: "c", status: "stopped", state: "Waiting for its agent" },
+        ]}
+        legendWords={{ stopped: (n) => `${n} waiting for an agent` }}
+      />,
+    );
+    expect(container.querySelector(".dw-fleet-legend")?.textContent).toBe("3 servers1 healthy2 waiting for an agent");
+    const tile = screen.getByRole("button", { name: "b, Waiting for its agent" });
+    await user.hover(tile);
+    expect(container.querySelector(".dw-fleet-readout")).toHaveTextContent("Waiting for its agent");
+    expect(container.querySelector(".dw-fleet-readout")).not.toHaveTextContent("Stopped");
+  });
+
   it("counts and draws servers nobody can say anything of as unknown, never as healthy", () => {
     const { container } = render(
       <FleetGrid

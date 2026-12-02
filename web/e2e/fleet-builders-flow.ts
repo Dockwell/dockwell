@@ -115,7 +115,10 @@ export const flow: Flow = {
       await settings.getByRole("button", { name: "Review plan" }).click();
       await applyMeshPlan();
 
-      // Membership and consent for the override go through the same review.
+      // Membership and consent for the override go through the same review. Four servers fold to a line
+      // that counts them by state, with each server one step away.
+      await network.getByRole("list", { name: "Servers by private network state" }).waitFor();
+      await network.getByRole("button", { name: "Show each server" }).click();
       const builderName = page.locator("summary").getByText("build-web-2", { exact: true });
       const builder = network.locator(".mesh-server-row").filter({ has: builderName });
       await builder.locator("summary").getByText("Running", { exact: true }).waitFor({ timeout: 30_000 });

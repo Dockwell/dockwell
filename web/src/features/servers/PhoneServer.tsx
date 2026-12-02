@@ -169,7 +169,13 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
         />
       </div>
       <ServerLabels server={server} labelled={t`Labels`} className="phone-status-labels" />
-      <SchedulingState server={server} />
+      {server.cordoned || server.drainChangeId ? (
+        // A row of the card like Labels, with the way back beside it, as a phone has no header menu.
+        <div className="server-labels-row">
+          <span className="server-labels-term">{t`Scheduling`}</span>
+          <SchedulingState server={server} withAction />
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -1,5 +1,52 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
+.mesh-card .dw-panel-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.mesh-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--ink-muted);
+}
+
+.mesh-error > .dw-icon {
+  color: var(--warning);
+}
+
+/* Three servers and more: one line that counts them by state, and the way to each. */
+.mesh-fold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.mesh-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mesh-servers {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Under the folded line, the rows read as its detail, set apart by a rule. */
+.mesh-servers.is-under-fold {
+  border-top: 1px solid var(--line);
+}
+
 .mesh-server-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -8,32 +55,78 @@
   padding-block: var(--space-1);
 }
 
-.mesh-server {
+.mesh-server-row + .mesh-server-row {
+  border-top: 1px solid var(--line);
+}
+
+.mesh-server,
+.mesh-more {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.mesh-server-row + .mesh-server-row,
-.mesh-server-row + .mesh-server,
-.mesh-server + .mesh-server {
-  border-top: 1px solid var(--line);
-}
-
+/*
+ * A row's head: the chevron, the server's name in a column of its own, so every row's state starts in one line,
+ * then its state and its mesh address.
+ */
 .mesh-server > summary {
+  display: grid;
+  grid-template-columns: 14px var(--mesh-name, minmax(0, 14rem)) auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
   min-block-size: var(--control-sm);
-  align-content: center;
+  cursor: pointer;
+  list-style: none;
 }
 
-.mesh-peer-heading > *,
-.mesh-tests li > *,
-.mesh-server > summary > * {
-  margin-inline-end: var(--space-2);
+.mesh-more > summary {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-block-size: var(--control-sm);
+  color: var(--ink-muted);
+  cursor: pointer;
+  list-style: none;
 }
 
-.mesh-server > summary:focus-visible {
+.mesh-server > summary::-webkit-details-marker,
+.mesh-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mesh-chevron {
+  color: var(--ink-faint);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+details[open] > summary > .mesh-chevron {
+  transform: rotate(90deg);
+}
+
+/* As the server list sets a name: mono, 13 px. */
+.mesh-server-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mesh-server-address {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.mesh-server > summary:focus-visible,
+.mesh-more > summary:focus-visible {
   border-radius: var(--radius-xs);
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+.mesh-peer-heading > *,
+.mesh-tests li > * {
+  margin-inline-end: var(--space-2);
 }
 
 .mesh-details,
@@ -43,8 +136,16 @@
   gap: var(--space-2);
 }
 
+/* What a row opens to, under its name, past the chevron. */
 .mesh-details {
   padding-block: var(--space-2);
+  padding-inline-start: calc(14px + var(--space-3));
+  color: var(--ink-muted);
+}
+
+.mesh-more > ul {
+  margin: 0;
+  padding-inline-start: calc(14px + var(--space-6));
 }
 
 .mesh-peers,
@@ -57,8 +158,18 @@
   display: block;
 }
 
+.mesh-peer-heading {
+  color: var(--ink);
+}
+
 .mesh-tests {
   color: var(--ink-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mesh-chevron {
+    transition: none;
+  }
 }
 
 @media (max-width: 639px) {
@@ -66,16 +177,36 @@
     grid-template-columns: 1fr;
   }
 
-  .mesh-server-row > button {
+  .mesh-server-row > .dw-btn {
     justify-self: start;
+    margin-inline-start: calc(14px + var(--space-3));
   }
 
+  /* On a phone, the name over its state and address, both past the chevron. */
   .mesh-server > summary {
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+    gap: 2px var(--space-3);
+    min-block-size: var(--touch-target);
+    padding-block: var(--space-1);
+  }
+
+  .mesh-server > summary > .mesh-server-name {
+    grid-column: 2 / -1;
+  }
+
+  .mesh-server > summary > .dw-status {
+    grid-column: 2;
+  }
+
+  .mesh-server > summary > .mesh-server-address {
+    grid-column: 3;
+  }
+
+  .mesh-more > summary {
     min-block-size: var(--touch-target);
   }
 
-  .mesh-server > summary > strong {
-    display: block;
-    margin-inline-end: 0;
+  .mesh-fold > .dw-btn {
+    min-block-size: var(--touch-target);
   }
 }

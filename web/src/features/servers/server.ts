@@ -24,10 +24,11 @@ export const HIGH_USE = 90;
 
 /**
  * A server's state as the design system draws it: connected is healthy, gone
- * quiet is down, not yet heard from is stopped. Connected with an agent that
- * can't read Docker, or strained, as the control plane says, is degraded. A
- * state this panel doesn't know, from a newer control plane, is stopped too. A
- * full server's strain is its strainedSince; a summary's, strained.
+ * quiet is down, not yet heard from is stopped, which the panel words as waiting
+ * for its agent. Connected with an agent that can't read Docker, or strained, as
+ * the control plane says, is degraded. A state this panel doesn't know, from a
+ * newer control plane, is unknown, as the top bar counts it. A full server's
+ * strain is its strainedSince; a summary's, strained.
  */
 export function serverStatus(server: {
   connection: Connection;
@@ -38,7 +39,7 @@ export function serverStatus(server: {
   const connected = server.connection === Connection.CONNECTED;
   if (connected && server.dockerUnreadableSince !== undefined) return "degraded";
   if (connected && (server.strained ?? server.strainedSince !== undefined)) return "degraded";
-  return STATUS[server.connection] ?? "stopped";
+  return STATUS[server.connection] ?? "unknown";
 }
 
 /**

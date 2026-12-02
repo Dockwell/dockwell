@@ -44,3 +44,34 @@ describe("Renaming a server from its page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "edge-1" })).toBeVisible();
   });
 });
+
+describe("The server page's header menu", () => {
+  it("holds what names and finds the server, then where the scheduler places, then what ends a run", async () => {
+    const user = userEvent.setup();
+    const servers = feed<WatchServersResponse>();
+    servers.push(changed(hz1), changed(aServer({ ...hz2, cordoned: true })), snapshotComplete);
+    renderAt("/servers/srv_2", { servers: { watchServers: servers.stream } });
+    const heading = await screen.findByRole("heading", { level: 1, name: "hz-1-2" });
+    // Its state is a tag in words beside its name, and Uncordon is in the menu, not beside the tag.
+    const header = heading.closest(".server-page") as HTMLElement;
+    expect(within(header).getByText("Cordoned")).toHaveClass("dw-tag-words");
+    expect(within(header).queryByRole("button", { name: /^Uncordon/ })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Actions for hz-1-2" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Rename",
+      "Set public address",
+      "Edit labels",
+      "Drain",
+      "Uncordon",
+      "Reboot",
+      "Remove from fleet",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Set public address" }));
+    expect(await screen.findByRole("dialog", { name: "Set public address" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Actions for hz-1-2" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit labels" }));
+    expect(await screen.findByRole("dialog", { name: "Server labels" })).toBeVisible();
+  });
+});
