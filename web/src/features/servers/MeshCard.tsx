@@ -20,6 +20,8 @@ import { formatBytes, formatDateTime } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 
+import { useMeshWords } from "./meshWords";
+
 import "./MeshCard.css";
 
 export function MeshCard({ showSetup }: { showSetup: boolean }) {
@@ -156,6 +158,7 @@ function MeshServerRow({
 }) {
   const { t } = useLingui();
   const [expanded, setExpanded] = useState(false);
+  const { problem } = useMeshWords();
   const state = () => {
     switch (server.state) {
       case "running":
@@ -188,7 +191,7 @@ function MeshServerRow({
         </summary>
         {expanded ? (
           <div className="mesh-details">
-            {server.problem ? <div>{server.problem}</div> : null}
+            {server.problem ? <div>{problem(server.reason, server.problem)}</div> : null}
             {server.endpoint ? (
               <div>
                 <Trans>Endpoint</Trans> <code>{server.endpoint}</code>
@@ -237,36 +240,7 @@ function MeshServerRow({
 
 function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
   const { t, i18n } = useLingui();
-  const path = (kind: string) => {
-    switch (kind) {
-      case "public_ipv4":
-        return t`Public IPv4`;
-      case "public_ipv6":
-        return t`Public IPv6`;
-      case "tailscale":
-        return t`Tailscale`;
-      case "relay":
-        return t`Dockwell relay`;
-      default:
-        return t`Previously reviewed`;
-    }
-  };
-  const outcome = (status: string) => {
-    switch (status) {
-      case "passed":
-        return t`Answered`;
-      case "no_answer":
-        return t`No answer`;
-      case "no_address":
-        return t`No address`;
-      case "no_route":
-        return t`No route`;
-      case "refused":
-        return t`Refused`;
-      default:
-        return t`Not checked yet`;
-    }
-  };
+  const { path, outcome, problem } = useMeshWords();
   const received = formatBytes(peer.receivedBytes, i18n.locale);
   const sent = formatBytes(peer.sentBytes, i18n.locale);
   const milliseconds = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
@@ -301,7 +275,7 @@ function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
           </Trans>
         </span>
       ) : null}
-      {peer.problem ? <span>{peer.problem}</span> : null}
+      {peer.problem ? <span>{problem(peer.reason, peer.problem)}</span> : null}
       {peer.tests.length ? (
         <ul className="mesh-tests">
           {peer.tests.map((test) => {
@@ -313,6 +287,11 @@ function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
                 </span>
                 <span>{path(test.kind)}</span>
                 {test.endpoint ? <code>{test.endpoint}</code> : null}
+                {test.observedSource ? (
+                  <span>
+                    <Trans>Source</Trans> <code>{test.observedSource}</code>
+                  </span>
+                ) : null}
                 <span>{outcome(test.outcome)}</span>
                 {test.rttMicros ? (
                   <span>

@@ -3150,8 +3150,16 @@ message FleetMesh {
   // Older revisions inferred direct peers from their member endpoints.
   bool reviewed_paths = 7;
   repeated FleetMeshPath paths = 8;
+  repeated FleetMeshCandidate candidates = 9;
   string relay_server = 570;
   bool relay_automatic = 571;
+}
+
+// FleetMeshCandidate allows probes to one advertised endpoint of a fleet server.
+message FleetMeshCandidate {
+  string server_id = 1;
+  string kind = 2;
+  string endpoint = 3;
 }
 
 // FleetMeshPath pins the endpoints selected for a pair in its reviewed plan.

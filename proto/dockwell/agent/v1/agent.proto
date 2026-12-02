@@ -4097,6 +4097,9 @@ message MeshReport {
   bool supports_path_probes = 560;
   repeated string tailscale_addresses = 561;
   repeated MeshPathProbeResult path_results = 562;
+  bool supports_mesh_transit_pairs = 563;
+  // Path results are a bounded update to this stream’s observations.
+  bool path_results_delta = 564;
   // A second public key ready for a reviewed rotation. The private key stays local.
   bytes next_public_key = 570;
   bool supports_mesh_transit = 571;
@@ -4135,6 +4138,8 @@ message MeshPathProbeResult {
   string outcome = 3;
   uint32 rtt_micros = 4;
   int64 checked_unix = 5;
+  // Source IP as seen by the responder, signed in its reply.
+  string observed_source = 6;
 }
 
 // MeshDNSObservation holds the last eligible workload on a reviewed bridge.

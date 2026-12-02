@@ -13531,6 +13531,9 @@ msgstr "Adds {names}."
 msgid "Allow about {duration} for the final transfer"
 msgstr "Allow about {duration} for the final transfer"
 
+msgid "Allow private network tests to {server} at {endpoint} over {path}"
+msgstr "Allow private network tests to {server} at {endpoint} over {path}"
+
 msgid "Allow {pack} to pack, {duration} to transfer at {rate}/s, {unpack} to unpack and {importTime} to verify and install the files. Startup and the health check take additional time."
 msgstr "Allow {pack} to pack, {duration} to transfer at {rate}/s, {unpack} to unpack and {importTime} to verify and install the files. Startup and the health check take additional time."
 
@@ -13676,6 +13679,9 @@ msgstr "Check that the app reads its data."
 msgid "Check that you have another way in, such as your provider's console, before you apply it."
 msgstr "Check that you have another way in, such as your provider's console, before you apply it."
 
+msgid "Check the upstream UDP firewall or review an endpoint override."
+msgstr "Check the upstream UDP firewall or review an endpoint override."
+
 msgid "Checks {domain} every minute"
 msgstr "Checks {domain} every minute"
 
@@ -13748,6 +13754,9 @@ msgstr "Estimated time while the service is stopped"
 msgid "Everything in {name} on {server} goes back to what was there before the restore"
 msgstr "Everything in {name} on {server} goes back to what was there before the restore"
 
+msgid "Existing bridges keep their settings."
+msgstr "Existing bridges keep their settings."
+
 msgid "Existing logs stay on disk."
 msgstr "Existing logs stay on disk."
 
@@ -13762,6 +13771,9 @@ msgstr "Follows {branch}: Dockwell moves the catalog along it, by changes you ca
 
 msgid "For {what}."
 msgstr "For {what}."
+
+msgid "Give each agent its own identity."
+msgstr "Give each agent its own identity."
 
 msgid "Give it one, such as {target}:size=64m, or give {name} a memory limit."
 msgstr "Give it one, such as {target}:size=64m, or give {name} a memory limit."
@@ -14008,9 +14020,18 @@ msgstr "No clear answer for {0}"
 msgid "No login or address limit found on the old proxy"
 msgstr "No login or address limit found on the old proxy"
 
+msgid "No pair has passed both relay tests yet."
+msgstr "No pair has passed both relay tests yet."
+
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "No rule allows the WireGuard tunnel {tunnels} on {0}"
+
+msgid "No tested path connects {firstServer} and {secondServer}"
+msgstr "No tested path connects {firstServer} and {secondServer}"
+
+msgid "No tested path connects {server} to another server"
+msgstr "No tested path connects {server} to another server"
 
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "Nothing installed from this catalog upgrades to them."
@@ -14061,6 +14082,9 @@ msgstr "Restore {which}, from {when}, from Backups after this."
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 
+msgid "Route encrypted traffic through {server} on UDP {port}"
+msgstr "Route encrypted traffic through {server} on UDP {port}"
+
 msgid "Routes"
 msgstr "Routes"
 
@@ -14077,6 +14101,9 @@ msgstr "SSH on {0} stays open from nowhere"
 #. placeholder {0}: server.serverName
 msgid "SSH on {0} stays open only from {from}"
 msgstr "SSH on {0} stays open only from {from}"
+
+msgid "Select {server} for future relay paths"
+msgstr "Select {server} for future relay paths"
 
 msgid "Something may still manage {container}"
 msgstr "Something may still manage {container}"
@@ -14279,6 +14306,9 @@ msgstr "Upgrade each by running the install script on it once."
 msgid "Upgrade it by running the install script on it once."
 msgstr "Upgrade it by running the install script on it once."
 
+msgid "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
+msgstr "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
+
 msgid "Use Unpause to run it."
 msgstr "Use Unpause to run it."
 
@@ -14418,6 +14448,15 @@ msgstr "{database} starts on its new volume and loads the dump, {size}, before i
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} moves to {where}, and its DNS record still points at the server it leaves"
+
+msgid "{firstServer} and {secondServer} share a WireGuard public key"
+msgstr "{firstServer} and {secondServer} share a WireGuard public key"
+
+msgid "{firstServer} and {secondServer} will relay through {relayServer}"
+msgstr "{firstServer} and {secondServer} will relay through {relayServer}"
+
+msgid "{firstServer} and {secondServer} will use {kind}"
+msgstr "{firstServer} and {secondServer} will use {kind}"
 
 msgid "{heldBy} can move what {path} leads to on {server}"
 msgstr "{heldBy} can move what {path} leads to on {server}"
@@ -23894,9 +23933,6 @@ msgstr "When a server is lost"
 msgid "Addresses held after removal"
 msgstr "Addresses held after removal"
 
-msgid "Answered"
-msgstr "Answered"
-
 #. placeholder {0}: removal.server
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
@@ -23925,9 +23961,6 @@ msgstr "Container subnet"
 msgid "Could not read mesh status"
 msgstr "Could not read mesh status"
 
-msgid "Dockwell relay"
-msgstr "Dockwell relay"
-
 msgid "Endpoint override"
 msgstr "Endpoint override"
 
@@ -23950,9 +23983,6 @@ msgstr "Link two subnets"
 msgid "No path to {0}"
 msgstr "No path to {0}"
 
-msgid "No route"
-msgstr "No route"
-
 msgid "Not in the network yet"
 msgstr "Not in the network yet"
 
@@ -23962,20 +23992,11 @@ msgstr "Observed endpoint"
 msgid "Offline agents: {away}."
 msgstr "Offline agents: {away}."
 
-msgid "Previously reviewed"
-msgstr "Previously reviewed"
-
 msgid "Private network"
 msgstr "Private network"
 
 msgid "Proposed path {planned}"
 msgstr "Proposed path {planned}"
-
-msgid "Public IPv4"
-msgstr "Public IPv4"
-
-msgid "Public IPv6"
-msgstr "Public IPv6"
 
 msgid "Relay server"
 msgstr "Relay server"
@@ -24009,9 +24030,6 @@ msgstr "Set up mesh"
 
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
-
-msgid "Tailscale"
-msgstr "Tailscale"
 
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
@@ -24753,6 +24771,12 @@ msgstr "Private addresses"
 
 msgid "Processor"
 msgstr "Processor"
+
+msgid "Public IPv4"
+msgstr "Public IPv4"
+
+msgid "Public IPv6"
+msgstr "Public IPv6"
 
 msgid "Reachable"
 msgstr "Reachable"
@@ -25569,6 +25593,87 @@ msgstr "Dead"
 
 msgid "Not started"
 msgstr "Not started"
+
+msgid "A mesh route is missing. Check for an overlapping route and reconnect the agent."
+msgstr "A mesh route is missing. Check for an overlapping route and reconnect the agent."
+
+msgid "Answered"
+msgstr "Answered"
+
+msgid "Both servers have the same WireGuard public key. Give each agent its own identity."
+msgstr "Both servers have the same WireGuard public key. Give each agent its own identity."
+
+msgid "Dockwell relay"
+msgstr "Dockwell relay"
+
+msgid "Endpoint review required"
+msgstr "Endpoint review required"
+
+msgid "No route"
+msgstr "No route"
+
+msgid "No tested path works. Check the upstream UDP firewall or review an endpoint override."
+msgstr "No tested path works. Check the upstream UDP firewall or review an endpoint override."
+
+msgid "Previously reviewed"
+msgstr "Previously reviewed"
+
+msgid "Review the advertised endpoints to let the agents test them."
+msgstr "Review the advertised endpoints to let the agents test them."
+
+msgid "Tailscale"
+msgstr "Tailscale"
+
+msgid "The WireGuard public key changed. Review the mesh plan again."
+msgstr "The WireGuard public key changed. Review the mesh plan again."
+
+msgid "The agent has no current private network report."
+msgstr "The agent has no current private network report."
+
+msgid "The initiating peer has not reached this server. Check its outbound route and this server’s UDP endpoint."
+msgstr "The initiating peer has not reached this server. Check its outbound route and this server’s UDP endpoint."
+
+msgid "The peer’s WireGuard key is missing. Review the mesh plan again."
+msgstr "The peer’s WireGuard key is missing. Review the mesh plan again."
+
+msgid "The peer’s agent has no current report."
+msgstr "The peer’s agent has no current report."
+
+msgid "The relay cannot enforce the reviewed pairs. Update the agent on {server}."
+msgstr "The relay cannot enforce the reviewed pairs. Update the agent on {server}."
+
+msgid "The relayed peer has not completed a WireGuard handshake. Check whether UDP {port} reaches {server} and both agents are connected."
+msgstr "The relayed peer has not completed a WireGuard handshake. Check whether UDP {port} reaches {server} and both agents are connected."
+
+msgid "The reviewed path is unavailable. Check the upstream UDP firewall or review another endpoint."
+msgstr "The reviewed path is unavailable. Check the upstream UDP firewall or review another endpoint."
+
+msgid "Update the agent to test private network paths."
+msgstr "Update the agent to test private network paths."
+
+msgid "Update the peer’s agent to test paths."
+msgstr "Update the peer’s agent to test paths."
+
+msgid "Waiting for the agent on {server} to report private network paths."
+msgstr "Waiting for the agent on {server} to report private network paths."
+
+msgid "WireGuard has a handshake and its inner probe failed. Check the mesh routes and firewall."
+msgstr "WireGuard has a handshake and its inner probe failed. Check the mesh routes and firewall."
+
+msgid "WireGuard has no handshake yet. Check the peer’s UDP endpoint and upstream firewall."
+msgstr "WireGuard has no handshake yet. Check the peer’s UDP endpoint and upstream firewall."
+
+msgid "WireGuard sees a different endpoint. Check the peer’s detected address and override."
+msgstr "WireGuard sees a different endpoint. Check the peer’s detected address and override."
+
+msgid "{fromServer} to {toServer} over {kind} ({result})"
+msgstr "{fromServer} to {toServer} over {kind} ({result})"
+
+msgid "{fromServer} to {toServer} over {kind} ({result}, source {source})"
+msgstr "{fromServer} to {toServer} over {kind} ({result}, source {source})"
+
+msgid "{state} in {ms} ms"
+msgstr "{state} in {ms} ms"
 
 msgid "A certificate came for {domain} on port 80 or 443, as of {when}"
 msgstr "A certificate came for {domain} on port 80 or 443, as of {when}"

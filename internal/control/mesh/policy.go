@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -154,7 +155,7 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 			out.GetOverlay(), out.GetContainerPool(), addresses.Interface, meshPathMTU(out))})
 	}
 	if meshPathMTU(out) == addresses.TailscaleMTU {
-		notes = append(notes, revision.Note{Reason: "mesh_tailnet_mtu", Message: fmt.Sprintf(
+		notes = append(notes, revision.Note{Reason: "mesh_tailnet_mtu", Names: []string{strconv.Itoa(addresses.TailscaleMTU)}, Message: fmt.Sprintf(
 			"Use MTU %d on updated members’ private network interfaces and new automatic bridges so Tailscale can carry WireGuard packets. Existing bridges keep their settings", addresses.TailscaleMTU)})
 	}
 	for _, member := range out.GetMembers() {
@@ -171,23 +172,34 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 			names := s.server(aID).GetName() + " and " + s.server(bID).GetName()
 			path := paths[pairOf(aID, bID)]
 			tests := s.pairTests(aID, bID, out.GetRelayServer())
+			details := &v1.MeshPathEvidence{FirstServer: s.server(aID).GetName(), SecondServer: s.server(bID).GetName()}
+			for _, test := range tests {
+				details.Tests = append(details.Tests, &v1.MeshPathEvidenceTest{
+					FromServer: test.GetFromServer(), ToServer: test.GetToServer(), Kind: test.GetKind(),
+					Endpoint: test.GetEndpoint(), Outcome: test.GetOutcome(), RttMicros: test.GetRttMicros(),
+					CheckedAt: test.GetCheckedAt(), ObservedSource: test.GetObservedSource(),
+				})
+			}
 			if path == nil {
 				if bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) {
 					notes = append(notes, revision.Note{
-						Reason:  "mesh_pair_unreachable",
+						Reason: "mesh_pair_duplicate_key", MeshPath: details,
 						Message: names + " have the same WireGuard public key. Give each agent its own WireGuard identity",
 					})
 					continue
 				}
-				notes = append(notes, revision.Note{Reason: "mesh_pair_unreachable", Message: fmt.Sprintf(
+				notes = append(notes, revision.Note{Reason: "mesh_pair_unreachable", MeshPath: details, Message: fmt.Sprintf(
 					"No tested path connects %s. %s. Check the upstream UDP firewall or review an endpoint override", names, testEvidence(tests, ""))})
 				continue
 			}
+			details.Kind = path.GetKind()
 			name := pathName(path.GetKind())
 			if path.GetKind() == addresses.PathRelay {
-				name += " via " + s.server(out.GetRelayServer()).GetName()
+				details.RelayServer = s.server(out.GetRelayServer()).GetName()
+				name += " via " + details.RelayServer
 			}
-			endpoints := human.List(slices.DeleteFunc([]string{path.GetFirstEndpoint(), path.GetSecondEndpoint()}, func(ep string) bool { return ep == "" }))
+			details.Endpoints = slices.DeleteFunc([]string{path.GetFirstEndpoint(), path.GetSecondEndpoint()}, func(ep string) bool { return ep == "" })
+			endpoints := human.List(details.Endpoints)
 			if endpoints != "" {
 				name += " (" + endpoints + ")"
 			}
@@ -198,7 +210,7 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 			if evidence == "" {
 				evidence = "The current approved path stays in use"
 			}
-			notes = append(notes, revision.Note{Reason: "mesh_pair_path", Message: fmt.Sprintf("%s will use %s. %s", names, name, evidence)})
+			notes = append(notes, revision.Note{Reason: "mesh_pair_path", MeshPath: details, Message: fmt.Sprintf("%s will use %s. %s", names, name, evidence)})
 		}
 	}
 	return notes

@@ -180,3 +180,36 @@ func meshPlacement(ref resource.Ref) bool {
 	_, err := id.Parse(id.Environment, ref.Scope)
 	return err == nil
 }
+
+// SetMeshPathCheck binds live probe validation to the revision commit boundary.
+func (e *Engine) SetMeshPathCheck(check func(*spec.FleetMesh, *spec.FleetMesh) error) {
+	e.meshPathCheck = check
+}
+
+func (e *Engine) checkMeshPaths(items []item) error {
+	if e.meshPathCheck == nil {
+		return nil
+	}
+	for i := range items {
+		it := &items[i]
+		if next, ok := it.spec.(*spec.FleetMesh); ok {
+			before, _ := it.current.(*spec.FleetMesh)
+			if err := e.meshPathCheck(before, next); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func meshPathsOnly(before, after proto.Message) bool {
+	a, aok := before.(*spec.FleetMesh)
+	b, bok := after.(*spec.FleetMesh)
+	if !aok || !bok || a == nil || b == nil {
+		return false
+	}
+	x, y := proto.CloneOf(a), proto.CloneOf(b)
+	x.Paths, x.ReviewedPaths = nil, false
+	y.Paths, y.ReviewedPaths = nil, false
+	return proto.Equal(x, y)
+}

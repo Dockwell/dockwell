@@ -158,6 +158,10 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		config.Paths = slices.DeleteFunc(config.Paths, func(p *resourcev1.FleetMeshPath) bool {
 			return p.GetFirstServer() == r.Server || p.GetSecondServer() == r.Server || wasRelay && p.GetKind() == mesh.PathRelay
 		})
+		candidates := len(config.Candidates)
+		config.Candidates = slices.DeleteFunc(config.Candidates, func(c *resourcev1.FleetMeshCandidate) bool {
+			return c.GetServerId() == r.Server
+		})
 		if len(config.Members) != before {
 			index := slices.IndexFunc(originalMembers, func(m *resourcev1.FleetMeshMember) bool { return m.GetServerId() == r.Server })
 			retired := &resourcev1.FleetMeshRetired{
@@ -169,7 +173,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 			}
 			config.Retired = append(config.Retired, retired)
 		}
-		if len(config.Members) != before || hadOverride {
+		if len(config.Members) != before || hadOverride || len(config.Candidates) != candidates {
 			config.Links = slices.DeleteFunc(config.Links, func(l *resourcev1.FleetMeshLink) bool {
 				return l.GetFirstServer() == r.Server || l.GetSecondServer() == r.Server
 			})

@@ -68,7 +68,7 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 			clients = append(clients, p)
 		}
 	}
-	if len(clients) < 2 {
+	if len(clients) < 2 || s.relayNeedsUpdate(s.config, members) {
 		return nil
 	}
 	out := &agentv1.MeshTransit{Address: addresses.TransitAddress(pool, member.GetSlot()).String()}
@@ -79,6 +79,9 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 			out.Forward = append(out.Forward, peer.GetAddress())
 			peer.Roaming = true
 			out.Peers = append(out.Peers, peer)
+		}
+		if !s.transitPairsSupported(relay.GetServerId()) {
+			return out // the reviewed topology permits every legacy combination
 		}
 		for _, p := range s.config.GetPaths() {
 			a, b := members[p.GetFirstServer()], members[p.GetSecondServer()]
@@ -110,4 +113,27 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 		return nil
 	}
 	return out
+}
+
+func (s snapshot) transitPairsSupported(id string) bool {
+	if r := s.reports[id]; r != nil {
+		return r.GetSupportsMeshTransitPairs()
+	}
+	return s.transitPairsCapable[id]
+}
+
+func (s snapshot) relayNeedsUpdate(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember) bool {
+	if !config.GetReviewedPaths() || s.transitPairsSupported(config.GetRelayServer()) {
+		return false
+	}
+	clients := map[string]bool{}
+	pairs := 0
+	for _, p := range config.GetPaths() {
+		a, b := p.GetFirstServer(), p.GetSecondServer()
+		if p.GetKind() == addresses.PathRelay && members[a] != nil && members[b] != nil {
+			clients[a], clients[b] = true, true
+			pairs++
+		}
+	}
+	return pairs < len(clients)*(len(clients)-1)/2
 }

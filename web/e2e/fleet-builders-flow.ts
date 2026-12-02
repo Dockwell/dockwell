@@ -117,10 +117,13 @@ export const flow: Flow = {
 
       // An override authorizes testing its endpoint. The membership plan
       // comes once the probes answer.
-      const builder = network.locator(".mesh-server-row").filter({ hasText: "build-web-2" });
+      const builderName = page.locator("summary").getByText("build-web-2", { exact: true });
+      const builder = network.locator(".mesh-server-row").filter({ has: builderName });
+      await network.locator("summary").getByText("build-web-2", { exact: true }).click();
+      await builder.getByText("Proposed path Public IPv4", { exact: true }).first().waitFor({ timeout: 60_000 });
       await builder.getByRole("button", { name: "Review mesh plan", exact: true }).click({ timeout: 60_000 });
       await applyMeshPlan();
-      await builder.getByText("Running", { exact: true }).waitFor({ timeout: 30_000 });
+      await builder.locator("summary").getByText("Running", { exact: true }).waitFor({ timeout: 30_000 });
 
       step("fleet builders: a Git deployment builds once and starts three replicas with the same image");
       cli(

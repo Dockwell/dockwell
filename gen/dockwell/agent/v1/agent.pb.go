@@ -24941,13 +24941,16 @@ type MeshReport struct {
 	Networks    []*MeshNetwork         `protobuf:"bytes,4,rep,name=networks,proto3" json:"networks,omitempty"`
 	Running     bool                   `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
 	// The actual directly connected routes which may conflict with a new block.
-	Occupied           []string               `protobuf:"bytes,6,rep,name=occupied,proto3" json:"occupied,omitempty"`
-	Generation         uint64                 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
-	Applied            []byte                 `protobuf:"bytes,8,opt,name=applied,proto3" json:"applied,omitempty"`
-	Allocations        []*MeshNetwork         `protobuf:"bytes,9,rep,name=allocations,proto3" json:"allocations,omitempty"`
-	SupportsPathProbes bool                   `protobuf:"varint,560,opt,name=supports_path_probes,json=supportsPathProbes,proto3" json:"supports_path_probes,omitempty"`
-	TailscaleAddresses []string               `protobuf:"bytes,561,rep,name=tailscale_addresses,json=tailscaleAddresses,proto3" json:"tailscale_addresses,omitempty"`
-	PathResults        []*MeshPathProbeResult `protobuf:"bytes,562,rep,name=path_results,json=pathResults,proto3" json:"path_results,omitempty"`
+	Occupied                 []string               `protobuf:"bytes,6,rep,name=occupied,proto3" json:"occupied,omitempty"`
+	Generation               uint64                 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
+	Applied                  []byte                 `protobuf:"bytes,8,opt,name=applied,proto3" json:"applied,omitempty"`
+	Allocations              []*MeshNetwork         `protobuf:"bytes,9,rep,name=allocations,proto3" json:"allocations,omitempty"`
+	SupportsPathProbes       bool                   `protobuf:"varint,560,opt,name=supports_path_probes,json=supportsPathProbes,proto3" json:"supports_path_probes,omitempty"`
+	TailscaleAddresses       []string               `protobuf:"bytes,561,rep,name=tailscale_addresses,json=tailscaleAddresses,proto3" json:"tailscale_addresses,omitempty"`
+	PathResults              []*MeshPathProbeResult `protobuf:"bytes,562,rep,name=path_results,json=pathResults,proto3" json:"path_results,omitempty"`
+	SupportsMeshTransitPairs bool                   `protobuf:"varint,563,opt,name=supports_mesh_transit_pairs,json=supportsMeshTransitPairs,proto3" json:"supports_mesh_transit_pairs,omitempty"`
+	// Path results are a bounded update to this stream’s observations.
+	PathResultsDelta bool `protobuf:"varint,564,opt,name=path_results_delta,json=pathResultsDelta,proto3" json:"path_results_delta,omitempty"`
 	// A second public key ready for a reviewed rotation. The private key stays local.
 	NextPublicKey        []byte `protobuf:"bytes,570,opt,name=next_public_key,json=nextPublicKey,proto3" json:"next_public_key,omitempty"`
 	SupportsMeshTransit  bool   `protobuf:"varint,571,opt,name=supports_mesh_transit,json=supportsMeshTransit,proto3" json:"supports_mesh_transit,omitempty"`
@@ -25073,6 +25076,20 @@ func (x *MeshReport) GetPathResults() []*MeshPathProbeResult {
 		return x.PathResults
 	}
 	return nil
+}
+
+func (x *MeshReport) GetSupportsMeshTransitPairs() bool {
+	if x != nil {
+		return x.SupportsMeshTransitPairs
+	}
+	return false
+}
+
+func (x *MeshReport) GetPathResultsDelta() bool {
+	if x != nil {
+		return x.PathResultsDelta
+	}
+	return false
 }
 
 func (x *MeshReport) GetNextPublicKey() []byte {
@@ -25294,14 +25311,16 @@ func (x *MeshPathProbeEndpoint) GetAddress() string {
 
 // MeshPathProbeResult is a recent bounded round trip or its failure reason.
 type MeshPathProbeResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	Endpoint      *MeshPathProbeEndpoint `protobuf:"bytes,2,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
-	Outcome       string                 `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	RttMicros     uint32                 `protobuf:"varint,4,opt,name=rtt_micros,json=rttMicros,proto3" json:"rtt_micros,omitempty"`
-	CheckedUnix   int64                  `protobuf:"varint,5,opt,name=checked_unix,json=checkedUnix,proto3" json:"checked_unix,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ServerId    string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	Endpoint    *MeshPathProbeEndpoint `protobuf:"bytes,2,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	Outcome     string                 `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	RttMicros   uint32                 `protobuf:"varint,4,opt,name=rtt_micros,json=rttMicros,proto3" json:"rtt_micros,omitempty"`
+	CheckedUnix int64                  `protobuf:"varint,5,opt,name=checked_unix,json=checkedUnix,proto3" json:"checked_unix,omitempty"`
+	// Source IP as seen by the responder, signed in its reply.
+	ObservedSource string `protobuf:"bytes,6,opt,name=observed_source,json=observedSource,proto3" json:"observed_source,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MeshPathProbeResult) Reset() {
@@ -25367,6 +25386,13 @@ func (x *MeshPathProbeResult) GetCheckedUnix() int64 {
 		return x.CheckedUnix
 	}
 	return 0
+}
+
+func (x *MeshPathProbeResult) GetObservedSource() string {
+	if x != nil {
+		return x.ObservedSource
+	}
+	return ""
 }
 
 // MeshDNSObservation holds the last eligible workload on a reviewed bridge.
@@ -28328,7 +28354,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	" \x01(\bR\aroaming\";\n" +
 	"\vMeshNetwork\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
-	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xde\x06\n" +
+	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xcd\a\n" +
 	"\n" +
 	"MeshReport\x12\x1d\n" +
 	"\n" +
@@ -28345,7 +28371,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vallocations\x18\t \x03(\v2\x1e.dockwell.agent.v1.MeshNetworkR\vallocations\x121\n" +
 	"\x14supports_path_probes\x18\xb0\x04 \x01(\bR\x12supportsPathProbes\x120\n" +
 	"\x13tailscale_addresses\x18\xb1\x04 \x03(\tR\x12tailscaleAddresses\x12J\n" +
-	"\fpath_results\x18\xb2\x04 \x03(\v2&.dockwell.agent.v1.MeshPathProbeResultR\vpathResults\x12'\n" +
+	"\fpath_results\x18\xb2\x04 \x03(\v2&.dockwell.agent.v1.MeshPathProbeResultR\vpathResults\x12>\n" +
+	"\x1bsupports_mesh_transit_pairs\x18\xb3\x04 \x01(\bR\x18supportsMeshTransitPairs\x12-\n" +
+	"\x12path_results_delta\x18\xb4\x04 \x01(\bR\x10pathResultsDelta\x12'\n" +
 	"\x0fnext_public_key\x18\xba\x04 \x01(\fR\rnextPublicKey\x123\n" +
 	"\x15supports_mesh_transit\x18\xbb\x04 \x01(\bR\x13supportsMeshTransit\x12-\n" +
 	"\x12transit_public_key\x18\xbc\x04 \x01(\fR\x10transitPublicKey\x126\n" +
@@ -28364,14 +28392,15 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\tendpoints\x18\x04 \x03(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\tendpoints\"E\n" +
 	"\x15MeshPathProbeEndpoint\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"\xd4\x01\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"\xfd\x01\n" +
 	"\x13MeshPathProbeResult\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12D\n" +
 	"\bendpoint\x18\x02 \x01(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\bendpoint\x12\x18\n" +
 	"\aoutcome\x18\x03 \x01(\tR\aoutcome\x12\x1d\n" +
 	"\n" +
 	"rtt_micros\x18\x04 \x01(\rR\trttMicros\x12!\n" +
-	"\fchecked_unix\x18\x05 \x01(\x03R\vcheckedUnix\"\xbd\x01\n" +
+	"\fchecked_unix\x18\x05 \x01(\x03R\vcheckedUnix\x12'\n" +
+	"\x0fobserved_source\x18\x06 \x01(\tR\x0eobservedSource\"\xbd\x01\n" +
 	"\x12MeshDNSObservation\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x18\n" +

@@ -1768,6 +1768,8 @@ message Plan {
   // What the change is for, in a person's terms, when the method that proposed
   // it knows. Unset for a change proposed as plain edits.
   Intent intent = 10;
+  // The server’s passkey decision for private-network edits.
+  optional bool mesh_needs_passkey = 11;
   // Which project and environment its resources land in, once there's a choice
   // of either, so a plan can't read as another's. Empty while there's one
   // project with one environment. A plan that spans several lists each.
@@ -1871,6 +1873,29 @@ message PlanNote {
   // True when names and deleted hold all that message says, so a surface can say
   // it in its own words. A note kept from before these did has only its message.
   bool named = 7;
+  MeshPathEvidence mesh_path = 8;
+}
+
+// MeshPathEvidence explains a selected or unavailable private-network path.
+message MeshPathEvidence {
+  string first_server = 1;
+  string second_server = 2;
+  string kind = 3;
+  string relay_server = 4;
+  repeated string endpoints = 5;
+  repeated MeshPathEvidenceTest tests = 6;
+}
+
+// MeshPathEvidenceTest shows which direction was tested and what the agent saw.
+message MeshPathEvidenceTest {
+  string from_server = 1;
+  string to_server = 2;
+  string kind = 3;
+  string endpoint = 4;
+  string outcome = 5;
+  uint32 rtt_micros = 6;
+  google.protobuf.Timestamp checked_at = 7;
+  string observed_source = 8;
 }
 
 // PlanSummary counts the resources a plan touches by what it does to them.

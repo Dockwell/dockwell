@@ -57,7 +57,7 @@ func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 			for _, test := range peer.GetTests() {
 				outcome := map[string]string{
 					mesh.ProbePassed: "Answered", mesh.ProbeNoAddress: "No address", mesh.ProbeNoAnswer: "No answer",
-					mesh.ProbeNoRoute: "No route", mesh.ProbeRefused: "Refused",
+					mesh.ProbeNoRoute: "No route", mesh.ProbeRefused: "Refused", "review_required": "Endpoint review required",
 				}[test.GetOutcome()]
 				if outcome == "" {
 					outcome = "Not checked yet"
@@ -69,6 +69,9 @@ func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 				fmt.Fprint(w, " · "+outcome)
 				if test.GetRttMicros() > 0 {
 					fmt.Fprintf(w, " in %.1f ms", float64(test.GetRttMicros())/1000)
+				}
+				if source := test.GetObservedSource(); source != "" {
+					fmt.Fprint(w, " · Source "+source)
 				}
 				fmt.Fprintln(w)
 			}

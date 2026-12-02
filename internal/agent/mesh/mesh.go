@@ -91,7 +91,7 @@ type Manager struct {
 	buildPaths   map[buildPath]int
 	buildDirty   bool
 	endpoints    map[string]endpointReservation
-	pathResults  atomic.Pointer[pathResults]
+	pathResults  []*agentv1.MeshPathProbeResult
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -246,20 +246,28 @@ func writeFile(path string, data []byte) error {
 
 // Restore reinstates the last desired state even before the control plane connects.
 func (m *Manager) Restore(ctx context.Context) error {
+	var cleanup error
+	if !m.Fake && m.Tools != nil {
+		if _, ok := m.Tools.Find(nftables.Tool); ok {
+			if err := m.deletePathRules(ctx); err != nil {
+				cleanup = fmt.Errorf("can't clear abandoned mesh probe rules: %w", err)
+			}
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	body, err := m.readFile("desired.pb")
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return cleanup
 	}
 	if err != nil {
-		return err
+		return errors.Join(cleanup, err)
 	}
 	var desired agentv1.MeshDesired
 	if err := proto.Unmarshal(body, &desired); err != nil {
-		return err
+		return errors.Join(cleanup, err)
 	}
-	return m.apply(ctx, &desired, false)
+	return errors.Join(cleanup, m.apply(ctx, &desired, false))
 }
 
 // Apply checkpoints the full peer set and then converges the local data plane.
@@ -615,10 +623,19 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
 		DnsProblem:         m.dnsStatus(),
 		SupportsPathProbes: true,
-		TailscaleAddresses: tailscaleAddresses(),
 	}
-	if results := m.pathResults.Load(); results != nil {
-		out.PathResults = results.rows
+	if !m.Fake {
+		out.TailscaleAddresses = tailscaleAddresses()
+	}
+	out.SupportsMeshTransitPairs = true
+	out.PathResultsDelta = true
+	if n := min(len(m.pathResults), fleet.ProbeBatchSize); n > 0 {
+		out.PathResults = slices.Clone(m.pathResults[:n])
+		clear(m.pathResults[:n])
+		m.pathResults = m.pathResults[n:]
+		if len(m.pathResults) != 0 {
+			m.signalChange()
+		}
 	}
 	if m.key != (wgtypes.Key{}) {
 		key, relayPublic := m.keys.derive(&m.key)

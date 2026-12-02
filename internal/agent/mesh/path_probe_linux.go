@@ -28,10 +28,17 @@ import (
 )
 
 const (
-	pathMagic          = "DWP1"
-	pathTagOffset      = len(pathMagic) + 16 + 16
+	pathMagic          = "DWP2"
+	pathReplyMagic     = "DWR2"
+	pathSourceOffset   = len(pathMagic) + 16 + 16
+	pathTagOffset      = pathSourceOffset + 16
 	pathPacketSize     = pathTagOffset + sha256.Size
-	pathInterval       = 25 * time.Second
+	pathRefresh        = 30 * time.Second
+	pathLease          = 70 * time.Second
+	pathConntrackZone  = 51825
+	pathRate           = 40
+	pathReplyRate      = 6
+	pathNonceLimit     = 2 * 60 * pathReplyRate
 	pathTimeout        = time.Second
 	pathTable          = "inet dockwell_mesh_probe"
 	tailscaleInterface = "tailscale0"
@@ -43,6 +50,7 @@ type pathAuth struct {
 	expires time.Time
 	window  time.Time
 	count   int
+	nonces  map[[16]byte]struct{}
 }
 
 type pathListener struct {
@@ -72,7 +80,7 @@ func pathRequest(key []byte) [pathPacketSize]byte {
 	copy(packet[:], pathMagic)
 	id := probeKeyID(key)
 	copy(packet[len(pathMagic):], id[:])
-	_, _ = rand.Read(packet[len(pathMagic)+len(id) : pathTagOffset])
+	_, _ = rand.Read(packet[len(pathMagic)+len(id) : pathSourceOffset])
 	signPath(packet[:], key, false)
 	return packet
 }
@@ -109,8 +117,8 @@ func (l *pathListener) install(config *agentv1.MeshPathProbeConfig) {
 
 // A response has the same length as the request. Bad packets and excess packets
 // from an authorized peer are silently discarded.
-func (l *pathListener) respond(packet []byte, now time.Time) bool {
-	if len(packet) != pathPacketSize || !bytes.Equal(packet[:len(pathMagic)], []byte(pathMagic)) {
+func (l *pathListener) respond(packet []byte, source netip.Addr, now time.Time) bool {
+	if !source.IsValid() || len(packet) != pathPacketSize || !bytes.Equal(packet[:len(pathMagic)], []byte(pathMagic)) {
 		return false
 	}
 	id := [16]byte(packet[len(pathMagic):])
@@ -123,7 +131,11 @@ func (l *pathListener) respond(packet []byte, now time.Time) bool {
 	if now.Sub(entry.window) >= time.Second {
 		entry.window, entry.count = now, 0
 	}
-	if entry.count >= 6 {
+	if entry.count >= pathReplyRate || len(entry.nonces) >= pathNonceLimit {
+		return false
+	}
+	nonce := [16]byte(packet[pathSourceOffset-16:])
+	if _, replay := entry.nonces[nonce]; replay {
 		return false
 	}
 	signed := [pathPacketSize]byte(packet)
@@ -131,32 +143,73 @@ func (l *pathListener) respond(packet []byte, now time.Time) bool {
 	if !hmac.Equal(packet[pathTagOffset:], signed[pathTagOffset:]) {
 		return false
 	}
+	if entry.nonces == nil {
+		entry.nonces = make(map[[16]byte]struct{})
+	}
+	entry.nonces[nonce] = struct{}{}
 	entry.count++
+	observed := source.As16()
+	copy(packet, pathReplyMagic)
+	copy(packet[pathSourceOffset:pathTagOffset], observed[:])
 	signPath(packet, entry.key, true)
 	return true
 }
 
-func pathRules(families []string) string {
-	return fmt.Sprintf(`table %[1]s {}
-delete table %[1]s
-table %[1]s {
-	set outer_ports {
-		type inet_service
-		flags timeout
-		elements = { %[2]d timeout 70s, %[3]d timeout 70s }
-	}
-	chain redirect_in {
-		type nat hook prerouting priority -105; policy accept;
-		meta nfproto { %[9]s } fib daddr type local udp dport @outer_ports udp length %[4]d @th,64,32 0x%[5]x redirect to :%[6]d
-	}
-	chain input {
-		type filter hook input priority -161; policy accept;
-		meta nfproto { %[9]s } udp dport %[6]d meta mark set meta mark & %#[7]x
-		meta nfproto { %[9]s } udp dport %[6]d ct status dnat ct original proto-dst @outer_ports udp length %[4]d @th,64,32 0x%[5]x limit rate 256/second burst 128 packets meta mark set meta mark | %#[8]x accept
-		meta nfproto { %[9]s } udp dport %[6]d drop
-	}
+// pathRules puts the signed probe flow in its own conntrack zone before
+// prerouting can create or find a NAT binding. A WireGuard packet with exactly
+// the same addresses and ports stays in the ordinary zone. The reply joins the
+// probe zone before conntrack reverses the redirect.
+func pathRules(families []string, lease time.Duration) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "table %[1]s {}\ndelete table %[1]s\ntable %[1]s {\n", pathTable)
+	fmt.Fprintf(&b, "set outer_ports { type inet_service; flags timeout; elements = { %d timeout %s, %d timeout %s } }\n",
+		fleet.Port, lease, fleet.TransitPort, lease)
+	fmt.Fprintf(&b, "set listener { type inet_service; flags timeout; elements = { %d timeout %s } }\n", fleet.ProbePort, lease)
+	b.WriteString("set sources4 { type ipv4_addr; flags dynamic,timeout; timeout 10s; size 4096; }\n")
+	b.WriteString("set sources6 { type ipv6_addr; flags dynamic,timeout; timeout 10s; size 4096; }\n")
+	family := "meta nfproto { " + strings.Join(families, ", ") + " }"
+	header := fmt.Sprintf("udp length %d @th,64,32 0x%x", pathPacketSize+8, pathMagic)
+	reply := fmt.Sprintf("udp length %d @th,64,32 0x%x", pathPacketSize+8, pathReplyMagic)
+	fmt.Fprintf(&b, "chain zone_in { type filter hook prerouting priority -310; policy accept;\n%s fib daddr type local udp dport @outer_ports %s ct zone set %d\n}\n",
+		family, header, pathConntrackZone)
+	fmt.Fprintf(&b, "chain zone_out { type filter hook output priority -310; policy accept;\n%s udp sport @listener %s ct zone set %d\n}\n",
+		family, reply, pathConntrackZone)
+	fmt.Fprintf(&b, "chain redirect_in { type nat hook prerouting priority -105; policy accept;\n%s ct zone %d udp dport @outer_ports %s redirect to :%d\n}\n",
+		family, pathConntrackZone, header, fleet.ProbePort)
+	fmt.Fprintf(&b, "chain input { type filter hook input priority -161; policy accept;\n%s udp dport @listener meta mark set meta mark & %#x\n",
+		family, ^uint32(nftables.MeshIngressMark))
+	eligible := fmt.Sprintf("%s udp dport @listener ct zone %d ct status dnat ct original proto-dst @outer_ports %s",
+		family, pathConntrackZone, header)
+	fmt.Fprintf(&b, "%s update @sources4 { ip saddr limit rate over 24/second burst 24 packets } counter drop\n", eligible)
+	fmt.Fprintf(&b, "%s update @sources6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 24/second burst 24 packets } counter drop\n", eligible)
+	// If a dynamic set is full, it can't create a bucket for a new source.
+	// Refuse that source before it can take shared capacity.
+	fmt.Fprintf(&b, "%s ip saddr != @sources4 drop\n", eligible)
+	fmt.Fprintf(&b, "%s ip6 saddr & ffff:ffff:ffff:ffff:: != @sources6 drop\n", eligible)
+	fmt.Fprintf(&b, "%s limit rate 256/second burst 128 packets meta mark set meta mark | %#x accept\n", eligible, nftables.MeshIngressMark)
+	fmt.Fprintf(&b, "%s udp dport @listener drop\n}\n}\n", family)
+	return b.String()
 }
-`, pathTable, fleet.Port, fleet.TransitPort, pathPacketSize+8, pathMagic, fleet.ProbePort, ^uint32(nftables.MeshIngressMark), nftables.MeshIngressMark, strings.Join(families, ", "))
+
+func (m *Manager) deletePathRules(ctx context.Context) error {
+	return m.runNft(ctx, "table "+pathTable+" {}\ndelete table "+pathTable+"\n", false)
+}
+
+func readPathReply(req, reply, key []byte) netip.Addr {
+	if len(req) != pathPacketSize || len(reply) != pathPacketSize || !bytes.Equal(reply[:len(pathReplyMagic)], []byte(pathReplyMagic)) ||
+		!bytes.Equal(req[len(pathMagic):pathSourceOffset], reply[len(pathReplyMagic):pathSourceOffset]) {
+		return netip.Addr{}
+	}
+	signed := [pathPacketSize]byte(reply)
+	signPath(signed[:], key, true)
+	if !hmac.Equal(signed[pathTagOffset:], reply[pathTagOffset:]) {
+		return netip.Addr{}
+	}
+	source := netip.AddrFrom16([16]byte(reply[pathSourceOffset:])).Unmap()
+	if source.IsUnspecified() || source.IsMulticast() {
+		return netip.Addr{}
+	}
+	return source
 }
 
 func listenPath(ctx context.Context, network string, port int, l *pathListener) (*net.UDPConn, error) {
@@ -176,7 +229,7 @@ func listenPath(ctx context.Context, network string, port int, l *pathListener) 
 					if err != nil {
 						return
 					}
-					if meta != nil && l.respond(packet[:n], time.Now()) {
+					if meta != nil && l.respond(packet[:n], src.(*net.UDPAddr).AddrPort().Addr().Unmap(), time.Now()) {
 						_, _ = p.WriteTo(packet[:n], &ipv4.ControlMessage{Src: meta.Dst, IfIndex: meta.IfIndex}, src)
 					}
 				}
@@ -192,7 +245,7 @@ func listenPath(ctx context.Context, network string, port int, l *pathListener) 
 					if err != nil {
 						return
 					}
-					if meta != nil && l.respond(packet[:n], time.Now()) {
+					if meta != nil && l.respond(packet[:n], src.(*net.UDPAddr).AddrPort().Addr().Unmap(), time.Now()) {
 						_, _ = p.WriteTo(packet[:n], &ipv6.ControlMessage{Src: meta.Dst, IfIndex: meta.IfIndex}, src)
 					}
 				}
@@ -311,7 +364,6 @@ func testPath(ctx context.Context, grant *agentv1.MeshPathProbePeer, candidate *
 		out.Outcome = probeFailure(err)
 		return out
 	}
-	signPath(req[:], grant.GetSendKey(), true)
 	var reply [pathPacketSize + 1]byte
 	for {
 		n, err := conn.Read(reply[:])
@@ -319,17 +371,13 @@ func testPath(ctx context.Context, grant *agentv1.MeshPathProbePeer, candidate *
 			out.Outcome = probeFailure(err)
 			return out
 		}
-		if hmac.Equal(req[:], reply[:n]) {
-			out.Outcome = fleet.ProbePassed
+		if source := readPathReply(req[:], reply[:n], grant.GetSendKey()); source.IsValid() {
+			out.Outcome, out.ObservedSource = fleet.ProbePassed, source.String()
 			micros := max(1, min(time.Since(start).Microseconds(), int64(pathTimeout/time.Microsecond)))
 			out.RttMicros = uint32(micros)
 			return out
 		}
 	}
-}
-
-type pathResults struct {
-	rows []*agentv1.MeshPathProbeResult
 }
 
 func probeRound(ctx context.Context, config *agentv1.MeshPathProbeConfig, fake bool) []*agentv1.MeshPathProbeResult {
@@ -377,95 +425,4 @@ schedule:
 	close(work)
 	workers.Wait()
 	return slices.DeleteFunc(rows, func(r *agentv1.MeshPathProbeResult) bool { return r == nil })
-}
-
-// RunPathProbes owns the short-lived listener and outgoing tests for one
-// authenticated stream. Its configuration never reaches the mesh checkpoint.
-func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.MeshPathProbeConfig) {
-	var config *agentv1.MeshPathProbeConfig
-	var sockets []*net.UDPConn
-	var families []string
-	listener := new(pathListener)
-	start := time.NewTimer(pathInterval)
-	defer start.Stop()
-	var active context.CancelFunc
-	var finished <-chan pathResults
-	closeListener := func() {
-		listener.install(nil)
-		if active != nil {
-			active()
-			active, finished = nil, nil
-		}
-		if len(sockets) != 0 {
-			for _, socket := range sockets {
-				_ = socket.Close()
-			}
-			sockets, families = nil, nil
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			defer cancel()
-			_ = m.runNft(cleanup, "table "+pathTable+" {}\ndelete table "+pathTable+"\n", false)
-		}
-	}
-	defer closeListener()
-	defer m.pathResults.Store(nil)
-	serve := func() {
-		if m.Fake {
-			return
-		}
-		if len(sockets) == 0 {
-			for _, family := range [][2]string{{"udp4", "ipv4"}, {"udp6", "ipv6"}} {
-				if socket, err := listenPath(ctx, family[0], fleet.ProbePort, listener); err == nil {
-					sockets = append(sockets, socket)
-					families = append(families, family[1])
-				}
-			}
-		}
-		if len(sockets) != 0 {
-			if m.runNft(ctx, pathRules(families), false) == nil {
-				listener.install(config)
-			} else {
-				listener.install(nil)
-			}
-		}
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case next := <-configs:
-			config = next
-			if len(config.GetPeers()) == 0 || time.Now().Unix() >= config.GetExpiresUnix() ||
-				time.Until(time.Unix(config.GetExpiresUnix(), 0)) > fleet.ProbeLifetime {
-				closeListener()
-				m.pathResults.Store(nil)
-				continue
-			}
-			if active != nil {
-				active()
-				active, finished = nil, nil
-			}
-			serve()
-			start.Reset(time.Second) // let the other agents install their listeners
-		case <-start.C:
-			if len(config.GetPeers()) == 0 || time.Now().Unix() >= config.GetExpiresUnix() {
-				closeListener()
-				continue
-			}
-			serve()
-			round, cancel := context.WithCancel(ctx)
-			active = cancel
-			done := make(chan pathResults, 1)
-			finished = done
-			selected := config
-			go func() { done <- pathResults{rows: probeRound(round, selected, m.Fake)} }()
-		case results := <-finished:
-			active()
-			active, finished = nil, nil
-			m.pathResults.Store(&results)
-			m.mu.Lock()
-			m.signalChange()
-			m.mu.Unlock()
-			start.Reset(pathInterval)
-		}
-	}
 }

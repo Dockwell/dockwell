@@ -97,6 +97,10 @@ func (Type) Validate(m proto.Message) error {
 	if err := validatePaths(s, servers, overlay, pool); err != nil {
 		return err
 	}
+	if err := validateCandidates(s.GetCandidates(), overlay, pool); err != nil {
+		return err
+	}
+
 	for server, endpoint := range s.GetEndpointOverrides() {
 		if server == "" {
 			return errors.New("each mesh endpoint override needs a server")
@@ -192,4 +196,35 @@ func (Type) ActsElsewhere(current, desired proto.Message) string {
 		}
 	}
 	return ""
+}
+
+func validateCandidates(rows []*spec.FleetMeshCandidate, overlay, pool netip.Prefix) error {
+	counts := map[string]int{}
+	seen := map[[3]string]bool{}
+	for _, row := range rows {
+		id, kind, address := row.GetServerId(), row.GetKind(), row.GetEndpoint()
+		counts[id]++
+		key := [3]string{id, kind, address}
+		ep, err := mesh.Endpoint(address)
+		if id == "" || err != nil || seen[key] || counts[id] > mesh.MaxProbeCandidates ||
+			mesh.EndpointInRanges(address, overlay, pool) {
+			return errors.New("a private network probe candidate is invalid or repeated. Review the advertised endpoints again")
+		}
+		seen[key] = true
+		valid := false
+		switch kind {
+		case mesh.PathIPv4:
+			valid = ep.Addr().Is4() && ep.Port() == mesh.Port
+		case mesh.PathIPv6:
+			valid = ep.Addr().Is6() && ep.Port() == mesh.Port
+		case mesh.PathTailscale:
+			valid = mesh.IsTailscaleAddress(ep.Addr()) && ep.Port() == mesh.Port
+		case mesh.PathRelay:
+			valid = ep.Port() == mesh.TransitPort
+		}
+		if !valid {
+			return errors.New("a private network probe candidate does not match its path type. Review the advertised endpoints again")
+		}
+	}
+	return nil
 }

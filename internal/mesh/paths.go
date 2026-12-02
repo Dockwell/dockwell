@@ -24,11 +24,13 @@ const (
 	ProbeNoAddress  = "no_address"
 	ProbeNotChecked = "not_checked"
 
-	ProbePort       = 51825 // local nft redirect, never an outer endpoint
-	TailscaleMTU    = 1220  // 1280 minus IPv4 WireGuard overhead
-	ProbeLifetime   = 2 * time.Minute
-	ProbeFreshness  = 75 * time.Second
-	MaxTailscaleIPs = 2
+	ProbePort          = 51825 // local nft redirect, never an outer endpoint
+	TailscaleMTU       = 1220  // 1280 minus IPv4 WireGuard overhead
+	ProbeLifetime      = 2 * time.Minute
+	ProbeFreshness     = 75 * time.Second
+	MaxTailscaleIPs    = 2
+	MaxProbeCandidates = 5
+	ProbeBatchSize     = 96
 )
 
 var tailnetRange = netip.MustParsePrefix("100.64.0.0/10")

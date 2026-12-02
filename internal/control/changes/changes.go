@@ -2068,7 +2068,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	out.Rollout = rolloutProto(p)
 	for i := range p.Notes {
 		n := &p.Notes[i]
-		out.Notes = append(out.Notes, &dockwellv1.PlanNote{Reason: n.Reason, Message: n.Message, Resource: resourcepb.Ref(n.Ref), Names: n.Names, From: n.From, Deleted: n.Deleted, Named: n.Named})
+		out.Notes = append(out.Notes, &dockwellv1.PlanNote{Reason: n.Reason, Message: n.Message, Resource: resourcepb.Ref(n.Ref), Names: n.Names, From: n.From, Deleted: n.Deleted, Named: n.Named, MeshPath: n.MeshPath})
 	}
 	for _, place := range p.Places {
 		out.Places = append(out.Places, &dockwellv1.PlanPlace{Project: place.Project, Environment: place.Environment})
@@ -2076,6 +2076,10 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	ids := map[resource.Ref]string{}
 	for i := range p.Resources {
 		r := &p.Resources[i]
+		if r.Ref.Kind == "fleet.mesh" {
+			needed := out.GetMeshNeedsPasskey() || !r.MeshPathsOnly
+			out.MeshNeedsPasskey = &needed
+		}
 		ids[r.Ref] = r.ID
 		out.Resources = append(out.Resources, &dockwellv1.PlannedResource{
 			Id: r.ID, Resource: resourcepb.Ref(r.Ref), Action: resourcepb.Action(r.Action), BaseRevision: int64(r.Base),

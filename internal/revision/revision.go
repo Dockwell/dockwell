@@ -156,9 +156,10 @@ type Engine struct {
 	onBackup func(context.Context, BackupStep)
 	// onUnit hears of each step that acted on a server's system service, by the
 	// server's ID.
-	onUnit       func(server string)
-	meshDNSDrain func(context.Context, resource.Ref, string) (func(bool), error)
-	meshPeerPath func(string, string) bool
+	onUnit        func(server string)
+	meshDNSDrain  func(context.Context, resource.Ref, string) (func(bool), error)
+	meshPeerPath  func(string, string) bool
+	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh) error
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -518,7 +519,8 @@ type Edit struct {
 // anyone applying it.
 type Note struct {
 	// Reason says what it is about, for a surface with words of its own.
-	Reason string
+	Reason   string
+	MeshPath *dockwellv1.MeshPathEvidence `json:",omitempty"`
 	// Message says it, for people.
 	Message string
 	// Ref is the resource it is about.
@@ -727,6 +729,8 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
+	// MeshPathsOnly is recorded only after comparing the full mesh specs.
+	MeshPathsOnly          bool                          `json:",omitempty"`
 	StalePostgresPromotion bool                          `json:",omitempty"`
 	PromotesPostgres       bool                          `json:",omitempty"`
 	Toolbox                *resource.ToolboxPlan         `json:",omitempty"`
@@ -3934,6 +3938,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	keyNotes = append(keyNotes, shared...)
 	for i := range items {
 		rp := items[i].resourcePlan(actions[items[i].id])
+		rp.MeshPathsOnly = meshPathsOnly(items[i].current, items[i].spec)
 		w := storage[items[i].id]
 		rp.Storage, rp.StorageBefore, rp.Reads, rp.ReadsBefore = w.storage[1], w.storage[0], w.reads[1], w.reads[0]
 		rp.Sets, rp.SetsBefore = w.sets[1], w.sets[0]
@@ -5097,6 +5102,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		// Nothing may have moved since the change was read, or for a
 		// rollback since it was planned.
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
+			return err
+		}
+		if err := e.checkMeshPaths(items); err != nil {
 			return err
 		}
 		// Nor may a server it adds a replica on have been cordoned, drained or
@@ -7948,11 +7956,8 @@ func accessBetween[Q any](e *Engine, plan *Plan, builds, deletes []Q, of func(Q)
 // passkey to apply (ADR 0052).
 func (e *Engine) TouchesAccess(p *Plan) bool {
 	return p != nil && slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
-		if r.Ref.Kind == fleetmesh.Kind && r.Action == resource.ActionUpdate && len(r.Changes) > 0 &&
-			!slices.ContainsFunc(r.Changes, func(c resource.Change) bool {
-				return c.Path != "reviewed_paths" && c.Path != "paths" && !strings.HasPrefix(c.Path, "paths[")
-			}) {
-			return false
+		if r.Ref.Kind == fleetmesh.Kind {
+			return !r.MeshPathsOnly
 		}
 		return e.TakesAPerson(string(r.Ref.Kind)) || resource.ToolboxNeedsKeep(r.Toolbox.Proto().GetOperation())
 	})

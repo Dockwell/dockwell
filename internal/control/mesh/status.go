@@ -33,9 +33,11 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 		row.CanRotateKey = connected && len(report.GetNextPublicKey()) == 32 && bytes.Equal(report.GetPublicKey(), member.GetPublicKey())
 	}
 	relay := members[s.config.GetRelayServer()]
+	relayUpdate := s.relayNeedsUpdate(s.config, members)
 	reviewFix := false
 	tailnetFix := false
 	checking := false
+	needsReview := false
 	waitingPeer := ""
 	var blocked *v1.ServerMeshPeer
 	for _, other := range s.servers {
@@ -56,8 +58,17 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			peer.Running = peer.GetRunning() && connected
 			if live.GetKind() == addresses.PathRelay {
 				peer.RelayServer = s.server(relay.GetServerId()).GetName()
-				if peer.GetLastHandshake() == nil {
-					peer.Problem = fmt.Sprintf("No relayed handshake yet. Check that UDP %d reaches %s and both peers are connected", addresses.TransitPort, peer.GetRelayServer())
+				switch {
+				case relayUpdate:
+					peer.Running = false
+					peer.Problem, peer.Reason = relayUpdateProblem(peer.GetRelayServer())
+					if blocked == nil {
+						blocked = peer
+					}
+				case peer.GetLastHandshake() == nil:
+					name := peer.GetRelayServer()
+					peer.Problem = fmt.Sprintf("No relayed handshake yet. Check that UDP %d reaches %s and both peers are connected", addresses.TransitPort, name)
+					peer.Reason = &v1.ServerMeshReason{Code: "relay_handshake", Server: name, Port: addresses.TransitPort}
 				}
 			}
 		}
@@ -72,8 +83,11 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 		}
 		peer.Tests = s.pairTests(id, to, testsRelay)
-		if !peer.GetRunning() && live != nil && peer.GetPlannedPath() == "" && s.pathFailed(live, s.config.GetRelayServer()) {
-			peer.Problem = "The reviewed path did not answer. Check the upstream UDP firewall or review an endpoint override"
+		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
+			return test.GetOutcome() == "review_required"
+		})
+		if !peer.GetRunning() && live != nil && peer.GetReason().GetCode() != "relay_update" && s.pathFailed(live, relay) {
+			peer.Problem, peer.Reason = meshProblem("path_lost", "The reviewed path is unavailable. Check the upstream UDP firewall or review an endpoint override")
 			if blocked == nil {
 				blocked = peer
 			}
@@ -81,21 +95,23 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 		if !peer.GetRunning() && live == nil && next == nil {
 			switch {
 			case other.GetConnection() != v1.Connection_CONNECTION_CONNECTED || s.reports[to] == nil:
-				peer.Problem = "The peer's agent has no current report"
+				peer.Problem, peer.Reason = meshProblem("peer_offline", "The peer's agent has no current report")
 				if waitingPeer == "" {
 					waitingPeer = peer.GetName()
 				}
 			case !s.reports[to].GetSupportsPathProbes():
-				peer.Problem = "The peer's agent needs an update to test paths"
+				peer.Problem, peer.Reason = meshProblem("peer_update", "The peer's agent needs an update to test paths")
 			case len(report.GetPublicKey()) == 32 && bytes.Equal(report.GetPublicKey(), s.reports[to].GetPublicKey()):
-				peer.Problem = "Both servers have the same WireGuard public key. Give each agent its own WireGuard identity"
+				peer.Problem, peer.Reason = meshProblem("duplicate_key", "Both servers have the same WireGuard public key. Give each agent its own WireGuard identity")
 				if blocked == nil {
 					blocked = peer
 				}
 			case slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool { return test.GetOutcome() == addresses.ProbeNotChecked }):
 				checking = true
+			case slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool { return test.GetOutcome() == "review_required" }):
+				// Endpoint candidates are displayed before the install admin approves probing them.
 			default:
-				peer.Problem = "No tested path. Check the upstream UDP firewall or review an endpoint override"
+				peer.Problem, peer.Reason = meshProblem("no_path", "No tested path. Check the upstream UDP firewall or review an endpoint override")
 				if blocked == nil {
 					blocked = peer
 				}
@@ -106,30 +122,41 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 	switch {
 	case !connected || report == nil:
 		row.State = "waiting_agent"
-		row.Problem = "The agent has no current private network report"
+		row.Problem, row.Reason = meshProblem("agent_offline", "The agent has no current private network report")
 	case member != nil && len(report.GetPublicKey()) > 0 && !bytes.Equal(report.GetPublicKey(), member.GetPublicKey()):
-		row.State, row.Problem = "needs_attention", "The WireGuard key changed. Review the mesh plan"
+		row.State = "needs_attention"
+		row.Problem, row.Reason = meshProblem("key_changed", "The WireGuard key changed. Review the mesh plan")
 		row.Action = &v1.ServerMeshAction{Kind: "review_plan", ChangeId: changeID}
 	case report.GetUnavailable() != "":
 		row.State, row.Problem = "needs_attention", report.GetUnavailable()
 	case !report.GetSupportsPathProbes() && member == nil:
-		row.State, row.Problem = "needs_attention", "Update the agent to test private network paths"
+		row.State = "needs_attention"
+		row.Problem, row.Reason = meshProblem("agent_update", "Update the agent to test private network paths")
+	case id == s.config.GetRelayServer() && relayUpdate:
+		row.State = "needs_attention"
+		row.Problem, row.Reason = relayUpdateProblem(srv.GetName())
 	case blocked != nil:
-		row.State, row.BlockedPeer, row.Problem = "no_path", blocked.GetName(), blocked.GetProblem()
+		row.State, row.BlockedPeer, row.Problem, row.Reason = "no_path", blocked.GetName(), blocked.GetProblem(), blocked.GetReason()
 		row.Action = &v1.ServerMeshAction{Kind: "configure"}
 	case member != nil && slices.ContainsFunc(row.Peers, func(peer *v1.ServerMeshPeer) bool { return peer.GetRunning() }):
 		row.State, row.Problem = "running", report.GetDnsProblem()
 	case member != nil && slices.ContainsFunc(row.Peers, func(peer *v1.ServerMeshPeer) bool { return peer.GetPath() != "" }):
 		row.State = "starting"
+	case member == nil && !reviewFix && needsReview:
+		row.Problem, row.Reason = meshProblem("candidate_review", "The advertised endpoints need review before the agents can test them")
 	case member == nil && !reviewFix && checking:
 		row.State = "checking_paths"
 	case member == nil && !reviewFix && waitingPeer != "":
 		row.State, row.Problem = "waiting_agent", fmt.Sprintf("Waiting for the agent on %s to report its private network paths", waitingPeer)
+		row.Reason = &v1.ServerMeshReason{Code: "waiting_peer", Server: waitingPeer}
 	case member == nil && !reviewFix:
 		for i := range notes {
 			n := &notes[i]
 			if n.Reason == "mesh_skipped" && n.Ref.Scope == id {
 				row.Problem = n.Message
+				if n.From == "no_tested_path" {
+					row.Reason = &v1.ServerMeshReason{Code: "no_path"}
+				}
 				break
 			}
 		}
@@ -137,10 +164,18 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 	switch {
 	case tailnetFix:
 		row.Action = &v1.ServerMeshAction{Kind: "use_tailscale", ChangeId: changeID}
-	case reviewFix || row.State == "not_joined" && row.Problem == "":
+	case reviewFix || needsReview || row.State == "not_joined" && row.Problem == "":
 		row.Action = &v1.ServerMeshAction{Kind: "review_plan", ChangeId: changeID}
 	case row.State == "not_joined" && row.Problem != "":
 		row.Action = &v1.ServerMeshAction{Kind: "configure"}
 	}
 	return row
+}
+
+func meshProblem(code, fallback string) (string, *v1.ServerMeshReason) {
+	return fallback, &v1.ServerMeshReason{Code: code}
+}
+
+func relayUpdateProblem(name string) (string, *v1.ServerMeshReason) {
+	return "The relay cannot enforce the reviewed pairs. Update the agent on " + name, &v1.ServerMeshReason{Code: "relay_update", Server: name}
 }

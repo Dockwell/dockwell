@@ -29,6 +29,7 @@ import { useDetectionWords } from "../apps/detection";
 import { deployKeyNameOf, gitlabConnectionNameOf } from "../apps/gitHost";
 import { useServices } from "../apps/useServices";
 import { engineOfImage } from "../databases/useDatabases";
+import { useMeshWords } from "../servers/meshWords";
 import { useFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
 import {
@@ -155,13 +156,7 @@ export function needsPasskey(plan: Plan | undefined): boolean {
       reboots(plan) ||
       // A removal cuts a server off and revokes what it holds (ADR 0090).
       plan.removes !== undefined ||
-      plan.resources.some(
-        (r) =>
-          r.resource?.kind === "fleet.mesh" &&
-          (r.action !== PlanAction.UPDATE ||
-            !r.changes.length ||
-            r.changes.some((c) => c.path !== "reviewed_paths" && c.path !== "paths" && !c.path.startsWith("paths["))),
-      ) ||
+      (plan.meshNeedsPasskey ?? plan.resources.some((r) => r.resource?.kind === "fleet.mesh")) ||
       cleansDocker(plan) ||
       dockerImagePasskey(plan) ||
       plan.resources.some((r) => {
@@ -1108,6 +1103,7 @@ export function useDataLeft(
 export function useWarnings(plan: Plan | undefined, applied = false, serving: readonly string[] = []): Notice[] {
   const { t, i18n } = useLingui();
   const managed = useManagedElsewhere();
+  const mesh = useMeshWords();
   const words = useChangeWords();
   const list = (names: readonly string[]) =>
     new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(names);
@@ -1125,6 +1121,68 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "mesh_probe_candidate": {
+        const [server = "", kind = "", endpoint = ""] = note.names;
+        const path = mesh.path(kind);
+        return { key, title: t`Allow private network tests to ${server} at ${endpoint} over ${path}` };
+      }
+      case "mesh_skipped": {
+        if (note.from !== "no_tested_path") break;
+        const [server = ""] = note.names;
+        return {
+          key,
+          title: t`No tested path connects ${server} to another server`,
+          detail: t`Check the upstream UDP firewall or review an endpoint override.`,
+        };
+      }
+      case "mesh_relay": {
+        const [server = "", port = ""] = note.names;
+        if (!server) break;
+        return port
+          ? { key, title: t`Route encrypted traffic through ${server} on UDP ${port}` }
+          : {
+              key,
+              title: t`Select ${server} for future relay paths`,
+              detail: t`No pair has passed both relay tests yet.`,
+            };
+      }
+      case "mesh_tailnet_mtu": {
+        if (!note.names.length) break;
+        const [mtu] = note.names;
+        return {
+          key,
+          title: t`Use MTU ${mtu} on updated mesh interfaces and new automatic bridges for Tailscale`,
+          detail: t`Existing bridges keep their settings.`,
+        };
+      }
+      case "mesh_pair_duplicate_key":
+      case "mesh_pair_unreachable":
+      case "mesh_pair_path": {
+        const path = note.meshPath;
+        if (!path) break;
+        const { firstServer, secondServer, relayServer } = path;
+        if (note.reason === "mesh_pair_duplicate_key") {
+          return {
+            key,
+            title: t`${firstServer} and ${secondServer} share a WireGuard public key`,
+            detail: t`Give each agent its own identity.`,
+          };
+        }
+        const tests = path.tests.map(mesh.evidence).join(" · ");
+        if (!path.kind) {
+          return {
+            key,
+            title: t`No tested path connects ${firstServer} and ${secondServer}`,
+            detail: tests,
+            more: t`Check the upstream UDP firewall or review an endpoint override.`,
+          };
+        }
+        const kind = mesh.path(path.kind);
+        const title = relayServer
+          ? t`${firstServer} and ${secondServer} will relay through ${relayServer}`
+          : t`${firstServer} and ${secondServer} will use ${kind}`;
+        return { key, title, detail: [path.endpoints.join(" · "), tests].filter(Boolean).join(" · ") };
+      }
       case "firewall_all_ports":
         return { key, title: t`${name} now covers every port for its selected protocols and addresses`, amber: true };
       case "route_moves_dns": {

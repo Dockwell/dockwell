@@ -5,12 +5,14 @@ package mesh
 import (
 	"bytes"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleet"
 	addresses "github.com/dockwell/dockwell/internal/mesh"
@@ -138,4 +140,42 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 			t.Fatalf("peers rediscovered the old key during convergence: %v %q", peers, m.pending)
 		}
 	})
+}
+
+func TestLegacyRelayReceivesOnlyAnEquivalentTopology(t *testing.T) {
+	members := map[string]*spec.FleetMeshMember{}
+	reports := map[string]*agentv1.MeshReport{}
+	for i, id := range []string{"a", "b", "c", "relay"} {
+		members[id] = &spec.FleetMeshMember{
+			ServerId: id, Slot: uint32(i + 1), TransitPublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32),
+		}
+		reports[id] = &agentv1.MeshReport{SupportsMeshTransit: true}
+	}
+	relay := members["relay"]
+	relay.Endpoint, relay.OuterAddress = "192.0.2.10:51820", "192.0.2.10"
+	config := &spec.FleetMesh{
+		ReviewedPaths: true, RelayServer: "relay",
+		Members: []*spec.FleetMeshMember{members["a"], members["b"], members["c"], relay},
+	}
+	add := func(a, b, kind string) {
+		config.Paths = append(config.Paths, &spec.FleetMeshPath{FirstServer: a, SecondServer: b, Kind: kind})
+	}
+	add("a", "b", addresses.PathRelay)
+	add("b", "c", addresses.PathRelay)
+	add("a", "c", addresses.PathIPv4)
+	s := snapshot{config: config, reports: reports}
+	pool := netip.MustParsePrefix(addresses.DefaultPool)
+	if !s.relayNeedsUpdate(config, members) || s.transit(relay, relay, members, pool) != nil ||
+		s.transit(members["a"], relay, members, pool) != nil {
+		t.Fatal("an old relay was offered forwarding beyond the reviewed pairs")
+	}
+	reports["relay"].SupportsMeshTransitPairs = true
+	if got := s.transit(relay, relay, members, pool); len(got.GetPairs()) != 2 {
+		t.Fatalf("an updated relay lost its selected pairs: %v", got)
+	}
+	reports["relay"].SupportsMeshTransitPairs = false
+	config.Paths[2].Kind = addresses.PathRelay
+	if got := s.transit(relay, relay, members, pool); len(got.GetForward()) != 3 || len(got.GetPairs()) != 0 {
+		t.Fatalf("a legacy relay did not get the equivalent full topology: %v", got)
+	}
 }
