@@ -135,10 +135,7 @@ func apiExitCode(err error) (int, bool) {
 // flag's default isn't the variable, so help doesn't print it, and errors
 // name the setting, not its value.
 func (g *globalFlags) databaseOf(stdio IO, dir datadir.Dir) (string, error) {
-	location, from := g.database, "--database"
-	if location == "" {
-		location, from = stdio.Getenv(envDatabase), envDatabase
-	}
+	location, from := g.databaseOverride(stdio)
 	switch {
 	case location == "":
 		return dir.StateDB(), nil
@@ -147,4 +144,11 @@ func (g *globalFlags) databaseOf(stdio IO, dir datadir.Dir) (string, error) {
 			"Leave it unset to keep the control plane's state in SQLite, in the data directory", from)}
 	}
 	return location, nil
+}
+
+func (g *globalFlags) databaseOverride(stdio IO) (location, from string) {
+	if g.database != "" {
+		return g.database, "--database"
+	}
+	return stdio.Getenv(envDatabase), envDatabase
 }

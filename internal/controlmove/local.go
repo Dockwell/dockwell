@@ -59,13 +59,27 @@ func LockLocal(root string) (*os.File, error) {
 }
 
 func localSocket(dir *os.File) string {
-	const name = "control/local/move.sock"
+	return privateSocket(dir, "control/local/move.sock")
+}
+
+// UndoReviewSocket is where the moved panel reaches a local recovery command.
+func UndoReviewSocket(dir *os.File) string {
+	return privateSocket(dir, "undo-review/review.sock")
+}
+
+func privateSocket(dir *os.File, name string) string {
 	path := filepath.Join(dir.Name(), name)
 	if runtime.GOOS == "linux" && len(path) >= len(unix.RawSockaddrUnix{}.Path) {
 		// Unix socket addresses have a shorter limit than filesystem paths.
 		path = fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), name)
 	}
 	return path
+}
+
+// ListenUndoReview starts the owner-only socket for a recovery review. The
+// caller holds the data directory lock while the review is open.
+func ListenUndoReview(ctx context.Context, dir *os.File) (net.Listener, error) {
+	return listenLocalSocket(ctx, UndoReviewSocket(dir))
 }
 
 // ListenLocal opens the owner-only command socket. The caller holds the
@@ -127,13 +141,17 @@ func listenLocalSocket(ctx context.Context, path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// LocalStoreSelection identifies an explicit PostgreSQL location for local
-// confirmation. It includes defaults resolved in this process and ignores the
-// password; the socket receives only the digest. An empty value selects the
-// store already opened by the daemon.
+// LocalStoreSelection identifies the store for local confirmation. For
+// PostgreSQL it includes connection defaults resolved in this process and
+// ignores the password. The socket receives only the digest.
 func LocalStoreSelection(location string) (string, error) {
 	if !store.IsPostgres(location) {
-		return "", nil
+		path, err := filepath.Abs(location)
+		if err != nil {
+			return "", fmt.Errorf("can't resolve the SQLite database path: %w", err)
+		}
+		sum := sha256.Sum256([]byte(path))
+		return "sqlite:" + hex.EncodeToString(sum[:]), nil
 	}
 	cfg, err := pgx.ParseConfig(location)
 	if err != nil {
@@ -167,7 +185,7 @@ func LocalStoreSelection(location string) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return "postgres:" + hex.EncodeToString(sum[:]), nil
 }
 
 // LocalHandler handles commands that reach the private socket. Its filesystem

@@ -27,6 +27,7 @@ import (
 	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/datadir"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/seal"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -325,13 +326,18 @@ func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			location, err := g.databaseOf(stdio, dir)
-			if err != nil {
-				return err
-			}
-			selection, err := controlmove.LocalStoreSelection(location)
-			if err != nil {
-				return err
+			location, from := g.databaseOverride(stdio)
+			var selection string
+			if location == "" {
+				location = dir.StateDB()
+			} else {
+				if !store.IsPostgres(location) && strings.Contains(location, "://") {
+					return usageError{fmt.Errorf("%s must be a PostgreSQL URL or a SQLite file path. Use the running control plane's database", from)}
+				}
+				selection, err = controlmove.LocalStoreSelection(location)
+				if err != nil {
+					return err
+				}
 			}
 			lock, err := controlmove.LockLocal(dir.Root)
 			switch {
@@ -344,6 +350,15 @@ func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 			default:
 				defer lock.Close()
 				afterControlLock(ctx)
+				if selection != "" && !store.IsPostgres(location) {
+					expected, err := controlmove.LocalStoreSelection(dir.StateDB())
+					if err != nil {
+						return err
+					}
+					if selection != expected {
+						return errors.New("the SQLite database you selected differs from this data directory's store. Select its state.db or omit the override")
+					}
+				}
 				key, db, err := openControl(ctx, dir, location)
 				if err != nil {
 					return err
@@ -366,7 +381,7 @@ func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 }
 
 func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
-	var newServerStopped bool
+	var newServerStopped, abandonNewServer bool
 	cmd := &cobra.Command{
 		Use:   "undo",
 		Short: "On the old control server, take the control plane back from a move that isn't confirmed",
@@ -381,10 +396,16 @@ func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
 			}
 			hostname, _ := os.Hostname()
 			out := cmd.OutOrStdout()
-			undone, err := controlmove.Undo(cmd.Context(), controlmove.UndoConfig{
+			cfg := controlmove.UndoConfig{
 				Dir: dir, Hostname: hostname, NewServerStopped: newServerStopped,
 				Say: func(format string, a ...any) { fmt.Fprintf(out, format+"\n", a...) },
-			})
+			}
+			if abandonNewServer {
+				cfg.ReviewAbandonment = func(ctx context.Context, db *store.DB, key *seal.Key, notice controlmove.Notice) (string, error) {
+					return reviewUndoRecovery(ctx, dir, db, key, notice, out)
+				}
+			}
+			undone, err := controlmove.Undo(cmd.Context(), cfg)
 			if err != nil {
 				return err
 			}
@@ -398,12 +419,19 @@ func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
 			} else {
 				fmt.Fprintln(out, "Start Dockwell again so it leads: sudo systemctl restart dockwell, or dockwell run.")
 			}
-			fmt.Fprintln(out, "Servers that were offline, or that joined the new control server, need sudo dockwell agent repoint "+undone.AgentURL+" on each.")
+			if undone.Abandoned {
+				fmt.Fprintln(out, "Run sudo dockwell agent repoint "+undone.AgentURL+" on each surviving server. Give servers whose certificates changed or that joined later a new join ticket.")
+			} else {
+				fmt.Fprintln(out, "Servers that were offline, or that joined the new control server, need sudo dockwell agent repoint "+undone.AgentURL+" on each.")
+			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&newServerStopped, "new-server-stopped", false,
-		"stage the undo while the new control server is unreachable and retry until it confirms its durable fence")
+		"stage the undo while the new control server is unreachable and retry until it confirms it stopped leading")
+	cmd.Flags().BoolVar(&abandonNewServer, "abandon-new-server", false,
+		"recover after you permanently destroyed the receiving server's control data and confirmed it with a passkey")
+	cmd.MarkFlagsMutuallyExclusive("new-server-stopped", "abandon-new-server")
 	return cmd
 }
 

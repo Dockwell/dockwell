@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -366,6 +367,75 @@ func TestAnUndoStopsTheNewControlServerFirstAndTakesWhatItRenewed(t *testing.T) 
 
 // B can confirm from disk while A is staged. A learns the durable outcome
 // when B returns, and never publishes a competing control store.
+func TestTheOriginalAgentCanRenewWhileTheUndoIsAskingTheReceiver(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m := moveBetweenTwo(t)
+	m.listen(t)
+	self, err := enroll.Load(m.a.Agent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	var renewErr error
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		once.Do(func() {
+			key, csr, err := pki.NewServerKey()
+			if err != nil {
+				renewErr = err
+				return
+			}
+			cert, err := m.bAuth.Renew(ctx, m.own, pki.SerialString(self.Cert()), csr)
+			if err != nil {
+				renewErr = err
+				return
+			}
+			self.Replace(key, cert)
+			renewErr = self.Save(m.a.Agent())
+		})
+		if renewErr != nil {
+			return nil, renewErr
+		}
+		return m.dial(ctx, network, addr)
+	}
+	if _, err := Undo(ctx, UndoConfig{Dir: m.a, Hostname: "old", Dial: dial}); err != nil {
+		t.Fatal(err)
+	}
+	back, key, auth := m.openBack(t)
+	if _, err := auth.CheckConnection(ctx, m.own, pki.SerialString(self.Cert())); err != nil {
+		t.Fatalf("the restored store did not take the certificate saved during the undo: %v", err)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	hub, err := fleet.New(ctx, back, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader := NewLeader(back, key, auth.InstallID(), m.a.Control(), logger)
+	handler := agentapi.NewHandler(auth, hub, logger, agentapi.WithGenerations(leader))
+	addr := listenForMoveAgents(t, auth, handler, "127.0.0.1")
+	restarted, err := enroll.Load(m.a.Agent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.ControlURL = "https://" + addr
+	stream := connectMoveAgent(t, restarted, nil)
+	welcome, err := stream.Receive()
+	if err != nil || welcome.GetWelcome() == nil {
+		t.Fatalf("the restarted agent didn't reconnect: %v, %v", welcome, err)
+	}
+	before := pki.SerialString(restarted.Cert())
+	if err := restarted.Renew(ctx); err != nil {
+		t.Fatalf("the restarted agent didn't renew on the restored control server: %v", err)
+	}
+	after := pki.SerialString(restarted.Cert())
+	if after == before {
+		t.Fatal("renewal did not change the certificate")
+	}
+	if _, err := auth.CheckConnection(ctx, m.own, after); err != nil {
+		t.Fatalf("the restored control server refused the renewed certificate: %v", err)
+	}
+}
+
 func TestAnOfflineConfirmWinsAgainstAStagedUndo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -419,7 +489,7 @@ func TestAnUnreachableReceiverLeavesTheUndoStaged(t *testing.T) {
 	if _, err := os.Stat(m.a.SealKey()); !os.IsNotExist(err) {
 		t.Fatalf("A published a staged undo: %v", err)
 	}
-	if !strings.Contains(PendingUndoStatus(m.a.Root), "durable fence") {
+	if !strings.Contains(PendingUndoStatus(m.a.Root), "confirms it stopped leading") {
 		t.Fatal("A forgot the pending decision after the way back expired")
 	}
 }

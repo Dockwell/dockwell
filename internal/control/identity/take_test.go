@@ -13,6 +13,40 @@ import (
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
+func TestOwnPreviousSerialLeavesTheCurrentCertificateEligible(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		f := newFixture(t, backend)
+		own, err := f.a.EnrollLocal(ctx, csr(t), "own")
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := own.Server.ID
+		current, err := f.a.CA().SignServer(csr(t), server, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		returned := map[string]ReturnCertificate{
+			server: {
+				Current: pki.SerialString(current), Previous: own.Server.CertSerial,
+				KeyHash: pki.KeyHash(current), NotAfter: current.NotAfter,
+			},
+		}
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			return f.a.InstallReturnWindow(ctx, tx, "gen_return", time.Now().Add(time.Hour), returned, server, own.Cert)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := Open(ctx, f.db, f.key, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took, err := a.TakeOnce(ctx, server, current); !took || err != nil {
+			t.Fatalf("the current certificate was refused after the renewal answer arrived: %t, %v", took, err)
+		}
+	})
+}
+
 func TestCertificateReturnUsesSerialsAcrossLifetimesAndClockChanges(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		ctx := t.Context()

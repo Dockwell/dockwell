@@ -100,8 +100,8 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           return { title: t`A newer control plane leads, so this one stopped`, icon: "server", tone: "critical" };
         case "control_move.new_server_stopped":
           return { title: t`The new control server stopped leading after the undo`, icon: "server" };
-        case "control_move.new_server_leads":
-          return { title: t`The new control server still leads after the undo`, icon: "server", tone: "critical" };
+        case "control_move.receiver_destroyed":
+          return { title: t`Confirmed the receiving server's control data was destroyed`, icon: "server", tone: "warning" };
       }
       const volume = event.backup?.volume ?? name;
       if (event.action === "backup.taken") return { title: t`Backed up ${volume}`, icon: "archive" };

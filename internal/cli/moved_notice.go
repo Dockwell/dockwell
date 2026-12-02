@@ -241,8 +241,13 @@ func movedPage(n controlmove.Notice) http.Handler {
 
 func pendingMovePage(n controlmove.Notice, root string) http.Handler {
 	moved := movedPage(n)
+	review := proxyUndoReview(root)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if pending := controlmove.PendingUndoStatus(root); pending != "" {
+			if r.URL.Path == undoReviewPath || strings.HasPrefix(r.URL.Path, undoReviewPath+"/") {
+				review.ServeHTTP(w, r)
+				return
+			}
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Retry-After", "60")
 			if strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/dockwell.") {

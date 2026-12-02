@@ -21,19 +21,24 @@ const PendingUndoFile = "undo-pending.json"
 // ActionNewServerStopped records the acknowledged undo on the restored server.
 const ActionNewServerStopped = "control_move.new_server_stopped"
 
+// ActionReceiverDestroyed records the owner's disaster recovery attestation.
+const ActionReceiverDestroyed = "control_move.receiver_destroyed"
+
 // UndoRetry is how often a staged undo asks the new control server again.
 var UndoRetry = time.Minute
 
 type pendingUndo struct {
-	Move       string   `json:"move"`
-	Address    string   `json:"address"`
-	Generation int64    `json:"generation"`
-	ID         string   `json:"generation_id"`
-	ControlURL string   `json:"control_url"`
-	Notice     Notice   `json:"notice"`
-	Servers    []string `json:"servers"`
-	Retry      bool     `json:"retry"`
-	Problem    string   `json:"problem,omitempty"`
+	Move          string   `json:"move"`
+	Address       string   `json:"address"`
+	Generation    int64    `json:"generation"`
+	ID            string   `json:"generation_id"`
+	ControlURL    string   `json:"control_url"`
+	Notice        Notice   `json:"notice"`
+	Servers       []string `json:"servers"`
+	Retry         bool     `json:"retry"`
+	Problem       string   `json:"problem,omitempty"`
+	AbandonedBy   string   `json:"abandoned_by,omitempty"`
+	RecoveryEvent string   `json:"recovery_event,omitempty"`
 }
 
 func writePendingUndo(dir string, p pendingUndo) error {
@@ -78,7 +83,10 @@ func pendingUndoMessage(p pendingUndo) string {
 	if p.Problem != "" {
 		return "The staged undo cannot proceed. The receiving control server confirmed the move. Use its panel to manage your servers."
 	}
-	return fmt.Sprintf("The undo is staged. This server takes no control plane changes until %s confirms its durable fence. Start or update Dockwell there, then run sudo dockwell control move undo here to retry.", p.Address)
+	if p.AbandonedBy != "" {
+		return "The owner confirmed the receiving server's data was destroyed. The undo is still staged, so this server takes no changes. Run sudo dockwell control move undo to finish recovery."
+	}
+	return fmt.Sprintf("The undo is staged. This server takes no changes until %s confirms it stopped leading. Start or update Dockwell there and retry the undo. If you permanently destroyed its control data and every copy that could start it again, run sudo dockwell control move undo --abandon-new-server and confirm with your passkey in the original panel.", p.Address)
 }
 
 // PendingUndoStatus describes the staged undo for the CLI and the moved panel.

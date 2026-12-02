@@ -79,6 +79,7 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 			for _, override := range []struct{ location, want string }{
 				{"postgres://%", "PostgreSQL URL is invalid"},
 				{"postgres://postgres@127.0.0.1/elsewhere", "differs from the running control plane"},
+				{filepath.Join(dir.Root, "other.db"), "differs from the running control plane"},
 			} {
 				if r := run(t, env, "control", "move", "confirm", "--database", override.location); r.code == exitOK || !strings.Contains(r.err, override.want) {
 					t.Fatalf("a mismatched online override = %d %q", r.code, r.err)
@@ -88,6 +89,11 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 			defer db.Lift()
 			if r := confirm(); r.code == exitOK || !strings.Contains(r.err, "taking the control plane back") {
 				t.Fatalf("confirm while the running store is fenced = %d %q", r.code, r.err)
+			}
+			if backend == store.SQLite {
+				if r := run(t, env, "control", "move", "confirm", "--database", location); r.code == exitOK || !strings.Contains(r.err, "taking the control plane back") {
+					t.Fatalf("confirm naming the running SQLite store = %d %q", r.code, r.err)
+				}
 			}
 		})
 

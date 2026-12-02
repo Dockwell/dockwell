@@ -348,4 +348,48 @@ a_dw token create >"$work/back-token.log" 2>&1 || fail "the old control server d
 [[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted through the undo without the third machine"
 say "an unreachable receiver leaves the old control server staged until it verifies the durable undo"
 
-echo "control-move: a handover that doesn't finish leaves one leader; a move keeps the old control server's apps placed and running and fences it; an undo stops the new control server first and takes renewed certificates; a crash after the commit leaves the move standing; a staged undo waits for the receiver's durable answer"
+# Move to a fresh receiver, have the original agent renew on it, then lose
+# the receiver and its only copy of the live store. The old control plane
+# stays staged until the owner confirms recovery in its panel.
+stop_d
+rm -rf "$work/d"
+a_dw control move --address "127.0.0.1:$d_agents" --yes >"$work/plan-lost.log" 2>&1 || fail "can't plan the move to the receiver that will be lost"
+move_ticket=$(grep -o 'dwm1\.[A-Za-z0-9_-]*' "$work/plan-lost.log" | head -1)
+receive d >"$work/receive-lost.log" 2>&1 || fail "the receiver that will be lost couldn't take over"
+wait_for 300 sh -c "! test -e '$work/a/control' && test -e '$work/a/agent/control-moved'" || fail "the original server didn't give up the control plane"
+start_d
+wait_for 300 healthy "$d_api" || fail "the receiver that will be lost didn't start"
+stop_a
+"$renew" "$work/a/agent" >"$work/renew-lost.log" 2>&1 || fail "the original server didn't renew before the receiver was lost"
+start_a
+stop_d
+a_dw control move undo --new-server-stopped >"$work/stage-lost.log" 2>&1 || fail "the undo against the lost receiver wasn't staged"
+rm -rf "$work/d"
+DOCKWELL_DATA_DIR="$work/a" DOCKWELL_LOG_FORMAT=text "$full" control move undo --abandon-new-server >"$work/review-lost.log" 2>&1 &
+review_pid=$!
+pids+=("$review_pid")
+origin="http://localhost:$a_api"
+review="$origin/control-move-recovery"
+wait_for 100 curl -fsS "$review" || fail "the original panel didn't offer the recovery review"
+receiver="https://127.0.0.1:$d_agents"
+wrong=$(curl -sS -o /dev/null -w '%{http_code}' -H "Origin: $origin" -H 'Content-Type: application/json' -d '{"destroyed":"wrong"}' "$review/begin")
+[[ "$wrong" == 400 ]] || fail "the recovery review accepted the wrong receiver address"
+unsigned=$(curl -sS -o /dev/null -w '%{http_code}' -H "Origin: $origin" -H 'Content-Type: application/json' -d "{\"destroyed\":\"$receiver\"}" "$review/finish")
+[[ "$unsigned" == 403 ]] || fail "the recovery review accepted an unsigned answer"
+[[ -e "$work/a/undo-pending.json" && ! -e "$work/a/control" ]] || fail "the original server published before the owner's review"
+"$stepup" "$origin" "$cookie" "$passkey" recover-control-move "$receiver" || fail "the owner couldn't approve recovery with the saved passkey"
+wait "$review_pid" || fail "the approved recovery failed"
+grep -q "Recovered the control plane after you confirmed" "$work/review-lost.log" || fail "the command didn't say it recovered the control plane"
+stop_a
+a_own_before=$(connections a old-control)
+start_a
+wait_for 300 healthy "$a_api" || fail "the original server didn't lead after recovery"
+wait_for 300 sh -c "test \$(grep -c '\"msg\":\"server connected\".*\"name\":\"old-control\"' '$work/a.log') -gt $a_own_before" ||
+  fail "the original agent didn't return with its recovered identity"
+[[ "$(jq -r .server_id "$work/a/agent/agent.json")" == "$a_server" ]] || fail "recovery changed the original server's ID"
+[[ ! -e "$work/a/undo-pending.json" ]] || fail "the original server still keeps the pending undo after recovery"
+a_dw token create >"$work/recovered-token.log" 2>&1 || fail "the original server doesn't take changes after recovery"
+[[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted during recovery"
+say "the original panel required the owner's passkey before recovering from a permanently lost receiver"
+
+echo "control-move: passed handover, undo, crash recovery, staged retry, and passkey-approved recovery after losing the receiver"

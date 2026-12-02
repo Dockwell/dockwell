@@ -73,7 +73,13 @@ func (a *Authority) InstallReturnWindow(ctx context.Context, tx *store.Tx, gener
 	}
 	serial := pki.SerialString(cert)
 	switch {
-	case serial == s.CertSerial || serial == s.PrevCertSerial:
+	case serial == s.CertSerial:
+		if err := tx.PutSetting(ctx, settingTookPrefix+own, []byte(generation)); err != nil {
+			return err
+		}
+	case serial == s.PrevCertSerial:
+		// A renewal answer may still be on its way to this agent. Leave
+		// the current serial eligible to be taken when it connects.
 	case w.Servers[own].Current == serial && a.signedFor(cert, own, a.now()):
 		if err := a.recordTake(ctx, tx, own, cert, s.PrevCertSerial, generation); err != nil {
 			return err
@@ -81,14 +87,33 @@ func (a *Authority) InstallReturnWindow(ctx context.Context, tx *store.Tx, gener
 	default:
 		return errors.New("this server's own certificate was replaced on the receiving control server. Use its current server identity to finish the undo")
 	}
-	if err := tx.PutSetting(ctx, settingTookPrefix+own, []byte(generation)); err != nil {
-		return err
-	}
 	raw, err := json.Marshal(w)
 	if err != nil {
 		return err
 	}
 	return tx.PutSetting(ctx, settingTakeAfter, raw)
+}
+
+// RecoverLocalCertificate issues a fresh certificate for the original control
+// server during offline recovery. The restored store has no attestation for
+// returning certificates, so any earlier take window is discarded.
+func (a *Authority) RecoverLocalCertificate(ctx context.Context, tx *store.Tx, server string, csr []byte) (*x509.Certificate, error) {
+	if _, err := a.checkServer(ctx, tx, server); err != nil {
+		return nil, err
+	}
+	cert, err := a.ca.SignServer(csr, server, a.now())
+	if err != nil {
+		return nil, err
+	}
+	if err := dropTakeWindow(ctx, tx); err != nil {
+		return nil, err
+	}
+	if err := tx.UpdateServerCert(ctx, server, store.CertUpdate{
+		Serial: pki.SerialString(cert), KeyHash: pki.KeyHash(cert), NotAfter: cert.NotAfter,
+	}); err != nil {
+		return nil, err
+	}
+	return cert, nil
 }
 
 // dropTakeWindow forgets a window that ended, and which servers it took a
