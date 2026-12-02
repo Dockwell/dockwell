@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"google.golang.org/protobuf/proto"
 
@@ -48,11 +49,13 @@ type pathNamespaceCase struct {
 	TCP        string
 	Status     bool
 	EchoPort   uint16
+	FailApply  *agentv1.MeshDesired
 }
 
 type pathKernelHealth struct {
-	Peers    []*agentv1.MeshHandshake
-	Verified string
+	Peers            []*agentv1.MeshHandshake
+	Verified         string
+	ScratchHandshake bool
 }
 
 func TestMeshPathNamespaceHelper(t *testing.T) {
@@ -76,32 +79,81 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		probePeers(c.Desired, rows)
-		if err := json.NewEncoder(os.Stdout).Encode(pathKernelHealth{Peers: rows, Verified: verifiedPathLease(c.Desired.GetPathLease(), time.Now())}); err != nil {
+		lease := c.Desired.GetPathLease()
+		health := pathKernelHealth{Peers: rows, Verified: verifiedPathLease(lease, time.Now())}
+		if len(lease.GetVerifyPeers()) > 0 {
+			client, err := wgctrl.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			device, err := client.Device(verificationLink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			health.ScratchHandshake = len(device.Peers) > 0 && !slices.ContainsFunc(device.Peers, func(p wgtypes.Peer) bool {
+				return p.LastHandshakeTime.IsZero()
+			})
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(health); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
 	if c.Desired != nil {
-		var rules strings.Builder
-		rules.WriteString(firewall(c.Desired, nil, true, ingressSockets{}, nil))
-		if c.EchoPort != 0 {
-			peer := c.Desired.GetPeers()[0].GetAddress()
-			local := c.Desired.GetAddress()
-			for _, verb := range []string{"sport", "dport"} {
-				fmt.Fprintf(&rules, "insert rule %s input iifname %q ip saddr %s ip daddr %s tcp %s %d accept\n",
-					table, paths.Interface, peer, local, verb, c.EchoPort)
-				fmt.Fprintf(&rules, "insert rule %s output oifname %q ip saddr %s ip daddr %s tcp %s %d accept\n",
-					table, paths.Interface, local, peer, verb, c.EchoPort)
+		install := func(ctx context.Context, desired, previous *agentv1.MeshDesired) error {
+			var rules strings.Builder
+			rules.WriteString(firewall(desired, nil, true, ingressSockets{}, nil))
+			if c.EchoPort != 0 {
+				for _, p := range desired.GetPeers() {
+					peer, local := p.GetAddress(), desired.GetAddress()
+					for _, verb := range []string{"sport", "dport"} {
+						fmt.Fprintf(&rules, "insert rule %s input iifname %q ip saddr %s ip daddr %s tcp %s %d accept\n",
+							table, paths.Interface, peer, local, verb, c.EchoPort)
+						fmt.Fprintf(&rules, "insert rule %s output oifname %q ip saddr %s ip daddr %s tcp %s %d accept\n",
+							table, paths.Interface, local, peer, verb, c.EchoPort)
+					}
+				}
 			}
+			if err := m.runNft(ctx, rules.String(), false); err != nil {
+				return err
+			}
+			return configureKernelFrom(desired, previous, &c.Key)
 		}
-		if err := m.runNft(t.Context(), rules.String(), false); err != nil {
-			t.Fatal(err)
+		if c.FailApply == nil {
+			if err := install(t.Context(), c.Desired, nil); err != nil {
+				t.Fatal(err)
+			}
+			return
 		}
-		if err := configureKernel(c.Desired, &c.Key); err != nil {
-			t.Fatal(err)
+		m.Dir, m.desired, m.running = t.TempDir(), c.Desired, true
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		injected := errors.New("injected transport install failure")
+		err := m.updateTransport(ctx, c.FailApply, func(local context.Context) error {
+			if m.desired == c.Desired {
+				return install(local, c.Desired, c.FailApply)
+			}
+			if err := install(local, c.FailApply, c.Desired); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(c.Self, "changed"), nil, 0o600); err != nil {
+				return err
+			}
+			for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); {
+				if _, err := os.Stat(filepath.Join(c.Self, "retry")); err == nil {
+					return injected
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			return errors.New("did not observe progress during the failed apply")
+		})
+		if !errors.Is(err, injected) || m.transportRetry != nil {
+			t.Fatalf("transport restore: %v", err)
 		}
 		return
 	}
+
 	var mu sync.Mutex
 	var receipts []*agentv1.MeshPathReceipt
 	l := &pathListener{receipt: func(row *agentv1.MeshPathReceipt) {
@@ -519,28 +571,40 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		}
 		commands = append(commands, cmd)
 	}
-	readCount := func(want int, wait time.Duration) int {
+	const maxStall = 75 * time.Second
+	progress := func() tcpProgress {
+		var out tcpProgress
+		if raw, err := os.ReadFile(count); err == nil {
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if out.MaxStall > maxStall {
+			t.Fatalf("the original TCP connection stalled for %s before echo %d (limit %s)", out.MaxStall, out.Received, maxStall)
+		}
+		return out
+	}
+	readCount := func(phase string, sent int, wait time.Duration) {
 		t.Helper()
-		deadline := time.Now().Add(wait)
-		for time.Now().Before(deadline) {
-			raw, _ := os.ReadFile(count)
-			if i, err := strconv.Atoi(string(raw)); err == nil && i > want {
-				return i
+		for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
+			if row := progress(); row.Received > sent {
+				t.Logf("%s: baseline sent frame %d, received frame %d, longest stall %s", phase, sent, row.Received, row.MaxStall)
+				return
 			}
 			time.Sleep(30 * time.Millisecond)
 		}
 		diagnostics, _ := exec.CommandContext(ctx, "ip", "netns", "exec", ns[0], "ss", "-tino").CombinedOutput()
-		t.Fatalf("the original TCP connection stopped after frame %d: %s", want, diagnostics)
-		return 0
+		t.Fatalf("%s: the original connection had no echo of a frame sent after frame %d: %s", phase, sent, diagnostics)
 	}
-	first := readCount(5, 15*time.Second)
+	readCount("initial IPv4", 5, 15*time.Second)
 	blockMeshWAN(ctx, t, ns...)
 
 	check := func(kind string, generation uint64, waitUntil time.Time) {
 		var previous string
-		sawVerification := false
+		sawSizeFailure := false
 		t.Helper()
 		for ctx.Err() == nil {
+			var handshakes [2]bool
 			for i, name := range ns {
 				select {
 				case policy := <-policies[i]:
@@ -550,7 +614,6 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 							t.Fatalf("apply handoff in %s: %v: %s", name, err, out)
 						}
 						applied[i] = policy
-						sawVerification = sawVerification || len(policy.GetPathLease().GetVerifyPeers()) > 0
 					}
 				default:
 				}
@@ -568,16 +631,19 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				if err := json.NewDecoder(bytes.NewReader(out)).Decode(&health); err != nil {
 					t.Fatalf("decode kernel health: %v: %s", err, out)
 				}
-				reports[i].Peers, reports[i].VerifiedPathLease = health.Peers, health.Verified
+				handshakes[i] = health.ScratchHandshake
+				reports[i].Peers, reports[i].VerifiedPathDataLease = health.Peers, health.Verified
 				reports[i].Applied = paths.PolicyDigest(applied[i])
 				reports[i].Generation = applied[i].GetGeneration()
 			}
 			probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish)
+			sawSizeFailure = sawSizeFailure || handshakes[1] && reports[0].GetVerifiedPathDataLease() != "" &&
+				reports[1].GetVerifiedPathDataLease() == "" && applied[0].GetPathLease().GetId() == applied[1].GetPathLease().GetId()
 			state := fmt.Sprintf("generation %d/%d, endpoints %s/%s, echo %t/%t, candidate verified %t/%t",
 				applied[0].GetGeneration(), applied[1].GetGeneration(),
 				reports[0].GetPeers()[0].GetObservedEndpoint(), reports[1].GetPeers()[0].GetObservedEndpoint(),
 				reports[0].GetPeers()[0].GetProbePassed(), reports[1].GetPeers()[0].GetProbePassed(),
-				reports[0].GetVerifiedPathLease() != "", reports[1].GetVerifiedPathLease() != "")
+				reports[0].GetVerifiedPathDataLease() != "", reports[1].GetVerifiedPathDataLease() != "")
 			if state != previous {
 				t.Log(state)
 				previous = state
@@ -589,7 +655,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 			if !waitUntil.IsZero() {
 				for _, server := range status.GetServers() {
 					if server.GetPeers()[0].GetPath() != kind {
-						t.Fatalf("the controller promoted the candidate while its WireGuard packets were blocked: %v", server.GetPeers()[0])
+						t.Fatalf("the controller promoted the candidate despite a one-way WireGuard size limit: %v", server.GetPeers()[0])
 					}
 				}
 			}
@@ -601,8 +667,8 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				endpoint, err := netip.ParseAddrPort(server.GetPeers()[0].GetObservedEndpoint())
 				return err != nil || paths.IsTailscaleAddress(endpoint.Addr()) != (kind == paths.PathTailscale)
 			}) {
-				if !waitUntil.IsZero() && !sawVerification {
-					t.Fatal("the recovery window did not exercise candidate WireGuard verification")
+				if !waitUntil.IsZero() && !sawSizeFailure {
+					t.Fatal("the recovery window did not observe a working scratch handshake and a one-way full-size echo failure")
 				}
 				return
 			}
@@ -613,18 +679,27 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 	check(paths.PathTailscale, 3, time.Time{})
 	// New traffic can use the tunnel as soon as both inner echoes pass.
 	// The established TCP socket retransmits on its own backed-off timer.
-	afterFallback := readCount(first, 50*time.Second)
-	for _, name := range ns {
-		pathNamespaceNFT(ctx, t, name, `flush chain inet upstream inbound
-add rule inet upstream inbound iifname "wan0" udp dport 51820 ct zone 0 drop`)
-	}
+	readCount("Tailscale cutover", progress().Sent, 50*time.Second)
+	// Discovery and WireGuard handshakes cross WAN in both directions. Only
+	// full-size WireGuard packets bound for the first server are blocked.
+	pathNamespaceNFT(ctx, t, ns[0], `flush chain inet upstream inbound
+add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 drop`)
+	pathNamespaceNFT(ctx, t, ns[1], "flush chain inet upstream inbound")
 	check(paths.PathTailscale, 3, time.Now().Add(150*time.Second))
-	beforeRecovery := readCount(afterFallback, 5*time.Second)
+	readCount("Tailscale after blocked recovery", progress().Sent, 5*time.Second)
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, "delete table inet upstream")
 	}
 	check(paths.PathIPv4, 4, time.Time{})
-	readCount(beforeRecovery, 5*time.Second)
+	for _, name := range ns {
+		pathNamespaceNFT(ctx, t, name, `table inet upstream {
+			chain inbound {
+				type filter hook prerouting priority -150; policy accept;
+				iifname "tailscale0" udp dport 51820 drop
+			}
+		}`)
+	}
+	readCount("IPv4 recovery", progress().Sent, 5*time.Second)
 	if err := os.WriteFile(done, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -632,6 +707,11 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ct zone 0 drop`)
 		t.Fatalf("the original TCP client failed: %v", err)
 	}
 	commands = commands[1:]
+}
+
+type tcpProgress struct {
+	Sent, Received int
+	MaxStall       time.Duration
 }
 
 func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
@@ -672,6 +752,21 @@ func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 	}
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
+	count := filepath.Join(c.Self, "count")
+	var progress tcpProgress
+	save := func() {
+		body, err := json.Marshal(progress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(count+".next", body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(count+".next", count); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lastEcho := time.Now()
 	for i := 1; ; i++ {
 		if _, err := os.Stat(filepath.Join(c.Self, "done")); err == nil {
 			return
@@ -680,6 +775,8 @@ func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 			t.Fatal(err)
 		}
 		sent := fmt.Sprintf("%06d %s\n", i, strings.Repeat("x", 8192))
+		progress.Sent = i
+		save()
 		if _, err := io.WriteString(conn, sent); err != nil {
 			t.Fatal(err)
 		}
@@ -687,9 +784,11 @@ func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 		if err != nil || received != sent {
 			t.Fatalf("the original TCP connection lost frame %d: %v", i, err)
 		}
-		if err := os.WriteFile(filepath.Join(c.Self, "count"), []byte(strconv.Itoa(i)), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		now := time.Now()
+		progress.Received = i
+		progress.MaxStall = max(progress.MaxStall, now.Sub(lastEcho))
+		lastEcho = now
+		save()
 		time.Sleep(50 * time.Millisecond)
 	}
 }
@@ -698,7 +797,7 @@ func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
 		t.Skip("creating private network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	names := []string{
 		fmt.Sprintf("dockwell-mtu-a-%d", os.Getpid()),
@@ -773,7 +872,7 @@ func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
 		connect(i+1, 0, link.center, link.pathMTU)
 	}
 	for i, ns := range names {
-		cmd := pathNamespaceHelper(ctx, t, ns, exe, pathNamespaceCase{Desired: desired[i], Key: keys[i]})
+		cmd := pathNamespaceHelper(ctx, t, ns, exe, pathNamespaceCase{Desired: desired[i], Key: keys[i], EchoPort: handoffEchoPort})
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("configure the peer routes in %s: %v: %s", ns, err, out)
 		}
@@ -790,5 +889,90 @@ func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", names[0], "ping", "-M", "do", "-s", "1193", "-c", "1", "-w", "2", remote.Addr().String())
 	if out, err := cmd.CombinedOutput(); err == nil || !bytes.Contains(out, []byte("mtu=1220")) {
 		t.Fatalf("the tailnet pair did not enforce its 1220 byte route MTU: %v: %s", err, out)
+	}
+	verifyTransportRollback(ctx, t, exe, names, keys[0], desired[0])
+}
+
+func verifyTransportRollback(ctx context.Context, t *testing.T, exe string, namespaces []string, key wgtypes.Key, active *agentv1.MeshDesired) {
+	t.Helper()
+	ctx, stop := context.WithCancel(ctx)
+	var commands []*exec.Cmd
+	defer func() {
+		stop()
+		for _, cmd := range commands {
+			if cmd.ProcessState == nil {
+				_ = cmd.Wait()
+			}
+		}
+	}()
+	start := func(namespace string, c pathNamespaceCase) *exec.Cmd {
+		cmd := pathNamespaceHelper(ctx, t, namespace, exe, c)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		commands = append(commands, cmd)
+		return cmd
+	}
+	read := func(dir string) tcpProgress {
+		var row tcpProgress
+		if raw, err := os.ReadFile(filepath.Join(dir, "count")); err == nil {
+			if err := json.Unmarshal(raw, &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return row
+	}
+	await := func(label string, ready func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); {
+			if ready() {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal(label)
+	}
+	var dirs [2]string
+	var clients [2]*exec.Cmd
+	for i, peer := range active.GetPeers() {
+		dirs[i] = t.TempDir()
+		address := netip.MustParsePrefix(peer.GetAddress()).Addr().String()
+		start(namespaces[i+1], pathNamespaceCase{TCP: "server", Self: dirs[i], Peer: address})
+		clients[i] = start(namespaces[0], pathNamespaceCase{TCP: "client", Self: dirs[i], Peer: address})
+	}
+	await("the two TCP sessions did not start", func() bool {
+		return read(dirs[0]).Received > 0 && read(dirs[1]).Received > 0
+	})
+	dir := t.TempDir()
+	next := proto.CloneOf(active)
+	next.Peers[0].Endpoint = "198.51.100.99:51820"
+	next.Peers[0].OuterAddress = "198.51.100.99"
+	apply := start(namespaces[0], pathNamespaceCase{Key: key, Desired: active, FailApply: next, Self: dir, EchoPort: handoffEchoPort})
+	await("the failed path took no effect", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "changed"))
+		return err == nil
+	})
+	sent := read(dirs[1]).Sent
+	await("the unrelated TCP peer stopped during the failed install", func() bool {
+		return read(dirs[1]).Received > sent
+	})
+	if err := os.WriteFile(filepath.Join(dir, "retry"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	first, second := read(dirs[0]).Sent, read(dirs[1]).Sent
+	await("the original TCP sessions did not continue after rollback", func() bool {
+		return read(dirs[0]).Received > first && read(dirs[1]).Received > second
+	})
+	for i, cmd := range clients {
+		if err := os.WriteFile(filepath.Join(dirs[i], "done"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

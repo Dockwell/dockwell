@@ -258,7 +258,7 @@ func samePolicyInputs(a, b *agentv1.MeshReport) bool {
 		bytes.Equal(a.GetNextPublicKey(), b.GetNextPublicKey()) && bytes.Equal(a.GetTransitPublicKey(), b.GetTransitPublicKey()) &&
 		bytes.Equal(a.GetNextTransitPublicKey(), b.GetNextTransitPublicKey()) && a.GetSupportsMeshTransit() == b.GetSupportsMeshTransit() &&
 		a.GetGeneration() == b.GetGeneration() && a.GetRunning() == b.GetRunning() && a.GetUnavailable() == b.GetUnavailable() &&
-		a.GetVerifiedPathLease() == b.GetVerifiedPathLease() && a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
+		a.GetVerifiedPathDataLease() == b.GetVerifiedPathDataLease() && a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
 		slices.EqualFunc(a.GetPathResults(), b.GetPathResults(), samePathOutcome) &&
 		slices.Equal(a.GetOccupied(), b.GetOccupied()) && slices.EqualFunc(a.GetNetworks(), b.GetNetworks(), equalNet) &&
 		slices.EqualFunc(a.GetAllocations(), b.GetAllocations(), equalNet)
@@ -775,7 +775,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 	}
 	trial.ready = true
 	for id, lease := range trial.agents {
-		if !installed[id] || len(lease.GetVerifyPeers()) > 0 && m.reports[id].GetVerifiedPathLease() != trial.id {
+		if !installed[id] || len(lease.GetVerifyPeers()) > 0 && m.reports[id].GetVerifiedPathDataLease() != trial.id {
 			trial.ready = false
 			return nil
 		}
@@ -794,6 +794,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool) error {
 	s.networks = map[string][]*agentv1.MeshNetwork{}
 	s.transitCapable = map[string]bool{}
+	s.paths.confirmed = map[string]map[[32]byte]bool{}
 	s.dnsStored = map[string][]*agentv1.MeshDNSObservation{}
 	s.dnsHeld = m.admissions()
 	host, pool, err := addresses.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
@@ -801,7 +802,9 @@ func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool
 		return err
 	}
 	changed := map[string]string{}
-	for id, member := range s.membersInFleet() {
+	members := s.membersInFleet()
+	relay := members[s.config.GetRelayServer()]
+	for id, member := range members {
 		_, block := addresses.Server(host, pool, member.GetSlot())
 		previous := &agentv1.MeshReport{}
 		if old := s.stored[id]; old != "" {
@@ -818,6 +821,40 @@ func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool
 			report = previous
 		}
 		s.transitCapable[id] = report.GetSupportsMeshTransit()
+		known := make(map[[32]byte]bool, len(previous.GetConfirmedPaths()))
+		for _, raw := range previous.GetConfirmedPaths() {
+			if len(raw) == 32 {
+				known[[32]byte(raw)] = true
+			}
+		}
+		var confirmations [][]byte
+		for _, live := range s.config.GetPaths() {
+			if live.GetPrevious() == nil {
+				continue
+			}
+			var peerID string
+			switch id {
+			case live.GetFirstServer():
+				peerID = live.GetSecondServer()
+			case live.GetSecondServer():
+				peerID = live.GetFirstServer()
+			default:
+				continue
+			}
+			key := s.echoSelection(live, member, members[peerID], relay)
+			if key.endpoint == "" {
+				continue
+			}
+			token := confirmationToken(live, key)
+			echo := s.paths.echoes[id][peerID]
+			if known[token] || echo.selection == key && echo.verified.After(time.Unix(live.GetSwitchedUnix(), 0)) {
+				confirmations = append(confirmations, token[:])
+				if s.paths.confirmed[id] == nil {
+					s.paths.confirmed[id] = map[[32]byte]bool{}
+				}
+				s.paths.confirmed[id][token] = true
+			}
+		}
 		var rows []*agentv1.MeshNetwork
 		switch {
 		case (report.GetRunning() || len(report.GetNetworks()) != 0) && bytes.Equal(report.GetPublicKey(), member.GetPublicKey()):
@@ -829,10 +866,10 @@ func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool
 		if !s.dnsHeld[id] {
 			s.dnsStored[id] = m.observations(s, id, previous.GetDnsObservations())
 		}
-		if !persist || len(rows) == 0 && s.stored[id] == "" && s.acked[id] == 0 && len(s.dnsStored[id]) == 0 {
+		if !persist || len(rows) == 0 && s.stored[id] == "" && s.acked[id] == 0 && len(s.dnsStored[id]) == 0 && len(confirmations) == 0 {
 			continue
 		}
-		body, err := protojson.Marshal(&agentv1.MeshReport{PublicKey: member.GetPublicKey(), Networks: rows, Generation: s.acked[id], SupportsMeshTransit: s.transitCapable[id], DnsObservations: s.dnsStored[id]})
+		body, err := protojson.Marshal(&agentv1.MeshReport{PublicKey: member.GetPublicKey(), Networks: rows, Generation: s.acked[id], SupportsMeshTransit: s.transitCapable[id], DnsObservations: s.dnsStored[id], ConfirmedPaths: confirmations})
 		if err != nil {
 			return err
 		}

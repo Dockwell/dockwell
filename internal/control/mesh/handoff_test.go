@@ -189,7 +189,7 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 			t.Fatal("a prepare acknowledgement substituted for WireGuard proof")
 		}
 		m.reports = s.reports
-		m.reports[id].VerifiedPathLease = m.pathTrial.id
+		m.reports[id].VerifiedPathDataLease = m.pathTrial.id
 		if ready := m.distribute(s); (id == "a" && len(ready) != 0) || (id == "b" && !proto.Equal(pathSelection(ready[pair]), pathSelection(alternative))) {
 			t.Fatalf("wrong readiness after %s acknowledged prepare: %v", id, ready)
 		}
@@ -252,5 +252,229 @@ func TestReconnectWaitsForPathSizingCapability(t *testing.T) {
 		} else if st.last.GetPathMtu() != fleet.TailscaleMTU {
 			t.Fatalf("the older agent did not get the legacy MTU: %v", st.last)
 		}
+	}
+}
+
+func TestConfirmationRequiresEchoOnTheSettledSelectionAndGeneration(t *testing.T) {
+	now := time.Now()
+	active := &agentv1.MeshDesired{Generation: 12, Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", Endpoint: "100.64.0.2:51820"},
+	}}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{Settled: active}
+	s := &stream{applied: prepare}
+	echo := &agentv1.MeshHandshake{ServerId: "b", ProbePassed: true, ProbeEndpoint: "192.0.2.2:51820", ProbeGeneration: 12}
+	report := &agentv1.MeshReport{Running: true, Generation: 12, Peers: []*agentv1.MeshHandshake{echo}}
+	s.observePaths(report, now)
+	if h := s.echoes["b"]; h.passed || !h.verified.IsZero() {
+		t.Fatalf("echo on previous ingress confirmed the new path: %+v", h)
+	}
+	echo.ProbeEndpoint = active.GetPeers()[0].GetEndpoint()
+	s.observePaths(report, now)
+	if h := s.echoes["b"]; !h.passed || !h.verified.IsZero() {
+		t.Fatalf("overlapping ingress allowed a durable confirmation: %+v", h)
+	}
+	s.applied = active
+	echo.ProbeGeneration--
+	s.observePaths(report, now)
+	if h := s.echoes["b"]; !h.verified.IsZero() {
+		t.Fatalf("another generation confirmed the new path: %+v", h)
+	}
+	echo.ProbeGeneration++
+	echo.ProbeRelayEndpoint = "192.0.2.3:51821"
+	s.observePaths(report, now)
+	if h := s.echoes["b"]; !h.verified.IsZero() {
+		t.Fatalf("a different relay confirmed the new path: %+v", h)
+	}
+	echo.ProbeRelayEndpoint = ""
+	s.observePaths(report, now)
+	if h := s.echoes["b"]; !h.verified.Equal(now) {
+		t.Fatalf("the settled pinned echo did not confirm the path: %+v", h)
+	}
+}
+
+func TestLegacyRelayKeepsOtherPairsWhenOneCanExit(t *testing.T) {
+	members := map[string]*spec.FleetMeshMember{}
+	for _, id := range []string{"a", "b", "c", "relay"} {
+		members[id] = &spec.FleetMeshMember{ServerId: id}
+	}
+	relay := members["relay"]
+	config := &spec.FleetMesh{ReviewedPaths: true, RelayServer: "relay"}
+	for _, p := range []pathPair{{"a", "b"}, {"a", "c"}, {"b", "c"}} {
+		config.Paths = append(config.Paths, &spec.FleetMeshPath{FirstServer: p.first, SecondServer: p.second, Kind: fleet.PathRelay})
+	}
+	s := snapshot{
+		config: config, reports: map[string]*agentv1.MeshReport{"relay": {}},
+		paths: pathInventory{connected: map[string]bool{"relay": true}},
+	}
+	exit := pairOf("a", "b")
+	for _, connected := range []bool{true, false} {
+		s.paths.connected["relay"] = connected
+		if !s.relayExitBlocked(exit, relay, members) {
+			t.Fatalf("legacy relay with connected=%t would lose two working pairs", connected)
+		}
+	}
+	s.paths.connected["relay"] = true
+	s.reports["relay"].SupportsMeshRestrictedPeers = true
+	if s.relayExitBlocked(exit, relay, members) {
+		t.Fatal("an established restricted relay blocked a safe exit")
+	}
+	config.Paths = config.Paths[:1]
+	delete(s.paths.connected, "relay")
+	if s.relayExitBlocked(exit, relay, members) {
+		t.Fatal("the last pair needed permission from an absent relay")
+	}
+}
+
+func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
+	const original, candidate = "192.0.2.1:51821", "192.0.2.2:51821"
+	config := &spec.FleetMesh{ReviewedPaths: true, RelayServer: "relay", Overlay: fleet.DefaultOverlay, ContainerPool: fleet.DefaultPool}
+	s := snapshot{config: config, revision: 7, reports: map[string]*agentv1.MeshReport{}, paths: pathInventory{
+		now: time.Now().Truncate(time.Second), connected: map[string]bool{}, approved: map[pathPair]*spec.FleetMeshPath{},
+		echoes: map[string]map[string]echoHistory{}, samples: map[pathProbeKey]pathSamples{}, results: map[pathProbeKey]*agentv1.MeshPathProbeResult{},
+		identities: map[string]string{}, receipts: map[string]map[receiptKey]pathReceipt{"relay": {}},
+	}}
+	m := &Manager{streams: map[string]*stream{}, reports: s.reports}
+	for i, id := range []string{"a", "b", "c", "relay"} {
+		member := &spec.FleetMeshMember{
+			ServerId: id, Slot: uint32(i + 1), PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32),
+			TransitPublicKey: bytes.Repeat([]byte{byte(i + 11)}, 32),
+		}
+		config.Members = append(config.Members, member)
+		s.servers = append(s.servers, &v1.Server{Id: id, Name: id})
+		s.paths.connected[id], s.paths.identities[id] = true, id
+		s.paths.echoes[id] = map[string]echoHistory{}
+		s.reports[id] = &agentv1.MeshReport{
+			PublicKey: member.GetPublicKey(), TransitPublicKey: member.GetTransitPublicKey(),
+			SupportsPathProbes: true, SupportsPathHandoff: true, SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true,
+		}
+		m.streams[id] = &stream{send: make(chan *agentv1.MeshDesired, 1), heardAny: true}
+	}
+	members := s.membersInFleet()
+	relay := members["relay"]
+	relay.Endpoint, relay.OuterAddress = "192.0.2.1:51820", "192.0.2.1"
+	s.paths.endpoints = map[string][]*agentv1.MeshPathProbeEndpoint{"relay": {
+		{Kind: fleet.PathRelay, Address: original}, {Kind: fleet.PathRelay, Address: candidate},
+	}}
+	s.paths.discovered = s.paths.endpoints
+	for _, ep := range []string{original, candidate} {
+		config.Candidates = append(config.Candidates, &spec.FleetMeshCandidate{ServerId: "relay", Kind: fleet.PathRelay, Endpoint: ep})
+	}
+	for _, pair := range []pathPair{{"a", "b"}, {"b", "c"}} {
+		live := &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: fleet.PathRelay, RelayEndpoint: original}
+		config.Paths = append(config.Paths, live)
+		s.paths.approved[pair] = live
+	}
+	sample := func() {
+		for _, ep := range []string{original, candidate} {
+			for _, from := range []string{"a", "b", "c"} {
+				key := pathProbeKey{from, "relay", fleet.PathRelay, ep}
+				var rows pathSamples
+				for i := range pathReturns {
+					at := s.paths.now.Add(-time.Duration(i) * 10 * time.Second)
+					expiry := at.Truncate(fleet.ProbeLifetime / 2).Add(fleet.ProbeLifetime)
+					hash := sha256.Sum256(pathKey(s.paths.secret, expiry.Unix(), from, "relay"))
+					raw := sha256.Sum256([]byte(ep + from + at.String()))
+					nonce := [16]byte(raw[:16])
+					row := &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed, CheckedUnix: at.Unix(), KeyId: hash[:16], Nonce: nonce[:], ObservedSource: "192.0.2.3"}
+					rows[i] = row
+					s.paths.receipts["relay"][receiptKey{from, [16]byte(hash[:16]), nonce}] = pathReceipt{
+						at, &agentv1.MeshPathReceipt{Destination: ep, Source: row.GetObservedSource()},
+					}
+				}
+				s.paths.samples[key], s.paths.results[key] = rows, rows[0]
+			}
+		}
+	}
+	sample()
+	s.paths.stage = m.prepareTrial(s, s.relayHandoffs(relay, members, candidate, false))
+	if len(s.paths.stage) != 2 {
+		t.Fatalf("relay move did not stage the entire group: %v", s.paths.stage)
+	}
+	if got := m.distribute(s); len(got) != 0 {
+		t.Fatal("the relay move committed before prepare")
+	}
+	for _, id := range []string{"relay", "a", "b", "c"} {
+		policy := m.streams[id].last
+		m.streams[id].reported = fleet.PolicyDigest(policy)
+		lease := policy.GetPathLease()
+		if id == "relay" {
+			if len(lease.GetVerifyTransit().GetPairs()) != 2 {
+				t.Fatalf("relay verification permissions do not match the two pairs: %v", lease)
+			}
+		} else {
+			if policy.GetTransit().GetPeers()[0].GetEndpoint() != original ||
+				lease.GetVerifyTransit().GetPeers()[0].GetEndpoint() != candidate ||
+				len(lease.GetVerifyPeers()) != map[string]int{"a": 1, "b": 2, "c": 1}[id] {
+				t.Fatalf("the %s prepare changed production or omitted inner data proof: %v", id, lease)
+			}
+			s.reports[id].VerifiedPathDataLease = lease.GetId()
+		}
+		ready := m.distribute(s)
+		if id != "c" {
+			if len(ready) != 0 {
+				t.Fatalf("partial readiness after %s committed the move: %v", id, ready)
+			}
+			continue
+		}
+		if len(ready) != 2 {
+			t.Fatalf("full readiness did not commit both pairs: %v", ready)
+		}
+		s.paths.stage = ready
+	}
+	committed := s.automaticPaths()
+	raw, err := proto.Marshal(committed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The new controller has only the committed selection and fresh reports.
+	s.config = &spec.FleetMesh{}
+	if err := proto.Unmarshal(raw, s.config); err != nil {
+		t.Fatal(err)
+	}
+	s.revision++
+	s.paths.stage = nil
+	s.paths.now = s.paths.now.Add(10 * time.Minute)
+	sample()
+	setEchoes := func(lives []*spec.FleetMeshPath, misses int) {
+		for _, live := range lives {
+			a, b := members[live.GetFirstServer()], members[live.GetSecondServer()]
+			for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
+				s.paths.echoes[ends[0].GetServerId()][ends[1].GetServerId()] = echoHistory{
+					at: s.paths.now, misses: misses, selection: s.echoSelection(live, ends[0], ends[1], relay),
+				}
+			}
+		}
+	}
+	setEchoes(committed.GetPaths(), pathMisses)
+	ab := pairOf("a", "b")
+	oldEcho := s.paths.echoes["a"]["b"]
+	oldEcho.selection.relay = original
+	s.paths.echoes["a"]["b"] = oldEcho
+	s.paths.connected["c"] = false
+	if changes := s.nextHandoffs(); len(changes) != 0 {
+		t.Fatalf("a mixed, partially applied group changed its selection while a client was away: %v", changes)
+	}
+	s.paths.connected["c"] = true
+	setEchoes(committed.GetPaths(), pathMisses)
+	rollback := s.nextHandoffs()
+	if len(rollback) != 2 || rollback[ab].GetRelayEndpoint() != original ||
+		rollback[ab].GetRejected().GetRelayEndpoint() != candidate {
+		t.Fatalf("restart lost the unconfirmed relay move or rollback backoff: %v", rollback)
+	}
+	s.paths.stage = rollback
+	s.config = s.automaticPaths()
+	s.paths.stage = nil
+	s.paths.now = s.paths.now.Add(3 * time.Minute)
+	sample()
+	setEchoes(s.config.GetPaths(), 0)
+	if changes := s.nextHandoffs(); len(changes) != 0 {
+		t.Fatalf("the rejected address was eligible during backoff: %v", changes)
+	}
+	s.paths.now = time.Unix(rollback[ab].GetRetryAfterUnix(), 0).Add(2 * pathHold)
+	sample()
+	setEchoes(s.config.GetPaths(), 0)
+	if changes := s.nextHandoffs(); len(changes) != 0 {
+		t.Fatalf("restart plus expiry allowed the rejected address without a fresh hold: %v", changes)
 	}
 }

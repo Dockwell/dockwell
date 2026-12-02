@@ -4081,12 +4081,19 @@ message MeshPathLease {
   repeated MeshPathVerificationPeer verify_peers = 5;
   repeated bytes receive_keys = 6;
   repeated bytes transit_receive_keys = 7;
+  string verify_address = 8;
+  repeated MeshPeer echo_receivers = 9;
+  MeshTransit verify_transit = 10;
+  bytes verify_transit_key = 11;
+  string echo_receiver_address = 12;
 }
 
 // MeshPathVerificationPeer pins the WireGuard identity and endpoint to verify.
 message MeshPathVerificationPeer {
   bytes public_key = 1;
   string endpoint = 2;
+  string echo_address = 3;
+  uint32 mtu = 4;
 }
 
 // MeshDNSRecord gives one address and the managed source subnets allowed to see it.
@@ -4181,6 +4188,9 @@ message MeshReport {
   bool supports_path_handoff = 630;
   repeated MeshPathReceipt path_receipts = 631;
   string verified_path_lease = 632;
+  string verified_path_data_lease = 633;
+  // Written only by the controller in its stored mesh observations.
+  repeated bytes confirmed_paths = 634;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -4248,6 +4258,9 @@ message MeshHandshake {
   string problem = 5;
   string observed_endpoint = 6;
   bool probe_passed = 7;
+  string probe_endpoint = 8;
+  string probe_relay_endpoint = 9;
+  uint64 probe_generation = 10;
 }
 
 // MeshLink allows traffic between the two named environment subnets on these peers.

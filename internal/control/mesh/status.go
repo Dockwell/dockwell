@@ -75,6 +75,10 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 					if blocked == nil {
 						blocked = peer
 					}
+				case s.chooseDirect(member, members[to]) != nil && s.relayExitBlocked(pairOf(id, to), relay, members):
+					name := peer.GetRelayServer()
+					peer.Problem = "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on " + name
+					peer.Reason = &v1.ServerMeshReason{Code: "relay_exit_blocked", Server: name}
 				case peer.GetLastHandshake() == nil:
 					name := peer.GetRelayServer()
 					peer.Problem = fmt.Sprintf("No relayed handshake yet. Check that UDP %d reaches %s and both peers are connected", addresses.TransitPort, name)
@@ -113,7 +117,7 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
 			return test.GetOutcome() == "review_required"
 		})
-		if !peer.GetRunning() && live != nil && peer.GetReason().GetCode() != "relay_update" && s.pathFailed(live, relay) {
+		if !peer.GetRunning() && live != nil && peer.GetReason().GetCode() != "relay_update" && peer.GetReason().GetCode() != "relay_exit_blocked" && s.pathFailed(live, relay) {
 			peer.Problem, peer.Reason = meshProblem("path_lost", "The reviewed path is unavailable. Check the upstream UDP firewall or review an endpoint override")
 			if blocked == nil {
 				blocked = peer

@@ -199,6 +199,36 @@ it.each([false, true])("folds fallback rows and explains the pair after disclosu
   expect(mesh.getByText("1220")).toBeVisible();
 });
 
+it.each([
+  ["en", /Switched to a verified relay address at .+\./],
+  ["zh-CN", /已于 .+ 切换到经过验证的中继地址。/],
+] as const)("shows the relay address move and time in %s", async (locale, message) => {
+  await activateLocale(locale);
+  renderMesh(() =>
+    fleet(2, [
+      {
+        serverId: "srv_a",
+        name: "North",
+        state: "running",
+        peers: [
+          {
+            serverId: "srv_b",
+            name: "South",
+            path: "relay",
+            relayServer: "Relay",
+            running: true,
+            switchReason: "relay_endpoint_changed",
+            switchedAt: { seconds: 1764662400n, nanos: 0 },
+          },
+        ],
+      },
+    ]),
+  );
+  const mesh = within(await card());
+  await userEvent.click(await mesh.findByText("North"));
+  expect(await mesh.findByText(message)).toBeVisible();
+});
+
 describe("the private network's states", () => {
   it("says a server whose agent hasn't reported its network has no report yet, and one waiting on another names it", async () => {
     await activateLocale("zh-CN");

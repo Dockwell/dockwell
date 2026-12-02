@@ -3,11 +3,12 @@
 package mesh
 
 import (
+	"bytes"
 	"errors"
-	"net"
+	"net/netip"
+	"slices"
 	"time"
 
-	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
@@ -16,116 +17,110 @@ import (
 )
 
 const (
-	verificationLink  = "dwmesh-verify"
-	verificationAlias = "dockwell path verification"
+	verificationLink       = "dwmesh-verify"
+	verificationAlias      = "dockwell path verification"
+	verificationRelay      = "dwmesh-vrelay"
+	verificationRelayAlias = "dockwell relay path verification"
+	verificationPort       = 51826
+	verificationRelayPort  = 51827
 )
 
 func settledPolicy(desired *agentv1.MeshDesired, now time.Time) *agentv1.MeshDesired {
 	lease := desired.GetPathLease()
-	if lease != nil && (now.Unix() >= lease.GetExpiresUnix() || lease.GetExpiresUnix() > now.Add(2*time.Minute).Unix()) {
+	if lease != nil && (now.Unix() >= lease.GetExpiresUnix() || lease.GetExpiresUnix() > now.Add(2*time.Minute).Unix() ||
+		len(lease.GetVerifyPeers()) != 0 && lease.GetVerifyAddress() == "" || len(lease.GetReceiveKeys()) != 0 || len(lease.GetTransitReceiveKeys()) != 0) {
 		return lease.GetSettled()
 	}
 	return desired
 }
 
-// The verification link has neither addresses nor routes. An authenticated
-// keepalive forces a handshake at the candidate's actual WireGuard listener.
+func removeVerification(name, alias string) error {
+	err := removeMeshLink(name, alias)
+	if errors.Is(err, errForeignMeshLink) {
+		return nil
+	}
+	return err
+}
+
+// Scratch keys and routes keep candidate tests off the production peers. The
+// responder uses its real inner listener and allows only the trial's echo /32.
 func configureVerification(lease *agentv1.MeshPathLease) error {
 	if len(lease.GetVerifyPeers()) == 0 {
-		err := removeMeshLink(verificationLink, verificationAlias)
-		if errors.Is(err, errForeignMeshLink) {
-			return nil
-		}
-		return err
+		return errors.Join(removeVerification(verificationLink, verificationAlias), removeVerification(verificationRelay, verificationRelayAlias))
 	}
-	link, err := ownedMeshLink(verificationLink, verificationAlias)
-	if errors.As(err, &netlink.LinkNotFoundError{}) {
-		link = &netlink.GenericLink{LinkAttrs: netlink.LinkAttrs{Name: verificationLink}, LinkType: "wireguard"}
-		if err := netlink.LinkAdd(link); err != nil {
+	if transit := lease.GetVerifyTransit(); len(transit.GetPeers()) != 0 {
+		key, err := wgtypes.NewKey(lease.GetVerifyTransitKey())
+		if err != nil {
 			return err
 		}
-		if err := netlink.LinkSetAlias(link, verificationAlias); err != nil {
-			_ = netlink.LinkDel(link)
+		if err := configureMeshLink(verificationRelay, verificationRelayAlias, fleet.TransitMTU, verificationRelayPort, transit.GetAddress(), "",
+			transit.GetPeers(), nil, transit.GetForward(), nil, &key); err != nil {
 			return err
 		}
-	} else if err != nil {
+	} else if err := removeVerification(verificationRelay, verificationRelayAlias); err != nil {
 		return err
 	}
 	key, err := wgtypes.NewKey(lease.GetVerifyPrivateKey())
 	if err != nil {
 		return err
 	}
-	c, err := wgctrl.New()
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	device, err := c.Device(verificationLink)
-	if err != nil {
-		return err
-	}
-	config := wgtypes.Config{PrivateKey: &key, ReplacePeers: true}
-	changed := device.PublicKey != key.PublicKey() || len(device.Peers) != len(lease.GetVerifyPeers())
-	keepalive := time.Second
+	var peers []*agentv1.MeshPeer
 	for _, target := range lease.GetVerifyPeers() {
-		pub, err := wgtypes.NewKey(target.GetPublicKey())
-		if err != nil {
-			return err
-		}
-		endpoint, err := fleet.Endpoint(target.GetEndpoint())
-		if err != nil {
-			return err
-		}
-		config.Peers = append(config.Peers, wgtypes.PeerConfig{PublicKey: pub, Endpoint: net.UDPAddrFromAddrPort(endpoint), PersistentKeepaliveInterval: &keepalive})
-		found := false
-		for i := range device.Peers {
-			peer := &device.Peers[i]
-			if peer.PublicKey == pub && peer.Endpoint != nil && peer.Endpoint.String() == target.GetEndpoint() {
-				found = true
-				break
-			}
-		}
-		changed = changed || !found
+		peers = append(peers, &agentv1.MeshPeer{
+			PublicKey: target.GetPublicKey(), Endpoint: target.GetEndpoint(), Address: target.GetEchoAddress(), RouteMtu: target.GetMtu(),
+		})
 	}
-	if changed {
-		if err := c.ConfigureDevice(verificationLink, config); err != nil {
-			return err
-		}
-	}
-	return netlink.LinkSetUp(link)
+	return configureMeshLink(verificationLink, verificationAlias, fleet.PathMTUIPv4, verificationPort, lease.GetVerifyAddress(), "", peers, nil, nil, nil, &key)
 }
 
 func verifiedPathLease(lease *agentv1.MeshPathLease, now time.Time) string {
 	if len(lease.GetVerifyPeers()) == 0 || now.Unix() >= lease.GetExpiresUnix() {
 		return ""
 	}
+	local, err := netip.ParsePrefix(lease.GetVerifyAddress())
+	if err != nil {
+		return ""
+	}
+	sizes := make(map[netip.Addr]int, len(lease.GetVerifyPeers()))
+	for _, target := range lease.GetVerifyPeers() {
+		remote, err := netip.ParsePrefix(target.GetEchoAddress())
+		if err != nil || target.GetMtu() < 576 || target.GetMtu() > fleet.PathMTUIPv4 {
+			return ""
+		}
+		sizes[remote.Addr()] = int(target.GetMtu())
+	}
+	passed := 0
+	probeEchoes(local.Addr(), sizes, func(netip.Addr) { passed++ })
+	if passed != len(sizes) || time.Now().Unix() >= lease.GetExpiresUnix() {
+		return ""
+	}
 	c, err := wgctrl.New()
 	if err != nil {
 		return ""
 	}
 	defer c.Close()
 	device, err := c.Device(verificationLink)
-	key, keyErr := wgtypes.NewKey(lease.GetVerifyPrivateKey())
-	if err != nil || keyErr != nil || device.PublicKey != key.PublicKey() {
+	if err != nil {
 		return ""
 	}
 	for _, target := range lease.GetVerifyPeers() {
-		pub, err := wgtypes.NewKey(target.GetPublicKey())
-		if err != nil {
+		if endpointOf(device, target.GetPublicKey()) != target.GetEndpoint() {
 			return ""
 		}
-		proven := false
-		for i := range device.Peers {
-			peer := &device.Peers[i]
-			if peer.PublicKey == pub && peer.Endpoint != nil && peer.Endpoint.String() == target.GetEndpoint() &&
-				!peer.LastHandshakeTime.IsZero() && now.Sub(peer.LastHandshakeTime) < 30*time.Second {
-				proven = true
-				break
-			}
-		}
-		if !proven {
+	}
+	if len(lease.GetVerifyTransit().GetPeers()) != 0 {
+		relay, err := c.Device(verificationRelay)
+		peer := lease.GetVerifyTransit().GetPeers()[0]
+		if err != nil || endpointOf(relay, peer.GetPublicKey()) != peer.GetEndpoint() {
 			return ""
 		}
 	}
 	return lease.GetId()
+}
+
+func endpointOf(device *wgtypes.Device, key []byte) string {
+	if i := slices.IndexFunc(device.Peers, func(p wgtypes.Peer) bool { return bytes.Equal(p.PublicKey[:], key) }); i >= 0 && device.Peers[i].Endpoint != nil {
+		return device.Peers[i].Endpoint.String()
+	}
+	return ""
 }

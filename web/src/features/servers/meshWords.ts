@@ -62,6 +62,8 @@ export function useMeshWords() {
         return t`The peer’s WireGuard key is missing. Review the mesh plan again.`;
       case "route_missing":
         return t`A mesh route is missing. Check for an overlapping route and reconnect the agent.`;
+      case "relay_exit_blocked":
+        return t`Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on ${server}.`;
       case "relay_update":
         return t`The relay cannot enforce the reviewed pairs. Update the agent on ${server}.`;
       case "relay_handshake":

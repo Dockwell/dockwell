@@ -104,3 +104,65 @@ func TestFailedTransportInstallerRestoresPriorPolicyWithStreamClosed(t *testing.
 		}
 	}
 }
+
+func TestReviewedRelayWithdrawalFailsClosedDuringLease(t *testing.T) {
+	active := &agentv1.MeshDesired{
+		ListenPort: fleet.Port, Generation: 3,
+		Transit: &agentv1.MeshTransit{
+			Address: "10.127.160.1/32",
+			Peers: []*agentv1.MeshPeer{
+				{Address: "10.127.160.2/32", Roaming: true}, {Address: "10.127.160.3/32", Roaming: true},
+			},
+			Forward: []string{"10.127.160.2/32", "10.127.160.3/32"},
+		},
+	}
+	pending := proto.CloneOf(active)
+	pending.PathLease = &agentv1.MeshPathLease{ExpiresUnix: time.Now().Add(time.Minute).Unix(), Settled: active}
+	m := &Manager{Dir: t.TempDir(), Fake: true, desired: pending, running: true, applied: fleet.PolicyDigest(pending)}
+	for _, name := range []string{"desired.pb", "transport.pb"} {
+		if err := os.Mkdir(filepath.Join(m.Dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := proto.CloneOf(active)
+	next.Generation++
+	next.Transit = nil
+	if err := m.Apply(t.Context(), next); err == nil {
+		t.Fatal("expected checkpoint failure")
+	}
+	if m.running || m.desired != nil || len(m.applied) > 0 {
+		t.Fatalf("failed checkpoint kept revoked relay authority in service: %v", m.desired)
+	}
+}
+
+func TestRestartRemovesExpiredPrepareFromCheckpoint(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	m := &Manager{Dir: dir, Fake: true}
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 11}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{
+		ExpiresUnix: now.Add(-time.Minute).Unix(), Settled: active, VerifyPrivateKey: bytes.Repeat([]byte{7}, 32),
+	}
+	body, err := proto.Marshal(prepare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.file("desired.pb"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !m.running || !proto.Equal(m.desired, active) {
+		t.Fatalf("restart lost the settled production policy: %v", m.desired)
+	}
+	var saved agentv1.MeshDesired
+	body, err = os.ReadFile(m.file("desired.pb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Unmarshal(body, &saved); err != nil || !proto.Equal(&saved, active) {
+		t.Fatalf("restart left the expired verification policy on disk: %v", err)
+	}
+}

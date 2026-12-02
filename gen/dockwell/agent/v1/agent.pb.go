@@ -24819,16 +24819,21 @@ func (x *MeshDesired) GetPathLease() *MeshPathLease {
 
 // MeshPathLease bounds temporary policy independently of the control stream.
 type MeshPathLease struct {
-	state              protoimpl.MessageState      `protogen:"open.v1"`
-	Id                 string                      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	ExpiresUnix        int64                       `protobuf:"varint,2,opt,name=expires_unix,json=expiresUnix,proto3" json:"expires_unix,omitempty"`
-	Settled            *MeshDesired                `protobuf:"bytes,3,opt,name=settled,proto3" json:"settled,omitempty"`
-	VerifyPrivateKey   []byte                      `protobuf:"bytes,4,opt,name=verify_private_key,json=verifyPrivateKey,proto3" json:"verify_private_key,omitempty"`
-	VerifyPeers        []*MeshPathVerificationPeer `protobuf:"bytes,5,rep,name=verify_peers,json=verifyPeers,proto3" json:"verify_peers,omitempty"`
-	ReceiveKeys        [][]byte                    `protobuf:"bytes,6,rep,name=receive_keys,json=receiveKeys,proto3" json:"receive_keys,omitempty"`
-	TransitReceiveKeys [][]byte                    `protobuf:"bytes,7,rep,name=transit_receive_keys,json=transitReceiveKeys,proto3" json:"transit_receive_keys,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state               protoimpl.MessageState      `protogen:"open.v1"`
+	Id                  string                      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ExpiresUnix         int64                       `protobuf:"varint,2,opt,name=expires_unix,json=expiresUnix,proto3" json:"expires_unix,omitempty"`
+	Settled             *MeshDesired                `protobuf:"bytes,3,opt,name=settled,proto3" json:"settled,omitempty"`
+	VerifyPrivateKey    []byte                      `protobuf:"bytes,4,opt,name=verify_private_key,json=verifyPrivateKey,proto3" json:"verify_private_key,omitempty"`
+	VerifyPeers         []*MeshPathVerificationPeer `protobuf:"bytes,5,rep,name=verify_peers,json=verifyPeers,proto3" json:"verify_peers,omitempty"`
+	ReceiveKeys         [][]byte                    `protobuf:"bytes,6,rep,name=receive_keys,json=receiveKeys,proto3" json:"receive_keys,omitempty"`
+	TransitReceiveKeys  [][]byte                    `protobuf:"bytes,7,rep,name=transit_receive_keys,json=transitReceiveKeys,proto3" json:"transit_receive_keys,omitempty"`
+	VerifyAddress       string                      `protobuf:"bytes,8,opt,name=verify_address,json=verifyAddress,proto3" json:"verify_address,omitempty"`
+	EchoReceivers       []*MeshPeer                 `protobuf:"bytes,9,rep,name=echo_receivers,json=echoReceivers,proto3" json:"echo_receivers,omitempty"`
+	VerifyTransit       *MeshTransit                `protobuf:"bytes,10,opt,name=verify_transit,json=verifyTransit,proto3" json:"verify_transit,omitempty"`
+	VerifyTransitKey    []byte                      `protobuf:"bytes,11,opt,name=verify_transit_key,json=verifyTransitKey,proto3" json:"verify_transit_key,omitempty"`
+	EchoReceiverAddress string                      `protobuf:"bytes,12,opt,name=echo_receiver_address,json=echoReceiverAddress,proto3" json:"echo_receiver_address,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *MeshPathLease) Reset() {
@@ -24910,11 +24915,48 @@ func (x *MeshPathLease) GetTransitReceiveKeys() [][]byte {
 	return nil
 }
 
+func (x *MeshPathLease) GetVerifyAddress() string {
+	if x != nil {
+		return x.VerifyAddress
+	}
+	return ""
+}
+
+func (x *MeshPathLease) GetEchoReceivers() []*MeshPeer {
+	if x != nil {
+		return x.EchoReceivers
+	}
+	return nil
+}
+
+func (x *MeshPathLease) GetVerifyTransit() *MeshTransit {
+	if x != nil {
+		return x.VerifyTransit
+	}
+	return nil
+}
+
+func (x *MeshPathLease) GetVerifyTransitKey() []byte {
+	if x != nil {
+		return x.VerifyTransitKey
+	}
+	return nil
+}
+
+func (x *MeshPathLease) GetEchoReceiverAddress() string {
+	if x != nil {
+		return x.EchoReceiverAddress
+	}
+	return ""
+}
+
 // MeshPathVerificationPeer pins the WireGuard identity and endpoint to verify.
 type MeshPathVerificationPeer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PublicKey     []byte                 `protobuf:"bytes,1,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
 	Endpoint      string                 `protobuf:"bytes,2,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	EchoAddress   string                 `protobuf:"bytes,3,opt,name=echo_address,json=echoAddress,proto3" json:"echo_address,omitempty"`
+	Mtu           uint32                 `protobuf:"varint,4,opt,name=mtu,proto3" json:"mtu,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -24961,6 +25003,20 @@ func (x *MeshPathVerificationPeer) GetEndpoint() string {
 		return x.Endpoint
 	}
 	return ""
+}
+
+func (x *MeshPathVerificationPeer) GetEchoAddress() string {
+	if x != nil {
+		return x.EchoAddress
+	}
+	return ""
+}
+
+func (x *MeshPathVerificationPeer) GetMtu() uint32 {
+	if x != nil {
+		return x.Mtu
+	}
+	return 0
 }
 
 // MeshDNSRecord gives one address and the managed source subnets allowed to see it.
@@ -25453,12 +25509,15 @@ type MeshReport struct {
 	// Last validated service observations, stored on the control server.
 	DnsObservations []*MeshDNSObservation `protobuf:"bytes,574,rep,name=dns_observations,json=dnsObservations,proto3" json:"dns_observations,omitempty"`
 	// A bridge resolver warning that does not stop the WireGuard mesh.
-	DnsProblem          string             `protobuf:"bytes,575,opt,name=dns_problem,json=dnsProblem,proto3" json:"dns_problem,omitempty"`
-	SupportsPathHandoff bool               `protobuf:"varint,630,opt,name=supports_path_handoff,json=supportsPathHandoff,proto3" json:"supports_path_handoff,omitempty"`
-	PathReceipts        []*MeshPathReceipt `protobuf:"bytes,631,rep,name=path_receipts,json=pathReceipts,proto3" json:"path_receipts,omitempty"`
-	VerifiedPathLease   string             `protobuf:"bytes,632,opt,name=verified_path_lease,json=verifiedPathLease,proto3" json:"verified_path_lease,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	DnsProblem            string             `protobuf:"bytes,575,opt,name=dns_problem,json=dnsProblem,proto3" json:"dns_problem,omitempty"`
+	SupportsPathHandoff   bool               `protobuf:"varint,630,opt,name=supports_path_handoff,json=supportsPathHandoff,proto3" json:"supports_path_handoff,omitempty"`
+	PathReceipts          []*MeshPathReceipt `protobuf:"bytes,631,rep,name=path_receipts,json=pathReceipts,proto3" json:"path_receipts,omitempty"`
+	VerifiedPathLease     string             `protobuf:"bytes,632,opt,name=verified_path_lease,json=verifiedPathLease,proto3" json:"verified_path_lease,omitempty"`
+	VerifiedPathDataLease string             `protobuf:"bytes,633,opt,name=verified_path_data_lease,json=verifiedPathDataLease,proto3" json:"verified_path_data_lease,omitempty"`
+	// Written only by the controller in its stored mesh observations.
+	ConfirmedPaths [][]byte `protobuf:"bytes,634,rep,name=confirmed_paths,json=confirmedPaths,proto3" json:"confirmed_paths,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MeshReport) Reset() {
@@ -25657,6 +25716,20 @@ func (x *MeshReport) GetVerifiedPathLease() string {
 		return x.VerifiedPathLease
 	}
 	return ""
+}
+
+func (x *MeshReport) GetVerifiedPathDataLease() string {
+	if x != nil {
+		return x.VerifiedPathDataLease
+	}
+	return ""
+}
+
+func (x *MeshReport) GetConfirmedPaths() [][]byte {
+	if x != nil {
+		return x.ConfirmedPaths
+	}
+	return nil
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -26125,16 +26198,19 @@ func (x *MeshDNSObservation) GetServing() bool {
 
 // MeshHandshake reports one peer's latest handshake and lifetime device counters.
 type MeshHandshake struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	ServerId          string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	LastHandshakeUnix int64                  `protobuf:"varint,2,opt,name=last_handshake_unix,json=lastHandshakeUnix,proto3" json:"last_handshake_unix,omitempty"`
-	ReceivedBytes     uint64                 `protobuf:"varint,3,opt,name=received_bytes,json=receivedBytes,proto3" json:"received_bytes,omitempty"`
-	SentBytes         uint64                 `protobuf:"varint,4,opt,name=sent_bytes,json=sentBytes,proto3" json:"sent_bytes,omitempty"`
-	Problem           string                 `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
-	ObservedEndpoint  string                 `protobuf:"bytes,6,opt,name=observed_endpoint,json=observedEndpoint,proto3" json:"observed_endpoint,omitempty"`
-	ProbePassed       bool                   `protobuf:"varint,7,opt,name=probe_passed,json=probePassed,proto3" json:"probe_passed,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	ServerId           string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	LastHandshakeUnix  int64                  `protobuf:"varint,2,opt,name=last_handshake_unix,json=lastHandshakeUnix,proto3" json:"last_handshake_unix,omitempty"`
+	ReceivedBytes      uint64                 `protobuf:"varint,3,opt,name=received_bytes,json=receivedBytes,proto3" json:"received_bytes,omitempty"`
+	SentBytes          uint64                 `protobuf:"varint,4,opt,name=sent_bytes,json=sentBytes,proto3" json:"sent_bytes,omitempty"`
+	Problem            string                 `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
+	ObservedEndpoint   string                 `protobuf:"bytes,6,opt,name=observed_endpoint,json=observedEndpoint,proto3" json:"observed_endpoint,omitempty"`
+	ProbePassed        bool                   `protobuf:"varint,7,opt,name=probe_passed,json=probePassed,proto3" json:"probe_passed,omitempty"`
+	ProbeEndpoint      string                 `protobuf:"bytes,8,opt,name=probe_endpoint,json=probeEndpoint,proto3" json:"probe_endpoint,omitempty"`
+	ProbeRelayEndpoint string                 `protobuf:"bytes,9,opt,name=probe_relay_endpoint,json=probeRelayEndpoint,proto3" json:"probe_relay_endpoint,omitempty"`
+	ProbeGeneration    uint64                 `protobuf:"varint,10,opt,name=probe_generation,json=probeGeneration,proto3" json:"probe_generation,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *MeshHandshake) Reset() {
@@ -26214,6 +26290,27 @@ func (x *MeshHandshake) GetProbePassed() bool {
 		return x.ProbePassed
 	}
 	return false
+}
+
+func (x *MeshHandshake) GetProbeEndpoint() string {
+	if x != nil {
+		return x.ProbeEndpoint
+	}
+	return ""
+}
+
+func (x *MeshHandshake) GetProbeRelayEndpoint() string {
+	if x != nil {
+		return x.ProbeRelayEndpoint
+	}
+	return ""
+}
+
+func (x *MeshHandshake) GetProbeGeneration() uint64 {
+	if x != nil {
+		return x.ProbeGeneration
+	}
+	return 0
 }
 
 // MeshLink allows traffic between the two named environment subnets on these peers.
@@ -29129,7 +29226,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"dnsRecords\x129\n" +
 	"\atransit\x18\xbb\x04 \x01(\v2\x1e.dockwell.agent.v1.MeshTransitR\atransit\x12@\n" +
 	"\n" +
-	"path_lease\x18\xf6\x04 \x01(\v2 .dockwell.agent.v1.MeshPathLeaseR\tpathLease\"\xcf\x02\n" +
+	"path_lease\x18\xf6\x04 \x01(\v2 .dockwell.agent.v1.MeshPathLeaseR\tpathLease\"\xe3\x04\n" +
 	"\rMeshPathLease\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fexpires_unix\x18\x02 \x01(\x03R\vexpiresUnix\x128\n" +
@@ -29137,11 +29234,19 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x12verify_private_key\x18\x04 \x01(\fR\x10verifyPrivateKey\x12N\n" +
 	"\fverify_peers\x18\x05 \x03(\v2+.dockwell.agent.v1.MeshPathVerificationPeerR\vverifyPeers\x12!\n" +
 	"\freceive_keys\x18\x06 \x03(\fR\vreceiveKeys\x120\n" +
-	"\x14transit_receive_keys\x18\a \x03(\fR\x12transitReceiveKeys\"U\n" +
+	"\x14transit_receive_keys\x18\a \x03(\fR\x12transitReceiveKeys\x12%\n" +
+	"\x0everify_address\x18\b \x01(\tR\rverifyAddress\x12B\n" +
+	"\x0eecho_receivers\x18\t \x03(\v2\x1b.dockwell.agent.v1.MeshPeerR\rechoReceivers\x12E\n" +
+	"\x0everify_transit\x18\n" +
+	" \x01(\v2\x1e.dockwell.agent.v1.MeshTransitR\rverifyTransit\x12,\n" +
+	"\x12verify_transit_key\x18\v \x01(\fR\x10verifyTransitKey\x122\n" +
+	"\x15echo_receiver_address\x18\f \x01(\tR\x13echoReceiverAddress\"\x8a\x01\n" +
 	"\x18MeshPathVerificationPeer\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\fR\tpublicKey\x12\x1a\n" +
-	"\bendpoint\x18\x02 \x01(\tR\bendpoint\"t\n" +
+	"\bendpoint\x18\x02 \x01(\tR\bendpoint\x12!\n" +
+	"\fecho_address\x18\x03 \x01(\tR\vechoAddress\x12\x10\n" +
+	"\x03mtu\x18\x04 \x01(\rR\x03mtu\"t\n" +
 	"\rMeshDNSRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x18\n" +
@@ -29179,7 +29284,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\troute_mtu\x18\xf7\x04 \x01(\rR\brouteMtu\";\n" +
 	"\vMeshNetwork\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
-	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xc3\t\n" +
+	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xa7\n" +
+	"\n" +
 	"\n" +
 	"MeshReport\x12\x1d\n" +
 	"\n" +
@@ -29209,7 +29315,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"dnsProblem\x123\n" +
 	"\x15supports_path_handoff\x18\xf6\x04 \x01(\bR\x13supportsPathHandoff\x12H\n" +
 	"\rpath_receipts\x18\xf7\x04 \x03(\v2\".dockwell.agent.v1.MeshPathReceiptR\fpathReceipts\x12/\n" +
-	"\x13verified_path_lease\x18\xf8\x04 \x01(\tR\x11verifiedPathLease\"t\n" +
+	"\x13verified_path_lease\x18\xf8\x04 \x01(\tR\x11verifiedPathLease\x128\n" +
+	"\x18verified_path_data_lease\x18\xf9\x04 \x01(\tR\x15verifiedPathDataLease\x12(\n" +
+	"\x0fconfirmed_paths\x18\xfa\x04 \x03(\fR\x0econfirmedPaths\"t\n" +
 	"\x13MeshPathProbeConfig\x12!\n" +
 	"\fexpires_unix\x18\x01 \x01(\x03R\vexpiresUnix\x12:\n" +
 	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xcf\x01\n" +
@@ -29247,7 +29355,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12\x1c\n" +
 	"\tcontainer\x18\x04 \x01(\tR\tcontainer\x12%\n" +
 	"\x0eneeds_redeploy\x18\x05 \x01(\bR\rneedsRedeploy\x12\x18\n" +
-	"\aserving\x18\x06 \x01(\bR\aserving\"\x8c\x02\n" +
+	"\aserving\x18\x06 \x01(\bR\aserving\"\x90\x03\n" +
 	"\rMeshHandshake\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12.\n" +
 	"\x13last_handshake_unix\x18\x02 \x01(\x03R\x11lastHandshakeUnix\x12%\n" +
@@ -29256,7 +29364,11 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"sent_bytes\x18\x04 \x01(\x04R\tsentBytes\x12\x18\n" +
 	"\aproblem\x18\x05 \x01(\tR\aproblem\x12+\n" +
 	"\x11observed_endpoint\x18\x06 \x01(\tR\x10observedEndpoint\x12!\n" +
-	"\fprobe_passed\x18\a \x01(\bR\vprobePassed\"\x96\x01\n" +
+	"\fprobe_passed\x18\a \x01(\bR\vprobePassed\x12%\n" +
+	"\x0eprobe_endpoint\x18\b \x01(\tR\rprobeEndpoint\x120\n" +
+	"\x14probe_relay_endpoint\x18\t \x01(\tR\x12probeRelayEndpoint\x12)\n" +
+	"\x10probe_generation\x18\n" +
+	" \x01(\x04R\x0fprobeGeneration\"\x96\x01\n" +
 	"\bMeshLink\x12!\n" +
 	"\flocal_subnet\x18\x01 \x01(\tR\vlocalSubnet\x12\x1f\n" +
 	"\vlocal_scope\x18\x02 \x01(\tR\n" +
@@ -30430,57 +30542,59 @@ var file_dockwell_agent_v1_agent_proto_depIdxs = []int32{
 	287, // 522: dockwell.agent.v1.MeshDesired.path_lease:type_name -> dockwell.agent.v1.MeshPathLease
 	286, // 523: dockwell.agent.v1.MeshPathLease.settled:type_name -> dockwell.agent.v1.MeshDesired
 	288, // 524: dockwell.agent.v1.MeshPathLease.verify_peers:type_name -> dockwell.agent.v1.MeshPathVerificationPeer
-	293, // 525: dockwell.agent.v1.MeshTransit.peers:type_name -> dockwell.agent.v1.MeshPeer
-	291, // 526: dockwell.agent.v1.MeshTransit.pairs:type_name -> dockwell.agent.v1.MeshTransitPair
-	293, // 527: dockwell.agent.v1.MeshTransit.restricted_peers:type_name -> dockwell.agent.v1.MeshPeer
-	294, // 528: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	303, // 529: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
-	302, // 530: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
-	294, // 531: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	294, // 532: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
-	299, // 533: dockwell.agent.v1.MeshReport.path_results:type_name -> dockwell.agent.v1.MeshPathProbeResult
-	301, // 534: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
-	300, // 535: dockwell.agent.v1.MeshReport.path_receipts:type_name -> dockwell.agent.v1.MeshPathReceipt
-	297, // 536: dockwell.agent.v1.MeshPathProbeConfig.peers:type_name -> dockwell.agent.v1.MeshPathProbePeer
-	298, // 537: dockwell.agent.v1.MeshPathProbePeer.endpoints:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
-	298, // 538: dockwell.agent.v1.MeshPathProbeResult.endpoint:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
-	4,   // 539: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
-	442, // 540: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
-	317, // 541: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
-	320, // 542: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
-	5,   // 543: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
-	34,  // 544: dockwell.agent.v1.CommitControlUndoRequest.generation:type_name -> dockwell.agent.v1.Generation
-	45,  // 545: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
-	47,  // 546: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
-	6,   // 547: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
-	188, // 548: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
-	110, // 549: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
-	173, // 550: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
-	175, // 551: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
-	108, // 552: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
-	247, // 553: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
-	37,  // 554: dockwell.agent.v1.AgentService.ReceiveControl:input_type -> dockwell.agent.v1.ReceiveControlRequest
-	40,  // 555: dockwell.agent.v1.AgentService.FinishControlMove:input_type -> dockwell.agent.v1.FinishControlMoveRequest
-	42,  // 556: dockwell.agent.v1.AgentService.UndoControlMove:input_type -> dockwell.agent.v1.UndoControlMoveRequest
-	313, // 557: dockwell.agent.v1.AgentService.CommitControlUndo:input_type -> dockwell.agent.v1.CommitControlUndoRequest
-	46,  // 558: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
-	48,  // 559: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
-	28,  // 560: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
-	189, // 561: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
-	111, // 562: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
-	174, // 563: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
-	176, // 564: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
-	109, // 565: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
-	248, // 566: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
-	38,  // 567: dockwell.agent.v1.AgentService.ReceiveControl:output_type -> dockwell.agent.v1.ReceiveControlResponse
-	41,  // 568: dockwell.agent.v1.AgentService.FinishControlMove:output_type -> dockwell.agent.v1.FinishControlMoveResponse
-	43,  // 569: dockwell.agent.v1.AgentService.UndoControlMove:output_type -> dockwell.agent.v1.UndoControlMoveResponse
-	314, // 570: dockwell.agent.v1.AgentService.CommitControlUndo:output_type -> dockwell.agent.v1.CommitControlUndoResponse
-	558, // [558:571] is the sub-list for method output_type
-	545, // [545:558] is the sub-list for method input_type
-	545, // [545:545] is the sub-list for extension type_name
-	545, // [545:545] is the sub-list for extension extendee
-	0,   // [0:545] is the sub-list for field type_name
+	293, // 525: dockwell.agent.v1.MeshPathLease.echo_receivers:type_name -> dockwell.agent.v1.MeshPeer
+	290, // 526: dockwell.agent.v1.MeshPathLease.verify_transit:type_name -> dockwell.agent.v1.MeshTransit
+	293, // 527: dockwell.agent.v1.MeshTransit.peers:type_name -> dockwell.agent.v1.MeshPeer
+	291, // 528: dockwell.agent.v1.MeshTransit.pairs:type_name -> dockwell.agent.v1.MeshTransitPair
+	293, // 529: dockwell.agent.v1.MeshTransit.restricted_peers:type_name -> dockwell.agent.v1.MeshPeer
+	294, // 530: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	303, // 531: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
+	302, // 532: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
+	294, // 533: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	294, // 534: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
+	299, // 535: dockwell.agent.v1.MeshReport.path_results:type_name -> dockwell.agent.v1.MeshPathProbeResult
+	301, // 536: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
+	300, // 537: dockwell.agent.v1.MeshReport.path_receipts:type_name -> dockwell.agent.v1.MeshPathReceipt
+	297, // 538: dockwell.agent.v1.MeshPathProbeConfig.peers:type_name -> dockwell.agent.v1.MeshPathProbePeer
+	298, // 539: dockwell.agent.v1.MeshPathProbePeer.endpoints:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
+	298, // 540: dockwell.agent.v1.MeshPathProbeResult.endpoint:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
+	4,   // 541: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
+	442, // 542: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
+	317, // 543: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
+	320, // 544: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
+	5,   // 545: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
+	34,  // 546: dockwell.agent.v1.CommitControlUndoRequest.generation:type_name -> dockwell.agent.v1.Generation
+	45,  // 547: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
+	47,  // 548: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
+	6,   // 549: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
+	188, // 550: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
+	110, // 551: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
+	173, // 552: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
+	175, // 553: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
+	108, // 554: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
+	247, // 555: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
+	37,  // 556: dockwell.agent.v1.AgentService.ReceiveControl:input_type -> dockwell.agent.v1.ReceiveControlRequest
+	40,  // 557: dockwell.agent.v1.AgentService.FinishControlMove:input_type -> dockwell.agent.v1.FinishControlMoveRequest
+	42,  // 558: dockwell.agent.v1.AgentService.UndoControlMove:input_type -> dockwell.agent.v1.UndoControlMoveRequest
+	313, // 559: dockwell.agent.v1.AgentService.CommitControlUndo:input_type -> dockwell.agent.v1.CommitControlUndoRequest
+	46,  // 560: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
+	48,  // 561: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
+	28,  // 562: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
+	189, // 563: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
+	111, // 564: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
+	174, // 565: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
+	176, // 566: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
+	109, // 567: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
+	248, // 568: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
+	38,  // 569: dockwell.agent.v1.AgentService.ReceiveControl:output_type -> dockwell.agent.v1.ReceiveControlResponse
+	41,  // 570: dockwell.agent.v1.AgentService.FinishControlMove:output_type -> dockwell.agent.v1.FinishControlMoveResponse
+	43,  // 571: dockwell.agent.v1.AgentService.UndoControlMove:output_type -> dockwell.agent.v1.UndoControlMoveResponse
+	314, // 572: dockwell.agent.v1.AgentService.CommitControlUndo:output_type -> dockwell.agent.v1.CommitControlUndoResponse
+	560, // [560:573] is the sub-list for method output_type
+	547, // [547:560] is the sub-list for method input_type
+	547, // [547:547] is the sub-list for extension type_name
+	547, // [547:547] is the sub-list for extension extendee
+	0,   // [0:547] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_agent_v1_agent_proto_init() }

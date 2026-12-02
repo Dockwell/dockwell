@@ -54,6 +54,7 @@ type pathInventory struct {
 	failedPathTrials map[pathPair]failedPathTrial
 	receipts         map[string]map[receiptKey]pathReceipt
 	echoes           map[string]map[string]echoHistory
+	confirmed        map[string]map[[32]byte]bool
 	secret           [32]byte
 	stage            map[pathPair]*spec.FleetMeshPath
 }
@@ -112,7 +113,7 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	for _, live := range s.config.GetPaths() {
-		probes := append(s.pathKeys(live, relay), s.pathKeys(s.rollbackTarget(live), relay)...)
+		probes := append(s.pathKeys(live, relay), s.pathKeys(live.GetPrevious(), relay)...)
 		for _, key := range probes {
 			if key.endpoint == "" || key.to == "" {
 				continue
@@ -265,20 +266,21 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	return config
 }
 
-// A bounded rollback can re-verify the exact previous selection, even
+// Rollback can re-verify the exact previous selection, even
 // after a new override changed the offered destination.
 func (s snapshot) rollbackProbe(from, to string, ep *agentv1.MeshPathProbeEndpoint) bool {
 	if ep.GetKind() != addresses.PathRelay {
-		previous := s.rollbackTarget(s.paths.approved[pairOf(from, to)])
+		previous := s.paths.approved[pairOf(from, to)].GetPrevious()
 		raw := addresses.PathEndpoint(previous, to)
 		return raw != "" && raw == ep.GetAddress() && probeKind(previous.GetKind(), raw) == ep.GetKind()
 	}
 	if to != s.config.GetRelayServer() {
 		return false
 	}
+	relay := s.membersInFleet()[to]
 	for _, path := range s.config.GetPaths() {
-		previous := s.rollbackTarget(path)
-		if previous.GetKind() == addresses.PathRelay && previous.GetRelayEndpoint() == ep.GetAddress() &&
+		previous := path.GetPrevious()
+		if previous.GetKind() == addresses.PathRelay && cmp.Or(previous.GetRelayEndpoint(), legacyRelayEndpoint(relay)) == ep.GetAddress() &&
 			(previous.GetFirstServer() == from || previous.GetSecondServer() == from) {
 			return true
 		}
@@ -787,6 +789,13 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh) error {
 		next[p.GetServerId()] = p
 	}
 	selectedRelay := next[after.GetRelayServer()]
+	if before.GetRelayServer() == after.GetRelayServer() && restrictedRelay(after, next) &&
+		s.restrictedRelayUnavailable(after, next) && slices.ContainsFunc(after.GetPaths(), func(p *spec.FleetMeshPath) bool {
+		return p.GetPrevious().GetKind() == addresses.PathRelay && p.GetKind() != addresses.PathRelay &&
+			!proto.Equal(addresses.ReviewedPath(before, p.GetFirstServer(), p.GetSecondServer()), p)
+	}) {
+		return fault.New(revision.ErrStale, "the private network relay cannot safely narrow forwarding for the other pairs right now")
+	}
 	previousRelayEndpoint, selectedRelayEndpoint := relayEndpoint(before, relay), relayEndpoint(after, selectedRelay)
 	for _, p := range after.GetPaths() {
 		a, b := p.GetFirstServer(), p.GetSecondServer()

@@ -161,14 +161,31 @@ func restrictedRelay(config *spec.FleetMesh, members map[string]*spec.FleetMeshM
 	if !config.GetReviewedPaths() {
 		return false
 	}
+	return relayGraphRestricted(config.GetPaths(), members, pathPair{})
+}
+
+func relayGraphRestricted(paths []*spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, skip pathPair) bool {
 	clients := map[string]bool{}
 	pairs := 0
-	for _, p := range config.GetPaths() {
+	for _, p := range paths {
 		a, b := p.GetFirstServer(), p.GetSecondServer()
-		if p.GetKind() == addresses.PathRelay && members[a] != nil && members[b] != nil {
+		if p.GetKind() == addresses.PathRelay && members[a] != nil && members[b] != nil && pairOf(a, b) != skip {
 			clients[a], clients[b] = true, true
 			pairs++
 		}
 	}
 	return pairs < len(clients)*(len(clients)-1)/2
+}
+
+// A legacy relay can leave a complete graph (or an empty one) in place.
+// Narrowing a graph requires a current capability report from the approved relay.
+func (s snapshot) relayExitBlocked(pair pathPair, relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember) bool {
+	return !s.relayCanNarrow(relay) && relayGraphRestricted(s.config.GetPaths(), members, pair)
+}
+
+func (s snapshot) relayCanNarrow(relay *spec.FleetMeshMember) bool {
+	id := relay.GetServerId()
+	report := s.reports[id]
+	return s.paths.connected[id] && report.GetSupportsMeshRestrictedPeers() &&
+		bytes.Equal(relay.GetPublicKey(), report.GetPublicKey()) && bytes.Equal(relay.GetTransitPublicKey(), report.GetTransitPublicKey())
 }

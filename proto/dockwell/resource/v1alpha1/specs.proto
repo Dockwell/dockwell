@@ -3180,6 +3180,8 @@ message FleetMeshPath {
   string switch_reason = 612;
   uint32 switch_backoff = 613;
   FleetMeshPath last_good = 614;
+  FleetMeshPath rejected = 615;
+  int64 retry_after_unix = 616;
 }
 
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.

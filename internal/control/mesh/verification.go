@@ -110,6 +110,42 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		}
 		return trial.agents[id]
 	}
+	_, pool, err := fleet.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
+	if err != nil {
+		return nil
+	}
+	scratchKey := func(raw *[]byte) ([]byte, error) {
+		if len(*raw) == 0 {
+			key, err := wgtypes.GeneratePrivateKey()
+			if err != nil {
+				return nil, err
+			}
+			*raw = key[:]
+		}
+		key, err := wgtypes.NewKey(*raw)
+		if err != nil {
+			return nil, err
+		}
+		pub := key.PublicKey()
+		return pub[:], nil
+	}
+	addEcho := func(fromID, toID, endpoint string, mtu uint32) bool {
+		from, to := lease(fromID), lease(toID)
+		origin, target := member[fromID], member[toID]
+		src := fleet.VerificationAddress(pool, origin.GetSlot(), fleet.VerificationSource).String()
+		dst := fleet.VerificationAddress(pool, target.GetSlot(), fleet.VerificationDestination)
+		pub, err := scratchKey(&from.VerifyPrivateKey)
+		if err != nil {
+			return false
+		}
+		from.VerifyAddress = src
+		from.VerifyPeers = append(from.VerifyPeers, &agentv1.MeshPathVerificationPeer{
+			PublicKey: target.GetPublicKey(), Endpoint: endpoint, EchoAddress: dst.String(), Mtu: mtu,
+		})
+		to.EchoReceiverAddress = dst.String()
+		to.EchoReceivers = append(to.EchoReceivers, &agentv1.MeshPeer{PublicKey: pub, Address: src, RouteMtu: mtu})
+		return true
+	}
 	for _, pair := range pairs {
 		selected := stage[pair]
 		if selected == nil {
@@ -117,36 +153,48 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		}
 		lease(pair.first)
 		lease(pair.second)
-		for _, key := range s.pathKeys(selected, relay) {
-			from, to := lease(key.from), lease(key.to)
-			pub := member[key.to].GetPublicKey()
-			if key.kind == fleet.PathRelay {
-				pub = relay.GetTransitPublicKey()
+		mtu := fleet.PathMTU(selected.GetKind())
+		if selected.GetKind() != fleet.PathRelay {
+			for _, key := range s.pathKeys(selected, relay) {
+				if !addEcho(key.from, key.to, key.endpoint, mtu) {
+					return nil
+				}
 			}
-			if slices.ContainsFunc(from.GetVerifyPeers(), func(p *agentv1.MeshPathVerificationPeer) bool {
-				return p.GetEndpoint() == key.endpoint
-			}) {
-				continue
-			}
-			if len(from.GetVerifyPrivateKey()) == 0 {
-				scratch, err := wgtypes.GeneratePrivateKey()
+			continue
+		}
+		relayLease := lease(relay.GetServerId())
+		if relayLease.VerifyTransit == nil {
+			relayLease.VerifyTransit = &agentv1.MeshTransit{}
+		}
+		for _, ends := range [][2]string{{pair.first, pair.second}, {pair.second, pair.first}} {
+			fromID, toID := ends[0], ends[1]
+			from := lease(fromID)
+			local := fleet.VerificationAddress(pool, member[fromID].GetSlot(), fleet.VerificationTransit)
+			remote := fleet.VerificationAddress(pool, member[toID].GetSlot(), fleet.VerificationTransit)
+			if from.VerifyTransit == nil {
+				pub, err := scratchKey(&from.VerifyTransitKey)
 				if err != nil {
 					return nil
 				}
-				from.VerifyPrivateKey = scratch[:]
+				relayLease.VerifyTransit.RestrictedPeers = append(relayLease.VerifyTransit.RestrictedPeers, &agentv1.MeshPeer{
+					PublicKey: pub, Address: local.String(), Roaming: true,
+				})
+				relayPeer := transitPeer(relay, pool)
+				// The trial must never replace the route to the relay on the live link.
+				relayPeer.Address = fleet.VerificationAddress(pool, relay.GetSlot(), fleet.VerificationTransit).String()
+				relayPeer.Endpoint = cmp.Or(selected.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+				relayPeer.KeepAlive = true
+				from.VerifyTransit = &agentv1.MeshTransit{Address: local.String(), Peers: []*agentv1.MeshPeer{relayPeer}}
 			}
-			scratch, err := wgtypes.NewKey(from.GetVerifyPrivateKey())
-			if err != nil {
+			from.VerifyTransit.Forward = append(from.VerifyTransit.Forward, remote.String())
+			if !addEcho(fromID, toID, netip.AddrPortFrom(remote.Addr(), fleet.Port).String(), mtu) {
 				return nil
 			}
-			scratchPub := scratch.PublicKey()
-			from.VerifyPeers = append(from.VerifyPeers, &agentv1.MeshPathVerificationPeer{PublicKey: pub, Endpoint: key.endpoint})
-			if key.kind == fleet.PathRelay {
-				to.TransitReceiveKeys = append(to.TransitReceiveKeys, scratchPub[:])
-			} else {
-				to.ReceiveKeys = append(to.ReceiveKeys, scratchPub[:])
-			}
 		}
+		relayLease.VerifyTransit.Pairs = append(relayLease.VerifyTransit.Pairs, &agentv1.MeshTransitPair{
+			First:  fleet.VerificationAddress(pool, member[pair.first].GetSlot(), fleet.VerificationTransit).String(),
+			Second: fleet.VerificationAddress(pool, member[pair.second].GetSlot(), fleet.VerificationTransit).String(),
+		})
 	}
 	m.pathTrial = trial
 	return maps.Clone(trial.paths)
@@ -156,8 +204,15 @@ func (m *Manager) verifiedSelection(path *spec.FleetMeshPath, now time.Time) boo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := m.pathTrial
-	return t != nil && t.ready && now.Before(t.deadline) &&
-		proto.Equal(pathSelection(t.paths[pairOf(path.GetFirstServer(), path.GetSecondServer())]), pathSelection(path))
+	if t == nil || !t.ready || !now.Before(t.deadline) {
+		return false
+	}
+	selection := proto.CloneOf(t.paths[pairOf(path.GetFirstServer(), path.GetSecondServer())])
+	if selection == nil {
+		return false
+	}
+	selection.SwitchedUnix = path.GetSwitchedUnix()
+	return proto.Equal(selection, path)
 }
 
 // The transit client has a single relay WireGuard peer. During a relay address

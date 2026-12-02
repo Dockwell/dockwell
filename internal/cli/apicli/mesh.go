@@ -5,6 +5,7 @@ package apicli
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -70,6 +71,8 @@ func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 					fmt.Fprintf(w, "    Using %s. %s was down at %s.\n", active, previous, when)
 				case mesh.PathRecovered:
 					fmt.Fprintf(w, "    Returned to %s at %s after it passed repeated checks.\n", active, when)
+				case mesh.PathRelayMoved:
+					fmt.Fprintln(w, "    "+relayMoveText(when))
 				}
 			}
 			if peer.GetObservedEndpoint() != "" {
@@ -129,4 +132,18 @@ func meshPathName(kind string) string {
 	default:
 		return "Previously reviewed"
 	}
+}
+
+func relayMoveText(when string) string {
+	for _, name := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		locale := strings.ReplaceAll(strings.ToLower(os.Getenv(name)), "_", "-")
+		if locale == "" {
+			continue
+		}
+		if language, _, _ := strings.Cut(locale, "."); language == "zh-cn" {
+			return "已于 " + when + " 切换到经过验证的中继地址。"
+		}
+		break
+	}
+	return "Switched to a verified relay address at " + when + "."
 }

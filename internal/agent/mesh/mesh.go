@@ -94,7 +94,7 @@ type Manager struct {
 	endpoints      map[string]endpointReservation
 	pathResults    []*agentv1.MeshPathProbeResult
 	pathReceipts   []*agentv1.MeshPathReceipt
-	transportRetry bool
+	transportRetry *agentv1.MeshDesired
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -272,7 +272,15 @@ func (m *Manager) Restore(ctx context.Context) error {
 		return errors.Join(cleanup, err)
 	}
 	_ = os.Remove(m.file("transport.pb"))
-	applyErr := m.apply(ctx, settledPolicy(&desired, time.Now()), false)
+	settled := settledPolicy(&desired, time.Now())
+	if settled != &desired {
+		body, err := proto.Marshal(settled)
+		if err == nil {
+			err = writeFile(m.file("desired.pb"), body)
+		}
+		cleanup = errors.Join(cleanup, err)
+	}
+	applyErr := m.apply(ctx, settled, false)
 	if applyErr == nil {
 		m.inspected.Store(true)
 	}
@@ -320,6 +328,7 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 		return nil
 	}
 	if m.running && sameInnerPolicy(m.desired, desired) && !sameExceptDNS(m.desired, desired) &&
+		transportAuthorityContinues(m.desired, desired) &&
 		(desired.GetPathLease() != nil || m.desired.GetPathLease() != nil || proto.Equal(m.desired.GetTransit(), desired.GetTransit())) {
 		return m.applyTransport(ctx, desired)
 	}
@@ -335,11 +344,16 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 	if err != nil {
 		// Do not leave removed peers live if the checkpoint couldn't be saved.
 		block := m.desired.GetContainerBlock()
+		if unlinkErr := os.Remove(m.file("desired.pb")); unlinkErr != nil && !errors.Is(unlinkErr, os.ErrNotExist) {
+			err = errors.Join(err, unlinkErr)
+		}
 		m.desired, m.running, m.applied = nil, false, nil
 		m.dns.install(nil)
 		m.resetRetry()
 		if !m.Fake {
-			err = errors.Join(err, m.stop(ctx, block))
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			err = errors.Join(err, m.stop(cleanup, block))
 		}
 		return err
 	}
@@ -358,7 +372,14 @@ func (m *Manager) applyTransport(ctx context.Context, desired *agentv1.MeshDesir
 	if m.Fake {
 		return m.updateTransport(ctx, desired, func(context.Context) error { return nil })
 	}
-	return m.updateTransport(ctx, desired, m.start)
+	previous := m.desired
+	return m.updateTransport(ctx, desired, func(local context.Context) error {
+		from := previous
+		if m.desired == previous {
+			from = desired
+		}
+		return m.startFrom(local, from)
+	})
 }
 
 func (m *Manager) updateTransport(ctx context.Context, desired *agentv1.MeshDesired, install func(context.Context) error) error {
@@ -387,10 +408,14 @@ func (m *Manager) updateTransport(ctx context.Context, desired *agentv1.MeshDesi
 		restore, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer stop()
 		revertErr := install(restore)
-		m.transportRetry = revertErr != nil
+		if revertErr != nil {
+			m.transportRetry = desired
+		} else {
+			m.transportRetry = nil
+		}
 		return errors.Join(err, revertErr)
 	}
-	m.transportRetry = false
+	m.transportRetry = nil
 	m.desired, m.applied = desired, fleet.PolicyDigest(desired)
 	m.dns.install(desired.GetDnsRecords())
 	return nil
@@ -496,6 +521,7 @@ func (m *Manager) checkDocker(ctx context.Context) error {
 func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, release bool) error {
 	previousBlock := m.desired.GetContainerBlock()
 	if !proto.Equal(m.desired, desired) {
+		m.transportRetry = nil
 		m.resetRetry()
 		m.dnsFailures = nil
 		m.dns.reach.Store(nil)
@@ -556,6 +582,10 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 }
 
 func (m *Manager) start(ctx context.Context) error {
+	return m.startFrom(ctx, nil)
+}
+
+func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) error {
 	if m.desired.GetListenPort() != fleet.Port {
 		return errors.New("unexpected mesh UDP port")
 	}
@@ -584,7 +614,7 @@ func (m *Manager) start(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := configureKernel(m.desired, &m.key); err != nil {
+	if err := configureKernelFrom(m.desired, previous, &m.key); err != nil {
 		return err
 	}
 	return nil
@@ -711,7 +741,7 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		SupportsPathHandoff: true,
 	}
 	if !m.Fake {
-		out.VerifiedPathLease = verifiedPathLease(m.desired.GetPathLease(), time.Now())
+		out.VerifiedPathDataLease = verifiedPathLease(m.desired.GetPathLease(), time.Now())
 		out.TailscaleAddresses = tailscaleAddresses()
 	}
 	out.SupportsMeshTransitPairs = true

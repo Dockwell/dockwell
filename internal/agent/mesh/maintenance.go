@@ -58,7 +58,7 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 }
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
-	if err := errors.Join(removeLink(), configureVerification(nil)); err != nil {
+	if err := removeLink(); err != nil {
 		return err
 	}
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
@@ -113,7 +113,7 @@ func (m *Manager) repair(ctx context.Context) {
 			// also settles it. Disk pressure must not extend the live lease.
 			pending := m.desired
 			m.desired = settled
-			if err := m.start(ctx); err != nil {
+			if err := m.startFrom(ctx, pending); err != nil {
 				m.desired = pending
 				m.startFailed(time.Now(), err)
 			} else {
@@ -132,11 +132,11 @@ func (m *Manager) repair(ctx context.Context) {
 	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
 		return
 	}
-	if m.transportRetry {
-		if err := m.start(ctx); err != nil {
+	if m.transportRetry != nil {
+		if err := m.startFrom(ctx, m.transportRetry); err != nil {
 			m.startFailed(time.Now(), err)
 		} else {
-			m.transportRetry = false
+			m.transportRetry = nil
 			m.resetRetry()
 		}
 		return

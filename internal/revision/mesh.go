@@ -315,15 +315,26 @@ func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 			}
 			selected := proto.CloneOf(old)
 			selected.Previous, selected.LastGood, selected.SwitchedUnix, selected.SwitchReason, selected.SwitchBackoff = nil, nil, 0, "", 0
+			selected.Rejected, selected.RetryAfterUnix = nil, 0
 			if !proto.Equal(prev, selected) || path.GetLastGood() != nil &&
 				!proto.Equal(path.GetLastGood(), selected) && !proto.Equal(path.GetLastGood(), old.GetLastGood()) {
 				return false
 			}
-		} else if path.GetLastGood() != nil {
+			if rejected := path.GetRejected(); rejected != nil {
+				retained := proto.Equal(rejected, old.GetRejected()) && path.GetRetryAfterUnix() == old.GetRetryAfterUnix()
+				newFailure := proto.Equal(rejected, selected) && path.GetRetryAfterUnix() > path.GetSwitchedUnix()
+				if !retained && !newFailure {
+					return false
+				}
+			} else if path.GetRetryAfterUnix() != 0 {
+				return false
+			}
+		} else if path.GetLastGood() != nil || path.GetRejected() != nil || path.GetRetryAfterUnix() != 0 {
 			return false
 		}
 		selection := proto.CloneOf(path)
 		selection.Previous, selection.LastGood, selection.SwitchedUnix, selection.SwitchReason, selection.SwitchBackoff = nil, nil, 0, "", 0
+		selection.Rejected, selection.RetryAfterUnix = nil, 0
 		if path.GetPrevious() != nil &&
 			(path.GetSwitchReason() == mesh.PathFailed || path.GetSwitchReason() == mesh.PathRelayMoved) &&
 			proto.Equal(selection, old.GetPrevious()) {

@@ -24229,6 +24229,9 @@ msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
 
+msgid "Switched to a verified relay address at {switched}."
+msgstr "Switched to a verified relay address at {switched}."
+
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
 
@@ -25901,6 +25904,9 @@ msgstr "Dockwell relay"
 
 msgid "Endpoint review required"
 msgstr "Endpoint review required"
+
+msgid "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on {server}."
+msgstr "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on {server}."
 
 msgid "No route"
 msgstr "No route"

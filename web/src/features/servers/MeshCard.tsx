@@ -560,6 +560,10 @@ function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
             Returned to {active} at {switched} after it passed repeated checks.
           </Trans>
         </span>
+      ) : switched && peer.switchReason === "relay_endpoint_changed" ? (
+        <span>
+          <Trans>Switched to a verified relay address at {switched}.</Trans>
+        </span>
       ) : null}
       {fallbacks ? (
         <span>

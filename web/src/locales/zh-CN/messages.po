@@ -24229,6 +24229,9 @@ msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "正在启动 WireGuard"
 
+msgid "Switched to a verified relay address at {switched}."
+msgstr "已于 {switched} 切换到经过验证的中继地址。"
+
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
 
@@ -25901,6 +25904,9 @@ msgstr "Dockwell 中继"
 
 msgid "Endpoint review required"
 msgstr "端点需要审核"
+
+msgid "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on {server}."
+msgstr "此连接继续使用中继，以保持其他连接畅通。请更新或重新连接 {server} 上的代理。"
 
 msgid "No route"
 msgstr "无可用路由"
