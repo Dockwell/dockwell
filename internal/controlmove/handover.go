@@ -107,9 +107,10 @@ type HandoverConfig struct {
 	beforeUncommit func() error
 	// beforeUndoHold and afterUndoHold bracket the undo's fence in tests.
 	// afterUndoRead runs after the undo reads the move again under the fence.
-	beforeUndoHold func()
-	afterUndoHold  func()
-	afterUndoRead  func()
+	beforeUndoHold  func()
+	afterUndoHold   func()
+	afterUndoRead   func()
+	writeUndoMarker func(string, *agentv1.Generation, time.Time) error
 }
 
 // TestCrashAfterCommit has a handover stop the process at once after a move's
@@ -120,7 +121,8 @@ var TestCrashAfterCommit func()
 // Handover hands the control plane to a new machine. It implements
 // agentapi.Mover.
 type Handover struct {
-	cfg HandoverConfig
+	undoMu sync.Mutex
+	cfg    HandoverConfig
 
 	// telling orders a commit and its answer with a finish asked again, so the
 	// second never answers before the first made the commit durable.
@@ -671,7 +673,7 @@ func syncDir(dir string) error {
 // old control server shows the generation it takes it back under, above this
 // one's, with the install's MAC, this control plane stops leading for good and
 // sends its servers back; a move the owner confirmed here isn't undone.
-func (h *Handover) Undo(ctx context.Context, server string, replaced bool, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error) {
+func (h *Handover) Undo(ctx context.Context, server string, replaced bool, req *agentv1.CommitControlUndoRequest) (*agentv1.CommitControlUndoResponse, error) {
 	if h.cfg.Leader == nil {
 		return nil, errors.New("this control plane can't stop leading")
 	}
@@ -682,45 +684,116 @@ func (h *Handover) Undo(ctx context.Context, server string, replaced bool, req *
 		return nil, err
 	}
 	if m.State == store.ControlMoveConfirmed {
-		return &agentv1.UndoControlMoveResponse{Confirmed: true}, nil
+		return &agentv1.CommitControlUndoResponse{Confirmed: true}, nil
 	}
+	h.undoMu.Lock()
+	defer h.undoMu.Unlock()
 	if h.cfg.beforeUndoHold != nil {
 		h.cfg.beforeUndoHold()
 	}
-	// Then the move is read again under the fence, as a confirm is a write: one
-	// that landed since is read here, and none lands between this read and the
-	// stop.
 	release := h.cfg.Leader.Hold("the old control server is taking the control plane back")
+	defer release()
 	if h.cfg.afterUndoHold != nil {
 		h.cfg.afterUndoHold()
 	}
-	err = h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
-	if h.cfg.afterUndoRead != nil {
-		h.cfg.afterUndoRead()
-	}
-	if err != nil {
-		release()
-		return nil, err
-	}
-	if m.State == store.ControlMoveConfirmed {
-		release()
-		return &agentv1.UndoControlMoveResponse{Confirmed: true}, nil
-	}
-	// The fence stays: this control plane stops leading for good.
-	h.cfg.Leader.TakenBack(ctx, server, req.GetGeneration(), req.GetControlUrl(), h.cfg.ControlServer())
-	release()
-	moved := &agentv1.ControlMoved{ControlUrl: req.GetControlUrl(), Generation: req.GetGeneration()}
-	told := h.cfg.Agents.TellControlMoved(moved, h.cfg.ControlServer())
-	_ = h.cfg.DB.Update(store.ThroughFence(ctx), func(tx *store.Tx) error {
+
+	var decision store.ControlUndo
+	err = h.cfg.DB.Update(store.ThroughFence(ctx), func(tx *store.Tx) error {
+		var err error
+		m, err = tx.ControlMove(ctx, req.GetMoveId())
+		if err != nil {
+			return err
+		}
+		if h.cfg.afterUndoRead != nil {
+			h.cfg.afterUndoRead()
+		}
+		if m.State == store.ControlMoveConfirmed {
+			return nil
+		}
+		decision, err = tx.ControlUndo(ctx)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		cur, err := tx.ControlBackup(ctx)
+		if err != nil {
+			return err
+		}
+		if m.State != store.ControlMoveMoved || cur.Generation != m.Generation || cur.GenerationID != m.GenerationID {
+			return refused(connect.CodeFailedPrecondition, "the move no longer leads this control plane, so it can't be undone here")
+		}
+		if req.GetGeneration().GetNumber() <= cur.Generation {
+			return refused(connect.CodeFailedPrecondition, "the generation the old control server named isn't above this control server's")
+		}
+		servers, err := tx.ListServers(ctx)
+		if err != nil {
+			return err
+		}
+		decision, err = makeReturnDecision(h.cfg.Key, h.cfg.Install, m.ID, req.GetGeneration(), req.GetControlUrl(), servers)
+		if err != nil {
+			return err
+		}
+		ok, err := tx.CommitControlUndo(ctx, decision)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("the move changed before its undo could be recorded")
+		}
+		if err := tx.RecordEvent(ctx, store.Event{
+			ID: id.New(id.Event), At: h.cfg.Now(), Actor: "system", Surface: store.SurfaceAutomatic,
+			Action: ActionSuperseded, Subject: server,
+			Detail: fmt.Sprintf("The old control server took the control plane back, under generation %d", req.GetGeneration().GetNumber()),
+		}); err != nil {
+			return err
+		}
 		return tx.RecordEvent(ctx, store.Event{
 			ID: id.New(id.Event), At: h.cfg.Now(), Actor: "system", Surface: store.SurfaceAutomatic,
 			Action: ActionUndone, Subject: m.ID, Target: m.FromServer,
-			Detail: fmt.Sprintf("The old control server took the control plane back; %d servers were sent back to it", len(told)),
+			Detail: "Committed the undo from the old control server",
 		})
 	})
-	h.cfg.Logger.WarnContext(ctx, "the old control server took the control plane back, so this one stopped leading and sent its servers back there",
-		slog.String("move", m.ID), slog.String("to", req.GetControlUrl()), slog.Int("servers_told", len(told)), slog.Int64("generation", req.GetGeneration().GetNumber()))
-	return &agentv1.UndoControlMoveResponse{Told: int32(len(told))}, nil //nolint:gosec // servers fit
+	if err != nil {
+		var remote *connect.Error
+		if errors.As(err, &remote) {
+			return nil, err
+		}
+		h.cfg.Leader.Fence("the undo decision could not be recorded")
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("can't record the undo decision: %w. Retry the undo once the store is available", err))
+	}
+	if m.State == store.ControlMoveConfirmed {
+		return &agentv1.CommitControlUndoResponse{Confirmed: true}, nil
+	}
+	proof, err := verifyReturnDecision(h.cfg.Key, h.cfg.Install, decision)
+	if err != nil || !proof.matches(m.ID, req.GetGeneration(), req.GetControlUrl()) {
+		h.cfg.Leader.Fence("this control plane already committed an undo")
+		return nil, refused(connect.CodeFailedPrecondition, "this control plane recorded a different undo. Use the pending undo on the old control server")
+	}
+
+	// Keep the runtime fence up on every failure. Recovery startup also finds
+	// the store decision even if the marker was never written.
+	h.cfg.Leader.Fence("this control plane committed the undo")
+	if err := h.cfg.DB.Checkpoint(ctx); err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("can't sync the undo decision: %w. Retry the undo once the store is available", err))
+	}
+	writeMarker := h.cfg.writeUndoMarker
+	if writeMarker == nil {
+		writeMarker = writeSuperseded
+	}
+	if err := writeMarker(h.cfg.ControlDir, req.GetGeneration(), h.cfg.Now()); err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("can't sync the undo fence: %w. Retry the undo once the control directory is writable", err))
+	}
+	moved := &agentv1.ControlMoved{ControlUrl: req.GetControlUrl(), Generation: req.GetGeneration()}
+	h.cfg.Leader.returned(req.GetGeneration(), moved, h.cfg.ControlServer())
+	var told []string
+	if h.cfg.Agents != nil {
+		told = h.cfg.Agents.TellControlMoved(moved, h.cfg.ControlServer())
+	}
+	h.cfg.Logger.WarnContext(ctx, "the old control server took the control plane back, so this one stopped leading",
+		slog.String("move", m.ID), slog.String("to", req.GetControlUrl()), slog.Int("servers_told", len(told)))
+	return &agentv1.CommitControlUndoResponse{Told: int32(len(told)), ReturnProof: decision.Proof, ReturnProofMac: decision.MAC}, nil //nolint:gosec // servers fit
 }
 
 // errReplacedCertificate refuses an undo asked with a certificate this store
@@ -731,7 +804,7 @@ var errReplacedCertificate = connect.NewError(connect.CodePermissionDenied, iden
 // undo unless the move came here from server and the generation it names is
 // the install's and above this control plane's. A confirmed move is returned
 // as it is.
-func (h *Handover) undoable(ctx context.Context, server string, replaced bool, req *agentv1.UndoControlMoveRequest) (store.ControlMove, error) {
+func (h *Handover) undoable(ctx context.Context, server string, replaced bool, req *agentv1.CommitControlUndoRequest) (store.ControlMove, error) {
 	var m store.ControlMove
 	err := h.cfg.DB.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, req.GetMoveId()); return err })
 	switch {
@@ -750,10 +823,13 @@ func (h *Handover) undoable(ctx context.Context, server string, replaced bool, r
 	case !Valid(h.cfg.Key, h.cfg.Install, req.GetGeneration()):
 		return m, refused(connect.CodePermissionDenied, "the generation the old control server named isn't one this install made")
 	}
+	if replaced {
+		return m, errReplacedCertificate
+	}
 	if err := validControlURL(req.GetControlUrl()); err != nil {
 		return m, refused(connect.CodeInvalidArgument, err.Error())
 	}
-	if cur := h.cfg.Leader.Current(); cur != nil && !Above(req.GetGeneration(), cur) {
+	if cur := h.cfg.Leader.Current(); cur != nil && req.GetGeneration().GetNumber() <= cur.GetNumber() {
 		return m, refused(connect.CodeFailedPrecondition, "the generation the old control server named isn't above this control server's")
 	}
 	return m, nil
@@ -784,4 +860,24 @@ func writePrivate(path string, data []byte) error {
 		return err
 	}
 	return f.Close()
+}
+
+// writeDurable publishes a whole record and syncs its directory entry.
+func writeDurable(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, "."+name+"-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	return syncDir(dir)
 }

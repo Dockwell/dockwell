@@ -154,9 +154,6 @@ func openControl(ctx context.Context, dir datadir.Dir, location string) (*seal.K
 	// A control plane a newer one replaced, or one a move brought here that waits
 	// for the old control server to show it finished, takes no changes from beside
 	// it either (ADR 0126).
-	if err := controlmove.CheckSuperseded(dir.Control()); err != nil {
-		return nil, nil, err
-	}
 	if _, err := os.Stat(filepath.Join(dir.Control(), controlmove.AwaitingFile)); err == nil {
 		return nil, nil, errors.New("this control server waits for the old control server's own agent to reach it, which shows the move finished there, so it takes no changes yet")
 	}
@@ -166,6 +163,14 @@ func openControl(ctx context.Context, dir datadir.Dir, location string) (*seal.K
 	}
 	db, err := openLocalState(ctx, dir, location)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := db.Fenced(); err != nil {
+		_ = db.Close()
+		return nil, nil, fmt.Errorf("%w. Finish the undo on the original control server, then run this command there", err)
+	}
+	if err := controlmove.CheckSuperseded(dir.Control()); err != nil {
+		_ = db.Close()
 		return nil, nil, err
 	}
 	// A control plane that's handing over, or moved away, takes no changes from

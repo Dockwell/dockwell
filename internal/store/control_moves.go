@@ -219,3 +219,31 @@ func affected(r sql.Result, err error) (bool, error) {
 	n, err := r.RowsAffected()
 	return n == 1, err
 }
+
+// ControlUndo is the receiving store's durable decision to stop leading.
+type ControlUndo struct {
+	Move  string
+	Proof []byte
+	MAC   []byte
+}
+
+// ControlUndo reads the receiving server's durable undo decision.
+func (t *Tx) ControlUndo(ctx context.Context) (ControlUndo, error) {
+	var u ControlUndo
+	err := t.queryRow(ctx, "SELECT move_id, proof, mac FROM control_undo WHERE singleton = 1").Scan(&u.Move, &u.Proof, &u.MAC)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, ErrNotFound
+	}
+	return u, err
+}
+
+// CommitControlUndo and ConfirmControlMove compete for the same move state
+// under the store's cross-process write transaction.
+func (t *Tx) CommitControlUndo(ctx context.Context, u ControlUndo) (bool, error) {
+	ok, err := affected(t.exec(ctx, `UPDATE control_moves SET state = ?, problem = ?
+		WHERE id = ? AND state = ? AND received_at > 0`, ControlMoveCancelled, "The old control server took the control plane back", u.Move, ControlMoveMoved))
+	if err != nil || !ok {
+		return ok, err
+	}
+	return true, t.insert(ctx, "INSERT INTO control_undo (singleton, move_id, proof, mac) VALUES (1, ?, ?, ?)", u.Move, u.Proof, u.MAC)
+}

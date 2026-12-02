@@ -29,6 +29,7 @@ import (
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/cli/apicli"
 	"github.com/dockwell/dockwell/internal/cli/apicmd"
+	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/datadir"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/seal"
@@ -359,6 +360,9 @@ func (a *apiAccess) noControlPlane(dir datadir.Dir) error {
 // what to do.
 func openLocalState(ctx context.Context, dir datadir.Dir, location string) (*store.DB, error) {
 	if err := controlState(dir, location); err != nil {
+		return nil, err
+	}
+	if err := controlmove.CheckLegacyPending(dir.Control()); err != nil {
 		return nil, err
 	}
 	db, err := store.OpenExisting(ctx, location)

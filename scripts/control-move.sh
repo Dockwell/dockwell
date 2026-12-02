@@ -280,7 +280,7 @@ wait_for 300 sh -c "test \$(grep -c '\"msg\":\"server connected\".*\"name\":\"ol
   fail "the old control server's own agent, renewed on the new control server, didn't connect after the undo"
 wait_for 300 sh -c "test \$(grep -c '\"msg\":\"server connected\".*\"name\":\"joined\"' '$work/a.log') -gt $c_before" ||
   fail "the joined server didn't come back to the old control server on its own"
-grep -q "took a server's certificate signed while another control plane of the install led" "$work/a.log" || fail "the old control server didn't say it took the joined server's renewed certificate"
+grep -q "took a server's certificate from the receiving control server's signed return record" "$work/a.log" || fail "the old control server didn't say it took the joined server's renewed certificate"
 undo_gen=$(jq -r .number "$work/c/agent/control-generation.json")
 ((undo_gen > gen)) || fail "the joined server keeps generation $undo_gen after the undo, want above $gen"
 [[ "$(jq -r .number "$work/a/agent/control-generation.json")" == "$undo_gen" ]] || fail "the old control server's own agent doesn't keep the undo's generation"
@@ -321,9 +321,8 @@ d_dw token create >"$work/proven-token.log" 2>&1 || fail "the third machine does
 [[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted through the crash"
 say "a crash right after the commit leaves the move standing, and the new machine leads once shown it"
 
-# An undo while the third machine is out of reach is refused, unless the person
-# says to go on: the old control server then leads again at once, and stops the
-# third machine leading once it's back, on its own.
+# An unreachable receiver leaves A staged. Only a durable answer from D
+# publishes A's store, even when the caller queues retries.
 stop_d
 stop_a
 code=0
@@ -331,19 +330,22 @@ a_dw control move undo >"$work/undo-away.log" 2>&1 || code=$?
 ((code != 0)) || fail "an undo went on though the third machine couldn't be reached"
 grep -q -- "--new-server-stopped" "$work/undo-away.log" || fail "the refused undo didn't say how to go on: $(cat "$work/undo-away.log")"
 a_dw control move undo --new-server-stopped >"$work/undo-stopped.log" 2>&1 || fail "the undo with --new-server-stopped failed: $(cat "$work/undo-stopped.log")"
-grep -q "asks the new control server every minute to stop leading" "$work/undo-stopped.log" || fail "the undo didn't say it goes on asking the third machine to stop: $(cat "$work/undo-stopped.log")"
-[[ -e "$work/a/control/undo-pending.json" ]] || fail "the old control server keeps no pending undo"
+grep -q "The undo is staged" "$work/undo-stopped.log" || fail "the undo didn't say it was staged: $(cat "$work/undo-stopped.log")"
+[[ -e "$work/a/undo-pending.json" && ! -e "$work/a/control" ]] || fail "the old control server published its store before the answer"
 start_a
-wait_for 300 healthy "$a_api" || fail "the old control server didn't lead again after the undo without the third machine"
-wait_for 100 grep -q "can't reach the new control server yet to stop it leading" "$work/a.log" || fail "the old control server didn't try to stop the third machine"
+wait_for 100 sh -c "curl -sS http://127.0.0.1:$a_api/ | grep -q 'The undo is staged'" || fail "the old panel didn't say it was waiting for the durable answer"
+if a_dw token create >"$work/staged-token.log" 2>&1; then fail "the old control server made a join ticket while staged"; fi
 start_d
 wait_for 300 grep -q 'the old control server took the control plane back, so this one stopped leading' "$work/d.log" || fail "the third machine didn't stop leading once it was back"
-wait_for 100 grep -q 'the new control server stopped leading for good, and sent its servers back here' "$work/a.log" || fail "the old control server didn't say the third machine stopped"
-wait_for 100 sh -c "! test -e '$work/a/control/undo-pending.json'" || fail "the old control server still keeps the pending undo once the third machine answered"
+wait_for 300 healthy "$a_api" || fail "the old control server didn't start leading after the durable receipt"
+wait_for 100 sh -c "! test -e '$work/a/undo-pending.json'" || fail "the old control server still keeps the pending undo once the third machine answered"
 [[ -e "$work/d/control/superseded.json" ]] || fail "the third machine would lead again as it starts"
+stop_d
+start_d
+wait_for 100 sh -c "curl -sS http://127.0.0.1:$d_api/ | grep -q 'This control server committed the undo'" || fail "the third machine didn't return in undo recovery mode"
 if d_dw token create >"$work/stopped-token.log" 2>&1; then fail "the third machine made a join ticket after the undo"; fi
 a_dw token create >"$work/back-token.log" 2>&1 || fail "the old control server doesn't take changes after the undo: $(cat "$work/back-token.log")"
 [[ "$(started_at "$web_id")" == "$web_started" ]] || fail "the app's container restarted through the undo without the third machine"
-say "an undo without the third machine leads again at once, and stops it once it's back"
+say "an unreachable receiver leaves the old control server staged until it verifies the durable undo"
 
-echo "control-move: a handover that doesn't finish leaves one leader; a move keeps the old control server's apps placed and running and fences it; an undo stops the new control server first and takes renewed certificates; a crash after the commit leaves the move standing; an undo without the new control server stops it once it's back"
+echo "control-move: a handover that doesn't finish leaves one leader; a move keeps the old control server's apps placed and running and fences it; an undo stops the new control server first and takes renewed certificates; a crash after the commit leaves the move standing; a staged undo waits for the receiver's durable answer"

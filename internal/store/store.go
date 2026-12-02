@@ -61,6 +61,9 @@ type DB struct {
 	gate sync.RWMutex
 	// fence is why the store takes no writes, once a move fences it (ADR 0126).
 	fence atomic.Pointer[error]
+	// A command may have opened the store just before an undo committed in
+	// another process. Recheck the durable decision inside its writes.
+	checkUndoOnWrite bool
 }
 
 // Opener opens a stored spec that may be sealed, as the control plane's keeper
@@ -132,7 +135,7 @@ func Open(ctx context.Context, location string) (*DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return db, nil
+	return fenceCommittedUndo(ctx, db)
 }
 
 // OpenExisting opens the store at location as it is, for a command that
@@ -161,6 +164,21 @@ func OpenExisting(ctx context.Context, location string) (*DB, error) {
 	if want := SchemaVersion(); have != want {
 		_ = db.Close()
 		return nil, &SchemaError{Where: db.where, Database: have, Binary: want}
+	}
+	db.checkUndoOnWrite = true
+	return fenceCommittedUndo(ctx, db)
+}
+
+// fenceCommittedUndo makes commands that open a stopped receiver observe its
+// durable undo decision, even when the filesystem marker could not be written.
+func fenceCommittedUndo(ctx context.Context, db *DB) (*DB, error) {
+	err := db.View(ctx, func(tx *Tx) error { _, err := tx.ControlUndo(ctx); return err })
+	switch {
+	case err == nil:
+		db.Fence("this control plane committed the undo")
+	case !errors.Is(err, ErrNotFound):
+		_ = db.Close()
+		return nil, err
 	}
 	return db, nil
 }
@@ -441,6 +459,16 @@ func (db *DB) update(ctx context.Context, fn func(*sql.Tx) error) error {
 	defer func() { _ = tx.Rollback() }()
 	if err := db.dialect.lockWrites(ctx, tx); err != nil {
 		return stopped(ctx, fmt.Errorf("can't begin a write: %w", err))
+	}
+	if db.checkUndoOnWrite && !throughFence(ctx) {
+		var stopped int
+		err := tx.QueryRowContext(ctx, "SELECT singleton FROM control_undo WHERE singleton = 1").Scan(&stopped)
+		switch {
+		case err == nil:
+			return fmt.Errorf("%w: this control plane committed the undo", ErrFenced)
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
 	}
 	if err := fn(tx); err != nil {
 		return stopped(ctx, err)

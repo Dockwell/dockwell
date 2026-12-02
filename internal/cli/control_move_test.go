@@ -45,24 +45,12 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 			t.Fatal(err)
 		}
 		defer db.Close()
-		const move = "mov_1"
-		now := time.Now()
-		if err := db.Update(ctx, func(tx *store.Tx) error {
-			if err := tx.CreateControlMove(ctx, store.ControlMove{
-				ID: move, Address: "https://203.0.113.9:7443", PlanDigest: "d", SecretHash: []byte("h"),
-				ExpiresAt: now.Add(time.Hour), Actor: "tests", CreatedAt: now, FromServer: "srv_old",
-			}); err != nil {
-				return err
-			}
-			if _, err := tx.PrepareControlMove(ctx, move, "new", []byte("k"), 5, "gen_5", now); err != nil {
-				return err
-			}
-			_, err := tx.ReceiveControlMove(ctx, move, []byte("d"), now, now.Add(time.Hour))
-			return err
-		}); err != nil {
+		move := seedReceivedMove(t, db)
+
+		selection, err := controlmove.LocalStoreSelection(location)
+		if err != nil {
 			t.Fatal(err)
 		}
-
 		t.Run("running", func(t *testing.T) {
 			lock, err := controlmove.LockLocal(dir.Root)
 			if err != nil || lock == nil {
@@ -80,7 +68,7 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 			serving, stop := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() {
-				done <- serve.Serve(serving, ln, controlmove.LocalHandler(db), serve.Options{Name: "local commands", Logger: logger})
+				done <- serve.Serve(serving, ln, controlmove.LocalHandler(db, selection), serve.Options{Name: "local commands", Logger: logger})
 			}()
 			defer func() {
 				stop()
@@ -88,6 +76,14 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 					t.Error(err)
 				}
 			}()
+			for _, override := range []struct{ location, want string }{
+				{"postgres://%", "PostgreSQL URL is invalid"},
+				{"postgres://postgres@127.0.0.1/elsewhere", "differs from the running control plane"},
+			} {
+				if r := run(t, env, "control", "move", "confirm", "--database", override.location); r.code == exitOK || !strings.Contains(r.err, override.want) {
+					t.Fatalf("a mismatched online override = %d %q", r.code, r.err)
+				}
+			}
 			db.Fence("the old control server is taking the control plane back")
 			defer db.Lift()
 			if r := confirm(); r.code == exitOK || !strings.Contains(r.err, "taking the control plane back") {
@@ -118,6 +114,29 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 			t.Fatal(err)
 		}
 	})
+}
+
+func seedReceivedMove(t *testing.T, db *store.DB) string {
+	t.Helper()
+	ctx := t.Context()
+	const move = "mov_1"
+	now := time.Now()
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateControlMove(ctx, store.ControlMove{
+			ID: move, Address: "https://203.0.113.9:7443", PlanDigest: "d", SecretHash: []byte("h"),
+			ExpiresAt: now.Add(time.Hour), Actor: "tests", CreatedAt: now, FromServer: "srv_old",
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.PrepareControlMove(ctx, move, "new", []byte("k"), 5, "gen_5", now); err != nil {
+			return err
+		}
+		_, err := tx.ReceiveControlMove(ctx, move, []byte("d"), now, now.Add(time.Hour))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return move
 }
 
 // The move's ticket never goes on a command line, where every user of the

@@ -384,12 +384,19 @@ func (a *API) ConfirmControlMove(ctx context.Context, req *connect.Request[dockw
 	if err != nil {
 		return nil, a.unavailable(ctx, err)
 	}
+	if err := a.cfg.DB.Checkpoint(ctx); err != nil {
+		return nil, a.unavailable(ctx, err)
+	}
 	return connect.NewResponse(&dockwellv1.ConfirmControlMoveResponse{WayBackEnded: a.EndWayBack(ctx, m.FromServer)}), nil
 }
 
 func recordConfirmation(ctx context.Context, tx *store.Tx, m store.ControlMove, actor, surface string, now time.Time) error {
-	if _, err := tx.ConfirmControlMove(ctx, m.ID, now); err != nil {
+	ok, err := tx.ConfirmControlMove(ctx, m.ID, now)
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("the move can no longer be confirmed. Check the move's status"))
 	}
 	return tx.RecordEvent(ctx, store.Event{
 		ID: id.New(id.Event), At: now, Actor: actor, Surface: surface,

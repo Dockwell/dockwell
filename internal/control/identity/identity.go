@@ -92,18 +92,27 @@ type Authority struct {
 // Bootstrap loads the install's identity, creating the install ID and CA on
 // the first start.
 func Bootstrap(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger) (*Authority, error) {
-	return load(ctx, db, key, logger, true)
+	return load(ctx, db, key, logger, true, false)
 }
 
 // Open loads an existing install's identity and never creates one, for
 // commands that run beside the control plane.
 func Open(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger) (*Authority, error) {
-	return load(ctx, db, key, logger, false)
+	return load(ctx, db, key, logger, false, false)
 }
 
-func load(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger, create bool) (*Authority, error) {
+// OpenFrozen reads the identity of a receiver that already committed an undo.
+func OpenFrozen(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger) (*Authority, error) {
+	return load(ctx, db, key, logger, false, true)
+}
+
+func load(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger, create, frozen bool) (*Authority, error) {
 	a := &Authority{db: db, logger: logger, now: time.Now}
-	err := db.Update(ctx, func(tx *store.Tx) error {
+	read := db.Update
+	if frozen {
+		read = db.View
+	}
+	err := read(ctx, func(tx *store.Tx) error {
 		installID, err := tx.GetSetting(ctx, settingInstallID)
 		if errors.Is(err, store.ErrNotFound) {
 			if !create {
@@ -131,11 +140,14 @@ func load(ctx context.Context, db *store.DB, key *seal.Key, logger *slog.Logger,
 			return err
 		}
 		a.installID, a.ca = string(installID), ca
+		if frozen {
+			return nil
+		}
 		w, err := readTakeWindow(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if w != nil && !a.now().Before(w.Until) {
+		if w != nil && (w.ID == "" || !a.now().Before(w.Until)) {
 			// The window ended while the control plane was stopped.
 			return dropTakeWindow(ctx, tx)
 		}
@@ -577,7 +589,7 @@ func (a *Authority) Renew(ctx context.Context, serverID, presentedSerial string,
 		keyHash := pki.KeyHash(cert)
 		var prev string
 		switch {
-		case presentedSerial == s.CertSerial:
+		case presentedSerial != "" && presentedSerial == s.CertSerial:
 			if subtle.ConstantTimeCompare(keyHash, s.CertKeyHash) == 1 {
 				return fmt.Errorf("%w: a renewal must use a new key", ErrBadRequest)
 			}
@@ -592,8 +604,8 @@ func (a *Authority) Renew(ctx context.Context, serverID, presentedSerial string,
 		}); err != nil {
 			return err
 		}
-		if a.TakesCertificates() {
-			if err := tx.PutSetting(ctx, settingTookPrefix+serverID, []byte(pki.SerialString(cert))); err != nil {
+		if w := a.take.Load(); w != nil && w.ID != "" && a.now().Before(w.Until) {
+			if err := tx.PutSetting(ctx, settingTookPrefix+serverID, []byte(w.ID)); err != nil {
 				return err
 			}
 		}

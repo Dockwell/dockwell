@@ -38,7 +38,7 @@ func controlMoveCommands(stdio IO, g *globalFlags) []*cobra.Command {
 
 func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 	var address, panel string
-	var yes, newServerStopped bool
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "move",
 		Short: "Move the control plane to another machine, keeping this server as one of its servers",
@@ -63,7 +63,7 @@ func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 				return err
 			}
 			defer closeDB()
-			plan, err := controlmove.MakePlan(ctx, env, controlmove.PlanInput{Address: address, Panel: panel, NewServerStopped: newServerStopped})
+			plan, err := controlmove.MakePlan(ctx, env, controlmove.PlanInput{Address: address, Panel: panel})
 			if err != nil {
 				return usageError{err}
 			}
@@ -91,7 +91,7 @@ func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 				joinURLs = append(joinURLs, u.URL)
 			}
 			started, err := controlmove.Start(ctx, env, controlmove.StartInput{
-				PlanInput: controlmove.PlanInput{Address: address, Panel: plan.Panel, NewServerStopped: newServerStopped}, Digest: plan.Digest,
+				PlanInput: controlmove.PlanInput{Address: address, Panel: plan.Panel}, Digest: plan.Digest,
 				Actor: actor(), Surface: store.SurfaceCLI, JoinURLs: joinURLs, CAPin: auth.CA().Pin(),
 			})
 			if err != nil {
@@ -109,8 +109,6 @@ func newControlMoveCmd(stdio IO, g *globalFlags) *cobra.Command {
 	cmd.Flags().StringVar(&address, "address", "", "the new machine as the servers will reach it: a domain or an IP address, with :port when it isn't 7443")
 	cmd.Flags().StringVar(&panel, "panel", "", "how the panel's domain is served on the new machine: dns, by the new machine once the domain points there, or proxy, by a tunnel or proxy you run there")
 	cmd.Flags().BoolVar(&yes, "yes", false, "start the move without asking")
-	cmd.Flags().BoolVar(&newServerStopped, "new-server-stopped", false,
-		"start the move though the new control server of a move you undid hasn't answered yet; only once that machine is stopped for good")
 	cmd.AddCommand(newControlMoveStatusCmd(stdio, g), newControlMoveCancelCmd(stdio, g), newControlMoveConfirmCmd(stdio, g), newControlMoveUndoCmd(stdio, g))
 	return cmd
 }
@@ -201,6 +199,10 @@ func newControlMoveStatusCmd(stdio IO, g *globalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if pending := controlmove.PendingUndoStatus(dir.Root); pending != "" {
+				fmt.Fprintln(out, pending)
+				return nil
+			}
 			if !hasControlPlane(dir) {
 				if n, ok := controlmove.LatestNotice(dir.Agent()); ok {
 					way := "The move was confirmed, so it can't be undone from here."
@@ -249,6 +251,8 @@ func moveWords(m store.ControlMove, now time.Time) string {
 			m.MovedAt.UTC().Format("2 Jan 2006 15:04 MST"))
 	case m.Here() && m.State == store.ControlMoveConfirmed:
 		return fmt.Sprintf("The control plane moved here on %s, and the move was confirmed on %s.", m.MovedAt.UTC().Format("2 Jan 2006"), m.ConfirmedAt.UTC().Format("2 Jan 2006"))
+	case m.Here() && m.State == store.ControlMoveCancelled:
+		return "This control server committed the undo. You can finish the undo on the original control server with sudo dockwell control move undo."
 	case m.State == store.ControlMoveReady && now.Before(m.ExpiresAt):
 		return fmt.Sprintf("A move to %s waits for the new machine until %s. Cancel it with sudo dockwell control move cancel.", m.Address, m.ExpiresAt.UTC().Format("15:04 MST"))
 	case m.State == store.ControlMoveReady:
@@ -300,6 +304,16 @@ func newControlMoveCancelCmd(stdio IO, g *globalFlags) *cobra.Command {
 	}
 }
 
+// controlLockBarrier is set by the subprocess tests to pause a real command
+// immediately after it acquires the lock.
+type controlLockBarrier struct{}
+
+func afterControlLock(ctx context.Context) {
+	if pause, ok := ctx.Value(controlLockBarrier{}).(func()); ok {
+		pause()
+	}
+}
+
 func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 	return &cobra.Command{
 		Use:   "confirm",
@@ -311,6 +325,14 @@ func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			location, err := g.databaseOf(stdio, dir)
+			if err != nil {
+				return err
+			}
+			selection, err := controlmove.LocalStoreSelection(location)
+			if err != nil {
+				return err
+			}
 			lock, err := controlmove.LockLocal(dir.Root)
 			switch {
 			case errors.Is(err, os.ErrNotExist):
@@ -318,18 +340,18 @@ func newControlMoveConfirmCmd(stdio IO, g *globalFlags) *cobra.Command {
 			case err != nil:
 				return fmt.Errorf("Can't lock the control server's data directory (%w), so you can't confirm the move. Check that you can access %s and try again", err, dir.Root) //nolint:staticcheck // User-facing sentence case.
 			case lock == nil:
-				err = controlmove.ConfirmOverLocal(ctx, dir.Root, actor())
+				err = controlmove.ConfirmOverLocal(ctx, dir.Root, actor(), selection)
 			default:
 				defer lock.Close()
-				location, err := g.databaseOf(stdio, dir)
-				if err != nil {
-					return err
-				}
-				_, db, err := openControl(ctx, dir, location)
+				afterControlLock(ctx)
+				key, db, err := openControl(ctx, dir, location)
 				if err != nil {
 					return err
 				}
 				defer db.Close()
+				if _, err := identity.OpenFrozen(ctx, db, key, slog.New(slog.DiscardHandler)); err != nil {
+					return err
+				}
 				if err := controlmove.ConfirmLocal(ctx, db, actor()); err != nil {
 					return err
 				}
@@ -366,6 +388,9 @@ func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if undone.Told < 0 {
+				return nil
+			}
 			fmt.Fprintf(out, "Took the control plane back from %s, as it was on %s. What changed there since isn't here.\n",
 				undone.Notice.Address, undone.Notice.MovedAt.UTC().Format("2 Jan 2006 15:04 MST"))
 			if restarted := restartService(stdio, dir); restarted != "" {
@@ -373,19 +398,12 @@ func newControlMoveUndoCmd(stdio IO, g *globalFlags) *cobra.Command {
 			} else {
 				fmt.Fprintln(out, "Start Dockwell again so it leads: sudo systemctl restart dockwell, or dockwell run.")
 			}
-			switch {
-			case undone.Told < 0 && hostOfURL(undone.Notice.Address) != hostOfURL(undone.AgentURL):
-				fmt.Fprintf(out, "Servers that moved come back once each reaches this server again. On each, run:\n\n  %s\n\n", controlmove.RepointCommand(undone.AgentURL))
-			case undone.Told < 0:
-				fmt.Fprintf(out, "Point %s back at this server, and the servers follow it.\n", hostOfURL(undone.Notice.Address))
-			default:
-				fmt.Fprintln(out, "Servers that were offline, or that joined the new control server, need sudo dockwell agent repoint "+undone.AgentURL+" on each.")
-			}
+			fmt.Fprintln(out, "Servers that were offline, or that joined the new control server, need sudo dockwell agent repoint "+undone.AgentURL+" on each.")
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&newServerStopped, "new-server-stopped", false,
-		"take the control plane back though the new control server can't be reached now; this server goes on asking it to stop leading until it answers")
+		"stage the undo while the new control server is unreachable and retry until it confirms its durable fence")
 	return cmd
 }
 
@@ -690,14 +708,6 @@ func startService(stdio IO, dir datadir.Dir) string {
 		return "Started Dockwell's service."
 	}
 	return ""
-}
-
-func hostOfURL(raw string) string {
-	raw = strings.TrimPrefix(raw, "https://")
-	if i := strings.LastIndex(raw, ":"); i > 0 && !strings.HasSuffix(raw, "]") {
-		raw = raw[:i]
-	}
-	return strings.Trim(raw, "[]")
 }
 
 // envTestMove sets, in a test, how long a handover waits to finish and how long

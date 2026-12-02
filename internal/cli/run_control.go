@@ -164,6 +164,10 @@ func runCommand(cmd *cobra.Command, stdio IO, g *globalFlags) runRole {
 			return fmt.Errorf("Dockwell is already using %s, so this instance can't start there. Wait for the other command to finish, or use another --data-dir", dir.Root) //nolint:staticcheck // Dockwell is a proper noun.
 		}
 		defer lock.Close()
+		afterControlLock(ctx)
+		if err := controlmove.CheckLegacyPending(dir.Control()); err != nil {
+			return err
+		}
 		// A control plane that moved to another machine starts as one of its
 		// servers, with the same identity (ADR 0126).
 		controlmove.SweepMovedFolders(dir)
@@ -176,7 +180,11 @@ func runCommand(cmd *cobra.Command, stdio IO, g *globalFlags) runRole {
 		}
 		if role == roleAgent {
 			_ = lock.Close()
-			return runMovedAgent(ctx, stdio, g, logger, dir, id, build)
+			err := runMovedAgent(ctx, stdio, g, logger, dir, id, build)
+			if errors.Is(err, errRestart) {
+				return reexec()
+			}
+			return err
 		}
 		f.listenFromEnv = !cmd.Flags().Changed("listen") && stdio.Getenv(envListen) != ""
 		f.database = location
@@ -205,6 +213,9 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		}
 	}
 	if err := datadir.Ensure(dir.Control()); err != nil {
+		return err
+	}
+	if handled, err := runUndoReceiver(ctx, logger, dir, f); handled || err != nil {
 		return err
 	}
 	if err := controlmove.CheckSuperseded(dir.Control()); err != nil {
@@ -611,6 +622,11 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		closeAll()
 		return err
 	}
+	selection, err := controlmove.LocalStoreSelection(f.database)
+	if err != nil {
+		closeAll()
+		return err
+	}
 	local, err := controlmove.ListenLocal(ctx, lock)
 	if err != nil {
 		closeAll()
@@ -626,19 +642,11 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		stopAgent()
 	})
 	wg.Go(func() {
-		localErr = serve.Serve(ctx, local, controlmove.LocalHandler(db), serve.Options{Name: "local commands", Logger: logger})
+		localErr = serve.Serve(ctx, local, controlmove.LocalHandler(db, selection), serve.Options{Name: "local commands", Logger: logger})
 		cancel()
 	})
 	wg.Go(func() { recorder.Run(ctx) })
 	wg.Go(func() { moves.KeepEndingWayBack(ctx) })
-	// An undo that went on without reaching the new control server goes on
-	// asking it to stop leading, and the certificates it signed are taken only
-	// while the way back lasts (ADR 0126).
-	wg.Go(func() {
-		controlmove.KeepUndoing(ctx, controlmove.PendingUndoConfig{
-			DB: db, Key: key, Install: authority.InstallID(), ControlDir: dir.Control(), AgentDir: dir.Agent(), Logger: logger,
-		})
-	})
 	wg.Go(func() { authority.KeepTakeWindow(ctx) })
 	if following {
 		wg.Go(func() { followPublicAddress(ctx, logger, hub, srv.AddAgentHost, authority, portOf(ls.Agents.Addr())) })
@@ -1126,6 +1134,10 @@ func agentHostsAtStart(ctx context.Context, authority *identity.Authority, agent
 			return nil, err
 		}
 	}
+	return knownAgentHosts(ctx, authority, agentURL)
+}
+
+func knownAgentHosts(ctx context.Context, authority *identity.Authority, agentURL string) ([]string, error) {
 	named, err := authority.AgentHosts(ctx)
 	if err != nil {
 		return nil, err

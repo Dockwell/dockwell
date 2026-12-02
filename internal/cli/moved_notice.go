@@ -12,9 +12,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dockwell/dockwell/internal/agent"
@@ -37,18 +39,35 @@ const noticeLasts = 7 * 24 * time.Hour
 // panel went on the addresses the panel had, while the move's notice lasts
 // (ADR 0126).
 func runMovedAgent(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger, dir datadir.Dir, id *enroll.Identity, build buildinfo.Info) error {
-	controlmove.SweepMoved(dir.Agent(), time.Now())
-	n, ok := controlmove.LatestNotice(dir.Agent())
-	if !ok || !controlmove.WayBackOpen(dir.Agent(), n.Move) || time.Since(n.MovedAt) > noticeLasts {
-		return runAgentAlone(ctx, stdio, g, logger, dir, id, build)
+	if controlmove.PendingUndoStatus(dir.Root) == "" {
+		controlmove.SweepMoved(dir.Agent(), time.Now())
 	}
-	var addr panelAddress
-	_ = json.Unmarshal([]byte(n.PanelAddress), &addr)
-	page := movedPage(n)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var restored atomic.Bool
+	wg.Go(func() {
+		hostname, _ := os.Hostname()
+		if controlmove.KeepUndoing(ctx, controlmove.UndoConfig{Dir: dir, Hostname: hostname}, 0) {
+			restored.Store(true)
+			cancel()
+		}
+	})
+	finish := func(err error) error {
+		if restored.Load() {
+			return errRestart
+		}
+		return err
+	}
+	n, ok := controlmove.LatestNotice(dir.Agent())
+	pending := controlmove.PendingUndoStatus(dir.Root)
+	if !ok || pending == "" && (!controlmove.WayBackOpen(dir.Agent(), n.Move) || time.Since(n.MovedAt) > noticeLasts) {
+		return finish(runAgentAlone(ctx, stdio, g, logger, dir, id, build))
+	}
+	var addr panelAddress
+	_ = json.Unmarshal([]byte(n.PanelAddress), &addr)
+	page := pendingMovePage(n, dir.Root)
 	serveNotice := func(name string, ln net.Listener, opts serve.Options) {
 		opts.Name, opts.Logger = name, logger
 		wg.Go(func() {
@@ -114,7 +133,7 @@ func runMovedAgent(ctx context.Context, stdio IO, g *globalFlags, logger *slog.L
 		slog.String("control_plane", n.Address), slog.String("panel_domain", addr.Domain))
 	defer collectAsAnAgent(stdio)()
 	defer runOnAgentCPUs(stdio)()
-	return runAgent(ctx, stdio, g, logger, dir, id, build, panel, nil, nil)
+	return finish(runAgent(ctx, stdio, g, logger, dir, id, build, panel, nil, nil))
 }
 
 // noticePorts serves the moved notice on ports 80 and 443 until the ingress
@@ -217,5 +236,24 @@ func movedPage(n controlmove.Notice) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(body))
+	})
+}
+
+func pendingMovePage(n controlmove.Notice, root string) http.Handler {
+	moved := movedPage(n)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pending := controlmove.PendingUndoStatus(root); pending != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "60")
+			if strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/dockwell.") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "message": pending})
+			} else {
+				http.Error(w, pending, http.StatusServiceUnavailable)
+			}
+			return
+		}
+		moved.ServeHTTP(w, r)
 	})
 }

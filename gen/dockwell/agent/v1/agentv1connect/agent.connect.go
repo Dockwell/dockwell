@@ -65,6 +65,9 @@ const (
 	// AgentServiceUndoControlMoveProcedure is the fully-qualified name of the AgentService's
 	// UndoControlMove RPC.
 	AgentServiceUndoControlMoveProcedure = "/dockwell.agent.v1.AgentService/UndoControlMove"
+	// AgentServiceCommitControlUndoProcedure is the fully-qualified name of the AgentService's
+	// CommitControlUndo RPC.
+	AgentServiceCommitControlUndoProcedure = "/dockwell.agent.v1.AgentService/CommitControlUndo"
 )
 
 // AgentServiceClient is a client for the dockwell.agent.v1.AgentService service.
@@ -124,13 +127,11 @@ type AgentServiceClient interface {
 	// under. It answers the same again for the same move, so a lost answer is
 	// asked for again.
 	FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error)
-	// UndoControlMove is the old control server taking a move back (ADR 0126):
-	// with its own server's certificate, it hands the control plane the move
-	// brought here the newer generation the undo leads under, with the install's
-	// MAC, before it leads again. This control plane then stops leading for good,
-	// and tells its agents where the control plane went back to. A move that was
-	// confirmed here isn't undone: the answer says so, and nothing stops.
+	// UndoControlMove is the legacy undo. Receivers using durable undo refuse it.
 	UndoControlMove(context.Context, *connect.Request[v1.UndoControlMoveRequest]) (*connect.Response[v1.UndoControlMoveResponse], error)
+	// CommitControlUndo records that the receiver stopped leading and returns its
+	// authenticated certificate snapshot. The same request can recover a lost answer.
+	CommitControlUndo(context.Context, *connect.Request[v1.CommitControlUndoRequest]) (*connect.Response[v1.CommitControlUndoResponse], error)
 }
 
 // NewAgentServiceClient constructs a client for the dockwell.agent.v1.AgentService service. By
@@ -216,6 +217,12 @@ func NewAgentServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(agentServiceMethods.ByName("UndoControlMove")),
 			connect.WithClientOptions(opts...),
 		),
+		commitControlUndo: connect.NewClient[v1.CommitControlUndoRequest, v1.CommitControlUndoResponse](
+			httpClient,
+			baseURL+AgentServiceCommitControlUndoProcedure,
+			connect.WithSchema(agentServiceMethods.ByName("CommitControlUndo")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -233,6 +240,7 @@ type agentServiceClient struct {
 	receiveControl          *connect.Client[v1.ReceiveControlRequest, v1.ReceiveControlResponse]
 	finishControlMove       *connect.Client[v1.FinishControlMoveRequest, v1.FinishControlMoveResponse]
 	undoControlMove         *connect.Client[v1.UndoControlMoveRequest, v1.UndoControlMoveResponse]
+	commitControlUndo       *connect.Client[v1.CommitControlUndoRequest, v1.CommitControlUndoResponse]
 }
 
 // Join calls dockwell.agent.v1.AgentService.Join.
@@ -295,6 +303,11 @@ func (c *agentServiceClient) UndoControlMove(ctx context.Context, req *connect.R
 	return c.undoControlMove.CallUnary(ctx, req)
 }
 
+// CommitControlUndo calls dockwell.agent.v1.AgentService.CommitControlUndo.
+func (c *agentServiceClient) CommitControlUndo(ctx context.Context, req *connect.Request[v1.CommitControlUndoRequest]) (*connect.Response[v1.CommitControlUndoResponse], error) {
+	return c.commitControlUndo.CallUnary(ctx, req)
+}
+
 // AgentServiceHandler is an implementation of the dockwell.agent.v1.AgentService service.
 type AgentServiceHandler interface {
 	// Join spends a join ticket to give a new server its identity: the
@@ -352,13 +365,11 @@ type AgentServiceHandler interface {
 	// under. It answers the same again for the same move, so a lost answer is
 	// asked for again.
 	FinishControlMove(context.Context, *connect.Request[v1.FinishControlMoveRequest]) (*connect.Response[v1.FinishControlMoveResponse], error)
-	// UndoControlMove is the old control server taking a move back (ADR 0126):
-	// with its own server's certificate, it hands the control plane the move
-	// brought here the newer generation the undo leads under, with the install's
-	// MAC, before it leads again. This control plane then stops leading for good,
-	// and tells its agents where the control plane went back to. A move that was
-	// confirmed here isn't undone: the answer says so, and nothing stops.
+	// UndoControlMove is the legacy undo. Receivers using durable undo refuse it.
 	UndoControlMove(context.Context, *connect.Request[v1.UndoControlMoveRequest]) (*connect.Response[v1.UndoControlMoveResponse], error)
+	// CommitControlUndo records that the receiver stopped leading and returns its
+	// authenticated certificate snapshot. The same request can recover a lost answer.
+	CommitControlUndo(context.Context, *connect.Request[v1.CommitControlUndoRequest]) (*connect.Response[v1.CommitControlUndoResponse], error)
 }
 
 // NewAgentServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -440,6 +451,12 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(agentServiceMethods.ByName("UndoControlMove")),
 		connect.WithHandlerOptions(opts...),
 	)
+	agentServiceCommitControlUndoHandler := connect.NewUnaryHandler(
+		AgentServiceCommitControlUndoProcedure,
+		svc.CommitControlUndo,
+		connect.WithSchema(agentServiceMethods.ByName("CommitControlUndo")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dockwell.agent.v1.AgentService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AgentServiceJoinProcedure:
@@ -466,6 +483,8 @@ func NewAgentServiceHandler(svc AgentServiceHandler, opts ...connect.HandlerOpti
 			agentServiceFinishControlMoveHandler.ServeHTTP(w, r)
 		case AgentServiceUndoControlMoveProcedure:
 			agentServiceUndoControlMoveHandler.ServeHTTP(w, r)
+		case AgentServiceCommitControlUndoProcedure:
+			agentServiceCommitControlUndoHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -521,4 +540,8 @@ func (UnimplementedAgentServiceHandler) FinishControlMove(context.Context, *conn
 
 func (UnimplementedAgentServiceHandler) UndoControlMove(context.Context, *connect.Request[v1.UndoControlMoveRequest]) (*connect.Response[v1.UndoControlMoveResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.agent.v1.AgentService.UndoControlMove is not implemented"))
+}
+
+func (UnimplementedAgentServiceHandler) CommitControlUndo(context.Context, *connect.Request[v1.CommitControlUndoRequest]) (*connect.Response[v1.CommitControlUndoResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.agent.v1.AgentService.CommitControlUndo is not implemented"))
 }

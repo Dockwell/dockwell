@@ -4,17 +4,22 @@ package controlmove
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
 
 	"github.com/dockwell/dockwell/internal/store"
@@ -23,21 +28,30 @@ import (
 const (
 	localConfirmPath = "/confirm"
 	localActorHeader = "Dockwell-Actor"
+	localStoreHeader = "Dockwell-Store"
 )
 
 // LockLocal holds the data directory across processes. The control plane
 // holds it while running. A CLI confirm can open the store directly only
 // while it holds the same lock. A nil file means someone else holds it.
 func LockLocal(root string) (*os.File, error) {
-	dir, err := os.Open(root) //nolint:gosec // the operator's data directory
+	path := filepath.Join(root, ".control.lock")
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	err = unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	if err == nil {
-		return dir, nil
+	lock := os.NewFile(uintptr(fd), path)
+	info, err := lock.Stat()
+	if err == nil && (!info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0) {
+		err = errors.New("the control lock must be a private regular file. Check its type and permissions")
 	}
-	_ = dir.Close()
+	if err == nil {
+		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return lock, nil
+		}
+	}
+	_ = lock.Close()
 	if errors.Is(err, unix.EWOULDBLOCK) {
 		return nil, nil
 	}
@@ -56,8 +70,29 @@ func localSocket(dir *os.File) string {
 
 // ListenLocal opens the owner-only command socket. The caller holds the
 // directory lock until the listener shuts down, including during startup.
-func ListenLocal(ctx context.Context, dir *os.File) (net.Listener, error) {
-	path := localSocket(dir)
+func ListenLocal(ctx context.Context, lock *os.File) (net.Listener, error) {
+	dir, err := os.Open(filepath.Dir(lock.Name()))
+	if err != nil {
+		return nil, err
+	}
+	ln, err := listenLocalSocket(ctx, localSocket(dir))
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	return &localListener{Listener: ln, dir: dir}, nil
+}
+
+type localListener struct {
+	net.Listener
+	dir *os.File
+}
+
+func (l *localListener) Close() error {
+	return errors.Join(l.Listener.Close(), l.dir.Close())
+}
+
+func listenLocalSocket(ctx context.Context, path string) (net.Listener, error) {
 	parent := filepath.Dir(path)
 	if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, err
@@ -92,11 +127,58 @@ func ListenLocal(ctx context.Context, dir *os.File) (net.Listener, error) {
 	return ln, nil
 }
 
+// LocalStoreSelection identifies an explicit PostgreSQL location for local
+// confirmation. It includes defaults resolved in this process and ignores the
+// password; the socket receives only the digest. An empty value selects the
+// store already opened by the daemon.
+func LocalStoreSelection(location string) (string, error) {
+	if !store.IsPostgres(location) {
+		return "", nil
+	}
+	cfg, err := pgx.ParseConfig(location)
+	if err != nil {
+		return "", errors.New("the PostgreSQL URL is invalid. Fix --database or DOCKWELL_DATABASE and run the command again")
+	}
+	u, err := url.Parse(location)
+	if err != nil {
+		return "", errors.New("the PostgreSQL URL is invalid. Fix --database or DOCKWELL_DATABASE and run the command again")
+	}
+	u.Scheme = "postgres"
+	if u.User != nil {
+		u.User = url.User(u.User.Username())
+	}
+	query := u.Query()
+	query.Del("password")
+	u.RawQuery = query.Encode()
+	type endpoint struct {
+		Host string
+		Port uint16
+	}
+	hosts := []endpoint{{Host: cfg.Host, Port: cfg.Port}}
+	for _, fallback := range cfg.Fallbacks {
+		hosts = append(hosts, endpoint{Host: fallback.Host, Port: fallback.Port})
+	}
+	raw, err := json.Marshal(struct {
+		URL, Database, User string
+		Hosts               []endpoint
+		Settings            map[string]string
+	}{u.String(), cfg.Database, cfg.User, hosts, cfg.RuntimeParams})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // LocalHandler handles commands that reach the private socket. Its filesystem
 // permissions authorize the CLI, as the private store would when stopped.
-func LocalHandler(db *store.DB) http.Handler {
+func LocalHandler(db *store.DB, selection string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+localConfirmPath, func(w http.ResponseWriter, r *http.Request) {
+		if requested := r.Header.Get(localStoreHeader); requested != "" && requested != selection {
+			http.Error(w, "The database you selected differs from the running control plane's store. Use the same database as Dockwell or omit the override.", http.StatusConflict)
+			return
+		}
 		if err := ConfirmLocal(r.Context(), db, r.Header.Get(localActorHeader)); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -108,7 +190,7 @@ func LocalHandler(db *store.DB) http.Handler {
 
 // ConfirmOverLocal asks the running control plane to confirm, so the write
 // observes its fence just like a confirmation from the panel does.
-func ConfirmOverLocal(ctx context.Context, root, actor string) error {
+func ConfirmOverLocal(ctx context.Context, root, actor, selection string) error {
 	dir, err := os.Open(root) //nolint:gosec // the operator's data directory
 	if err != nil {
 		return err
@@ -126,6 +208,7 @@ func ConfirmOverLocal(ctx context.Context, root, actor string) error {
 		return err
 	}
 	req.Header.Set(localActorHeader, actor)
+	req.Header.Set(localStoreHeader, selection)
 	res, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("The local command socket didn't answer (%w), so it's unclear if the move was confirmed. Check the move's status once Dockwell is ready", err) //nolint:staticcheck // User-facing sentence case.
@@ -158,5 +241,8 @@ func ConfirmLocal(ctx context.Context, db *store.DB, actor string) error {
 	if errors.Is(err, store.ErrFenced) {
 		return fmt.Errorf("This control plane has paused or stopped taking changes (%w), so you can't confirm the move here now. Check sudo dockwell control move status", err) //nolint:staticcheck // User-facing sentence case.
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return db.Checkpoint(ctx)
 }

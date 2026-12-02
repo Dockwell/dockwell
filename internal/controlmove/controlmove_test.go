@@ -514,8 +514,8 @@ func TestTicketsRoundTripAndRefuseWhatIsntOne(t *testing.T) {
 }
 
 // The old control server starts as an agent of the new control plane once the
-// move finished, and an undo puts the control plane back, under a newer
-// generation.
+// move finished. An unreachable receiver leaves an undo staged under a
+// newer generation.
 func TestConvertThenUndo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -581,20 +581,17 @@ func TestConvertThenUndo(t *testing.T) {
 	if undone.Generation <= got.header.GetGeneration().GetNumber() {
 		t.Fatalf("the undo leads under %d, want above the move's %d", undone.Generation, got.header.GetGeneration().GetNumber())
 	}
-	back, err := store.Open(ctx, dir.StateDB())
+	if _, err := os.Stat(dir.Control()); !os.IsNotExist(err) {
+		t.Fatalf("the unreachable receiver's control plane was published: %v", err)
+	}
+	back, err := store.OpenExisting(ctx, filepath.Join(dir.Root, "control.undo", "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer back.Close()
 	var m store.ControlMove
 	if err := back.View(ctx, func(tx *store.Tx) (err error) { m, err = tx.ControlMove(ctx, tk.GetMoveId()); return err }); err != nil || m.State != store.ControlMoveCancelled {
-		t.Fatalf("the move after the undo = %+v, %v; want cancelled", m, err)
-	}
-	if again, err := Convert(ctx, ConvertConfig{Dir: dir, Database: dir.StateDB(), Logger: f.logger}); err != nil || again {
-		t.Fatalf("Convert after the undo = %v, %v; want nothing to do", again, err)
-	}
-	if _, err := Undo(ctx, UndoConfig{Dir: dir, Dial: away, NewServerStopped: true}); err == nil {
-		t.Fatal("a second undo found something to undo")
+		t.Fatalf("the staged move = %+v, %v; want cancelled", m, err)
 	}
 }
 
