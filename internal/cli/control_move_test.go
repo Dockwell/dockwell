@@ -8,9 +8,13 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -51,7 +55,7 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Run("running", func(t *testing.T) {
+		t.Run("running after a temporary accept error", func(t *testing.T) {
 			lock, err := controlmove.LockLocal(dir.Root)
 			if err != nil || lock == nil {
 				t.Fatalf("lock = %v, %v", lock, err)
@@ -68,7 +72,9 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 			serving, stop := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() {
-				done <- serve.Serve(serving, ln, controlmove.LocalHandler(db, selection), serve.Options{Name: "local commands", Logger: logger})
+				done <- serve.Serve(serving, &firstAcceptEMFILE{Listener: ln}, controlmove.LocalHandler(db, selection), serve.Options{
+					Name: "local commands", Logger: logger,
+				})
 			}()
 			defer func() {
 				stop()
@@ -120,6 +126,31 @@ func TestCLIConfirmUsesTheRunningControlPlaneOrLocksTheStoppedStore(t *testing.T
 			t.Fatal(err)
 		}
 	})
+}
+
+// firstAcceptEMFILE injects descriptor exhaustion before the confirm socket
+// handles a request. The client still reaches the running store after retry.
+type firstAcceptEMFILE struct {
+	net.Listener
+	failed bool
+}
+
+func (l *firstAcceptEMFILE) Accept() (net.Conn, error) {
+	if !l.failed {
+		l.failed = true
+		return nil, &net.OpError{Op: "accept", Net: "unix", Err: syscall.EMFILE}
+	}
+	return l.Listener.Accept()
+}
+
+func TestUndoReviewEscapesReceiver(t *testing.T) {
+	t.Parallel()
+	handler := undoReviewPage(nil, "", `<&"'`, nil)
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, undoReviewPath, http.NoBody))
+	if resp.Code != http.StatusOK || strings.Count(resp.Body.String(), "&lt;&amp;&#34;&#39;") != 2 {
+		t.Fatalf("the review didn't escape both mentions of the receiver: %d %s", resp.Code, resp.Body.String())
+	}
 }
 
 func seedReceivedMove(t *testing.T, db *store.DB) string {

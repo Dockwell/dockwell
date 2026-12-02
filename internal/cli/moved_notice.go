@@ -241,11 +241,11 @@ func movedPage(n controlmove.Notice) http.Handler {
 
 func pendingMovePage(n controlmove.Notice, root string) http.Handler {
 	moved := movedPage(n)
-	review := proxyUndoReview(root)
+	review := sync.OnceValue(func() http.Handler { return proxyUndoReview(root) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if pending := controlmove.PendingUndoStatus(root); pending != "" {
 			if r.URL.Path == undoReviewPath || strings.HasPrefix(r.URL.Path, undoReviewPath+"/") {
-				review.ServeHTTP(w, r)
+				review().ServeHTTP(w, r)
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")

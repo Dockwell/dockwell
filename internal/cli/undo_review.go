@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
+	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +18,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -90,10 +91,11 @@ func reviewUndoRecovery(ctx context.Context, dir datadir.Dir, db *store.DB, key 
 }
 
 func undoReviewPage(accounts *auth.Service, owner, receiver string, approve func(string)) http.Handler {
+	page := strings.ReplaceAll(undoReviewHTML, "{{receiver}}", html.EscapeString(receiver))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+undoReviewPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = undoReviewHTML.Execute(w, receiver)
+		_, _ = io.WriteString(w, page)
 	})
 	mux.HandleFunc("GET "+undoReviewPath+"/review.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -181,16 +183,18 @@ func proxyUndoReview(root string) http.Handler {
 	}
 }
 
-var undoReviewHTML = template.Must(template.New("review").Parse(`<!doctype html>
+// The receiver is inserted only into HTML text nodes. Avoid reflection-based
+// template execution here, which makes the linker retain unrelated methods.
+const undoReviewHTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Recover the control plane</title><script defer src="/control-move-recovery/review.js"></script></head>
 <body><main><h1>Recover the control plane</h1>
-<p>{{.}} hasn't confirmed it stopped leading. Recovering uses the saved state from before the move.</p>
+<p>{{receiver}} hasn't confirmed it stopped leading. Recovering uses the saved state from before the move.</p>
 <p>Destroy the receiving server's control data and every copy that could start it again before you continue. Servers with newer certificates may need to join again.</p>
-<form><label>Type {{.}} to confirm you destroyed its control data and restorable copies
+<form><label>Type {{receiver}} to confirm you destroyed its control data and restorable copies
 <input name="destroyed" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <button type="submit">Confirm with your passkey</button></form>
-<p role="status"></p></main></body></html>`))
+<p role="status"></p></main></body></html>`
 
 const undoReviewJS = `
 const form = document.querySelector("form");

@@ -172,16 +172,19 @@ func OpenExisting(ctx context.Context, location string) (*DB, error) {
 // fenceCommittedUndo makes commands that open a stopped receiver observe its
 // durable undo decision, even when the filesystem marker could not be written.
 func fenceCommittedUndo(ctx context.Context, db *DB) (*DB, error) {
-	err := db.View(ctx, func(tx *Tx) error { _, err := tx.ControlUndo(ctx); return err })
+	var stopped int
+	err := db.read.QueryRowContext(ctx, controlUndoExists).Scan(&stopped)
 	switch {
 	case err == nil:
 		db.Fence("this control plane committed the undo")
-	case !errors.Is(err, ErrNotFound):
+	case !errors.Is(err, sql.ErrNoRows):
 		_ = db.Close()
 		return nil, err
 	}
 	return db, nil
 }
+
+const controlUndoExists = "SELECT singleton FROM control_undo WHERE singleton = 1"
 
 // SchemaError is OpenExisting's refusal of a database whose schema version
 // isn't the one this binary knows.
@@ -462,7 +465,7 @@ func (db *DB) update(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	if db.checkUndoOnWrite && !throughFence(ctx) {
 		var stopped int
-		err := tx.QueryRowContext(ctx, "SELECT singleton FROM control_undo WHERE singleton = 1").Scan(&stopped)
+		err := tx.QueryRowContext(ctx, controlUndoExists).Scan(&stopped)
 		switch {
 		case err == nil:
 			return fmt.Errorf("%w: this control plane committed the undo", ErrFenced)

@@ -18,10 +18,54 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/controlmove"
 	"github.com/dockwell/dockwell/internal/datadir"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
+
+func TestOpenStateRecoversCommittedUndoWithOrWithoutMarker(t *testing.T) {
+	t.Parallel()
+	for _, marked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("marked=%t", marked), func(t *testing.T) {
+			ctx := t.Context()
+			logger := slog.New(slog.DiscardHandler)
+			dir := datadir.Dir{Root: t.TempDir()}
+			if err := datadir.Ensure(dir.Control()); err != nil {
+				t.Fatal(err)
+			}
+			db, _, _, err := openState(ctx, logger, dir, dir.StateDB())
+			if err != nil {
+				t.Fatal(err)
+			}
+			move := seedReceivedMove(t, db)
+			err = db.Update(ctx, func(tx *store.Tx) error {
+				ok, err := tx.CommitControlUndo(ctx, store.ControlUndo{Move: move, Proof: []byte("proof"), MAC: []byte("mac")})
+				if err == nil && !ok {
+					t.Error("undo decision did not commit")
+				}
+				return err
+			})
+			_ = db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if marked {
+				if err := os.WriteFile(filepath.Join(dir.Control(), controlmove.SupersededFile), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			db, auth, key, err := openState(ctx, logger, dir, dir.StateDB())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if db.Fenced() == nil || auth == nil || key == nil {
+				t.Fatal("startup did not open the fenced store for recovery")
+			}
+		})
+	}
+}
 
 func TestConfirmRefusesBothSchemaVersionMismatches(t *testing.T) {
 	t.Parallel()

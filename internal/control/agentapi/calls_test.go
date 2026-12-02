@@ -323,12 +323,12 @@ func TestLogLinesComeOnlyFromTheServerAsked(t *testing.T) {
 	s := startStack(t, 5*time.Second)
 	id := s.enrollLocal(t)
 	other := s.enrollLocal(t)
-	client, release, err := other.Client()
+	open, release, err := other.LogUpload(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	stream := client.SendLogs(t.Context())
+	stream := open()
 	if err := stream.Send(&agentv1.SendLogsRequest{Stream: 12345}); err != nil && !errors.Is(err, io.EOF) {
 		t.Fatal(err)
 	}
