@@ -494,11 +494,12 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			}
 		}
 		rangeAt := fleet.FleetRange(block)
+		covering := netip.PrefixFrom(rangeAt.Addr(), rangeAt.Bits()-1).Masked()
 		isis := "198.51.100.64/26"
 		in(b.pid, "ip", "route", "add", "unreachable", isis, "proto", "187")
 		conflict := fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target}
 		for _, args := range [][]string{
-			{"route", "add", "blackhole", rangeAt.String()},
+			{"route", "add", "blackhole", covering.String()},
 			{"route", "add", "unreachable", rangeAt.String(), "table", "52"},
 			{"rule", "add", "pref", "6000", "to", rangeAt.String(), "lookup", "52"},
 			{"rule", "add", "pref", "32764", "to", rangeAt.String(), "prohibit"},
@@ -1050,8 +1051,8 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if got := in(b.pid, "ip", "rule", "show"); strings.Contains(got, "lookup 24629") || !strings.Contains(got, isis) {
 				t.Fatalf("uninstall left a fleet rule or removed another rule: %s", got)
 			}
-			if err := tryIn(b.pid, "ip", "route", "show", "table", "24629"); err == nil {
-				t.Fatal("uninstall left the fleet routing table")
+			if got := in(b.pid, "ip", "-4", "route", "show", "table", "all", "proto", "242"); got != "" {
+				t.Fatalf("uninstall left fleet routes: %s", got)
 			}
 			if err := tryIn(b.pid, "nft", "list", "table", "inet", "dockwell_fleet"); err == nil {
 				t.Fatal("uninstall left the fleet firewall")

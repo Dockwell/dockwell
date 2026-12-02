@@ -58,4 +58,4 @@ Caddy admin PATCH still replaces the HTTP app and can close idle client connecti
 
 ## Numbers
 
-Agent Hello uses 570 for `fleet_address`. `PutFleetCall.targets` is 4, `FleetRoute` uses 8 to 10, `FleetUpstream` uses 5 and 6, `FleetStatusResult.targets` is 4, `FleetUpstreamStatus` uses 10 to 12, and `MeshIngress.docker_address` is 4. New target and target status messages number from 1. `FleetTargetStatus.peer_addresses` is 8 and `FleetTargetStatus.fence` is 9. `RouteFleet.address_slot` is 4 and `TrafficReplica.fleet_address_problem` is 9. Migration 0070 stores address leases. The existing RPCs carry these fields.
+Agent Hello uses 570 for `fleet_address`. `PutFleetCall.targets` is 4, `FleetRoute` uses 8 to 10, `FleetUpstream` uses 5 and 6, `FleetStatusResult.targets` is 4, `FleetUpstreamStatus` uses 10 to 12, and `MeshIngress.docker_address` is 4. New target and target status messages number from 1. `FleetTargetStatus.peer_addresses` is 8 and `FleetTargetStatus.fence` is 9. `RouteFleet.address_slot` is 4 and `TrafficReplica.fleet_address_problem` is 9. Migration 0071 stores address leases. The existing RPCs carry these fields.
