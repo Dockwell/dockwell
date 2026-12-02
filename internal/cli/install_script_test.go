@@ -583,3 +583,31 @@ func TestUninstallRunsFleetCleanupWhileTheBinaryExists(t *testing.T) {
 		})
 	}
 }
+
+func TestExplicitIngressUninstallRemovesAnEmptyProxyParent(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "unified", "dockwellproxy")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unit := filepath.Join(dir, "dockwellproxy.slice")
+	const ours = "[Unit]\nDescription=Dockwell ingress proxy cgroup\nStopWhenUnneeded=no\n"
+	const other = "[Unit]\nDescription=An administrator's proxy slice\n"
+	steps := installSteps(t)
+	for _, tc := range []struct {
+		body string
+		kept bool
+	}{{ours, false}, {other, true}} {
+		if err := os.WriteFile(unit, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		installScript(t, steps, unit, dir, "", `booted=; init=systemd; take_empty_ingress_parent_away "$BIN" "$DATA"`)
+		if _, err := os.Stat(parent); !os.IsNotExist(err) {
+			t.Fatalf("explicit ingress removal kept the empty cgroup: %v", err)
+		}
+		b, err := os.ReadFile(unit)
+		if tc.kept && (err != nil || string(b) != other) || !tc.kept && !os.IsNotExist(err) {
+			t.Fatalf("unexpected state of the slice file: %q %v", b, err)
+		}
+	}
+}

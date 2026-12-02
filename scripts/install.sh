@@ -1102,9 +1102,8 @@ uninstall() {
 		else
 			"$BIN" cleanup-fleet-ingress --data-dir "$DATA"
 		fi
-	elif [ -n "${remove_ingress:-}" ] && [ -x "$BIN" ] &&
-		{ [ -e /etc/systemd/system/dockwellproxy.slice ] || [ -d /sys/fs/cgroup/dockwellproxy ]; }; then
-		"$BIN" cleanup-fleet-ingress --data-dir "$DATA" --remove-parent
+	elif [ -n "${remove_ingress:-}" ]; then
+		take_empty_ingress_parent_away /etc/systemd/system/dockwellproxy.slice /sys/fs/cgroup
 	fi
 	if [ -e "$BIN" ]; then
 		found=1
@@ -1212,6 +1211,29 @@ set its restart policy back, as with docker update --restart=always <name>, and
 start it. Its certificates stay in $DATA/ingress, and if you install
 Dockwell again with this data, it takes the ports back for your routes.
 EOF
+}
+
+# Default uninstall can leave a running Caddy in its parent. A later explicit
+# ingress uninstall removes the empty parent even after the binary is gone.
+take_empty_ingress_parent_away() {
+	proxy_slice=$1
+	proxy_cgroups=$2
+	for parent in "$proxy_cgroups/dockwellproxy" "$proxy_cgroups/unified/dockwellproxy"; do
+		[ ! -d "$parent" ] || rmdir "$parent" || fail "The Dockwell proxy cgroup is still in use. Remove the ingress container and retry."
+	done
+	[ -f "$proxy_slice" ] || return 0
+	slice_body=$(cat "$proxy_slice")
+	[ "$slice_body" = "$(printf '%s\n' '[Unit]' 'Description=Dockwell ingress proxy cgroup' 'StopWhenUnneeded=no')" ] || return 0
+	for events in "$proxy_cgroups/dockwellproxy.slice/cgroup.events" "$proxy_cgroups/unified/dockwellproxy.slice/cgroup.events"; do
+		if [ -f "$events" ] && grep -qx 'populated 1' "$events"; then
+			fail "The Dockwell proxy slice is still in use. Remove the ingress container and retry."
+		fi
+	done
+	if [ -n "$booted" ] && [ "$init" = systemd ]; then
+		systemctl stop dockwellproxy.slice
+	fi
+	rm -f "$proxy_slice"
+	[ -z "$booted" ] || [ "$init" != systemd ] || systemctl daemon-reload
 }
 
 # options prints the options this run was given, for a command to run again,
