@@ -24,7 +24,7 @@ type Mover interface {
 	// server, server, which asks with its own certificate. replaced says that
 	// certificate is one this store replaced, which only the move's old control
 	// server may ask with.
-	Undo(ctx context.Context, server string, replaced bool, req *agentv1.UndoControlMoveRequest) (*agentv1.UndoControlMoveResponse, error)
+	Undo(ctx context.Context, server string, replaced bool, req *agentv1.CommitControlUndoRequest) (*agentv1.CommitControlUndoResponse, error)
 }
 
 // Generations says the generation the control plane leads under, for each
@@ -75,9 +75,13 @@ func (h *Handler) FinishControlMove(ctx context.Context, req *connect.Request[ag
 	return connect.NewResponse(res), nil
 }
 
-// UndoControlMove hands the control plane a move brought here back to the old
-// control server, which asks with its own server's certificate.
-func (h *Handler) UndoControlMove(ctx context.Context, req *connect.Request[agentv1.UndoControlMoveRequest]) (*connect.Response[agentv1.UndoControlMoveResponse], error) {
+// UndoControlMove refuses requesters that cannot verify the durable return proof.
+func (h *Handler) UndoControlMove(context.Context, *connect.Request[agentv1.UndoControlMoveRequest]) (*connect.Response[agentv1.UndoControlMoveResponse], error) {
+	return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the old control server needs an update to finish the undo safely. Update Dockwell there and run the undo again"))
+}
+
+// CommitControlUndo asks the receiving server for its durable return proof.
+func (h *Handler) CommitControlUndo(ctx context.Context, req *connect.Request[agentv1.CommitControlUndoRequest]) (*connect.Response[agentv1.CommitControlUndoResponse], error) {
 	if h.mover == nil {
 		return nil, errNoMove
 	}
@@ -85,12 +89,8 @@ func (h *Handler) UndoControlMove(ctx context.Context, req *connect.Request[agen
 	if err != nil {
 		return nil, err
 	}
-	// The old control server asks with its own agent's certificate, which it
-	// may have renewed with the control plane it took back, so this store never
-	// saw it. Such a certificate passes here when the install's CA signed it for
-	// a server this store knows and hasn't removed, and the undo then takes it
-	// only from the move's old control server, whose generation's MAC, which
-	// only the install's key makes, is what lets it undo the move (ADR 0126).
+	// Check the identity even for a replaced credential, so Handover can
+	// authenticate the request and give the appropriate refusal.
 	replaced := false
 	if _, err := h.auth.CheckConnection(ctx, peer.ServerID, peer.Serial); err != nil {
 		if !errors.Is(err, identity.ErrStaleCertificate) {

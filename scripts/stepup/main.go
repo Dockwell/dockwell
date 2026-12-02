@@ -10,7 +10,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -53,14 +55,6 @@ func stepUp(ctx context.Context, origin, cookieFile, passkeyFile, action, target
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("%q isn't the panel's origin, such as http://localhost:7697", origin)
 	}
-	value, ok := dockwellv1.StepUpAction_value[action]
-	if !ok {
-		return "", fmt.Errorf("%q isn't a step-up action, such as STEP_UP_ACTION_APPLY_ROOT_CHANGE", action)
-	}
-	cookie, err := os.ReadFile(cookieFile) //nolint:gosec // a path the script gave
-	if err != nil {
-		return "", fmt.Errorf("can't read the session from %s: %w", cookieFile, err)
-	}
 	exported, err := os.ReadFile(passkeyFile) //nolint:gosec // a path the script gave
 	if err != nil {
 		return "", fmt.Errorf("can't read the passkey from %s: %w", passkeyFile, err)
@@ -73,6 +67,17 @@ func stepUp(ctx context.Context, origin, cookieFile, passkeyFile, action, target
 	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return d.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", u.Port()))
 	}}}
+	if action == "recover-control-move" {
+		return "", recoverControlMove(ctx, client, origin, target, cred)
+	}
+	value, ok := dockwellv1.StepUpAction_value[action]
+	if !ok {
+		return "", fmt.Errorf("%q isn't a step-up action, such as STEP_UP_ACTION_APPLY_ROOT_CHANGE", action)
+	}
+	cookie, err := os.ReadFile(cookieFile) //nolint:gosec // a path the script gave
+	if err != nil {
+		return "", fmt.Errorf("can't read the session from %s: %w", cookieFile, err)
+	}
 	asPerson := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			req.Header().Set("Origin", origin)
@@ -94,4 +99,50 @@ func stepUp(ctx context.Context, origin, cookieFile, passkeyFile, action, target
 		return "", fmt.Errorf("can't finish confirming: %w", err)
 	}
 	return done.Msg.GetProof(), nil
+}
+
+// recoverControlMove answers the original panel's staged recovery review. It
+// doesn't use a session, since the original control plane is still offline.
+func recoverControlMove(ctx context.Context, client *http.Client, origin, receiver string, passkey *authtest.Credential) error {
+	type reviewAnswer struct {
+		Destroyed  string          `json:"destroyed"`
+		ID         string          `json:"id,omitempty"`
+		Credential json.RawMessage `json:"credential,omitempty"`
+	}
+	post := func(path string, body reviewAnswer, want int, read any) error {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/control-move-recovery/"+path, bytes.NewReader(raw)) //nolint:gosec // the fixture's transport only dials loopback
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req) //nolint:gosec // the fixture's transport only dials loopback
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			return fmt.Errorf("recovery review %s gave %s, want %d", path, resp.Status, want)
+		}
+		if read == nil {
+			return nil
+		}
+		return json.NewDecoder(resp.Body).Decode(read)
+	}
+	var begin struct {
+		ID      string          `json:"id"`
+		Options json.RawMessage `json:"options"`
+	}
+	if err := post("begin", reviewAnswer{Destroyed: receiver}, http.StatusOK, &begin); err != nil {
+		return err
+	}
+	answer, err := (&authtest.Authenticator{}).Get(string(begin.Options), origin, passkey)
+	if err != nil {
+		return err
+	}
+	return post("finish", reviewAnswer{Destroyed: receiver, ID: begin.ID, Credential: json.RawMessage(answer)}, http.StatusNoContent, nil)
 }

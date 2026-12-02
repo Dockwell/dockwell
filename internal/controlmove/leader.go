@@ -109,7 +109,7 @@ func (l *Leader) Superseded() *agentv1.Generation {
 // is no one's word and changes nothing: a server that's taken over can't stop
 // the control plane leading by claiming one.
 func (l *Leader) Seen(ctx context.Context, server string, seen *agentv1.Generation) bool {
-	if seen == nil {
+	if seen == nil || l.Superseded() != nil {
 		return false
 	}
 	if !Valid(l.key, l.install, seen) {
@@ -174,6 +174,35 @@ func (l *Leader) Moved(moved *agentv1.ControlMoved, stay string) {
 // stay's back there, to url.
 func (l *Leader) TakenBack(ctx context.Context, server string, gen *agentv1.Generation, url, stay string) {
 	l.supersede(ctx, server, gen, &agentv1.ControlMoved{ControlUrl: url, Generation: gen}, stay)
+}
+
+// returned publishes a decision whose durable fence already exists.
+func (l *Leader) returned(gen *agentv1.Generation, moved *agentv1.ControlMoved, stay string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.superseded, l.moved, l.stay = gen, moved, stay
+}
+
+// RecoverUndoFence restores the store fence before the retry listener starts.
+func (l *Leader) RecoverUndoFence(ctx context.Context, stay string) error {
+	var d store.ControlUndo
+	if err := l.db.View(ctx, func(tx *store.Tx) (err error) { d, err = tx.ControlUndo(ctx); return err }); err != nil {
+		return err
+	}
+	p, err := verifyReturnDecision(l.key, l.install, d)
+	if err != nil {
+		return err
+	}
+	l.Fence("this control plane committed the undo")
+	gen := Signed(l.key, l.install, p.Number, p.ID)
+	var moved *agentv1.ControlMoved
+	raw, err := os.ReadFile(filepath.Join(l.controlDir, SupersededFile))
+	var marker superseded
+	if err == nil && json.Unmarshal(raw, &marker) == nil && marker.Generation == p.Number && marker.ID == p.ID && syncDir(l.controlDir) == nil {
+		moved = &agentv1.ControlMoved{ControlUrl: p.URL, Generation: gen}
+	}
+	l.returned(gen, moved, stay)
+	return nil
 }
 
 // Fence stops the store taking writes for a handover, until Lift.
@@ -282,10 +311,7 @@ func writeSuperseded(dir string, gen *agentv1.Generation, at time.Time) error {
 		return err
 	}
 	// It alone keeps this control plane from leading again as it starts.
-	if err := writePrivate(filepath.Join(dir, SupersededFile), raw); err != nil {
-		return err
-	}
-	return syncDir(dir)
+	return writeDurable(dir, SupersededFile, raw)
 }
 
 // CheckSuperseded refuses to lead a control plane an agent showed a newer one

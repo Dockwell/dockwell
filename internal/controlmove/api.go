@@ -379,24 +379,34 @@ func (a *API) ConfirmControlMove(ctx context.Context, req *connect.Request[dockw
 		if err := a.cfg.Auth.UseStepUpIn(ctx, tx, client, p, req.Msg.GetProof(), auth.StepUpConfirmControlMove, m.ID); err != nil {
 			return authapi.StepUpRefused(err)
 		}
-		if _, err := tx.ConfirmControlMove(ctx, m.ID, now); err != nil {
-			return err
-		}
-		return tx.RecordEvent(ctx, store.Event{
-			ID: id.New(id.Event), At: now, Actor: p.Actor(), Surface: client.Surface(p),
-			Action: ActionConfirmed, Subject: m.ID, Target: m.FromServer,
-			Detail: "Confirmed the move; the old control server can't undo it any more",
-		})
+		return recordConfirmation(ctx, tx, m, p.Actor(), client.Surface(p), now)
 	})
 	if err != nil {
+		return nil, a.unavailable(ctx, err)
+	}
+	if err := a.cfg.DB.Checkpoint(ctx); err != nil {
 		return nil, a.unavailable(ctx, err)
 	}
 	return connect.NewResponse(&dockwellv1.ConfirmControlMoveResponse{WayBackEnded: a.EndWayBack(ctx, m.FromServer)}), nil
 }
 
+func recordConfirmation(ctx context.Context, tx *store.Tx, m store.ControlMove, actor, surface string, now time.Time) error {
+	ok, err := tx.ConfirmControlMove(ctx, m.ID, now)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("the move can no longer be confirmed. Check the move's status"))
+	}
+	return tx.RecordEvent(ctx, store.Event{
+		ID: id.New(id.Event), At: now, Actor: actor, Surface: surface,
+		Action: ActionConfirmed, Subject: m.ID, Target: m.FromServer,
+		Detail: "Confirmed the move; the old control server can't undo it any more",
+	})
+}
+
 // KeepEndingWayBack asks the old control server to drop the key that undoes a
-// confirmed move each minute until it has, as a move confirmed at the command
-// line has nobody waiting on it, until ctx is done.
+// confirmed move each minute until it has, including moves confirmed by the CLI.
 func (a *API) KeepEndingWayBack(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()

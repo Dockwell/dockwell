@@ -964,6 +964,9 @@ msgstr "压缩了 {server} 上的 {path}，{size}"
 msgid "Confirmed the control plane's move"
 msgstr "已确认控制平面的迁移"
 
+msgid "Confirmed the receiving server's control data was destroyed"
+msgstr "已确认接收服务器的控制平面数据已销毁"
+
 msgid "Confirmed the recovery passphrase was kept"
 msgstr "已确认保存恢复口令"
 
@@ -1601,9 +1604,6 @@ msgstr "控制平面已迁移到此处"
 
 msgid "The health of {name} changed on {server}"
 msgstr "{name} 在 {server} 上的健康状态发生了变化"
-
-msgid "The new control server still leads after the undo"
-msgstr "撤销迁移后，新控制服务器仍在主导"
 
 msgid "The new control server stopped leading after the undo"
 msgstr "撤销迁移后，新控制服务器已停止主导"

@@ -121,13 +121,14 @@ service AgentService {
     option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
   }
 
-  // UndoControlMove is the old control server taking a move back (ADR 0126):
-  // with its own server's certificate, it hands the control plane the move
-  // brought here the newer generation the undo leads under, with the install's
-  // MAC, before it leads again. This control plane then stops leading for good,
-  // and tells its agents where the control plane went back to. A move that was
-  // confirmed here isn't undone: the answer says so, and nothing stops.
+  // UndoControlMove is the legacy undo. Receivers using durable undo refuse it.
   rpc UndoControlMove(UndoControlMoveRequest) returns (UndoControlMoveResponse) {
+    option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
+  }
+
+  // CommitControlUndo records that the receiver stopped leading and returns its
+  // authenticated certificate snapshot. The same request can recover a lost answer.
+  rpc CommitControlUndo(CommitControlUndoRequest) returns (CommitControlUndoResponse) {
     option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
   }
 }
@@ -4322,4 +4323,19 @@ message FleetVolumeResult {
   int64 offset = 6;
   int64 sent_bytes = 7;
   bool preparing = 8;
+}
+
+// CommitControlUndoRequest identifies the staged undo on the original server.
+message CommitControlUndoRequest {
+  string move_id = 1;
+  Generation generation = 2;
+  string control_url = 3;
+}
+
+// CommitControlUndoResponse records the receiving server's durable answer.
+message CommitControlUndoResponse {
+  bool confirmed = 1;
+  int32 told = 2;
+  bytes return_proof = 3;
+  bytes return_proof_mac = 4;
 }

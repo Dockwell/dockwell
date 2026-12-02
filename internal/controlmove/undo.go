@@ -34,9 +34,12 @@ type UndoConfig struct {
 	Dir      datadir.Dir
 	Hostname string
 	Now      func() time.Time
-	// NewServerStopped undoes the move though the new control server can't be
-	// reached to stop it leading, as the person says it's stopped for good.
+	// NewServerStopped queues retries while the receiving control server is
+	// unreachable. It grants no permission to publish the staged store.
 	NewServerStopped bool
+	// ReviewAbandonment asks the owner to attest the permanent destruction
+	// of the receiver's control state. It returns the authenticated actor.
+	ReviewAbandonment func(context.Context, *store.DB, *seal.Key, Notice) (string, error)
 	// Dial reaches the new control server, in a test; nil dials it.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Say prints a line of progress for the person who runs it.
@@ -52,8 +55,10 @@ type Undone struct {
 	// Servers are the servers the move took along, by name.
 	Servers []string
 	// Told is how many servers the new control server sent back here, or -1
-	// when it couldn't be reached.
+	// when the undo was staged and still awaits proof.
 	Told int
+	// Abandoned says a passkey review authorized recovery from the snapshot.
+	Abandoned bool
 }
 
 // ErrNoWayBack is a move whose way back ended.
@@ -72,16 +77,42 @@ var ErrConfirmed = errors.New("the move was confirmed on the new control server,
 // Before this server leads again, the new control server is told the newer
 // generation, with the install's MAC, so it stops leading for good and sends
 // its servers back here (ADR 0126). When it can't be reached, the undo stops,
-// unless the person says it's stopped for good.
+// or remains staged for automated retries when the caller requested them.
 func Undo(ctx context.Context, cfg UndoConfig) (Undone, error) {
+	return undo(ctx, cfg, "")
+}
+
+func undo(ctx context.Context, cfg UndoConfig, pendingID string) (Undone, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	if cfg.Say == nil {
 		cfg.Say = func(string, ...any) {}
 	}
+	lock, err := LockLocal(cfg.Dir.Root)
+	if err != nil {
+		return Undone{}, err
+	}
+	if lock == nil {
+		return Undone{}, errors.New("Dockwell is using the data directory, so the undo can't start here yet. Try again once the other command finishes") //nolint:staticcheck // Dockwell is a proper noun.
+	}
+	defer lock.Close()
 	if _, err := os.Stat(cfg.Dir.SealKey()); err == nil {
 		return Undone{}, fmt.Errorf("this server runs a control plane again, in %s, so there's nothing to undo", cfg.Dir.Control())
+	}
+	if p, ok, err := currentPendingUndo(cfg.Dir); err != nil {
+		return Undone{}, err
+	} else if ok && (pendingID == "" || p.ID == pendingID) {
+		if cfg.NewServerStopped && !p.Retry && p.Problem == "" {
+			p.Retry = true
+			if err := writePendingUndo(cfg.Dir.Root, p); err != nil {
+				return Undone{}, err
+			}
+		}
+		return finishPendingUndo(ctx, cfg, p)
+	}
+	if pendingID != "" {
+		return Undone{}, ErrNoWayBack
 	}
 	n, ok := LatestNotice(cfg.Dir.Agent())
 	if !ok {
@@ -171,7 +202,11 @@ func Undo(ctx context.Context, cfg UndoConfig) (Undone, error) {
 		})
 	})
 	if err == nil {
-		err = takeOwnCertificate(ctx, db, installKey, self, m.FromServer, m.PreparedAt)
+		if m.FromServer != self.ServerID {
+			err = errors.New("this server's identity differs from the old control server's, so the undo can't start. Restore the old server's agent identity and try again")
+		} else {
+			err = db.Checkpoint(ctx)
+		}
 	}
 	if err := errors.Join(err, db.Close()); err != nil {
 		return fail(err)
@@ -179,119 +214,205 @@ func Undo(ctx context.Context, cfg UndoConfig) (Undone, error) {
 	if out.AgentURL == "" {
 		return fail(errors.New("the sealed copy doesn't say where servers reached this control server, so they couldn't be sent back here"))
 	}
+	if err := syncDir(stage); err != nil {
+		return fail(err)
+	}
 
-	// The new control server stops leading before this one leads again.
-	out.Told = -1
-	told, err := fenceNewServer(ctx, cfg.Dial, self, n.Address, n.Move, gen, out.AgentURL)
+	// Keep this generation and stage across a lost answer, a failed local
+	// install, or a restart. B returns proof only for this decision.
+	p := pendingUndo{
+		Move: n.Move, Address: n.Address, Generation: gen.GetNumber(), ID: gen.GetId(),
+		ControlURL: out.AgentURL, Notice: n, Servers: out.Servers, Retry: cfg.NewServerStopped,
+	}
+	if err := writePendingUndo(cfg.Dir.Root, p); err != nil {
+		// The file may have been renamed before the directory sync failed.
+		return Undone{}, err
+	}
+	return finishPendingUndo(ctx, cfg, p)
+}
+
+func finishPendingUndo(ctx context.Context, cfg UndoConfig, p pendingUndo) (Undone, error) {
+	if p.Problem != "" {
+		return Undone{}, errors.New(p.Problem)
+	}
+	stage := filepath.Join(cfg.Dir.Root, "control.undo")
+	installKey, err := seal.Load(filepath.Join(stage, "key"))
+	if err != nil {
+		return Undone{}, err
+	}
+	self, err := enroll.Load(cfg.Dir.Agent())
+	if err != nil {
+		return Undone{}, err
+	}
+	gen := Signed(installKey, p.Notice.Install, p.Generation, p.ID)
+	out := Undone{Notice: p.Notice, Generation: p.Generation, AgentURL: p.ControlURL, Servers: p.Servers, Told: -1}
+	var proof returnProof
+	var told int
+	if p.AbandonedBy == "" {
+		var d store.ControlUndo
+		told, d, err = fenceNewServer(ctx, cfg.Dial, self, p.Address, p.Move, gen, p.ControlURL)
+		if err == nil {
+			proof, err = verifyReturnDecision(installKey, p.Notice.Install, d)
+			if err != nil {
+				return Undone{}, err
+			}
+			if !proof.matches(p.Move, gen, p.ControlURL) {
+				return Undone{}, errors.New("the receiving control server returned proof for another undo. Keep the restored server stopped and check the receiving server's move status")
+			}
+		}
+	}
+	moved := filepath.Join(cfg.Dir.Agent(), agent.MovedFolder)
 	switch {
 	case errors.Is(err, ErrConfirmed):
-		// The way back ended there: this server drops its key, as it would have
-		// been asked to.
-		_ = os.Remove(filepath.Join(moved, n.Move+".key"))
-		return fail(err)
-	case err != nil && neverArrived(err) && cfg.NewServerStopped:
-		// It may only be out of reach: the control plane goes on asking it to stop
-		// leading until it answers (ADR 0126).
-		if err := writePendingUndo(stage, pendingUndo{
-			Move: n.Move, Address: n.Address, Generation: gen.GetNumber(), ID: gen.GetId(), ControlURL: out.AgentURL, Until: n.WayBackUntil,
-		}); err != nil {
-			return fail(err)
+		p.Problem = err.Error()
+		if writeErr := writePendingUndo(cfg.Dir.Root, p); writeErr != nil {
+			return Undone{}, errors.Join(err, writeErr)
 		}
-		cfg.Say("Can't reach the new control server at %s, so this server takes the control plane back without it. "+
-			"Once Dockwell starts here, it asks the new control server every minute to stop leading for good, until it answers or the way back ends.", n.Address)
-	case err != nil && neverArrived(err):
-		return fail(fmt.Errorf("%w. This server takes the control plane back only once the new control server stops leading, so the two never lead at once. "+
-			"Run this again once it's reachable. If it's stopped, or can't be reached for long, run sudo dockwell control move undo --new-server-stopped, and this server goes on asking it to stop",
-			describeAt("the new control server", n.Address, err)))
+		_ = os.Remove(filepath.Join(moved, p.Move+".key"))
+		_ = os.RemoveAll(stage)
+		return Undone{}, err
+	case neverArrived(err) && cfg.ReviewAbandonment != nil:
+		if err := reviewAbandonment(ctx, cfg, stage, installKey, &p); err != nil {
+			return Undone{}, err
+		}
+	case err != nil && p.Retry && (neverArrived(err) || connect.CodeOf(err) == connect.CodeUnavailable || connect.CodeOf(err) == connect.CodeUnimplemented):
+		cfg.Say("%s", pendingUndoMessage(p))
+		return out, nil
 	case err != nil:
-		return fail(fmt.Errorf("the new control server at %s didn't stop leading, so the control plane stays there: %w", n.Address, describeAt("the new control server", n.Address, err)))
-	default:
-		out.Told = told
-		cfg.Say("The new control server at %s stopped leading for good, and sent %d of its servers back here.", n.Address, told)
+		return Undone{}, fmt.Errorf("%w. %s Pass --new-server-stopped to queue retries", describeAt("the new control server", p.Address, err), pendingUndoMessage(p))
+	}
+	// The agent can renew between our first read and the receiver's fence.
+	// Once the receiver answers, it can no longer commit another renewal.
+	own, err := enroll.Load(cfg.Dir.Agent())
+	if err != nil {
+		return Undone{}, fmt.Errorf("can't read this server's agent identity again: %w. Check its files and retry the undo", err)
+	}
+	if own.ServerID != self.ServerID {
+		return Undone{}, errors.New("this server's agent identity changed during the undo. Restore the original server's identity and retry")
 	}
 
-	// Servers renewed their certificates with the new control server while it
-	// led. Each is taken once as it connects, if it was signed before the new
-	// control server stopped leading, or the undo went on without it: what this
-	// store signs once it's back is its own (ADR 0073). Certificates keep their
-	// time to the second, so the window ends at the next whole second, which this
-	// server waits for before it puts the store back.
-	after := m.PreparedAt
-	if after.IsZero() {
-		after = n.MovedAt
+	db, err := store.Open(ctx, filepath.Join(stage, "state.db"))
+	if err != nil {
+		return Undone{}, err
 	}
-	before := cfg.Now().Truncate(time.Second).Add(time.Second)
-	if err := openTakeWindow(ctx, filepath.Join(stage, "state.db"), after, before, now.Add(WayBack)); err != nil {
-		return fail(fmt.Errorf("can't record which certificates the control plane taken back takes: %w. The new control server already stopped leading, so run sudo dockwell control move undo again", err))
+	authority, err := identity.Open(ctx, db, installKey, slog.New(slog.DiscardHandler))
+	if err == nil {
+		now := cfg.Now()
+		if p.AbandonedBy != "" {
+			err = recoverAfterAbandonment(ctx, db, authority, own, cfg.Dir, p, now)
+		} else {
+			err = db.Update(ctx, func(tx *store.Tx) error {
+				if err := authority.InstallReturnWindow(ctx, tx, p.ID, now.Add(WayBack), proof.Servers, own.ServerID, own.Cert()); err != nil {
+					return err
+				}
+				return tx.RecordEvent(ctx, store.Event{
+					ID: id.New(id.Event), At: now, Actor: "system", Surface: store.SurfaceAutomatic,
+					Action: ActionNewServerStopped, Subject: p.Move,
+					Detail: fmt.Sprintf("The new control server at %s confirmed its durable fence", p.Address),
+				})
+			})
+		}
 	}
-	if wait := before.Sub(cfg.Now()); wait > 0 {
-		time.Sleep(wait)
+	if err == nil {
+		err = db.Checkpoint(ctx)
 	}
-
-	// This server's own agent follows no control plane below the undo's.
+	if err := errors.Join(err, db.Close()); err != nil {
+		return Undone{}, fmt.Errorf("can't install the verified certificate return window: %w. Run the undo again after fixing the store", err)
+	}
+	if err := syncDir(stage); err != nil {
+		return Undone{}, err
+	}
 	if err := agent.KeepGeneration(cfg.Dir.Agent(), gen); err != nil {
-		return fail(err)
+		return Undone{}, err
 	}
 	if err := os.Rename(stage, cfg.Dir.Control()); err != nil {
-		return Undone{}, fmt.Errorf("can't put the control plane back in %s: %w. The new control server already stopped leading, so run sudo dockwell control move undo again once that's fixed", cfg.Dir.Control(), err)
+		return Undone{}, fmt.Errorf("can't put the control plane back in %s: %w. Run the undo again after fixing the data directory", cfg.Dir.Control(), err)
 	}
-	_ = syncDir(cfg.Dir.Root)
-	// The panel's certificate goes back where the control plane keeps it.
+	if err := syncDir(cfg.Dir.Root); err != nil {
+		return Undone{}, err
+	}
 	if _, err := os.Stat(filepath.Join(moved, "acme")); err == nil {
 		_ = os.Rename(filepath.Join(moved, "acme"), cfg.Dir.ACME())
 	}
-	for _, name := range []string{n.Move + ".bundle", n.Move + ".key", n.Move + ".json"} {
+	for _, name := range []string{p.Move + ".bundle", p.Move + ".key", p.Move + ".json"} {
 		_ = os.Remove(filepath.Join(moved, name))
 	}
-	out.Notice = n
+	_ = os.Remove(filepath.Join(cfg.Dir.Root, PendingUndoFile))
+	_ = syncDir(cfg.Dir.Root)
+	out.Told = told
+	out.Abandoned = p.AbandonedBy != ""
+	if out.Abandoned {
+		cfg.Say("Recovered the control plane after you confirmed the receiving server's data was destroyed.")
+	} else {
+		cfg.Say("The new control server at %s stopped leading for good, and sent %d of its servers back here.", p.Address, told)
+	}
 	return out, nil
 }
 
-// takeOwnCertificate makes this server's own agent's certificate, which it may
-// have renewed with the new control server, its current one in the store taken
-// back, so it leads its own server as it starts (ADR 0126).
-func takeOwnCertificate(ctx context.Context, db *store.DB, key *seal.Key, self *enroll.Identity, server string, after time.Time) error {
-	if self.ServerID != server {
-		return fmt.Errorf("this server's own agent is %s, but the move took the control plane from %s, so this isn't the server to undo it on", self.ServerID, server)
-	}
-	authority, err := identity.Open(ctx, db, key, slog.New(slog.DiscardHandler))
+func reviewAbandonment(ctx context.Context, cfg UndoConfig, stage string, key *seal.Key, p *pendingUndo) error {
+	db, err := store.OpenExisting(ctx, filepath.Join(stage, "state.db"))
 	if err != nil {
 		return err
 	}
-	cert := self.Cert()
-	var took bool
-	if err := db.Update(ctx, func(tx *store.Tx) (err error) {
-		took, err = authority.TakeOwn(ctx, tx, server, cert, after)
-		return err
-	}); err != nil || took {
+	actor, err := cfg.ReviewAbandonment(ctx, db, key, p.Notice)
+	if err := errors.Join(err, db.Close()); err != nil {
 		return err
 	}
-	// A certificate from before the move is the store's already; otherwise this
-	// agent's isn't one the install signed for it.
-	if _, err := authority.CheckConnection(ctx, server, pki.SerialString(cert)); err != nil {
-		return fmt.Errorf("this server's own agent's certificate isn't one the control plane taken back trusts: %w", err)
+	if actor == "" {
+		return errors.New("the owner hasn't confirmed recovery. Review the recovery in the original panel")
 	}
-	return nil
+	p.AbandonedBy = actor
+	p.RecoveryEvent = id.New(id.Event)
+	return writePendingUndo(cfg.Dir.Root, *p)
 }
 
-// openTakeWindow has the store taken back take, once for each server, the
-// certificates the new control server signed between after and before.
-func openTakeWindow(ctx context.Context, path string, after, before, until time.Time) error {
-	db, err := store.Open(ctx, path)
+func recoverAfterAbandonment(ctx context.Context, db *store.DB, authority *identity.Authority, own *enroll.Identity, dir datadir.Dir, p pendingUndo, now time.Time) error {
+	next, err := own.NextKey()
 	if err != nil {
 		return err
 	}
-	err = db.Update(ctx, func(tx *store.Tx) error { return identity.TakeCertificatesAfter(ctx, tx, after, before, until) })
-	return errors.Join(err, db.Close())
+	csr, err := pki.CSR(next)
+	if err != nil {
+		return err
+	}
+	err = db.Update(ctx, func(tx *store.Tx) error {
+		m, err := tx.ControlMove(ctx, p.Move)
+		if err != nil {
+			return err
+		}
+		if m.FromServer != own.ServerID {
+			return errors.New("this server's identity differs from the original control server's. Restore the original agent identity and retry")
+		}
+		cert, err := authority.RecoverLocalCertificate(ctx, tx, own.ServerID, csr)
+		if err != nil {
+			return err
+		}
+		own.Replace(next, cert)
+		if _, err := tx.GetEvent(ctx, p.RecoveryEvent); !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return tx.RecordEvent(ctx, store.Event{
+			ID: p.RecoveryEvent, At: now, Actor: p.AbandonedBy, Surface: store.SurfacePanel,
+			Action: ActionReceiverDestroyed, Subject: p.Move,
+			Detail: fmt.Sprintf("Confirmed that the control data at %s and all copies that could start it again were destroyed", p.Address),
+		})
+	})
+	if err != nil {
+		return err
+	}
+	if err := own.Save(dir.Agent()); err != nil {
+		return err
+	}
+	return syncDir(dir.Agent())
 }
 
 // fenceNewServer tells the new control server at address the generation this
 // server takes the control plane back under, with its own server's
 // certificate, and returns how many servers it sent back here.
-func fenceNewServer(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), self *enroll.Identity, address, move string, gen *agentv1.Generation, back string) (int, error) {
+func fenceNewServer(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), self *enroll.Identity, address, move string, gen *agentv1.Generation, back string) (int, store.ControlUndo, error) {
 	tlsCfg, err := self.ClientTLSFor(address)
 	if err != nil {
-		return 0, err
+		return 0, store.ControlUndo{}, err
 	}
 	transport := enroll.ControlTransport(tlsCfg)
 	if dial == nil {
@@ -303,16 +424,16 @@ func fenceNewServer(ctx context.Context, dial func(ctx context.Context, network,
 	c := agentv1connect.NewAgentServiceClient(hc, address, connect.WithGRPC())
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := c.UndoControlMove(attempt, connect.NewRequest(&agentv1.UndoControlMoveRequest{MoveId: move, Generation: gen, ControlUrl: back}))
+	res, err := c.CommitControlUndo(attempt, connect.NewRequest(&agentv1.CommitControlUndoRequest{MoveId: move, Generation: gen, ControlUrl: back}))
 	if err != nil {
 		var netErr net.Error
 		if errors.As(err, &netErr) && connect.CodeOf(err) == connect.CodeUnknown {
-			return 0, connect.NewError(connect.CodeUnavailable, err)
+			return 0, store.ControlUndo{}, connect.NewError(connect.CodeUnavailable, err)
 		}
-		return 0, err
+		return 0, store.ControlUndo{}, err
 	}
 	if res.Msg.GetConfirmed() {
-		return 0, ErrConfirmed
+		return 0, store.ControlUndo{}, ErrConfirmed
 	}
-	return int(res.Msg.GetTold()), nil
+	return int(res.Msg.GetTold()), store.ControlUndo{Move: move, Proof: res.Msg.GetReturnProof(), MAC: res.Msg.GetReturnProofMac()}, nil
 }

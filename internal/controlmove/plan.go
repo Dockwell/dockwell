@@ -69,9 +69,6 @@ type PlanEnv struct {
 type PlanInput struct {
 	Address string
 	Panel   string
-	// NewServerStopped says the new control server of a move undone without
-	// it is stopped for good, so this move doesn't wait for it to answer.
-	NewServerStopped bool
 }
 
 // PlanServer is a server, and how it follows the move.
@@ -85,10 +82,6 @@ type Plan struct {
 	Steps, Blockers, Warnings           []string
 	Servers                             []PlanServer
 	WayBackDays                         int
-	// stopsAsking is the new control server of a move undone without it that
-	// this control server stops asking to stop leading, as the person said it's
-	// stopped for good.
-	stopsAsking string
 }
 
 // AgentAddress is the agent endpoint an address the owner gives names: a
@@ -206,18 +199,8 @@ func MakePlan(ctx context.Context, env PlanEnv, in PlanInput) (Plan, error) {
 		return Plan{}, err
 	}
 	if env.ControlDir != "" {
-		pending, ok, err := readPendingUndo(env.ControlDir)
-		if err != nil {
+		if err := CheckLegacyPending(env.ControlDir); err != nil {
 			return Plan{}, err
-		}
-		if ok && (pending.Until.IsZero() || env.Now().Before(pending.Until)) {
-			if in.NewServerStopped {
-				p.stopsAsking = pending.Address
-				p.Warnings = append(p.Warnings, fmt.Sprintf("This control server stops asking the new control server at %s to stop leading once the move finishes. Keep Dockwell stopped there for good", pending.Address))
-			} else {
-				p.Blockers = append(p.Blockers, fmt.Sprintf("This control server is still asking the new control server at %s to stop leading, since you took the control plane back. "+
-					"Wait until it answers, or once that machine is stopped for good, run sudo dockwell control move --new-server-stopped on this server", pending.Address))
-			}
 		}
 	}
 	if move.Here() && move.State == store.ControlMoveMoved {
@@ -342,9 +325,7 @@ func Start(ctx context.Context, env PlanEnv, in StartInput) (Started, error) {
 		SecretHash: hash[:], ExpiresAt: now.Add(TicketLife), Actor: in.Actor, CreatedAt: now, FromServer: env.ControlServer,
 	}
 	detail := "Moving the control plane to " + p.Address
-	if p.stopsAsking != "" {
-		detail += fmt.Sprintf(", though the new control server at %s of the move undone before hasn't answered: you said it's stopped for good", p.stopsAsking)
-	}
+
 	err = env.DB.Update(ctx, func(tx *store.Tx) error {
 		if in.Within != nil {
 			if err := in.Within(ctx, tx); err != nil {

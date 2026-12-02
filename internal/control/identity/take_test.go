@@ -3,7 +3,6 @@
 package identity
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"testing"
@@ -14,102 +13,115 @@ import (
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
-// The window in which a store taken back takes certificates another control
-// plane signed ends where the store leads again: one it signed itself after
-// that is never taken, so a copy of a key it replaced since stays refused. And
-// once the window ends, it's forgotten, with which servers it took one for, so
-// a bundle or a later move doesn't carry it (#1003's re-check, N1).
-func TestTheTakeWindowEndsWhereTheStoreLeadsAgain(t *testing.T) {
-	storetest.Each(t, testTheTakeWindowEndsWhereTheStoreLeadsAgain)
-}
-
-func testTheTakeWindowEndsWhereTheStoreLeadsAgain(t *testing.T, backend store.Backend) {
-	ctx := t.Context()
-	f := newFixture(t, backend)
-	joined, err := f.a.EnrollLocal(ctx, csr(t), "joined")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := joined.Server.ID
-	// The store went back to a minute ago, and led again a moment ago.
-	after := time.Now().Add(-time.Minute)
-	before := time.Now()
-	if err := f.db.Update(ctx, func(tx *store.Tx) error {
-		return TakeCertificatesAfter(ctx, tx, after, before, before.Add(time.Hour))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	a, err := Open(ctx, f.db, f.key, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The server renews three times with this store once it leads again.
-	a.now = func() time.Time { return before.Add(2 * time.Second) }
-	s2, err := a.Renew(ctx, server, pki.SerialString(joined.Cert), csr(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s3, err := a.Renew(ctx, server, pki.SerialString(s2), csr(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s4, err := a.Renew(ctx, server, pki.SerialString(s3), csr(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A copy of its first post-undo key isn't taken, and the genuine agent's
-	// newest still renews.
-	if took, err := a.TakeOnce(ctx, server, s2); err != nil || took {
-		t.Fatalf("a copy of a certificate the store signed once it led again = %v, %v; want it refused", took, err)
-	}
-	if _, err := a.CheckConnection(ctx, server, pki.SerialString(s2)); !errors.Is(err, ErrStaleCertificate) {
-		t.Fatalf("connecting with the copy = %v, want stale", err)
-	}
-	if _, err := a.Renew(ctx, server, pki.SerialString(s4), csr(t)); err != nil {
-		t.Fatalf("the genuine agent's newest certificate doesn't renew: %v", err)
-	}
-
-	// Once the window ends, it's forgotten: at the next start, and while the
-	// control plane runs.
-	if err := f.db.Update(ctx, func(tx *store.Tx) error {
-		return tx.PutSetting(ctx, settingTookPrefix+server, []byte("x"))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ended := func() bool {
-		t.Helper()
-		var gone bool
-		if err := f.db.View(ctx, func(tx *store.Tx) error {
-			_, errWindow := tx.GetSetting(ctx, settingTakeAfter)
-			_, errTook := tx.GetSetting(ctx, settingTookPrefix+server)
-			gone = errors.Is(errWindow, store.ErrNotFound) && errors.Is(errTook, store.ErrNotFound)
-			return nil
+func TestOwnPreviousSerialLeavesTheCurrentCertificateEligible(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		f := newFixture(t, backend)
+		own, err := f.a.EnrollLocal(ctx, csr(t), "own")
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := own.Server.ID
+		current, err := f.a.CA().SignServer(csr(t), server, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		returned := map[string]ReturnCertificate{
+			server: {
+				Current: pki.SerialString(current), Previous: own.Server.CertSerial,
+				KeyHash: pki.KeyHash(current), NotAfter: current.NotAfter,
+			},
+		}
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			return f.a.InstallReturnWindow(ctx, tx, "gen_return", time.Now().Add(time.Hour), returned, server, own.Cert)
 		}); err != nil {
 			t.Fatal(err)
 		}
-		return gone
-	}
-	keep, stop := context.WithCancel(ctx)
-	defer stop()
-	a.now = func() time.Time { return before.Add(2 * time.Hour) }
-	done := make(chan struct{})
-	go func() { a.KeepTakeWindow(keep); close(done) }()
-	<-done
-	if !ended() || a.TakesCertificates() {
-		t.Fatal("the window wasn't forgotten once it ended, while the control plane ran")
-	}
-	if err := f.db.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.PutSetting(ctx, settingTookPrefix+server, []byte("x")); err != nil {
-			return err
+		a, err := Open(ctx, f.db, f.key, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
 		}
-		return TakeCertificatesAfter(ctx, tx, after, before, time.Now().Add(-time.Second))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(ctx, f.db, f.key, slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatal(err)
-	}
-	if !ended() {
-		t.Fatal("a window that ended while the control plane was stopped wasn't forgotten at its start")
-	}
+		if took, err := a.TakeOnce(ctx, server, current); !took || err != nil {
+			t.Fatalf("the current certificate was refused after the renewal answer arrived: %t, %v", took, err)
+		}
+	})
+}
+
+func TestCertificateReturnUsesSerialsAcrossLifetimesAndClockChanges(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		f := newFixture(t, backend)
+		own, err := f.a.EnrollLocal(ctx, csr(t), "own")
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined, err := f.a.EnrollLocal(ctx, csr(t), "joined")
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		server := joined.Server.ID
+		// This snapshot came from a build with a longer certificate lifetime.
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.UpdateServerCert(ctx, server, store.CertUpdate{
+				Serial: joined.Server.CertSerial, KeyHash: pki.KeyHash(joined.Cert), NotAfter: now.Add(90 * 24 * time.Hour),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// B signs behind A's clock and A's clock subsequently steps backwards.
+		bTime := now.Add(-4 * time.Minute)
+		stale, err := f.a.CA().SignServer(csr(t), server, bTime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := f.a.CA().SignServer(csr(t), server, bTime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		returned := map[string]ReturnCertificate{
+			own.Server.ID: {Current: own.Server.CertSerial, KeyHash: pki.KeyHash(own.Cert), NotAfter: own.Cert.NotAfter},
+			server:        {Current: pki.SerialString(current), KeyHash: pki.KeyHash(current), NotAfter: current.NotAfter},
+		}
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			return f.a.InstallReturnWindow(ctx, tx, "gen_return", now.Add(time.Hour), returned, own.Server.ID, own.Cert)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := Open(ctx, f.db, f.key, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.now = func() time.Time { return now.Add(-2 * time.Minute) }
+		if took, err := a.TakeOnce(ctx, server, stale); took || err != nil {
+			t.Fatalf("a superseded credential took the slot: %t, %v", took, err)
+		}
+		if _, err := a.CheckConnection(ctx, server, joined.Server.CertSerial); !errors.Is(err, ErrStaleCertificate) {
+			t.Fatalf("the invalidated snapshot serial was accepted: %v", err)
+		}
+		if took, err := a.TakeOnce(ctx, server, current); !took || err != nil {
+			t.Fatalf("the attested credential was refused after a clock correction: %t, %v", took, err)
+		}
+		renewed, err := a.Renew(ctx, server, pki.SerialString(current), csr(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Renew(ctx, server, pki.SerialString(renewed), csr(t)); err != nil {
+			t.Fatal(err)
+		}
+		if took, err := a.TakeOnce(ctx, server, current); took || err != nil {
+			t.Fatalf("the attested key already replaced locally was taken again: %t, %v", took, err)
+		}
+		a.now = func() time.Time { return now.Add(2 * time.Hour) }
+		a.KeepTakeWindow(ctx)
+		if err := f.db.View(ctx, func(tx *store.Tx) error {
+			w, err := readTakeWindow(ctx, tx)
+			if w != nil {
+				t.Error("the expired return window wasn't removed")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
