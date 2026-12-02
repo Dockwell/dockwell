@@ -49,7 +49,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs go
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -162,7 +162,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs control-go
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -214,7 +214,7 @@ jobs:
       # Docker Hub's images through mirror.gcr.io, before the job pulls any (#651).
       - uses: ./.github/actions/docker-hub-mirror
         if: steps.pick.outputs.run == 'true'
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -558,7 +558,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs caddy-go
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -601,7 +601,7 @@ jobs:
       # Docker Hub's images through mirror.gcr.io, before the job pulls any (#651).
       - uses: ./.github/actions/docker-hub-mirror
         if: steps.pick.outputs.run == 'true'
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -642,7 +642,7 @@ jobs:
       # Docker Hub's images through mirror.gcr.io, before the job pulls any (#651).
       - uses: ./.github/actions/docker-hub-mirror
         if: steps.pick.outputs.run == 'true'
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -730,7 +730,7 @@ jobs:
       # Docker Hub's images through mirror.gcr.io, before the job pulls any (#651).
       - uses: ./.github/actions/docker-hub-mirror
         if: steps.pick.outputs.run == 'true'
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -764,7 +764,7 @@ jobs:
       # Docker Hub's images through mirror.gcr.io, before the job pulls any (#651).
       - uses: ./.github/actions/docker-hub-mirror
         if: steps.pick.outputs.run == 'true'
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -777,7 +777,7 @@ jobs:
         run: |
           scripts/ingress-tools.sh "$RUNNER_TEMP/ingress-tools"
           echo "DOCKWELL_TEST_PEBBLE=$RUNNER_TEMP/ingress-tools" >> "$GITHUB_ENV"
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.pick.outputs.run == 'true'
@@ -801,7 +801,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs logs-load
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -825,7 +825,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs containers-load
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -849,7 +849,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs transfers-load
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -871,7 +871,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs small-host
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -911,7 +911,7 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs e2e
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
@@ -919,7 +919,7 @@ jobs:
             go.sum
             tools/go.sum
       # The panel's flows, in headless Chrome, on a fake Docker Engine.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.pick.outputs.run == 'true'
@@ -945,12 +945,12 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs schema
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
           cache-dependency-path: tools/go.sum
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.pick.outputs.run == 'true'
@@ -996,11 +996,11 @@ jobs:
       - name: Whether this change needs this job
         id: pick
         run: scripts/ci-jobs.sh needs panel
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.pick.outputs.run == 'true'
@@ -1056,7 +1056,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: tools/go.sum
