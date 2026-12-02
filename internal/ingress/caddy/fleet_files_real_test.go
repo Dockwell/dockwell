@@ -309,3 +309,56 @@ func TestForgetFleetKeepsOrdinaryRoutesOnRealCaddy(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetCutoverBatchesStaggeredChecksOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	c.FleetHealthPort = freePort(t)
+	var f ingress.Fleet
+	var direct []string
+	for _, name := range []string{"first", "second"} {
+		old, next := fleetTestApp(t, name+" old"), fleetTestApp(t, name+" direct")
+		direct = append(direct, next)
+		fr := ingress.FleetRoute{
+			Environment: "env_fleet", Name: name, Service: name, Port: 8080,
+			Candidates: []string{next}, Upstreams: []ingress.FleetUpstream{{Server: name, Address: old, FleetAddress: next}},
+		}
+		f.Routes = append(f.Routes, fr)
+		put(t, c, ingress.Route{ID: fr.ID(), Domain: name + ".example.com", Balance: &ingress.Balance{}, Remote: []string{old}})
+	}
+	var first, second atomic.Bool
+	readiness := map[string]*atomic.Bool{direct[0]: &first, direct[1]: &second}
+	manager := func() *ingress.Manager {
+		return &ingress.Manager{
+			Dir: c.Dir, Proxy: c.Caddy, PathsReady: func() bool { return true },
+			AcceptFleet: func(ap netip.AddrPort) bool { return ap.Addr().IsLoopback() },
+			FleetProbe: func(_ context.Context, a string) bool {
+				ready := readiness[a]
+				return ready == nil || ready.Load()
+			},
+		}
+	}
+	original := fleetConfig(t, c)
+	first.Store(true)
+	if err := manager().PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	if got := fleetConfig(t, c); got != original {
+		t.Fatal("the first ready pair reloaded the old ingress before the common cutover")
+	}
+	second.Store(true)
+	if err := manager().PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	installed := fleetConfig(t, c)
+	for _, r := range f.Routes {
+		if strings.Contains(installed, r.Upstreams[0].Address) || !strings.Contains(installed, r.Upstreams[0].FleetAddress) {
+			t.Fatalf("cutover did not remove %s's legacy candidate", r.Name)
+		}
+	}
+	if err := manager().PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	if got := fleetConfig(t, c); got != installed {
+		t.Fatal("an already retired pair reloaded Caddy")
+	}
+}

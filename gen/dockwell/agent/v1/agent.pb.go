@@ -2524,9 +2524,10 @@ type Hello struct {
 	// (ADR 0120).
 	BalancesFleet bool `protobuf:"varint,560,opt,name=balances_fleet,json=balancesFleet,proto3" json:"balances_fleet,omitempty"`
 	// The agent can install identity addresses for fleet replicas (ADR 0129).
-	FleetAddress  bool `protobuf:"varint,570,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FleetAddress        bool   `protobuf:"varint,570,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
+	FleetAddressProblem string `protobuf:"bytes,571,opt,name=fleet_address_problem,json=fleetAddressProblem,proto3" json:"fleet_address_problem,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -3117,6 +3118,13 @@ func (x *Hello) GetFleetAddress() bool {
 		return x.FleetAddress
 	}
 	return false
+}
+
+func (x *Hello) GetFleetAddressProblem() string {
+	if x != nil {
+		return x.FleetAddressProblem
+	}
+	return ""
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -27205,7 +27213,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\x8d\x1b\n" +
+	"\bDraining\"\xc2\x1b\n" +
 	"\x05Hello\x12\"\n" +
 	"\ffleet_images\x18\xc4\x04 \x01(\bR\vfleetImages\x12,\n" +
 	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
@@ -27288,7 +27296,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\rwebsite_handy\x18\xf4\x03 \x01(\bR\fwebsiteHandy\x12$\n" +
 	"\rsupports_mesh\x18\x92\x04 \x01(\bR\fsupportsMesh\x12&\n" +
 	"\x0ebalances_fleet\x18\xb0\x04 \x01(\bR\rbalancesFleet\x12$\n" +
-	"\rfleet_address\x18\xba\x04 \x01(\bR\ffleetAddress\"r\n" +
+	"\rfleet_address\x18\xba\x04 \x01(\bR\ffleetAddress\x123\n" +
+	"\x15fleet_address_problem\x18\xbb\x04 \x01(\tR\x13fleetAddressProblem\"r\n" +
 	"\vDesiredHeld\x123\n" +
 	"\x04held\x18\x01 \x03(\v2\x1f.dockwell.agent.v1.HeldResourceR\x04held\x12\x18\n" +
 	"\adamaged\x18\x02 \x01(\rR\adamaged\x12\x14\n" +

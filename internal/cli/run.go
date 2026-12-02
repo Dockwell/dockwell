@@ -427,7 +427,12 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		},
 	}
 	if !isSet(stdio.Getenv(envTest)) {
-		routes.FleetKernel = &fleetaddr.Kernel{Client: client, Dir: dir.Ingress(), Tools: &hosttool.Runner{}, ProxyGroup: proxy.FleetCgroup}
+		routes.FleetKernel = &fleetaddr.Kernel{
+			Client: client, Dir: dir.Ingress(), Tools: &hosttool.Runner{}, ProxyGroup: proxy.FleetCgroup,
+			MeshAdmissions: func(ctx context.Context) ([]*agentv1.MeshIngress, error) {
+				return meshOf.Load().FleetAdmissions(ctx)
+			},
+		}
 	}
 	archive := &logs.Archive{Dir: filepath.Join(dir.Agent(), "kept-logs"), Client: client, Logger: logger}
 	keptImages := &container.KeptImages{Path: filepath.Join(dir.Agent(), "kept-images.json"), Client: client}

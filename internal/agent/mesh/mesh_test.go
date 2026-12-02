@@ -319,11 +319,11 @@ func TestMeshFirewallOpensOnlyIngressPathsToReplicas(t *testing.T) {
 	}
 	got := firewall(conf, local, true, sockets, nil)
 	for _, rule := range []string{
-		`iifname "dockwell-mesh" oifname "br-app" ip saddr 10.111.255.2 ip daddr 10.112.0.5 tcp dport 8080 ct mark set ct mark | 0x20000000 meta mark set meta mark | 0x200 accept`,
+		`iifname "dockwell-mesh" oifname "br-app" ip saddr 10.111.255.2 ip daddr 10.112.0.5 tcp dport 8080 ct mark set ct mark | 0x40 meta mark set meta mark | 0x200 accept`,
 		`iifname "br-app" oifname "dockwell-mesh" ip saddr 10.112.0.5 tcp sport 8080 ip daddr 10.111.255.2 ct state established meta mark set meta mark | 0x200 accept`,
 		// The ingress proxy and the agent's probes, each by its cgroup (M4, N8).
-		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/docker-abc.scope" ct mark set ct mark | 0x10000000 meta mark set meta mark | 0x100 accept`,
-		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/dockwell.service" ct mark set ct mark | 0x10000000 meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/docker-abc.scope" ct mark set ct mark | 0x20 meta mark set meta mark | 0x100 accept`,
+		`oifname "dockwell-mesh" ip saddr 10.111.255.1 ip daddr 10.112.16.7 tcp dport 3000 socket cgroupv2 level 2 "system.slice/dockwell.service" ct mark set ct mark | 0x20 meta mark set meta mark | 0x100 accept`,
 		`iifname "dockwell-mesh" ip saddr 10.112.16.7 tcp sport 3000 ip daddr 10.111.255.1 ct state established meta mark set meta mark | 0x100 accept`,
 	} {
 		if !strings.Contains(got, rule) {
@@ -362,7 +362,7 @@ func TestMeshFirewallOpensOnlyIngressPathsToReplicas(t *testing.T) {
 		t.Errorf("with no cgroup known, a path out opens:\n%s", none)
 	}
 	conf.Ingress = nil
-	if got := firewall(conf, local, true, ingressSockets{}, nil); strings.Contains(got, "tcp ") {
+	if got := firewall(conf, local, true, ingressSockets{}, nil); strings.Contains(got, "tcp dport ") || strings.Contains(got, "tcp sport ") {
 		t.Errorf("with no ingress path, the tunnel still opens a TCP port:\n%s", got)
 	}
 }

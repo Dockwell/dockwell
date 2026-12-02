@@ -251,7 +251,18 @@ func (m *Manager) syncFleetTargets(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return m.FleetKernel.Sync(ctx, f.Targets)
+	local := make(map[string][]uint32)
+	for i := range f.Routes {
+		route := &f.Routes[i]
+		if ap, err := netip.ParseAddrPort(route.LocalAddress); err == nil && !route.AddressOnlyRetired {
+			local[ap.Addr().String()] = append(local[ap.Addr().String()], route.Port)
+		}
+	}
+	targets := slices.Clone(f.Targets)
+	for i := range targets {
+		targets[i].LocalLegacyPorts = local[targets[i].Address]
+	}
+	return m.FleetKernel.Sync(ctx, targets)
 }
 
 // probeNew probes, side by side, each replica on another server the list names that
@@ -528,6 +539,54 @@ func (m *Manager) applyFleet(ctx context.Context) error {
 	return m.applyFleetLocked(ctx)
 }
 
+// fleetCutoverReady checks every legacy route on this ingress. Existing
+// legacy candidates stay on the old config until its whole handoff can load.
+func (m *Manager) fleetCutoverReady(routes []Route, f Fleet) bool {
+	for i := range routes {
+		live := &routes[i]
+		if live.Balance == nil || live.Edited || live.Redirect != nil {
+			continue
+		}
+		i := slices.IndexFunc(f.Routes, func(r FleetRoute) bool { return r.ID() == live.ID })
+		if i < 0 {
+			continue
+		}
+		r := f.Routes[i]
+		if r.AddressOnlyRetired {
+			continue
+		}
+		if !m.handoffReady(r, live) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) handoffReady(r FleetRoute, live *Route) bool {
+	isDirect := func(dial string) bool { return slices.Contains(r.Candidates, dial) }
+	legacy := slices.DeleteFunc(slices.Concat(live.Upstreams, live.Remote, live.FleetCandidates), isDirect)
+	if len(legacy) == 0 {
+		return true
+	}
+	for _, dial := range legacy {
+		at := slices.IndexFunc(r.Upstreams, func(up FleetUpstream) bool { return up.Address == dial })
+		if at >= 0 {
+			upstream := r.Upstreams[at]
+			ready, _ := m.health(upstream.FleetAddress)
+			if upstream.FleetAddress == "" || !ready {
+				return false
+			}
+		} else if i, local := m.instanceOf(dial); local && i.Project == docker.Project(r.Environment) && i.Service == r.Service {
+			ready, _ := m.health(r.LocalAddress)
+			if !m.localFleetReserved(r.LocalAddress) || !ready {
+				return false
+			}
+		}
+		// A missing pair already lost eligibility and cannot hold a stale dial.
+	}
+	return len(r.Candidates) > 0
+}
+
 func (m *Manager) applyFleetLocked(ctx context.Context) error {
 	if err := m.table.load(m.Dir); err != nil {
 		return err
@@ -546,6 +605,7 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 	if !m.RemotesClosed() {
 		m.probeNew(ctx, f)
 	}
+	cutover := m.fleetCutoverReady(routes, f)
 	var removedLegacy bool
 	var changed []Route
 	var retiring []string
@@ -581,7 +641,15 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		}
 		local := have
 		if ok {
-			pending, err := m.retireSelectedLegacy(&fr, slices.Concat(have, haveRemote))
+			if !cutover && r.Balance.HealthURI == "" && !fr.AddressOnlyRetired &&
+				slices.ContainsFunc(slices.Concat(have, haveRemote), func(dial string) bool { return !slices.Contains(fr.Candidates, dial) }) {
+				fr.Candidates, fr.LocalAddress = nil, ""
+				fr.Upstreams = slices.Clone(fr.Upstreams)
+				for i := range fr.Upstreams {
+					fr.Upstreams[i].FleetAddress = ""
+				}
+			}
+			pending, err := m.retireSelectedLegacy(&fr, cutover)
 			if err != nil {
 				return err
 			}
@@ -1249,6 +1317,9 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 // FleetAddress reports the host setup capability before the controller assigns targets.
 func (m *Manager) FleetAddress() bool { return m.FleetKernel.Supported() }
 
+// FleetAddressProblem explains why this host needs the legacy upstream path.
+func (m *Manager) FleetAddressProblem() string { return m.FleetKernel.Problem() }
+
 // FleetTargets reads receiving-side drain state directly from the kernel.
 func (m *Manager) FleetTargets(ctx context.Context) ([]fleetaddr.Status, error) {
 	return m.FleetKernel.Status(ctx, m.loadFleet().Targets)
@@ -1318,7 +1389,7 @@ func (m *Manager) retired(route *FleetRoute, server, direct string) bool {
 
 // retireSelectedLegacy removes a selected pair's fallback from the next
 // config. The caller records retirement after the live and saved configs agree.
-func (m *Manager) retireSelectedLegacy(route *FleetRoute, serving []string) ([]string, error) {
+func (m *Manager) retireSelectedLegacy(route *FleetRoute, cutover bool) ([]string, error) {
 	if route.AddressOnlyRetired || len(route.Candidates) == 0 {
 		return nil, nil
 	}
@@ -1340,7 +1411,8 @@ func (m *Manager) retireSelectedLegacy(route *FleetRoute, serving []string) ([]s
 			return nil, err
 		}
 		if errors.Is(err, os.ErrNotExist) {
-			if !slices.Contains(serving, p.direct) {
+			healthy, _ := m.health(p.direct)
+			if !cutover || !healthy || p.server == "" && !m.localFleetReserved(p.direct) {
 				continue
 			}
 			pending = append(pending, marker)

@@ -370,16 +370,17 @@ func TestFleetHealthFilesUnderLoadOnRealCaddy(t *testing.T) {
 }
 
 type fleetKernelCase struct {
-	Dir, Docker string
-	Group       string
-	Target      fleetaddr.Target
-	Wait        bool
-	Print       bool
-	Marker      string
-	CheckFence  bool
-	Clear       bool
-	Uninstall   bool
-	Cold        bool
+	Dir, Docker, MeshDir string
+	Group                string
+	Target               fleetaddr.Target
+	Wait                 bool
+	Print                bool
+	Marker               string
+	CheckFence           bool
+	Clear                bool
+	MeshCleanup          bool
+	Uninstall            bool
+	Cold                 bool
 }
 
 func TestFleetKernelNamespaceHelper(t *testing.T) {
@@ -397,6 +398,10 @@ func TestFleetKernelNamespaceHelper(t *testing.T) {
 	kernel := &fleetaddr.Kernel{
 		Dir: fixture.Dir, Client: docker.New(fixture.Docker), Tools: &hosttool.Runner{},
 		ProxyGroup: func(context.Context) (string, error) { return fixture.Group, nil },
+	}
+	if fixture.MeshDir != "" {
+		m := &Manager{Dir: fixture.MeshDir, Docker: kernel.Client}
+		kernel.MeshAdmissions = m.FleetAdmissions
 	}
 	if fixture.Cold {
 		m := &ingress.Manager{Dir: fixture.Dir, FleetKernel: kernel}
@@ -425,6 +430,16 @@ func TestFleetKernelNamespaceHelper(t *testing.T) {
 		}
 	}
 	if fixture.Uninstall {
+		if fixture.MeshCleanup {
+			m := &Manager{Dir: fixture.MeshDir, Docker: kernel.Client, Tools: kernel.Tools}
+			if err := m.WithdrawFleetIngress(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := m.savedMeshPolicy()
+			if err != nil || len(saved.GetIngress()) != 0 || len(saved.GetPeers()) == 0 {
+				t.Fatalf("uninstall left fleet admissions or lost ordinary mesh peers: %+v %v", saved, err)
+			}
+		}
 		if err := kernel.Uninstall(t.Context()); err != nil {
 			t.Fatal(err)
 		}

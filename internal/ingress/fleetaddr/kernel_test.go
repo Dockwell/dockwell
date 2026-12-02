@@ -30,8 +30,20 @@ func TestFleetAddressCapabilityUnderInit(t *testing.T) {
 		t.Skip("the Docker job starts this test under systemd and OpenRC")
 	}
 	kernel := &Kernel{Tools: &hosttool.Runner{}}
-	if !kernel.Supported() {
-		t.Fatal("the service could not install fleet addresses and drain rules")
+	if err := Probe(); err != nil {
+		t.Fatalf("the init service could not install a namespace address: %v", err)
+	}
+	if groupRoot() != "" {
+		raw, err := os.ReadFile("/proc/self/cgroup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agentGroup(groupRoot(), string(raw)) != "" && !kernel.Supported() {
+			t.Fatal(kernel.Problem())
+		}
+	}
+	if kernel.Supported() && kernel.Problem() != "" {
+		t.Fatal(kernel.Problem())
 	}
 	t.Run("failed route rolls back its address and neighbor", func(t *testing.T) {
 		if err := inScratchNetwork(checkRejectedRoute); err != nil {
@@ -157,5 +169,55 @@ func TestIncompleteReplicaInventoryCannotProveWithdrawal(t *testing.T) {
 		if got, err := liveStampedContainer(t.Context(), client, id); err != nil || got != nil {
 			t.Fatalf("%s was not confirmed gone: %v %v", id, got, err)
 		}
+	}
+}
+
+func TestFleetCapabilityRejectsCgroupV1(t *testing.T) {
+	if got := agentGroup("", "1:name=systemd:/system.slice/dockwell.service\n2:cpu:/dockwell\n"); got != "" {
+		t.Fatalf("a cgroup v1 service acquired a v2 selector: %s", got)
+	}
+}
+
+func TestLegacySocketDiagnosisUsesItsCgroup(t *testing.T) {
+	base := groupRoot()
+	if base == "" {
+		t.Skip("the kernel has no cgroup v2 hierarchy")
+	}
+	raw, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, group, found := strings.Cut(string(raw), "0::")
+	if !found {
+		t.Skip("this process has no cgroup v2 membership")
+	}
+	var info unix.Stat_t
+	if err := unix.Stat(filepath.Join(base, strings.TrimSpace(group)), &info); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	client, err := (&net.Dialer{}).DialContext(t.Context(), "tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	server, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	dial := netip.MustParseAddrPort(client.RemoteAddr().String())
+	peer := netip.MustParseAddrPort(client.LocalAddr().String())
+	dials := map[netip.AddrPort]bool{dial: true}
+	got, err := socketsInGroups(map[uint64]bool{info.Ino: true}, dials)
+	if err != nil || !got[socketPair{local: dial, peer: peer}] {
+		t.Fatalf("the socket's cgroup was not reported: %v %v", got, err)
+	}
+	if got, err := socketsInGroups(nil, dials); err != nil || len(got) != 0 {
+		t.Fatalf("an unrelated cgroup counted the socket: %v %v", got, err)
 	}
 }

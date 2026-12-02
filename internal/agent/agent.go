@@ -872,6 +872,9 @@ func session(ctx context.Context, cfg Config) (err error) {
 	if fleet, ok := cfg.Fleet.(interface{ FleetAddress() bool }); ok {
 		hello.FleetAddress = fleet.FleetAddress()
 	}
+	if fleet, ok := cfg.Fleet.(interface{ FleetAddressProblem() string }); ok && !hello.FleetAddress {
+		hello.FleetAddressProblem = fleet.FleetAddressProblem()
+	}
 	if cfg.Backups != nil {
 		hello.BackupSealVersion = backupseal.ArchiveVersion
 	}

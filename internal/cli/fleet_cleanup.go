@@ -3,9 +3,12 @@
 package cli
 
 import (
+	"path/filepath"
+
 	"github.com/spf13/cobra"
 
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/agent/mesh"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/ingress/caddy"
@@ -33,6 +36,10 @@ func newFleetCleanupCmd(stdio IO, g *globalFlags) *cobra.Command {
 				Dir:         d,
 				Proxy:       &caddy.Caddy{Dir: d, Runtime: &caddy.Container{Client: client, Dir: d}},
 				FleetKernel: &fleetaddr.Kernel{Client: client, Tools: tools, Dir: d},
+			}
+			private := &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Docker: client, Tools: tools}
+			if err := private.WithdrawFleetIngress(ctx); err != nil {
+				return err
 			}
 			if err := m.ForgetFleet(ctx); err != nil {
 				return err

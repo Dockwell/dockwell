@@ -741,6 +741,7 @@ message Hello {
   bool balances_fleet = 560;
   // The agent can install identity addresses for fleet replicas (ADR 0129).
   bool fleet_address = 570;
+  string fleet_address_problem = 571;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.

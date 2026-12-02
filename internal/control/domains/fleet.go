@@ -518,6 +518,9 @@ func fleetReplicaDraining(replica fleetingress.Replica, statuses []*fleetStatus)
 func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName string, statuses []*fleetStatus) string {
 	if h.Agents != nil {
 		if session, ok := h.Agents.Session(replica.Server); ok && !session.FleetAddress() {
+			if problem := session.FleetAddressProblem(); problem != "" {
+				return problem
+			}
 			return "Update the agent on " + serverName + " to check its replicas"
 		}
 	}

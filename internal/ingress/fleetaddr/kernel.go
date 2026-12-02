@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -45,28 +46,33 @@ type Kernel struct {
 	// ProxyGroup reads the managed proxy's host cgroup. A failed read leaves
 	// installed packet classification alone until the next reconciliation.
 	ProxyGroup func(context.Context) (string, error)
+	// MeshAdmissions supplies the verified incoming legacy mesh tuples.
+	MeshAdmissions func(context.Context) ([]*agentv1.MeshIngress, error)
 
-	ready        sync.Once
-	support      bool
-	mu           sync.Mutex
-	loaded       bool
-	owned        bool
-	stamps       map[string]Stamp
-	pending      map[string]Stamp
-	allocated    map[netip.Prefix]bool
-	priorities   map[netip.Prefix]int
-	markRanges   []string
-	blocked      []string
-	localGroups  []string
-	legacy       map[string][]string
-	retained     bool
-	boot         string
-	issues       map[string]string
-	fence        string
-	fenceHash    string
-	fenceWitness string
-	ranges       map[netip.Prefix]bool
-	rangeProblem string
+	ready          sync.Once
+	supportProblem string
+	mu             sync.Mutex
+	loaded         bool
+	owned          bool
+	stamps         map[string]Stamp
+	pending        map[string]Stamp
+	allocated      map[netip.Prefix]bool
+	priorities     map[netip.Prefix]int
+	markRanges     []string
+	ports          map[string][]uint32
+	blocked        []string
+	proxy          string
+	localGroups    []string
+	legacy         map[string][]legacyPath
+	history        map[string][]legacyPath
+	retained       bool
+	boot           string
+	issues         map[string]string
+	fence          string
+	fenceHash      string
+	fenceWitness   string
+	ranges         map[netip.Prefix]bool
+	rangeProblem   string
 }
 
 // Reserved reports whether this server successfully reserved the range before
@@ -90,21 +96,36 @@ func (k *Kernel) Retained() bool {
 	return k.retained
 }
 
-// Supported checks whether this host can manage a fleet endpoint.
-func (k *Kernel) Supported() bool {
+// Supported checks whether this host can select the direct routing table.
+func (k *Kernel) Supported() bool { return k.Problem() == "" }
+
+// Problem gives the operator a reason to keep using the legacy path.
+func (k *Kernel) Problem() string {
 	if k == nil {
-		return false
+		return "Fleet replica addresses are unavailable on this agent"
 	}
 	k.ready.Do(func() {
-		if k.Tools == nil || Probe() != nil {
+		body, err := os.ReadFile("/proc/self/cgroup")
+		base := groupRoot()
+		if err != nil || agentGroup(base, string(body)) == "" {
+			k.supportProblem = "Fleet replica addresses need cgroup v2 and a dedicated agent cgroup. Enable cgroup v2 and restart the Dockwell service"
 			return
 		}
-		// Validate the real hooks and set type with the agent's service privileges.
-		// The check transaction leaves the host's ruleset unchanged.
-		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, []byte(fenceRules("dockwell_fleet_probe", nil, nil)), "--check", "-f", "-")
-		k.support = err == nil && result.Code == 0
+		if k.Tools == nil || Probe() != nil {
+			k.supportProblem = "This server cannot configure fleet replica addresses. Check its network namespace and route privileges"
+			return
+		}
+		probe := &Kernel{
+			markRanges: []string{"192.0.2.0/26"}, ports: map[string][]uint32{"192.0.2.1": {8080}},
+			localGroups: []string{agentGroup(base, string(body))},
+		}
+		script := probe.renderRoutingAndLegacy(fenceRules("dockwell_fleet_probe", nil, nil))
+		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, []byte(script), "--check", "-f", "-")
+		if err != nil || result.Code != 0 {
+			k.supportProblem = "The kernel cannot classify fleet sockets. Enable nftables cgroup v2 socket matching and restart Dockwell"
+		}
 	})
-	return k.support
+	return k.supportProblem
 }
 
 func (k *Kernel) checkpoint() string {
@@ -134,8 +155,8 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 			}
 		}
 	}
-	if !k.Supported() {
-		return errors.New("this server cannot configure fleet replica addresses. Check its network namespace and route privileges")
+	if len(targets) > 0 && !k.Supported() {
+		return fmt.Errorf("the fleet address policy could not be installed: %s", k.Problem())
 	}
 	if !k.loaded {
 		boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
@@ -146,6 +167,8 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		raw, err := os.ReadFile(k.checkpoint())
 		k.stamps, k.pending, k.allocated = map[string]Stamp{}, map[string]Stamp{}, map[netip.Prefix]bool{}
 		k.priorities = map[netip.Prefix]int{}
+		k.ports = map[string][]uint32{}
+		k.history = map[string][]legacyPath{}
 		if err == nil {
 			var saved stampCheckpoint
 			if err := json.Unmarshal(raw, &saved); err != nil {
@@ -156,6 +179,8 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 				maps.Copy(k.pending, saved.Pending)
 				maps.Copy(k.allocated, saved.Ranges)
 				maps.Copy(k.priorities, saved.Priorities)
+				maps.Copy(k.ports, saved.Ports)
+				maps.Copy(k.history, saved.Legacy)
 			}
 			k.owned = true
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -189,11 +214,11 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 	if err != nil {
 		return err
 	}
-	localGroups, err := k.cgroups(ctx)
+	localGroups, proxy, err := k.cgroups(ctx)
 	if err != nil {
 		return err
 	}
-	legacy, err := k.legacyFences(ctx, targets)
+	legacy, err := k.reconcileLegacy(ctx, targets)
 	if err != nil {
 		return err
 	}
@@ -207,7 +232,7 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 	var conflicts []error
 	var conflicting []netip.Prefix
 	for p := range checked {
-		if !wanted[p] {
+		if uninstall {
 			continue
 		}
 		err := k.checkRangeConflicts(in, p)
@@ -220,8 +245,19 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 			blocked = append(blocked, p.String())
 		}
 	}
+	for i := range targets {
+		t := &targets[i]
+		next := slices.Compact(slices.Sorted(slices.Values(slices.Concat(k.ports[t.Address], t.Ports))))
+		if !slices.Equal(k.ports[t.Address], next) {
+			k.ports[t.Address] = next
+			if err := k.save(true); err != nil {
+				return err
+			}
+		}
+	}
 	k.markRanges = prefixStrings(checked)
 	k.localGroups, k.legacy, k.blocked = localGroups, legacy, blocked
+	k.proxy = proxy
 	slices.Sort(k.blocked)
 	if len(conflicts) > 0 {
 		k.rangeProblem = errors.Join(conflicts...).Error()
@@ -254,7 +290,8 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		pending[address] = r
 	}
 	staying := map[string]bool{}
-	for _, t := range targets {
+	for i := range targets {
+		t := &targets[i]
 		staying[t.Address] = len(t.Ports) > 0
 	}
 	var withdrawing []string
@@ -280,7 +317,7 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		if uninstall {
 			break
 		}
-		open, err := openConnections(ctx, k.Client, Target{Address: address}, k.stamps[address])
+		open, err := openConnections(ctx, k.Client, Target{Address: address}, k.stamps[address], nil)
 		if err != nil && !errors.Is(err, errNamespaceChanged) {
 			return err
 		}
@@ -318,6 +355,7 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 			return err
 		}
 		delete(k.stamps, addr)
+		delete(k.history, addr)
 		if err := k.save(true); err != nil {
 			k.stamps[addr] = r.stamp
 			return err
@@ -330,6 +368,15 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		}
 		if err := k.syncStamp(ctx, t); err != nil {
 			k.issues[t.Address] = err.Error()
+		}
+	}
+	for address, ports := range k.ports {
+		if !staying[address] {
+			delete(k.ports, address)
+			if err := k.save(true); err != nil {
+				k.ports[address] = ports
+				return err
+			}
 		}
 	}
 	k.markRanges, k.blocked = prefixStrings(wanted), nil
@@ -349,6 +396,8 @@ type stampCheckpoint struct {
 	Pending    map[string]Stamp
 	Ranges     map[netip.Prefix]bool
 	Priorities map[netip.Prefix]int
+	Ports      map[string][]uint32
+	Legacy     map[string][]legacyPath
 }
 
 func (k *Kernel) syncStamp(ctx context.Context, t Target) error {
@@ -379,7 +428,7 @@ func (k *Kernel) syncStamp(ctx context.Context, t Target) error {
 		return ensureStamp(address, stamp, ns)
 	}
 	if old.Namespace == stamp.Namespace && old.Device == stamp.Device && old.Bridge != stamp.Bridge {
-		open, err := openConnections(ctx, k.Client, Target{Address: t.Address}, old)
+		open, err := openConnections(ctx, k.Client, Target{Address: t.Address}, old, nil)
 		if err != nil {
 			return err
 		}
@@ -404,12 +453,19 @@ func (k *Kernel) syncStamp(ctx context.Context, t Target) error {
 // Keep the pending journal entry until an applied record has reached disk.
 func (k *Kernel) commitStamp(address string, old, next Stamp) error {
 	k.stamps[address] = next
+	history := k.history[address]
+	if old.Namespace != next.Namespace || old.Device != next.Device {
+		delete(k.history, address)
+	}
 	delete(k.pending, address)
 	if err := k.save(true); err != nil {
 		if old.Container == "" {
 			delete(k.stamps, address)
 		} else {
 			k.stamps[address] = old
+		}
+		if history != nil {
+			k.history[address] = history
 		}
 		k.pending[address] = next
 		return err
@@ -425,7 +481,7 @@ func (k *Kernel) save(active bool) error {
 		k.owned = false
 		return nil
 	}
-	raw, err := json.Marshal(stampCheckpoint{Version: 1, Boot: k.boot, Applied: k.stamps, Pending: k.pending, Ranges: k.allocated, Priorities: k.priorities})
+	raw, err := json.Marshal(stampCheckpoint{Version: 1, Boot: k.boot, Applied: k.stamps, Pending: k.pending, Ranges: k.allocated, Priorities: k.priorities, Ports: k.ports, Legacy: k.history})
 	if err != nil {
 		return err
 	}
@@ -577,18 +633,23 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 				out = append(out, status)
 				continue
 			}
-			aliases, err := legacyFenceElements(ctx, k.Client, target, stamp)
-			if err != nil || !slices.Equal(aliases, k.legacy[target.Address]) {
+			aliases, err := k.drainAliases(ctx, target, stamp)
+			needsProxy := slices.ContainsFunc(aliases, func(p legacyPath) bool { return !p.Peer.IsValid() })
+			if err != nil || !slices.Equal(aliases, k.legacy[target.Address]) || needsProxy && k.proxy == "" {
 				status.Problem = "The replica's Docker endpoints changed during the drain. Wait for the fence to reconcile and retry"
 				out = append(out, status)
 				continue
 			}
-			open, err := openConnections(ctx, k.Client, target, stamp)
+			isLegacy, err := k.legacySocketMatcher(ctx, target)
+			if err != nil {
+				return nil, err
+			}
+			open, err := openConnections(ctx, k.Client, target, stamp, isLegacy)
 			if err != nil {
 				return nil, err
 			}
 			status.Open, status.PeerAddresses = open.count, open.peers
-			aliases, err = legacyFenceElements(ctx, k.Client, target, stamp)
+			aliases, err = k.drainAliases(ctx, target, stamp)
 			if err == nil && slices.Equal(aliases, k.legacy[target.Address]) && k.readFence(ctx) == proof {
 				status.Target.Draining, status.Fence = true, proof
 			}

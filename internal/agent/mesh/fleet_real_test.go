@@ -480,7 +480,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			DockerAddress: replica1, Container: d("--host=unix://"+b.socket, "inspect", "-f", "{{.Id}}", "replica-1"),
 		}
 		kernelDir := t.TempDir()
-		fixture, err := json.Marshal(fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target})
+		fixture, err := json.Marshal(fleetKernelCase{Dir: kernelDir, Docker: b.socket, MeshDir: b.dir, Target: target})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -497,7 +497,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		covering := netip.PrefixFrom(rangeAt.Addr(), rangeAt.Bits()-1).Masked()
 		isis := "198.51.100.64/26"
 		in(b.pid, "ip", "route", "add", "unreachable", isis, "proto", "187")
-		conflict := fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target}
+		conflict := fleetKernelCase{Dir: kernelDir, Docker: b.socket, MeshDir: b.dir, Target: target}
 		for _, args := range [][]string{
 			{"route", "add", "blackhole", covering.String()},
 			{"route", "add", "unreachable", rangeAt.String(), "table", "52"},
@@ -597,6 +597,44 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			app := exec.CommandContext(t.Context(), "nsenter", "--net="+ns, "--", exe, "-test.run=^TestFleetSpikeHTTPHelper$")
 			app.Env = append(os.Environ(), "DOCKWELL_FLEET_SPIKE_ADDR="+replica1, "DOCKWELL_FLEET_SPIKE_NAME=legacy")
 			ownFleetSpikeProcess(t, app)
+			const ordinary = "172.29.125.10:8082"
+			extra := d("--host=unix://"+b.socket, "network", "create", "--subnet", "172.29.125.0/24", "fleet-ordinary")
+			d("--host=unix://"+b.socket, "network", "connect", "--gw-priority=-1", "--ip", "172.29.125.10", extra, "replica-1")
+			t.Cleanup(func() {
+				d("--host=unix://"+b.socket, "network", "disconnect", extra, "replica-1")
+				d("--host=unix://"+b.socket, "network", "rm", extra)
+			})
+			notify := filepath.Join(dir, "ordinary-upload")
+			ordinaryApp := exec.CommandContext(t.Context(), "nsenter", "--net="+ns, "--", exe, "-test.run=^TestFleetSpikeHTTPHelper$")
+			ordinaryApp.Env = append(os.Environ(), "DOCKWELL_FLEET_SPIKE_ADDR=172.29.125.10", "DOCKWELL_FLEET_SPIKE_NAME=ordinary", "DOCKWELL_FLEET_SPIKE_NOTIFY="+notify)
+			ownFleetSpikeProcess(t, ordinaryApp)
+			for until := time.Now().Add(5 * time.Second); tryIn(b.pid, "curl", "--fail", "--silent", "http://"+ordinary+"/") != nil; {
+				if time.Now().After(until) {
+					t.Fatal("ordinary client could not reach the second bridge")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			reader, body := io.Pipe()
+			defer reader.Close()
+			defer body.Close()
+			upload := exec.CommandContext(t.Context(), "nsenter", "-t", b.pid, "-n", "--",
+				"curl", "--fail", "--silent", "--max-time", "25", "-H", "Expect:", "--upload-file", "-", "http://"+ordinary+"/slow")
+			upload.Stdin = reader
+			ownFleetSpikeProcess(t, upload)
+			wrote := make(chan error, 1)
+			go func() {
+				_, err := body.Write([]byte("ordinary in flight"))
+				wrote <- err
+			}()
+			for until := time.Now().Add(5 * time.Second); ; {
+				if _, err := os.Stat(notify); err == nil {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatal("ordinary upload did not start")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
 			config := filepath.Join(dir, "caddy.json")
 			marker := filepath.Join(dir, "serving", "route", legacy)
 			if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
@@ -657,6 +695,9 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if fromCaddy("http://"+legacy+"/") == nil {
 				t.Fatal("the legacy destination still accepted new traffic during the mesh linger")
 			}
+			if err := tryIn(b.pid, "curl", "--max-time", "2", "--fail", "--silent", "http://"+ordinary+"/"); err != nil {
+				t.Fatalf("the legacy fence reset ordinary traffic to the second bridge: %v", err)
+			}
 			a.d.Ingress = append(slices.Clone(paths), &agentv1.MeshIngress{From: aAddress, To: vip, Port: 8082, DockerAddress: replica1})
 			b.d.Ingress = a.d.Ingress
 			for _, n := range []dockerNode{a, b} {
@@ -692,6 +733,15 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
+			if err := body.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-wrote; err != nil {
+				t.Fatal(err)
+			}
+			if err := upload.Wait(); err != nil {
+				t.Fatalf("the ordinary upload stopped while the legacy stream drained: %v", err)
+			}
 			a.d.Ingress, b.d.Ingress = paths, paths
 			for _, n := range []dockerNode{a, b} {
 				if err := apply(n, "", ""); err != nil {
@@ -716,10 +766,10 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				Dir: t.TempDir(), Docker: a.socket, Marker: marker, Group: "/" + cgroup,
 				Target: fleetaddr.Target{
 					Address:     fleet.FleetAddress(fleet.FleetRange(localBlock), 1).String(),
-					Environment: env[0], Service: "same-a", Ports: []uint32{8080}, DockerAddress: sameA,
+					Environment: env[0], Service: "same-a", Ports: []uint32{8080, 8082}, DockerAddress: sameA,
 				},
 			}
-			dest := fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target}
+			dest := fleetKernelCase{Dir: kernelDir, Docker: b.socket, MeshDir: b.dir, Target: target}
 			sourcePID := fleetFixtureAgent(t, exe, a.pid, &source)
 			destPID := fleetFixtureAgent(t, exe, b.pid, &dest)
 			a.d.Ingress = append(a.d.Ingress, &agentv1.MeshIngress{From: aAddress, To: vip, Port: 8082, DockerAddress: replica1})
@@ -877,6 +927,18 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 					time.Sleep(100 * time.Millisecond)
 				}
 				echo()
+				// A late administrator rule must revoke the lookup even though
+				// the address is absent from desired state and its socket holds it.
+				in(b.pid, "ip", "rule", "add", "pref", "33000", "to", rangeAt.String(), "prohibit")
+				withdrawn := conflict
+				withdrawn.Clear = true
+				if _, err := sampleFleetKernel(t, exe, b.pid, withdrawn); err == nil || !strings.Contains(err.Error(), "conflicts with") {
+					t.Fatalf("the withdrawn lookup ignored late administrator policy: %v", err)
+				}
+				if rules := in(b.pid, "ip", "rule", "show"); strings.Contains(rules, "lookup 24629") || !strings.Contains(rules, rangeAt.String()+" prohibit") {
+					t.Fatalf("withdrawal kept the fleet lookup or removed the administrator rule: %s", rules)
+				}
+				in(b.pid, "ip", "rule", "del", "pref", "33000", "to", rangeAt.String(), "prohibit")
 				if err := stream.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -1040,11 +1102,26 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		want()
 		t.Run("uninstall removes the owned kernel state", func(t *testing.T) {
 			uninstall := conflict
-			uninstall.Uninstall = true
+			uninstall.Uninstall, uninstall.MeshCleanup = true, true
+			paths := slices.Clone(a.d.Ingress)
+			const legacy = "10.112.16.53"
+			a.d.Ingress = append(a.d.Ingress, &agentv1.MeshIngress{From: aAddress, To: legacy, Port: 8080})
+			b.d.Ingress = a.d.Ingress
+			for _, n := range []dockerNode{a, b} {
+				if err := apply(n, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := fromCaddy("http://" + legacy + ":8080/"); err != nil {
+				t.Fatalf("the legacy path did not work before uninstall: %v", err)
+			}
 			id := d("--host=unix://"+b.socket, "network", "inspect", "-f", "{{.Id}}", nb)
 			bridge := "br-" + id[:12]
 			pid := d("--host=unix://"+b.socket, "inspect", "-f", "{{.State.Pid}}", "replica-1")
 			ns := "/proc/" + b.pid + "/root/proc/" + pid + "/ns/net"
+			foreign := "198.51.100.128/26"
+			in(b.pid, "ip", "route", "add", "unreachable", foreign, "table", "24629", "proto", "static")
+
 			if _, err := sampleFleetKernel(t, exe, b.pid, uninstall); err != nil {
 				t.Fatal(err)
 			}
@@ -1054,6 +1131,10 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if got := in(b.pid, "ip", "-4", "route", "show", "table", "all", "proto", "242"); got != "" {
 				t.Fatalf("uninstall left fleet routes: %s", got)
 			}
+			if got := in(b.pid, "ip", "route", "show", "table", "24629"); !strings.Contains(got, foreign) {
+				t.Fatalf("uninstall removed the foreign route from the fleet table: %s", got)
+			}
+			in(b.pid, "ip", "route", "del", "unreachable", foreign, "table", "24629", "proto", "static")
 			if err := tryIn(b.pid, "nft", "list", "table", "inet", "dockwell_fleet"); err == nil {
 				t.Fatal("uninstall left the fleet firewall")
 			}
@@ -1063,6 +1144,15 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if got := run("nsenter", "--net="+ns, "--", "ip", "-4", "address", "show", "dev", "lo"); strings.Contains(got, vip) {
 				t.Fatalf("uninstall left the namespace address: %s", got)
 			}
+			if err := fromCaddy("http://" + legacy + ":8080/"); err == nil {
+				t.Fatal("uninstall left the live legacy mesh admission")
+			}
+			a.d.Ingress, b.d.Ingress = paths, paths
+			for _, n := range []dockerNode{a, b} {
+				if err := apply(n, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
 			stamp()
 		})
 
@@ -1071,7 +1161,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			moved := d("--host=unix://"+b.socket, "network", "create", "--subnet", "172.29.124.0/24", "fleet-moved")
 			movedBridge := "br-" + moved[:12]
 			d("--host=unix://"+b.socket, "network", "connect", "--ip", "172.29.124.10", moved, "replica-1")
-			next := fleetKernelCase{Dir: kernelDir, Docker: b.socket, Target: target}
+			next := fleetKernelCase{Dir: kernelDir, Docker: b.socket, MeshDir: b.dir, Target: target}
 			next.Target.DockerAddress = "172.29.124.10"
 			if _, err := sampleFleetKernel(t, exe, b.pid, next); err != nil {
 				t.Fatal(err)
@@ -1079,7 +1169,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if got := in(b.pid, "ip", "neigh", "show", "to", vip, "dev", "br-"+oldID[:12]); got != "" {
 				t.Fatalf("the old bridge still has the permanent neighbor: %s", got)
 			}
-			if got := in(b.pid, "ip", "route", "get", vip, "mark", "0x0800"); !strings.Contains(got, "dev "+movedBridge) {
+			if got := in(b.pid, "ip", "route", "get", vip, "mark", fmt.Sprintf("%#x", nftables.FleetRouteMark)); !strings.Contains(got, "dev "+movedBridge) {
 				t.Fatalf("the fleet address did not follow its new bridge: %s", got)
 			}
 

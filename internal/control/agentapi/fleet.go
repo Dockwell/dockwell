@@ -22,6 +22,9 @@ func (s *Session) BalancesFleet() bool { return s.balancesFleet }
 // FleetAddress reports whether the agent passed its kernel setup check.
 func (s *Session) FleetAddress() bool { return s.fleetAddress }
 
+// FleetAddressProblem is the receiving agent's host capability diagnostic.
+func (s *Session) FleetAddressProblem() string { return s.fleetAddressProblem }
+
 // PutFleet gives the agent its fleet routes, with each one's replicas on other
 // servers, in place of what it had, and says which list it applied.
 func (s *Session) PutFleet(ctx context.Context, call *agentv1.PutFleetCall) (uint64, error) {

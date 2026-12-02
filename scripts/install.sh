@@ -1095,7 +1095,8 @@ uninstall() {
 	done
 	if [ -n "$fleet_retired" ] || [ -e "$DATA/ingress/fleet-cutover-pending" ] ||
 		[ -e "$DATA/ingress/fleet.json" ] || [ -e "$DATA/ingress/fleet-stamps.json" ] ||
-		[ -e "$DATA/ingress/fleet-fence.json" ] || [ -d "$DATA/ingress/boot/serving" ]; then
+		[ -e "$DATA/ingress/fleet-fence.json" ] || [ -d "$DATA/ingress/boot/serving" ] ||
+		{ [ -x "$BIN" ] && [ -e "$DATA/agent/mesh/desired.pb" ]; }; then
 		[ -x "$BIN" ] || fail "Dockwell's binary is needed to remove the fleet ingress state. Restore it and run uninstall again."
 		if [ -n "${remove_ingress:-}" ]; then
 			"$BIN" cleanup-fleet-ingress --data-dir "$DATA" --remove-parent

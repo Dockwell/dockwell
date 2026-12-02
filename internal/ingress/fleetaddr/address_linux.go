@@ -32,13 +32,14 @@ const (
 
 // Target names one service replica's reviewed address and app ports.
 type Target struct {
-	Address       string   `json:"address"`
-	Environment   string   `json:"environment"`
-	Service       string   `json:"service"`
-	Container     string   `json:"container,omitempty"`
-	DockerAddress string   `json:"docker_address,omitempty"`
-	Ports         []uint32 `json:"ports"`
-	Draining      bool     `json:"draining,omitempty"`
+	Address          string   `json:"address"`
+	Environment      string   `json:"environment"`
+	Service          string   `json:"service"`
+	Container        string   `json:"container,omitempty"`
+	DockerAddress    string   `json:"docker_address,omitempty"`
+	Ports            []uint32 `json:"ports"`
+	LocalLegacyPorts []uint32 `json:"local_legacy_ports,omitempty"`
+	Draining         bool     `json:"draining,omitempty"`
 }
 
 // Stamp holds the kernel route's owner and the attached Docker bridge.
@@ -478,7 +479,7 @@ type connections struct {
 
 // openConnections reads live TCP streams on the stamped IP and app ports in
 // the replica's namespace. An absent container has no open sockets.
-func openConnections(ctx context.Context, client *docker.Client, target Target, stamp Stamp) (connections, error) {
+func openConnections(ctx context.Context, client *docker.Client, target Target, stamp Stamp, legacy func(socketPair) bool) (connections, error) {
 	if stamp.Container == "" {
 		return connections{}, nil
 	}
@@ -503,11 +504,6 @@ func openConnections(ctx context.Context, client *docker.Client, target Target, 
 		return connections{}, errors.New("the stamped fleet address is invalid")
 	}
 	return netif.InNetwork(int(ns.Fd()), func() (connections, error) {
-		const (
-			timeWait = 6
-			closed   = 7
-			listen   = 10
-		)
 		var open connections
 		peers := map[string]bool{}
 		for _, family := range []uint8{unix.AF_INET, unix.AF_INET6} {
@@ -519,9 +515,9 @@ func openConnections(ctx context.Context, client *docker.Client, target Target, 
 				return connections{}, err
 			}
 			for _, socket := range sockets {
-				a, _ := netip.AddrFromSlice(socket.ID.Source)
-				if (a.Unmap() == addr || target.Draining) && (len(target.Ports) == 0 || slices.Contains(target.Ports, uint32(socket.ID.SourcePort))) &&
-					socket.State != timeWait && socket.State != closed && socket.State != listen {
+				pair := tcpPair(socket)
+				if (pair.local.Addr() == addr || legacy != nil && legacy(pair)) && (len(target.Ports) == 0 || slices.Contains(target.Ports, uint32(socket.ID.SourcePort))) &&
+					liveSocket(socket.State) {
 					open.count++
 					if peer, ok := netip.AddrFromSlice(socket.ID.Destination); ok {
 						peers[peer.Unmap().String()] = true
