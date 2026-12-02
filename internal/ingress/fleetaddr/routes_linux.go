@@ -153,8 +153,8 @@ func readInventory(ctx context.Context, client *docker.Client) (inventory, error
 
 func targetRanges(targets []Target) (map[netip.Prefix]bool, error) {
 	wanted := make(map[netip.Prefix]bool)
-	for _, target := range targets {
-		a, err := netip.ParseAddr(target.Address)
+	for i := range targets {
+		a, err := netip.ParseAddr(targets[i].Address)
 		if err != nil || !a.Is4() || !a.IsPrivate() {
 			return nil, errors.New("the fleet address is invalid")
 		}

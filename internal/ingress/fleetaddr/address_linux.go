@@ -32,14 +32,15 @@ const (
 
 // Target names one service replica's reviewed address and app ports.
 type Target struct {
-	Address          string   `json:"address"`
-	Environment      string   `json:"environment"`
-	Service          string   `json:"service"`
-	Container        string   `json:"container,omitempty"`
-	DockerAddress    string   `json:"docker_address,omitempty"`
-	Ports            []uint32 `json:"ports"`
-	LocalLegacyPorts []uint32 `json:"local_legacy_ports,omitempty"`
-	Draining         bool     `json:"draining,omitempty"`
+	Address       string   `json:"address"`
+	Environment   string   `json:"environment"`
+	Service       string   `json:"service"`
+	Container     string   `json:"container,omitempty"`
+	DockerAddress string   `json:"docker_address,omitempty"`
+	Ports         []uint32 `json:"ports"`
+	Draining      bool     `json:"draining,omitempty"`
+	// LocalLegacyDials are read from Caddy before reconciling a handoff.
+	LocalLegacyDials []string `json:"-"`
 }
 
 // Stamp holds the kernel route's owner and the attached Docker bridge.

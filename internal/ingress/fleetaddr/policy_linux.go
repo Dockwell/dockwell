@@ -198,9 +198,13 @@ func (k *Kernel) legacyFenceElements(ctx context.Context, t Target, stamp Stamp,
 			return nil, errors.New("the Docker engine returned an incomplete replica endpoint")
 		}
 		if name == docker.IngressNetwork {
-			for _, port := range t.LocalLegacyPorts {
-				if slices.Contains(t.Ports, port) && port > 0 && port <= 65535 {
-					paths = append(paths, legacyPath{Dial: netip.AddrPortFrom(a, uint16(port))})
+			for _, port := range t.Ports {
+				if port == 0 || port > 65535 {
+					continue
+				}
+				dial := netip.AddrPortFrom(a, uint16(port))
+				if slices.Contains(t.LocalLegacyDials, dial.String()) {
+					paths = append(paths, legacyPath{Dial: dial})
 				}
 			}
 		}
@@ -252,14 +256,14 @@ func tcpPair(socket *netlink.Socket) socketPair {
 	return socketPair{local: netip.AddrPortFrom(local.Unmap(), socket.ID.SourcePort), peer: netip.AddrPortFrom(peer.Unmap(), socket.ID.DestinationPort)}
 }
 
-func (k *Kernel) rememberedLocalPorts(t Target) []uint32 {
-	ports := slices.Clone(t.LocalLegacyPorts)
+func (k *Kernel) rememberedLocalDials(t Target) []string {
+	dials := slices.Clone(t.LocalLegacyDials)
 	for _, p := range k.history[t.Address] {
-		if !p.Peer.IsValid() && !slices.Contains(ports, uint32(p.Dial.Port())) {
-			ports = append(ports, uint32(p.Dial.Port()))
+		if !p.Peer.IsValid() && !slices.Contains(dials, p.Dial.String()) {
+			dials = append(dials, p.Dial.String())
 		}
 	}
-	return ports
+	return dials
 }
 
 func (k *Kernel) reconcileLegacy(ctx context.Context, targets []Target) (map[string][]legacyPath, error) {
@@ -270,12 +274,12 @@ func (k *Kernel) reconcileLegacy(ctx context.Context, targets []Target) (map[str
 	out := make(map[string][]legacyPath)
 	for i := range targets {
 		t := targets[i]
-		if !t.Draining && len(t.LocalLegacyPorts) == 0 && !slices.ContainsFunc(incoming, func(p *agentv1.MeshIngress) bool {
+		if !t.Draining && len(t.LocalLegacyDials) == 0 && !slices.ContainsFunc(incoming, func(p *agentv1.MeshIngress) bool {
 			return slices.Contains(t.Ports, p.GetPort())
 		}) {
 			continue
 		}
-		t.LocalLegacyPorts = k.rememberedLocalPorts(t)
+		t.LocalLegacyDials = k.rememberedLocalDials(t)
 		paths, err := k.legacyFenceElements(ctx, t, k.stamps[t.Address], incoming)
 		if errors.Is(err, errNamespaceChanged) {
 			continue // syncStamp will move the address to the new namespace
@@ -309,7 +313,7 @@ func (k *Kernel) drainAliases(ctx context.Context, target Target, stamp Stamp) (
 	if err != nil {
 		return nil, err
 	}
-	target.LocalLegacyPorts = k.rememberedLocalPorts(target)
+	target.LocalLegacyDials = k.rememberedLocalDials(target)
 	return k.legacyFenceElements(ctx, target, stamp, paths)
 }
 

@@ -251,16 +251,31 @@ func (m *Manager) syncFleetTargets(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	local := make(map[string][]uint32)
+	targets := slices.Clone(f.Targets)
+	legacy := make(map[string]string)
 	for i := range f.Routes {
 		route := &f.Routes[i]
 		if ap, err := netip.ParseAddrPort(route.LocalAddress); err == nil && !route.AddressOnlyRetired {
-			local[ap.Addr().String()] = append(local[ap.Addr().String()], route.Port)
+			legacy[route.ID()] = ap.Addr().String()
 		}
 	}
-	targets := slices.Clone(f.Targets)
-	for i := range targets {
-		targets[i].LocalLegacyPorts = local[targets[i].Address]
+	if len(legacy) > 0 && len(targets) > 0 {
+		live, err := m.Proxy.Routes(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range live {
+			r := &live[i]
+			address := legacy[r.ID]
+			if address == "" || r.Edited || r.Balance == nil {
+				continue
+			}
+			for n := range targets {
+				if targets[n].Address == address {
+					targets[n].LocalLegacyDials = slices.Concat(targets[n].LocalLegacyDials, r.Upstreams, r.FleetCandidates)
+				}
+			}
+		}
 	}
 	return m.FleetKernel.Sync(ctx, targets)
 }

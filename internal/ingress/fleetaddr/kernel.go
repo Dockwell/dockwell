@@ -367,13 +367,24 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		}
 	}
 	k.issues = make(map[string]string)
+	changedStamp := false
 	for i := range targets {
 		t := targets[i]
 		if len(t.Ports) == 0 {
 			continue
 		}
+		was := k.stamps[t.Address]
 		if err := k.syncStamp(ctx, t); err != nil {
 			k.issues[t.Address] = err.Error()
+		}
+		changedStamp = changedStamp || k.stamps[t.Address] != was
+	}
+	// Observe the old admissions in the same reconcile that first makes the
+	// direct address available. The next Caddy load can retire them at once.
+	if changedStamp {
+		k.legacy, err = k.reconcileLegacy(ctx, targets)
+		if err != nil {
+			return err
 		}
 	}
 	for address, ports := range k.ports {
