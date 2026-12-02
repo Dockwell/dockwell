@@ -2267,7 +2267,8 @@ func (c *calls) fleetStatus(ctx context.Context) *agentv1.CallResult {
 		if err != nil {
 			return callFailed(err)
 		}
-		for _, s := range list {
+		for i := range list {
+			s := &list[i]
 			out.Targets = append(out.Targets, &agentv1.FleetTargetStatus{
 				FleetAddress: s.Target.Address, Environment: s.Target.Environment, Service: s.Target.Service,
 				Stamped: s.Stamped, Problem: s.Problem, OpenSockets: uint32(min(max(s.Open, 0), math.MaxInt32)), Draining: s.Target.Draining,
@@ -2276,7 +2277,7 @@ func (c *calls) fleetStatus(ctx context.Context) *agentv1.CallResult {
 	}
 	for _, s := range list {
 		out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
-			Environment: s.Environment, Name: s.Name, Address: s.Address, ServerId: s.Server, Healthy: s.Healthy, FleetAddress: s.FleetAddress, FleetAddressReady: s.FleetAddressReady,
+			Environment: s.Environment, Name: s.Name, Address: s.Address, ServerId: s.Server, Healthy: s.Healthy, FleetAddress: s.FleetAddress, FleetAddressReady: s.FleetAddressReady, FleetAddressSelected: s.FleetAddressSelected,
 			InFlight: uint32(min(max(s.InFlight, 0), math.MaxInt32)), Sampled: s.Sampled, Draining: s.Draining, SameRegion: s.SameRegion,
 		})
 	}

@@ -5,6 +5,8 @@ package fleetingress
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -14,18 +16,26 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 // fakeAgent is one server's agent: what it was given, and what its ingress says
 // is in flight to each address.
 type fakeAgent struct {
-	mu       sync.Mutex
-	given    []*agentv1.PutFleetCall
-	inFlight map[string]uint32
-	asked    int
+	mu          sync.Mutex
+	given       []*agentv1.PutFleetCall
+	inFlight    map[string]uint32
+	asked       int
+	direct      bool
+	selected    bool
+	targetReads []uint32
+	targetPolls int
 }
 
 func (f *fakeAgent) BalancesFleet() bool { return true }
+
+func (f *fakeAgent) FleetAddress() bool { return f.direct }
 
 func (f *fakeAgent) PutFleet(_ context.Context, call *agentv1.PutFleetCall) (uint64, error) {
 	f.mu.Lock()
@@ -45,9 +55,34 @@ func (f *fakeAgent) FleetStatus(context.Context) (*agentv1.FleetStatusResult, er
 		last := f.given[len(f.given)-1]
 		out.Generation = last.GetGeneration()
 		for _, r := range last.GetRoutes() {
+			if f.direct && r.GetLocalAddress() != "" {
+				out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
+					Environment: r.GetEnvironment(), Name: r.GetName(), FleetAddress: r.GetLocalAddress(), FleetAddressReady: true,
+					FleetAddressSelected: f.selected,
+				})
+			}
 			for _, u := range r.GetUpstreams() {
 				draining[u.GetAddress()] = u.GetDraining()
+				if f.direct && u.GetFleetAddress() != "" {
+					out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
+						Environment: r.GetEnvironment(), Name: r.GetName(), ServerId: u.GetServerId(), FleetAddress: u.GetFleetAddress(),
+						FleetAddressReady: true, FleetAddressSelected: f.selected,
+					})
+				}
 			}
+		}
+		for _, target := range last.GetTargets() {
+			var open uint32
+			if target.GetDraining() {
+				f.targetPolls++
+				if len(f.targetReads) > 0 {
+					open, f.targetReads = f.targetReads[0], f.targetReads[1:]
+				}
+			}
+			out.Targets = append(out.Targets, &agentv1.FleetTargetStatus{
+				FleetAddress: target.GetFleetAddress(), Environment: target.GetEnvironment(), Service: target.GetService(),
+				Stamped: true, Draining: target.GetDraining(), OpenSockets: open,
+			})
 		}
 	}
 	for a, n := range f.inFlight {
@@ -826,5 +861,75 @@ func TestAServerSettlesOnlyOnceItsHealthArrived(t *testing.T) {
 	}
 	if !k.holding {
 		t.Error("the hold ended with web-2's health not in")
+	}
+}
+
+func TestFleetProtectionKeepsTheControlFirstUpgradeServing(t *testing.T) {
+	k, agents, mesh := newKeeper(t)
+	k.DB, _ = storetest.Open(t, store.SQLite)
+	in := mesh.in
+	for i, server := range []string{"srv_1", "srv_2", "srv_3"} {
+		m := in.Mesh[server]
+		m.Block = netip.MustParsePrefix(fmt.Sprintf("10.112.%d.0/20", 16*i))
+		in.Mesh[server] = m
+	}
+	r := in.Routes[0]
+	r.Ingress = []string{"srv_1"}
+	r.Replicas = []string{"srv_2"}
+	k.Routes = func(context.Context) ([]Route, error) { return []Route{r}, nil }
+	ingress, replica := agents.agents["srv_1"], agents.agents["srv_2"]
+	read := func() *agentv1.FleetUpstream {
+		t.Helper()
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		u := ingress.last().GetRoutes()[0].GetUpstreams()
+		if len(u) != 1 {
+			t.Fatalf("the remote-only route got %v", u)
+		}
+		return u[0]
+	}
+	ingress.direct = true
+	if u := read(); u.GetAddress() == "" || u.GetFleetAddress() != "" {
+		t.Fatal("an upgraded control plane dropped the old remote replica")
+	}
+	replica.direct = true
+	if u := read(); u.GetAddress() == "" || u.GetFleetAddress() == "" {
+		t.Fatal("a new replica path displaced the existing path before its probe")
+	}
+	if u := read(); u.GetAddress() == "" {
+		t.Fatal("probe success without an active serving file retired the old path")
+	}
+	ingress.selected = true
+	if u := read(); u.GetAddress() != "" || u.GetFleetAddress() == "" {
+		t.Fatal("the verified direct address did not become permanent")
+	}
+}
+
+func TestFleetDrainRequiresTwoFreshEmptyTargetSamples(t *testing.T) {
+	k, agents, mesh := newKeeper(t)
+	in := mesh.in
+	for i, server := range []string{"srv_1", "srv_2", "srv_3"} {
+		m := in.Mesh[server]
+		m.Block = netip.MustParsePrefix(fmt.Sprintf("10.112.%d.0/20", 16*i))
+		in.Mesh[server] = m
+		agents.agents[server].direct = true
+	}
+	for i := range in.Routes {
+		in.Routes[i].Slot = 1
+		in.Routes[i].Protected = true
+	}
+	k.Routes = func(context.Context) ([]Route, error) { return slices.Clone(in.Routes), nil }
+	if err := k.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	target := agents.agents["srv_2"]
+	target.targetReads = []uint32{0, 1, 0, 0}
+	agents.connected = []string{"srv_1", "srv_2"}
+	k.DrainBound = 4 * time.Second
+	release := k.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_2", false)
+	defer release()
+	if target.targetPolls != 4 {
+		t.Fatalf("the keeper returned after %d namespace reads, want 4", target.targetPolls)
 	}
 }

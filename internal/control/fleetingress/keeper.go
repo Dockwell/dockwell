@@ -1061,6 +1061,12 @@ func (k *Keeper) protectionReady(ctx context.Context, routes []Route, env, svc s
 				}
 				status[server] = st
 			}
+			serving := slices.ContainsFunc(st.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
+				return u.GetEnvironment() == env && u.GetName() == r.Name && u.GetFleetAddressSelected()
+			})
+			if !serving {
+				return false
+			}
 			for _, replica := range r.Replicas {
 				replicaID := replica
 				if replicaID == server {

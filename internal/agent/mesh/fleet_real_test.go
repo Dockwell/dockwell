@@ -3,6 +3,7 @@
 package mesh
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,10 +19,12 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/mesh/meshtest"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -518,8 +521,14 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			app := exec.CommandContext(t.Context(), "nsenter", "--net="+ns, "--", exe, "-test.run=^TestFleetSpikeHTTPHelper$")
 			app.Env = append(os.Environ(), "DOCKWELL_FLEET_SPIKE_ADDR="+vip, "DOCKWELL_FLEET_SPIKE_NAME=replica-1", "DOCKWELL_FLEET_SPIKE_NOTIFY="+notify)
 			ownFleetSpikeProcess(t, app)
+			alternate := source.Target.Address + ":8082"
+			appPID := d("--host=unix://"+a.socket, "inspect", "-f", "{{.State.Pid}}", "same-a")
+			appNS := "/proc/" + a.pid + "/root/proc/" + appPID + "/ns/net"
+			backup := exec.CommandContext(t.Context(), "nsenter", "--net="+appNS, "--", exe, "-test.run=^TestFleetSpikeHTTPHelper$")
+			backup.Env = append(os.Environ(), "DOCKWELL_FLEET_SPIKE_ADDR="+source.Target.Address, "DOCKWELL_FLEET_SPIKE_NAME=replica-1")
+			ownFleetSpikeProcess(t, backup)
 			path := filepath.Join(dir, "caddy.json")
-			config := strings.ReplaceAll(string(fleetSpikeCaddyJSON(dir, addr)), `"idle_timeout":"3s"`, `"enabled":false`)
+			config := strings.ReplaceAll(string(fleetSpikeCaddyJSON(dir, addr, alternate)), `"idle_timeout":"3s"`, `"enabled":false`)
 			if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -533,6 +542,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
+			time.Sleep(700 * time.Millisecond)
 			fleetAgentDisruptions(t, "http://203.0.113.10:18080", notify, func() {
 				for _, p := range []struct {
 					node dockerNode
@@ -548,6 +558,106 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 					time.Sleep(300 * time.Millisecond)
 				}
 			})
+
+			// The keeper receives live readings from the destination namespace.
+			// The stopped ingress retains both files throughout the drain.
+			if err := os.Remove(notify); err != nil {
+				t.Fatal(err)
+			}
+			sourcePID = fleetFixtureAgent(t, exe, a.pid, &source)
+			aIP, _ := netip.ParsePrefix(a.d.GetAddress())
+			bIP, _ := netip.ParsePrefix(b.d.GetAddress())
+			samples := make(chan fleetaddr.Status, 32)
+			targetAgent := &directDrainAgent{
+				send: func(call *agentv1.PutFleetCall) error {
+					for _, f := range call.GetTargets() {
+						if !f.GetDraining() {
+							continue
+						}
+						caseAt := dest
+						caseAt.Wait = false
+						caseAt.Target.Draining = true
+						caseAt.Target.Ports = f.GetPorts()
+						if _, err := sampleFleetKernel(t, exe, b.pid, caseAt); err != nil {
+							return err
+						}
+					}
+					return nil
+				},
+				sample: func(f fleetaddr.Target) (fleetaddr.Status, error) {
+					caseAt := dest
+					caseAt.Wait = false
+					caseAt.Target = f
+					status, err := sampleFleetKernel(t, exe, b.pid, caseAt)
+					if err == nil {
+						samples <- status
+					}
+					return status, err
+				},
+			}
+			agents := &dockerDrainAgents{from: &directDrainAgent{}, to: targetAgent}
+			keeper := &fleetingress.Keeper{
+				Agents: agents,
+				Mesh: dockerDrainMesh{nodes: map[string]fleetingress.Member{
+					"from": {Address: aIP.Addr(), Block: localBlock, Running: true},
+					"to":   {Address: bIP.Addr(), Block: block, Running: true},
+				}},
+				Routes: func(context.Context) ([]fleetingress.Route, error) {
+					return []fleetingress.Route{{
+						Environment: env[0], Name: "route", Service: "replica-1", Port: 8082,
+						Ingress: []string{"from"}, Replicas: []string{"from", "to"}, Slot: 1, Protected: true,
+					}}, nil
+				},
+				Health: dockerDrainHealth{
+					"from": {Address: sameA, Container: d("--host=unix://"+a.socket, "inspect", "-f", "{{.Id}}", "same-a")},
+					"to":   {Address: replica1, Container: target.Container},
+				},
+				DrainBound: 12 * time.Second,
+			}
+			if err := keeper.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			drained := make(chan func(), 1)
+			fleetAgentDisruptions(t, "http://203.0.113.10:18080", notify, func() {
+				if err := os.WriteFile(filepath.Join(dir, "serving", "route", alternate), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(700 * time.Millisecond)
+				process := strconv.Itoa(sourcePID)
+				d("exec", a.id, "kill", "-STOP", process)
+				t.Cleanup(func() { d("exec", a.id, "kill", "-CONT", process) })
+				agents.offline = true
+				go func() {
+					drained <- keeper.Drain(t.Context(), resource.Ref{Kind: "service", Scope: env[0], Name: "replica-1"}, "to", false)
+				}()
+				select {
+				case first := <-samples:
+					if !first.Target.Draining || first.Open < 2 {
+						t.Fatalf("the fenced namespace reported %d streams; wanted the upload and WebSocket", first.Open)
+					}
+				case <-time.After(8 * time.Second):
+					t.Fatal("the keeper did not fence the replica while the ingress agent was stopped")
+				}
+			})
+			select {
+			case release := <-drained:
+				defer release()
+			case <-time.After(12 * time.Second):
+				t.Fatal("the keeper did not release the fenced replica after its streams finished")
+			}
+			var lastTwo []int
+			for len(samples) > 0 {
+				lastTwo = append(lastTwo, (<-samples).Open)
+			}
+			if len(lastTwo) < 2 || lastTwo[len(lastTwo)-1] != 0 || lastTwo[len(lastTwo)-2] != 0 {
+				t.Fatalf("the keeper stopped the drain without two empty live results: %v", lastTwo)
+			}
+			// A later test still needs the original port, so remove this test fence.
+			dest.Target.Draining = false
+			dest.Wait = false
+			if _, err := sampleFleetKernel(t, exe, b.pid, dest); err != nil {
+				t.Fatal(err)
+			}
 		})
 
 		want()

@@ -8596,11 +8596,12 @@ type FleetUpstreamStatus struct {
 	// It's being drained.
 	Draining bool `protobuf:"varint,8,opt,name=draining,proto3" json:"draining,omitempty"`
 	// It's in this server's region, or the region is unknown.
-	SameRegion        bool   `protobuf:"varint,9,opt,name=same_region,json=sameRegion,proto3" json:"same_region,omitempty"`
-	FleetAddress      string `protobuf:"bytes,10,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
-	FleetAddressReady bool   `protobuf:"varint,11,opt,name=fleet_address_ready,json=fleetAddressReady,proto3" json:"fleet_address_ready,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	SameRegion           bool   `protobuf:"varint,9,opt,name=same_region,json=sameRegion,proto3" json:"same_region,omitempty"`
+	FleetAddress         string `protobuf:"bytes,10,opt,name=fleet_address,json=fleetAddress,proto3" json:"fleet_address,omitempty"`
+	FleetAddressReady    bool   `protobuf:"varint,11,opt,name=fleet_address_ready,json=fleetAddressReady,proto3" json:"fleet_address_ready,omitempty"`
+	FleetAddressSelected bool   `protobuf:"varint,12,opt,name=fleet_address_selected,json=fleetAddressSelected,proto3" json:"fleet_address_selected,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *FleetUpstreamStatus) Reset() {
@@ -8706,6 +8707,13 @@ func (x *FleetUpstreamStatus) GetFleetAddress() string {
 func (x *FleetUpstreamStatus) GetFleetAddressReady() bool {
 	if x != nil {
 		return x.FleetAddressReady
+	}
+	return false
+}
+
+func (x *FleetUpstreamStatus) GetFleetAddressSelected() bool {
+	if x != nil {
+		return x.FleetAddressSelected
 	}
 	return false
 }
@@ -27502,7 +27510,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fopen_sockets\x18\x04 \x01(\rR\vopenSockets\x12\x1a\n" +
 	"\bdraining\x18\x05 \x01(\bR\bdraining\x12 \n" +
 	"\venvironment\x18\x06 \x01(\tR\venvironment\x12\x18\n" +
-	"\aservice\x18\a \x01(\tR\aservice\"\xe5\x02\n" +
+	"\aservice\x18\a \x01(\tR\aservice\"\x9b\x03\n" +
 	"\x13FleetUpstreamStatus\x12 \n" +
 	"\venvironment\x18\x01 \x01(\tR\venvironment\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -27516,7 +27524,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"sameRegion\x12#\n" +
 	"\rfleet_address\x18\n" +
 	" \x01(\tR\ffleetAddress\x12.\n" +
-	"\x13fleet_address_ready\x18\v \x01(\bR\x11fleetAddressReady\"/\n" +
+	"\x13fleet_address_ready\x18\v \x01(\bR\x11fleetAddressReady\x124\n" +
+	"\x16fleet_address_selected\x18\f \x01(\bR\x14fleetAddressSelected\"/\n" +
 	"\x15PutCertificatesResult\x12\x16\n" +
 	"\x06loaded\x18\x01 \x01(\x05R\x06loaded\"\xa1\x01\n" +
 	"\x17CheckDatabaseSignInCall\x12 \n" +

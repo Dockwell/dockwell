@@ -23,6 +23,7 @@ import (
 const (
 	fleetHealthServer = "dockwell_fleet_health"
 	fleetHealthPort   = 1054
+	fleetHealthPorts  = 8
 	fleetServingDir   = "serving"
 )
 
@@ -53,9 +54,39 @@ func directFleetTransport() *transport {
 func (c *Caddy) fleetHealthAddress() string {
 	port := c.FleetHealthPort
 	if port == 0 {
-		port = fleetHealthPort
+		port = int(c.fleetPort.Load())
+		if port == 0 {
+			port = fleetHealthPort
+		}
 	}
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+// chooseFleetPort checks the first unused loopback port for a new listener.
+// Caddy remains the authority on whether the load can bind it.
+func (c *Caddy) chooseFleetPort() error {
+	if c.FleetHealthPort != 0 || c.fleetPort.Load() != 0 {
+		return nil
+	}
+	for port := fleetHealthPort; port < fleetHealthPort+fleetHealthPorts; port++ {
+		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IP{127, 0, 0, 1}, Port: port})
+		if err == nil {
+			_ = ln.Close()
+			c.fleetPort.CompareAndSwap(0, int32(port)) //nolint:gosec // bounded fleet port range
+			return nil
+		}
+	}
+	return errors.New("the Caddy fleet health ports are in use, so the new fleet config cannot start. Free a loopback port from 1054 through 1061")
+}
+
+func (c *Caddy) adoptFleetPort(dial string) {
+	if c.FleetHealthPort != 0 || c.fleetPort.Load() != 0 {
+		return
+	}
+	p, err := netip.ParseAddrPort(dial)
+	if err == nil && p.Addr().IsLoopback() && p.Port() >= fleetHealthPort && p.Port() < fleetHealthPort+fleetHealthPorts {
+		c.fleetPort.CompareAndSwap(0, int32(p.Port()))
+	}
 }
 
 // stageFleet publishes the group's serving files before Caddy can use it.
@@ -66,6 +97,10 @@ func (c *Caddy) stageFleet(r ingress.Route) (ingress.Route, error) {
 		return r, nil
 	}
 	r.Paused = false
+	c.adoptFleetPort(r.Balance.HealthDial)
+	if err := c.chooseFleetPort(); err != nil {
+		return r, err
+	}
 	candidates := slices.Clone(r.FleetCandidates)
 	slices.Sort(candidates)
 	candidates = slices.Compact(candidates)
@@ -137,6 +172,7 @@ func (c *Caddy) publishFleetFiles(group string, candidates, serving []string) er
 
 func (c *Caddy) readFleetFiles(r ingress.Route) ingress.Route {
 	group := strings.TrimPrefix(r.Balance.HealthURI, "/")
+	c.adoptFleetPort(r.Balance.HealthDial)
 	if !validFleetGroup(group) || c.fleetHealthAddress() != r.Balance.HealthDial {
 		r.Edited = true
 		return r
@@ -201,6 +237,9 @@ func (c *Caddy) sweepFleetFiles(servers map[string]json.RawMessage) {
 	routes, _, err := routesIn(servers)
 	if err != nil {
 		return
+	}
+	if servers[fleetHealthServer] == nil {
+		c.fleetPort.Store(0)
 	}
 	used := map[string]bool{}
 	for _, raw := range routes {

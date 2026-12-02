@@ -117,6 +117,17 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 				k.issues = make(map[string]string)
 			}
 			k.issues[t.Address] = err.Error()
+			old := k.stamps[t.Address]
+			if old.Container != "" {
+				c, inspectErr := k.Client.InspectContainer(ctx, old.Container)
+				if docker.IsNotFound(inspectErr) || inspectErr == nil && !c.State.Running {
+					if err := Remove(ctx, k.Client, t.Address, old); err != nil {
+						return err
+					}
+					delete(k.stamps, t.Address)
+					changed = true
+				}
+			}
 			continue
 		}
 		if k.stamps == nil {

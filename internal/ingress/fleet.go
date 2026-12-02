@@ -69,14 +69,15 @@ type FleetUpstream struct {
 type FleetStatus struct {
 	Environment, Name, Address string
 	// Server is the replica's server, empty for one on this server.
-	Server            string
-	FleetAddress      string
-	FleetAddressReady bool
-	Healthy           bool
-	InFlight          int
-	Sampled           uint64
-	Draining          bool
-	SameRegion        bool
+	Server               string
+	FleetAddress         string
+	FleetAddressReady    bool
+	FleetAddressSelected bool
+	Healthy              bool
+	InFlight             int
+	Sampled              uint64
+	Draining             bool
+	SameRegion           bool
 }
 
 // The fleet's timings (ADR 0120).
@@ -158,7 +159,8 @@ type fleetSample struct {
 // checkFleet refuses what no fleet route may dial: an address that isn't an IPv4
 // private one with a port, as only the private network's are.
 func checkFleet(f Fleet, accept func(netip.AddrPort) bool) error {
-	for _, r := range f.Routes {
+	for i := range f.Routes {
+		r := &f.Routes[i]
 		if r.Environment == "" || r.Name == "" {
 			return errors.New("a fleet route came without its environment or name")
 		}
@@ -237,7 +239,8 @@ func (m *Manager) probeNew(ctx context.Context, f Fleet) {
 			fresh = append(fresh, a)
 		}
 	}
-	for _, r := range f.Routes {
+	for i := range f.Routes {
+		r := &f.Routes[i]
 		if !r.LocalDraining {
 			add(r.LocalAddress)
 		}
@@ -295,9 +298,10 @@ func (m *Manager) loadFleet() Fleet {
 // fleetRoute is the fleet's entry for a route, by its ID in the proxy.
 func (m *Manager) fleetRoute(id string) (FleetRoute, string, bool) {
 	f := m.loadFleet()
-	for _, r := range f.Routes {
+	for i := range f.Routes {
+		r := &f.Routes[i]
 		if r.ID() == id {
-			return r, f.Region, true
+			return *r, f.Region, true
 		}
 	}
 	return FleetRoute{}, f.Region, false
@@ -612,11 +616,25 @@ func (m *Manager) RunFleet(ctx context.Context) {
 	defer fails.Stop()
 	probe := true
 	var closed *bool
+	var stopEvents context.CancelFunc
+	defer func() {
+		if stopEvents != nil {
+			stopEvents()
+		}
+	}()
 	kick := m.fleetKick()
 	for {
 		// A server with no fleet route, which is every server outside a fleet,
 		// keeps no timer for them: it waits for PutFleet to give it one (#996).
 		f := m.loadFleet()
+		if len(f.Targets) > 0 && stopEvents == nil && m.Client != nil && m.FleetKernel != nil {
+			var events context.Context
+			events, stopEvents = context.WithCancel(ctx)
+			go m.watchFleetContainers(events)
+		} else if len(f.Targets) == 0 && stopEvents != nil {
+			stopEvents()
+			stopEvents = nil
+		}
 		if len(f.Routes)+len(f.Targets) == 0 {
 			if m.FleetKernel != nil {
 				_ = m.FleetKernel.Sync(ctx, nil)
@@ -669,7 +687,25 @@ func (m *Manager) RunFleet(ctx context.Context) {
 		case <-fails.C:
 			probe = false
 		case <-kick:
-			probe = false
+			probe = len(f.Targets) > 0
+		}
+	}
+}
+
+func (m *Manager) watchFleetContainers(ctx context.Context) {
+	for ctx.Err() == nil {
+		_ = m.Client.InventoryEvents(ctx, m.KickFleet, func(e docker.Event) {
+			if e.Type == "container" {
+				switch e.Action {
+				case "start", "die", "stop", "destroy":
+					m.KickFleet()
+				}
+			}
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(FleetProbeEvery):
 		}
 	}
 }
@@ -882,7 +918,8 @@ func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string) 
 			*to = append(*to, a)
 		}
 	}
-	for _, r := range f.Routes {
+	for i := range f.Routes {
+		r := &f.Routes[i]
 		if !r.LocalDraining && r.LocalAddress != "" {
 			add(&live, r.LocalAddress)
 		}
@@ -990,7 +1027,11 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 		id := fr.ID()
 		i := slices.IndexFunc(routes, func(r Route) bool { return r.ID == id })
 		var own []string
+		var selected []string
 		if i >= 0 {
+			if routes[i].Balance != nil && routes[i].Balance.HealthURI != "" && !routes[i].Edited {
+				selected = append(slices.Clone(routes[i].Upstreams), routes[i].Remote...)
+			}
 			for _, up := range routes[i].Upstreams {
 				if !slices.ContainsFunc(fr.Upstreams, func(u FleetUpstream) bool { return u.Address == up || u.FleetAddress == up }) {
 					own = append(own, up)
@@ -1002,14 +1043,14 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 			healthy, known := m.fleet.probed[up]
 			out = append(out, FleetStatus{
 				Environment: fr.Environment, Name: fr.Name, Address: up, Healthy: (healthy || !known) && !slices.Contains(drained, up),
-				FleetAddress: fr.LocalAddress, FleetAddressReady: m.fleet.probed[fr.LocalAddress],
+				FleetAddress: fr.LocalAddress, FleetAddressReady: m.fleet.probed[fr.LocalAddress], FleetAddressSelected: slices.Contains(selected, fr.LocalAddress),
 				InFlight: m.fleet.inFlight[up], Sampled: sampled(up), Draining: slices.Contains(drained, up), SameRegion: true,
 			})
 		}
 		for _, u := range fr.Upstreams {
 			healthy := m.fleet.probed[u.Address] || m.fleet.probed[u.FleetAddress]
 			out = append(out, FleetStatus{
-				Environment: fr.Environment, Name: fr.Name, Address: u.Address, Server: u.Server, FleetAddress: u.FleetAddress, FleetAddressReady: m.fleet.probed[u.FleetAddress],
+				Environment: fr.Environment, Name: fr.Name, Address: u.Address, Server: u.Server, FleetAddress: u.FleetAddress, FleetAddressReady: m.fleet.probed[u.FleetAddress], FleetAddressSelected: slices.Contains(selected, u.FleetAddress),
 				Healthy: !u.Draining && healthy, InFlight: m.fleet.inFlight[u.Address] + m.fleet.inFlight[u.FleetAddress], Sampled: sampled(u.Address) + sampled(u.FleetAddress),
 				Draining: u.Draining, SameRegion: f.Region == "" || u.Region == "" || u.Region == f.Region,
 			})

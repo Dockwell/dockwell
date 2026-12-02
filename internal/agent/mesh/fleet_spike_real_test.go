@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,9 +24,13 @@ import (
 	"testing"
 	"time"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/testport"
 )
 
@@ -96,7 +101,7 @@ func fleetSpikeCaddyJSON(dir string, addrs ...string) []byte {
 			"handler": "reverse_proxy", "upstreams": upstreams,
 			"transport":      map[string]any{"protocol": "http", "dial_timeout": "1s", "keep_alive": map[string]string{"idle_timeout": "3s"}},
 			"load_balancing": map[string]any{"selection_policy": map[string]string{"policy": "least_conn"}, "retries": 3, "try_duration": "3s"},
-			"health_checks": map[string]any{"active": map[string]any{
+			"health_checks": map[string]any{"passive": map[string]any{"fail_duration": "3s", "max_fails": 3}, "active": map[string]any{
 				"upstream": "127.0.0.1:1054", "uri": "/route", "interval": "500ms", "timeout": "400ms",
 				"headers": map[string][]string{"Dockwell-Upstream": {"{http.reverse_proxy.active.target_upstream}"}},
 			}},
@@ -342,6 +347,7 @@ type fleetKernelCase struct {
 	Dir, Docker string
 	Target      fleetaddr.Target
 	Wait        bool
+	Print       bool
 	Marker      string
 }
 
@@ -370,6 +376,11 @@ func TestFleetKernelNamespaceHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if fixture.Print {
+		if err := json.NewEncoder(os.Stdout).Encode(st[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if fixture.Wait {
 		fmt.Println(os.Getpid())
 		_, _ = io.Copy(io.Discard, os.Stdin)
@@ -385,7 +396,7 @@ func fleetFixtureAgent(t *testing.T, exe, nodePID string, cfg *fleetKernelCase) 
 	}
 	cmd := exec.Command("nsenter", "-t", nodePID, "-n", "-p", "--", "unshare", "--mount", "--mount-proc",
 		exe, "-test.run=^TestFleetKernelNamespaceHelper$")
-	cmd.Env = append(os.Environ(), "DOCKWELL_FLEET_KERNEL_FIXTURE="+string(b))
+	cmd.Env = append(os.Environ(), "DOCKWELL_FLEET_KERNEL_FIXTURE="+string(b), "GORACE=atexit_sleep_ms=0")
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -416,13 +427,17 @@ func fleetAgentDisruptions(t *testing.T, url, notify string, disrupt func()) {
 	t.Helper()
 	client := &http.Client{Timeout: 10 * time.Second}
 	t.Cleanup(client.CloseIdleConnections)
-	ws, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/ws", http.NoBody)
+	wsCtx, cancelWS := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancelWS()
+	wsClient := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Second}}
+	t.Cleanup(wsClient.CloseIdleConnections)
+	ws, err := http.NewRequestWithContext(wsCtx, http.MethodGet, url+"/ws", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ws.Header.Set("Connection", "Upgrade")
 	ws.Header.Set("Upgrade", "websocket")
-	response, err := client.Do(ws)
+	response, err := wsClient.Do(ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +471,7 @@ func fleetAgentDisruptions(t *testing.T, url, notify string, disrupt func()) {
 		}
 		defer res.Body.Close()
 		b, err := io.ReadAll(res.Body)
-		if res.StatusCode != 200 || string(b) != "replica-1" {
+		if res.StatusCode != http.StatusOK || string(b) != "replica-1" {
 			return fmt.Errorf("POST got %s, %q", res.Status, b)
 		}
 		return err
@@ -501,4 +516,108 @@ func fleetAgentDisruptions(t *testing.T, url, notify string, disrupt func()) {
 		t.Fatalf("%d of %d POSTs failed across the agent disruptions", failed.Load(), sent.Load())
 	}
 	t.Logf("%d POSTs, a slow upload and a WebSocket survived stopping and killing both agents", sent.Load())
+}
+
+type directDrainAgent struct {
+	last   *agentv1.PutFleetCall
+	sample func(fleetaddr.Target) (fleetaddr.Status, error)
+	send   func(*agentv1.PutFleetCall) error
+}
+
+func (*directDrainAgent) BalancesFleet() bool { return true }
+func (*directDrainAgent) FleetAddress() bool  { return true }
+
+func (a *directDrainAgent) PutFleet(_ context.Context, call *agentv1.PutFleetCall) (uint64, error) {
+	if a.send != nil {
+		if err := a.send(call); err != nil {
+			return 0, err
+		}
+	}
+	a.last = call
+	return call.GetGeneration(), nil
+}
+
+func (a *directDrainAgent) FleetStatus(context.Context) (*agentv1.FleetStatusResult, error) {
+	res := &agentv1.FleetStatusResult{Generation: a.last.GetGeneration()}
+	for _, f := range a.last.GetTargets() {
+		if a.sample == nil {
+			continue
+		}
+		t := fleetaddr.Target{
+			Address: f.GetFleetAddress(), Environment: f.GetEnvironment(), Service: f.GetService(), Ports: f.GetPorts(),
+			Draining: f.GetDraining(), DockerAddress: f.GetDockerAddress(), Container: f.GetContainerId(),
+		}
+		s, err := a.sample(t)
+		if err != nil {
+			return nil, err
+		}
+		res.Targets = append(res.Targets, &agentv1.FleetTargetStatus{
+			FleetAddress: t.Address, Environment: t.Environment, Service: t.Service,
+			Stamped: s.Stamped, Draining: t.Draining, OpenSockets: uint32(max(0, min(s.Open, math.MaxInt32))), Problem: s.Problem,
+		})
+	}
+	return res, nil
+}
+
+type dockerDrainAgents struct {
+	from, to *directDrainAgent
+	offline  bool
+}
+
+func (a *dockerDrainAgents) Connected() []string {
+	if a.offline {
+		return []string{"to"}
+	}
+	return []string{"from", "to"}
+}
+
+func (a *dockerDrainAgents) Balancer(server string) (fleetingress.Balancer, bool) {
+	switch server {
+	case "from":
+		return a.from, !a.offline
+	case "to":
+		return a.to, true
+	}
+	return nil, false
+}
+
+type dockerDrainMesh struct {
+	nodes map[string]fleetingress.Member
+}
+
+func (m dockerDrainMesh) Members() map[string]fleetingress.Member      { return m.nodes }
+func (dockerDrainMesh) SetIngress(func(string) []*agentv1.MeshIngress) {}
+func (dockerDrainMesh) Wake()                                          {}
+
+type dockerDrainHealth map[string]fleetingress.Address
+
+func (h dockerDrainHealth) Addresses(_ resource.Ref, server string) []fleetingress.Address {
+	if a, ok := h[server]; ok {
+		return []fleetingress.Address{a}
+	}
+	return nil
+}
+
+func (dockerDrainHealth) Replica(resource.Ref, string) dockwellv1.HealthState {
+	return dockwellv1.HealthState_HEALTH_STATE_HEALTHY
+}
+
+func sampleFleetKernel(t *testing.T, exe, pid string, f fleetKernelCase) (fleetaddr.Status, error) {
+	t.Helper()
+	f.Print = true
+	b, err := json.Marshal(f)
+	if err != nil {
+		return fleetaddr.Status{}, err
+	}
+	cmd := exec.CommandContext(t.Context(), "nsenter", "-t", pid, "-n", "-p", "--", "unshare", "--mount", "--mount-proc",
+		exe, "-test.run=^TestFleetKernelNamespaceHelper$")
+	cmd.Env = append(os.Environ(), "DOCKWELL_FLEET_KERNEL_FIXTURE="+string(b), "GORACE=atexit_sleep_ms=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fleetaddr.Status{}, fmt.Errorf("fleet kernel helper: %w\n%s", err, out)
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	var status fleetaddr.Status
+	err = json.Unmarshal([]byte(line), &status)
+	return status, err
 }

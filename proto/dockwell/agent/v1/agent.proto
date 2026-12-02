@@ -1580,6 +1580,7 @@ message FleetUpstreamStatus {
   bool same_region = 9;
   string fleet_address = 10;
   bool fleet_address_ready = 11;
+  bool fleet_address_selected = 12;
 }
 
 // PutCertificatesResult says what the agent serves now.
