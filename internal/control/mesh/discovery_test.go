@@ -50,7 +50,7 @@ func TestDiscoveryWithdrawsHeldReplicasAndFollowsMoves(t *testing.T) {
 		}
 		m := New(db, nil, hub, nil)
 		for _, server := range []string{"a", "b"} {
-			m.streams[server] = &stream{send: make(chan *agentv1.MeshDesired, 1)}
+			m.streams[server] = &stream{send: make(chan *agentv1.MeshDesired, 1), heardAny: true}
 		}
 		const oldIP, newIP = "10.112.0.9", "10.112.16.9"
 		instance := func(ip, container string) agenthealth.Report {

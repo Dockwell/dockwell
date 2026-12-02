@@ -90,7 +90,7 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 	} else {
 		relayKey := transitKey(key)
 		defer clear(relayKey[:])
-		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transit.GetForward(), &relayKey); err != nil {
+		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transit.GetForward(), desired.GetPathLease().GetTransitReceiveKeys(), &relayKey); err != nil {
 			return err
 		}
 	}
@@ -103,10 +103,13 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 	} else if slices.ContainsFunc(desired.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRouteMtu() != 0 }) {
 		mtu = fleet.PathMTUIPv4
 	}
-	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), nil, key)
+	if err := configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), nil, desired.GetPathLease().GetReceiveKeys(), key); err != nil {
+		return err
+	}
+	return configureVerification(desired.GetPathLease())
 }
 
-func configureMeshLink(name, alias string, mtu, port int, local string, rows []*agentv1.MeshPeer, forward []string, key *wgtypes.Key) error {
+func configureMeshLink(name, alias string, mtu, port int, local string, rows []*agentv1.MeshPeer, forward []string, receive [][]byte, key *wgtypes.Key) error {
 	link, err := ownedMeshLink(name, alias)
 	if errors.As(err, &netlink.LinkNotFoundError{}) {
 		l := &netlink.GenericLink{LinkAttrs: netlink.LinkAttrs{Name: name, MTU: mtu}, LinkType: "wireguard"}
@@ -217,6 +220,18 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 				route.AdvMSS = mtu - 40
 			}
 			routes = append(routes, route)
+		}
+	}
+	for _, raw := range receive {
+		pub, err := wgtypes.NewKey(raw)
+		if err != nil {
+			return err
+		}
+		if !peers[pub] {
+			peers[pub] = true
+			if installed[pub] == nil {
+				updates = append(updates, wgtypes.PeerConfig{PublicKey: pub})
+			}
 		}
 	}
 	for i := range device.Peers {

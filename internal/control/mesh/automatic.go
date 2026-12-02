@@ -31,15 +31,7 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	members := s.membersInFleet()
 	relay := members[next.GetRelayServer()]
 	endpoint := relayEndpoint(next, relay)
-	if replacement := s.measuredRelayReplacement(next, members, relay, endpoint); !s.paths.preparing && replacement != "" {
-		for _, p := range next.GetPaths() {
-			if p.GetKind() == addresses.PathRelay {
-				p.RelayEndpoint = replacement
-				p.Previous, p.LastGood, p.SwitchedUnix, p.SwitchReason, p.SwitchBackoff = nil, nil, 0, "", 0
-			}
-		}
-		endpoint = replacement
-	}
+
 	for i, path := range next.GetPaths() {
 		if staged := s.paths.stage[pairOf(path.GetFirstServer(), path.GetSecondServer())]; staged != nil {
 			next.Paths[i] = staged
@@ -47,6 +39,9 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	}
 	var relayed []*spec.FleetMeshPath
 	for i, a := range next.GetMembers() {
+		if len(s.paths.stage) != 0 {
+			break
+		}
 		for _, b := range next.GetMembers()[i+1:] {
 			pair := pairOf(a.GetServerId(), b.GetServerId())
 			if s.paths.approved[pair] != nil || !s.approvedIdentity(a) || !s.approvedIdentity(b) {
@@ -179,6 +174,8 @@ func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
 		switch p.GetSwitchReason() {
 		case addresses.PathFailed:
 			why = "The old path lost outer reachability and both inner WireGuard echoes repeatedly failed. "
+		case addresses.PathRelayMoved:
+			why = "Both clients verified the relay at its new address. "
 		case addresses.PathRecovered:
 			why = "The preferred path passed repeated probes and receiver checks. "
 		}

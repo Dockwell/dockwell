@@ -50,11 +50,11 @@ type pathInventory struct {
 	results      map[pathProbeKey]*agentv1.MeshPathProbeResult
 	approved     map[pathPair]*spec.FleetMeshPath
 	samples      map[pathProbeKey]pathSamples
+	stable       map[pathProbeKey]probeStability
 	receipts     map[string]map[receiptKey]pathReceipt
 	echoes       map[string]map[string]echoHistory
 	secret       [32]byte
 	stage        map[pathPair]*spec.FleetMeshPath
-	preparing    bool
 }
 
 func (s *snapshot) inventoryPaths(now time.Time) {
@@ -108,8 +108,20 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 			}
 		}
 	}
-	s.paths.results = map[pathProbeKey]*agentv1.MeshPathProbeResult{}
 	members := s.membersInFleet()
+	relay := members[s.config.GetRelayServer()]
+	for _, live := range s.config.GetPaths() {
+		for _, key := range s.pathKeys(live, relay) {
+			if key.endpoint == "" || key.to == "" {
+				continue
+			}
+			ep := &agentv1.MeshPathProbeEndpoint{Kind: key.kind, Address: key.endpoint}
+			if !slices.ContainsFunc(s.paths.endpoints[key.to], func(e *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(e, ep) }) {
+				s.paths.endpoints[key.to] = append(s.paths.endpoints[key.to], ep)
+			}
+		}
+	}
+	s.paths.results = map[pathProbeKey]*agentv1.MeshPathProbeResult{}
 	matches := func(id, kind string) bool {
 		member, report := members[id], s.reports[id]
 		return member == nil || bytes.Equal(member.GetPublicKey(), report.GetPublicKey()) &&
@@ -213,10 +225,19 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 		}
 		var endpoints []*agentv1.MeshPathProbeEndpoint
 		for _, ep := range s.paths.endpoints[other] {
-			if ep.GetKind() != addresses.PathTailscale || s.hasTailscale(id) {
+			offered := slices.ContainsFunc(s.paths.offered[other], func(p *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(p, ep) })
+			if (offered || s.installedProbe(id, other, ep)) && (ep.GetKind() != addresses.PathTailscale || s.hasTailscale(id)) {
 				endpoints = append(endpoints, ep)
 			}
 		}
+		for i, ep := range endpoints {
+			if s.installedProbe(id, other, ep) {
+				copy(endpoints[1:i+1], endpoints[:i])
+				endpoints[0] = ep
+				break
+			}
+		}
+		endpoints = endpoints[:min(len(endpoints), addresses.MaxProbeCandidates)]
 		if len(endpoints) == 0 && len(s.paths.endpoints[id]) == 0 {
 			continue
 		}
@@ -240,6 +261,22 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	}
 	sender.grants = grants
 	return config
+}
+
+func (s snapshot) installedProbe(from, to string, ep *agentv1.MeshPathProbeEndpoint) bool {
+	pair := pairOf(from, to)
+	if ep.GetKind() != addresses.PathRelay {
+		live := s.paths.approved[pair]
+		endpoint := addresses.PathEndpoint(live, to)
+		return endpoint == ep.GetAddress() && probeKind(live.GetKind(), endpoint) == ep.GetKind()
+	}
+	if to != s.config.GetRelayServer() {
+		return false
+	}
+	return slices.ContainsFunc(s.config.GetPaths(), func(p *spec.FleetMeshPath) bool {
+		return p.GetKind() == addresses.PathRelay && (p.GetFirstServer() == from || p.GetSecondServer() == from) &&
+			cmp.Or(p.GetRelayEndpoint(), legacyRelayEndpoint(s.membersInFleet()[to])) == ep.GetAddress()
+	})
 }
 
 func pathKey(secret [32]byte, expires int64, from, to string) []byte {
@@ -737,7 +774,8 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh) error {
 		}
 		if p.GetPrevious() != nil && (!proto.Equal(p.GetPrevious(), pathSelection(previous)) ||
 			p.GetSwitchedUnix() < s.paths.now.Add(-addresses.ProbeFreshness).Unix() || p.GetSwitchedUnix() > s.paths.now.Unix() ||
-			p.GetSwitchReason() != addresses.PathFailed && p.GetSwitchReason() != addresses.PathRecovered ||
+			p.GetSwitchReason() != addresses.PathFailed && p.GetSwitchReason() != addresses.PathRecovered && p.GetSwitchReason() != addresses.PathRelayMoved ||
+			!m.verifiedSelection(p, s.paths.now) ||
 			!s.handoffCapable(old[a]) || !s.handoffCapable(old[b]) ||
 			slices.ContainsFunc(s.pathKeys(p, selectedRelay), func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns })) {
 			return fault.New(revision.ErrStale, "the private network handoff no longer has both agents and current tests. Wait for the next check")

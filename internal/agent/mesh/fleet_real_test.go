@@ -199,11 +199,11 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 	paths := []*agentv1.MeshIngress{{From: aAddress, To: replica1, Port: 8080}, {From: aAddress, To: replica2, Port: 8080}}
 	a.d.Peers = []*agentv1.MeshPeer{{
 		ServerId: "b", PublicKey: keys[1], Address: b.d.GetAddress(), ContainerBlock: b.d.GetContainerBlock(),
-		Endpoint: "203.0.113.11:51820", OuterAddress: "203.0.113.11", Networks: []*agentv1.MeshNetwork{pb, pbOther},
+		Endpoint: "203.0.113.11:51820", OuterAddress: "203.0.113.11", RouteMtu: fleet.TailscaleMTU, Networks: []*agentv1.MeshNetwork{pb, pbOther},
 	}}
 	b.d.Peers = []*agentv1.MeshPeer{{
 		ServerId: "a", PublicKey: keys[0], Address: a.d.GetAddress(), ContainerBlock: a.d.GetContainerBlock(),
-		Endpoint: "203.0.113.10:51820", OuterAddress: "203.0.113.10", Networks: []*agentv1.MeshNetwork{pa, paOther},
+		Endpoint: "203.0.113.10:51820", OuterAddress: "203.0.113.10", RouteMtu: fleet.TailscaleMTU, Networks: []*agentv1.MeshNetwork{pa, paOther},
 	}}
 	a.d.Ingress, b.d.Ingress = paths, paths
 
@@ -259,6 +259,23 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			t.Fatal("Caddy's cgroup on A never reached the replica on B over its path")
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+	// Observe both TCP paths after the mesh forwarding hook has clamped MSS.
+	// The existing Docker bridges deliberately keep their larger MTU.
+	in(b.pid, "nft", "add", "table", "inet", "test_mesh_mss")
+	in(b.pid, "nft", "add", "chain", "inet", "test_mesh_mss", "forward", "{ type filter hook forward priority -150; policy accept; }")
+	for _, source := range []string{aAddress, sameA} {
+		in(b.pid, "nft", "add", "rule", "inet", "test_mesh_mss", "forward", "ip", "saddr", source,
+			"ip", "daddr", replica1, "tcp", "flags", "&", "syn", "==", "syn",
+			"tcp", "option", "maxseg", "size", "1180", "counter")
+	}
+	if err := fromCaddy("http://" + replica1 + ":8080/"); err != nil {
+		t.Fatalf("fleet proxy could not dial with the Tailscale-sized route: %v", err)
+	}
+	d("--host=unix://"+a.socket, "exec", "same-a", "wget", "-T", "5", "-qO-", "http://"+replica1+":8080/")
+	mss := in(b.pid, "nft", "list", "chain", "inet", "test_mesh_mss", "forward")
+	if strings.Count(mss, "counter packets ") != 2 || strings.Contains(mss, "counter packets 0 ") {
+		t.Fatalf("expected MSS 1180 from the fleet proxy and Docker bridge: %s", mss)
 	}
 	for what, err := range map[string]error{
 		"a process on A's own network":            tryIn(a.pid, "curl", "--max-time", "2", "--fail", "--silent", "http://"+replica1+":8080/"),

@@ -164,7 +164,8 @@ function renderMesh(getServerMesh: () => object, { changes = {}, fleetSize = 0, 
 
 const card = () => screen.findByRole("region", { name: /^(Private network|私有网络)$/ });
 
-it("keeps a server on a fallback visible and explains the pair's last switch", async () => {
+it.each([false, true])("folds fallback rows and explains the pair after disclosure (phone %s)", async (phone) => {
+  if (phone) onPhone();
   renderMesh(() =>
     fleet(10, [
       {
@@ -188,7 +189,11 @@ it("keeps a server on a fallback visible and explains the pair's last switch", a
     ]),
   );
   const mesh = within(await card());
-  await userEvent.setup().click(await mesh.findByText("North"));
+  expect(await mesh.findByText("1 using a fallback")).toBeVisible();
+  expect(mesh.queryByText("North")).toBeNull();
+  const user = userEvent.setup();
+  await user.click(mesh.getByRole("button", { name: /show.*server/i }));
+  await user.click(await mesh.findByText("North"));
   expect(await mesh.findByText(/Using Tailscale\. Public IPv4 was down at/)).toBeVisible();
   expect(mesh.getByText(/Other paths being checked/)).toHaveTextContent("Public IPv4 · Public IPv6 · Dockwell relay");
   expect(mesh.getByText("1220")).toBeVisible();

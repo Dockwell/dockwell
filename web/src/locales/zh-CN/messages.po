@@ -24243,6 +24243,9 @@ msgstr "正在等待 {peer}"
 msgid "via {0}"
 msgstr "经由 {0}"
 
+msgid "{fallbacks} using a fallback"
+msgstr "{fallbacks} 台正在使用备用路径"
+
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
 msgstr "{n, plural, other {# 台正在检查路径}}"

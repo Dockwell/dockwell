@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
@@ -56,7 +58,7 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 }
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
-	if err := removeLink(); err != nil {
+	if err := errors.Join(removeLink(), configureVerification(nil)); err != nil {
 		return err
 	}
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
@@ -105,8 +107,38 @@ func (m *Manager) Maintain(ctx context.Context) {
 func (m *Manager) repair(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if settled := settledPolicy(m.desired, time.Now()); settled != m.desired {
+		if m.running && settled.GetListenPort() != 0 {
+			// An expired checkpoint is safe to read again because Restore
+			// also settles it. Disk pressure must not extend the live lease.
+			pending := m.desired
+			m.desired = settled
+			if err := m.start(ctx); err != nil {
+				m.desired = pending
+				m.startFailed(time.Now(), err)
+			} else {
+				m.applied = fleet.PolicyDigest(settled)
+				if body, err := proto.Marshal(settled); err == nil {
+					_ = writeFile(m.file("desired.pb"), body)
+				}
+			}
+		} else {
+			_ = m.apply(ctx, settled, false)
+		}
+		m.signalChange()
+		return
+	}
 	m.maintainDNS(ctx)
 	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
+		return
+	}
+	if m.transportRetry {
+		if err := m.start(ctx); err != nil {
+			m.startFailed(time.Now(), err)
+		} else {
+			m.transportRetry = false
+			m.resetRetry()
+		}
 		return
 	}
 	if m.running {

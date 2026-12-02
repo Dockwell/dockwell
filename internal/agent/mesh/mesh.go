@@ -59,41 +59,42 @@ type Manager struct {
 	// let it reach. It mustn't block.
 	IngressLoaded func()
 	// loaded are the cgroups the rules that are loaded resolved, nil while none are.
-	loaded       atomic.Pointer[ingressSockets]
-	inspected    atomic.Bool
-	lastLocal    []network
-	mu           sync.Mutex
-	desired      *agentv1.MeshDesired
-	key          wgtypes.Key
-	probeProblem string
-	probed       bool
-	running      bool
-	volumeSource volumePath
-	volumePull   volumePath
-	lastFirewall string
-	firewallHash [32]byte
-	lastProbe    time.Time
-	retryAt      time.Time
-	retryDelay   time.Duration
-	probeRoutes  []string
-	applied      []byte
-	changed      chan struct{}
-	defaultMu    sync.Mutex
-	dns          meshDNS
-	dnsRetry     bool
-	dnsRules     string
-	dnsFailures  map[string]uint8
-	dnsLoopback  map[network]bool
-	dnsProblem   string
-	dnsBlocked   bool
-	nextKey      wgtypes.Key
-	keys         publicKeys
-	nextKeys     publicKeys
-	buildPaths   map[buildPath]int
-	buildDirty   bool
-	endpoints    map[string]endpointReservation
-	pathResults  []*agentv1.MeshPathProbeResult
-	pathReceipts []*agentv1.MeshPathReceipt
+	loaded         atomic.Pointer[ingressSockets]
+	inspected      atomic.Bool
+	lastLocal      []network
+	mu             sync.Mutex
+	desired        *agentv1.MeshDesired
+	key            wgtypes.Key
+	probeProblem   string
+	probed         bool
+	running        bool
+	volumeSource   volumePath
+	volumePull     volumePath
+	lastFirewall   string
+	firewallHash   [32]byte
+	lastProbe      time.Time
+	retryAt        time.Time
+	retryDelay     time.Duration
+	probeRoutes    []string
+	applied        []byte
+	changed        chan struct{}
+	defaultMu      sync.Mutex
+	dns            meshDNS
+	dnsRetry       bool
+	dnsRules       string
+	dnsFailures    map[string]uint8
+	dnsLoopback    map[network]bool
+	dnsProblem     string
+	dnsBlocked     bool
+	nextKey        wgtypes.Key
+	keys           publicKeys
+	nextKeys       publicKeys
+	buildPaths     map[buildPath]int
+	buildDirty     bool
+	endpoints      map[string]endpointReservation
+	pathResults    []*agentv1.MeshPathProbeResult
+	pathReceipts   []*agentv1.MeshPathReceipt
+	transportRetry bool
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -270,7 +271,8 @@ func (m *Manager) Restore(ctx context.Context) error {
 	if err := proto.Unmarshal(body, &desired); err != nil {
 		return errors.Join(cleanup, err)
 	}
-	applyErr := m.apply(ctx, &desired, false)
+	_ = os.Remove(m.file("transport.pb"))
+	applyErr := m.apply(ctx, settledPolicy(&desired, time.Now()), false)
 	if applyErr == nil {
 		m.inspected.Store(true)
 	}
@@ -285,7 +287,7 @@ func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
 	}
 	strip := func(d *agentv1.MeshDesired) *agentv1.MeshDesired {
 		d = proto.CloneOf(d)
-		d.PathMtu, d.Generation, d.Transit, d.DnsRecords = 0, 0, nil, nil
+		d.PathMtu, d.Generation, d.Transit, d.DnsRecords, d.PathLease = 0, 0, nil, nil, nil
 		for _, peer := range d.GetPeers() {
 			peer.Endpoint, peer.OuterAddress, peer.KeepAlive, peer.Roaming = "", "", false, false
 			peer.AlternateOuterAddresses, peer.RouteMtu = nil, 0
@@ -297,6 +299,7 @@ func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
 
 // Apply checkpoints the full peer set and then converges the local data plane.
 func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
+	desired = settledPolicy(desired, time.Now())
 	if desired.GetPathProbes() != nil {
 		desired = proto.CloneOf(desired)
 		desired.PathProbes = nil
@@ -313,10 +316,12 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 	if time.Now().Before(m.retryAt) && proto.Equal(m.desired, desired) {
 		return nil // a repeated control-plane message must respect the retry delay
 	}
-	if m.running && sameInnerPolicy(m.desired, desired) {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
+	if m.running && proto.Equal(m.desired, desired) {
+		return nil
+	}
+	if m.running && sameInnerPolicy(m.desired, desired) && !sameExceptDNS(m.desired, desired) &&
+		(desired.GetPathLease() != nil || m.desired.GetPathLease() != nil || proto.Equal(m.desired.GetTransit(), desired.GetTransit())) {
+		return m.applyTransport(ctx, desired)
 	}
 
 	body, err := proto.Marshal(desired)
@@ -345,6 +350,50 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 		return nil
 	}
 	return m.apply(ctx, desired, true)
+}
+
+// applyTransport keeps all inner admissions and interfaces live on failure.
+// The durable policy advances only after the kernel accepts the path changes.
+func (m *Manager) applyTransport(ctx context.Context, desired *agentv1.MeshDesired) error {
+	if m.Fake {
+		return m.updateTransport(ctx, desired, func(context.Context) error { return nil })
+	}
+	return m.updateTransport(ctx, desired, m.start)
+}
+
+func (m *Manager) updateTransport(ctx context.Context, desired *agentv1.MeshDesired, install func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	previous := m.desired
+	body, err := proto.Marshal(desired)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
+		return err
+	}
+	stage := m.file("transport.pb")
+	if err := writeFile(stage, body); err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(stage) }()
+	m.desired = desired
+	err = install(ctx)
+	if err == nil {
+		err = os.Rename(stage, m.file("desired.pb"))
+	}
+	if err != nil {
+		m.desired = previous
+		restore, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer stop()
+		revertErr := install(restore)
+		m.transportRetry = revertErr != nil
+		return errors.Join(err, revertErr)
+	}
+	m.transportRetry = false
+	m.desired, m.applied = desired, fleet.PolicyDigest(desired)
+	m.dns.install(desired.GetDnsRecords())
+	return nil
 }
 
 // Forget tears down the peer plane while leaving each container's local NAT.
@@ -662,6 +711,7 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		SupportsPathHandoff: true,
 	}
 	if !m.Fake {
+		out.VerifiedPathLease = verifiedPathLease(m.desired.GetPathLease(), time.Now())
 		out.TailscaleAddresses = tailscaleAddresses()
 	}
 	out.SupportsMeshTransitPairs = true

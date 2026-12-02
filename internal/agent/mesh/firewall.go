@@ -144,13 +144,19 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 		if mtu < 576 || mtu > fleet.PathMTUIPv4 {
 			continue
 		}
-		block, err := netip.ParsePrefix(peer.GetContainerBlock())
-		if err != nil || !block.Addr().Is4() {
+		var destinations []string
+		for _, raw := range []string{peer.GetAddress(), peer.GetContainerBlock()} {
+			if prefix, err := netip.ParsePrefix(raw); err == nil && prefix.Addr().Is4() {
+				destinations = append(destinations, prefix.String())
+			}
+		}
+		if len(destinations) == 0 {
 			continue
 		}
 		mss := mtu - 40
-		fmt.Fprintf(&b, "oifname %s ip daddr %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n", w, block, mss, mss)
-		fmt.Fprintf(&b, "iifname %s ip saddr %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n", w, block, mss, mss)
+		remote := "{ " + strings.Join(destinations, ", ") + " }"
+		fmt.Fprintf(&b, "oifname %s ip daddr %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n", w, remote, mss, mss)
+		fmt.Fprintf(&b, "iifname %s ip saddr %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n", w, remote, mss, mss)
 	}
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n",
 		w, ^uint32(nftables.MeshForwardMark), w, ^uint32(nftables.MeshForwardMark))
@@ -399,15 +405,17 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 			fmt.Fprintf(b, "udp dport %d meta mark set meta mark | %#x accept\n", fleet.TransitPort, ingress)
 		} else {
 			for _, peer := range transit.GetPeers() {
-				a, err := netip.ParseAddr(peer.GetOuterAddress())
-				if err != nil || a.Zone() != "" {
-					continue
+				for _, raw := range append([]string{peer.GetOuterAddress()}, peer.GetAlternateOuterAddresses()...) {
+					a, err := netip.ParseAddr(raw)
+					if err != nil || a.Zone() != "" {
+						continue
+					}
+					family := "ip"
+					if a.Is6() {
+						family = "ip6"
+					}
+					fmt.Fprintf(b, "%s saddr %s udp dport %d meta mark set meta mark | %#x accept\n", family, a, fleet.TransitPort, ingress)
 				}
-				family := "ip"
-				if a.Is6() {
-					family = "ip6"
-				}
-				fmt.Fprintf(b, "%s saddr %s udp dport %d meta mark set meta mark | %#x accept\n", family, a, fleet.TransitPort, ingress)
 			}
 			fmt.Fprintf(b, "udp dport %d drop\n", fleet.TransitPort)
 		}

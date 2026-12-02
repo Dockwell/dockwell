@@ -58,14 +58,17 @@ type Manager struct {
 	acked         map[string]uint64
 	// ingress says the fleet ingress paths each server is an end of (ADR 0120), and
 	// members is each member as last distributed, for fleet ingress to read.
-	ingress      func(server string) []*agentv1.MeshIngress
-	members      map[string]Member
-	publishedDNS map[resource.Ref]dnsApp
-	dnsLast      map[string][]*agentv1.MeshDNSObservation
-	dnsActive    bool
-	dnsInputs    map[string][32]byte
-	probeSecret  [32]byte
-	pathHandoffs bool
+	ingress       func(server string) []*agentv1.MeshIngress
+	members       map[string]Member
+	publishedDNS  map[resource.Ref]dnsApp
+	dnsLast       map[string][]*agentv1.MeshDNSObservation
+	dnsActive     bool
+	dnsInputs     map[string][32]byte
+	probeSecret   [32]byte
+	pathHandoffs  bool
+	pathTrial     *pathTrial
+	nextPathTrial time.Time
+	stableProbes  map[pathProbeKey]probeStability
 }
 
 // Member is one server of the private network, as last distributed: its address,
@@ -254,7 +257,7 @@ func samePolicyInputs(a, b *agentv1.MeshReport) bool {
 		bytes.Equal(a.GetNextPublicKey(), b.GetNextPublicKey()) && bytes.Equal(a.GetTransitPublicKey(), b.GetTransitPublicKey()) &&
 		bytes.Equal(a.GetNextTransitPublicKey(), b.GetNextTransitPublicKey()) && a.GetSupportsMeshTransit() == b.GetSupportsMeshTransit() &&
 		a.GetGeneration() == b.GetGeneration() && a.GetRunning() == b.GetRunning() && a.GetUnavailable() == b.GetUnavailable() &&
-		a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
+		a.GetVerifiedPathLease() == b.GetVerifiedPathLease() && a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
 		slices.EqualFunc(a.GetPathResults(), b.GetPathResults(), samePathOutcome) &&
 		slices.Equal(a.GetOccupied(), b.GetOccupied()) && slices.EqualFunc(a.GetNetworks(), b.GetNetworks(), equalNet) &&
 		slices.EqualFunc(a.GetAllocations(), b.GetAllocations(), equalNet)
@@ -503,8 +506,8 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		return err
 	}
 	m.collectDNS(&s)
-	s.paths.stage = s.nextHandoffs()
-	s.paths.preparing = len(s.paths.stage) != 0
+	s.paths.stable = m.stablePathProbes(s)
+	s.paths.stage = m.prepareTrial(s, s.nextHandoffs())
 	s.paths.stage = m.distribute(s)
 	if len(servers) < 2 {
 		return nil
@@ -634,12 +637,13 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 	transit := s.transitWithHandoffs(relay)
 	m.pathHandoffs = len(s.config.GetPaths()) > 0 && len(s.paths.echoes) >= 2
 	installed := make(map[string]bool)
+	trial := m.pathTrial
 	waitForRelayReport := relayID != "" && !s.paths.connected[relayID] && restrictedRelay(s.config, members)
 	for id, stream := range m.streams {
 		if m.removed[id] {
 			continue
 		}
-		if id == relayID && waitForRelayReport {
+		if !stream.heardAny || id == relayID && waitForRelayReport {
 			// A relay without a checkpoint needs an inventory request before it
 			// can report. This message leaves any installed forwarding alone.
 			stream.replaceWithProbes(&agentv1.MeshDesired{Probe: true}, nil, false)
@@ -671,6 +675,9 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			d.PathMtu = addresses.TailscaleMTU
 		}
 		d.Transit = transit.transit(member, relay, members, pool)
+		var normalPeers []*agentv1.MeshPeer
+		normalTransit := s.transit(member, relay, members, pool)
+		var expire time.Time
 		for _, approved := range s.config.GetMembers() {
 			other := members[approved.GetServerId()]
 			if other == nil || other.GetServerId() == id || m.removed[other.GetServerId()] {
@@ -703,9 +710,20 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 					peer.RouteMtu = addresses.MTU
 				}
 			}
-			s.armPeer(peer, path, s.paths.stage[pairOf(id, other.GetServerId())], pool, other.GetSlot(), relay)
+			stage := s.paths.stage[pairOf(id, other.GetServerId())]
+			previous := s.retainedIngress(path, relay)
+			if previous != nil {
+				until := time.Unix(path.GetSwitchedUnix(), 0).Add(pathPreviousTime)
+				if until.After(expire) {
+					expire = until
+				}
+			}
+			armTransit(d.GetTransit(), stage)
+			armTransit(d.GetTransit(), previous)
 			peer.Networks = s.networks[other.GetServerId()]
 			peer.Links = s.peerLinks(id, other.GetServerId())
+			normalPeers = append(normalPeers, proto.CloneOf(peer))
+			s.armPeer(peer, path, stage, pool, other.GetSlot(), relay)
 			d.Peers = append(d.Peers, peer)
 		}
 		if len(d.Peers) == 0 && d.GetTransit() == nil {
@@ -716,22 +734,53 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 				d.DnsRecords = s.dnsRecords(id, d.GetPeers())
 			}
 		}
+		var lease *agentv1.MeshPathLease
+		if trial != nil && trial.agents[id] != nil && len(s.paths.stage) != 0 {
+			lease = proto.CloneOf(trial.agents[id])
+		} else if !expire.IsZero() || !proto.Equal(d.GetTransit(), normalTransit) {
+			if expire.IsZero() {
+				for _, path := range s.config.GetPaths() {
+					if s.retainedIngress(path, relay).GetKind() == addresses.PathRelay {
+						until := time.Unix(path.GetSwitchedUnix(), 0).Add(pathPreviousTime)
+						if until.After(expire) {
+							expire = until
+						}
+					}
+				}
+			}
+			if !expire.IsZero() {
+				lease = &agentv1.MeshPathLease{ExpiresUnix: expire.Unix()}
+			}
+		}
+		if lease != nil {
+			settled := proto.CloneOf(d)
+			settled.Peers, settled.Transit = normalPeers, normalTransit
+			if len(settled.GetPeers()) == 0 && settled.GetTransit() == nil {
+				settled.ListenPort = 0
+			}
+			lease.Settled = settled
+			d.PathLease = lease
+		}
 		stream.adopt(d)
 		digest := addresses.PolicyDigest(d)
 		installed[id] = bytes.Equal(stream.reported, digest)
 		stream.replaceWithProbes(d, probes, !installed[id])
 	}
-	var ready map[pathPair]*spec.FleetMeshPath
-	for pair, next := range s.paths.stage {
-		live := s.paths.approved[pair]
-		if !installed[pair.first] || !installed[pair.second] ||
-			(next.GetKind() == addresses.PathRelay || live.GetKind() == addresses.PathRelay) && !installed[relayID] {
-			continue
+	if trial == nil || len(s.paths.stage) == 0 {
+		return nil
+	}
+	trial.ready = true
+	for id, lease := range trial.agents {
+		if !installed[id] || len(lease.GetVerifyPeers()) > 0 && m.reports[id].GetVerifiedPathLease() != trial.id {
+			trial.ready = false
+			return nil
 		}
-		if ready == nil {
-			ready = make(map[pathPair]*spec.FleetMeshPath)
-		}
-		ready[pair] = next
+	}
+	ready := make(map[pathPair]*spec.FleetMeshPath, len(s.paths.stage))
+	for pair, path := range s.paths.stage {
+		settled := proto.CloneOf(path)
+		settled.SwitchedUnix = s.paths.now.Unix()
+		ready[pair] = settled
 	}
 	return ready
 }

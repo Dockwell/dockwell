@@ -46,6 +46,8 @@ const (
 	PathFailed = "active_path_failed"
 	// PathRecovered records return to a preferred transport.
 	PathRecovered = "preferred_path_recovered"
+	// PathRelayMoved records a verified endpoint change for the same relay.
+	PathRelayMoved = "relay_endpoint_changed"
 )
 
 // PathMTU gives the route ceiling for an approved transport. Legacy policies

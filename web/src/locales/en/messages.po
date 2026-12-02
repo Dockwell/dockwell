@@ -24243,6 +24243,9 @@ msgstr "Waiting for {peer}"
 msgid "via {0}"
 msgstr "via {0}"
 
+msgid "{fallbacks} using a fallback"
+msgstr "{fallbacks} using a fallback"
+
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
 msgstr "{n, plural, one {# checking paths} other {# checking paths}}"

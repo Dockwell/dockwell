@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+)
+
+func TestExpiredPathLeaseRestoresSettledPolicy(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 4}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{Id: "prepared", ExpiresUnix: now.Add(time.Minute).Unix(), Settled: active}
+	if got := settledPolicy(prepare, now); got != prepare {
+		t.Fatal("prepare expired before its deadline")
+	}
+	if got := settledPolicy(prepare, now.Add(time.Minute)); !proto.Equal(got, active) {
+		t.Fatalf("expired prepare did not restore the active policy: %v", got)
+	}
+}
+
+func TestPathCheckpointFailureKeepsBothPeers(t *testing.T) {
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 3, Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", Endpoint: "192.0.2.2:51820"}, {ServerId: "c", Endpoint: "192.0.2.3:51820"},
+	}}
+	m := &Manager{Dir: t.TempDir(), Fake: true, desired: active, running: true, applied: fleet.PolicyDigest(active)}
+	raw, err := proto.Marshal(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.Dir, "desired.pb"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An occupied directory fails the staging rename.
+	if err := os.Mkdir(filepath.Join(m.Dir, "transport.pb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next := proto.CloneOf(active)
+	next.Peers[0].Endpoint = "100.64.0.2:51820"
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := m.Apply(ctx, next); err == nil {
+		t.Fatal("the occupied staging file did not fail the apply")
+	}
+	if !m.running || !proto.Equal(m.desired, active) || !bytes.Equal(m.applied, fleet.PolicyDigest(active)) {
+		t.Fatalf("a failed transport apply changed the running policy: %v", m.desired)
+	}
+	checkpoint, err := os.ReadFile(filepath.Join(m.Dir, "desired.pb"))
+	if err != nil || !bytes.Equal(checkpoint, raw) {
+		t.Fatalf("a failed transport apply changed the checkpoint: %v", err)
+	}
+}
+
+func TestPathMSSMatchesFleetProxyAndBridgeSources(t *testing.T) {
+	desired := &agentv1.MeshDesired{Peers: []*agentv1.MeshPeer{
+		{Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20", RouteMtu: fleet.TailscaleMTU},
+	}}
+	rules := firewall(desired, nil, true, ingressSockets{}, nil)
+	for _, match := range []string{"ip saddr { 10.111.255.2/32, 10.112.16.0/20 }", "ip daddr { 10.111.255.2/32, 10.112.16.0/20 }"} {
+		if !bytes.Contains([]byte(rules), []byte(match+" ip protocol tcp tcp flags & syn == syn tcp option maxseg size > 1180 tcp option maxseg size set 1180")) {
+			t.Fatalf("the pair did not clamp the fleet proxy and bridge MSS: %s", match)
+		}
+	}
+}
+
+func TestFailedTransportInstallerRestoresPriorPolicyWithStreamClosed(t *testing.T) {
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", Endpoint: "192.0.2.2:51820"}, {ServerId: "c", Endpoint: "192.0.2.3:51820"},
+	}}
+	m := &Manager{Dir: t.TempDir(), desired: active, running: true, applied: fleet.PolicyDigest(active)}
+	next := proto.CloneOf(active)
+	next.Peers[0].Endpoint = "100.64.0.2:51820"
+	for _, failure := range []string{"firewall", "route"} {
+		errInstall := errors.New(failure)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		calls := 0
+		err := m.updateTransport(ctx, next, func(local context.Context) error {
+			if local.Err() != nil {
+				t.Fatal("transport operations were canceled with the control stream")
+			}
+			calls++
+			if m.desired == next {
+				return errInstall
+			}
+			if m.desired != active || m.desired.GetPeers()[1].GetEndpoint() != "192.0.2.3:51820" {
+				t.Fatalf("rollback changed the unrelated peer: %v", m.desired)
+			}
+			return nil
+		})
+		if !errors.Is(err, errInstall) || calls != 2 || !m.running || !bytes.Equal(m.applied, fleet.PolicyDigest(active)) {
+			t.Fatalf("the failed %s apply was not rolled back: %v", failure, err)
+		}
+	}
+}

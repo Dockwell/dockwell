@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
+	"maps"
 	"net/netip"
 	"slices"
 	"time"
@@ -36,10 +37,23 @@ type pathReceipt struct {
 }
 
 type echoHistory struct {
-	at, since  time.Time
-	generation uint64
-	misses     int
-	passed     bool
+	at        time.Time
+	selection echoSelection
+	misses    int
+	passed    bool
+}
+
+type echoSelection struct {
+	endpoint, relay, ownKey, peerKey string
+}
+
+func installedEcho(policy *agentv1.MeshDesired, peer *agentv1.MeshPeer) echoSelection {
+	key := echoSelection{endpoint: peer.GetEndpoint(), ownKey: string(policy.GetPublicKey()), peerKey: string(peer.GetPublicKey())}
+	ep, err := netip.ParseAddrPort(peer.GetEndpoint())
+	if err == nil && slices.Contains(policy.GetTransit().GetForward(), netip.PrefixFrom(ep.Addr(), 32).String()) && len(policy.GetTransit().GetPeers()) == 1 {
+		key.relay = policy.GetTransit().GetPeers()[0].GetEndpoint()
+	}
+	return key
 }
 
 type pathSamples [pathMisses]*agentv1.MeshPathProbeResult
@@ -95,18 +109,29 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		}
 		s.samples[key] = history
 	}
-	if !report.GetRunning() || s.applied == nil || report.GetGeneration() != s.applied.GetGeneration() {
+	if !report.GetRunning() {
 		clear(s.echoes)
 		return
+	}
+	if s.applied == nil || report.GetGeneration() != s.applied.GetGeneration() {
+		return // A superseded report supplies no fresh evidence for any pair.
 	}
 	if s.echoes == nil {
 		s.echoes = make(map[string]echoHistory)
 	}
+	installed := make(map[string]*agentv1.MeshPeer, len(s.applied.GetPeers()))
+	for _, peer := range s.applied.GetPeers() {
+		installed[peer.GetServerId()] = peer
+	}
 	for _, peer := range report.GetPeers() {
 		id := peer.GetServerId()
+		if installed[id] == nil {
+			continue
+		}
 		history := s.echoes[id]
-		if history.generation != report.GetGeneration() || now.Sub(history.at) > fleet.ProbeFreshness {
-			history = echoHistory{since: now, generation: report.GetGeneration()}
+		current := installedEcho(s.applied, installed[id])
+		if history.selection != current || now.Sub(history.at) > fleet.ProbeFreshness {
+			history = echoHistory{selection: current}
 		}
 		if peer.GetProbePassed() {
 			history.misses, history.passed = 0, true
@@ -234,8 +259,7 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 	for _, live := range s.config.GetPaths() {
 		pair := pairOf(live.GetFirstServer(), live.GetSecondServer())
 		a, b := members[pair.first], members[pair.second]
-		if !s.handoffCapable(a) || !s.handoffCapable(b) ||
-			live.GetKind() == fleet.PathRelay && !s.handoffCapable(relay) {
+		if !s.handoffCapable(a) || !s.handoffCapable(b) {
 			continue
 		}
 		// A restarted controller enforces the previous switch's dwell from the
@@ -245,19 +269,27 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 		if elapsed < pathDwell*backoff {
 			continue
 		}
-		after := func(server, peer string) (echoHistory, bool) {
-			h := s.paths.echoes[server][peer]
-			return h, h.generation == uint64(s.revision) && s.paths.now.Sub(h.at) <= fleet.ProbeFreshness //nolint:gosec // revisions are nonnegative
+		after := func(member, other *spec.FleetMeshMember) (echoHistory, bool) {
+			h := s.paths.echoes[member.GetServerId()][other.GetServerId()]
+			key := echoSelection{endpoint: fleet.PathEndpoint(live, other.GetServerId()), ownKey: string(member.GetPublicKey()), peerKey: string(other.GetPublicKey())}
+			if live.GetKind() == fleet.PathRelay {
+				_, pool, _ := fleet.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
+				key.endpoint = netip.AddrPortFrom(fleet.TransitAddress(pool, other.GetSlot()).Addr(), fleet.Port).String()
+				key.relay = cmp.Or(live.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+			}
+			return h, h.selection == key && s.paths.now.Sub(h.at) <= fleet.ProbeFreshness
 		}
-		left, leftOK := after(pair.first, pair.second)
-		right, rightOK := after(pair.second, pair.first)
+		left, leftOK := after(a, b)
+		right, rightOK := after(b, a)
 		if !leftOK || !rightOK {
 			continue
 		}
-		failed := left.misses >= pathMisses && right.misses >= pathMisses &&
-			slices.ContainsFunc(s.pathKeys(live, relay), func(key pathProbeKey) bool {
-				return s.sampleCount(key, false) >= pathMisses || !s.pathDiscovered(key.to, key.kind, key.endpoint)
-			})
+		unconfirmed := live.GetPrevious() != nil && elapsed < 2*pathHold && (!left.passed || !right.passed)
+		outerFailed := slices.ContainsFunc(s.pathKeys(live, relay), func(key pathProbeKey) bool {
+			return s.sampleCount(key, false) >= pathMisses || !s.pathDiscovered(key.to, key.kind, key.endpoint) ||
+				live.GetKind() == fleet.PathRelay && !s.paths.connected[relay.GetServerId()]
+		})
+		failed := left.misses >= pathMisses && right.misses >= pathMisses && (outerFailed || unconfirmed)
 		for _, path := range s.testedAlternatives(a, b, relay, pathReturns) {
 			if proto.Equal(pathSelection(live), path) || keepPath(live, path) && live.GetKind() != fleet.PathRelay ||
 				path.GetKind() == fleet.PathRelay && (!s.handoffCapable(relay) || !s.reports[relay.GetServerId()].GetSupportsMeshRestrictedPeers()) {
@@ -267,7 +299,10 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 			case failed:
 				path.SwitchReason = fleet.PathFailed
 			case left.misses == 0 && right.misses == 0 && elapsed >= pathHold*backoff &&
-				(live.GetSwitchedUnix() != 0 || min(s.paths.now.Sub(left.since), s.paths.now.Sub(right.since)) >= pathHold) &&
+				!slices.ContainsFunc(s.pathKeys(path, relay), func(key pathProbeKey) bool {
+					start := s.paths.stable[key].since
+					return start.IsZero() || s.paths.now.Sub(start) < pathHold*backoff
+				}) &&
 				pathRank(path.GetKind()) < pathRank(live.GetKind()):
 				path.SwitchReason = fleet.PathRecovered
 			default:
@@ -289,7 +324,47 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 			break
 		}
 	}
+	if replacement := s.measuredRelayReplacement(s.config, members, relay, relayEndpoint(s.config, relay)); replacement != "" {
+		if moved := s.relayHandoffs(relay, members, replacement); len(moved) != 0 {
+			if next == nil {
+				next = make(map[pathPair]*spec.FleetMeshPath)
+			}
+			for pair := range moved {
+				if next[pair] != nil {
+					// A failed pair can leave first. A relay move must include the whole graph.
+					return next
+				}
+			}
+			maps.Copy(next, moved)
+		}
+	}
 	return next
+}
+
+func (s snapshot) relayHandoffs(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember, endpoint string) map[pathPair]*spec.FleetMeshPath {
+	if !s.handoffCapable(relay) {
+		return nil
+	}
+	changes := make(map[pathPair]*spec.FleetMeshPath)
+	for _, live := range s.config.GetPaths() {
+		if live.GetKind() != fleet.PathRelay {
+			continue
+		}
+		pair := pairOf(live.GetFirstServer(), live.GetSecondServer())
+		if !s.handoffCapable(members[pair.first]) || !s.handoffCapable(members[pair.second]) ||
+			s.paths.now.Sub(time.Unix(live.GetSwitchedUnix(), 0)) < pathDwell*time.Duration(1<<min(live.GetSwitchBackoff(), pathMaxBackoff)) {
+			return nil
+		}
+		next := pathSelection(live)
+		next.RelayEndpoint = endpoint
+		if slices.ContainsFunc(s.pathKeys(next, relay), func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns }) {
+			return nil
+		}
+		next.Previous, next.LastGood = pathSelection(live), live.GetLastGood()
+		next.SwitchedUnix, next.SwitchReason, next.SwitchBackoff = s.paths.now.Unix(), fleet.PathRelayMoved, live.GetSwitchBackoff()
+		changes[pair] = next
+	}
+	return changes
 }
 
 func (s snapshot) handoffCapable(member *spec.FleetMeshMember) bool {
@@ -319,14 +394,11 @@ func (s snapshot) armPeer(peer *agentv1.MeshPeer, live, staged *spec.FleetMeshPa
 			peer.AlternateOuterAddresses = append(peer.AlternateOuterAddresses, ip)
 		}
 	}
-	if staged != nil && peer.GetRouteMtu() != 0 {
-		peer.RouteMtu = min(peer.GetRouteMtu(), fleet.PathMTU(staged.GetKind()))
-	}
 }
 
 func (s snapshot) retainedIngress(live *spec.FleetMeshPath, relay *spec.FleetMeshMember) *spec.FleetMeshPath {
 	previous := live.GetPrevious()
-	if previous == nil || s.handoffSettled(live) {
+	if previous == nil || !s.paths.now.Before(time.Unix(live.GetSwitchedUnix(), 0).Add(pathPreviousTime)) {
 		return nil
 	}
 	for _, key := range s.pathKeys(previous, relay) {
@@ -335,55 +407,6 @@ func (s snapshot) retainedIngress(live *spec.FleetMeshPath, relay *spec.FleetMes
 		}
 	}
 	return previous
-}
-
-func (s snapshot) handoffSettled(live *spec.FleetMeshPath) bool {
-	for _, id := range []string{live.GetFirstServer(), live.GetSecondServer()} {
-		report := s.reports[id]
-		generation := uint64(s.revision) //nolint:gosec // revisions are nonnegative
-		if !s.paths.connected[id] || !report.GetRunning() || report.GetGeneration() != generation || s.acked[id] < generation {
-			return false
-		}
-		other := live.GetSecondServer()
-		if id == other {
-			other = live.GetFirstServer()
-		}
-		index := slices.IndexFunc(report.GetPeers(), func(peer *agentv1.MeshHandshake) bool { return peer.GetServerId() == other })
-		if index < 0 || !report.GetPeers()[index].GetProbePassed() {
-			return false
-		}
-		endpoint, err := netip.ParseAddrPort(report.GetPeers()[index].GetObservedEndpoint())
-		if err != nil {
-			return false
-		}
-		if expected := fleet.PathEndpoint(live, other); expected != "" {
-			if endpoint.String() != expected {
-				return false
-			}
-		} else {
-			switch live.GetKind() {
-			case fleet.PathIPv4, fleet.PathIPv6, fleet.PathTailscale:
-				addr := endpoint.Addr()
-				tail := fleet.IsTailscaleAddress(addr)
-				if tail != (live.GetKind() == fleet.PathTailscale) || addr.Is6() != (live.GetKind() == fleet.PathIPv6) {
-					return false
-				}
-			case fleet.PathRelay:
-				_, pool, _ := fleet.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
-				slot := uint32(0)
-				for _, member := range s.config.GetMembers() {
-					if member.GetServerId() == other {
-						slot = member.GetSlot()
-						break
-					}
-				}
-				if endpoint != netip.AddrPortFrom(fleet.TransitAddress(pool, slot).Addr(), fleet.Port) {
-					return false
-				}
-			}
-		}
-	}
-	return true
 }
 
 // The relay installs the exact union of active and prepared pair permissions.

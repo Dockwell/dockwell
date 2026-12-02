@@ -104,7 +104,7 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 					continue
 				}
 				if slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
-					return test.GetKind() == kind && test.GetOutcome() != "review_required"
+					return test.GetKind() == kind && test.GetEndpoint() != "" && test.GetOutcome() != "review_required" && test.GetOutcome() != addresses.ProbeNoAddress
 				}) {
 					peer.FallbackPaths = append(peer.FallbackPaths, kind)
 				}

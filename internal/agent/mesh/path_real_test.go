@@ -50,6 +50,11 @@ type pathNamespaceCase struct {
 	EchoPort   uint16
 }
 
+type pathKernelHealth struct {
+	Peers    []*agentv1.MeshHandshake
+	Verified string
+}
+
 func TestMeshPathNamespaceHelper(t *testing.T) {
 	raw := os.Getenv("DOCKWELL_PATH_NAMESPACE")
 	if raw == "" {
@@ -71,7 +76,7 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		probePeers(c.Desired, rows)
-		if err := json.NewEncoder(os.Stdout).Encode(rows); err != nil {
+		if err := json.NewEncoder(os.Stdout).Encode(pathKernelHealth{Peers: rows, Verified: verifiedPathLease(c.Desired.GetPathLease(), time.Now())}); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -174,7 +179,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff bool) {
 	}
 	budget := 35 * time.Second
 	if handoff {
-		budget = 4 * time.Minute
+		budget = 5 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
@@ -437,7 +442,7 @@ func pathNamespaceHelper(ctx context.Context, t *testing.T, ns, exe string, fixt
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", ns, exe, "-test.run=^TestMeshPathNamespaceHelper$")
-	cmd.Env = append(os.Environ(), "DOCKWELL_PATH_NAMESPACE="+string(raw))
+	cmd.Env = append(os.Environ(), "DOCKWELL_PATH_NAMESPACE="+string(raw), "GORACE=atexit_sleep_ms=0")
 	return cmd
 }
 
@@ -530,7 +535,8 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 	first := readCount(5)
 	blockMeshWAN(ctx, t, ns...)
 
-	check := func(kind string, generation uint64) {
+	check := func(kind string, generation uint64, waitUntil time.Time) {
+		var previous string
 		t.Helper()
 		for ctx.Err() == nil {
 			for i, name := range ns {
@@ -555,38 +561,60 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					t.Fatalf("read kernel health: %v: %s", err, out)
 				}
 				// The helper emits the JSON followed by the Go test driver's PASS.
-				if err := json.NewDecoder(bytes.NewReader(out)).Decode(&reports[i].Peers); err != nil {
+				var health pathKernelHealth
+				if err := json.NewDecoder(bytes.NewReader(out)).Decode(&health); err != nil {
 					t.Fatalf("decode kernel health: %v: %s", err, out)
 				}
+				reports[i].Peers, reports[i].VerifiedPathLease = health.Peers, health.Verified
 				reports[i].Applied = paths.PolicyDigest(applied[i])
 				reports[i].Generation = applied[i].GetGeneration()
 			}
 			probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish)
-			if applied[0].GetGeneration() >= generation && applied[1].GetGeneration() >= generation {
-				status, err := control.Status(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(status.GetServers()) == 2 && !slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
-					if len(server.GetPeers()) != 1 || server.GetPeers()[0].GetPath() != kind || !server.GetPeers()[0].GetRunning() {
-						return true
+			state := fmt.Sprintf("generation %d/%d, endpoints %s/%s, echo %t/%t, candidate verified %t/%t",
+				applied[0].GetGeneration(), applied[1].GetGeneration(),
+				reports[0].GetPeers()[0].GetObservedEndpoint(), reports[1].GetPeers()[0].GetObservedEndpoint(),
+				reports[0].GetPeers()[0].GetProbePassed(), reports[1].GetPeers()[0].GetProbePassed(),
+				reports[0].GetVerifiedPathLease() != "", reports[1].GetVerifiedPathLease() != "")
+			if state != previous {
+				t.Log(state)
+				previous = state
+			}
+			status, err := control.Status(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !waitUntil.IsZero() {
+				for _, server := range status.GetServers() {
+					if server.GetPeers()[0].GetPath() != kind {
+						t.Fatalf("the controller promoted the candidate while its WireGuard packets were blocked: %v", server.GetPeers()[0])
 					}
-					endpoint, err := netip.ParseAddrPort(server.GetPeers()[0].GetObservedEndpoint())
-					return err != nil || paths.IsTailscaleAddress(endpoint.Addr()) != (kind == paths.PathTailscale)
-				}) {
-					return
 				}
+			}
+			if time.Now().After(waitUntil) && applied[0].GetGeneration() >= generation && applied[1].GetGeneration() >= generation &&
+				len(status.GetServers()) == 2 && !slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
+				if len(server.GetPeers()) != 1 || server.GetPeers()[0].GetPath() != kind || !server.GetPeers()[0].GetRunning() {
+					return true
+				}
+				endpoint, err := netip.ParseAddrPort(server.GetPeers()[0].GetObservedEndpoint())
+				return err != nil || paths.IsTailscaleAddress(endpoint.Addr()) != (kind == paths.PathTailscale)
+			}) {
+				return
 			}
 			time.Sleep(3 * time.Second)
 		}
 		t.Fatalf("did not reach %s at revision %d", kind, generation)
 	}
-	check(paths.PathTailscale, 3)
+	check(paths.PathTailscale, 3, time.Time{})
 	afterFallback := readCount(first)
+	for _, name := range ns {
+		pathNamespaceNFT(ctx, t, name, `flush chain inet upstream inbound
+add rule inet upstream inbound iifname "wan0" udp dport 51820 ct zone 0 drop`)
+	}
+	check(paths.PathTailscale, 3, time.Now().Add(135*time.Second))
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, "delete table inet upstream")
 	}
-	check(paths.PathIPv4, 4)
+	check(paths.PathIPv4, 4, time.Time{})
 	readCount(afterFallback)
 	if err := os.WriteFile(done, nil, 0o600); err != nil {
 		t.Fatal(err)
