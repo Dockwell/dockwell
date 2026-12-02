@@ -178,14 +178,25 @@ func pathRules(families []string, lease time.Duration) string {
 		family, pathConntrackZone, header, fleet.ProbePort)
 	fmt.Fprintf(&b, "chain input { type filter hook input priority -161; policy accept;\n%s udp dport @listener meta mark set meta mark & %#x\n",
 		family, ^uint32(nftables.MeshIngressMark))
+	eligibleFor := func(f string) string {
+		return fmt.Sprintf("meta nfproto %s udp dport @listener ct zone %d ct status dnat ct original proto-dst @outer_ports %s",
+			f, pathConntrackZone, header)
+	}
 	eligible := fmt.Sprintf("%s udp dport @listener ct zone %d ct status dnat ct original proto-dst @outer_ports %s",
 		family, pathConntrackZone, header)
-	fmt.Fprintf(&b, "%s update @sources4 { ip saddr limit rate over 24/second burst 24 packets } counter drop\n", eligible)
-	fmt.Fprintf(&b, "%s update @sources6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 24/second burst 24 packets } counter drop\n", eligible)
+	// A source bucket names one address family, so each family gets its own
+	// rules, and only for the families this host listens on: nft refuses an
+	// ip6 match in a rule that is limited to IPv4, and the reverse.
+	sources := map[string]string{"ipv4": "ip saddr", "ipv6": "ip6 saddr & ffff:ffff:ffff:ffff::"}
+	sets := map[string]string{"ipv4": "@sources4", "ipv6": "@sources6"}
+	for _, f := range families {
+		fmt.Fprintf(&b, "%s update %s { %s limit rate over 24/second burst 24 packets } counter drop\n", eligibleFor(f), sets[f], sources[f])
+	}
 	// If a dynamic set is full, it can't create a bucket for a new source.
 	// Refuse that source before it can take shared capacity.
-	fmt.Fprintf(&b, "%s ip saddr != @sources4 drop\n", eligible)
-	fmt.Fprintf(&b, "%s ip6 saddr & ffff:ffff:ffff:ffff:: != @sources6 drop\n", eligible)
+	for _, f := range families {
+		fmt.Fprintf(&b, "%s %s != %s drop\n", eligibleFor(f), sources[f], sets[f])
+	}
 	fmt.Fprintf(&b, "%s limit rate 256/second burst 128 packets meta mark set meta mark | %#x accept\n", eligible, nftables.MeshIngressMark)
 	fmt.Fprintf(&b, "%s udp dport @listener drop\n}\n}\n", family)
 	return b.String()
