@@ -191,6 +191,8 @@ func (t Table) Script() (string, error) {
 	}
 	// Only the mesh input hook sets this bit on incoming WireGuard datagrams.
 	fmt.Fprintf(&b, "\t\tudp dport { %d, %d } meta mark & %#x == %#x accept\n", mesh.Port, mesh.TransitPort, MeshIngressMark, MeshIngressMark)
+	fmt.Fprintf(&b, "\t\tudp dport %d ct status dnat ct original proto-dst { %d, %d } meta mark & %#x == %#x accept\n",
+		mesh.ProbePort, mesh.Port, mesh.TransitPort, MeshIngressMark, MeshIngressMark)
 	fmt.Fprintf(&b, "\t\tiifname %q icmp type { echo-request, echo-reply } meta mark & %#x == %#x accept\n",
 		mesh.Interface, MeshIngressMark, MeshIngressMark)
 	// The mesh input hook marks a build image transfer only for the reviewed

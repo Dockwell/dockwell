@@ -11658,6 +11658,9 @@ msgstr "恢复"
 msgid "Result unknown"
 msgstr "结果未知"
 
+msgid "Review new plan"
+msgstr "查看新计划"
+
 msgid "Rolling back failed"
 msgstr "回滚失败"
 
@@ -11711,6 +11714,9 @@ msgstr "通行密钥提示已关闭，所以没有应用任何内容，计划仍
 
 msgid "The plan didn't work"
 msgstr "计划没有成功"
+
+msgid "This private network plan is out of date"
+msgstr "此私有网络计划已过期"
 
 msgid "Took {took}"
 msgstr "用时 {took}"
@@ -13528,8 +13534,14 @@ msgstr "请先把它加入这个 jail 永不封禁的地址，或在知情的情
 msgid "Adds {names}."
 msgstr "添加 {names}。"
 
+msgid "After you apply, Dockwell tests the approved endpoints and connects servers as their paths pass"
+msgstr "应用后，Dockwell 会测试已批准的端点，并通过测试成功的路径连接服务器"
+
 msgid "Allow about {duration} for the final transfer"
 msgstr "最终传输预计需要约 {duration}"
+
+msgid "Allow private network tests to {server} at {endpoint} over {path}"
+msgstr "允许通过{path}测试服务器 {server} 的端点 {endpoint}"
 
 msgid "Allow {pack} to pack, {duration} to transfer at {rate}/s, {unpack} to unpack and {importTime} to verify and install the files. Startup and the health check take additional time."
 msgstr "预计打包需 {pack}，以 {rate}/秒传输需 {duration}，解包需 {unpack}，验证并安装文件需 {importTime}。启动和健康检查还需额外时间。"
@@ -13676,6 +13688,9 @@ msgstr "请检查应用能否读取数据。"
 msgid "Check that you have another way in, such as your provider's console, before you apply it."
 msgstr "应用前，请确认你还有其他登录途径，例如服务商的控制台。"
 
+msgid "Check the upstream UDP firewall or review an endpoint override."
+msgstr "检查上游 UDP 防火墙，或审核备用端点。"
+
 msgid "Checks {domain} every minute"
 msgstr "每分钟检查一次 {domain}"
 
@@ -13748,6 +13763,9 @@ msgstr "预计服务停机时间"
 msgid "Everything in {name} on {server} goes back to what was there before the restore"
 msgstr "{server} 上 {name} 的全部内容会回到恢复之前的状态"
 
+msgid "Existing bridges keep their settings."
+msgstr "现有网桥保留原有设置。"
+
 msgid "Existing logs stay on disk."
 msgstr "已有日志会保留在磁盘上。"
 
@@ -13762,6 +13780,9 @@ msgstr "跟随 {branch}：Dockwell 会随它移动目录，每次都是可以撤
 
 msgid "For {what}."
 msgstr "用于 {what}。"
+
+msgid "Give each agent its own identity."
+msgstr "为每个代理配置独立身份。"
 
 msgid "Give it one, such as {target}:size=64m, or give {name} a memory limit."
 msgstr "请设置大小，例如 {target}:size=64m，或者为 {name} 设置内存上限。"
@@ -14008,9 +14029,18 @@ msgstr "{0} 没有明确的结果"
 msgid "No login or address limit found on the old proxy"
 msgstr "在旧代理上未发现登录或地址限制"
 
+msgid "No pair has passed both relay tests yet."
+msgstr "还没有服务器对通过两段中继链路的测试。"
+
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "{0} 上没有规则允许 WireGuard 隧道 {tunnels}"
+
+msgid "No tested path connects {firstServer} and {secondServer}"
+msgstr "{firstServer} 和 {secondServer} 之间没有通过测试的路径"
+
+msgid "No tested path connects {server} to another server"
+msgstr "{server} 与其他服务器之间没有通过测试的路径"
 
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "从此目录安装的应用不会升级到它们。"
@@ -14061,6 +14091,9 @@ msgstr "完成后请在“备份”中恢复 {which}，创建于 {when}。"
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "修订版本 {revision} 在各服务器上运行的 {image} 镜像不同，因此 {name} 将运行 {image} 当前指向的镜像"
 
+msgid "Route encrypted traffic through {server} on UDP {port}"
+msgstr "经 {server} 的 UDP {port} 端口转发加密流量"
+
 msgid "Routes"
 msgstr "路由"
 
@@ -14077,6 +14110,9 @@ msgstr "{0} 上的 SSH 不再对任何地址开放"
 #. placeholder {0}: server.serverName
 msgid "SSH on {0} stays open only from {from}"
 msgstr "{0} 上的 SSH 只对 {from} 开放"
+
+msgid "Select {server} for future relay paths"
+msgstr "将 {server} 选为后续中继路径的服务器"
 
 msgid "Something may still manage {container}"
 msgstr "可能还有其他工具在管理 {container}"
@@ -14279,6 +14315,9 @@ msgstr "请在每台服务器上运行一次安装脚本来升级。"
 msgid "Upgrade it by running the install script on it once."
 msgstr "请在其上运行一次安装脚本来升级。"
 
+msgid "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
+msgstr "为 Tailscale 将已更新的专用网络接口和新建自动网桥的 MTU 设为 {mtu}"
+
 msgid "Use Unpause to run it."
 msgstr "取消暂停即可继续运行。"
 
@@ -14353,6 +14392,9 @@ msgstr "fail2ban 会计入本次变更应用前不久的失败，所以变更一
 msgid "https:// addresses get an error, and browsers that saw HSTS from it refuse plain HTTP until that runs out."
 msgstr "https:// 地址将报错，已看到其 HSTS 的浏览器在 HSTS 过期前会拒绝明文 HTTP。"
 
+msgid "no path"
+msgstr "无可用路径"
+
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
 msgstr "分支 {0}"
@@ -14418,6 +14460,18 @@ msgstr "{database} 在新卷上启动，并在首次提供服务前加载转储�
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} 移到 {where}，但它的 DNS 记录仍指向原来的服务器"
+
+msgid "{firstServer} and {secondServer} changed from {before} to {after}"
+msgstr "{firstServer} 与 {secondServer} 之间的路径已从「{before}」切换到「{after}」"
+
+msgid "{firstServer} and {secondServer} share a WireGuard public key"
+msgstr "{firstServer} 和 {secondServer} 共用同一个 WireGuard 公钥"
+
+msgid "{firstServer} and {secondServer} will relay through {relayServer}"
+msgstr "{firstServer} 和 {secondServer} 将通过 {relayServer} 中继"
+
+msgid "{firstServer} and {secondServer} will use {kind}"
+msgstr "{firstServer} 和 {secondServer} 将使用{kind}"
 
 msgid "{heldBy} can move what {path} leads to on {server}"
 msgstr "{heldBy} 可以改变 {server} 上 {path} 指向的位置"
@@ -23894,12 +23948,12 @@ msgstr "服务器失联时"
 msgid "Addresses held after removal"
 msgstr "移除后保留的地址"
 
-msgid "Awaiting handshake"
-msgstr "等待握手"
-
 #. placeholder {0}: removal.server
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "正在等待 {waiting} 确认移除，之后才能重新使用 {0} 的地址。"
+
+msgid "Checking paths"
+msgstr "正在检查路径"
 
 msgid "Choose a link"
 msgstr "选择一个链接"
@@ -23940,6 +23994,13 @@ msgstr "要移除的链接"
 msgid "Link two subnets"
 msgstr "连接两个子网"
 
+#. placeholder {0}: server.blockedPeer
+msgid "No path to {0}"
+msgstr "无法连接到 {0}"
+
+msgid "Not in the network yet"
+msgstr "尚未加入专用网络"
+
 msgid "Observed endpoint"
 msgstr "检测到的端点"
 
@@ -23949,14 +24010,23 @@ msgstr "代理已离线：{away}。"
 msgid "Private network"
 msgstr "私有网络"
 
+msgid "Proposed path {planned}"
+msgstr "建议使用 {planned}"
+
 msgid "Relay server"
 msgstr "中继服务器"
 
 msgid "Remove a link"
 msgstr "移除链接"
 
+msgid "Review Tailscale plan"
+msgstr "审核 Tailscale 方案"
+
 msgid "Review mesh plan"
 msgstr "查看私有网络计划"
+
+msgid "Review options"
+msgstr "查看可选方案"
 
 msgid "Rotate WireGuard key"
 msgstr "轮换 WireGuard 密钥"
@@ -23973,8 +24043,14 @@ msgstr "要自定义端点的服务器"
 msgid "Set up mesh"
 msgstr "设置私有网络"
 
+msgid "Starting WireGuard"
+msgstr "正在启动 WireGuard"
+
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
+
+msgid "Waiting for agent"
+msgstr "正在等待代理连接"
 
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
@@ -23982,6 +24058,9 @@ msgstr "经由 {0}"
 
 msgid "{received} received · {sent} sent"
 msgstr "已接收 {received} · 已发送 {sent}"
+
+msgid "{rtt} ms"
+msgstr "{rtt} 毫秒"
 
 msgid "All activity"
 msgstr "全部动态"
@@ -25529,6 +25608,87 @@ msgstr "已失效"
 
 msgid "Not started"
 msgstr "未启动"
+
+msgid "A mesh route is missing. Check for an overlapping route and reconnect the agent."
+msgstr "缺少专用网络路由。检查路由是否重叠，然后重新连接代理。"
+
+msgid "Answered"
+msgstr "已响应"
+
+msgid "Both servers have the same WireGuard public key. Give each agent its own identity."
+msgstr "两台服务器使用同一个 WireGuard 公钥。请为每个代理配置独立身份。"
+
+msgid "Dockwell relay"
+msgstr "Dockwell 中继"
+
+msgid "Endpoint review required"
+msgstr "端点需要审核"
+
+msgid "No route"
+msgstr "无可用路由"
+
+msgid "No tested path works. Check the upstream UDP firewall or review an endpoint override."
+msgstr "没有通过测试的路径。检查上游 UDP 防火墙，或审核备用端点。"
+
+msgid "Previously reviewed"
+msgstr "先前审核的路径"
+
+msgid "Review the advertised endpoints to let the agents test them."
+msgstr "审核服务器报告的端点，代理才能测试这些端点。"
+
+msgid "Tailscale"
+msgstr "Tailscale"
+
+msgid "The WireGuard public key changed. Review the mesh plan again."
+msgstr "WireGuard 公钥已更改。请重新审核专用网络方案。"
+
+msgid "The agent has no current private network report."
+msgstr "尚未收到代理的最新专用网络报告。"
+
+msgid "The initiating peer has not reached this server. Check its outbound route and this server’s UDP endpoint."
+msgstr "发起连接的对等服务器尚未连通。请检查其出站路由及本服务器的 UDP 端点。"
+
+msgid "The peer’s WireGuard key is missing. Review the mesh plan again."
+msgstr "缺少对等服务器的 WireGuard 密钥。请重新审核专用网络方案。"
+
+msgid "The peer’s agent has no current report."
+msgstr "尚未收到对等服务器代理的最新报告。"
+
+msgid "The relay cannot enforce the reviewed pairs. Update the agent on {server}."
+msgstr "中继无法按审核结果限制通信的服务器。请更新 {server} 上的代理。"
+
+msgid "The relayed peer has not completed a WireGuard handshake. Check whether UDP {port} reaches {server} and both agents are connected."
+msgstr "经中继连接的对等服务器尚未完成 WireGuard 握手。检查 {server} 的 UDP {port} 端口是否可达，以及两个代理是否均已连接。"
+
+msgid "The reviewed path is unavailable. Check the upstream UDP firewall or review another endpoint."
+msgstr "已审核的路径不可用。检查上游 UDP 防火墙，或审核其他端点。"
+
+msgid "Update the agent to test private network paths."
+msgstr "请更新代理以测试专用网络路径。"
+
+msgid "Update the peer’s agent to test paths."
+msgstr "请更新对等服务器的代理以测试路径。"
+
+msgid "Waiting for the agent on {server} to report private network paths."
+msgstr "正在等待 {server} 上的代理报告专用网络路径。"
+
+msgid "WireGuard has a handshake and its inner probe failed. Check the mesh routes and firewall."
+msgstr "WireGuard 已握手，但隧道内探测失败。请检查专用网络路由和防火墙。"
+
+msgid "WireGuard has no handshake yet. Check the peer’s UDP endpoint and upstream firewall."
+msgstr "WireGuard 尚未完成握手。请检查对等服务器的 UDP 端点及上游防火墙。"
+
+msgid "WireGuard sees a different endpoint. Check the peer’s detected address and override."
+msgstr "WireGuard 看到的端点不同。请检查对等服务器自动检测到的地址及手动指定的端点。"
+
+msgid "{fromServer} to {toServer} over {kind} ({result})"
+msgstr "从 {fromServer} 经{kind}到 {toServer}（{result}）"
+
+msgid "{fromServer} to {toServer} over {kind} ({result}, source {source})"
+msgstr "从 {fromServer} 经{kind}到 {toServer}（{result}，来源 {source}）"
+
+msgid "{state} in {ms} ms"
+msgstr "{ms} 毫秒内{state}"
 
 msgid "A certificate came for {domain} on port 80 or 443, as of {when}"
 msgstr "{domain} 的证书已通过 80 或 443 端口签发，截至{when}"

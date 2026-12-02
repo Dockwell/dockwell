@@ -56,6 +56,8 @@ func Render(w io.Writer, msg proto.Message, now time.Time) {
 	switch m := msg.(type) {
 	case *dockwellv1.ListServersResponse:
 		serversTable(w, m.GetServers(), now)
+	case *dockwellv1.GetServerMeshResponse:
+		serverMeshView(w, m)
 	case *dockwellv1.GetServerResponse:
 		serverDetail(w, m.GetServer(), now)
 	case *dockwellv1.WatchServersResponse:

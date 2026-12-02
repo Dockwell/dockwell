@@ -41,6 +41,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/scheduler"
@@ -155,9 +156,10 @@ type Engine struct {
 	onBackup func(context.Context, BackupStep)
 	// onUnit hears of each step that acted on a server's system service, by the
 	// server's ID.
-	onUnit       func(server string)
-	meshDNSDrain func(context.Context, resource.Ref, string) (func(bool), error)
-	meshPeerPath func(string, string) bool
+	onUnit        func(server string)
+	meshDNSDrain  func(context.Context, resource.Ref, string) (func(bool), error)
+	meshPeerPath  func(string, string) bool
+	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh) error
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -517,7 +519,8 @@ type Edit struct {
 // anyone applying it.
 type Note struct {
 	// Reason says what it is about, for a surface with words of its own.
-	Reason string
+	Reason   string
+	MeshPath *dockwellv1.MeshPathEvidence `json:",omitempty"`
 	// Message says it, for people.
 	Message string
 	// Ref is the resource it is about.
@@ -726,6 +729,8 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
+	// MeshPathsOnly is recorded only after comparing the full mesh specs.
+	MeshPathsOnly          bool                          `json:",omitempty"`
 	StalePostgresPromotion bool                          `json:",omitempty"`
 	PromotesPostgres       bool                          `json:",omitempty"`
 	Toolbox                *resource.ToolboxPlan         `json:",omitempty"`
@@ -3933,6 +3938,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	keyNotes = append(keyNotes, shared...)
 	for i := range items {
 		rp := items[i].resourcePlan(actions[items[i].id])
+		rp.MeshPathsOnly = meshPathsOnly(items[i].current, items[i].spec)
 		w := storage[items[i].id]
 		rp.Storage, rp.StorageBefore, rp.Reads, rp.ReadsBefore = w.storage[1], w.storage[0], w.reads[1], w.reads[0]
 		rp.Sets, rp.SetsBefore = w.sets[1], w.sets[0]
@@ -4892,7 +4898,7 @@ func (e *Engine) commit(ctx context.Context, changeID string, by By) (*committed
 		e.letGo(ctx, changeID)
 		return nil, err
 	}
-	r, err := e.commitOwned(ctx, c, asked, items, by, false, "")
+	r, err := e.commitOwned(ctx, c, asked, items, by, nil)
 	if err != nil {
 		e.letGo(ctx, changeID)
 	}
@@ -4957,7 +4963,7 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 		return nil, err
 	}
 	// A rollback has no plan until commitOwned makes it, and then reads that one.
-	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, true, because)
+	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, &newChangePlan{because: because})
 	if err != nil {
 		e.letGo(ctx, c.ID)
 	}
@@ -5012,12 +5018,15 @@ func (p *Plan) step(server string, ref resource.Ref) *resource.Step {
 	return nil
 }
 
-// commitOwned plans a change this process owns, with its resources
-// claimed, and commits it. A person's change must plan as it did when it
-// was reviewed; a rollback isn't, and with create it is put on record here
-// too, with the plan that runs. asked is c's stored plan as read, nil for a
-// change it creates.
-func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRead, items []item, by By, create bool, because string) (*committed, error) {
+type newChangePlan struct {
+	because string
+	notes   []Note
+}
+
+// commitOwned plans a change this process owns, with its resources claimed,
+// and commits it. With create, the plan that runs is first recorded in the
+// same transaction. asked carries any details from a previously stored plan.
+func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRead, items []item, by By, create *newChangePlan) (*committed, error) {
 	rollback := IsRollback(c)
 	for i := range items {
 		items[i].rollback = rollback
@@ -5054,12 +5063,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 		plan.Notes = e.dataNotes(plan, items, plan.Notes)
 	}
-	if create {
-		plan.Change, plan.Summary, plan.Reverts, plan.Because = c.ID, c.Summary, c.Reverts, because
+	if create != nil {
+		plan.Change, plan.Summary, plan.Reverts, plan.Because = c.ID, c.Summary, c.Reverts, create.because
+		plan.Notes = append(plan.Notes, create.notes...)
 		if c.Plan, err = json.Marshal(plan); err != nil {
 			return nil, err
 		}
-		c.Fingerprint, c.Servers = plan.Fingerprint, serversOf(plan)
+		c.Fingerprint, c.FingerprintScheme, c.Servers = plan.Fingerprint, fingerprintKeyed, serversOf(plan)
 		// It runs on the plan it is stored with, read as a resumed run reads it, so
 		// the two never read different plans (#706).
 		asked = readPlan(c)
@@ -5077,7 +5087,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	enqueuedCI := false
 	e.mu.Lock()
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if create {
+		if create != nil {
 			if err := e.recordPlanned(ctx, tx, c, items); err != nil {
 				return err
 			}
@@ -5096,6 +5106,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		// Nothing may have moved since the change was read, or for a
 		// rollback since it was planned.
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
+			return err
+		}
+		if err := e.checkMeshPaths(items); err != nil {
 			return err
 		}
 		// Nor may a server it adds a replica on have been cordoned, drained or
@@ -7947,6 +7960,9 @@ func accessBetween[Q any](e *Engine, plan *Plan, builds, deletes []Q, of func(Q)
 // passkey to apply (ADR 0052).
 func (e *Engine) TouchesAccess(p *Plan) bool {
 	return p != nil && slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
+		if r.Ref.Kind == fleetmesh.Kind {
+			return !r.MeshPathsOnly
+		}
 		return e.TakesAPerson(string(r.Ref.Kind)) || resource.ToolboxNeedsKeep(r.Toolbox.Proto().GetOperation())
 	})
 }

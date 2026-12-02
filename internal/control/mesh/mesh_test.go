@@ -61,13 +61,14 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 				hub.SeenConnecting(id, outer+":12345")
 			}
 			reporters[id] = m.Connect(ctx, id, func(*agentv1.MeshDesired) error { return nil })
-			reporters[id](&agentv1.MeshReport{PublicKey: bytes.Repeat([]byte{k}, 32)})
+			reporters[id](&agentv1.MeshReport{PublicKey: bytes.Repeat([]byte{k}, 32), SupportsPathProbes: true})
 		}
 		add("srv_a", 1, "198.51.100.1", true)
 		if err := m.reconcile(ctx); err != nil || m.pending != "" {
 			t.Fatalf("one server got a plan, %s: %v", m.pending, err)
 		}
 		add("srv_b", 2, "203.0.113.2", false)
+		reportPathTests(t, m, reporters, passPaths)
 		if err := m.reconcile(ctx); err != nil || m.pending == "" {
 			t.Fatalf("two servers did not get a plan: %v", err)
 		}
@@ -86,8 +87,12 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 			t.Fatal(err)
 		}
 		fresh := New(db, engine, hub, log)
-		fresh.Connect(ctx, "srv_a", func(*agentv1.MeshDesired) error { return nil })(m.reports["srv_a"])
-		fresh.Connect(ctx, "srv_b", func(*agentv1.MeshDesired) error { return nil })(m.reports["srv_b"])
+		freshReports := map[string]func(*agentv1.MeshReport){}
+		for id, report := range m.reports {
+			freshReports[id] = fresh.Connect(ctx, id, func(*agentv1.MeshDesired) error { return nil })
+			freshReports[id](report)
+		}
+		reportPathTests(t, fresh, freshReports, passPaths)
 		if err := fresh.reconcile(ctx); err != nil || fresh.pending != "" {
 			t.Fatalf("a discarded automatic proposal came back after restart: %s, %v", fresh.pending, err)
 		}
@@ -112,13 +117,16 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 		if err := m.reconcile(ctx); err != nil {
 			t.Fatal(err)
 		}
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
 		d := m.streams["srv_b"].last
 		if len(d.GetPeers()) != 1 || !d.GetPeers()[0].GetKeepAlive() {
 			t.Fatalf("NAT peer has no persistent keepalive: %v", d)
 		}
 		const warning = "Private DNS has no host nameservers."
 		reporters["srv_a"](&agentv1.MeshReport{
-			PublicKey: a.GetPublicKey(), Running: true, DnsProblem: warning,
+			PublicKey: a.GetPublicKey(), Running: true, DnsProblem: warning, SupportsPathProbes: true,
 			Peers: []*agentv1.MeshHandshake{{ServerId: "srv_b", LastHandshakeUnix: time.Now().Unix(), ProbePassed: true}},
 		})
 		status, err := m.Status(ctx)
@@ -150,6 +158,8 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 			t.Fatal("the retirement was not persisted or sent")
 		}
 		add("srv_c", 3, "203.0.113.3", false)
+		delete(reporters, "srv_b")
+		reportPathTests(t, m, reporters, passPaths)
 		if err := m.reconcile(ctx); err != nil || m.pending == "" {
 			t.Fatalf("no replacement plan: %v", err)
 		}
@@ -158,11 +168,11 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 		if err != nil || pending.GetMembers()[1].GetSlot() == b.GetSlot() {
 			t.Fatalf("the held slot was reused with a peer away: %v, %v", pending, err)
 		}
-		reporters["srv_a"](&agentv1.MeshReport{PublicKey: a.GetPublicKey(), Generation: withdrawal.GetGeneration(), Applied: bytes.Repeat([]byte{1}, 32)})
+		reporters["srv_a"](&agentv1.MeshReport{PublicKey: a.GetPublicKey(), SupportsPathProbes: true, Generation: withdrawal.GetGeneration(), Applied: bytes.Repeat([]byte{1}, 32)})
 		if err := m.reconcile(ctx); err != nil || m.pending != beforeAck {
 			t.Fatalf("the generation alone released the held slot: %v", err)
 		}
-		reporters["srv_a"](&agentv1.MeshReport{PublicKey: a.GetPublicKey(), Generation: withdrawal.GetGeneration(), Applied: addresses.PolicyDigest(withdrawal)})
+		reporters["srv_a"](&agentv1.MeshReport{PublicKey: a.GetPublicKey(), SupportsPathProbes: true, Generation: withdrawal.GetGeneration(), Applied: addresses.PolicyDigest(withdrawal)})
 		if err := m.reconcile(ctx); err != nil || m.pending == beforeAck {
 			t.Fatalf("the acknowledged withdrawal did not release the slot: %v", err)
 		}
@@ -179,15 +189,15 @@ func TestMeshRunningRequiresAHandshakeAndAProbe(t *testing.T) {
 	s := snapshot{servers: []*v1.Server{{Id: "peer"}}}
 	observed := &agentv1.MeshHandshake{ServerId: "peer", LastHandshakeUnix: time.Now().Unix()}
 	report := &agentv1.MeshReport{Running: true, Peers: []*agentv1.MeshHandshake{observed}}
-	if status := s.peerStatus(peer, report); status.GetRunning() || !strings.Contains(status.GetProblem(), "probe did not cross") {
+	if status := s.peerStatus(peer, peer.GetEndpoint(), report); status.GetRunning() || !strings.Contains(status.GetProblem(), "probe did not cross") {
 		t.Fatalf("a handshake alone showed the tunnel as running: %v", status)
 	}
 	observed.ProbePassed = true
-	if status := s.peerStatus(peer, report); !status.GetRunning() || status.GetProblem() != "" {
+	if status := s.peerStatus(peer, peer.GetEndpoint(), report); !status.GetRunning() || status.GetProblem() != "" {
 		t.Fatalf("a handshake and a probe did not show the tunnel as running: %v", status)
 	}
 	observed.LastHandshakeUnix = 0
-	if status := s.peerStatus(peer, report); status.GetRunning() {
+	if status := s.peerStatus(peer, peer.GetEndpoint(), report); status.GetRunning() {
 		t.Fatalf("a probe alone showed the tunnel as running: %v", status)
 	}
 }
@@ -252,7 +262,7 @@ func TestMeshPublicEndpointFollowsProvenAddressAndPinsOverrides(t *testing.T) {
 	}
 }
 
-func TestMeshRefusesTwoNATEndpointsAndOverlappingRoutes(t *testing.T) {
+func TestMeshApprovesOutboundOnlyMembersWithoutPathsAndRefusesOverlappingRoutes(t *testing.T) {
 	nat := func(outer string) *v1.ServerNetwork {
 		return &v1.ServerNetwork{Ipv4: &v1.PublicAddress{Address: outer, Unproven: true}}
 	}
@@ -260,24 +270,27 @@ func TestMeshRefusesTwoNATEndpointsAndOverlappingRoutes(t *testing.T) {
 		config:  &spec.FleetMesh{Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool},
 		servers: []*v1.Server{{Id: "a", Name: "a", Network: nat("198.51.100.1")}, {Id: "b", Name: "b", Network: nat("203.0.113.2")}},
 		reports: map[string]*agentv1.MeshReport{
-			"a": {PublicKey: bytes.Repeat([]byte{1}, 32)},
-			"b": {PublicKey: bytes.Repeat([]byte{2}, 32)},
+			"a": {PublicKey: bytes.Repeat([]byte{1}, 32), SupportsPathProbes: true},
+			"b": {PublicKey: bytes.Repeat([]byte{2}, 32), SupportsPathProbes: true},
 		},
+		paths: pathInventory{connected: map[string]bool{"a": true, "b": true}},
 	}
 	test := func(req *v1.PlanServerMeshRequest, members int, words string) {
 		t.Helper()
 		got, notes, err := s.candidate(req)
-		if err != nil || len(got.GetMembers()) != members || len(notes) < 1 || !strings.Contains(notes[0].Message, words) {
+		if err != nil || len(got.GetMembers()) != members || len(got.GetPaths()) != 0 || !slices.ContainsFunc(notes, func(n revision.Note) bool {
+			return strings.Contains(n.Message, words)
+		}) {
 			t.Fatalf("members = %v, notes = %v: %v", got, notes, err)
 		}
 	}
-	test(&v1.PlanServerMeshRequest{}, 0, "Forward a UDP port")
+	test(&v1.PlanServerMeshRequest{}, 2, "tests the approved endpoints")
 	override := &v1.PlanServerMeshRequest{ServerId: "a", EndpointOverride: "198.51.100.1:59999"}
-	test(override, 2, "will use")
+	test(override, 2, "Allow private network tests to a at 198.51.100.1:59999")
 	s.reports["a"].Occupied = []string{"10.113.48.0/20"}
 	test(override, 0, "10.113.48.0/20 overlaps the mesh range 10.112.0.0/12. Choose unused mesh ranges")
 	override.ContainerPool = "10.80.0.0/12"
-	test(override, 2, "will use")
+	test(override, 2, "tests the approved endpoints")
 }
 
 func TestMeshLinkBindsBothSubnetsToTheirServerAndEnvironment(t *testing.T) {

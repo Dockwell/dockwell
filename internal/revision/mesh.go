@@ -180,3 +180,116 @@ func meshPlacement(ref resource.Ref) bool {
 	_, err := id.Parse(id.Environment, ref.Scope)
 	return err == nil
 }
+
+// SetMeshPathCheck binds live probe validation to the revision commit boundary.
+func (e *Engine) SetMeshPathCheck(check func(*spec.FleetMesh, *spec.FleetMesh) error) {
+	e.meshPathCheck = check
+}
+
+// ApplyMeasuredMeshPaths records and commits an automatic path-only change
+// together, so a restart cannot leave a draft behind.
+func (e *Engine) ApplyMeasuredMeshPaths(ctx context.Context, ref resource.Ref, base int, next *spec.FleetMesh, notes []Note) error {
+	if ref.Kind != fleetmesh.Kind || base <= 0 || !next.GetReviewedPaths() {
+		return fault.New(ErrInvalid, "automatic private network changes require an applied mesh and reviewed destinations")
+	}
+	c := store.Change{
+		ID: id.New(id.Change), Summary: "Select measured private network paths", Actor: SystemActor,
+		State: store.ChangePlanned, CreatedAt: e.now(), ProposedVia: ViaAutomatic,
+	}
+	if !e.enter() {
+		return stopping(c.ID)
+	}
+	defer e.exit()
+	items, err := e.items(ctx, []Edit{{Ref: ref, Base: base, Spec: next}}, false)
+	if err != nil {
+		return err
+	}
+	before, _ := items[0].current.(*spec.FleetMesh)
+	if !before.GetReviewedPaths() || !items[0].changes() || !meshPathsOnly(before, items[0].spec) {
+		return fault.New(ErrInvalid, "automatic private network changes may only select paths within the applied mesh")
+	}
+	e.own(c.ID)
+	if err := e.claim(c.ID, "", items, false); err != nil {
+		e.letGo(ctx, c.ID)
+		return err
+	}
+	r, err := e.commitOwned(ctx, c, nil, items, By{Actor: SystemActor, Via: ViaAutomatic}, &newChangePlan{notes: notes})
+	if err != nil {
+		e.letGo(ctx, c.ID)
+		return err
+	}
+	return e.run(context.WithoutCancel(ctx), r)
+}
+
+func (e *Engine) checkMeshPaths(items []item) error {
+	if e.meshPathCheck == nil {
+		return nil
+	}
+	for i := range items {
+		it := &items[i]
+		if next, ok := it.spec.(*spec.FleetMesh); ok {
+			before, _ := it.current.(*spec.FleetMesh)
+			if legacyMeshDraft(before, next) {
+				return StaleMeshDraft()
+			}
+			if err := e.meshPathCheck(before, next); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// StaleMeshDraft is the refusal shared by the public apply gate and the revision boundary.
+func StaleMeshDraft() error {
+	return fault.New(ErrStale, "this private network draft is out of date and cannot be applied. Review a new private network plan")
+}
+
+func legacyMeshDraft(before, after *spec.FleetMesh) bool {
+	return !after.GetReviewedPaths() && len(after.GetMembers()) > 0 &&
+		(before.GetReviewedPaths() || !slices.EqualFunc(before.GetMembers(), after.GetMembers(), func(a, b *spec.FleetMeshMember) bool {
+			return proto.Equal(a, b)
+		}))
+}
+
+func (e *Engine) staleMeshDraft(ctx context.Context, tx *store.Tx, c store.Change) (bool, error) {
+	if e.meshPathCheck == nil || c.State != store.ChangePlanned {
+		return false, nil
+	}
+	for i := range c.Items {
+		ci := &c.Items[i]
+		if ci.Kind != string(fleetmesh.Kind) || len(ci.Spec) == 0 {
+			continue
+		}
+		raw, err := e.open(ctx, tx, store.InChange(ci.ResourceID, ci.Kind, c.ID, i), ci.Spec)
+		if err != nil {
+			return false, err
+		}
+		var draft spec.FleetMesh
+		if err := proto.Unmarshal(raw, &draft); err != nil {
+			return false, err
+		}
+		if draft.GetReviewedPaths() || len(draft.GetMembers()) == 0 {
+			continue
+		}
+		it, err := e.load(ctx, tx, resource.Ref{Kind: fleetmesh.Kind, Scope: ci.Scope, Name: ci.Name})
+		if err != nil {
+			return false, err
+		}
+		current, _ := it.current.(*spec.FleetMesh)
+		return it.base != ci.BaseRevision || legacyMeshDraft(current, &draft), nil
+	}
+	return false, nil
+}
+
+func meshPathsOnly(before, after proto.Message) bool {
+	a, aok := before.(*spec.FleetMesh)
+	b, bok := after.(*spec.FleetMesh)
+	if !aok || !bok || a == nil || b == nil {
+		return false
+	}
+	x, y := proto.CloneOf(a), proto.CloneOf(b)
+	x.Paths, x.ReviewedPaths = nil, false
+	y.Paths, y.ReviewedPaths = nil, false
+	return proto.Equal(x, y)
+}

@@ -3,7 +3,15 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
-import { ChangeService, type GetServerMeshResponse, type ServerMeshNetwork, ServerService } from "@dockwell/api";
+import {
+  ChangeService,
+  type GetServerMeshResponse,
+  type ServerMesh,
+  type ServerMeshAction,
+  type ServerMeshNetwork,
+  type ServerMeshPeer,
+  ServerService,
+} from "@dockwell/api";
 import { Advanced, Button, Panel, SelectField, Sheet, StatusBadge, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
@@ -11,6 +19,8 @@ import { useState } from "react";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+
+import { useMeshWords } from "./meshWords";
 
 import "./MeshCard.css";
 
@@ -33,17 +43,39 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
   const mesh = read.data;
   if (!mayRead.allowed || (!showSetup && !mesh?.retirements.length)) return null;
   const again = () => void read.refetch();
-  const applyReview = () => {
-    if (mesh?.changeId) changes.open({ kind: "change", id: mesh.changeId, onDone: again });
+  const act = (action: ServerMeshAction) => {
+    if (action.kind === "configure") {
+      setEditing(true);
+    } else if (action.changeId) {
+      changes.open({ kind: "change", id: action.changeId, onDone: again });
+    } else {
+      changes.open({
+        kind: "plan",
+        make: () => createClient(ChangeService, transport).planServerMesh({}),
+        onDone: again,
+      });
+    }
   };
+  const rotate = (id: string) =>
+    changes.open({
+      kind: "plan",
+      make: () => createClient(ChangeService, transport).planServerMesh({ rotateServerId: id }),
+      onDone: again,
+    });
+  const otherReview =
+    mesh?.changeId && !mesh.servers.some((server) => server.action?.changeId === mesh.changeId) ? mesh.changeId : "";
   return (
     <Panel
       title={t`Private network`}
       actions={
         showSetup && mayPlan.allowed && mesh ? (
           <>
-            {mesh.changeId ? (
-              <Button variant="primary" size="sm" onClick={applyReview}>
+            {otherReview ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => changes.open({ kind: "change", id: otherReview, onDone: again })}
+              >
                 <Trans>Review mesh plan</Trans>
               </Button>
             ) : null}
@@ -63,75 +95,12 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
         </div>
       ) : null}
       {mesh?.servers.map((server) => (
-        <details key={server.serverId} className="mesh-server">
-          <summary>
-            <strong>{server.name}</strong>
-            <StatusBadge
-              status={server.problem ? "degraded" : server.state === "running" ? "running" : "unknown"}
-              label={server.problem ? t`Needs attention` : server.state === "running" ? t`Running` : t`Waiting`}
-            />
-            {server.address ? <code>{server.address}</code> : null}
-          </summary>
-          {server.problem ? <p>{server.problem}</p> : null}
-          {server.endpoint ? (
-            <div>
-              <Trans>Endpoint</Trans> <code>{server.endpoint}</code>
-            </div>
-          ) : null}
-          {server.containerBlock ? (
-            <div>
-              <Trans>Container subnet</Trans> <code>{server.containerBlock}</code>
-            </div>
-          ) : null}
-          {mayPlan.allowed && server.canRotateKey ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() =>
-                changes.open({
-                  kind: "plan",
-                  make: () =>
-                    createClient(ChangeService, transport).planServerMesh({ rotateServerId: server.serverId }),
-                  onDone: again,
-                })
-              }
-            >
-              <Trans>Rotate WireGuard key</Trans>
-            </Button>
-          ) : null}
-          <ul className="mesh-peers">
-            {server.peers.map((peer) => {
-              const received = formatBytes(peer.receivedBytes, i18n.locale);
-              const sent = formatBytes(peer.sentBytes, i18n.locale);
-              const handshake = peer.lastHandshake
-                ? formatDateTime(timestampDate(peer.lastHandshake), i18n.locale)
-                : t`Awaiting handshake`;
-              return (
-                <li key={peer.serverId}>
-                  <strong>{peer.name}</strong>
-                  {peer.running ? <StatusBadge status="running" label={t`Running`} /> : null}
-                  <span>{handshake}</span>
-                  {peer.relayServer ? (
-                    <span>
-                      <Trans>via {peer.relayServer}</Trans>
-                    </span>
-                  ) : null}
-                  {peer.observedEndpoint ? (
-                    <span>
-                      <Trans>Observed endpoint</Trans> <code>{peer.observedEndpoint}</code>
-                    </span>
-                  ) : null}
-                  <span>
-                    <Trans>
-                      {received} received · {sent} sent
-                    </Trans>
-                  </span>
-                  {peer.problem ? <span>{peer.problem}</span> : null}
-                </li>
-              );
-            })}
-          </ul>
-        </details>
+        <MeshServerRow
+          key={server.serverId}
+          server={server}
+          onAction={mayPlan.allowed ? act : undefined}
+          onRotate={mayPlan.allowed && server.canRotateKey ? rotate : undefined}
+        />
       ))}
       {mesh && mesh.retirements.length > 0 ? (
         <details className="mesh-server" open>
@@ -175,6 +144,166 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
       ) : null}
       {editing && mesh ? <MeshSettings mesh={mesh} onClose={() => setEditing(false)} onDone={again} /> : null}
     </Panel>
+  );
+}
+
+function MeshServerRow({
+  server,
+  onAction,
+  onRotate,
+}: {
+  server: ServerMesh;
+  onAction?: (action: ServerMeshAction) => void;
+  onRotate?: (id: string) => void;
+}) {
+  const { t } = useLingui();
+  const [expanded, setExpanded] = useState(false);
+  const { problem } = useMeshWords();
+  const state = () => {
+    switch (server.state) {
+      case "running":
+        return t`Running`;
+      case "waiting_agent":
+        return t`Waiting for agent`;
+      case "no_path":
+        return t`No path to ${server.blockedPeer}`;
+      case "checking_paths":
+        return t`Checking paths`;
+      case "starting":
+        return t`Starting WireGuard`;
+      case "needs_attention":
+        return t`Needs attention`;
+      default:
+        return t`Not in the network yet`;
+    }
+  };
+  const action = server.action;
+  return (
+    <div className="mesh-server-row">
+      <details className="mesh-server" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary>
+          <strong>{server.name}</strong>
+          <StatusBadge
+            status={server.state === "running" ? "running" : server.problem ? "degraded" : "unknown"}
+            label={state()}
+          />
+          {server.address ? <code>{server.address}</code> : null}
+        </summary>
+        {expanded ? (
+          <div className="mesh-details">
+            {server.problem ? <div>{problem(server.reason, server.problem)}</div> : null}
+            {server.endpoint ? (
+              <div>
+                <Trans>Endpoint</Trans> <code>{server.endpoint}</code>
+              </div>
+            ) : null}
+            {server.containerBlock ? (
+              <div>
+                <Trans>Container subnet</Trans> <code>{server.containerBlock}</code>
+              </div>
+            ) : null}
+            {onRotate ? (
+              <div>
+                <Button variant="secondary" size="sm" onClick={() => onRotate(server.serverId)}>
+                  <Trans>Rotate WireGuard key</Trans>
+                </Button>
+              </div>
+            ) : null}
+            {server.peers.length ? (
+              <ul className="mesh-peers">
+                {server.peers.map((peer) => (
+                  <MeshPeer key={peer.serverId} peer={peer} />
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+      </details>
+      {action && onAction ? (
+        <Button
+          variant={action.kind === "configure" ? "secondary" : "primary"}
+          size="sm"
+          onClick={() => onAction(action)}
+        >
+          {action.kind === "use_tailscale" ? (
+            <Trans>Review Tailscale plan</Trans>
+          ) : action.kind === "configure" ? (
+            <Trans>Review options</Trans>
+          ) : (
+            <Trans>Review mesh plan</Trans>
+          )}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
+  const { t, i18n } = useLingui();
+  const { path, outcome, problem } = useMeshWords();
+  const received = formatBytes(peer.receivedBytes, i18n.locale);
+  const sent = formatBytes(peer.sentBytes, i18n.locale);
+  const milliseconds = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
+  const planned = path(peer.plannedPath);
+  return (
+    <li>
+      <div className="mesh-peer-heading">
+        <strong>{peer.name}</strong>
+        {peer.path ? <span>{path(peer.path)}</span> : null}
+        {peer.relayServer ? (
+          <span>
+            <Trans>via {peer.relayServer}</Trans>
+          </span>
+        ) : null}
+        {peer.plannedPath ? (
+          <span>
+            <Trans>Proposed path {planned}</Trans>
+          </span>
+        ) : null}
+        {peer.running ? <StatusBadge status="running" label={t`Running`} /> : null}
+      </div>
+      {peer.lastHandshake ? <span>{formatDateTime(timestampDate(peer.lastHandshake), i18n.locale)}</span> : null}
+      {peer.observedEndpoint ? (
+        <span>
+          <Trans>Observed endpoint</Trans> <code>{peer.observedEndpoint}</code>
+        </span>
+      ) : null}
+      {peer.lastHandshake || peer.receivedBytes || peer.sentBytes ? (
+        <span>
+          <Trans>
+            {received} received · {sent} sent
+          </Trans>
+        </span>
+      ) : null}
+      {peer.problem ? <span>{problem(peer.reason, peer.problem)}</span> : null}
+      {peer.tests.length ? (
+        <ul className="mesh-tests">
+          {peer.tests.map((test) => {
+            const rtt = milliseconds.format(test.rttMicros / 1000);
+            return (
+              <li key={JSON.stringify([test.fromServer, test.toServer, test.kind, test.endpoint])}>
+                <span>
+                  {test.fromServer} → {test.toServer}
+                </span>
+                <span>{path(test.kind)}</span>
+                {test.endpoint ? <code>{test.endpoint}</code> : null}
+                {test.observedSource ? (
+                  <span>
+                    <Trans>Source</Trans> <code>{test.observedSource}</code>
+                  </span>
+                ) : null}
+                <span>{outcome(test.outcome)}</span>
+                {test.rttMicros ? (
+                  <span>
+                    <Trans>{rtt} ms</Trans>
+                  </span>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </li>
   );
 }
 

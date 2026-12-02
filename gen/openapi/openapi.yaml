@@ -16528,6 +16528,9 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/DeployStatus'
                     description: Latest delivery status of reporting this CI deploy back to its Git host.
+                staleMeshDraft:
+                    type: boolean
+                    description: A pre-measurement membership draft needs a new private network review.
                 confirmation:
                     allOf:
                         - $ref: '#/components/schemas/ChangeConfirmation'
@@ -25687,6 +25690,9 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/ServerMeshRetirement'
+                mtu:
+                    type: integer
+                    format: uint32
             description: GetServerMeshResponse reports the installation's mesh ranges, servers and links.
         GetServerResponse:
             type: object
@@ -30090,6 +30096,54 @@ components:
                     type: string
                     format: enum
             description: MemberGrant is a role someone holds in one project.
+        MeshPathEvidence:
+            type: object
+            properties:
+                firstServer:
+                    type: string
+                secondServer:
+                    type: string
+                kind:
+                    type: string
+                relayServer:
+                    type: string
+                endpoints:
+                    type: array
+                    items:
+                        type: string
+                tests:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/MeshPathEvidenceTest'
+                previousKind:
+                    type: string
+                previousEndpoints:
+                    type: array
+                    items:
+                        type: string
+            description: MeshPathEvidence explains a selected or unavailable private-network path.
+        MeshPathEvidenceTest:
+            type: object
+            properties:
+                fromServer:
+                    type: string
+                toServer:
+                    type: string
+                kind:
+                    type: string
+                endpoint:
+                    type: string
+                outcome:
+                    type: string
+                rttMicros:
+                    type: integer
+                    format: uint32
+                checkedAt:
+                    type: string
+                    format: date-time
+                observedSource:
+                    type: string
+            description: MeshPathEvidenceTest shows which direction was tested and what the agent saw.
         Mount:
             type: object
             properties:
@@ -32066,6 +32120,9 @@ components:
                     description: |-
                         What the change is for, in a person's terms, when the method that proposed
                          it knows. Unset for a change proposed as plain edits.
+                meshNeedsPasskey:
+                    type: boolean
+                    description: The server’s passkey decision for private-network edits.
                 places:
                     type: array
                     items:
@@ -32632,6 +32689,8 @@ components:
                     description: |-
                         True when names and deleted hold all that message says, so a surface can say
                          it in its own words. A note kept from before these did has only its message.
+                meshPath:
+                    $ref: '#/components/schemas/MeshPathEvidence'
             description: PlanNote is one thing a person should know before applying a plan.
         PlanPanelDomainsRequest:
             type: object
@@ -37049,7 +37108,22 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/ServerMeshNetwork'
+                action:
+                    $ref: '#/components/schemas/ServerMeshAction'
+                blockedPeer:
+                    type: string
+                    description: Peer to which the server has no usable path, when state is no_path.
+                reason:
+                    $ref: '#/components/schemas/ServerMeshReason'
             description: ServerMesh is a server's allocation and recent view of its mesh peers.
+        ServerMeshAction:
+            type: object
+            properties:
+                kind:
+                    type: string
+                changeId:
+                    type: string
+            description: ServerMeshAction is a fix a client can open for this network state.
         ServerMeshLink:
             type: object
             properties:
@@ -37074,6 +37148,28 @@ components:
                 environment:
                     type: string
             description: ServerMeshNetwork names a managed environment subnet on one server.
+        ServerMeshPathTest:
+            type: object
+            properties:
+                fromServer:
+                    type: string
+                toServer:
+                    type: string
+                kind:
+                    type: string
+                endpoint:
+                    type: string
+                outcome:
+                    type: string
+                rttMicros:
+                    type: integer
+                    format: uint32
+                checkedAt:
+                    type: string
+                    format: date-time
+                observedSource:
+                    type: string
+            description: ServerMeshPathTest shows which direction was tested and what the agent saw.
         ServerMeshPeer:
             type: object
             properties:
@@ -37097,7 +37193,28 @@ components:
                     type: string
                 running:
                     type: boolean
+                path:
+                    type: string
+                plannedPath:
+                    type: string
+                tests:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMeshPathTest'
+                reason:
+                    $ref: '#/components/schemas/ServerMeshReason'
             description: ServerMeshPeer describes a peer handshake, transfer and observed problem.
+        ServerMeshReason:
+            type: object
+            properties:
+                code:
+                    type: string
+                server:
+                    type: string
+                port:
+                    type: integer
+                    format: uint32
+            description: ServerMeshReason supplies localization arguments for a mesh status problem.
         ServerMeshRetirement:
             type: object
             properties:

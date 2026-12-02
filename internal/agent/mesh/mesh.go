@@ -91,6 +91,7 @@ type Manager struct {
 	buildPaths   map[buildPath]int
 	buildDirty   bool
 	endpoints    map[string]endpointReservation
+	pathResults  []*agentv1.MeshPathProbeResult
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -245,24 +246,36 @@ func writeFile(path string, data []byte) error {
 
 // Restore reinstates the last desired state even before the control plane connects.
 func (m *Manager) Restore(ctx context.Context) error {
+	var cleanup error
+	if !m.Fake && m.Tools != nil {
+		if _, ok := m.Tools.Find(nftables.Tool); ok {
+			if err := m.deletePathRules(ctx); err != nil {
+				cleanup = fmt.Errorf("can't clear abandoned mesh probe rules: %w", err)
+			}
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	body, err := m.readFile("desired.pb")
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return cleanup
 	}
 	if err != nil {
-		return err
+		return errors.Join(cleanup, err)
 	}
 	var desired agentv1.MeshDesired
 	if err := proto.Unmarshal(body, &desired); err != nil {
-		return err
+		return errors.Join(cleanup, err)
 	}
-	return m.apply(ctx, &desired, false)
+	return errors.Join(cleanup, m.apply(ctx, &desired, false))
 }
 
 // Apply checkpoints the full peer set and then converges the local data plane.
 func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
+	if desired.GetPathProbes() != nil {
+		desired = proto.CloneOf(desired)
+		desired.PathProbes = nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if desired.GetProbe() {
@@ -608,7 +621,22 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 	out := &agentv1.MeshReport{
 		Unavailable: m.probeProblem, Running: m.running,
 		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
-		DnsProblem: m.dnsStatus(),
+		DnsProblem:         m.dnsStatus(),
+		SupportsPathProbes: true,
+	}
+	if !m.Fake {
+		out.TailscaleAddresses = tailscaleAddresses()
+	}
+	out.SupportsMeshTransitPairs = true
+	out.SupportsMeshRestrictedPeers = true
+	out.PathResultsDelta = true
+	if n := min(len(m.pathResults), fleet.ProbeBatchSize); n > 0 {
+		out.PathResults = slices.Clone(m.pathResults[:n])
+		clear(m.pathResults[:n])
+		m.pathResults = m.pathResults[n:]
+		if len(m.pathResults) != 0 {
+			m.signalChange()
+		}
 	}
 	if m.key != (wgtypes.Key{}) {
 		key, relayPublic := m.keys.derive(&m.key)
@@ -703,10 +731,14 @@ func (m *Manager) ConfigureNetwork(ctx context.Context, req *docker.NetworkCreat
 	}
 	req.Labels[labelScope], req.Labels[labelSubnet] = networkkind.EnvironmentOf(scope), pool.String()
 	req.IPAM = &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: pool.String()}}}
+	mtu := fleet.MTU
+	if m.desired.GetPathMtu() == fleet.TailscaleMTU {
+		mtu = fleet.TailscaleMTU
+	}
 	req.Options = map[string]string{
 		"com.docker.network.bridge.gateway_mode_ipv4":       "nat",
 		"com.docker.network.bridge.trusted_host_interfaces": fleet.Interface,
-		"com.docker.network.driver.mtu":                     strconv.Itoa(fleet.MTU),
+		"com.docker.network.driver.mtu":                     strconv.Itoa(mtu),
 	}
 	return nil
 }

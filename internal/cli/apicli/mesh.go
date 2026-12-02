@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package apicli
+
+import (
+	"fmt"
+	"io"
+
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/mesh"
+)
+
+func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
+	if status.GetMtu() > 0 {
+		fmt.Fprintf(w, "Private network · MTU %d\n", status.GetMtu())
+	}
+	for _, server := range status.GetServers() {
+		label := map[string]string{
+			"running": "Running", "waiting_agent": "Waiting for agent", "checking_paths": "Checking paths",
+			"starting": "Starting WireGuard", "needs_attention": "Needs attention", "not_joined": "Not in the network yet",
+		}[server.GetState()]
+		if server.GetState() == "no_path" {
+			label = "No path to " + server.GetBlockedPeer()
+		} else if label == "" {
+			label = "Not in the network yet"
+		}
+		fmt.Fprintf(w, "\n%s · %s\n", server.GetName(), label)
+		for _, value := range []string{server.GetAddress(), server.GetContainerBlock(), server.GetEndpoint(), server.GetProblem()} {
+			if value != "" {
+				fmt.Fprintln(w, "  "+value)
+			}
+		}
+		for _, peer := range server.GetPeers() {
+			fmt.Fprint(w, "  "+peer.GetName())
+			if path := peer.GetPath(); path != "" {
+				fmt.Fprint(w, " · "+meshPathName(path))
+			}
+			if peer.GetRelayServer() != "" {
+				fmt.Fprint(w, " via "+peer.GetRelayServer())
+			}
+			if path := peer.GetPlannedPath(); path != "" {
+				fmt.Fprint(w, " · Proposed path "+meshPathName(path))
+			}
+			if peer.GetRunning() {
+				fmt.Fprint(w, " · Running")
+			}
+			if peer.GetLastHandshake() != nil {
+				fmt.Fprintf(w, " · %d bytes received · %d bytes sent", peer.GetReceivedBytes(), peer.GetSentBytes())
+			}
+			fmt.Fprintln(w)
+			if peer.GetObservedEndpoint() != "" {
+				fmt.Fprintln(w, "    Observed endpoint "+peer.GetObservedEndpoint())
+			}
+			if peer.GetProblem() != "" {
+				fmt.Fprintln(w, "    "+peer.GetProblem())
+			}
+			for _, test := range peer.GetTests() {
+				outcome := map[string]string{
+					mesh.ProbePassed: "Answered", mesh.ProbeNoAddress: "No address", mesh.ProbeNoAnswer: "No answer",
+					mesh.ProbeNoRoute: "No route", mesh.ProbeRefused: "Refused", "review_required": "Endpoint review required",
+				}[test.GetOutcome()]
+				if outcome == "" {
+					outcome = "Not checked yet"
+				}
+				fmt.Fprintf(w, "    %s → %s · %s", test.GetFromServer(), test.GetToServer(), meshPathName(test.GetKind()))
+				if test.GetEndpoint() != "" {
+					fmt.Fprint(w, " · "+test.GetEndpoint())
+				}
+				fmt.Fprint(w, " · "+outcome)
+				if test.GetRttMicros() > 0 {
+					fmt.Fprintf(w, " in %.1f ms", float64(test.GetRttMicros())/1000)
+				}
+				if source := test.GetObservedSource(); source != "" {
+					fmt.Fprint(w, " · Source "+source)
+				}
+				fmt.Fprintln(w)
+			}
+		}
+		if action := server.GetAction(); action != nil {
+			if id := action.GetChangeId(); id != "" {
+				fmt.Fprintf(w, "  Review plan with dockwell changes get %s\n", id)
+			} else {
+				fmt.Fprintln(w, "  Review options with dockwell servers plan-mesh")
+			}
+		}
+	}
+	for _, link := range status.GetLinks() {
+		fmt.Fprintf(w, "\nExplicit link %s ↔ %s\n", link.GetFromSubnet(), link.GetToSubnet())
+	}
+	for _, retirement := range status.GetRetirements() {
+		fmt.Fprintf(w, "\nAddresses held for %s. Waiting for %v\n", retirement.GetServer(), retirement.GetWaitingServers())
+	}
+}
+
+func meshPathName(kind string) string {
+	switch kind {
+	case mesh.PathIPv4:
+		return "Public IPv4"
+	case mesh.PathIPv6:
+		return "Public IPv6"
+	case mesh.PathTailscale:
+		return "Tailscale"
+	case mesh.PathRelay:
+		return "Dockwell relay"
+	default:
+		return "Previously reviewed"
+	}
+}

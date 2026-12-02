@@ -473,6 +473,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Store != nil && cfg.Fleet != nil && cfg.Changes != nil {
 		cfg.mesh = meshcontrol.New(cfg.Store, cfg.Changes, cfg.Fleet, cfg.Logger)
+		cfg.Changes.SetMeshPathCheck(cfg.mesh.CheckPaths)
 		if cfg.Agents != nil {
 			cfg.mesh.Discovery(cfg.Agents)
 			cfg.Changes.SetMeshDNSDrain(cfg.mesh.DrainDNS)

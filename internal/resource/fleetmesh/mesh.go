@@ -94,6 +94,13 @@ func (Type) Validate(m proto.Message) error {
 			return errors.New("the relay must be a mesh member with a public UDP endpoint")
 		}
 	}
+	if err := validatePaths(s, servers, overlay, pool); err != nil {
+		return err
+	}
+	if err := validateCandidates(s.GetCandidates(), overlay, pool); err != nil {
+		return err
+	}
+
 	for server, endpoint := range s.GetEndpointOverrides() {
 		if server == "" {
 			return errors.New("each mesh endpoint override needs a server")
@@ -126,6 +133,75 @@ func (Type) Validate(m proto.Message) error {
 	return nil
 }
 
+func validatePaths(s *spec.FleetMesh, servers map[string]bool, overlay, pool netip.Prefix) error {
+	seen := map[[2]string]bool{}
+	var relayEndpoint string
+	var legacyEndpoint string
+	for _, member := range s.GetMembers() {
+		if member.GetServerId() == s.GetRelayServer() {
+			if ip, err := netip.ParseAddr(member.GetOuterAddress()); err == nil {
+				legacyEndpoint = netip.AddrPortFrom(ip, mesh.TransitPort).String()
+			}
+			break
+		}
+	}
+	for _, path := range s.GetPaths() {
+		a, b := path.GetFirstServer(), path.GetSecondServer()
+		pair := [2]string{a, b}
+		if !s.GetReviewedPaths() || !servers[a] || !servers[b] || a >= b || seen[pair] {
+			return errors.New("each private path needs two different fleet members and one reviewed entry")
+		}
+		seen[pair] = true
+		first, second, kind := path.GetFirstEndpoint(), path.GetSecondEndpoint(), path.GetKind()
+		if kind == mesh.PathRelay {
+			if relay := s.GetRelayServer(); relay == "" || relay == a || relay == b || first != "" || second != "" {
+				return errors.New("a relayed pair needs a third server as its relay")
+			}
+			endpoint := path.GetRelayEndpoint()
+			if endpoint == "" {
+				endpoint = legacyEndpoint
+			}
+			ep, err := mesh.Endpoint(endpoint)
+			if err != nil || ep.Port() != mesh.TransitPort || mesh.EndpointInRanges(endpoint, overlay, pool) ||
+				relayEndpoint != "" && relayEndpoint != endpoint {
+				return errors.New("relayed pairs need one shared UDP relay endpoint outside the mesh ranges. Review the mesh plan again")
+			}
+			relayEndpoint = endpoint
+			continue
+		}
+		if first == "" && second == "" || path.GetRelayEndpoint() != "" {
+			return errors.New("a private path needs a reachable endpoint")
+		}
+		for _, raw := range []string{first, second} {
+			if raw == "" {
+				continue
+			}
+			ep, err := mesh.Endpoint(raw)
+			if err != nil || mesh.EndpointInRanges(raw, overlay, pool) {
+				return errors.New("use a private network endpoint outside its reserved mesh ranges")
+			}
+			switch kind {
+			case mesh.PathIPv4:
+				if ep.Addr().Is4() {
+					continue
+				}
+			case mesh.PathIPv6:
+				if ep.Addr().Is6() {
+					continue
+				}
+			case mesh.PathTailscale:
+				if mesh.IsTailscaleAddress(ep.Addr()) && ep.Port() == mesh.Port {
+					continue
+				}
+			case mesh.PathLegacy:
+				continue
+			}
+			return errors.New("a private network endpoint must match its path type")
+		}
+	}
+	return nil
+}
+
 // ActsElsewhere describes an irreversible replacement of an agent's key.
 func (Type) ActsElsewhere(current, desired proto.Message) string {
 	before, _ := current.(*spec.FleetMesh)
@@ -140,4 +216,35 @@ func (Type) ActsElsewhere(current, desired proto.Message) string {
 		}
 	}
 	return ""
+}
+
+func validateCandidates(rows []*spec.FleetMeshCandidate, overlay, pool netip.Prefix) error {
+	counts := map[string]int{}
+	seen := map[[3]string]bool{}
+	for _, row := range rows {
+		id, kind, address := row.GetServerId(), row.GetKind(), row.GetEndpoint()
+		counts[id]++
+		key := [3]string{id, kind, address}
+		ep, err := mesh.Endpoint(address)
+		if id == "" || err != nil || seen[key] || counts[id] > mesh.MaxProbeCandidates ||
+			mesh.EndpointInRanges(address, overlay, pool) {
+			return errors.New("a private network probe candidate is invalid or repeated. Review the advertised endpoints again")
+		}
+		seen[key] = true
+		valid := false
+		switch kind {
+		case mesh.PathIPv4:
+			valid = ep.Addr().Is4() && ep.Port() == mesh.Port
+		case mesh.PathIPv6:
+			valid = ep.Addr().Is6() && ep.Port() == mesh.Port
+		case mesh.PathTailscale:
+			valid = mesh.IsTailscaleAddress(ep.Addr()) && ep.Port() == mesh.Port
+		case mesh.PathRelay:
+			valid = ep.Port() == mesh.TransitPort
+		}
+		if !valid {
+			return errors.New("a private network probe candidate does not match its path type. Review the advertised endpoints again")
+		}
+	}
+	return nil
 }

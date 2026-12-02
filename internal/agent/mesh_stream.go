@@ -21,6 +21,20 @@ func runMeshStream(ctx context.Context, cfg Config, desired <-chan *agentv1.Mesh
 		changed = source.Changed()
 	}
 	var last *agentv1.MeshReport
+	var policy *agentv1.MeshDesired
+	var lastProbes *agentv1.MeshPathProbeConfig
+	var probes chan *agentv1.MeshPathProbeConfig
+	prober, canProbe := cfg.Mesh.(interface {
+		RunPathProbes(context.Context, <-chan *agentv1.MeshPathProbeConfig)
+	})
+	probeCtx, stopProbes := context.WithCancel(ctx)
+	var probesDone chan struct{}
+	defer func() {
+		stopProbes()
+		if probesDone != nil {
+			<-probesDone
+		}
+	}()
 	var sent time.Time
 	report := func(force bool) error {
 		now := cfg.Mesh.Report(ctx)
@@ -46,7 +60,33 @@ func runMeshStream(ctx context.Context, cfg Config, desired <-chan *agentv1.Mesh
 			if ctx.Err() != nil {
 				return nil
 			}
-			if err := cfg.Mesh.Apply(ctx, next); err != nil {
+			config := next.GetPathProbes()
+			if config != nil {
+				next = proto.CloneOf(next)
+				next.PathProbes = nil
+			}
+			probesChanged := !proto.Equal(lastProbes, config)
+			if canProbe && probesChanged {
+				if probes == nil {
+					probes = make(chan *agentv1.MeshPathProbeConfig, 1)
+					probesDone = make(chan struct{})
+					go func() {
+						defer close(probesDone)
+						prober.RunPathProbes(probeCtx, probes)
+					}()
+				}
+				select {
+				case <-probes:
+				default:
+				}
+				probes <- config
+			}
+			lastProbes = config
+			if probesChanged && proto.Equal(policy, next) {
+				continue
+			}
+			policy = next
+			if err := cfg.Mesh.Apply(ctx, policy); err != nil {
 				cfg.Logger.WarnContext(ctx, "can't configure the private network", "error", err)
 			}
 			force = true

@@ -4020,6 +4020,9 @@ message MeshDesired {
   // port, TCP alone (ADR 0120). Each agent applies those it's an end of. Numbered
   // in fleet ingress's block, 560 to 569.
   repeated MeshIngress ingress = 560;
+  // Expiring underlay tests are stream state and are never checkpointed.
+  MeshPathProbeConfig path_probes = 561;
+  uint32 path_mtu = 562;
   // Mesh 2 uses fields 570 to 579 (ADR 0121).
   repeated MeshDNSRecord dns_records = 570;
   MeshTransit transit = 571;
@@ -4039,6 +4042,16 @@ message MeshTransit {
   repeated MeshPeer peers = 2;
   // Addresses of the outbound-only peers whose encrypted traffic may traverse this node.
   repeated string forward = 3;
+  // Exact permitted client pairs on a relay with reviewed paths.
+  repeated MeshTransitPair pairs = 560;
+  // Restricted relay peers. Legacy peers and forward are empty for this policy.
+  repeated MeshPeer restricted_peers = 561;
+}
+
+// MeshTransitPair identifies the two inner WireGuard ends of a relay path.
+message MeshTransitPair {
+  string first = 1;
+  string second = 2;
 }
 
 // MeshIngress lets one server's ingress reach one replica's port over the tunnel.
@@ -4083,6 +4096,13 @@ message MeshReport {
   uint64 generation = 7;
   bytes applied = 8;
   repeated MeshNetwork allocations = 9;
+  bool supports_path_probes = 560;
+  repeated string tailscale_addresses = 561;
+  repeated MeshPathProbeResult path_results = 562;
+  bool supports_mesh_transit_pairs = 563;
+  // Path results are a bounded update to this stream’s observations.
+  bool path_results_delta = 564;
+  bool supports_mesh_restricted_peers = 565;
   // A second public key ready for a reviewed rotation. The private key stays local.
   bytes next_public_key = 570;
   bool supports_mesh_transit = 571;
@@ -4092,6 +4112,40 @@ message MeshReport {
   repeated MeshDNSObservation dns_observations = 574;
   // A bridge resolver warning that does not stop the WireGuard mesh.
   string dns_problem = 575;
+}
+
+// MeshPathProbeConfig authorizes tests with currently connected fleet peers.
+message MeshPathProbeConfig {
+  int64 expires_unix = 1;
+  repeated MeshPathProbePeer peers = 2;
+}
+
+// MeshPathProbePeer holds directional credentials and literal candidate endpoints.
+message MeshPathProbePeer {
+  string server_id = 1;
+  bytes send_key = 2;
+  bytes receive_key = 3;
+  repeated MeshPathProbeEndpoint endpoints = 4;
+  // Directional authorization ID, stable across credential rotation.
+  string grant_id = 5;
+}
+
+// MeshPathProbeEndpoint is one address at which this peer may answer.
+message MeshPathProbeEndpoint {
+  string kind = 1;
+  string address = 2;
+}
+
+// MeshPathProbeResult is a recent bounded round trip or its failure reason.
+message MeshPathProbeResult {
+  string server_id = 1;
+  MeshPathProbeEndpoint endpoint = 2;
+  string outcome = 3;
+  uint32 rtt_micros = 4;
+  int64 checked_unix = 5;
+  // Source IP as seen by the responder, signed in its reply.
+  string observed_source = 6;
+  string grant_id = 7;
 }
 
 // MeshDNSObservation holds the last eligible workload on a reviewed bridge.

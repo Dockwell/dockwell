@@ -3147,8 +3147,31 @@ message FleetMesh {
   repeated FleetMeshLink links = 4;
   map<string, string> endpoint_overrides = 5;
   repeated FleetMeshRetired retired = 6;
+  // Older revisions inferred direct peers from their member endpoints.
+  bool reviewed_paths = 7;
+  repeated FleetMeshPath paths = 8;
+  repeated FleetMeshCandidate candidates = 9;
   string relay_server = 570;
   bool relay_automatic = 571;
+}
+
+// FleetMeshCandidate allows probes to one advertised endpoint of a fleet server.
+message FleetMeshCandidate {
+  string server_id = 1;
+  string kind = 2;
+  string endpoint = 3;
+}
+
+// FleetMeshPath pins the endpoints selected for a pair in its reviewed plan.
+// An empty endpoint means that side initiates to the other and can roam.
+message FleetMeshPath {
+  string first_server = 1;
+  string second_server = 2;
+  string first_endpoint = 3;
+  string second_endpoint = 4;
+  string kind = 5;
+  // Selected UDP endpoint of the fleet's relay. Older relay paths use the member endpoint.
+  string relay_endpoint = 6;
 }
 
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.

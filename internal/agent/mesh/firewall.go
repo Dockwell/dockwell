@@ -113,8 +113,12 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	fmt.Fprintf(&b, "oifname %s drop\n}\n", w)
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
 	writeTransitRules(&b, transit, "forward")
-	if transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
-		mss := fleet.RelayedMTU - 40
+	mtu := desired.GetPathMtu()
+	if mtu == 0 && transit != nil && !slices.ContainsFunc(transitPeers(transit), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
+		mtu = fleet.RelayedMTU
+	}
+	if mtu == fleet.RelayedMTU || mtu == fleet.TailscaleMTU {
+		mss := mtu - 40
 		for _, direction := range []string{"iifname", "oifname"} {
 			fmt.Fprintf(&b, "%s %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n",
 				direction, w, mss, mss)
@@ -231,6 +235,13 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 	return out
 }
 
+func transitPeers(transit *agentv1.MeshTransit) []*agentv1.MeshPeer {
+	if len(transit.GetRestrictedPeers()) > 0 {
+		return transit.GetRestrictedPeers()
+	}
+	return transit.GetPeers()
+}
+
 // Only the public node transits packets, and only between the /32 addresses
 // attributed by WireGuard to the reviewed outbound-only peers. The inner mesh
 // keys, addresses and firewall rules remain unchanged at those endpoints.
@@ -243,8 +254,16 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 	if err != nil || !local.Addr().Is4() || local.Bits() != 32 {
 		return
 	}
+	restricted := len(transit.GetRestrictedPeers()) > 0
+	forwarded := transit.GetForward()
+	if restricted {
+		forwarded = make([]string, 0, len(transit.GetRestrictedPeers()))
+		for _, peer := range transit.GetRestrictedPeers() {
+			forwarded = append(forwarded, peer.GetAddress())
+		}
+	}
 	var allowed []string
-	for _, raw := range transit.GetForward() {
+	for _, raw := range forwarded {
 		if p, err := netip.ParsePrefix(raw); err == nil && p.Addr().Is4() && p.Bits() == 32 {
 			allowed = append(allowed, p.String())
 		}
@@ -253,7 +272,7 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 		return
 	}
 	peers := "{ " + strings.Join(allowed, ", ") + " }"
-	isRelay := slices.ContainsFunc(transit.GetPeers(), func(peer *agentv1.MeshPeer) bool { return peer.GetRoaming() })
+	isRelay := slices.ContainsFunc(transitPeers(transit), func(peer *agentv1.MeshPeer) bool { return peer.GetRoaming() })
 	ingress, forward := uint32(nftables.MeshIngressMark), uint32(nftables.MeshForwardMark)
 	switch chain {
 	case "input":
@@ -291,8 +310,21 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 	case "forward":
 		fmt.Fprintf(b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n", w, ^forward, w, ^forward)
 		if isRelay {
-			fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
-				w, w, peers, peers, fleet.Port, fleet.Port, forward)
+			if !restricted && len(transit.GetPairs()) == 0 {
+				fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+					w, w, peers, peers, fleet.Port, fleet.Port, forward)
+			} else {
+				for _, pair := range transit.GetPairs() {
+					a, z := pair.GetFirst(), pair.GetSecond()
+					if a == z || !slices.Contains(allowed, a) || !slices.Contains(allowed, z) {
+						continue
+					}
+					for _, ends := range [][2]string{{a, z}, {z, a}} {
+						fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+							w, w, ends[0], ends[1], fleet.Port, fleet.Port, forward)
+					}
+				}
+			}
 		}
 		fmt.Fprintf(b, "iifname %s drop\noifname %s drop\n", w, w)
 	}

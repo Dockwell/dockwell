@@ -907,6 +907,8 @@ type Record struct {
 	store.Change
 	// Plan is the plan in full. Changes leaves it out: a list has Brief.
 	Plan *Plan
+	// StaleMeshDraft asks the reader to replace a pre-measurement membership draft.
+	StaleMeshDraft bool
 	// Brief is what a list shows of the plan.
 	Brief    Brief
 	Progress Progress
@@ -1168,6 +1170,9 @@ func (e *Engine) Change(ctx context.Context, changeID string) (*Record, error) {
 			return err
 		}
 		r.Brief = r.Plan.Brief()
+		if r.StaleMeshDraft, err = e.staleMeshDraft(ctx, tx, c); err != nil {
+			return err
+		}
 		return e.complete(ctx, tx, []*Record{r})
 	})
 	if err != nil {
