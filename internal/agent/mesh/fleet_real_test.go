@@ -501,6 +501,8 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			{"route", "add", "blackhole", rangeAt.String()},
 			{"route", "add", "unreachable", rangeAt.String(), "table", "52"},
 			{"rule", "add", "pref", "6000", "to", rangeAt.String(), "lookup", "52"},
+			{"rule", "add", "pref", "32764", "to", rangeAt.String(), "prohibit"},
+			{"rule", "add", "pref", "33000", "to", rangeAt.String(), "prohibit"},
 		} {
 			in(b.pid, append([]string{"ip"}, args...)...)
 			if _, err := sampleFleetKernel(t, exe, b.pid, conflict); err == nil || !strings.Contains(err.Error(), "conflicts with") {
@@ -509,7 +511,11 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			args[1] = "del"
 			in(b.pid, append([]string{"ip"}, args...)...)
 		}
+		in(b.pid, "ip", "rule", "add", "pref", "32765", "to", isis, "lookup", "main")
 		stamp()
+		if rules := in(b.pid, "ip", "rule", "show"); !strings.Contains(rules, "32765:\tfrom all to "+isis) || !strings.Contains(rules, "32764:\tfrom all to "+rangeAt.String()) {
+			t.Fatalf("fleet failed to leave the administrator priority untouched: %s", rules)
+		}
 		if routes := in(b.pid, "ip", "route", "show", "proto", "187"); !strings.Contains(routes, isis) {
 			t.Fatalf("fleet reservation removed an unrelated IS-IS route: %q", routes)
 		}
@@ -542,6 +548,158 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			}
 		}
 		want()
+		t.Run("keeps policy on unknown inventory and releases it on conflict", func(t *testing.T) {
+			rules := in(b.pid, "ip", "rule", "show")
+			routes := in(b.pid, "ip", "route", "show", "table", "24629")
+			fence := in(b.pid, "nft", "list", "table", "inet", "dockwell_fleet")
+			outage := conflict
+			outage.Docker = filepath.Join(t.TempDir(), "absent.sock")
+			if _, err := sampleFleetKernel(t, exe, b.pid, outage); err == nil || !strings.Contains(err.Error(), "could not read Docker IPAM") {
+				t.Fatalf("the agent did not report the unknown Docker inventory: %v", err)
+			}
+			if in(b.pid, "ip", "rule", "show") != rules ||
+				in(b.pid, "ip", "route", "show", "table", "24629") != routes ||
+				in(b.pid, "nft", "list", "table", "inet", "dockwell_fleet") != fence {
+				t.Fatal("an unavailable inventory changed the installed policy")
+			}
+			want()
+			in(b.pid, "ip", "route", "add", "blackhole", rangeAt.String())
+			if _, err := sampleFleetKernel(t, exe, b.pid, conflict); err == nil || !strings.Contains(err.Error(), "conflicts with host route") {
+				t.Fatalf("the agent did not report the late route conflict: %v", err)
+			}
+			if got := in(b.pid, "ip", "rule", "show"); strings.Contains(got, "lookup 24629") ||
+				!strings.Contains(got, isis) {
+				t.Fatalf("the confirmed collision did not release only the fleet lookup: %s", got)
+			}
+			if fromCaddy("http://"+vip+":8080/") == nil {
+				t.Fatal("the conflicting route still allowed new fleet traffic")
+			}
+			in(b.pid, "ip", "route", "del", "blackhole", rangeAt.String())
+			stamp()
+			want()
+		})
+		t.Run("a legacy WebSocket counts after cutover", func(t *testing.T) {
+			dir := t.TempDir()
+			legacy, direct := replica1+":8082", vip+":8082"
+			paths := slices.Clone(a.d.Ingress)
+			a.d.Ingress = append(a.d.Ingress,
+				&agentv1.MeshIngress{From: aAddress, To: replica1, Port: 8082},
+				&agentv1.MeshIngress{From: aAddress, To: vip, Port: 8082, DockerAddress: replica1})
+			b.d.Ingress = a.d.Ingress
+			for _, n := range []dockerNode{a, b} {
+				if err := apply(n, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			insidePID := d("--host=unix://"+b.socket, "inspect", "-f", "{{.State.Pid}}", "replica-1")
+			ns := "/proc/" + b.pid + "/root/proc/" + insidePID + "/ns/net"
+			app := exec.CommandContext(t.Context(), "nsenter", "--net="+ns, "--", exe, "-test.run=^TestFleetSpikeHTTPHelper$")
+			app.Env = append(os.Environ(), "DOCKWELL_FLEET_SPIKE_ADDR="+replica1, "DOCKWELL_FLEET_SPIKE_NAME=legacy")
+			ownFleetSpikeProcess(t, app)
+			config := filepath.Join(dir, "caddy.json")
+			marker := filepath.Join(dir, "serving", "route", legacy)
+			if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(marker, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(config, fleetSpikeCaddyJSON(dir, legacy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			proxy := asCaddy(caddyBin, "run", "--config", config)
+			proxy.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+			ownFleetSpikeProcess(t, proxy)
+			// Seed an unrelated conntrack bit before Dockwell admits the socket.
+			in(a.pid, "nft", "add", "table", "inet", "admin_test")
+			in(a.pid, "nft", "add", "chain", "inet", "admin_test", "output", "{ type filter hook output priority -170; policy accept; }")
+			in(a.pid, "nft", "add", "rule", "inet", "admin_test", "output", "ip", "daddr", replica1, "tcp", "dport", "8082", "ct", "mark", "set", "ct", "mark", "|", "0x80000000")
+			t.Cleanup(func() { in(a.pid, "nft", "delete", "table", "inet", "admin_test") })
+			in(a.pid, "nft", "insert", "rule", "inet", "dockwell", "input", "tcp", "dport", "18080", "accept")
+			url := "http://203.0.113.10:18080"
+			ws, err := websocket.NewConfig("ws://203.0.113.10:18080/ws", url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stream *websocket.Conn
+			for until := time.Now().Add(8 * time.Second); ; {
+				stream, err = ws.DialContext(t.Context())
+				if err == nil {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatal(err)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			defer stream.Close()
+			mark := "mark=" + strconv.FormatUint(uint64(0x80000000|nftables.FleetConnProxy), 10)
+			if got := in(a.pid, "conntrack", "-L", "-p", "tcp", "--orig-dst", replica1, "--dport", "8082", "-o", "extended"); !strings.Contains(got, mark) {
+				t.Fatalf("fleet admission lost another firewall's conntrack bit: %s", got)
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			drain := conflict
+			drain.Target.Draining, drain.Target.Ports = true, []uint32{8082}
+			sample := func() fleetaddr.Status {
+				t.Helper()
+				st, err := sampleFleetKernel(t, exe, b.pid, drain)
+				if err != nil || !st.Target.Draining || st.Fence == "" {
+					t.Fatalf("legacy drain has no live proof: %+v %v", st, err)
+				}
+				return st
+			}
+			if st := sample(); st.Open != 1 {
+				t.Fatalf("the live legacy WebSocket was missing from the proof: %+v", st)
+			}
+			if fromCaddy("http://"+legacy+"/") == nil {
+				t.Fatal("the legacy destination still accepted new traffic during the mesh linger")
+			}
+			a.d.Ingress = append(slices.Clone(paths), &agentv1.MeshIngress{From: aAddress, To: vip, Port: 8082, DockerAddress: replica1})
+			b.d.Ingress = a.d.Ingress
+			for _, n := range []dockerNode{a, b} {
+				if err := apply(n, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := stream.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if err := websocket.Message.Send(stream, "still live"); err != nil {
+				t.Fatal(err)
+			}
+			var echo string
+			if err := websocket.Message.Receive(stream, &echo); err != nil || echo != "still live" {
+				t.Fatalf("legacy stream stopped during the switch to %s: %q %v", direct, echo, err)
+			}
+			if st := sample(); st.Open != 1 {
+				t.Fatalf("the retired legacy destination no longer counted: %+v", st)
+			}
+			if err := stream.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for until := time.Now().Add(5 * time.Second); ; {
+				if st := sample(); st.Open == 0 {
+					time.Sleep(100 * time.Millisecond)
+					if fresh := sample(); fresh.Open == 0 && st.Fence == fresh.Fence {
+						break
+					}
+				}
+				if time.Now().After(until) {
+					t.Fatal("the fence never reported two empty samples after the stream closed")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			a.d.Ingress, b.d.Ingress = paths, paths
+			for _, n := range []dockerNode{a, b} {
+				if err := apply(n, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stamp()
+		})
+
 		t.Run("agents stop and die under traffic", func(t *testing.T) {
 			dir := t.TempDir()
 			addr := vip + ":8082"
@@ -554,7 +712,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := fleetKernelCase{
-				Dir: t.TempDir(), Docker: a.socket, Marker: marker,
+				Dir: t.TempDir(), Docker: a.socket, Marker: marker, Group: "/" + cgroup,
 				Target: fleetaddr.Target{
 					Address:     fleet.FleetAddress(fleet.FleetRange(localBlock), 1).String(),
 					Environment: env[0], Service: "same-a", Ports: []uint32{8080}, DockerAddress: sameA,
@@ -695,6 +853,40 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 					echo()
 					time.Sleep(200 * time.Millisecond)
 				}
+				// Start a fresh agent with a withdrawn policy and its old
+				// journal. Its first empty sync must keep this live socket.
+				cold := dest
+				cold.Cold, cold.Wait = true, false
+				raw, err := json.Marshal(cold)
+				if err != nil {
+					t.Fatal(err)
+				}
+				coldAgent := exec.CommandContext(t.Context(), "nsenter", "-t", b.pid, "-n", "-p", "--", "unshare", "--mount", "--mount-proc",
+					exe, "-test.run=^TestFleetKernelNamespaceHelper$")
+				coldAgent.Env = append(os.Environ(), "DOCKWELL_FLEET_KERNEL_FIXTURE="+string(raw), "GORACE=atexit_sleep_ms=0")
+				ownFleetSpikeProcess(t, coldAgent)
+				for until := time.Now().Add(5 * time.Second); ; {
+					rules := in(b.pid, "nft", "list", "set", "inet", "dockwell_fleet", "withdrawn")
+					if strings.Contains(rules, vip) {
+						break
+					}
+					if time.Now().After(until) {
+						t.Fatal("the cold agent never fenced the withdrawn address")
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				echo()
+				if err := stream.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := coldAgent.Wait(); err != nil {
+					t.Fatalf("the cold agent did not release the withdrawn stamp: %v", err)
+				}
+				if got := in(b.pid, "ip", "rule", "show"); strings.Contains(got, "lookup 24629") {
+					t.Fatalf("the cold agent left the fleet lookup behind: %s", got)
+				}
+				stamp()
+
 				a.d.Ingress, b.d.Ingress = paths, paths
 				for _, n := range []dockerNode{a, b} {
 					if err := apply(n, "", ""); err != nil {
@@ -845,6 +1037,34 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		}
 		stamp()
 		want()
+		t.Run("uninstall removes the owned kernel state", func(t *testing.T) {
+			uninstall := conflict
+			uninstall.Uninstall = true
+			id := d("--host=unix://"+b.socket, "network", "inspect", "-f", "{{.Id}}", nb)
+			bridge := "br-" + id[:12]
+			pid := d("--host=unix://"+b.socket, "inspect", "-f", "{{.State.Pid}}", "replica-1")
+			ns := "/proc/" + b.pid + "/root/proc/" + pid + "/ns/net"
+			if _, err := sampleFleetKernel(t, exe, b.pid, uninstall); err != nil {
+				t.Fatal(err)
+			}
+			if got := in(b.pid, "ip", "rule", "show"); strings.Contains(got, "lookup 24629") || !strings.Contains(got, isis) {
+				t.Fatalf("uninstall left a fleet rule or removed another rule: %s", got)
+			}
+			if err := tryIn(b.pid, "ip", "route", "show", "table", "24629"); err == nil {
+				t.Fatal("uninstall left the fleet routing table")
+			}
+			if err := tryIn(b.pid, "nft", "list", "table", "inet", "dockwell_fleet"); err == nil {
+				t.Fatal("uninstall left the fleet firewall")
+			}
+			if got := in(b.pid, "ip", "neigh", "show", "to", vip, "dev", bridge); got != "" {
+				t.Fatalf("uninstall left the fleet neighbor: %s", got)
+			}
+			if got := run("nsenter", "--net="+ns, "--", "ip", "-4", "address", "show", "dev", "lo"); strings.Contains(got, vip) {
+				t.Fatalf("uninstall left the namespace address: %s", got)
+			}
+			stamp()
+		})
+
 		t.Run("bridge handoff and pending journal cleanup", func(t *testing.T) {
 			oldID := d("--host=unix://"+b.socket, "network", "inspect", "-f", "{{.Id}}", nb)
 			moved := d("--host=unix://"+b.socket, "network", "create", "--subnet", "172.29.124.0/24", "fleet-moved")
@@ -858,7 +1078,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if got := in(b.pid, "ip", "neigh", "show", "to", vip, "dev", "br-"+oldID[:12]); got != "" {
 				t.Fatalf("the old bridge still has the permanent neighbor: %s", got)
 			}
-			if got := in(b.pid, "ip", "route", "get", vip); !strings.Contains(got, "dev "+movedBridge) {
+			if got := in(b.pid, "ip", "route", "get", vip, "mark", "0x0800"); !strings.Contains(got, "dev "+movedBridge) {
 				t.Fatalf("the fleet address did not follow its new bridge: %s", got)
 			}
 

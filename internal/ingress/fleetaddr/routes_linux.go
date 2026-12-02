@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/dockwell/dockwell/internal/agent/nftables"
+	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
@@ -20,13 +22,15 @@ func network(p netip.Prefix) *net.IPNet {
 }
 
 func rangeRoute(p netip.Prefix) *netlink.Route {
-	return &netlink.Route{Dst: network(p), Table: routeTable, Type: unix.RTN_UNREACHABLE, Protocol: unix.RTPROT_STATIC}
+	return &netlink.Route{Dst: network(p), Table: routeTable, Type: unix.RTN_UNREACHABLE, Protocol: routeProtocol}
 }
 
-func rangeRule(p netip.Prefix) *netlink.Rule {
+func rangeRule(p netip.Prefix, priority int) *netlink.Rule {
 	r := netlink.NewRule()
-	r.Family, r.Priority, r.Table, r.Dst = unix.AF_INET, rulePriority, routeTable, network(p)
-	r.Protocol, r.Type = unix.RTPROT_STATIC, unix.RTN_UNICAST
+	r.Family, r.Priority, r.Table, r.Dst = unix.AF_INET, priority, routeTable, network(p)
+	mark := uint32(nftables.FleetRouteMark)
+	r.Mark, r.Mask = mark, &mark
+	r.Protocol, r.Type = routeProtocol, unix.RTN_UNICAST
 	return r
 }
 
@@ -98,133 +102,184 @@ func (k *Kernel) ownsRoute(r netlink.Route) bool {
 }
 
 func (k *Kernel) ownsRule(r netlink.Rule) bool {
-	for p := range k.allocated {
-		if sameFleetRule(r, *rangeRule(p)) {
+	for p, priority := range k.priorities {
+		if sameFleetRule(r, *rangeRule(p, priority)) {
 			return true
 		}
 	}
 	return false
 }
 
-func (k *Kernel) checkRangeConflicts(ctx context.Context, wanted map[netip.Prefix]bool) error {
-	if len(wanted) == 0 {
-		return nil
-	}
+type inventory struct {
+	routes   []netlink.Route
+	rules    []netlink.Rule
+	networks []docker.Network
+}
+
+func (in inventory) hasRule(want *netlink.Rule) bool {
+	return slices.ContainsFunc(in.rules, func(r netlink.Rule) bool { return sameFleetRule(r, *want) })
+}
+
+func readInventory(ctx context.Context, client *docker.Client) (inventory, error) {
 	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{}, netlink.RT_FILTER_TABLE)
 	if err != nil {
-		return err
+		return inventory{}, fmt.Errorf("could not read host routes: %w", err)
 	}
 	rules, err := netlink.RuleList(netlink.FAMILY_V4)
 	if err != nil {
-		return err
+		return inventory{}, fmt.Errorf("could not read host policy rules: %w", err)
 	}
-	conflict := func(p netip.Prefix, description string) error {
-		return fmt.Errorf("fleet range %s conflicts with %s. Free the range before moving traffic to fleet addresses", p, description)
+	networks, err := client.ListCleanupNetworks(ctx, 1200)
+	if err != nil {
+		return inventory{}, fmt.Errorf("could not read Docker IPAM: %w", err)
 	}
-	overlap := func(p netip.Prefix, dst *net.IPNet) bool {
+	if networks == nil {
+		return inventory{}, errors.New("Docker returned no network inventory")
+	}
+	for i := range networks {
+		n := &networks[i]
+		if n.ID == "" || n.Driver == "" || n.Driver == "bridge" && len(n.IPAM.Config) == 0 {
+			return inventory{}, fmt.Errorf("Docker returned incomplete IPAM for network %s", n.Name)
+		}
+		for _, entry := range n.IPAM.Config {
+			if _, err := netip.ParsePrefix(entry.Subnet); err != nil {
+				return inventory{}, fmt.Errorf("Docker returned incomplete IPAM for network %s: %w", n.Name, err)
+			}
+		}
+	}
+	return inventory{routes: routes, rules: rules, networks: networks}, nil
+}
+
+func targetRanges(targets []Target) (map[netip.Prefix]bool, error) {
+	wanted := make(map[netip.Prefix]bool)
+	for _, target := range targets {
+		a, err := netip.ParseAddr(target.Address)
+		if err != nil || !a.Is4() || !a.IsPrivate() {
+			return nil, errors.New("the fleet address is invalid")
+		}
+		wanted[netip.PrefixFrom(a, 26).Masked()] = true
+	}
+	return wanted, nil
+}
+
+func describeConflict(p netip.Prefix, description string) error {
+	return fmt.Errorf("fleet range %s conflicts with %s. Use a fleet range outside that policy or move the conflicting rule or route", p, description)
+}
+
+func builtinRule(r *netlink.Rule) bool {
+	expected := map[int]int{0: unix.RT_TABLE_LOCAL, 32766: unix.RT_TABLE_MAIN, 32767: unix.RT_TABLE_DEFAULT}
+	table, found := expected[r.Priority]
+	return found && r.Table == table && r.Dst == nil && r.Src == nil && r.Mark == 0 &&
+		r.Mask == nil && !r.Invert && r.IifName == "" && r.OifName == "" && r.UIDRange == nil &&
+		r.Goto < 0 && r.SuppressPrefixlen < 0 && r.SuppressIfgroup < 0 && r.IPProto == 0
+}
+
+func (k *Kernel) checkRangeConflicts(in inventory, want netip.Prefix) error {
+	overlap := func(dst *net.IPNet) bool {
 		if dst == nil {
 			return false
 		}
 		other, err := netip.ParsePrefix(dst.String())
-		return err == nil && p.Overlaps(other)
+		return err == nil && want.Overlaps(other)
 	}
-	for p := range wanted {
-		for i := range routes {
-			r := &routes[i]
-			if r.Table == routeTable {
-				if !k.ownsRoute(*r) {
-					return conflict(p, fmt.Sprintf("an unowned route in table %d", routeTable))
-				}
-			} else if r.Dst != nil && r.Dst.String() != "0.0.0.0/0" && overlap(p, r.Dst) {
-				return conflict(p, fmt.Sprintf("host route %s in table %d", r.Dst, r.Table))
+	for i := range in.routes {
+		r := &in.routes[i]
+		if r.Table == routeTable {
+			if !k.ownsRoute(*r) {
+				return describeConflict(want, fmt.Sprintf("an unowned route in table %d", routeTable))
 			}
+		} else if r.Dst != nil && r.Dst.String() != "0.0.0.0/0" && overlap(r.Dst) {
+			return describeConflict(want, fmt.Sprintf("host route %s in table %d", r.Dst, r.Table))
 		}
-		for i := range rules {
-			r := &rules[i]
-			// Tailscale's rules marked for its own outer packets cannot match
-			// an unmarked application dial or a decapsulated fleet packet.
-			if k.ownsRule(*r) || r.Mark != 0 && !r.Invert && (r.Mask == nil || r.Mark&*r.Mask != 0) {
-				continue
-			}
-			if r.Table == routeTable || r.Priority == rulePriority ||
-				r.Priority < rulePriority && (r.Dst != nil && (overlap(p, r.Dst) || r.Invert) || r.Goto >= 0 || r.Table == unix.RT_TABLE_UNSPEC && r.Priority != 0) {
-				return conflict(p, r.String())
-			}
-			if r.Priority < rulePriority && r.SuppressPrefixlen < 0 && slices.ContainsFunc(routes, func(candidate netlink.Route) bool {
+	}
+	for i := range in.rules {
+		r := &in.rules[i]
+		if k.ownsRule(*r) || builtinRule(r) {
+			continue
+		}
+		if r.Table == routeTable {
+			return describeConflict(want, r.String())
+		}
+		if r.Dst != nil && (overlap(r.Dst) || r.Invert) {
+			return describeConflict(want, r.String())
+		}
+		// Tailscale's bypass rules only see outer packets with its own mark.
+		if r.Dst != nil || r.Mark == 0x80000 && r.Mask != nil && *r.Mask == 0xff0000 && !r.Invert {
+			continue
+		}
+		if r.Goto >= 0 || r.Table == unix.RT_TABLE_UNSPEC ||
+			r.SuppressPrefixlen < 0 && slices.ContainsFunc(in.routes, func(candidate netlink.Route) bool {
 				return candidate.Table == r.Table && (candidate.Dst == nil || candidate.Dst.String() == "0.0.0.0/0") && candidate.Type != unix.RTN_THROW
 			}) {
-				return conflict(p, r.String()+" with an earlier default route")
-			}
+			return describeConflict(want, r.String())
 		}
 	}
-	live, err := k.Client.ListCleanupNetworks(ctx, 1200)
-	if err != nil {
-		return err
-	}
-	for i := range live {
-		n := &live[i]
+	for i := range in.networks {
+		n := &in.networks[i]
 		for _, entry := range n.IPAM.Config {
-			ip, err := netip.ParsePrefix(entry.Subnet)
-			if err != nil {
-				continue
-			}
-			for p := range wanted {
-				if p.Overlaps(ip) {
-					return conflict(p, "Docker network "+n.Name)
-				}
+			if want.Overlaps(netip.MustParsePrefix(entry.Subnet)) {
+				return describeConflict(want, "Docker network "+n.Name)
 			}
 		}
 	}
 	return nil
 }
 
-func (k *Kernel) installRangeRoutes(ctx context.Context, targets []Target) error {
-	k.ranges = nil
-	wanted := make(map[netip.Prefix]bool)
-	for _, target := range targets {
-		a, err := netip.ParseAddr(target.Address)
-		if err != nil || !a.Is4() || !a.IsPrivate() {
-			return errors.New("the fleet address is invalid")
+// Leave room for the built-in main lookup and choose after inspecting the
+// administrator's priorities. Fleet lookups match only marked fleet traffic.
+func availablePriority(rules []netlink.Rule, used map[netip.Prefix]int) (int, error) {
+	for priority := 32765; priority > 0; priority-- {
+		if slices.ContainsFunc(rules, func(r netlink.Rule) bool { return r.Priority == priority }) {
+			continue
 		}
-		wanted[netip.PrefixFrom(a, 26).Masked()] = true
+		available := true
+		for _, p := range used {
+			available = available && p != priority
+		}
+		if available {
+			return priority, nil
+		}
 	}
-	if err := k.checkRangeConflicts(ctx, wanted); err != nil {
-		// Withdraw our policy rules so the administrator's route wins.
-		return errors.Join(err, k.withdrawRangeRules())
-	}
+	return 0, errors.New("no policy-rule priority is available for the fleet route. Free an IPv4 priority before the main table")
+}
+
+func (k *Kernel) installRangeRoutes(in inventory, wanted map[netip.Prefix]bool) error {
 	for p := range k.allocated {
 		if wanted[p] {
 			continue
 		}
-		if err := deleteRangeRule(p); err != nil {
+		if err := k.deleteRangeRule(p); err != nil {
 			return err
 		}
 		if err := deleteFleetRoute(rangeRoute(p)); err != nil {
 			return err
 		}
+		priority := k.priorities[p]
 		delete(k.allocated, p)
+		delete(k.priorities, p)
 		if err := k.save(true); err != nil {
-			k.allocated[p] = true
+			k.allocated[p], k.priorities[p] = true, priority
 			return err
 		}
 	}
 	for p := range wanted {
-		if !k.allocated[p] {
-			k.allocated[p] = true
+		if k.priorities[p] == 0 {
+			priority, err := availablePriority(in.rules, k.priorities)
+			if err != nil {
+				return err
+			}
+			k.allocated[p], k.priorities[p] = true, priority
 			if err := k.save(true); err != nil {
 				delete(k.allocated, p)
+				delete(k.priorities, p)
 				return err
 			}
 		}
 		if err := addFleetRoute(rangeRoute(p)); err != nil {
 			return err
 		}
-		rules, err := netlink.RuleList(netlink.FAMILY_V4)
-		if err != nil {
-			return err
-		}
-		want := rangeRule(p)
-		if !slices.ContainsFunc(rules, func(r netlink.Rule) bool { return sameFleetRule(r, *want) }) {
+		want := rangeRule(p, k.priorities[p])
+		if !in.hasRule(want) {
 			if err := netlink.RuleAdd(want); err != nil {
 				return err
 			}
@@ -234,25 +289,19 @@ func (k *Kernel) installRangeRoutes(ctx context.Context, targets []Target) error
 	return nil
 }
 
-func (k *Kernel) withdrawRangeRules() error {
-	var errs []error
-	for p := range k.allocated {
-		errs = append(errs, deleteRangeRule(p))
+func (k *Kernel) deleteRangeRule(p netip.Prefix) error {
+	if k.priorities[p] == 0 {
+		return nil
 	}
-	return errors.Join(errs...)
-}
-
-func deleteRangeRule(p netip.Prefix) error {
 	rules, err := netlink.RuleList(netlink.FAMILY_V4)
 	if err != nil {
 		return err
 	}
-	want := rangeRule(p)
+	want := rangeRule(p, k.priorities[p])
 	for i := range rules {
 		if sameFleetRule(rules[i], *want) {
-			if err := ignoreGone(netlink.RuleDel(&rules[i])); err != nil {
-				return fmt.Errorf("could not remove fleet rule for %s: %w", p, err)
-			}
+			// Supply the action as well. RuleList does not retain it.
+			return ignoreGone(netlink.RuleDel(want))
 		}
 	}
 	return nil

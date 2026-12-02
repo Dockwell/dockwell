@@ -25,6 +25,16 @@ const (
 	Name   = "dockwell"
 )
 
+// FleetRouteMark selects a receiver's fleet routing table for managed dials.
+const FleetRouteMark = 0x0800
+
+// FleetConnProxy and FleetConnReplica reserve two conntrack bits. These
+// assignments are outside Dockwell packet marks and Tailscale's 0xff0000.
+const (
+	FleetConnProxy   = 0x10000000
+	FleetConnReplica = 0x20000000
+)
+
 // MeshIngressMark is set by Dockwell's earlier mesh input hook after it
 // matches a WireGuard datagram or an authenticated tunnel health probe.
 const MeshIngressMark = 0x0100

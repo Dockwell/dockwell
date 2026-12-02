@@ -413,7 +413,13 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	routes := &ingress.Manager{
 		PathsReady:     func() bool { return meshOf.Load().IngressReady() },
 		PathsInspected: func() bool { return meshOf.Load().IngressInspected() },
-		Client:         client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
+		ProxyRestarted: func(ctx context.Context) error {
+			if mesh := meshOf.Load(); mesh != nil {
+				return mesh.Reload(ctx)
+			}
+			return nil
+		},
+		Client: client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
 		Proxy: &caddy.Caddy{
 			Dir: dir.Ingress(), Runtime: proxy,
 			ACMEDirectory: stdio.Getenv(envACMEDirectory), ACMERoots: stdio.Getenv(envACMERoots),
@@ -421,7 +427,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		},
 	}
 	if !isSet(stdio.Getenv(envTest)) {
-		routes.FleetKernel = &fleetaddr.Kernel{Client: client, Dir: dir.Ingress(), Tools: &hosttool.Runner{}}
+		routes.FleetKernel = &fleetaddr.Kernel{Client: client, Dir: dir.Ingress(), Tools: &hosttool.Runner{}, ProxyGroup: proxy.FleetCgroup}
 	}
 	archive := &logs.Archive{Dir: filepath.Join(dir.Agent(), "kept-logs"), Client: client, Logger: logger}
 	keptImages := &container.KeptImages{Path: filepath.Join(dir.Agent(), "kept-images.json"), Client: client}

@@ -27,8 +27,9 @@ type cpuUsage struct {
 
 // dockerPlaces are where a rootful Docker puts a container's cgroup, under
 // systemd's driver and cgroupfs', read first: only root can make a folder there.
-func dockerPlaces(id string) [2]string {
-	return [2]string{"system.slice/docker-" + id + ".scope", "docker/" + id}
+func dockerPlaces(id string) [4]string {
+	scope := "/docker-" + id + ".scope"
+	return [4]string{"system.slice" + scope, "docker/" + id, "dockwellproxy.slice" + scope, "dockwellproxy/" + id}
 }
 
 const (
@@ -396,7 +397,11 @@ func (c *Collector) DiscoverDockerCgroups() []string {
 			seen[id] = struct{}{}
 		}
 	}
-	if entries, err := fs.ReadDir(tree, "system.slice"); err == nil {
+	for _, scope := range []string{"system.slice", "dockwellproxy.slice"} {
+		entries, err := fs.ReadDir(tree, scope)
+		if err != nil {
+			continue
+		}
 		for _, e := range entries {
 			if !e.IsDir() {
 				continue
@@ -408,7 +413,11 @@ func (c *Collector) DiscoverDockerCgroups() []string {
 			}
 		}
 	}
-	if entries, err := fs.ReadDir(tree, "docker"); err == nil {
+	for _, scope := range []string{"docker", "dockwellproxy"} {
+		entries, err := fs.ReadDir(tree, scope)
+		if err != nil {
+			continue
+		}
 		for _, e := range entries {
 			if e.IsDir() {
 				add(e.Name())

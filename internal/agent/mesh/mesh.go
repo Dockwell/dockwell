@@ -715,12 +715,7 @@ func (m *Manager) localNetworks(ctx context.Context) ([]network, error) {
 			!slices.ContainsFunc(n.IPAM.Config, func(p docker.IPAMConfig) bool { return p.Subnet == nw.String() }) {
 			continue
 		}
-		bridge := "br-" + n.ID[:12]
-		entry := network{name: n.Name, id: n.ID, scope: scope, bridge: bridge, subnet: nw}
-		if link, err := net.InterfaceByName(bridge); err == nil {
-			entry.index = link.Index
-		}
-		out = append(out, entry)
+		out = append(out, network{name: n.Name, id: n.ID, scope: scope, bridge: "br-" + n.ID[:12], subnet: nw})
 	}
 	slices.SortFunc(out, func(a, b network) int { return a.subnet.Addr().Compare(b.subnet.Addr()) })
 	return out, nil

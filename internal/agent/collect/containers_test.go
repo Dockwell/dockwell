@@ -399,3 +399,23 @@ func TestARestartThatKeepsTheIDStartsItsCPUOver(t *testing.T) {
 		t.Errorf("the new run used 2.5 s of CPU in 5 s, read as %v%%, want 50", got)
 	}
 }
+
+func TestProxyCgroupsKeepContainerHistory(t *testing.T) {
+	for _, parent := range []string{"dockwellproxy.slice", "dockwellproxy"} {
+		t.Run(parent, func(t *testing.T) {
+			tree := fstest.MapFS{}
+			id := strings.Repeat("a", 64)
+			leaf := id
+			if parent == "dockwellproxy.slice" {
+				leaf = "docker-" + id + ".scope"
+			}
+			cgroup(tree, parent+"/"+leaf, "100")
+			c := &Collector{Root: fstest.MapFS{}, Cgroups: tree, Statfs: func(string) (uint64, uint64, error) { return 0, 0, nil }}
+			c.Containers = c.DiscoverDockerCgroups
+			got := c.Stats(t.Context(), time.Now()).GetContainers()
+			if len(got) != 1 || got[0].GetContainerId() != id || got[0].GetMemoryBytes() != 1048576 {
+				t.Fatalf("the proxy's cgroup did not enter resource history: %v", got)
+			}
+		})
+	}
+}

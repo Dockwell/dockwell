@@ -546,3 +546,40 @@ func TestTheInstallScriptReceivesTheControlPlaneWithTheFullBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestUninstallRunsFleetCleanupWhileTheBinaryExists(t *testing.T) {
+	for _, opt := range []string{"", "1"} {
+		t.Run("remove-ingress="+opt, func(t *testing.T) {
+			path, log := fakeDocker(t, "c1", "dockwell_ingress", "''")
+			data := layout(t, "ingress/fleet-retired-example")
+			root := t.TempDir()
+			bin := filepath.Join(root, "dockwell")
+			if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FLEET_TEST_LOG\"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", `. "$1"; BIN=$2/dockwell; DATA=$3; UNIT=$2/unit; INITD=$2/initd; booted=; init=systemd; remove_ingress=$4; uninstall`,
+				"sh", installSteps(t), root, data, opt)
+			cmd.Env = append(os.Environ(), "PATH="+path+":"+os.Getenv("PATH"), "FLEET_TEST_LOG="+log)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("uninstall failed: %v\n%s", err, out)
+			}
+			if _, err := os.Stat(bin); !os.IsNotExist(err) {
+				t.Fatalf("the installer left the binary after cleanup: %v", err)
+			}
+			b, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "cleanup-fleet-ingress --data-dir " + data
+			if opt != "" {
+				want += " --remove-parent"
+			}
+			if !strings.Contains(string(b), want+"\n") {
+				t.Fatalf("the installer didn't call %q before removing the binary:\n%s", want, b)
+			}
+			if opt == "" && strings.Contains(string(b), "rm --force") {
+				t.Fatalf("the installer removed the ordinary ingress:\n%s", b)
+			}
+		})
+	}
+}

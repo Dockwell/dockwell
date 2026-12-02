@@ -1083,17 +1083,40 @@ uninstall() {
 		rm -f "$INITD"
 	fi
 	uninstall_ssh_restore
+	if [ -n "${remove_ingress:-}" ]; then
+		take_ingress_away
+	fi
+	fleet_retired=
+	for marker in "$DATA"/ingress/fleet-retired-*; do
+		if [ -e "$marker" ]; then
+			fleet_retired=1
+			break
+		fi
+	done
+	if [ -n "$fleet_retired" ] || [ -e "$DATA/ingress/fleet-cutover-pending" ] ||
+		[ -e "$DATA/ingress/fleet.json" ] || [ -e "$DATA/ingress/fleet-stamps.json" ] ||
+		[ -e "$DATA/ingress/fleet-fence.json" ] || [ -d "$DATA/ingress/boot/serving" ]; then
+		[ -x "$BIN" ] || fail "Dockwell's binary is needed to remove the fleet ingress state. Restore it and run uninstall again."
+		if [ -n "${remove_ingress:-}" ]; then
+			"$BIN" cleanup-fleet-ingress --data-dir "$DATA" --remove-parent
+		else
+			"$BIN" cleanup-fleet-ingress --data-dir "$DATA"
+		fi
+	elif [ -n "${remove_ingress:-}" ] && [ -x "$BIN" ] &&
+		{ [ -e /etc/systemd/system/dockwellproxy.slice ] || [ -d /sys/fs/cgroup/dockwellproxy ]; }; then
+		"$BIN" cleanup-fleet-ingress --data-dir "$DATA" --remove-parent
+	fi
 	if [ -e "$BIN" ]; then
 		found=1
 		rm -f "$BIN"
 	fi
 	if [ -z "$found" ]; then
 		say "Dockwell isn't installed on this server, so there's nothing to remove."
-		ingress_after_uninstall
+		[ -n "${remove_ingress:-}" ] || ingress_after_uninstall
 		return 0
 	fi
 	say "Removed Dockwell: $BIN and its service. Your workloads keep running."
-	ingress_after_uninstall
+	[ -n "${remove_ingress:-}" ] || ingress_after_uninstall
 	if [ -d "$DATA" ]; then
 		cat <<EOF
 Its data is still in $DATA, so installing again picks up where it left off.
@@ -1146,7 +1169,7 @@ ingress_after_uninstall() {
 	[ -n "$left" ] || return 0
 	cat <<EOF
 
-Dockwell's ingress is still here, so your routes keep answering: Caddy, in the
+Dockwell's ingress is still here, so your remaining routes keep answering: Caddy, in the
 container dockwell-ingress, holds the ports they need, 80 and perhaps 443, beside
 the container dockwell-ingress-keep and the network dockwell_ingress.
 To free those ports and remove them, run this again with --uninstall --remove-ingress.

@@ -300,6 +300,8 @@ type Manager struct {
 	PathsReady func() bool
 	// PathsInspected holds the on-disk serving set through mesh startup.
 	PathsInspected func() bool
+	// ProxyRestarted reconciles the network selectors after replacing Caddy.
+	ProxyRestarted func(context.Context) error
 	// AcceptFleet takes a replica's address that isn't a private IPv4 one, as a test's
 	// on loopback. Nil takes private IPv4 addresses alone.
 	AcceptFleet func(netip.AddrPort) bool
@@ -1602,6 +1604,25 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			return errors.Join(err, networkErr)
 		}
 	}
+	// Upgrade the old container once after restoring the last mesh policy.
+	// Caddy keeps its live and saved routes and mounts when it is recreated.
+	if st.Running && st.CgroupMigration && (m.PathsInspected == nil || m.PathsInspected()) &&
+		slices.ContainsFunc(routes, func(r Route) bool { return r.Balance != nil && !r.Edited }) {
+		if networkErr != nil {
+			return networkErr
+		}
+		want := m.portsFor(needsHTTPS(routes, nil))
+		if err := m.Proxy.Start(ctx, m.panelSite(ctx), m.plainOnly(want)); err != nil {
+			return err
+		}
+		if m.ProxyRestarted != nil {
+			if err := m.ProxyRestarted(ctx); err != nil {
+				return err
+			}
+		}
+		m.KickFleet()
+	}
+
 	// With the proxy started or not, as one resuming its last config ignores
 	// what it was started with. Within a minute of its own certificate coming,
 	// this is what drops the panel's.

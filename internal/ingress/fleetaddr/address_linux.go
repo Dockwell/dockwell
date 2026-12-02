@@ -26,8 +26,8 @@ import (
 
 // Fleet routes live in a dedicated table with per-range destination rules.
 const (
-	routeTable   = 24629
-	rulePriority = 10000
+	routeTable    = 24629
+	routeProtocol = 242 // Dockwell-owned objects in the fleet table and RPDB
 )
 
 // Target names one service replica's reviewed address and app ports.
@@ -115,7 +115,7 @@ func probeNetwork() error {
 func endpointRoute(addr netip.Addr, bridge int) *netlink.Route {
 	return &netlink.Route{
 		Dst: prefix(addr), LinkIndex: bridge, Scope: netlink.SCOPE_LINK,
-		Table: routeTable, Protocol: unix.RTPROT_STATIC, Type: unix.RTN_UNICAST,
+		Table: routeTable, Protocol: routeProtocol, Type: unix.RTN_UNICAST,
 	}
 }
 
@@ -365,40 +365,87 @@ func attachment(ctx context.Context, client *docker.Client, c *docker.Container,
 	return 0, nil, errors.New("the fleet replica has no suitable Docker bridge")
 }
 
-// removeStamp removes only the journaled route, neighbor and namespace address.
-func removeStamp(ctx context.Context, client *docker.Client, address string, was Stamp) error {
+// stampRemoval holds a verified removal across inventory reads.
+type stampRemoval struct {
+	addr     netip.Addr
+	stamp    Stamp
+	neighbor *netlink.Neigh
+	ns       *os.File
+}
+
+func readStampRemoval(ctx context.Context, client *docker.Client, address string, was Stamp) (stampRemoval, error) {
 	addr, err := netip.ParseAddr(address)
 	if err != nil || !addr.Is4() || was.Namespace == 0 {
-		return nil
+		return stampRemoval{}, nil
 	}
-	routeErr := deleteFleetRoute(endpointRoute(addr, was.Bridge))
-	n, neighErr := stampNeighbor(addr, was)
-	if neighErr == nil && n != nil && sameNeighbor(n, was) {
-		neighErr = ignoreGone(netlink.NeighDel(n))
+	n, err := stampNeighbor(addr, was)
+	if err != nil {
+		return stampRemoval{}, err
 	}
+	r := stampRemoval{addr: addr, stamp: was, neighbor: n}
 	c, err := client.InspectContainer(ctx, was.Container)
-	if docker.IsNotFound(err) || err == nil && (c.ID != was.Container || !c.State.Running) {
-		return errors.Join(routeErr, neighErr)
+	if docker.IsNotFound(err) {
+		return r, nil
 	}
 	if err != nil {
-		return errors.Join(routeErr, neighErr, err)
+		return stampRemoval{}, err
+	}
+	if c.ID != was.Container {
+		return stampRemoval{}, errors.New("Docker returned a different container for the stamped replica")
+	}
+	if !c.State.Running {
+		return r, nil
 	}
 	ns, err := namespace(ctx, client, c)
 	if err != nil {
-		return errors.Join(routeErr, neighErr, err)
+		return stampRemoval{}, err
 	}
-	defer ns.Close()
 	var st unix.Stat_t
 	if err := unix.Fstat(int(ns.Fd()), &st); err != nil {
-		return errors.Join(routeErr, neighErr, err)
+		_ = ns.Close()
+		return stampRemoval{}, err
 	}
-	if st.Dev != was.Device || st.Ino != was.Namespace {
-		return errors.Join(routeErr, neighErr)
+	if st.Dev == was.Device && st.Ino == was.Namespace {
+		r.ns = ns
+	} else {
+		_ = ns.Close()
 	}
-	addrErr := namespaceAddress(ns, addr, func(lo netlink.Link, address *netlink.Addr) error {
+	return r, nil
+}
+
+func (r stampRemoval) close() {
+	if r.ns != nil {
+		_ = r.ns.Close()
+	}
+}
+
+func (r stampRemoval) remove() error {
+	if !r.addr.IsValid() {
+		return nil
+	}
+	if err := deleteFleetRoute(endpointRoute(r.addr, r.stamp.Bridge)); err != nil {
+		return err
+	}
+	if r.neighbor != nil && sameNeighbor(r.neighbor, r.stamp) {
+		if err := ignoreGone(netlink.NeighDel(r.neighbor)); err != nil {
+			return err
+		}
+	}
+	if r.ns == nil {
+		return nil
+	}
+	return namespaceAddress(r.ns, r.addr, func(lo netlink.Link, address *netlink.Addr) error {
 		return ignoreGone(netlink.AddrDel(lo, address))
 	})
-	return errors.Join(routeErr, neighErr, addrErr)
+}
+
+func removeStamp(ctx context.Context, client *docker.Client, address string, was Stamp) error {
+	r, err := readStampRemoval(ctx, client, address, was)
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	return r.remove()
 }
 
 func ignoreGone(err error) error {
@@ -462,7 +509,7 @@ func openConnections(ctx context.Context, client *docker.Client, target Target, 
 			}
 			for _, socket := range sockets {
 				a, _ := netip.AddrFromSlice(socket.ID.Source)
-				if a.Unmap() == addr && (len(target.Ports) == 0 || slices.Contains(target.Ports, uint32(socket.ID.SourcePort))) &&
+				if (a.Unmap() == addr || target.Draining) && (len(target.Ports) == 0 || slices.Contains(target.Ports, uint32(socket.ID.SourcePort))) &&
 					socket.State != timeWait && socket.State != closed && socket.State != listen {
 					open.count++
 					if peer, ok := netip.AddrFromSlice(socket.ID.Destination); ok {

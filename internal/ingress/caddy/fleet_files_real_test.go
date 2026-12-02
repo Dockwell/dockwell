@@ -202,35 +202,42 @@ func TestFleetLegacyChurnAndRetirementKeepIdleClientsOnRealCaddy(t *testing.T) {
 		t.Fatal("the restarted agent acknowledged an unchecked policy")
 	}
 	expect("old")
+	if fleetConfig(t, c) != before {
+		t.Fatal("an unchecked policy reloaded Caddy")
+	}
 	inspected.Store(true)
 	f.Routes[0].Upstreams[0].Address = replacement
 	f.Routes[0].Upstreams[0].Container = "new-incarnation"
 	if err := m.PutFleet(t.Context(), f); err != nil {
 		t.Fatal(err)
 	}
-	readFleetApp(t, client, r.Domain, "direct")
-	for until := time.Now().Add(4 * time.Second); ; {
-		got := request()
-		if got == "direct" {
-			break
-		}
-		if got != "old" || time.Now().After(until) {
-			routes, _ := c.Routes(t.Context())
-			t.Fatalf("idle client reached %q after churn; serving files and candidates are %+v", got, routes)
-		}
-		time.Sleep(75 * time.Millisecond)
+	config := fleetConfig(t, c)
+	saved, _, err := c.lastConfig()
+	if err != nil {
+		t.Fatal(err)
 	}
+	for i, copy := range []string{config, string(saved), string(c.readGood())} {
+		if copy == "" || strings.Contains(copy, legacy) || strings.Contains(copy, replacement) {
+			t.Fatalf("config copy %d after cutover: empty=%t legacy=%t replacement=%t", i, copy == "", strings.Contains(copy, legacy), strings.Contains(copy, replacement))
+		}
+	}
+	// Simulate an unrelated reload before the controller records retirement.
+	// Both old listeners still answer, so any reintroduced dial can misroute.
+	if _, _, err := c.call(t.Context(), http.MethodPost, "/load", saved, http.Header{"Cache-Control": {"must-revalidate"}}); err != nil {
+		t.Fatal(err)
+	}
+	conn = c.rawConn(t, r.Domain)
+	reader = bufio.NewReader(conn)
+	expect("direct")
 	f.Routes[0].AddressOnlyRetired = true
 	f.Routes[0].Upstreams[0].Address = ""
+	f.Routes[0].Upstreams[0].Container = "next-incarnation"
 	if err := m.PutFleet(t.Context(), f); err != nil {
 		t.Fatal(err)
 	}
-	// Allow the last active check of the old endpoint to age out. The
-	// same idle connection is reused for every request in the test.
-	time.Sleep(fleetCheckEvery + fleetCheckTimeout)
 	expect("direct")
-	if after := fleetConfig(t, c); after != before {
-		t.Fatal("startup, Docker IP churn or legacy retirement reloaded Caddy")
+	if after := fleetConfig(t, c); after != config {
+		t.Fatal("retirement acknowledgement or subsequent replica churn reloaded Caddy")
 	}
 }
 

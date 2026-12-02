@@ -32,6 +32,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/testport"
@@ -370,12 +371,15 @@ func TestFleetHealthFilesUnderLoadOnRealCaddy(t *testing.T) {
 
 type fleetKernelCase struct {
 	Dir, Docker string
+	Group       string
 	Target      fleetaddr.Target
 	Wait        bool
 	Print       bool
 	Marker      string
 	CheckFence  bool
 	Clear       bool
+	Uninstall   bool
+	Cold        bool
 }
 
 func TestFleetKernelNamespaceHelper(t *testing.T) {
@@ -390,7 +394,42 @@ func TestFleetKernelNamespaceHelper(t *testing.T) {
 	if err := fleetaddr.Probe(); err != nil {
 		t.Fatalf("the fleet namespace self-test failed: %v", err)
 	}
-	kernel := &fleetaddr.Kernel{Dir: fixture.Dir, Client: docker.New(fixture.Docker), Tools: &hosttool.Runner{}}
+	kernel := &fleetaddr.Kernel{Dir: fixture.Dir, Client: docker.New(fixture.Docker), Tools: &hosttool.Runner{},
+		ProxyGroup: func(context.Context) (string, error) { return fixture.Group, nil },
+	}
+	if fixture.Cold {
+		m := &ingress.Manager{Dir: fixture.Dir, FleetKernel: kernel}
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			m.RunFleet(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if _, err := os.Stat(filepath.Join(fixture.Dir, "fleet-stamps.json")); errors.Is(err, os.ErrNotExist) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("cold agent stopped retrying withdrawals before releasing the checkpoint")
+			case <-tick.C:
+			}
+		}
+	}
+	if fixture.Uninstall {
+		if err := kernel.Uninstall(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println("{}")
+		return
+	}
 	if fixture.Clear {
 		if err := kernel.Sync(t.Context(), nil); err != nil {
 			t.Fatal(err)

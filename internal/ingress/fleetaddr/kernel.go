@@ -42,6 +42,9 @@ type Kernel struct {
 	Client *docker.Client
 	Tools  *hosttool.Runner
 	Dir    string
+	// ProxyGroup reads the managed proxy's host cgroup. A failed read leaves
+	// installed packet classification alone until the next reconciliation.
+	ProxyGroup func(context.Context) (string, error)
 
 	ready        sync.Once
 	support      bool
@@ -51,6 +54,11 @@ type Kernel struct {
 	stamps       map[string]Stamp
 	pending      map[string]Stamp
 	allocated    map[netip.Prefix]bool
+	priorities   map[netip.Prefix]int
+	markRanges   []string
+	blocked      []string
+	localGroups  []string
+	legacy       map[string][]string
 	retained     bool
 	boot         string
 	issues       map[string]string
@@ -105,6 +113,15 @@ func (k *Kernel) checkpoint() string {
 
 // Sync restores targets from desired state and withdraws ones no route needs.
 func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
+	return k.sync(ctx, targets, false)
+}
+
+// Uninstall removes the journaled fleet resources after ingress is withdrawn.
+func (k *Kernel) Uninstall(ctx context.Context) error {
+	return k.sync(ctx, nil, true)
+}
+
+func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) error {
 	if k == nil {
 		return nil
 	}
@@ -126,6 +143,7 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 		k.boot = strings.TrimSpace(string(boot))
 		raw, err := os.ReadFile(k.checkpoint())
 		k.stamps, k.pending, k.allocated = map[string]Stamp{}, map[string]Stamp{}, map[netip.Prefix]bool{}
+		k.priorities = map[netip.Prefix]int{}
 		if err == nil {
 			var saved stampCheckpoint
 			if err := json.Unmarshal(raw, &saved); err != nil {
@@ -135,6 +153,7 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 				maps.Copy(k.stamps, saved.Applied)
 				maps.Copy(k.pending, saved.Pending)
 				maps.Copy(k.allocated, saved.Ranges)
+				maps.Copy(k.priorities, saved.Priorities)
 			}
 			k.owned = true
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -156,17 +175,72 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 		}
 	}
 
+	if len(targets) == 0 && !k.owned {
+		return nil
+	}
+	wanted, err := targetRanges(targets)
+	if err != nil {
+		return err
+	}
+	in, err := readInventory(ctx, k.Client)
+	if err != nil {
+		return err
+	}
+	localGroups, err := k.cgroups(ctx)
+	if err != nil {
+		return err
+	}
+	legacy, err := k.legacyFences(ctx, targets)
+	if err != nil {
+		return err
+	}
+
+	// Keep classifying marked traffic until an owned range has actually
+	// withdrawn. On collision the reject hook must be live before a lookup
+	// can fall through to the administrator's route.
+	checked := maps.Clone(wanted)
+	maps.Copy(checked, k.allocated)
+	var blocked []string
+	var conflicts []error
+	var conflicting []netip.Prefix
+	for p := range checked {
+		if !wanted[p] {
+			continue
+		}
+		err := k.checkRangeConflicts(in, p)
+		if err != nil {
+			conflicting = append(conflicting, p)
+			conflicts = append(conflicts, err)
+		}
+		want := rangeRule(p, k.priorities[p])
+		if err != nil || !in.hasRule(want) {
+			blocked = append(blocked, p.String())
+		}
+	}
+	k.markRanges = prefixStrings(checked)
+	k.localGroups, k.legacy, k.blocked = localGroups, legacy, blocked
+	slices.Sort(k.blocked)
+	if len(conflicts) > 0 {
+		k.rangeProblem = errors.Join(conflicts...).Error()
+		if err := k.installFence(ctx, targets, nil); err != nil {
+			return errors.Join(errors.Join(conflicts...), err)
+		}
+		for _, p := range conflicting {
+			delete(k.ranges, p)
+			conflicts = append(conflicts, k.deleteRangeRule(p))
+		}
+		return errors.Join(conflicts...)
+	}
+
+	// Read all removal inventories before changing the installed policy.
+	pending := make(map[string]stampRemoval, len(k.pending))
 	for address, stamp := range k.pending {
-		// A crash may have occurred before any effect, after all effects, or
-		// between them. Remove only the proposed resources before retrying.
-		if err := removeStamp(ctx, k.Client, address, stamp); err != nil {
+		r, err := readStampRemoval(ctx, k.Client, address, stamp)
+		if err != nil {
 			return err
 		}
-		delete(k.pending, address)
-		if err := k.save(true); err != nil {
-			k.pending[address] = stamp
-			return err
-		}
+		defer r.close()
+		pending[address] = r
 	}
 	staying := map[string]bool{}
 	for _, t := range targets {
@@ -179,35 +253,65 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 		}
 	}
 	slices.Sort(withdrawing)
+	removing := make(map[string]stampRemoval, len(withdrawing))
+	for _, address := range withdrawing {
+		r, err := readStampRemoval(ctx, k.Client, address, k.stamps[address])
+		if err != nil {
+			return err
+		}
+		defer r.close()
+		removing[address] = r
+	}
 	if err := k.installFence(ctx, targets, withdrawing); err != nil {
 		return err
 	}
 	var held []string
 	reserved := slices.Clone(targets)
 	for _, address := range withdrawing {
+		if uninstall {
+			break
+		}
 		open, err := openConnections(ctx, k.Client, Target{Address: address}, k.stamps[address])
-		if open.count > 0 || err != nil && !errors.Is(err, errNamespaceChanged) {
+		if err != nil && !errors.Is(err, errNamespaceChanged) {
+			return err
+		}
+		if open.count > 0 {
 			held = append(held, address)
 			reserved = append(reserved, Target{Address: address})
 			staying[address] = true
 		}
 	}
 	k.retained = len(held) > 0
-	if err := k.installRangeRoutes(ctx, reserved); err != nil {
+	for address, r := range pending {
+		if err := r.remove(); err != nil {
+			return err
+		}
+		delete(k.pending, address)
+		if err := k.save(true); err != nil {
+			k.pending[address] = r.stamp
+			return err
+		}
+	}
+	wanted, err = targetRanges(reserved)
+	if err != nil {
+		return err
+	}
+	if err := k.installRangeRoutes(in, wanted); err != nil {
 		k.rangeProblem = err.Error()
 		return err
 	}
 	k.rangeProblem = ""
-	for addr, stamp := range k.stamps {
-		if !staying[addr] {
-			if err := removeStamp(ctx, k.Client, addr, stamp); err != nil {
-				return err
-			}
-			delete(k.stamps, addr)
-			if err := k.save(true); err != nil {
-				k.stamps[addr] = stamp
-				return err
-			}
+	for addr, r := range removing {
+		if staying[addr] {
+			continue
+		}
+		if err := r.remove(); err != nil {
+			return err
+		}
+		delete(k.stamps, addr)
+		if err := k.save(true); err != nil {
+			k.stamps[addr] = r.stamp
+			return err
 		}
 	}
 	k.issues = make(map[string]string)
@@ -219,10 +323,9 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 			k.issues[t.Address] = err.Error()
 		}
 	}
-	if !slices.Equal(held, withdrawing) {
-		if err := k.installFence(ctx, targets, held); err != nil {
-			return err
-		}
+	k.markRanges, k.blocked = prefixStrings(wanted), nil
+	if err := k.installFence(ctx, targets, held); err != nil {
+		return err
 	}
 	if len(reserved) == 0 {
 		return k.save(false)
@@ -231,11 +334,12 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 }
 
 type stampCheckpoint struct {
-	Version int
-	Boot    string
-	Applied map[string]Stamp
-	Pending map[string]Stamp
-	Ranges  map[netip.Prefix]bool
+	Version    int
+	Boot       string
+	Applied    map[string]Stamp
+	Pending    map[string]Stamp
+	Ranges     map[netip.Prefix]bool
+	Priorities map[netip.Prefix]int
 }
 
 func (k *Kernel) syncStamp(ctx context.Context, t Target) error {
@@ -312,7 +416,7 @@ func (k *Kernel) save(active bool) error {
 		k.owned = false
 		return nil
 	}
-	raw, err := json.Marshal(stampCheckpoint{Version: 1, Boot: k.boot, Applied: k.stamps, Pending: k.pending, Ranges: k.allocated})
+	raw, err := json.Marshal(stampCheckpoint{Version: 1, Boot: k.boot, Applied: k.stamps, Pending: k.pending, Ranges: k.allocated, Priorities: k.priorities})
 	if err != nil {
 		return err
 	}
@@ -371,9 +475,10 @@ func (k *Kernel) installFence(ctx context.Context, targets []Target, held []stri
 		}
 	}
 	after := fmt.Sprintf("table %s {}\ndelete table %s\n", table, table)
-	active := len(targets)+len(held) > 0
+	active := len(targets)+len(held)+len(k.markRanges) > 0
 	if active {
-		after += fenceRules("dockwell_fleet", elements, held)
+		base := fenceRules("dockwell_fleet", elements, held)
+		after += k.renderRoutingAndLegacy(base)
 	}
 	if after == k.fence && (!active || k.fenceHash != "" && k.readFence(ctx) == k.fenceHash) {
 		return nil
@@ -460,6 +565,12 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 			proof := k.fenceHash
 			if !status.Stamped || proof == "" || k.readFence(ctx) != proof || !k.fencesTarget(target) {
 				status.Problem = cmp.Or(status.Problem, "The kernel fleet drain fence could not be verified. Check nftables and retry")
+				out = append(out, status)
+				continue
+			}
+			aliases, err := legacyFenceElements(ctx, k.Client, target, stamp)
+			if err != nil || !slices.Equal(aliases, k.legacy[target.Address]) {
+				status.Problem = "The replica's Docker endpoints changed during the drain. Wait for the fence to reconcile and retry"
 				out = append(out, status)
 				continue
 			}
