@@ -17,6 +17,11 @@ export interface StatusBadgeProps {
    * hear that alone, and not the status's own word before it.
    */
   labelIsState?: boolean;
+  /**
+   * The state in words more exact than the status's own, such as "Waiting for its agent" for one drawn stopped:
+   * what screen readers hear before a label that names the subject.
+   */
+  stateWord?: string;
   /** Muted trailing text, such as "for 6 min". */
   meta?: ReactNode;
   /** dot in tables, lists and timelines; pill in headers and cards where the status is the headline. */
@@ -33,13 +38,15 @@ export function StatusBadge({
   status,
   label,
   labelIsState = false,
+  stateWord,
   meta,
   variant = "dot",
   title,
   className,
 }: StatusBadgeProps) {
   const spec = STATUS[status];
-  const word = useUIStrings().status[status];
+  const statusWords = useUIStrings().status;
+  const word = stateWord ?? statusWords[status];
   const shown = label === undefined ? word : label;
   // When the label names the subject, screen readers still hear the state.
   const announceWord = shown !== word && !labelIsState;

@@ -1962,6 +1962,23 @@ describe("Servers, a row's state and its tags", () => {
     expect(screen.getByRole("region", { name: "Servers at a glance" })).toHaveTextContent("1 waiting for an agent");
   });
 
+  it("says the same in the inspector's pill", async () => {
+    renderServers([web1, web2({ connection: Connection.PENDING })], "/servers?server=srv_2");
+    const inspector = await screen.findByRole("complementary", { name: "web-2" });
+    const pill = inspector.querySelector(".dw-status-pill") as HTMLElement;
+    expect(pill).toHaveTextContent("Waiting for its agent");
+    expect(pill).not.toHaveTextContent("Stopped");
+  });
+
+  it("offers Cordon and Drain in a row's menu only for a connected server", async () => {
+    renderServers([web1, web2({ connection: Connection.PENDING })], "/servers?closed=true");
+    const user = userEvent.setup();
+    await user.click(within(await rowOf(/^web-2/)).getByRole("button", { name: "Actions for web-2" }));
+    await screen.findByRole("menuitem", { name: "Open server" });
+    expect(screen.queryByRole("menuitem", { name: "Cordon" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Drain" })).toBeNull();
+  });
+
   it("offers nothing to pick with one server, as there's no fleet to act on", async () => {
     renderServers([web1]);
     const table = await screen.findByRole("table", { name: "Servers, sorted by name" });

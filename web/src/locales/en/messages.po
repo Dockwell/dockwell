@@ -23961,6 +23961,7 @@ msgstr "Addresses held after removal"
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 
+msgctxt "private network state"
 msgid "Checking paths"
 msgstr "Checking paths"
 
@@ -23973,8 +23974,8 @@ msgstr "Choose a subnet"
 msgid "Choose automatically"
 msgstr "Choose automatically"
 
-msgid "Configure mesh"
-msgstr "Configure mesh"
+msgid "Configure"
+msgstr "Configure"
 
 msgid "Container address range"
 msgstr "Container address range"
@@ -23982,8 +23983,11 @@ msgstr "Container address range"
 msgid "Container subnet"
 msgstr "Container subnet"
 
-msgid "Could not read the private network. Paths between your servers keep working."
-msgstr "Could not read the private network. Paths between your servers keep working."
+msgid "Could not read the private network."
+msgstr "Could not read the private network."
+
+msgid "Could not refresh the private network. These states may be out of date."
+msgstr "Could not refresh the private network. These states may be out of date."
 
 msgid "Endpoint override"
 msgstr "Endpoint override"
@@ -23994,6 +23998,10 @@ msgstr "Explicit links"
 msgid "First subnet"
 msgstr "First subnet"
 
+msgctxt "private network state"
+msgid "In an unknown state"
+msgstr "In an unknown state"
+
 msgid "Keep existing links"
 msgstr "Keep existing links"
 
@@ -24003,10 +24011,20 @@ msgstr "Link to remove"
 msgid "Link two subnets"
 msgstr "Link two subnets"
 
+msgctxt "private network state"
+msgid "Needs attention"
+msgstr "Needs attention"
+
+msgctxt "private network state"
+msgid "No network report yet"
+msgstr "No network report yet"
+
 #. placeholder {0}: server.blockedPeer
+msgctxt "private network state"
 msgid "No path to {0}"
 msgstr "No path to {0}"
 
+msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "Not in the network yet"
 
@@ -24016,8 +24034,14 @@ msgstr "Observed endpoint"
 msgid "Offline agents: {away}."
 msgstr "Offline agents: {away}."
 
+msgid "Options"
+msgstr "Options"
+
 msgid "Private network"
 msgstr "Private network"
+
+msgid "Private network options"
+msgstr "Private network options"
 
 msgid "Proposed path {planned}"
 msgstr "Proposed path {planned}"
@@ -24034,14 +24058,18 @@ msgstr "Remove a link"
 msgid "Review Tailscale plan"
 msgstr "Review Tailscale plan"
 
-msgid "Review mesh plan"
-msgstr "Review mesh plan"
+msgid "Review network plan"
+msgstr "Review network plan"
 
 msgid "Review options"
 msgstr "Review options"
 
 msgid "Rotate WireGuard key"
 msgstr "Rotate WireGuard key"
+
+msgctxt "private network state"
+msgid "Running"
+msgstr "Running"
 
 msgid "Second subnet"
 msgstr "Second subnet"
@@ -24055,43 +24083,63 @@ msgstr "Server to override"
 msgid "Servers by private network state"
 msgstr "Servers by private network state"
 
-msgid "Set up mesh"
-msgstr "Set up mesh"
+msgid "Servers that need attention"
+msgstr "Servers that need attention"
+
+msgid "Set up private network"
+msgstr "Set up private network"
 
 msgid "Show each server"
 msgstr "Show each server"
 
+msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
 
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
 
-msgid "Waiting for its agent"
-msgstr "Waiting for its agent"
+msgctxt "private network state"
+msgid "Waiting for {peer}"
+msgstr "Waiting for {peer}"
 
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
 msgstr "via {0}"
 
+msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
 msgstr "{n, plural, one {# checking paths} other {# checking paths}}"
 
+msgctxt "private network state"
+msgid "{n, plural, one {# in an unknown state} other {# in an unknown state}}"
+msgstr "{n, plural, one {# in an unknown state} other {# in an unknown state}}"
+
+msgctxt "private network state"
 msgid "{n, plural, one {# needs attention} other {# need attention}}"
 msgstr "{n, plural, one {# needs attention} other {# need attention}}"
 
+msgctxt "private network state"
 msgid "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
 msgstr "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
 
+msgctxt "private network state"
 msgid "{n, plural, one {# running} other {# running}}"
 msgstr "{n, plural, one {# running} other {# running}}"
 
+msgctxt "private network state"
 msgid "{n, plural, one {# starting WireGuard} other {# starting WireGuard}}"
 msgstr "{n, plural, one {# starting WireGuard} other {# starting WireGuard}}"
 
-msgid "{n, plural, one {# waiting for an agent} other {# waiting for an agent}}"
-msgstr "{n, plural, one {# waiting for an agent} other {# waiting for an agent}}"
+msgctxt "private network state"
+msgid "{n, plural, one {# waiting for another server} other {# waiting for another server}}"
+msgstr "{n, plural, one {# waiting for another server} other {# waiting for another server}}"
 
+msgctxt "private network state"
+msgid "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
+msgstr "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
+
+msgctxt "private network state"
 msgid "{n, plural, one {# with no path} other {# with no path}}"
 msgstr "{n, plural, one {# with no path} other {# with no path}}"
 
@@ -24120,11 +24168,17 @@ msgstr "Copy {label} {address}"
 msgid "Docker hasn't answered for {0}"
 msgstr "Docker hasn't answered for {0}"
 
+msgid "Joined {joined}, not connected yet"
+msgstr "Joined {joined}, not connected yet"
+
 msgid "Memory above {HIGH}% since {since}"
 msgstr "Memory above {HIGH}% since {since}"
 
 msgid "No apps here yet. Deploy one from an image or the catalog."
 msgstr "No apps here yet. Deploy one from an image or the catalog."
+
+msgid "Not connected yet"
+msgstr "Not connected yet"
 
 msgid "Not known"
 msgstr "Not known"
@@ -24160,6 +24214,9 @@ msgstr "Show all {0}"
 
 msgid "Up {uptime}"
 msgstr "Up {uptime}"
+
+msgid "Waiting for its agent"
+msgstr "Waiting for its agent"
 
 msgid "{replicas, plural, one {# replica} other {# replicas}}"
 msgstr "{replicas, plural, one {# replica} other {# replicas}}"
@@ -25021,6 +25078,9 @@ msgstr "Unknown system"
 
 msgid "Up"
 msgstr "Up"
+
+msgid "Change public address"
+msgstr "Change public address"
 
 msgid "Name the address, such as 203.0.113.7."
 msgstr "Name the address, such as 203.0.113.7."

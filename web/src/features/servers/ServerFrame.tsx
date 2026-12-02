@@ -282,7 +282,8 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
       badge={
         <>
           {server.controlServer ? <Tag words>{t`Control server`}</Tag> : null}
-          {fleet ? <SchedulingState server={server} /> : null}
+          {/* A header has the room a row doesn't: the state with its way back, as the menu has it too. */}
+          {fleet ? <SchedulingState server={server} withAction /> : null}
           <ServerLabels server={server} />
         </>
       }

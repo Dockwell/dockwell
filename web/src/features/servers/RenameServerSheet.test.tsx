@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { RenameServerRequest, WatchServersResponse } from "@dockwell/api";
+import { Connection, PublicAddressSource, type RenameServerRequest, type WatchServersResponse } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -52,10 +52,11 @@ describe("The server page's header menu", () => {
     servers.push(changed(hz1), changed(aServer({ ...hz2, cordoned: true })), snapshotComplete);
     renderAt("/servers/srv_2", { servers: { watchServers: servers.stream } });
     const heading = await screen.findByRole("heading", { level: 1, name: "hz-1-2" });
-    // Its state is a tag in words beside its name, and Uncordon is in the menu, not beside the tag.
+    // Its state is a tag in words beside its name, with the way back beside it, as a header has room for; the menu
+    // has it too.
     const header = heading.closest(".server-page") as HTMLElement;
     expect(within(header).getByText("Cordoned")).toHaveClass("dw-tag-words");
-    expect(within(header).queryByRole("button", { name: /^Uncordon/ })).toBeNull();
+    expect(within(header).getByRole("button", { name: "Uncordon hz-1-2" })).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Actions for hz-1-2" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Rename",
@@ -73,5 +74,56 @@ describe("The server page's header menu", () => {
     await user.click(screen.getByRole("button", { name: "Actions for hz-1-2" }));
     await user.click(screen.getByRole("menuitem", { name: "Edit labels" }));
     expect(await screen.findByRole("dialog", { name: "Server labels" })).toBeVisible();
+  });
+});
+
+describe("The header menu's public address and scheduling", () => {
+  it("says Change public address once one is known, and opens on the one someone set", async () => {
+    const user = userEvent.setup();
+    const servers = feed<WatchServersResponse>();
+    const known = aServer({
+      id: "srv_2",
+      name: "hz-1-2",
+      network: {
+        ipv4: { address: "203.0.113.7", source: PublicAddressSource.ON_INTERFACE },
+        ipv6: { address: "2001:db8::7", source: PublicAddressSource.SET_BY_PERSON },
+      },
+    });
+    servers.push(changed(hz1), changed(known), snapshotComplete);
+    renderAt("/servers/srv_2", { servers: { watchServers: servers.stream } });
+    await screen.findByRole("heading", { level: 1, name: "hz-1-2" });
+    await user.click(await screen.findByRole("button", { name: "Actions for hz-1-2" }));
+    await user.click(screen.getByRole("menuitem", { name: "Change public address" }));
+    const sheet = await screen.findByRole("dialog", { name: "Set public address" });
+    expect(within(sheet).getByRole("textbox")).toHaveValue("2001:db8::7");
+  });
+
+  it("offers Cordon and Drain only for a server that takes part in placing, and Uncordon whatever its state", async () => {
+    const user = userEvent.setup();
+    const servers = feed<WatchServersResponse>();
+    servers.push(
+      changed(hz1),
+      changed(aServer({ ...hz2, connection: Connection.PENDING })),
+      changed(aServer({ id: "srv_3", name: "hz-3", connection: Connection.UNREACHABLE, cordoned: true })),
+      snapshotComplete,
+    );
+    const view = renderAt("/servers/srv_2", { servers: { watchServers: servers.stream } });
+    await screen.findByRole("heading", { level: 1, name: "hz-1-2" });
+    await user.click(await screen.findByRole("button", { name: "Actions for hz-1-2" }));
+    expect(screen.queryByRole("menuitem", { name: "Cordon" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Drain" })).toBeNull();
+    view.unmount();
+
+    const again = feed<WatchServersResponse>();
+    again.push(
+      changed(hz1),
+      changed(aServer({ id: "srv_3", name: "hz-3", connection: Connection.UNREACHABLE, cordoned: true })),
+      snapshotComplete,
+    );
+    renderAt("/servers/srv_3", { servers: { watchServers: again.stream } });
+    await screen.findByRole("heading", { level: 1, name: "hz-3" });
+    await user.click(await screen.findByRole("button", { name: "Actions for hz-3" }));
+    expect(await screen.findByRole("menuitem", { name: "Uncordon" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Drain" })).toBeNull();
   });
 });

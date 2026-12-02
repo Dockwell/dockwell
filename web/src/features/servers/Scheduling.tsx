@@ -2,7 +2,7 @@
 
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
-import { ChangeService, type Server, ServerService } from "@dockwell/api";
+import { ChangeService, Connection, type Server, ServerService } from "@dockwell/api";
 import { Button, Callout, Loading, Panel, SkeletonRows, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo, useState } from "react";
@@ -50,7 +50,10 @@ export function useSchedulingMenu(fleet: boolean): (server: Server) => MenuActio
         onSelect: () => sheet.open({ kind: "change", id: drain }),
       });
     }
-    if (!server.cordoned && mayCordon) {
+    // Cordon and Drain change where the scheduler places, which only a connected server takes part in; one waiting
+    // for its agent or gone quiet has nothing to stop taking or move off.
+    const live = server.connection === Connection.CONNECTED;
+    if (!server.cordoned && live && mayCordon) {
       out.push({
         id: "cordon",
         icon: "pause",
@@ -58,7 +61,7 @@ export function useSchedulingMenu(fleet: boolean): (server: Server) => MenuActio
         onSelect: () => sheet.open({ kind: "plan", make: () => client.planCordonServer({ serverIds }) }),
       });
     }
-    if (!drain && mayDrain) {
+    if (!drain && live && mayDrain) {
       out.push({
         id: "drain",
         icon: "upload",
@@ -96,8 +99,9 @@ export function useSchedulingWords(): (id: string, name: string) => string | und
 /**
  * A server's scheduling state, where it isn't the usual: Draining while a change moves
  * its replicas off it, and Cordoned once it takes no new replica, as a tag in words,
- * like the server's role beside it. The way back is in the server's menu. A phone's
- * server page has no menu, so there the state carries it: Follow it, or Uncordon.
+ * like the server's role beside it. In a list's row the way back is in the row's
+ * menu; on the server's own page, withAction puts it beside the state: Follow it,
+ * or Uncordon.
  */
 export function SchedulingState({ server, withAction = false }: { server: Server; withAction?: boolean }) {
   const { t } = useLingui();

@@ -22,8 +22,32 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2) var(--space-4);
+}
+
+/* Right after the counts it opens, in the rows' own chevron style. */
+.mesh-fold-toggle {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-block-size: var(--control-sm);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mesh-fold-toggle:hover {
+  color: var(--ink);
+}
+
+.mesh-fold-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .mesh-counts {
@@ -42,9 +66,13 @@
   list-style: none;
 }
 
-/* Under the folded line, the rows read as its detail, set apart by a rule. */
+/* Under the folded line, the rows read as its detail, set apart by a rule; folded with none to show, nothing. */
 .mesh-servers.is-under-fold {
   border-top: 1px solid var(--line);
+}
+
+.mesh-servers:empty {
+  display: none;
 }
 
 .mesh-server-row {
@@ -99,7 +127,8 @@
   transition: transform var(--motion-fast) var(--ease-out);
 }
 
-details[open] > summary > .mesh-chevron {
+details[open] > summary > .mesh-chevron,
+.mesh-fold-toggle[aria-expanded="true"] > .mesh-chevron {
   transform: rotate(90deg);
 }
 
@@ -206,7 +235,7 @@ details[open] > summary > .mesh-chevron {
     min-block-size: var(--touch-target);
   }
 
-  .mesh-fold > .dw-btn {
+  .mesh-fold-toggle {
     min-block-size: var(--touch-target);
   }
 }

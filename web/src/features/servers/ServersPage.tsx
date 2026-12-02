@@ -258,7 +258,11 @@ export function ServersPage({
       {unread ? <FleetUnreadNote why={unread.why} heard={unread.heard} /> : null}
       <WaitingJoinTickets />
       {fleetServers.length > 0 ? (
-        <MeshCard key={fleetServers.length > 1 ? "fleet" : "solo"} showSetup={fleetServers.length > 1} />
+        <MeshCard
+          key={fleetServers.length > 1 ? "fleet" : "solo"}
+          showSetup={fleetServers.length > 1}
+          fleetSize={fleetServers.length}
+        />
       ) : null}
       {fleetServers.length > 0 ? <ListToolbar place={place} label={t`Filter servers`} /> : null}
       {used.size > 0 || terms.length > 0 || selector.bad.length > 0 ? (

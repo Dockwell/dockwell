@@ -22,7 +22,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { useMay } from "../auth/may";
 import { AddServerSheet, useJoinStart } from "../servers/AddServerSheet";
-import { serverStatus } from "../servers/server";
+import { serverStatus, useServerStateWord } from "../servers/server";
 import { useControlPlaneNow, useFleet } from "../servers/useFleet";
 import { Page } from "../shell/Page";
 import { shortVersion } from "../shell/version";
@@ -361,6 +361,7 @@ function UpdatesPanel({ cp }: { cp: ControlPlane | undefined }) {
  */
 function AgentsPanel({ cp, servers }: { cp: ControlPlane | undefined; servers: Server[] | undefined }) {
   const { t } = useLingui();
+  const stateWord = useServerStateWord();
   const mayAdd = useMay()(ServerService.method.createJoinTicket);
   const [adding, setAdding] = useState(false);
   const join = useJoinStart();
@@ -414,6 +415,7 @@ function AgentsPanel({ cp, servers }: { cp: ControlPlane | undefined; servers: S
               <li key={s.id}>
                 <StatusBadge
                   status={serverStatus(s)}
+                  stateWord={stateWord(s)}
                   label={<code>{s.name}</code>}
                   meta={
                     s.lastSeenTime && s.connection !== Connection.PENDING

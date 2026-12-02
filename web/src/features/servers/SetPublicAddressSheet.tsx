@@ -14,23 +14,25 @@ import { publicAddressesOf } from "./network";
 import { ServerSheetName } from "./ServerSheetName";
 
 /**
- * Set public address, as a step in the server's header menu, with the sheet it opens on the address the
- * server is known by now. Only for whoever may set it (ADR 0059).
+ * The server's public address, as a step in its header menu: Change public address once one is known, Set public
+ * address before. The sheet opens on the address someone set, which is the one it can change or clear; one Dockwell
+ * found is set over, not changed. Only for whoever may set it (ADR 0059).
  */
 export function useSetPublicAddress(server: Server): { action: MenuAction | undefined; sheet: ReactNode } {
   const { t } = useLingui();
   const may = useMay()(ServerService.method.setServerPublicAddress);
   const [open, setOpen] = useState(false);
   if (!may.allowed) return { action: undefined, sheet: null };
+  const known = publicAddressesOf(server.network);
+  const set = known.find((address) => address.source === PublicAddressSource.SET_BY_PERSON);
   return {
-    action: { id: "address", icon: "globe", label: t`Set public address`, onSelect: () => setOpen(true) },
-    sheet: open ? (
-      <SetPublicAddressSheet
-        server={server}
-        current={publicAddressesOf(server.network)[0]}
-        onClose={() => setOpen(false)}
-      />
-    ) : null,
+    action: {
+      id: "address",
+      icon: "globe",
+      label: known.length > 0 ? t`Change public address` : t`Set public address`,
+      onSelect: () => setOpen(true),
+    },
+    sheet: open ? <SetPublicAddressSheet server={server} current={set} onClose={() => setOpen(false)} /> : null,
   };
 }
 

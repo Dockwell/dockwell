@@ -3,17 +3,21 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { ChangeSchema, ChangeState, PlanAction, type WatchChangeResponse } from "@dockwell/api";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { openHowItWorks } from "../../test/changes";
-import { feed, renderWithApi } from "../../test/render";
+import { feed, onPhone, renderWithApi } from "../../test/render";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { MeshCard } from "./MeshCard";
 
-afterEach(() => activateLocale("en"));
+afterEach(() => {
+  activateLocale("en");
+  localStorage.clear();
+  vi.useRealTimers();
+});
 
 const meshPlan = {
   summary: { change: 1 },
@@ -80,7 +84,7 @@ it("renders the reported failure and directional plan evidence in Chinese", asyn
   await user.click(await screen.findByText("North", { exact: true }));
   expect(await screen.findByText("已审核的路径不可用。检查上游 UDP 防火墙，或审核其他端点。")).toBeVisible();
   expect(screen.queryByText(problem)).toBeNull();
-  await user.click(screen.getByRole("button", { name: "查看私有网络计划" }));
+  await user.click(screen.getByRole("button", { name: "设置私有网络" }));
   const sheet = await screen.findByRole("dialog", { name: "审查计划" });
   openHowItWorks(sheet);
   expect(await within(sheet).findByText("从 North 经公网 IPv4到 South（无应答）")).toBeVisible();
@@ -124,7 +128,7 @@ it("replaces an out-of-date public draft with the new private network review", a
     },
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Review mesh plan" }));
+  await user.click(await screen.findByRole("button", { name: "Review network plan" }));
   const sheet = await screen.findByRole("dialog", { name: "Review plan" });
   expect(await within(sheet).findByText("This private network plan is out of date")).toBeVisible();
   expect(within(sheet).queryByRole("button", { name: "Apply plan" })).toBeNull();
@@ -145,39 +149,110 @@ const fleet = (count: number, extra: object[] = []) => ({
   ],
 });
 
-function renderMesh(getServerMesh: () => object, changes: object = {}) {
+function renderMesh(getServerMesh: () => object, { changes = {}, fleetSize = 0, extra = {} } = {}) {
   return renderWithApi(
     <ChangeSheetProvider>
-      <MeshCard showSetup />
+      <MeshCard showSetup fleetSize={fleetSize} />
     </ChangeSheetProvider>,
-    { servers: { getServerMesh }, changes: { watchChange: feed<WatchChangeResponse>().stream, ...changes } },
+    {
+      servers: { getServerMesh },
+      changes: { watchChange: feed<WatchChangeResponse>().stream, ...changes },
+      ...extra,
+    },
   );
 }
 
-it("folds three servers and more into one line that counts them by state, with the way to each", async () => {
-  renderMesh(() =>
-    fleet(2, [
-      { serverId: "srv_c", name: "web-c", state: "checking_paths" },
-      { serverId: "srv_w", name: "web-w", state: "waiting_agent" },
-    ]),
-  );
-  const card = await screen.findByRole("region", { name: "Private network" });
-  const counts = await within(card).findByRole("list", { name: "Servers by private network state" });
-  expect(counts).toHaveTextContent("1 waiting for an agent1 checking paths2 running");
-  expect(within(card).queryByText("web-1")).toBeNull();
-  const user = userEvent.setup();
-  const more = within(card).getByRole("button", { name: "Show each server" });
-  expect(more).toHaveAttribute("aria-expanded", "false");
-  await user.click(more);
-  expect(within(card).getByText("web-1")).toBeVisible();
-  expect(within(card).getByText("Waiting for its agent")).toBeVisible();
-  await user.click(within(card).getByRole("button", { name: "Show fewer" }));
-  expect(within(card).queryByText("web-1")).toBeNull();
+const card = () => screen.findByRole("region", { name: /^(Private network|私有网络)$/ });
+
+describe("the private network's states", () => {
+  it("says a server whose agent hasn't reported its network has no report yet, and one waiting on another names it", async () => {
+    await activateLocale("zh-CN");
+    renderMesh(() =>
+      fleet(1, [
+        {
+          serverId: "srv_a",
+          name: "web-a",
+          state: "waiting_agent",
+          problem: "The agent has no current private network report",
+          reason: { code: "agent_offline" },
+        },
+        {
+          serverId: "srv_b",
+          name: "web-b",
+          state: "waiting_agent",
+          problem: "Waiting for the agent on web-a to report its private network paths",
+          reason: { code: "waiting_peer", server: "web-a" },
+        },
+      ]),
+    );
+    const mesh = within(await card());
+    const report = await mesh.findByText("尚未收到网络报告");
+    const peer = mesh.getByText("正在等待 web-a");
+    // Nothing has failed yet: drawn on its way, not as a problem, and never in the fleet's words for an agent.
+    for (const badge of [report, peer]) expect(badge.closest(".dw-status")).toHaveClass("dw-tone-unknown");
+    expect(mesh.queryByText("等待代理连接")).toBeNull();
+  });
+
+  it("counts the two kinds of waiting apart, with a glyph by state, in the order that needs a look first", async () => {
+    onPhone();
+    renderMesh(() =>
+      fleet(2, [
+        { serverId: "srv_j", name: "web-j", state: "not_joined" },
+        { serverId: "srv_a", name: "web-a", state: "waiting_agent", reason: { code: "agent_offline" }, problem: "x" },
+        {
+          serverId: "srv_b",
+          name: "web-b",
+          state: "waiting_agent",
+          reason: { code: "waiting_peer", server: "web-a" },
+          problem: "y",
+        },
+      ]),
+    );
+    const counts = await within(await card()).findByRole("list", { name: "Servers by private network state" });
+    expect(counts).toHaveTextContent(
+      "1 with no network report yet1 waiting for another server1 not in the network yet2 running",
+    );
+    for (const item of within(counts).getAllByRole("listitem").slice(0, 3)) {
+      expect(item.querySelector(".dw-status")).toHaveClass("dw-tone-unknown");
+    }
+  });
 });
 
-it("keeps a server with a fix of its own in sight under the folded line, with its fix", async () => {
-  renderMesh(() =>
-    fleet(3, [
+describe("folding", () => {
+  it("folds three servers on a phone, with the toggle right after the counts, and remembers it was opened", async () => {
+    onPhone();
+    const view = renderMesh(() => fleet(3), { fleetSize: 3 });
+    const mesh = within(await card());
+    await mesh.findByRole("list", { name: "Servers by private network state" });
+    expect(mesh.queryByText("web-1")).toBeNull();
+    const more = mesh.getByRole("button", { name: "Show each server" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById(more.getAttribute("aria-controls") ?? "")).not.toBeNull();
+    expect(more.previousElementSibling).toHaveClass("mesh-counts");
+    await userEvent.setup().click(more);
+    expect(mesh.getByText("web-1")).toBeVisible();
+    view.unmount();
+
+    renderMesh(() => fleet(3), { fleetSize: 3 });
+    const again = within(await card());
+    expect(await again.findByText("web-1")).toBeVisible();
+    expect(again.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("lists up to six servers on a wide screen, and folds from seven", async () => {
+    const six = renderMesh(() => fleet(6));
+    expect(await within(await card()).findByText("web-6")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show each server" })).toBeNull();
+    six.unmount();
+
+    renderMesh(() => fleet(7));
+    const mesh = within(await card());
+    expect(await mesh.findByRole("button", { name: "Show each server" })).toBeVisible();
+    expect(mesh.queryByText("web-1")).toBeNull();
+  });
+
+  it("keeps in sight under the fold every server that needs a look, with or without a fix of its own", async () => {
+    const rows = [
       {
         serverId: "srv_db",
         name: "db-1",
@@ -185,64 +260,137 @@ it("keeps a server with a fix of its own in sight under the folded line, with it
         blockedPeer: "web-2",
         problem: "No tested path works",
         reason: { code: "no_path" },
-        action: { kind: "use_tailscale" },
+        action: { kind: "configure" },
       },
-    ]),
-  );
-  const card = await screen.findByRole("region", { name: "Private network" });
-  expect(await within(card).findByText("db-1")).toBeVisible();
-  expect(within(card).getByText("No path to web-2")).toBeVisible();
-  expect(within(card).getByRole("button", { name: "Review Tailscale plan" })).toBeVisible();
-  expect(within(card).queryByText("web-1")).toBeNull();
+      {
+        serverId: "srv_up",
+        name: "old-1",
+        state: "needs_attention",
+        problem: "Update the agent to test private network paths",
+        reason: { code: "agent_update" },
+      },
+    ];
+    onPhone();
+    renderMesh(() => fleet(3, rows));
+    const mesh = within(await card());
+    expect(await mesh.findByText("db-1")).toBeVisible();
+    expect(mesh.getByText("old-1")).toBeVisible();
+    expect(mesh.getByText("Needs attention")).toBeVisible();
+    expect(mesh.getByRole("button", { name: "Review options" })).toBeVisible();
+    expect(mesh.queryByText("web-1")).toBeNull();
+    expect(mesh.getByRole("list", { name: "Servers that need attention" })).toBeVisible();
+    // Reading and planning the network take the same role, so whoever sees these rows may also act on them; the rows
+    // stay in sight whatever the viewer may do, as only the button asks for the plan.
+  });
 });
 
-it("lists two servers without folding", async () => {
-  renderMesh(() => fleet(2));
-  const card = await screen.findByRole("region", { name: "Private network" });
-  expect(await within(card).findByText("web-1")).toBeVisible();
-  expect(within(card).getByText("web-2")).toBeVisible();
-  expect(within(card).queryByRole("button", { name: "Show each server" })).toBeNull();
-});
-
-it("offers the plan the fleet shares once, at the card's head, not on each row", async () => {
-  const planServerMesh = vi.fn(() => ({
+describe("the card's head", () => {
+  const planned = () => ({
     change: create(ChangeSchema, { id: "chg_mesh", state: ChangeState.PLANNED, plan: meshPlan }),
-  }));
-  renderMesh(
-    () => ({
-      servers: ["a", "b"].map((name) => ({
-        serverId: `srv_${name}`,
-        name,
-        state: "not_joined",
-        action: { kind: "review_plan" },
-      })),
-    }),
-    { planServerMesh },
-  );
-  const card = await screen.findByRole("region", { name: "Private network" });
-  await within(card).findByText("a");
-  const review = within(card).getAllByRole("button", { name: "Review mesh plan" });
-  expect(review).toHaveLength(1);
-  expect(review[0]?.closest(".dw-panel-actions")).not.toBeNull();
-  const user = userEvent.setup();
-  await user.click(review[0] as HTMLElement);
-  expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
-  expect(planServerMesh).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Set up private network before anything is, with Options apart, and no row repeats it", async () => {
+    const planServerMesh = vi.fn(planned);
+    renderMesh(
+      () => ({
+        servers: ["a", "b"].map((name) => ({
+          serverId: `srv_${name}`,
+          name,
+          state: "not_joined",
+          action: { kind: "review_plan" },
+        })),
+      }),
+      { changes: { planServerMesh } },
+    );
+    const mesh = await card();
+    await within(mesh).findByText("a");
+    const head = mesh.querySelector(".dw-panel-actions") as HTMLElement;
+    expect(
+      within(head)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Set up private network", "Options"]);
+    expect(mesh.querySelectorAll(".dw-btn-primary")).toHaveLength(1);
+    const user = userEvent.setup();
+    await user.click(within(head).getByRole("button", { name: "Set up private network" }));
+    expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+    expect(planServerMesh).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the plan to a row whose fix is that plan, as Tailscale for a pair with no path", async () => {
+    renderMesh(() =>
+      fleet(2, [
+        {
+          serverId: "srv_db",
+          name: "db-1",
+          state: "no_path",
+          blockedPeer: "web-2",
+          problem: "No tested path works",
+          reason: { code: "no_path" },
+          action: { kind: "use_tailscale" },
+        },
+      ]),
+    );
+    const mesh = await card();
+    await within(mesh).findByText("db-1");
+    const primaries = [...mesh.querySelectorAll(".dw-btn-primary")].map((b) => b.textContent);
+    expect(primaries).toEqual(["Review Tailscale plan"]);
+    expect(within(mesh.querySelector(".dw-panel-actions") as HTMLElement).getByRole("button")).toHaveTextContent(
+      "Configure",
+    );
+  });
+
+  it("offers a waiting plan by its change once set up, and Configure alone with nothing waiting", async () => {
+    const getChange = vi.fn(() => planned());
+    const waiting = renderMesh(() => ({ ...fleet(2), changeId: "chg_mesh" }), { changes: { getChange } });
+    let mesh = await card();
+    await within(mesh).findByText("web-1");
+    await userEvent.setup().click(within(mesh).getByRole("button", { name: "Review network plan" }));
+    expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+    expect(getChange).toHaveBeenCalled();
+    waiting.unmount();
+
+    renderMesh(() => fleet(2));
+    mesh = await card();
+    await within(mesh).findByText("web-1");
+    expect(within(mesh.querySelector(".dw-panel-actions") as HTMLElement).getByRole("button")).toHaveTextContent(
+      "Configure",
+    );
+    expect(mesh.querySelector(".dw-btn-primary")).toBeNull();
+  });
 });
 
-it("shows the shape of the card while it reads, and a line with Try again when it can't", async () => {
+it("shows the shape of the card while it reads, and says only what it knows when it can't", async () => {
   let fail = true;
   const getServerMesh = vi.fn(() => {
     if (fail) throw new ConnectError("unavailable", Code.Unavailable);
     return fleet(2);
   });
-  renderMesh(getServerMesh);
-  const card = await screen.findByRole("region", { name: "Private network" });
-  expect(card.querySelector("[aria-busy='true']")).not.toBeNull();
-  expect(
-    await within(card).findByText("Could not read the private network. Paths between your servers keep working."),
-  ).toBeVisible();
+  renderMesh(getServerMesh, { fleetSize: 8 });
+  const mesh = await card();
+  // Eight servers will fold: one line while it reads.
+  expect(mesh.querySelectorAll(".dw-skeleton-row")).toHaveLength(1);
+  expect(await within(mesh).findByText("Could not read the private network.")).toBeVisible();
   fail = false;
-  await userEvent.setup().click(within(card).getByRole("button", { name: "Try again" }));
-  expect(await within(card).findByText("web-1")).toBeVisible();
+  await userEvent.setup().click(within(mesh).getByRole("button", { name: "Try again" }));
+  expect(await within(mesh).findByText("web-1")).toBeVisible();
+});
+
+it("says what it showed may be out of date when a refresh fails", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let calls = 0;
+  const getServerMesh = vi.fn(() => {
+    calls++;
+    if (calls > 1) throw new ConnectError("unavailable", Code.Unavailable);
+    return fleet(2);
+  });
+  renderMesh(getServerMesh);
+  const mesh = await card();
+  await within(mesh).findByText("web-1");
+  // The card reads again every 10 s while the fleet has servers to set up.
+  await act(() => vi.advanceTimersByTimeAsync(10_500));
+  expect(
+    await within(mesh).findByText("Could not refresh the private network. These states may be out of date."),
+  ).toBeVisible();
+  expect(within(mesh).getByText("web-1")).toBeVisible();
 });

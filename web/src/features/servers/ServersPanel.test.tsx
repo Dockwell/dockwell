@@ -39,7 +39,9 @@ describe("ServersPanel", () => {
     // Uptime in the same words as the server's page: "up 3 days".
     expect(within(first as HTMLElement).getByText("Up").nextElementSibling).toHaveTextContent(/^3 days$/);
 
-    expect(second).toHaveTextContent("Stopped: hz-2");
+    // One word for it, to a screen reader too, as the top bar says it (#servers-polish review, M4).
+    expect(second).toHaveTextContent("Waiting for its agent: hz-2");
+    expect(second).not.toHaveTextContent("Stopped");
     expect(second).toHaveTextContent("Waiting for its agent");
     expect(second).toHaveTextContent("Unknown system");
     expect(within(second as HTMLElement).queryByText("CPU")).toBeNull();

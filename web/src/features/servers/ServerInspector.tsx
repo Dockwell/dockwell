@@ -22,7 +22,7 @@ import { serviceCommands } from "./commands";
 import { trend } from "./history";
 import { providerName, publicAddressOf } from "./network";
 import { ServerLabels } from "./ServerLabels";
-import { HIGH_USE as HIGH, isPrivateAddress, serverStatus } from "./server";
+import { HIGH_USE as HIGH, isPrivateAddress, serverStatus, useServerStateWord } from "./server";
 import { useControlPlaneNow } from "./useFleet";
 
 /** How many of a server's events the inspector shows; its page and Activity have the rest. */
@@ -50,6 +50,7 @@ export function ServerInspector({
   const words = useTimeWords();
   const now = useControlPlaneNow(15_000);
   const status = unknown ? "unknown" : serverStatus(server);
+  const stateWord = useServerStateWord();
   const name = server.name;
   const since = unknown ? undefined : unwellSince(server);
   const forSpan = (span: string) => t`for ${span}`;
@@ -62,6 +63,8 @@ export function ServerInspector({
           <StatusBadge
             status={status}
             variant="pill"
+            label={unknown ? undefined : stateWord(server)}
+            labelIsState
             meta={since !== undefined ? forSpan(words.span(Math.max(now - since, 0))) : undefined}
           />
         </div>

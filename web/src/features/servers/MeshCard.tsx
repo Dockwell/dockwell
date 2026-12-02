@@ -19,12 +19,14 @@ import {
   Icon,
   Loading,
   Panel,
+  PHONE_QUERY,
   SelectField,
   Sheet,
   SkeletonRows,
   type Status,
   StatusBadge,
   TextField,
+  useMediaQuery,
 } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -38,14 +40,41 @@ import { useMeshWords } from "./meshWords";
 
 import "./MeshCard.css";
 
-/** From this many servers the card folds to a line that counts them by state, so the server list stays in view. */
-export const FOLD_FROM = 3;
+/**
+ * From this many servers the card folds to a line that counts them by state, so the server list stays in view: three
+ * on a phone, where each server takes two lines, and seven where a row is one line and three rows say more than a count.
+ */
+export const FOLD_FROM = { phone: 3, wide: 7 } as const;
 
-export function MeshCard({ showSetup }: { showSetup: boolean }) {
+/** Where the card remembers it was unfolded: a convenience of this browser alone. */
+const UNFOLDED_KEY = "dockwell.servers.meshUnfolded";
+
+function rememberedUnfolded(): boolean {
+  try {
+    return localStorage.getItem(UNFOLDED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function rememberUnfolded(unfolded: boolean): void {
+  try {
+    if (unfolded) localStorage.setItem(UNFOLDED_KEY, "1");
+    else localStorage.removeItem(UNFOLDED_KEY);
+  } catch {
+    // Private windows and full disks forget, and the card works without it.
+  }
+}
+
+/** What the card's head offers first, as the network's state asks for it. */
+type Lead = { kind: "setup" } | { kind: "plan" } | { kind: "change"; id: string } | undefined;
+
+export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fleetSize?: number }) {
   const { t, i18n } = useLingui();
   const may = useMay();
   const mayRead = may(ServerService.method.getServerMesh, { install: true });
   const mayPlan = may(ChangeService.method.planServerMesh, { install: true });
+  const phone = useMediaQuery(PHONE_QUERY);
   const read = useQuery(
     ServerService.method.getServerMesh,
     {},
@@ -57,10 +86,14 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
   const changes = useChangeSheet();
   const transport = useTransport();
   const [editing, setEditing] = useState(false);
-  const [unfolded, setUnfolded] = useState(false);
+  const [unfolded, setUnfoldedHere] = useState(rememberedUnfolded);
   const listId = useId();
   const mesh = read.data;
   if (!mayRead.allowed || (!showSetup && !mesh?.retirements.length)) return null;
+  const setUnfolded = (next: boolean) => {
+    setUnfoldedHere(next);
+    rememberUnfolded(next);
+  };
   const again = () => void read.refetch();
   const planMesh = () =>
     changes.open({
@@ -68,14 +101,11 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
       make: () => createClient(ChangeService, transport).planServerMesh({}),
       onDone: again,
     });
+  const openChange = (id: string) => changes.open({ kind: "change", id, onDone: again });
   const act = (action: ServerMeshAction) => {
-    if (action.kind === "configure") {
-      setEditing(true);
-    } else if (action.changeId) {
-      changes.open({ kind: "change", id: action.changeId, onDone: again });
-    } else {
-      planMesh();
-    }
+    if (action.kind === "configure") setEditing(true);
+    else if (action.changeId) openChange(action.changeId);
+    else planMesh();
   };
   const rotate = (id: string) =>
     changes.open({
@@ -84,17 +114,42 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
       onDone: again,
     });
   const servers = mesh?.servers ?? [];
-  const otherReview =
-    mesh?.changeId && !servers.some((server) => server.action?.changeId === mesh.changeId) ? mesh.changeId : "";
-  // A server that asks for the mesh plan asks for the one plan the whole fleet shares, so the card offers it once,
-  // at its head, rather than once on each row.
-  const fleetPlan = !otherReview && servers.some(isFleetPlan);
-  const rowAction = (server: ServerMesh) => (server.action && !isFleetPlan(server) ? server.action : undefined);
-  const folds = servers.length >= FOLD_FROM;
+  const pending = mesh?.changeId ?? "";
+  // A row that asks for the plan the whole fleet shares asks for the one the card's head offers, so it has no button.
+  const fleetPlan = (server: ServerMesh) =>
+    server.action?.kind === "review_plan" && (!server.action.changeId || server.action.changeId === pending);
+  const rowAction = (server: ServerMesh) => (server.action && !fleetPlan(server) ? server.action : undefined);
+  // A row whose own fix is that same plan, as Tailscale for a pair with no path, names it; the head then offers none.
+  const rowOwnsPlan = servers.some(
+    (s) => s.action?.kind === "use_tailscale" && (!s.action.changeId || s.action.changeId === pending),
+  );
+  const carried = pending !== "" && servers.some((s) => s.action?.changeId === pending && !fleetPlan(s));
+  const assigned = servers.some((s) => s.address);
+  const lead: Lead = rowOwnsPlan
+    ? undefined
+    : pending && !carried
+      ? { kind: "change", id: pending }
+      : !assigned
+        ? { kind: "setup" }
+        : servers.some(fleetPlan)
+          ? { kind: "plan" }
+          : undefined;
+  const runLead = () => {
+    if (lead?.kind === "change") openChange(lead.id);
+    else planMesh();
+  };
+  const fold = phone ? FOLD_FROM.phone : FOLD_FROM.wide;
+  const folds = servers.length >= fold;
   const folded = folds && !unfolded;
-  // Folded, the card still shows each server that has a fix of its own, with its fix.
+  // Folded, the card still shows each server that needs a look, whatever anyone may do about it, and each that has
+  // a fix of its own, for whoever may apply it.
+  const shown = folded
+    ? servers.filter((s) => NEEDS_LOOK.has(meshKey(s)) || (mayPlan.allowed && rowAction(s) !== undefined))
+    : servers;
   const longest = Math.max(4, ...servers.map((server) => server.name.length));
-  const shown = folded ? servers.filter((server) => mayPlan.allowed && rowAction(server)) : servers;
+  // While it reads, the shape it will take: one line where it will fold, a row for each server, up to two, where not.
+  const expected = Math.max(1, fleetSize);
+  const skeletonRows = expected >= fold ? 1 : Math.min(2, expected);
   return (
     <Panel
       title={t`Private network`}
@@ -102,19 +157,13 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
       actions={
         showSetup && mayPlan.allowed && mesh ? (
           <>
-            {otherReview || fleetPlan ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() =>
-                  otherReview ? changes.open({ kind: "change", id: otherReview, onDone: again }) : planMesh()
-                }
-              >
-                <Trans>Review mesh plan</Trans>
+            {lead ? (
+              <Button variant="primary" size="sm" onClick={runLead}>
+                {lead.kind === "setup" ? <Trans>Set up private network</Trans> : <Trans>Review network plan</Trans>}
               </Button>
             ) : null}
-            <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
-              {servers.some((s) => s.address) ? <Trans>Configure mesh</Trans> : <Trans>Set up mesh</Trans>}
+            <Button variant={assigned ? "secondary" : "ghost"} size="sm" onClick={() => setEditing(true)}>
+              {assigned ? <Trans>Configure</Trans> : <Trans>Options</Trans>}
             </Button>
           </>
         ) : undefined
@@ -125,7 +174,11 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
         <div className="mesh-error" aria-live="polite">
           <Icon name="alert" size={14} />
           <span>
-            <Trans>Could not read the private network. Paths between your servers keep working.</Trans>
+            {mesh ? (
+              <Trans>Could not refresh the private network. These states may be out of date.</Trans>
+            ) : (
+              <Trans>Could not read the private network.</Trans>
+            )}
           </span>
           <Button variant="ghost" size="sm" onClick={again}>
             <Trans>Try again</Trans>
@@ -134,44 +187,42 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
       ) : null}
       {!mesh && !read.isError ? (
         <Loading label={t`Reading the private network`}>
-          <SkeletonRows rows={2} lead="icon" end="value" dense />
+          <SkeletonRows rows={skeletonRows} lead="icon" end="value" dense />
         </Loading>
       ) : null}
       {folds ? (
         <div className="mesh-fold">
           <MeshCounts servers={servers} />
-          <Button
-            variant="ghost"
-            size="sm"
-            iconAfter={unfolded ? "chevron-up" : "chevron-down"}
+          <button
+            type="button"
+            className="mesh-fold-toggle"
             aria-expanded={unfolded}
             aria-controls={listId}
             onClick={() => setUnfolded(!unfolded)}
           >
+            <Icon name="chevron-right" size={14} className="mesh-chevron" />
             {unfolded ? <Trans>Show fewer</Trans> : <Trans>Show each server</Trans>}
-          </Button>
+          </button>
         </div>
       ) : null}
-      {shown.length > 0 ? (
+      {mesh ? (
         <ul
           id={listId}
           className={cx("mesh-servers", folds && "is-under-fold")}
-          // As wide as the longest name, which is mono, up to 32 characters, so every row's state starts in one line
-          // just past the names.
-          style={{ "--mesh-name": `minmax(0, ${Math.min(32, longest)}ch)` } as CSSProperties}
+          aria-label={folded ? t`Servers that need attention` : t`Each server`}
+          // As wide as the longest name, which is mono, up to 20 characters, so every row's state starts in one line
+          // just past the names. A longer name keeps its start, with the whole on hover.
+          style={{ "--mesh-name": `minmax(0, ${Math.min(20, longest)}ch)` } as CSSProperties}
         >
-          {shown.map((server) => {
-            const action = rowAction(server);
-            return (
-              <MeshServerRow
-                key={server.serverId}
-                server={server}
-                action={action}
-                onAction={mayPlan.allowed ? act : undefined}
-                onRotate={mayPlan.allowed && server.canRotateKey ? rotate : undefined}
-              />
-            );
-          })}
+          {shown.map((server) => (
+            <MeshServerRow
+              key={server.serverId}
+              server={server}
+              action={rowAction(server)}
+              onAction={mayPlan.allowed ? act : undefined}
+              onRotate={mayPlan.allowed && server.canRotateKey ? rotate : undefined}
+            />
+          ))}
         </ul>
       ) : null}
       {mesh && mesh.retirements.length > 0 ? (
@@ -221,88 +272,158 @@ export function MeshCard({ showSetup }: { showSetup: boolean }) {
   );
 }
 
-/** Asks for the plan the whole fleet shares, rather than a change of its own or a fix only it needs. */
-function isFleetPlan(server: ServerMesh): boolean {
-  return server.action?.kind === "review_plan" && !server.action.changeId;
+/**
+ * A server's private network state, as the card words and counts it. The control plane's waiting_agent says one of
+ * two things: this server's agent hasn't reported its network yet, or it waits for another server's agent to. A
+ * state from a newer control plane is "other".
+ */
+type MeshKey =
+  | "no_path"
+  | "needs_attention"
+  | "other"
+  | "no_report"
+  | "waiting_peer"
+  | "checking_paths"
+  | "starting"
+  | "not_joined"
+  | "running";
+
+/** The order the folded line counts states in: what needs a look first, running last. */
+const KEY_ORDER: readonly MeshKey[] = [
+  "no_path",
+  "needs_attention",
+  "other",
+  "no_report",
+  "waiting_peer",
+  "checking_paths",
+  "starting",
+  "not_joined",
+  "running",
+];
+
+/** The states folding never hides. */
+const NEEDS_LOOK: ReadonlySet<MeshKey> = new Set(["no_path", "needs_attention", "other"]);
+
+function meshKey(server: ServerMesh): MeshKey {
+  switch (server.state) {
+    case "waiting_agent":
+      return server.reason?.code === "waiting_peer" ? "waiting_peer" : "no_report";
+    case "no_path":
+    case "needs_attention":
+    case "checking_paths":
+    case "starting":
+    case "running":
+      return server.state;
+    case "":
+    case "not_joined":
+      return "not_joined";
+    default:
+      return "other";
+  }
 }
 
-/** How a server's mesh state is drawn: running, a problem, or on its way. */
-function meshStatus(server: ServerMesh): Status {
-  return server.state === "running" ? "running" : server.problem ? "degraded" : "unknown";
+/**
+ * How a state is drawn, by the state alone, so a row and its count agree: running; a problem that needs a person;
+ * or on its way, which nothing has failed yet.
+ */
+function keyStatus(key: MeshKey): Status {
+  if (key === "running") return "running";
+  return NEEDS_LOOK.has(key) ? "degraded" : "unknown";
 }
 
-/** Each state's words, for one server and for a count of them, so the row and the folded line say the same. */
+/**
+ * Each state's words, for one server and for a count of them, so the row and the folded line say the same. They name
+ * the network's facts, apart from the server's connection, which its row in the list says; their own context lets a
+ * translation differ from the fleet's words.
+ */
 function useMeshStates() {
   const { t } = useLingui();
   return {
     one: (server: ServerMesh) => {
-      switch (server.state) {
+      const peer = server.reason?.server || server.blockedPeer;
+      switch (meshKey(server)) {
         case "running":
-          return t`Running`;
-        case "waiting_agent":
-          return t`Waiting for its agent`;
+          return t({ context: "private network state", message: "Running" });
+        case "no_report":
+          return t({ context: "private network state", message: "No network report yet" });
+        case "waiting_peer":
+          return t({ context: "private network state", message: `Waiting for ${peer}` });
         case "no_path":
-          return t`No path to ${server.blockedPeer}`;
+          return t({ context: "private network state", message: `No path to ${server.blockedPeer}` });
         case "checking_paths":
-          return t`Checking paths`;
+          return t({ context: "private network state", message: "Checking paths" });
         case "starting":
-          return t`Starting WireGuard`;
+          return t({ context: "private network state", message: "Starting WireGuard" });
         case "needs_attention":
-          return t`Needs attention`;
+          return t({ context: "private network state", message: "Needs attention" });
+        case "other":
+          return t({ context: "private network state", message: "In an unknown state" });
         default:
-          return t`Not in the network yet`;
+          return t({ context: "private network state", message: "Not in the network yet" });
       }
     },
-    count: (state: string, n: number) => {
-      switch (state) {
+    count: (key: MeshKey, n: number) => {
+      switch (key) {
         case "running":
-          return plural(n, { one: "# running", other: "# running" });
-        case "waiting_agent":
-          return plural(n, { one: "# waiting for an agent", other: "# waiting for an agent" });
+          return t({ context: "private network state", message: plural(n, { one: "# running", other: "# running" }) });
+        case "no_report":
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# with no network report yet", other: "# with no network report yet" }),
+          });
+        case "waiting_peer":
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# waiting for another server", other: "# waiting for another server" }),
+          });
         case "no_path":
-          return plural(n, { one: "# with no path", other: "# with no path" });
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# with no path", other: "# with no path" }),
+          });
         case "checking_paths":
-          return plural(n, { one: "# checking paths", other: "# checking paths" });
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# checking paths", other: "# checking paths" }),
+          });
         case "starting":
-          return plural(n, { one: "# starting WireGuard", other: "# starting WireGuard" });
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# starting WireGuard", other: "# starting WireGuard" }),
+          });
         case "needs_attention":
-          return plural(n, { one: "# needs attention", other: "# need attention" });
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# needs attention", other: "# need attention" }),
+          });
+        case "other":
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# in an unknown state", other: "# in an unknown state" }),
+          });
         default:
-          return plural(n, { one: "# not in the network yet", other: "# not in the network yet" });
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# not in the network yet", other: "# not in the network yet" }),
+          });
       }
     },
   };
 }
 
-/** The order the folded line counts states in: what needs a look first. */
-const STATE_ORDER = ["no_path", "needs_attention", "waiting_agent", "checking_paths", "starting", "running"];
-
-/** The servers counted by their mesh state, on one line, each with its state's glyph. */
+/** The servers counted by their private network state, on one line, each with its state's glyph. */
 function MeshCounts({ servers }: { servers: readonly ServerMesh[] }) {
   const { t } = useLingui();
   const states = useMeshStates();
-  const groups = new Map<string, ServerMesh[]>();
-  for (const server of servers) {
-    const key = STATE_ORDER.includes(server.state) ? server.state : "not_joined";
-    groups.set(key, [...(groups.get(key) ?? []), server]);
-  }
-  const rank = (key: string) => {
-    const i = STATE_ORDER.indexOf(key);
-    return i < 0 ? STATE_ORDER.length - 1 : i;
-  };
+  const counts = new Map<MeshKey, number>();
+  for (const server of servers) counts.set(meshKey(server), (counts.get(meshKey(server)) ?? 0) + 1);
   return (
     <ul className="mesh-counts" aria-label={t`Servers by private network state`}>
-      {[...groups.entries()]
-        .sort(([a], [b]) => rank(a) - rank(b))
-        .map(([key, members]) => (
-          <li key={key}>
-            <StatusBadge
-              status={members[0] ? meshStatus(members[0]) : "unknown"}
-              label={states.count(key, members.length)}
-              labelIsState
-            />
-          </li>
-        ))}
+      {KEY_ORDER.filter((key) => counts.has(key)).map((key) => (
+        <li key={key}>
+          <StatusBadge status={keyStatus(key)} label={states.count(key, counts.get(key) ?? 0)} labelIsState />
+        </li>
+      ))}
     </ul>
   );
 }
@@ -316,8 +437,8 @@ function MeshServerRow({
   server: ServerMesh;
   /** Its own fix, where it has one; the plan the fleet shares is at the card's head. */
   action: ServerMeshAction | undefined;
-  onAction?: (action: ServerMeshAction) => void;
-  onRotate?: (id: string) => void;
+  onAction?: ((action: ServerMeshAction) => void) | undefined;
+  onRotate?: ((id: string) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { problem } = useMeshWords();
@@ -330,7 +451,7 @@ function MeshServerRow({
           <code className="mesh-server-name" title={server.name}>
             {server.name}
           </code>
-          <StatusBadge status={meshStatus(server)} label={states.one(server)} labelIsState />
+          <StatusBadge status={keyStatus(meshKey(server))} label={states.one(server)} labelIsState />
           {server.address ? <code className="mesh-server-address">{server.address}</code> : null}
         </summary>
         {expanded ? (
@@ -374,7 +495,7 @@ function MeshServerRow({
           ) : action.kind === "configure" ? (
             <Trans>Review options</Trans>
           ) : (
-            <Trans>Review mesh plan</Trans>
+            <Trans>Review network plan</Trans>
           )}
         </Button>
       ) : null}
@@ -503,7 +624,7 @@ function MeshSettings({
   return (
     <Sheet
       open
-      title={t`Configure mesh`}
+      title={t`Private network options`}
       onClose={onClose}
       footer={
         <Button

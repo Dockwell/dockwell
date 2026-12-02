@@ -207,7 +207,7 @@ export function AgentPanel({ server, unknown = false }: { server: Server; unknow
         : t`Connected`
       : server.connection === Connection.UNREACHABLE
         ? t`Not connected`
-        : t`Waiting`;
+        : t`Waiting for its agent`;
   const connected = server.connectTime ? words.span(now - timestampDate(server.connectTime).getTime()) : undefined;
   const joined = server.createTime ? timestampDate(server.createTime) : undefined;
   return (
