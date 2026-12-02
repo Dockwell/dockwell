@@ -20,50 +20,41 @@ import (
 )
 
 // notYAML says a file isn't YAML, in words for people, and which lines to look
-// at. The parser's own sentence helps no one who isn't writing a parser, and the
-// line it names is often not the mistake's: it counts lines from 0 in a parse
-// error, and from 1 in a scan error, and a colon it didn't expect is usually about
-// the line before.
+// at. The parser's mark is where it notices the mistake; the context mark can
+// point to where the quote or bracket opened.
 func notYAML(err error, file []byte) error {
-	text := err.Error()
-	if strings.Contains(text, "aliasing") {
+	if strings.Contains(err.Error(), "document contains excessive aliasing") {
 		return invalid("the Compose file's aliases expand too far, which YAML calls excessive aliasing, so Dockwell doesn't read it. Write the repeated parts out, or use fewer aliases")
 	}
-	all := yamlLine.FindAllStringSubmatch(text, -1)
-	if len(all) == 0 {
+	var load *yaml.LoadError
+	if !errors.As(err, &load) || load.Mark.Line == 0 {
 		return invalid("the Compose file isn't valid YAML. Check its indentation, and that quotes and brackets close")
 	}
-	named := make([]int, len(all))
-	for i, m := range all {
-		named[i], _ = strconv.Atoi(m[1])
-	}
-	first, last := named[0], named[len(named)-1]
+	line, start := load.Mark.Line, load.ContextMark.Line
 	switch {
-	case strings.Contains(text, "already defined"):
-		key := yamlKey.FindStringSubmatch(text)
-		if key != nil && len(named) > 1 {
-			return atLines(first, first, "`%s` is set twice, here and on line %d. Keep one of them", key[1], named[1])
+	case load.Stage == yaml.ConstructorStage:
+		if key := yamlKey.FindStringSubmatch(load.Message); key != nil {
+			previous, _ := strconv.Atoi(key[2])
+			return atLines(line, line, "`%s` is set twice, here and on line %d. Keep one of them", key[1], previous)
 		}
-	case strings.Contains(text, "while scanning a quoted scalar"):
-		return atLines(first, first, "this quote doesn't close. Close it, or escape the quote inside it")
-	case strings.Contains(text, "while parsing a flow"):
-		// It finds out at what comes after, the file's end as often as not.
+	case load.ContextMsg == "while scanning a quoted scalar":
+		line = cmp.Or(start, line)
+		return atLines(line, line, "this quote doesn't close. Close it, or escape the quote inside it")
+	case strings.HasPrefix(load.ContextMsg, "while parsing a flow"):
+		// At EOF the parser can point to a line beyond the file.
 		end := bytes.Count(file, []byte("\n"))
 		if !bytes.HasSuffix(file, []byte("\n")) {
 			end++
 		}
-		to := max(min(last+1, end), 1)
-		from := max(min(last, to), 1)
-		if len(named) > 1 {
-			from = min(first+1, to)
-		}
+		to := max(min(line, end), 1)
+		from := min(cmp.Or(start, line), to)
 		return atLines(from, to, "a bracket doesn't close. Close it, and check the commas between what is in it")
-	case strings.HasPrefix(text, "yaml: while parsing"):
-		return atLines(last+1, last+1, "this line doesn't line up with the ones around it. Check its indentation")
-	case strings.Contains(text, "mapping values are not allowed"):
-		return atLines(max(last-1, 1), last, "check for a missing colon on the first, or too much indentation on the second")
+	case strings.HasPrefix(load.ContextMsg, "while parsing"):
+		return atLines(line, line, "this line doesn't line up with the ones around it. Check its indentation")
+	case strings.Contains(load.Message, "mapping values are not allowed"):
+		return atLines(max(line-1, 1), line, "check for a missing colon on the first, or too much indentation on the second")
 	}
-	return atLines(last, last, "check the indentation, and that quotes and brackets close")
+	return atLines(line, line, "check the indentation, and that quotes and brackets close")
 }
 
 // atLines is a refusal about a file's lines, from 1, which says them first.
@@ -400,7 +391,7 @@ var (
 	owner     = regexp.MustCompile(`^the (service|volume|network|config) ([^' ]+)(?:'s (.+))?$`)
 	mentioned = regexp.MustCompile(`^the (service|volume|network|config) ([^' ]+)`)
 	yamlLine  = regexp.MustCompile(`\bline (\d+)\b`)
-	yamlKey   = regexp.MustCompile(`mapping key "([^"]+)" already defined`)
+	yamlKey   = regexp.MustCompile(`^mapping key "(.*)" already defined at line (\d+)$`)
 	indexed   = regexp.MustCompile(`\[(\d+)\]$`)
 )
 

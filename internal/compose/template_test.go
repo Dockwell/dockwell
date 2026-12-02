@@ -3,12 +3,22 @@
 package compose
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 )
+
+func TestTemplateMalformedYAMLPointsToTheQuote(t *testing.T) {
+	draft := &spec.ComposeTemplate{ComposeYaml: "services:\n  web:\n    command: \"case-fixture\n    user: x\n"}
+	err := ValidateTemplate(t.Context(), draft, nil)
+	var issue *TemplateIssue
+	if !errors.As(err, &issue) || issue.Line != 3 || issue.Reason != "use one valid Compose YAML document" {
+		t.Fatalf("ValidateTemplate = %+v (%v), want a YAML issue on line 3", issue, err)
+	}
+}
 
 func TestTemplateRefusesPublicCredentialFields(t *testing.T) {
 	for _, field := range []string{

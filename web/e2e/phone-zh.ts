@@ -1178,7 +1178,7 @@ export async function checkChineseText(
       .replace(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g, " ")
       .replace(/\b(?:chg|srv|svc|env|prj|usr|tok|alt|rul|bak|vol|dom)_[a-z0-9]+\b/gi, " ")
       .replace(/\br\d+\b/g, " ")
-      .replace(/\b\d+(?:\.\d+)?(?:ms|s|min|h|d|k|M|G|KB|MB|GB|TB|KiB|MiB|GiB|TiB|B|px|%)(?![A-Za-z])/g, " ");
+      .replace(/\b\d+(?:\.\d+)?(?:ms|s|min|h|d|k|M|G|KB|MB|GB|TB|KiB|MiB|GiB|TiB|B|px|%)(?![A-Za-z0-9])/g, " ");
     for (const pattern of names) stripped = stripped.replace(pattern, " ");
 
     const words = stripped.match(/[A-Za-z][A-Za-z0-9_'’-]*[A-Za-z0-9]/g) ?? [];

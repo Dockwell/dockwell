@@ -125,12 +125,14 @@ func ValidateTemplate(ctx context.Context, draft *spec.ComposeTemplate, workspac
 	}
 	draft.Description = description
 	var doc yaml.Node
-	dec := yaml.NewDecoder(strings.NewReader(draft.GetComposeYaml()))
+	source := draft.GetComposeYaml()
+	dec := yaml.NewDecoder(strings.NewReader(source))
 	if err := dec.Decode(&doc); err != nil {
 		line := 0
 		if !errors.Is(err, io.EOF) {
-			if match := yamlLine.FindStringSubmatch(err.Error()); len(match) > 1 {
-				line, _ = strconv.Atoi(match[1])
+			var at *refusal
+			if errors.As(notYAML(err, []byte(source)), &at) {
+				line = at.from
 			}
 		}
 		return &TemplateIssue{Line: line, Reason: "use one valid Compose YAML document"}

@@ -14,6 +14,7 @@ import { useTimeWords } from "../../lib/time";
 import { CopyButton } from "../servers/CopyButton";
 import { useControlPlaneNow } from "../servers/useFleet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
+import { editable, withoutByteOrderMark } from "./paths";
 import { IMAGE_PREVIEW_MAX_BYTES, imageMimeOf, TEXT_PREVIEW_LINES, TEXT_PREVIEW_MAX_BYTES } from "./preferences";
 import { archiveKind } from "./transfer";
 
@@ -210,7 +211,7 @@ export function FileDetailsPane({
 
   const snippet = useMemo(() => {
     if (textState.kind !== "ready" || textState.read.binary) return undefined;
-    const allLines = textState.read.content.replace(/\r\n?/g, "\n").split("\n");
+    const allLines = editable(withoutByteOrderMark(textState.read.content)).split("\n");
     const cut = allLines.length > TEXT_PREVIEW_LINES;
     return {
       text: (cut ? allLines.slice(0, TEXT_PREVIEW_LINES) : allLines).join("\n"),

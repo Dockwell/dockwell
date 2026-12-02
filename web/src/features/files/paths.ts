@@ -43,6 +43,11 @@ export function lineCount(text: string): number {
   return lines;
 }
 
+/** The agent preserves the file's leading byte order mark when it saves. */
+export function withoutByteOrderMark(text: string): string {
+  return text.startsWith("\uFEFF") ? text.slice(1) : text;
+}
+
 /** A text as a field keeps it: a browser turns every line ending into LF as it takes it in. */
 export function editable(text: string): string {
   return text.replace(/\r\n?/g, "\n");

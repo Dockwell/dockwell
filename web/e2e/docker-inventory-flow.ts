@@ -39,8 +39,10 @@ async function assertActiveTab(page: Page, name: "Overview" | "Containers") {
     const nav = page.getByRole("navigation", { name: /^Server / });
     const tab = nav.getByRole("button", { name: `Docker: ${name}`, exact: true });
     await tab.waitFor();
-    const hasIndicator = await tab.evaluate(
-      (btn) => btn.getAttribute("aria-current") === "page" && getComputedStyle(btn, "::after").height === "2px",
+    const hasIndicator = await waitUntil(() =>
+      tab.evaluate(
+        (btn) => btn.getAttribute("aria-current") === "page" && getComputedStyle(btn, "::after").height === "2px",
+      ),
     );
     if (!hasIndicator) throw new Error(`Docker: ${name} has no active tab indicator`);
     return;
@@ -48,11 +50,23 @@ async function assertActiveTab(page: Page, name: "Overview" | "Containers") {
   const nav = page.getByRole("navigation", { name: "Docker views" });
   const tab = nav.getByRole("link", { name, exact: true });
   await tab.waitFor();
-  const hasIndicator = await tab.evaluate((link) => {
-    const current = link.parentElement?.querySelectorAll('[aria-current="page"]');
-    return current?.length === 1 && current[0] === link && getComputedStyle(link, "::after").height === "2px";
-  });
+  const hasIndicator = await waitUntil(() =>
+    tab.evaluate((link) => {
+      const current = link.parentElement?.querySelectorAll('[aria-current="page"]');
+      return current?.length === 1 && current[0] === link && getComputedStyle(link, "::after").height === "2px";
+    }),
+  );
   if (!hasIndicator) throw new Error(`${name} has no active tab indicator`);
+}
+
+/** Asks again until it's true or 5 s pass: the tab exists before navigation marks it current. */
+async function waitUntil(check: () => Promise<boolean>, timeout = 5_000): Promise<boolean> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    if (await check()) return true;
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
 }
 
 async function assertImageClips(page: Page) {
