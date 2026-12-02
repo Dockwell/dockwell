@@ -3,6 +3,7 @@
 package caddy
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -32,12 +33,37 @@ func TestFleetFilesSurviveCaddyRestartOnRealCaddy(t *testing.T) {
 	t.Cleanup(client.CloseIdleConnections)
 	readFleetApp(t, client, r.Domain, "first")
 	before := fleetConfig(t, c)
-	r.Upstreams = []string{first, second}
-	put(t, c, r)
-	time.Sleep(700 * time.Millisecond)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		for ctx.Err() == nil {
+			res, err := client.Post("https://"+r.Domain+"/", "text/plain", io.NopCloser(strings.NewReader("x")))
+			if err != nil {
+				done <- err
+				return
+			}
+			got, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if err != nil {
+				done <- err
+				return
+			}
+			if res.StatusCode != http.StatusOK || (string(got) != "first" && string(got) != "second") {
+				done <- fmt.Errorf("POST got %s, %q", res.Status, got)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		done <- nil
+	}()
+	defer stop()
 	r.Upstreams = []string{second}
 	put(t, c, r)
 	readFleetApp(t, client, r.Domain, "second")
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	if after := fleetConfig(t, c); after != before {
 		t.Fatal("health files replaced the Caddy config")
 	}

@@ -115,7 +115,11 @@ func Install(ctx context.Context, client *docker.Client, target Target, was Stam
 		return Stamp{}, errors.New("the fleet target has no valid private IPv4 address or service")
 	}
 	project := docker.Project(target.Environment)
-	c, err := container(ctx, client, project, target.Service, was.Container)
+	preferred := was.Container
+	if preferred == "" {
+		preferred = target.Container
+	}
+	c, err := container(ctx, client, project, target.Service, preferred)
 	if err != nil {
 		return Stamp{}, err
 	}
@@ -191,10 +195,12 @@ func attachment(ctx context.Context, client *docker.Client, c *docker.Container,
 		names = append(names, n)
 	}
 	slices.Sort(names)
+	reviewed, _ := netip.ParseAddr(dockerAddr)
+	var replacementBridge int
+	var replacementMAC net.HardwareAddr
 	for _, name := range names {
 		ep := c.NetworkSettings.Networks[name]
-		if ep == nil || ep.IPAddress == "" || ep.NetworkID == "" ||
-			dockerAddr != "" && ep.IPAddress != dockerAddr && !strings.HasPrefix(name, docker.Project(c.Config.Labels[docker.LabelProject])) {
+		if ep == nil || ep.IPAddress == "" || ep.NetworkID == "" {
 			continue
 		}
 		mac, err := net.ParseMAC(ep.MACAddress)
@@ -205,14 +211,26 @@ func attachment(ctx context.Context, client *docker.Client, c *docker.Container,
 		if err != nil || nw.Driver != "bridge" || len(ep.NetworkID) < 12 {
 			continue
 		}
+		if reviewed.IsValid() && !slices.ContainsFunc(nw.IPAM.Config, func(ipam docker.IPAMConfig) bool {
+			subnet, _ := netip.ParsePrefix(ipam.Subnet)
+			return subnet.Contains(reviewed)
+		}) {
+			continue
+		}
 		bridge := nw.Options["com.docker.network.bridge.name"]
 		if bridge == "" {
 			bridge = "br-" + ep.NetworkID[:12]
 		}
 		link, err := netlink.LinkByName(bridge)
 		if err == nil && link.Type() == "bridge" {
-			return link.Attrs().Index, mac, nil
+			if !reviewed.IsValid() || ep.IPAddress == dockerAddr {
+				return link.Attrs().Index, mac, nil
+			}
+			replacementBridge, replacementMAC = link.Attrs().Index, mac
 		}
+	}
+	if replacementBridge != 0 {
+		return replacementBridge, replacementMAC, nil
 	}
 	return 0, nil, errors.New("the fleet replica has no suitable Docker bridge")
 }

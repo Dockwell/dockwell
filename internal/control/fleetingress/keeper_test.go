@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -907,29 +908,32 @@ func TestFleetProtectionKeepsTheControlFirstUpgradeServing(t *testing.T) {
 }
 
 func TestFleetDrainRequiresTwoFreshEmptyTargetSamples(t *testing.T) {
-	k, agents, mesh := newKeeper(t)
-	in := mesh.in
-	for i, server := range []string{"srv_1", "srv_2", "srv_3"} {
-		m := in.Mesh[server]
-		m.Block = netip.MustParsePrefix(fmt.Sprintf("10.112.%d.0/20", 16*i))
-		in.Mesh[server] = m
-		agents.agents[server].direct = true
-	}
-	for i := range in.Routes {
-		in.Routes[i].Slot = 1
-		in.Routes[i].Protected = true
-	}
-	k.Routes = func(context.Context) ([]Route, error) { return slices.Clone(in.Routes), nil }
-	if err := k.Refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	target := agents.agents["srv_2"]
-	target.targetReads = []uint32{0, 1, 0, 0}
-	agents.connected = []string{"srv_1", "srv_2"}
-	k.DrainBound = 4 * time.Second
-	release := k.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_2", false)
-	defer release()
-	if target.targetPolls != 4 {
-		t.Fatalf("the keeper returned after %d namespace reads, want 4", target.targetPolls)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		k, agents, mesh := newKeeper(t)
+		in := mesh.in
+		for i, server := range []string{"srv_1", "srv_2", "srv_3"} {
+			m := in.Mesh[server]
+			m.Block = netip.MustParsePrefix(fmt.Sprintf("10.112.%d.0/20", 16*i))
+			in.Mesh[server] = m
+			agents.agents[server].direct = true
+		}
+		for i := range in.Routes {
+			in.Routes[i].Slot = 1
+			in.Routes[i].Protected = true
+		}
+		k.Routes = func(context.Context) ([]Route, error) { return slices.Clone(in.Routes), nil }
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		target := agents.agents["srv_2"]
+		target.targetReads = []uint32{0, 1, 0, 0}
+		agents.connected = []string{"srv_1", "srv_2"}
+		k.DrainBound = 4 * time.Second
+		start := time.Now()
+		release := k.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_2", false)
+		defer release()
+		if target.targetPolls != 4 || time.Since(start) >= k.DrainBound {
+			t.Fatalf("the keeper waited %s and took %d namespace readings, want four readings within %s", time.Since(start), target.targetPolls, k.DrainBound)
+		}
+	})
 }

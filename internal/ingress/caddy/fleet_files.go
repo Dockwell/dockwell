@@ -3,6 +3,7 @@
 package caddy
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dockwell/dockwell/internal/ingress"
 )
@@ -25,6 +27,8 @@ const (
 	fleetHealthPort   = 1054
 	fleetHealthPorts  = 8
 	fleetServingDir   = "serving"
+	fleetCheckEvery   = 500 * time.Millisecond
+	fleetCheckTimeout = 400 * time.Millisecond
 )
 
 type activeFleetHealth struct {
@@ -38,7 +42,7 @@ type activeFleetHealth struct {
 func fleetChecks(dial, uri string) *healthChecks {
 	h := fleetPassive()
 	h.Active = &activeFleetHealth{
-		Upstream: dial, URI: uri, Interval: "500ms", Timeout: "400ms",
+		Upstream: dial, URI: uri, Interval: fleetCheckEvery.String(), Timeout: fleetCheckTimeout.String(),
 		Headers: map[string][]string{"Dockwell-Upstream": {"{http.reverse_proxy.active.target_upstream}"}},
 	}
 	return h
@@ -72,7 +76,7 @@ func (c *Caddy) chooseFleetPort() error {
 		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IP{127, 0, 0, 1}, Port: port})
 		if err == nil {
 			_ = ln.Close()
-			c.fleetPort.CompareAndSwap(0, int32(port)) //nolint:gosec // bounded fleet port range
+			c.fleetPort.CompareAndSwap(0, int32(port))
 			return nil
 		}
 	}
@@ -92,7 +96,7 @@ func (c *Caddy) adoptFleetPort(dial string) {
 // stageFleet publishes the group's serving files before Caddy can use it.
 // The group changes with the route's access rules or candidate set. An old
 // config therefore continues using its own files if a new load is refused.
-func (c *Caddy) stageFleet(r ingress.Route) (ingress.Route, error) {
+func (c *Caddy) stageFleet(ctx context.Context, r ingress.Route) (ingress.Route, error) {
 	if r.Balance == nil || r.FleetCandidates == nil {
 		return r, nil
 	}
@@ -121,7 +125,7 @@ func (c *Caddy) stageFleet(r ingress.Route) (ingress.Route, error) {
 	if len(candidates) == 0 {
 		return r, errors.New("the fleet route has no candidate address")
 	}
-	if err := c.publishFleetFiles(group, candidates, serving); err != nil {
+	if err := c.publishFleetFiles(ctx, group, candidates, serving); err != nil {
 		return r, err
 	}
 	r.Balance = &ingress.Balance{Sticky: r.Balance.Sticky, HealthURI: "/" + group, HealthDial: c.fleetHealthAddress()}
@@ -129,7 +133,7 @@ func (c *Caddy) stageFleet(r ingress.Route) (ingress.Route, error) {
 	return r, nil
 }
 
-func (c *Caddy) publishFleetFiles(group string, candidates, serving []string) error {
+func (c *Caddy) publishFleetFiles(ctx context.Context, group string, candidates, serving []string) error {
 	root, err := os.OpenRoot(c.bootDir())
 	if err != nil {
 		return err
@@ -139,26 +143,49 @@ func (c *Caddy) publishFleetFiles(group string, candidates, serving []string) er
 	if err := mkdirAllOwned(root, dir, 0o755, owner{uid: -1}); err != nil {
 		return err
 	}
-	// Add first so a transition can preserve a working upstream while Caddy's
-	// probes catch up. The keeper coordinates this interval for a drain.
+	// Keep the previous set until one of the replacements has been visible for
+	// an entire health check. A retry after cancellation uses the same files.
+	var oldest time.Time
+	var stale []string
 	for _, addr := range candidates {
+		name := filepath.Join(dir, addr)
+		info, err := root.Stat(name)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if !slices.Contains(serving, addr) {
+			if info != nil {
+				stale = append(stale, name)
+			}
 			continue
 		}
-		name := filepath.Join(dir, addr)
-		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
-		if err != nil {
-			return err
+		if info == nil {
+			f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
+			if err != nil {
+				return err
+			}
+			info, err = f.Stat()
+			if err := errors.Join(err, f.Close()); err != nil {
+				return err
+			}
 		}
-		if err := f.Close(); err != nil {
-			return err
+		if oldest.IsZero() || info.ModTime().Before(oldest) {
+			oldest = info.ModTime()
 		}
 	}
-	for _, addr := range candidates {
-		if slices.Contains(serving, addr) {
-			continue
+	if len(stale) > 0 && !oldest.IsZero() {
+		if wait := time.Until(oldest.Add(fleetCheckEvery + fleetCheckTimeout)); wait > 0 {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-		if err := root.Remove(filepath.Join(dir, addr)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	}
+	for _, file := range stale {
+		if err := root.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

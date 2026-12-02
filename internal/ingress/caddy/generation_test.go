@@ -87,7 +87,7 @@ func TestWhatARouteDialsIsReadWithSuspicion(t *testing.T) {
 	route := func(dial string) ingress.Route {
 		return c.dialed(ingress.Route{ID: id, Upstreams: []string{dial}})
 	}
-	through, err := c.throughFile(ingress.Route{ID: id, Upstreams: []string{"172.30.0.2:8080"}})
+	through, err := c.throughFile(t.Context(), ingress.Route{ID: id, Upstreams: []string{"172.30.0.2:8080"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestWhatARouteDialsIsReadWithSuspicion(t *testing.T) {
 		t.Errorf("a link planted at the name reads %+v", got)
 	}
 	// Writing it again replaces the link, and doesn't follow it.
-	if _, err := c.throughFile(ingress.Route{ID: id, Upstreams: []string{"172.30.0.2:8080"}}); err != nil {
+	if _, err := c.throughFile(t.Context(), ingress.Route{ID: id, Upstreams: []string{"172.30.0.2:8080"}}); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Lstat(file); err != nil || fi.Mode()&os.ModeSymlink != 0 {
@@ -134,7 +134,7 @@ func TestDeletingARouteTakesItsFileAndNothingOutsideCaddysDirectory(t *testing.T
 	if err := os.MkdirAll(c.runDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	through, err := c.throughFile(ingress.Route{ID: id, Upstreams: []string{"172.30.0.2:8080"}})
+	through, err := c.throughFile(t.Context(), ingress.Route{ID: id, Upstreams: []string{"172.30.0.2:8080"}})
 	if err != nil || len(through.Upstreams) != 1 {
 		t.Fatalf("throughFile = %+v, %v", through, err)
 	}

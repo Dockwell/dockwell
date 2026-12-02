@@ -43,6 +43,7 @@ type Kernel struct {
 	support bool
 	mu      sync.Mutex
 	loaded  bool
+	owned   bool
 	stamps  map[string]Stamp
 	issues  map[string]string
 	fence   string
@@ -57,7 +58,9 @@ func (k *Kernel) Supported() bool {
 		if k.Tools == nil || Probe() != nil {
 			return
 		}
-		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, nil, "--version")
+		// Validate the real hooks and set type with the agent's service privileges.
+		// The check transaction leaves the host's ruleset unchanged.
+		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, []byte(fenceRules("dockwell_fleet_probe", nil)), "--check", "-f", "-")
 		k.support = err == nil && result.Code == 0
 	})
 	return k.support
@@ -88,10 +91,18 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 			if err := json.Unmarshal(raw, &k.stamps); err != nil {
 				return err
 			}
+			k.owned = true
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		k.loaded = true
+	}
+	// Record ownership even when the service has no running namespace yet. After
+	// a restart, an empty desired set can still withdraw the range and rules.
+	if len(targets) > 0 && !k.owned {
+		if err := k.save(true); err != nil {
+			return err
+		}
 	}
 	if err := k.installFence(ctx, targets); err != nil {
 		return err
@@ -137,17 +148,18 @@ func (k *Kernel) Sync(ctx context.Context, targets []Target) error {
 		k.stamps[t.Address] = stamp
 	}
 	if changed || len(targets) == 0 {
-		return k.save()
+		return k.save(len(targets) > 0)
 	}
 	return nil
 }
 
-func (k *Kernel) save() error {
-	if len(k.stamps) == 0 {
+func (k *Kernel) save(active bool) error {
+	if !active {
 		k.stamps = nil
 		if err := os.Remove(k.checkpoint()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		k.owned = false
 		return nil
 	}
 	raw, err := json.Marshal(k.stamps)
@@ -171,7 +183,11 @@ func (k *Kernel) save() error {
 		return err
 	}
 	defer dir.Close()
-	return dir.Sync()
+	if err := dir.Sync(); err != nil {
+		return err
+	}
+	k.owned = true
+	return nil
 }
 
 func (k *Kernel) installRangeRoutes(ctx context.Context, targets []Target) error {
@@ -233,38 +249,26 @@ func (k *Kernel) installRangeRoutes(ctx context.Context, targets []Target) error
 
 func (k *Kernel) installFence(ctx context.Context, targets []Target) error {
 	const table = "inet dockwell_fleet"
-	var script strings.Builder
-	fmt.Fprintf(&script, "table %s {}\ndelete table %s\n", table, table)
-	if len(targets) > 0 {
-		fmt.Fprintf(&script, "table %s {\n", table)
-		script.WriteString("set draining { type ipv4_addr . inet_service;\n")
-		var elements []string
-		for _, t := range targets {
-			if !t.Draining {
-				continue
-			}
-			a, err := netip.ParseAddr(t.Address)
-			if err != nil || !a.Is4() || !a.IsPrivate() {
-				return errors.New("the drain has no private IPv4 address")
-			}
-			for _, p := range t.Ports {
-				if p == 0 || p > 65535 {
-					return errors.New("the drain has no valid application port")
-				}
-				elements = append(elements, fmt.Sprintf("%s . %d", a, p))
-			}
+	var elements []string
+	for _, t := range targets {
+		if !t.Draining {
+			continue
 		}
-		if len(elements) > 0 {
-			fmt.Fprintf(&script, "elements = { %s }\n", strings.Join(elements, ", "))
+		a, err := netip.ParseAddr(t.Address)
+		if err != nil || !a.Is4() || !a.IsPrivate() {
+			return errors.New("the drain has no private IPv4 address")
 		}
-		script.WriteString("}\n")
-		for _, hook := range []string{"forward", "output"} {
-			fmt.Fprintf(&script, "chain %s { type filter hook %s priority filter - 1; policy accept;\n", hook, hook)
-			script.WriteString("ct state new ip daddr . tcp dport @draining reject with tcp reset\n}\n")
+		for _, p := range t.Ports {
+			if p == 0 || p > 65535 {
+				return errors.New("the drain has no valid application port")
+			}
+			elements = append(elements, fmt.Sprintf("%s . %d", a, p))
 		}
-		script.WriteString("}\n")
 	}
-	after := script.String()
+	after := fmt.Sprintf("table %s {}\ndelete table %s\n", table, table)
+	if len(targets) > 0 {
+		after += fenceRules("dockwell_fleet", elements)
+	}
 	if after == k.fence {
 		return nil
 	}
@@ -274,6 +278,22 @@ func (k *Kernel) installFence(ctx context.Context, targets []Target) error {
 	}
 	k.fence = after
 	return nil
+}
+
+func fenceRules(table string, elements []string) string {
+	var script strings.Builder
+	fmt.Fprintf(&script, "table inet %s {\n", table)
+	script.WriteString("set draining { type ipv4_addr . inet_service;\n")
+	if len(elements) > 0 {
+		fmt.Fprintf(&script, "elements = { %s }\n", strings.Join(elements, ", "))
+	}
+	script.WriteString("}\n")
+	for _, hook := range []string{"forward", "output"} {
+		fmt.Fprintf(&script, "chain %s { type filter hook %s priority filter - 1; policy accept;\n", hook, hook)
+		script.WriteString("ct state new ip daddr . tcp dport @draining reject with tcp reset\n}\n")
+	}
+	script.WriteString("}\n")
+	return script.String()
 }
 
 // Status checks target connections afresh, including after a previous zero.

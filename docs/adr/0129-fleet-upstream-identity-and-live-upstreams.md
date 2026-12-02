@@ -26,7 +26,7 @@ An app that binds only its Docker address needs to bind the fleet address or use
 
 Stock Caddy uses stable candidate addresses from the service's placement or pool. A local Caddy listener checks a serving file for a route and upstream. The file matcher checks the active probe's target header, with a 500 ms interval and 400 ms timeout. The agent publishes an empty file to allow each selected upstream. Caddy checks the files from its read-only bootstrap mount and can restart and serve from them while the agent is away.
 
-The candidate list and visitor rules determine the file group. The agent stages new groups before loading a new config. The previous config keeps its old group if Caddy refuses the load. Replica, drain and health changes update files. A route or candidate placement change can reload. Caddy continues to choose least connections or the sticky cookie from the serving set. The agent retains region and passive failure decisions.
+The candidate list and visitor rules determine the file group. The agent stages new groups before loading a new config. The previous config keeps its old group if Caddy refuses the load. When a serving set changes completely, the new files are visible for an entire health check before the previous files are removed. Replica, drain and health changes update files. A route or candidate placement change can reload. Caddy continues to choose least connections or the sticky cookie from the serving set. The agent retains region and passive failure decisions.
 
 ### Drain
 

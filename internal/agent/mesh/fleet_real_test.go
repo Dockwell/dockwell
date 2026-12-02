@@ -661,6 +661,12 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		})
 
 		want()
+		d("--host=unix://"+b.socket, "restart", "replica-1")
+		if err := fromCaddy("http://" + vip + ":8080/"); err == nil {
+			t.Fatal("the restarted namespace served before its fleet address was restored")
+		}
+		stamp()
+		want()
 		d("--host=unix://"+b.socket, "rm", "-f", "replica-1")
 		workload(b, "unrelated", nb, replica1)
 		if err := fromCaddy("http://" + vip + ":8080/"); err == nil {

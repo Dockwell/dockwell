@@ -1561,6 +1561,9 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 		_, _, err := c.call(wait, http.MethodGet, routesPath, nil, nil)
 		if err == nil {
 			c.keepRunning(wait)
+			if servers, _, up, err := c.readServers(wait); err == nil && up {
+				c.sweepFleetFiles(servers)
+			}
 			return nil
 		}
 		if (!errors.Is(err, errDown) || answeredByAnother(err)) && wait.Err() == nil {
@@ -1864,10 +1867,10 @@ const maxUpstreamFile = 1 << 10
 // and no connection to any site on the server is touched by it, whichever protocol
 // it speaks. Caddy needs to be there for none of this, and starts with what the file
 // says (ADR 0027). A route with several upstreams dials them as they are.
-func (c *Caddy) throughFile(r ingress.Route) (ingress.Route, error) {
+func (c *Caddy) throughFile(ctx context.Context, r ingress.Route) (ingress.Route, error) {
 	// A fleet route balances across what it dials, as they are (ADR 0120).
 	if r.Balance != nil {
-		return c.stageFleet(r)
+		return c.stageFleet(ctx, r)
 	}
 	if len(r.Upstreams) != 1 {
 		return r, nil
@@ -2879,7 +2882,7 @@ func replacedBy(raw json.RawMessage, r ingress.Route) bool {
 // PutRoute adds a route, or changes the one with its ID, in one reload, and
 // takes out any left from before that it can't stand beside.
 func (c *Caddy) PutRoute(ctx context.Context, r ingress.Route) error {
-	r, err := c.throughFile(r)
+	r, err := c.throughFile(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -2909,7 +2912,7 @@ func (c *Caddy) PutRoutes(ctx context.Context, list []ingress.Route) error {
 	bodies := make(map[string]json.RawMessage, len(list))
 	order := make([]string, 0, len(list))
 	for i := range list {
-		r, err := c.throughFile(list[i])
+		r, err := c.throughFile(ctx, list[i])
 		if err != nil {
 			return err
 		}

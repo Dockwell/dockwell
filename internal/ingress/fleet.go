@@ -100,6 +100,7 @@ const fleetFile = "fleet.json"
 // sampling found of each address.
 type fleetBoard struct {
 	mu     sync.Mutex
+	kernel sync.Mutex
 	loaded bool
 	fleet  Fleet
 	// probed is whether each address answered its last probe; an address not
@@ -218,15 +219,24 @@ func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
 	// probed and applied, so it doesn't apply them a second time against no probes,
 	// and still looks when the apply fails.
 	defer m.KickFleet()
-	if m.FleetKernel != nil {
-		if err := m.FleetKernel.Sync(ctx, f.Targets); err != nil {
-			return err
-		}
+	if err := m.syncFleetTargets(ctx); err != nil {
+		return err
 	}
 	// A replica on another server isn't sent to before it's been seen to answer: what
 	// it hasn't probed yet, it probes now.
 	m.probeNew(ctx, f)
 	return m.applyFleet(ctx)
+}
+
+// Read the latest targets after taking the lock so a periodic check cannot
+// reapply an older target set after the agent has acknowledged a drain.
+func (m *Manager) syncFleetTargets(ctx context.Context) error {
+	if m.FleetKernel == nil {
+		return nil
+	}
+	m.fleet.kernel.Lock()
+	defer m.fleet.kernel.Unlock()
+	return m.FleetKernel.Sync(ctx, m.loadFleet().Targets)
 }
 
 // probeNew probes, side by side, each replica on another server the list names that
@@ -628,17 +638,13 @@ func (m *Manager) RunFleet(ctx context.Context) {
 		// keeps no timer for them: it waits for PutFleet to give it one (#996).
 		f := m.loadFleet()
 		if len(f.Targets) > 0 && stopEvents == nil && m.Client != nil && m.FleetKernel != nil {
-			var events context.Context
-			events, stopEvents = context.WithCancel(ctx)
-			go m.watchFleetContainers(events)
+			stopEvents = m.watchFleetContainers(ctx)
 		} else if len(f.Targets) == 0 && stopEvents != nil {
 			stopEvents()
 			stopEvents = nil
 		}
 		if len(f.Routes)+len(f.Targets) == 0 {
-			if m.FleetKernel != nil {
-				_ = m.FleetKernel.Sync(ctx, nil)
-			}
+			_ = m.syncFleetTargets(ctx)
 			tick.Stop()
 			fails.Stop()
 			select {
@@ -651,8 +657,8 @@ func (m *Manager) RunFleet(ctx context.Context) {
 			probe = false
 			continue
 		}
-		if probe && m.FleetKernel != nil {
-			if err := m.FleetKernel.Sync(ctx, f.Targets); err != nil && ctx.Err() == nil {
+		if probe {
+			if err := m.syncFleetTargets(ctx); err != nil && ctx.Err() == nil {
 				m.logger().WarnContext(ctx, "could not reconcile fleet replica addresses", slog.String("error", err.Error()))
 			}
 		}
@@ -692,7 +698,13 @@ func (m *Manager) RunFleet(ctx context.Context) {
 	}
 }
 
-func (m *Manager) watchFleetContainers(ctx context.Context) {
+func (m *Manager) watchFleetContainers(ctx context.Context) context.CancelFunc {
+	ctx, stop := context.WithCancel(ctx)
+	go m.runFleetContainerWatch(ctx)
+	return stop
+}
+
+func (m *Manager) runFleetContainerWatch(ctx context.Context) {
 	for ctx.Err() == nil {
 		_ = m.Client.InventoryEvents(ctx, m.KickFleet, func(e docker.Event) {
 			if e.Type == "container" {
@@ -732,7 +744,8 @@ func (m *Manager) KickFleet() {
 // listsStale says whether a fleet route lists other servers' replicas other than
 // what it would list now.
 func (m *Manager) listsStale(f Fleet) bool {
-	for _, fr := range f.Routes {
+	for i := range f.Routes {
+		fr := &f.Routes[i]
 		id := fr.ID()
 		m.fleet.mu.Lock()
 		own, listed, applied := m.fleet.own[id], m.fleet.listed[id], m.fleet.own != nil
@@ -741,7 +754,7 @@ func (m *Manager) listsStale(f Fleet) bool {
 		if !applied || !known {
 			continue
 		}
-		if !slices.Equal(m.remote(fr, f.Region, own), listed) {
+		if !slices.Equal(m.remote(*fr, f.Region, own), listed) {
 			return true
 		}
 	}
@@ -1023,7 +1036,8 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 		return n
 	}
 	var out []FleetStatus
-	for _, fr := range f.Routes {
+	for i := range f.Routes {
+		fr := &f.Routes[i]
 		id := fr.ID()
 		i := slices.IndexFunc(routes, func(r Route) bool { return r.ID == id })
 		var own []string

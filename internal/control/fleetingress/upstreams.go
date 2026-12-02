@@ -149,9 +149,12 @@ func Compute(in Inputs) Plan {
 			call := ensureCall(out.Calls, in.Servers, at)
 			fr := &agentv1.FleetRoute{Environment: r.Environment, Name: r.Name, Service: r.Service, Port: r.Port, Sticky: r.Sticky, AddressOnlyRetired: r.Protected}
 			local := slices.Contains(r.Replicas, at)
-			if a := in.endpoint(at, r.Slot); local && a.IsValid() {
-				fr.LocalAddress = netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String()
-				fr.Candidates = append(fr.Candidates, fr.LocalAddress)
+			if a := in.endpoint(at, r.Slot); a.IsValid() && (local || slices.Contains(r.Candidates, at)) {
+				dial := netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String()
+				fr.Candidates = append(fr.Candidates, dial)
+				if local {
+					fr.LocalAddress = dial
+				}
 			}
 			if in.Capable[at] && in.Mesh[at].Block.IsValid() {
 				for _, server := range append(slices.Clone(r.Replicas), r.Candidates...) {

@@ -267,6 +267,26 @@ jobs:
           grep -q '^[[:space:]]*--- PASS: TestMeshIsolationAndNATOnRealDocker/TestFleetBuildArrivesByDigestOnRealDocker ' "$RUNNER_TEMP/mesh.out"
           grep -q '^[[:space:]]*--- PASS: TestMeshIsolationAndNATOnRealDocker/TestFleetBuildArrivesByDigestOnRealDocker/TestFleetBuildRefusesUnauthorizedAndCorruptLayersOnRealDocker ' "$RUNNER_TEMP/mesh.out"
           grep -q '^    --- PASS: TestMeshIsolationAndNATOnRealDocker/FleetVolumeMoves ' "$RUNNER_TEMP/mesh.out"
+      - name: Fleet address self-test under systemd and OpenRC
+        if: steps.pick.outputs.run == 'true'
+        run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/fleet-init.test" ./internal/ingress/fleetaddr
+          sudo systemd-run --wait --pipe --collect --setenv=DOCKWELL_TEST_FLEET_INIT=1 \
+            "$RUNNER_TEMP/fleet-init.test" -test.v -test.run '^TestFleetAddressCapabilityUnderInit$'
+          docker run --rm --privileged \
+            -v "$RUNNER_TEMP/fleet-init.test:/usr/local/bin/fleet-init.test:ro" \
+            -v "$PWD/scripts/install-test/prepare.sh:/prepare.sh:ro" alpine:3.24 sh -eu -c '
+              sh /prepare.sh
+              apk add --no-cache --quiet nftables
+              cat > /etc/init.d/fleet-init <<"EOF"
+          #!/sbin/openrc-run
+          start() {
+              DOCKWELL_TEST_FLEET_INIT=1 /usr/local/bin/fleet-init.test -test.v -test.run "^TestFleetAddressCapabilityUnderInit$"
+          }
+          EOF
+              chmod +x /etc/init.d/fleet-init
+              rc-service fleet-init start
+          '
       # A disk of a few MiB, for what the log archive does as one fills or turns
       # read-only, which the tests remount.
       - name: A small disk
