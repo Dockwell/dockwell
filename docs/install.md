@@ -306,7 +306,13 @@ Start on one VPS, and give the panel and API a machine of their own later: the c
 
 3. Servers follow. When the control plane keeps its domain, point that domain at the new machine. Otherwise each connected server is told the new address as the move finishes; one that was offline shows a command in the panel to run on it, `sudo dockwell agent repoint https://<new machine>:7443`.
 
-4. Once your servers are back, confirm the move on the new control server, under **Settings → Control plane**, with your passkey.
+4. Once your servers are back, confirm the move on the new control server, under **Settings → Control plane**, with your passkey. Or, on the new control server:
+
+   ```sh
+   sudo dockwell control move confirm
+   ```
+
+   The command goes through the control plane while it runs, and uses the same store lock when it's stopped, so the panel and the command line can't decide differently.
 
 Until you confirm it, you can take the control plane back on the old control server, as it was when it moved:
 
@@ -314,7 +320,15 @@ Until you confirm it, you can take the control plane back on the old control ser
 sudo dockwell control move undo
 ```
 
-The undo first asks the new control server to stop leading. It records that decision and tells its servers where to return. The original control server verifies that answer and then leads again with the servers' returning certificates. If the new control server is unreachable, the original server keeps the restore staged without taking changes. Run the undo with `--new-server-stopped` to queue retries, or start or update Dockwell on the new control server and run the undo again. Changes made on the new control server after the move are lost when the original store takes over.
+The undo first asks the new control server to stop leading. Confirm and undo are settled by one decision, which the new control server writes to disk before it answers, so the two can't both win, and a restart there can't reopen it. It then tells its servers where to return. The original control server verifies that answer and then leads again with the servers' returning certificates, including any renewed while the new control server led. If the new control server is unreachable, the original server keeps the restore staged without taking changes. Run the undo with `--new-server-stopped` to queue retries, or start or update Dockwell on the new control server and run the undo again. Changes made on the new control server after the move are lost when the original store takes over.
+
+**If the new control server is lost for good**, first destroy its control data and every copy or successor that could lead from it. Losing contact with it, or revoking its agent certificate, isn't enough: its store could still lead. Then, on the old control server:
+
+```sh
+sudo dockwell control move undo --abandon-new-server
+```
+
+The command first tries the ordinary undo, and respects a confirmation from the new control server if one answers. If none does, it prints a loopback address for a recovery review. Open it, type the new control server's address, and confirm with the owner's passkey from the saved control plane. Only you can say the machine and its copies are gone, and the passkey is what records that you said it. The restored control plane then leads from the sealed copy, as the ordinary undo leaves it. Servers that joined the new control server, or whose certificates changed there, need a new join ticket.
 
 The old control server keeps its sealed copy for 30 days, and keeps the full build through upgrades until then; once the move is confirmed, only your recovery passphrase opens the copy, with `dockwell open-backup`. Off-site backups of the control plane go on after a move and after an undo.
 
@@ -331,6 +345,8 @@ curl -fsSL https://get.dockwell.dev | sh -s -- --uninstall
 ```
 
 This stops the service and removes the binary and the service file. Your workloads keep running: Dockwell runs apps as Docker containers and its ingress as a container of its own ([ADR 0024](adr/0024-the-caddy-ingress-driver.md)), so stopping Dockwell's service stops neither: public traffic keeps flowing, and Caddy keeps its last config across a reboot. Your data stays in `/var/lib/dockwell`, so installing again picks up where you left off.
+
+On a server that served a domain from every server, uninstalling first withdraws that server's fleet routes and removes the fleet addresses, routes and serving files Dockwell installed for them, while the binary is still there to do it. Ordinary routes stay as below. With `--remove-ingress`, it also removes the empty cgroup Dockwell kept its ingress in.
 
 **On a server with routes, that leaves the ingress.** Caddy goes on holding ports 80 and 443, beside the container `dockwell-ingress-keep` and the network `dockwell_ingress`, and the script says so. To get your ports back, as when you tried this beside another proxy, run it with `--remove-ingress` as well, now or later:
 

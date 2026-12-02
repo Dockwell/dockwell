@@ -6,15 +6,59 @@ Dockwell runs one server or many from the same panel. With one server nothing on
 
 Open **Servers → Add server** and run the command it gives you on the new server. The new server needs no open ports: its agent dials out to the control server over mutual TLS. Labels such as `region:eu` or `pool:web` group servers for placement.
 
+## Rename a server
+
+Choose **Rename** in a server's row menu on **Servers**, or in its page's header menu, and give it a new name. Or run:
+
+```sh
+dockwell servers rename <server> --name <new name>
+```
+
+`<server>` is the server's ID or its current name. A name is lowercase letters, digits and hyphens, 1 to 63 characters, starting and ending with a letter or a digit, and no other server in the fleet has it. What you type is trimmed and made lowercase first.
+
+A rename is not a plan, and nothing the server runs moves or restarts: a server is known by its ID everywhere. It goes on Activity with the name it replaced. Build settings keep a build server by its ID, so a rename can't send a build to the wrong server, and a setting saved by name before this is named by its ID as part of the rename. A script that names a server by its old name fails at its next call, with the names there are. Scripts that use IDs are untouched. [ADR 0128](adr/0128-renaming-a-server.md)
+
 ## Connect the servers privately
 
-Servers reach each other's containers over a private WireGuard network ([ADR 0117](adr/0117-a-private-network-between-servers.md)). It doesn't switch on by itself.
+Servers reach each other's containers over a private WireGuard network ([ADR 0117](adr/0117-a-private-network-between-servers.md), [ADR 0127](adr/0127-paths-for-the-private-network.md)). It doesn't switch on by itself.
 
-- **Set up mesh** on Servers shows a plan: which servers join, their private addresses, and which apps change Docker networks on their next deploy. An admin approves it with a passkey.
-- Each server's key stays on that server. Only public keys travel.
-- Traffic is allowed only between the same environment's containers, and between environments only through a link you approve.
-- A server behind NAT reaches the others through one that has a public address. When both servers of a pair are behind NAT, a public server in the fleet relays their encrypted traffic without being able to read it ([ADR 0121](adr/0121-private-service-names-relay-and-key-rotation.md)).
-- Servers shows each peer's path, its last handshake and what to fix when one is down. `dockwell servers mesh` shows the same.
+### What you do
+
+Choose **Set up private network** on Servers. The plan shows which servers join, their private addresses, which apps change Docker networks on their next deploy, and the addresses Dockwell may test for each pair. An admin approves it once, with a passkey. That one review is all you do: it approves the members, their keys and the addresses that may be tested. It chooses no paths.
+
+Each server's key stays on that server. Only public keys travel. Traffic is allowed only between the same environment's containers, and between environments only through a link you approve.
+
+### How Dockwell picks a path
+
+After the review, the agents test the approved addresses with signed UDP probes on the port WireGuard will use, UDP 51820, or UDP 51821 to a relay. A test counts only when the other server answers, so an address alone never proves a pair can talk.
+
+For each pair, Dockwell takes the first of these that answers, in this order:
+
+1. A public IPv4 address.
+2. A public IPv6 address.
+3. Tailscale, when both servers advertise an address on their `tailscale0` interface. Dockwell needs no Tailscale credential. Your tailnet's own rules still decide whether the other server may answer.
+4. A relay: a public server in the fleet carries the pair's encrypted traffic without being able to read it ([ADR 0121](adr/0121-private-service-names-relay-and-key-rotation.md)). A server behind NAT reaches the others through one that has a public address this way.
+
+When a path passes, Dockwell applies it on its own and records the old and new endpoints, with the test results, in Activity. Changing only the paths of servers already approved takes no second passkey. Membership, keys, the addresses that may be tested, an endpoint you set yourself, the relay choice, address ranges and links still take a reviewed plan. A pair checks its paths with no action from you while the tests run.
+
+You can set an endpoint override for a server in the network's options. Setting or clearing one is a reviewed change. Dockwell keeps the current tunnel and offers the replacement in a later plan once it passes.
+
+If no path passes for a pair, the card names the blocked peer, shows the test results, and offers the review that can fix it. A provider firewall or router still has to pass the same UDP destination it would pass for WireGuard.
+
+### What each state means
+
+The Private network card on Servers shows one state per server. From three servers on, it folds to one line that counts servers by state, and keeps in sight any server with a fix of its own. `dockwell servers mesh` shows the same states, paths, last handshakes and test results.
+
+- **Running**: the private network answers for this server, and its peers' tunnels check out.
+- **No network report yet**: the server's agent hasn't reported on the private network yet. Wait for it to connect. If it stays, check the agent on that server.
+- **Waiting for \<server\>**: this server waits on another server's agent, which has no current report. Bring that server back, then this one follows.
+- **Checking paths**: the agents are testing the approved addresses for a pair. You do nothing. A path is applied on its own when a test passes.
+- **Starting WireGuard**: the server is applying its private network policy. If it stays, check the agent's log on that server.
+- **No path to \<server\>**: no tested way reaches that peer. The card shows the test results for the pair. Check the firewall or router that would have to pass UDP 51820 to the peer, or review an endpoint override.
+- **Needs attention**: something about this server needs a look. The card says what it is and what to fix, with the fact first, then the consequence, then the fix. For example, an agent that needs an update to test paths, two servers with the same WireGuard key, or a reviewed path that stopped answering.
+- **Not in the network yet**: the server isn't a member. Add it through **Set up private network** or the network's options, in a plan an admin approves with a passkey.
+
+A failed test alone never marks a tunnel that still answers as down: a peer is reported running on its live handshake and inner checks, not on the outer test.
 
 You need Docker Engine 28.2 or later and the WireGuard kernel module on each server.
 
@@ -55,14 +99,23 @@ Use **Rebalance** to review moving one replica to the scheduler's preferred serv
 
 ## Serve one domain from every server
 
-Once a second server is on the private network, a domain's row offers **Serve from every server** ([ADR 0120](adr/0120-fleet-ingress.md)):
+Once a second server is on the private network, a domain's row offers **Serve from every server** ([ADR 0120](adr/0120-fleet-ingress.md), [ADR 0129](adr/0129-fleet-upstream-identity-and-live-upstreams.md)):
 
 - Every server that can serve the domain takes its traffic and sends each request to a healthy replica: one on the same server first, others over the private network.
-- Unhealthy replicas leave the list within seconds. Before a replica stops for a deploy, a drain or a scale-down, every server stops sending it new requests and waits for its open ones to finish.
+- Each replica is reached by its own stable fleet address, not by the address Docker gave its container, so a Docker address reused by another container can never receive the replica's traffic. Caddy opens the app's own port at that address directly. No Dockwell process sits in the request path.
+- Dockwell tells Caddy which replicas may serve by files Caddy checks as it goes, not by reloading its config. A replica, health or drain change takes effect without a reload, and existing visitor connections are not closed by a config change. Caddy keeps serving from those files while an agent is away, and after an agent restarts.
+- Unhealthy replicas leave the list within seconds. Before a replica stops for a deploy, a drain or a scale-down, every server stops sending it new requests, the receiving server's kernel turns away new connections to it, and Dockwell waits until a live count shows no open sockets left for it. If that proof doesn't come by the deadline, the change fails and leaves the replica running, and the error says what to check or wait for.
 - One certificate is issued for the domain and installed on every server.
 - For a domain in a connected Cloudflare zone, Dockwell keeps A and AAAA records for every server that can serve it, with a 60 s TTL. A failing server leaves the records within about 30 s, and the last record is never removed.
-- **Traffic path** shows the records, the servers with their health and share of requests, and the replicas.
+- **Traffic path** shows the records, the servers with their health and share of requests, and the replicas, including any replica still on the old way of reaching it and what stops it moving over.
 - If the control server goes away, every server keeps serving with what it had.
+
+What changes on a server that takes part:
+
+- The agent gives each fleet service a stable address from a reserved range, adds it inside the replica's network as a `/32`, and installs a host route and a neighbor entry for it, in a routing table of its own. Its nftables rules mark only traffic to those addresses from the reviewed WireGuard tunnels and from Caddy, and admit nothing else to them.
+- An app that listens only on its Docker address has to listen on its fleet address too, or on every address. **Traffic path** says so for a replica that doesn't.
+- New fleet routes need the direct addresses on both ends: the server that serves the domain and the server the replica runs on. An agent too old to offer them keeps the replica out of the new way, and **Traffic path** says to update it. Upgrade every participating agent before you rely on a fleet domain.
+- A host with no cgroup v2 keeps the old way of reaching replicas. Nothing breaks, and **Traffic path** says how to enable cgroup v2 and restart the service so the server can take the new way.
 
 ## Call another app by name
 

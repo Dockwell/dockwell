@@ -15,7 +15,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-> **Status: early.** v0.4.0 adds running apps across several servers: a private network between them, replicas, one domain served from every server, and PostgreSQL read replicas. It isn't ready for production yet: expect rough edges, and keep backups of anything that matters. The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
+> **Status: early.** Dockwell runs apps across several servers: a private network that tests and chooses how servers reach each other, replicas, one domain served from every server, and PostgreSQL read replicas. It isn't ready for production yet: expect rough edges, and keep backups of anything that matters. The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
 
 ![The app catalog in Dockwell's panel](docs/screenshots/catalog/catalog-light.webp)
 
@@ -70,17 +70,18 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 **Servers**
 
 - Many servers from one panel. Each runs a small agent that dials out, so it needs no open ports.
-- Move the control server to a machine of its own when you outgrow one VPS: the old one stays a server, with every app still running on it ([how](docs/install.md#move-the-control-server)).
+- Rename a server in the panel or with `dockwell servers rename`. Nothing it runs moves or restarts, and build settings keep the server by its ID.
+- Move the control server to a machine of its own when you outgrow one VPS: the old one stays a server, with every app still running on it, and you can take the control plane back until you confirm the move ([how](docs/install.md#move-the-control-server)).
 - Every Docker container, image, network and volume on each server, the ones Dockwell didn't make included, with cleanup that shows what it frees.
 - A terminal you can share live, files, SSH settings, a firewall with Fail2ban, swap, DNS, time and system services.
 - History over 30 days, uptime checks, and alerts that say what happened and offer the fix.
 
 **Several servers as one**
 
-- A private WireGuard network between servers, switched on by a plan you approve, with a relay for servers behind NAT.
+- A private WireGuard network between servers, switched on by one plan you approve with a passkey. Dockwell then tests the ways each pair of servers can reach each other, over their public addresses, Tailscale or a relay, chooses one on its own, and says what each state means and what to fix.
 - Run an app's replicas across servers or a pool, rolled one at a time, with cordon and drain.
 - Build a Git app once and send the image to its other servers over the private network, checked by digest.
-- Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare.
+- Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare. Each replica is reached by its own fleet address, replica changes take effect without reloading Caddy, and no Dockwell process sits in the request path.
 - Create servers on Hetzner Cloud and put a load balancer or floating IP in front of a fleet domain.
 - Apps call each other by private name, and PostgreSQL, MySQL, MariaDB, Redis and Valkey get read replicas on other servers with a passkey-confirmed promotion.
 - Move an app with its data, opt in to replacing lost stateless replicas, and review replica rebalances.
