@@ -537,6 +537,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 
 	check := func(kind string, generation uint64, waitUntil time.Time) {
 		var previous string
+		sawVerification := false
 		t.Helper()
 		for ctx.Err() == nil {
 			for i, name := range ns {
@@ -548,6 +549,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 							t.Fatalf("apply handoff in %s: %v: %s", name, err, out)
 						}
 						applied[i] = policy
+						sawVerification = sawVerification || len(policy.GetPathLease().GetVerifyPeers()) > 0
 					}
 				default:
 				}
@@ -598,6 +600,9 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				endpoint, err := netip.ParseAddrPort(server.GetPeers()[0].GetObservedEndpoint())
 				return err != nil || paths.IsTailscaleAddress(endpoint.Addr()) != (kind == paths.PathTailscale)
 			}) {
+				if !waitUntil.IsZero() && !sawVerification {
+					t.Fatal("the recovery window did not exercise candidate WireGuard verification")
+				}
 				return
 			}
 			time.Sleep(3 * time.Second)
@@ -610,7 +615,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		pathNamespaceNFT(ctx, t, name, `flush chain inet upstream inbound
 add rule inet upstream inbound iifname "wan0" udp dport 51820 ct zone 0 drop`)
 	}
-	check(paths.PathTailscale, 3, time.Now().Add(135*time.Second))
+	check(paths.PathTailscale, 3, time.Now().Add(150*time.Second))
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, "delete table inet upstream")
 	}

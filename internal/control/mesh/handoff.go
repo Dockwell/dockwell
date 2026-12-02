@@ -248,11 +248,19 @@ func (s snapshot) testedAlternatives(a, b, relay *spec.FleetMeshMember, passes i
 	return out
 }
 
+func (s snapshot) rollbackTarget(live *spec.FleetMeshPath) *spec.FleetMeshPath {
+	if live.GetSwitchedUnix() != 0 && s.paths.now.Before(time.Unix(live.GetSwitchedUnix(), 0).Add(2*pathHold)) {
+		return live.GetPrevious()
+	}
+	return nil
+}
+
 func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 	if !s.config.GetReviewedPaths() {
 		return nil
 	}
 	var next map[pathPair]*spec.FleetMeshPath
+	var rollbackRelay string
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	s.paths.endpoints = s.reviewedProbeEndpoints()
@@ -284,13 +292,28 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 		if !leftOK || !rightOK {
 			continue
 		}
-		unconfirmed := live.GetPrevious() != nil && elapsed < 2*pathHold && (!left.passed || !right.passed)
+		previous := s.rollbackTarget(live)
+		unconfirmed := previous != nil && (!left.passed || !right.passed)
 		outerFailed := slices.ContainsFunc(s.pathKeys(live, relay), func(key pathProbeKey) bool {
 			return s.sampleCount(key, false) >= pathMisses || !s.pathDiscovered(key.to, key.kind, key.endpoint) ||
 				live.GetKind() == fleet.PathRelay && !s.paths.connected[relay.GetServerId()]
 		})
 		failed := left.misses >= pathMisses && right.misses >= pathMisses && (outerFailed || unconfirmed)
-		for _, path := range s.testedAlternatives(a, b, relay, pathReturns) {
+		candidates := s.testedAlternatives(a, b, relay, pathReturns)
+		if unconfirmed && failed {
+			keys := s.pathKeys(previous, relay)
+			if len(keys) != 0 && !slices.ContainsFunc(keys, func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns }) {
+				if previous.GetKind() == fleet.PathRelay && live.GetKind() == fleet.PathRelay {
+					rollbackRelay = previous.GetRelayEndpoint()
+				} else {
+					candidates = append([]*spec.FleetMeshPath{pathSelection(previous)}, candidates...)
+				}
+			}
+		}
+		for _, path := range candidates {
+			if trial := s.paths.failedPathTrials[pair]; proto.Equal(trial.path, pathSelection(path)) {
+				continue
+			}
 			if proto.Equal(pathSelection(live), path) || keepPath(live, path) && live.GetKind() != fleet.PathRelay ||
 				path.GetKind() == fleet.PathRelay && (!s.handoffCapable(relay) || !s.reports[relay.GetServerId()].GetSupportsMeshRestrictedPeers()) {
 				continue
@@ -324,7 +347,11 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 			break
 		}
 	}
-	if replacement := s.measuredRelayReplacement(s.config, members, relay, relayEndpoint(s.config, relay)); replacement != "" {
+	replacement := rollbackRelay
+	if replacement == "" {
+		replacement = s.measuredRelayReplacement(s.config, members, relay, relayEndpoint(s.config, relay))
+	}
+	if replacement != "" {
 		if moved := s.relayHandoffs(relay, members, replacement); len(moved) != 0 {
 			if next == nil {
 				next = make(map[pathPair]*spec.FleetMeshPath)
@@ -357,6 +384,9 @@ func (s snapshot) relayHandoffs(relay *spec.FleetMeshMember, members map[string]
 		}
 		next := pathSelection(live)
 		next.RelayEndpoint = endpoint
+		if proto.Equal(s.paths.failedPathTrials[pair].path, next) {
+			return nil
+		}
 		if slices.ContainsFunc(s.pathKeys(next, relay), func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns }) {
 			return nil
 		}
@@ -401,10 +431,8 @@ func (s snapshot) retainedIngress(live *spec.FleetMeshPath, relay *spec.FleetMes
 	if previous == nil || !s.paths.now.Before(time.Unix(live.GetSwitchedUnix(), 0).Add(pathPreviousTime)) {
 		return nil
 	}
-	for _, key := range s.pathKeys(previous, relay) {
-		if !fleet.PathDestinationApproved(s.config, key.to, key.kind, key.endpoint) {
-			return nil
-		}
+	if previous.GetKind() == fleet.PathRelay && relay.GetServerId() == "" {
+		return nil
 	}
 	return previous
 }

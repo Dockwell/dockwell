@@ -39,22 +39,23 @@ type probeGrant struct {
 }
 
 type pathInventory struct {
-	now          time.Time
-	connected    map[string]bool
-	identities   map[string]string
-	grants       map[string]map[string]string
-	grantStarted map[string]map[string]time.Time
-	endpoints    map[string][]*agentv1.MeshPathProbeEndpoint
-	discovered   map[string][]*agentv1.MeshPathProbeEndpoint
-	offered      map[string][]*agentv1.MeshPathProbeEndpoint
-	results      map[pathProbeKey]*agentv1.MeshPathProbeResult
-	approved     map[pathPair]*spec.FleetMeshPath
-	samples      map[pathProbeKey]pathSamples
-	stable       map[pathProbeKey]probeStability
-	receipts     map[string]map[receiptKey]pathReceipt
-	echoes       map[string]map[string]echoHistory
-	secret       [32]byte
-	stage        map[pathPair]*spec.FleetMeshPath
+	now              time.Time
+	connected        map[string]bool
+	identities       map[string]string
+	grants           map[string]map[string]string
+	grantStarted     map[string]map[string]time.Time
+	endpoints        map[string][]*agentv1.MeshPathProbeEndpoint
+	discovered       map[string][]*agentv1.MeshPathProbeEndpoint
+	offered          map[string][]*agentv1.MeshPathProbeEndpoint
+	results          map[pathProbeKey]*agentv1.MeshPathProbeResult
+	approved         map[pathPair]*spec.FleetMeshPath
+	samples          map[pathProbeKey]pathSamples
+	stable           map[pathProbeKey]probeStability
+	failedPathTrials map[pathPair]failedPathTrial
+	receipts         map[string]map[receiptKey]pathReceipt
+	echoes           map[string]map[string]echoHistory
+	secret           [32]byte
+	stage            map[pathPair]*spec.FleetMeshPath
 }
 
 func (s *snapshot) inventoryPaths(now time.Time) {
@@ -111,7 +112,8 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	for _, live := range s.config.GetPaths() {
-		for _, key := range s.pathKeys(live, relay) {
+		probes := append(s.pathKeys(live, relay), s.pathKeys(s.rollbackTarget(live), relay)...)
+		for _, key := range probes {
 			if key.endpoint == "" || key.to == "" {
 				continue
 			}
@@ -226,7 +228,7 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 		var endpoints []*agentv1.MeshPathProbeEndpoint
 		for _, ep := range s.paths.endpoints[other] {
 			offered := slices.ContainsFunc(s.paths.offered[other], func(p *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(p, ep) })
-			if (offered || s.installedProbe(id, other, ep)) && (ep.GetKind() != addresses.PathTailscale || s.hasTailscale(id)) {
+			if (offered || s.installedProbe(id, other, ep) || s.rollbackProbe(id, other, ep)) && (ep.GetKind() != addresses.PathTailscale || s.hasTailscale(id)) {
 				endpoints = append(endpoints, ep)
 			}
 		}
@@ -261,6 +263,27 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	}
 	sender.grants = grants
 	return config
+}
+
+// A bounded rollback can re-verify the exact previous selection, even
+// after a new override changed the offered destination.
+func (s snapshot) rollbackProbe(from, to string, ep *agentv1.MeshPathProbeEndpoint) bool {
+	if ep.GetKind() != addresses.PathRelay {
+		previous := s.rollbackTarget(s.paths.approved[pairOf(from, to)])
+		raw := addresses.PathEndpoint(previous, to)
+		return raw != "" && raw == ep.GetAddress() && probeKind(previous.GetKind(), raw) == ep.GetKind()
+	}
+	if to != s.config.GetRelayServer() {
+		return false
+	}
+	for _, path := range s.config.GetPaths() {
+		previous := s.rollbackTarget(path)
+		if previous.GetKind() == addresses.PathRelay && previous.GetRelayEndpoint() == ep.GetAddress() &&
+			(previous.GetFirstServer() == from || previous.GetSecondServer() == from) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s snapshot) installedProbe(from, to string, ep *agentv1.MeshPathProbeEndpoint) bool {

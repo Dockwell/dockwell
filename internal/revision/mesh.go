@@ -322,6 +322,13 @@ func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 		} else if path.GetLastGood() != nil {
 			return false
 		}
+		selection := proto.CloneOf(path)
+		selection.Previous, selection.LastGood, selection.SwitchedUnix, selection.SwitchReason, selection.SwitchBackoff = nil, nil, 0, "", 0
+		if path.GetPrevious() != nil &&
+			(path.GetSwitchReason() == mesh.PathFailed || path.GetSwitchReason() == mesh.PathRelayMoved) &&
+			proto.Equal(selection, old.GetPrevious()) {
+			continue // The live verifier bounds the exact previously authorized selection.
+		}
 		kind := path.GetKind()
 		if kind == mesh.PathRelay && (kind != old.GetKind() || path.GetRelayEndpoint() != old.GetRelayEndpoint()) &&
 			!mesh.PathDestinationApproved(before, before.GetRelayServer(), kind, path.GetRelayEndpoint()) {

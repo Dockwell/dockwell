@@ -23,6 +23,11 @@ const (
 	pathPreviousTime = 45 * time.Second
 )
 
+type failedPathTrial struct {
+	path  *spec.FleetMeshPath
+	until time.Time
+}
+
 type pathTrial struct {
 	id       string
 	deadline time.Time
@@ -43,6 +48,12 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		case s.revision != active.revision:
 			m.pathTrial = nil
 		case !now.Before(active.deadline):
+			if m.failedPathTrials == nil {
+				m.failedPathTrials = make(map[pathPair]failedPathTrial)
+			}
+			for pair, path := range active.paths {
+				m.failedPathTrials[pair] = failedPathTrial{pathSelection(path), now.Add(pathHold)}
+			}
 			m.pathTrial = nil
 			m.nextPathTrial = now.Add(pathDwell)
 		default:
