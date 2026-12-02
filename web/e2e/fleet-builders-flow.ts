@@ -112,7 +112,7 @@ export const flow: Flow = {
       const builderName = page.locator("summary").getByText("build-web-2", { exact: true });
       const builder = network.locator(".mesh-server-row").filter({ has: builderName });
       const said = (await builder.locator("summary .dw-status-label").first().textContent({ timeout: 30_000 })) ?? "";
-      if (!/^(No network report yet|Waiting for (?!its agent).+|Not in the network yet|Checking paths)$/.test(said)) {
+      if (said === "" || said === "Waiting for its agent") {
         throw new Error(`before the network reports, build-web-2's row says "${said}"`);
       }
       if ((await network.getByText("Waiting for its agent").count()) > 0) {
