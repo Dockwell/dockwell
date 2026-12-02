@@ -134,7 +134,7 @@ for _ in $(seq 300); do
 done
 priv grep -q 'connected to the control plane' "$log" || fail "the control server's own agent didn't connect within 30 s"
 claim=$(dw claim) || fail "dockwell claim failed"
-link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | head -1) || true
+link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
 [[ -n "$link" ]] || fail "dockwell claim printed no claim link: $claim"
 (cd "$root" && go run ./scripts/claim "$link" "$cookie" "$passkey") || fail "can't claim the install"
 dw login --local >/dev/null || fail "dockwell login --local failed"
@@ -264,7 +264,7 @@ for app in "$@"; do
   done
   web=$(jq -r '.web.service // empty' <<<"$entry")
   if [[ -n "$web" ]]; then
-    c=$(docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$web" --format '{{.Names}}' | head -1)
+    c=$(docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$web" --format '{{.Names}}' | sed -n '1p')
     hostport=$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$c" | jq -r '[(. // {})[][] | .HostPort][0] // empty')
     [[ -n "$hostport" ]] || fail "$web publishes no port"
     answered=""
@@ -285,10 +285,10 @@ for app in "$@"; do
     engine=$(jq -r --arg n "$need" --arg w "$way" '.needs[] | select(.name == $n) | if $w == "" then .accepts[0].engine else "ENGINE_" + ($w | ascii_upcase) end' <<<"$entry")
     word=$(jq -r --arg n "$need" --arg s "$named" --arg e "$engine" '.needs[] | select(.name == $n) | .sets[] | select(.name == $s) | .words[] | select(.engine == $e) | .word' <<<"$entry")
     [[ -n "$word" ]] || fail "$id's need $need has no word for $engine in $named"
-    key=$(jq -r .compose <<<"$entry" | grep -oE "[A-Z0-9_]+[:=] *[$][{]${named}[}]" | head -1 | grep -oE '^[A-Z0-9_]+') || fail "$id's file reads $named under no name"
+    key=$(jq -r .compose <<<"$entry" | grep -oE "[A-Z0-9_]+[:=] *[$][{]${named}[}]" | sed -n '1p' | grep -oE '^[A-Z0-9_]+') || fail "$id's file reads $named under no name"
     read_as=""
     for c in $names; do
-      read_as=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$c" | sed -n "s/^$key=//p" | head -1)
+      read_as=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$c" | sed -n "s/^$key=//p" | sed -n '1p')
       [[ -n "$read_as" ]] && break
     done
     [[ "$read_as" == "$word" ]] || fail "$id reads $key as '$read_as' on ${engine#ENGINE_}, want $word"

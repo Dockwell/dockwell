@@ -307,7 +307,7 @@ if grep -q '/claim#' "$log"; then
 fi
 grep -q 'To claim it, run this on this server' "$log" || fail "dockwell run didn't say how to get a claim link"
 claim=$(dw claim) || fail "dockwell claim failed"
-link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | head -1) || true
+link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
 [[ -n "$link" ]] || fail "dockwell claim printed no claim link: $claim"
 (cd "$(dirname "$0")/.." && go run ./scripts/claim "$link" "$cookie" "$passkey" && go build -o "$stepup" ./scripts/stepup) || fail "can't claim the install"
 dw login --local >/dev/null || fail "dockwell login --local failed"
@@ -471,7 +471,7 @@ for p in less tar which file zip unzip tzdata; do
   # Every version the repositories have, the installed one included, oldest first.
   vers=$(dnf -q repoquery --arch "$arch,noarch" --qf '%{evr}' "$p" 2>/dev/null | sort -uV)
   [ "$(printf '%s\n' "$vers" | grep -c . || true)" -ge 2 ] || continue
-  old=$(printf '%s\n' "$vers" | head -n 1)
+  old=$(printf '%s\n' "$vers" | sed -n '1p')
   dnf -q -y install "$p-${old#*:}" >/dev/null 2>&1 || dnf -q -y downgrade "$p-${old#*:}" >/dev/null 2>&1 || continue
   now=$(rpm -q --qf '%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null | tail -n 1)
   [ "${now#*:}" = "${old#*:}" ] || continue
@@ -683,9 +683,9 @@ code=0
 wait "$follower" || code=$?
 ((code == 0)) || fail "dockwell logs follow exited $code on an interrupt: $(cat "$follow_log")"
 rm -f "$follow_log"
-docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}}' "$container" | grep -qx 'json-file 10m' ||
+says '^json-file 10m$' docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}}' "$container" ||
   fail "web's log isn't rotated: $(docker inspect --format '{{json .HostConfig.LogConfig}}' "$container")"
-docker inspect --format '{{index .Config.Labels "dev.dockwell.revision"}}' "$container" | grep -qx '[0-9][0-9]*' ||
+says '^[0-9]+$' docker inspect --format '{{index .Config.Labels "dev.dockwell.revision"}}' "$container" ||
   fail "web's container doesn't say which revision made it"
 
 step "A container run by hand is listed and read, Dockwell's own isn't, and looking touches neither"
@@ -807,7 +807,7 @@ dw services deploy taken --image nginx:1.27-alpine --yes || fail "deploying a ne
 if docker inspect e2e-take-on >/dev/null 2>&1; then fail "the container taken on is still there after a change of image"; fi
 image_change=$(dw changes list --json | jq -r '.changes[0].id') || fail "changes list failed"
 taken_container() {
-  docker ps --filter "label=com.docker.compose.service=taken" --format '{{.Names}}' | head -1
+  docker ps --filter "label=com.docker.compose.service=taken" --format '{{.Names}}' | sed -n '1p'
 }
 holds() {
   local want_image=$1 name
@@ -815,15 +815,16 @@ holds() {
   [[ -n "$name" ]] || fail "nothing runs as taken: $(docker ps -a --format '{{.Names}} {{.Status}}')"
   [[ "$(docker inspect --format '{{.Config.Image}}' "$name")" == "$want_image" ]] ||
     fail "taken runs $(docker inspect --format '{{.Config.Image}}' "$name"), want $want_image"
-  docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" | grep -qx 'E2E_TAKEN=not-in-any-plan' ||
+  says '^E2E_TAKEN=not-in-any-plan$' docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" ||
     fail "taken lost its environment"
   [[ "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$name")" == always ]] || fail "taken lost its restart policy"
   [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$name")" == e2e-take-on-data ]] ||
     fail "taken doesn't mount the volume it came with: $(docker inspect --format '{{json .Mounts}}' "$name")"
   [[ "$(docker exec "$name" cat /data/note)" == kept-through-it-all ]] || fail "what taken wrote to its volume is gone"
-  docker inspect --format '{{range $n, $e := .NetworkSettings.Networks}}{{println $n}}{{end}}' "$name" | grep -qx e2e-by-hand-net ||
+  # shellcheck disable=SC2016 # Docker expands the template.
+  says '^e2e-by-hand-net$' docker inspect --format '{{range $n, $e := .NetworkSettings.Networks}}{{println $n}}{{end}}' "$name" ||
     fail "taken left the network it was on"
-  docker inspect --format '{{json .NetworkSettings.Networks}}' "$name" | grep -q '"e2e-take-on"' ||
+  says '"e2e-take-on"' docker inspect --format '{{json .NetworkSettings.Networks}}' "$name" ||
     fail "taken no longer answers to the name it came with: $(docker inspect --format '{{json .NetworkSettings.Networks}}' "$name")"
   for _ in $(seq 100); do
     curl -fsS -o /dev/null http://127.0.0.1:18096/ && return 0
@@ -894,10 +895,11 @@ new_image_serves() {
 }
 new_image_serves composed 18098 composed
 new_image_serves on-bridge 18099 on-bridge
-composed=$(docker ps --filter label=com.docker.compose.service=composed --format '{{.Names}}' | head -1)
+composed=$(docker ps --filter label=com.docker.compose.service=composed --format '{{.Names}}' | sed -n '1p')
 [[ "$(docker exec "$composed" cat /data/note)" == kept-from-compose ]] || fail "composed lost what it wrote"
-docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$composed" | grep -qx 'E2E_COMPOSED=not-in-any-plan' || fail "composed lost its environment"
-docker inspect --format '{{json .Config.ExposedPorts}}' "$composed" | grep -q '"3000/tcp"' ||
+says '^E2E_COMPOSED=not-in-any-plan$' docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$composed" ||
+  fail "composed lost its environment"
+says '"3000/tcp"' docker inspect --format '{{json .Config.ExposedPorts}}' "$composed" ||
   fail "composed lost the port it exposes: $(docker inspect --format '{{json .Config.ExposedPorts}}' "$composed")"
 # After the change of image, the same project makes a second copy on the same
 # volume, as the note says. Its port is the service's, so it may not start.
@@ -939,17 +941,19 @@ jq -e '.change.plan.notes | any(.reason == "managed_elsewhere")' <<<"$adopted" >
   fail "the plan doesn't say something may still run the project: $adopted"
 person_apply "$(jq -r '.change.id' <<<"$adopted")"
 [[ "$(compose_state)" == "$compose_before" ]] || fail "taking the project on touched it: $compose_before, then $(compose_state)"
-docker compose -p e2e-taken ps --format '{{.Name}}' | grep -qx e2e-taken-front-1 ||
+says '^e2e-taken-front-1$' docker compose -p e2e-taken ps --format '{{.Name}}' ||
   fail "docker compose no longer lists what it made: $(docker compose -p e2e-taken ps)"
 listed=$(dw containers list --json) || fail "containers list failed"
 [[ "$listed" != *e2e-taken-* ]] || fail "the project's containers are still among what Dockwell didn't make: $listed"
 dw services deploy front --project e2e-taken --image nginx:1.27-alpine --yes || fail "deploying a new image of front failed"
 # Dockwell's container is in its environment's Compose project, env_…, whatever it's
 # named (ADR 0035), and the one Compose made is in e2e-taken.
-front=$(docker ps --filter label=com.docker.compose.service=front --format '{{.Label "com.docker.compose.project"}} {{.Names}}' | awk '$1 ~ /^env_/ { print $2; exit }')
+fronts=$(docker ps --filter label=com.docker.compose.service=front --format '{{.Label "com.docker.compose.project"}} {{.Names}}')
+front=$(awk '$1 ~ /^env_/ { print $2; exit }' <<<"$fronts")
 [[ -n "$front" ]] || fail "nothing of Dockwell's runs as front: $(docker ps --format '{{.Names}} {{.Image}}')"
 [[ "$(docker inspect --format '{{.Config.Image}}' "$front")" == nginx:1.27-alpine ]] || fail "front runs $(docker inspect --format '{{.Config.Image}}' "$front")"
-docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$front" | grep -qx 'FRONT_KEY=not-in-any-plan' || fail "front lost its environment"
+says '^FRONT_KEY=not-in-any-plan$' docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$front" ||
+  fail "front lost its environment"
 # It reaches the other service by name, on the network the project came with.
 docker exec "$front" sh -c 'wget -q -O /dev/null http://store/' || fail "front can't reach store by name"
 [[ "$(docker inspect --format '{{.State.StartedAt}}' e2e-taken-store-1)" == "$(awk '/./ { s = $3 } END { print s }' <<<"$compose_before")" ]] ||
@@ -1182,7 +1186,7 @@ nothing_shows() {
     reads+=$(dw changes get "$id" --json) || fail "changes get $id failed"
   done
   for value in "$@"; do
-    if [[ "$reads" == *"$value"* ]]; then fail "what the install says holds $value: $(grep -F -- "$value" <<<"$reads" | head -3)"; fi
+    if [[ "$reads" == *"$value"* ]]; then fail "what the install says holds $value: $(grep -F -- "$value" <<<"$reads" | sed -n '1,3p')"; fi
     if grep -q -F -- "$value" "$log"; then fail "the control plane's log holds $value"; fi
     # As whoever runs Dockwell, whose directory this shell may not be able to list, and
     # only 1 says it read them and didn't find it: anything else would pass for that.
@@ -1230,9 +1234,10 @@ secured_id=$(docker inspect --format '{{.Id}}' "$secured") || fail "docker inspe
 answers "$secured" "$redis_password" || fail "$secured doesn't take the password it was given"
 if answers "$secured" not-the-password; then fail "$secured takes any password, so no password reached it"; fi
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$secured")" == healthy ]] || fail "$secured isn't healthy: its check's name, or the \$ beside it, didn't reach its shell"
-docker inspect --format '{{json .Config.Cmd}}' "$secured" | grep -q -F -- "$redis_password" ||
-  fail "$secured doesn't run with the password in its command: $(docker inspect --format '{{json .Config.Cmd}}' "$secured")"
-if docker inspect --format '{{json .Config.Labels}}' "$secured" | grep -q -F -- "$redis_password"; then fail "$secured's labels hold the password"; fi
+secured_cmd=$(docker inspect --format '{{json .Config.Cmd}}' "$secured") || fail "can't read $secured's command"
+grep -qF -- "$redis_password" <<<"$secured_cmd" || fail "$secured doesn't run with the password in its command: $secured_cmd"
+secured_labels=$(docker inspect --format '{{json .Config.Labels}}' "$secured") || fail "can't read $secured's labels"
+if grep -qF -- "$redis_password" <<<"$secured_labels"; then fail "$secured's labels hold the password"; fi
 nothing_shows "$redis_password"
 drift=$(dw drift list --json) || fail "drift list failed"
 jq -e '(.drift // []) | length == 0' <<<"$drift" >/dev/null || fail "drift with a password in a command: $drift"
@@ -2287,7 +2292,7 @@ moves_with_its_route() {
   dw changes propose --summary "Move app to port $port" --edits "$service" --edits "$route" --yes ||
     fail "moving the app and its route to port $port in one change failed"
   one_app "after moving to port $port" slow
-  app_env "$app" | grep -qx "E2E_PORT=$port" || fail "$app should listen on $port, and has: $(app_env "$app")"
+  says "^E2E_PORT=$port$" app_env "$app" || fail "$app should listen on $port, and has: $(app_env "$app")"
   change=$(newest_change) || fail "changes list failed"
   jq -e '.state == "CHANGE_STATE_APPLIED"' <<<"$change" >/dev/null || fail "moving to port $port reads as: $change"
   dw changes get "$(jq -r .id <<<"$change")" --json | jq -e --arg port "$port" '[.change.plan.servers[].steps[].rollout.routePorts.roll // empty] == [$port | tonumber]' >/dev/null ||
@@ -2322,7 +2327,7 @@ dw routes create roll --domain "$roll_domain" --service app --port 8080 --yes ||
 [[ "$(app_containers)" == "$first_app "* ]] || fail "adding a route replaced the container, which is downtime: $(app_containers)"
 serving=""
 for _ in $(seq 120); do
-  if curl -fsS --max-time 5 --cacert "$pebble_dir/root.pem" --resolve "$roll_domain:443:127.0.0.1" "https://$roll_domain/who" 2>/dev/null | grep -q name; then
+  if says name curl -fsS --max-time 5 --cacert "$pebble_dir/root.pem" --resolve "$roll_domain:443:127.0.0.1" "https://$roll_domain/who" 2>/dev/null; then
     serving=1
     break
   fi
@@ -2356,7 +2361,7 @@ wait "$deploying" || fail "the rolling deploy failed"
 one_app "after a rolling deploy" slow
 [[ "$app" != "$first_app" ]] || fail "the deploy kept $app"
 [[ "${app##*-}" -gt "${first_app##*-}" ]] || fail "the new container is $app and the old was $first_app, and a number only goes up"
-app_env "$app" | grep -qx DEPLOY=2 || fail "$app's environment is $(app_env "$app")"
+says '^DEPLOY=2$' app_env "$app" || fail "$app's environment is $(app_env "$app")"
 jq -e '.state == "CHANGE_STATE_APPLIED"' <<<"$(newest_change)" >/dev/null || fail "the deploy reads as: $(newest_change)"
 
 rollout_step "An image that never turns healthy: it fails, rolls back, and says why"
@@ -2415,7 +2420,7 @@ before=$app
 restart_output=$(dw services restart app --yes) || fail "services restart app failed: $restart_output"
 one_app "after a restart" slow
 [[ "$app" != "$before" ]] || fail "the restart left $app as it was"
-app_env "$app" | grep -qx DEPLOY=5 || fail "the restart changed the spec: $(app_env "$app")"
+says '^DEPLOY=5$' app_env "$app" || fail "the restart changed the spec: $(app_env "$app")"
 restarted=$(newest_change) || fail "changes list failed"
 jq -e '.restart == true and .state == "CHANGE_STATE_APPLIED"' <<<"$restarted" >/dev/null || fail "the restart reads as: $restarted"
 if dw changes undo "$(jq -r .id <<<"$restarted")" --yes >/dev/null 2>&1; then fail "a restart was undone, with nothing to undo"; fi
@@ -2449,7 +2454,7 @@ for _ in $(seq 240); do
 done
 [[ -n "$settled" ]] || fail "120 s after Dockwell came back, the rollout hasn't ended in one container and an applied change"
 one_app "after the kill" slow
-app_env "$app" | grep -qx DEPLOY=6 || fail "after the kill, what runs is deploy $(app_env "$app" | grep DEPLOY), and the rollout should have gone on to 6"
+says '^DEPLOY=6$' app_env "$app" || fail "after the kill, what runs is deploy $(app_env "$app" | grep DEPLOY), and the rollout should have gone on to 6"
 [[ "$(docker inspect --format '{{.Id}}' "$app")" != "$before_id" ]] || fail "after the kill, what runs is the old container, and the change says it applied"
 [[ "$(drifted)" == "$drift_before" ]] || fail "drift after a kill: $(dw drift list --json), and before the rollouts it was $drift_before"
 
@@ -2516,7 +2521,7 @@ jq -e --arg said "$check_said" '.state == "CHANGE_STATE_FAILED" and .error == $s
   fail "a deploy killed as it waited for a check it never passes should read as failed, saying '$check_said', and is: $failed"
 [[ "$(changes_count)" == "$((count + 2))" ]] || fail "there were $count changes, and after a deploy killed as it waited and its rollback, there are $(changes_count)"
 one_app "after a deploy killed as it waited" slow
-app_env "$app" | grep -qx DEPLOY=7 || fail "after the rollback, what runs is deploy $(app_env "$app" | grep DEPLOY), and should be the one before"
+says '^DEPLOY=7$' app_env "$app" || fail "after the rollback, what runs is deploy $(app_env "$app" | grep DEPLOY), and should be the one before"
 
 rollout_step "The app goes, leaving no container behind"
 dw routes delete roll --yes || fail "routes delete roll failed"
@@ -2602,7 +2607,8 @@ take_on e2e-routed routed
 routed_before=$(touched e2e-routed) || fail "docker inspect e2e-routed failed"
 made=$(dw routes create routed --domain "$routed_site" --service routed --port 80 --tls off --yes 2>&1) || fail "routes create routed failed: $made"
 [[ "$(touched e2e-routed)" == "$routed_before" ]] || fail "a route touched e2e-routed: $routed_before, then $(touched e2e-routed)"
-docker inspect --format '{{range $n, $e := .NetworkSettings.Networks}}{{println $n}}{{end}}' e2e-routed | grep -qx dockwell_ingress ||
+# shellcheck disable=SC2016 # Docker expands the template.
+says '^dockwell_ingress$' docker inspect --format '{{range $n, $e := .NetworkSettings.Networks}}{{println $n}}{{end}}' e2e-routed ||
   fail "e2e-routed isn't on the ingress network: $(docker inspect --format '{{json .NetworkSettings.Networks}}' e2e-routed)"
 answer=""
 for _ in $(seq 100); do
@@ -3066,7 +3072,7 @@ rt_answers() {
   local ctr address body=""
   for _ in $(seq 600); do
     # While a new version takes over there can be two, or none for a moment.
-    ctr=$(docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=e2e-$1" --format '{{.Names}}' | head -n 1)
+    ctr=$(docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=e2e-$1" --format '{{.Names}}' | sed -n '1p')
     address=""
     [[ -z "$ctr" ]] || address=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$ctr" 2>/dev/null | awk '{ print $1 }')
     if [[ -n "$address" ]]; then
@@ -4188,7 +4194,7 @@ jq -e '[.change.plan.resources[].resource | .kind + " " + .name] | (index("datab
 dw changes apply "$(jq -r '.change.id' <<<"$planned")" --yes >/dev/null ||
   fail "connecting the reader failed: $(dw changes get "$(jq -r '.change.id' <<<"$planned")" --json)"
 [[ "$(pg postgres "SELECT rolpassword FROM pg_authid WHERE rolname = 'handmade'")" == "$verifier" ]] || fail "taking handmade on changed its password"
-reader=$(docker ps --filter label=com.docker.compose.service=reader --format '{{.Names}}' | head -1)
+reader=$(docker ps --filter label=com.docker.compose.service=reader --format '{{.Names}}' | sed -n '1p')
 [[ -n "$reader" ]] || fail "the reader doesn't run"
 # shellcheck disable=SC2016 # the reader's own shell reads its environment.
 reads=$(docker exec "$reader" sh -c 'PGPASSWORD="$DB_PASSWORD" psql -X -h "$DB_HOST" -U handmade -d handmade -tAc "SELECT 40 + 2"; psql -X "$DATABASE_URL" -tAc "SELECT 40 + 3"' 2>&1)
@@ -4196,7 +4202,7 @@ reads=$(docker exec "$reader" sh -c 'PGPASSWORD="$DB_PASSWORD" psql -X -h "$DB_H
 nothing_shows e2e-handmade-4Wq7
 
 step "Scheduled tasks: a shell command, a command in an app and a request each run on their server, keep what they printed, and a failure is on Activity"
-pg_env=$(dw services list --json | jq -r --arg p "$catalog_project" '.services[] | select((.resource.scope | ascii_downcase) == $p and .resource.name == "db") | .resource.scope' | head -1)
+pg_env=$(dw services list --json | jq -r --arg p "$catalog_project" '.services[] | select((.resource.scope | ascii_downcase) == $p and .resource.name == "db") | .resource.scope' | sed -n '1p')
 [[ "$pg_env" == env_* ]] || fail "can't find the environment PostgreSQL runs in"
 # task_ran runs a task now, waits for the run to end, and prints it.
 task_ran() {
@@ -4372,7 +4378,7 @@ printf 'MONGO_ROOT_PASSWORD=%s\n' "$mongo_password" >"$data/mongo.env"
 # mongo_file is the file, running the image $1.
 mongo_file() { sed "s|MONGO_IMAGE|$1|" "$data/mongo.yaml"; }
 # mongo_db names its container, which a change to its image replaces.
-mongo_db() { docker ps --filter label=com.docker.compose.service=docs --filter label=com.docker.compose.project="$mongo_project" --format '{{.Names}}' | head -1; }
+mongo_db() { docker ps --filter label=com.docker.compose.service=docs --filter label=com.docker.compose.project="$mongo_project" --format '{{.Names}}' | sed -n '1p'; }
 # mongo_eval runs a script in it, as its root user.
 mongo_eval() { docker exec -e HOME=/tmp "$(mongo_db)" mongosh --quiet --norc -u root -p "$mongo_password" --authenticationDatabase admin --eval "$1"; }
 # mongo_reads is what Dockwell reads of it.
@@ -4383,7 +4389,7 @@ mongo_reads() { dw databases list --json | jq -c '.databases[] | select(.engine 
 # has no 8.x to move to it from. So the move this step proves is 6.0 to 7.0, by
 # patch: the same rules, and the same raise before the image changes.
 dw compose import --compose "$(mongo_file mongo:6.0.28)" --env-file "$data/mongo.env" --yes || fail "importing MongoDB 6.0 failed"
-mongo_project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker ps --filter label=com.docker.compose.service=docs --format '{{.Names}}' | head -1)") ||
+mongo_project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker ps --filter label=com.docker.compose.service=docs --format '{{.Names}}' | sed -n '1p')") ||
   fail "MongoDB runs nothing"
 backup_healthy "$(mongo_db)"
 mongo_eval 'db.getSiblingDB("shop").orders.insertMany(Array.from({ length: 500 }, (_, i) => ({ _id: i, item: "item " + i }))); print("ok")' >/dev/null ||
@@ -4747,7 +4753,7 @@ agent_pid=$!
 agent_id=""
 for _ in $(seq 300); do
   # Under pipefail a grep with nothing to find yet would end the script, without a word.
-  agent_id=$(grep '"msg":"server connected"' "$log" | grep '"name":"e2e-agent"' | grep -o '"server":"srv_[^"]*"' | head -1 | cut -d'"' -f4 || true)
+  agent_id=$(grep '"msg":"server connected"' "$log" | grep '"name":"e2e-agent"' | grep -o '"server":"srv_[^"]*"' | sed -n '1p' | cut -d'"' -f4 || true)
   [[ -n "$agent_id" ]] && break
   sleep 0.1
 done
@@ -4870,7 +4876,7 @@ building e2e-built dw services create e2e-built --environment "$build_env" --on 
   --app-ports "{\"host_port\":$built_port,\"container_port\":8080}" --yes || fail "an app that builds from Git didn't deploy"
 served=$(curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$built_port/") || fail "what the build made doesn't answer on $built_port"
 [[ "$served" == "Add order export endpoint" ]] || fail "what runs answers '$served', not the commit it was built from"
-built_container() { docker ps --quiet --filter label=com.docker.compose.service=e2e-built | head -1; }
+built_container() { docker ps --quiet --filter label=com.docker.compose.service=e2e-built | sed -n '1p'; }
 first_container=$(built_container)
 built_image=$(docker inspect --format '{{.Config.Image}}' "$first_container") || fail "docker inspect of e2e-built failed"
 [[ "$built_image" == dockwell.invalid/* ]] || fail "e2e-built runs $built_image, not an image Dockwell built"
@@ -4880,7 +4886,8 @@ builds=$(dw builds list "$built_id" --json) || fail "builds list failed"
 jq -e '.builds[0] | .state == "BUILD_STATE_DONE" and .steps == 4 and .commitSubject == "Add order export endpoint" and .commitAuthor == "Leo Park"' <<<"$builds" >/dev/null ||
   fail "the build doesn't say it's done, with its steps and commit: $builds"
 build_id=$(jq -r '.builds[0].id' <<<"$builds")
-dw builds log "$build_id" | grep -q "installed 214 packages in 9s" || fail "the build's log doesn't have what its step printed: $(dw builds log "$build_id")"
+build_log=$(dw builds log "$build_id") || fail "can't read the build's log"
+grep -qF "installed 214 packages in 9s" <<<"$build_log" || fail "the build's log doesn't have what its step printed: $build_log"
 [[ -z "$(docker ps --all --quiet --filter label=dev.dockwell.builder)" ]] || fail "a builder is left once its build ended"
 docker volume inspect "dockwell-build-cache-${build_env,,}" >/dev/null || fail "BuildKit's cache isn't in its environment's volume: $(docker volume ls)"
 [[ "$(docker network inspect dockwell-build --format '{{index .Options "com.docker.network.bridge.enable_icc"}}')" == false ]] ||
@@ -4971,7 +4978,8 @@ served=$(curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "http://127.0.
 railpack_id=$(service_id e2e-railpack)
 railpack_build=$(dw builds list "$railpack_id" --json | jq '.builds[0]')
 jq -e '.state == "BUILD_STATE_DONE" and .detection.builder == "BUILDER_RAILPACK"' <<<"$railpack_build" >/dev/null || fail "the Railpack build reads $railpack_build"
-dw builds log "$(jq -r .id <<<"$railpack_build")" | grep -q "built the storefront" || fail "the Railpack build's log doesn't have what its build command printed"
+says "built the storefront" dw builds log "$(jq -r .id <<<"$railpack_build")" ||
+  fail "the Railpack build's log doesn't have what its build command printed"
 words="the agent build read $((idle / 1024)) MiB before a Railpack build and $((peak / 1024)) MiB at most during it"
 echo "docker-e2e: $words"
 [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "Railpack: $words." >>"$GITHUB_STEP_SUMMARY"
@@ -4993,7 +5001,8 @@ for refused in "docs:Add a Dockerfile, or set both a build command and a start c
 done
 # A builder never mounts what Railpack runs from: only the agent's own containers
 # write the volume, and a reading mounts it read-only.
-if docker ps -a --filter label=dev.dockwell.builder --format '{{.Mounts}}' | grep -q dockwell-railpack; then
+builder_mounts=$(docker ps -a --filter label=dev.dockwell.builder --format '{{.Mounts}}') || fail "can't list the builder containers"
+if grep -q dockwell-railpack <<<"$builder_mounts"; then
   fail "a container left on the server mounts dockwell-railpack"
 fi
 
@@ -5011,7 +5020,7 @@ confines=""
 if [[ "$(docker info --format '{{json .SecurityOptions}}')" == *name=apparmor* ]]; then
   confines=1
   if [[ -n "${E2E_ROOT:-}" ]] && ! priv grep -q '^docker-default ' /sys/kernel/security/apparmor/profiles; then
-    fail "Docker says it uses AppArmor, and the kernel hasn't docker-default loaded: $(priv cat /sys/kernel/security/apparmor/profiles | head -n 20)"
+    fail "Docker says it uses AppArmor, and the kernel hasn't docker-default loaded: $(priv cat /sys/kernel/security/apparmor/profiles | sed -n '1,20p')"
   fi
 fi
 for where in "agent:$agent_id" "control:$control_id"; do
@@ -5052,9 +5061,13 @@ if [[ "$secret_log" != *"the secret arrived"* ]]; then
   fail "the build's step didn't get its secret: $secret_log"
 fi
 [[ "$secret_log" != *e2e-npm-secret-value* ]] || fail "the build's log holds its secret"
-secret_image=$(docker inspect --format '{{.Config.Image}}' "$(docker ps --quiet --filter label=com.docker.compose.service=e2e-secret | head -1)") || fail "e2e-secret doesn't run"
-if docker save "$secret_image" | grep -a -q e2e-npm-secret-value; then fail "the built image holds the build's secret"; fi
-if docker history --no-trunc "$secret_image" | grep -q e2e-npm-secret-value; then fail "the built image's history holds the build's secret"; fi
+secret_image=$(docker inspect --format '{{.Config.Image}}' "$(docker ps --quiet --filter label=com.docker.compose.service=e2e-secret | sed -n '1p')") || fail "e2e-secret doesn't run"
+archive="$git_dir/secret-image.tar"
+docker save --output "$archive" "$secret_image" || fail "can't save the built image"
+if grep -aq e2e-npm-secret-value "$archive"; then fail "the built image holds the build's secret"; fi
+rm -f "$archive"
+history=$(docker history --no-trunc "$secret_image") || fail "can't read the built image's history"
+if grep -q e2e-npm-secret-value <<<"$history"; then fail "the built image's history holds the build's secret"; fi
 # A step that prints the secret and fails keeps it out of the failure too: the
 # deploy's error, the build's, and the line it says the step printed last.
 curl -fsS -X POST "$git_url/_move?branch=secret&to=secret-fails" || fail "the Git server didn't move secret to secret-fails"

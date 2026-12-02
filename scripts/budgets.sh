@@ -193,14 +193,14 @@ connection_count=${CONNECTIONS:-20}
 claim_bin="$work/claim"
 (cd "$(dirname "$0")/.." && go build -o "$claim_bin" ./scripts/claim) || { echo "budgets: can't build scripts/claim" >&2; exit 1; }
 connections() {
-  local dir="$work/$1" i keys link
+  local dir="$work/$1" i keys claim link
   "$dir/control" connections --help >/dev/null 2>&1 || {
     echo "this build has no connections, so it keeps none" >>"$dir/connections.log"
     return 0
   }
   # Saving one takes an owner, and local access that may make changes.
-  link=$("$dir/control" claim --data-dir "$dir/control.d" 2>>"$dir/connections.log" |
-    grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' | head -1) || true
+  claim=$("$dir/control" claim --data-dir "$dir/control.d" 2>>"$dir/connections.log") || fail "$1" "dockwell claim failed"
+  link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
   [[ -n "$link" ]] || fail "$1" "dockwell claim printed no claim link"
   "$claim_bin" "$link" >>"$dir/connections.log" 2>&1 || fail "$1" "can't claim the install"
   DOCKWELL_DATA_DIR="$dir/control.d" "$dir/control" login --local >>"$dir/connections.log" 2>&1 ||

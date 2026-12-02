@@ -37,7 +37,8 @@ printf '[Service]\nEnvironment=DOCKWELL_TEST=1\n' >/etc/systemd/system/dockwell.
 
 start=$(date +%s%N)
 systemd-run --scope --quiet -p AllowedCPUs=0 -- sh "$repo/scripts/install.sh"
-until curl -fsS --max-time 2 -H 'Accept: text/html' "$panel/" 2>/dev/null | grep -q '<div id="root"></div>'; do
+until html=$(curl -fsS --max-time 2 -H 'Accept: text/html' "$panel/" 2>/dev/null) &&
+  grep -q '<div id="root"></div>' <<<"$html"; do
   (($(date +%s%N) - start < 120 * 1000000000)) || {
     echo "time.sh: the panel didn't answer within 120 s of starting the install." >&2
     exit 1

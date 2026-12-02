@@ -147,7 +147,7 @@ cookie=$work/cookie
 passkey=$work/passkey
 stepup=$work/stepup
 claim=$(a_dw claim) || fail "dockwell claim failed"
-link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | head -1) || true
+link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
 [[ -n "$link" ]] || fail "dockwell claim printed no claim link: $claim"
 renew=$work/renewagent
 (cd "$(dirname "$0")/.." && go run ./scripts/claim "$link" "$cookie" "$passkey" && go build -o "$stepup" ./scripts/stepup && go build -o "$renew" ./scripts/renewagent) ||
@@ -292,7 +292,7 @@ say "an undo stops the new control server first, sends its servers back on their
 # the new machine all the same, and the new machine, which lost the answer,
 # leads only once the old control server's own agent shows it the move.
 a_dw control move --address "127.0.0.1:$d_agents" --yes >"$work/plan-d.log" 2>&1 || fail "dockwell control move to the third machine failed: $(cat "$work/plan-d.log")"
-move_ticket=$(grep -o 'dwm1\.[A-Za-z0-9_-]*' "$work/plan-d.log" | head -1)
+move_ticket=$(grep -o 'dwm1\.[A-Za-z0-9_-]*' "$work/plan-d.log" | sed -n '1p')
 [[ -n "$move_ticket" ]] || fail "dockwell control move printed no ticket: $(cat "$work/plan-d.log")"
 grep -q "sudo dockwell control receive$" "$work/plan-d.log" || fail "dockwell control move printed a command with the ticket on it: $(cat "$work/plan-d.log")"
 stop_a
@@ -354,7 +354,7 @@ say "an unreachable receiver leaves the old control server staged until it verif
 stop_d
 rm -rf "$work/d"
 a_dw control move --address "127.0.0.1:$d_agents" --yes >"$work/plan-lost.log" 2>&1 || fail "can't plan the move to the receiver that will be lost"
-move_ticket=$(grep -o 'dwm1\.[A-Za-z0-9_-]*' "$work/plan-lost.log" | head -1)
+move_ticket=$(grep -o 'dwm1\.[A-Za-z0-9_-]*' "$work/plan-lost.log" | sed -n '1p')
 receive d >"$work/receive-lost.log" 2>&1 || fail "the receiver that will be lost couldn't take over"
 wait_for 300 sh -c "! test -e '$work/a/control' && test -e '$work/a/agent/control-moved'" || fail "the original server didn't give up the control plane"
 start_d

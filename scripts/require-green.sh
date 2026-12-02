@@ -27,7 +27,7 @@ while :; do
   pending=()
   for check in "${required[@]}"; do
     # The latest run of each check wins.
-    line=$(awk -F'\t' -v n="$check" '$1 == n' <<<"$runs" | head -1)
+    line=$(awk -F'\t' -v n="$check" '$1 == n { print; exit }' <<<"$runs")
     if [[ -z "$line" ]]; then
       pending+=("$check (not started)")
       continue

@@ -112,7 +112,7 @@ replicas() { docker service inspect --format '{{.Spec.Mode.Replicated.Replicas}}
 running_tasks() { docker ps --quiet --filter "label=com.docker.swarm.service.name=$1"; }
 # copy_of names Dockwell's container of a service, in its project, which Dockwell
 # names <project>.<environment>.<service>-1.
-copy_of() { docker ps --all --format '{{.Names}}' | grep -E "^$1\.[a-z0-9-]+\.$2-1\$" | head -1 || true; }
+copy_of() { docker ps --all --format '{{.Names}}' | grep -E "^$1\.[a-z0-9-]+\.$2-1\$" | sed -n '1p' || true; }
 # wait_until waits up to $1 seconds for a command to succeed.
 wait_until() {
   local secs=$1
@@ -249,7 +249,7 @@ pid=$!
 wait_until 30 curl -fsS "http://$addr/healthz" || fail "/healthz didn't answer within 30 s"
 wait_until 30 grep -q 'connected to the control plane' "$log" || fail "the agent didn't connect within 30 s"
 claim=$(dw claim) || fail "dockwell claim failed"
-link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | head -1) || true
+link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
 [[ -n "$link" ]] || fail "dockwell claim printed no link: $claim"
 (cd "$(dirname "$0")/.." && go run ./scripts/claim "$link" "$cookie" "$passkey" && go build -o "$stepup" ./scripts/stepup) || fail "can't claim the install"
 server=$(dw servers list --json | jq -r '.servers[0].id') || fail "servers list failed"
@@ -317,7 +317,8 @@ done
 # its copy back.
 [[ "$(replicas retry-r1)" == 0 && -z "$(running_tasks retry-r1)" ]] || fail "retry-r1 still runs"
 [[ -n "$(copy_of store retry-r1)" ]] || fail "retry-r1 wasn't made again"
-! docker logs "$db_copy" 2>&1 | grep -q 'postmaster.pid' || fail "the copy of PostgreSQL found another on its data: $(docker logs --tail 20 "$db_copy" 2>&1)"
+db_logs=$(docker logs "$db_copy" 2>&1) || fail "can't read the copy of PostgreSQL's logs: $db_logs"
+! grep -q 'postmaster.pid' <<<"$db_logs" || fail "the copy of PostgreSQL found another on its data: $(tail -n 20 <<<"$db_logs")"
 [[ "$(docker exec "$db_copy" psql -U postgres -tAc 'select v from kept')" == row-from-dokploy ]] || fail "the copy of PostgreSQL doesn't hold the row"
 
 step "Traefik still reaches the application by its appName, and the stack's service answers by its Swarm name"
@@ -333,7 +334,8 @@ for c in "$shop_copy" "$db_copy"; do
 done
 [[ "$(docker service inspect --format '{{len .Endpoint.Ports}}' shop-k2m4)" == 0 ]] || fail "shop-k2m4 still publishes $(docker service inspect --format '{{json .Endpoint.Ports}}' shop-k2m4)"
 wait_until 30 serves shop-from-dokploy "http://127.0.0.1:8085/" || fail "the copy doesn't answer on 8085"
-docker port "$shop_copy" | grep -q ':8085$' || fail "the copy doesn't publish 8085: $(docker port "$shop_copy")"
+ports=$(docker port "$shop_copy") || fail "can't read the copy's published ports"
+grep -q ':8085$' <<<"$ports" || fail "the copy doesn't publish 8085: $ports"
 
 step "Undoing it puts each Swarm service back as it was"
 undo=$(person ChangeService/UndoChange "{\"id\":\"$change\"}" | jq -r '.change.id // empty')

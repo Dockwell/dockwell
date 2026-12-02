@@ -88,7 +88,7 @@ page=$(curl -fsS "${resolve[@]}" -H 'Accept: text/html' "$panel/")
 [[ "$page" == *'<div id="root"></div>'* ]] || fail "/ is not the panel; was it built? Run make build."
 [[ "$(curl -fsS "${resolve[@]}" -H 'Accept: text/html' "$panel/servers/hz-1")" == "$page" ]] || fail "client routes don't fall back to the panel"
 
-asset=$(grep -o '/assets/index-[^"]*\.js' <<<"$page" | head -1)
+asset=$(grep -o '/assets/index-[^"]*\.js' <<<"$page" | sed -n '1p')
 [[ -n "$asset" ]] || fail "no entry script in index.html"
 headers=$(curl -fsS -o /dev/null -D - -H 'Accept-Encoding: br' "$base$asset")
 grep -qi '^content-encoding: br' <<<"$headers" || fail "$asset is not served with Brotli"

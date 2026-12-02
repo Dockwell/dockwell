@@ -110,8 +110,9 @@ jobs:
             builds=
           fi
 
-          existing=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          comments=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+          existing=$(head -n 1 <<<"$comments")
 
           moved=
           for d in $((agent - base_agent)) $((control - base_control)); do
