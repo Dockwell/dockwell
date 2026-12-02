@@ -407,8 +407,11 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		if err := os.Remove(filepath.Join(dir, "serving", "route", one)); err != nil {
 			t.Fatal(err)
 		}
-		waitFor("two")
 		withdrawn := time.Now()
+		// A response from two alone cannot prove that one was withdrawn.
+		// Give Caddy one full check interval before enforcing the new set.
+		time.Sleep(700 * time.Millisecond)
+		waitFor("two")
 		for elapsed := time.Duration(0); elapsed < 4*time.Second; elapsed = time.Since(withdrawn) {
 			if got, err := send(); got != "two" || err != nil {
 				t.Fatalf("a POST after the file flip got %q, %v", got, err)
