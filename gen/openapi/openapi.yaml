@@ -30115,6 +30115,12 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/MeshPathEvidenceTest'
+                previousKind:
+                    type: string
+                previousEndpoints:
+                    type: array
+                    items:
+                        type: string
             description: MeshPathEvidence explains a selected or unavailable private-network path.
         MeshPathEvidenceTest:
             type: object

@@ -6,13 +6,15 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
+	"fmt"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/human"
 	addresses "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/revision"
 )
@@ -57,7 +59,7 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	if len(relayed) > 0 {
 		before := len(next.Paths)
 		next.Paths = append(next.Paths, relayed...)
-		if s.relayNeedsUpdate(next, members) {
+		if s.restrictedRelayUnavailable(next, members) {
 			next.Paths = next.Paths[:before]
 		}
 	}
@@ -93,7 +95,7 @@ func (s snapshot) reviewedProbeEndpoints() map[string][]*agentv1.MeshPathProbeEn
 }
 
 func (s snapshot) measuredRelayReplacement(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember, active string) string {
-	if !s.approvedIdentity(relay) || s.relayNeedsUpdate(config, members) || !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
+	if !s.approvedIdentity(relay) || s.restrictedRelayUnavailable(config, members) || !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
 		return p.GetKind() == addresses.PathRelay
 	}) {
 		return ""
@@ -115,23 +117,56 @@ func (s snapshot) measuredRelayReplacement(config *spec.FleetMesh, members map[s
 }
 
 func (m *Manager) applyMeasuredPaths(ctx context.Context, s snapshot, next *spec.FleetMesh) error {
-	paths := make(map[pathPair]*spec.FleetMeshPath, len(next.GetPaths()))
-	for _, p := range next.GetPaths() {
-		paths[pairOf(p.GetFirstServer(), p.GetSecondServer())] = p
-	}
-	by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
-	p, err := m.propose(ctx, s, next, s.describeMembership(next, next.GetMembers(), paths, nil), by, "Select measured private network paths")
-	if err != nil {
+	if err := m.engine.ApplyMeasuredMeshPaths(ctx, s.ref, s.revision, next, s.describePathChanges(next)); err != nil {
 		return err
-	}
-	if m.engine.TouchesAccess(p) {
-		err = errors.New("automatic private network changes require a path-only plan")
-	} else {
-		err = m.engine.ApplyBy(ctx, p.Change, by)
-	}
-	if err != nil {
-		return errors.Join(err, m.engine.Discard(ctx, p.Change, by))
 	}
 	m.signal()
 	return nil
+}
+
+func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
+	relayID := next.GetRelayServer()
+	relay := s.membersInFleet()[relayID]
+	endpoints := func(p *spec.FleetMeshPath) []string {
+		if p.GetKind() == addresses.PathRelay {
+			return []string{cmp.Or(p.GetRelayEndpoint(), legacyRelayEndpoint(relay))}
+		}
+		return slices.DeleteFunc([]string{p.GetFirstEndpoint(), p.GetSecondEndpoint()}, func(ep string) bool { return ep == "" })
+	}
+	var notes []revision.Note
+	for _, p := range next.GetPaths() {
+		a, b, kind := p.GetFirstServer(), p.GetSecondServer(), p.GetKind()
+		old := s.paths.approved[pairOf(a, b)]
+		if proto.Equal(old, p) {
+			continue
+		}
+		current := endpoints(p)
+		var tests []*v1.ServerMeshPathTest
+		if kind == addresses.PathRelay {
+			tests = append(tests, s.pathTest(pathProbeKey{a, relayID, kind, current[0]}), s.pathTest(pathProbeKey{b, relayID, kind, current[0]}))
+		} else {
+			if ep := p.GetFirstEndpoint(); ep != "" {
+				tests = append(tests, s.pathTest(pathProbeKey{b, a, kind, ep}))
+			}
+			if ep := p.GetSecondEndpoint(); ep != "" {
+				tests = append(tests, s.pathTest(pathProbeKey{a, b, kind, ep}))
+			}
+		}
+		details := s.pathEvidence(a, b, tests)
+		details.Kind, details.Endpoints = kind, current
+		details.PreviousKind, details.PreviousEndpoints = old.GetKind(), endpoints(old)
+		oldPath := "no path"
+		if old != nil {
+			oldPath = pathName(old.GetKind()) + " (" + human.List(details.PreviousEndpoints) + ")"
+		}
+		newPath := pathName(kind)
+		if kind == addresses.PathRelay {
+			details.RelayServer = s.server(relayID).GetName()
+			newPath += " via " + details.RelayServer
+		}
+		notes = append(notes, revision.Note{Reason: "mesh_path_changed", MeshPath: details, Message: fmt.Sprintf(
+			"%s and %s changed from %s to %s (%s). %s",
+			details.GetFirstServer(), details.GetSecondServer(), oldPath, newPath, human.List(current), testEvidence(tests, kind))})
+	}
+	return notes
 }

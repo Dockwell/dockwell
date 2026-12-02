@@ -14392,6 +14392,9 @@ msgstr "fail2ban 会计入本次变更应用前不久的失败，所以变更一
 msgid "https:// addresses get an error, and browsers that saw HSTS from it refuse plain HTTP until that runs out."
 msgstr "https:// 地址将报错，已看到其 HSTS 的浏览器在 HSTS 过期前会拒绝明文 HTTP。"
 
+msgid "no path"
+msgstr "无可用路径"
+
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
 msgstr "分支 {0}"
@@ -14457,6 +14460,9 @@ msgstr "{database} 在新卷上启动，并在首次提供服务前加载转储�
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} 移到 {where}，但它的 DNS 记录仍指向原来的服务器"
+
+msgid "{firstServer} and {secondServer} changed from {before} to {after}"
+msgstr "{firstServer} 与 {secondServer} 之间的路径已从「{before}」切换到「{after}」"
 
 msgid "{firstServer} and {secondServer} share a WireGuard public key"
 msgstr "{firstServer} 和 {secondServer} 共用同一个 WireGuard 公钥"

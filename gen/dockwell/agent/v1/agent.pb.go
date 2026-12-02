@@ -25206,11 +25206,13 @@ func (x *MeshPathProbeConfig) GetPeers() []*MeshPathProbePeer {
 
 // MeshPathProbePeer holds directional credentials and literal candidate endpoints.
 type MeshPathProbePeer struct {
-	state         protoimpl.MessageState   `protogen:"open.v1"`
-	ServerId      string                   `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	SendKey       []byte                   `protobuf:"bytes,2,opt,name=send_key,json=sendKey,proto3" json:"send_key,omitempty"`
-	ReceiveKey    []byte                   `protobuf:"bytes,3,opt,name=receive_key,json=receiveKey,proto3" json:"receive_key,omitempty"`
-	Endpoints     []*MeshPathProbeEndpoint `protobuf:"bytes,4,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	state      protoimpl.MessageState   `protogen:"open.v1"`
+	ServerId   string                   `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	SendKey    []byte                   `protobuf:"bytes,2,opt,name=send_key,json=sendKey,proto3" json:"send_key,omitempty"`
+	ReceiveKey []byte                   `protobuf:"bytes,3,opt,name=receive_key,json=receiveKey,proto3" json:"receive_key,omitempty"`
+	Endpoints  []*MeshPathProbeEndpoint `protobuf:"bytes,4,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	// Directional authorization ID, stable across credential rotation.
+	GrantId       string `protobuf:"bytes,5,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -25271,6 +25273,13 @@ func (x *MeshPathProbePeer) GetEndpoints() []*MeshPathProbeEndpoint {
 		return x.Endpoints
 	}
 	return nil
+}
+
+func (x *MeshPathProbePeer) GetGrantId() string {
+	if x != nil {
+		return x.GrantId
+	}
+	return ""
 }
 
 // MeshPathProbeEndpoint is one address at which this peer may answer.
@@ -25336,6 +25345,7 @@ type MeshPathProbeResult struct {
 	CheckedUnix int64                  `protobuf:"varint,5,opt,name=checked_unix,json=checkedUnix,proto3" json:"checked_unix,omitempty"`
 	// Source IP as seen by the responder, signed in its reply.
 	ObservedSource string `protobuf:"bytes,6,opt,name=observed_source,json=observedSource,proto3" json:"observed_source,omitempty"`
+	GrantId        string `protobuf:"bytes,7,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -25408,6 +25418,13 @@ func (x *MeshPathProbeResult) GetCheckedUnix() int64 {
 func (x *MeshPathProbeResult) GetObservedSource() string {
 	if x != nil {
 		return x.ObservedSource
+	}
+	return ""
+}
+
+func (x *MeshPathProbeResult) GetGrantId() string {
+	if x != nil {
+		return x.GrantId
 	}
 	return ""
 }
@@ -28402,16 +28419,17 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"dnsProblem\"t\n" +
 	"\x13MeshPathProbeConfig\x12!\n" +
 	"\fexpires_unix\x18\x01 \x01(\x03R\vexpiresUnix\x12:\n" +
-	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xb4\x01\n" +
+	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xcf\x01\n" +
 	"\x11MeshPathProbePeer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x19\n" +
 	"\bsend_key\x18\x02 \x01(\fR\asendKey\x12\x1f\n" +
 	"\vreceive_key\x18\x03 \x01(\fR\n" +
 	"receiveKey\x12F\n" +
-	"\tendpoints\x18\x04 \x03(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\tendpoints\"E\n" +
+	"\tendpoints\x18\x04 \x03(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\tendpoints\x12\x19\n" +
+	"\bgrant_id\x18\x05 \x01(\tR\agrantId\"E\n" +
 	"\x15MeshPathProbeEndpoint\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"\xfd\x01\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"\x98\x02\n" +
 	"\x13MeshPathProbeResult\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12D\n" +
 	"\bendpoint\x18\x02 \x01(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\bendpoint\x12\x18\n" +
@@ -28419,7 +28437,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"rtt_micros\x18\x04 \x01(\rR\trttMicros\x12!\n" +
 	"\fchecked_unix\x18\x05 \x01(\x03R\vcheckedUnix\x12'\n" +
-	"\x0fobserved_source\x18\x06 \x01(\tR\x0eobservedSource\"\xbd\x01\n" +
+	"\x0fobserved_source\x18\x06 \x01(\tR\x0eobservedSource\x12\x19\n" +
+	"\bgrant_id\x18\a \x01(\tR\agrantId\"\xbd\x01\n" +
 	"\x12MeshDNSObservation\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x18\n" +

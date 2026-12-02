@@ -112,7 +112,10 @@ type stream struct {
 	send   chan *agentv1.MeshDesired
 	last   *agentv1.MeshDesired
 	probes *agentv1.MeshPathProbeConfig
-	sent   time.Time
+	grants map[string]probeGrant
+	// Reissued if either reported WireGuard identity changes on this stream.
+	probeIdentity string
+	sent          time.Time
 	// applied is the last policy the agent reported it holds, kept while a newer one
 	// is on its way, and reported is the digest it last said, whichever it was.
 	applied  *agentv1.MeshDesired
@@ -205,19 +208,17 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			return
 		}
 		now := time.Now()
-		if report.GetPathResultsDelta() {
-			var previous []*agentv1.MeshPathProbeResult
-			if s.heardAny {
-				previous = m.reports[server].GetPathResults()
-			}
+		var previous []*agentv1.MeshPathProbeResult
+		last := m.reports[server]
+		if !s.heardAny || !bytes.Equal(last.GetPublicKey(), report.GetPublicKey()) ||
+			!bytes.Equal(last.GetTransitPublicKey(), report.GetTransitPublicKey()) {
+			s.probeIdentity = rand.Text()
+		} else {
+			previous = last.GetPathResults()
+		}
+		if len(previous) > 0 || len(report.GetPathResults()) > 0 {
 			report = proto.CloneOf(report)
 			report.PathResults = mergePathResults(previous, report, s.probes, now)
-		} else if len(report.GetPathResults()) > 0 {
-			results := authorizedPathResults(report, s.probes, now)
-			if len(results) != len(report.GetPathResults()) {
-				report = proto.CloneOf(report)
-				report.PathResults = results
-			}
 		}
 		first := !s.heardAny
 		s.heard(report.GetApplied())
@@ -440,11 +441,18 @@ func (m *Manager) readPathReports(s *snapshot) {
 	m.mu.Lock()
 	s.acked = maps.Clone(m.acked)
 	s.paths.connected = make(map[string]bool, len(m.streams))
+	s.paths.identities = make(map[string]string, len(m.streams))
+	s.paths.grants = make(map[string]map[string]string, len(m.streams))
 	s.reports = make(map[string]*agentv1.MeshReport, len(m.reports))
+	now := time.Now().Unix()
 	for id, report := range m.reports {
 		s.reports[id] = report
 		if stream := m.streams[id]; stream != nil && stream.heardAny {
 			s.paths.connected[id] = true
+			s.paths.identities[id] = stream.probeIdentity
+			if len(report.GetPathResults()) > 0 && stream.probes.GetExpiresUnix() > now {
+				s.paths.grants[id] = m.currentProbeGrants(stream)
+			}
 		}
 	}
 	m.mu.Unlock()
@@ -591,11 +599,19 @@ func (m *Manager) distribute(s snapshot) {
 		}
 	}
 	m.publishedDNS = published
+	relayID := relay.GetServerId()
+	waitForRelayReport := relayID != "" && !s.paths.connected[relayID] && restrictedRelay(s.config, members)
 	for id, stream := range m.streams {
 		if m.removed[id] {
 			continue
 		}
-		probes := m.probeConfig(s, id)
+		if id == relayID && waitForRelayReport {
+			// A relay without a checkpoint needs an inventory request before it
+			// can report. This message leaves any installed forwarding alone.
+			stream.replaceWithProbes(&agentv1.MeshDesired{Probe: true}, nil, false)
+			continue
+		}
+		probes := m.probeConfig(s, id, stream)
 		member := members[id]
 		if member == nil {
 			switch {

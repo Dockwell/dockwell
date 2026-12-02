@@ -4126,6 +4126,8 @@ message MeshPathProbePeer {
   bytes send_key = 2;
   bytes receive_key = 3;
   repeated MeshPathProbeEndpoint endpoints = 4;
+  // Directional authorization ID, stable across credential rotation.
+  string grant_id = 5;
 }
 
 // MeshPathProbeEndpoint is one address at which this peer may answer.
@@ -4143,6 +4145,7 @@ message MeshPathProbeResult {
   int64 checked_unix = 5;
   // Source IP as seen by the responder, signed in its reply.
   string observed_source = 6;
+  string grant_id = 7;
 }
 
 // MeshDNSObservation holds the last eligible workload on a reviewed bridge.

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"net/netip"
@@ -31,9 +32,16 @@ func pairOf(a, b string) pathPair { return pathPair{min(a, b), max(a, b)} }
 
 type pathProbeKey struct{ from, to, kind, endpoint string }
 
+type probeGrant struct {
+	id, from, to string
+	endpoints    []*agentv1.MeshPathProbeEndpoint
+}
+
 type pathInventory struct {
 	now        time.Time
 	connected  map[string]bool
+	identities map[string]string
+	grants     map[string]map[string]string
 	endpoints  map[string][]*agentv1.MeshPathProbeEndpoint
 	discovered map[string][]*agentv1.MeshPathProbeEndpoint
 	offered    map[string][]*agentv1.MeshPathProbeEndpoint
@@ -93,6 +101,12 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 		}
 	}
 	s.paths.results = map[pathProbeKey]*agentv1.MeshPathProbeResult{}
+	members := s.membersInFleet()
+	matches := func(id, kind string) bool {
+		member, report := members[id], s.reports[id]
+		return member == nil || bytes.Equal(member.GetPublicKey(), report.GetPublicKey()) &&
+			(kind != addresses.PathRelay || bytes.Equal(member.GetTransitPublicKey(), report.GetTransitPublicKey()))
+	}
 	for from, report := range s.reports {
 		if !s.paths.connected[from] {
 			continue
@@ -100,7 +114,9 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 		for _, result := range report.GetPathResults() {
 			ep := result.GetEndpoint()
 			to := result.GetServerId()
-			if !s.paths.connected[to] || ep.GetKind() == addresses.PathTailscale && !s.hasTailscale(from) || now.Sub(time.Unix(result.GetCheckedUnix(), 0)) > addresses.ProbeFreshness {
+			if id := s.paths.grants[from][to]; id == "" || id != result.GetGrantId() ||
+				!matches(from, ep.GetKind()) || !matches(to, ep.GetKind()) ||
+				ep.GetKind() == addresses.PathTailscale && !s.hasTailscale(from) || now.Sub(time.Unix(result.GetCheckedUnix(), 0)) > addresses.ProbeFreshness {
 				continue
 			}
 			if slices.ContainsFunc(s.paths.endpoints[to], func(e *agentv1.MeshPathProbeEndpoint) bool {
@@ -165,18 +181,26 @@ func (s snapshot) canProbe(id string) bool {
 		len(report.GetPublicKey()) == 32 && report.GetUnavailable() == ""
 }
 
-func (m *Manager) probeConfig(s snapshot, id string) *agentv1.MeshPathProbeConfig {
-	if !s.canProbe(id) {
+// The caller holds m.mu. A transport credential can renew during a test.
+// Only a change to the authorization or its holders invalidates that test.
+func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.MeshPathProbeConfig {
+	previous := sender.grants
+	sender.grants = nil
+	from := s.paths.identities[id]
+	if !s.canProbe(id) || sender.probeIdentity != from {
 		return nil
 	}
 	interval := addresses.ProbeLifetime / 2
 	start := s.paths.now.Truncate(interval)
 	expires := start.Add(addresses.ProbeLifetime).Unix()
 	config := &agentv1.MeshPathProbeConfig{ExpiresUnix: expires}
+	grants := make(map[string]probeGrant)
 	for _, server := range s.servers {
 		other := server.GetId()
-		if other == id || m.removed[other] || !s.canProbe(other) ||
-			bytes.Equal(s.reports[id].GetPublicKey(), s.reports[other].GetPublicKey()) {
+		receiver := m.streams[other]
+		to := s.paths.identities[other]
+		if other == id || m.removed[other] || receiver == nil || !receiver.heardAny || !s.canProbe(other) ||
+			receiver.probeIdentity != to || bytes.Equal(s.reports[id].GetPublicKey(), s.reports[other].GetPublicKey()) {
 			continue
 		}
 		var endpoints []*agentv1.MeshPathProbeEndpoint
@@ -188,13 +212,20 @@ func (m *Manager) probeConfig(s snapshot, id string) *agentv1.MeshPathProbeConfi
 		if len(endpoints) == 0 && len(s.paths.endpoints[id]) == 0 {
 			continue
 		}
-		key := func(from, to string) []byte {
+		grant := previous[other]
+		sameEndpoints := slices.EqualFunc(grant.endpoints, endpoints, func(a, b *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(a, b) })
+		if grant.id == "" || sender.probes.GetExpiresUnix() <= s.paths.now.Unix() ||
+			grant.from != from || grant.to != to || !sameEndpoints {
+			grant = probeGrant{id: rand.Text(), from: from, to: to, endpoints: endpoints}
+		}
+		grants[other] = grant
+		key := func(source, destination string) []byte {
 			h := hmac.New(sha256.New, m.probeSecret[:])
-			_, _ = fmt.Fprintf(h, "dockwell mesh path v1 %d %q %q", expires, from, to)
+			_, _ = fmt.Fprintf(h, "dockwell mesh path v1 %d %q %q", expires, source, destination)
 			return h.Sum(nil)
 		}
 		config.Peers = append(config.Peers, &agentv1.MeshPathProbePeer{
-			ServerId: other, SendKey: key(id, other), ReceiveKey: key(other, id), Endpoints: endpoints,
+			ServerId: other, SendKey: key(from, to), ReceiveKey: key(to, from), Endpoints: endpoints, GrantId: grant.id,
 		})
 		if len(config.Peers) == addresses.MaxServers-1 {
 			break
@@ -203,7 +234,18 @@ func (m *Manager) probeConfig(s snapshot, id string) *agentv1.MeshPathProbeConfi
 	if len(config.Peers) == 0 {
 		return nil
 	}
+	sender.grants = grants
 	return config
+}
+
+func (m *Manager) currentProbeGrants(sender *stream) map[string]string {
+	current := make(map[string]string, len(sender.grants))
+	for id, grant := range sender.grants {
+		if receiver := m.streams[id]; receiver != nil && !m.removed[id] && grant.from == sender.probeIdentity && grant.to == receiver.probeIdentity {
+			current[id] = grant.id
+		}
+	}
+	return current
 }
 
 func (s snapshot) hasTailscale(id string) bool {
@@ -217,18 +259,19 @@ func authorizedPathResults(report *agentv1.MeshReport, config *agentv1.MeshPathP
 	if config == nil || config.GetExpiresUnix() <= now.Unix() {
 		return nil
 	}
-	grants := make(map[string][]*agentv1.MeshPathProbeEndpoint, len(config.GetPeers()))
+	grants := make(map[string]*agentv1.MeshPathProbePeer, len(config.GetPeers()))
 	for _, peer := range config.GetPeers() {
-		grants[peer.GetServerId()] = peer.GetEndpoints()
+		grants[peer.GetServerId()] = peer
 	}
 	var rows []*agentv1.MeshPathProbeResult
-	seen := map[pathProbeKey]bool{}
+	index := map[pathProbeKey]int{}
 	for _, row := range report.GetPathResults() {
 		ep := row.GetEndpoint()
 		k := pathProbeKey{to: row.GetServerId(), kind: ep.GetKind(), endpoint: ep.GetAddress()}
-		if seen[k] || row.GetCheckedUnix() > now.Add(5*time.Second).Unix() ||
+		grant := grants[k.to]
+		if row.GetGrantId() == "" || row.GetGrantId() != grant.GetGrantId() || row.GetCheckedUnix() > now.Add(5*time.Second).Unix() ||
 			row.GetCheckedUnix() < now.Add(-addresses.ProbeFreshness).Unix() ||
-			!slices.ContainsFunc(grants[k.to], func(candidate *agentv1.MeshPathProbeEndpoint) bool {
+			!slices.ContainsFunc(grant.GetEndpoints(), func(candidate *agentv1.MeshPathProbeEndpoint) bool {
 				return candidate.GetKind() == k.kind && candidate.GetAddress() == k.endpoint
 			}) {
 			continue
@@ -248,14 +291,18 @@ func authorizedPathResults(report *agentv1.MeshReport, config *agentv1.MeshPathP
 		default:
 			continue
 		}
-		seen[k] = true
-		rows = append(rows, row)
+		if i, ok := index[k]; !ok {
+			index[k] = len(rows)
+			rows = append(rows, row)
+		} else if row.GetCheckedUnix() > rows[i].GetCheckedUnix() {
+			rows[i] = row
+		}
 	}
 	return rows
 }
 
 func samePathOutcome(a, b *agentv1.MeshPathProbeResult) bool {
-	return a.GetServerId() == b.GetServerId() && a.GetOutcome() == b.GetOutcome() && a.GetObservedSource() == b.GetObservedSource() && proto.Equal(a.GetEndpoint(), b.GetEndpoint())
+	return a.GetServerId() == b.GetServerId() && a.GetGrantId() == b.GetGrantId() && a.GetOutcome() == b.GetOutcome() && a.GetObservedSource() == b.GetObservedSource() && proto.Equal(a.GetEndpoint(), b.GetEndpoint())
 }
 
 func (s snapshot) testDirection(from, to, kind string) []*v1.ServerMeshPathTest {
@@ -264,16 +311,7 @@ func (s snapshot) testDirection(from, to, kind string) []*v1.ServerMeshPathTest 
 		if ep.GetKind() != kind {
 			continue
 		}
-		test := &v1.ServerMeshPathTest{FromServer: s.server(from).GetName(), ToServer: s.server(to).GetName(), Kind: kind, Endpoint: ep.GetAddress(), Outcome: addresses.ProbeNotChecked}
-		if r := s.paths.results[pathProbeKey{from, to, kind, ep.GetAddress()}]; r != nil {
-			test.Outcome, test.RttMicros, test.ObservedSource = r.GetOutcome(), r.GetRttMicros(), r.GetObservedSource()
-			test.CheckedAt = timestamppb.New(time.Unix(r.GetCheckedUnix(), 0))
-		} else if kind == addresses.PathTailscale && !s.hasTailscale(from) {
-			test.Outcome = addresses.ProbeNoAddress
-		} else if !slices.ContainsFunc(s.paths.endpoints[to], func(active *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(active, ep) }) {
-			test.Outcome = "review_required"
-		}
-		tests = append(tests, test)
+		tests = append(tests, s.pathTest(pathProbeKey{from, to, kind, ep.GetAddress()}))
 	}
 	if len(tests) == 0 {
 		tests = append(tests, &v1.ServerMeshPathTest{
@@ -281,6 +319,24 @@ func (s snapshot) testDirection(from, to, kind string) []*v1.ServerMeshPathTest 
 		})
 	}
 	return tests
+}
+
+func (s snapshot) pathTest(k pathProbeKey) *v1.ServerMeshPathTest {
+	test := &v1.ServerMeshPathTest{
+		FromServer: s.server(k.from).GetName(), ToServer: s.server(k.to).GetName(),
+		Kind: k.kind, Endpoint: k.endpoint, Outcome: addresses.ProbeNotChecked,
+	}
+	if r := s.paths.results[k]; r != nil {
+		test.Outcome, test.RttMicros, test.ObservedSource = r.GetOutcome(), r.GetRttMicros(), r.GetObservedSource()
+		test.CheckedAt = timestamppb.New(time.Unix(r.GetCheckedUnix(), 0))
+	} else if k.kind == addresses.PathTailscale && !s.hasTailscale(k.from) {
+		test.Outcome = addresses.ProbeNoAddress
+	} else if !slices.ContainsFunc(s.paths.endpoints[k.to], func(ep *agentv1.MeshPathProbeEndpoint) bool {
+		return ep.GetKind() == k.kind && ep.GetAddress() == k.endpoint
+	}) {
+		test.Outcome = "review_required"
+	}
+	return test
 }
 
 func (s snapshot) pairTests(a, b, relay string) []*v1.ServerMeshPathTest {
@@ -657,7 +713,7 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh) error {
 		ok := false
 		switch p.GetKind() {
 		case addresses.PathRelay:
-			if !s.relayNeedsUpdate(after, next) {
+			if !s.restrictedRelayUnavailable(after, next) {
 				if previous.GetKind() == addresses.PathRelay && before.GetRelayServer() == after.GetRelayServer() {
 					ok = s.relayLegsTested(next[a], next[b], selectedRelay, selectedRelayEndpoint)
 				} else {
@@ -693,10 +749,11 @@ func mergePathResults(previous []*agentv1.MeshPathProbeResult, report *agentv1.M
 	for _, r := range authorizedPathResults(report, config, now) {
 		k := key(r)
 		if i, ok := index[k]; ok {
-			if r.GetCheckedUnix() >= rows[i].GetCheckedUnix() {
+			if r.GetCheckedUnix() > rows[i].GetCheckedUnix() {
 				rows[i] = r
 			}
 		} else {
+			index[k] = len(rows)
 			rows = append(rows, r)
 		}
 	}

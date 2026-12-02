@@ -36,6 +36,10 @@ func reportPathTests(t *testing.T, m *Manager, reporters map[string]func(*agentv
 	}
 	for id, report := range reporters {
 		r := proto.CloneOf(m.reports[id])
+		checked := time.Now().Unix()
+		for _, old := range r.GetPathResults() {
+			checked = max(checked, old.GetCheckedUnix()+1)
+		}
 		r.PathResults = nil
 		for _, probe := range m.streams[id].probes.GetPeers() {
 			for _, ep := range probe.GetEndpoints() {
@@ -44,7 +48,7 @@ func reportPathTests(t *testing.T, m *Manager, reporters map[string]func(*agentv
 					continue
 				}
 				result := &agentv1.MeshPathProbeResult{
-					ServerId: probe.GetServerId(), Endpoint: ep, Outcome: state, CheckedUnix: time.Now().Unix(),
+					ServerId: probe.GetServerId(), Endpoint: ep, Outcome: state, CheckedUnix: checked, GrantId: probe.GetGrantId(),
 				}
 				if state == path.ProbePassed {
 					result.RttMicros = 2500
@@ -301,9 +305,9 @@ func TestPathReportRequiresExactFleetGrant(t *testing.T) {
 	now := time.Now()
 	approved := &agentv1.MeshPathProbeEndpoint{Kind: path.PathIPv4, Address: "198.51.100.2:51820"}
 	cfg := &agentv1.MeshPathProbeConfig{ExpiresUnix: now.Add(time.Minute).Unix(), Peers: []*agentv1.MeshPathProbePeer{
-		{ServerId: "b", Endpoints: []*agentv1.MeshPathProbeEndpoint{approved}},
+		{ServerId: "b", Endpoints: []*agentv1.MeshPathProbeEndpoint{approved}, GrantId: "reviewed"},
 	}}
-	result := &agentv1.MeshPathProbeResult{ServerId: "b", Endpoint: approved, Outcome: path.ProbePassed, RttMicros: 1, CheckedUnix: now.Unix()}
+	result := &agentv1.MeshPathProbeResult{ServerId: "b", Endpoint: approved, Outcome: path.ProbePassed, RttMicros: 1, CheckedUnix: now.Unix(), GrantId: "reviewed"}
 	fake := proto.CloneOf(result)
 	fake.Endpoint.Address = "198.51.100.3:51820"
 	outside := proto.CloneOf(result)
@@ -315,6 +319,98 @@ func TestPathReportRequiresExactFleetGrant(t *testing.T) {
 	if len(got) != 1 || got[0] != result {
 		t.Fatalf("accepted an invented, stale or repeated result: %v", got)
 	}
+}
+
+func TestPathResultsStayMonotonicAcrossReportFormatsAndGrants(t *testing.T) {
+	m := New(nil, nil, nil, slog.New(slog.DiscardHandler))
+	send := func(*agentv1.MeshDesired) error { return nil }
+	a := &agentv1.MeshReport{SupportsPathProbes: true, PublicKey: bytes.Repeat([]byte{1}, 32)}
+	b := &agentv1.MeshReport{SupportsPathProbes: true, PublicKey: bytes.Repeat([]byte{2}, 32)}
+	reportA := m.Connect(t.Context(), "a", send)
+	reportA(a)
+	m.Connect(t.Context(), "b", send)(b)
+	const endpoint = "198.51.100.2:51820"
+	s := snapshot{
+		config:  &spec.FleetMesh{EndpointOverrides: map[string]string{"b": endpoint}},
+		servers: []*v1.Server{{Id: "a"}, {Id: "b"}},
+	}
+	now := time.Now()
+	configure := func(at time.Time) *agentv1.MeshPathProbePeer {
+		t.Helper()
+		m.readPathReports(&s)
+		s.inventoryPaths(at)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		stream := m.streams["a"]
+		cfg := m.probeConfig(s, "a", stream)
+		stream.replaceWithProbes(&agentv1.MeshDesired{}, cfg, false)
+		if len(cfg.GetPeers()) != 1 {
+			t.Fatalf("expected a grant for b: %v", cfg)
+		}
+		return cfg.GetPeers()[0]
+	}
+	grant := configure(now)
+	key := pathProbeKey{"a", "b", path.PathIPv4, endpoint}
+	check := func(want *agentv1.MeshPathProbeResult) {
+		t.Helper()
+		m.readPathReports(&s)
+		s.inventoryPaths(now)
+		if got := s.paths.results[key]; !proto.Equal(want, got) {
+			t.Fatalf("got path outcome %v, want %v", got, want)
+		}
+	}
+	report := func(delta bool, rows ...*agentv1.MeshPathProbeResult) {
+		r := proto.CloneOf(a)
+		r.PathResultsDelta, r.PathResults = delta, rows
+		reportA(r)
+	}
+	failed := &agentv1.MeshPathProbeResult{
+		ServerId: "b", Endpoint: grant.GetEndpoints()[0], GrantId: grant.GetGrantId(),
+		Outcome: path.ProbeNoAnswer, CheckedUnix: now.Unix(),
+	}
+	report(false, failed)
+	for _, delta := range []bool{true, false} {
+		for _, checked := range []int64{failed.GetCheckedUnix() - 1, failed.GetCheckedUnix()} {
+			delayed := proto.CloneOf(failed)
+			delayed.Outcome, delayed.RttMicros, delayed.CheckedUnix = path.ProbePassed, 1000, checked
+			report(delta, delayed)
+			check(failed)
+		}
+	}
+	renewed := configure(now.Add(path.ProbeLifetime / 2))
+	if renewed.GetGrantId() != grant.GetGrantId() || bytes.Equal(renewed.GetSendKey(), grant.GetSendKey()) {
+		t.Fatal("credential renewal replaced the authorization or reused the same key")
+	}
+	check(failed)
+
+	// The same endpoint on a replacement stream needs new evidence, even
+	// before the next distribution has sent its new grant.
+	m.Connect(t.Context(), "b", send)(b)
+	check(nil)
+	replaced := configure(now.Add(path.ProbeLifetime / 2))
+	if replaced.GetGrantId() == grant.GetGrantId() {
+		t.Fatal("a replacement stream inherited the previous grant")
+	}
+	passed := proto.CloneOf(failed)
+	passed.Outcome, passed.RttMicros, passed.CheckedUnix = path.ProbePassed, 1000, failed.GetCheckedUnix()+1
+	report(false, passed)
+	check(nil)
+	fresh := proto.CloneOf(passed)
+	fresh.GrantId = replaced.GetGrantId()
+	report(true, fresh)
+	check(fresh)
+
+	// Reapproving an endpoint after a different grant was issued cannot
+	// resurrect the previous evidence for it.
+	s.config.EndpointOverrides["b"] = "198.51.100.3:51820"
+	configure(now.Add(path.ProbeLifetime / 2))
+	s.config.EndpointOverrides["b"] = endpoint
+	restored := configure(now.Add(path.ProbeLifetime / 2))
+	if restored.GetGrantId() == replaced.GetGrantId() {
+		t.Fatal("a withdrawn destination inherited its retired grant")
+	}
+	report(true, fresh)
+	check(nil)
 }
 
 func reviewCandidates(t *testing.T, m *Manager) {

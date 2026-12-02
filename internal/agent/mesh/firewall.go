@@ -114,7 +114,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
 	writeTransitRules(&b, transit, "forward")
 	mtu := desired.GetPathMtu()
-	if mtu == 0 && transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
+	if mtu == 0 && transit != nil && !slices.ContainsFunc(transitPeers(transit), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
 		mtu = fleet.RelayedMTU
 	}
 	if mtu == fleet.RelayedMTU || mtu == fleet.TailscaleMTU {

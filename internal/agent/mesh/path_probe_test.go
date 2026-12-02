@@ -163,6 +163,21 @@ func TestRestrictedRelayCheckpointFailsClosedOnLegacyRestore(t *testing.T) {
 	}
 }
 
+func TestRestrictedRelayDoesNotClampItsDirectRoutes(t *testing.T) {
+	relay := &agentv1.MeshDesired{Transit: &agentv1.MeshTransit{
+		RestrictedPeers: []*agentv1.MeshPeer{{Address: "10.111.1.2/32", Roaming: true}},
+	}}
+	if got := firewall(relay, nil, false, ingressSockets{}, nil); strings.Contains(got, "maxseg size set 1296") {
+		t.Fatal("a restricted relay clamped its own forwarded TCP traffic to the relayed client's MSS")
+	}
+	client := &agentv1.MeshDesired{Transit: &agentv1.MeshTransit{
+		Peers: []*agentv1.MeshPeer{{Address: "10.111.1.1/32"}},
+	}}
+	if got := firewall(client, nil, false, ingressSockets{}, nil); strings.Count(got, "maxseg size set 1296") != 2 {
+		t.Fatal("the relayed client needs an MSS clamp in both directions")
+	}
+}
+
 // Dispatch advances on a fake clock. It includes renewals while work is in
 // flight, a full one-second timeout for every candidate, and the batch delay.
 func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {

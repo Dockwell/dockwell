@@ -23,6 +23,7 @@ it("renders the reported failure and directional plan evidence in Chinese", asyn
   await activateLocale("zh-CN");
   const problem = "The reviewed path is unavailable. Check the upstream UDP firewall or review an endpoint override";
   const evidence = "North to South over Public IPv4 (no answer)";
+  const transition = "North and South changed from no path to Tailscale (100.64.0.2:51820)";
   const change = create(ChangeSchema, {
     id: "chg_mesh",
     state: ChangeState.PLANNED,
@@ -36,6 +37,16 @@ it("renders the reported failure and directional plan evidence in Chinese", asyn
             firstServer: "North",
             secondServer: "South",
             tests: [{ fromServer: "North", toServer: "South", kind: "public_ipv4", outcome: "no_answer" }],
+          },
+        },
+        {
+          reason: "mesh_path_changed",
+          message: transition,
+          meshPath: {
+            firstServer: "North",
+            secondServer: "South",
+            kind: "tailscale",
+            endpoints: ["100.64.0.2:51820"],
           },
         },
       ],
@@ -72,7 +83,13 @@ it("renders the reported failure and directional plan evidence in Chinese", asyn
   const sheet = await screen.findByRole("dialog", { name: "审查计划" });
   openHowItWorks(sheet);
   expect(await within(sheet).findByText("从 North 经公网 IPv4到 South（无应答）")).toBeVisible();
+  expect(
+    await within(sheet).findByText(
+      "North 与 South 之间的路径已从「无可用路径」切换到「Tailscale · 100.64.0.2:51820」.",
+    ),
+  ).toBeVisible();
   expect(sheet).not.toHaveTextContent(evidence);
+  expect(sheet).not.toHaveTextContent(transition);
 });
 
 it("replaces an out-of-date public draft with the new private network review", async () => {

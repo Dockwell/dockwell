@@ -1162,6 +1162,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       }
       case "mesh_pair_duplicate_key":
       case "mesh_pair_unreachable":
+      case "mesh_path_changed":
       case "mesh_pair_path": {
         const path = note.meshPath;
         if (!path) break;
@@ -1183,6 +1184,17 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           };
         }
         const kind = mesh.path(path.kind);
+        if (note.reason === "mesh_path_changed") {
+          const describe = (kind: string, endpoints: string[]) =>
+            [mesh.path(kind), endpoints.join(" · ")].filter(Boolean).join(" · ");
+          const before = path.previousKind ? describe(path.previousKind, path.previousEndpoints) : t`no path`;
+          const after = describe(path.kind, path.endpoints);
+          return {
+            key,
+            title: t`${firstServer} and ${secondServer} changed from ${before} to ${after}`,
+            detail: tests,
+          };
+        }
         const title = relayServer
           ? t`${firstServer} and ${secondServer} will relay through ${relayServer}`
           : t`${firstServer} and ${secondServer} will use ${kind}`;

@@ -37,7 +37,7 @@ func (s *probeSchedule) update(config *agentv1.MeshPathProbeConfig, now time.Tim
 				continue
 			}
 			job := s.jobs[key]
-			if job == nil {
+			if job == nil || job.peer.GetGrantId() != peer.GetGrantId() {
 				job = &probeJob{key: key, due: now.Add(time.Second)}
 			}
 			job.peer, job.target = peer, target
@@ -46,7 +46,7 @@ func (s *probeSchedule) update(config *agentv1.MeshPathProbeConfig, now time.Tim
 		}
 	}
 	for key, job := range s.jobs {
-		if jobs[key] == nil && job.cancel != nil {
+		if jobs[key] != job && job.cancel != nil {
 			job.cancel()
 		}
 	}

@@ -4,10 +4,12 @@ package mesh
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -217,7 +219,7 @@ func TestLegacyRelayReceivesOnlyAnEquivalentTopology(t *testing.T) {
 	m.reports = reports
 	report := m.Connect(t.Context(), "relay", func(*agentv1.MeshDesired) error { return nil })
 	m.readPathReports(&s)
-	if !s.relayNeedsUpdate(config, members) || s.transit(relay, relay, members, pool) != nil {
+	if s.relayNeedsUpdate(config, members) || !s.restrictedRelayUnavailable(config, members) || s.transit(relay, relay, members, pool) != nil {
 		t.Fatal("a replacement stream inherited permission to receive restricted transit")
 	}
 	report(&agentv1.MeshReport{SupportsMeshTransit: true, SupportsMeshTransitPairs: true})
@@ -231,6 +233,159 @@ func TestLegacyRelayReceivesOnlyAnEquivalentTopology(t *testing.T) {
 	}
 }
 
+func TestAppliedPathsSurviveControlDisconnects(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		log := slog.New(slog.DiscardHandler)
+		if _, err := revision.Setup(ctx, db, log); err != nil {
+			t.Fatal(err)
+		}
+		var org store.Organization
+		if err := db.View(ctx, func(tx *store.Tx) (err error) {
+			org, err = tx.Organization(ctx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hub, err := fleet.New(ctx, db, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine := revision.New(db, resource.NewRegistry(fleetmesh.Type{}), nil, nil, log)
+		config := &spec.FleetMesh{
+			Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool, RelayServer: "relay", ReviewedPaths: true,
+			Paths: []*spec.FleetMeshPath{
+				{FirstServer: "a", SecondServer: "b", Kind: addresses.PathRelay, RelayEndpoint: "192.0.2.1:51821"},
+				{FirstServer: "a", SecondServer: "c", Kind: addresses.PathIPv4, SecondEndpoint: "192.0.2.2:51820"},
+				{FirstServer: "b", SecondServer: "c", Kind: addresses.PathRelay, RelayEndpoint: "192.0.2.1:51821"},
+			},
+		}
+		ids := []string{"a", "b", "c", "relay"}
+		for i, id := range ids {
+			server := store.Server{ID: id, Name: id, CertSerial: id}
+			if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
+				t.Fatal(err)
+			}
+			hub.Joined(server)
+			member := &spec.FleetMeshMember{
+				ServerId: id, Slot: uint32(i + 1),
+				PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), TransitPublicKey: bytes.Repeat([]byte{byte(i + 5)}, 32),
+			}
+			if id == "relay" {
+				member.Endpoint, member.OuterAddress = "192.0.2.1:51820", "192.0.2.1"
+			}
+			config.Members = append(config.Members, member)
+		}
+		p, err := engine.Propose(ctx, revision.Proposal{Actor: revision.SystemActor, Summary: "Reviewed mesh", Edits: []revision.Edit{{
+			Ref: resource.Ref{Kind: fleetmesh.Kind, Scope: org.ID, Name: fleetmesh.Name}, Spec: config,
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Apply(ctx, p.Change); err != nil {
+			t.Fatal(err)
+		}
+		m := New(db, engine, hub, log)
+		reports := map[string]*agentv1.MeshReport{}
+		for _, member := range config.GetMembers() {
+			reports[member.GetServerId()] = &agentv1.MeshReport{
+				PublicKey: member.GetPublicKey(), TransitPublicKey: member.GetTransitPublicKey(),
+				SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true,
+			}
+		}
+		send := func(*agentv1.MeshDesired) error { return nil }
+		run := func() {
+			t.Helper()
+			if err := m.reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		connect := func(streamCtx context.Context, id string) {
+			m.Connect(streamCtx, id, send)(reports[id])
+		}
+		disconnect := func(cancel context.CancelFunc, id string) {
+			t.Helper()
+			cancel()
+			timeout := time.NewTimer(5 * time.Second)
+			defer timeout.Stop()
+			for {
+				m.mu.Lock()
+				closed := m.streams[id] == nil
+				m.mu.Unlock()
+				if closed {
+					return
+				}
+				select {
+				case <-m.wake:
+				case <-timeout.C:
+					t.Fatalf("%s still had a control stream", id)
+				}
+			}
+		}
+		relayCtx, stopRelay := context.WithCancel(ctx)
+		defer stopRelay()
+		directCtx, stopDirect := context.WithCancel(ctx)
+		defer stopDirect()
+		connect(ctx, "a")
+		connect(ctx, "b")
+		connect(directCtx, "c")
+		connect(relayCtx, "relay")
+		run()
+		installed := map[string]*agentv1.MeshDesired{}
+		for _, id := range ids {
+			installed[id] = m.streams[id].last
+			if installed[id].GetListenPort() == 0 {
+				t.Fatalf("%s had no installed policy", id)
+			}
+		}
+		if len(installed["relay"].GetTransit().GetPairs()) != 2 || len(installed["a"].GetPeers()) != 2 {
+			t.Fatalf("the fixture needs restricted transit and a direct peer: %v", installed)
+		}
+		unchanged := func(ids ...string) {
+			t.Helper()
+			for _, id := range ids {
+				if got := m.streams[id].last; !proto.Equal(installed[id], got) {
+					t.Fatalf("%s's policy changed when a control stream dropped: got %v, want %v", id, got, installed[id])
+				}
+			}
+		}
+		disconnect(stopRelay, "relay")
+		run()
+		unchanged("a", "b", "c")
+		disconnect(stopDirect, "c")
+		run()
+		unchanged("a", "b")
+
+		m = New(db, engine, hub, log)
+		connect(ctx, "a")
+		run()
+		unchanged("a")
+		for _, id := range ids[1:3] {
+			connect(ctx, id)
+		}
+		run()
+		unchanged("a", "b", "c")
+		olderRelay := m.Connect(ctx, "relay", send)
+		run()
+		unchanged("a", "b", "c")
+		if got := m.streams["relay"].last; !proto.Equal(got, &agentv1.MeshDesired{Probe: true}) {
+			t.Fatalf("a relay without a current capability report must receive only an inventory request: %v", got)
+		}
+		old := proto.CloneOf(reports["relay"])
+		old.SupportsMeshRestrictedPeers = false
+		olderRelay(old)
+		run()
+		if got := m.streams["relay"].last.GetTransit(); got != nil {
+			t.Fatalf("the older relay received incompatible forwarding: %v", got)
+		}
+		client := m.streams["a"].last
+		if client.GetTransit() != nil || len(client.GetPeers()) != 1 || client.GetPeers()[0].GetServerId() != "c" {
+			t.Fatalf("the downgrade failed to withhold restricted transit and keep the direct peer: %v", client)
+		}
+	})
+}
+
 func TestAutomaticRelayMoveRequiresEveryAffectedPairAndReviewedDestination(t *testing.T) {
 	config := &spec.FleetMesh{ReviewedPaths: true, RelayServer: "relay"}
 	s := snapshot{config: config, reports: map[string]*agentv1.MeshReport{}, paths: pathInventory{
@@ -239,7 +394,7 @@ func TestAutomaticRelayMoveRequiresEveryAffectedPairAndReviewedDestination(t *te
 	for i, id := range []string{"a", "b", "c", "relay"} {
 		member := &spec.FleetMeshMember{ServerId: id, PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), TransitPublicKey: bytes.Repeat([]byte{byte(i + 10)}, 32)}
 		config.Members = append(config.Members, member)
-		s.servers = append(s.servers, &v1.Server{Id: id})
+		s.servers = append(s.servers, &v1.Server{Id: id, Name: id})
 		s.paths.connected[id] = true
 		s.reports[id] = &agentv1.MeshReport{PublicKey: member.GetPublicKey(), SupportsPathProbes: true, SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true}
 	}
@@ -263,9 +418,32 @@ func TestAutomaticRelayMoveRequiresEveryAffectedPairAndReviewedDestination(t *te
 		t.Fatalf("moved the relay before its last affected pair passed: %v", got)
 	}
 	s.paths.results[pathProbeKey{"c", "relay", addresses.PathRelay, replacement}] = &agentv1.MeshPathProbeResult{Outcome: addresses.ProbePassed}
-	if got := s.automaticPaths(); len(got.GetPaths()) != 3 || got.GetPaths()[0].GetRelayEndpoint() != replacement || got.GetPaths()[2].GetRelayEndpoint() != replacement {
+	got := s.automaticPaths()
+	if len(got.GetPaths()) != 3 || got.GetPaths()[0].GetRelayEndpoint() != replacement || got.GetPaths()[2].GetRelayEndpoint() != replacement {
 		t.Fatalf("the replacement was not installed for both pairs: %v", got)
 	}
+	notes := s.describePathChanges(got)
+	if len(notes) != 2 {
+		t.Fatalf("wanted only the two changed pairs in Activity: %v", notes)
+	}
+	for i, pair := range []pathPair{{"a", "b"}, {"b", "c"}} {
+		p := notes[i].MeshPath
+		if p.GetFirstServer() != pair.first || p.GetSecondServer() != pair.second || p.GetPreviousKind() != addresses.PathRelay ||
+			len(p.GetPreviousEndpoints()) != 1 || p.GetPreviousEndpoints()[0] != "192.0.2.1:51821" ||
+			len(p.GetEndpoints()) != 1 || p.GetEndpoints()[0] != replacement || len(p.GetTests()) != 2 {
+			t.Fatalf("missing old and new endpoints or evidence for %v: %v", pair, p)
+		}
+		for _, test := range p.GetTests() {
+			if test.GetEndpoint() != replacement || test.GetOutcome() != addresses.ProbePassed {
+				t.Fatalf("Activity evidence did not match the selected endpoint: %v", test)
+			}
+		}
+	}
+	s.paths.connected["relay"] = false
+	if got := s.automaticPaths(); got != nil {
+		t.Fatalf("a changed restricted path was selected without a current relay report: %v", got)
+	}
+	s.paths.connected["relay"] = true
 	config.Candidates = nil
 	if got := s.automaticPaths(); got != nil {
 		t.Fatalf("an unreviewed address reached automatic selection: %v", got)

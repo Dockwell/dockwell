@@ -186,6 +186,41 @@ func (e *Engine) SetMeshPathCheck(check func(*spec.FleetMesh, *spec.FleetMesh) e
 	e.meshPathCheck = check
 }
 
+// ApplyMeasuredMeshPaths records and commits an automatic path-only change
+// together, so a restart cannot leave a draft behind.
+func (e *Engine) ApplyMeasuredMeshPaths(ctx context.Context, ref resource.Ref, base int, next *spec.FleetMesh, notes []Note) error {
+	if ref.Kind != fleetmesh.Kind || base <= 0 || !next.GetReviewedPaths() {
+		return fault.New(ErrInvalid, "automatic private network changes require an applied mesh and reviewed destinations")
+	}
+	c := store.Change{
+		ID: id.New(id.Change), Summary: "Select measured private network paths", Actor: SystemActor,
+		State: store.ChangePlanned, CreatedAt: e.now(), ProposedVia: ViaAutomatic,
+	}
+	if !e.enter() {
+		return stopping(c.ID)
+	}
+	defer e.exit()
+	items, err := e.items(ctx, []Edit{{Ref: ref, Base: base, Spec: next}}, false)
+	if err != nil {
+		return err
+	}
+	before, _ := items[0].current.(*spec.FleetMesh)
+	if !before.GetReviewedPaths() || !items[0].changes() || !meshPathsOnly(before, items[0].spec) {
+		return fault.New(ErrInvalid, "automatic private network changes may only select paths within the applied mesh")
+	}
+	e.own(c.ID)
+	if err := e.claim(c.ID, "", items, false); err != nil {
+		e.letGo(ctx, c.ID)
+		return err
+	}
+	r, err := e.commitOwned(ctx, c, nil, items, By{Actor: SystemActor, Via: ViaAutomatic}, &newChangePlan{notes: notes})
+	if err != nil {
+		e.letGo(ctx, c.ID)
+		return err
+	}
+	return e.run(context.WithoutCancel(ctx), r)
+}
+
 func (e *Engine) checkMeshPaths(items []item) error {
 	if e.meshPathCheck == nil {
 		return nil

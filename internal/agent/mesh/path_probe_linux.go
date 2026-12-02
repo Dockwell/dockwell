@@ -332,7 +332,7 @@ func testPath(ctx context.Context, grant *agentv1.MeshPathProbePeer, candidate *
 		}) {
 		return nil
 	}
-	out := &agentv1.MeshPathProbeResult{ServerId: grant.GetServerId(), Endpoint: candidate, CheckedUnix: time.Now().Unix()}
+	out := &agentv1.MeshPathProbeResult{ServerId: grant.GetServerId(), Endpoint: candidate, CheckedUnix: time.Now().Unix(), GrantId: grant.GetGrantId()}
 	if fake {
 		out.Outcome, out.RttMicros = fleet.ProbePassed, 1000
 		return out

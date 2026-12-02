@@ -178,14 +178,7 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 				continue
 			}
 			tests := s.pairTests(aID, bID, out.GetRelayServer())
-			details := &v1.MeshPathEvidence{FirstServer: s.server(aID).GetName(), SecondServer: s.server(bID).GetName()}
-			for _, test := range tests {
-				details.Tests = append(details.Tests, &v1.MeshPathEvidenceTest{
-					FromServer: test.GetFromServer(), ToServer: test.GetToServer(), Kind: test.GetKind(),
-					Endpoint: test.GetEndpoint(), Outcome: test.GetOutcome(), RttMicros: test.GetRttMicros(),
-					CheckedAt: test.GetCheckedAt(), ObservedSource: test.GetObservedSource(),
-				})
-			}
+			details := s.pathEvidence(aID, bID, tests)
 			if path == nil {
 				if bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) {
 					notes = append(notes, revision.Note{
@@ -220,6 +213,18 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 		}
 	}
 	return notes
+}
+
+func (s snapshot) pathEvidence(a, b string, tests []*v1.ServerMeshPathTest) *v1.MeshPathEvidence {
+	details := &v1.MeshPathEvidence{FirstServer: s.server(a).GetName(), SecondServer: s.server(b).GetName()}
+	for _, test := range tests {
+		details.Tests = append(details.Tests, &v1.MeshPathEvidenceTest{
+			FromServer: test.GetFromServer(), ToServer: test.GetToServer(), Kind: test.GetKind(),
+			Endpoint: test.GetEndpoint(), Outcome: test.GetOutcome(), RttMicros: test.GetRttMicros(),
+			CheckedAt: test.GetCheckedAt(), ObservedSource: test.GetObservedSource(),
+		})
+	}
+	return details
 }
 
 func (m *Manager) previouslyProposed(ctx context.Context, s snapshot, config *spec.FleetMesh) (string, bool, error) {

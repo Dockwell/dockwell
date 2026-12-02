@@ -67,7 +67,13 @@ func relayEndpoint(config *spec.FleetMesh, relay *spec.FleetMeshMember) string {
 }
 
 func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember, pool netip.Prefix) *agentv1.MeshTransit {
-	if relay.GetEndpoint() == "" || !s.transitSupported(member.GetServerId()) || !s.transitSupported(relay.GetServerId()) {
+	supported := s.transitSupported
+	if s.config.GetReviewedPaths() {
+		// The applied graph already records these transport identities. Await
+		// new capability reports without withdrawing the installed client policy.
+		supported = func(id string) bool { return !s.paths.connected[id] || s.reports[id].GetSupportsMeshTransit() }
+	}
+	if relay.GetEndpoint() == "" || !supported(member.GetServerId()) || !supported(relay.GetServerId()) {
 		return nil
 	}
 	var clients []*spec.FleetMeshMember
@@ -82,7 +88,7 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 	for _, approved := range s.config.GetMembers() {
 		p := members[approved.GetServerId()]
 		if p != nil && (clientsByID[p.GetServerId()] || !s.config.GetReviewedPaths() && p.GetEndpoint() == "") &&
-			len(p.GetTransitPublicKey()) == 32 && s.transitSupported(p.GetServerId()) {
+			len(p.GetTransitPublicKey()) == 32 && supported(p.GetServerId()) {
 			clients = append(clients, p)
 		}
 	}
@@ -92,6 +98,9 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 	out := &agentv1.MeshTransit{Address: addresses.TransitAddress(pool, member.GetSlot()).String()}
 	switch {
 	case member.GetServerId() == relay.GetServerId():
+		if s.restrictedRelayUnavailable(s.config, members) {
+			return nil
+		}
 		restricted := restrictedRelay(s.config, members)
 		for _, client := range clients {
 			peer := transitPeer(client, pool)
@@ -139,6 +148,11 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 }
 
 func (s snapshot) relayNeedsUpdate(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember) bool {
+	id := config.GetRelayServer()
+	return s.paths.connected[id] && !s.reports[id].GetSupportsMeshRestrictedPeers() && restrictedRelay(config, members)
+}
+
+func (s snapshot) restrictedRelayUnavailable(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember) bool {
 	id := config.GetRelayServer()
 	return restrictedRelay(config, members) && (!s.paths.connected[id] || !s.reports[id].GetSupportsMeshRestrictedPeers())
 }

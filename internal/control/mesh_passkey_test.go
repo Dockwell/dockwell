@@ -69,14 +69,18 @@ func TestMeshPasskeyAtPublicApply(t *testing.T) {
 			t.Fatal(err)
 		}
 		reportA := f.server.mesh.Connect(ctx, a, func(*agentv1.MeshDesired) error { return nil })
-		grant := make(chan *agentv1.MeshPathProbeEndpoint, 1)
+		type probe struct {
+			endpoint *agentv1.MeshPathProbeEndpoint
+			grantID  string
+		}
+		grant := make(chan probe, 1)
 		reportB := f.server.mesh.Connect(ctx, b, func(d *agentv1.MeshDesired) error {
 			for _, peer := range d.GetPathProbes().GetPeers() {
 				if i := slices.IndexFunc(peer.GetEndpoints(), func(ep *agentv1.MeshPathProbeEndpoint) bool {
 					return peer.GetServerId() == a && ep.GetKind() == mesh.PathTailscale
 				}); i >= 0 {
 					select {
-					case grant <- peer.GetEndpoints()[i]:
+					case grant <- probe{peer.GetEndpoints()[i], peer.GetGrantId()}:
 					default:
 					}
 				}
@@ -87,10 +91,10 @@ func TestMeshPasskeyAtPublicApply(t *testing.T) {
 		bReport := &agentv1.MeshReport{PublicKey: start.Members[1].GetPublicKey(), SupportsPathProbes: true, TailscaleAddresses: []string{"100.64.0.2"}}
 		reportB(bReport)
 		select {
-		case ep := <-grant:
+		case chosen := <-grant:
 			bReport = proto.CloneOf(bReport)
 			bReport.PathResults = []*agentv1.MeshPathProbeResult{{
-				ServerId: a, Endpoint: ep, Outcome: mesh.ProbePassed,
+				ServerId: a, Endpoint: chosen.endpoint, Outcome: mesh.ProbePassed, GrantId: chosen.grantID,
 				CheckedUnix: time.Now().Unix(), RttMicros: 1000, ObservedSource: "100.64.0.2",
 			}}
 			reportB(bReport)

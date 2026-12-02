@@ -4898,7 +4898,7 @@ func (e *Engine) commit(ctx context.Context, changeID string, by By) (*committed
 		e.letGo(ctx, changeID)
 		return nil, err
 	}
-	r, err := e.commitOwned(ctx, c, asked, items, by, false, "")
+	r, err := e.commitOwned(ctx, c, asked, items, by, nil)
 	if err != nil {
 		e.letGo(ctx, changeID)
 	}
@@ -4963,7 +4963,7 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 		return nil, err
 	}
 	// A rollback has no plan until commitOwned makes it, and then reads that one.
-	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, true, because)
+	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, &newChangePlan{because: because})
 	if err != nil {
 		e.letGo(ctx, c.ID)
 	}
@@ -5018,12 +5018,15 @@ func (p *Plan) step(server string, ref resource.Ref) *resource.Step {
 	return nil
 }
 
-// commitOwned plans a change this process owns, with its resources
-// claimed, and commits it. A person's change must plan as it did when it
-// was reviewed; a rollback isn't, and with create it is put on record here
-// too, with the plan that runs. asked is c's stored plan as read, nil for a
-// change it creates.
-func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRead, items []item, by By, create bool, because string) (*committed, error) {
+type newChangePlan struct {
+	because string
+	notes   []Note
+}
+
+// commitOwned plans a change this process owns, with its resources claimed,
+// and commits it. With create, the plan that runs is first recorded in the
+// same transaction. asked carries any details from a previously stored plan.
+func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRead, items []item, by By, create *newChangePlan) (*committed, error) {
 	rollback := IsRollback(c)
 	for i := range items {
 		items[i].rollback = rollback
@@ -5060,12 +5063,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 		plan.Notes = e.dataNotes(plan, items, plan.Notes)
 	}
-	if create {
-		plan.Change, plan.Summary, plan.Reverts, plan.Because = c.ID, c.Summary, c.Reverts, because
+	if create != nil {
+		plan.Change, plan.Summary, plan.Reverts, plan.Because = c.ID, c.Summary, c.Reverts, create.because
+		plan.Notes = append(plan.Notes, create.notes...)
 		if c.Plan, err = json.Marshal(plan); err != nil {
 			return nil, err
 		}
-		c.Fingerprint, c.Servers = plan.Fingerprint, serversOf(plan)
+		c.Fingerprint, c.FingerprintScheme, c.Servers = plan.Fingerprint, fingerprintKeyed, serversOf(plan)
 		// It runs on the plan it is stored with, read as a resumed run reads it, so
 		// the two never read different plans (#706).
 		asked = readPlan(c)
@@ -5083,7 +5087,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	enqueuedCI := false
 	e.mu.Lock()
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if create {
+		if create != nil {
 			if err := e.recordPlanned(ctx, tx, c, items); err != nil {
 				return err
 			}

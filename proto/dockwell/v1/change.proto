@@ -1886,6 +1886,8 @@ message MeshPathEvidence {
   string relay_server = 4;
   repeated string endpoints = 5;
   repeated MeshPathEvidenceTest tests = 6;
+  string previous_kind = 7;
+  repeated string previous_endpoints = 8;
 }
 
 // MeshPathEvidenceTest shows which direction was tested and what the agent saw.

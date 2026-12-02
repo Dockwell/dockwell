@@ -8127,15 +8127,17 @@ func (x *PlanNote) GetMeshPath() *MeshPathEvidence {
 
 // MeshPathEvidence explains a selected or unavailable private-network path.
 type MeshPathEvidence struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
-	FirstServer   string                  `protobuf:"bytes,1,opt,name=first_server,json=firstServer,proto3" json:"first_server,omitempty"`
-	SecondServer  string                  `protobuf:"bytes,2,opt,name=second_server,json=secondServer,proto3" json:"second_server,omitempty"`
-	Kind          string                  `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	RelayServer   string                  `protobuf:"bytes,4,opt,name=relay_server,json=relayServer,proto3" json:"relay_server,omitempty"`
-	Endpoints     []string                `protobuf:"bytes,5,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
-	Tests         []*MeshPathEvidenceTest `protobuf:"bytes,6,rep,name=tests,proto3" json:"tests,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState  `protogen:"open.v1"`
+	FirstServer       string                  `protobuf:"bytes,1,opt,name=first_server,json=firstServer,proto3" json:"first_server,omitempty"`
+	SecondServer      string                  `protobuf:"bytes,2,opt,name=second_server,json=secondServer,proto3" json:"second_server,omitempty"`
+	Kind              string                  `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	RelayServer       string                  `protobuf:"bytes,4,opt,name=relay_server,json=relayServer,proto3" json:"relay_server,omitempty"`
+	Endpoints         []string                `protobuf:"bytes,5,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	Tests             []*MeshPathEvidenceTest `protobuf:"bytes,6,rep,name=tests,proto3" json:"tests,omitempty"`
+	PreviousKind      string                  `protobuf:"bytes,7,opt,name=previous_kind,json=previousKind,proto3" json:"previous_kind,omitempty"`
+	PreviousEndpoints []string                `protobuf:"bytes,8,rep,name=previous_endpoints,json=previousEndpoints,proto3" json:"previous_endpoints,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *MeshPathEvidence) Reset() {
@@ -8206,6 +8208,20 @@ func (x *MeshPathEvidence) GetEndpoints() []string {
 func (x *MeshPathEvidence) GetTests() []*MeshPathEvidenceTest {
 	if x != nil {
 		return x.Tests
+	}
+	return nil
+}
+
+func (x *MeshPathEvidence) GetPreviousKind() string {
+	if x != nil {
+		return x.PreviousKind
+	}
+	return ""
+}
+
+func (x *MeshPathEvidence) GetPreviousEndpoints() []string {
+	if x != nil {
+		return x.PreviousEndpoints
 	}
 	return nil
 }
@@ -17095,14 +17111,16 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x04from\x18\x05 \x01(\tR\x04from\x12\x18\n" +
 	"\adeleted\x18\x06 \x03(\tR\adeleted\x12\x14\n" +
 	"\x05named\x18\a \x01(\bR\x05named\x12:\n" +
-	"\tmesh_path\x18\b \x01(\v2\x1d.dockwell.v1.MeshPathEvidenceR\bmeshPath\"\xe8\x01\n" +
+	"\tmesh_path\x18\b \x01(\v2\x1d.dockwell.v1.MeshPathEvidenceR\bmeshPath\"\xbc\x02\n" +
 	"\x10MeshPathEvidence\x12!\n" +
 	"\ffirst_server\x18\x01 \x01(\tR\vfirstServer\x12#\n" +
 	"\rsecond_server\x18\x02 \x01(\tR\fsecondServer\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12!\n" +
 	"\frelay_server\x18\x04 \x01(\tR\vrelayServer\x12\x1c\n" +
 	"\tendpoints\x18\x05 \x03(\tR\tendpoints\x127\n" +
-	"\x05tests\x18\x06 \x03(\v2!.dockwell.v1.MeshPathEvidenceTestR\x05tests\"\xa1\x02\n" +
+	"\x05tests\x18\x06 \x03(\v2!.dockwell.v1.MeshPathEvidenceTestR\x05tests\x12#\n" +
+	"\rprevious_kind\x18\a \x01(\tR\fpreviousKind\x12-\n" +
+	"\x12previous_endpoints\x18\b \x03(\tR\x11previousEndpoints\"\xa1\x02\n" +
 	"\x14MeshPathEvidenceTest\x12\x1f\n" +
 	"\vfrom_server\x18\x01 \x01(\tR\n" +
 	"fromServer\x12\x1b\n" +
