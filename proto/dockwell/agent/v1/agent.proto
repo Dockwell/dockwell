@@ -739,6 +739,8 @@ message Hello {
   // what the control plane gives it (PutFleetCall). Fleet ingress uses 560 to 569
   // (ADR 0120).
   bool balances_fleet = 560;
+  // ADR 0129. This agent serves and checks identity-bound fleet connections.
+  bool secure_fleet_ingress = 570;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -1477,6 +1479,15 @@ message PutFleetCall {
   repeated FleetRoute routes = 2;
   // This server's region, from its region label. Empty for none.
   string region = 3;
+  repeated FleetTarget targets = 4;
+}
+
+// FleetTarget is the endpoint the receiving agent opens inside a replica's
+// network namespace. The key is scoped to this container and application port.
+message FleetTarget {
+  string address = 1;
+  string container_id = 2;
+  string key = 3;
 }
 
 // FleetRoute is one fleet route's replicas off this server.
@@ -1506,6 +1517,8 @@ message FleetUpstream {
   // It's leaving, in a rollout or a drain: no new request goes to it, and what's
   // on its way there finishes.
   bool draining = 4;
+  string container_id = 5;
+  string key = 6;
 }
 
 // PutFleetResult says which list the agent applied.

@@ -5,6 +5,8 @@ package fleetingress
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -24,6 +26,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -102,6 +105,8 @@ type Keeper struct {
 	// DrainBound and RollbackBound stand in for DrainFor and RollbackDrainFor in
 	// tests. Zero is those.
 	DrainBound, RollbackBound time.Duration
+	// SecureReplicas sends only identity-bound remote paths.
+	SecureReplicas bool
 
 	// mu guards what follows. Nothing outside the keeper is called while it's
 	// held, the mesh, agents, health and the disk included: they may ask the
@@ -150,6 +155,9 @@ func (k *Keeper) init() {
 		k.sent, k.draining, k.gone = map[string]*agentv1.PutFleetCall{}, map[Replica]int{}, map[string]time.Time{}
 		k.lingering = k.loadLingering()
 		k.held, k.startedAt, k.heard = k.loadPlan(), k.now(), map[string]time.Time{}
+		if k.SecureReplicas {
+			discardLegacyUpstreams(k.held)
+		}
 		k.holding = len(k.held.Calls)+len(k.held.Paths) > 0
 		// Until it reads the fleet, the private network gives each server the paths
 		// it had, so nothing closes as the control plane starts.
@@ -456,6 +464,11 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 			call = &agentv1.PutFleetCall{Region: old.GetRegion()}
 			out.Calls[s] = call
 		}
+		if !settled[s] {
+			for _, t := range old.GetTargets() {
+				addTarget(call, proto.CloneOf(t))
+			}
+		}
 		for _, oldRoute := range old.GetRoutes() {
 			i := slices.IndexFunc(call.GetRoutes(), func(r *agentv1.FleetRoute) bool {
 				return r.GetEnvironment() == oldRoute.GetEnvironment() && r.GetName() == oldRoute.GetName()
@@ -611,7 +624,8 @@ func writeSynced(path string, raw []byte) error {
 
 // lingerFile is what LingerFile holds.
 type lingerFile struct {
-	Paths []lingerEntry `json:"paths"`
+	Secure bool          `json:"secure,omitempty"`
+	Paths  []lingerEntry `json:"paths"`
 }
 
 type lingerEntry struct {
@@ -641,6 +655,9 @@ func (k *Keeper) loadLingering() map[string]lingered {
 		k.logger().Warn("can't read the fleet paths that lingered before the control plane started; they close now", slog.String("error", err.Error()))
 		return out
 	}
+	if k.SecureReplicas && !f.Secure {
+		return out
+	}
 	now := k.now()
 	for _, e := range f.Paths {
 		if !e.Until.After(now) || len(e.Servers) == 0 {
@@ -660,7 +677,7 @@ func (k *Keeper) lingeringFile() []byte {
 	if k.LingerFile == "" {
 		return nil
 	}
-	var f lingerFile
+	f := lingerFile{Secure: k.SecureReplicas}
 	for _, l := range k.lingering {
 		f.Paths = append(f.Paths, lingerEntry{From: l.path.GetFrom(), To: l.path.GetTo(), Port: l.path.GetPort(), Servers: l.servers, Until: l.until})
 	}
@@ -710,6 +727,9 @@ func (k *Keeper) Refresh(ctx context.Context) error {
 	}
 	plan := Compute(in)
 	plan = k.holdAtStart(plan)
+	if k.SecureReplicas {
+		discardLegacyUpstreams(plan)
+	}
 	var excluded map[string]bool
 	if k.Excluded != nil {
 		excluded = k.Excluded()
@@ -726,6 +746,56 @@ func (k *Keeper) Refresh(ctx context.Context) error {
 	}
 	k.push(ctx, plan)
 	return nil
+}
+
+// replicaKeys reuses credentials for endpoints already serving traffic, including
+// those from a stored plan. It generates a key only for a new endpoint.
+func replicaKeys(plan Plan) func(string, string, string) string {
+	type endpoint struct{ server, address, container string }
+	keys := make(map[endpoint]string)
+	for server, call := range plan.Calls {
+		for _, t := range call.GetTargets() {
+			keys[endpoint{server, t.GetAddress(), t.GetContainerId()}] = t.GetKey()
+		}
+	}
+	return func(server, address, container string) string {
+		e := endpoint{server, address, container}
+		key := keys[e]
+		if key == "" {
+			var seed [32]byte
+			rand.Read(seed[:])
+			key = hex.EncodeToString(seed[:])
+			keys[e] = key
+		}
+		return key
+	}
+}
+
+// discardLegacyUpstreams drops paths to application ports from older plans.
+// A retained path may only belong to an identity-bound target.
+func discardLegacyUpstreams(plan Plan) {
+	ports := map[string]bool{}
+	for _, call := range plan.Calls {
+		for _, t := range call.GetTargets() {
+			target := fleetlink.Target{Address: t.GetAddress(), Container: t.GetContainerId(), Key: t.GetKey()}
+			if target.Valid() {
+				ports[target.Wire().String()] = true
+			}
+		}
+		for _, route := range call.GetRoutes() {
+			route.Upstreams = slices.DeleteFunc(route.Upstreams, func(u *agentv1.FleetUpstream) bool { return u.GetKey() == "" })
+		}
+	}
+	for server, paths := range plan.Paths {
+		kept := slices.DeleteFunc(slices.Clone(paths), func(p *agentv1.MeshIngress) bool {
+			return !ports[p.GetTo()+":"+strconv.FormatUint(uint64(p.GetPort()), 10)]
+		})
+		if len(kept) == 0 {
+			delete(plan.Paths, server)
+		} else {
+			plan.Paths[server] = kept
+		}
+	}
 }
 
 func samePaths(a, b map[string][]*agentv1.MeshIngress) bool {
@@ -759,7 +829,7 @@ func (k *Keeper) push(ctx context.Context, plan Plan) {
 		was, had := k.sent[server]
 		k.mu.Unlock()
 		if call == nil {
-			if !had || len(was.GetRoutes()) == 0 {
+			if !had || len(was.GetRoutes())+len(was.GetTargets()) == 0 {
 				continue
 			}
 			call = &agentv1.PutFleetCall{}
@@ -800,6 +870,11 @@ func sameCall(a, b *agentv1.PutFleetCall) bool {
 // inputs reads what the plan is made from.
 func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 	in := Inputs{Servers: map[string]Server{}, Mesh: map[string]Member{}, Draining: map[Replica]bool{}, Gone: map[string]bool{}}
+	if k.SecureReplicas {
+		k.mu.Lock()
+		in.Identity = replicaKeys(k.plan)
+		k.mu.Unlock()
+	}
 	var all []string
 	if k.Servers != nil {
 		for _, s := range k.Servers() {

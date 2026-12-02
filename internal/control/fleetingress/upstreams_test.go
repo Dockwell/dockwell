@@ -5,6 +5,7 @@ package fleetingress
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -222,5 +223,40 @@ func TestAMissingConfirmationTakesNothingAway(t *testing.T) {
 	p = Compute(in)
 	if got := addresses(upstreams(p, "srv_3")); !slices.Equal(got, []string{"10.112.0.5:8080"}) {
 		t.Errorf("web-3 is given %v, a new replica before its path is open", got)
+	}
+}
+
+func TestComputeBindsMeshPathsToReplicaIdentities(t *testing.T) {
+	member := func(a string) Member { return Member{Address: netip.MustParseAddr(a), Running: true} }
+	id := strings.Repeat("a", 64)
+	in := Inputs{
+		Routes: []Route{{Environment: "env_example", Name: "example", Service: "web", Port: 8080, Ingress: []string{"ingress"}, Replicas: []string{"replica"}}},
+		Mesh:   map[string]Member{"ingress": member("10.111.255.1"), "replica": member("10.111.255.2")},
+		Addresses: func(Replica) []Address {
+			return []Address{{Address: "10.112.16.5", Container: id}, {Address: "10.112.16.6"}}
+		},
+		Identity: replicaKeys(Plan{}),
+	}
+	plan := Compute(in)
+	up := plan.Calls["ingress"].GetRoutes()[0].GetUpstreams()
+	targets := plan.Calls["replica"].GetTargets()
+	paths := plan.Paths["ingress"]
+	if len(up) != 1 || len(targets) != 1 || len(paths) != 1 {
+		t.Fatalf("made %d upstreams, %d targets and %d paths", len(up), len(targets), len(paths))
+	}
+	if up[0].GetContainerId() != id || targets[0].GetContainerId() != id ||
+		up[0].GetKey() == "" || up[0].GetKey() != targets[0].GetKey() ||
+		up[0].GetAddress() != "10.112.16.5:8080" || paths[0].GetPort() == 8080 {
+		t.Fatal("the source and receiving endpoint don't describe the same replica")
+	}
+	in.Identity = replicaKeys(plan)
+	next := Compute(in)
+	if next.Calls["replica"].GetTargets()[0].GetKey() != targets[0].GetKey() {
+		t.Fatal("the replica lost its identity on refresh")
+	}
+	id = strings.Repeat("b", 64)
+	recreated := Compute(in)
+	if recreated.Calls["replica"].GetTargets()[0].GetKey() == targets[0].GetKey() {
+		t.Fatal("a replacement container inherited the old identity")
 	}
 }

@@ -5,28 +5,28 @@ package mesh
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/ingress"
+	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/mesh/meshtest"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -51,9 +51,7 @@ const markDial = `package main
 
 import (
 	"fmt"
-	"net"
 	"os"
-	"syscall"
 	"time"
 )
 
@@ -169,10 +167,19 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 	naOther, paOther := makeNetwork(a, ca, env[1])
 	nb, pb := makeNetwork(b, cb, env[0])
 	nbOther, pbOther := makeNetwork(b, cb, env[1])
-	workload := func(n dockerNode, name, nw, ip string) {
+	workload := func(n dockerNode, name, nw, ip string, extraPorts ...uint16) {
 		t.Helper()
+		script := "mkdir -p /www/cgi-bin; echo " + name + " >/www/index.html; " +
+			"printf '#!/bin/sh\\nprintf \"Content-Type: text/plain\\\\r\\\\n\\\\r\\\\n%s\\\\n\"\\n' '" + name + "' >/www/cgi-bin/replica; " +
+			"chmod +x /www/cgi-bin/replica; httpd -p 8081 -h /www; "
+		for _, port := range extraPorts {
+			if port == 8081 {
+				continue
+			}
+			script += fmt.Sprintf("httpd -p %d -h /www; ", port)
+		}
 		d("--host=unix://"+n.socket, "run", "-d", "--name", name, "--network", nw, "--ip", ip, "busybox:1.37", "sh", "-ec",
-			"mkdir -p /www; echo "+name+" >/www/index.html; httpd -p 8081 -h /www; exec httpd -f -p 8080 -h /www")
+			script+"exec httpd -f -p 8080 -h /www")
 	}
 	const replica1, replica2, otherB, sameA, otherA = "10.112.16.10", "10.112.16.11", "10.112.16.70", "10.112.0.10", "10.112.0.70"
 	workload(b, "replica-1", nb, replica1)
@@ -292,118 +299,107 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		t.Errorf("Caddy's cgroup made again didn't reach the replica: %v", err)
 	}
 
-	// Caddy, balancing the domain's requests over both replicas, on a port of A.
-	work := t.TempDir()
-	admin := filepath.Join(work, "admin.sock")
-	config := func(upstreams ...string) []byte {
-		var ups []map[string]string
-		for _, u := range upstreams {
-			ups = append(ups, map[string]string{"dial": u})
+	// Now use the agent's verified endpoints and Caddy's live upstream source.
+	target := func(name, ip, key string) fleetlink.Target {
+		id := d("--host=unix://"+b.socket, "inspect", "-f", "{{.Id}}", name)
+		return fleetlink.Target{Address: ip + ":8080", Container: id, Key: strings.Repeat(key, 64)}
+	}
+	first, second := target("replica-1", replica1, "a"), target("replica-2", replica2, "b")
+	openTargets := func(targets ...fleetlink.Target) {
+		t.Helper()
+		var paths []*agentv1.MeshIngress
+		for _, f := range targets {
+			paths = append(paths, &agentv1.MeshIngress{From: aAddress, To: f.Wire().Addr().String(), Port: uint32(f.Wire().Port())})
 		}
-		b, _ := json.Marshal(map[string]any{
-			"admin": map[string]any{"listen": "unix/" + admin},
-			"apps": map[string]any{"http": map[string]any{"servers": map[string]any{"fleet": map[string]any{
-				"listen": []string{":18080"}, "automatic_https": map[string]any{"disable": true},
-				"routes": []any{map[string]any{"handle": []any{map[string]any{
-					"handler": "reverse_proxy", "upstreams": ups,
-					"load_balancing":     map[string]any{"selection_policy": map[string]string{"policy": "least_conn"}, "retries": 1, "try_duration": "3s", "try_interval": "250ms"},
-					"transport":          map[string]any{"protocol": "http", "dial_timeout": "1s", "keep_alive": map[string]string{"idle_timeout": "2s"}},
-					"stream_close_delay": "24h",
-				}}}},
-			}}}},
-		})
-		return b
-	}
-	cfgFile := filepath.Join(work, "caddy.json")
-	if err := os.WriteFile(cfgFile, config(replica1+":8080", replica2+":8080"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	caddy := asCaddy(caddyBin, "run", "--config", cfgFile)
-	caddy.Env = append(os.Environ(), "HOME="+work, "XDG_DATA_HOME="+work, "XDG_CONFIG_HOME="+work)
-	if err := caddy.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = caddy.Process.Kill(); _, _ = caddy.Process.Wait() })
-	in(a.pid, "nft", "insert", "rule", "inet", "dockwell", "input", "tcp", "dport", "18080", "accept")
-	client := &http.Client{Timeout: 10 * time.Second}
-	through := "http://203.0.113.10:18080/"
-	seen := map[string]bool{}
-	for until := time.Now().Add(15 * time.Second); len(seen) < 2; {
-		if res, err := client.Get(through); err == nil {
-			body, _ := io.ReadAll(res.Body)
-			_ = res.Body.Close()
-			if res.StatusCode == http.StatusOK {
-				seen[strings.TrimSpace(string(body))] = true
+		a.d.Ingress, b.d.Ingress = paths, paths
+		for _, n := range []dockerNode{a, b} {
+			if err := apply(n, "", ""); err != nil {
+				t.Fatal(err)
 			}
 		}
-		if time.Now().After(until) {
-			t.Fatalf("A's Caddy reached %v of B's two replicas", seen)
-		}
 	}
-
-	// Under load, replica-1 leaves Caddy's upstreams, its connections end, and only
-	// then does it stop: no request fails.
-	stop := make(chan struct{})
-	var sent, failed, retried, retriedFresh atomic.Int64
-	// Caddy closes idle keep-alive connections when it takes a new config, and a
-	// connection it has accepted but not read from yet, so a request sent on one
-	// at that instant reads EOF or a reset before Caddy saw it (#986). Browsers
-	// resend an idempotent request then, so the load does the same, once, and
-	// counts it by kind; any other error, a second failure or a status that isn't
-	// 200 fails.
-	get := func() (*http.Response, bool, error) {
-		var reused bool
-		ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
-			GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
-		})
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, through, http.NoBody)
+	openTargets(first, second)
+	bAccept := fleetInNamespace(t, []string{"nsenter", "-t", b.pid, "-n", "-p", "--", "unshare", "--mount", "--mount-proc", exe}, fleetFixture{Docker: b.socket})
+	bAccept(ingress.Fleet{Targets: []fleetlink.Target{first, second}})
+	ref := resource.Ref{Kind: "route", Scope: env[0], Name: "example"}
+	script := "echo $$ > " + filepath.Join(cgroupRoot, agentCgroup, "cgroup.procs") + "; exec \"$@\""
+	aLists := fleetInNamespace(t, []string{"nsenter", "-t", a.pid, "-n", "--", "sh", "-c", script, "sh", exe}, fleetFixture{Caddy: caddyBin, Route: ref})
+	var generation uint64
+	list := func(targets ...fleetlink.Target) {
+		t.Helper()
+		generation++
+		r := ingress.FleetRoute{Environment: ref.Scope, Name: ref.Name}
+		for _, f := range targets {
+			r.Upstreams = append(r.Upstreams, ingress.FleetUpstream{Server: "b", Address: f.Address, Container: f.Container, Key: f.Key})
+		}
+		aLists(ingress.Fleet{Generation: generation, Routes: []ingress.FleetRoute{r}})
+	}
+	list(first, second)
+	in(a.pid, "nft", "insert", "rule", "inet", "dockwell", "input", "tcp", "dport", "18080", "accept")
+	client := &http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	through := "http://203.0.113.10:18080"
+	send := func(ctx context.Context) (int, string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, through+"/cgi-bin/replica", io.NopCloser(strings.NewReader("x")))
 		if err != nil {
-			return nil, false, err
+			return 0, "", err
 		}
+		req.Host, req.ContentLength = "fleet.example.com", 1
 		res, err := client.Do(req)
-		return res, reused, err
+		if err != nil {
+			return 0, "", err
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		return res.StatusCode, strings.TrimSpace(string(body)), err
 	}
+	waitFor := func(want ...string) {
+		t.Helper()
+		seen := map[string]bool{}
+		for until := time.Now().Add(15 * time.Second); ; {
+			code, body, err := send(t.Context())
+			if code == http.StatusOK && err == nil {
+				seen[body] = true
+			}
+			if len(seen) == len(want) && !slices.ContainsFunc(want, func(n string) bool { return !seen[n] }) {
+				return
+			}
+			if time.Now().After(until) {
+				t.Fatalf("wanted replicas %v, got %v (last status %d, body %q, error %v)", want, seen, code, body, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor("replica-1", "replica-2")
+
+	// A POST has no replayable body and is sent once, across one live list change.
+	loadCtx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var sent, failed atomic.Int64
 	var why sync.Map
 	var load sync.WaitGroup
 	for range 6 {
 		load.Go(func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
+			for loadCtx.Err() == nil {
 				sent.Add(1)
-				res, reused, err := get()
-				if err != nil && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)) {
-					retried.Add(1)
-					if !reused {
-						retriedFresh.Add(1)
-					}
-					res, _, err = get()
-				}
-				if err != nil || res.StatusCode != http.StatusOK {
+				code, body, err := send(t.Context())
+				if err != nil || code != http.StatusOK || body != "replica-1" && body != "replica-2" {
 					failed.Add(1)
-					why.Store(fmt.Sprintf("%v %v", err, res), true)
-				}
-				if res != nil {
-					_, _ = io.Copy(io.Discard, res.Body)
-					_ = res.Body.Close()
+					why.Store(fmt.Sprintf("%d %q %v", code, body, err), true)
 				}
 			}
 		})
 	}
+	defer func() {
+		stop()
+		load.Wait()
+	}()
 	time.Sleep(time.Second)
-	adminClient := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", admin)
-	}}}
-	res, err := adminClient.Post("http://caddy/load", "application/json", strings.NewReader(string(config(replica2+":8080"))))
-	if err != nil || res.StatusCode != http.StatusOK {
-		t.Fatalf("Caddy didn't take the config that drains replica-1: %v %v", err, res)
-	}
-	_ = res.Body.Close()
+	list(second)
+	// The DNS cache expires before the drain waits for old connections.
+	time.Sleep(500 * time.Millisecond)
 	for until := time.Now().Add(30 * time.Second); ; {
-		if out := in(a.pid, "ss", "-Htn", "state", "established", "dst", replica1+":8080"); out == "" {
+		if out := in(a.pid, "ss", "-Htn", "state", "established", "dst", first.Wire().String()); out == "" {
 			break
 		}
 		if time.Now().After(until) {
@@ -411,16 +407,34 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	d("--host=unix://"+b.socket, "stop", "-t", "1", "replica-1")
+	d("--host=unix://"+b.socket, "rm", "-f", "replica-1")
 	time.Sleep(time.Second)
-	close(stop)
+	stop()
 	load.Wait()
 	if n := failed.Load(); n != 0 {
 		var said []string
 		why.Range(func(k, _ any) bool { said = append(said, k.(string)); return true })
-		t.Fatalf("%d of %d requests failed across the drain: %s", n, sent.Load(), strings.Join(said, "; "))
+		t.Fatalf("%d of %d requests failed across the drain: %s", n, sent.Load(), strings.Join(said, ", "))
 	}
-	t.Logf("%d requests through A's Caddy across the drain of a replica on B, none failed (%d resent once after Caddy closed a connection on reload, %d of them on a new connection)", sent.Load(), retried.Load(), retriedFresh.Load())
+	t.Logf("%d POST requests across the drain, zero failures", sent.Load())
+
+	// The checkpoint and mesh policy stay in place as they do with the control
+	// plane stopped. A different container takes the old address and listens on
+	// both ports. It still cannot accept a visitor's authenticated connection.
+	d("--host=unix://"+b.socket, "rm", "-f", "replica-2")
+	workload(b, "unrelated", nb, replica2, second.Wire().Port())
+	in(b.pid, "curl", "--fail", "--silent", "http://"+second.Wire().String()+"/")
+	if code, body, err := send(t.Context()); err != nil || code < 500 || strings.Contains(body, "unrelated") {
+		t.Fatalf("the stale route did not refuse the address reuse: status %d, body %q, error %v", code, body, err)
+	}
+
+	// Fresh health selects the new container's identity and restores the route.
+	workload(b, "replica-2-new", nb, replica1)
+	replacement := target("replica-2-new", replica1, "c")
+	openTargets(replacement)
+	bAccept(ingress.Fleet{Targets: []fleetlink.Target{replacement}})
+	list(replacement)
+	waitFor("replica-2-new")
 
 	// The paths go: nothing of A reaches B's replica any more.
 	a.d.Ingress, b.d.Ingress = nil, nil
@@ -429,7 +443,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := fromCaddy("http://" + replica2 + ":8080/"); err == nil {
+	if err := apply(a, "dial-as-agent", replacement.Wire().String()); err == nil {
 		t.Error("with its path gone, Caddy's cgroup still reached the replica")
 	}
 }

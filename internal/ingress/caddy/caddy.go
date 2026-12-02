@@ -143,6 +143,11 @@ type Caddy struct {
 	// HTTPPort and HTTPSPort are the public ports. Zero means 80 and 443.
 	HTTPPort, HTTPSPort int
 
+	// FleetDNSPort is the loopback port used by fleet route lookups.
+	FleetDNSPort int
+	fleetMu      sync.Mutex
+	fleetLive    *fleetLive
+
 	// AdminWait bounds one call of the admin API. Zero means adminWait.
 	AdminWait time.Duration
 
@@ -495,6 +500,7 @@ type handler struct {
 	StatusCode       int            `json:"status_code,omitempty"`
 	Body             string         `json:"body,omitempty"`
 	Upstreams        []upstream     `json:"upstreams,omitempty"`
+	DynamicUpstreams *fleetSource   `json:"dynamic_upstreams,omitempty"`
 	FlushInterval    int            `json:"flush_interval,omitempty"`
 	StreamCloseDelay string         `json:"stream_close_delay,omitempty"`
 	LoadBalancing    *loadBalancing `json:"load_balancing,omitempty"`
@@ -800,6 +806,10 @@ type route struct {
 // routeJSON is a route as Dockwell writes it. A path covers itself and what is
 // under it, and nothing that only starts the same: /api isn't /apis.
 func routeJSON(r ingress.Route) route {
+	return routeWithFleet(r, nil)
+}
+
+func routeWithFleet(r ingress.Route, source *fleetSource) route {
 	m := matcher{Host: []string{r.Domain}}
 	if r.Path != "" {
 		m.Path = []string{r.Path, r.Path + "/*"}
@@ -836,6 +846,10 @@ func routeJSON(r ingress.Route) route {
 			h.HealthChecks = fleetPassive()
 		}
 		h.Transport = fleetTransport()
+		if source != nil {
+			h.Upstreams, h.DynamicUpstreams = nil, source
+			h.HealthChecks = liveFleetPassive()
+		}
 	}
 	var handle []handler
 	if believes(r) {
@@ -1834,6 +1848,15 @@ func (c *Caddy) Routes(ctx context.Context) ([]ingress.Route, error) {
 	var out []ingress.Route
 	for _, r := range raw {
 		if read, ok := readRoute(r); ok {
+			if read.Balance != nil && read.Balance.Live {
+				inner, _, _ := unheld(r)
+				inner, _ = unpaused(inner)
+				var parsed route
+				if err := json.Unmarshal(inner, &parsed); err != nil {
+					return nil, err
+				}
+				read = c.readFleet(read, parsed.Handle[len(parsed.Handle)-1].DynamicUpstreams)
+			}
 			out = append(out, c.dialed(read))
 		}
 	}
@@ -1930,7 +1953,7 @@ var (
 	knownRouteKeys   = []string{"@id", "match", "handle", "terminal"}
 	knownMatchKeys   = []string{"host", "path", "protocol", "remote_ip"}
 	knownVariantKeys = []string{"host", "path_regexp", "protocol", "remote_ip"}
-	knownHandlerKeys = []string{"handler", "upstreams", "flush_interval", "stream_close_delay", "load_balancing", "health_checks", "headers", "transport", "status_code"}
+	knownHandlerKeys = []string{"handler", "upstreams", "dynamic_upstreams", "flush_interval", "stream_close_delay", "load_balancing", "health_checks", "headers", "transport", "status_code"}
 )
 
 // servesARoute reports the ID of one of Dockwell's routes, rather than another's, or
@@ -2046,18 +2069,22 @@ func readBalance(h handler) (*ingress.Balance, bool) {
 	lb := h.LoadBalancing
 	if lb == nil || lb.SelectionPolicy == nil {
 		plain := lb == nil || lb.Retries == 0 && len(lb.RetryMatch) == 0
-		return nil, plain && h.HealthChecks == nil
+		return nil, plain && h.HealthChecks == nil && h.DynamicUpstreams == nil
 	}
-	b := &ingress.Balance{Sticky: lb.SelectionPolicy.Policy == "cookie", NoPassive: h.HealthChecks == nil}
+	b := &ingress.Balance{Sticky: lb.SelectionPolicy.Policy == "cookie", NoPassive: h.HealthChecks == nil, Live: h.DynamicUpstreams != nil}
 	want, err1 := json.Marshal(balancing(b))
 	have, err2 := json.Marshal(lb)
 	ok := err1 == nil && err2 == nil && sameJSON(want, have)
 	if h.HealthChecks != nil {
-		wantHealth, err3 := json.Marshal(fleetPassive())
+		health := fleetPassive()
+		if b.Live {
+			health = liveFleetPassive()
+		}
+		wantHealth, err3 := json.Marshal(health)
 		haveHealth, err4 := json.Marshal(h.HealthChecks)
 		ok = ok && err3 == nil && err4 == nil && sameJSON(wantHealth, haveHealth)
 	}
-	return b, ok
+	return b, ok && (!b.Live || h.HealthChecks != nil && len(h.Upstreams) == 0)
 }
 
 // beliefAndReachAreOurs reports a route whose steps and whose reach are what
@@ -2848,65 +2875,101 @@ func replacedBy(raw json.RawMessage, r ingress.Route) bool {
 // PutRoute adds a route, or changes the one with its ID, in one reload, and
 // takes out any left from before that it can't stand beside.
 func (c *Caddy) PutRoute(ctx context.Context, r ingress.Route) error {
-	r, err := c.throughFile(r)
+	body, source, err := c.encodeRoute(r)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(routeJSON(r))
-	if err != nil {
-		return err
-	}
-	if c.alreadySo(ctx, map[string]json.RawMessage{r.ID: body}) {
-		return nil
-	}
-	return c.mutate(ctx, func(routes []json.RawMessage) ([]json.RawMessage, error) {
-		routes = slices.DeleteFunc(routes, func(raw json.RawMessage) bool { return replacedBy(raw, r) })
-		for i := range routes {
-			if routeID(routes[i]) == r.ID {
-				routes[i] = body
-				return routes, nil
+	var replaced []string
+	if !c.alreadySo(ctx, map[string]json.RawMessage{r.ID: body}) {
+		if err := c.mutate(ctx, func(routes []json.RawMessage) ([]json.RawMessage, error) {
+			routes = slices.DeleteFunc(routes, func(raw json.RawMessage) bool {
+				if replacedBy(raw, r) {
+					replaced = append(replaced, routeID(raw))
+					return true
+				}
+				return false
+			})
+			for i := range routes {
+				if routeID(routes[i]) == r.ID {
+					routes[i] = body
+					return routes, nil
+				}
 			}
+			return append(routes, body), nil
+		}); err != nil {
+			return err
 		}
-		return append(routes, body), nil
-	})
+	}
+	for _, id := range replaced {
+		c.forgetFleet(id)
+	}
+	return c.publishFleet(ctx, r, source)
 }
 
-// PutRoutes changes several routes as one change. A rollout's changes only what
-// each dials, which reloads nothing. Anything else is one reload, as reloads close
-// together are what the next catches clients coming back from (newGeneration).
+// PutRoutes changes several routes as one change. Changes to which replicas
+// serve or pass their probes are published without replacing the config.
 func (c *Caddy) PutRoutes(ctx context.Context, list []ingress.Route) error {
 	bodies := make(map[string]json.RawMessage, len(list))
 	order := make([]string, 0, len(list))
-	for i := range list {
-		r, err := c.throughFile(list[i])
-		if err != nil {
-			return err
-		}
-		body, err := json.Marshal(routeJSON(r))
+	sources := make([]*fleetSource, len(list))
+	for i, r := range list {
+		body, source, err := c.encodeRoute(r)
 		if err != nil {
 			return err
 		}
 		bodies[r.ID] = body
 		order = append(order, r.ID)
+		sources[i] = source
 	}
-	if c.alreadySo(ctx, bodies) {
-		return nil
+	if !c.alreadySo(ctx, bodies) {
+		if err := c.mutate(ctx, func(routes []json.RawMessage) ([]json.RawMessage, error) {
+			done := map[string]bool{}
+			for i := range routes {
+				if body, ok := bodies[routeID(routes[i])]; ok {
+					routes[i] = body
+					done[routeID(routes[i])] = true
+				}
+			}
+			for _, id := range order {
+				if !done[id] {
+					routes = append(routes, bodies[id])
+				}
+			}
+			return routes, nil
+		}); err != nil {
+			return err
+		}
 	}
-	return c.mutate(ctx, func(routes []json.RawMessage) ([]json.RawMessage, error) {
-		done := map[string]bool{}
-		for i := range routes {
-			if body, ok := bodies[routeID(routes[i])]; ok {
-				routes[i] = body
-				done[routeID(routes[i])] = true
-			}
+	for i, r := range list {
+		if err := c.publishFleet(ctx, r, sources[i]); err != nil {
+			return err
 		}
-		for _, id := range order {
-			if !done[id] {
-				routes = append(routes, bodies[id])
-			}
-		}
-		return routes, nil
-	})
+	}
+	return nil
+}
+
+func (c *Caddy) encodeRoute(r ingress.Route) ([]byte, *fleetSource, error) {
+	var source *fleetSource
+	var err error
+	if r.Balance != nil && c.FleetDNSPort != 0 {
+		r.Paused = false
+		source, err = c.source(r)
+	} else {
+		r, err = c.throughFile(r)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := json.Marshal(routeWithFleet(r, source))
+	return body, source, err
+}
+
+func (c *Caddy) publishFleet(ctx context.Context, r ingress.Route, source *fleetSource) error {
+	if source != nil {
+		return c.setFleet(ctx, r, source)
+	}
+	c.forgetFleet(r.ID)
+	return nil
 }
 
 // DeleteRoute removes a route, if Caddy has it. With Caddy down it comes out of
@@ -2917,6 +2980,7 @@ func (c *Caddy) PutRoutes(ctx context.Context, list []ingress.Route) error {
 func (c *Caddy) DeleteRoute(ctx context.Context, id string) error {
 	err := c.deleteRoute(ctx, id)
 	if err == nil {
+		c.forgetFleet(id)
 		// Nothing dials it now, and a route of its name writes it anew.
 		_ = removeIn(c.runDir(), filepath.Join(upstreamsDir, id))
 		// Drop any temporary forced-renewal certificate pin whose domain has no
@@ -3408,7 +3472,9 @@ func (c *Caddy) UpstreamFails(ctx context.Context) (map[string]int, error) {
 	}
 	out := make(map[string]int, len(list))
 	for _, u := range list {
-		out[u.Address] = u.Fails
+		if address := c.fleetSocketAddress(u.Address); address != "" {
+			out[address] = max(out[address], u.Fails)
+		}
 	}
 	return out, nil
 }

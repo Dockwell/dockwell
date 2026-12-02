@@ -455,3 +455,19 @@ func TestFleetLooksStartWhenTheFirstRouteArrives(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestFleetIdentityRefusesAnOldAddressOnlyCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	p := &fakeProxy{}
+	old := &Manager{Dir: dir, Proxy: p}
+	f := Fleet{Routes: []FleetRoute{{Environment: "env_example", Name: "example", Upstreams: []FleetUpstream{
+		{Server: "old", Address: "10.112.16.5:8080"},
+	}}}}
+	if err := old.PutFleet(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	current := &Manager{Dir: dir, Proxy: p, SecureFleet: true}
+	if routes := current.loadFleet().Routes; len(routes) != 1 || len(routes[0].Upstreams) != 0 {
+		t.Fatalf("the upgraded agent kept an address-only upstream: %v", routes)
+	}
+}

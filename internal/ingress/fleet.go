@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -29,8 +30,9 @@ import (
 type Fleet struct {
 	Generation uint64 `json:"generation"`
 	// Region is this server's region label, empty for none.
-	Region string       `json:"region,omitempty"`
-	Routes []FleetRoute `json:"routes,omitempty"`
+	Region  string             `json:"region,omitempty"`
+	Routes  []FleetRoute       `json:"routes,omitempty"`
+	Targets []fleetlink.Target `json:"targets,omitempty"`
 }
 
 // FleetRoute is one fleet route's replicas off this server.
@@ -52,10 +54,36 @@ func (r FleetRoute) ID() string {
 
 // FleetUpstream is one replica on another server.
 type FleetUpstream struct {
-	Server   string `json:"server"`
-	Address  string `json:"address"`
-	Region   string `json:"region,omitempty"`
-	Draining bool   `json:"draining,omitempty"`
+	Server    string `json:"server"`
+	Address   string `json:"address"`
+	Region    string `json:"region,omitempty"`
+	Draining  bool   `json:"draining,omitempty"`
+	Container string `json:"container,omitempty"`
+	Key       string `json:"key,omitempty"`
+}
+
+func (u FleetUpstream) target() fleetlink.Target {
+	return fleetlink.Target{Address: u.Address, Container: u.Container, Key: u.Key}
+}
+
+func (u FleetUpstream) dial() string {
+	if u.Container != "" {
+		return u.target().Wire().String()
+	}
+	return u.Address
+}
+
+func (r FleetRoute) targets() map[string]fleetlink.Target {
+	var targets map[string]fleetlink.Target
+	for _, u := range r.Upstreams {
+		if u.Container != "" {
+			if targets == nil {
+				targets = make(map[string]fleetlink.Target)
+			}
+			targets[u.dial()] = u.target()
+		}
+	}
+	return targets
 }
 
 // FleetStatus is one replica as this server's proxy sees it.
@@ -126,6 +154,10 @@ type fleetBoard struct {
 	status   []FleetStatus
 	statusAt time.Time
 	running  bool
+
+	putMu    sync.Mutex
+	targetMu sync.Mutex
+	targets  map[fleetlink.Target]*fleetlink.Listener
 }
 
 // ejection is one address passed over for failing.
@@ -157,6 +189,9 @@ func checkFleet(f Fleet, accept func(netip.AddrPort) bool) error {
 			return fmt.Errorf("the fleet route %s came with %d replicas, past the %d one route may have", r.Name, len(r.Upstreams), maxFleetUpstreams)
 		}
 		for _, u := range r.Upstreams {
+			if (u.Container != "" || u.Key != "") && !u.target().Valid() {
+				return fmt.Errorf("the fleet route %s came with an invalid replica identity", r.Name)
+			}
 			ap, err := netip.ParseAddrPort(u.Address)
 			if err == nil && accept != nil && accept(ap) {
 				continue
@@ -166,16 +201,35 @@ func checkFleet(f Fleet, accept func(netip.AddrPort) bool) error {
 			}
 		}
 	}
+	for _, target := range f.Targets {
+		if !target.Valid() || !target.Wire().Addr().IsPrivate() {
+			return errors.New("a fleet route target has an invalid identity or private address")
+		}
+	}
 	return nil
+}
+
+func (m *Manager) requireFleetIdentity(f Fleet) Fleet {
+	if m.SecureFleet {
+		for i, route := range f.Routes {
+			f.Routes[i].Upstreams = slices.DeleteFunc(slices.Clone(route.Upstreams), func(u FleetUpstream) bool {
+				return !u.target().Valid()
+			})
+		}
+	}
+	return f
 }
 
 // PutFleet keeps what the control plane gave this server of its fleet routes, in
 // place of what it had, on disk first, then has the proxy balance each across its
 // replicas as they are now (ADR 0120).
 func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
+	m.fleet.putMu.Lock()
+	defer m.fleet.putMu.Unlock()
 	if err := checkFleet(f, m.AcceptFleet); err != nil {
 		return err
 	}
+	f = m.requireFleetIdentity(f)
 	b, err := json.Marshal(f)
 	if err != nil {
 		return err
@@ -189,6 +243,7 @@ func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
 	m.fleet.mu.Lock()
 	m.fleet.loaded, m.fleet.fleet, m.fleet.status = true, f, nil
 	m.fleet.mu.Unlock()
+	m.syncFleetTargets(ctx)
 	// RunFleet waits for routes on a server that had none. It looks once these are
 	// probed and applied, so it doesn't apply them a second time against no probes,
 	// and still looks when the apply fails.
@@ -203,11 +258,13 @@ func (m *Manager) PutFleet(ctx context.Context, f Fleet) error {
 // hasn't been probed yet.
 func (m *Manager) probeNew(ctx context.Context, f Fleet) {
 	var fresh []string
+	targets := map[string]fleetlink.Target{}
 	m.fleet.mu.Lock()
 	for _, r := range f.Routes {
 		for _, u := range r.Upstreams {
-			if _, known := m.fleet.probed[u.Address]; !known && !u.Draining && !slices.Contains(fresh, u.Address) {
-				fresh = append(fresh, u.Address)
+			if _, known := m.fleet.probed[u.dial()]; !known && !u.Draining && !slices.Contains(fresh, u.dial()) {
+				fresh = append(fresh, u.dial())
+				targets[u.dial()] = u.target()
 			}
 		}
 	}
@@ -218,7 +275,7 @@ func (m *Manager) probeNew(ctx context.Context, f Fleet) {
 	results := make([]bool, len(fresh))
 	var wg sync.WaitGroup
 	for i, a := range fresh {
-		wg.Go(func() { results[i] = m.probe(ctx, a) })
+		wg.Go(func() { results[i] = m.probe(ctx, a, targets[a]) })
 	}
 	wg.Wait()
 	m.fleet.mu.Lock()
@@ -250,7 +307,7 @@ func (m *Manager) loadFleet() Fleet {
 			m.logger().Warn("this server's fleet routes don't read; each sends to its own replicas until the control plane sends them again", slog.String("file", filepath.Join(m.Dir, fleetFile)))
 			break
 		}
-		m.fleet.fleet = f
+		m.fleet.fleet = m.requireFleetIdentity(f)
 	}
 	return m.fleet.fleet
 }
@@ -296,13 +353,13 @@ func Remote(r FleetRoute, region string, local []string, health func(string) (he
 		if u.Draining {
 			continue
 		}
-		all = append(all, u.Address)
+		all = append(all, u.dial())
 		switch {
-		case !up(u.Address):
+		case !up(u.dial()):
 		case same(u):
-			near = append(near, u.Address)
+			near = append(near, u.dial())
 		default:
-			far = append(far, u.Address)
+			far = append(far, u.dial())
 		}
 	}
 	switch {
@@ -463,11 +520,13 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		m.fleet.own[r.ID], m.fleet.listed[r.ID] = slices.Clone(local), slices.Clone(remote)
 		noPassive := m.fleet.passiveOff[r.ID]
 		m.fleet.mu.Unlock()
-		if slices.Equal(local, have) && slices.Equal(remote, haveRemote) && r.Balance.NoPassive == noPassive {
+		targets := fr.targets()
+		if slices.Equal(local, have) && slices.Equal(remote, haveRemote) && maps.Equal(targets, r.FleetTargets) &&
+			(r.Balance.Live || r.Balance.NoPassive == noPassive && !m.SecureFleet) {
 			continue
 		}
-		r.Upstreams, r.Remote = local, remote
-		r.Balance = &Balance{Sticky: fr.Sticky, NoPassive: noPassive}
+		r.Upstreams, r.Remote, r.FleetTargets = local, remote, targets
+		r.Balance = &Balance{Sticky: r.Balance.Sticky, NoPassive: noPassive, Live: r.Balance.Live}
 		changed = append(changed, r)
 	}
 	// What the proxy passes over, as a route edited by hand, or doesn't have, keeps
@@ -485,6 +544,46 @@ func (m *Manager) applyFleetLocked(ctx context.Context) error {
 		return nil
 	}
 	return m.Proxy.PutRoutes(ctx, changed)
+}
+
+// syncFleetTargets restores locally hosted replicas from the checkpoint. A
+// replacement container can open only the endpoint for its own ID and key.
+func (m *Manager) syncFleetTargets(ctx context.Context) {
+	m.fleet.targetMu.Lock()
+	defer m.fleet.targetMu.Unlock()
+	f := m.loadFleet()
+	for t, listener := range m.fleet.targets {
+		if !slices.Contains(f.Targets, t) || !listener.Current(ctx, m.Client, t) {
+			_ = listener.Close()
+			delete(m.fleet.targets, t)
+		}
+	}
+	if len(f.Targets) == 0 {
+		m.fleet.targets = nil
+		return
+	}
+	if m.fleet.targets == nil {
+		m.fleet.targets = make(map[fleetlink.Target]*fleetlink.Listener)
+	}
+	for _, t := range f.Targets {
+		if _, ok := m.fleet.targets[t]; ok {
+			continue
+		}
+		if listener, err := fleetlink.Listen(ctx, m.Client, t); err == nil {
+			m.fleet.targets[t] = listener
+		} else {
+			m.logger().DebugContext(ctx, "the agent could not open a fleet replica's verified endpoint", slog.String("container", t.Container), slog.String("error", err.Error()))
+		}
+	}
+}
+
+func (m *Manager) closeFleetTargets() {
+	m.fleet.targetMu.Lock()
+	defer m.fleet.targetMu.Unlock()
+	for _, listener := range m.fleet.targets {
+		_ = listener.Close()
+	}
+	m.fleet.targets = nil
 }
 
 // splitRemote moves what a fleet route dials of its replicas on other servers from
@@ -519,6 +618,7 @@ func (m *Manager) RunFleet(ctx context.Context) {
 	m.fleet.running = true
 	m.fleet.mu.Unlock()
 	defer func() {
+		m.closeFleetTargets()
 		m.fleet.mu.Lock()
 		m.fleet.running = false
 		m.fleet.mu.Unlock()
@@ -539,7 +639,7 @@ func (m *Manager) RunFleet(ctx context.Context) {
 		// A server with no fleet route, which is every server outside a fleet,
 		// keeps no timer for them: it waits for PutFleet to give it one (#996).
 		f := m.loadFleet()
-		if len(f.Routes) == 0 {
+		if len(f.Routes)+len(f.Targets) == 0 {
 			tick.Stop()
 			fails.Stop()
 			select {
@@ -552,9 +652,22 @@ func (m *Manager) RunFleet(ctx context.Context) {
 			probe = false
 			continue
 		}
+		if probe {
+			m.syncFleetTargets(ctx)
+		}
+		if len(f.Routes) == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-kick:
+			case <-tick.C:
+			}
+			probe = true
+			continue
+		}
 		changed := m.ejectFailing(ctx)
 		if probe {
-			changed = m.probeFleet(ctx) || changed
+			changed = m.probeFleet(ctx) || changed || m.SecureFleet
 		}
 		changed = m.decidePassive() || changed
 		// What a route lists of the others, against what it would now: a list put
@@ -723,14 +836,14 @@ func (m *Manager) ejectFailing(ctx context.Context) bool {
 // probeFleet probes each address once and samples what's in flight to it, and says
 // whether any answer changed.
 func (m *Manager) probeFleet(ctx context.Context) bool {
-	addresses, draining := m.fleetAddresses(ctx)
+	addresses, draining, targets := m.fleetAddresses(ctx)
 	if len(addresses)+len(draining) == 0 {
 		return false
 	}
 	results := make([]bool, len(addresses))
 	var wg sync.WaitGroup
 	for i, a := range addresses {
-		wg.Go(func() { results[i] = m.probe(ctx, a) })
+		wg.Go(func() { results[i] = m.probe(ctx, a, targets[a]) })
 	}
 	wg.Wait()
 	now := m.now()
@@ -787,7 +900,8 @@ func (m *Manager) probeFleet(ctx context.Context) bool {
 // fleetAddresses are what the fleet routes may send to: each route's replicas on
 // other servers, but those draining, and what it dials on this one; and apart, the
 // addresses draining, still counted, not probed.
-func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string) {
+func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string, targets map[string]fleetlink.Target) {
+	targets = map[string]fleetlink.Target{}
 	f := m.loadFleet()
 	add := func(to *[]string, a string) {
 		if !slices.Contains(*to, a) {
@@ -797,9 +911,10 @@ func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string) 
 	for _, r := range f.Routes {
 		for _, u := range r.Upstreams {
 			if u.Draining {
-				add(&draining, u.Address)
+				add(&draining, u.dial())
 			} else {
-				add(&live, u.Address)
+				add(&live, u.dial())
+				targets[u.dial()] = u.target()
 			}
 		}
 	}
@@ -813,7 +928,7 @@ func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string) 
 	// What a route dials of this server's own is the table's, which m.mu guards.
 	if err := m.mu.lock(ctx); err != nil {
 		slices.Sort(live)
-		return live, draining
+		return live, draining, targets
 	}
 	defer m.mu.unlock()
 	if routes, err := m.Proxy.Routes(ctx); err == nil && m.table.load(m.Dir) == nil {
@@ -831,7 +946,7 @@ func (m *Manager) fleetAddresses(ctx context.Context) (live, draining []string) 
 	}
 	slices.Sort(live)
 	slices.Sort(draining)
-	return live, draining
+	return live, draining, targets
 }
 
 // FleetProbe stands in for a TCP connect in tests; nil connects.
@@ -841,13 +956,23 @@ type FleetProbe func(ctx context.Context, address string) bool
 // private network lets it through to a replica on another server by the agent's
 // cgroup, as it lets the proxy by its own; nothing set on the socket counts (ADR
 // 0120).
-func (m *Manager) probe(ctx context.Context, address string) bool {
+func (m *Manager) probe(ctx context.Context, address string, target fleetlink.Target) bool {
 	if m.FleetProbe != nil {
 		return m.FleetProbe(ctx, address)
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetProbeTimeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	dial := func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	}
+	if target.Container != "" {
+		var err error
+		dial, err = target.Connector()
+		if err != nil {
+			return false
+		}
+	}
+	conn, err := dial(ctx)
 	if err != nil {
 		return false
 	}
@@ -908,10 +1033,10 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 			})
 		}
 		for _, u := range fr.Upstreams {
-			healthy := m.fleet.probed[u.Address]
+			healthy := m.fleet.probed[u.dial()]
 			out = append(out, FleetStatus{
 				Environment: fr.Environment, Name: fr.Name, Address: u.Address, Server: u.Server,
-				Healthy: !u.Draining && healthy, InFlight: m.fleet.inFlight[u.Address], Sampled: sampled(u.Address),
+				Healthy: !u.Draining && healthy, InFlight: m.fleet.inFlight[u.dial()], Sampled: sampled(u.dial()),
 				Draining: u.Draining, SameRegion: f.Region == "" || u.Region == "" || u.Region == f.Region,
 			})
 		}
@@ -922,7 +1047,17 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 		if !out[k].Draining {
 			continue
 		}
-		if n, err := m.Proxy.InFlight(ctx, out[k].Address); err == nil {
+		dial := out[k].Address
+		if out[k].Server != "" {
+			r, _, _ := m.fleetRoute(RouteID(resource.Ref{Kind: "route", Scope: out[k].Environment, Name: out[k].Name}))
+			for _, u := range r.Upstreams {
+				if u.Server == out[k].Server && u.Address == dial {
+					dial = u.dial()
+					break
+				}
+			}
+		}
+		if n, err := m.Proxy.InFlight(ctx, dial); err == nil {
 			out[k].InFlight = n
 		}
 	}
@@ -934,12 +1069,12 @@ func (m *Manager) FleetStatus(ctx context.Context) (uint64, []FleetStatus, error
 
 // fleetRouteFor is a route's Balance and its replicas on other servers, as put
 // gives a fleet route as it applies.
-func (m *Manager) fleetRouteFor(id string, local []string, sticky bool) (*Balance, []string) {
+func (m *Manager) fleetRouteFor(id string, local []string, sticky bool) (*Balance, []string, map[string]fleetlink.Target) {
 	fr, region, ok := m.fleetRoute(id)
 	if !ok {
-		return &Balance{Sticky: sticky}, nil
+		return &Balance{Sticky: sticky}, nil, nil
 	}
-	return &Balance{Sticky: sticky}, m.remote(fr, region, local)
+	return &Balance{Sticky: sticky}, m.remote(fr, region, local), fr.targets()
 }
 
 // remote is Remote's pick, while the paths are open to the proxy, and none while

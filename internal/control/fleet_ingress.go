@@ -78,7 +78,7 @@ func (f *fleetIngress) hearChanges(ctx context.Context) {
 func newFleetIngress(cfg Config) *fleetIngress {
 	hub := cfg.Fleet
 	keeper := &fleetingress.Keeper{
-		DB: cfg.Store, Decoder: cfg.Secrets, Agents: balancers{cfg.Agents}, Servers: hub.List, Excluded: hub.Admissions, Logger: cfg.Logger,
+		SecureReplicas: true, DB: cfg.Store, Decoder: cfg.Secrets, Agents: balancers{cfg.Agents}, Servers: hub.List, Excluded: hub.Admissions, Logger: cfg.Logger,
 	}
 	if cfg.mesh != nil {
 		keeper.Mesh = meshMembers{cfg.mesh}

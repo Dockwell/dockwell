@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
 )
 
 // RegionLabel is the server label whose value is its region (ADR 0091).
@@ -74,6 +75,9 @@ type Inputs struct {
 	// open again, as a missing confirmation never takes away what a server sends
 	// to (ADR 0120). Nil gives none.
 	Given func(server, environment, name, address string) bool
+	// Identity supplies each endpoint's credential. The keeper retains an
+	// endpoint's credential across refreshes and in its checkpoint.
+	Identity func(server, address, container string) string
 }
 
 // Address is one container's address on the private network.
@@ -141,15 +145,23 @@ func Compute(in Inputs) Plan {
 					replica := Replica{Server: s, Environment: r.Environment, Service: r.Service}
 					for _, a := range in.Addresses(replica) {
 						addr, err := netip.ParseAddr(a.Address)
-						if err != nil || !addr.Is4() || a.Container != "" && in.Gone[a.Container] {
+						if err != nil || !addr.Is4() || a.Container != "" && in.Gone[a.Container] ||
+							in.Identity != nil && a.Container == "" {
 							continue
 						}
 						dial := netip.AddrPortFrom(addr, uint16(min(r.Port, 65535))).String()
-						ups = append(ups, found{
-							up:   &agentv1.FleetUpstream{ServerId: s, Address: dial, Region: in.Servers[s].Region, Draining: in.Draining[replica]},
-							path: &agentv1.MeshIngress{From: in.Mesh[at].Address.String(), To: addr.String(), Port: r.Port},
-							to:   s,
-						})
+						up := &agentv1.FleetUpstream{ServerId: s, Address: dial, Region: in.Servers[s].Region, Draining: in.Draining[replica]}
+						path := &agentv1.MeshIngress{From: in.Mesh[at].Address.String(), To: addr.String(), Port: r.Port}
+						if in.Identity != nil {
+							up.ContainerId, up.Key = a.Container, in.Identity(s, dial, a.Container)
+							target := fleetlink.Target{Address: dial, Container: a.Container, Key: up.Key}
+							path.Port = uint32(target.Wire().Port())
+							if out.Calls[s] == nil {
+								out.Calls[s] = &agentv1.PutFleetCall{Region: in.Servers[s].Region}
+							}
+							addTarget(out.Calls[s], &agentv1.FleetTarget{Address: dial, ContainerId: a.Container, Key: up.Key})
+						}
+						ups = append(ups, found{up: up, path: path, to: s})
 					}
 				}
 			}
@@ -182,10 +194,23 @@ func Compute(in Inputs) Plan {
 			call.Routes = append(call.Routes, fr)
 		}
 	}
+	for _, c := range out.Calls {
+		slices.SortFunc(c.Targets, func(a, b *agentv1.FleetTarget) int {
+			return cmp.Or(strings.Compare(a.GetAddress(), b.GetAddress()), strings.Compare(a.GetContainerId(), b.GetContainerId()))
+		})
+	}
 	for s := range out.Paths {
 		slices.SortFunc(out.Paths[s], func(a, b *agentv1.MeshIngress) int {
 			return cmp.Or(strings.Compare(a.GetFrom(), b.GetFrom()), strings.Compare(a.GetTo(), b.GetTo()), cmp.Compare(a.GetPort(), b.GetPort()))
 		})
 	}
 	return out
+}
+
+func addTarget(call *agentv1.PutFleetCall, target *agentv1.FleetTarget) {
+	if !slices.ContainsFunc(call.Targets, func(v *agentv1.FleetTarget) bool {
+		return v.GetAddress() == target.GetAddress() && v.GetContainerId() == target.GetContainerId()
+	}) {
+		call.Targets = append(call.Targets, target)
+	}
 }

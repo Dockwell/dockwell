@@ -35,6 +35,7 @@ import (
 	"github.com/dockwell/dockwell/internal/delivery"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress"
+	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
 	"github.com/dockwell/dockwell/internal/registry"
 	"github.com/dockwell/dockwell/internal/resource"
 	containerkind "github.com/dockwell/dockwell/internal/resource/container"
@@ -2229,10 +2230,13 @@ func (c *calls) putFleet(ctx context.Context, put *agentv1.PutFleetCall) *agentv
 		return callFailed(errors.New("this agent has no ingress to balance fleet routes with"))
 	}
 	f := ingress.Fleet{Generation: put.GetGeneration(), Region: put.GetRegion()}
+	for _, t := range put.GetTargets() {
+		f.Targets = append(f.Targets, fleetlink.Target{Address: t.GetAddress(), Container: t.GetContainerId(), Key: t.GetKey()})
+	}
 	for _, r := range put.GetRoutes() {
 		fr := ingress.FleetRoute{Environment: r.GetEnvironment(), Name: r.GetName(), Service: r.GetService(), Port: r.GetPort(), Sticky: r.GetSticky(), LocalDraining: r.GetLocalDraining()}
 		for _, u := range r.GetUpstreams() {
-			fr.Upstreams = append(fr.Upstreams, ingress.FleetUpstream{Server: u.GetServerId(), Address: u.GetAddress(), Region: u.GetRegion(), Draining: u.GetDraining()})
+			fr.Upstreams = append(fr.Upstreams, ingress.FleetUpstream{Server: u.GetServerId(), Address: u.GetAddress(), Region: u.GetRegion(), Draining: u.GetDraining(), Container: u.GetContainerId(), Key: u.GetKey()})
 		}
 		f.Routes = append(f.Routes, fr)
 	}
