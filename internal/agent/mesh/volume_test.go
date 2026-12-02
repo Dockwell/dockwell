@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -31,11 +32,20 @@ import (
 	"github.com/dockwell/dockwell/internal/volumetool"
 )
 
+// The wire port is inside Linux's ephemeral range. Give each fixture its own
+// loopback peers so it can run alongside tests opening sockets on 127.0.0.1.
+func volumeTestPeers() (source, target netip.Addr) {
+	addr := [4]byte{127, byte(1 + rand.IntN(254)), byte(rand.IntN(256)), byte(rand.IntN(256))}
+	source = netip.AddrFrom4(addr)
+	addr[3] ^= 1
+	return source, netip.AddrFrom4(addr)
+}
+
 // A peer that reconnects while its copy still runs hears the volume is busy, and
 // once the copy's connection drops, a retry resumes at once. The publication
 // runs on fleethttp's server, not net/http's (#996).
 func TestVolumeServerAnswersBusyThenResumesAfterADrop(t *testing.T) {
-	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	source, target := volumeTestPeers()
 	file, err := os.CreateTemp(t.TempDir(), "source")
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +112,7 @@ func TestVolumeServerAnswersBusyThenResumesAfterADrop(t *testing.T) {
 }
 
 func TestReceiveVolumeResumesAndChecksPeerTicketAndChecksum(t *testing.T) {
-	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	source, target := volumeTestPeers()
 	file, err := os.CreateTemp(t.TempDir(), "source")
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +254,7 @@ func TestFleetImportReturnsTheSameReceiptAfterTheCallerLeaves(t *testing.T) {
 }
 
 func TestFleetReceiveUsesSavedOffsetsAcrossCalls(t *testing.T) {
-	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	source, target := volumeTestPeers()
 	listen, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.AddrPortFrom(source, fleet.VolumePort)))
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +325,7 @@ func TestFleetReceiveUsesSavedOffsetsAcrossCalls(t *testing.T) {
 }
 
 func TestVolumeDialerRequiresTheApprovedLiteralEndpoint(t *testing.T) {
-	source, target := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	source, target := volumeTestPeers()
 	endpoint := netip.AddrPortFrom(source, fleet.VolumePort)
 	listener, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(endpoint))
 	if err != nil {
@@ -339,9 +349,9 @@ func TestVolumeDialerRequiresTheApprovedLiteralEndpoint(t *testing.T) {
 		}
 	}
 	reject("udp", endpoint.String())
-	reject("tcp", "localhost:51824")
-	reject("tcp", "127.0.0.3:51824")
-	reject("tcp", "127.0.0.1:51823")
+	reject("tcp", fmt.Sprintf("localhost:%d", fleet.VolumePort))
+	reject("tcp", netip.AddrPortFrom(target, fleet.VolumePort).String())
+	reject("tcp", netip.AddrPortFrom(source, fleet.VolumePort-1).String())
 	c, err := dial(t.Context(), "tcp", endpoint.String())
 	if err != nil {
 		t.Fatal(err)
