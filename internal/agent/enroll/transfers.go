@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -45,20 +46,37 @@ var noTransferGzip = connect.WithAcceptCompression("gzip", nil, nil)
 // each part's bytes over in one buffer the stream keeps, so what a part holds is
 // good until the stream's next part, which is how an upload writes it.
 type Transfers struct {
-	agentv1connect.AgentServiceClient
-	hc  *http.Client
-	url string
+	hc      *http.Client
+	url     string
+	send    func() *connect.Client[agentv1.SendFileRequest, agentv1.SendFileResponse]
+	receive func() *connect.Client[agentv1.ReceiveFileRequest, agentv1.ReceiveFileResponse]
 }
 
 func newTransfers(hc *http.Client, controlURL string) *Transfers {
+	// As the generated client does: an address that ends in a slash would
+	// otherwise name //dockwell.agent.v1..., which a mux redirects, and a 301
+	// turns the call into a GET.
+	url := strings.TrimRight(controlURL, "/")
 	return &Transfers{
-		AgentServiceClient: agentv1connect.NewAgentServiceClient(hc, controlURL, connect.WithGRPC(), noTransferGzip),
-		hc:                 hc,
-		// As the generated client does: an address that ends in a slash would
-		// otherwise name //dockwell.agent.v1..., which a mux redirects, and a 301
-		// turns the call into a GET.
-		url: strings.TrimRight(controlURL, "/"),
+		hc:  hc,
+		url: url,
+		send: sync.OnceValue(func() *connect.Client[agentv1.SendFileRequest, agentv1.SendFileResponse] {
+			return agentRPC[agentv1.SendFileRequest, agentv1.SendFileResponse](hc, url, agentv1connect.AgentServiceSendFileProcedure, noTransferGzip)
+		}),
+		receive: sync.OnceValue(func() *connect.Client[agentv1.ReceiveFileRequest, agentv1.ReceiveFileResponse] {
+			return agentRPC[agentv1.ReceiveFileRequest, agentv1.ReceiveFileResponse](hc, url, agentv1connect.AgentServiceReceiveFileProcedure, noTransferGzip)
+		}),
 	}
+}
+
+// SendFile opens a stream for a download from the agent.
+func (t *Transfers) SendFile(ctx context.Context) *connect.ClientStreamForClient[agentv1.SendFileRequest, agentv1.SendFileResponse] {
+	return t.send().CallClientStream(ctx)
+}
+
+// ReceiveFile opens an upload as decoded protobuf messages.
+func (t *Transfers) ReceiveFile(ctx context.Context, req *connect.Request[agentv1.ReceiveFileRequest]) (*connect.ServerStreamForClient[agentv1.ReceiveFileResponse], error) {
+	return t.receive().CallServerStream(ctx, req)
 }
 
 // maxPart bounds a part's memory and leaves room for older control planes'

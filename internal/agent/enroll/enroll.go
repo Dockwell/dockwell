@@ -30,7 +30,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -223,7 +222,8 @@ func joinAt(ctx context.Context, pin, controlURL string, req *agentv1.JoinReques
 			t.TLSHandshakeTimeout = joinHandshake
 		}
 	}
-	return agentv1connect.NewAgentServiceClient(hc, controlURL, connect.WithGRPC()).Join(ctx, connect.NewRequest(req))
+	rpc := agentRPC[agentv1.JoinRequest, agentv1.JoinResponse](hc, controlURL, agentv1connect.AgentServiceJoinProcedure)
+	return rpc.CallUnary(ctx, connect.NewRequest(req))
 }
 
 // neverArrived reports a join that didn't reach the control plane at that address.
@@ -448,14 +448,14 @@ func (i *Identity) clientTLS(controlURL string) (*tls.Config, error) {
 // release when done with it: TLS fixes a connection's certificate at the
 // handshake, so a renewed certificate only reaches the control plane on
 // connections made after it.
-func (i *Identity) Client() (client agentv1connect.AgentServiceClient, release func(), err error) {
+func (i *Identity) Client() (client *Client, release func(), err error) {
 	controlURL := i.URL()
 	cfg, err := i.clientTLS(controlURL)
 	if err != nil {
 		return nil, nil, err
 	}
 	hc := httpClient(cfg)
-	return agentv1connect.NewAgentServiceClient(hc, controlURL, connect.WithGRPC()), hc.CloseIdleConnections, nil
+	return &Client{hc: hc, url: controlURL}, hc.CloseIdleConnections, nil
 }
 
 // LogUpload prepares a dedicated transport. Opening the stream uses the
@@ -480,11 +480,7 @@ func (i *Identity) logsClient(controlURL string) *connect.Client[agentv1.SendLog
 	i.logsMu.Lock()
 	defer i.logsMu.Unlock()
 	if i.logsRPC == nil || i.logsURL != controlURL {
-		method := agentv1.File_dockwell_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SendLogs")
-		i.logsRPC = connect.NewClient[agentv1.SendLogsRequest, agentv1.SendLogsResponse](
-			logHTTPClient{}, strings.TrimRight(controlURL, "/")+agentv1connect.AgentServiceSendLogsProcedure,
-			connect.WithGRPC(), connect.WithSchema(method),
-		)
+		i.logsRPC = agentRPC[agentv1.SendLogsRequest, agentv1.SendLogsResponse](logHTTPClient{}, controlURL, agentv1connect.AgentServiceSendLogsProcedure)
 		i.logsURL = controlURL
 	}
 	return i.logsRPC
@@ -544,7 +540,7 @@ const (
 // of them in all, before the agent writes it to the app. An upload to an app that
 // reads slowly waits there, so 16 forwards hold 1 MiB at most, where a
 // transfer's window took an agent past its 40 MB (ADR 0061).
-func (i *Identity) ForwardClient() (client agentv1connect.AgentServiceClient, release func(), err error) {
+func (i *Identity) ForwardClient() (client *connect.Client[agentv1.ForwardRequest, agentv1.ForwardResponse], release func(), err error) {
 	controlURL := i.URL()
 	cfg, err := i.clientTLS(controlURL)
 	if err != nil {
@@ -555,7 +551,8 @@ func (i *Identity) ForwardClient() (client agentv1connect.AgentServiceClient, re
 		MaxReceiveBufferPerStream:     ForwardWindow,
 		MaxReceiveBufferPerConnection: ForwardWindow * ForwardsPerConn,
 	}
-	return agentv1connect.NewAgentServiceClient(hc, controlURL, connect.WithGRPC()), hc.CloseIdleConnections, nil
+	client = agentRPC[agentv1.ForwardRequest, agentv1.ForwardResponse](hc, controlURL, agentv1connect.AgentServiceForwardProcedure)
+	return client, hc.CloseIdleConnections, nil
 }
 
 const (

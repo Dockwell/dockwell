@@ -13,8 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
-	"github.com/dockwell/dockwell/gen/dockwell/agent/v1/agentv1connect"
 	"github.com/dockwell/dockwell/internal/agent/enroll"
 	"github.com/dockwell/dockwell/internal/docker"
 )
@@ -56,7 +57,7 @@ type forwardPool struct {
 }
 
 type forwardConn struct {
-	client  agentv1connect.AgentServiceClient
+	client  *connect.Client[agentv1.ForwardRequest, agentv1.ForwardResponse]
 	release func()
 	carries int
 }
@@ -64,7 +65,7 @@ type forwardConn struct {
 // take gives a forward a connection: one with room, or a new one, which goes once
 // it carries nothing, so a renewed certificate reaches the next. It says how to
 // give it back.
-func (p *forwardPool) take(id *enroll.Identity) (agentv1connect.AgentServiceClient, func(), error) {
+func (p *forwardPool) take(id *enroll.Identity) (*connect.Client[agentv1.ForwardRequest, agentv1.ForwardResponse], func(), error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.open >= maxForwards {
@@ -134,7 +135,7 @@ func (c *calls) forward(ctx context.Context, call *agentv1.ForwardCall) *agentv1
 	defer conn.Close()
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream := client.Forward(streamCtx)
+	stream := client.CallBidiStream(streamCtx)
 	defer func() { _ = stream.CloseRequest(); _ = stream.CloseResponse() }()
 	if err := stream.Send(&agentv1.ForwardRequest{Stream: call.GetStream()}); err != nil {
 		return fail(fmt.Errorf("can't open the forward's stream: %w", err))
