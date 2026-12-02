@@ -35,6 +35,7 @@ import { feed, renderWithApi } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { FleetProvider } from "../servers/useFleet";
 import { ChangeSheetProvider, type Opening, useChangeSheet } from "./ChangeSheet";
+import { shortFingerprint } from "./plan";
 
 function Opener({ opening }: { opening: Opening }) {
   const sheet = useChangeSheet();
@@ -51,7 +52,7 @@ function waiting(change: Change, seconds: number, ports: number[] = [22]): Chang
     steps: [
       create(StepProgressSchema, {
         serverId: "srv_1",
-        resourceId: "res_web",
+        resourceId: change.plan?.resources[0]?.id ?? "res_web",
         state: StepState.RUNNING,
         confirmation: create(ChangeConfirmationSchema, {
           serverId: "srv_1",
@@ -100,10 +101,7 @@ async function applyAndWait(change: Change, watch: ReturnType<typeof feed<WatchC
   return user;
 }
 
-// What the watch said a change waits for, which its apply's answer, read before the step began
-// to wait and delivered after, mustn't take away: the server says it once, and the CI flake on
-// #415 and #505 was this sheet losing it, while the Firewall tab listed the rule as waiting.
-it("keeps a wait the watch said, when the apply's own answer comes after it without it", async () => {
+it.each([StepState.WAITING, StepState.RUNNING])("keeps the live wait over an older Apply step (%s)", async (state) => {
   const user = userEvent.setup();
   const change = webPlanned();
   const watch = feed<WatchChangeResponse>();
@@ -155,8 +153,57 @@ it("keeps a wait the watch said, when the apply's own answer comes after it with
   );
   expect(await screen.findByRole("button", { name: "Keep the change" })).toBeVisible();
   // The apply's answer, as it was read, before the step waited.
-  await act(async () => answer({ change: moved(change, { state: ChangeState.APPLYING, steps: [running()] }) }));
+  await act(async () =>
+    answer({ change: moved(change, { state: ChangeState.APPLYING, steps: [{ ...running(), state }] }) }),
+  );
   expect(screen.getByRole("button", { name: "Keep the change" })).toBeVisible();
+});
+
+it("keeps the latest firewall change when two Apply responses arrive in reverse order", async () => {
+  const user = userEvent.setup();
+  const change = policyPlanned();
+  const watch = feed<WatchChangeResponse>();
+  const answers: ((value: { change: Change }) => void)[] = [];
+  const confirms: ConfirmChangeRequest[] = [];
+  renderWithApi(
+    <FleetProvider>
+      <ChangeSheetProvider>
+        <Opener opening={{ kind: "plan", make: () => Promise.resolve({ change }) }} />
+      </ChangeSheetProvider>
+    </FleetProvider>,
+    {
+      changes: {
+        watchChange: watch.stream,
+        applyChange: () => new Promise<{ change: Change }>((resolve) => answers.push(resolve)),
+        confirmChange: (req) => {
+          confirms.push(req);
+          return {};
+        },
+      },
+    },
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+  await user.type(within(sheet).getByRole("textbox", { name: /to apply it/ }), shortFingerprint(change.plan));
+  // Both shortcuts reach the sheet before React can render the busy state.
+  act(() => {
+    for (let i = 0; i < 2; i++) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    }
+  });
+  await waitFor(() => expect(answers).toHaveLength(2));
+  const latest = waiting(change, 45);
+  await act(async () => answers[1]?.({ change: latest }));
+  expect(await screen.findByRole("button", { name: "Keep the change" })).toBeVisible();
+  await act(async () => answers[0]?.({ change: moved(change, { state: ChangeState.APPLYING, steps: [] }) }));
+  const keep = screen.getByRole("button", { name: "Keep the change" });
+  expect(keep).toBeVisible();
+  await user.click(keep);
+  await waitFor(() => expect(confirms).toHaveLength(1));
+  expect(confirms[0]).toMatchObject({
+    id: change.id,
+    serverId: "srv_1",
+    deadline: latest.steps[0]?.confirmation?.deadline,
+  });
 });
 
 it("offers Keep for SSH settings only after a fresh connection proves this change", async () => {

@@ -572,6 +572,8 @@ function ChangeSheet({
   const { servers: fleetServers } = useFleetView();
   // The plan this sheet made, if it made one: its to discard unless it applies.
   const proposal = useRef<Proposal | undefined>(undefined);
+  const applyGeneration = useRef(0);
+  const watchedApplying = useRef<string>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const confirmField = useRef<HTMLInputElement>(null);
@@ -610,7 +612,11 @@ function ChangeSheet({
   useEffect(() => {
     if (!id || !moving) return;
     const abort = new AbortController();
-    void followChange(transport, id, abort.signal, (next) => setChange((was) => later(was, next)));
+    void followChange(transport, id, abort.signal, (next) => {
+      if (abort.signal.aborted || next.id !== id) return;
+      if (next.state === ChangeState.APPLYING) watchedApplying.current = id;
+      setChange((was) => later(was, next));
+    });
     return () => abort.abort();
   }, [transport, id, moving]);
 
@@ -708,6 +714,7 @@ function ChangeSheet({
 
   const apply = useCallback(async () => {
     if (!change || !canApply || busy) return;
+    const generation = ++applyGeneration.current;
     setBusy("apply");
     setFailure(undefined);
     // Closing the sheet while it applies leaves it to apply.
@@ -724,8 +731,17 @@ function ChangeSheet({
           acknowledgeStalePostgres: stalePostgres ? typed.trim() : "",
         }),
       );
-      setChange((was) => later(was, res.change));
+      if (generation !== applyGeneration.current) return;
+      const next = res.change;
+      const watchHasProgress = watchedApplying.current === change.id;
+      setChange((was) => {
+        if (was?.id !== change.id || next?.id !== change.id) return was;
+        // Once the watch reports progress, it has the live steps and their confirmation.
+        if (watchHasProgress && was.state === ChangeState.APPLYING && next.state === ChangeState.APPLYING) return was;
+        return later(was, next);
+      });
     } catch (err) {
+      if (generation !== applyGeneration.current) return;
       // Still planned: closing discards it, as before.
       if (held) held.keep = false;
       opening.onChange?.(change);
@@ -739,7 +755,7 @@ function ChangeSheet({
         setFailure(err instanceof PasskeyError ? new Error(explain(err)) : err);
       }
     } finally {
-      setBusy(undefined);
+      if (generation === applyGeneration.current) setBusy(undefined);
     }
   }, [change, canApply, busy, client, transport, explain, t, opening, stalePostgres, typed]);
 
