@@ -1147,6 +1147,9 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			if err := fromCaddy("http://" + legacy + ":8080/"); err == nil {
 				t.Fatal("uninstall left the live legacy mesh admission")
 			}
+			if err := exec.CommandContext(t.Context(), "docker", "--host=unix://"+a.socket, "exec", "same-a", "wget", "-T", "2", "-qO-", "http://"+legacy+":8080/").Run(); err != nil {
+				t.Fatalf("uninstall removed ordinary service forwarding: %v", err)
+			}
 			a.d.Ingress, b.d.Ingress = paths, paths
 			for _, n := range []dockerNode{a, b} {
 				if err := apply(n, "", ""); err != nil {

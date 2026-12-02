@@ -81,6 +81,9 @@ func (k *Kernel) cgroups(ctx context.Context) ([]string, string, error) {
 			return nil, "", err
 		}
 		proxy = groupMatch(base, group)
+		if group != "" && proxy == "" {
+			return nil, "", errors.New("could not verify Caddy's fleet socket cgroup")
+		}
 		if proxy != "" {
 			groups = append(groups, proxy)
 		}

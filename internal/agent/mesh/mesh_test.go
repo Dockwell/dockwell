@@ -581,3 +581,25 @@ func TestApprovedRotationSurvivesAgentRestart(t *testing.T) {
 		t.Fatal("the retired key was still usable")
 	}
 }
+
+func TestFleetRoutingClassifiesOnlyReviewedNewTuples(t *testing.T) {
+	desired := &agentv1.MeshDesired{
+		Address: "10.111.255.1/32", ContainerBlock: "10.112.0.0/20",
+		Peers: []*agentv1.MeshPeer{{Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20"}},
+		Ingress: []*agentv1.MeshIngress{
+			{From: "10.111.255.2", To: "10.112.15.193", Port: 8080, DockerAddress: "10.112.0.5"},
+			{From: "10.111.255.2", To: "10.112.0.5", Port: 8081},
+		},
+	}
+	local := []network{{bridge: "br-app", subnet: netip.MustParsePrefix("10.112.0.0/26")}}
+	_, rules, ok := strings.Cut(firewall(desired, local, true, ingressSockets{}, nil), "chain fleet_route {")
+	if !ok {
+		t.Fatal("fleet routing classifier is absent")
+	}
+	rules, _, _ = strings.Cut(rules, "\n}")
+	want := `iifname "dockwell-mesh" ip saddr 10.111.255.2 ip daddr 10.112.15.193 tcp dport 8080 meta mark set meta mark | 0x80`
+	if !strings.Contains(rules, want) || strings.Count(rules, "tcp dport") != 1 ||
+		strings.Contains(rules, "8081") || !strings.Contains(rules, "ct state established ct direction original ct mark") {
+		t.Fatalf("unexpected fleet classifier:\n%s", rules)
+	}
+}

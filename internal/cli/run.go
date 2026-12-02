@@ -430,7 +430,11 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		routes.FleetKernel = &fleetaddr.Kernel{
 			Client: client, Dir: dir.Ingress(), Tools: &hosttool.Runner{}, ProxyGroup: proxy.FleetCgroup,
 			MeshAdmissions: func(ctx context.Context) ([]*agentv1.MeshIngress, error) {
-				return meshOf.Load().FleetAdmissions(ctx)
+				private := meshOf.Load()
+				if private == nil {
+					return nil, errors.New("the agent is still restoring the mesh ingress policy")
+				}
+				return private.FleetAdmissions(ctx)
 			},
 		}
 	}

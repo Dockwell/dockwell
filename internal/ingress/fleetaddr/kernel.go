@@ -214,13 +214,18 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 	if err != nil {
 		return err
 	}
-	localGroups, proxy, err := k.cgroups(ctx)
-	if err != nil {
-		return err
-	}
-	legacy, err := k.reconcileLegacy(ctx, targets)
-	if err != nil {
-		return err
+	var localGroups []string
+	var proxy string
+	var legacy map[string][]legacyPath
+	if !uninstall {
+		localGroups, proxy, err = k.cgroups(ctx)
+		if err != nil {
+			return err
+		}
+		legacy, err = k.reconcileLegacy(ctx, targets)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Keep classifying marked traffic until an owned range has actually
@@ -362,7 +367,8 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		}
 	}
 	k.issues = make(map[string]string)
-	for _, t := range targets {
+	for i := range targets {
+		t := targets[i]
 		if len(t.Ports) == 0 {
 			continue
 		}
@@ -524,7 +530,8 @@ func (k *Kernel) fenceCheckpoint() string {
 func (k *Kernel) installFence(ctx context.Context, targets []Target, held []string) error {
 	const table = "inet dockwell_fleet"
 	var elements []string
-	for _, t := range targets {
+	for i := range targets {
+		t := &targets[i]
 		if !t.Draining {
 			continue
 		}
@@ -621,7 +628,8 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	var out []Status
-	for _, target := range targets {
+	for i := range targets {
+		target := targets[i]
 		stamp, stamped := k.stamps[target.Address]
 		problem := cmp.Or(k.rangeProblem, k.issues[target.Address])
 		status := Status{Target: target, Stamped: stamped && problem == "", Problem: problem}
