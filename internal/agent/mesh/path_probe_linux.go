@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -54,8 +55,9 @@ type pathAuth struct {
 }
 
 type pathListener struct {
-	mu   sync.Mutex
-	keys map[[16]byte]*pathAuth
+	mu      sync.Mutex
+	keys    map[[16]byte]*pathAuth
+	receipt func(*agentv1.MeshPathReceipt)
 }
 
 // probeKeyID lets the receiver look up the single HMAC key to check.
@@ -75,12 +77,15 @@ func signPath(packet, key []byte, response bool) {
 	mac.Sum(packet[:pathTagOffset])
 }
 
-func pathRequest(key []byte) [pathPacketSize]byte {
+func pathRequest(key []byte, ports ...uint16) [pathPacketSize]byte {
 	var packet [pathPacketSize]byte
 	copy(packet[:], pathMagic)
 	id := probeKeyID(key)
 	copy(packet[len(pathMagic):], id[:])
 	_, _ = rand.Read(packet[len(pathMagic)+len(id) : pathSourceOffset])
+	if len(ports) > 0 {
+		binary.BigEndian.PutUint16(packet[pathSourceOffset:], ports[0])
+	}
 	signPath(packet[:], key, false)
 	return packet
 }
@@ -118,6 +123,10 @@ func (l *pathListener) install(config *agentv1.MeshPathProbeConfig) {
 // A response has the same length as the request. Bad packets and excess packets
 // from an authorized peer are silently discarded.
 func (l *pathListener) respond(packet []byte, source netip.Addr, now time.Time) bool {
+	return l.respondOn(packet, source, netip.Addr{}, false, now)
+}
+
+func (l *pathListener) respondOn(packet []byte, source, destination netip.Addr, tailnet bool, now time.Time) bool {
 	if !source.IsValid() || len(packet) != pathPacketSize || !bytes.Equal(packet[:len(pathMagic)], []byte(pathMagic)) {
 		return false
 	}
@@ -148,6 +157,13 @@ func (l *pathListener) respond(packet []byte, source netip.Addr, now time.Time) 
 	}
 	entry.nonces[nonce] = struct{}{}
 	entry.count++
+	port := binary.BigEndian.Uint16(packet[pathSourceOffset:])
+	if l.receipt != nil && destination.IsValid() && (port == fleet.Port || port == fleet.TransitPort) {
+		l.receipt(&agentv1.MeshPathReceipt{
+			ServerId: entry.server, KeyId: id[:], Nonce: nonce[:],
+			Destination: netip.AddrPortFrom(destination, port).String(), Source: source.String(), Tailscale: tailnet,
+		})
+	}
 	observed := source.As16()
 	copy(packet, pathReplyMagic)
 	copy(packet[pathSourceOffset:pathTagOffset], observed[:])
@@ -174,13 +190,25 @@ func pathRules(families []string, lease time.Duration) string {
 		family, header, pathConntrackZone)
 	fmt.Fprintf(&b, "chain zone_out { type filter hook output priority -310; policy accept;\n%s udp sport @listener %s ct zone set %d\n}\n",
 		family, reply, pathConntrackZone)
-	fmt.Fprintf(&b, "chain redirect_in { type nat hook prerouting priority -105; policy accept;\n%s ct zone %d udp dport @outer_ports %s redirect to :%d\n}\n",
-		family, pathConntrackZone, header, fleet.ProbePort)
+	fmt.Fprintln(&b, "chain redirect_in { type nat hook prerouting priority -105; policy accept;")
+	// Port-only DNAT preserves the observed host destination in IP_PKTINFO.
+	// Older senders leave the signed port field zero.
+	for _, port := range []int{fleet.Port, fleet.TransitPort} {
+		fmt.Fprintf(&b, "%s ct zone %d udp dport @outer_ports udp dport %d %s @th,%d,16 { 0, %d } dnat to :%d\n",
+			family, pathConntrackZone, port, header, 64+8*pathSourceOffset, port, fleet.ProbePort)
+	}
+	fmt.Fprintln(&b, "}")
 	fmt.Fprintf(&b, "chain input { type filter hook input priority -161; policy accept;\n%s udp dport @listener meta mark set meta mark & %#x\n",
 		family, ^uint32(nftables.MeshIngressMark))
 	eligibleFor := func(f string) string {
 		return fmt.Sprintf("meta nfproto %s udp dport @listener ct zone %d ct status dnat ct original proto-dst @outer_ports %s",
 			f, pathConntrackZone, header)
+	}
+	// Check the signed port against conntrack even when a reused UDP tuple
+	// skips the NAT chain on subsequent datagrams.
+	for _, port := range []int{fleet.Port, fleet.TransitPort} {
+		fmt.Fprintf(&b, "%s ct original proto-dst %d @th,%d,16 != { 0, %d } drop\n",
+			fmt.Sprintf("%s udp dport @listener ct zone %d ct status dnat %s", family, pathConntrackZone, header), port, 64+8*pathSourceOffset, port)
 	}
 	eligible := fmt.Sprintf("%s udp dport @listener ct zone %d ct status dnat ct original proto-dst @outer_ports %s",
 		family, pathConntrackZone, header)
@@ -240,7 +268,11 @@ func listenPath(ctx context.Context, network string, port int, l *pathListener) 
 					if err != nil {
 						return
 					}
-					if meta != nil && l.respond(packet[:n], src.(*net.UDPAddr).AddrPort().Addr().Unmap(), time.Now()) {
+					if meta == nil {
+						continue
+					}
+					dst, _ := netip.AddrFromSlice(meta.Dst)
+					if l.respondOn(packet[:n], src.(*net.UDPAddr).AddrPort().Addr().Unmap(), dst.Unmap(), isTailnetIngress(meta.IfIndex, dst.Unmap()), time.Now()) {
 						_, _ = p.WriteTo(packet[:n], &ipv4.ControlMessage{Src: meta.Dst, IfIndex: meta.IfIndex}, src)
 					}
 				}
@@ -256,7 +288,11 @@ func listenPath(ctx context.Context, network string, port int, l *pathListener) 
 					if err != nil {
 						return
 					}
-					if meta != nil && l.respond(packet[:n], src.(*net.UDPAddr).AddrPort().Addr().Unmap(), time.Now()) {
+					if meta == nil {
+						continue
+					}
+					dst, _ := netip.AddrFromSlice(meta.Dst)
+					if l.respondOn(packet[:n], src.(*net.UDPAddr).AddrPort().Addr().Unmap(), dst.Unmap(), isTailnetIngress(meta.IfIndex, dst.Unmap()), time.Now()) {
 						_, _ = p.WriteTo(packet[:n], &ipv6.ControlMessage{Src: meta.Dst, IfIndex: meta.IfIndex}, src)
 					}
 				}
@@ -268,6 +304,14 @@ func listenPath(ctx context.Context, network string, port int, l *pathListener) 
 		return nil, err
 	}
 	return socket, nil
+}
+
+func isTailnetIngress(index int, addr netip.Addr) bool {
+	if !fleet.IsTailscaleAddress(addr) {
+		return false
+	}
+	link, err := net.InterfaceByIndex(index)
+	return err == nil && link.Name == tailscaleInterface
 }
 
 func tailscaleAddresses() []string {
@@ -333,6 +377,13 @@ func testPath(ctx context.Context, grant *agentv1.MeshPathProbePeer, candidate *
 		return nil
 	}
 	out := &agentv1.MeshPathProbeResult{ServerId: grant.GetServerId(), Endpoint: candidate, CheckedUnix: time.Now().Unix(), GrantId: grant.GetGrantId()}
+	ingressPort := uint16(fleet.Port)
+	if candidate.GetKind() == fleet.PathRelay {
+		ingressPort = fleet.TransitPort
+	}
+	req := pathRequest(grant.GetSendKey(), ingressPort)
+	out.KeyId = slices.Clone(req[len(pathMagic) : len(pathMagic)+16])
+	out.Nonce = slices.Clone(req[pathSourceOffset-16 : pathSourceOffset])
 	if fake {
 		out.Outcome, out.RttMicros = fleet.ProbePassed, 1000
 		return out
@@ -369,7 +420,6 @@ func testPath(ctx context.Context, grant *agentv1.MeshPathProbePeer, candidate *
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	req := pathRequest(grant.GetSendKey())
 	start := time.Now()
 	if _, err := conn.Write(req[:]); err != nil {
 		out.Outcome = probeFailure(err)

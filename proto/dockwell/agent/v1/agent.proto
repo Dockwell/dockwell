@@ -4120,6 +4120,9 @@ message MeshPeer {
   repeated MeshNetwork networks = 8;
   repeated MeshLink links = 9;
   bool roaming = 10;
+  // Slice 2. Alternate approved ingress addresses during a handoff.
+  repeated string alternate_outer_addresses = 630;
+  uint32 route_mtu = 631;
 }
 
 // MeshNetwork identifies an environment's routed subnet on one server.
@@ -4156,6 +4159,8 @@ message MeshReport {
   repeated MeshDNSObservation dns_observations = 574;
   // A bridge resolver warning that does not stop the WireGuard mesh.
   string dns_problem = 575;
+  bool supports_path_handoff = 630;
+  repeated MeshPathReceipt path_receipts = 631;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -4190,6 +4195,18 @@ message MeshPathProbeResult {
   // Source IP as seen by the responder, signed in its reply.
   string observed_source = 6;
   string grant_id = 7;
+  bytes nonce = 8;
+  bytes key_id = 9;
+}
+
+// MeshPathReceipt is an observation on the authenticated receiver stream.
+message MeshPathReceipt {
+  string server_id = 1;
+  bytes key_id = 2;
+  bytes nonce = 3;
+  string destination = 4;
+  string source = 5;
+  bool tailscale = 6;
 }
 
 // MeshDNSObservation holds the last eligible workload on a reviewed bridge.

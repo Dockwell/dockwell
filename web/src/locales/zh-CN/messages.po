@@ -24161,6 +24161,12 @@ msgstr "代理已离线：{away}。"
 msgid "Options"
 msgstr "选项"
 
+msgid "Other paths being checked"
+msgstr "正在检测的其他路径"
+
+msgid "Path MTU"
+msgstr "路径 MTU"
+
 msgid "Private network"
 msgstr "私有网络"
 
@@ -24178,6 +24184,9 @@ msgstr "中继服务器"
 
 msgid "Remove a link"
 msgstr "移除链接"
+
+msgid "Returned to {active} at {switched} after it passed repeated checks."
+msgstr "{active} 多次通过检测，已于 {switched} 切回。"
 
 msgid "Review Tailscale plan"
 msgstr "审核 Tailscale 方案"
@@ -24222,6 +24231,9 @@ msgstr "正在启动 WireGuard"
 
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
+
+msgid "Using {active}. {previous} was down at {switched}."
+msgstr "正在使用 {active}。切换时（{switched}）{previous} 不可用。"
 
 msgctxt "private network state"
 msgid "Waiting for {peer}"

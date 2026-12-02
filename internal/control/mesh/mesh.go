@@ -65,6 +65,7 @@ type Manager struct {
 	dnsActive    bool
 	dnsInputs    map[string][32]byte
 	probeSecret  [32]byte
+	pathHandoffs bool
 }
 
 // Member is one server of the private network, as last distributed: its address,
@@ -121,6 +122,9 @@ type stream struct {
 	applied  *agentv1.MeshDesired
 	reported []byte
 	heardAny bool
+	receipts map[receiptKey]pathReceipt
+	samples  map[pathProbeKey]pathSamples
+	echoes   map[string]echoHistory
 }
 
 // heard takes what an agent reports it holds: the policy last sent, the one it
@@ -198,6 +202,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 		if proto.Size(report) > 256*1024 || len(report.GetPublicKey()) > 32 || len(report.GetNetworks()) > 64 ||
 			len(report.GetNextPublicKey()) > 32 || len(report.GetTransitPublicKey()) > 32 || len(report.GetNextTransitPublicKey()) > 32 || len(report.GetAllocations()) > 64 || len(report.GetOccupied()) > 512 ||
 			len(report.GetPeers()) > addresses.MaxServers || len(report.GetUnavailable()) > 240 || len(report.GetDnsProblem()) > 240 ||
+			len(report.GetPathReceipts()) > addresses.ProbeBatchSize ||
 			len(report.GetPathResults()) > (addresses.MaxServers-1)*addresses.MaxProbeCandidates ||
 			report.GetPathResultsDelta() && len(report.GetPathResults()) > addresses.ProbeBatchSize || len(report.GetTailscaleAddresses()) > addresses.MaxTailscaleIPs {
 			report = &agentv1.MeshReport{Unavailable: "the agent sent too much mesh inventory. Summarize its routes or update the agent"}
@@ -213,15 +218,18 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 		if !s.heardAny || !bytes.Equal(last.GetPublicKey(), report.GetPublicKey()) ||
 			!bytes.Equal(last.GetTransitPublicKey(), report.GetTransitPublicKey()) {
 			s.probeIdentity = rand.Text()
+			s.receipts, s.samples, s.echoes = nil, nil, nil
 		} else {
 			previous = last.GetPathResults()
 		}
-		if len(previous) > 0 || len(report.GetPathResults()) > 0 {
-			report = proto.CloneOf(report)
-			report.PathResults = mergePathResults(previous, report, s.probes, now)
-		}
 		first := !s.heardAny
 		s.heard(report.GetApplied())
+		s.observePaths(report, now)
+		if len(previous) > 0 || len(report.GetPathResults()) > 0 || len(report.GetPathReceipts()) > 0 {
+			report = proto.CloneOf(report)
+			report.PathResults = mergePathResults(previous, report, s.probes, now)
+			report.PathReceipts = nil
+		}
 		if s.last != nil && bytes.Equal(report.GetApplied(), addresses.PolicyDigest(s.last)) && report.GetGeneration() == s.last.GetGeneration() {
 			m.acked[server] = max(m.acked[server], report.GetGeneration())
 		} else if len(report.GetApplied()) > 0 {
@@ -246,7 +254,7 @@ func samePolicyInputs(a, b *agentv1.MeshReport) bool {
 		bytes.Equal(a.GetNextPublicKey(), b.GetNextPublicKey()) && bytes.Equal(a.GetTransitPublicKey(), b.GetTransitPublicKey()) &&
 		bytes.Equal(a.GetNextTransitPublicKey(), b.GetNextTransitPublicKey()) && a.GetSupportsMeshTransit() == b.GetSupportsMeshTransit() &&
 		a.GetGeneration() == b.GetGeneration() && a.GetRunning() == b.GetRunning() && a.GetUnavailable() == b.GetUnavailable() &&
-		a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
+		a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
 		slices.EqualFunc(a.GetPathResults(), b.GetPathResults(), samePathOutcome) &&
 		slices.Equal(a.GetOccupied(), b.GetOccupied()) && slices.EqualFunc(a.GetNetworks(), b.GetNetworks(), equalNet) &&
 		slices.EqualFunc(a.GetAllocations(), b.GetAllocations(), equalNet)
@@ -369,7 +377,10 @@ func (m *Manager) Run(ctx context.Context) {
 				next[server.GetId()] = fmt.Sprintf("%s/%t/%s/%t", network.GetIpv4().GetAddress(), network.GetIpv4().GetUnproven(), network.GetIpv6().GetAddress(), network.GetIpv6().GetUnproven())
 			}
 			window := time.Now().Truncate(addresses.ProbeLifetime / 2)
-			dirty = !maps.Equal(next, observed) || window != probeWindow && len(next) > 1
+			m.mu.Lock()
+			handoffs := m.pathHandoffs
+			m.mu.Unlock()
+			dirty = handoffs || !maps.Equal(next, observed) || window != probeWindow && len(next) > 1
 			probeWindow = window
 			observed = next
 		case <-m.wake:
@@ -443,6 +454,11 @@ func (m *Manager) readPathReports(s *snapshot) {
 	s.paths.connected = make(map[string]bool, len(m.streams))
 	s.paths.identities = make(map[string]string, len(m.streams))
 	s.paths.grants = make(map[string]map[string]string, len(m.streams))
+	s.paths.grantStarted = make(map[string]map[string]time.Time, len(m.streams))
+	s.paths.secret = m.probeSecret
+	s.paths.receipts = make(map[string]map[receiptKey]pathReceipt)
+	s.paths.echoes = make(map[string]map[string]echoHistory)
+	s.paths.samples = make(map[pathProbeKey]pathSamples)
 	s.reports = make(map[string]*agentv1.MeshReport, len(m.reports))
 	now := time.Now().Unix()
 	for id, report := range m.reports {
@@ -450,8 +466,21 @@ func (m *Manager) readPathReports(s *snapshot) {
 		if stream := m.streams[id]; stream != nil && stream.heardAny {
 			s.paths.connected[id] = true
 			s.paths.identities[id] = stream.probeIdentity
+			if report.GetSupportsPathHandoff() {
+				s.paths.receipts[id] = maps.Clone(stream.receipts)
+				s.paths.echoes[id] = maps.Clone(stream.echoes)
+				for key, history := range stream.samples {
+					key.from = id
+					s.paths.samples[key] = history
+				}
+			}
 			if len(report.GetPathResults()) > 0 && stream.probes.GetExpiresUnix() > now {
 				s.paths.grants[id] = m.currentProbeGrants(stream)
+				starts := make(map[string]time.Time, len(stream.grants))
+				for peer, grant := range stream.grants {
+					starts[peer] = grant.started
+				}
+				s.paths.grantStarted[id] = starts
 			}
 		}
 	}
@@ -474,7 +503,9 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		return err
 	}
 	m.collectDNS(&s)
-	m.distribute(s)
+	s.paths.stage = s.nextHandoffs()
+	s.paths.preparing = len(s.paths.stage) != 0
+	s.paths.stage = m.distribute(s)
 	if len(servers) < 2 {
 		return nil
 	}
@@ -541,12 +572,12 @@ func (s *stream) replaceWithProbes(desired *agentv1.MeshDesired, probes *agentv1
 	s.send <- desired
 }
 
-func (m *Manager) distribute(s snapshot) {
+func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 	members := s.effectiveMembers()
 	relay := members[s.config.GetRelayServer()]
 	host, pool, err := addresses.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
 	if err != nil {
-		return
+		return nil
 	}
 	// Fleet ingress takes its own lock to answer. Read its paths without m.mu (N25).
 	m.mu.Lock()
@@ -600,6 +631,9 @@ func (m *Manager) distribute(s snapshot) {
 	}
 	m.publishedDNS = published
 	relayID := relay.GetServerId()
+	transit := s.transitWithHandoffs(relay)
+	m.pathHandoffs = len(s.config.GetPaths()) > 0 && len(s.paths.echoes) >= 2
+	installed := make(map[string]bool)
 	waitForRelayReport := relayID != "" && !s.paths.connected[relayID] && restrictedRelay(s.config, members)
 	for id, stream := range m.streams {
 		if m.removed[id] {
@@ -632,10 +666,11 @@ func (m *Manager) distribute(s snapshot) {
 			OverlayRange: host.String(), ContainerPool: pool.String(),
 			ReleaseAllocations: m.releasedAllocations(s, id, block),
 		}
-		if meshPathMTU(s.config) == addresses.TailscaleMTU {
+		sized := s.config.GetReviewedPaths() && s.reports[id].GetSupportsPathHandoff()
+		if !sized && meshPathMTU(s.config) == addresses.TailscaleMTU {
 			d.PathMtu = addresses.TailscaleMTU
 		}
-		d.Transit = s.transit(member, relay, members, pool)
+		d.Transit = transit.transit(member, relay, members, pool)
 		for _, approved := range s.config.GetMembers() {
 			other := members[approved.GetServerId()]
 			if other == nil || other.GetServerId() == id || m.removed[other.GetServerId()] {
@@ -662,6 +697,13 @@ func (m *Manager) distribute(s snapshot) {
 				peer.Endpoint = netip.AddrPortFrom(addresses.TransitAddress(pool, other.GetSlot()).Addr(), addresses.Port).String()
 				peer.Roaming, peer.KeepAlive = false, true
 			}
+			if sized {
+				peer.RouteMtu = addresses.PathMTU(path.GetKind())
+				if peer.RouteMtu == 0 {
+					peer.RouteMtu = addresses.MTU
+				}
+			}
+			s.armPeer(peer, path, s.paths.stage[pairOf(id, other.GetServerId())], pool, other.GetSlot(), relay)
 			peer.Networks = s.networks[other.GetServerId()]
 			peer.Links = s.peerLinks(id, other.GetServerId())
 			d.Peers = append(d.Peers, peer)
@@ -675,8 +717,23 @@ func (m *Manager) distribute(s snapshot) {
 			}
 		}
 		stream.adopt(d)
-		stream.replaceWithProbes(d, probes, !bytes.Equal(s.reports[id].GetApplied(), addresses.PolicyDigest(d)))
+		digest := addresses.PolicyDigest(d)
+		installed[id] = bytes.Equal(stream.reported, digest)
+		stream.replaceWithProbes(d, probes, !installed[id])
 	}
+	var ready map[pathPair]*spec.FleetMeshPath
+	for pair, next := range s.paths.stage {
+		live := s.paths.approved[pair]
+		if !installed[pair.first] || !installed[pair.second] ||
+			(next.GetKind() == addresses.PathRelay || live.GetKind() == addresses.PathRelay) && !installed[relayID] {
+			continue
+		}
+		if ready == nil {
+			ready = make(map[pathPair]*spec.FleetMeshPath)
+		}
+		ready[pair] = next
+	}
+	return ready
 }
 
 // A server can advertise only its own block and environments where it runs
@@ -1174,7 +1231,9 @@ func (m *Manager) Status(ctx context.Context) (*v1.GetServerMeshResponse, error)
 	if err != nil {
 		return nil, err
 	}
-	out.Mtu = meshPathMTU(s.config)
+	if !s.usesPeerMTUs(s.config) {
+		out.Mtu = meshPathMTU(s.config)
+	}
 	proposed, notes, _ := s.candidate(&v1.PlanServerMeshRequest{})
 	if !proto.Equal(pending, proposed) {
 		out.ChangeId = ""

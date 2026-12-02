@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -56,6 +58,13 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 			peer = s.peerStatus(members[to], endpoint, report)
 			peer.Path = live.GetKind()
+			if report.GetSupportsPathHandoff() {
+				peer.PathMtu = addresses.PathMTU(live.GetKind())
+			}
+			if live.GetSwitchedUnix() > 0 {
+				peer.SwitchedAt = timestamppb.New(time.Unix(live.GetSwitchedUnix(), 0))
+				peer.SwitchReason, peer.PreviousPath = live.GetSwitchReason(), live.GetPrevious().GetKind()
+			}
 			peer.Running = peer.GetRunning() && connected
 			if live.GetKind() == addresses.PathRelay {
 				peer.RelayServer = s.server(relay.GetServerId()).GetName()
@@ -88,6 +97,19 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 		}
 		peer.Tests = s.pairTests(id, to, testsRelay)
+		if live != nil {
+			for _, kind := range []string{addresses.PathIPv4, addresses.PathIPv6, addresses.PathTailscale, addresses.PathRelay} {
+				if kind == live.GetKind() || kind == addresses.PathRelay &&
+					(relay.GetServerId() == id || relay.GetServerId() == to || relay.GetServerId() == "") {
+					continue
+				}
+				if slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
+					return test.GetKind() == kind && test.GetOutcome() != "review_required"
+				}) {
+					peer.FallbackPaths = append(peer.FallbackPaths, kind)
+				}
+			}
+		}
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
 			return test.GetOutcome() == "review_required"
 		})

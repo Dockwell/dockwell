@@ -83,15 +83,17 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 				fmt.Fprintf(&b, "udp dport %d meta mark set meta mark | %#x accept\n", fleet.Port, nftables.MeshIngressMark)
 				break
 			}
-			a, err := netip.ParseAddr(peer.GetOuterAddress())
-			if err != nil || a.Zone() != "" {
-				continue
+			for _, raw := range append([]string{peer.GetOuterAddress()}, peer.GetAlternateOuterAddresses()...) {
+				a, err := netip.ParseAddr(raw)
+				if err != nil || a.Zone() != "" {
+					continue
+				}
+				family := "ip"
+				if a.Is6() {
+					family = "ip6"
+				}
+				fmt.Fprintf(&b, "%s saddr %s udp dport %d meta mark set meta mark | %#x accept\n", family, a, fleet.Port, nftables.MeshIngressMark)
 			}
-			family := "ip"
-			if a.Is6() {
-				family = "ip6"
-			}
-			fmt.Fprintf(&b, "%s saddr %s udp dport %d meta mark set meta mark | %#x accept\n", family, a, fleet.Port, nftables.MeshIngressMark)
 		}
 		fmt.Fprintf(&b, "udp dport %d drop\n", fleet.Port)
 	}
@@ -125,7 +127,9 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
 	writeTransitRules(&b, transit, "forward")
 	mtu := desired.GetPathMtu()
-	if mtu == 0 && transit != nil && !slices.ContainsFunc(transitPeers(transit), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
+	if mtu == 0 && transit != nil &&
+		!slices.ContainsFunc(desired.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRouteMtu() > 0 }) &&
+		!slices.ContainsFunc(transitPeers(transit), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
 		mtu = fleet.RelayedMTU
 	}
 	if mtu == fleet.RelayedMTU || mtu == fleet.TailscaleMTU {
@@ -134,6 +138,19 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 			fmt.Fprintf(&b, "%s %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n",
 				direction, w, mss, mss)
 		}
+	}
+	for _, peer := range desired.GetPeers() {
+		mtu := peer.GetRouteMtu()
+		if mtu < 576 || mtu > fleet.PathMTUIPv4 {
+			continue
+		}
+		block, err := netip.ParsePrefix(peer.GetContainerBlock())
+		if err != nil || !block.Addr().Is4() {
+			continue
+		}
+		mss := mtu - 40
+		fmt.Fprintf(&b, "oifname %s ip daddr %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n", w, block, mss, mss)
+		fmt.Fprintf(&b, "iifname %s ip saddr %s ip protocol tcp tcp flags & syn == syn tcp option maxseg size > %d tcp option maxseg size set %d\n", w, block, mss, mss)
 	}
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n",
 		w, ^uint32(nftables.MeshForwardMark), w, ^uint32(nftables.MeshForwardMark))

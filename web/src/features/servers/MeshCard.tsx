@@ -144,7 +144,12 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
   // Folded, the card still shows each server that needs a look, whatever anyone may do about it, and each that has
   // a fix of its own, for whoever may apply it.
   const shown = folded
-    ? servers.filter((s) => NEEDS_LOOK.has(meshKey(s)) || (mayPlan.allowed && rowAction(s) !== undefined))
+    ? servers.filter(
+        (s) =>
+          NEEDS_LOOK.has(meshKey(s)) ||
+          s.peers.some((peer) => peer.switchReason === "active_path_failed") ||
+          (mayPlan.allowed && rowAction(s) !== undefined),
+      )
     : servers;
   const longest = Math.max(4, ...servers.map((server) => server.name.length));
   // While it reads, the shape it will take: one line where it will fold, a row for each server, up to two, where not.
@@ -510,11 +515,16 @@ function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
   const sent = formatBytes(peer.sentBytes, i18n.locale);
   const milliseconds = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
   const planned = path(peer.plannedPath);
+  const active = path(peer.path);
+  const previous = path(peer.previousPath);
+  const switched = peer.switchedAt ? formatDateTime(timestampDate(peer.switchedAt), i18n.locale) : "";
+  const fallbacks = peer.fallbackPaths.map(path).join(" · ");
+  const fallback = peer.switchReason === "active_path_failed" && switched !== "";
   return (
     <li>
       <div className="mesh-peer-heading">
         <strong>{peer.name}</strong>
-        {peer.path ? <span>{path(peer.path)}</span> : null}
+        {peer.path && !fallback ? <span>{active}</span> : null}
         {peer.relayServer ? (
           <span>
             <Trans>via {peer.relayServer}</Trans>
@@ -527,6 +537,29 @@ function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
         ) : null}
         {peer.running ? <StatusBadge status="running" label={t`Running`} /> : null}
       </div>
+      {fallback ? (
+        <span>
+          <Trans>
+            Using {active}. {previous} was down at {switched}.
+          </Trans>
+        </span>
+      ) : switched && peer.switchReason === "preferred_path_recovered" ? (
+        <span>
+          <Trans>
+            Returned to {active} at {switched} after it passed repeated checks.
+          </Trans>
+        </span>
+      ) : null}
+      {fallbacks ? (
+        <span>
+          <Trans>Other paths being checked</Trans> · {fallbacks}
+        </span>
+      ) : null}
+      {peer.pathMtu ? (
+        <span>
+          <Trans>Path MTU</Trans> <code>{peer.pathMtu}</code>
+        </span>
+      ) : null}
       {peer.lastHandshake ? <span>{formatDateTime(timestampDate(peer.lastHandshake), i18n.locale)}</span> : null}
       {peer.observedEndpoint ? (
         <span>

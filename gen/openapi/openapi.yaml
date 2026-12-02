@@ -38572,6 +38572,20 @@ components:
                         $ref: '#/components/schemas/ServerMeshPathTest'
                 reason:
                     $ref: '#/components/schemas/ServerMeshReason'
+                fallbackPaths:
+                    type: array
+                    items:
+                        type: string
+                switchedAt:
+                    type: string
+                    format: date-time
+                switchReason:
+                    type: string
+                previousPath:
+                    type: string
+                pathMtu:
+                    type: integer
+                    format: uint32
             description: ServerMeshPeer describes a peer handshake, transfer and observed
                 problem.
         ServerMeshReason:

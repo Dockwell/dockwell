@@ -31,13 +31,19 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	members := s.membersInFleet()
 	relay := members[next.GetRelayServer()]
 	endpoint := relayEndpoint(next, relay)
-	if replacement := s.measuredRelayReplacement(next, members, relay, endpoint); replacement != "" {
+	if replacement := s.measuredRelayReplacement(next, members, relay, endpoint); !s.paths.preparing && replacement != "" {
 		for _, p := range next.GetPaths() {
 			if p.GetKind() == addresses.PathRelay {
 				p.RelayEndpoint = replacement
+				p.Previous, p.LastGood, p.SwitchedUnix, p.SwitchReason, p.SwitchBackoff = nil, nil, 0, "", 0
 			}
 		}
 		endpoint = replacement
+	}
+	for i, path := range next.GetPaths() {
+		if staged := s.paths.stage[pairOf(path.GetFirstServer(), path.GetSecondServer())]; staged != nil {
+			next.Paths[i] = staged
+		}
 	}
 	var relayed []*spec.FleetMeshPath
 	for i, a := range next.GetMembers() {
@@ -164,9 +170,21 @@ func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
 			details.RelayServer = s.server(relayID).GetName()
 			newPath += " via " + details.RelayServer
 		}
+		why := ""
+		if p.GetSwitchReason() != "" {
+			for _, key := range s.pathKeys(old, relay) {
+				details.Tests = append(details.Tests, s.pathEvidence(a, b, []*v1.ServerMeshPathTest{s.pathTest(key)}).GetTests()...)
+			}
+		}
+		switch p.GetSwitchReason() {
+		case addresses.PathFailed:
+			why = "The old path lost outer reachability and both inner WireGuard echoes repeatedly failed. "
+		case addresses.PathRecovered:
+			why = "The preferred path passed repeated probes and receiver checks. "
+		}
 		notes = append(notes, revision.Note{Reason: "mesh_path_changed", MeshPath: details, Message: fmt.Sprintf(
-			"%s and %s changed from %s to %s (%s). %s",
-			details.GetFirstServer(), details.GetSecondServer(), oldPath, newPath, human.List(current), testEvidence(tests, kind))})
+			"%s and %s changed from %s to %s (%s). %s%s",
+			details.GetFirstServer(), details.GetSecondServer(), oldPath, newPath, human.List(current), why, testEvidence(tests, kind))})
 	}
 	return notes
 }

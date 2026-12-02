@@ -1501,6 +1501,11 @@ message ServerMeshPeer {
   string planned_path = 10;
   repeated ServerMeshPathTest tests = 11;
   ServerMeshReason reason = 12;
+  repeated string fallback_paths = 13;
+  google.protobuf.Timestamp switched_at = 14;
+  string switch_reason = 15;
+  string previous_path = 16;
+  uint32 path_mtu = 17;
 }
 
 // ServerMeshReason supplies localization arguments for a mesh status problem.

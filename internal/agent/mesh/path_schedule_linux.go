@@ -5,6 +5,7 @@ package mesh
 import (
 	"context"
 	"net"
+	"slices"
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -79,7 +80,14 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 	var families []string
 	var schedule probeSchedule
 	var tail []string
-	listener := new(pathListener)
+	receipts := make(chan *agentv1.MeshPathReceipt, fleet.ProbeBatchSize*4)
+	listener := &pathListener{receipt: func(receipt *agentv1.MeshPathReceipt) {
+		select {
+		case receipts <- receipt:
+		default:
+		}
+	}}
+
 	ticks := time.NewTicker(time.Second / pathRate)
 	defer ticks.Stop()
 	leases := time.NewTicker(20 * time.Second)
@@ -107,7 +115,7 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 	defer closeListener()
 	defer func() {
 		m.mu.Lock()
-		m.pathResults = nil
+		m.pathResults, m.pathReceipts = nil, nil
 		m.mu.Unlock()
 	}()
 	serve := func() {
@@ -171,8 +179,15 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 				pending = append(pending, result.row)
 			}
 		case <-batches.C:
-			if len(pending) != 0 {
+			n := len(receipts)
+			if len(pending) != 0 || n != 0 {
 				m.mu.Lock()
+				for range n {
+					m.pathReceipts = append(m.pathReceipts, <-receipts)
+				}
+				if limit := fleet.ProbeBatchSize * 4; len(m.pathReceipts) > limit {
+					m.pathReceipts = slices.Clone(m.pathReceipts[len(m.pathReceipts)-limit:])
+				}
 				m.pathResults = append(m.pathResults, pending...)
 				if len(m.pathResults) > (fleet.MaxServers-1)*fleet.MaxProbeCandidates {
 					m.pathResults = m.pathResults[len(m.pathResults)-(fleet.MaxServers-1)*fleet.MaxProbeCandidates:]

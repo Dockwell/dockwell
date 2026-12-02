@@ -205,7 +205,7 @@ func (e *Engine) ApplyMeasuredMeshPaths(ctx context.Context, ref resource.Ref, b
 		return err
 	}
 	before, _ := items[0].current.(*spec.FleetMesh)
-	if !before.GetReviewedPaths() || !items[0].changes() || !meshPathsOnly(before, items[0].spec) {
+	if !before.GetReviewedPaths() || !items[0].changes() || !meshPathsOnly(before, items[0].spec) || !approvedMeshDestinations(before, next) {
 		return fault.New(ErrInvalid, "automatic private network changes may only select paths within the applied mesh")
 	}
 	e.own(c.ID)
@@ -292,4 +292,48 @@ func meshPathsOnly(before, after proto.Message) bool {
 	x.Paths, x.ReviewedPaths = nil, false
 	y.Paths, y.ReviewedPaths = nil, false
 	return proto.Equal(x, y)
+}
+
+// The automatic actor can use only destinations from the applied review.
+// Keep prior selections valid even when a newer review replaced their inputs.
+func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
+	type pair struct{ first, second string }
+	prior := make(map[pair]*spec.FleetMeshPath, len(before.GetPaths()))
+	for _, path := range before.GetPaths() {
+		prior[pair{path.GetFirstServer(), path.GetSecondServer()}] = path
+	}
+	for _, path := range after.GetPaths() {
+		key := pair{path.GetFirstServer(), path.GetSecondServer()}
+		old := prior[key]
+		delete(prior, key)
+		if proto.Equal(old, path) {
+			continue
+		}
+		if prev := path.GetPrevious(); prev != nil {
+			if old == nil {
+				return false
+			}
+			selected := proto.CloneOf(old)
+			selected.Previous, selected.LastGood, selected.SwitchedUnix, selected.SwitchReason, selected.SwitchBackoff = nil, nil, 0, "", 0
+			if !proto.Equal(prev, selected) || path.GetLastGood() != nil &&
+				!proto.Equal(path.GetLastGood(), selected) && !proto.Equal(path.GetLastGood(), old.GetLastGood()) {
+				return false
+			}
+		} else if path.GetLastGood() != nil {
+			return false
+		}
+		kind := path.GetKind()
+		if kind == mesh.PathRelay && (kind != old.GetKind() || path.GetRelayEndpoint() != old.GetRelayEndpoint()) &&
+			!mesh.PathDestinationApproved(before, before.GetRelayServer(), kind, path.GetRelayEndpoint()) {
+			return false
+		}
+		for _, server := range []string{key.first, key.second} {
+			endpoint := mesh.PathEndpoint(path, server)
+			if endpoint != "" && (kind != old.GetKind() || endpoint != mesh.PathEndpoint(old, server)) &&
+				!mesh.PathDestinationApproved(before, server, kind, endpoint) {
+				return false
+			}
+		}
+	}
+	return len(prior) == 0
 }

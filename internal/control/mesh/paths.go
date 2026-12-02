@@ -34,19 +34,27 @@ type pathProbeKey struct{ from, to, kind, endpoint string }
 
 type probeGrant struct {
 	id, from, to string
+	started      time.Time
 	endpoints    []*agentv1.MeshPathProbeEndpoint
 }
 
 type pathInventory struct {
-	now        time.Time
-	connected  map[string]bool
-	identities map[string]string
-	grants     map[string]map[string]string
-	endpoints  map[string][]*agentv1.MeshPathProbeEndpoint
-	discovered map[string][]*agentv1.MeshPathProbeEndpoint
-	offered    map[string][]*agentv1.MeshPathProbeEndpoint
-	results    map[pathProbeKey]*agentv1.MeshPathProbeResult
-	approved   map[pathPair]*spec.FleetMeshPath
+	now          time.Time
+	connected    map[string]bool
+	identities   map[string]string
+	grants       map[string]map[string]string
+	grantStarted map[string]map[string]time.Time
+	endpoints    map[string][]*agentv1.MeshPathProbeEndpoint
+	discovered   map[string][]*agentv1.MeshPathProbeEndpoint
+	offered      map[string][]*agentv1.MeshPathProbeEndpoint
+	results      map[pathProbeKey]*agentv1.MeshPathProbeResult
+	approved     map[pathPair]*spec.FleetMeshPath
+	samples      map[pathProbeKey]pathSamples
+	receipts     map[string]map[receiptKey]pathReceipt
+	echoes       map[string]map[string]echoHistory
+	secret       [32]byte
+	stage        map[pathPair]*spec.FleetMeshPath
+	preparing    bool
 }
 
 func (s *snapshot) inventoryPaths(now time.Time) {
@@ -216,16 +224,12 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 		sameEndpoints := slices.EqualFunc(grant.endpoints, endpoints, func(a, b *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(a, b) })
 		if grant.id == "" || sender.probes.GetExpiresUnix() <= s.paths.now.Unix() ||
 			grant.from != from || grant.to != to || !sameEndpoints {
-			grant = probeGrant{id: rand.Text(), from: from, to: to, endpoints: endpoints}
+			grant = probeGrant{id: rand.Text(), from: from, to: to, endpoints: endpoints, started: s.paths.now}
 		}
 		grants[other] = grant
-		key := func(source, destination string) []byte {
-			h := hmac.New(sha256.New, m.probeSecret[:])
-			_, _ = fmt.Fprintf(h, "dockwell mesh path v1 %d %q %q", expires, source, destination)
-			return h.Sum(nil)
-		}
 		config.Peers = append(config.Peers, &agentv1.MeshPathProbePeer{
-			ServerId: other, SendKey: key(from, to), ReceiveKey: key(to, from), Endpoints: endpoints, GrantId: grant.id,
+			ServerId: other, SendKey: pathKey(m.probeSecret, expires, from, to), ReceiveKey: pathKey(m.probeSecret, expires, to, from),
+			Endpoints: endpoints, GrantId: grant.id,
 		})
 		if len(config.Peers) == addresses.MaxServers-1 {
 			break
@@ -236,6 +240,12 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	}
 	sender.grants = grants
 	return config
+}
+
+func pathKey(secret [32]byte, expires int64, from, to string) []byte {
+	h := hmac.New(sha256.New, secret[:])
+	_, _ = fmt.Fprintf(h, "dockwell mesh path v1 %d %q %q", expires, from, to)
+	return h.Sum(nil)
 }
 
 func (m *Manager) currentProbeGrants(sender *stream) map[string]string {
@@ -352,15 +362,6 @@ func (s snapshot) pairTests(a, b, relay string) []*v1.ServerMeshPathTest {
 	return tests
 }
 
-func (s snapshot) passed(from, to, kind string) string {
-	for _, ep := range s.paths.endpoints[to] {
-		if ep.GetKind() == kind && s.paths.results[pathProbeKey{from, to, kind, ep.GetAddress()}].GetOutcome() == addresses.ProbePassed {
-			return ep.GetAddress()
-		}
-	}
-	return ""
-}
-
 func (s snapshot) chooseDirect(a, b *spec.FleetMeshMember) *spec.FleetMeshPath {
 	pair := pairOf(a.GetServerId(), b.GetServerId())
 	if a.GetServerId() != pair.first {
@@ -376,18 +377,36 @@ func (s snapshot) chooseDirect(a, b *spec.FleetMeshMember) *spec.FleetMeshPath {
 		}
 	}
 	for _, kind := range []string{addresses.PathIPv4, addresses.PathIPv6, addresses.PathTailscale} {
-		first := s.passed(pair.second, pair.first, kind)
-		second := s.passed(pair.first, pair.second, kind)
-		if first != "" && second != "" && !s.symmetric(pathPair{pair.first, pair.second}, kind, first, second) {
-			// Leave the initiating side without an advertised inbound endpoint, so
-			// the receiver admits its authenticated WireGuard traffic from any source.
-			first = ""
-		}
-		if first != "" || second != "" {
-			return &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, FirstEndpoint: first, SecondEndpoint: second, Kind: kind}
+		if path := s.directOfKind(pair, kind, s.probePassed); path != nil {
+			return path
 		}
 	}
 	return nil
+}
+
+func (s snapshot) directOfKind(pair pathPair, kind string, passed func(from, to, kind, endpoint string) bool) *spec.FleetMeshPath {
+	first, second := s.testedEndpoint(pair.second, pair.first, kind, passed), s.testedEndpoint(pair.first, pair.second, kind, passed)
+	if first != "" && second != "" && !s.symmetric(pair, kind, first, second) {
+		// This initiator's observed source differs from the advertised address.
+		first = ""
+	}
+	if first != "" || second != "" {
+		return &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, FirstEndpoint: first, SecondEndpoint: second, Kind: kind}
+	}
+	return nil
+}
+
+func (s snapshot) testedEndpoint(from, to, kind string, passed func(from, to, kind, endpoint string) bool) string {
+	for _, ep := range s.paths.endpoints[to] {
+		if ep.GetKind() == kind && passed(from, to, kind, ep.GetAddress()) {
+			return ep.GetAddress()
+		}
+	}
+	return ""
+}
+
+func (s snapshot) probePassed(from, to, kind, endpoint string) bool {
+	return s.paths.results[pathProbeKey{from, to, kind, endpoint}].GetOutcome() == addresses.ProbePassed
 }
 
 func (s snapshot) oldPath(a, b *spec.FleetMeshMember) *spec.FleetMeshPath {
@@ -432,6 +451,12 @@ func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.Fleet
 			if bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) ||
 				old.GetKind() == addresses.PathRelay && relay.GetServerId() != s.config.GetRelayServer() {
 				old = nil
+			}
+			if s.config.GetReviewedPaths() && old != nil && !s.changesOverride(a, b) &&
+				bytes.Equal(a.GetPublicKey(), oldA.GetPublicKey()) && bytes.Equal(b.GetPublicKey(), oldB.GetPublicKey()) &&
+				relay.GetServerId() == previousRelay.GetServerId() && s.handoffCapable(oldA) && s.handoffCapable(oldB) {
+				selected[pair] = old
+				continue
 			}
 			next := s.chooseDirect(a, b)
 			// Keep a working reviewed endpoint when another direction of the
@@ -488,7 +513,7 @@ func (s snapshot) testedRelay(members []*spec.FleetMeshMember, direct map[pathPa
 		}
 		var eligible []*spec.FleetMeshMember
 		for _, m := range members {
-			if m != relay && s.passed(m.GetServerId(), relay.GetServerId(), addresses.PathRelay) != "" {
+			if m != relay && s.testedEndpoint(m.GetServerId(), relay.GetServerId(), addresses.PathRelay, s.probePassed) != "" {
 				eligible = append(eligible, m)
 			}
 		}
@@ -709,6 +734,13 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh) error {
 		if proto.Equal(previous, p) && (p.GetKind() != addresses.PathRelay || before.GetRelayServer() == after.GetRelayServer() &&
 			previousRelayEndpoint == selectedRelayEndpoint) {
 			continue
+		}
+		if p.GetPrevious() != nil && (!proto.Equal(p.GetPrevious(), pathSelection(previous)) ||
+			p.GetSwitchedUnix() < s.paths.now.Add(-addresses.ProbeFreshness).Unix() || p.GetSwitchedUnix() > s.paths.now.Unix() ||
+			p.GetSwitchReason() != addresses.PathFailed && p.GetSwitchReason() != addresses.PathRecovered ||
+			!s.handoffCapable(old[a]) || !s.handoffCapable(old[b]) ||
+			slices.ContainsFunc(s.pathKeys(p, selectedRelay), func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns })) {
+			return fault.New(revision.ErrStale, "the private network handoff no longer has both agents and current tests. Wait for the next check")
 		}
 		ok := false
 		switch p.GetKind() {

@@ -24161,6 +24161,12 @@ msgstr "Offline agents: {away}."
 msgid "Options"
 msgstr "Options"
 
+msgid "Other paths being checked"
+msgstr "Other paths being checked"
+
+msgid "Path MTU"
+msgstr "Path MTU"
+
 msgid "Private network"
 msgstr "Private network"
 
@@ -24178,6 +24184,9 @@ msgstr "Relay server"
 
 msgid "Remove a link"
 msgstr "Remove a link"
+
+msgid "Returned to {active} at {switched} after it passed repeated checks."
+msgstr "Returned to {active} at {switched} after it passed repeated checks."
 
 msgid "Review Tailscale plan"
 msgstr "Review Tailscale plan"
@@ -24222,6 +24231,9 @@ msgstr "Starting WireGuard"
 
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
+
+msgid "Using {active}. {previous} was down at {switched}."
+msgstr "Using {active}. {previous} was down at {switched}."
 
 msgctxt "private network state"
 msgid "Waiting for {peer}"

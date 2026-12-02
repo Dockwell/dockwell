@@ -100,6 +100,8 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 	}
 	if desired.GetPathMtu() == fleet.TailscaleMTU {
 		mtu = min(mtu, fleet.TailscaleMTU)
+	} else if slices.ContainsFunc(desired.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRouteMtu() != 0 }) {
+		mtu = fleet.PathMTUIPv4
 	}
 	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), nil, key)
 }
@@ -140,10 +142,21 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 	if err != nil {
 		return err
 	}
-	config := wgtypes.Config{PrivateKey: key, ListenPort: &port}
+	config := wgtypes.Config{}
+	if device.PublicKey != key.PublicKey() {
+		config.PrivateKey = key
+	}
+	if device.ListenPort != port {
+		config.ListenPort = &port
+	}
+	installed := make(map[wgtypes.Key]*wgtypes.Peer, len(device.Peers))
+	for i := range device.Peers {
+		peer := &device.Peers[i]
+		installed[peer.PublicKey] = peer
+	}
 	peers := make(map[wgtypes.Key]bool)
 	var updates []wgtypes.PeerConfig
-	var routes []net.IPNet
+	var routes []netlink.Route
 	for _, peer := range rows {
 		pub, err := wgtypes.NewKey(peer.GetPublicKey())
 		if err != nil {
@@ -178,8 +191,33 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 		}
 		pc.PersistentKeepaliveInterval = &keepalive
 		peers[pub] = true
-		updates = append(updates, pc)
-		routes = append(routes, allowed...)
+		if prior := installed[pub]; prior != nil {
+			if len(prior.AllowedIPs) == len(allowed) && !slices.ContainsFunc(allowed, func(want net.IPNet) bool {
+				return !slices.ContainsFunc(prior.AllowedIPs, func(ip net.IPNet) bool { return ip.String() == want.String() })
+			}) {
+				pc.AllowedIPs, pc.ReplaceAllowedIPs = nil, false
+			}
+			if prior.PersistentKeepaliveInterval == keepalive {
+				pc.PersistentKeepaliveInterval = nil
+			}
+			if prior.Endpoint != nil && pc.Endpoint != nil && prior.Endpoint.String() == pc.Endpoint.String() {
+				pc.Endpoint = nil
+			}
+		}
+		if installed[pub] == nil || pc.ReplaceAllowedIPs || pc.Endpoint != nil || pc.PersistentKeepaliveInterval != nil {
+			updates = append(updates, pc)
+		}
+		mtu := int(peer.GetRouteMtu())
+		if mtu < 576 || mtu > fleet.PathMTUIPv4 {
+			mtu = 0
+		}
+		for _, ip := range allowed {
+			route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: &ip, Scope: netlink.SCOPE_LINK, MTU: mtu}
+			if mtu != 0 {
+				route.AdvMSS = mtu - 40
+			}
+			routes = append(routes, route)
+		}
 	}
 	for i := range device.Peers {
 		previous := &device.Peers[i]
@@ -188,8 +226,10 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 		}
 	}
 	config.Peers = append(config.Peers, updates...)
-	if err := client.ConfigureDevice(name, config); err != nil {
-		return err
+	if len(config.Peers) != 0 || config.PrivateKey != nil || config.ListenPort != nil {
+		if err := client.ConfigureDevice(name, config); err != nil {
+			return err
+		}
 	}
 	address, err := netlink.ParseAddr(local)
 	if err != nil {
@@ -215,25 +255,28 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 	return replaceRoutes(link, routes)
 }
 
-func replaceRoutes(link netlink.Link, wanted []net.IPNet) error {
+func replaceRoutes(link netlink.Link, wanted []netlink.Route) error {
 	current, err := netlink.RouteList(link, netlink.FAMILY_V4)
 	if err != nil {
 		return err
 	}
 	for i := range current {
 		route := &current[i]
-		if route.Dst != nil && !slices.ContainsFunc(wanted, func(n net.IPNet) bool { return n.String() == route.Dst.String() }) {
+		if route.Dst != nil && !slices.ContainsFunc(wanted, func(n netlink.Route) bool { return n.Dst.String() == route.Dst.String() }) {
 			if err := netlink.RouteDel(route); err != nil {
 				return err
 			}
 		}
 	}
-	for _, ip := range wanted {
-		if slices.ContainsFunc(current, func(r netlink.Route) bool { return r.Dst != nil && r.Dst.String() == ip.String() }) {
+	for i := range wanted {
+		route := &wanted[i]
+		if slices.ContainsFunc(current, func(r netlink.Route) bool {
+			return r.Dst != nil && r.Dst.String() == route.Dst.String() && r.MTU == route.MTU && r.AdvMSS == route.AdvMSS
+		}) {
 			continue
 		}
-		if err := netlink.RouteAdd(&netlink.Route{LinkIndex: link.Attrs().Index, Dst: &ip, Scope: netlink.SCOPE_LINK}); err != nil {
-			return fmt.Errorf("install route to %s: %w", ip.String(), err)
+		if err := netlink.RouteReplace(route); err != nil {
+			return fmt.Errorf("install route to %s: %w", route.Dst.String(), err)
 		}
 	}
 	return nil

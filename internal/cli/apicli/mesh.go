@@ -5,6 +5,8 @@ package apicli
 import (
 	"fmt"
 	"io"
+	"strings"
+	"time"
 
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/mesh"
@@ -13,6 +15,8 @@ import (
 func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 	if status.GetMtu() > 0 {
 		fmt.Fprintf(w, "Private network · MTU %d\n", status.GetMtu())
+	} else if len(status.GetServers()) > 0 {
+		fmt.Fprintln(w, "Private network")
 	}
 	for _, server := range status.GetServers() {
 		label := map[string]string{
@@ -48,6 +52,26 @@ func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 				fmt.Fprintf(w, " · %d bytes received · %d bytes sent", peer.GetReceivedBytes(), peer.GetSentBytes())
 			}
 			fmt.Fprintln(w)
+			if mtu := peer.GetPathMtu(); mtu != 0 {
+				fmt.Fprintf(w, "    Path MTU %d\n", mtu)
+			}
+			if kinds := peer.GetFallbackPaths(); len(kinds) != 0 {
+				paths := make([]string, len(kinds))
+				for i, kind := range kinds {
+					paths[i] = meshPathName(kind)
+				}
+				fmt.Fprintln(w, "    Other paths being checked · "+strings.Join(paths, " · "))
+			}
+			if switched := peer.GetSwitchedAt(); switched != nil {
+				previous, active := meshPathName(peer.GetPreviousPath()), meshPathName(peer.GetPath())
+				when := switched.AsTime().Format(time.RFC3339)
+				switch peer.GetSwitchReason() {
+				case mesh.PathFailed:
+					fmt.Fprintf(w, "    Using %s. %s was down at %s.\n", active, previous, when)
+				case mesh.PathRecovered:
+					fmt.Fprintf(w, "    Returned to %s at %s after it passed repeated checks.\n", active, when)
+				}
+			}
 			if peer.GetObservedEndpoint() != "" {
 				fmt.Fprintln(w, "    Observed endpoint "+peer.GetObservedEndpoint())
 			}

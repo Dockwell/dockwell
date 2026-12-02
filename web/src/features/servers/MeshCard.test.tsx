@@ -164,6 +164,36 @@ function renderMesh(getServerMesh: () => object, { changes = {}, fleetSize = 0, 
 
 const card = () => screen.findByRole("region", { name: /^(Private network|私有网络)$/ });
 
+it("keeps a server on a fallback visible and explains the pair's last switch", async () => {
+  renderMesh(() =>
+    fleet(10, [
+      {
+        serverId: "srv_north",
+        name: "North",
+        state: "running",
+        peers: [
+          {
+            serverId: "srv_south",
+            name: "South",
+            path: "tailscale",
+            running: true,
+            previousPath: "public_ipv4",
+            switchReason: "active_path_failed",
+            switchedAt: { seconds: 1764662400n, nanos: 0 },
+            fallbackPaths: ["public_ipv4", "public_ipv6", "relay"],
+            pathMtu: 1220,
+          },
+        ],
+      },
+    ]),
+  );
+  const mesh = within(await card());
+  await userEvent.setup().click(await mesh.findByText("North"));
+  expect(await mesh.findByText(/Using Tailscale\. Public IPv4 was down at/)).toBeVisible();
+  expect(mesh.getByText(/Other paths being checked/)).toHaveTextContent("Public IPv4 · Public IPv6 · Dockwell relay");
+  expect(mesh.getByText("1220")).toBeVisible();
+});
+
 describe("the private network's states", () => {
   it("says a server whose agent hasn't reported its network has no report yet, and one waiting on another names it", async () => {
     await activateLocale("zh-CN");

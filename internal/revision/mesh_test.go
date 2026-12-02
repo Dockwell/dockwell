@@ -40,7 +40,10 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 				{ServerId: "srv_A", Slot: 1, PublicKey: bytes.Repeat([]byte{1}, 32)},
 				{ServerId: "srv_B", Slot: 2, PublicKey: bytes.Repeat([]byte{2}, 32)},
 			},
-			Candidates: []*spec.FleetMeshCandidate{{ServerId: "srv_A", Kind: mesh.PathIPv4, Endpoint: endpoint}},
+			Candidates: []*spec.FleetMeshCandidate{
+				{ServerId: "srv_A", Kind: mesh.PathIPv4, Endpoint: endpoint},
+				{ServerId: "srv_A", Kind: mesh.PathTailscale, Endpoint: "100.64.0.1:51820"},
+			},
 		}
 		approval := propose(t, e, "Approve private network members", Edit{Ref: ref, Spec: before})
 		apply(t, e, approval)
@@ -87,6 +90,49 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 		got, err := restarted.Change(ctx, changes[0].ID)
 		if err != nil || changes[0].AppliedVia != ViaAutomatic || !hasNote(got.Plan, notes[0].Reason, notes[0].Message) {
 			t.Fatalf("the retry must leave one automatic Activity entry and its evidence: %v, %v", got, err)
+		}
+		fallback := proto.CloneOf(next)
+		fallback.Paths[0] = &spec.FleetMeshPath{
+			FirstServer: "srv_A", SecondServer: "srv_B", Kind: mesh.PathTailscale, FirstEndpoint: "100.64.0.1:51820",
+			Previous: next.GetPaths()[0], SwitchedUnix: 1700000000, SwitchReason: mesh.PathFailed, SwitchBackoff: 1,
+		}
+		unapproved := proto.CloneOf(fallback)
+		unapproved.Paths[0].FirstEndpoint = "100.64.0.9:51820"
+		widened := proto.CloneOf(fallback)
+		widened.Candidates = append(widened.Candidates, &spec.FleetMeshCandidate{ServerId: "srv_A", Kind: mesh.PathIPv4, Endpoint: "192.0.2.9:51820"})
+		for _, change := range []*spec.FleetMesh{unapproved, widened} {
+			if err := restarted.ApplyMeasuredMeshPaths(ctx, ref, 2, change, notes); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("automatic change escaped the applied review: %v", err)
+			}
+		}
+		if err := restarted.ApplyMeasuredMeshPaths(ctx, ref, 2, fallback, notes); err != nil {
+			t.Fatal(err)
+		}
+		read(3)
+		again := New(db, e.kinds, e.agents, e.sealer, e.logger)
+		recovery := proto.CloneOf(next)
+		recovery.Paths[0].Previous = &spec.FleetMeshPath{FirstServer: "srv_A", SecondServer: "srv_B", Kind: mesh.PathTailscale, FirstEndpoint: "100.64.0.1:51820"}
+		recovery.Paths[0].SwitchedUnix = 1700000150
+		recovery.Paths[0].SwitchReason = mesh.PathRecovered
+		if err := again.ApplyMeasuredMeshPaths(ctx, ref, 3, recovery, notes); err != nil {
+			t.Fatal(err)
+		}
+		read(4)
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			stored, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
+			if err != nil {
+				return err
+			}
+			var got spec.FleetMesh
+			if err := proto.Unmarshal(stored.Spec, &got); err != nil {
+				return err
+			}
+			if !proto.Equal(&got, recovery) {
+				t.Fatalf("restart lost the committed handoff history: %v", &got)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

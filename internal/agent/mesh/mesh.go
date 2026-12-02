@@ -93,6 +93,7 @@ type Manager struct {
 	buildDirty   bool
 	endpoints    map[string]endpointReservation
 	pathResults  []*agentv1.MeshPathProbeResult
+	pathReceipts []*agentv1.MeshPathReceipt
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -276,6 +277,24 @@ func (m *Manager) Restore(ctx context.Context) error {
 	return errors.Join(cleanup, applyErr)
 }
 
+// A path-only policy preserves the inner identity, peers and firewall
+// permissions. Finish applying it even if its control stream closes mid-call.
+func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
+	if a.GetListenPort() == 0 || b.GetListenPort() == 0 || len(a.GetPeers()) != len(b.GetPeers()) {
+		return false
+	}
+	strip := func(d *agentv1.MeshDesired) *agentv1.MeshDesired {
+		d = proto.CloneOf(d)
+		d.PathMtu, d.Generation, d.Transit, d.DnsRecords = 0, 0, nil, nil
+		for _, peer := range d.GetPeers() {
+			peer.Endpoint, peer.OuterAddress, peer.KeepAlive, peer.Roaming = "", "", false, false
+			peer.AlternateOuterAddresses, peer.RouteMtu = nil, 0
+		}
+		return d
+	}
+	return proto.Equal(strip(a), strip(b))
+}
+
 // Apply checkpoints the full peer set and then converges the local data plane.
 func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
 	if desired.GetPathProbes() != nil {
@@ -294,6 +313,12 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 	if time.Now().Before(m.retryAt) && proto.Equal(m.desired, desired) {
 		return nil // a repeated control-plane message must respect the retry delay
 	}
+	if m.running && sameInnerPolicy(m.desired, desired) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+	}
+
 	body, err := proto.Marshal(desired)
 	if err != nil {
 		return err
@@ -632,8 +657,9 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 	out := &agentv1.MeshReport{
 		Unavailable: m.probeProblem, Running: m.running,
 		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
-		DnsProblem:         m.dnsStatus(),
-		SupportsPathProbes: true,
+		DnsProblem:          m.dnsStatus(),
+		SupportsPathProbes:  true,
+		SupportsPathHandoff: true,
 	}
 	if !m.Fake {
 		out.TailscaleAddresses = tailscaleAddresses()
@@ -646,6 +672,14 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		clear(m.pathResults[:n])
 		m.pathResults = m.pathResults[n:]
 		if len(m.pathResults) != 0 {
+			m.signalChange()
+		}
+	}
+	if n := min(len(m.pathReceipts), fleet.ProbeBatchSize); n > 0 {
+		out.PathReceipts = slices.Clone(m.pathReceipts[:n])
+		clear(m.pathReceipts[:n])
+		m.pathReceipts = m.pathReceipts[n:]
+		if len(m.pathReceipts) != 0 {
 			m.signalChange()
 		}
 	}
