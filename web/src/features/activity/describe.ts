@@ -55,6 +55,8 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
       if (event.kind === EventKind.ALERT) return describeAlert(event, i18n);
       const copyPlace = event.controlBackup?.place;
       switch (event.action) {
+        case "fleet.address_only_retired":
+          return { title: t`Switched fleet ingress to verified replica addresses`, icon: "globe" };
         case "control_backup.requested":
           return { title: t`Requested a control plane backup`, icon: "archive" };
         case "control_backup.taken":

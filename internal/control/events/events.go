@@ -161,6 +161,7 @@ var (
 		// A certificate's key by DNS going to a server, or revoked as it went (ADR 0088),
 		// or a domain certificate's private key downloaded by an admin.
 		certificates.ActionDeliver, certificates.ActionRevoke, domains.EventCertificateKeyDownloaded,
+		"fleet.address_only_retired",
 		// An app opened through the panel, which is as much as a secret revealed (ADR 0061).
 		"service.open",
 		// One of an app's own values that reads hidden, revealed (ADR 0081).

@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/websocket"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
@@ -58,14 +60,17 @@ func TestFleetSpikeHTTPHelper(t *testing.T) {
 	}
 	s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ws" {
-			conn, rw, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				return
-			}
-			defer conn.Close()
-			_, _ = fmt.Fprint(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-			_ = rw.Flush()
-			_, _ = io.Copy(conn, conn)
+			websocket.Handler(func(stream *websocket.Conn) {
+				for {
+					var message string
+					if err := websocket.Message.Receive(stream, &message); err != nil {
+						return
+					}
+					if err := websocket.Message.Send(stream, message); err != nil {
+						return
+					}
+				}
+			}).ServeHTTP(w, r)
 			return
 		}
 		if notify := os.Getenv("DOCKWELL_FLEET_SPIKE_NOTIFY"); notify != "" && r.URL.Path == "/slow" {
@@ -427,33 +432,28 @@ func fleetAgentDisruptions(t *testing.T, url, notify string, disrupt func()) {
 	t.Helper()
 	client := &http.Client{Timeout: 10 * time.Second}
 	t.Cleanup(client.CloseIdleConnections)
-	wsCtx, cancelWS := context.WithTimeout(t.Context(), 20*time.Second)
+	wsCtx, cancelWS := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancelWS()
-	wsClient := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Second}}
-	t.Cleanup(wsClient.CloseIdleConnections)
-	ws, err := http.NewRequestWithContext(wsCtx, http.MethodGet, url+"/ws", http.NoBody)
+	ws, err := websocket.NewConfig("ws://"+strings.TrimPrefix(url, "http://")+"/ws", url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws.Header.Set("Connection", "Upgrade")
-	ws.Header.Set("Upgrade", "websocket")
-	response, err := wsClient.Do(ws)
+	stream, err := ws.DialContext(wsCtx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
-	stream, ok := response.Body.(io.ReadWriteCloser)
-	if response.StatusCode != http.StatusSwitchingProtocols || !ok {
-		t.Fatalf("Caddy refused the stream: %s", response.Status)
-	}
+	defer stream.Close()
 	echo := func() {
 		t.Helper()
-		buf := []byte("echo")
-		if _, err := stream.Write(buf); err != nil {
+		if err := stream.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := io.ReadFull(stream, buf); err != nil || string(buf) != "echo" {
-			t.Fatalf("the stream lost its echo: %q %v", buf, err)
+		if err := websocket.Message.Send(stream, "echo"); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := websocket.Message.Receive(stream, &got); err != nil || got != "echo" {
+			t.Fatalf("the stream lost its echo: %q %v", got, err)
 		}
 	}
 	echo()
@@ -515,7 +515,7 @@ func fleetAgentDisruptions(t *testing.T, url, notify string, disrupt func()) {
 	if failed.Load() != 0 || sent.Load() == 0 {
 		t.Fatalf("%d of %d POSTs failed across the agent disruptions", failed.Load(), sent.Load())
 	}
-	t.Logf("%d POSTs, a slow upload and a WebSocket survived stopping and killing both agents", sent.Load())
+	t.Logf("%d POSTs, a slow upload and a WebSocket survived the disruption", sent.Load())
 }
 
 type directDrainAgent struct {
