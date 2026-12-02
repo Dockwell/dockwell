@@ -31,7 +31,7 @@ import { withStepUpIfAsked } from "../auth/stepUp";
 import { useSignedInUser } from "../auth/useAuthState";
 import type { CodeMirrorEditorHandle } from "./CodeMirrorEditor";
 import { type Base, type Draft, dropDraft, heldDraft, holdDraft } from "./drafts";
-import { changedLines, editable, lineCount, lineEnding, nameOf, withEndings } from "./paths";
+import { changedLines, editable, lineCount, lineEnding, nameOf, withEndings, withoutByteOrderMark } from "./paths";
 import { readWordWrap, writeWordWrap } from "./preferences";
 
 const LazyCodeMirror = lazy(() => import("./CodeMirrorEditor"));
@@ -514,7 +514,7 @@ function FileTabPane({
               <LazyCodeMirror
                 ref={registerHandle}
                 fileName={name}
-                value={read.content}
+                value={withoutByteOrderMark(read.content)}
                 markedLine={line}
                 wordWrap={wordWrap}
                 readOnly
@@ -538,7 +538,7 @@ function FileTabPane({
               <LazyCodeMirror
                 ref={registerHandle}
                 fileName={name}
-                value={read.content}
+                value={withoutByteOrderMark(read.content)}
                 markedLine={line}
                 wordWrap={wordWrap}
                 readOnly
@@ -608,10 +608,11 @@ interface EditorProps {
 }
 
 function baseOf(read: ReadFileResponse): Base {
+  const original = withoutByteOrderMark(read.content);
   return {
-    text: editable(read.content),
+    text: editable(original),
     version: read.version,
-    original: read.content,
+    original,
     where: read.path,
     wayBackIn: read.wayBackIn,
   };

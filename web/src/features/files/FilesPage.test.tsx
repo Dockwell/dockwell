@@ -734,12 +734,16 @@ describe("editing a file", () => {
     expect(screen.getByText("Leads to", { exact: false })).toBeVisible();
   });
 
-  // protobuf-es decodes text with a TextDecoder, which drops this mark. The panel can't
-  // see it, so what keeps it in the file is the agent (TestASaveKeepsTheMarkAFileStartsWith).
-  it("doesn't get a file's byte order mark in production's format, but does in development's", () => {
-    const sent = text("\uFEFFold\n");
-    expect(fromBinary(ReadFileResponseSchema, toBinary(ReadFileResponseSchema, sent)).content).toBe("old\n");
-    expect(sent.content.startsWith("\uFEFF")).toBe(true);
+  it("leaves the leading byte order mark for the agent to preserve on save", async () => {
+    const received = toBinary(ReadFileResponseSchema, text("\uFEFFold\uFEFF\n"));
+    const saveFile = vi.fn(() => saved());
+    await open({ readFile: () => fromBinary(ReadFileResponseSchema, received), saveFile });
+    const field = await screen.findByRole("textbox", { name: "Contents of .user.ini" });
+    expect(editorValue(field)).toBe("old\uFEFF\n");
+    appendEditor(field, "new");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
+    expect(saveFile.mock.lastCall).toEqual([expect.objectContaining({ content: "old\uFEFF\nnew" }), expect.anything()]);
   });
 
   it("discards what you typed on your word", async () => {

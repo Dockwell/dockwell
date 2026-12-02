@@ -5,6 +5,7 @@ package fleethttp
 import (
 	"bufio"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -116,7 +117,9 @@ func TestCloseEndsHandlersAndStopsListening(t *testing.T) {
 		close(entered)
 		<-r.Context().Done()
 	})
-	s, addr, err := Listen(t.Context(), "127.0.0.1", 0, Options{Connections: 1}, handler)
+	// Another test can pick up a freed port on 127.0.0.1 before we dial it.
+	host := netip.AddrFrom4([4]byte{127, byte(1 + rand.IntN(254)), byte(rand.IntN(256)), byte(rand.IntN(256))})
+	s, addr, err := Listen(t.Context(), host.String(), 0, Options{Connections: 1}, handler)
 	if err != nil {
 		t.Fatal(err)
 	}

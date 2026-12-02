@@ -15,9 +15,7 @@ updates:
       # Needs Connect v2 (#514).
       - dependency-name: connectrpc.com/vanguard
         versions: [">= 0.5.0"]
-      # Both break the Compose parser's tests (#516).
-      - dependency-name: go.yaml.in/yaml/v4
-        versions: ["> 4.0.0-rc.4"]
+      # Newer versions break the Compose parser's tests (#516).
       - dependency-name: github.com/mattn/go-shellwords
         versions: ["> 1.0.12"]
 
@@ -34,6 +32,9 @@ updates:
       # Its new rules flag 89 places (#513).
       - dependency-name: "@biomejs/biome"
         versions: [">= 2.6.0"]
+      # jsdom 31 puts the editor in a shadow root that the panel's test queries cannot see.
+      - dependency-name: jsdom
+        versions: [">= 31.0.0"]
 
   - package-ecosystem: github-actions
     directory: "/"
