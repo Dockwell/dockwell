@@ -215,17 +215,14 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	if err := datadir.Ensure(dir.Control()); err != nil {
 		return err
 	}
-	if handled, err := runUndoReceiver(ctx, logger, dir, f); handled || err != nil {
-		return err
-	}
-	if err := controlmove.CheckSuperseded(dir.Control()); err != nil {
-		return err
-	}
 	db, authority, key, err := openState(ctx, logger, dir, f.database)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	if db.Fenced() != nil {
+		return runUndoReceiver(ctx, logger, dir, f, db, authority, key)
+	}
 	if err := checkMovedAway(ctx, logger, db); err != nil {
 		return err
 	}
@@ -642,7 +639,10 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		stopAgent()
 	})
 	wg.Go(func() {
-		localErr = serve.Serve(ctx, local, controlmove.LocalHandler(db, selection), serve.Options{Name: "local commands", Logger: logger})
+		handler := sync.OnceValue(func() http.Handler { return controlmove.LocalHandler(db, selection) })
+		localErr = serve.Serve(ctx, local, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler().ServeHTTP(w, r)
+		}), serve.Options{Name: "local commands", Logger: logger})
 		cancel()
 	})
 	wg.Go(func() { recorder.Run(ctx) })
@@ -849,6 +849,9 @@ func controlKinds(domain string, saved func() string) *resource.Registry {
 func openState(ctx context.Context, logger *slog.Logger, dir datadir.Dir, location string) (*store.DB, *identity.Authority, *seal.Key, error) {
 	installed := exists(dir.SealKey())
 	postgres := store.IsPostgres(location)
+	if err := controlmove.CheckSuperseded(dir.Control()); err != nil {
+		return openSupersededState(ctx, logger, dir, location, err)
+	}
 	switch {
 	case postgres && exists(dir.StateDB()):
 		return nil, nil, nil, fmt.Errorf("this control plane keeps its state in %s, and moving it to Postgres isn't supported yet. "+
@@ -869,6 +872,16 @@ func openState(ctx context.Context, logger *slog.Logger, dir datadir.Dir, locati
 	db, err := store.Open(ctx, location)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	// Even without a marker, a receiver that committed an undo stays fenced.
+	// Use the open store for recovery so an ordinary restart opens SQLite once.
+	if installed && !postgres && db.Fenced() != nil {
+		authority, err := identity.OpenFrozen(ctx, db, key, logger)
+		if err != nil {
+			_ = db.Close()
+			return nil, nil, nil, err
+		}
+		return db, authority, key, nil
 	}
 	logger.Info("opened the control plane's state", slog.String("backend", string(db.Backend())), slog.String("database", db.Where()))
 	var authority *identity.Authority

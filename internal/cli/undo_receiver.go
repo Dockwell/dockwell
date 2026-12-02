@@ -23,42 +23,49 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-// runUndoReceiver lets a fenced receiver answer a retry after a restart or a
-// failed marker sync. It never starts the panel API, engine, or local agent.
-func runUndoReceiver(ctx context.Context, logger *slog.Logger, dir datadir.Dir, f runFlags) (bool, error) {
+// openSupersededState opens a marked receiver only to recover a committed undo.
+// Other superseded control servers leave their store and schema alone.
+func openSupersededState(ctx context.Context, logger *slog.Logger, dir datadir.Dir, location string, superseded error) (*store.DB, *identity.Authority, *seal.Key, error) {
 	// A move can only land in this data directory's SQLite store. Let
-	// openState perform the normal backend and install checks otherwise.
-	if store.IsPostgres(f.database) || !exists(dir.SealKey()) || !exists(f.database) {
-		return false, nil
+	// the superseded marker stand for other stores or a missing install.
+	if store.IsPostgres(location) || !exists(dir.SealKey()) || !exists(location) {
+		return nil, nil, nil, superseded
 	}
-	db, err := store.OpenExisting(ctx, f.database)
+	db, err := store.OpenExisting(ctx, location)
 	var schema *store.SchemaError
 	switch {
 	case errors.As(err, &schema) && schema.Database < schema.Binary:
-		return false, nil
+		return nil, nil, nil, superseded
 	case err != nil:
-		return true, err
+		return nil, nil, nil, err
 	}
-	defer db.Close()
 	if db.Fenced() == nil {
-		return false, nil
+		_ = db.Close()
+		return nil, nil, nil, superseded
 	}
-
 	key, err := seal.Load(dir.SealKey())
 	if err != nil {
-		return true, err
+		_ = db.Close()
+		return nil, nil, nil, err
 	}
 	auth, err := identity.OpenFrozen(ctx, db, key, logger)
 	if err != nil {
-		return true, err
+		_ = db.Close()
+		return nil, nil, nil, err
 	}
+	return db, auth, key, nil
+}
+
+// runUndoReceiver lets a fenced receiver answer a retry after a restart or a
+// failed marker sync. It never starts the panel API, engine, or local agent.
+func runUndoReceiver(ctx context.Context, logger *slog.Logger, dir datadir.Dir, f runFlags, db *store.DB, auth *identity.Authority, key *seal.Key) error {
 	url, err := auth.AgentURL(ctx)
 	if err != nil {
-		return true, err
+		return err
 	}
 	hosts, err := knownAgentHosts(ctx, auth, url)
 	if err != nil {
-		return true, err
+		return err
 	}
 	var stay string
 	if own, err := enroll.Load(dir.Agent()); err == nil {
@@ -66,11 +73,11 @@ func runUndoReceiver(ctx context.Context, logger *slog.Logger, dir datadir.Dir, 
 	}
 	leader := controlmove.NewLeader(db, key, auth.InstallID(), dir.Control(), logger)
 	if err := leader.RecoverUndoFence(ctx, stay); err != nil {
-		return true, err
+		return err
 	}
 	hub, err := fleet.New(ctx, db, logger)
 	if err != nil {
-		return true, err
+		return err
 	}
 	agents := agentapi.NewAgents(resource.NewRegistry(), logger)
 	mover := controlmove.NewHandover(controlmove.HandoverConfig{
@@ -80,7 +87,7 @@ func runUndoReceiver(ctx context.Context, logger *slog.Logger, dir datadir.Dir, 
 	tlsConfig, _ := agentapi.TLSConfig(auth, hosts)
 	ln, err := serve.Listen(ctx, f.agentListen)
 	if err != nil {
-		return true, withListenHint(err, "--agent-listen")
+		return withListenHint(err, "--agent-listen")
 	}
 	handler := agentapi.NewHandler(auth, hub, logger, agentapi.WithMover(mover), agentapi.WithGenerations(leader))
 	ctx, stop := context.WithCancel(ctx)
@@ -101,5 +108,5 @@ func runUndoReceiver(ctx context.Context, logger *slog.Logger, dir datadir.Dir, 
 	}
 	err = serve.Serve(ctx, ln, handler, serve.Options{Name: "undo recovery", Logger: logger, TLS: tlsConfig})
 	stop()
-	return true, err
+	return err
 }
