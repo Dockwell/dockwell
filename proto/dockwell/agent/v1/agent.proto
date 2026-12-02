@@ -961,20 +961,6 @@ message UndoControlMoveResponse {
   int32 told = 2;
 }
 
-// CommitControlUndoRequest identifies the staged undo on the original server.
-message CommitControlUndoRequest {
-  string move_id = 1;
-  Generation generation = 2;
-  string control_url = 3;
-}
-
-// CommitControlUndoResponse records the receiving server's durable answer.
-message CommitControlUndoResponse {
-  bool confirmed = 1;
-  int32 told = 2;
-  bytes return_proof = 3;
-  bytes return_proof_mac = 4;
-}
 // JoinTicket is what `dockwell join` takes, encoded as "dwj1." followed by
 // the message in unpadded base64url. It carries everything a new server
 // needs to find and trust the control plane, so adding a server is one paste.
@@ -4337,4 +4323,19 @@ message FleetVolumeResult {
   int64 offset = 6;
   int64 sent_bytes = 7;
   bool preparing = 8;
+}
+
+// CommitControlUndoRequest identifies the staged undo on the original server.
+message CommitControlUndoRequest {
+  string move_id = 1;
+  Generation generation = 2;
+  string control_url = 3;
+}
+
+// CommitControlUndoResponse records the receiving server's durable answer.
+message CommitControlUndoResponse {
+  bool confirmed = 1;
+  int32 told = 2;
+  bytes return_proof = 3;
+  bytes return_proof_mac = 4;
 }
