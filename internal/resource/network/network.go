@@ -20,6 +20,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 )
@@ -121,7 +122,7 @@ var LinkRange = netip.MustParsePrefix("10.233.0.0/16")
 // every one is taken.
 func FreeLinkSubnet(taken map[string]bool) string {
 	for a := LinkRange.Addr(); LinkRange.Contains(a); {
-		if p := netip.PrefixFrom(a, 29); !taken[p.String()] {
+		if p := netip.PrefixFrom(a, 29); !mesh.LocalFleetRange.Contains(a) && !taken[p.String()] {
 			return p.String()
 		}
 		for range 8 {

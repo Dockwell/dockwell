@@ -198,6 +198,7 @@ type EndpointSettings struct {
 	// IPAddress is the address it has there while it runs, as the engine
 	// reports it. The engine takes no such thing in a request.
 	IPAddress         string `json:"IPAddress,omitempty"`
+	MACAddress        string `json:"MacAddress,omitempty"`
 	GlobalIPv6Address string `json:"GlobalIPv6Address,omitempty"`
 }
 

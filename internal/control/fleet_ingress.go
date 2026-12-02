@@ -78,7 +78,7 @@ func (f *fleetIngress) hearChanges(ctx context.Context) {
 func newFleetIngress(cfg Config) *fleetIngress {
 	hub := cfg.Fleet
 	keeper := &fleetingress.Keeper{
-		SecureReplicas: true, DB: cfg.Store, Decoder: cfg.Secrets, Agents: balancers{cfg.Agents}, Servers: hub.List, Excluded: hub.Admissions, Logger: cfg.Logger,
+		DB: cfg.Store, Decoder: cfg.Secrets, Agents: balancers{cfg.Agents}, Servers: hub.List, Excluded: hub.Admissions, Logger: cfg.Logger,
 	}
 	if cfg.mesh != nil {
 		keeper.Mesh = meshMembers{cfg.mesh}
@@ -198,7 +198,7 @@ type meshMembers struct{ m *meshcontrol.Manager }
 func (m meshMembers) Members() map[string]fleetingress.Member {
 	out := map[string]fleetingress.Member{}
 	for id, member := range m.m.Members() {
-		out[id] = fleetingress.Member{Address: member.Address, Running: member.Running}
+		out[id] = fleetingress.Member{Address: member.Address, Block: member.Block, Running: member.Running}
 	}
 	return out
 }

@@ -76,7 +76,7 @@ var agentPackages = []string{
 	"internal/id",
 	"internal/ingress", // what runs a server's routes on a proxy (ADR 0024)
 	"internal/ingress/caddy",
-	"internal/ingress/fleetlink", // authenticates fleet replica streams (ADR 0129)
+	"internal/ingress/fleetaddr", // maintains direct fleet addresses and drain fences (ADR 0129)
 	"internal/lazyre",            // a check's expression, compiled on first use (#622)
 	"internal/logging",
 	"internal/mounts",    // what's mounted, to keep away from a mount that stopped answering

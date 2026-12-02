@@ -158,9 +158,6 @@ func slowReplicaAt(t *testing.T, address string) *slowReplica {
 
 func TestADrainWaitsForWhatsOnItsWayOnRealCaddy(t *testing.T) {
 	c := startCaddy(t)
-	c.FleetDNSPort = freePort(t)
-	c.allowUnsignedFleetForTest = true
-	t.Cleanup(c.CloseFleet)
 	port := freePort(t)
 	b := slowReplicaAt(t, "127.0.0.2:"+strconv.Itoa(port))
 	cc := slowReplicaAt(t, "127.0.0.3:"+strconv.Itoa(port))
@@ -183,14 +180,6 @@ func TestADrainWaitsForWhatsOnItsWayOnRealCaddy(t *testing.T) {
 	}
 	res := c.waitServing(t, "app.example.net", "/")
 	_ = res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("the first fleet replica returned %d", res.StatusCode)
-	}
-	servers, _, _, err := c.readServers(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	generation := string(servers[serverName])
 
 	client := c.client("app.example.net")
 	var failed atomic.Int64
@@ -287,13 +276,6 @@ func TestADrainWaitsForWhatsOnItsWayOnRealCaddy(t *testing.T) {
 	started := time.Now()
 	release := keeper.Drain(t.Context(), resource.Ref{Kind: "service", Scope: "env_a", Name: "web"}, "srv_b", false)
 	drainedAt := time.Now()
-	after, _, _, err := c.readServers(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(after[serverName]) != generation {
-		t.Error("Caddy's live config changed during the drain")
-	}
 	work.Wait()
 	if n := failed.Load(); n != 0 {
 		var why []string

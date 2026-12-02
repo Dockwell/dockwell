@@ -456,18 +456,21 @@ func TestFleetLooksStartWhenTheFirstRouteArrives(t *testing.T) {
 	}
 }
 
-func TestFleetIdentityRefusesAnOldAddressOnlyCheckpoint(t *testing.T) {
-	dir := t.TempDir()
-	p := &fakeProxy{}
-	old := &Manager{Dir: dir, Proxy: p}
-	f := Fleet{Routes: []FleetRoute{{Environment: "env_example", Name: "example", Upstreams: []FleetUpstream{
-		{Server: "old", Address: "10.112.16.5:8080"},
-	}}}}
-	if err := old.PutFleet(t.Context(), f); err != nil {
+func TestDrainingFleetStatusReadsTheNextConnection(t *testing.T) {
+	addr := "10.112.16.5:8080"
+	proxy := &fakeProxy{reads: []int{0, 1}}
+	m := &Manager{Dir: t.TempDir(), Proxy: proxy}
+	f := Fleet{Generation: 2, Routes: []FleetRoute{{
+		Environment: "env_example", Name: "web",
+		Upstreams: []FleetUpstream{{Server: "srv_b", Address: addr, Draining: true}},
+	}}}
+	if err := m.PutFleet(t.Context(), f); err != nil {
 		t.Fatal(err)
 	}
-	current := &Manager{Dir: dir, Proxy: p, SecureFleet: true}
-	if routes := current.loadFleet().Routes; len(routes) != 1 || len(routes[0].Upstreams) != 0 {
-		t.Fatalf("the upgraded agent kept an address-only upstream: %v", routes)
+	for _, want := range []int{0, 1} {
+		gen, found, err := m.FleetStatus(t.Context())
+		if err != nil || gen != 2 || len(found) != 1 || found[0].InFlight != want {
+			t.Fatalf("drain generation %d returned %+v and %v, want %d open", gen, found, err, want)
+		}
 	}
 }

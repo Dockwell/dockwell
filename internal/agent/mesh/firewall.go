@@ -110,6 +110,10 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 				w, p.from, p.to, p.port, who, nftables.MeshIngressMark)
 		}
 	}
+	for _, p := range paths.in {
+		fmt.Fprintf(&b, "oifname %s ip saddr %s tcp sport %d ip daddr %s tcp flags & rst == rst ct direction reply meta mark set meta mark | %#x accept\n",
+			w, p.to, p.port, p.from, nftables.MeshIngressMark)
+	}
 	fmt.Fprintf(&b, "oifname %s drop\n}\n", w)
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
 	writeTransitRules(&b, transit, "forward")
@@ -217,7 +221,10 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 			}
 		case isPeer && !block.Contains(to):
 			for _, n := range local {
-				if n.subnet.Contains(to) {
+				dockerAddr, _ := netip.ParseAddr(in.GetDockerAddress())
+				ownBlock, _ := netip.ParsePrefix(desired.GetContainerBlock())
+				isFleet := fleet.FleetRange(ownBlock).Contains(to) && n.subnet.Contains(dockerAddr)
+				if n.subnet.Contains(to) || isFleet {
 					p.bridge = n.bridge
 					out.in = append(out.in, p)
 					break

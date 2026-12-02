@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
-	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
+	fleetmesh "github.com/dockwell/dockwell/internal/mesh"
 )
 
 // RegionLabel is the server label whose value is its region (ADR 0091).
@@ -25,13 +25,19 @@ type Route struct {
 	ID, Environment, Name, Domain, Path string
 	// Service is its service, by name, in Environment, and Port the port it
 	// listens on in its container.
-	Service string
-	Port    uint32
-	Sticky  bool
+	Service   string
+	Port      uint32
+	Sticky    bool
+	Slot      uint32
+	Protected bool
 	// Ingress are the servers the route runs on, each of them ingress for it.
 	Ingress []string
 	// Replicas are the servers its service runs on.
 	Replicas []string
+	// Pool candidates are stable when replicas move between eligible servers.
+	Scheduled  bool
+	Selector   string
+	Candidates []string
 }
 
 // Server is one server, as upstreams are made for it.
@@ -43,6 +49,7 @@ type Server struct {
 // its tunnel runs.
 type Member struct {
 	Address netip.Addr
+	Block   netip.Prefix
 	Running bool
 }
 
@@ -56,6 +63,8 @@ type Inputs struct {
 	Routes  []Route
 	Servers map[string]Server
 	Mesh    map[string]Member
+	Capable map[string]bool
+	Fencing map[Replica]bool
 	// Addresses are each replica's containers that serve, healthy or running with
 	// no check, by their address on the private network.
 	Addresses func(Replica) []Address
@@ -75,9 +84,6 @@ type Inputs struct {
 	// open again, as a missing confirmation never takes away what a server sends
 	// to (ADR 0120). Nil gives none.
 	Given func(server, environment, name, address string) bool
-	// Identity supplies each endpoint's credential. The keeper retains an
-	// endpoint's credential across refreshes and in its checkpoint.
-	Identity func(server, address, container string) string
 }
 
 // Address is one container's address on the private network.
@@ -121,88 +127,102 @@ func Compute(in Inputs) Plan {
 	})
 	for iR := range routes {
 		r := &routes[iR]
+		for _, server := range r.Replicas {
+			a := in.endpoint(server, r.Slot)
+			if !a.IsValid() {
+				continue
+			}
+			replica := Replica{Server: server, Environment: r.Environment, Service: r.Service}
+			t := &agentv1.FleetTarget{FleetAddress: a.String(), Environment: r.Environment, Service: r.Service, Ports: []uint32{r.Port}, Draining: in.Fencing[replica]}
+			for _, observed := range in.Addresses(replica) {
+				if observed.Container != "" && !in.Gone[observed.Container] {
+					t.ContainerId, t.DockerAddress = observed.Container, observed.Address
+					break
+				}
+			}
+			ensureCall(out.Calls, in.Servers, server)
+			addTarget(out.Calls[server], t)
+		}
 		ingress := slices.Clone(r.Ingress)
 		slices.Sort(ingress)
 		for _, at := range slices.Compact(ingress) {
-			call := out.Calls[at]
-			if call == nil {
-				call = &agentv1.PutFleetCall{Region: in.Servers[at].Region}
-				out.Calls[at] = call
-			}
-			fr := &agentv1.FleetRoute{Environment: r.Environment, Name: r.Name, Service: r.Service, Port: r.Port, Sticky: r.Sticky}
+			call := ensureCall(out.Calls, in.Servers, at)
+			fr := &agentv1.FleetRoute{Environment: r.Environment, Name: r.Name, Service: r.Service, Port: r.Port, Sticky: r.Sticky, AddressOnlyRetired: r.Protected}
 			local := slices.Contains(r.Replicas, at)
-			type found struct {
-				up   *agentv1.FleetUpstream
-				path *agentv1.MeshIngress
-				to   string
+			if a := in.endpoint(at, r.Slot); local && a.IsValid() {
+				fr.LocalAddress = netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String()
+				fr.Candidates = append(fr.Candidates, fr.LocalAddress)
 			}
-			var ups []found
+			if in.Capable[at] && in.Mesh[at].Block.IsValid() {
+				for _, server := range append(slices.Clone(r.Replicas), r.Candidates...) {
+					if server == at || !in.Mesh[server].Block.IsValid() {
+						continue
+					}
+					if a := in.endpoint(server, r.Slot); a.IsValid() {
+						fr.Candidates = append(fr.Candidates, netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String())
+					}
+				}
+			}
+			var listed []*agentv1.FleetUpstream
 			if in.meshOn(at) {
 				for _, s := range r.Replicas {
 					if s == at || !in.meshOn(s) {
 						continue
 					}
 					replica := Replica{Server: s, Environment: r.Environment, Service: r.Service}
+					var direct string
+					if a := in.endpoint(s, r.Slot); in.Capable[at] && a.IsValid() {
+						direct = netip.AddrPortFrom(a, uint16(min(r.Port, 65535))).String()
+					}
 					for _, a := range in.Addresses(replica) {
 						addr, err := netip.ParseAddr(a.Address)
-						if err != nil || !addr.Is4() || a.Container != "" && in.Gone[a.Container] ||
-							in.Identity != nil && a.Container == "" {
+						if err != nil || !addr.Is4() || a.Container != "" && in.Gone[a.Container] {
 							continue
 						}
 						dial := netip.AddrPortFrom(addr, uint16(min(r.Port, 65535))).String()
-						up := &agentv1.FleetUpstream{ServerId: s, Address: dial, Region: in.Servers[s].Region, Draining: in.Draining[replica]}
-						path := &agentv1.MeshIngress{From: in.Mesh[at].Address.String(), To: addr.String(), Port: r.Port}
-						if in.Identity != nil {
-							up.ContainerId, up.Key = a.Container, in.Identity(s, dial, a.Container)
-							target := fleetlink.Target{Address: dial, Container: a.Container, Key: up.Key}
-							path.Port = uint32(target.Wire().Port())
-							if out.Calls[s] == nil {
-								out.Calls[s] = &agentv1.PutFleetCall{Region: in.Servers[s].Region}
-							}
-							addTarget(out.Calls[s], &agentv1.FleetTarget{Address: dial, ContainerId: a.Container, Key: up.Key})
+						up := &agentv1.FleetUpstream{ServerId: s, Region: in.Servers[s].Region, Draining: in.Draining[replica], ContainerId: a.Container}
+						open := func(p *agentv1.MeshIngress, dial string) bool {
+							addPath(p, at, s)
+							return in.Opened == nil || in.Opened(p, at, s) || in.Given != nil && in.Given(at, r.Environment, r.Name, dial)
 						}
-						ups = append(ups, found{up: up, path: path, to: s})
+						if !r.Protected {
+							path := &agentv1.MeshIngress{From: in.Mesh[at].Address.String(), To: addr.String(), Port: r.Port}
+							if open(path, dial) {
+								up.Address = dial
+							}
+						}
+						if direct != "" {
+							destination, _ := netip.ParseAddrPort(direct)
+							path := &agentv1.MeshIngress{From: in.Mesh[at].Address.String(), To: destination.Addr().String(), Port: r.Port, DockerAddress: addr.String()}
+							if open(path, direct) {
+								up.FleetAddress = direct
+							}
+						}
+						if up.GetAddress() != "" || up.GetFleetAddress() != "" {
+							listed = append(listed, up)
+						}
 					}
 				}
 			}
 			fr.LocalDraining = local && in.Draining[Replica{Server: at, Environment: r.Environment, Service: r.Service}]
-			// What still serves once the drains take theirs out: if nothing would, nothing
-			// is taken out here.
-			// Every path is opened; a replica is listed once its path is open, or while
-			// it was listed to this server already.
-			var listed []found
-			for _, f := range ups {
-				addPath(f.path, at, f.to)
-				dial := f.up.GetAddress()
-				if in.Identity != nil {
-					target := fleetlink.Target{Address: dial, Container: f.up.GetContainerId(), Key: f.up.GetKey()}
-					dial = target.Wire().String()
-				}
-				if in.Opened == nil || in.Opened(f.path, at, f.to) || in.Given != nil && in.Given(at, r.Environment, r.Name, dial) {
-					listed = append(listed, f)
-				}
-			}
 			serving := local && !fr.LocalDraining
 			for _, f := range listed {
-				serving = serving || !f.up.GetDraining()
+				serving = serving || !f.GetDraining()
 			}
 			if !serving {
 				fr.LocalDraining = false
 				for _, f := range listed {
-					f.up.Draining = false
+					f.Draining = false
 				}
 			}
-			slices.SortFunc(listed, func(a, b found) int { return strings.Compare(a.up.GetAddress(), b.up.GetAddress()) })
-			for _, f := range listed {
-				fr.Upstreams = append(fr.Upstreams, f.up)
-			}
+			slices.SortFunc(listed, func(a, b *agentv1.FleetUpstream) int {
+				return strings.Compare(cmp.Or(a.GetFleetAddress(), a.GetAddress()), cmp.Or(b.GetFleetAddress(), b.GetAddress()))
+			})
+			slices.Sort(fr.Candidates)
+			fr.Candidates = slices.Compact(fr.Candidates)
+			fr.Upstreams = listed
 			call.Routes = append(call.Routes, fr)
 		}
-	}
-	for _, c := range out.Calls {
-		slices.SortFunc(c.Targets, func(a, b *agentv1.FleetTarget) int {
-			return cmp.Or(strings.Compare(a.GetAddress(), b.GetAddress()), strings.Compare(a.GetContainerId(), b.GetContainerId()))
-		})
 	}
 	for s := range out.Paths {
 		slices.SortFunc(out.Paths[s], func(a, b *agentv1.MeshIngress) int {
@@ -212,10 +232,34 @@ func Compute(in Inputs) Plan {
 	return out
 }
 
-func addTarget(call *agentv1.PutFleetCall, target *agentv1.FleetTarget) {
-	if !slices.ContainsFunc(call.Targets, func(v *agentv1.FleetTarget) bool {
-		return v.GetAddress() == target.GetAddress() && v.GetContainerId() == target.GetContainerId()
-	}) {
-		call.Targets = append(call.Targets, target)
+func (in Inputs) endpoint(server string, slot uint32) netip.Addr {
+	if !in.Capable[server] || slot == 0 {
+		return netip.Addr{}
 	}
+	r := fleetmesh.LocalFleetRange
+	if m := in.Mesh[server]; m.Block.IsValid() {
+		r = fleetmesh.FleetRange(m.Block)
+	}
+	return fleetmesh.FleetAddress(r, slot)
+}
+
+func ensureCall(calls map[string]*agentv1.PutFleetCall, servers map[string]Server, server string) *agentv1.PutFleetCall {
+	call := calls[server]
+	if call == nil {
+		call = &agentv1.PutFleetCall{Region: servers[server].Region}
+		calls[server] = call
+	}
+	return call
+}
+
+func addTarget(call *agentv1.PutFleetCall, next *agentv1.FleetTarget) {
+	for _, t := range call.GetTargets() {
+		if t.GetFleetAddress() == next.GetFleetAddress() {
+			t.Ports = append(t.Ports, next.Ports...)
+			slices.Sort(t.Ports)
+			t.Ports = slices.Compact(t.Ports)
+			return
+		}
+	}
+	call.Targets = append(call.Targets, next)
 }

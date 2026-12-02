@@ -28,7 +28,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/docker"
-	"github.com/dockwell/dockwell/internal/ingress/fleetlink"
+	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -131,8 +131,9 @@ type Route struct {
 	// Remote are a fleet route's replicas on other servers, over the private
 	// network, which it sends to beside Upstreams (ADR 0120). A proxy reads them
 	// back among Upstreams, which only the manager tells apart.
-	Remote       []string
-	FleetTargets map[string]fleetlink.Target
+	Remote []string
+	// FleetCandidates is the stable, configured list for a file-backed route.
+	FleetCandidates []string
 	// Balance is set for a fleet route: it balances across what it dials, and
 	// tries a safe request once more on another (ADR 0120).
 	Balance *Balance
@@ -185,9 +186,8 @@ type Route struct {
 // Balance is how a fleet route picks among what it dials (ADR 0120): the fewest
 // connections, or for Sticky, the replica that served a visitor before.
 type Balance struct {
-	Sticky bool
-	// Live is set when the proxy reads back a dynamic fleet route.
-	Live bool
+	Sticky                bool
+	HealthURI, HealthDial string
 	// NoPassive turns the proxy's passive check off, while every upstream of the
 	// route is failing, so it doesn't pass over them all.
 	NoPassive bool
@@ -288,9 +288,8 @@ type Manager struct {
 	// answers the proxy. Nil refuses a route that signs people in (ADR 0087).
 	SignIns SignIns
 	// FleetProbe probes a fleet route's replica. Nil connects over TCP (ADR 0120).
-	FleetProbe FleetProbe
-	// SecureFleet refuses address-only checkpoints and migrates static fleet routes.
-	SecureFleet bool
+	FleetProbe  FleetProbe
+	FleetKernel *fleetaddr.Kernel
 	// PathsReady says the private network lets the proxy through to a replica on
 	// another server whose path is open: it names the proxy's cgroup as it is now.
 	// While it doesn't, a fleet route lists no remote replicas, as a probe the
@@ -1163,7 +1162,7 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 		Allow: allow, Users: users, Redirect: RedirectOf(spec),
 	}
 	if f := spec.GetFleet(); f != nil && spec.GetRedirect() == nil && spec.GetHostPort() == 0 {
-		r.Balance, r.Remote, r.FleetTargets = m.fleetRouteFor(r.ID, spec.GetService(), spec.GetPort(), dials, f.GetSticky())
+		r.Balance, r.Upstreams, r.Remote, r.FleetCandidates = m.fleetRouteFor(r.ID, spec.GetService(), spec.GetPort(), dials, f.GetSticky())
 		if err := m.ownFleet(r.ID, spec.GetService(), spec.GetPort()); err != nil {
 			return err
 		}

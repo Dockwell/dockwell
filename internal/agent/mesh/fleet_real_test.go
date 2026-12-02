@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/mesh/meshtest"
 	"github.com/dockwell/dockwell/internal/store"
@@ -174,7 +176,9 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			}
 			fmt.Fprintf(&script, "httpd -p %d -h /www; ", port)
 		}
-		d("--host=unix://"+n.socket, "run", "-d", "--name", name, "--network", nw, "--ip", ip, "busybox:1.37", "sh", "-ec",
+		d("--host=unix://"+n.socket, "run", "-d", "--name", name, "--network", nw, "--ip", ip,
+			"--label", docker.LabelProject+"="+docker.Project(env[0]), "--label", docker.LabelService+"="+name,
+			"--label", docker.LabelNumber+"=1", "busybox:1.37", "sh", "-ec",
 			script.String()+"exec httpd -f -p 8080 -h /www")
 	}
 	const replica1, replica2, otherB, sameA, otherA = "10.112.16.10", "10.112.16.11", "10.112.16.70", "10.112.0.10", "10.112.0.70"
@@ -307,7 +311,7 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			pid := d("--host=unix://"+b.socket, "inspect", "-f", "{{.State.Pid}}", name)
 			mac := d("--host=unix://"+b.socket, "inspect", "-f",
 				"{{range .NetworkSettings.Networks}}{{.MacAddress}}{{end}}", name)
-			ns := filepath.Join("/proc", b.pid, "root/proc", pid, "ns/net")
+			ns := "/proc/" + b.pid + "/root/proc/" + pid + "/ns/net"
 			run("nsenter", "--net="+ns, "--", "ip", "address", "add", vip+"/32", "dev", "lo")
 			in(b.pid, "ip", "route", "replace", vip+"/32", "dev", bridge)
 			in(b.pid, "ip", "neigh", "replace", vip, "lladdr", mac, "nud", "permanent", "dev", bridge)
@@ -374,8 +378,11 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			}
 			defer res.Body.Close()
 			body, err := io.ReadAll(res.Body)
-			if err != nil || res.StatusCode != http.StatusOK {
-				return "", fmt.Errorf("Caddy answered %s: %v", res.Status, err)
+			if err != nil {
+				return "", err
+			}
+			if res.StatusCode != http.StatusOK {
+				return "", fmt.Errorf("the proxy answered %s", res.Status)
 			}
 			return string(body), nil
 		}
@@ -423,5 +430,137 @@ func TestFleetIngressPathsOnRealDocker(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		t.Fatal("Caddy kept the withdrawn app connection past its 3 s idle timeout")
+	})
+	t.Run("reserved address refuses Docker address reuse", func(t *testing.T) {
+		block, err := netip.ParsePrefix(b.d.GetContainerBlock())
+		if err != nil {
+			t.Fatal(err)
+		}
+		vip := fleet.FleetAddress(fleet.FleetRange(block), 1).String()
+		target := fleetaddr.Target{
+			Address: vip, Environment: env[0], Service: "replica-1", Ports: []uint32{8080, 8081},
+			DockerAddress: replica1, Container: d("--host=unix://"+b.socket, "inspect", "-f", "{{.Id}}", "replica-1"),
+		}
+		fixture, err := json.Marshal(fleetKernelCase{Dir: t.TempDir(), Docker: b.socket, Target: target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamp := func() {
+			t.Helper()
+			cmd := exec.CommandContext(t.Context(), "nsenter", "-t", b.pid, "-n", "-p", "--", "unshare", "--mount", "--mount-proc",
+				exe, "-test.run=^TestFleetKernelNamespaceHelper$")
+			cmd.Env = append(os.Environ(), "DOCKWELL_FLEET_KERNEL_FIXTURE="+string(fixture))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the agent did not stamp the fleet address: %v\n%s", err, out)
+			}
+		}
+		stamp()
+		a.d.Ingress = nil
+		for _, port := range target.Ports {
+			a.d.Ingress = append(a.d.Ingress, &agentv1.MeshIngress{
+				From: aAddress, To: vip, Port: port, DockerAddress: replica1,
+			})
+		}
+		b.d.Ingress = a.d.Ingress
+		for _, n := range []dockerNode{a, b} {
+			if err := apply(n, "", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := func() {
+			t.Helper()
+			for _, port := range target.Ports {
+				url := fmt.Sprintf("http://%s:%d/", vip, port)
+				for until := time.Now().Add(10 * time.Second); ; {
+					body, err := asCaddy("curl", "--max-time", "1", "--fail", "--silent", url).Output()
+					if err == nil && strings.TrimSpace(string(body)) == "replica-1" {
+						break
+					}
+					if time.Now().After(until) {
+						t.Fatalf("the stamped replica did not answer on the application port %d: %q %v", port, body, err)
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+			}
+		}
+		want()
+		t.Run("agents stop and die under traffic", func(t *testing.T) {
+			dir := t.TempDir()
+			addr := vip + ":8082"
+			marker := filepath.Join(dir, "serving", "route", addr)
+			if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			localBlock, err := netip.ParsePrefix(a.d.GetContainerBlock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := fleetKernelCase{
+				Dir: t.TempDir(), Docker: a.socket, Marker: marker,
+				Target: fleetaddr.Target{
+					Address:     fleet.FleetAddress(fleet.FleetRange(localBlock), 1).String(),
+					Environment: env[0], Service: "same-a", Ports: []uint32{8080}, DockerAddress: sameA,
+				},
+			}
+			dest := fleetKernelCase{Dir: t.TempDir(), Docker: b.socket, Target: target}
+			sourcePID := fleetFixtureAgent(t, exe, a.pid, &source)
+			destPID := fleetFixtureAgent(t, exe, b.pid, &dest)
+			a.d.Ingress = append(a.d.Ingress, &agentv1.MeshIngress{From: aAddress, To: vip, Port: 8082, DockerAddress: replica1})
+			b.d.Ingress = a.d.Ingress
+			for _, n := range []dockerNode{a, b} {
+				if err := apply(n, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			insidePID := d("--host=unix://"+b.socket, "inspect", "-f", "{{.State.Pid}}", "replica-1")
+			ns := "/proc/" + b.pid + "/root/proc/" + insidePID + "/ns/net"
+			notify := filepath.Join(dir, "upload-started")
+			app := exec.CommandContext(t.Context(), "nsenter", "--net="+ns, "--", exe, "-test.run=^TestFleetSpikeHTTPHelper$")
+			app.Env = append(os.Environ(), "DOCKWELL_FLEET_SPIKE_ADDR="+vip, "DOCKWELL_FLEET_SPIKE_NAME=replica-1", "DOCKWELL_FLEET_SPIKE_NOTIFY="+notify)
+			ownFleetSpikeProcess(t, app)
+			path := filepath.Join(dir, "caddy.json")
+			config := strings.ReplaceAll(string(fleetSpikeCaddyJSON(dir, addr)), `"idle_timeout":"3s"`, `"enabled":false`)
+			if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			proxy := asCaddy(caddyBin, "run", "--config", path)
+			proxy.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+			ownFleetSpikeProcess(t, proxy)
+			in(a.pid, "nft", "insert", "rule", "inet", "dockwell", "input", "tcp", "dport", "18080", "accept")
+			for until := time.Now().Add(10 * time.Second); tryIn(a.pid, "curl", "--max-time", "1", "--fail", "--silent", "http://127.0.0.1:18080/") != nil; {
+				if time.Now().After(until) {
+					t.Fatal("Caddy did not begin serving the stamped endpoint")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			fleetAgentDisruptions(t, "http://203.0.113.10:18080", notify, func() {
+				for _, p := range []struct {
+					node dockerNode
+					pid  int
+				}{{a, sourcePID}, {b, destPID}} {
+					process := strconv.Itoa(p.pid)
+					func() {
+						d("exec", p.node.id, "kill", "-STOP", process)
+						defer d("exec", p.node.id, "kill", "-CONT", process)
+						time.Sleep(300 * time.Millisecond)
+					}()
+					d("exec", p.node.id, "kill", "-KILL", process)
+					time.Sleep(300 * time.Millisecond)
+				}
+			})
+		})
+
+		want()
+		d("--host=unix://"+b.socket, "rm", "-f", "replica-1")
+		workload(b, "unrelated", nb, replica1)
+		if err := fromCaddy("http://" + vip + ":8080/"); err == nil {
+			t.Fatal("a sibling container answered at the fleet address")
+		}
+		workload(b, "replica-1", nb, "10.112.16.53")
+		if err := fromCaddy("http://" + vip + ":8080/"); err == nil {
+			t.Fatal("the replacement served before the agent stamped it")
+		}
+		stamp()
+		want()
 	})
 }

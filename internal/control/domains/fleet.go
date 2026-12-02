@@ -213,6 +213,19 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		next := proto.CloneOf(br.spec)
 		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint}
+		var lease store.FleetAddressLease
+		if err := h.db.Update(ctx, func(tx *store.Tx) error {
+			var err error
+			lease, err = tx.LeaseFleetAddress(ctx, br.res.Scope, br.spec.GetService())
+			return err
+		}); err != nil {
+			return nil, authapi.Invalid(err)
+		}
+		next.Fleet.AddressSlot = lease.Slot
+		notes = append(notes, revision.Note{
+			Reason: "fleet_address_slot", Ref: ref, Names: []string{domain},
+			Message: fmt.Sprintf("%s uses fleet address slot %d on each replica server", br.spec.GetService(), lease.Slot),
+		})
 		next.Proof = ""
 		edits = append(edits, &dockwellv1.Edit{
 			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: br.res.Scope, Name: br.res.Name},

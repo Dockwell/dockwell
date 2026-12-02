@@ -3,16 +3,30 @@
 package mesh
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
+	"github.com/dockwell/dockwell/internal/testport"
 )
 
 func ownFleetSpikeProcess(t *testing.T, cmd *exec.Cmd) {
@@ -38,6 +52,20 @@ func TestFleetSpikeHTTPHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" {
+			conn, rw, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = fmt.Fprint(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			_ = rw.Flush()
+			_, _ = io.Copy(conn, conn)
+			return
+		}
+		if notify := os.Getenv("DOCKWELL_FLEET_SPIKE_NOTIFY"); notify != "" && r.URL.Path == "/slow" {
+			_ = os.WriteFile(notify, nil, 0o600)
+		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		_, _ = io.WriteString(w, name)
 	})}
@@ -79,4 +107,398 @@ func fleetSpikeCaddyJSON(dir string, addrs ...string) []byte {
 		"apps":  map[string]any{"http": map[string]any{"servers": map[string]any{"files": health, "visitors": visitors}}},
 	})
 	return b
+}
+
+func TestFleetHealthFilesUnderLoadOnRealCaddy(t *testing.T) {
+	bin := os.Getenv("DOCKWELL_TEST_CADDY")
+	if bin == "" {
+		t.Skip("set DOCKWELL_TEST_CADDY to the stock Caddy binary")
+	}
+	dir, err := os.MkdirTemp("", "dw-fleet-files-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	var addrs []string
+	for _, name := range []string{"one", "two"} {
+		app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			_, _ = io.WriteString(w, name)
+		}))
+		t.Cleanup(app.Close)
+		addrs = append(addrs, strings.TrimPrefix(app.URL, "http://"))
+	}
+	files := make([]string, len(addrs))
+	for i, addr := range addrs {
+		files[i] = filepath.Join(dir, "serving", "route", addr)
+	}
+	if err := os.MkdirAll(filepath.Dir(files[0]), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files[0], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	healthPort, visitorsPort := testport.Free(t), testport.Free(t)
+	admin := filepath.Join(dir, "admin.sock")
+	cfg := strings.NewReplacer(
+		`"127.0.0.1:1054"`, fmt.Sprintf(`"127.0.0.1:%d"`, healthPort),
+		`":18080"`, fmt.Sprintf(`"127.0.0.1:%d"`, visitorsPort),
+		`"admin":{"disabled":true}`, fmt.Sprintf(`"admin":{"listen":%q}`, "unix/"+admin),
+	).Replace(string(fleetSpikeCaddyJSON(dir, addrs...)))
+	path := filepath.Join(dir, "caddy.json")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := func(resume bool) func() {
+		t.Helper()
+		args := []string{"run", "--config", path}
+		if resume {
+			args = append(args, "--resume")
+		}
+		cmd := exec.CommandContext(t.Context(), bin, args...)
+		cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+		log, err := os.OpenFile(filepath.Join(dir, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stdout, cmd.Stderr = log, log
+		if err := cmd.Start(); err != nil {
+			_ = log.Close()
+			t.Fatal(err)
+		}
+		stop := sync.OnceFunc(func() {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			_ = cmd.Wait()
+			_ = log.Close()
+		})
+		t.Cleanup(stop)
+		return stop
+	}
+	stop := start(false)
+	client := &http.Client{Timeout: 2 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	url := fmt.Sprintf("http://127.0.0.1:%d/", visitorsPort)
+	send := func() (string, error) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, io.NopCloser(strings.NewReader("x")))
+		if err != nil {
+			return "", err
+		}
+		req.ContentLength = 1
+		res, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer res.Body.Close()
+		p, err := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("Caddy answered %s", res.Status)
+		}
+		return string(p), err
+	}
+	waitFor := func(want string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			body, err := send()
+			if body == want && err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				raw, _ := os.ReadFile(filepath.Join(dir, "log"))
+				t.Fatalf("wanted %q, got %q and %v\n%s", want, body, err, raw)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	waitFor("one")
+	adminClient := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", admin)
+		},
+	}}
+	t.Cleanup(adminClient.CloseIdleConnections)
+	etag := func() string {
+		t.Helper()
+		res, err := adminClient.Get("http://caddy/config/apps/http/servers/visitors/routes/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		s := res.Header.Get("Etag")
+		if s == "" || res.StatusCode != http.StatusOK {
+			t.Fatalf("GET of Caddy config returned %s and ETag %q", res.Status, s)
+		}
+		return s
+	}
+	before := etag()
+	var sent atomic.Int64
+	var failed atomic.Int64
+	var first sync.Once
+	var why string
+	load, finish := context.WithCancel(t.Context())
+	defer finish()
+	var sending sync.WaitGroup
+	for range 8 {
+		sending.Go(func() {
+			for load.Err() == nil {
+				if body, err := send(); err != nil || body != "one" && body != "two" {
+					failed.Add(1)
+					first.Do(func() { why = fmt.Sprintf("body %q, error %v", body, err) })
+				}
+				sent.Add(1)
+				time.Sleep(3 * time.Millisecond)
+			}
+		})
+	}
+	defer sending.Wait()
+	defer finish()
+	for flip := range 50 {
+		next := (flip + 1) % 2
+		if err := os.WriteFile(files[next], nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Caddy must see the new file before removing the last healthy one.
+		time.Sleep(700 * time.Millisecond)
+		if err := os.Remove(files[1-next]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for until := time.Now().Add(15 * time.Second); sent.Load() < 10_000 && time.Now().Before(until); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	finish()
+	sending.Wait()
+	if sent.Load() < 10_000 || failed.Load() != 0 {
+		t.Fatalf("%d requests, %d failures, first %s", sent.Load(), failed.Load(), why)
+	}
+	if after := etag(); after != before {
+		t.Fatalf("the Caddy config changed across 50 membership flips: %q to %q", before, after)
+	}
+	t.Logf("%d non-replayable POSTs across 50 file flips with no Caddy config changes", sent.Load())
+	stop()
+	client.CloseIdleConnections()
+	start(true)
+	waitFor("one")
+	for range 15 {
+		time.Sleep(75 * time.Millisecond)
+		if body, err := send(); body != "one" || err != nil {
+			t.Fatalf("Caddy restarted without an agent and read the wrong serving set: %q %v", body, err)
+		}
+	}
+	// A real admin PATCH runs the HTTP app again and closes an idle client.
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp4", fmt.Sprintf("127.0.0.1:%d", visitorsPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, err := fmt.Fprint(conn, "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 1\r\n\r\nx"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the test connection returned %s before PATCH", resp.Status)
+	}
+	var config struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]map[string]any
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(cfg), &config); err != nil {
+		t.Fatal(err)
+	}
+	server := config.Apps.HTTP.Servers["visitors"]
+	server["max_header_bytes"] = 30000
+	raw, err := json.Marshal(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, "http://caddy/config/apps/http/servers/visitors", strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	changed, err := adminClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = changed.Body.Close()
+	if changed.StatusCode != http.StatusOK {
+		t.Fatalf("Caddy did not accept the test change: %s", changed.Status)
+	}
+	var extra [1]byte
+	if _, err := conn.Read(extra[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("Caddy kept the idle client across PATCH: %v", err)
+	}
+}
+
+type fleetKernelCase struct {
+	Dir, Docker string
+	Target      fleetaddr.Target
+	Wait        bool
+	Marker      string
+}
+
+func TestFleetKernelNamespaceHelper(t *testing.T) {
+	raw := os.Getenv("DOCKWELL_FLEET_KERNEL_FIXTURE")
+	if raw == "" {
+		t.Skip("the real Docker test starts this helper in the replica server")
+	}
+	var fixture fleetKernelCase
+	if err := json.Unmarshal([]byte(raw), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if err := fleetaddr.Probe(); err != nil {
+		t.Fatalf("the fleet namespace self-test failed: %v", err)
+	}
+	kernel := &fleetaddr.Kernel{Dir: fixture.Dir, Client: docker.New(fixture.Docker), Tools: &hosttool.Runner{}}
+	if err := kernel.Sync(t.Context(), []fleetaddr.Target{fixture.Target}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := kernel.Status(t.Context(), []fleetaddr.Target{fixture.Target})
+	if err != nil || len(st) != 1 || !st[0].Stamped {
+		t.Fatalf("the replica did not acquire its fleet address: %+v %v", st, err)
+	}
+	if fixture.Marker != "" {
+		if err := os.WriteFile(fixture.Marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fixture.Wait {
+		fmt.Println(os.Getpid())
+		_, _ = io.Copy(io.Discard, os.Stdin)
+	}
+}
+
+func fleetFixtureAgent(t *testing.T, exe, nodePID string, cfg *fleetKernelCase) int {
+	t.Helper()
+	cfg.Wait = true
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("nsenter", "-t", nodePID, "-n", "-p", "--", "unshare", "--mount", "--mount-proc",
+		exe, "-test.run=^TestFleetKernelNamespaceHelper$")
+	cmd.Env = append(os.Environ(), "DOCKWELL_FLEET_KERNEL_FIXTURE="+string(b))
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = in.Close()
+		_, _ = io.Copy(io.Discard, out)
+		_ = cmd.Wait()
+	})
+	line, err := bufio.NewReader(out).ReadString('\n')
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || parseErr != nil || pid < 2 {
+		rest, _ := io.ReadAll(out)
+		t.Fatalf("the fleet fixture agent did not start: %q %q %v %v", line, rest, err, parseErr)
+	}
+	return pid
+}
+
+func fleetAgentDisruptions(t *testing.T, url, notify string, disrupt func()) {
+	t.Helper()
+	client := &http.Client{Timeout: 10 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	ws, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/ws", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.Header.Set("Connection", "Upgrade")
+	ws.Header.Set("Upgrade", "websocket")
+	response, err := client.Do(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	stream, ok := response.Body.(io.ReadWriteCloser)
+	if response.StatusCode != http.StatusSwitchingProtocols || !ok {
+		t.Fatalf("Caddy refused the stream: %s", response.Status)
+	}
+	echo := func() {
+		t.Helper()
+		buf := []byte("echo")
+		if _, err := stream.Write(buf); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(stream, buf); err != nil || string(buf) != "echo" {
+			t.Fatalf("the stream lost its echo: %q %v", buf, err)
+		}
+	}
+	echo()
+	read, write := io.Pipe()
+	defer write.Close()
+	defer read.Close()
+	post := func(path string, body io.Reader) error {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+path, body)
+		if err != nil {
+			return err
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		if res.StatusCode != 200 || string(b) != "replica-1" {
+			return fmt.Errorf("POST got %s, %q", res.Status, b)
+		}
+		return err
+	}
+	upload := make(chan error, 1)
+	go func() { upload <- post("/slow", read) }()
+	for until := time.Now().Add(4 * time.Second); ; {
+		if _, err := os.Stat(notify); err == nil {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("the slow upload did not reach the replica")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var failed atomic.Int64
+	var sent atomic.Int64
+	load, stop := context.WithCancel(t.Context())
+	var work sync.WaitGroup
+	for range 6 {
+		work.Go(func() {
+			for load.Err() == nil {
+				if err := post("/", io.NopCloser(strings.NewReader("x"))); err != nil {
+					failed.Add(1)
+				}
+				sent.Add(1)
+			}
+		})
+	}
+	defer work.Wait()
+	defer stop()
+	disrupt()
+	echo()
+	_, _ = io.WriteString(write, "finished")
+	_ = write.Close()
+	if err := <-upload; err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	work.Wait()
+	if failed.Load() != 0 || sent.Load() == 0 {
+		t.Fatalf("%d of %d POSTs failed across the agent disruptions", failed.Load(), sent.Load())
+	}
+	t.Logf("%d POSTs, a slow upload and a WebSocket survived stopping and killing both agents", sent.Load())
 }

@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package caddy
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/dockwell/dockwell/internal/ingress"
+)
+
+const (
+	fleetHealthServer = "dockwell_fleet_health"
+	fleetHealthPort   = 1054
+	fleetServingDir   = "serving"
+)
+
+type activeFleetHealth struct {
+	Upstream string              `json:"upstream"`
+	URI      string              `json:"uri"`
+	Interval string              `json:"interval"`
+	Timeout  string              `json:"timeout"`
+	Headers  map[string][]string `json:"headers"`
+}
+
+func fleetChecks(dial, uri string) *healthChecks {
+	h := fleetPassive()
+	h.Active = &activeFleetHealth{
+		Upstream: dial, URI: uri, Interval: "500ms", Timeout: "400ms",
+		Headers: map[string][]string{"Dockwell-Upstream": {"{http.reverse_proxy.active.target_upstream}"}},
+	}
+	return h
+}
+
+func directFleetTransport() *transport {
+	t := fleetTransport()
+	disabled := false
+	t.KeepAlive = &keepAlive{Enabled: &disabled}
+	return t
+}
+
+func (c *Caddy) fleetHealthAddress() string {
+	port := c.FleetHealthPort
+	if port == 0 {
+		port = fleetHealthPort
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+// stageFleet publishes the group's serving files before Caddy can use it.
+// The group changes with the route's access rules or candidate set. An old
+// config therefore continues using its own files if a new load is refused.
+func (c *Caddy) stageFleet(r ingress.Route) (ingress.Route, error) {
+	if r.Balance == nil || r.FleetCandidates == nil {
+		return r, nil
+	}
+	r.Paused = false
+	candidates := slices.Clone(r.FleetCandidates)
+	slices.Sort(candidates)
+	candidates = slices.Compact(candidates)
+	for _, a := range candidates {
+		if p, err := netip.ParseAddrPort(a); err != nil || !p.Addr().Is4() || p.Port() == 0 {
+			return r, fmt.Errorf("fleet upstream %q has no IPv4 address and port", a)
+		}
+	}
+	stable := r
+	stable.Upstreams, stable.Remote, stable.Balance = candidates, nil, &ingress.Balance{Sticky: r.Balance.Sticky}
+	body, err := json.Marshal(routeJSON(stable))
+	if err != nil {
+		return r, err
+	}
+	sum := sha256.Sum256(body)
+	group := hex.EncodeToString(sum[:16])
+	serving := append(slices.Clone(r.Upstreams), r.Remote...)
+	if len(candidates) == 0 {
+		return r, errors.New("the fleet route has no candidate address")
+	}
+	if err := c.publishFleetFiles(group, candidates, serving); err != nil {
+		return r, err
+	}
+	r.Balance = &ingress.Balance{Sticky: r.Balance.Sticky, HealthURI: "/" + group, HealthDial: c.fleetHealthAddress()}
+	r.Upstreams, r.Remote = candidates, nil
+	return r, nil
+}
+
+func (c *Caddy) publishFleetFiles(group string, candidates, serving []string) error {
+	root, err := os.OpenRoot(c.bootDir())
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir := filepath.Join(fleetServingDir, group)
+	if err := mkdirAllOwned(root, dir, 0o755, owner{uid: -1}); err != nil {
+		return err
+	}
+	// Add first so a transition can preserve a working upstream while Caddy's
+	// probes catch up. The keeper coordinates this interval for a drain.
+	for _, addr := range candidates {
+		if !slices.Contains(serving, addr) {
+			continue
+		}
+		name := filepath.Join(dir, addr)
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
+		if err != nil {
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
+	for _, addr := range candidates {
+		if slices.Contains(serving, addr) {
+			continue
+		}
+		if err := root.Remove(filepath.Join(dir, addr)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	f, err := root.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func (c *Caddy) readFleetFiles(r ingress.Route) ingress.Route {
+	group := strings.TrimPrefix(r.Balance.HealthURI, "/")
+	if !validFleetGroup(group) || c.fleetHealthAddress() != r.Balance.HealthDial {
+		r.Edited = true
+		return r
+	}
+	r.FleetCandidates = slices.Clone(r.Upstreams)
+	r.Upstreams = nil
+	for _, addr := range r.FleetCandidates {
+		if _, err := netip.ParseAddrPort(addr); err != nil {
+			r.Edited = true
+			return r
+		}
+		if _, err := os.Stat(filepath.Join(c.bootDir(), fleetServingDir, group, addr)); err == nil {
+			r.Upstreams = append(r.Upstreams, addr)
+		}
+	}
+	return r
+}
+
+func validFleetGroup(group string) bool {
+	decoded, err := hex.DecodeString(group)
+	return err == nil && len(decoded) == 16
+}
+
+func (c *Caddy) editFleetHealth(servers map[string]json.RawMessage, routes []json.RawMessage) error {
+	hasFleet := slices.ContainsFunc(routes, func(raw json.RawMessage) bool {
+		r, ok := readRoute(raw)
+		return ok && !r.Edited && r.Balance != nil && r.Balance.HealthURI != ""
+	})
+	if !hasFleet {
+		delete(servers, fleetHealthServer)
+		return nil
+	}
+	// Limit the path and the header before the file matcher sees them.
+	health := map[string]any{
+		"listen":          []string{c.fleetHealthAddress()},
+		"automatic_https": map[string]any{"disable": true},
+		"routes": []any{
+			map[string]any{
+				"match": []any{map[string]any{
+					"path_regexp":   map[string]string{"pattern": "^/[0-9a-f]{32}$"},
+					"header_regexp": map[string]any{"Dockwell-Upstream": map[string]string{"pattern": "^[0-9.]+:[0-9]{1,5}$"}},
+					"file": map[string]any{
+						"root":      c.Runtime.Paths().Boot,
+						"try_files": []string{"/serving{http.request.uri.path}/{http.request.header.Dockwell-Upstream}"},
+					},
+				}},
+				"handle": []any{map[string]any{"handler": "static_response", "status_code": 200}},
+			},
+			map[string]any{"handle": []any{map[string]any{"handler": "static_response", "status_code": 503}}},
+		},
+	}
+	raw, err := json.Marshal(health)
+	if err != nil {
+		return err
+	}
+	servers[fleetHealthServer] = raw
+	return nil
+}
+
+// sweepFleetFiles discards abandoned groups only after a working config is known.
+func (c *Caddy) sweepFleetFiles(servers map[string]json.RawMessage) {
+	routes, _, err := routesIn(servers)
+	if err != nil {
+		return
+	}
+	used := map[string]bool{}
+	for _, raw := range routes {
+		if r, ok := readRoute(raw); ok && r.Balance != nil {
+			used[strings.TrimPrefix(r.Balance.HealthURI, "/")] = true
+		}
+	}
+	root, err := os.OpenRoot(c.bootDir())
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	items, err := os.ReadDir(filepath.Join(c.bootDir(), fleetServingDir))
+	if err != nil {
+		return
+	}
+	for _, item := range items {
+		if validFleetGroup(item.Name()) && !used[item.Name()] {
+			_ = root.RemoveAll(filepath.Join(fleetServingDir, item.Name()))
+		}
+	}
+}

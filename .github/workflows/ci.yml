@@ -256,13 +256,14 @@ jobs:
           scripts/ingress-tools.sh "$RUNNER_TEMP/ingress-tools" caddy
           go test -race -c -o "$RUNNER_TEMP/fleet-image.test" ./internal/agent
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 DOCKWELL_TEST_FLEET_IMAGE_HELPER="$RUNNER_TEMP/fleet-image.test" DOCKWELL_TEST_CADDY="$RUNNER_TEMP/ingress-tools/caddy" DOCKWELL_TEST_VOLUME_HELPER="$RUNNER_TEMP/volume-helper" "$RUNNER_TEMP/mesh.test" \
-            -test.v -test.timeout=10m -test.run '^(TestMeshChoosesTailnetWhenPublicUDPIsDropped|TestMeshProbeRulesIsolateTuplesAndExpire|TestMeshIsolationAndNATOnRealDocker|TestFleetIngressPathsOnRealDocker)$' | tee "$RUNNER_TEMP/mesh.out"
+            -test.v -test.timeout=10m -test.run '^(TestMeshChoosesTailnetWhenPublicUDPIsDropped|TestMeshProbeRulesIsolateTuplesAndExpire|TestMeshIsolationAndNATOnRealDocker|TestFleetIngressPathsOnRealDocker|TestFleetHealthFilesUnderLoadOnRealCaddy)$' | tee "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshProbeRulesIsolateTuplesAndExpire ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshChoosesTailnetWhenPublicUDPIsDropped ' "$RUNNER_TEMP/mesh.out"
           grep -q '^[[:space:]]*--- PASS: TestMeshChoosesTailnetWhenPublicUDPIsDropped/tailnet ' "$RUNNER_TEMP/mesh.out"
           grep -q '^[[:space:]]*--- PASS: TestMeshChoosesTailnetWhenPublicUDPIsDropped/asymmetric_snat ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshIsolationAndNATOnRealDocker ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestFleetIngressPathsOnRealDocker ' "$RUNNER_TEMP/mesh.out"
+          grep -q '^--- PASS: TestFleetHealthFilesUnderLoadOnRealCaddy ' "$RUNNER_TEMP/mesh.out"
           grep -q '^[[:space:]]*--- PASS: TestMeshIsolationAndNATOnRealDocker/TestFleetBuildArrivesByDigestOnRealDocker ' "$RUNNER_TEMP/mesh.out"
           grep -q '^[[:space:]]*--- PASS: TestMeshIsolationAndNATOnRealDocker/TestFleetBuildArrivesByDigestOnRealDocker/TestFleetBuildRefusesUnauthorizedAndCorruptLayersOnRealDocker ' "$RUNNER_TEMP/mesh.out"
           grep -q '^    --- PASS: TestMeshIsolationAndNATOnRealDocker/FleetVolumeMoves ' "$RUNNER_TEMP/mesh.out"

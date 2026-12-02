@@ -1855,6 +1855,8 @@ message RouteFleet {
   string sign_in_key = 2 [(sensitive) = true];
   // The key's SHA-256 fingerprint, which a server reads back in its place.
   string sign_in_key_fingerprint = 3;
+  // The reviewed stable address slot for this route's service (ADR 0129).
+  uint32 address_slot = 4;
 }
 
 // RouteRateLimit caps requests per minute from each believed visitor address.

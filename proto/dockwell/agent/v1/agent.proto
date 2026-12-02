@@ -739,8 +739,8 @@ message Hello {
   // what the control plane gives it (PutFleetCall). Fleet ingress uses 560 to 569
   // (ADR 0120).
   bool balances_fleet = 560;
-  // ADR 0129. This agent serves and checks identity-bound fleet connections.
-  bool secure_fleet_ingress = 570;
+  // The agent can install identity addresses for fleet replicas (ADR 0129).
+  bool fleet_address = 570;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -1482,12 +1482,15 @@ message PutFleetCall {
   repeated FleetTarget targets = 4;
 }
 
-// FleetTarget is the endpoint the receiving agent opens inside a replica's
-// network namespace. The key is scoped to this container and application port.
+// FleetTarget is one reviewed replica address on this server.
 message FleetTarget {
-  string address = 1;
-  string container_id = 2;
-  string key = 3;
+  string fleet_address = 1;
+  string service = 2;
+  repeated uint32 ports = 3;
+  string container_id = 4;
+  bool draining = 5;
+  string environment = 6;
+  string docker_address = 7;
 }
 
 // FleetRoute is one fleet route's replicas off this server.
@@ -1505,6 +1508,10 @@ message FleetRoute {
   // replica that comes to this server is sent to as well.
   string service = 6;
   uint32 port = 7;
+  // Stable candidates include placements without a ready replica.
+  repeated string candidates = 8;
+  string local_address = 9;
+  bool address_only_retired = 10;
 }
 
 // FleetUpstream is one replica on another server.
@@ -1518,7 +1525,7 @@ message FleetUpstream {
   // on its way there finishes.
   bool draining = 4;
   string container_id = 5;
-  string key = 6;
+  string fleet_address = 6;
 }
 
 // PutFleetResult says which list the agent applied.
@@ -1539,6 +1546,18 @@ message FleetStatusResult {
   // doesn't let it through to them now: the agent hasn't found the ingress
   // proxy's cgroup, or the rules loaded don't name it yet.
   bool remotes_closed = 3;
+  repeated FleetTargetStatus targets = 4;
+}
+
+// FleetTargetStatus is read from the receiving server for each drain poll.
+message FleetTargetStatus {
+  string fleet_address = 1;
+  bool stamped = 2;
+  string problem = 3;
+  uint32 open_sockets = 4;
+  bool draining = 5;
+  string environment = 6;
+  string service = 7;
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.
@@ -1559,6 +1578,8 @@ message FleetUpstreamStatus {
   bool draining = 8;
   // It's in this server's region, or the region is unknown.
   bool same_region = 9;
+  string fleet_address = 10;
+  bool fleet_address_ready = 11;
 }
 
 // PutCertificatesResult says what the agent serves now.
@@ -4076,6 +4097,8 @@ message MeshIngress {
   string to = 2;
   // The port it listens on in its container.
   uint32 port = 3;
+  // For an identity address, the Docker address chooses the receiving bridge.
+  string docker_address = 4;
 }
 
 // MeshPeer is a reviewed WireGuard peer and its authorized container subnets.

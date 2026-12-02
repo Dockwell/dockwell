@@ -51,6 +51,7 @@ import (
 	"github.com/dockwell/dockwell/internal/health"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/ingress/caddy"
+	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/probe"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -409,16 +410,17 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// The private network starts below; until it does, no container is on it, and
 	// no fleet route lists a replica on another server.
 	var meshOf atomic.Pointer[mesh.Manager]
-	caddyProxy := &caddy.Caddy{
-		Dir: dir.Ingress(), Runtime: proxy, FleetDNSPort: caddy.FleetResolverPort,
-		ACMEDirectory: stdio.Getenv(envACMEDirectory), ACMERoots: stdio.Getenv(envACMERoots),
-		ACMEAccounts: acmeAccounts,
-	}
 	routes := &ingress.Manager{
-		SecureFleet: true,
-		PathsReady:  func() bool { return meshOf.Load().IngressReady() },
-		Client:      client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
-		Proxy: caddyProxy,
+		PathsReady: func() bool { return meshOf.Load().IngressReady() },
+		Client:     client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
+		Proxy: &caddy.Caddy{
+			Dir: dir.Ingress(), Runtime: proxy,
+			ACMEDirectory: stdio.Getenv(envACMEDirectory), ACMERoots: stdio.Getenv(envACMERoots),
+			ACMEAccounts: acmeAccounts,
+		},
+	}
+	if !isSet(stdio.Getenv(envTest)) {
+		routes.FleetKernel = &fleetaddr.Kernel{Client: client, Dir: dir.Ingress(), Tools: &hosttool.Runner{}}
 	}
 	archive := &logs.Archive{Dir: filepath.Join(dir.Agent(), "kept-logs"), Client: client, Logger: logger}
 	keptImages := &container.KeptImages{Path: filepath.Join(dir.Agent(), "kept-images.json"), Client: client}
@@ -440,10 +442,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	go archive.KeepPruned(ctx)
 	go routes.KeepReconciled(ctx, ingressEvery)
 	go routes.Watch(ctx)
-	go func() {
-		defer caddyProxy.CloseFleet()
-		routes.RunFleet(ctx)
-	}()
+	go routes.RunFleet(ctx)
 	monitor := &health.Monitor{Client: client, Logger: logger, ManagedPause: runtime.HasSavedPause}
 	// Each sample carries what running containers use, read from their cgroups (#797):
 	// Dockwell's health monitor lists managed services, and DiscoverDockerCgroups adds
@@ -556,7 +555,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// which goes back at once.
 	var privateMesh *mesh.Manager
 	if !isSet(stdio.Getenv(envTest)) || stdio.Getenv("DOCKWELL_TEST_MESH") == "1" {
-		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest)), IngressCgroup: fleetIngressCgroup, IngressLoaded: routes.KickFleet}
+		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest)), IngressCgroup: proxy.Cgroup, IngressLoaded: routes.KickFleet}
 		meshOf.Store(privateMesh)
 	}
 	units.AfterFirewall = func(ctx context.Context) error {
@@ -706,21 +705,6 @@ func testPlainRegistry(getenv func(string) string) string {
 
 // signInReadWait bounds reading what the proxy asks of who signed in.
 const signInReadWait = 10 * time.Second
-
-// Fleet connections leave from the agent. The mesh's current readiness
-// interface expects both slots to resolve, so use the same cgroup for each.
-func fleetIngressCgroup(context.Context) string {
-	b, err := os.ReadFile("/proc/self/cgroup")
-	if err != nil {
-		return ""
-	}
-	for line := range strings.SplitSeq(string(b), "\n") {
-		if path, ok := strings.CutPrefix(line, "0::"); ok {
-			return path
-		}
-	}
-	return ""
-}
 
 // serveSignIn answers what the proxy asks of who signed in to a route that signs
 // people in, on a socket beside the panel's, which only root and the proxy's user

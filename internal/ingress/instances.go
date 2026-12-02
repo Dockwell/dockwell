@@ -1411,10 +1411,6 @@ func (m *Manager) PauseUpstream(ctx context.Context, i Instance) error {
 		return err
 	}
 	return m.editUpstreams(ctx, i.service(), func(r *Route, port uint32) {
-		if r.Balance != nil && m.SecureFleet {
-			stopDialing(r, a)
-			return
-		}
 		hasSelf := slices.ContainsFunc(r.Upstreams, func(u string) bool { return dials(u, a) })
 		if hasSelf && len(r.Upstreams) > 1 {
 			stopDialing(r, a)
@@ -1474,7 +1470,7 @@ func (m *Manager) syncPaused(ctx context.Context) error {
 			continue
 		}
 		failed = errors.Join(failed, m.editUpstreams(ctx, s, func(r *Route, _ uint32) {
-			r.Paused = want && (r.Balance == nil || !m.SecureFleet)
+			r.Paused = want
 		}))
 	}
 	return failed
