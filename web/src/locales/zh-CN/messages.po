@@ -7046,7 +7046,7 @@ msgid "Can't place {asking} replicas"
 msgstr "无法放置 {asking} 个副本"
 
 msgid "Checking disk space and the private network for {name}"
-msgstr "正在检查 {name} 的磁盘空间和专用网络"
+msgstr "正在检查 {name} 的磁盘空间和私有网络"
 
 msgid "Choose a server"
 msgstr "选择服务器"
@@ -14322,7 +14322,7 @@ msgid "Upgrade it by running the install script on it once."
 msgstr "请在其上运行一次安装脚本来升级。"
 
 msgid "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
-msgstr "为 Tailscale 将已更新的专用网络接口和新建自动网桥的 MTU 设为 {mtu}"
+msgstr "为 Tailscale 将已更新的私有网络接口和新建自动网桥的 MTU 设为 {mtu}"
 
 msgid "Use Unpause to run it."
 msgstr "取消暂停即可继续运行。"
@@ -15136,7 +15136,7 @@ msgid "Took on"
 msgstr "已接管"
 
 msgid "Traffic reaches {server} unencrypted, as TLS ends before it. Fine on a tunnel or a private network."
-msgstr "TLS 在流量到达 {server} 前终止，因此到达时流量未加密。适用于隧道或专用网络。"
+msgstr "TLS 在流量到达 {server} 前终止，因此到达时流量未加密。适用于隧道或私有网络。"
 
 msgid "Two containers can't publish {ports} at once, so the old one stops first"
 msgstr "两个容器不能同时发布 {ports}，因此旧容器会先停止"
@@ -16805,7 +16805,7 @@ msgid "Open users"
 msgstr "查看用户"
 
 msgid "Private network, read-only"
-msgstr "专用网络，只读"
+msgstr "私有网络，只读"
 
 msgid "Reads served from memory"
 msgstr "从内存读取的比例"
@@ -23106,6 +23106,9 @@ msgstr "{0} 中已用 {usedShare}"
 msgid "Edit again"
 msgstr "重新编辑"
 
+msgid "Edit labels"
+msgstr "编辑标签"
+
 msgid "No plan yet"
 msgstr "还没有计划"
 
@@ -23958,6 +23961,7 @@ msgstr "移除后保留的地址"
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "正在等待 {waiting} 确认移除，之后才能重新使用 {0} 的地址。"
 
+msgctxt "private network state"
 msgid "Checking paths"
 msgstr "正在检查路径"
 
@@ -23970,8 +23974,8 @@ msgstr "选择一个子网"
 msgid "Choose automatically"
 msgstr "自动选择"
 
-msgid "Configure mesh"
-msgstr "配置私有网络"
+msgid "Configure"
+msgstr "配置"
 
 msgid "Container address range"
 msgstr "容器地址范围"
@@ -23979,8 +23983,11 @@ msgstr "容器地址范围"
 msgid "Container subnet"
 msgstr "容器子网"
 
-msgid "Could not read mesh status"
-msgstr "无法读取私有网络状态"
+msgid "Could not read the private network."
+msgstr "无法读取私有网络。"
+
+msgid "Could not refresh the private network. These states may be out of date."
+msgstr "无法刷新私有网络，以下状态可能已过时。"
 
 msgid "Endpoint override"
 msgstr "自定义端点"
@@ -23991,6 +23998,10 @@ msgstr "显式链接"
 msgid "First subnet"
 msgstr "第一个子网"
 
+msgctxt "private network state"
+msgid "In an unknown state"
+msgstr "状态未知"
+
 msgid "Keep existing links"
 msgstr "保留现有链接"
 
@@ -24000,12 +24011,22 @@ msgstr "要移除的链接"
 msgid "Link two subnets"
 msgstr "连接两个子网"
 
+msgctxt "private network state"
+msgid "Needs attention"
+msgstr "需要关注"
+
+msgctxt "private network state"
+msgid "No network report yet"
+msgstr "尚未收到网络报告"
+
 #. placeholder {0}: server.blockedPeer
+msgctxt "private network state"
 msgid "No path to {0}"
 msgstr "无法连接到 {0}"
 
+msgctxt "private network state"
 msgid "Not in the network yet"
-msgstr "尚未加入专用网络"
+msgstr "尚未加入私有网络"
 
 msgid "Observed endpoint"
 msgstr "检测到的端点"
@@ -24013,11 +24034,20 @@ msgstr "检测到的端点"
 msgid "Offline agents: {away}."
 msgstr "代理已离线：{away}。"
 
+msgid "Options"
+msgstr "选项"
+
 msgid "Private network"
 msgstr "私有网络"
 
+msgid "Private network options"
+msgstr "私有网络选项"
+
 msgid "Proposed path {planned}"
 msgstr "建议使用 {planned}"
+
+msgid "Reading the private network"
+msgstr "正在读取私有网络"
 
 msgid "Relay server"
 msgstr "中继服务器"
@@ -24028,14 +24058,18 @@ msgstr "移除链接"
 msgid "Review Tailscale plan"
 msgstr "审核 Tailscale 方案"
 
-msgid "Review mesh plan"
-msgstr "查看私有网络计划"
+msgid "Review network plan"
+msgstr "查看网络计划"
 
 msgid "Review options"
 msgstr "查看可选方案"
 
 msgid "Rotate WireGuard key"
 msgstr "轮换 WireGuard 密钥"
+
+msgctxt "private network state"
+msgid "Running"
+msgstr "正在运行"
 
 msgid "Second subnet"
 msgstr "第二个子网"
@@ -24046,21 +24080,68 @@ msgstr "服务器地址范围"
 msgid "Server to override"
 msgstr "要自定义端点的服务器"
 
-msgid "Set up mesh"
+msgid "Servers by private network state"
+msgstr "按私有网络状态统计的服务器"
+
+msgid "Servers that need attention"
+msgstr "需要关注的服务器"
+
+msgid "Set up private network"
 msgstr "设置私有网络"
 
+msgid "Show each server"
+msgstr "显示每台服务器"
+
+msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "正在启动 WireGuard"
 
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
 
-msgid "Waiting for agent"
-msgstr "正在等待代理连接"
+msgctxt "private network state"
+msgid "Waiting for {peer}"
+msgstr "正在等待 {peer}"
 
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
 msgstr "经由 {0}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# checking paths} other {# checking paths}}"
+msgstr "{n, plural, other {# 台正在检查路径}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# in an unknown state} other {# in an unknown state}}"
+msgstr "{n, plural, other {# 台状态未知}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# needs attention} other {# need attention}}"
+msgstr "{n, plural, other {# 台需要关注}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
+msgstr "{n, plural, other {# 台尚未加入私有网络}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# running} other {# running}}"
+msgstr "{n, plural, other {# 台正在运行}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# starting WireGuard} other {# starting WireGuard}}"
+msgstr "{n, plural, other {# 台正在启动 WireGuard}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# waiting for another server} other {# waiting for another server}}"
+msgstr "{n, plural, other {# 台在等待其他服务器}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
+msgstr "{n, plural, other {# 台尚未报告网络}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# with no path} other {# with no path}}"
+msgstr "{n, plural, other {# 台无可用路径}}"
 
 msgid "{received} received · {sent} sent"
 msgstr "已接收 {received} · 已发送 {sent}"
@@ -24087,11 +24168,17 @@ msgstr "复制{label} {address}"
 msgid "Docker hasn't answered for {0}"
 msgstr "Docker 已 {0} 未响应"
 
+msgid "Joined {joined}, not connected yet"
+msgstr "{joined}加入，尚未连接"
+
 msgid "Memory above {HIGH}% since {since}"
 msgstr "自 {since} 起内存超过 {HIGH}%"
 
 msgid "No apps here yet. Deploy one from an image or the catalog."
 msgstr "这里还没有应用。从镜像或应用目录部署一个。"
+
+msgid "Not connected yet"
+msgstr "尚未连接"
 
 msgid "Not known"
 msgstr "未知"
@@ -24117,6 +24204,9 @@ msgstr "最近"
 
 msgid "Runs here"
 msgstr "在此运行"
+
+msgid "Scheduling"
+msgstr "调度"
 
 #. placeholder {0}: rows.length
 msgid "Show all {0}"
@@ -24597,6 +24687,12 @@ msgstr "排空"
 msgid "Drain {name}"
 msgstr "排空 {name}"
 
+msgid "Follow the drain"
+msgstr "查看排空进度"
+
+msgid "Follow the drain of {name}"
+msgstr "查看 {name} 的排空进度"
+
 msgid "Hide placements"
 msgstr "隐藏位置"
 
@@ -24633,9 +24729,15 @@ msgstr "<0>{id}</0> 可能已被移除，或者链接有误。"
 msgid "Browse the files on {name}"
 msgstr "浏览 {name} 上的文件"
 
+msgid "Control server"
+msgstr "控制服务器"
+
 #. placeholder {0}: current.label
 msgid "Docker: {0}"
 msgstr "Docker：{0}"
+
+msgid "Edit the labels of {name}"
+msgstr "编辑 {name} 的标签"
 
 msgid "Firewall"
 msgstr "防火墙"
@@ -24661,12 +24763,12 @@ msgstr "从服务器群中移除 {name}"
 msgid "Rename {name}"
 msgstr "重命名 {name}"
 
-msgid "Runs the control plane"
-msgstr "运行控制平面"
-
 #. placeholder {0}: server.name
 msgid "Server {0}"
 msgstr "服务器 {0}"
+
+msgid "Set the public address of {name}"
+msgstr "设置 {name} 的公网地址"
 
 msgid "Show the processes on {name}"
 msgstr "显示 {name} 上的进程"
@@ -24749,9 +24851,6 @@ msgstr "吞吐量"
 msgid "Close {name}"
 msgstr "关闭 {name}"
 
-msgid "Control server"
-msgstr "控制服务器"
-
 msgid "Last heard {seen}."
 msgstr "最后一次收到于{seen}。"
 
@@ -24766,9 +24865,6 @@ msgstr "这里没有运行任何应用。"
 
 msgid "Provider"
 msgstr "云服务商"
-
-msgid "Edit labels"
-msgstr "编辑标签"
 
 msgid "Edit {name}'s labels"
 msgstr "编辑 {name} 的标签"
@@ -24982,6 +25078,9 @@ msgstr "未知系统"
 
 msgid "Up"
 msgstr "运行时间"
+
+msgid "Change public address"
+msgstr "更改公网地址"
 
 msgid "Name the address, such as 203.0.113.7."
 msgstr "请填写地址，例如 203.0.113.7。"
@@ -25650,7 +25749,7 @@ msgid "Not started"
 msgstr "未启动"
 
 msgid "A mesh route is missing. Check for an overlapping route and reconnect the agent."
-msgstr "缺少专用网络路由。检查路由是否重叠，然后重新连接代理。"
+msgstr "缺少私有网络路由。检查路由是否重叠，然后重新连接代理。"
 
 msgid "Answered"
 msgstr "已响应"
@@ -25680,16 +25779,16 @@ msgid "Tailscale"
 msgstr "Tailscale"
 
 msgid "The WireGuard public key changed. Review the mesh plan again."
-msgstr "WireGuard 公钥已更改。请重新审核专用网络方案。"
+msgstr "WireGuard 公钥已更改。请重新审核私有网络方案。"
 
 msgid "The agent has no current private network report."
-msgstr "尚未收到代理的最新专用网络报告。"
+msgstr "尚未收到代理的最新私有网络报告。"
 
 msgid "The initiating peer has not reached this server. Check its outbound route and this server’s UDP endpoint."
 msgstr "发起连接的对等服务器尚未连通。请检查其出站路由及本服务器的 UDP 端点。"
 
 msgid "The peer’s WireGuard key is missing. Review the mesh plan again."
-msgstr "缺少对等服务器的 WireGuard 密钥。请重新审核专用网络方案。"
+msgstr "缺少对等服务器的 WireGuard 密钥。请重新审核私有网络方案。"
 
 msgid "The peer’s agent has no current report."
 msgstr "尚未收到对等服务器代理的最新报告。"
@@ -25704,16 +25803,16 @@ msgid "The reviewed path is unavailable. Check the upstream UDP firewall or revi
 msgstr "已审核的路径不可用。检查上游 UDP 防火墙，或审核其他端点。"
 
 msgid "Update the agent to test private network paths."
-msgstr "请更新代理以测试专用网络路径。"
+msgstr "请更新代理以测试私有网络路径。"
 
 msgid "Update the peer’s agent to test paths."
 msgstr "请更新对等服务器的代理以测试路径。"
 
 msgid "Waiting for the agent on {server} to report private network paths."
-msgstr "正在等待 {server} 上的代理报告专用网络路径。"
+msgstr "正在等待 {server} 上的代理报告私有网络路径。"
 
 msgid "WireGuard has a handshake and its inner probe failed. Check the mesh routes and firewall."
-msgstr "WireGuard 已握手，但隧道内探测失败。请检查专用网络路由和防火墙。"
+msgstr "WireGuard 已握手，但隧道内探测失败。请检查私有网络路由和防火墙。"
 
 msgid "WireGuard has no handshake yet. Check the peer’s UDP endpoint and upstream firewall."
 msgstr "WireGuard 尚未完成握手。请检查对等服务器的 UDP 端点及上游防火墙。"
@@ -25838,6 +25937,9 @@ msgstr "未知"
 
 msgid "Last reported {seen}"
 msgstr "最后上报于 {seen}"
+
+msgid "{count} waiting for an agent"
+msgstr "{count} 台等待代理连接"
 
 msgid "1 event in the last 24 hours."
 msgstr "最近 24 小时内有 1 个事件。"

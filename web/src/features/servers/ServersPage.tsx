@@ -59,11 +59,11 @@ import {
 import { MeshCard } from "./MeshCard";
 import { ProvisionServerSheet, useHetznerOptions } from "./ProvisionServer";
 import { RenameServerSheet } from "./RenameServerSheet";
-import { SchedulingState } from "./Scheduling";
+import { SchedulingState, useSchedulingMenu } from "./Scheduling";
 import { ServerInspector } from "./ServerInspector";
 import { byNeed, serverStatus } from "./server";
-import { useServerTiles } from "./tiles";
-import { useFleet, useFleetUnread } from "./useFleet";
+import { useServerLegendWords, useServerTiles } from "./tiles";
+import { useFleet, useFleetUnread, useFleetView } from "./useFleet";
 import { WaitingJoinTickets } from "./WaitingJoinTickets";
 import "./ServersPage.css";
 
@@ -258,7 +258,11 @@ export function ServersPage({
       {unread ? <FleetUnreadNote why={unread.why} heard={unread.heard} /> : null}
       <WaitingJoinTickets />
       {fleetServers.length > 0 ? (
-        <MeshCard key={fleetServers.length > 1 ? "fleet" : "solo"} showSetup={fleetServers.length > 1} />
+        <MeshCard
+          key={fleetServers.length > 1 ? "fleet" : "solo"}
+          showSetup={fleetServers.length > 1}
+          fleetSize={fleetServers.length}
+        />
       ) : null}
       {fleetServers.length > 0 ? <ListToolbar place={place} label={t`Filter servers`} /> : null}
       {used.size > 0 || terms.length > 0 || selector.bad.length > 0 ? (
@@ -500,11 +504,14 @@ function WideServers({
 }: ListProps & { place: ListPlace; page: ListPage<Server>; mapServers: readonly Server[] }) {
   const { t } = useLingui();
   // Picking servers is for a fleet action, so it's there for whoever may plan one (ADR 0094).
-  const mayAct = useMay()(ChangeService.method.planReboot, { install: true }).allowed;
+  // With one server there's no fleet to act on, so its row has nothing to pick (PRD principle 4).
+  const { fleet } = useFleetView();
+  const mayAct = useMay()(ChangeService.method.planReboot, { install: true }).allowed && fleet;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   // What the selector leaves out isn't picked any more.
   const shownPicked = servers.filter((s) => picked.has(s.id));
   const tiles = useServerTiles(mapServers, unknown);
+  const legendWords = useServerLegendWords();
   const tileGroups = useTileGroups(tiles, groups, groupKey);
   const few = servers.length <= FEW_SERVERS && !tileGroups;
   const layout = useRef<HTMLDivElement>(null);
@@ -542,6 +549,7 @@ function WideServers({
               selectedId={chosen?.id}
               onSelect={(s) => choose(s.id)}
               readout={!few}
+              legendWords={legendWords}
             />
           </section>
         ) : null}
@@ -593,6 +601,9 @@ function ServersTable({
   const context = useRowMenu<Server>();
   const runs = useRunsByServer();
   const mayRename = useMay()(ServerService.method.renameServer).allowed;
+  // Cordon, Drain and Uncordon, as the server's own header menu has them: a row's cells say its state, and its
+  // menu holds what changes it, so no row grows a button the others don't have (ADR 0118).
+  const scheduling = useSchedulingMenu(useFleetView().fleet);
   const [renaming, setRenaming] = useState<string>();
   const renamed = renaming ? servers.find((s) => s.id === renaming) : undefined;
   const byId = new Map(tiles.map((tile) => [tile.id, tile]));
@@ -609,6 +620,7 @@ function ServersTable({
     ...(mayRename
       ? [{ id: "rename", label: t`Rename`, icon: "edit" as const, onSelect: () => setRenaming(server.id) }]
       : []),
+    ...scheduling(server),
   ];
   return (
     <section className="servers-table" aria-label={t`Server list`}>
@@ -693,34 +705,26 @@ function ServersTable({
               header: t`Status`,
               width: "22%",
               render: (s) => {
-                // Its state, with why it isn't well; then, on a line of its own, what it is to the fleet.
-                const note = byId.get(s.id)?.note;
-                const badge = (
-                  <StatusBadge status={byId.get(s.id)?.status ?? serverStatus(s)} meta={note || undefined} />
-                );
-                const role = s.controlServer ? (
-                  <Tag words className="servers-table-role">
-                    {t`Control server`}
-                  </Tag>
-                ) : null;
-                if (!s.cordoned && !s.drainChangeId) {
-                  return (
-                    <span className="servers-table-status">
-                      {badge}
-                      {role}
-                    </span>
-                  );
-                }
-                // Cordoned or draining, with the way back beside it, which acts without opening the row (ADR 0118).
+                // Its state, with why it isn't well; then, on a line of its own, what it is to the fleet and whether
+                // the scheduler places on it, each a tag in words.
+                const tile = byId.get(s.id);
+                const role = s.controlServer ? <Tag words>{t`Control server`}</Tag> : null;
+                const placing = <SchedulingState server={s} />;
+                const tagged = role !== null || s.cordoned || s.drainChangeId !== "";
                 return (
                   <span className="servers-table-status">
-                    {/* biome-ignore lint/a11y/noStaticElementInteractions: it only keeps a click on its button from opening the row */}
-                    {/* biome-ignore lint/a11y/useKeyWithClickEvents: the button inside takes the keyboard itself */}
-                    <span className="servers-table-state" onClick={(e) => e.stopPropagation()}>
-                      {badge}
-                      <SchedulingState server={s} />
-                    </span>
-                    {role}
+                    <StatusBadge
+                      status={tile?.status ?? serverStatus(s)}
+                      label={tile?.state}
+                      labelIsState={tile?.state !== undefined}
+                      meta={tile?.note || undefined}
+                    />
+                    {tagged ? (
+                      <span className="servers-table-tags">
+                        {role}
+                        {placing}
+                      </span>
+                    ) : null}
                   </span>
                 );
               },
@@ -913,6 +917,7 @@ function PhoneList({
       <ul className="dw-panel servers-phone-list">
         {servers.map((s) => {
           const status = byId.get(s.id)?.status ?? serverStatus(s);
+          const state = byId.get(s.id)?.state ?? strings.status[status];
           const why = byId.get(s.id)?.note;
           return (
             <li key={s.id}>
@@ -929,13 +934,24 @@ function PhoneList({
                     <span
                       className={cx("servers-phone-word", status !== "healthy" && `dw-tone-${STATUS[status].tone}`)}
                     >
-                      {strings.status[status]}
+                      {state}
                     </span>
                     {why ? <span> · {why}</span> : null}
                     {s.controlServer ? (
                       <span>
                         {" · "}
                         <Trans>Control server</Trans>
+                      </span>
+                    ) : null}
+                    {s.drainChangeId ? (
+                      <span>
+                        {" · "}
+                        <Trans>Draining</Trans>
+                      </span>
+                    ) : s.cordoned ? (
+                      <span>
+                        {" · "}
+                        <Trans>Cordoned</Trans>
                       </span>
                     ) : null}
                   </span>
@@ -957,6 +973,7 @@ function PhoneServers({ servers, chosen, select, unknown, groups, groupKey }: Li
   const { t } = useLingui();
   const strings = useUIStrings();
   const tiles = useServerTiles(servers, unknown);
+  const legendWords = useServerLegendWords();
   const tileGroups = useTileGroups(tiles, groups, groupKey);
   const attention = servers.filter(needsLook);
   // Those that need a look come first, and then every other by name, so each is a tap away (#795).
@@ -974,6 +991,7 @@ function PhoneServers({ servers, chosen, select, unknown, groups, groupKey }: Li
             groups={tileGroups}
             size="sm"
             readout={false}
+            legendWords={legendWords}
             picture
             selectedId={chosen?.id}
           />
@@ -998,7 +1016,7 @@ function PhoneServers({ servers, chosen, select, unknown, groups, groupKey }: Li
               <span>{chosen.name}</span>
             </span>
             <span className="servers-phone-sub">
-              {[strings.status[tile.status], tile.cpu != null ? cpuWords(tile.cpu) : "", tile.ip ?? ""]
+              {[tile.state ?? strings.status[tile.status], tile.cpu != null ? cpuWords(tile.cpu) : "", tile.ip ?? ""]
                 .filter(Boolean)
                 .join(" · ")}
             </span>

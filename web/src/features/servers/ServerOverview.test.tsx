@@ -111,7 +111,7 @@ describe("ServerOverview", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     await renderServer("/servers/srv_1", hz1);
     expect(await screen.findByRole("heading", { level: 1, name: "hz-1" })).toBeVisible();
-    expect(screen.getByText("Runs the control plane")).toBeVisible();
+    expect(screen.getByText("Control server")).toBeVisible();
     expect(screen.getByText("up 3 days", { exact: false })).toHaveTextContent("49.12.33.7 · up 3 days");
     expect(document.title).toBe("hz-1 · Dockwell");
     expect(screen.getByRole("link", { name: "Server hz-1" })).toHaveAttribute("aria-current", "page");
@@ -845,7 +845,7 @@ describe("ServerOverview", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     await activateLocale("zh-CN");
     await renderServer("/servers/srv_1", hz1);
-    expect(await screen.findByText("运行控制平面")).toBeVisible();
+    expect(await screen.findByText("控制服务器")).toBeVisible();
     expectMetric("平均负载", "0.84", "1、5 和 15 分钟，共 4 个 vCPU");
     expect(await screen.findByText("镜像")).toBeVisible();
     expect(panel("磁盘占用")).toHaveTextContent("可用99 GB占磁盘的 62%");

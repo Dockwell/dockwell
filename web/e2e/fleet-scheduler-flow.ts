@@ -204,15 +204,19 @@ export async function fleetSchedulerFlow(
     await shoot(page, "fleet-scheduler-phone-app");
     await page.goto(`${origin}/servers`);
     await page.locator("h1").first().waitFor();
+    // Four servers' private network is one line, so the list stays in view, with each server a tap away.
+    const network = page.getByRole("region", { name: "Private network" });
+    await network.getByRole("button", { name: "Show each server" }).waitFor({ timeout: SEEN_WITHIN });
+    const tall = (await network.boundingBox())?.height ?? 0;
+    if (tall > 240) fail(`on a phone, the private network card is ${tall} px tall with four servers`);
     await fitsPhone(page, "Servers");
     await shoot(page, "fleet-scheduler-phone-servers");
     await atWidth(page, { width: 1440, height: 900 });
 
+    // The row says it's cordoned, as a tag; the way back is in its menu, as on the server's page.
     await page.goto(`${origin}/servers`);
-    await row
-      .getByRole("button", { name: `Uncordon ${drainedName}` })
-      .first()
-      .click({ timeout: SEEN_WITHIN });
+    await row.getByRole("button", { name: `Actions for ${drainedName}` }).click({ timeout: SEEN_WITHIN });
+    await page.getByRole("menuitem", { name: "Uncordon" }).click();
     const back = onTop(page.getByRole("dialog", { name: "Review plan" }));
     await back.getByText(`${drainedName} may take replicas again`, { exact: false }).waitFor({ timeout: SEEN_WITHIN });
     await applyPlan(page, back);

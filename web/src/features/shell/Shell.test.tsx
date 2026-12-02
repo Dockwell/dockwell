@@ -496,6 +496,15 @@ describe("the command bar", () => {
     await expectAccessible(document.body);
   });
 
+  it("says a server that waits for its agent is waiting, as the top bar does, never stopped", async () => {
+    const user = userEvent.setup();
+    await renderWith("/apps", hz1, aServer({ id: "srv_2", name: "hz-2", connection: Connection.PENDING }));
+    await user.keyboard("{Control>}k{/Control}");
+    const dialog = screen.getByRole("dialog", { name: "Command bar" });
+    expect(within(dialog).getByRole("option", { name: /^Open hz-2 Waiting for its agent/ })).toBeVisible();
+    expect(within(dialog).queryByRole("option", { name: /^Open hz-2 Stopped/ })).toBeNull();
+  });
+
   it("says a server's address is private where it can't show a tag", async () => {
     const user = userEvent.setup();
     const natted = aServer({

@@ -7,7 +7,7 @@ import { Link } from "@tanstack/react-router";
 
 import { formatBytesOf, formatPercent } from "../../lib/format";
 import { Connecting, FleetUnknown, Reconnecting } from "./FleetNotes";
-import { HIGH_USE, serverStatus, useServerWords } from "./server";
+import { HIGH_USE, serverStatus, useServerStateWord, useServerWords } from "./server";
 import { useFleet, useFleetUnread } from "./useFleet";
 import "./ServersPanel.css";
 
@@ -61,6 +61,7 @@ export function ServersPanel({ linked = false, reconnectingNote = true }: Server
 
 function ServerRow({ server, linked, unknown }: { server: Server; linked: boolean; unknown: boolean }) {
   const { t, i18n } = useLingui();
+  const stateWord = useServerStateWord();
   const stats = server.stats;
   const [used, total] = stats ? formatBytesOf(stats.memoryUsedBytes, stats.memoryTotalBytes, i18n.locale) : ["", ""];
   const { uptime = "–" } = useServerWords(server);
@@ -82,6 +83,7 @@ function ServerRow({ server, linked, unknown }: { server: Server; linked: boolea
       <div className="servers-name">
         <StatusBadge
           status={unknown ? "unknown" : serverStatus(server)}
+          stateWord={unknown ? undefined : stateWord(server)}
           label={
             linked ? (
               <Link to="/servers/$serverId" params={{ serverId: server.id }} className="servers-link">

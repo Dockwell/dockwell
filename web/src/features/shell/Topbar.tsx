@@ -79,7 +79,7 @@ function Scope({ view }: { view: FleetView }) {
         <>
           {down > 0 ? <StatusBadge status="down" label={strings.fleetGrid.count(down, "down")} /> : null}
           {waiting > 0 ? <StatusBadge status="stopped" label={t`${waiting} waiting for an agent`} /> : null}
-          {unknown > 0 ? <StatusBadge status="stopped" label={t`${unknown} in an unknown state`} /> : null}
+          {unknown > 0 ? <StatusBadge status="unknown" label={t`${unknown} in an unknown state`} /> : null}
           {docker > 0 ? <StatusBadge status="degraded" label={t`${docker} can't read Docker`} /> : null}
           {strained > 0 ? (
             <StatusBadge status="degraded" label={strings.fleetGrid.count(strained, "degraded")} />

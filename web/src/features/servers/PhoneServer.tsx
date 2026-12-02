@@ -97,7 +97,9 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
       />
     );
   } else if (server.connection === Connection.PENDING) {
-    line = t`Waiting for its agent`;
+    // The pill says it waits for its agent; the line says since when.
+    const joined = server.createTime ? words.ago(timestampDate(server.createTime), now) : undefined;
+    line = joined ? t`Joined ${joined}, not connected yet` : t`Not connected yet`;
     fix = (
       <CopyButton
         text={commands.startAgent}
@@ -142,7 +144,7 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
           <StatusBadge
             status={status}
             variant="pill"
-            label={server.connection === Connection.PENDING ? t`Waiting` : undefined}
+            label={server.connection === Connection.PENDING ? t`Waiting for its agent` : undefined}
             labelIsState={server.connection === Connection.PENDING}
           />
         </div>
@@ -169,7 +171,13 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
         />
       </div>
       <ServerLabels server={server} labelled={t`Labels`} className="phone-status-labels" />
-      <SchedulingState server={server} />
+      {server.cordoned || server.drainChangeId ? (
+        // A row of the card like Labels, with the way back beside it, as a phone has no header menu.
+        <div className="server-labels-row">
+          <span className="server-labels-term">{t`Scheduling`}</span>
+          <SchedulingState server={server} withAction />
+        </div>
+      ) : null}
     </section>
   );
 }

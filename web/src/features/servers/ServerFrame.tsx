@@ -30,6 +30,7 @@ import { usePageCommands } from "../shell/CommandMenu";
 import { EmptyState } from "../shell/EmptyState";
 import { Page, type PageProps } from "../shell/Page";
 import { summarize, useServerUpdates } from "../updates/updates";
+import { useEditLabels } from "./EditLabelsSheet";
 import { Connecting, usePageReconnecting } from "./FleetNotes";
 import { publicAddressOf } from "./network";
 import { useRemoveServer } from "./RemoveServer";
@@ -37,6 +38,7 @@ import { useRenameServer } from "./RenameServerSheet";
 import { SchedulingState, useSchedulingActions, useSchedulingWords } from "./Scheduling";
 import { ServerAddress } from "./ServerAddress";
 import { ServerLabels } from "./ServerLabels";
+import { useSetPublicAddress } from "./SetPublicAddressSheet";
 import { primaryAddress, useServerWords } from "./server";
 import { useFleet, useFleetUnread } from "./useFleet";
 import "./ServerFrame.css";
@@ -200,11 +202,16 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
   const serverId = server.id;
   const removal = useRemoveServer(server);
   const rename = useRenameServer(server);
+  const setAddress = useSetPublicAddress(server);
+  const labels = useEditLabels(server);
   const reboot = useRebootAction(server);
   const scheduling = useSchedulingActions(server, fleet);
   const schedulingWords = useSchedulingWords();
   // What acts on the server as a whole, in one menu at its header (#800), so no card ends with it.
-  const actions = [rename.action, ...scheduling, reboot, removal.action].filter((a) => a !== undefined);
+  // What it's called and how it's found first, then where the scheduler places, then what ends a run.
+  const actions = [rename.action, setAddress.action, labels.action, ...scheduling, reboot, removal.action].filter(
+    (a) => a !== undefined,
+  );
   usePageCommands([
     // The header menu's steps, which a phone reaches from its search, as it has no header menu (#795).
     ...actions
@@ -218,7 +225,11 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
             ? t`Remove ${name} from the fleet`
             : a.id === "rename"
               ? t`Rename ${name}`
-              : t`Reboot ${name}`),
+              : a.id === "address"
+                ? t`Set the public address of ${name}`
+                : a.id === "labels"
+                  ? t`Edit the labels of ${name}`
+                  : t`Reboot ${name}`),
         run: () => a.onSelect?.(),
       })),
     ...(may(DockerService.method.getDockerOverview).allowed
@@ -270,8 +281,9 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
       actions={actions.length > 0 ? <ActionMenu label={t`Actions for ${name}`} actions={actions} /> : undefined}
       badge={
         <>
-          {server.controlServer ? <Tag>{t`Runs the control plane`}</Tag> : null}
-          {fleet ? <SchedulingState server={server} /> : null}
+          {server.controlServer ? <Tag words>{t`Control server`}</Tag> : null}
+          {/* A header has the room a row doesn't: the state with its way back, as the menu has it too. */}
+          {fleet ? <SchedulingState server={server} withAction /> : null}
           <ServerLabels server={server} />
         </>
       }
@@ -348,6 +360,8 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
       {children}
       {removal.sheet}
       {rename.sheet}
+      {setAddress.sheet}
+      {labels.sheet}
     </ServerFramePage>
   );
 }

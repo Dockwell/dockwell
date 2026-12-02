@@ -24,10 +24,11 @@ export const HIGH_USE = 90;
 
 /**
  * A server's state as the design system draws it: connected is healthy, gone
- * quiet is down, not yet heard from is stopped. Connected with an agent that
- * can't read Docker, or strained, as the control plane says, is degraded. A
- * state this panel doesn't know, from a newer control plane, is stopped too. A
- * full server's strain is its strainedSince; a summary's, strained.
+ * quiet is down, not yet heard from is stopped, which the panel words as waiting
+ * for its agent. Connected with an agent that can't read Docker, or strained, as
+ * the control plane says, is degraded. A state this panel doesn't know, from a
+ * newer control plane, is unknown, as the top bar counts it. A full server's
+ * strain is its strainedSince; a summary's, strained.
  */
 export function serverStatus(server: {
   connection: Connection;
@@ -38,7 +39,7 @@ export function serverStatus(server: {
   const connected = server.connection === Connection.CONNECTED;
   if (connected && server.dockerUnreadableSince !== undefined) return "degraded";
   if (connected && (server.strained ?? server.strainedSince !== undefined)) return "degraded";
-  return STATUS[server.connection] ?? "stopped";
+  return STATUS[server.connection] ?? "unknown";
 }
 
 /**
@@ -61,6 +62,17 @@ export function byNeed<T>(items: readonly T[], statusOf: (item: T) => Status): T
   return [...items].sort((a, b) => NEED[statusOf(a)] - NEED[statusOf(b)]);
 }
 
+/**
+ * A server's state in one word for every page: "Waiting for its agent" for one whose agent has never connected, as
+ * the top bar counts it, and its status's word otherwise.
+ */
+export function useServerStateWord(): (server: Parameters<typeof serverStatus>[0]) => string {
+  const { t } = useLingui();
+  const strings = useUIStrings();
+  return (server) =>
+    server.connection === Connection.PENDING ? t`Waiting for its agent` : strings.status[serverStatus(server)];
+}
+
 /** How a page puts a server in words, from useServerWords. */
 export interface ServerWords {
   /** How long it has been up, "3 days", while its agent reports. */
@@ -78,14 +90,13 @@ export interface ServerWords {
  */
 export function useServerWords(server: Server): ServerWords {
   const { t } = useLingui();
-  const strings = useUIStrings();
+  const stateWord = useServerStateWord();
   const words = useTimeWords();
   const live = server.connection === Connection.CONNECTED;
   const uptime = live && server.stats?.uptime ? words.span(durationMs(server.stats.uptime)) : undefined;
   const up = uptime ? t`up ${uptime}` : "";
   // A server that joined and waits for its agent isn't one that stopped, whatever its glyph.
-  const state =
-    server.connection === Connection.PENDING ? t`Waiting for its agent` : strings.status[serverStatus(server)];
+  const state = stateWord(server);
   return { uptime, up, phoneSub: [state, up].filter(Boolean).join(" · ") };
 }
 

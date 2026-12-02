@@ -105,6 +105,16 @@ describe("a server on a phone", () => {
     expect(within(status).getByRole("button", { name: "Copy Private IP 10.0.0.2" })).toBeVisible();
   });
 
+  it("says a cordoned server is cordoned in a row of its status card, with Uncordon beside it, as a phone has no menu", async () => {
+    await renderPhone(aServer({ ...hz1, cordoned: true }));
+    const status = screen.getByRole("region", { name: "Status" });
+    const tag = within(status).getByText("Cordoned");
+    expect(tag).toHaveClass("dw-tag-words");
+    const row = tag.closest(".server-labels-row") as HTMLElement;
+    expect(row).toHaveTextContent("Scheduling");
+    expect(within(row).getByRole("button", { name: "Uncordon hz-1" })).toBeVisible();
+  });
+
   it("says what's wrong first, and draws memory past 90% as a warning", async () => {
     await renderPhone(strainedHz1());
     const status = screen.getByRole("region", { name: "Status" });

@@ -107,8 +107,20 @@ export const flow: Flow = {
         ]);
         await done.click({ timeout: 60_000 });
       };
-      await network.getByRole("button", { name: /Configure mesh|Set up mesh/ }).click({ timeout: 30_000 });
-      const settings = page.getByRole("dialog", { name: "Configure mesh" });
+      // Before the network reports, a row says the network's own fact, never the fleet's words for a server whose
+      // agent hasn't connected, as every agent here has.
+      const builderName = page.locator("summary").getByText("build-web-2", { exact: true });
+      const builder = network.locator(".mesh-server-row").filter({ has: builderName });
+      const said = (await builder.locator("summary .dw-status-label").first().textContent({ timeout: 30_000 })) ?? "";
+      if (said === "" || said === "Waiting for its agent") {
+        throw new Error(`before the network reports, build-web-2's row says "${said}"`);
+      }
+      if ((await network.getByText("Waiting for its agent").count()) > 0) {
+        throw new Error("the private network card says a connected server waits for its agent");
+      }
+      // Four servers fit a wide screen's card, a row each, with Configure for the options.
+      await network.getByRole("button", { name: /^(Configure|Options)$/ }).click({ timeout: 30_000 });
+      const settings = page.getByRole("dialog", { name: "Private network options" });
       await settings.getByText("Advanced", { exact: true }).click();
       await settings.getByLabel("Server to override").selectOption({ label: "build-web-2" });
       await settings.getByLabel("Endpoint override").fill("192.0.2.10:51820");
@@ -116,8 +128,6 @@ export const flow: Flow = {
       await applyMeshPlan();
 
       // Membership and consent for the override go through the same review.
-      const builderName = page.locator("summary").getByText("build-web-2", { exact: true });
-      const builder = network.locator(".mesh-server-row").filter({ has: builderName });
       await builder.locator("summary").getByText("Running", { exact: true }).waitFor({ timeout: 30_000 });
 
       step("fleet builders: a Git deployment builds once and starts three replicas with the same image");

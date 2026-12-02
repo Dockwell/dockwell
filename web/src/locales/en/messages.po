@@ -23106,6 +23106,9 @@ msgstr "{usedShare} of {0} used"
 msgid "Edit again"
 msgstr "Edit again"
 
+msgid "Edit labels"
+msgstr "Edit labels"
+
 msgid "No plan yet"
 msgstr "No plan yet"
 
@@ -23958,6 +23961,7 @@ msgstr "Addresses held after removal"
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 
+msgctxt "private network state"
 msgid "Checking paths"
 msgstr "Checking paths"
 
@@ -23970,8 +23974,8 @@ msgstr "Choose a subnet"
 msgid "Choose automatically"
 msgstr "Choose automatically"
 
-msgid "Configure mesh"
-msgstr "Configure mesh"
+msgid "Configure"
+msgstr "Configure"
 
 msgid "Container address range"
 msgstr "Container address range"
@@ -23979,8 +23983,11 @@ msgstr "Container address range"
 msgid "Container subnet"
 msgstr "Container subnet"
 
-msgid "Could not read mesh status"
-msgstr "Could not read mesh status"
+msgid "Could not read the private network."
+msgstr "Could not read the private network."
+
+msgid "Could not refresh the private network. These states may be out of date."
+msgstr "Could not refresh the private network. These states may be out of date."
 
 msgid "Endpoint override"
 msgstr "Endpoint override"
@@ -23991,6 +23998,10 @@ msgstr "Explicit links"
 msgid "First subnet"
 msgstr "First subnet"
 
+msgctxt "private network state"
+msgid "In an unknown state"
+msgstr "In an unknown state"
+
 msgid "Keep existing links"
 msgstr "Keep existing links"
 
@@ -24000,10 +24011,20 @@ msgstr "Link to remove"
 msgid "Link two subnets"
 msgstr "Link two subnets"
 
+msgctxt "private network state"
+msgid "Needs attention"
+msgstr "Needs attention"
+
+msgctxt "private network state"
+msgid "No network report yet"
+msgstr "No network report yet"
+
 #. placeholder {0}: server.blockedPeer
+msgctxt "private network state"
 msgid "No path to {0}"
 msgstr "No path to {0}"
 
+msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "Not in the network yet"
 
@@ -24013,11 +24034,20 @@ msgstr "Observed endpoint"
 msgid "Offline agents: {away}."
 msgstr "Offline agents: {away}."
 
+msgid "Options"
+msgstr "Options"
+
 msgid "Private network"
 msgstr "Private network"
 
+msgid "Private network options"
+msgstr "Private network options"
+
 msgid "Proposed path {planned}"
 msgstr "Proposed path {planned}"
+
+msgid "Reading the private network"
+msgstr "Reading the private network"
 
 msgid "Relay server"
 msgstr "Relay server"
@@ -24028,14 +24058,18 @@ msgstr "Remove a link"
 msgid "Review Tailscale plan"
 msgstr "Review Tailscale plan"
 
-msgid "Review mesh plan"
-msgstr "Review mesh plan"
+msgid "Review network plan"
+msgstr "Review network plan"
 
 msgid "Review options"
 msgstr "Review options"
 
 msgid "Rotate WireGuard key"
 msgstr "Rotate WireGuard key"
+
+msgctxt "private network state"
+msgid "Running"
+msgstr "Running"
 
 msgid "Second subnet"
 msgstr "Second subnet"
@@ -24046,21 +24080,68 @@ msgstr "Server address range"
 msgid "Server to override"
 msgstr "Server to override"
 
-msgid "Set up mesh"
-msgstr "Set up mesh"
+msgid "Servers by private network state"
+msgstr "Servers by private network state"
 
+msgid "Servers that need attention"
+msgstr "Servers that need attention"
+
+msgid "Set up private network"
+msgstr "Set up private network"
+
+msgid "Show each server"
+msgstr "Show each server"
+
+msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
 
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
 
-msgid "Waiting for agent"
-msgstr "Waiting for agent"
+msgctxt "private network state"
+msgid "Waiting for {peer}"
+msgstr "Waiting for {peer}"
 
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
 msgstr "via {0}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# checking paths} other {# checking paths}}"
+msgstr "{n, plural, one {# checking paths} other {# checking paths}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# in an unknown state} other {# in an unknown state}}"
+msgstr "{n, plural, one {# in an unknown state} other {# in an unknown state}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# needs attention} other {# need attention}}"
+msgstr "{n, plural, one {# needs attention} other {# need attention}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
+msgstr "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# running} other {# running}}"
+msgstr "{n, plural, one {# running} other {# running}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# starting WireGuard} other {# starting WireGuard}}"
+msgstr "{n, plural, one {# starting WireGuard} other {# starting WireGuard}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# waiting for another server} other {# waiting for another server}}"
+msgstr "{n, plural, one {# waiting for another server} other {# waiting for another server}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
+msgstr "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
+
+msgctxt "private network state"
+msgid "{n, plural, one {# with no path} other {# with no path}}"
+msgstr "{n, plural, one {# with no path} other {# with no path}}"
 
 msgid "{received} received · {sent} sent"
 msgstr "{received} received · {sent} sent"
@@ -24087,11 +24168,17 @@ msgstr "Copy {label} {address}"
 msgid "Docker hasn't answered for {0}"
 msgstr "Docker hasn't answered for {0}"
 
+msgid "Joined {joined}, not connected yet"
+msgstr "Joined {joined}, not connected yet"
+
 msgid "Memory above {HIGH}% since {since}"
 msgstr "Memory above {HIGH}% since {since}"
 
 msgid "No apps here yet. Deploy one from an image or the catalog."
 msgstr "No apps here yet. Deploy one from an image or the catalog."
+
+msgid "Not connected yet"
+msgstr "Not connected yet"
 
 msgid "Not known"
 msgstr "Not known"
@@ -24117,6 +24204,9 @@ msgstr "Recent"
 
 msgid "Runs here"
 msgstr "Runs here"
+
+msgid "Scheduling"
+msgstr "Scheduling"
 
 #. placeholder {0}: rows.length
 msgid "Show all {0}"
@@ -24597,6 +24687,12 @@ msgstr "Drain"
 msgid "Drain {name}"
 msgstr "Drain {name}"
 
+msgid "Follow the drain"
+msgstr "Follow the drain"
+
+msgid "Follow the drain of {name}"
+msgstr "Follow the drain of {name}"
+
 msgid "Hide placements"
 msgstr "Hide placements"
 
@@ -24633,9 +24729,15 @@ msgstr "<0>{id}</0> may have been removed, or the link may be wrong."
 msgid "Browse the files on {name}"
 msgstr "Browse the files on {name}"
 
+msgid "Control server"
+msgstr "Control server"
+
 #. placeholder {0}: current.label
 msgid "Docker: {0}"
 msgstr "Docker: {0}"
+
+msgid "Edit the labels of {name}"
+msgstr "Edit the labels of {name}"
 
 msgid "Firewall"
 msgstr "Firewall"
@@ -24661,12 +24763,12 @@ msgstr "Remove {name} from the fleet"
 msgid "Rename {name}"
 msgstr "Rename {name}"
 
-msgid "Runs the control plane"
-msgstr "Runs the control plane"
-
 #. placeholder {0}: server.name
 msgid "Server {0}"
 msgstr "Server {0}"
+
+msgid "Set the public address of {name}"
+msgstr "Set the public address of {name}"
 
 msgid "Show the processes on {name}"
 msgstr "Show the processes on {name}"
@@ -24749,9 +24851,6 @@ msgstr "Throughput"
 msgid "Close {name}"
 msgstr "Close {name}"
 
-msgid "Control server"
-msgstr "Control server"
-
 msgid "Last heard {seen}."
 msgstr "Last heard {seen}."
 
@@ -24766,9 +24865,6 @@ msgstr "No apps run here."
 
 msgid "Provider"
 msgstr "Provider"
-
-msgid "Edit labels"
-msgstr "Edit labels"
 
 msgid "Edit {name}'s labels"
 msgstr "Edit {name}'s labels"
@@ -24982,6 +25078,9 @@ msgstr "Unknown system"
 
 msgid "Up"
 msgstr "Up"
+
+msgid "Change public address"
+msgstr "Change public address"
 
 msgid "Name the address, such as 203.0.113.7."
 msgstr "Name the address, such as 203.0.113.7."
@@ -25838,6 +25937,9 @@ msgstr "Unknown"
 
 msgid "Last reported {seen}"
 msgstr "Last reported {seen}"
+
+msgid "{count} waiting for an agent"
+msgstr "{count} waiting for an agent"
 
 msgid "1 event in the last 24 hours."
 msgstr "1 event in the last 24 hours."

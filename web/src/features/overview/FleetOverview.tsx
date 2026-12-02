@@ -26,7 +26,7 @@ import { OverviewControlBackup } from "../backups/ControlBackup";
 import { FleetUnreadNote } from "../servers/FleetNotes";
 import { fleetLabels, groupBy, withoutRegion } from "../servers/labels";
 import { byNeed, NEED } from "../servers/server";
-import { useServerTiles } from "../servers/tiles";
+import { useServerLegendWords, useServerTiles } from "../servers/tiles";
 import { useFleetUnread } from "../servers/useFleet";
 import { Page } from "../shell/Page";
 import { shortVersion } from "../shell/version";
@@ -233,6 +233,7 @@ function FleetMap({ servers, compact, byRegion }: { servers: readonly Server[]; 
   const navigate = useNavigate();
   const unknown = useFleetUnread() !== undefined;
   const tiles = useServerTiles(servers, unknown);
+  const legendWords = useServerLegendWords();
   // A few servers each get the line the readout would give one, so the panel says how every
   // server is without a hover. The lines say what the tiles would, so Overview.css hides them.
   const few = !compact && tiles.length <= FEW_SERVERS;
@@ -255,6 +256,7 @@ function FleetMap({ servers, compact, byRegion }: { servers: readonly Server[]; 
       groups={groups}
       size={compact || servers.length > 200 ? "sm" : "md"}
       readout={readout}
+      legendWords={legendWords}
       selectedId={first?.id}
       picture={compact}
       onSelect={(server) => void navigate({ to: "/servers/$serverId", params: { serverId: server.id } })}
@@ -295,8 +297,9 @@ function FewServers({ tiles }: { tiles: readonly FleetServer[] }) {
       {ordered.map((s) => (
         <li key={s.id}>
           <Link to="/servers/$serverId" params={{ serverId: s.id }} className="overview-fleet-few-row">
-            <StatusBadge status={s.status} label={s.name} />
-            <span aria-hidden="true">{strings.status[s.status]}</span>
+            {/* A state in words of its own is read out as it shows; the status's word is read by the badge. */}
+            <StatusBadge status={s.status} label={s.name} labelIsState={s.state !== undefined} />
+            <span aria-hidden={s.state ? undefined : "true"}>{s.state ?? strings.status[s.status]}</span>
             {s.cpu != null ? (
               <span>
                 {strings.fleetGrid.cpu} <b>{s.cpu}%</b>

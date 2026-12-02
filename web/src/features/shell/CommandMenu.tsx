@@ -16,14 +16,7 @@ import {
   TerminalService,
   UpdateService,
 } from "@dockwell/api";
-import {
-  CommandBar,
-  type CommandItem,
-  type IconName,
-  type ThemePreference,
-  useThemePreference,
-  useUIStrings,
-} from "@dockwell/ui";
+import { CommandBar, type CommandItem, type IconName, type ThemePreference, useThemePreference } from "@dockwell/ui";
 import type { I18n } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
@@ -40,7 +33,7 @@ import { useSignedInUser } from "../auth/useAuthState";
 import { type Opening, useChangeSheet } from "../changes/ChangeSheet";
 import { planDeletingProject } from "../projects/contents";
 import { focusAddServerSheet, handOverJoinTicket } from "../servers/AddServerSheet";
-import { isPrivateAddress, serverStatus } from "../servers/server";
+import { isPrivateAddress, useServerStateWord } from "../servers/server";
 import { useFleetView } from "../servers/useFleet";
 import { shortVersion } from "./version";
 
@@ -180,7 +173,7 @@ const EMPTY_APP_VERBS_CAP = 8;
 
 function Commands({ onClose, pageCommands }: { onClose: () => void; pageCommands: readonly PageCommand[] }) {
   const { t, i18n } = useLingui();
-  const strings = useUIStrings();
+  const stateWord = useServerStateWord();
   const navigate = useNavigate();
   const sheet = useChangeSheet();
   const transport = useTransport();
@@ -437,7 +430,7 @@ function Commands({ onClose, pageCommands }: { onClose: () => void; pageCommands
         group: serverGroup,
         icon: "server",
         label: t`Open ${name}`,
-        hint: [strings.status[serverStatus(server)], where].filter(Boolean).join(" · "),
+        hint: [stateWord(server), where].filter(Boolean).join(" · "),
         run: () => navigate({ to: "/servers/$serverId", params: { serverId: server.id } }),
       });
       if (showServerVerbs) {
@@ -597,7 +590,7 @@ function Commands({ onClose, pageCommands }: { onClose: () => void; pageCommands
   }, [
     t,
     i18n,
-    strings,
+    stateWord,
     navigate,
     servers,
     fleet,

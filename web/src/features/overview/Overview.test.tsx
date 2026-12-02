@@ -398,6 +398,16 @@ describe("Overview with a fleet", () => {
     expect(within(map).queryByText("Hover or focus a server to inspect it.")).toBeNull();
   });
 
+  it("says a server that waits for its agent is waiting, on its line and in the legend, as the top bar does", async () => {
+    renderFleet([hz1, hz2({ connection: Connection.PENDING })]);
+
+    const map = await screen.findByRole("region", { name: "Servers" });
+    const lines = within(within(map).getByRole("list", { name: "Each server" })).getAllByRole("link");
+    expect(lines[0]).toHaveTextContent("Waiting for its agent");
+    expect(map).toHaveTextContent("1 waiting for an agent");
+    expect(map).not.toHaveTextContent(/stopped/i);
+  });
+
   it("names one server at a time under the tiles of more than a few", async () => {
     renderFleet(Array.from({ length: 7 }, (_, i) => hz2({ id: `srv_${i}`, name: `hz-${i}` })));
 
