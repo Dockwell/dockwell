@@ -806,7 +806,7 @@ plan_upgrade() {
 # an earlier release's commit and version, installs that first and upgrades it to
 # the entry in one plan that backs its volumes up, keeping its data and its secrets.
 prove() {
-  local from=${1:-} was=${2:-}
+  local from=${1:-} was=${2:-} compose
   if [[ "$from" == check ]]; then
     # The release before its check names: the entry with that version and those
     # images, as the catalog's history doesn't hold it.
@@ -870,8 +870,9 @@ prove() {
   left=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project") || fail "docker ps failed"
   [[ -z "$left" ]] || fail "removing $id left containers: $(docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Names}} {{.Status}}')"
   dw catalog installs --json | jq -e --arg p "$installed" '.installs // [] | any(.project == $p) | not' >/dev/null || fail "$installed still reads as installed"
-  mapfile -t volumes < <(jq -r '.compose' <<<"$entry" | sed -n '/^volumes:/,$s/^  \([a-z0-9_-]*\):.*/\1/p')
-  if jq -r '.compose' <<<"$entry" | grep -q '^volumes:'; then
+  compose=$(jq -r '.compose' <<<"$entry")
+  mapfile -t volumes < <(sed -n '/^volumes:/,$s/^  \([a-z0-9_-]*\):.*/\1/p' <<<"$compose")
+  if grep -q '^volumes:' <<<"$compose"; then
     ((${#volumes[@]} > 0)) || fail "the entry $id has volumes:, and this found none in it to check"
   fi
   for volume in "${volumes[@]}"; do
@@ -959,7 +960,7 @@ for _ in $(seq 300); do
 done
 priv grep -q 'connected to the control plane' "$log" || fail "the control server's own agent didn't connect within 30 s"
 claim=$(dw claim) || fail "dockwell claim failed"
-link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | head -1) || true
+link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
 [[ -n "$link" ]] || fail "dockwell claim printed no claim link: $claim"
 (cd "$dockwell" && go run ./scripts/claim "$link" "$cookie" "$passkey" && go build -o "$stepup" ./scripts/stepup && go build -o "$catalog_tool" ./cmd/dockwell-catalog) || fail "can't claim the install"
 dw login --local >/dev/null || fail "dockwell login --local failed"
@@ -1061,7 +1062,7 @@ for id in "$@"; do
     from=$(jq -r --arg w "$which" '.[$w].commit // empty' <<<"$earlier")
     [[ -n "$from" ]] || continue
     was=$(jq -r --arg w "$which" '.[$w].version' <<<"$earlier")
-    if [[ -n "$earliest_of" && "$(printf '%s\n' "$was" "$earliest_of" | sort -V | head -1)" != "$earliest_of" ]]; then
+    if [[ -n "$earliest_of" && "$(printf '%s\n' "$was" "$earliest_of" | sort -V | sed -n '1p')" != "$earliest_of" ]]; then
       step "$id: $was is before $earliest_of, the earliest its check says runs here, so it isn't proven from"
       skipped=1
       continue

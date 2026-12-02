@@ -288,6 +288,6 @@ for _ in $(seq 1 150); do
 done
 t9=$(date +%s)
 echo "evidence: events replayed for those $((t9 - t8)) s: $(docker events --since "$t8" --until "$((t9 + 1))" 2>/dev/null | wc -l) of about 450 made"
-echo "evidence: the oldest it still holds: $(docker events --since 0 --until "$((t9 + 1))" --format '{{.Time}} {{.Action}}' 2>/dev/null | head -1), asked at $t9"
+echo "evidence: the oldest it still holds: $(docker events --since 0 --until "$((t9 + 1))" --format '{{.Time}} {{.Action}}' 2>/dev/null | sed -n '1p'), asked at $t9"
 
 say "done"

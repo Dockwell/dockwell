@@ -116,7 +116,8 @@ if [[ -z "$addr" ]] || ! curl -fsS "http://$addr/healthz" >/dev/null 2>&1; then
   fail "the control plane didn't start"
 fi
 # dockwell run prints a claim link only to a terminal.
-link=$("$full" claim 2>>"$work/control.log" | grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' | head -1) || true
+claim=$("$full" claim 2>>"$work/control.log") || fail "dockwell claim failed"
+link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
 [[ -n "$link" ]] || fail "dockwell claim printed no claim link"
 "$work/claim" "$link" "$work/cookie" >/dev/null || fail "can't claim the install"
 panel=${link%%/claim*}

@@ -229,7 +229,8 @@ if CI_JOBS_FILES=/dev/null GITHUB_OUTPUT='' "$jobs" needs nosuchjob >/dev/null 2
   echo "ci-jobs: needs takes a job no rule names" >&2
   failed=1
 fi
-if ! GITHUB_EVENT_NAME=push output "systemd" | grep -qxF "systemd-matrix={\"arch\":[\"amd64\",\"arm64\"]}"; then
+if ! matrix=$(GITHUB_EVENT_NAME=push output "systemd") ||
+  ! grep -qxF 'systemd-matrix={"arch":["amd64","arm64"]}' <<<"$matrix"; then
   echo "ci-jobs: needs on a push to main doesn't run every leg" >&2
   failed=1
 fi
