@@ -93,6 +93,7 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 			t.Fatal(err)
 		}
 		run()
+		run()
 		if got := state().config.GetRelayServer(); got != "public-a" {
 			t.Fatalf("automatic relay choice = %q", got)
 		}
@@ -111,6 +112,44 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 			reporters[name](report)
 			if got := m.HasPeerPath("nat-a", "nat-b"); got != (i == 1) {
 				t.Fatalf("after %s acknowledged the relay, HasPeerPath = %t", name, got)
+			}
+		}
+		for _, change := range []struct{ override, before, after string }{
+			{"203.0.113.10:51820", "198.51.100.10:51821", "203.0.113.10:51821"},
+			{"", "203.0.113.10:51821", "198.51.100.10:51821"},
+		} {
+			p, err := m.Plan(ctx, &v1.PlanServerMeshRequest{ServerId: "public-a", EndpointOverride: change.override}, by)
+			if err != nil || !engine.TouchesAccess(p) {
+				t.Fatalf("relay override did not require review: %v", err)
+			}
+			if err := engine.Apply(ctx, p.Change); err != nil {
+				t.Fatal(err)
+			}
+			before := state()
+			assertRelay := func(endpoint string) {
+				t.Helper()
+				transit := m.streams["nat-a"].last.GetTransit()
+				if len(transit.GetPeers()) != 1 || transit.GetPeers()[0].GetEndpoint() != endpoint {
+					t.Fatalf("relay endpoint = %v, want %s", transit, endpoint)
+				}
+			}
+			run()
+			assertRelay(change.before)
+			reportPathTests(t, m, reporters, func(from string, ep *agentv1.MeshPathProbeEndpoint) string {
+				if from == "nat-b" && ep.GetAddress() == change.after {
+					return addresses.ProbeNoAnswer
+				}
+				return addresses.ProbePassed
+			})
+			run()
+			assertRelay(change.before)
+			reportPathTests(t, m, reporters, passPaths)
+			run()
+			run()
+			assertRelay(change.after)
+			after := state()
+			if after.revision != before.revision+1 || !proto.Equal(before.membersInFleet()["public-a"], after.membersInFleet()["public-a"]) {
+				t.Fatal("the measured relay move changed membership or needed more than one revision")
 			}
 		}
 		change, err := m.Plan(ctx, &v1.PlanServerMeshRequest{RelayServerId: "public-b", RotateServerId: "nat-a"}, by)
@@ -163,19 +202,72 @@ func TestLegacyRelayReceivesOnlyAnEquivalentTopology(t *testing.T) {
 	add("a", "b", addresses.PathRelay)
 	add("b", "c", addresses.PathRelay)
 	add("a", "c", addresses.PathIPv4)
-	s := snapshot{config: config, reports: reports}
+	s := snapshot{config: config, reports: reports, paths: pathInventory{connected: map[string]bool{"relay": true}}}
 	pool := netip.MustParsePrefix(addresses.DefaultPool)
 	if !s.relayNeedsUpdate(config, members) || s.transit(relay, relay, members, pool) != nil ||
 		s.transit(members["a"], relay, members, pool) != nil {
 		t.Fatal("an old relay was offered forwarding beyond the reviewed pairs")
 	}
-	reports["relay"].SupportsMeshTransitPairs = true
-	if got := s.transit(relay, relay, members, pool); len(got.GetPairs()) != 2 {
+	reports["relay"].SupportsMeshRestrictedPeers = true
+	if got := s.transit(relay, relay, members, pool); len(got.GetPairs()) != 2 || len(got.GetRestrictedPeers()) != 3 ||
+		len(got.GetPeers()) != 0 || len(got.GetForward()) != 0 {
 		t.Fatalf("an updated relay lost its selected pairs: %v", got)
 	}
-	reports["relay"].SupportsMeshTransitPairs = false
+	m := New(nil, nil, nil, slog.New(slog.DiscardHandler))
+	m.reports = reports
+	report := m.Connect(t.Context(), "relay", func(*agentv1.MeshDesired) error { return nil })
+	m.readPathReports(&s)
+	if !s.relayNeedsUpdate(config, members) || s.transit(relay, relay, members, pool) != nil {
+		t.Fatal("a replacement stream inherited permission to receive restricted transit")
+	}
+	report(&agentv1.MeshReport{SupportsMeshTransit: true, SupportsMeshTransitPairs: true})
+	m.readPathReports(&s)
+	if !s.relayNeedsUpdate(config, members) || s.transit(relay, relay, members, pool) != nil {
+		t.Fatal("a downgraded relay received restricted transit")
+	}
 	config.Paths[2].Kind = addresses.PathRelay
 	if got := s.transit(relay, relay, members, pool); len(got.GetForward()) != 3 || len(got.GetPairs()) != 0 {
 		t.Fatalf("a legacy relay did not get the equivalent full topology: %v", got)
+	}
+}
+
+func TestAutomaticRelayMoveRequiresEveryAffectedPairAndReviewedDestination(t *testing.T) {
+	config := &spec.FleetMesh{ReviewedPaths: true, RelayServer: "relay"}
+	s := snapshot{config: config, reports: map[string]*agentv1.MeshReport{}, paths: pathInventory{
+		connected: map[string]bool{}, approved: map[pathPair]*spec.FleetMeshPath{}, results: map[pathProbeKey]*agentv1.MeshPathProbeResult{},
+	}}
+	for i, id := range []string{"a", "b", "c", "relay"} {
+		member := &spec.FleetMeshMember{ServerId: id, PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), TransitPublicKey: bytes.Repeat([]byte{byte(i + 10)}, 32)}
+		config.Members = append(config.Members, member)
+		s.servers = append(s.servers, &v1.Server{Id: id})
+		s.paths.connected[id] = true
+		s.reports[id] = &agentv1.MeshReport{PublicKey: member.GetPublicKey(), SupportsPathProbes: true, SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true}
+	}
+	config.Members[3].OuterAddress = "192.0.2.1"
+	config.Members[0].Override = "198.51.100.10:51820"
+	for _, p := range []*spec.FleetMeshPath{
+		{FirstServer: "a", SecondServer: "b", Kind: addresses.PathRelay},
+		{FirstServer: "b", SecondServer: "c", Kind: addresses.PathRelay},
+		{FirstServer: "a", SecondServer: "c", Kind: addresses.PathIPv4, FirstEndpoint: "198.51.100.10:51820"},
+	} {
+		config.Paths = append(config.Paths, p)
+		s.paths.approved[pairOf(p.GetFirstServer(), p.GetSecondServer())] = p
+	}
+	const replacement = "192.0.2.2:51821"
+	s.paths.endpoints = map[string][]*agentv1.MeshPathProbeEndpoint{"relay": {{Kind: addresses.PathRelay, Address: replacement}}}
+	for _, id := range []string{"a", "b"} {
+		s.paths.results[pathProbeKey{id, "relay", addresses.PathRelay, replacement}] = &agentv1.MeshPathProbeResult{Outcome: addresses.ProbePassed}
+	}
+	config.Candidates = []*spec.FleetMeshCandidate{{ServerId: "relay", Kind: addresses.PathRelay, Endpoint: replacement}}
+	if got := s.automaticPaths(); got != nil {
+		t.Fatalf("moved the relay before its last affected pair passed: %v", got)
+	}
+	s.paths.results[pathProbeKey{"c", "relay", addresses.PathRelay, replacement}] = &agentv1.MeshPathProbeResult{Outcome: addresses.ProbePassed}
+	if got := s.automaticPaths(); len(got.GetPaths()) != 3 || got.GetPaths()[0].GetRelayEndpoint() != replacement || got.GetPaths()[2].GetRelayEndpoint() != replacement {
+		t.Fatalf("the replacement was not installed for both pairs: %v", got)
+	}
+	config.Candidates = nil
+	if got := s.automaticPaths(); got != nil {
+		t.Fatalf("an unreviewed address reached automatic selection: %v", got)
 	}
 }

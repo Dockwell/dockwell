@@ -1121,6 +1121,11 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "mesh_paths_on_apply":
+        return {
+          key,
+          title: t`After you apply, Dockwell tests the approved endpoints and connects servers as their paths pass`,
+        };
       case "mesh_probe_candidate": {
         const [server = "", kind = "", endpoint = ""] = note.names;
         const path = mesh.path(kind);

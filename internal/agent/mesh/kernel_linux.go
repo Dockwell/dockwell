@@ -90,12 +90,12 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 	} else {
 		relayKey := transitKey(key)
 		defer clear(relayKey[:])
-		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transit.GetPeers(), transit.GetForward(), &relayKey); err != nil {
+		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transit.GetForward(), &relayKey); err != nil {
 			return err
 		}
 	}
 	mtu := fleet.MTU
-	if transit != nil && !slices.ContainsFunc(transit.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
+	if transit != nil && !slices.ContainsFunc(transitPeers(transit), func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
 		mtu = fleet.RelayedMTU
 	}
 	if desired.GetPathMtu() == fleet.TailscaleMTU {

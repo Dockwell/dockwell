@@ -4044,6 +4044,8 @@ message MeshTransit {
   repeated string forward = 3;
   // Exact permitted client pairs on a relay with reviewed paths.
   repeated MeshTransitPair pairs = 560;
+  // Restricted relay peers. Legacy peers and forward are empty for this policy.
+  repeated MeshPeer restricted_peers = 561;
 }
 
 // MeshTransitPair identifies the two inner WireGuard ends of a relay path.
@@ -4100,6 +4102,7 @@ message MeshReport {
   bool supports_mesh_transit_pairs = 563;
   // Path results are a bounded update to this stream’s observations.
   bool path_results_delta = 564;
+  bool supports_mesh_restricted_peers = 565;
   // A second public key ready for a reviewed rotation. The private key stays local.
   bytes next_public_key = 570;
   bool supports_mesh_transit = 571;

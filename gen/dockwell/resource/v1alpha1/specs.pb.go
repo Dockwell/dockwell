@@ -14626,8 +14626,10 @@ type FleetMeshPath struct {
 	FirstEndpoint  string                 `protobuf:"bytes,3,opt,name=first_endpoint,json=firstEndpoint,proto3" json:"first_endpoint,omitempty"`
 	SecondEndpoint string                 `protobuf:"bytes,4,opt,name=second_endpoint,json=secondEndpoint,proto3" json:"second_endpoint,omitempty"`
 	Kind           string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Selected UDP endpoint of the fleet's relay. Older relay paths use the member endpoint.
+	RelayEndpoint string `protobuf:"bytes,6,opt,name=relay_endpoint,json=relayEndpoint,proto3" json:"relay_endpoint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FleetMeshPath) Reset() {
@@ -14691,6 +14693,13 @@ func (x *FleetMeshPath) GetSecondEndpoint() string {
 func (x *FleetMeshPath) GetKind() string {
 	if x != nil {
 		return x.Kind
+	}
+	return ""
+}
+
+func (x *FleetMeshPath) GetRelayEndpoint() string {
+	if x != nil {
+		return x.RelayEndpoint
 	}
 	return ""
 }
@@ -16740,13 +16749,14 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x12FleetMeshCandidate\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xbb\x01\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xe2\x01\n" +
 	"\rFleetMeshPath\x12!\n" +
 	"\ffirst_server\x18\x01 \x01(\tR\vfirstServer\x12#\n" +
 	"\rsecond_server\x18\x02 \x01(\tR\fsecondServer\x12%\n" +
 	"\x0efirst_endpoint\x18\x03 \x01(\tR\rfirstEndpoint\x12'\n" +
 	"\x0fsecond_endpoint\x18\x04 \x01(\tR\x0esecondEndpoint\x12\x12\n" +
-	"\x04kind\x18\x05 \x01(\tR\x04kind\"\xed\x01\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12%\n" +
+	"\x0erelay_endpoint\x18\x06 \x01(\tR\rrelayEndpoint\"\xed\x01\n" +
 	"\x0fFleetMeshMember\x12-\n" +
 	"\x12transit_public_key\x18\xba\x04 \x01(\fR\x10transitPublicKey\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +

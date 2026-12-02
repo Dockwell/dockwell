@@ -686,13 +686,16 @@ function ChangeSheet({
       return !known || known.connection !== Connection.CONNECTED;
     })
     .map((s) => s.serverName);
-  const canApply = confirmed && offline.length === 0 && (!needsChangedFirst(plan) || changedFirst);
+  const staleMesh = phase === "review" && change?.staleMeshDraft === true;
+  const canApply = !staleMesh && confirmed && offline.length === 0 && (!needsChangedFirst(plan) || changedFirst);
   // A plan the reader's role doesn't cover waits for an admin or the owner, and
   // someone else's in a protected environment, an admin approves with a
   // passkey, however it was planned: the API says which (ADR 0049).
   const user = useSignedInUser();
   // Undoing plans a change, which a viewer can't (ADR 0059). Applying and discarding are the plan's to say, below.
-  const mayUndo = useMay()(ChangeService.method.undoChange, placesOfChange(change));
+  const may = useMay();
+  const mayUndo = may(ChangeService.method.undoChange, placesOfChange(change));
+  const mayReviewMesh = may(ChangeService.method.planServerMesh, { install: true });
   const waits = phase === "review" && (change?.waits ?? "") !== "";
   const approves = phase === "review" && change?.approves === true;
   const plannedOn = localHost(change?.proposedBy) ?? "";
@@ -873,7 +876,28 @@ function ChangeSheet({
   }, [change, client, close]);
 
   let footer: ReactNode;
-  if (waits) {
+  if (staleMesh) {
+    footer = (
+      <>
+        <span className="dw-sheet-note">
+          <Trans>This private network plan is out of date</Trans>
+        </span>
+        <Button variant="ghost" size={size} onClick={close}>
+          <Trans>Close</Trans>
+        </Button>
+        {mayReviewMesh.allowed ? (
+          <Button
+            variant="primary"
+            size={size}
+            ref={primary}
+            onClick={() => open({ kind: "plan", make: () => client.planServerMesh({}), onDone: opening.onDone })}
+          >
+            <Trans>Review new plan</Trans>
+          </Button>
+        ) : null}
+      </>
+    );
+  } else if (waits) {
     footer = (
       <>
         <span className="dw-sheet-note">

@@ -135,6 +135,16 @@ func (Type) Validate(m proto.Message) error {
 
 func validatePaths(s *spec.FleetMesh, servers map[string]bool, overlay, pool netip.Prefix) error {
 	seen := map[[2]string]bool{}
+	var relayEndpoint string
+	var legacyEndpoint string
+	for _, member := range s.GetMembers() {
+		if member.GetServerId() == s.GetRelayServer() {
+			if ip, err := netip.ParseAddr(member.GetOuterAddress()); err == nil {
+				legacyEndpoint = netip.AddrPortFrom(ip, mesh.TransitPort).String()
+			}
+			break
+		}
+	}
 	for _, path := range s.GetPaths() {
 		a, b := path.GetFirstServer(), path.GetSecondServer()
 		pair := [2]string{a, b}
@@ -147,9 +157,19 @@ func validatePaths(s *spec.FleetMesh, servers map[string]bool, overlay, pool net
 			if relay := s.GetRelayServer(); relay == "" || relay == a || relay == b || first != "" || second != "" {
 				return errors.New("a relayed pair needs a third server as its relay")
 			}
+			endpoint := path.GetRelayEndpoint()
+			if endpoint == "" {
+				endpoint = legacyEndpoint
+			}
+			ep, err := mesh.Endpoint(endpoint)
+			if err != nil || ep.Port() != mesh.TransitPort || mesh.EndpointInRanges(endpoint, overlay, pool) ||
+				relayEndpoint != "" && relayEndpoint != endpoint {
+				return errors.New("relayed pairs need one shared UDP relay endpoint outside the mesh ranges. Review the mesh plan again")
+			}
+			relayEndpoint = endpoint
 			continue
 		}
-		if first == "" && second == "" {
+		if first == "" && second == "" || path.GetRelayEndpoint() != "" {
 			return errors.New("a private path needs a reachable endpoint")
 		}
 		for _, raw := range []string{first, second} {

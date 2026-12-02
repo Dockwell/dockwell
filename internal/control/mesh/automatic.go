@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	addresses "github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/revision"
+)
+
+// automaticPaths completes approved membership and moves an existing relay
+// to a measured replacement. The reviewed member and candidate records stay
+// byte for byte as they were approved.
+func (s snapshot) automaticPaths() *spec.FleetMesh {
+	if !s.config.GetReviewedPaths() || len(s.config.GetMembers()) < 2 {
+		return nil
+	}
+	s.paths.endpoints = s.reviewedProbeEndpoints()
+	next := proto.CloneOf(s.config)
+	members := s.membersInFleet()
+	relay := members[next.GetRelayServer()]
+	endpoint := relayEndpoint(next, relay)
+	if replacement := s.measuredRelayReplacement(next, members, relay, endpoint); replacement != "" {
+		for _, p := range next.GetPaths() {
+			if p.GetKind() == addresses.PathRelay {
+				p.RelayEndpoint = replacement
+			}
+		}
+		endpoint = replacement
+	}
+	var relayed []*spec.FleetMeshPath
+	for i, a := range next.GetMembers() {
+		for _, b := range next.GetMembers()[i+1:] {
+			pair := pairOf(a.GetServerId(), b.GetServerId())
+			if s.paths.approved[pair] != nil || !s.approvedIdentity(a) || !s.approvedIdentity(b) {
+				continue
+			}
+			if p := s.chooseDirect(a, b); p != nil {
+				next.Paths = append(next.Paths, p)
+			} else if s.approvedIdentity(relay) && pair.first != relay.GetServerId() && pair.second != relay.GetServerId() &&
+				slices.ContainsFunc(s.paths.endpoints[relay.GetServerId()], func(ep *agentv1.MeshPathProbeEndpoint) bool {
+					return ep.GetKind() == addresses.PathRelay && ep.GetAddress() == endpoint
+				}) && s.relayTested(a, b, relay, endpoint) {
+				relayed = append(relayed, &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay, RelayEndpoint: endpoint})
+			}
+		}
+	}
+	if len(relayed) > 0 {
+		before := len(next.Paths)
+		next.Paths = append(next.Paths, relayed...)
+		if s.relayNeedsUpdate(next, members) {
+			next.Paths = next.Paths[:before]
+		}
+	}
+	if proto.Equal(next, s.config) {
+		return nil
+	}
+	slices.SortFunc(next.Paths, func(a, b *spec.FleetMeshPath) int {
+		return cmp.Or(cmp.Compare(a.GetFirstServer(), b.GetFirstServer()), cmp.Compare(a.GetSecondServer(), b.GetSecondServer()))
+	})
+	return next
+}
+
+func (s snapshot) approvedIdentity(member *spec.FleetMeshMember) bool {
+	id := member.GetServerId()
+	return s.canProbe(id) && bytes.Equal(member.GetPublicKey(), s.reports[id].GetPublicKey())
+}
+
+func (s snapshot) reviewedProbeEndpoints() map[string][]*agentv1.MeshPathProbeEndpoint {
+	approved := make(map[pathProbeKey]bool, len(s.config.GetCandidates()))
+	for _, c := range s.config.GetCandidates() {
+		approved[pathProbeKey{to: c.GetServerId(), kind: c.GetKind(), endpoint: c.GetEndpoint()}] = true
+	}
+	out := make(map[string][]*agentv1.MeshPathProbeEndpoint, len(s.paths.endpoints))
+	for id, endpoints := range s.paths.endpoints {
+		override, _ := addresses.Endpoint(s.config.GetEndpointOverrides()[id])
+		for _, ep := range endpoints {
+			if approved[pathProbeKey{to: id, kind: ep.GetKind(), endpoint: ep.GetAddress()}] || ep.GetAddress() == override.String() {
+				out[id] = append(out[id], ep)
+			}
+		}
+	}
+	return out
+}
+
+func (s snapshot) measuredRelayReplacement(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember, active string) string {
+	if !s.approvedIdentity(relay) || s.relayNeedsUpdate(config, members) || !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
+		return p.GetKind() == addresses.PathRelay
+	}) {
+		return ""
+	}
+	for _, ep := range s.paths.endpoints[relay.GetServerId()] {
+		candidate := ep.GetAddress()
+		if ep.GetKind() != addresses.PathRelay || candidate == active {
+			continue
+		}
+		allPass := !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
+			a, b := members[p.GetFirstServer()], members[p.GetSecondServer()]
+			return p.GetKind() == addresses.PathRelay && (!s.approvedIdentity(a) || !s.approvedIdentity(b) || !s.relayLegsTested(a, b, relay, candidate))
+		})
+		if allPass {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func (m *Manager) applyMeasuredPaths(ctx context.Context, s snapshot, next *spec.FleetMesh) error {
+	paths := make(map[pathPair]*spec.FleetMeshPath, len(next.GetPaths()))
+	for _, p := range next.GetPaths() {
+		paths[pairOf(p.GetFirstServer(), p.GetSecondServer())] = p
+	}
+	by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+	p, err := m.propose(ctx, s, next, s.describeMembership(next, next.GetMembers(), paths, nil), by, "Select measured private network paths")
+	if err != nil {
+		return err
+	}
+	if m.engine.TouchesAccess(p) {
+		err = errors.New("automatic private network changes require a path-only plan")
+	} else {
+		err = m.engine.ApplyBy(ctx, p.Change, by)
+	}
+	if err != nil {
+		return errors.Join(err, m.engine.Discard(ctx, p.Change, by))
+	}
+	m.signal()
+	return nil
+}

@@ -235,6 +235,13 @@ func ingressPaths(desired *agentv1.MeshDesired, local []network) ingressPathsOf 
 	return out
 }
 
+func transitPeers(transit *agentv1.MeshTransit) []*agentv1.MeshPeer {
+	if len(transit.GetRestrictedPeers()) > 0 {
+		return transit.GetRestrictedPeers()
+	}
+	return transit.GetPeers()
+}
+
 // Only the public node transits packets, and only between the /32 addresses
 // attributed by WireGuard to the reviewed outbound-only peers. The inner mesh
 // keys, addresses and firewall rules remain unchanged at those endpoints.
@@ -247,8 +254,16 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 	if err != nil || !local.Addr().Is4() || local.Bits() != 32 {
 		return
 	}
+	restricted := len(transit.GetRestrictedPeers()) > 0
+	forwarded := transit.GetForward()
+	if restricted {
+		forwarded = make([]string, 0, len(transit.GetRestrictedPeers()))
+		for _, peer := range transit.GetRestrictedPeers() {
+			forwarded = append(forwarded, peer.GetAddress())
+		}
+	}
 	var allowed []string
-	for _, raw := range transit.GetForward() {
+	for _, raw := range forwarded {
 		if p, err := netip.ParsePrefix(raw); err == nil && p.Addr().Is4() && p.Bits() == 32 {
 			allowed = append(allowed, p.String())
 		}
@@ -257,7 +272,7 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 		return
 	}
 	peers := "{ " + strings.Join(allowed, ", ") + " }"
-	isRelay := slices.ContainsFunc(transit.GetPeers(), func(peer *agentv1.MeshPeer) bool { return peer.GetRoaming() })
+	isRelay := slices.ContainsFunc(transitPeers(transit), func(peer *agentv1.MeshPeer) bool { return peer.GetRoaming() })
 	ingress, forward := uint32(nftables.MeshIngressMark), uint32(nftables.MeshForwardMark)
 	switch chain {
 	case "input":
@@ -295,7 +310,7 @@ func writeTransitRules(b *strings.Builder, transit *agentv1.MeshTransit, chain s
 	case "forward":
 		fmt.Fprintf(b, "iifname %s meta mark set meta mark & %#x\noifname %s meta mark set meta mark & %#x\n", w, ^forward, w, ^forward)
 		if isRelay {
-			if len(transit.GetPairs()) == 0 {
+			if !restricted && len(transit.GetPairs()) == 0 {
 				fmt.Fprintf(b, "iifname %s oifname %s ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
 					w, w, peers, peers, fleet.Port, fleet.Port, forward)
 			} else {

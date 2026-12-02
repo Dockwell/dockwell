@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,6 +122,44 @@ func TestProbeGrantsStayOutOfMeshCheckpoint(t *testing.T) {
 	}
 	if saved.GetPathProbes() != nil || bytes.Contains(raw, secret) {
 		t.Fatal("the durable policy contained a probe grant")
+	}
+}
+
+func TestRestrictedRelayCheckpointFailsClosedOnLegacyRestore(t *testing.T) {
+	ctx := t.Context()
+	m := &Manager{Dir: t.TempDir(), Fake: true}
+	transit := &agentv1.MeshTransit{
+		Address: "10.111.1.1/32",
+		RestrictedPeers: []*agentv1.MeshPeer{
+			{ServerId: "a", Address: "10.111.1.2/32", Roaming: true},
+			{ServerId: "b", Address: "10.111.1.3/32", Roaming: true},
+			{ServerId: "c", Address: "10.111.1.4/32", Roaming: true},
+		},
+		Pairs: []*agentv1.MeshTransitPair{{First: "10.111.1.2/32", Second: "10.111.1.3/32"}, {First: "10.111.1.3/32", Second: "10.111.1.4/32"}},
+	}
+	if err := m.Apply(ctx, &agentv1.MeshDesired{Generation: 1, Transit: transit}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Manager{Dir: m.Dir, Fake: true}
+	if err := restarted.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	saved := restarted.desired.GetTransit()
+	if !proto.Equal(saved, transit) || len(saved.GetPeers()) != 0 || len(saved.GetForward()) != 0 {
+		t.Fatalf("a legacy binary can see a usable forwarding policy in its checkpoint: %v", saved)
+	}
+	var rules strings.Builder
+	writeTransitRules(&rules, saved, "forward")
+	if got := strings.Count(rules.String(), "accept"); got != 4 {
+		t.Fatalf("the current binary installed %d permitted directions: %s", got, &rules)
+	}
+	// Project the checkpoint onto the legacy wire fields. The older agent's
+	// WireGuard restore removes every installed transport peer absent here.
+	legacy := &agentv1.MeshTransit{Address: saved.GetAddress(), Peers: saved.GetPeers(), Forward: saved.GetForward()}
+	rules.Reset()
+	writeTransitRules(&rules, legacy, "forward")
+	if len(transitPeers(legacy)) != 0 || strings.Contains(rules.String(), "accept") {
+		t.Fatal("legacy restore retained a relay peer or granted forwarding")
 	}
 }
 

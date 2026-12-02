@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/control/fleet"
@@ -159,12 +161,14 @@ func checkPathNamespaces(t *testing.T, snat bool) {
 			pathNamespaceNFT(ctx, t, ns, rules)
 		}
 	} else {
-		pathNamespaceNFT(ctx, t, b, `table inet upstream {
+		for _, ns := range []string{a, b} {
+			pathNamespaceNFT(ctx, t, ns, `table inet upstream {
 			chain inbound {
 				type filter hook prerouting priority -150; policy accept;
 				iifname "wan0" udp dport 51820 drop
 			}
 		}`)
+		}
 	}
 
 	db, _ := storetest.Open(t, store.SQLite)
@@ -192,10 +196,7 @@ func checkPathNamespaces(t *testing.T, snat bool) {
 			t.Fatal(err)
 		}
 		hub.Joined(server)
-		inventory := &v1.ServerInventory{}
-		if i == 1 || snat {
-			inventory.Addresses = []string{wan[i]}
-		}
+		inventory := &v1.ServerInventory{Addresses: []string{wan[i]}}
 		detach, err := hub.Attach(ctx, server, inventory, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -230,12 +231,43 @@ func checkPathNamespaces(t *testing.T, snat bool) {
 		publish[i](reports[i])
 	}
 	by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+	if !snat {
+		legacy := &spec.FleetMesh{Overlay: paths.DefaultOverlay, ContainerPool: paths.DefaultPool}
+		for i, id := range ids {
+			legacy.Members = append(legacy.Members, &spec.FleetMeshMember{
+				ServerId: id, Slot: uint32(i + 1),
+				PublicKey: reports[i].GetPublicKey(), OuterAddress: wan[i], Endpoint: wan[i] + ":51820",
+			})
+		}
+		var org string
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			o, err := tx.Organization(ctx)
+			org = o.ID
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		draft, err := rev.Propose(ctx, revision.Proposal{
+			Summary: "Old public private network draft", Actor: revision.SystemActor,
+			Edits: []revision.Edit{{Ref: resource.Ref{Kind: fleetmesh.Kind, Scope: org, Name: fleetmesh.Name}, Spec: legacy}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rev.Apply(ctx, draft.Change); !errors.Is(err, revision.ErrStale) {
+			t.Fatalf("the old public draft was not refused: %v", err)
+		}
+	}
 	allowed, err := control.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := rev.Apply(ctx, allowed.Change); err != nil {
 		t.Fatal(err)
+	}
+	checking, err := control.Status(ctx)
+	if err != nil || checking.GetServers()[0].GetState() != "checking_paths" || checking.GetServers()[0].GetAction() != nil {
+		t.Fatalf("the approved members were not waiting for path tests: %v, %v", checking, err)
 	}
 	control.Wake()
 	exe, err := os.Executable()
@@ -281,6 +313,7 @@ func checkPathNamespaces(t *testing.T, snat bool) {
 		if err := json.Unmarshal(raw, &report.PathResults); err != nil {
 			t.Fatal(err)
 		}
+		reports[i] = report
 		publish[i](report)
 	}
 	status, err := control.Status(ctx)
@@ -299,36 +332,31 @@ func checkPathNamespaces(t *testing.T, snat bool) {
 				t.Fatalf("the signed probe did not report the source after SNAT: %s: %v", source, peer)
 			}
 		}
-	} else if row.GetAction().GetKind() != "use_tailscale" || !slices.ContainsFunc(peer.GetTests(), func(test *v1.ServerMeshPathTest) bool {
-		return test.GetKind() == paths.PathIPv4 && test.GetOutcome() == paths.ProbeNoAnswer
-	}) {
-		t.Fatalf("the public drop and working tailnet were not reflected in status: %v", row)
+	} else {
+		for _, from := range ids {
+			if !slices.ContainsFunc(peer.GetTests(), func(test *v1.ServerMeshPathTest) bool {
+				return test.GetFromServer() == from && test.GetKind() == paths.PathIPv4 && test.GetOutcome() == paths.ProbeNoAnswer
+			}) {
+				t.Fatalf("the public drop from %s was not reflected in status: %v", from, row)
+			}
+		}
 	}
-	if row.GetState() != "not_joined" || peer.GetPlannedPath() != kind {
-		t.Fatalf("the proposed path did not match the measured transport: %v", row)
-	}
-	plan, err := control.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(plan.Notes, func(n revision.Note) bool {
-		return n.Reason == "mesh_pair_path" && n.MeshPath.GetKind() == kind && len(n.MeshPath.GetTests()) > 0
-	}) {
-		t.Fatalf("plan lost its path evidence: %v", plan)
-	}
-	if err := rev.Apply(ctx, plan.Change); err != nil {
-		t.Fatal(err)
-	}
-	control.Wake()
 	var applied [2]*agentv1.MeshDesired
+	initiators := 0
 	for i, ns := range []string{a, b} {
 		select {
 		case applied[i] = <-policies[i]:
 		case <-ctx.Done():
 			t.Fatal("the approved mesh policy was not distributed")
 		}
+		if applied[i].GetGeneration() != 2 || len(applied[i].GetPeers()) != 1 || !snat && applied[i].GetPathMtu() != paths.TailscaleMTU {
+			t.Fatalf("one review did not produce the automatic measured policy: %v", applied[i])
+		}
 		peer := applied[i].GetPeers()[0]
-		if snat && (!peer.GetRoaming() || peer.GetKeepAlive() != (i == 0) || (peer.GetEndpoint() == "") != (i == 1)) {
+		if peer.GetKeepAlive() {
+			initiators++
+		}
+		if snat && (!peer.GetRoaming() || peer.GetKeepAlive() != (peer.GetEndpoint() != "")) {
 			t.Fatalf("the asymmetric source did not produce one initiator and roaming admission: %v", applied[i])
 		}
 		cmd := pathNamespaceHelper(ctx, t, ns, exe, pathNamespaceCase{Desired: applied[i], Key: keys[i]})
@@ -336,12 +364,25 @@ func checkPathNamespaces(t *testing.T, snat bool) {
 			t.Fatalf("apply the approved policy in %s: %v: %s", ns, err, out)
 		}
 	}
+	if snat && initiators != 1 {
+		t.Fatalf("asymmetric SNAT got %d initiators", initiators)
+	}
 	for i, ns := range []string{a, b} {
 		peer := strings.TrimSuffix(applied[1-i].GetAddress(), "/32")
 		cmd := exec.CommandContext(ctx, "ip", "netns", "exec", ns, "ping", "-c", "1", "-w", "6", peer)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("inner WireGuard echo from %s: %v: %s", ns, err, out)
 		}
+		report := proto.CloneOf(reports[i])
+		report.Running = true
+		report.Peers = []*agentv1.MeshHandshake{{ServerId: ids[1-i], LastHandshakeUnix: time.Now().Unix(), ProbePassed: true}}
+		publish[i](report)
+	}
+	status, err = control.Status(ctx)
+	if err != nil || !slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
+		return server.GetState() == "running" && len(server.GetPeers()) == 1 && server.GetPeers()[0].GetPath() == kind
+	}) {
+		t.Fatalf("the measured private network did not reach Running: %v, %v", status, err)
 	}
 }
 

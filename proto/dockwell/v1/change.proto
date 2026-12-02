@@ -1483,6 +1483,8 @@ message Change {
   DeployOrigin deploy_origin = 25;
   // Latest delivery status of reporting this CI deploy back to its Git host.
   DeployStatus deploy_status = 26;
+  // A pre-measurement membership draft needs a new private network review.
+  bool stale_mesh_draft = 27;
   // What the change waits for, while a change to a server's firewall waits
   // for its confirmation (ConfirmChange). Unset otherwise. Numbered apart, as
   // open work adds to this message.

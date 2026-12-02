@@ -117,6 +117,9 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 		if err := m.reconcile(ctx); err != nil {
 			t.Fatal(err)
 		}
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
 		d := m.streams["srv_b"].last
 		if len(d.GetPeers()) != 1 || !d.GetPeers()[0].GetKeepAlive() {
 			t.Fatalf("NAT peer has no persistent keepalive: %v", d)
@@ -259,7 +262,7 @@ func TestMeshPublicEndpointFollowsProvenAddressAndPinsOverrides(t *testing.T) {
 	}
 }
 
-func TestMeshRefusesTwoNATEndpointsAndOverlappingRoutes(t *testing.T) {
+func TestMeshApprovesOutboundOnlyMembersWithoutPathsAndRefusesOverlappingRoutes(t *testing.T) {
 	nat := func(outer string) *v1.ServerNetwork {
 		return &v1.ServerNetwork{Ipv4: &v1.PublicAddress{Address: outer, Unproven: true}}
 	}
@@ -267,24 +270,27 @@ func TestMeshRefusesTwoNATEndpointsAndOverlappingRoutes(t *testing.T) {
 		config:  &spec.FleetMesh{Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool},
 		servers: []*v1.Server{{Id: "a", Name: "a", Network: nat("198.51.100.1")}, {Id: "b", Name: "b", Network: nat("203.0.113.2")}},
 		reports: map[string]*agentv1.MeshReport{
-			"a": {PublicKey: bytes.Repeat([]byte{1}, 32)},
-			"b": {PublicKey: bytes.Repeat([]byte{2}, 32)},
+			"a": {PublicKey: bytes.Repeat([]byte{1}, 32), SupportsPathProbes: true},
+			"b": {PublicKey: bytes.Repeat([]byte{2}, 32), SupportsPathProbes: true},
 		},
+		paths: pathInventory{connected: map[string]bool{"a": true, "b": true}},
 	}
 	test := func(req *v1.PlanServerMeshRequest, members int, words string) {
 		t.Helper()
 		got, notes, err := s.candidate(req)
-		if err != nil || len(got.GetMembers()) != members || len(notes) < 1 || !strings.Contains(notes[0].Message, words) {
+		if err != nil || len(got.GetMembers()) != members || len(got.GetPaths()) != 0 || !slices.ContainsFunc(notes, func(n revision.Note) bool {
+			return strings.Contains(n.Message, words)
+		}) {
 			t.Fatalf("members = %v, notes = %v: %v", got, notes, err)
 		}
 	}
-	test(&v1.PlanServerMeshRequest{}, 0, "no tested path")
+	test(&v1.PlanServerMeshRequest{}, 2, "tests the approved endpoints")
 	override := &v1.PlanServerMeshRequest{ServerId: "a", EndpointOverride: "198.51.100.1:59999"}
-	test(override, 0, "no tested path")
+	test(override, 2, "Allow private network tests to a at 198.51.100.1:59999")
 	s.reports["a"].Occupied = []string{"10.113.48.0/20"}
 	test(override, 0, "10.113.48.0/20 overlaps the mesh range 10.112.0.0/12. Choose unused mesh ranges")
 	override.ContainerPool = "10.80.0.0/12"
-	test(override, 0, "no tested path")
+	test(override, 2, "tests the approved endpoints")
 }
 
 func TestMeshLinkBindsBothSubnetsToTheirServerAndEnvironment(t *testing.T) {

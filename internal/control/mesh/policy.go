@@ -149,10 +149,13 @@ func (s snapshot) subnetWords(subnet, env string) string {
 
 func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.FleetMeshMember, paths map[pathPair]*spec.FleetMeshPath, notes []revision.Note) []revision.Note {
 	old := s.membersInFleet()
-	if slices.ContainsFunc(out.GetMembers(), func(m *spec.FleetMeshMember) bool { return old[m.GetServerId()] == nil }) {
-		notes = append(notes, revision.Note{Reason: "mesh_bridge_options", Message: fmt.Sprintf(
-			"Reserve %s for server addresses and %s for container addresses. New automatic Docker bridges on these members use gateway_mode_ipv4=nat, trusted_host_interfaces=%s, and MTU %d. Docker masquerades public egress. Dockwell permits reviewed container traffic over the mesh and preserves its source addresses",
-			out.GetOverlay(), out.GetContainerPool(), addresses.Interface, meshPathMTU(out))})
+	joining := slices.ContainsFunc(out.GetMembers(), func(m *spec.FleetMeshMember) bool { return old[m.GetServerId()] == nil })
+	if joining {
+		notes = append(notes,
+			revision.Note{Reason: "mesh_paths_on_apply", Message: "After you apply, Dockwell tests the approved endpoints and connects servers as their paths pass"},
+			revision.Note{Reason: "mesh_bridge_options", Message: fmt.Sprintf(
+				"Reserve %s for server addresses and %s for container addresses. New automatic Docker bridges on these members use gateway_mode_ipv4=nat, trusted_host_interfaces=%s, and MTU %d. Docker masquerades public egress. Dockwell permits reviewed container traffic over the mesh and preserves its source addresses",
+				out.GetOverlay(), out.GetContainerPool(), addresses.Interface, meshPathMTU(out))})
 	}
 	if meshPathMTU(out) == addresses.TailscaleMTU {
 		notes = append(notes, revision.Note{Reason: "mesh_tailnet_mtu", Names: []string{strconv.Itoa(addresses.TailscaleMTU)}, Message: fmt.Sprintf(
@@ -171,6 +174,9 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 			aID, bID := a.GetServerId(), b.GetServerId()
 			names := s.server(aID).GetName() + " and " + s.server(bID).GetName()
 			path := paths[pairOf(aID, bID)]
+			if path == nil && joining && (old[aID] == nil || old[bID] == nil) {
+				continue
+			}
 			tests := s.pairTests(aID, bID, out.GetRelayServer())
 			details := &v1.MeshPathEvidence{FirstServer: s.server(aID).GetName(), SecondServer: s.server(bID).GetName()}
 			for _, test := range tests {
@@ -198,7 +204,7 @@ func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.Fle
 				details.RelayServer = s.server(out.GetRelayServer()).GetName()
 				name += " via " + details.RelayServer
 			}
-			details.Endpoints = slices.DeleteFunc([]string{path.GetFirstEndpoint(), path.GetSecondEndpoint()}, func(ep string) bool { return ep == "" })
+			details.Endpoints = slices.DeleteFunc([]string{path.GetFirstEndpoint(), path.GetSecondEndpoint(), path.GetRelayEndpoint()}, func(ep string) bool { return ep == "" })
 			endpoints := human.List(details.Endpoints)
 			if endpoints != "" {
 				name += " (" + endpoints + ")"

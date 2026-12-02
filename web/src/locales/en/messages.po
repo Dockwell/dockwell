@@ -11658,6 +11658,9 @@ msgstr "Restores"
 msgid "Result unknown"
 msgstr "Result unknown"
 
+msgid "Review new plan"
+msgstr "Review new plan"
+
 msgid "Rolling back failed"
 msgstr "Rolling back failed"
 
@@ -11711,6 +11714,9 @@ msgstr "The passkey prompt closed, so nothing was applied and the plan is still 
 
 msgid "The plan didn't work"
 msgstr "The plan didn't work"
+
+msgid "This private network plan is out of date"
+msgstr "This private network plan is out of date"
 
 msgid "Took {took}"
 msgstr "Took {took}"
@@ -13527,6 +13533,9 @@ msgstr "Add it to what the jail never bans first, or apply this knowing it."
 
 msgid "Adds {names}."
 msgstr "Adds {names}."
+
+msgid "After you apply, Dockwell tests the approved endpoints and connects servers as their paths pass"
+msgstr "After you apply, Dockwell tests the approved endpoints and connects servers as their paths pass"
 
 msgid "Allow about {duration} for the final transfer"
 msgstr "Allow about {duration} for the final transfer"

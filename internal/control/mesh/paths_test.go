@@ -114,9 +114,35 @@ func TestPathsNeedEvidenceAndReview(t *testing.T) {
 		if row := status(); row.GetReason().GetCode() != "candidate_review" || row.GetAction().GetKind() != "review_plan" {
 			t.Fatalf("unreviewed inventory got an incorrect status: %v", row)
 		}
-		reviewCandidates(t, m)
-		if row := status(); row.GetState() != "checking_paths" {
-			t.Fatalf("unmeasured endpoints have state %q", row.GetState())
+		s, err := m.load(ctx, hub.List())
+		if err != nil {
+			t.Fatal(err)
+		}
+		by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+		setup, err := m.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
+		if err != nil || !engine.TouchesAccess(setup) {
+			t.Fatalf("initial approval did not require the mesh passkey: %v", err)
+		}
+		legacy, _, err := s.candidate(&v1.PlanServerMeshRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy.ReviewedPaths, legacy.Candidates = false, nil
+		draft, err := m.propose(ctx, s, legacy, nil, by, "Old public mesh draft")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := engine.Change(ctx, draft.Change); err != nil || !r.StaleMeshDraft {
+			t.Fatalf("old public draft wasn't marked out of date: %v", err)
+		}
+		if err := engine.Apply(ctx, draft.Change); !errors.Is(err, revision.ErrStale) {
+			t.Fatalf("pre-measurement public draft reached commit: %v", err)
+		}
+		if err := engine.Apply(ctx, setup.Change); err != nil {
+			t.Fatal(err)
+		}
+		if row := status(); row.GetState() != "checking_paths" || row.GetAddress() == "" || row.GetAction() != nil {
+			t.Fatalf("unmeasured approved membership has the wrong status: %v", row)
 		}
 		reportPathTests(t, m, reporters, func(_ string, ep *agentv1.MeshPathProbeEndpoint) string {
 			if ep.GetKind() == path.PathTailscale {
@@ -134,16 +160,15 @@ func TestPathsNeedEvidenceAndReview(t *testing.T) {
 			}
 			return path.ProbeNoAnswer
 		})
-		if row := status(); row.GetState() != "not_joined" || row.GetAction().GetKind() != "use_tailscale" ||
+		if row := status(); row.GetState() != "checking_paths" || row.GetAction() != nil ||
 			row.GetPeers()[0].GetPlannedPath() != path.PathTailscale {
 			t.Fatalf("Tailscale answer did not produce a reviewed fix: %v", row)
 		}
-		by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
 		plan, err := m.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !engine.TouchesAccess(plan) || !slices.ContainsFunc(plan.Notes, func(n revision.Note) bool {
+		if engine.TouchesAccess(plan) || !slices.ContainsFunc(plan.Notes, func(n revision.Note) bool {
 			return n.Reason == "mesh_pair_path" && strings.Contains(n.Message, "no answer") && strings.Contains(n.Message, "answered in 2.5 ms")
 		}) {
 			t.Fatalf("membership plan omitted its probe evidence or approval: %v", plan)
@@ -156,18 +181,21 @@ func TestPathsNeedEvidenceAndReview(t *testing.T) {
 			t.Fatalf("a withdrawn endpoint with a recent pass reached commit: %v", err)
 		}
 		reporters["b"](bReport)
-		plan, err = m.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := engine.Apply(ctx, plan.Change); err != nil {
+		if err := m.reconcile(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if err := m.reconcile(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if d := m.streams["a"].last; d.GetPathMtu() != path.TailscaleMTU || d.GetPeers()[0].GetEndpoint() != "100.64.0.2:51820" {
+		if d := m.streams["a"].last; d.GetGeneration() != 2 || d.GetPathMtu() != path.TailscaleMTU || len(d.GetPeers()) != 1 || d.GetPeers()[0].GetEndpoint() != "100.64.0.2:51820" {
 			t.Fatalf("the approved tailnet transport was not distributed: %v", d)
+		}
+		report := proto.CloneOf(m.reports["a"])
+		report.Running = true
+		report.Peers = []*agentv1.MeshHandshake{{ServerId: "b", LastHandshakeUnix: time.Now().Unix(), ProbePassed: true}}
+		reporters["a"](report)
+		if row := status(); row.GetState() != "running" || row.GetAction() != nil {
+			t.Fatalf("the one-review setup never reached Running: %v", row)
 		}
 		reportPathTests(t, m, reporters, passPaths)
 		plan, err = m.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
@@ -211,7 +239,7 @@ func TestPathsNeedEvidenceAndReview(t *testing.T) {
 			}
 		}
 
-		report := proto.CloneOf(m.reports["b"])
+		report = proto.CloneOf(m.reports["b"])
 		report.TailscaleAddresses = nil
 		reporters["b"](report)
 		failed := proto.CloneOf(m.reports["a"])

@@ -47,6 +47,7 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 		}
 		live := s.appliedPath(member, members[to], relay)
 		next := proposal[pairOf(id, to)]
+		automatic := live == nil && member != nil && members[to] != nil && s.config.GetReviewedPaths()
 		peer := &v1.ServerMeshPeer{ServerId: to, Name: other.GetName()}
 		if live != nil {
 			endpoint := addresses.PathEndpoint(live, to)
@@ -76,8 +77,12 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 		if next != nil && (!proto.Equal(live, next) ||
 			next.GetKind() == addresses.PathRelay && testsRelay != proposedRelay) {
 			peer.PlannedPath = next.GetKind()
-			reviewFix = true
-			tailnetFix = tailnetFix || next.GetKind() == addresses.PathTailscale
+			if automatic {
+				checking = true
+			} else {
+				reviewFix = true
+				tailnetFix = tailnetFix || next.GetKind() == addresses.PathTailscale
+			}
 			if next.GetKind() == addresses.PathRelay {
 				testsRelay = proposedRelay
 			}
@@ -108,7 +113,7 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 				}
 			case slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool { return test.GetOutcome() == addresses.ProbeNotChecked }):
 				checking = true
-			case slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool { return test.GetOutcome() == "review_required" }):
+			case !automatic && slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool { return test.GetOutcome() == "review_required" }):
 				// Endpoint candidates are displayed before the install admin approves probing them.
 			default:
 				peer.Problem, peer.Reason = meshProblem("no_path", "No tested path. Check the upstream UDP firewall or review an endpoint override")
@@ -144,9 +149,9 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 		row.State = "starting"
 	case member == nil && !reviewFix && needsReview:
 		row.Problem, row.Reason = meshProblem("candidate_review", "The advertised endpoints need review before the agents can test them")
-	case member == nil && !reviewFix && checking:
+	case !reviewFix && checking:
 		row.State = "checking_paths"
-	case member == nil && !reviewFix && waitingPeer != "":
+	case !reviewFix && waitingPeer != "":
 		row.State, row.Problem = "waiting_agent", fmt.Sprintf("Waiting for the agent on %s to report its private network paths", waitingPeer)
 		row.Reason = &v1.ServerMeshReason{Code: "waiting_peer", Server: waitingPeer}
 	case member == nil && !reviewFix:
@@ -160,6 +165,9 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 				break
 			}
 		}
+	}
+	if row.State == "checking_paths" || row.State == "no_path" && blocked.GetReason().GetCode() == "no_path" && member != nil && !reviewFix {
+		return row
 	}
 	switch {
 	case tailnetFix:

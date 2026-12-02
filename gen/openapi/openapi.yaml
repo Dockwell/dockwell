@@ -16528,6 +16528,9 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/DeployStatus'
                     description: Latest delivery status of reporting this CI deploy back to its Git host.
+                staleMeshDraft:
+                    type: boolean
+                    description: A pre-measurement membership draft needs a new private network review.
                 confirmation:
                     allOf:
                         - $ref: '#/components/schemas/ChangeConfirmation'

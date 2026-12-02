@@ -4,6 +4,7 @@ package mesh
 
 import (
 	"bytes"
+	"cmp"
 	"net/netip"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -48,6 +49,23 @@ func transitPeer(member *spec.FleetMeshMember, pool netip.Prefix) *agentv1.MeshP
 	}
 }
 
+func legacyRelayEndpoint(relay *spec.FleetMeshMember) string {
+	ip, err := netip.ParseAddr(relay.GetOuterAddress())
+	if err != nil {
+		return ""
+	}
+	return netip.AddrPortFrom(ip, addresses.TransitPort).String()
+}
+
+func relayEndpoint(config *spec.FleetMesh, relay *spec.FleetMeshMember) string {
+	for _, path := range config.GetPaths() {
+		if path.GetKind() == addresses.PathRelay {
+			return cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+		}
+	}
+	return legacyRelayEndpoint(relay)
+}
+
 func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember, pool netip.Prefix) *agentv1.MeshTransit {
 	if relay.GetEndpoint() == "" || !s.transitSupported(member.GetServerId()) || !s.transitSupported(relay.GetServerId()) {
 		return nil
@@ -74,13 +92,18 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 	out := &agentv1.MeshTransit{Address: addresses.TransitAddress(pool, member.GetSlot()).String()}
 	switch {
 	case member.GetServerId() == relay.GetServerId():
+		restricted := restrictedRelay(s.config, members)
 		for _, client := range clients {
 			peer := transitPeer(client, pool)
-			out.Forward = append(out.Forward, peer.GetAddress())
 			peer.Roaming = true
-			out.Peers = append(out.Peers, peer)
+			if restricted {
+				out.RestrictedPeers = append(out.RestrictedPeers, peer)
+			} else {
+				out.Peers = append(out.Peers, peer)
+				out.Forward = append(out.Forward, peer.GetAddress())
+			}
 		}
-		if !s.transitPairsSupported(relay.GetServerId()) {
+		if !restricted {
 			return out // the reviewed topology permits every legacy combination
 		}
 		for _, p := range s.config.GetPaths() {
@@ -93,12 +116,12 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 		}
 	case clientsByID[member.GetServerId()] || !s.config.GetReviewedPaths() && member.GetEndpoint() == "":
 		peer := transitPeer(relay, pool)
-		outer, err := netip.ParseAddr(relay.GetOuterAddress())
+		outer, err := netip.ParseAddrPort(relayEndpoint(s.config, relay))
 		if err != nil {
 			return nil
 		}
-		peer.Endpoint = netip.AddrPortFrom(outer, addresses.TransitPort).String()
-		peer.OuterAddress, peer.KeepAlive = outer.String(), true
+		peer.Endpoint = outer.String()
+		peer.OuterAddress, peer.KeepAlive = outer.Addr().String(), true
 		out.Peers = append(out.Peers, peer)
 		// Send all other transport addresses to the relay; it can forward
 		// encrypted datagrams only among the approved outbound-only peers.
@@ -115,15 +138,13 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 	return out
 }
 
-func (s snapshot) transitPairsSupported(id string) bool {
-	if r := s.reports[id]; r != nil {
-		return r.GetSupportsMeshTransitPairs()
-	}
-	return s.transitPairsCapable[id]
+func (s snapshot) relayNeedsUpdate(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember) bool {
+	id := config.GetRelayServer()
+	return restrictedRelay(config, members) && (!s.paths.connected[id] || !s.reports[id].GetSupportsMeshRestrictedPeers())
 }
 
-func (s snapshot) relayNeedsUpdate(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember) bool {
-	if !config.GetReviewedPaths() || s.transitPairsSupported(config.GetRelayServer()) {
+func restrictedRelay(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember) bool {
+	if !config.GetReviewedPaths() {
 		return false
 	}
 	clients := map[string]bool{}

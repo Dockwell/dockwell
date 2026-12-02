@@ -626,6 +626,8 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		}
 	}
 	switch {
+	case r.StaleMeshDraft:
+		return nil, h.rpcError(ctx, revision.StaleMeshDraft())
 	case approve.Protected && approve.Theirs && p.Token != nil:
 		return nil, authapi.ReasonError(connect.CodePermissionDenied,
 			fmt.Errorf("%s is someone else's change in a protected environment, which an admin or the owner approves with a passkey, so no API token may apply it. %s", r.ID, signIn),
@@ -1846,6 +1848,7 @@ func Proto(r *revision.Record, actor func(string) *dockwellv1.Actor) *dockwellv1
 	}
 	c.DeployOrigin = CIDeployOriginProto(r.CIOrigin)
 	c.DeployStatus = CIDeployStatusProto(r.CIStatus)
+	c.StaleMeshDraft = r.StaleMeshDraft
 	if !r.AppliedAt.IsZero() {
 		c.ApplyTime = timestamppb.New(r.AppliedAt)
 	}

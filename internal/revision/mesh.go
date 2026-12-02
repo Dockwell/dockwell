@@ -194,12 +194,57 @@ func (e *Engine) checkMeshPaths(items []item) error {
 		it := &items[i]
 		if next, ok := it.spec.(*spec.FleetMesh); ok {
 			before, _ := it.current.(*spec.FleetMesh)
+			if legacyMeshDraft(before, next) {
+				return StaleMeshDraft()
+			}
 			if err := e.meshPathCheck(before, next); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// StaleMeshDraft is the refusal shared by the public apply gate and the revision boundary.
+func StaleMeshDraft() error {
+	return fault.New(ErrStale, "this private network draft is out of date and cannot be applied. Review a new private network plan")
+}
+
+func legacyMeshDraft(before, after *spec.FleetMesh) bool {
+	return !after.GetReviewedPaths() && len(after.GetMembers()) > 0 &&
+		(before.GetReviewedPaths() || !slices.EqualFunc(before.GetMembers(), after.GetMembers(), func(a, b *spec.FleetMeshMember) bool {
+			return proto.Equal(a, b)
+		}))
+}
+
+func (e *Engine) staleMeshDraft(ctx context.Context, tx *store.Tx, c store.Change) (bool, error) {
+	if e.meshPathCheck == nil || c.State != store.ChangePlanned {
+		return false, nil
+	}
+	for i := range c.Items {
+		ci := &c.Items[i]
+		if ci.Kind != string(fleetmesh.Kind) || len(ci.Spec) == 0 {
+			continue
+		}
+		raw, err := e.open(ctx, tx, store.InChange(ci.ResourceID, ci.Kind, c.ID, i), ci.Spec)
+		if err != nil {
+			return false, err
+		}
+		var draft spec.FleetMesh
+		if err := proto.Unmarshal(raw, &draft); err != nil {
+			return false, err
+		}
+		if draft.GetReviewedPaths() || len(draft.GetMembers()) == 0 {
+			continue
+		}
+		it, err := e.load(ctx, tx, resource.Ref{Kind: fleetmesh.Kind, Scope: ci.Scope, Name: ci.Name})
+		if err != nil {
+			return false, err
+		}
+		current, _ := it.current.(*spec.FleetMesh)
+		return it.base != ci.BaseRevision || legacyMeshDraft(current, &draft), nil
+	}
+	return false, nil
 }
 
 func meshPathsOnly(before, after proto.Message) bool {

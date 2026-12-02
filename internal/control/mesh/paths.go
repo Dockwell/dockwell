@@ -55,6 +55,9 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 		allowed[pathProbeKey{to: c.GetServerId(), kind: c.GetKind(), endpoint: c.GetEndpoint()}] = true
 	}
 	for _, p := range s.config.GetPaths() {
+		if p.GetKind() == addresses.PathRelay && p.GetRelayEndpoint() != "" {
+			allowed[pathProbeKey{to: s.config.GetRelayServer(), kind: addresses.PathRelay, endpoint: p.GetRelayEndpoint()}] = true
+		}
 		for _, id := range []string{p.GetFirstServer(), p.GetSecondServer()} {
 			ep := addresses.PathEndpoint(p, id)
 			kind := p.GetKind()
@@ -70,9 +73,7 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 			allowed[pathProbeKey{to: id, kind: endpointFamily(ep), endpoint: ep}] = true
 		}
 		if id == s.config.GetRelayServer() {
-			if ip, err := netip.ParseAddr(member.GetOuterAddress()); err == nil {
-				allowed[pathProbeKey{to: id, kind: addresses.PathRelay, endpoint: netip.AddrPortFrom(ip, addresses.TransitPort).String()}] = true
-			}
+			allowed[pathProbeKey{to: id, kind: addresses.PathRelay, endpoint: legacyRelayEndpoint(member)}] = true
 		}
 	}
 	for _, server := range s.servers {
@@ -148,7 +149,7 @@ func (s snapshot) pathEndpoints(server *v1.Server, override string) []*agentv1.M
 			}
 		}
 	}
-	if s.reports[id].GetSupportsMeshTransit() {
+	if s.reports[id].GetSupportsMeshTransit() || id == s.config.GetRelayServer() {
 		// The existing relay policy uses the first way in and its fixed port.
 		outer, _ := networkAddress(server.GetNetwork(), override)
 		if ip, err := netip.ParseAddr(outer); err == nil && resource.IsPublicAddress(ip) {
@@ -362,6 +363,10 @@ func (s snapshot) appliedPath(a, b, relay *spec.FleetMeshMember) *spec.FleetMesh
 func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.FleetMeshMember) map[pathPair]*spec.FleetMeshPath {
 	previous := s.effectiveMembers()
 	previousRelay := previous[s.config.GetRelayServer()]
+	endpoint := legacyRelayEndpoint(relay)
+	if relay.GetServerId() == s.config.GetRelayServer() {
+		endpoint = relayEndpoint(s.config, relay)
+	}
 	selected := make(map[pathPair]*spec.FleetMeshPath)
 	for i, a := range pending {
 		for _, b := range pending[i+1:] {
@@ -379,8 +384,8 @@ func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.Fleet
 				next = old
 			}
 			if next == nil && !s.changesOverride(a, b) && relay != nil && relay != a && relay != b &&
-				(old == nil || s.pathFailed(old, previousRelay)) && s.relayTested(a, b, relay) {
-				next = &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay}
+				(old == nil || s.pathFailed(old, previousRelay)) && s.relayTested(a, b, relay, endpoint) {
+				next = &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay, RelayEndpoint: endpoint}
 			}
 			if next == nil {
 				next = old // loss of evidence never takes an applied path away
@@ -402,16 +407,14 @@ func keepPath(old, next *spec.FleetMeshPath) bool {
 		(old.GetSecondEndpoint() == "" || old.GetSecondEndpoint() == next.GetSecondEndpoint())
 }
 
-func (s snapshot) relayTested(a, b, relay *spec.FleetMeshMember) bool {
+func (s snapshot) relayTested(a, b, relay *spec.FleetMeshMember, endpoint string) bool {
+	return a.GetOverride() == "" && b.GetOverride() == "" && s.relayLegsTested(a, b, relay, endpoint)
+}
+
+func (s snapshot) relayLegsTested(a, b, relay *spec.FleetMeshMember, endpoint string) bool {
 	id := relay.GetServerId()
-	ip, err := netip.ParseAddr(relay.GetOuterAddress())
-	if err != nil {
-		return false
-	}
-	endpoint := netip.AddrPortFrom(ip, addresses.TransitPort).String()
-	return len(a.GetTransitPublicKey()) == 32 && len(b.GetTransitPublicKey()) == 32 &&
+	return id != "" && endpoint != "" && s.transitSupported(id) && len(a.GetTransitPublicKey()) == 32 && len(b.GetTransitPublicKey()) == 32 &&
 		!bytes.Equal(a.GetPublicKey(), b.GetPublicKey()) &&
-		a.GetOverride() == "" && b.GetOverride() == "" &&
 		s.transitSupported(a.GetServerId()) && s.transitSupported(b.GetServerId()) &&
 		s.paths.results[pathProbeKey{a.GetServerId(), id, addresses.PathRelay, endpoint}].GetOutcome() == addresses.ProbePassed &&
 		s.paths.results[pathProbeKey{b.GetServerId(), id, addresses.PathRelay, endpoint}].GetOutcome() == addresses.ProbePassed
@@ -436,7 +439,7 @@ func (s snapshot) testedRelay(members []*spec.FleetMeshMember, direct map[pathPa
 		for i, a := range eligible {
 			for _, b := range eligible[i+1:] {
 				current := direct[pairOf(a.GetServerId(), b.GetServerId())]
-				if (current == nil || s.pathFailed(current, previousRelay)) && s.relayTested(a, b, relay) {
+				if (current == nil || s.pathFailed(current, previousRelay)) && s.relayTested(a, b, relay, legacyRelayEndpoint(relay)) {
 					return relay
 				}
 			}
@@ -463,11 +466,10 @@ func (s snapshot) pathFailed(path *spec.FleetMeshPath, relay *spec.FleetMeshMemb
 	a, b := path.GetFirstServer(), path.GetSecondServer()
 	if path.GetKind() == addresses.PathRelay {
 		id := relay.GetServerId()
-		ip, err := netip.ParseAddr(relay.GetOuterAddress())
-		if err != nil {
+		endpoint := cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+		if endpoint == "" {
 			return true
 		}
-		endpoint := netip.AddrPortFrom(ip, addresses.TransitPort).String()
 		return !s.pathDiscovered(id, addresses.PathRelay, endpoint) ||
 			failed(s.paths.results[pathProbeKey{a, id, addresses.PathRelay, endpoint}].GetOutcome()) ||
 			failed(s.paths.results[pathProbeKey{b, id, addresses.PathRelay, endpoint}].GetOutcome())
@@ -594,12 +596,20 @@ func (s snapshot) candidateReview(overrides map[string]string) []*spec.FleetMesh
 	}
 	for _, server := range s.servers {
 		id := server.GetId()
-		if !s.canProbe(id) {
+		if !s.canProbe(id) && (id != s.config.GetRelayServer() || overrides[id] == s.config.GetEndpointOverrides()[id]) {
 			continue
 		}
 		found := map[target][]*spec.FleetMeshCandidate{}
 		approvedOverride, _ := addresses.Endpoint(overrides[id])
-		for _, ep := range s.pathEndpoints(server, overrides[id]) {
+		endpoints := s.pathEndpoints(server, overrides[id])
+		if overrides[id] != "" {
+			for _, ep := range s.pathEndpoints(server, "") {
+				if ep.GetKind() != addresses.PathRelay && !slices.ContainsFunc(endpoints, func(e *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(e, ep) }) {
+					endpoints = append(endpoints, ep)
+				}
+			}
+		}
+		for _, ep := range endpoints {
 			if ep.GetAddress() == approvedOverride.String() {
 				continue // the reviewed override already authorizes this port
 			}
@@ -635,17 +645,25 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh) error {
 	for _, p := range after.GetMembers() {
 		next[p.GetServerId()] = p
 	}
+	selectedRelay := next[after.GetRelayServer()]
+	previousRelayEndpoint, selectedRelayEndpoint := relayEndpoint(before, relay), relayEndpoint(after, selectedRelay)
 	for _, p := range after.GetPaths() {
 		a, b := p.GetFirstServer(), p.GetSecondServer()
 		previous := s.appliedPath(old[a], old[b], relay)
 		if proto.Equal(previous, p) && (p.GetKind() != addresses.PathRelay || before.GetRelayServer() == after.GetRelayServer() &&
-			relay.GetOuterAddress() == next[after.GetRelayServer()].GetOuterAddress()) {
+			previousRelayEndpoint == selectedRelayEndpoint) {
 			continue
 		}
 		ok := false
 		switch p.GetKind() {
 		case addresses.PathRelay:
-			ok = !s.relayNeedsUpdate(after, next) && s.relayTested(next[a], next[b], next[after.GetRelayServer()])
+			if !s.relayNeedsUpdate(after, next) {
+				if previous.GetKind() == addresses.PathRelay && before.GetRelayServer() == after.GetRelayServer() {
+					ok = s.relayLegsTested(next[a], next[b], selectedRelay, selectedRelayEndpoint)
+				} else {
+					ok = s.relayTested(next[a], next[b], selectedRelay, selectedRelayEndpoint)
+				}
+			}
 		case addresses.PathIPv4, addresses.PathIPv6, addresses.PathTailscale:
 			first, second := p.GetFirstEndpoint(), p.GetSecondEndpoint()
 			// inventoryPaths admits only results still matching the current candidate.

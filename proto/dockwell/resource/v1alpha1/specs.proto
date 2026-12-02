@@ -3170,6 +3170,8 @@ message FleetMeshPath {
   string first_endpoint = 3;
   string second_endpoint = 4;
   string kind = 5;
+  // Selected UDP endpoint of the fleet's relay. Older relay paths use the member endpoint.
+  string relay_endpoint = 6;
 }
 
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.

@@ -6850,6 +6850,8 @@ type Change struct {
 	DeployOrigin *DeployOrigin `protobuf:"bytes,25,opt,name=deploy_origin,json=deployOrigin,proto3" json:"deploy_origin,omitempty"`
 	// Latest delivery status of reporting this CI deploy back to its Git host.
 	DeployStatus *DeployStatus `protobuf:"bytes,26,opt,name=deploy_status,json=deployStatus,proto3" json:"deploy_status,omitempty"`
+	// A pre-measurement membership draft needs a new private network review.
+	StaleMeshDraft bool `protobuf:"varint,27,opt,name=stale_mesh_draft,json=staleMeshDraft,proto3" json:"stale_mesh_draft,omitempty"`
 	// What the change waits for, while a change to a server's firewall waits
 	// for its confirmation (ConfirmChange). Unset otherwise. Numbered apart, as
 	// open work adds to this message.
@@ -7078,6 +7080,13 @@ func (x *Change) GetDeployStatus() *DeployStatus {
 		return x.DeployStatus
 	}
 	return nil
+}
+
+func (x *Change) GetStaleMeshDraft() bool {
+	if x != nil {
+		return x.StaleMeshDraft
+	}
+	return false
 }
 
 func (x *Change) GetConfirmation() *ChangeConfirmation {
@@ -16962,7 +16971,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\vresource_id\x18\x02 \x01(\tR\n" +
 	"resourceId\"A\n" +
 	"\x12AdoptDriftResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xf6\t\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xa0\n" +
+	"\n" +
 	"\x06Change\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\asummary\x18\x02 \x01(\tR\asummary\x12.\n" +
@@ -16995,7 +17005,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x05waits\x18\x17 \x01(\tR\x05waits\x12\x1a\n" +
 	"\bdiscards\x18\x18 \x01(\bR\bdiscards\x12>\n" +
 	"\rdeploy_origin\x18\x19 \x01(\v2\x19.dockwell.v1.DeployOriginR\fdeployOrigin\x12>\n" +
-	"\rdeploy_status\x18\x1a \x01(\v2\x19.dockwell.v1.DeployStatusR\fdeployStatus\x12C\n" +
+	"\rdeploy_status\x18\x1a \x01(\v2\x19.dockwell.v1.DeployStatusR\fdeployStatus\x12(\n" +
+	"\x10stale_mesh_draft\x18\x1b \x01(\bR\x0estaleMeshDraft\x12C\n" +
 	"\fconfirmation\x18( \x01(\v2\x1f.dockwell.v1.ChangeConfirmationR\fconfirmation\x12:\n" +
 	"\telsewhere\x18P \x01(\v2\x1c.dockwell.v1.ChangeElsewhereR\telsewhere\x123\n" +
 	"\atouches\x18\xa2\x02 \x03(\v2\x18.dockwell.v1.ResourceRefR\atouches\"\xf7\x01\n" +

@@ -11658,6 +11658,9 @@ msgstr "恢复"
 msgid "Result unknown"
 msgstr "结果未知"
 
+msgid "Review new plan"
+msgstr "查看新计划"
+
 msgid "Rolling back failed"
 msgstr "回滚失败"
 
@@ -11711,6 +11714,9 @@ msgstr "通行密钥提示已关闭，所以没有应用任何内容，计划仍
 
 msgid "The plan didn't work"
 msgstr "计划没有成功"
+
+msgid "This private network plan is out of date"
+msgstr "此私有网络计划已过期"
 
 msgid "Took {took}"
 msgstr "用时 {took}"
@@ -13527,6 +13533,9 @@ msgstr "请先把它加入这个 jail 永不封禁的地址，或在知情的情
 
 msgid "Adds {names}."
 msgstr "添加 {names}。"
+
+msgid "After you apply, Dockwell tests the approved endpoints and connects servers as their paths pass"
+msgstr "应用后，Dockwell 会测试已批准的端点，并通过测试成功的路径连接服务器"
 
 msgid "Allow about {duration} for the final transfer"
 msgstr "最终传输预计需要约 {duration}"

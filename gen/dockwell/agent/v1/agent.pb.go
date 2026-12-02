@@ -24582,9 +24582,11 @@ type MeshTransit struct {
 	// Addresses of the outbound-only peers whose encrypted traffic may traverse this node.
 	Forward []string `protobuf:"bytes,3,rep,name=forward,proto3" json:"forward,omitempty"`
 	// Exact permitted client pairs on a relay with reviewed paths.
-	Pairs         []*MeshTransitPair `protobuf:"bytes,560,rep,name=pairs,proto3" json:"pairs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Pairs []*MeshTransitPair `protobuf:"bytes,560,rep,name=pairs,proto3" json:"pairs,omitempty"`
+	// Restricted relay peers. Legacy peers and forward are empty for this policy.
+	RestrictedPeers []*MeshPeer `protobuf:"bytes,561,rep,name=restricted_peers,json=restrictedPeers,proto3" json:"restricted_peers,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *MeshTransit) Reset() {
@@ -24641,6 +24643,13 @@ func (x *MeshTransit) GetForward() []string {
 func (x *MeshTransit) GetPairs() []*MeshTransitPair {
 	if x != nil {
 		return x.Pairs
+	}
+	return nil
+}
+
+func (x *MeshTransit) GetRestrictedPeers() []*MeshPeer {
+	if x != nil {
+		return x.RestrictedPeers
 	}
 	return nil
 }
@@ -24950,7 +24959,8 @@ type MeshReport struct {
 	PathResults              []*MeshPathProbeResult `protobuf:"bytes,562,rep,name=path_results,json=pathResults,proto3" json:"path_results,omitempty"`
 	SupportsMeshTransitPairs bool                   `protobuf:"varint,563,opt,name=supports_mesh_transit_pairs,json=supportsMeshTransitPairs,proto3" json:"supports_mesh_transit_pairs,omitempty"`
 	// Path results are a bounded update to this stream’s observations.
-	PathResultsDelta bool `protobuf:"varint,564,opt,name=path_results_delta,json=pathResultsDelta,proto3" json:"path_results_delta,omitempty"`
+	PathResultsDelta            bool `protobuf:"varint,564,opt,name=path_results_delta,json=pathResultsDelta,proto3" json:"path_results_delta,omitempty"`
+	SupportsMeshRestrictedPeers bool `protobuf:"varint,565,opt,name=supports_mesh_restricted_peers,json=supportsMeshRestrictedPeers,proto3" json:"supports_mesh_restricted_peers,omitempty"`
 	// A second public key ready for a reviewed rotation. The private key stays local.
 	NextPublicKey        []byte `protobuf:"bytes,570,opt,name=next_public_key,json=nextPublicKey,proto3" json:"next_public_key,omitempty"`
 	SupportsMeshTransit  bool   `protobuf:"varint,571,opt,name=supports_mesh_transit,json=supportsMeshTransit,proto3" json:"supports_mesh_transit,omitempty"`
@@ -25088,6 +25098,13 @@ func (x *MeshReport) GetSupportsMeshTransitPairs() bool {
 func (x *MeshReport) GetPathResultsDelta() bool {
 	if x != nil {
 		return x.PathResultsDelta
+	}
+	return false
+}
+
+func (x *MeshReport) GetSupportsMeshRestrictedPeers() bool {
+	if x != nil {
+		return x.SupportsMeshRestrictedPeers
 	}
 	return false
 }
@@ -28325,12 +28342,13 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x18\n" +
 	"\asources\x18\x03 \x03(\tR\asources\x12\x1b\n" +
-	"\tserver_id\x18\x04 \x01(\tR\bserverId\"\xaf\x01\n" +
+	"\tserver_id\x18\x04 \x01(\tR\bserverId\"\xf8\x01\n" +
 	"\vMeshTransit\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x121\n" +
 	"\x05peers\x18\x02 \x03(\v2\x1b.dockwell.agent.v1.MeshPeerR\x05peers\x12\x18\n" +
 	"\aforward\x18\x03 \x03(\tR\aforward\x129\n" +
-	"\x05pairs\x18\xb0\x04 \x03(\v2\".dockwell.agent.v1.MeshTransitPairR\x05pairs\"?\n" +
+	"\x05pairs\x18\xb0\x04 \x03(\v2\".dockwell.agent.v1.MeshTransitPairR\x05pairs\x12G\n" +
+	"\x10restricted_peers\x18\xb1\x04 \x03(\v2\x1b.dockwell.agent.v1.MeshPeerR\x0frestrictedPeers\"?\n" +
 	"\x0fMeshTransitPair\x12\x14\n" +
 	"\x05first\x18\x01 \x01(\tR\x05first\x12\x16\n" +
 	"\x06second\x18\x02 \x01(\tR\x06second\"E\n" +
@@ -28354,7 +28372,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	" \x01(\bR\aroaming\";\n" +
 	"\vMeshNetwork\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
-	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xcd\a\n" +
+	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\x93\b\n" +
 	"\n" +
 	"MeshReport\x12\x1d\n" +
 	"\n" +
@@ -28373,7 +28391,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x13tailscale_addresses\x18\xb1\x04 \x03(\tR\x12tailscaleAddresses\x12J\n" +
 	"\fpath_results\x18\xb2\x04 \x03(\v2&.dockwell.agent.v1.MeshPathProbeResultR\vpathResults\x12>\n" +
 	"\x1bsupports_mesh_transit_pairs\x18\xb3\x04 \x01(\bR\x18supportsMeshTransitPairs\x12-\n" +
-	"\x12path_results_delta\x18\xb4\x04 \x01(\bR\x10pathResultsDelta\x12'\n" +
+	"\x12path_results_delta\x18\xb4\x04 \x01(\bR\x10pathResultsDelta\x12D\n" +
+	"\x1esupports_mesh_restricted_peers\x18\xb5\x04 \x01(\bR\x1bsupportsMeshRestrictedPeers\x12'\n" +
 	"\x0fnext_public_key\x18\xba\x04 \x01(\fR\rnextPublicKey\x123\n" +
 	"\x15supports_mesh_transit\x18\xbb\x04 \x01(\bR\x13supportsMeshTransit\x12-\n" +
 	"\x12transit_public_key\x18\xbc\x04 \x01(\fR\x10transitPublicKey\x126\n" +
@@ -29566,50 +29585,51 @@ var file_dockwell_agent_v1_agent_proto_depIdxs = []int32{
 	286, // 519: dockwell.agent.v1.MeshDesired.transit:type_name -> dockwell.agent.v1.MeshTransit
 	289, // 520: dockwell.agent.v1.MeshTransit.peers:type_name -> dockwell.agent.v1.MeshPeer
 	287, // 521: dockwell.agent.v1.MeshTransit.pairs:type_name -> dockwell.agent.v1.MeshTransitPair
-	290, // 522: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	298, // 523: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
-	297, // 524: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
-	290, // 525: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	290, // 526: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
-	295, // 527: dockwell.agent.v1.MeshReport.path_results:type_name -> dockwell.agent.v1.MeshPathProbeResult
-	296, // 528: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
-	293, // 529: dockwell.agent.v1.MeshPathProbeConfig.peers:type_name -> dockwell.agent.v1.MeshPathProbePeer
-	294, // 530: dockwell.agent.v1.MeshPathProbePeer.endpoints:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
-	294, // 531: dockwell.agent.v1.MeshPathProbeResult.endpoint:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
-	4,   // 532: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
-	435, // 533: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
-	310, // 534: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
-	313, // 535: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
-	5,   // 536: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
-	45,  // 537: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
-	47,  // 538: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
-	6,   // 539: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
-	186, // 540: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
-	108, // 541: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
-	171, // 542: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
-	173, // 543: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
-	106, // 544: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
-	245, // 545: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
-	37,  // 546: dockwell.agent.v1.AgentService.ReceiveControl:input_type -> dockwell.agent.v1.ReceiveControlRequest
-	40,  // 547: dockwell.agent.v1.AgentService.FinishControlMove:input_type -> dockwell.agent.v1.FinishControlMoveRequest
-	42,  // 548: dockwell.agent.v1.AgentService.UndoControlMove:input_type -> dockwell.agent.v1.UndoControlMoveRequest
-	46,  // 549: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
-	48,  // 550: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
-	28,  // 551: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
-	187, // 552: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
-	109, // 553: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
-	172, // 554: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
-	174, // 555: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
-	107, // 556: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
-	246, // 557: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
-	38,  // 558: dockwell.agent.v1.AgentService.ReceiveControl:output_type -> dockwell.agent.v1.ReceiveControlResponse
-	41,  // 559: dockwell.agent.v1.AgentService.FinishControlMove:output_type -> dockwell.agent.v1.FinishControlMoveResponse
-	43,  // 560: dockwell.agent.v1.AgentService.UndoControlMove:output_type -> dockwell.agent.v1.UndoControlMoveResponse
-	549, // [549:561] is the sub-list for method output_type
-	537, // [537:549] is the sub-list for method input_type
-	537, // [537:537] is the sub-list for extension type_name
-	537, // [537:537] is the sub-list for extension extendee
-	0,   // [0:537] is the sub-list for field type_name
+	289, // 522: dockwell.agent.v1.MeshTransit.restricted_peers:type_name -> dockwell.agent.v1.MeshPeer
+	290, // 523: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	298, // 524: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
+	297, // 525: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
+	290, // 526: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	290, // 527: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
+	295, // 528: dockwell.agent.v1.MeshReport.path_results:type_name -> dockwell.agent.v1.MeshPathProbeResult
+	296, // 529: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
+	293, // 530: dockwell.agent.v1.MeshPathProbeConfig.peers:type_name -> dockwell.agent.v1.MeshPathProbePeer
+	294, // 531: dockwell.agent.v1.MeshPathProbePeer.endpoints:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
+	294, // 532: dockwell.agent.v1.MeshPathProbeResult.endpoint:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
+	4,   // 533: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
+	435, // 534: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
+	310, // 535: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
+	313, // 536: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
+	5,   // 537: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
+	45,  // 538: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
+	47,  // 539: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
+	6,   // 540: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
+	186, // 541: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
+	108, // 542: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
+	171, // 543: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
+	173, // 544: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
+	106, // 545: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
+	245, // 546: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
+	37,  // 547: dockwell.agent.v1.AgentService.ReceiveControl:input_type -> dockwell.agent.v1.ReceiveControlRequest
+	40,  // 548: dockwell.agent.v1.AgentService.FinishControlMove:input_type -> dockwell.agent.v1.FinishControlMoveRequest
+	42,  // 549: dockwell.agent.v1.AgentService.UndoControlMove:input_type -> dockwell.agent.v1.UndoControlMoveRequest
+	46,  // 550: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
+	48,  // 551: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
+	28,  // 552: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
+	187, // 553: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
+	109, // 554: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
+	172, // 555: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
+	174, // 556: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
+	107, // 557: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
+	246, // 558: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
+	38,  // 559: dockwell.agent.v1.AgentService.ReceiveControl:output_type -> dockwell.agent.v1.ReceiveControlResponse
+	41,  // 560: dockwell.agent.v1.AgentService.FinishControlMove:output_type -> dockwell.agent.v1.FinishControlMoveResponse
+	43,  // 561: dockwell.agent.v1.AgentService.UndoControlMove:output_type -> dockwell.agent.v1.UndoControlMoveResponse
+	550, // [550:562] is the sub-list for method output_type
+	538, // [538:550] is the sub-list for method input_type
+	538, // [538:538] is the sub-list for extension type_name
+	538, // [538:538] is the sub-list for extension extendee
+	0,   // [0:538] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_agent_v1_agent_proto_init() }

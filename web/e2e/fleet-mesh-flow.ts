@@ -31,6 +31,32 @@ export const flow: Flow = {
     }
     step("fleet mesh: Servers explains failed public tests and opens the Tailscale fix for review");
     const path = /\/dockwell\.v1\.ServerService\/GetServerMesh(\?|$)/;
+    const planPath = /\/dockwell\.v1\.ChangeService\/PlanServerMesh(\?|$)/;
+    await page.route(planPath, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/proto",
+        body: bytes(
+          1,
+          Buffer.concat([
+            bytes(1, "chg_stand_mesh"),
+            bytes(2, "Configure the fleet private network"),
+            number(3, 1),
+            bytes(
+              7,
+              Buffer.concat([
+                bytes(2, number(1, 1)),
+                bytes(
+                  3,
+                  Buffer.concat([bytes(2, Buffer.concat([bytes(1, "fleet.mesh"), bytes(3, "mesh")])), number(3, 2)]),
+                ),
+                number(11, 1),
+              ]),
+            ),
+          ]),
+        ),
+      }),
+    );
     const peer = Buffer.concat([
       bytes(1, "srv_stand_secondary"),
       bytes(2, "stand-by"),
@@ -108,6 +134,7 @@ export const flow: Flow = {
       await plan.getByRole("button", { name: "Cancel", exact: true }).click();
     } finally {
       await page.unroute(path);
+      await page.unroute(planPath);
     }
   },
 };

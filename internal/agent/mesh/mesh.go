@@ -628,6 +628,7 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		out.TailscaleAddresses = tailscaleAddresses()
 	}
 	out.SupportsMeshTransitPairs = true
+	out.SupportsMeshRestrictedPeers = true
 	out.PathResultsDelta = true
 	if n := min(len(m.pathResults), fleet.ProbeBatchSize); n > 0 {
 		out.PathResults = slices.Clone(m.pathResults[:n])

@@ -4,6 +4,7 @@ package control
 
 import (
 	"bytes"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -43,9 +44,9 @@ func TestMeshPasskeyAtPublicApply(t *testing.T) {
 			{ServerId: a, Slot: 1, PublicKey: bytes.Repeat([]byte{1}, 32), TransitPublicKey: bytes.Repeat([]byte{3}, 32), Endpoint: "198.51.100.1:51820", OuterAddress: "198.51.100.1"},
 			{ServerId: b, Slot: 2, PublicKey: bytes.Repeat([]byte{2}, 32), TransitPublicKey: bytes.Repeat([]byte{4}, 32)},
 		}, Candidates: []*spec.FleetMeshCandidate{{ServerId: a, Kind: mesh.PathTailscale, Endpoint: "100.64.0.1:51820"}}}
-		propose := func(t *testing.T, cfg *spec.FleetMesh, base int) *revision.Plan {
+		propose := func(t *testing.T, engine *revision.Engine, cfg *spec.FleetMesh, base int) *revision.Plan {
 			t.Helper()
-			p, err := f.engine.Propose(ctx, revision.Proposal{
+			p, err := engine.Propose(ctx, revision.Proposal{
 				Summary: "Review mesh paths", Actor: revision.SystemActor,
 				Edits: []revision.Edit{{Ref: ref, Base: base, Spec: cfg}},
 			})
@@ -54,7 +55,17 @@ func TestMeshPasskeyAtPublicApply(t *testing.T) {
 			}
 			return p
 		}
-		if err := f.engine.Apply(ctx, propose(t, start, 0).Change); err != nil {
+		legacy := revision.New(f.store, f.kinds, nil, f.keeper, slog.New(slog.DiscardHandler))
+		draft := propose(t, legacy, start, 0)
+		shown, err := client.GetChange(ctx, connect.NewRequest(&v1.GetChangeRequest{Id: draft.Change}))
+		if err != nil || !shown.Msg.GetChange().GetStaleMeshDraft() {
+			t.Fatalf("old public draft was not marked stale: %v", err)
+		}
+		if _, err := client.ApplyChange(ctx, connect.NewRequest(&v1.ApplyChangeRequest{Id: draft.Change})); reasonOf(err) != "plan_stale" {
+			t.Fatalf("old public draft was not refused before step-up: %v", err)
+		}
+		// Seed the equivalent already-applied policy through the pre-upgrade engine.
+		if err := legacy.Apply(ctx, draft.Change); err != nil {
 			t.Fatal(err)
 		}
 		reportA := f.server.mesh.Connect(ctx, a, func(*agentv1.MeshDesired) error { return nil })
@@ -102,7 +113,7 @@ func TestMeshPasskeyAtPublicApply(t *testing.T) {
 				case "transit":
 					cfg.Members[1].TransitPublicKey = bytes.Repeat([]byte{6}, 32)
 				}
-				plan := propose(t, cfg, 1)
+				plan := propose(t, f.engine, cfg, 1)
 				display, err := client.GetChange(ctx, connect.NewRequest(&v1.GetChangeRequest{Id: plan.Change}))
 				if err != nil {
 					t.Fatal(err)
