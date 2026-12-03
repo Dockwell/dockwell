@@ -364,7 +364,7 @@ type pathStreamEvidence struct {
 	ids        []string
 	rows       [2][]pathStreamRow
 	receipts   [2]map[string]*agentv1.MeshPathReceipt
-	grants     [2]string
+	probes     [2]*agentv1.MeshPathProbePeer
 	echoMisses [2]int
 }
 
@@ -385,7 +385,7 @@ func (e *pathStreamEvidence) observe(event pathStreamEvent) {
 	i := event.Peer
 	for _, peer := range event.Arrived.GetPathProbes().GetPeers() {
 		if peer.GetServerId() == e.ids[1-i] {
-			e.grants[i] = peer.GetGrantId()
+			e.probes[i] = peer
 		}
 	}
 	report := event.Report
@@ -422,8 +422,9 @@ func (e *pathStreamEvidence) tailscalePasses(from int, size uint32, now time.Tim
 		if row.GetEndpoint().GetKind() != paths.PathTailscale || row.GetPayloadSize() != size {
 			continue
 		}
+		grant := e.probes[from].GetGrantId()
 		if row.GetOutcome() != paths.ProbePassed || now.Sub(time.Unix(row.GetCheckedUnix(), 0)) > paths.ProbeFreshness ||
-			size != 0 && e.grants[from] != "" && row.GetGrantId() != e.grants[from] {
+			size != 0 && grant != "" && row.GetGrantId() != grant {
 			break
 		}
 		receipt := e.receipts[1-from][string(row.GetKeyId())+string(row.GetNonce())]
@@ -463,9 +464,23 @@ func (e *pathStreamEvidence) installedMisses(from int, endpoint string) int {
 }
 
 func (e *pathStreamEvidence) summary(from int, installed string, now time.Time) string {
-	return fmt.Sprintf("inner echo missed in %d reports in a row, installed path probe missed %d in a row, Tailscale passes the far end confirmed: %d ordinary, %d padded",
+	retry := "unrequested"
+	for _, endpoint := range e.probes[from].GetEndpoints() {
+		if endpoint.GetAddress() == installed && endpoint.InstalledRetryUntilUnix != nil {
+			switch until := endpoint.GetInstalledRetryUntilUnix(); {
+			case until == 0:
+				retry = "paused"
+			case until <= now.Unix():
+				retry = "expired"
+			default:
+				retry = "active"
+			}
+			break
+		}
+	}
+	return fmt.Sprintf("inner echo missed in %d reports in a row, installed path probe missed %d in a row, Tailscale passes the far end confirmed: %d ordinary, %d padded, installed path retries %s",
 		e.echoMisses[from], e.installedMisses(from, installed),
-		e.tailscalePasses(from, 0, now), e.tailscalePasses(from, paths.PathProbePayload(paths.PathTailscale), now))
+		e.tailscalePasses(from, 0, now), e.tailscalePasses(from, paths.PathProbePayload(paths.PathTailscale), now), retry)
 }
 
 func TestPathStreamEvidenceCountsCorroboratedPasses(t *testing.T) {

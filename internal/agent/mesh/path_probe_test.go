@@ -208,6 +208,10 @@ func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {
 			config = proto.CloneOf(config)
 			for _, peer := range config.GetPeers()[:220] {
 				peer.FastRetry = !peer.GetFastRetry()
+				peer.Endpoints[0].InstalledRetryUntilUnix = nil
+				if peer.FastRetry {
+					peer.Endpoints[0].InstalledRetryUntilUnix = proto.Int64(now.Add(30 * time.Second).Unix())
+				}
 			}
 			schedule.update(config, now)
 		}
@@ -317,6 +321,53 @@ func TestPathScheduleRetriesOnlyTheSuspectPeerAndKeepsTheGrant(t *testing.T) {
 	schedule.update(config, rearm)
 	if got := schedule.next(rearm.Add(pathRetryLifetime)); got != nil || suspect.retries != 0 {
 		t.Fatal("a queued burst outlived its useful window")
+	}
+}
+
+func TestPathScheduleRetriesInstalledEndpointPastShortBurst(t *testing.T) {
+	now := time.Unix(100, 0)
+	config := &agentv1.MeshPathProbeConfig{Peers: []*agentv1.MeshPathProbePeer{{
+		ServerId: "suspect", GrantId: "grant", Endpoints: []*agentv1.MeshPathProbeEndpoint{{Kind: fleet.PathIPv4, Address: "192.0.2.1:51820"}},
+	}}}
+	var schedule probeSchedule
+	schedule.update(config, now)
+	started := now.Add(time.Second)
+	installed := schedule.next(started)
+	if installed == nil {
+		t.Fatal("ordinary discovery did not dispatch the installed endpoint")
+	}
+	deadline := started.Add(30 * time.Second)
+	config = proto.CloneOf(config)
+	config.Peers[0].FastRetry = true
+	config.Peers[0].Endpoints[0].InstalledRetryUntilUnix = proto.Int64(deadline.Unix())
+	schedule.update(config, started)
+
+	// The first dispatch supplies no miss. Only two results reach the
+	// controller before the old three-dispatch and ten-second limits.
+	for i := 1; i <= pathRetryChecks; i++ {
+		at := started.Add(time.Duration(i) * pathRetryInterval)
+		if got := schedule.next(at); got != installed {
+			t.Fatalf("dispatch %d did not probe the installed path", i)
+		}
+	}
+	late := started.Add(pathRetryLifetime + time.Second)
+	config = proto.CloneOf(config)
+	config.Peers[0].SendKey = []byte("renewed")
+	schedule.update(config, late)
+	if got := schedule.next(late); got != installed {
+		t.Fatal("the burst ended after two reported misses, before it could obtain the third")
+	}
+
+	// Once the controller has the third miss, only ordinary discovery applies.
+	paused := proto.CloneOf(config)
+	paused.Peers[0].Endpoints[0].InstalledRetryUntilUnix = proto.Int64(0)
+	schedule.update(paused, late.Add(time.Second))
+	if got := schedule.next(late.Add(pathRetryInterval)); got != nil {
+		t.Fatal("a paused installed probe fell back into the short burst")
+	}
+	schedule.update(config, deadline.Add(-time.Second))
+	if got := schedule.next(deadline); got != nil {
+		t.Fatal("an installed retry dispatched at the hard deadline")
 	}
 }
 
