@@ -144,7 +144,28 @@ func shadowTestHosts(ctx context.Context, t *testing.T) (shadowTestHost, shadowT
 		meshTrialCommand(ctx, t, host.name, "ip", "address", "add", host.underlay+"/30", "dev", "wan0")
 		meshTrialCommand(ctx, t, host.name, "ip", "link", "set", "wan0", "up")
 	}
+	// A veth end reports NO-CARRIER until its peer is up, and linkwatch can
+	// take up to a second to move operstate after that. Snapshots taken
+	// earlier would differ from every later one.
+	for _, host := range []shadowTestHost{a, b} {
+		host.waitCarrier(ctx, t)
+	}
 	return a, b
+}
+
+func (h shadowTestHost) waitCarrier(ctx context.Context, t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		line := string(meshTrialCommand(ctx, t, h.name, "ip", "-o", "link", "show", "wan0"))
+		if strings.Contains(line, "LOWER_UP") && !strings.Contains(line, "NO-CARRIER") && strings.Contains(line, " state UP ") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("wan0 in %s has no carrier after 10s: %s", h.name, line)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func (h shadowTestHost) open(t *testing.T) (*shadowTunnel, wgtypes.Key) {
