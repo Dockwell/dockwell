@@ -5,6 +5,8 @@ package mesh
 import (
 	"bytes"
 	"crypto/sha256"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -905,5 +907,300 @@ func TestRelayReplacementDoesNotInheritUnreviewedPreviousAddress(t *testing.T) {
 	candidate := &agentv1.MeshPathProbeEndpoint{Kind: fleet.PathRelay, Address: prev.GetRelayEndpoint()}
 	if s.rollbackProbe("a", "s", candidate) || relayTrialApproved(s.config, live, prev, selected) || prunePathHistory(live, s.config, selected).GetPrevious() != nil {
 		t.Fatal("a new relay inherited the old relay's rollback authority")
+	}
+}
+
+// Issue #1046: a reviewed move must keep its rollback target through one
+// lost echo, and three full-size misses at the 4 s echo interval restore it.
+func TestReviewedSwitchRollsBackAfterFullSizeMisses(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	pair := pairOf("a", "b")
+	a := &spec.FleetMeshMember{ServerId: "a", PublicKey: bytes.Repeat([]byte{1}, 32)}
+	b := &spec.FleetMeshMember{ServerId: "b", PublicKey: bytes.Repeat([]byte{2}, 32)}
+	direct := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820", SecondEndpoint: "192.0.2.2:51820"}
+	tail := &spec.FleetMeshPath{
+		FirstServer: "a", SecondServer: "b", Kind: fleet.PathTailscale, FirstEndpoint: "100.64.0.1:51820", SecondEndpoint: "100.64.0.2:51820",
+		Previous: pathSelection(direct), SwitchReason: fleet.PathFailed, SwitchedUnix: now.Add(-time.Hour).Unix(),
+	}
+	base := snapshot{
+		servers:  []*v1.Server{{Id: "a"}, {Id: "b"}},
+		revision: 4, config: &spec.FleetMesh{ReviewedPaths: true, Members: []*spec.FleetMeshMember{a, b}, Paths: []*spec.FleetMeshPath{tail}},
+		reports: map[string]*agentv1.MeshReport{
+			"a": {PublicKey: a.GetPublicKey(), SupportsPathHandoff: true, SupportsPathProbes: true, TailscaleAddresses: []string{"100.64.0.1"}},
+			"b": {PublicKey: b.GetPublicKey(), SupportsPathHandoff: true, SupportsPathProbes: true, TailscaleAddresses: []string{"100.64.0.2"}},
+		},
+		paths: pathInventory{
+			now: now, connected: map[string]bool{"a": true, "b": true},
+			identities: map[string]string{"a": "receiver", "b": "sender"},
+			endpoints:  map[string][]*agentv1.MeshPathProbeEndpoint{},
+			discovered: map[string][]*agentv1.MeshPathProbeEndpoint{},
+			results:    map[pathProbeKey]*agentv1.MeshPathProbeResult{},
+			approved:   map[pathPair]*spec.FleetMeshPath{pair: tail},
+			samples:    map[pathProbeKey]pathSamples{},
+			receipts:   map[string]map[receiptKey]pathReceipt{},
+		},
+	}
+	for _, path := range []*spec.FleetMeshPath{direct, tail} {
+		for _, key := range base.pathKeys(path, nil) {
+			ep := &agentv1.MeshPathProbeEndpoint{Kind: key.kind, Address: key.endpoint}
+			base.config.Candidates = append(base.config.Candidates, &spec.FleetMeshCandidate{ServerId: key.to, Kind: ep.GetKind(), Endpoint: ep.GetAddress()})
+			base.paths.endpoints[key.to] = append(base.paths.endpoints[key.to], ep)
+			base.paths.discovered[key.to] = append(base.paths.discovered[key.to], ep)
+			if base.paths.receipts[key.to] == nil {
+				base.paths.receipts[key.to] = map[receiptKey]pathReceipt{}
+			}
+			var rows pathSamples
+			for i := range 2 {
+				at := now.Add(-time.Duration(i) * 30 * time.Second)
+				expiry := at.Truncate(fleet.ProbeLifetime / 2).Add(fleet.ProbeLifetime)
+				sum := sha256.Sum256(pathKey(base.paths.secret, expiry.Unix(), base.paths.identities[key.from], base.paths.identities[key.to]))
+				digest := sha256.Sum256([]byte(key.endpoint + at.String()))
+				nonce := [16]byte(digest[:16])
+				ep, _ := fleet.Endpoint(fleet.PathEndpoint(path, key.from))
+				row := &agentv1.MeshPathProbeResult{CheckedUnix: at.Unix(), Outcome: fleet.ProbePassed, KeyId: sum[:16], Nonce: nonce[:], ObservedSource: ep.Addr().String()}
+				base.paths.receipts[key.to][receiptKey{key.from, [16]byte(sum[:16]), nonce}] = pathReceipt{at, &agentv1.MeshPathReceipt{
+					Destination: key.endpoint, Source: row.ObservedSource, Tailscale: key.kind == fleet.PathTailscale,
+				}}
+				rows[i] = pathSample{row, at}
+			}
+			base.paths.samples[key], base.paths.results[key] = rows, rows[0].MeshPathProbeResult
+		}
+		addTestPaddedPath(&base, path)
+	}
+	// Each end reports pinned small echoes on the old Tailscale path through
+	// the same stream code as production. true is a pass, false a miss.
+	type sample struct {
+		at   time.Duration
+		pass bool
+	}
+	oldPath := func(left, right []sample) map[string]map[string]echoHistory {
+		out := map[string]map[string]echoHistory{}
+		for i, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
+			own, other := ends[0], ends[1]
+			policy := &agentv1.MeshDesired{Generation: 4, PublicKey: own.GetPublicKey(), Peers: []*agentv1.MeshPeer{
+				{ServerId: other.GetServerId(), PublicKey: other.GetPublicKey(), Endpoint: fleet.PathEndpoint(tail, other.GetServerId()), RouteMtu: fleet.TailscaleMTU},
+			}}
+			st := &stream{applied: policy}
+			for _, row := range [][]sample{left, right}[i] {
+				st.observePaths(&agentv1.MeshReport{Running: true, Generation: 4, Peers: []*agentv1.MeshHandshake{{
+					ServerId: other.GetServerId(), ProbePassed: row.pass, ProbeEndpoint: policy.GetPeers()[0].GetEndpoint(), ProbeGeneration: 4,
+				}}}, now.Add(row.at))
+			}
+			out[own.GetServerId()] = st.echoes
+		}
+		return out
+	}
+	review := func(s snapshot, echoes map[string]map[string]echoHistory) *spec.FleetMeshPath {
+		t.Helper()
+		s.paths.echoes = echoes
+		next, _, err := s.reviewPathChange(&v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "b", Kind: fleet.PathIPv4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := fleet.ReviewedPath(next, "a", "b")
+		if p.GetKind() != fleet.PathIPv4 || !proto.Equal(p.GetPrevious(), pathSelection(tail)) {
+			t.Fatalf("review did not offer the measured IPv4 move: %v", p)
+		}
+		return p
+	}
+	answering := []sample{{0, true}}
+	threeLost := []sample{{-12 * time.Second, true}, {-8 * time.Second, false}, {-4 * time.Second, false}, {0, false}}
+	for _, c := range []struct {
+		name        string
+		left, right []sample
+		lastGood    bool
+	}{
+		{"answering", answering, answering, true},
+		{"one lost echo", []sample{{-1500 * time.Millisecond, true}, {0, false}}, answering, true},
+		{"two lost echoes", []sample{{-7 * time.Second, true}, {-4 * time.Second, false}, {0, false}}, answering, true},
+		{"three lost echoes", threeLost, answering, false},
+		{"pass 16 s old", []sample{{-16 * time.Second, true}}, answering, false},
+		{"no recent pass", []sample{{-20 * time.Second, true}, {-2 * time.Second, false}}, answering, false},
+		{"never answered", []sample{{0, false}}, answering, false},
+		{"other end lost three", answering, threeLost, false},
+	} {
+		p := review(base, oldPath(c.left, c.right))
+		if got := p.GetLastGood() != nil; got != c.lastGood {
+			t.Errorf("%s: the reviewed move kept a rollback target=%t, want %t", c.name, got, c.lastGood)
+		}
+		if p.GetSwitchReason() != fleet.PathRecovered {
+			t.Errorf("%s: a healthy outer path recorded reason %q", c.name, p.GetSwitchReason())
+		}
+	}
+
+	// An outer discovery failure on the old path uses the same echo verdict
+	// for the switch reason, so an armed target is always restorable.
+	failedOuter := base
+	failedOuter.paths.results = maps.Clone(base.paths.results)
+	for _, key := range base.pathKeys(tail, nil) {
+		row := proto.CloneOf(base.paths.results[key])
+		row.Outcome = fleet.ProbeNoAnswer
+		failedOuter.paths.results[key] = row
+	}
+	if !failedOuter.pathFailed(tail, nil) {
+		t.Fatal("fixture: the old path's outer tests did not fail")
+	}
+	lossy := []sample{{-1500 * time.Millisecond, true}, {0, false}}
+	if p := review(failedOuter, oldPath(lossy, lossy)); p.GetSwitchReason() != fleet.PathRecovered || !proto.Equal(p.GetLastGood(), p.GetPrevious()) {
+		t.Errorf("an answering old path with failed outer tests armed reason %q with target %v", p.GetSwitchReason(), p.GetLastGood())
+	}
+	dead := []sample{{-20 * time.Second, true}, {0, false}}
+	if p := review(failedOuter, oldPath(dead, dead)); p.GetSwitchReason() != fleet.PathReviewedFallback || p.GetLastGood() != nil {
+		t.Errorf("a silent old path with failed outer tests recorded reason %q with target %v", p.GetSwitchReason(), p.GetLastGood())
+	}
+
+	reviewed := review(base, oldPath(lossy, lossy))
+	// Apply rechecks the draft's rollback target with current evidence while
+	// the IPv4 candidate stays eligible.
+	applyAt := func(after time.Duration, extra []sample) bool {
+		s := base
+		s.paths.now = now.Add(after)
+		s.paths.echoes = oldPath(append(slices.Clone(lossy), extra...), append(slices.Clone(lossy), extra...))
+		return s.reviewedSwitchStillEligible(reviewed, tail, s.membersInFleet(), nil, nil)
+	}
+	if !applyAt(2*time.Second, nil) {
+		t.Fatal("apply refused a draft whose old path still answers")
+	}
+	if applyAt(16*time.Second, nil) {
+		t.Fatal("apply accepted a rollback target whose last pass is 16 s old")
+	}
+	if !applyAt(16*time.Second, []sample{{15 * time.Second, true}}) {
+		t.Fatal("apply refused a draft after the old path answered again")
+	}
+	switched := time.Unix(reviewed.GetSwitchedUnix(), 0)
+	// The agent reports a pinned echo every 4 s. Small echoes pass on the new
+	// path while full-size echoes at its 1440 ceiling fail.
+	run := func(misses []time.Duration, passAt time.Duration, reconcile time.Duration, disconnected string) (restored bool, woke bool) {
+		t.Helper()
+		s := base
+		s.config = proto.CloneOf(base.config)
+		s.config.Paths = []*spec.FleetMeshPath{proto.CloneOf(reviewed)}
+		s.paths.echoes = map[string]map[string]echoHistory{}
+		s.paths.connected = map[string]bool{"a": disconnected != "a", "b": disconnected != "b"}
+		// Both ends see the same samples; a disconnected end has no history.
+		for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
+			own, other := ends[0], ends[1]
+			if own.GetServerId() == disconnected {
+				continue
+			}
+			policy := &agentv1.MeshDesired{Generation: 5, PublicKey: own.GetPublicKey(), Peers: []*agentv1.MeshPeer{
+				{ServerId: other.GetServerId(), PublicKey: other.GetPublicKey(), Endpoint: fleet.PathEndpoint(reviewed, other.GetServerId()), RouteMtu: fleet.PathMTUIPv4},
+			}}
+			st := &stream{applied: policy}
+			report := func(at time.Duration, full bool) bool {
+				return st.observePaths(&agentv1.MeshReport{Running: true, Generation: 5, Peers: []*agentv1.MeshHandshake{{
+					ServerId: other.GetServerId(), ProbePassed: true, ProbeEndpoint: policy.GetPeers()[0].GetEndpoint(), ProbeGeneration: 5,
+					ProbeMtu: fleet.PathMTUIPv4, FullProbePassed: full,
+				}}}, switched.Add(at))
+			}
+			for i, at := range misses {
+				if passAt != 0 && i == 1 {
+					report(passAt, true)
+				}
+				woke = report(at, false) || woke
+			}
+			s.paths.echoes[own.GetServerId()] = st.echoes
+		}
+		s.paths.now = switched.Add(reconcile)
+		p := fleet.ReviewedPath(s.restoreReviewedPaths(), "a", "b")
+		if p != nil && (p.GetSwitchReason() != fleet.PathRestored || !proto.Equal(pathSelection(p), pathSelection(tail))) {
+			t.Fatalf("the restore chose the wrong path: %v", p)
+		}
+		return p != nil, woke
+	}
+	seconds := func(v ...float64) []time.Duration {
+		out := make([]time.Duration, len(v))
+		for i, x := range v {
+			out[i] = time.Duration(x * float64(time.Second))
+		}
+		return out
+	}
+	if restored, _ := run(seconds(2, 10), 6*time.Second, 10*time.Second, ""); restored {
+		t.Fatal("full-size misses separated by a pass rolled the pair back")
+	}
+	if restored, _ := run(seconds(2, 6), 0, 6*time.Second, ""); restored {
+		t.Fatal("two full-size misses rolled the pair back")
+	}
+	for _, c := range []struct {
+		name         string
+		misses       []time.Duration
+		reconcile    time.Duration
+		disconnected string
+		restored     bool
+	}{
+		// The third miss at the 4 s echo interval lands 8 s after the first.
+		{"early", seconds(2, 6, 10), 10 * time.Second, "", true},
+		// Inside the overlap the old ingress is still installed on both ends.
+		{"early, one end disconnected", seconds(2, 6, 10), 10 * time.Second, "b", true},
+		// The overlap ends at 90 s. Streaks that began inside it still count.
+		{"third miss before expiry, reconcile after the debounce", seconds(81.9, 85.9, 89.9), 90200 * time.Millisecond, "", true},
+		{"third miss after expiry", seconds(83, 87, 91), 91 * time.Second, "", true},
+		// The first echo finished at 89.95 s and its report arrived at 90.05 s.
+		{"first miss crossed expiry in transit", seconds(90.05, 94.05, 98.05), 98050 * time.Millisecond, "", true},
+		// A report that waited for the agent's next send, 4.5 s after expiry.
+		{"first miss's report waited for the next send", seconds(94.5, 98.5, 102.5), 102500 * time.Millisecond, "", true},
+		{"streak began after expiry", seconds(95.5, 99.5, 103.5), 103500 * time.Millisecond, "", false},
+		{"reconcile past the grace", seconds(83, 87, 91), 90*time.Second + pathRestoreGrace + time.Second, "", false},
+		// After the overlap, one end alone can't install the old endpoint.
+		{"late, one end disconnected", seconds(83, 87, 91), 91 * time.Second, "b", false},
+	} {
+		restored, woke := run(c.misses, 0, c.reconcile, c.disconnected)
+		if restored != c.restored {
+			t.Errorf("%s: restored=%t, want %t", c.name, restored, c.restored)
+		}
+		if !woke {
+			t.Errorf("%s: the third full-size miss did not wake the controller", c.name)
+		}
+		if c.restored && c.reconcile-c.misses[0] >= 20*time.Second {
+			t.Errorf("%s: restored %s after the first miss, past the 20 s bound", c.name, c.reconcile-c.misses[0])
+		}
+	}
+}
+
+// A relay address move for A–C during a direct move's rollback window leaves
+// A on the new address. Restoring A–B to the old relay address would give A
+// two relay endpoints, so the restore is skipped and reconciliation goes on.
+func TestRestoreSkipsAPairTheRelayGraphCannotHold(t *testing.T) {
+	const oldAddr, newAddr = "198.51.100.1:51821", "198.51.100.2:51821"
+	now := time.Now().Truncate(time.Second)
+	s := snapshot{config: &spec.FleetMesh{ReviewedPaths: true, RelayServer: "relay"}, paths: pathInventory{
+		now: now, connected: map[string]bool{"a": true, "b": true, "c": true, "relay": true},
+		echoes: map[string]map[string]echoHistory{},
+	}}
+	for i, id := range []string{"a", "b", "c", "relay"} {
+		member := &spec.FleetMeshMember{
+			ServerId: id, Slot: uint32(i + 1), PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32),
+			TransitPublicKey: bytes.Repeat([]byte{byte(i + 11)}, 32),
+		}
+		if id == "relay" {
+			member.OuterAddress = "198.51.100.1"
+		}
+		s.config.Members = append(s.config.Members, member)
+		s.servers = append(s.servers, &v1.Server{Id: id})
+	}
+	members := s.membersInFleet()
+	relay := members["relay"]
+	old := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: fleet.PathRelay, RelayEndpoint: oldAddr}
+	direct := &spec.FleetMeshPath{
+		FirstServer: "a", SecondServer: "b", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820", SecondEndpoint: "192.0.2.2:51820",
+		Previous: old, PreviousRelayIdentity: fleet.RelayIdentity(relay), LastGood: old,
+		SwitchReason: fleet.PathRecovered, SwitchedUnix: now.Add(-20 * time.Second).Unix(),
+	}
+	moved := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "c", Kind: fleet.PathRelay, RelayEndpoint: newAddr}
+	s.config.Paths = []*spec.FleetMeshPath{direct, moved}
+	for _, ends := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		s.paths.echoes[ends[0]] = map[string]echoHistory{ends[1]: {
+			selection: s.echoSelection(direct, members[ends[0]], members[ends[1]], relay),
+			at:        now, passed: true, passedAt: now,
+			fullMisses: pathMisses, fullAt: now, fullSince: now.Add(-8 * time.Second),
+		}}
+	}
+	if next := s.restoreReviewedPaths(); next != nil {
+		t.Fatalf("restored a pair onto a relay address its client no longer uses: %v", next.GetPaths())
+	}
+	moved.RelayEndpoint = oldAddr
+	next := s.restoreReviewedPaths()
+	if p := fleet.ReviewedPath(next, "a", "b"); p.GetSwitchReason() != fleet.PathRestored || !proto.Equal(pathSelection(p), old) {
+		t.Fatalf("a compatible restore was skipped: %v", p)
 	}
 }

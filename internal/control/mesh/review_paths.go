@@ -19,8 +19,10 @@ import (
 )
 
 func (s snapshot) reviewPathFailed(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
+	// The same verdict arms the rollback target, so a switch never records a
+	// target under a reason restoreReviewedPaths won't restore.
 	return s.fallbackFailed(live, a, b, relay) || s.pathFailed(live, relay) &&
-		!s.currentEcho(live, a, b, relay).passed && !s.currentEcho(live, b, a, relay).passed
+		!s.currentEcho(live, a, b, relay).answering(s.paths.now) && !s.currentEcho(live, b, a, relay).answering(s.paths.now)
 }
 
 // Plan and status use the same candidates. Reviewed changes can use an
@@ -84,7 +86,7 @@ func (s snapshot) relayGroupRollbackReady(live *spec.FleetMeshPath, members map[
 		a, b := members[path.GetFirstServer()], members[path.GetSecondServer()]
 		return path.GetKind() == fleet.PathRelay && group[path.GetFirstServer()] &&
 			(cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay)) != endpoint || s.retainedIngress(path, relay) != nil ||
-				!s.currentEcho(path, a, b, relay).passed || !s.currentEcho(path, b, a, relay).passed)
+				!s.currentEcho(path, a, b, relay).answering(s.paths.now) || !s.currentEcho(path, b, a, relay).answering(s.paths.now))
 	})
 }
 
@@ -148,7 +150,8 @@ func (s snapshot) reviewPathChange(change *v1.ServerMeshPathSwitch) (*spec.Fleet
 			}
 			selected.LastGood, selected.SwitchBackoff = path.GetLastGood(), path.GetSwitchBackoff()
 			a, b := members[path.GetFirstServer()], members[path.GetSecondServer()]
-			if s.currentEcho(path, a, b, relay).passed && s.currentEcho(path, b, a, relay).passed {
+			// One lost echo at review time must not forfeit the rollback target.
+			if s.currentEcho(path, a, b, relay).answering(s.paths.now) && s.currentEcho(path, b, a, relay).answering(s.paths.now) {
 				selected.LastGood = selected.GetPrevious()
 			} else if proto.Equal(selected.GetLastGood(), selected.GetPrevious()) {
 				selected.LastGood = nil
@@ -170,6 +173,14 @@ func (s snapshot) reviewedSwitchStillEligible(path, live *spec.FleetMeshPath, me
 		endpoint := s.measuredRelayGroup(live, members, old)
 		return endpoint != "" && endpoint == path.GetRelayEndpoint() &&
 			proto.Equal(path.GetLastGood(), pathSelection(live)) && s.relayGroupRollbackReady(live, members, old)
+	}
+	// A draft's rollback target reflects readiness at planning. Recheck it at
+	// apply, as a relay move does, so a stale pass can't arm a dead path.
+	if path.GetLastGood() != nil && proto.Equal(path.GetLastGood(), pathSelection(live)) {
+		a, b := members[live.GetFirstServer()], members[live.GetSecondServer()]
+		if !s.currentEcho(live, a, b, old).answering(s.paths.now) || !s.currentEcho(live, b, a, old).answering(s.paths.now) {
+			return false
+		}
 	}
 	return slices.ContainsFunc(s.reviewedAlternatives(live, members, old), func(p *spec.FleetMeshPath) bool {
 		return proto.Equal(p, pathSelection(path))

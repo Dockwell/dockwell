@@ -673,7 +673,7 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 			for _, ends := range [][2]string{{"a", "b"}, {"b", "a"}, {"b", "c"}, {"c", "b"}} {
 				a, b := ends[0], ends[1]
 				p := addresses.ReviewedPath(s.config, a, b)
-				h := echoHistory{selection: s.echoSelection(p, members[a], members[b], members["relay"]), at: time.Now(), passed: true}
+				h := echoHistory{selection: s.echoSelection(p, members[a], members[b], members["relay"]), at: time.Now(), passed: true, passedAt: time.Now()}
 				if a == failed || b == failed {
 					h.misses, h.passed = pathMisses, false
 				}

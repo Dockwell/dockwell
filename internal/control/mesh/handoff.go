@@ -22,11 +22,24 @@ import (
 const (
 	pathMisses      = 3
 	pathEchoSpacing = 3 * time.Second
-	pathReceiptWait = 5 * time.Second
-	pathReturns     = 2
-	pathHold        = 2 * time.Minute
-	pathDwell       = 30 * time.Second
-	pathMaxBackoff  = 2
+	// A path keeps answering through a lost echo or two. Three consecutive
+	// misses or no pass for this long mark it failed for review and rollback.
+	pathAnswering = 15 * time.Second
+	// A miss streak that began while the previous ingress was installed can
+	// still restore a direct move this long after the overlap ends. Counting
+	// three misses, the reconcile and the commit fit in it.
+	pathRestoreGrace = 20 * time.Second
+	// A miss is recorded when its report arrives. An echo that finished
+	// before the overlap ended can arrive this much later: the 900 ms echo
+	// deadline, the wait for the agent's next report and its trip. As wide as
+	// the receipt wait: a late restore still needs both ends reporting and the
+	// old path answering. The ingress deadline doesn't move.
+	pathReceiptAllowance = pathReceiptWait
+	pathReceiptWait      = 5 * time.Second
+	pathReturns          = 2
+	pathHold             = 2 * time.Minute
+	pathDwell            = 30 * time.Second
+	pathMaxBackoff       = 2
 )
 
 type receiptKey struct {
@@ -44,9 +57,18 @@ type echoHistory struct {
 	verified   time.Time
 	selection  echoSelection
 	misses     int
+	missSince  time.Time // first miss of the current streak
 	fullMisses int
 	fullAt     time.Time
+	fullSince  time.Time // first full-size miss of the current streak
 	passed     bool
+	passedAt   time.Time
+}
+
+// answering applies the same hysteresis as fallback: a single lost echo
+// leaves a recently answering path working.
+func (h echoHistory) answering(now time.Time) bool {
+	return !h.passedAt.IsZero() && h.misses < pathMisses && now.Sub(h.passedAt) <= pathAnswering
 }
 
 type echoSelection struct {
@@ -174,7 +196,7 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 		if history.selection != current || now.Sub(history.at) > fleet.ProbeFreshness {
 			history = echoHistory{selection: current}
 		}
-		oldMisses := s.echoes[id].misses
+		oldMisses, oldFull := s.echoes[id].misses, s.echoes[id].fullMisses
 		pinned := current.endpoint != "" && peer.GetProbeEndpoint() == current.endpoint &&
 			peer.GetProbeRelayEndpoint() == current.relay && peer.GetProbeGeneration() == report.GetGeneration()
 		mtu := installed[id].GetRouteMtu()
@@ -182,8 +204,11 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 		history.passed = peer.GetProbePassed() && (pinned || current.endpoint == "") || full && peer.GetFullProbePassed()
 		if history.passed {
 			history.misses = 0
-			history.at = now
+			history.at, history.passedAt = now, now
 		} else if history.misses == 0 || now.Sub(history.at) >= pathEchoSpacing {
+			if history.misses == 0 {
+				history.missSince = now
+			}
 			history.misses = min(history.misses+1, pathMisses)
 			history.at = now
 		}
@@ -194,11 +219,19 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 				if s.applied.GetPathLease() == nil {
 					history.verified = now
 				}
-			} else if history.fullMisses == 0 || now.Sub(history.fullAt) >= 5*time.Second {
+			} else if history.fullMisses == 0 || now.Sub(history.fullAt) >= pathEchoSpacing {
+				// Full-size misses use the liveness spacing, so samples at the 4 s
+				// echo interval each count and a rollback needs no extra rounds.
+				if history.fullMisses == 0 {
+					history.fullSince = now
+				}
 				history.fullMisses = min(history.fullMisses+1, pathMisses)
 				history.fullAt = now
 			}
 		}
+		// The third full-size miss can restore a reviewed path, so it wakes
+		// the controller rather than waiting for the next periodic pass.
+		wake = wake || oldFull != history.fullMisses && history.fullMisses == pathMisses
 		s.echoes[id] = history
 	}
 	return wake
@@ -545,10 +578,22 @@ func previousIngressUntil(path *spec.FleetMeshPath) time.Time {
 	return time.Unix(path.GetSwitchedUnix(), 0).Add(pathOverlap(path))
 }
 
+// reviewMiss judges a streak by when it began, not by when reconciliation
+// runs: a streak that started before the previous ingress expired counts
+// even if its third miss or the reconcile lands after the deadline.
 func (s snapshot) reviewMiss(live *spec.FleetMeshPath, h echoHistory) bool {
-	switched := time.Unix(live.GetSwitchedUnix(), 0)
-	return h.fullMisses >= pathMisses && !h.fullAt.Before(switched) && s.paths.now.Sub(h.fullAt) <= fleet.ProbeFreshness ||
-		h.misses >= pathMisses && !h.at.Before(switched)
+	switched, until := time.Unix(live.GetSwitchedUnix(), 0), previousIngressUntil(live)
+	open, began := s.paths.now.Before(until), until.Add(pathReceiptAllowance)
+	return h.fullMisses >= pathMisses && !h.fullAt.Before(switched) && s.paths.now.Sub(h.fullAt) <= fleet.ProbeFreshness &&
+		(open || h.fullSince.Before(began)) ||
+		h.misses >= pathMisses && !h.at.Before(switched) && (open || h.missSince.Before(began))
+}
+
+// restoreOpen keeps a reviewed move restorable while its previous ingress is
+// installed and, for a direct move, through a bounded grace after it.
+func (s snapshot) restoreOpen(live *spec.FleetMeshPath) bool {
+	until := previousIngressUntil(live)
+	return s.paths.now.Before(until) || !relayMove(live) && s.paths.now.Before(until.Add(pathRestoreGrace))
 }
 
 func (s snapshot) failedReview(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
@@ -567,12 +612,18 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 	relay := members[s.config.GetRelayServer()]
 	for _, live := range s.config.GetPaths() {
 		if live.GetSwitchReason() != fleet.PathRecovered && live.GetSwitchReason() != fleet.PathRelayMoved ||
-			!s.paths.now.Before(previousIngressUntil(live)) || rolledBackPath(live) {
+			!s.restoreOpen(live) || rolledBackPath(live) {
 			continue
 		}
 		prior := fleet.PreviousPath(live, relay)
-		if prior == nil || !proto.Equal(live.GetLastGood(), prior) ||
-			!s.failedReview(live, members[live.GetFirstServer()], members[live.GetSecondServer()], relay) {
+		a, b := members[live.GetFirstServer()], members[live.GetSecondServer()]
+		if prior == nil || !proto.Equal(live.GetLastGood(), prior) || !s.failedReview(live, a, b, relay) {
+			continue
+		}
+		// After the overlap the old ingress is gone, so both ends must be
+		// connected and reporting to move together. Otherwise the current
+		// traffic stays and ordinary fallback handles a real failure.
+		if !s.paths.now.Before(previousIngressUntil(live)) && !s.bothReporting(live, a, b, relay) {
 			continue
 		}
 		next := proto.CloneOf(s.config)
@@ -603,11 +654,36 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 			s.rememberRejection(reverted, path, true)
 			next.Paths[i] = reverted
 		}
-		if valid {
+		// A concurrent relay move can leave a client on another relay address.
+		// Skip a restore the graph can't hold and let reconciliation continue.
+		if valid && relayClientsAgree(next, relay) {
 			return next
 		}
 	}
 	return nil
+}
+
+func (s snapshot) bothReporting(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
+	return s.paths.connected[a.GetServerId()] && s.paths.connected[b.GetServerId()] &&
+		!s.currentEcho(live, a, b, relay).at.IsZero() && !s.currentEcho(live, b, a, relay).at.IsZero()
+}
+
+// relayClientsAgree mirrors the validator: each client uses one relay address.
+func relayClientsAgree(config *spec.FleetMesh, relay *spec.FleetMeshMember) bool {
+	endpoints := make(map[string]string)
+	for _, path := range config.GetPaths() {
+		if path.GetKind() != fleet.PathRelay {
+			continue
+		}
+		endpoint := cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+		for _, client := range []string{path.GetFirstServer(), path.GetSecondServer()} {
+			if seen, ok := endpoints[client]; ok && seen != endpoint {
+				return false
+			}
+			endpoints[client] = endpoint
+		}
+	}
+	return true
 }
 
 func (s snapshot) relayRestoreProbed(prior *spec.FleetMeshPath, relay *spec.FleetMeshMember, move relayProbeMove) bool {
