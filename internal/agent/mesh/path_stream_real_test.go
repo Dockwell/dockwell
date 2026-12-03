@@ -350,6 +350,169 @@ func logPathStreamState(ctx context.Context, t *testing.T, ns []string, reports 
 	}
 }
 
+// pathStreamReturns is the controller's pathReturns: corroborated ordinary
+// passes a candidate direction needs before fallback can try it. It also
+// needs two padded passes.
+const pathStreamReturns = 2
+
+// pathStreamEvidence follows, from the agents' own reports, what the
+// controller's fallback gates read: inner echoes on the installed path,
+// installed-path probe misses, and the Tailscale passes in each direction
+// that the far agent's receipts corroborate, as testedTrialDirection counts
+// them.
+type pathStreamEvidence struct {
+	ids        []string
+	rows       [2][]pathStreamRow
+	receipts   [2]map[string]*agentv1.MeshPathReceipt
+	grants     [2]string
+	echoMisses [2]int
+}
+
+type pathStreamRow struct {
+	*agentv1.MeshPathProbeResult
+	at time.Time
+}
+
+func newPathStreamEvidence(ids []string) *pathStreamEvidence {
+	e := &pathStreamEvidence{ids: ids}
+	for i := range e.receipts {
+		e.receipts[i] = make(map[string]*agentv1.MeshPathReceipt)
+	}
+	return e
+}
+
+func (e *pathStreamEvidence) observe(event pathStreamEvent) {
+	i := event.Peer
+	for _, peer := range event.Arrived.GetPathProbes().GetPeers() {
+		if peer.GetServerId() == e.ids[1-i] {
+			e.grants[i] = peer.GetGrantId()
+		}
+	}
+	report := event.Report
+	if report == nil {
+		return
+	}
+	for _, row := range report.GetPathResults() {
+		if row.GetServerId() == e.ids[1-i] {
+			e.rows[i] = append(e.rows[i], pathStreamRow{row, event.At})
+		}
+	}
+	for _, receipt := range report.GetPathReceipts() {
+		if receipt.GetServerId() == e.ids[1-i] {
+			e.receipts[i][string(receipt.GetKeyId())+string(receipt.GetNonce())] = receipt
+		}
+	}
+	if peers := report.GetPeers(); len(peers) != 0 {
+		if peers[0].GetProbePassed() {
+			e.echoMisses[i] = 0
+		} else {
+			e.echoMisses[i]++
+		}
+	}
+}
+
+// tailscalePasses counts the latest passes in a row from one agent to the
+// other's Tailscale endpoint, of one payload size, that are fresh and that
+// the far agent received. A newest pass waits up to 5 s for its receipt, as
+// the controller's does.
+func (e *pathStreamEvidence) tailscalePasses(from int, size uint32, now time.Time) int {
+	count := 0
+	for k := len(e.rows[from]) - 1; k >= 0; k-- {
+		row := e.rows[from][k]
+		if row.GetEndpoint().GetKind() != paths.PathTailscale || row.GetPayloadSize() != size {
+			continue
+		}
+		if row.GetOutcome() != paths.ProbePassed || now.Sub(time.Unix(row.GetCheckedUnix(), 0)) > paths.ProbeFreshness ||
+			size != 0 && e.grants[from] != "" && row.GetGrantId() != e.grants[from] {
+			break
+		}
+		receipt := e.receipts[1-from][string(row.GetKeyId())+string(row.GetNonce())]
+		if receipt == nil && count == 0 && now.Sub(row.at) <= 5*time.Second {
+			continue
+		}
+		if receipt == nil || receipt.GetDestination() != row.GetEndpoint().GetAddress() || !receipt.GetTailscale() || receipt.GetPayloadSize() != size {
+			break
+		}
+		count++
+	}
+	return count
+}
+
+func (e *pathStreamEvidence) tailscaleReady(now time.Time) bool {
+	for from := range e.rows {
+		if e.tailscalePasses(from, 0, now) < pathStreamReturns || e.tailscalePasses(from, paths.PathProbePayload(paths.PathTailscale), now) < 2 {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *pathStreamEvidence) installedMisses(from int, endpoint string) int {
+	count := 0
+	for k := len(e.rows[from]) - 1; k >= 0; k-- {
+		row := e.rows[from][k]
+		if row.GetEndpoint().GetAddress() != endpoint || row.GetPayloadSize() != 0 {
+			continue
+		}
+		if row.GetOutcome() == paths.ProbePassed {
+			break
+		}
+		count++
+	}
+	return count
+}
+
+func (e *pathStreamEvidence) summary(from int, installed string, now time.Time) string {
+	return fmt.Sprintf("inner echo missed in %d reports in a row, installed path probe missed %d in a row, Tailscale passes the far end confirmed: %d ordinary, %d padded",
+		e.echoMisses[from], e.installedMisses(from, installed),
+		e.tailscalePasses(from, 0, now), e.tailscalePasses(from, paths.PathProbePayload(paths.PathTailscale), now))
+}
+
+func TestPathStreamEvidenceCountsCorroboratedPasses(t *testing.T) {
+	now := time.Now()
+	padded := paths.PathProbePayload(paths.PathTailscale)
+	e := newPathStreamEvidence([]string{"a", "b"})
+	nonce := 0
+	pass := func(from int, size uint32, at time.Time, received bool) {
+		nonce++
+		key := []byte(fmt.Sprintf("nonce-%d", nonce))
+		far := []string{"100.64.0.2:51820", "100.64.0.1:51820"}[from]
+		e.observe(pathStreamEvent{At: at, Peer: from, Report: &agentv1.MeshReport{PathResults: []*agentv1.MeshPathProbeResult{{
+			ServerId: e.ids[1-from], Endpoint: &agentv1.MeshPathProbeEndpoint{Kind: paths.PathTailscale, Address: far},
+			Outcome: paths.ProbePassed, CheckedUnix: at.Unix(), Nonce: key, KeyId: key, PayloadSize: size, GrantId: "g",
+		}}}})
+		if received {
+			e.observe(pathStreamEvent{At: at, Peer: 1 - from, Report: &agentv1.MeshReport{PathReceipts: []*agentv1.MeshPathReceipt{{
+				ServerId: e.ids[from], KeyId: key, Nonce: key, Destination: far, Tailscale: true, PayloadSize: size,
+			}}}})
+		}
+	}
+	for from := range 2 {
+		for _, at := range []time.Time{now.Add(-40 * time.Second), now.Add(-10 * time.Second)} {
+			pass(from, 0, at, true)
+			pass(from, padded, at, true)
+		}
+	}
+	if !e.tailscaleReady(now) {
+		t.Fatal("two corroborated ordinary and padded passes each way are not ready")
+	}
+	// A newest pass whose receipt hasn't arrived waits; an older one breaks the run.
+	pass(0, 0, now, false)
+	if got := e.tailscalePasses(0, 0, now); got != 2 {
+		t.Fatalf("a pending newest pass gave %d passes, want 2", got)
+	}
+	if got := e.tailscalePasses(0, 0, now.Add(6*time.Second)); got != 0 {
+		t.Fatalf("an unconfirmed pass after 6 s gave %d passes, want 0", got)
+	}
+	if e.tailscaleReady(now.Add(6 * time.Second)) {
+		t.Fatal("ready with the newest ordinary pass never received")
+	}
+	// At this time the pass from 40 s ago is stale and the one from 10 s ago isn't.
+	if got := e.tailscalePasses(1, padded, now.Add(paths.ProbeFreshness-20*time.Second)); got != 1 {
+		t.Fatalf("a stale padded pass counted: %d passes, want 1", got)
+	}
+}
+
 func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string, db *store.DB, rev *revision.Engine, control *controlmesh.Manager) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
@@ -371,11 +534,15 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	var lastReports [2]*agentv1.MeshReport
 	var workloads [2]pathStreamWorkload
 	diagnostics := func() { logPathStreamState(ctx, t, ns, lastReports, workloads) }
+	evidence := newPathStreamEvidence(ids)
 	recordReport := func(event pathStreamEvent) {
+		evidence.observe(event)
 		if event.Report != nil {
 			lastReports[event.Peer] = event.Report
 		}
 	}
+	// waitState, once set, adds the fallback evidence to a phase's timeout.
+	var waitState func() string
 	for i, name := range ns {
 		meshTrialCommand(ctx, t, name, "sysctl", "-w", "net.ipv4.ip_forward=1")
 		meshTrialCommand(ctx, t, name, "iptables", "-N", "DOCKER-USER")
@@ -408,7 +575,11 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 				}
 			case <-timer.C:
 				diagnostics()
-				t.Fatalf("production mesh did not reach %s within %s", phase, limit)
+				detail := ""
+				if waitState != nil {
+					detail = ": " + waitState()
+				}
+				t.Fatalf("production mesh did not reach %s within %s%s", phase, limit, detail)
 			case <-ctx.Done():
 				diagnostics()
 				t.Fatal(ctx.Err())
@@ -481,17 +652,37 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 		}
 		return progress
 	}
-	// Wait for the next ordinary successful installed-path probe on each end
-	// once TCP is running. Break just after the second agent's report arrives.
+	// Note each end's next ordinary successful installed-path probe once TCP
+	// is running, so the break comes just after the second agent's report.
 	var sampled [2]time.Time
-	wait("fresh installed path samples with live TCP", 45*time.Second, func(event pathStreamEvent) bool {
+	sample := func(event pathStreamEvent) {
 		if event.Report.GetGeneration() == 2 && progress().Received >= 5 && slices.ContainsFunc(event.Report.GetPathResults(), func(row *agentv1.MeshPathProbeResult) bool {
 			return row.GetPayloadSize() == 0 && row.GetEndpoint().GetAddress() == installed[event.Peer].GetPeers()[0].GetEndpoint() &&
 				row.GetOutcome() == paths.ProbePassed && event.At.Sub(time.Unix(row.GetCheckedUnix(), 0)) < 3*time.Second
 		}) {
 			sampled[event.Peer] = event.At
 		}
-		return !sampled[0].IsZero() && !sampled[1].IsZero() && time.Since(sampled[0]) < 3*time.Second && time.Since(sampled[1]) < 3*time.Second
+	}
+	waitState = func() string {
+		now := time.Now()
+		var peers []string
+		for i := range ids {
+			peers = append(peers, fmt.Sprintf("peer %d %s", i+1, evidence.summary(i, installed[i].GetPeers()[0].GetEndpoint(), now)))
+		}
+		return strings.Join(peers, "; ")
+	}
+	// Fallback tries the Tailscale candidate only with fresh corroborated
+	// ordinary and padded passes in both directions. Ordinary probes repeat
+	// every 30 s, so a break before the second round leaves fallback waiting
+	// on evidence instead of testing the handoff.
+	wait("corroborated Tailscale passes in both directions", 50*time.Second, func(event pathStreamEvent) bool {
+		sample(event)
+		return evidence.tailscaleReady(time.Now())
+	})
+	wait("fresh installed path samples with live TCP", 45*time.Second, func(event pathStreamEvent) bool {
+		sample(event)
+		return !sampled[0].IsZero() && !sampled[1].IsZero() && time.Since(sampled[0]) < 3*time.Second && time.Since(sampled[1]) < 3*time.Second &&
+			evidence.tailscaleReady(time.Now())
 	})
 	broken := time.Now()
 	blockMeshWAN(ctx, t, ns...)
@@ -499,8 +690,17 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	var proofs [2]pathStreamEvent
 	var arrivals, applied [2]bool
 	var prepare, activation [2]string
+	// Log each end's fallback evidence when it changes, so a fallback that
+	// never starts says which gate held it.
+	var logged [2]string
 	wait("committed Tailscale policy on both agents", 24*time.Second, func(event pathStreamEvent) bool {
 		i := event.Peer
+		for peer := range ids {
+			if line := evidence.summary(peer, installed[peer].GetPeers()[0].GetEndpoint(), event.At); line != logged[peer] {
+				logged[peer] = line
+				t.Logf("production fallback +%s: peer %d %s", event.At.Sub(broken).Round(time.Millisecond), peer+1, line)
+			}
+		}
 		if lease := event.Arrived.GetPathLease(); event.Arrived.GetGeneration() == 2 && lease.GetId() != "" {
 			if lease.GetTrialStart() && activation[i] != lease.GetId() {
 				activation[i] = lease.GetId()
