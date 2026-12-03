@@ -10,11 +10,11 @@ import { useMeshPathChange } from "./meshPathChange";
  * with the endpoints it left and took and the tests that chose it, in place of the
  * fields of the mesh's spec. Nothing for a change that moved none.
  */
-export function MeshPathChanges({ plan }: { plan: Plan | undefined }) {
+export function MeshPathChanges({ plan, applied }: { plan: Plan | undefined; applied: boolean }) {
   const { t } = useLingui();
   const say = useMeshPathChange();
   const moved = (plan?.notes ?? []).flatMap((n) =>
-    n.reason === "mesh_path_changed" && n.meshPath ? [say(n.meshPath)] : [],
+    n.reason === "mesh_path_changed" && n.meshPath ? [say(n.meshPath, applied)] : [],
   );
   if (moved.length === 0) return null;
   return (

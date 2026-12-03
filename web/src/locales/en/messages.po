@@ -1107,12 +1107,6 @@ msgstr "Ended the sessions of a sign-in provider that stopped"
 msgid "Ended {member}'s terminal access on {server}"
 msgstr "Ended {member}'s terminal access on {server}"
 
-msgid "Every server now reaches the app by its fleet addresses"
-msgstr "Every server now reaches the app by its fleet addresses"
-
-msgid "Every server now reaches {app} by its fleet addresses"
-msgstr "Every server now reaches {app} by its fleet addresses"
-
 msgid "Extracted {path} into {to} on {server}"
 msgstr "Extracted {path} into {to} on {server}"
 
@@ -1240,14 +1234,14 @@ msgstr "May have changed {path} on {server}"
 msgid "May have saved {path} on {server}"
 msgstr "May have saved {path} on {server}"
 
+msgid "Move {a} and {b} to a tested private network path"
+msgstr "Move {a} and {b} to a tested private network path"
+
 msgid "Moved ownership of this install"
 msgstr "Moved ownership of this install"
 
 msgid "Moved the control plane to another machine"
 msgstr "Moved the control plane to another machine"
-
-msgid "Moved {a} and {b} to a tested private network path"
-msgstr "Moved {a} and {b} to a tested private network path"
 
 msgid "Moved {name} in the tunnel {where} to the server's proxy"
 msgstr "Moved {name} in the tunnel {where} to the server's proxy"
@@ -1593,6 +1587,9 @@ msgstr "Tested backup storage"
 msgid "Tested backup storage at {host}"
 msgstr "Tested backup storage at {host}"
 
+msgid "The app is now reached by its fleet addresses alone, from every server"
+msgstr "The app is now reached by its fleet addresses alone, from every server"
+
 msgid "The backup of {subject} didn't reach {where}"
 msgstr "The backup of {subject} didn't reach {where}"
 
@@ -1739,8 +1736,8 @@ msgid "its server"
 msgstr "its server"
 
 #. placeholder {0}: moved.length
-msgid "{0, plural, one {Moved # pair of servers to tested private network paths} other {Moved # pairs of servers to tested private network paths}}"
-msgstr "{0, plural, one {Moved # pair of servers to tested private network paths} other {Moved # pairs of servers to tested private network paths}}"
+msgid "{0, plural, one {Move # pair of servers to tested private network paths} other {Move # pairs of servers to tested private network paths}}"
+msgstr "{0, plural, one {Move # pair of servers to tested private network paths} other {Move # pairs of servers to tested private network paths}}"
 
 #. placeholder {0}: cf.name
 #. placeholder {1}: cf.target
@@ -1766,6 +1763,9 @@ msgstr "{0} to restart"
 #. placeholder {0}: s.change
 msgid "{0} to update"
 msgstr "{0} to update"
+
+msgid "{app} is now reached by its fleet addresses alone, from every server"
+msgstr "{app} is now reached by its fleet addresses alone, from every server"
 
 msgid "{app} opened to everyone before its owner was made"
 msgstr "{app} opened to everyone before its owner was made"
@@ -1920,8 +1920,20 @@ msgstr "{who} joined as {as}"
 msgid "{who} joined as {as}, from {from}"
 msgstr "{who} joined as {as}, from {from}"
 
+msgid "Connect {a} and {b} over {after}"
+msgstr "Connect {a} and {b} over {after}"
+
 msgid "From {was} to {now}"
 msgstr "From {was} to {now}"
+
+msgid "Move {a} and {b} from {before} to {after}"
+msgstr "Move {a} and {b} from {before} to {after}"
+
+msgid "Move {a} and {b} to another Dockwell relay endpoint on {relay}"
+msgstr "Move {a} and {b} to another Dockwell relay endpoint on {relay}"
+
+msgid "Move {a} and {b} to another {kind} endpoint"
+msgstr "Move {a} and {b} to another {kind} endpoint"
 
 msgid "Now {now}"
 msgstr "Now {now}"
@@ -1929,8 +1941,8 @@ msgstr "Now {now}"
 msgid "{a} and {b} moved from {before} to {after}"
 msgstr "{a} and {b} moved from {before} to {after}"
 
-msgid "{a} and {b} moved to a Dockwell relay endpoint on {relay}"
-msgstr "{a} and {b} moved to a Dockwell relay endpoint on {relay}"
+msgid "{a} and {b} moved to another Dockwell relay endpoint on {relay}"
+msgstr "{a} and {b} moved to another Dockwell relay endpoint on {relay}"
 
 msgid "{a} and {b} moved to another {kind} endpoint"
 msgstr "{a} and {b} moved to another {kind} endpoint"
@@ -13238,6 +13250,9 @@ msgstr "doesn't come back"
 msgid "driver"
 msgstr "driver"
 
+msgid "every server"
+msgstr "every server"
+
 msgid "external access"
 msgstr "external access"
 
@@ -13305,6 +13320,9 @@ msgstr "names values in"
 msgid "no"
 msgstr "no"
 
+msgid "one server"
+msgstr "one server"
+
 msgid "option"
 msgstr "option"
 
@@ -13369,6 +13387,12 @@ msgstr "rule"
 
 msgid "runs no entrypoint"
 msgstr "runs no entrypoint"
+
+msgid "sends a visitor back to their replica"
+msgstr "sends a visitor back to their replica"
+
+msgid "served from"
+msgstr "served from"
 
 msgid "serves"
 msgstr "serves"
@@ -13709,6 +13733,9 @@ msgstr "Check a new replica on {destination} before removing the copy on {source
 
 msgid "Check it's the commit you mean."
 msgstr "Check it's the commit you mean."
+
+msgid "Check its network privileges, then plan this again."
+msgstr "Check its network privileges, then plan this again."
 
 msgid "Check that it reads its data, and restore a backup if it won't."
 msgstr "Check that it reads its data, and restore a backup if it won't."
@@ -14103,14 +14130,17 @@ msgstr "Nothing installed from this catalog upgrades to them."
 msgid "Only stateless, automatically placed services move"
 msgstr "Only stateless, automatically placed services move"
 
+msgid "Open {server}"
+msgstr "Open {server}"
+
 msgid "Pauses on every placed server"
 msgstr "Pauses on every placed server"
 
-msgid "Plan this again once it's back to serve it from there too."
-msgstr "Plan this again once it's back to serve it from there too."
+msgid "Plan this again once it's back."
+msgstr "Plan this again once it's back."
 
-msgid "Plan this again once its agent connects to serve it from there too."
-msgstr "Plan this again once its agent connects to serve it from there too."
+msgid "Plan this again once its agent connects."
+msgstr "Plan this again once its agent connects."
 
 #. placeholder {0}: server.serverName
 msgid "Ports this plan would close on {0}"
@@ -14372,9 +14402,6 @@ msgstr "Undoing this, or removing the jail, doesn't lift a ban already made: sig
 
 msgid "Unpauses on every placed server"
 msgstr "Unpauses on every placed server"
-
-msgid "Update its agent and check its network privileges, then plan this again."
-msgstr "Update its agent and check its network privileges, then plan this again."
 
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "Update links and restart {apps} after the service starts on its destination"
@@ -14788,8 +14815,8 @@ msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgstr "{server} can't serve fleet addresses, so it won't serve {domain}"
 
-msgid "{server} is offline, so it won't serve {domain}"
-msgstr "{server} is offline, so it won't serve {domain}"
+msgid "{server} is down, so it won't serve {domain}"
+msgstr "{server} is down, so it won't serve {domain}"
 
 msgid "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 msgstr "{server} is offline, so what it kept of {name} stays on its disk until it's back"
@@ -14800,8 +14827,8 @@ msgstr "{server} is waiting for its agent, so it won't serve {domain}"
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
 
-msgid "{service} takes fleet address {slot} on each server it runs on."
-msgstr "{service} takes fleet address {slot} on each server it runs on."
+msgid "{service} gets its own fleet address on each server it runs on."
+msgstr "{service} gets its own fleet address on each server it runs on."
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} keeps the old volumes for 7 days"
@@ -20260,11 +20287,14 @@ msgstr "It can't reach replicas on other servers"
 msgid "It doesn't answer for the domain with its certificate"
 msgstr "It doesn't answer for the domain with its certificate"
 
-msgid "Its agent is offline"
-msgstr "Its agent is offline"
+msgid "It's down"
+msgstr "It's down"
 
-msgid "Its agent is too old to serve the domain"
-msgstr "Its agent is too old to serve the domain"
+msgid "It's waiting for its agent"
+msgstr "It's waiting for its agent"
+
+msgid "Its agent is outdated, so it doesn't serve the domain"
+msgstr "Its agent is outdated, so it doesn't serve the domain"
 
 msgid "Its own server alone reaches it"
 msgstr "Its own server alone reaches it"
@@ -20272,9 +20302,14 @@ msgstr "Its own server alone reaches it"
 msgid "Method"
 msgstr "Method"
 
-#. placeholder {0}: r.serverName || r.address
-msgid "Out while {0} is unhealthy"
-msgstr "Out while {0} is unhealthy"
+msgid "Out while {name} is down"
+msgstr "Out while {name} is down"
+
+msgid "Out while {name} is unhealthy"
+msgstr "Out while {name} is unhealthy"
+
+msgid "Out while {name} is waiting for its agent"
+msgstr "Out while {name} is waiting for its agent"
 
 #. placeholder {0}: path.domain
 msgid "Point {0} at"
@@ -20318,8 +20353,8 @@ msgstr "{0} of requests"
 msgid "{0} s before a replica stops"
 msgstr "{0} s before a replica stops"
 
-msgid "{blocked, plural, one {# can't use its fleet address} other {# can't use their fleet addresses}}"
-msgstr "{blocked, plural, one {# can't use its fleet address} other {# can't use their fleet addresses}}"
+msgid "{attention, plural, one {# needs attention} other {# need attention}}"
+msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
 
 #. placeholder {0}: path.replicas.length
 msgid "{replicasHealthy} of {0} healthy"

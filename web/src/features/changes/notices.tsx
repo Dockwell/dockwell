@@ -3,7 +3,6 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import {
   BackupMethod,
-  Connection,
   DockerCleanupKind,
   type HostAccess,
   HostAccessKind,
@@ -30,6 +29,7 @@ import { useDetectionWords } from "../apps/detection";
 import { deployKeyNameOf, gitlabConnectionNameOf } from "../apps/gitHost";
 import { useServices } from "../apps/useServices";
 import { engineOfImage } from "../databases/useDatabases";
+import { useAgentBehind, useMayUpdateAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
@@ -1106,7 +1106,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
   const managed = useManagedElsewhere();
   const mesh = useMeshWords();
   const words = useChangeWords();
-  const { servers: fleetServers } = useFleetView();
+  const agentBehind = useAgentBehind();
+  const mayUpdateAgents = useMayUpdateAgents();
   const list = (names: readonly string[]) =>
     new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(names);
   const { rest } = useReaches(plan);
@@ -1203,33 +1204,49 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         return { key, title, detail: [path.endpoints.join(" · "), tests].filter(Boolean).join(" · ") };
       }
       // A domain served from every server, or not from some of them (ADR 0120). Each names the domain first.
-      case "fleet_ingress_away": {
-        const [domain = "", server = ""] = note.names;
+      // The control plane says which servers it leaves out and why, each by name and ID,
+      // in the words the server list has for its state, with the way to its server.
+      case "fleet_ingress_away":
+      case "fleet_ingress_waiting": {
+        const [domain = "", server = "", id = ""] = note.names;
         if (!server) break;
-        // One that joined and whose agent hasn't connected yet is said as the Servers list says it.
-        const waiting = fleetServers?.some((s) => s.name === server && s.connection === Connection.PENDING);
-        return waiting
-          ? {
-              key,
-              server,
-              title: t`${server} is waiting for its agent, so it won't serve ${domain}`,
-              detail: t`Plan this again once its agent connects to serve it from there too.`,
-            }
-          : {
-              key,
-              server,
-              title: t`${server} is offline, so it won't serve ${domain}`,
-              detail: t`Plan this again once it's back to serve it from there too.`,
-            };
+        const open = id ? (
+          <Link to="/servers/$serverId" params={{ serverId: id }}>
+            {t`Open ${server}`}
+          </Link>
+        ) : null;
+        const waiting = note.reason === "fleet_ingress_waiting";
+        return {
+          key,
+          server,
+          title: waiting
+            ? t`${server} is waiting for its agent, so it won't serve ${domain}`
+            : t`${server} is down, so it won't serve ${domain}`,
+          detail: (
+            <>
+              {waiting ? t`Plan this again once its agent connects.` : t`Plan this again once it's back.`}
+              {open ? " " : null}
+              {open}
+            </>
+          ),
+        };
       }
       case "fleet_ingress_old_agent": {
-        const [domain = "", server = ""] = note.names;
+        const [domain = "", server = "", id = ""] = note.names;
         if (!server) break;
+        // Where its agent is known to be behind, the fix is updating it, one step away.
+        const update = id && mayUpdateAgents && agentBehind(id);
         return {
           key,
           server,
           title: t`${server} can't serve fleet addresses, so it won't serve ${domain}`,
-          detail: t`Update its agent and check its network privileges, then plan this again.`,
+          detail: update ? (
+            <Link to="/servers/$serverId/updates" params={{ serverId: id }}>
+              {t`Update its agent`}
+            </Link>
+          ) : (
+            t`Check its network privileges, then plan this again.`
+          ),
         };
       }
       case "fleet_ingress_unreached": {
@@ -1971,7 +1988,8 @@ export function useAsides(plan: Plan | undefined): Notice[] {
       const [, service = "", slot = ""] = note.names;
       out.push({
         key: `${note.reason}-${i}`,
-        title: slot ? t`${service} takes fleet address ${slot} on each server it runs on.` : `${note.message}.`,
+        // The address's number is the control plane's; what a person needs is that it has its own.
+        title: slot ? t`${service} gets its own fleet address on each server it runs on.` : `${note.message}.`,
       });
     }
     // Where the scheduler puts each replica, and why, as the control plane decided it (ADR 0118).

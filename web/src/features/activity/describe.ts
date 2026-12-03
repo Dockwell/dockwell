@@ -61,8 +61,8 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           const app = event.subject?.name;
           return {
             title: app
-              ? t`Every server now reaches ${app} by its fleet addresses`
-              : t`Every server now reaches the app by its fleet addresses`,
+              ? t`${app} is now reached by its fleet addresses alone, from every server`
+              : t`The app is now reached by its fleet addresses alone, from every server`,
             icon: "globe",
           };
         }
@@ -1581,7 +1581,7 @@ function describeChange(change: Change, summaries: ReadonlyMap<string, string>, 
   // is said in Dockwell's words, not its author's (ADR 0084).
   let title = change.elsewhere?.editsElsewhere
     ? i18n._(msg`A change in a project you can't see`)
-    : (meshPathTitle(change, i18n) ?? change.summary);
+    : shownSummary(change, i18n);
   if (reverted !== undefined) title = i18n._(change.rollback ? msg`Roll back: ${reverted}` : msg`Undo: ${reverted}`);
   const icon = changeIcon(change);
   switch (change.state) {
@@ -1598,6 +1598,14 @@ function describeChange(change: Change, summaries: ReadonlyMap<string, string>, 
  * chose them (ADR 0127), in words of the reader's language, where the summary is
  * the control plane's English. Undefined for any other change.
  */
+/**
+ * A change's summary as the timeline says it, which an undo of it names too: the
+ * panel's own words where it has them, else its author's.
+ */
+export function shownSummary(change: Change, i18n: I18n): string {
+  return meshPathTitle(change, i18n) ?? change.summary;
+}
+
 function meshPathTitle(change: Change, i18n: I18n): string | undefined {
   if (change.proposedVia !== Surface.AUTOMATIC) return undefined;
   const moved = (change.plan?.notes ?? []).filter((n) => n.reason === "mesh_path_changed" && n.meshPath);
@@ -1605,11 +1613,11 @@ function meshPathTitle(change: Change, i18n: I18n): string | undefined {
   if (!one?.meshPath) return undefined;
   if (moved.length === 1) {
     const { firstServer: a, secondServer: b } = one.meshPath;
-    return i18n._(msg`Moved ${a} and ${b} to a tested private network path`);
+    return i18n._(msg`Move ${a} and ${b} to a tested private network path`);
   }
   return plural(moved.length, {
-    one: "Moved # pair of servers to tested private network paths",
-    other: "Moved # pairs of servers to tested private network paths",
+    one: "Move # pair of servers to tested private network paths",
+    other: "Move # pairs of servers to tested private network paths",
   });
 }
 

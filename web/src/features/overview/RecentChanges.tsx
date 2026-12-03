@@ -7,6 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 
 import { EventTimeline, foldFailures } from "../activity/ActivityPage";
+import { shownSummary } from "../activity/describe";
 import { type EventFilter, useEvents } from "../activity/useEvents";
 import { useControlPlaneNow } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
@@ -35,7 +36,7 @@ export function RecentChanges({
   /** A heading and the timeline with no panel round them, as a phone's fleet overview has them. */
   unboxed?: boolean;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const now = useControlPlaneNow(15_000);
   const filter = useMemo<EventFilter>(
     () => ({ kinds: [...kinds], serverId: "", resourceId: "", actorId: "", actorKind: ActorKind.UNSPECIFIED }),
@@ -46,9 +47,9 @@ export function RecentChanges({
   // What reverted changes were called, so an undo can say what it undid.
   const summaries = useMemo(() => {
     const out = new Map<string, string>();
-    for (const e of events ?? []) if (e.change) out.set(e.id, e.change.summary);
+    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n));
     return out;
-  }, [events]);
+  }, [events, i18n]);
   // What happened, newest first. Plans still waiting are one line under it, and discarded ones nothing.
   // A failure's rollback is one row with it, as on Activity.
   const { shown, folded } = useMemo(() => {

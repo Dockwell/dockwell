@@ -558,27 +558,47 @@ describe("Activity", () => {
       time: timestampFromDate(new Date(Date.now() - 10 * 60_000)),
       actor: dockwell,
       surface: Surface.AUTOMATIC,
-      subject: { id: "svc_shop", name: "shop", scope: "env_prod" },
+      // As the API gives it: a change, about the app by its ID (ADR 0129).
+      subject: { id: "svc_01M8WT7TP1PCJ1J7F1R801RG32", name: "shop", scope: "env_01M8WT7TP1PCJ1J7F1R801RG30" },
+    });
+    // The same change failed, and an undo of the applied one, which names it in the panel's words too.
+    const failed = moved(paths, { id: "chg_paths_failed", state: ChangeState.FAILED, error: "web-2 didn't answer" });
+    const undo = moved(applied(shopPlanned(), new Date(Date.now() - 2 * 60_000)), {
+      id: "chg_paths_undo",
+      summary: "Undo Select measured private network paths",
+      reverts: "chg_paths",
     });
     const watch = feed<WatchEventsResponse>();
-    watch.push(snapshot([changeEvent(paths), retired]));
-    renderActivity(watch, { changes: { getChange: () => ({ change: paths }) } });
-
-    await screen.findByRole("row", { name: /Every server now reaches shop by its fleet addresses/ });
-    await user.click(
-      await screen.findByRole("row", { name: /Moved web-1 and web-2 to a tested private network path/ }),
-    );
-    const detail = await screen.findByRole("region", {
-      name: "Moved web-1 and web-2 to a tested private network path",
+    watch.push(snapshot([changeEvent(undo), changeEvent(paths), changeEvent(failed), retired]));
+    renderActivity(watch, {
+      changes: { getChange: (req) => ({ change: req.id === failed.id ? failed : req.id === undo.id ? undo : paths }) },
     });
-    const moves = await within(detail).findByRole("list", { name: "Paths" });
-    expect(within(moves).getByText("web-1 and web-2 moved from Dockwell relay to Public IPv4")).toBeVisible();
+
+    await screen.findByRole("row", { name: /shop is now reached by its fleet addresses alone, from every server/ });
+    await screen.findByRole("row", { name: /Undo: Move web-1 and web-2 to a tested private network path/ });
+    const moves = await screen.findAllByRole("row", { name: /^Move web-1 and web-2 to a tested private network path/ });
+    const done = moves.find((row) => !row.textContent?.includes("Failed"));
+    if (!done) throw new Error("no row for the applied path change");
+    await user.click(done);
+    const detail = await screen.findByRole("region", {
+      name: "Move web-1 and web-2 to a tested private network path",
+    });
+    const listed = await within(detail).findByRole("list", { name: "Paths" });
+    expect(within(listed).getByText("web-1 and web-2 moved from Dockwell relay to Public IPv4")).toBeVisible();
     expect(
-      within(moves).getByText("From 198.51.100.9:51821 to 198.51.100.7:51820 and 198.51.100.8:51820"),
+      within(listed).getByText("From 198.51.100.9:51821 to 198.51.100.7:51820 and 198.51.100.8:51820"),
     ).toBeVisible();
-    expect(within(moves).getByText("web-2 to web-1 over Public IPv4 (Answered in 1.4 ms)")).toBeVisible();
+    expect(within(listed).getByText("web-2 to web-1 over Public IPv4 (Answered in 1.4 ms)")).toBeVisible();
     // The control plane's English summary gives way to the panel's words.
-    expect(screen.queryByText("Select measured private network paths")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select measured private network paths/)).not.toBeInTheDocument();
+
+    // A change that failed says what it does, not that it did.
+    await user.click(await screen.findByRole("row", { name: /^Move web-1 and web-2 .*Failed/ }));
+    const failedDetail = await screen.findByRole("region", {
+      name: "Move web-1 and web-2 to a tested private network path",
+    });
+    const failedMoves = await within(failedDetail).findByRole("list", { name: "Paths" });
+    expect(within(failedMoves).getByText("Move web-1 and web-2 from Dockwell relay to Public IPv4")).toBeVisible();
   });
 
   it("says what a server's public address was set to, and what it was, so it can be put back", async () => {

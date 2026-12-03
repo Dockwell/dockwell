@@ -796,6 +796,16 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		}
 		return e
 	}
+	if a.Action == fleetingress.ActionAddressOnlyRetired {
+		// A change to how an app is served, about the app, as its ID names it. A row
+		// from before the keeper named the app by ID holds its name alone, which says
+		// no app the timeline can find, so it's about none (ADR 0129).
+		e.Kind = dockwellv1.EventKind_EVENT_KIND_CHANGE
+		if name := look.Name(a.Target); name != "" {
+			e.Subject = &dockwellv1.EventSubject{Id: a.Target, Name: name, Scope: look.Scope(a.Target)}
+		}
+		return e
+	}
 	if a.Action == cistatus.ActionFailed || a.Action == cistatus.ActionRetried {
 		e.Kind = dockwellv1.EventKind_EVENT_KIND_CHANGE
 		e.Subject = &dockwellv1.EventSubject{Id: a.Target, Name: look.Name(a.Target), Scope: look.Scope(a.Target)}

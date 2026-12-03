@@ -379,6 +379,37 @@ describe("a plan's fields, in words", () => {
     expect(said.join(" | ")).not.toMatch(/filled|client|revision|auth\.example\.com/);
   });
 
+  it("reads a route served from every server as where it's served from, never its key, fingerprint or address (ADR 0120)", () => {
+    // What resource.Diff gives for a route a fleet plan changes, field for field.
+    const on = reads(
+      rowsOf({
+        kind: "route",
+        changes: [
+          removed("proof", "http"),
+          added("fleet.sign_in_key", "", true),
+          added("fleet.sign_in_key_fingerprint", "ab12cd"),
+          added("fleet.address_slot", "2"),
+          added("fleet.sticky", "true"),
+        ],
+      }),
+    );
+    expect(on).toContain("served from from one server to every server [change]");
+    expect(on).toContain("sends a visitor back to their replica from no to yes [change]");
+    expect(on).toHaveLength(2);
+    expect(on.join(" | ")).not.toMatch(/fleet\.|sign_in|ab12cd|slot|proof|http/);
+    const off = reads(
+      rowsOf({
+        kind: "route",
+        changes: [
+          removed("fleet.sign_in_key_fingerprint", "ab12cd"),
+          removed("fleet.address_slot", "2"),
+          added("proof", "http"),
+        ],
+      }),
+    );
+    expect(off).toEqual(["served from from every server to one server [change]"]);
+  });
+
   it("groups one port's fields into what they mean", () => {
     const rows = rowsOf({
       kind: "service",

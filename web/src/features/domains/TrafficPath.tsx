@@ -3,6 +3,7 @@ import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
+  Connection,
   DomainService,
   HealthState,
   type TrafficPath as Path,
@@ -20,7 +21,9 @@ import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { UpdateAgentLink, useAgentBehind, useMayUpdateAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
+import { useFleetView } from "../servers/useFleet";
 import "./TrafficPath.css";
 
 /** How often the path is read again while it's open: shares and health move. */
@@ -138,7 +141,11 @@ export function TrafficPathView({ path }: { path: Path }) {
   const entry = path.entry;
   const serving = path.ingress.filter((i) => i.healthy).length;
   const replicasHealthy = path.replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
-  const blocked = path.replicas.filter((r) => r.fleetAddressProblem).length;
+  // What each replica's server says it should check: a problem's words come from the agent,
+  // so the line counts them as needing attention, not as one known state.
+  const attention = path.replicas.filter((r) => r.fleetAddressProblem).length;
+  // A replica on a server whose agent is too old to serve the domain is too old to check its replicas.
+  const oldIngress = new Set(path.ingress.filter((i) => i.problem === TrafficProblem.OLD_AGENT).map((i) => i.serverId));
   // A domain whose routes reach more than one app names each app above its replicas.
   const byService: [string, TrafficReplica[]][] = [];
   for (const r of path.replicas) {
@@ -227,12 +234,7 @@ export function TrafficPathView({ path }: { path: Path }) {
           <p className="traffic-step-sub">
             {[
               t`${replicasHealthy} of ${path.replicas.length} healthy`,
-              blocked > 0
-                ? plural(blocked, {
-                    one: "# can't use its fleet address",
-                    other: "# can't use their fleet addresses",
-                  })
-                : "",
+              attention > 0 ? plural(attention, { one: "# needs attention", other: "# need attention" }) : "",
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -244,7 +246,12 @@ export function TrafficPathView({ path }: { path: Path }) {
                   <h4 className="traffic-group-title">{service}</h4>
                   <ul className="traffic-list">
                     {replicas.map((r) => (
-                      <ReplicaRow key={`${r.service}@${r.serverId}`} replica={r} mesh={path.mesh} />
+                      <ReplicaRow
+                        key={`${r.service}@${r.serverId}`}
+                        replica={r}
+                        mesh={path.mesh}
+                        oldAgent={oldIngress.has(r.serverId)}
+                      />
                     ))}
                   </ul>
                 </section>
@@ -253,7 +260,12 @@ export function TrafficPathView({ path }: { path: Path }) {
           ) : (
             <ul className="traffic-list traffic-replicas">
               {path.replicas.map((r) => (
-                <ReplicaRow key={`${r.service}@${r.serverId}`} replica={r} mesh={path.mesh} />
+                <ReplicaRow
+                  key={`${r.service}@${r.serverId}`}
+                  replica={r}
+                  mesh={path.mesh}
+                  oldAgent={oldIngress.has(r.serverId)}
+                />
               ))}
             </ul>
           )}
@@ -308,6 +320,17 @@ export function TrafficPathView({ path }: { path: Path }) {
 
 function Entry({ path }: { path: Path }) {
   const { t } = useLingui();
+  const connection = useConnectionOf();
+  // Why a record is out, in the word Servers has for its server: down, or waiting for its
+  // agent. A connected server's is out as it doesn't serve the domain, which is unhealthy here.
+  const withdrawn = (serverId: string, name: string) => {
+    const state = connection(serverId);
+    return state === Connection.UNREACHABLE
+      ? t`Out while ${name} is down`
+      : state === Connection.PENDING
+        ? t`Out while ${name} is waiting for its agent`
+        : t`Out while ${name} is unhealthy`;
+  };
   const entry = path.entry;
   const cloud = path.cloudEntry;
   if (cloud)
@@ -373,7 +396,7 @@ function Entry({ path }: { path: Path }) {
               {r.type} {r.address}
             </span>
             <span className="traffic-meta">
-              {r.withdrawn ? t`Out while ${r.serverName || r.address} is unhealthy` : r.serverName}
+              {r.withdrawn ? withdrawn(r.serverId, r.serverName || r.address) : r.serverName}
             </span>
           </li>
         ))}
@@ -385,6 +408,12 @@ function Entry({ path }: { path: Path }) {
       ) : null}
     </>
   );
+}
+
+/** A server's connection, as the fleet says it now, by its ID. */
+function useConnectionOf(): (serverId: string) => Connection | undefined {
+  const { servers } = useFleetView();
+  return (serverId) => servers?.find((s) => s.id === serverId)?.connection;
 }
 
 /** A server's name, which opens its page: what's wrong with it, and how to fix it, is there. */
@@ -411,12 +440,15 @@ function Problem({ children }: { children: ReactNode }) {
 
 function IngressRow({ ingress }: { ingress: TrafficIngress }) {
   const { t } = useLingui();
+  // A server that isn't connected is down, or waiting for its agent, as Servers says it.
+  const waiting = useConnectionOf()(ingress.serverId) === Connection.PENDING;
+  const mayUpdate = useMayUpdateAgents();
   const problemWords = (i: TrafficIngress) => {
     switch (i.problem) {
       case TrafficProblem.OFFLINE:
-        return t`Its agent is offline`;
+        return waiting ? t`It's waiting for its agent` : t`It's down`;
       case TrafficProblem.OLD_AGENT:
-        return t`Its agent is too old to serve the domain`;
+        return t`Its agent is outdated, so it doesn't serve the domain`;
       case TrafficProblem.INGRESS:
         return i.message;
       case TrafficProblem.NOT_SERVING:
@@ -435,8 +467,8 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
             ? ingress.problem === TrafficProblem.REMOTES_CLOSED
               ? "degraded"
               : "healthy"
-            : ingress.stale
-              ? "unknown"
+            : waiting
+              ? "stopped"
               : "down"
         }
         label={<ServerName id={ingress.serverId} name={ingress.serverName} />}
@@ -452,24 +484,21 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
       {ingress.problem !== TrafficProblem.UNSPECIFIED ? (
         <span className="traffic-reason">{problemWords(ingress)}</span>
       ) : null}
-      {ingress.problem === TrafficProblem.OLD_AGENT ? (
+      {ingress.problem === TrafficProblem.OLD_AGENT && mayUpdate ? (
         <span className="traffic-actions">
-          <RouterButtonLink
-            to="/servers/$serverId/updates"
-            params={{ serverId: ingress.serverId }}
-            variant="secondary"
-            size="sm"
-          >
-            <Trans>Update its agent</Trans>
-          </RouterButtonLink>
+          <UpdateAgentLink serverId={ingress.serverId} />
         </span>
       ) : null}
     </li>
   );
 }
 
-function ReplicaRow({ replica, mesh }: { replica: TrafficReplica; mesh: boolean }) {
+function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh: boolean; oldAgent: boolean }) {
   const { t } = useLingui();
+  // Where its fix is updating its server's agent, and that agent is known to be behind:
+  // too old to serve the domain, or another version than the control plane's.
+  const behind = useAgentBehind()(replica.serverId);
+  const mayUpdate = useMayUpdateAgents();
   const status = replica.draining ? "deploying" : replicaStatus(replica.health);
   // A share is of requests a replica can take: one that's down or stopped takes none, which its badge says.
   const serves = status === "healthy" || status === "deploying";
@@ -495,6 +524,11 @@ function ReplicaRow({ replica, mesh }: { replica: TrafficReplica; mesh: boolean 
         </span>
       ) : null}
       {replica.fleetAddressProblem ? <Problem>{replica.fleetAddressProblem}</Problem> : null}
+      {replica.fleetAddressProblem && (oldAgent || behind) && mayUpdate ? (
+        <span className="traffic-actions">
+          <UpdateAgentLink serverId={replica.serverId} />
+        </span>
+      ) : null}
     </li>
   );
 }

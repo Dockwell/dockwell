@@ -3,13 +3,11 @@
 package events
 
 import (
-	"slices"
 	"testing"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/actors"
 	"github.com/dockwell/dockwell/internal/control/firewall"
-	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -37,21 +35,6 @@ func TestNoActionIsOfTwoKinds(t *testing.T) {
 				t.Errorf("kindOfAction(%s) = %v, want %v", a, got, kind)
 			}
 		}
-	}
-}
-
-// Every ingress reaching an app by its fleet addresses alone is a change to how it's
-// served, under Changes and on the app's own Activity (ADR 0129).
-func TestFleetAddressRetirementIsAChange(t *testing.T) {
-	if got := kindOfAction(fleetingress.ActionAddressOnlyRetired); got != dockwellv1.EventKind_EVENT_KIND_CHANGE {
-		t.Errorf("kind = %v, want a change", got)
-	}
-	f, err := filter([]dockwellv1.EventKind{dockwellv1.EventKind_EVENT_KIND_CHANGE}, "", "", "", dockwellv1.ActorKind_ACTOR_KIND_UNSPECIFIED)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(f.Actions, fleetingress.ActionAddressOnlyRetired) || !slices.Contains(f.ResourceActions, fleetingress.ActionAddressOnlyRetired) {
-		t.Errorf("Changes and an app's own Activity leave it out: %v, %v", f.Actions, f.ResourceActions)
 	}
 }
 

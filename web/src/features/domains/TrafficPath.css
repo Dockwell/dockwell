@@ -182,11 +182,15 @@
   overflow-wrap: anywhere;
 }
 
-/* A server's or an app's name opens its page, and reads as a name until it's pointed at. */
+/* A server's or an app's name opens its page, with a quiet underline at every width, so a
+   touch screen tells it opens something too, darker once pointed at. */
 .traffic-server,
-.traffic-name {
+a.traffic-name {
   color: var(--ink);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 .traffic-name {
@@ -195,7 +199,7 @@
 
 .traffic-server:hover,
 a.traffic-name:hover {
-  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 
 .traffic-server:focus-visible,
@@ -235,6 +239,15 @@ a.traffic-name:hover {
 @media (max-width: 720px) {
   .traffic-steps {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A finger's target: each name takes 44 px, as everything a phone taps does. */
+  .traffic-server,
+  a.traffic-name {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 
   .traffic-group + .traffic-group {

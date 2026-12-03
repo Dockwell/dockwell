@@ -183,6 +183,15 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     step("fleet ingress: on a phone, the traffic path fits, one step under another");
     await atWidth(page, { width: 390, height: 844 });
     await run.fitsPhone(page, "The traffic path");
+    // Each server's and app's name opens its page, so a finger has 44 px of it.
+    for (const link of await sheet.locator("a.traffic-server, a.traffic-name").all()) {
+      const box = await link.boundingBox();
+      if (!box || box.width < 44 || box.height < 44) {
+        throw new Error(
+          `"${await link.innerText()}" in the traffic path takes taps over ${box?.width}x${box?.height} px (< 44x44)`,
+        );
+      }
+    }
     await shoot(page, "fleet-ingress-phone");
     await sheet.getByRole("button", { name: "Close" }).click();
     await atWidth(page, { width: 1440, height: 900 });

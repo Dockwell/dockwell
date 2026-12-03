@@ -48,6 +48,24 @@ const (
 // Its target is the service.
 const ActionAddressOnlyRetired = "fleet.address_only_retired"
 
+// RecordAddressOnlyRetired records that every ingress reaches a service, by its
+// name in environment, by its fleet addresses alone. The event is about the app by
+// its ID, so the timeline names it, lists it on the app's own Activity, and shows it
+// to the app's project; an app gone since keeps its name, which names none.
+func RecordAddressOnlyRetired(ctx context.Context, tx *store.Tx, at time.Time, environment, service string) error {
+	app := service
+	if r, err := tx.GetResource(ctx, "service", environment, service); err == nil {
+		app = r.ID
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	return tx.RecordEvent(ctx, store.Event{
+		ID: id.New(id.Event), At: at, Actor: "system", Action: ActionAddressOnlyRetired,
+		Subject: app, Target: app, Surface: store.SurfaceAutomatic,
+		Detail: "Every ingress verified its fleet addresses, so address-only upstreams were withdrawn",
+	})
+}
+
 // Balancer is a server's agent, as fleet routes go to it.
 type Balancer interface {
 	BalancesFleet() bool
@@ -1130,11 +1148,7 @@ func (k *Keeper) addressLeases(ctx context.Context, routes []Route, capable map[
 			if err := tx.ProtectFleetAddress(ctx, s.environment, s.service); err != nil {
 				return err
 			}
-			return tx.RecordEvent(ctx, store.Event{
-				ID: id.New(id.Event), At: k.now(), Actor: "system", Action: ActionAddressOnlyRetired,
-				Subject: s.environment, Target: s.service, Surface: store.SurfaceAutomatic,
-				Detail: "Every ingress verified its fleet addresses, so address-only upstreams were withdrawn",
-			})
+			return RecordAddressOnlyRetired(ctx, tx, k.now(), s.environment, s.service)
 		}); err != nil {
 			return err
 		}

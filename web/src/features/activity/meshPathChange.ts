@@ -20,24 +20,33 @@ export interface MeshPathChange {
  * sheet and Activity both show it: one sentence, the endpoints it left and took,
  * and the tests it went by.
  */
-export function useMeshPathChange(): (path: MeshPathEvidence) => MeshPathChange {
+export function useMeshPathChange(): (path: MeshPathEvidence, applied: boolean) => MeshPathChange {
   const { t, i18n } = useLingui();
   const mesh = useMeshWords();
   const list = (items: readonly string[]) =>
     new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(items);
-  return (path) => {
+  // Said as done once the change applied, and as what it does before then or when it
+  // failed, as every other change's title says what it does.
+  return (path, applied) => {
     const { firstServer: a, secondServer: b, relayServer: relay } = path;
     const kind = mesh.path(path.kind);
     const after = path.kind === "relay" && relay ? t`${kind} through ${relay}` : kind;
+    const before = mesh.path(path.previousKind);
     let title: string;
-    if (!path.previousKind) title = t`${a} and ${b} now connect over ${after}`;
+    if (!path.previousKind)
+      title = applied ? t`${a} and ${b} now connect over ${after}` : t`Connect ${a} and ${b} over ${after}`;
     else if (path.previousKind === path.kind && path.kind === "relay" && relay)
-      title = t`${a} and ${b} moved to a Dockwell relay endpoint on ${relay}`;
-    else if (path.previousKind === path.kind) title = t`${a} and ${b} moved to another ${kind} endpoint`;
-    else {
-      const before = mesh.path(path.previousKind);
-      title = t`${a} and ${b} moved from ${before} to ${after}`;
-    }
+      title = applied
+        ? t`${a} and ${b} moved to another Dockwell relay endpoint on ${relay}`
+        : t`Move ${a} and ${b} to another Dockwell relay endpoint on ${relay}`;
+    else if (path.previousKind === path.kind)
+      title = applied
+        ? t`${a} and ${b} moved to another ${kind} endpoint`
+        : t`Move ${a} and ${b} to another ${kind} endpoint`;
+    else
+      title = applied
+        ? t`${a} and ${b} moved from ${before} to ${after}`
+        : t`Move ${a} and ${b} from ${before} to ${after}`;
     const was = list(path.previousEndpoints);
     const now = list(path.endpoints);
     const endpoints = was && now ? t`From ${was} to ${now}` : now ? t`Now ${now}` : "";
