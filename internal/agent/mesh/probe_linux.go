@@ -29,6 +29,10 @@ func probePeers(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
 }
 
 func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
+	probePeerEchoesContext(context.Background(), desired, rows, full)
+}
+
+func probePeerEchoesContext(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
 	local, err := netip.ParsePrefix(desired.GetAddress())
 	if err != nil || !local.Addr().Is4() {
 		return
@@ -72,13 +76,16 @@ func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake
 	if len(ceilings) != 0 {
 		fullDone = make(chan struct{})
 		go func() {
-			probeEchoes(local.Addr(), deadline, ceilings, func(ip netip.Addr) { fullPassed[ip] = true })
+			probeEchoesContext(ctx, local.Addr(), deadline, ceilings, func(ip netip.Addr) { fullPassed[ip] = true })
 			close(fullDone)
 		}()
 	}
-	probeEchoes(local.Addr(), deadline, small, func(ip netip.Addr) { smallPassed[ip] = true })
+	probeEchoesContext(ctx, local.Addr(), deadline, small, func(ip netip.Addr) { smallPassed[ip] = true })
 	if fullDone != nil {
 		<-fullDone
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	after, err := c.Device(fleet.Interface)
 	if err != nil {
@@ -119,6 +126,10 @@ func relayProbeEndpoint(c *wgctrl.Client, desired *agentv1.MeshDesired) string {
 
 // probeEchoes requires an exact, nonce-bound reply at the requested IP size.
 func probeEchoes(local netip.Addr, deadline time.Time, sizes map[netip.Addr]int, pass func(netip.Addr)) {
+	probeEchoesContext(context.Background(), local, deadline, sizes, pass)
+}
+
+func probeEchoesContext(ctx context.Context, local netip.Addr, deadline time.Time, sizes map[netip.Addr]int, pass func(netip.Addr)) {
 	lc := net.ListenConfig{Control: func(_, _ string, conn syscall.RawConn) error {
 		var setErr error
 		err := conn.Control(func(fd uintptr) {
@@ -132,11 +143,13 @@ func probeEchoes(local netip.Addr, deadline time.Time, sizes map[netip.Addr]int,
 		}
 		return setErr
 	}}
-	sock, err := lc.ListenPacket(context.Background(), "ip4:icmp", local.String())
+	sock, err := lc.ListenPacket(ctx, "ip4:icmp", local.String())
 	if err != nil {
 		return
 	}
 	defer sock.Close()
+	stop := context.AfterFunc(ctx, func() { _ = sock.Close() })
+	defer stop()
 	if err := sock.SetDeadline(deadline); err != nil {
 		return
 	}

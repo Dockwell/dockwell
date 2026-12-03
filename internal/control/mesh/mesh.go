@@ -42,12 +42,13 @@ const pathConfirmationsSetting = "mesh.path-confirmations.v1"
 
 // Manager plans membership and sends the reviewed mesh to authenticated agents.
 type Manager struct {
-	removed map[string]bool
-	db      *store.DB
-	engine  *revision.Engine
-	fleet   *fleet.Hub
-	log     *slog.Logger
-	wake    chan struct{}
+	removed  map[string]bool
+	db       *store.DB
+	engine   *revision.Engine
+	fleet    *fleet.Hub
+	log      *slog.Logger
+	wake     chan struct{}
+	pathWake chan struct{}
 	// Discovery wires health before Run starts.
 	health dnsHealth
 	drains sync.Map // store.MeshService -> *dnsDrain
@@ -195,7 +196,8 @@ type snapshot struct {
 func New(db *store.DB, engine *revision.Engine, hub *fleet.Hub, log *slog.Logger) *Manager {
 	m := &Manager{
 		db: db, engine: engine, fleet: hub, log: log, wake: make(chan struct{}, 1),
-		acked: map[string]uint64{}, streams: map[string]*stream{}, removed: map[string]bool{}, reports: map[string]*agentv1.MeshReport{},
+		pathWake: make(chan struct{}, 1),
+		acked:    map[string]uint64{}, streams: map[string]*stream{}, removed: map[string]bool{}, reports: map[string]*agentv1.MeshReport{},
 	}
 	_, _ = rand.Read(m.probeSecret[:])
 	return m
@@ -239,6 +241,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			previous = last.GetPathResults()
 		}
 		first := !s.heardAny
+		pathProgress := !bytes.Equal(s.reported, report.GetApplied()) || last.GetTrialPassedLease() != report.GetTrialPassedLease()
 		s.heard(report.GetApplied())
 		echoChanged := s.observePaths(report, now)
 		if len(previous) > 0 || len(report.GetPathResults()) > 0 || len(report.GetPathReceipts()) > 0 {
@@ -254,8 +257,12 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 		}
 		dirty := first || echoChanged || !samePolicyInputs(m.reports[server], report)
 		m.reports[server] = report
+		trial := m.pathTrial
+		immediate := pathProgress && trial != nil && trial.agents[server] != nil && m.fallbackAcknowledged(trial, now)
 		m.mu.Unlock()
-		if dirty {
+		if immediate {
+			m.signalPath()
+		} else if dirty {
 			m.signal()
 		}
 	}
@@ -301,6 +308,13 @@ func (m *Manager) serve(ctx context.Context, server string, s *stream, send func
 func (m *Manager) signal() {
 	select {
 	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) signalPath() {
+	select {
+	case m.pathWake <- struct{}{}:
 	default:
 	}
 }
@@ -438,12 +452,16 @@ func (m *Manager) Run(ctx context.Context) {
 			dirty = handoffs || !maps.Equal(next, observed) || window != probeWindow && len(next) > 1
 			probeWindow = window
 			observed = next
+		case <-m.pathWake:
+			dirty = true
 		case <-m.wake:
 			timer := time.NewTimer(300 * time.Millisecond)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
 				return
+			case <-m.pathWake:
+				timer.Stop()
 			case <-timer.C:
 			}
 			select {
@@ -882,9 +900,6 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 		installed[id] = bytes.Equal(stream.reported, digest)
 		if trialLease != nil && trial.shadow {
 			installed[id], finished[id] = m.shadowProgress(trial, id, stream.reported, d)
-		} else if lease.GetTrialStart() {
-			finished[id] = bytes.Equal(stream.reported, addresses.PolicyDigest(lease.GetSettled())) &&
-				m.reports[id].GetTrialPassedLease() == trial.id
 		}
 		stream.replaceWithProbes(d, probes, !installed[id])
 	}
@@ -895,14 +910,8 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 		return m.shadowReady(trial, s, installed, finished)
 	}
 	trial.ready = false
-	for id, lease := range trial.agents {
-		if trial.started && len(lease.GetTrialPeers()) > 0 {
-			if !finished[id] {
-				return nil
-			}
-		} else if !installed[id] {
-			return nil
-		}
+	if !m.fallbackAcknowledged(trial, s.paths.now) {
+		return nil
 	}
 	if !trial.started {
 		trial.started = true

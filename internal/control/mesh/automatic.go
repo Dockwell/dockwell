@@ -99,7 +99,8 @@ func (m *Manager) applyMeasuredPaths(ctx context.Context, s snapshot, next *spec
 	if err := m.engine.ApplyMeasuredMeshPaths(ctx, s.ref, s.revision, next, s.describePathChanges(next)); err != nil {
 		return err
 	}
-	m.signal()
+	// Publish the committed revision without waiting for the inventory debounce.
+	m.signalPath()
 	return nil
 }
 

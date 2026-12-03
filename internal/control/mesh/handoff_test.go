@@ -5,6 +5,7 @@ package mesh
 import (
 	"bytes"
 	"crypto/sha256"
+	"log/slog"
 	"maps"
 	"slices"
 	"testing"
@@ -203,6 +204,64 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 	if next := s.nextHandoffs()[pair]; next != nil {
 		t.Fatalf("a disconnected agent allowed a switch: %v", next)
 	}
+}
+
+func TestFallbackReportsWakeCommitOnlyWithMatchingProofs(t *testing.T) {
+	m := New(nil, nil, nil, slog.New(slog.DiscardHandler))
+	settled := &agentv1.MeshDesired{Generation: 3, ListenPort: fleet.Port}
+	active := proto.CloneOf(settled)
+	active.PathLease = &agentv1.MeshPathLease{
+		Id: "trial", TrialStart: true, Settled: settled, TrialPeers: []*agentv1.MeshPathTrialPeer{{ServerId: "peer"}},
+	}
+	trial := &pathTrial{
+		id: "trial", started: true, deadline: time.Now().Add(time.Minute),
+		agents: make(map[string]*agentv1.MeshPathLease), streams: make(map[string]string),
+	}
+	publish := map[string]func(*agentv1.MeshReport){}
+	reports := map[string]*agentv1.MeshReport{}
+	for i, id := range []string{"a", "b"} {
+		publish[id] = m.Connect(t.Context(), id, func(*agentv1.MeshDesired) error { return nil })
+		report := &agentv1.MeshReport{Generation: settled.GetGeneration(), PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), Running: true}
+		publish[id](report)
+		reports[id] = proto.CloneOf(report)
+		m.mu.Lock()
+		stream := m.streams[id]
+		stream.last = active
+		trial.agents[id], trial.streams[id] = active.GetPathLease(), stream.probeIdentity
+		m.mu.Unlock()
+	}
+	m.mu.Lock()
+	m.pathTrial = trial
+	m.mu.Unlock()
+	assertNoWake := func() {
+		t.Helper()
+		select {
+		case <-m.pathWake:
+			t.Fatal("fallback woke before both streams proved and restored the same trial")
+		default:
+		}
+	}
+	reports["a"].Applied, reports["a"].TrialPassedLease = fleet.PolicyDigest(settled), "trial"
+	publish["a"](reports["a"])
+	assertNoWake()
+	report := reports["b"]
+	report.Applied, report.TrialPassedLease = fleet.PolicyDigest(active), "trial"
+	publish["b"](report)
+	assertNoWake()
+	report = proto.CloneOf(report)
+	report.Applied, report.TrialPassedLease = fleet.PolicyDigest(settled), "old-trial"
+	publish["b"](report)
+	assertNoWake()
+	report = proto.CloneOf(report)
+	report.TrialPassedLease = "trial"
+	publish["b"](report)
+	select {
+	case <-m.pathWake:
+	default:
+		t.Fatal("the second matching proof did not wake the controller immediately")
+	}
+	publish["b"](report)
+	assertNoWake()
 }
 
 func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {

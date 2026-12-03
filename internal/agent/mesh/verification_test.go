@@ -57,9 +57,31 @@ func TestActivationRefusesARecentSettledEcho(t *testing.T) {
 	}
 }
 
-func TestFallbackStreamAcknowledgesPrepareBeforeSamplingEchoes(t *testing.T) {
+type blockedEchoManager struct {
+	*Manager
+	started chan struct{}
+}
+
+func (m *blockedEchoManager) sampleReport(ctx context.Context, echo bool) *agentv1.MeshReport {
+	if !echo {
+		return m.Manager.sampleReport(ctx, false)
+	}
+	select {
+	case m.started <- struct{}{}:
+	case <-ctx.Done():
+		return nil
+	}
+	<-ctx.Done()
+	return nil
+}
+
+func TestFallbackStreamPreemptsEchoAndReportsProofAfterRestore(t *testing.T) {
 	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 4, Peers: []*agentv1.MeshPeer{{ServerId: "b", Endpoint: "192.0.2.2:51820"}}}
-	m := &Manager{Dir: t.TempDir(), Fake: true, probed: true, running: true, desired: active, applied: fleet.PolicyDigest(active)}
+	row := &agentv1.MeshPathProbeResult{ServerId: "b", Outcome: fleet.ProbeNoAnswer}
+	m := &blockedEchoManager{Manager: &Manager{
+		Dir: t.TempDir(), Fake: true, probed: true, running: true, desired: active, applied: fleet.PolicyDigest(active),
+		pathResults: []*agentv1.MeshPathProbeResult{row},
+	}, started: make(chan struct{}, 1)}
 	prepare := proto.CloneOf(active)
 	prepare.PathLease = &agentv1.MeshPathLease{
 		Id: "fallback", ExpiresUnix: time.Now().Add(time.Minute).Unix(), Settled: active,
@@ -68,28 +90,45 @@ func TestFallbackStreamAcknowledgesPrepareBeforeSamplingEchoes(t *testing.T) {
 	activate := proto.CloneOf(prepare)
 	activate.PathLease.TrialStart = true
 	desired := make(chan *agentv1.MeshDesired, 1)
-	desired <- prepare
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	var reports []*agentv1.MeshReport
-	err := RunStream(ctx, m, slog.New(slog.DiscardHandler), desired, func(report *agentv1.MeshReport) error {
-		reports = append(reports, report)
-		switch len(reports) {
-		case 2:
-			desired <- activate
-		case 3:
-			cancel()
+	reports := make(chan *agentv1.MeshReport, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- RunStream(ctx, m, slog.New(slog.DiscardHandler), desired, func(report *agentv1.MeshReport) error {
+			reports <- report
+			return nil
+		})
+	}()
+	select {
+	case <-m.started:
+	case <-ctx.Done():
+		t.Fatal("the stream did not start the echo")
+	}
+	nextReport := func() *agentv1.MeshReport {
+		t.Helper()
+		select {
+		case report := <-reports:
+			return report
+		case err := <-done:
+			t.Fatalf("the stream exited before reporting fallback progress: %v", err)
+		case <-ctx.Done():
+			t.Fatal("fallback progress waited for a health sample")
 		}
 		return nil
-	})
-	if err != nil || len(reports) != 3 {
-		t.Fatalf("wanted initial, prepared and settled reports, got %v, %v", reports, err)
 	}
-	if ack := reports[1]; !bytes.Equal(ack.GetApplied(), fleet.PolicyDigest(prepare)) || len(ack.GetPeers()) != 0 {
-		t.Fatalf("prepare acknowledgement carried the wrong digest or sampled echoes: %v", ack)
+	desired <- prepare
+	if ack := nextReport(); !bytes.Equal(ack.GetApplied(), fleet.PolicyDigest(prepare)) || len(ack.GetPeers()) != 0 ||
+		len(ack.GetPathResults()) != 1 || !proto.Equal(ack.GetPathResults()[0], row) {
+		t.Fatalf("prepare acknowledgement omitted queued discovery or used stale health: %v", ack)
 	}
-	if proof := reports[2]; proof.GetTrialPassedLease() != "fallback" || !bytes.Equal(proof.GetApplied(), fleet.PolicyDigest(active)) || len(proof.GetPeers()) != 1 {
-		t.Fatalf("proof report did not include the restored digest and liveness: %v", proof)
+	desired <- activate
+	if proof := nextReport(); proof.GetTrialPassedLease() != "fallback" || !bytes.Equal(proof.GetApplied(), fleet.PolicyDigest(active)) || len(proof.GetPeers()) != 0 {
+		t.Fatalf("proof report did not carry the restored digest without an echo: %v", proof)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
