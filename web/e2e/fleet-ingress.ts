@@ -195,6 +195,47 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await shoot(page, "fleet-ingress-phone");
     await sheet.getByRole("button", { name: "Close" }).click();
     await atWidth(page, { width: 1440, height: 900 });
+
+    step("fleet ingress: a server's page says the domain it serves and the replica on it the domain reaches");
+    const kept = phase.replicas[0];
+    if (!kept) throw new Error("no replica is left after the drain");
+    await page.goto(`${origin}/servers/${kept.serverId}`);
+    const card = page.getByRole("region", { name: "Fleet traffic" });
+    const served = card.getByRole("region", { name: "Ingress" });
+    await served.getByText("1 of 1 serving").waitFor({ timeout: SEEN_WITHIN });
+    await served.getByText(`${Math.round(100 / replicas.length)}% of requests`).waitFor();
+    const here = card.getByRole("region", { name: "Replicas" });
+    await here.getByText("1 of 1 healthy").waitFor();
+    const appHref = await here.getByRole("link", { name: app, exact: true }).getAttribute("href");
+    if (appHref !== `/apps/${service.id}`) throw new Error(`${app} on the server's page opens ${appHref}`);
+    await here.getByText(`50% of ${DOMAIN}`).waitFor();
+    await shoot(page, "fleet-ingress-server");
+
+    step("fleet ingress: on a phone, the server's fleet traffic fits, and each name in it takes a finger");
+    await atWidth(page, { width: 390, height: 844 });
+    await run.fitsPhone(page, "Fleet traffic");
+    for (const target of await card.locator("a, button").all()) {
+      const box = await target.boundingBox();
+      if (!box || box.width < 44 || box.height < 44) {
+        throw new Error(
+          `"${await target.innerText()}" in Fleet traffic takes taps over ${box?.width}x${box?.height} px (< 44x44)`,
+        );
+      }
+    }
+    await shoot(page, "fleet-ingress-server-phone");
+    await atWidth(page, { width: 1440, height: 900 });
+    // The domain's name opens its traffic path from there.
+    await served.getByRole("button", { name: DOMAIN }).click();
+    const fromServer = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+    await fromServer.getByRole("listitem", { name: "Ingress" }).waitFor({ timeout: SEEN_WITHIN });
+    await fromServer.getByRole("button", { name: "Close" }).click();
+
+    step("fleet ingress: the drained server is still ingress, and its page lists no replica");
+    await page.goto(`${origin}/servers/${drained.serverId}`);
+    await card.getByRole("region", { name: "Ingress" }).getByText("1 of 1 serving").waitFor({ timeout: SEEN_WITHIN });
+    if ((await card.getByRole("region", { name: "Replicas" }).count()) !== 0) {
+      throw new Error(`${drained.serverName}'s page lists a fleet replica after the drain took it off`);
+    }
   } finally {
     await page.unroute(listDomains);
     await page.unroute(traffic);

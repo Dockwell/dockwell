@@ -20296,6 +20296,9 @@ msgstr "It's waiting for its agent"
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "Its agent is outdated, so it doesn't serve the domain"
 
+msgid "Its agent is too old to check its replicas"
+msgstr "Its agent is too old to check its replicas"
+
 msgid "Its own server alone reaches it"
 msgstr "Its own server alone reaches it"
 
@@ -20336,6 +20339,21 @@ msgstr "The fewest connections, in the same region first"
 msgid "The private network is off, so no server reaches another's replicas."
 msgstr "The private network is off, so no server reaches another's replicas."
 
+msgid "This server can't reach replicas on other servers"
+msgstr "This server can't reach replicas on other servers"
+
+msgid "This server doesn't answer with this domain's certificate"
+msgstr "This server doesn't answer with this domain's certificate"
+
+msgid "This server is down"
+msgstr "This server is down"
+
+msgid "This server is waiting for its agent"
+msgstr "This server is waiting for its agent"
+
+msgid "This server's agent is outdated, so it doesn't serve this domain"
+msgstr "This server's agent is outdated, so it doesn't serve this domain"
+
 msgid "Through a tunnel"
 msgstr "Through a tunnel"
 
@@ -20357,6 +20375,7 @@ msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
 
 #. placeholder {0}: path.replicas.length
+#. placeholder {0}: replicas.length
 msgid "{replicasHealthy} of {0} healthy"
 msgstr "{replicasHealthy} of {0} healthy"
 
@@ -24014,6 +24033,43 @@ msgstr "This browser is offline, so your servers are shown as of {ago}. Check yo
 
 msgid "You're offline"
 msgstr "You're offline"
+
+msgid "Can't read this domain's traffic path now"
+msgstr "Can't read this domain's traffic path now"
+
+msgid "Can't read this domain's traffic path now, so this is what it said last"
+msgstr "Can't read this domain's traffic path now, so this is what it said last"
+
+msgid "Fleet traffic"
+msgstr "Fleet traffic"
+
+msgid "Only this server reaches it"
+msgstr "Only this server reaches it"
+
+msgid "Open the traffic path of {domain}"
+msgstr "Open the traffic path of {domain}"
+
+msgid "Reading"
+msgstr "Reading"
+
+msgid "Reading the fleet's traffic"
+msgstr "Reading the fleet's traffic"
+
+msgid "This server's agent is too old to check its replicas"
+msgstr "This server's agent is too old to check its replicas"
+
+#. placeholder {0}: otherUnread.length
+msgid "{0, plural, one {Can't read the traffic path of # more fleet domain with replicas here} other {Can't read the traffic paths of # more fleet domains with replicas here}}"
+msgstr "{0, plural, one {Can't read the traffic path of # more fleet domain with replicas here} other {Can't read the traffic paths of # more fleet domains with replicas here}}"
+
+#. placeholder {0}: percent(share)
+msgid "{0} of <0/>"
+msgstr "{0} of <0/>"
+
+#. placeholder {0}: read.length
+msgctxt "fleet domains"
+msgid "{serving} of {0} serving"
+msgstr "{serving} of {0} serving"
 
 msgid "A key and a value start and end with a letter or digit"
 msgstr "A key and a value start and end with a letter or digit"

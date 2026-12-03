@@ -471,14 +471,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	for iR := range replicas {
 		r := &replicas[iR]
 		srv := servers[r.server]
-		var n uint64
-		for _, st := range statuses[:len(entries)] {
-			for _, to := range st.to {
-				if to.server == r.server {
-					n += to.sampled
-				}
-			}
-		}
+		n := replicaSampled(statuses[:len(entries)], r.server, r.service)
 		replica := fleetingress.Replica{Server: r.server, Environment: b.envID, Service: r.service}
 		problem, outdated := h.fleetAddressProblem(replica, srv.GetName(), statuses)
 		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
@@ -506,6 +499,21 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		}
 	}
 	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
+}
+
+// replicaSampled counts what the ingress servers sent to one app's replica on a
+// server: a domain whose routes reach two apps on that server shares its requests
+// between them, so each counts only its own app's.
+func replicaSampled(ingresses []*fleetStatus, server, service string) uint64 {
+	var n uint64
+	for _, st := range ingresses {
+		for _, to := range st.to {
+			if to.server == server && to.service == service {
+				n += to.sampled
+			}
+		}
+	}
+	return n
 }
 
 type sampledAt struct {

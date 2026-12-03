@@ -314,6 +314,9 @@ describe("a fleet domain's traffic path", () => {
         "href",
         "/servers/srv_5/updates",
       );
+      // Beside that button, edge-5's line says the fact, not the agent's ask to update it by hand.
+      expect(within(row("edge-5")).getByText("Its agent is too old to check its replicas")).toBeInTheDocument();
+      expect(within(api).queryByText("Update the agent on edge-5 to check its replicas")).not.toBeInTheDocument();
       // web-1's agent is the control plane's version: cgroup v2 is its fix, not an update.
       expect(within(row("web-1")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
       // edge-8's agent is behind too, but its problem is the network: an update doesn't fix that.
@@ -325,6 +328,8 @@ describe("a fleet domain's traffic path", () => {
       const ingress = await screen.findByRole("listitem", { name: "Ingress" });
       await within(ingress).findByText("It's down");
       expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      // With no button to do it, the agent's own words say how.
+      expect(screen.getByText("Update the agent on edge-5 to check its replicas")).toBeInTheDocument();
     });
   });
 

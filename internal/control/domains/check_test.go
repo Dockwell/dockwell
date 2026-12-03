@@ -142,3 +142,33 @@ func TestFleetTrafficPathRequiresALiveFence(t *testing.T) {
 		t.Fatal("reported a fence after the live receiver status was lost")
 	}
 }
+
+// A domain whose routes reach two apps with replicas on one server shares that
+// server's requests between them: each replica's share is its own app's, not the
+// server's whole (#1033's review, P1).
+func TestAReplicaSharesOnlyItsOwnAppsRequests(t *testing.T) {
+	ingress := []*fleetStatus{
+		{server: "srv_1", ok: true, sampled: 100, to: []sampledAt{
+			{server: "srv_2", service: "web", sampled: 60},
+			{server: "srv_2", service: "api", sampled: 30},
+			{server: "srv_1", service: "web", sampled: 10},
+		}},
+		{server: "srv_2", ok: true, sampled: 50, to: []sampledAt{
+			{server: "srv_2", service: "web", sampled: 20},
+			{server: "srv_2", service: "api", sampled: 30},
+		}},
+	}
+	for _, c := range []struct {
+		server, service string
+		want            uint64
+	}{
+		{"srv_2", "web", 80},
+		{"srv_2", "api", 60},
+		{"srv_1", "web", 10},
+		{"srv_1", "api", 0},
+	} {
+		if got := replicaSampled(ingress, c.server, c.service); got != c.want {
+			t.Errorf("%s on %s sampled %d, want %d", c.service, c.server, got, c.want)
+		}
+	}
+}

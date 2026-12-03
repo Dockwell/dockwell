@@ -1,0 +1,549 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { Code, ConnectError } from "@connectrpc/connect";
+import { HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+// The card sits on a server's page, so its links stand in for the router's.
+vi.mock("../../lib/links", () => ({
+  RouterButtonLink: ({
+    to,
+    params,
+    children,
+  }: {
+    to: string;
+    params?: Record<string, string>;
+    children?: ReactNode;
+  }) => (
+    <a href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}>
+      {children}
+    </a>
+  ),
+}));
+vi.mock("@tanstack/react-router", async (actual) => ({
+  ...(await actual<typeof import("@tanstack/react-router")>()),
+  Link: ({
+    to,
+    params,
+    children,
+    className,
+  }: {
+    to: string;
+    params?: Record<string, string>;
+    children?: ReactNode;
+    className?: string;
+  }) => (
+    <a
+      href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}
+      className={className}
+    >
+      {children}
+    </a>
+  ),
+}));
+
+import { authState, mira } from "../../test/auth";
+import { type Api, renderWithApi, version } from "../../test/render";
+import { aServer } from "../../test/servers";
+import { FleetTraffic } from "./FleetTraffic";
+
+const web2 = aServer({ id: "srv_2", name: "web-2" });
+
+const shopPath = {
+  domain: "shop.example.com",
+  mesh: true,
+  balancing: TrafficBalancing.LEAST_CONNECTIONS,
+  probeSeconds: 2,
+  drainSeconds: 30,
+  ingress: [
+    { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.6 },
+    { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.4, problem: TrafficProblem.REMOTES_CLOSED },
+  ],
+  routes: [{ path: "", service: "shop", serviceId: "svc_1", environment: "production", project: "default" }],
+  replicas: [
+    {
+      service: "shop",
+      serverId: "srv_1",
+      serverName: "web-1",
+      health: HealthState.HEALTHY,
+      share: 0.5,
+      reachable: true,
+    },
+    {
+      service: "shop",
+      serverId: "srv_2",
+      serverName: "web-2",
+      health: HealthState.HEALTHY,
+      share: 0.5,
+      reachable: false,
+      fleetAddressProblem: "The replica's fleet address has not answered",
+    },
+  ],
+};
+
+const blogPath = {
+  domain: "blog.example.com",
+  mesh: true,
+  ingress: [
+    { serverId: "srv_1", serverName: "web-1", healthy: true, share: 1 },
+    { serverId: "srv_2", serverName: "web-2", healthy: false, problem: TrafficProblem.NOT_SERVING },
+  ],
+  routes: [{ path: "", service: "blog", serviceId: "svc_2", environment: "production", project: "default" }],
+  replicas: [
+    { service: "blog", serverId: "srv_1", serverName: "web-1", health: HealthState.HEALTHY, share: 1, reachable: true },
+  ],
+};
+
+/** blog.example.com where web-2's agent is too old to serve it. */
+const oldBlogPath = {
+  ...blogPath,
+  ingress: [
+    { serverId: "srv_1", serverName: "web-1", healthy: true, share: 1 },
+    { serverId: "srv_2", serverName: "web-2", healthy: false, problem: TrafficProblem.OLD_AGENT },
+  ],
+};
+
+/** api.example.com, whose routes run on web-1 alone, with a replica of its app on web-2 too. */
+const apiPath = {
+  domain: "api.example.com",
+  mesh: true,
+  ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true, share: 1 }],
+  routes: [{ path: "", service: "api", serviceId: "svc_3", environment: "production", project: "default" }],
+  replicas: [
+    {
+      service: "api",
+      serverId: "srv_1",
+      serverName: "web-1",
+      health: HealthState.HEALTHY,
+      share: 0.7,
+      reachable: true,
+    },
+    {
+      service: "api",
+      serverId: "srv_2",
+      serverName: "web-2",
+      health: HealthState.HEALTHY,
+      share: 0.3,
+      reachable: true,
+    },
+  ],
+};
+
+/** A fleet domain as ListDomains lists it, with the servers its routes run on and the app they reach. */
+function fleetDomain(name: string, servers: string[], service = "") {
+  return {
+    name,
+    fleet: true,
+    environmentId: "env_1",
+    routes: service ? [{ name: `${service}-www`, service }] : [],
+    servers: servers.map((serverId) => ({ serverId })),
+  };
+}
+
+const domains = [
+  fleetDomain("blog.example.com", ["srv_1", "srv_2"], "blog"),
+  { name: "one.example.com", servers: [{ serverId: "srv_2" }] },
+  fleetDomain("shop.example.com", ["srv_1", "srv_2"], "shop"),
+];
+
+/** An app in env_1, deployed on these servers. */
+function anAppOn(id: string, name: string, servers: string[]) {
+  return { id, resource: { name, scope: "env_1" }, deployments: servers.map((serverId) => ({ serverId })) };
+}
+
+const paths: Record<string, unknown> = {
+  "shop.example.com": shopPath,
+  "blog.example.com": blogPath,
+  "api.example.com": apiPath,
+};
+
+function open(
+  api: Partial<NonNullable<Api["domains"]>> & { listServices?: () => unknown } = {},
+  auth = authState(),
+  server = web2,
+) {
+  const { listServices, ...domainsApi } = api;
+  return renderWithApi(<FleetTraffic server={server} />, {
+    domains: {
+      listDomains: () => ({ domains }),
+      getTrafficPath: (req) => ({ path: paths[req.domain] as typeof shopPath }),
+      ...domainsApi,
+    },
+    services: listServices ? { listServices: listServices as never } : undefined,
+    auth: { getAuthState: () => auth },
+    system: { getVersion: version },
+  });
+}
+
+/** A path read for each domain, counted by domain. */
+function countedPaths(answer: (domain: string) => unknown = (domain) => paths[domain]) {
+  const calls: Record<string, number> = {};
+  const getTrafficPath = vi.fn((req: { domain: string }) => {
+    calls[req.domain] = (calls[req.domain] ?? 0) + 1;
+    const path = answer(req.domain);
+    if (path instanceof Error) throw path;
+    return { path: path as typeof shopPath };
+  });
+  return { calls, getTrafficPath };
+}
+
+const rowOf = (part: HTMLElement, name: string) =>
+  within(part).getByRole("button", { name }).closest("li") as HTMLElement;
+
+describe("a server's fleet traffic", () => {
+  it("says of each fleet domain it's ingress for how this server stands, with Traffic path's states", async () => {
+    open();
+    const ingress = await screen.findByRole("region", { name: "Ingress" });
+    expect(within(ingress).getByText("1 of 2 serving")).toBeInTheDocument();
+    const shop = rowOf(ingress, "shop.example.com");
+    expect(within(shop).getByText("40% of requests")).toBeInTheDocument();
+    expect(within(shop).getByText("This server can't reach replicas on other servers")).toBeInTheDocument();
+    const blog = rowOf(ingress, "blog.example.com");
+    expect(within(blog).getByText("This server doesn't answer with this domain's certificate")).toBeInTheDocument();
+    expect(blog).not.toHaveTextContent("of requests");
+    // A domain served from one server isn't the fleet's.
+    expect(screen.queryByText("one.example.com")).not.toBeInTheDocument();
+  });
+
+  it("shows the apps whose replicas here a fleet domain reaches, with health, share and problem", async () => {
+    open();
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    expect(within(replicas).getByText("1 of 1 healthy · 1 needs attention")).toBeInTheDocument();
+    expect(within(replicas).getByRole("link", { name: "shop" })).toHaveAttribute("href", "/apps/svc_1");
+    expect(within(replicas).getByText(/^50% of/)).toHaveTextContent("50% of shop.example.com");
+    expect(within(replicas).getByText("The replica's fleet address has not answered")).toBeInTheDocument();
+    expect(within(replicas).getByText("Only this server reaches it")).toBeInTheDocument();
+    // blog's replica is on web-1, not here.
+    expect(within(replicas).queryByRole("link", { name: "blog" })).not.toBeInTheDocument();
+  });
+
+  it("shows one row for an app that two domains reach, with a share of each", async () => {
+    const blogWithShop = {
+      ...blogPath,
+      routes: [
+        ...blogPath.routes,
+        { path: "/shop", service: "shop", serviceId: "svc_1", environment: "production", project: "default" },
+      ],
+      replicas: [
+        ...blogPath.replicas,
+        {
+          service: "shop",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.HEALTHY,
+          share: 0.25,
+          reachable: true,
+        },
+      ],
+    };
+    open({
+      getTrafficPath: (req) => ({
+        path: (req.domain === "blog.example.com" ? blogWithShop : shopPath) as typeof shopPath,
+      }),
+    });
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText(/^25% of/);
+    expect(within(replicas).getAllByRole("link", { name: "shop" })).toHaveLength(1);
+    const shop = within(replicas).getByRole("link", { name: "shop" }).closest("li") as HTMLElement;
+    expect(within(shop).getByText(/^50% of/)).toHaveTextContent("50% of shop.example.com");
+    expect(within(shop).getByText(/^25% of/)).toHaveTextContent("25% of blog.example.com");
+    expect(within(replicas).getByText("1 of 1 healthy · 1 needs attention")).toBeInTheDocument();
+  });
+
+  it("shows a replica that takes no share with its domain and no percentage", async () => {
+    const draining = {
+      ...shopPath,
+      replicas: [{ ...shopPath.replicas[1], draining: true, reachable: true, fleetAddressProblem: "" }],
+    };
+    const down = {
+      ...apiPath,
+      replicas: [{ ...apiPath.replicas[1], health: HealthState.UNHEALTHY }],
+    };
+    open({
+      listDomains: () => ({ domains: [...domains, fleetDomain("api.example.com", ["srv_1"], "api")] }),
+      listServices: () => ({ services: [anAppOn("svc_3", "api", ["srv_1", "srv_2"])] }),
+      getTrafficPath: (req) => ({
+        path: (req.domain === "shop.example.com"
+          ? draining
+          : req.domain === "api.example.com"
+            ? down
+            : blogPath) as typeof shopPath,
+      }),
+    });
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    const shop = (await within(replicas).findByRole("link", { name: "shop" })).closest("li") as HTMLElement;
+    expect(within(shop).getByRole("button", { name: "shop.example.com" })).toBeInTheDocument();
+    expect(within(shop).getByText("Draining")).toBeInTheDocument();
+    expect(shop).not.toHaveTextContent("%");
+    const api = (await within(replicas).findByRole("link", { name: "api" })).closest("li") as HTMLElement;
+    expect(within(api).getByRole("button", { name: "api.example.com" })).toBeInTheDocument();
+    expect(api).not.toHaveTextContent("%");
+    expect(within(replicas).getByText("0 of 2 healthy")).toBeInTheDocument();
+  });
+
+  it("says where each of two apps with one name is, and nothing where a name is its own", async () => {
+    const twoWebs = {
+      ...shopPath,
+      routes: [
+        { path: "", service: "web", serviceId: "svc_a", environment: "production", project: "default" },
+        { path: "/b", service: "shop", serviceId: "svc_1", environment: "production", project: "default" },
+      ],
+      replicas: [
+        {
+          service: "web",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.HEALTHY,
+          share: 0.5,
+          reachable: true,
+        },
+        {
+          service: "shop",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.HEALTHY,
+          share: 0.5,
+          reachable: true,
+        },
+      ],
+    };
+    const otherWeb = {
+      ...blogPath,
+      routes: [{ path: "", service: "web", serviceId: "svc_b", environment: "staging", project: "tools" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.HEALTHY,
+          share: 1,
+          reachable: true,
+        },
+      ],
+    };
+    open({
+      getTrafficPath: (req) => ({ path: (req.domain === "shop.example.com" ? twoWebs : otherWeb) as typeof shopPath }),
+    });
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await waitFor(() => expect(within(replicas).getAllByRole("link", { name: "web" })).toHaveLength(2));
+    expect(within(replicas).getByText("default / production")).toBeInTheDocument();
+    expect(within(replicas).getByText("tools / staging")).toBeInTheDocument();
+    const shop = within(replicas).getByRole("link", { name: "shop" }).closest("li") as HTMLElement;
+    expect(shop).not.toHaveTextContent("/ production");
+  });
+
+  it("opens a domain's traffic path from its name", async () => {
+    const user = userEvent.setup();
+    open();
+    const ingress = await screen.findByRole("region", { name: "Ingress" });
+    await user.click(within(ingress).getByRole("button", { name: "shop.example.com" }));
+    const sheet = await screen.findByRole("dialog", { name: /Traffic path/ });
+    expect(await within(sheet).findByRole("listitem", { name: "Route" })).toBeInTheDocument();
+  });
+
+  it("offers to update its agent where that's why it doesn't serve a domain", async () => {
+    open({
+      getTrafficPath: (req) => ({
+        path: (req.domain === "blog.example.com" ? oldBlogPath : shopPath) as typeof shopPath,
+      }),
+    });
+    const ingress = await screen.findByRole("region", { name: "Ingress" });
+    expect(
+      await within(ingress).findByText("This server's agent is outdated, so it doesn't serve this domain"),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Update its agent" })).toHaveAttribute(
+      "href",
+      "/servers/srv_2/updates",
+    );
+  });
+
+  it("offers to update its agent where that's what a replica here needs, and says the fact beside it", async () => {
+    const outdated = {
+      ...shopPath,
+      ingress: [shopPath.ingress[0], { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.4 }],
+      replicas: [
+        {
+          ...shopPath.replicas[1],
+          reachable: true,
+          fleetAddressProblem: "Update the agent on web-2 to check its replicas",
+          agentOutdated: true,
+        },
+      ],
+    };
+    open({
+      getTrafficPath: (req) => ({ path: (req.domain === "shop.example.com" ? outdated : blogPath) as typeof shopPath }),
+    });
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    expect(
+      await within(replicas).findByText("This server's agent is too old to check its replicas"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Update the agent on web-2 to check its replicas")).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Update its agent" })).toHaveAttribute(
+      "href",
+      "/servers/srv_2/updates",
+    );
+  });
+
+  it("offers no update to someone who can't open a server's updates, and keeps the agent's words for them", async () => {
+    const outdated = {
+      ...shopPath,
+      replicas: [
+        {
+          ...shopPath.replicas[1],
+          fleetAddressProblem: "Update the agent on web-2 to check its replicas",
+          agentOutdated: true,
+        },
+      ],
+    };
+    open(
+      {
+        getTrafficPath: (req) => ({
+          path: (req.domain === "blog.example.com" ? oldBlogPath : outdated) as typeof shopPath,
+        }),
+      },
+      authState({ user: { ...mira, role: Role.VIEWER } }),
+    );
+    await screen.findByText("This server's agent is outdated, so it doesn't serve this domain");
+    expect(await screen.findByText("Update the agent on web-2 to check its replicas")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+  });
+
+  it("reads no path, and shows nothing, for a server with nothing in the fleet", async () => {
+    const listDomains = vi.fn(() => ({ domains }));
+    const listServices = vi.fn(() => ({ services: [anAppOn("svc_1", "shop", ["srv_1", "srv_2"])] }));
+    const { getTrafficPath } = countedPaths();
+    const { container } = open(
+      { listDomains, listServices, getTrafficPath },
+      authState(),
+      aServer({ id: "srv_9", name: "db-1" }),
+    );
+    await waitFor(() => expect(listDomains).toHaveBeenCalled());
+    await waitFor(() => expect(listServices).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(getTrafficPath).not.toHaveBeenCalled();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("reads the path of a domain whose app has a replica here, though its routes run elsewhere", async () => {
+    const { calls, getTrafficPath } = countedPaths();
+    open({
+      listDomains: () => ({
+        domains: [
+          ...domains,
+          fleetDomain("api.example.com", ["srv_1"], "api"),
+          fleetDomain("docs.example.com", ["srv_1"], "docs"),
+        ],
+      }),
+      listServices: () => ({
+        services: [anAppOn("svc_3", "api", ["srv_1", "srv_2"]), anAppOn("svc_4", "docs", ["srv_1"])],
+      }),
+      getTrafficPath,
+    });
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(replicas).findByRole("link", { name: "api" })).toHaveAttribute("href", "/apps/svc_3");
+    expect(within(replicas).getByText(/^30% of/)).toHaveTextContent("30% of api.example.com");
+    // web-2 isn't api.example.com's ingress, so it isn't listed there.
+    expect(
+      within(screen.getByRole("region", { name: "Ingress" })).queryByText("api.example.com"),
+    ).not.toBeInTheDocument();
+    // docs runs on web-1 alone: nothing of it is here, so its path isn't read.
+    expect(calls["docs.example.com"]).toBeUndefined();
+  });
+
+  it("shows nothing, and asks for no path, where there's no fleet domain", async () => {
+    const getTrafficPath = vi.fn(() => ({ path: shopPath }));
+    const listDomains = vi.fn(() => ({ domains: [{ name: "one.example.com", servers: [{ serverId: "srv_2" }] }] }));
+    const { container } = open({ listDomains, getTrafficPath });
+    await waitFor(() => expect(listDomains).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container).toBeEmptyDOMElement();
+    expect(getTrafficPath).not.toHaveBeenCalled();
+  });
+
+  it("holds each row's place while its path is read, and counts nothing yet", async () => {
+    open({
+      getTrafficPath: (req) => (req.domain === "blog.example.com" ? new Promise(() => {}) : { path: shopPath }),
+    });
+    const ingress = await screen.findByRole("region", { name: "Ingress" });
+    await within(ingress).findByText("40% of requests");
+    expect(within(ingress).getByRole("button", { name: "blog.example.com" })).toBeInTheDocument();
+    expect(within(ingress).getByRole("list")).toHaveAttribute("aria-busy", "true");
+    expect(within(ingress).queryByText(/serving$/)).not.toBeInTheDocument();
+    expect(await screen.findByText("Reading the fleet's traffic")).toBeInTheDocument();
+  });
+
+  it("says which domain's path it can't read, counts it as unknown, and reads it again", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    open({
+      getTrafficPath: (req) => {
+        if (req.domain === "blog.example.com" && fail) throw new ConnectError("no", Code.Unavailable);
+        return { path: paths[req.domain] as typeof shopPath };
+      },
+    });
+    const ingress = await screen.findByRole("region", { name: "Ingress" });
+    const blog = (await within(ingress).findByText("Can't read this domain's traffic path now")).closest(
+      "li",
+    ) as HTMLElement;
+    expect(within(blog).getByRole("button", { name: "blog.example.com" })).toBeInTheDocument();
+    // What isn't known isn't counted as not serving.
+    expect(within(ingress).getByText("1 of 1 serving")).toBeInTheDocument();
+    fail = false;
+    await user.click(within(blog).getByRole("button", { name: "Try again" }));
+    expect(
+      await within(ingress).findByText("This server doesn't answer with this domain's certificate"),
+    ).toBeInTheDocument();
+    expect(within(ingress).getByText("1 of 2 serving")).toBeInTheDocument();
+    expect(within(ingress).queryByText("Can't read this domain's traffic path now")).not.toBeInTheDocument();
+  });
+
+  it("keeps what a path said last when it can't be read again, and says so", async () => {
+    const user = userEvent.setup();
+    let fail = false;
+    open({
+      getTrafficPath: (req) => {
+        if (req.domain === "shop.example.com" && fail) throw new ConnectError("no", Code.FailedPrecondition);
+        return { path: paths[req.domain] as typeof shopPath };
+      },
+    });
+    const ingress = await screen.findByRole("region", { name: "Ingress" });
+    await within(ingress).findByText("40% of requests");
+    fail = true;
+    // The sheet reads the same path again as it opens, which fails now.
+    await user.click(within(ingress).getByRole("button", { name: "shop.example.com" }));
+    await user.click(await screen.findByRole("button", { name: "Close" }));
+    const shop = rowOf(ingress, "shop.example.com");
+    expect(
+      await within(shop).findByText("Can't read this domain's traffic path now, so this is what it said last"),
+    ).toBeInTheDocument();
+    expect(within(shop).getByText("This server can't reach replicas on other servers")).toBeInTheDocument();
+    expect(within(shop).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("counts the domains with replicas here whose paths it can't read, and reads only those again", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    const { calls, getTrafficPath } = countedPaths((domain) =>
+      domain === "api.example.com" && fail ? new ConnectError("no", Code.Unavailable) : paths[domain],
+    );
+    open({
+      listDomains: () => ({ domains: [...domains, fleetDomain("api.example.com", ["srv_1"], "api")] }),
+      listServices: () => ({ services: [anAppOn("svc_3", "api", ["srv_1", "srv_2"])] }),
+      getTrafficPath,
+    });
+    const foot = (await screen.findByText("Can't read the traffic path of 1 more fleet domain with replicas here"))
+      .parentElement as HTMLElement;
+    const before = { ...calls };
+    fail = false;
+    await user.click(within(foot).getByRole("button", { name: "Try again" }));
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(replicas).findByRole("link", { name: "api" })).toBeInTheDocument();
+    expect(calls["api.example.com"]).toBe((before["api.example.com"] ?? 0) + 1);
+    expect(calls["shop.example.com"]).toBe(before["shop.example.com"]);
+    expect(calls["blog.example.com"]).toBe(before["blog.example.com"]);
+    expect(screen.queryByText(/more fleet domain/)).not.toBeInTheDocument();
+  });
+});

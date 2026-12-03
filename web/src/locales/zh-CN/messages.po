@@ -20296,6 +20296,9 @@ msgstr "它正在等待 agent 连接"
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "它的 agent 已过时，因此不提供这个域名"
 
+msgid "Its agent is too old to check its replicas"
+msgstr "它的 agent 版本过旧，无法检查其副本"
+
 msgid "Its own server alone reaches it"
 msgstr "只有它所在的服务器能访问它"
 
@@ -20336,6 +20339,21 @@ msgstr "连接最少的副本，优先同一区域"
 msgid "The private network is off, so no server reaches another's replicas."
 msgstr "私有网络已关闭，因此服务器无法访问其他服务器上的副本。"
 
+msgid "This server can't reach replicas on other servers"
+msgstr "这台服务器无法连接其他服务器上的副本"
+
+msgid "This server doesn't answer with this domain's certificate"
+msgstr "这台服务器没有用这个域名的证书响应"
+
+msgid "This server is down"
+msgstr "这台服务器已宕机"
+
+msgid "This server is waiting for its agent"
+msgstr "这台服务器正在等待 agent 连接"
+
+msgid "This server's agent is outdated, so it doesn't serve this domain"
+msgstr "这台服务器的 agent 已过时，因此不提供这个域名"
+
 msgid "Through a tunnel"
 msgstr "通过隧道"
 
@@ -20357,6 +20375,7 @@ msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, other {# 个需要关注}}"
 
 #. placeholder {0}: path.replicas.length
+#. placeholder {0}: replicas.length
 msgid "{replicasHealthy} of {0} healthy"
 msgstr "{0} 个中有 {replicasHealthy} 个正常"
 
@@ -24014,6 +24033,43 @@ msgstr "此浏览器已离线，因此你的服务器显示的是{ago}的状态�
 
 msgid "You're offline"
 msgstr "你已离线"
+
+msgid "Can't read this domain's traffic path now"
+msgstr "暂时无法读取这个域名的流量路径"
+
+msgid "Can't read this domain's traffic path now, so this is what it said last"
+msgstr "暂时无法读取这个域名的流量路径，以下是上次读取的状态"
+
+msgid "Fleet traffic"
+msgstr "集群流量"
+
+msgid "Only this server reaches it"
+msgstr "只有这台服务器能访问它"
+
+msgid "Open the traffic path of {domain}"
+msgstr "打开 {domain} 的流量路径"
+
+msgid "Reading"
+msgstr "正在读取"
+
+msgid "Reading the fleet's traffic"
+msgstr "正在读取集群流量"
+
+msgid "This server's agent is too old to check its replicas"
+msgstr "这台服务器的 agent 版本过旧，无法检查其副本"
+
+#. placeholder {0}: otherUnread.length
+msgid "{0, plural, one {Can't read the traffic path of # more fleet domain with replicas here} other {Can't read the traffic paths of # more fleet domains with replicas here}}"
+msgstr "{0, plural, other {暂时无法读取另外 # 个在此有副本的集群域名的流量路径}}"
+
+#. placeholder {0}: percent(share)
+msgid "{0} of <0/>"
+msgstr "<0/> 的 {0}"
+
+#. placeholder {0}: read.length
+msgctxt "fleet domains"
+msgid "{serving} of {0} serving"
+msgstr "{0} 个域名中有 {serving} 个在提供服务"
 
 msgid "A key and a value start and end with a letter or digit"
 msgstr "键和值须以字母或数字开头和结尾"
