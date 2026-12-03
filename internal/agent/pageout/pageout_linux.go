@@ -97,6 +97,7 @@ func (r *reclaimer) reclaim(now time.Time, mappings func() []mapping, advise fun
 
 type mapping struct {
 	start, end uintptr
+	executable bool
 }
 
 func ownMappings() []mapping {
@@ -142,6 +143,7 @@ func executableMappings(r io.Reader, dev, inode uint64) []mapping {
 			continue
 		}
 		if m, ok := addressRange(f[0]); ok {
+			m.executable = f[1] == "r-xp"
 			mappings = append(mappings, m)
 		}
 	}
@@ -158,7 +160,7 @@ func addressRange(s string) (mapping, bool) {
 	}
 	start, errStart := strconv.ParseUint(low, 16, strconv.IntSize)
 	end, errEnd := strconv.ParseUint(high, 16, strconv.IntSize)
-	return mapping{uintptr(start), uintptr(end)}, errStart == nil && errEnd == nil && start < end
+	return mapping{start: uintptr(start), end: uintptr(end)}, errStart == nil && errEnd == nil && start < end
 }
 
 // A formerly writable range can still hold private copy-on-write pages after
@@ -180,6 +182,7 @@ func fileBackedMappings(r io.Reader, candidates []mapping) []mapping {
 			continue
 		}
 		if m, header := addressRange(f[0]); header {
+			m.executable = f[1] == "r-xp"
 			current = m
 			_, eligible = want[m]
 			continue
@@ -199,7 +202,17 @@ func fileBackedMappings(r io.Reader, candidates []mapping) []mapping {
 }
 
 func advise(m mapping) error {
-	_, _, errno := unix.Syscall(unix.SYS_MADVISE, m.start, m.end-m.start, unix.MADV_PAGEOUT)
+	// After pageout, sparse reads of Go's data tables can refill the cache
+	// with unused neighboring pages. Keep readahead for instructions, where
+	// it lets a transfer fault in nearby code together.
+	if !m.executable {
+		_ = madvise(m, unix.MADV_RANDOM)
+	}
+	return madvise(m, unix.MADV_PAGEOUT)
+}
+
+func madvise(m mapping, advice uintptr) error {
+	_, _, errno := unix.Syscall(unix.SYS_MADVISE, m.start, m.end-m.start, advice)
 	if errno != 0 {
 		return errno
 	}

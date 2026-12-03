@@ -22,7 +22,7 @@ Measured on main at 2d9779ec3, as the two scripts measure: an idle agent sampled
 
 Tried, and not done, as they moved nothing:
 
-- **`madvise(MADV_RANDOM)` on the binary's mappings,** to stop the kernel mapping 64 KB around each touch. It doesn't stop it: 134 touches of a cached file mapped 8,576 KB with it and without it, on Linux 6.8.
+- **`madvise(MADV_RANDOM)` on a cached binary.** On Linux 6.8, 134 touches of the cached file mapped 8,576 KB with or without the hint. The pageout change below uses the hint for faults on cold pages.
 - **`debug.FreeOSMemory` every 10 or 30 s at idle.** An idle agent read 32.9 and 33.2 MB against 32.7 MB without it, as ADR 0060 found of one call.
 - **Connect's reader sized to each message,** in a copy of connect. It lowered the peak 0.7 MB, but connect has no option for it, and reading the stream directly, as below, does more.
 
@@ -99,7 +99,9 @@ The restored connections meet the follow-up gate of a median at or below 38.9 MB
 
 ## Reclaiming executable pages
 
-On Linux, standalone startup explicitly enables executable pageout for the process. The agent asks the kernel to page out file-backed executable pages ten seconds after startup and when the existing transfer settle timer fires. The calls share a five-second minimum interval. The agent matches private, read-only mappings in `/proc/self/maps` by the executable's device and inode. It checks `smaps` for anonymous pages before using `MADV_PAGEOUT`. This excludes private copy-on-write pages and lets Linux manage writeback for pages dirty from a recent executable write. Unsupported advice or a syscall filter disables further attempts.
+On Linux, standalone startup explicitly enables executable pageout for the process. The agent asks the kernel to page out file-backed executable pages ten seconds after startup and when the existing transfer settle timer fires. The calls share a five-second minimum interval. The agent matches private, read-only mappings in `/proc/self/maps` by the executable's device and inode. It checks `smaps` for anonymous pages before using `MADV_PAGEOUT`. This excludes private copy-on-write pages and lets Linux manage writeback for pages dirty from a recent executable write. If the kernel or a syscall filter refuses `MADV_PAGEOUT`, the agent stops making pageout attempts.
+
+Before pageout, the agent requests `MADV_RANDOM` on the executable's read-only data mappings (#996). A fault on cold data then reads without readahead, keeping unused neighboring pages out of the file cache. The kernel can still map neighboring pages already in cache. Instruction mappings keep readahead so a transfer can fault in nearby code together.
 
 Pageout once skipped a mapping whose page-cache pages were dirty. Every install and upgrade starts the agent on a freshly written binary, so on a new install, and on CI, which builds the binary just before measuring, the agent kept about 23 MB of executable pages resident for its whole run. That was most of the 20-follower peak in `make logs-load` (#985): with freshly written binaries of both builds, main peaked at 40.2 and 40.3 MB against the 40 MB limit, and skipping only anonymous pages brought it to 32.4 and 31.8 MB, with executable memory falling from 23 to 5 MB at the ten-second pass. Linux writes the dirty pages back as part of paging them out, and the file doesn't change. A binary on tmpfs has no file to write back to, so on a host with swap its code goes to swap at startup instead; nothing is lost, and faults bring it back. Smaller Docker log buffers and one shared log encoder save under 1 MB more.
 
