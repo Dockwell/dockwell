@@ -391,7 +391,11 @@ func authorizedPathResults(report *agentv1.MeshReport, config *agentv1.MeshPathP
 		grants[peer.GetServerId()] = peer
 	}
 	var rows []*agentv1.MeshPathProbeResult
-	index := map[probeResultKey]int{}
+	type sampleKey struct {
+		probeResultKey
+		checked int64
+	}
+	seen := make(map[sampleKey]bool)
 	for _, row := range report.GetPathResults() {
 		ep := row.GetEndpoint()
 		k := pathProbeKey{to: row.GetServerId(), kind: ep.GetKind(), endpoint: ep.GetAddress()}
@@ -419,12 +423,10 @@ func authorizedPathResults(report *agentv1.MeshReport, config *agentv1.MeshPathP
 		default:
 			continue
 		}
-		result := probeResultKey{k, row.GetPayloadSize()}
-		if i, ok := index[result]; !ok {
-			index[result] = len(rows)
+		result := sampleKey{probeResultKey{k, row.GetPayloadSize()}, row.GetCheckedUnix()}
+		if !seen[result] {
+			seen[result] = true
 			rows = append(rows, row)
-		} else if row.GetCheckedUnix() > rows[i].GetCheckedUnix() {
-			rows[i] = row
 		}
 	}
 	return rows
@@ -921,23 +923,25 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh, reviewed bool) error
 }
 
 func mergePathResults(previous []*agentv1.MeshPathProbeResult, report *agentv1.MeshReport, config *agentv1.MeshPathProbeConfig, now time.Time) []*agentv1.MeshPathProbeResult {
-	rows := authorizedPathResults(&agentv1.MeshReport{PathResults: previous}, config, now)
-	index := make(map[probeResultKey]int, len(rows))
+	var rows []*agentv1.MeshPathProbeResult
+	index := make(map[probeResultKey]int, len(previous))
 	key := func(r *agentv1.MeshPathProbeResult) probeResultKey {
 		return probeResultKey{pathProbeKey{to: r.GetServerId(), kind: r.GetEndpoint().GetKind(), endpoint: r.GetEndpoint().GetAddress()}, r.GetPayloadSize()}
 	}
-	for i, r := range rows {
-		index[key(r)] = i
-	}
-	for _, r := range authorizedPathResults(report, config, now) {
-		k := key(r)
-		if i, ok := index[k]; ok {
-			if r.GetCheckedUnix() > rows[i].GetCheckedUnix() {
-				rows[i] = r
+	for _, batch := range [][]*agentv1.MeshPathProbeResult{
+		authorizedPathResults(&agentv1.MeshReport{PathResults: previous}, config, now),
+		authorizedPathResults(report, config, now),
+	} {
+		for _, r := range batch {
+			k := key(r)
+			if i, ok := index[k]; ok {
+				if r.GetCheckedUnix() > rows[i].GetCheckedUnix() {
+					rows[i] = r
+				}
+			} else {
+				index[k] = len(rows)
+				rows = append(rows, r)
 			}
-		} else {
-			index[k] = len(rows)
-			rows = append(rows, r)
 		}
 	}
 	slices.SortFunc(rows, func(a, b *agentv1.MeshPathProbeResult) int {

@@ -86,9 +86,9 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 						Destination: key.endpoint, Source: row.ObservedSource, Tailscale: key.kind == fleet.PathTailscale,
 					}}
 				}
-				rows[i] = row
+				rows[i] = pathSample{row, at}
 			}
-			s.paths.samples[key], s.paths.results[key] = rows, rows[0]
+			s.paths.samples[key], s.paths.results[key] = rows, rows[0].MeshPathProbeResult
 		}
 		if passed && receipt {
 			addTestPaddedPath(&s, path)
@@ -226,10 +226,10 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 	addTestPaddedPath(&s, alternative)
 	key := s.pathKeys(alternative, nil)[0]
 	proven := s.paths.padded[key]
-	pending := proto.CloneOf(proven[0])
+	pending := proto.CloneOf(proven[0].MeshPathProbeResult)
 	pending.Nonce[0] ^= 1
 	pending.CheckedUnix = s.paths.now.Unix()
-	s.paths.padded[key] = pathSamples{pending, proven[0], proven[1]}
+	s.paths.padded[key] = pathSamples{{pending, s.paths.now}, proven[0], proven[1]}
 	if !s.paddedPath(alternative, nil) {
 		t.Fatal("a newer sender report erased the two corroborated passes while its receipt was in flight")
 	}
@@ -322,6 +322,83 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 	<-done
 	if m.pathTrial != nil || m.streams["a"].last.GetPathLease() != nil || m.streams["b"].last.GetPathLease() != nil {
 		t.Fatal("stale reconciliation queued a trial after the installed path recovered")
+	}
+}
+
+func TestPathHistoryCountsDistinctMissesInOneReport(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	endpoint := &agentv1.MeshPathProbeEndpoint{Kind: fleet.PathIPv4, Address: "192.0.2.2:51820"}
+	st := &stream{
+		grants: map[string]probeGrant{"b": {id: "grant"}},
+		probes: &agentv1.MeshPathProbeConfig{ExpiresUnix: now.Add(time.Minute).Unix(), Peers: []*agentv1.MeshPathProbePeer{
+			{ServerId: "b", GrantId: "grant", Endpoints: []*agentv1.MeshPathProbeEndpoint{endpoint}},
+		}},
+	}
+	report := &agentv1.MeshReport{}
+	for _, offset := range []int64{-2, 0, -4, -2} {
+		report.PathResults = append(report.PathResults, &agentv1.MeshPathProbeResult{
+			ServerId: "b", Endpoint: endpoint, GrantId: "grant", Outcome: fleet.ProbeNoAnswer, CheckedUnix: now.Unix() + offset,
+		})
+	}
+	st.observePaths(report, now)
+	history := st.samples[pathProbeKey{to: "b", kind: fleet.PathIPv4, endpoint: endpoint.GetAddress()}]
+	if got := (snapshot{paths: pathInventory{now: now}}).countPathSamples(pathProbeKey{}, history, false, 0); got != 3 {
+		t.Fatalf("one report counted %d distinct misses, want 3", got)
+	}
+	rows := mergePathResults(nil, report, st.probes, now)
+	if len(rows) != 1 || rows[0].GetCheckedUnix() != now.Unix() {
+		t.Fatalf("inventory retained more than the latest result: %v", rows)
+	}
+}
+
+func TestPaddedHistoryRetainsBatchedFailureAndUsesReceiptClock(t *testing.T) {
+	for _, batchFailure := range []bool{false, true} {
+		name := "future clock and repeated result"
+		if batchFailure {
+			name = "failure before an uncorroborated pass"
+		}
+		t.Run(name, func(t *testing.T) {
+			now := time.Now().Truncate(time.Second)
+			path := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: fleet.PathTailscale, SecondEndpoint: "100.64.0.2:51820"}
+			key := pathProbeKey{"a", "b", fleet.PathTailscale, path.GetSecondEndpoint()}
+			s := snapshot{paths: pathInventory{now: now.Add(-2 * time.Second), grants: map[string]map[string]probeGrant{"a": {"b": {id: "grant"}}}}}
+			addTestPaddedPath(&s, path)
+			history := s.paths.padded[key]
+			for i := range 2 {
+				history[i].GrantId = "grant"
+			}
+			endpoint := &agentv1.MeshPathProbeEndpoint{Kind: key.kind, Address: key.endpoint, Padded: true}
+			st := &stream{
+				grants: map[string]probeGrant{"b": {id: "grant"}},
+				padded: map[pathProbeKey]pathSamples{{to: "b", kind: key.kind, endpoint: key.endpoint}: history},
+				probes: &agentv1.MeshPathProbeConfig{ExpiresUnix: now.Add(time.Minute).Unix(), Peers: []*agentv1.MeshPathProbePeer{
+					{ServerId: "b", GrantId: "grant", Endpoints: []*agentv1.MeshPathProbeEndpoint{endpoint}},
+				}},
+			}
+			pending := proto.CloneOf(history[0].MeshPathProbeResult)
+			pending.ServerId, pending.Endpoint, pending.RttMicros = "b", endpoint, 1000
+			pending.Nonce[0] ^= 1
+			pending.CheckedUnix = now.Add(5 * time.Second).Unix()
+			report := &agentv1.MeshReport{PathResults: []*agentv1.MeshPathProbeResult{pending}}
+			if batchFailure {
+				failed := proto.CloneOf(pending)
+				failed.Outcome, failed.CheckedUnix = fleet.ProbeNoAnswer, now.Add(-time.Second).Unix()
+				failed.Nonce[0] ^= 2
+				// Put the older result last to exercise sorting before insertion.
+				report.PathResults = append(report.PathResults, failed)
+			}
+			st.observePaths(report, now)
+			local := pathProbeKey{to: "b", kind: key.kind, endpoint: key.endpoint}
+			s.paths.now, s.paths.padded[key] = now, st.padded[local]
+			if valid := s.paddedPath(path, nil); valid == batchFailure {
+				t.Fatalf("proof eligible=%t with a batched failure=%t", valid, batchFailure)
+			}
+			st.observePaths(report, now.Add(4*time.Second))
+			s.paths.now, s.paths.padded[key] = now.Add(6*time.Second), st.padded[local]
+			if s.paddedPath(path, nil) {
+				t.Fatal("sender clock skew or a repeated report extended the receipt grace")
+			}
+		})
 	}
 }
 
@@ -656,7 +733,7 @@ func addTestPaddedPath(s *snapshot, path *spec.FleetMeshPath) {
 			sum := sha256.Sum256([]byte("padded" + key.endpoint + key.from + at.String()))
 			nonce := [16]byte(sum[:16])
 			size := fleet.PathProbePayload(key.kind)
-			rows[i] = &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed, CheckedUnix: at.Unix(), KeyId: hash[:16], Nonce: nonce[:], ObservedSource: "192.0.2.3", PayloadSize: size}
+			rows[i] = pathSample{&agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed, CheckedUnix: at.Unix(), KeyId: hash[:16], Nonce: nonce[:], ObservedSource: "192.0.2.3", PayloadSize: size}, at}
 			s.paths.receipts[key.to][receiptKey{key.from, [16]byte(hash[:16]), nonce}] = pathReceipt{at, &agentv1.MeshPathReceipt{
 				Destination: key.endpoint, Source: rows[i].GetObservedSource(), Tailscale: key.kind == fleet.PathTailscale, PayloadSize: size,
 			}}

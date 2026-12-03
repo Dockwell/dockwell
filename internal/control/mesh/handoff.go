@@ -62,7 +62,32 @@ func installedEcho(policy *agentv1.MeshDesired, peer *agentv1.MeshPeer) echoSele
 	return key
 }
 
-type pathSamples [pathMisses]*agentv1.MeshPathProbeResult
+type pathSample struct {
+	*agentv1.MeshPathProbeResult
+	acceptedAt time.Time
+}
+
+type pathSamples [pathMisses]pathSample
+
+func (h *pathSamples) add(row *agentv1.MeshPathProbeResult, now time.Time) bool {
+	index := len(h)
+	for i := range h {
+		old := h[i]
+		if old.GetCheckedUnix() == row.GetCheckedUnix() || len(row.GetNonce()) == 16 && len(row.GetKeyId()) == 16 &&
+			bytes.Equal(old.GetNonce(), row.GetNonce()) && bytes.Equal(old.GetKeyId(), row.GetKeyId()) {
+			return false
+		}
+		if index == len(h) && old.GetCheckedUnix() < row.GetCheckedUnix() {
+			index = i
+		}
+	}
+	if index == len(h) {
+		return false
+	}
+	copy(h[index+1:], h[index:])
+	h[index] = pathSample{row, now}
+	return true
+}
 
 // Only current streams own evidence. No report can retain or replay another
 // stream's observations, and a controller restart starts the sampling over.
@@ -100,7 +125,11 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 				now.Sub(time.Unix(history[0].GetCheckedUnix(), 0)) > fleet.ProbeFreshness
 		})
 	}
-	for _, row := range authorizedPathResults(report, s.probes, now) {
+	rows := authorizedPathResults(report, s.probes, now)
+	slices.SortStableFunc(rows, func(a, b *agentv1.MeshPathProbeResult) int {
+		return cmp.Compare(a.GetCheckedUnix(), b.GetCheckedUnix())
+	})
+	for _, row := range rows {
 		key := pathProbeKey{to: row.GetServerId(), kind: row.GetEndpoint().GetKind(), endpoint: row.GetEndpoint().GetAddress()}
 		samples := &s.samples
 		if row.GetPayloadSize() != 0 {
@@ -113,11 +142,9 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 		if history[0].GetGrantId() != row.GetGrantId() {
 			history = pathSamples{}
 		}
-		if row.GetCheckedUnix() <= history[0].GetCheckedUnix() {
+		if !history.add(row, now) {
 			continue
 		}
-		copy(history[1:], history[:len(history)-1])
-		history[0] = row
 		(*samples)[key] = history
 		wake = wake || slices.ContainsFunc(s.probes.GetPeers(), func(peer *agentv1.MeshPathProbePeer) bool {
 			return peer.GetFastRetry() && peer.GetServerId() == row.GetServerId()
@@ -198,7 +225,7 @@ func (s snapshot) countPathSamples(key pathProbeKey, history pathSamples, passed
 	grant := s.paths.grants[key.from][key.to]
 	var nonces [pathMisses]receiptKey
 	for _, row := range history {
-		if row == nil || row.GetPayloadSize() != size || size != 0 && row.GetGrantId() != grant.id ||
+		if row.MeshPathProbeResult == nil || row.GetPayloadSize() != size || size != 0 && row.GetGrantId() != grant.id ||
 			s.paths.now.Sub(time.Unix(row.GetCheckedUnix(), 0)) > fleet.ProbeFreshness ||
 			(row.GetOutcome() == fleet.ProbePassed) != passed {
 			break
@@ -211,7 +238,7 @@ func (s snapshot) countPathSamples(key pathProbeKey, history pathSamples, passed
 			receipt := s.paths.receipts[key.to][token]
 			// Sender and receiver reports arrive independently. A pending
 			// leading success cannot erase two consecutive corroborated passes.
-			if receipt.row == nil && count == 0 && s.paths.now.Sub(time.Unix(row.GetCheckedUnix(), 0)) <= pathReceiptWait {
+			if receipt.row == nil && count == 0 && s.paths.now.Sub(row.acceptedAt) <= pathReceiptWait {
 				continue
 			}
 			delta := receipt.at.Sub(time.Unix(row.GetCheckedUnix(), 0)).Abs()

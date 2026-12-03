@@ -261,6 +261,7 @@ jobs:
             -test.v -test.timeout=15m -test.run '^(TestMeshChoosesTailnetWhenPublicUDPIsDropped|TestMeshHandoffKeepsTCPOnRealKernel|TestMeshFullSizeMissesRollBackOnRealKernel|TestMeshPeerRouteMTUForMixedUnderlays|TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel|TestMeshProductionTrialRestoresHostOnRealKernel|TestMeshProductionRelayTrialRevertsOnRealKernel|TestMeshFirstTransitPreparePreservesForeignHostStateOnRealKernel|TestMeshProbeRulesIsolateTuplesAndExpire|TestMeshIsolationAndNATOnRealDocker|TestFleetIngressPathsOnRealDocker|TestFleetProxyParentOnRealDocker|TestFleetHealthFilesUnderLoadOnRealCaddy)$' | tee "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshProbeRulesIsolateTuplesAndExpire ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshHandoffKeepsTCPOnRealKernel ' "$RUNNER_TEMP/mesh.out"
+          grep -q '^[[:blank:]]*--- PASS: TestMeshHandoffKeepsTCPOnRealKernel/production_streams ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshFullSizeMissesRollBackOnRealKernel ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshPeerRouteMTUForMixedUnderlays ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel ' "$RUNNER_TEMP/mesh.out"

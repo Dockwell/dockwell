@@ -59,6 +59,7 @@ type pathNamespaceCase struct {
 	Inspect       string
 	InspectPeers  bool
 	LateCandidate string
+	StreamSocket  string
 }
 
 type pathKernelHealth struct {
@@ -78,6 +79,10 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	m := &Manager{Tools: &hosttool.Runner{}}
 	if c.RelayAgent {
 		runReviewedRelayAgent(t, m, c.Self)
+		return
+	}
+	if c.StreamSocket != "" {
+		runPathNamespaceStream(t, m, c)
 		return
 	}
 	if c.TransitCheck {
@@ -326,19 +331,20 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 }
 
 func TestMeshChoosesTailnetWhenPublicUDPIsDropped(t *testing.T) {
-	t.Run("tailnet", func(t *testing.T) { checkPathNamespaces(t, false, false, false) })
-	t.Run("asymmetric_snat", func(t *testing.T) { checkPathNamespaces(t, true, false, false) })
+	t.Run("tailnet", func(t *testing.T) { checkPathNamespaces(t, false, false, false, false) })
+	t.Run("asymmetric_snat", func(t *testing.T) { checkPathNamespaces(t, true, false, false, false) })
 }
 
 func TestMeshHandoffKeepsTCPOnRealKernel(t *testing.T) {
-	checkPathNamespaces(t, false, true, false)
+	t.Run("production_streams", func(t *testing.T) { checkPathNamespaces(t, false, true, false, true) })
+	t.Run("reviewed_recovery", func(t *testing.T) { checkPathNamespaces(t, false, true, false, false) })
 }
 
 func TestMeshFullSizeMissesRollBackOnRealKernel(t *testing.T) {
-	checkPathNamespaces(t, false, true, true)
+	checkPathNamespaces(t, false, true, true, false)
 }
 
-func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
+func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool) {
 	t.Helper()
 
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
@@ -420,11 +426,6 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 		<-controlDone
 	}()
 	ids := []string{"a", "b"}
-	grants := make([]chan *agentv1.MeshPathProbeConfig, 2)
-	reports := make([]*agentv1.MeshReport, 2)
-	policies := make([]chan *agentv1.MeshDesired, 2)
-	var keys [2]wgtypes.Key
-	publish := make([]func(*agentv1.MeshReport), 2)
 	for i, id := range ids {
 		server := store.Server{ID: id, Name: id, CertSerial: id}
 		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
@@ -437,6 +438,17 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 			t.Fatal(err)
 		}
 		t.Cleanup(detach)
+	}
+	if production {
+		verifyProductionHandoff(ctx, t, []string{a, b}, ids, rev, control)
+		return
+	}
+	grants := make([]chan *agentv1.MeshPathProbeConfig, 2)
+	reports := make([]*agentv1.MeshReport, 2)
+	policies := make([]chan *agentv1.MeshDesired, 2)
+	var keys [2]wgtypes.Key
+	publish := make([]func(*agentv1.MeshReport), 2)
+	for i, id := range ids {
 		grants[i] = make(chan *agentv1.MeshPathProbeConfig, 1)
 		policies[i] = make(chan *agentv1.MeshDesired, 1)
 		publish[i] = control.Connect(ctx, id, func(d *agentv1.MeshDesired) error {
@@ -1090,7 +1102,11 @@ type tcpProgress struct {
 
 func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 	t.Helper()
-	address := net.JoinHostPort(c.Peer, strconv.Itoa(handoffEchoPort))
+	port := c.EchoPort
+	if port == 0 {
+		port = handoffEchoPort
+	}
+	address := net.JoinHostPort(c.Peer, strconv.Itoa(int(port)))
 	ready := filepath.Join(c.Self, "ready")
 	if c.TCP == "server" {
 		ln, err := net.Listen("tcp4", address)

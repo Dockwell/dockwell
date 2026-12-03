@@ -179,7 +179,7 @@ func TestRestrictedRelayDoesNotClampItsDirectRoutes(t *testing.T) {
 }
 
 // Dispatch advances on a fake clock. It includes renewals while work is in
-// flight, a full one-second timeout for every candidate, and the batch delay.
+// flight, both one-second timeouts for every candidate, and the batch delay.
 func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {
 	now := time.Unix(100, 0)
 	config := &agentv1.MeshPathProbeConfig{}
@@ -194,14 +194,23 @@ func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {
 	schedule.update(config, now)
 	tick := time.Second / pathRate
 	type flight struct {
-		job *probeJob
-		end time.Time
+		job        *probeJob
+		start, end time.Time
 	}
 	var active []flight
-	var batch []*probeJob
+	var batch []flight
 	last := map[probeJobKey]time.Time{}
+	start := now
 	for i := range 150 * pathRate {
 		now = now.Add(tick)
+		// Correlated failures and recoveries arm repeated bursts for most peers.
+		if i == 38*pathRate || i > 38*pathRate && i%(4*pathRate) == 0 {
+			config = proto.CloneOf(config)
+			for _, peer := range config.GetPeers()[:220] {
+				peer.FastRetry = !peer.GetFastRetry()
+			}
+			schedule.update(config, now)
+		}
 		if i%(60*pathRate) == 10 {
 			config = proto.CloneOf(config)
 			for _, peer := range config.GetPeers() {
@@ -215,20 +224,25 @@ func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {
 			}
 		}
 		if len(active) > 0 && !active[0].end.After(now) {
-			batch = append(batch, active[0].job)
+			batch = append(batch, active[0])
 			active[0].job.cancel = nil
 			active = active[1:]
 		}
-		if job := schedule.next(now); job != nil && len(active) < pathRate {
-			job.cancel = func() {}
-			active = append(active, flight{job, now.Add(pathTimeout)})
+		if len(active) < pathRate {
+			if job := schedule.next(now); job != nil {
+				job.cancel = func() {}
+				active = append(active, flight{job, now, now.Add(2 * pathTimeout)})
+			}
 		}
 		if i%pathRate == pathRate-1 {
 			if len(batch) > fleet.ProbeBatchSize {
 				t.Fatalf("batch too large: %d", len(batch))
 			}
-			for _, job := range batch {
-				last[job.key] = job.due.Add(-pathRefresh)
+			for _, f := range batch {
+				if previous := last[f.job.key]; !previous.IsZero() && now.Sub(previous) >= fleet.ProbeFreshness {
+					t.Fatalf("%v had a gap of %s between evidence and its next publication", f.job.key, now.Sub(previous))
+				}
+				last[f.job.key] = f.start
 			}
 			batch = batch[:0]
 		}
@@ -236,6 +250,9 @@ func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {
 			if now.Sub(at) >= fleet.ProbeFreshness {
 				t.Fatalf("%v went stale after %s", key, now.Sub(at))
 			}
+		}
+		if now.Sub(start) >= fleet.ProbeFreshness && len(last) != len(schedule.jobs) {
+			t.Fatal("some candidates never published before the freshness deadline")
 		}
 	}
 	if got := len(last); got != (fleet.MaxServers-1)*fleet.MaxProbeCandidates {
@@ -293,6 +310,13 @@ func TestPathScheduleRetriesOnlyTheSuspectPeerAndKeepsTheGrant(t *testing.T) {
 	schedule.update(config, first.Add(pathRefresh))
 	if got := schedule.next(first.Add(pathRefresh + pathRetryInterval)); got != nil {
 		t.Fatal("a recovering peer still ran a fast retry")
+	}
+	rearm := first.Add(pathRefresh + 2*pathRetryInterval)
+	config = proto.CloneOf(config)
+	config.Peers[0].FastRetry = true
+	schedule.update(config, rearm)
+	if got := schedule.next(rearm.Add(pathRetryLifetime)); got != nil || suspect.retries != 0 {
+		t.Fatal("a queued burst outlived its useful window")
 	}
 }
 
