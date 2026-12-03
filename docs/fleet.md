@@ -45,6 +45,22 @@ You can set an endpoint override for a server in the network's options. Setting 
 
 If no path passes for a pair, the card names the blocked peer, shows the test results, and offers the review that can fix it. A provider firewall or router still has to pass the same UDP destination it would pass for WireGuard.
 
+### When a path stops working
+
+Each pair keeps its own path. When a pair's path stops answering from both servers, Dockwell moves that pair on its own to the next approved path that passes. No other pair moves with it.
+
+Before the move, the new path has to pass signed probes at the full packet size it will carry, in both directions, and then a live test of a few seconds on the pair's own tunnel. Each server undoes that test by itself if it doesn't pass. After the move, Dockwell confirms the path at full packet size. If that confirmation fails, it restores the path the pair had before. Activity records each move with the old and new endpoints and the test results.
+
+Each pair sizes its packets for its own path: 1440 bytes on public IPv4, 1420 on public IPv6, 1220 on Tailscale and 1340 through a relay. A pair on Tailscale doesn't make the others use Tailscale's smaller size.
+
+### Go back to a faster path
+
+Dockwell moves a pair on its own only when its path has stopped working. When a faster path passes its checks again, or another address of the relay could carry the pair, the pair's row says so and offers **Switch to**, for example **Switch to Public IPv4**. You review that move like any other path change. Dockwell confirms the new path at full packet size and goes back if it doesn't hold.
+
+A relay address move waits until every pair it affects has a passing check on the relay's current address, so that the pairs can go back to it if the move fails. If one pair fails during the move, the whole group goes back to the address it had.
+
+A pair's row says how its current path came to be: switched to after a review, confirmed at full packet size, or restored after a switch that didn't hold. `dockwell servers mesh` shows the same.
+
 ### What each state means
 
 The Private network card on Servers shows one state per server. From three servers on, it folds to one line that counts servers by state, and keeps in sight any server with a fix of its own. `dockwell servers mesh` shows the same states, paths, last handshakes and test results.
@@ -145,6 +161,7 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 ## Not yet
 
+- Returning a pair to a faster path on its own. For now, choose **Switch to** on the pair ([#1031](https://github.com/Dockwell/dockwell/issues/1031)).
 - DNS providers other than Cloudflare for fleet domains.
 - Automatic database failover.
 
