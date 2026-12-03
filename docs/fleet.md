@@ -55,11 +55,13 @@ Each pair sizes its packets for its own path: 1440 bytes on public IPv4, 1420 on
 
 ### Go back to a faster path
 
-Dockwell moves a pair on its own only when its path has stopped working. When a faster path passes its checks again, or another address of the relay could carry the pair, the pair's row says so and offers **Switch to**, for example **Switch to Public IPv4**. You review that move like any other path change. Dockwell confirms the new path at full packet size and goes back if it doesn't hold.
+When a faster path passes its checks again, or another address of the relay could carry a relay group, Dockwell moves the pair back on its own once that path has passed full-size checks for 10 minutes. First it proves the path on a shadow tunnel: a second WireGuard tunnel, with keys of its own, in a network namespace only the agent holds, on the same outer addresses and ports. For 30 seconds each server sends one full-size echo a second through it, and needs 29 of the 30 answered, the last three included. The shadow is separate from the pair's working tunnel, and it closes after 37 seconds whatever happens. Then the pair moves, and both servers keep accepting the old path for 45 seconds. Dockwell confirms the new path at full packet size within 30 seconds, or goes back to the old one. A path whose echoes fail its proof waits 10 minutes before the next try, doubling up to a day. A proof that ends without a verdict, for example with no handshake, tries again after 2 minutes.
+
+A pair moves on its own only when both servers have fixed endpoints that no other peer uses, and their agents are up to date. Otherwise its row offers **Switch to**, for example **Switch to Public IPv4**, and says why it waits for you. You review that move like any other path change, and Dockwell confirms it the same way.
 
 A relay address move waits until every pair it affects has a passing check on the relay's current address, so that the pairs can go back to it if the move fails. If one pair fails during the move, the whole group goes back to the address it had.
 
-A pair's row says how its current path came to be: switched to after a review, confirmed at full packet size, or restored after a switch that didn't hold. `dockwell servers mesh` shows the same.
+A pair's row says how its current path came to be: returned to on its own, switched to after a review, confirmed at full packet size, or restored after a switch that didn't hold. `dockwell servers mesh` shows the same.
 
 ### What each state means
 
@@ -194,7 +196,7 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 ## Not yet
 
-- Returning a pair to a faster path on its own. For now, choose **Switch to** on the pair ([#1031](https://github.com/Dockwell/dockwell/issues/1031)).
+- Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - DNS providers other than Cloudflare for fleet domains.
 - Automatic database failover.
 

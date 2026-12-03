@@ -1509,6 +1509,8 @@ message ServerMeshPeer {
   ServerMeshPathSwitch path_switch = 18;
   // Reviewed, confirmed at the installed MTU, or restored to the prior path.
   string switch_state = 19;
+  // Why the measured switch waits for review instead of happening on its own.
+  ServerMeshReason switch_review_reason = 20;
 }
 
 // ServerMeshReason supplies localization arguments for a mesh status problem.

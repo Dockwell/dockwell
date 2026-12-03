@@ -578,6 +578,16 @@ function MeshPeer({
             Confirmed {active} at full packet size after switching at {switched}.
           </Trans>
         </span>
+      ) : switched && peer.switchState === "returned" && peer.switchReason === "relay_endpoint_returned" ? (
+        <span>
+          <Trans>Moved to a faster relay address on its own at {switched}.</Trans>
+        </span>
+      ) : switched && peer.switchState === "returned" ? (
+        <span>
+          <Trans>
+            Returned to {active} on its own at {switched}.
+          </Trans>
+        </span>
       ) : switched && peer.switchReason === "relay_endpoint_changed" ? (
         <span>
           <Trans>Switched to the reviewed relay address at {switched}.</Trans>
@@ -602,7 +612,16 @@ function MeshPeer({
       ) : null}
       {pathSwitch ? (
         <div>
-          {peer.running ? <Trans>{measured} passed its checks. Working paths change only after review.</Trans> : null}
+          {peer.running && peer.switchReviewReason?.code === "recovery_scheduled" ? (
+            <Trans>
+              {measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own.
+            </Trans>
+          ) : peer.running ? (
+            <Trans>{measured} passed its checks. Working paths change only after review.</Trans>
+          ) : null}
+          {peer.running && peer.switchReviewReason && peer.switchReviewReason.code !== "recovery_scheduled" ? (
+            <span>{problem(peer.switchReviewReason, "")}</span>
+          ) : null}
           {onSwitchPath ? (
             <Button variant="secondary" size="sm" onClick={() => onSwitchPath(pathSwitch)}>
               <Trans>Switch to {measured}</Trans>

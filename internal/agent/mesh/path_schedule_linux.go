@@ -172,7 +172,7 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 				}
 			}
 		}
-		if len(sockets) != 0 && m.runNft(ctx, pathRules(families, pathLease), false) == nil {
+		if len(sockets) != 0 && m.loadPathRules(ctx, families, pathLease) == nil {
 			listener.install(config)
 		} else {
 			listener.install(nil)

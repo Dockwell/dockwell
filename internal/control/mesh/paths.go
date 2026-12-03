@@ -80,7 +80,7 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 	for _, path := range s.config.GetPaths() {
 		pair := pairOf(path.GetFirstServer(), path.GetSecondServer())
 		s.paths.approved[pair] = path
-		if path.GetSwitchReason() == addresses.PathRelayMoved && relayMove(path) {
+		if (path.GetSwitchReason() == addresses.PathRelayMoved || path.GetSwitchReason() == addresses.PathRelayReturned) && relayMove(path) {
 			move := relayProbeMove{path.GetSwitchedUnix(), path.GetRelayEndpoint()}
 			s.paths.relayMoves[pair.first], s.paths.relayMoves[pair.second] = move, move
 		}
@@ -885,7 +885,13 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh, reviewed bool) error
 			// Its history preserves rollback without granting automatic apply.
 			manualSwitch := reviewed && s.reviewedSwitchStillEligible(p, previous, old, relay, selectedRelay) &&
 				s.paths.now.Sub(time.Unix(p.GetSwitchedUnix(), 0)) <= 45*time.Second
-			if !manualSwitch &&
+			// An automatic return needs the shadow lease that proved it (#1031).
+			returned := !reviewed && addresses.AutomaticReturn(p) && m.verifiedRecovery(p, s) &&
+				!s.fallbackFailed(previous, old[a], old[b], relay)
+			if addresses.AutomaticReturn(p) && !returned {
+				return fault.New(revision.ErrStale, "the private network return no longer has the lease that proved it. Wait for the next check")
+			}
+			if !manualSwitch && !returned &&
 				(p.GetSwitchedUnix() < s.paths.now.Add(-addresses.ProbeFreshness).Unix() ||
 					p.GetSwitchReason() != addresses.PathFailed ||
 					!s.fallbackFailed(previous, old[a], old[b], relay) ||

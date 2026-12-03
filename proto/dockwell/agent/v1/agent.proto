@@ -4086,6 +4086,33 @@ message MeshPathLease {
   repeated MeshPathTrialPeer trial_peers = 13;
   // Set after every participant has acknowledged the prepared policy.
   bool trial_start = 14;
+  // Recovery (#1031): prove trial peers on a shadow tunnel in a private
+  // network namespace instead of the production peers.
+  bool shadow = 15;
+  // Each shadow leg this agent ends. Public keys arrive with trial_start.
+  repeated MeshShadowLeg shadow_legs = 16;
+  // After an automatic return, the previous endpoint for each moved peer. An
+  // agent with no pinned full-size echo on the new path by expiry writes it back.
+  repeated MeshPathTrialPeer restore_peers = 17;
+}
+
+// MeshShadowLeg is one end of a shadow tunnel proof (#1031). Its outer tuple is
+// the production one: the far end's candidate address and port, and the local
+// ingress address it sends to.
+message MeshShadowLeg {
+  string server_id = 1;
+  // The far end's shadow public key for this lease.
+  bytes public_key = 2;
+  // Where the shadow sends, the far end's candidate address and WireGuard port.
+  string remote = 3;
+  // The local address and WireGuard port the far end sends to.
+  string local = 4;
+  // Inner /32 addresses inside the shadow namespace.
+  string address = 5;
+  string peer_address = 6;
+  // IP bytes of each echo, the candidate's ceiling.
+  uint32 mtu = 7;
+  bool initiate = 8;
 }
 
 // MeshPathTrialPeer describes an existing peer and the path it must prove.
@@ -4192,6 +4219,15 @@ message MeshReport {
   string trial_passed_lease = 633;
   bool supports_padded_path_probes = 637;
   string trial_failed_lease = 638;
+  // Recovery on a shadow tunnel (#1031).
+  bool supports_shadow_recovery = 639;
+  // The lease whose shadow is open, and that shadow's public key.
+  string shadow_lease = 640;
+  bytes shadow_public_key = 641;
+  // trial_failed_lease failed for a reason that says nothing about the
+  // candidate: no shadow handshake, a local error or a refusal. The controller
+  // holds the candidate without recording a rejection.
+  bool shadow_inconclusive = 642;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.

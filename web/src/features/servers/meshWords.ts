@@ -84,6 +84,18 @@ export function useMeshWords() {
         return t`Waiting for the agent on ${server} to report private network paths.`;
       case "candidate_review":
         return t`Review the advertised endpoints to let the agents test them.`;
+      case "recovery_agent_update":
+        return t`Switching on its own needs an updated agent on both servers.`;
+      case "recovery_endpoints":
+        return t`Switching on its own needs a fixed endpoint at both ends. Review the switch to make it.`;
+      case "recovery_exclusive":
+        return t`Switching on its own needs an address no other peer uses. Review the switch to make it.`;
+      case "recovery_holding":
+        return t`Switching on its own needs 10 minutes of passing full-size checks. It waits for them.`;
+      case "recovery_rejected":
+        return t`This path failed its last proof. Dockwell tries again later, or you can review the switch.`;
+      case "recovery_overlap":
+        return t`The last switch is still settling. Dockwell checks again when it ends.`;
       default:
         return fallback;
     }

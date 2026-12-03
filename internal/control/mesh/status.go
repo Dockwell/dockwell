@@ -67,6 +67,11 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 				switch {
 				case live.GetSwitchReason() == addresses.PathRestored:
 					peer.SwitchState = "restored"
+				case addresses.AutomaticReturn(live):
+					peer.SwitchState = "returned"
+					if s.pathConfirmed(live, member, members[to], relay) {
+						peer.SwitchState = "confirmed"
+					}
 				case live.GetSwitchReason() == addresses.PathRecovered || live.GetSwitchReason() == addresses.PathRelayMoved ||
 					live.GetSwitchReason() == addresses.PathReviewedFallback:
 					peer.SwitchState = "reviewed"
@@ -115,6 +120,7 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			peer.FallbackPaths = append(peer.FallbackPaths, candidate.GetKind())
 			if peer.PathSwitch == nil {
 				peer.PathSwitch = &v1.ServerMeshPathSwitch{FirstServerId: id, SecondServerId: to, Kind: candidate.GetKind()}
+				peer.SwitchReviewReason = s.recoveryReason(live, candidate, members, relay)
 			}
 		}
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {

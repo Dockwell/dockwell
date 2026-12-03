@@ -258,8 +258,14 @@ jobs:
           scripts/ingress-tools.sh "$RUNNER_TEMP/ingress-tools" caddy
           go test -race -c -o "$RUNNER_TEMP/fleet-image.test" ./internal/agent
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 DOCKWELL_TEST_FLEET_IMAGE_HELPER="$RUNNER_TEMP/fleet-image.test" DOCKWELL_TEST_CADDY="$RUNNER_TEMP/ingress-tools/caddy" DOCKWELL_TEST_VOLUME_HELPER="$RUNNER_TEMP/volume-helper" "$RUNNER_TEMP/mesh.test" \
-            -test.v -test.timeout=15m -test.run '^(TestMeshChoosesTailnetWhenPublicUDPIsDropped|TestMeshHandoffKeepsTCPOnRealKernel|TestMeshFullSizeMissesRollBackOnRealKernel|TestMeshPeerRouteMTUForMixedUnderlays|TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel|TestMeshProductionTrialRestoresHostOnRealKernel|TestMeshProductionRelayTrialRevertsOnRealKernel|TestMeshFirstTransitPreparePreservesForeignHostStateOnRealKernel|TestMeshProbeRulesIsolateTuplesAndExpire|TestMeshIsolationAndNATOnRealDocker|TestFleetIngressPathsOnRealDocker|TestFleetProxyParentOnRealDocker|TestFleetHealthFilesUnderLoadOnRealCaddy)$' | tee "$RUNNER_TEMP/mesh.out"
+            -test.v -test.timeout=15m -test.run '^(TestMeshChoosesTailnetWhenPublicUDPIsDropped|TestMeshHandoffKeepsTCPOnRealKernel|TestMeshFullSizeMissesRollBackOnRealKernel|TestMeshPeerRouteMTUForMixedUnderlays|TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel|TestMeshProductionTrialRestoresHostOnRealKernel|TestMeshProductionRelayTrialRevertsOnRealKernel|TestMeshFirstTransitPreparePreservesForeignHostStateOnRealKernel|TestMeshProbeRulesIsolateTuplesAndExpire|TestShadowTunnelLeavesHostUntouchedOnRealKernel|TestMeshShadowRecoveryOnRealKernel|TestMeshIsolationAndNATOnRealDocker|TestFleetIngressPathsOnRealDocker|TestFleetProxyParentOnRealDocker|TestFleetHealthFilesUnderLoadOnRealCaddy)$' | tee "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshProbeRulesIsolateTuplesAndExpire ' "$RUNNER_TEMP/mesh.out"
+          grep -q '^--- PASS: TestShadowTunnelLeavesHostUntouchedOnRealKernel ' "$RUNNER_TEMP/mesh.out"
+          grep -q '^--- PASS: TestMeshShadowRecoveryOnRealKernel ' "$RUNNER_TEMP/mesh.out"
+          for name in pass pass_again_on_the_same_tuple WireGuard_dropped_both_ways WireGuard_dropped_forward WireGuard_dropped_reverse full_size_dropped agent_killed_mid-proof withdrawn_mid-proof move_with_a_2_s_stagger; do
+            grep -q "^[[:space:]]*--- PASS: TestMeshShadowRecoveryOnRealKernel/$name " "$RUNNER_TEMP/mesh.out"
+          done
+          grep -q '^[[:space:]]*--- PASS: TestShadowTunnelLeavesHostUntouchedOnRealKernel/agent_killed_during_fork ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshHandoffKeepsTCPOnRealKernel ' "$RUNNER_TEMP/mesh.out"
           grep -q '^[[:blank:]]*--- PASS: TestMeshHandoffKeepsTCPOnRealKernel/production_streams ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshFullSizeMissesRollBackOnRealKernel ' "$RUNNER_TEMP/mesh.out"

@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -58,6 +59,8 @@ type Manager struct {
 	// IngressLoaded hears that mesh rules loaded, so the proxy lists again what they
 	// let it reach. It mustn't block.
 	IngressLoaded func()
+	// Log hears why a recovery proof failed (#1031). Nil drops it.
+	Log *slog.Logger
 	// loaded are the cgroups the rules that are loaded resolved, nil while none are.
 	loaded         atomic.Pointer[ingressSockets]
 	inspected      atomic.Bool
@@ -103,6 +106,15 @@ type Manager struct {
 	trialDropUntil time.Time
 	echoPolicy     []byte
 	recentEchoes   map[string]time.Time
+
+	// shadow is the open recovery proof (#1031), and steering the probe
+	// table elements it refreshes, for a probe table reload to carry.
+	shadow   *shadowProof
+	steering atomic.Pointer[string]
+	// inconclusiveLease failed for a reason that says nothing about its
+	// candidate; shadowSteerable says the probe table carries the shadow sets.
+	inconclusiveLease string
+	shadowSteerable   atomic.Bool
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -263,6 +275,9 @@ func (m *Manager) Restore(ctx context.Context) error {
 			if err := m.deletePathRules(ctx); err != nil {
 				cleanup = fmt.Errorf("can't clear abandoned mesh probe rules: %w", err)
 			}
+			if err := clearShadowConntrack(); err != nil {
+				cleanup = errors.Join(cleanup, err)
+			}
 		}
 	}
 	m.mu.Lock()
@@ -333,6 +348,10 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 		m.probe(ctx)
 		return nil
 	}
+	if desired.GetPathLease().GetShadow() {
+		return m.applyShadowLease(ctx, desired)
+	}
+	m.closeShadowLocked()
 	if desired.GetPathLease().GetTrialStart() {
 		return m.applyPathTrial(ctx, desired)
 	}
@@ -866,6 +885,7 @@ func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *a
 	} else {
 		out.TrialFailedLease = m.trialID
 	}
+	m.shadowReport(out)
 	if !m.Fake {
 		out.TailscaleAddresses = tailscaleAddresses()
 	}

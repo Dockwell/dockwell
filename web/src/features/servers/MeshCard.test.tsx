@@ -227,6 +227,75 @@ it("opens a review for the pair and measured path named by the switch action", a
 });
 
 it.each([
+  [
+    "en",
+    "recovery_scheduled",
+    "Public IPv4 passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own.",
+  ],
+  ["en", "recovery_holding", "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."],
+  ["zh-CN", "recovery_scheduled", "公网 IPv4已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"],
+  ["zh-CN", "recovery_exclusive", "自动切换需要一个其他对端都不使用的地址。请审核切换来完成。"],
+] as const)("says in %s why a measured switch is %s", async (locale, code, message) => {
+  await activateLocale(locale);
+  const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
+  renderMesh(() =>
+    fleet(0, [
+      {
+        serverId: "srv_north",
+        name: "North",
+        state: "running",
+        peers: [
+          {
+            serverId: "srv_south",
+            name: "South",
+            path: "tailscale",
+            running: true,
+            pathSwitch,
+            switchReviewReason: { code },
+          },
+        ],
+      },
+    ]),
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("North"));
+  expect(await screen.findByText(message)).toBeVisible();
+});
+
+it.each([
+  ["en", "preferred_path_returned", /Returned to Public IPv4 on its own at .+\./],
+  ["en", "relay_endpoint_returned", /Moved to a faster relay address on its own at .+\./],
+  ["zh-CN", "preferred_path_returned", /已于 .+ 自动切回公网 IPv4。/],
+  ["zh-CN", "relay_endpoint_returned", /已于 .+ 自动切换到更快的中继地址。/],
+] as const)("shows in %s an automatic %s", async (locale, switchReason, message) => {
+  await activateLocale(locale);
+  renderMesh(() =>
+    fleet(0, [
+      {
+        serverId: "srv_north",
+        name: "North",
+        state: "running",
+        peers: [
+          {
+            serverId: "srv_south",
+            name: "South",
+            path: switchReason === "relay_endpoint_returned" ? "relay" : "public_ipv4",
+            running: true,
+            previousPath: switchReason === "relay_endpoint_returned" ? "relay" : "tailscale",
+            switchReason,
+            switchState: "returned",
+            switchedAt: { seconds: 1764662400n, nanos: 0 },
+          },
+        ],
+      },
+    ]),
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("North"));
+  expect(await screen.findByText(message)).toBeVisible();
+});
+
+it.each([
   ["en", "reviewed", /Switched to the reviewed relay address at .+\./],
   ["en", "confirmed", /Confirmed .+ at full packet size after switching at .+\./],
   ["en", "restored", /Restored .+ at .+\./],

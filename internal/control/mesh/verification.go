@@ -44,6 +44,13 @@ type pathTrial struct {
 	started  bool
 	ready    bool
 	rejected map[pathPair]*spec.FleetMeshPath
+	// A shadow lease proves a working pair's faster path (#1031): the
+	// agents' shadow keys, the working selections it may replace, and when
+	// the later pass arrived.
+	shadow bool
+	keys   map[string][]byte
+	live   map[pathPair]*spec.FleetMeshPath
+	passed time.Time
 }
 
 // At most one failed pair prepares at once. Repeated
@@ -58,7 +65,7 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 	member := s.membersInFleet()
 	relay := member[s.config.GetRelayServer()]
 	if active := m.pathTrial; active != nil {
-		failed := active.started && slices.ContainsFunc(slices.Sorted(maps.Keys(active.agents)), func(id string) bool {
+		failed := (active.started || active.shadow) && slices.ContainsFunc(slices.Sorted(maps.Keys(active.agents)), func(id string) bool {
 			return s.paths.connected[id] && s.reports[id].GetTrialFailedLease() == active.id
 		})
 		switch {
@@ -66,6 +73,20 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 			m.pathTrial = nil
 		case len(active.rejected) != 0:
 			return nil
+		case active.shadow && len(candidates) != 0:
+			// Fallback first: a pair that needs fallback cancels a recovery
+			// lease at once, with no rejection and no dwell.
+			m.pathTrial = nil
+		case active.shadow && !active.passed.IsZero() && (!now.Before(active.deadline) || now.Sub(active.passed) > recoveryCommitMax):
+			// Proven, but the commit window closed: nothing moved, nothing to reject.
+			m.pathTrial = nil
+			m.nextPathTrial = now.Add(pathDwell)
+		case active.shadow && (failed || !now.Before(active.deadline)):
+			m.shadowTrialEnded(s, active, now)
+			if len(active.rejected) != 0 {
+				return nil
+			}
+			m.pathTrial = nil
 		case failed || !now.Before(active.deadline):
 			if m.failedPathTrials == nil {
 				m.failedPathTrials = make(map[trialFailureKey]time.Time)
@@ -85,6 +106,11 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 				return nil
 			}
 			m.pathTrial = nil
+		case active.shadow && !s.recoveryStillValid(active, member, relay):
+			// No dwell: if its working path failed, fallback starts at once.
+			m.pathTrial = nil
+		case active.shadow:
+			return maps.Clone(active.paths)
 		case slices.ContainsFunc(slices.Collect(maps.Values(active.paths)), func(path *spec.FleetMeshPath) bool {
 			a, b := path.GetFirstServer(), path.GetSecondServer()
 			return !s.paddedPath(path, relay) || !s.fallbackFailed(fleet.ReviewedPath(s.config, a, b), member[a], member[b], relay)
@@ -165,6 +191,9 @@ func (s snapshot) hasPathOverlap(relay *spec.FleetMeshMember) bool {
 // The caller holds the distribution lock through the ensuing queue writes.
 func (m *Manager) trialStillFailed(s snapshot, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) bool {
 	trial := m.pathTrial
+	if trial != nil && trial.shadow {
+		return s.recoveryStillValid(trial, members, relay)
+	}
 	if trial == nil || trial.revision != s.revision || !s.paths.now.Before(trial.deadline) || s.hasPathOverlap(relay) {
 		return false
 	}

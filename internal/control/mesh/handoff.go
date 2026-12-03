@@ -61,6 +61,11 @@ type echoHistory struct {
 	fullMisses int
 	fullAt     time.Time
 	fullSince  time.Time // first full-size miss of the current streak
+	// fullPassed is the last pinned full-size pass on the committed
+	// selection, also during previous-ingress overlap. Trial and shadow
+	// policies carry a lease ID and never count. An automatic return's 30 s
+	// deadline reads it (#1031); verified stays the durable confirmation.
+	fullPassed time.Time
 	passed     bool
 	passedAt   time.Time
 }
@@ -215,7 +220,7 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 		wake = wake || oldMisses != history.misses && (oldMisses == 0 || history.misses == 0 || history.misses == pathMisses)
 		if full && s.applied.GetPathLease().GetId() == "" {
 			if peer.GetFullProbePassed() {
-				history.fullMisses, history.fullAt = 0, now
+				history.fullMisses, history.fullAt, history.fullPassed = 0, now, now
 				if s.applied.GetPathLease() == nil {
 					history.verified = now
 				}
@@ -568,6 +573,9 @@ func relayGroup(config *spec.FleetMesh, client string) map[string]bool {
 }
 
 func pathOverlap(path *spec.FleetMeshPath) time.Duration {
+	if fleet.AutomaticReturn(path) {
+		return pathPreviousTime
+	}
 	if relayMove(path) || path.GetSwitchReason() == fleet.PathRecovered {
 		return 90 * time.Second
 	}
@@ -611,13 +619,14 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	for _, live := range s.config.GetPaths() {
-		if live.GetSwitchReason() != fleet.PathRecovered && live.GetSwitchReason() != fleet.PathRelayMoved ||
+		if live.GetSwitchReason() != fleet.PathRecovered && live.GetSwitchReason() != fleet.PathRelayMoved && !fleet.AutomaticReturn(live) ||
 			!s.restoreOpen(live) || rolledBackPath(live) {
 			continue
 		}
 		prior := fleet.PreviousPath(live, relay)
 		a, b := members[live.GetFirstServer()], members[live.GetSecondServer()]
-		if prior == nil || !proto.Equal(live.GetLastGood(), prior) || !s.failedReview(live, a, b, relay) {
+		if prior == nil || !proto.Equal(live.GetLastGood(), prior) ||
+			!s.failedReview(live, a, b, relay) && !s.recoveryUnconfirmed(live, a, b, relay) {
 			continue
 		}
 		// After the overlap the old ingress is gone, so both ends must be

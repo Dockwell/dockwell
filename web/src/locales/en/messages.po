@@ -24254,6 +24254,9 @@ msgstr "Link two subnets"
 msgid "Measured alternatives"
 msgstr "Measured alternatives"
 
+msgid "Moved to a faster relay address on its own at {switched}."
+msgstr "Moved to a faster relay address on its own at {switched}."
+
 msgctxt "private network state"
 msgid "Needs attention"
 msgstr "Needs attention"
@@ -24306,6 +24309,9 @@ msgstr "Remove a link"
 
 msgid "Restored {active} at {switched}."
 msgstr "Restored {active} at {switched}."
+
+msgid "Returned to {active} on its own at {switched}."
+msgstr "Returned to {active} on its own at {switched}."
 
 msgid "Review Tailscale plan"
 msgstr "Review Tailscale plan"
@@ -24373,6 +24379,9 @@ msgstr "via {0}"
 
 msgid "{fallbacks} using a fallback"
 msgstr "{fallbacks} using a fallback"
+
+msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
+msgstr "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
 
 msgid "{measured} passed its checks. Working paths change only after review."
 msgstr "{measured} passed its checks. Working paths change only after review."
@@ -26048,6 +26057,18 @@ msgstr "Previously reviewed"
 msgid "Review the advertised endpoints to let the agents test them."
 msgstr "Review the advertised endpoints to let the agents test them."
 
+msgid "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."
+msgstr "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."
+
+msgid "Switching on its own needs a fixed endpoint at both ends. Review the switch to make it."
+msgstr "Switching on its own needs a fixed endpoint at both ends. Review the switch to make it."
+
+msgid "Switching on its own needs an address no other peer uses. Review the switch to make it."
+msgstr "Switching on its own needs an address no other peer uses. Review the switch to make it."
+
+msgid "Switching on its own needs an updated agent on both servers."
+msgstr "Switching on its own needs an updated agent on both servers."
+
 msgid "Tailscale"
 msgstr "Tailscale"
 
@@ -26059,6 +26080,9 @@ msgstr "The agent has no current private network report."
 
 msgid "The initiating peer has not reached this server. Check its outbound route and this server’s UDP endpoint."
 msgstr "The initiating peer has not reached this server. Check its outbound route and this server’s UDP endpoint."
+
+msgid "The last switch is still settling. Dockwell checks again when it ends."
+msgstr "The last switch is still settling. Dockwell checks again when it ends."
 
 msgid "The peer’s WireGuard key is missing. Review the mesh plan again."
 msgstr "The peer’s WireGuard key is missing. Review the mesh plan again."
@@ -26077,6 +26101,9 @@ msgstr "The reviewed path is unavailable. Check the upstream UDP firewall or rev
 
 msgid "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address."
 msgstr "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address."
+
+msgid "This path failed its last proof. Dockwell tries again later, or you can review the switch."
+msgstr "This path failed its last proof. Dockwell tries again later, or you can review the switch."
 
 msgid "Update the agent to test private network paths."
 msgstr "Update the agent to test private network paths."
