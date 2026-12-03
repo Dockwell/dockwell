@@ -268,7 +268,10 @@ func (s snapshot) relayRecoveryLease(live, candidate *spec.FleetMeshPath, member
 
 // prepareRecovery opens a shadow lease when no lease is active. One lease
 // runs at a time, fallback first.
-func (m *Manager) prepareRecovery(s snapshot) map[pathPair]*spec.FleetMeshPath {
+func (m *Manager) prepareRecovery(s snapshot, handoffs map[pathPair]*spec.FleetMeshPath) map[pathPair]*spec.FleetMeshPath {
+	if len(handoffs) != 0 {
+		return nil // fallback first, even when its trial can't start yet
+	}
 	stage, rows, legs := s.recoveryLease()
 	if len(stage) == 0 {
 		return nil
@@ -456,7 +459,9 @@ func (s snapshot) restorePeers(member *spec.FleetMeshMember, members map[string]
 		default:
 			continue
 		}
-		if endpoint := fleet.PathEndpoint(previous, other); endpoint != "" && members[other] != nil {
+		// A destination withdrawn during the overlap is never written back.
+		if endpoint := fleet.PathEndpoint(previous, other); endpoint != "" && members[other] != nil &&
+			fleet.PathDestinationApproved(s.config, other, previous.GetKind(), endpoint) {
 			rows = append(rows, &agentv1.MeshPathTrialPeer{ServerId: other, Endpoint: endpoint})
 		}
 	}
@@ -485,9 +490,8 @@ func (m *Manager) shadowTrialEnded(s snapshot, active *pathTrial, now time.Time)
 	for pair, path := range active.paths {
 		key := trialFailure(path)
 		m.failedPathTrials[key] = now.Add(pathHold)
-		if !active.started {
-			continue
-		}
+		// A refusal before the start counts as a failure without a verdict, so
+		// a persistent one ends in a rejection rather than repeating forever.
 		if !conclusive && m.inconclusiveTrials[key] == 0 {
 			m.inconclusiveTrials[key]++
 			continue

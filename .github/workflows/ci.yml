@@ -262,7 +262,7 @@ jobs:
           grep -q '^--- PASS: TestMeshProbeRulesIsolateTuplesAndExpire ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestShadowTunnelLeavesHostUntouchedOnRealKernel ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshShadowRecoveryOnRealKernel ' "$RUNNER_TEMP/mesh.out"
-          for name in pass WireGuard_dropped_both_ways WireGuard_dropped_forward WireGuard_dropped_reverse full_size_dropped agent_killed_mid-proof withdrawn_mid-proof move_with_a_2_s_stagger; do
+          for name in pass pass_again_on_the_same_tuple WireGuard_dropped_both_ways WireGuard_dropped_forward WireGuard_dropped_reverse full_size_dropped agent_killed_mid-proof withdrawn_mid-proof move_with_a_2_s_stagger; do
             grep -q "^[[:space:]]*--- PASS: TestMeshShadowRecoveryOnRealKernel/$name " "$RUNNER_TEMP/mesh.out"
           done
           grep -q '^[[:space:]]*--- PASS: TestShadowTunnelLeavesHostUntouchedOnRealKernel/agent_killed_during_fork ' "$RUNNER_TEMP/mesh.out"

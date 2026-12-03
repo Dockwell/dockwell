@@ -52,6 +52,10 @@ type shadowRecoveryResult struct {
 	// while this helper runs.
 	Started map[string]string
 	Ended   time.Duration
+	// Conclusive is the proof's verdict flag; ZoneFlows counts conntrack
+	// flows left in the shadow zone after the proof's cleanup.
+	Conclusive bool
+	ZoneFlows  int
 }
 
 // The fixture's packet filter, one statement a line as nft requires.
@@ -197,14 +201,30 @@ func TestMeshShadowRecoveryHelper(t *testing.T) {
 		})
 	}
 	started := time.Now()
-	passed, _, proofErr := m.proveShadow(t.Context(), proof, legs, started, started.Add(shadowLifetime))
+	passed, conclusive, proofErr := m.proveShadow(t.Context(), proof, legs, started, started.Add(shadowLifetime))
 	m.steering.Store(nil)
 	if err := m.runNft(t.Context(), shadowSteerClear(), false); err != nil {
 		t.Fatal(err)
 	}
+	if err := clearShadowConntrack(); err != nil {
+		t.Fatal(err)
+	}
+	flows, err := netlink.ConntrackTableList(netlink.ConntrackTable, netlink.FAMILY_V4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zoneFlows := 0
+	for _, flow := range flows {
+		if flow.Zone == shadowZone {
+			zoneFlows++
+		}
+	}
 	close(stop)
 	<-watched
-	result := shadowRecoveryResult{Passed: passed && proofErr == nil, Moved: *moved.Load(), Port: tunnel.ListenPort(), Ended: time.Since(proofStart)}
+	result := shadowRecoveryResult{
+		Passed: passed && proofErr == nil, Moved: *moved.Load(), Port: tunnel.ListenPort(), Ended: time.Since(proofStart),
+		Conclusive: conclusive, ZoneFlows: zoneFlows,
+	}
 	if start := starting.Load(); start != nil {
 		result.Started = *start
 	}
@@ -398,6 +418,9 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 			if start < 0 || json.Unmarshal([]byte(text[start:strings.Index(text[start:], "\n")+start]), &results[i]) != nil {
 				t.Fatalf("no result from %s: %s", ns[i], text)
 			}
+			if results[i].ZoneFlows != 0 {
+				t.Fatalf("%d flows stayed in conntrack zone %d in %s after the proof", results[i].ZoneFlows, shadowZone, ns[i])
+			}
 			if results[i].Open {
 				t.Fatalf("UDP %d stayed open in %s after the shadow closed", results[i].Port, ns[i])
 			}
@@ -423,6 +446,8 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 				t.Fatalf("steering outlived the proof in %s: %s", ns[i], listed)
 			}
 			pathNamespaceNFT(ctx, t, ns[i], "delete table inet dockwell_mesh_probe")
+			// A drop case's own fixture isn't part of the host.
+			pathNamespaceNFT(ctx, t, ns[i], recoveryFixtureReset)
 			if got := trialHostSnapshot(ctx, t, ns[i]); got != baseline[i] {
 				t.Fatalf("%s changed:\nbefore:\n%s\nafter:\n%s", ns[i], baseline[i], got)
 			}
@@ -457,6 +482,14 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 			}
 		}
 	})
+	// The first proof's flows must not block a second on the same tuple.
+	t.Run("pass again on the same tuple", func(t *testing.T) {
+		for i, r := range run(t, "proof", -1, 37*time.Second, nil) {
+			if !r.Passed {
+				t.Fatalf("a second proof on the same tuple failed in %s: %s", ns[i], r.Problem)
+			}
+		}
+	})
 	for _, c := range []struct {
 		name   string
 		ends   [2]bool
@@ -473,12 +506,20 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 				if r.Passed {
 					t.Fatalf("the shadow proof passed in %s with WireGuard dropped", ns[i])
 				}
+				// Small packets pass, so the handshake does, and the echoes fail with a verdict.
+				if c.larger > 0 && (!r.Conclusive || !strings.Contains(r.Problem, "shadow echoes")) {
+					t.Fatalf("full-size drops in %s didn't fail on the echoes after a handshake: %s", ns[i], r.Problem)
+				}
 			}
 		})
 	}
 	t.Run("agent killed mid-proof", func(t *testing.T) {
-		if r := run(t, "proof", 0, 12*time.Second, nil)[1]; r.Passed {
+		r := run(t, "proof", 0, 12*time.Second, nil)[1]
+		if r.Passed {
 			t.Fatal("the far end passed although its peer died mid-proof")
+		}
+		if !r.Conclusive || !strings.Contains(r.Problem, "shadow echoes") {
+			t.Fatalf("the kill didn't land after the handshake: %s", r.Problem)
 		}
 	})
 	t.Run("withdrawn mid-proof", func(t *testing.T) {
@@ -493,6 +534,9 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 		for i, r := range results {
 			if r.Passed {
 				t.Fatalf("a withdrawn proof passed in %s", ns[i])
+			}
+			if r.Problem == "" || strings.Contains(r.Problem, "handshake") {
+				t.Fatalf("the withdrawal in %s didn't land after the handshake: %s", ns[i], r.Problem)
 			}
 		}
 	})

@@ -8,12 +8,13 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	mrand "math/rand/v2"
 	"net"
 	"net/netip"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -229,29 +230,46 @@ func (m *Manager) shadowEligible(prepared *agentv1.MeshDesired) error {
 		return fmt.Errorf("open WireGuard control: %w", err)
 	}
 	defer c.Close()
+	devices := map[string][]wgtypes.Peer{}
+	for _, link := range []string{fleet.Interface, fleet.TransitInterface} {
+		if !slices.ContainsFunc(legs, func(leg shadowLeg) bool { return shadowLegLink(&leg) == link }) {
+			continue
+		}
+		device, err := c.Device(link)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", link, err)
+		}
+		devices[link] = device.Peers
+	}
+	return checkShadowLegs(legs, settled, devices)
+}
+
+func shadowLegLink(leg *shadowLeg) string {
+	if leg.local.Port() == fleet.TransitPort {
+		return fleet.TransitInterface
+	}
+	return fleet.Interface
+}
+
+// checkShadowLegs is the exclusivity rule for each leg against the
+// production peers and their kernel endpoints on that leg's listener.
+func checkShadowLegs(legs []shadowLeg, settled *agentv1.MeshDesired, devices map[string][]wgtypes.Peer) error {
 	for i := range legs {
 		leg := &legs[i]
-		link := fleet.Interface
-		if leg.local.Port() == fleet.TransitPort {
-			link = fleet.TransitInterface
-			if !leg.initiate {
-				// The relay end learns each client's port, so it steers by
-				// address. No other client may send from a moving client's address.
-				device, err := c.Device(link)
-				if err != nil {
-					return fmt.Errorf("read %s: %w", link, err)
+		link := shadowLegLink(leg)
+		if link == fleet.TransitInterface && !leg.initiate {
+			// The relay end learns each client's port, so it steers by
+			// address. No other client may send from a moving client's address.
+			endpoints := make(map[wgtypes.Key]netip.Addr, len(devices[link]))
+			for j := range devices[link] {
+				if ep := devices[link][j].Endpoint; ep != nil {
+					endpoints[devices[link][j].PublicKey] = ep.AddrPort().Addr().Unmap()
 				}
-				endpoints := make(map[wgtypes.Key]netip.Addr, len(device.Peers))
-				for j := range device.Peers {
-					if ep := device.Peers[j].Endpoint; ep != nil {
-						endpoints[device.Peers[j].PublicKey] = ep.AddrPort().Addr().Unmap()
-					}
-				}
-				if err := relayLegConflict(legs, transitPeers(settled.GetTransit()), endpoints); err != nil {
-					return err
-				}
-				continue
 			}
+			if err := relayLegConflict(legs, transitPeers(settled.GetTransit()), endpoints); err != nil {
+				return err
+			}
+			continue
 		}
 		peers := settled.GetPeers()
 		if link == fleet.TransitInterface {
@@ -260,12 +278,8 @@ func (m *Manager) shadowEligible(prepared *agentv1.MeshDesired) error {
 		if slices.ContainsFunc(peers, func(p *agentv1.MeshPeer) bool { return p.GetRoaming() }) {
 			return fmt.Errorf("%s admits any source, so the candidate %s can't be shown unused", link, leg.remote)
 		}
-		device, err := c.Device(link)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", link, err)
-		}
-		for j := range device.Peers {
-			peer := &device.Peers[j]
+		for j := range devices[link] {
+			peer := &devices[link][j]
 			if peer.Endpoint != nil && peer.Endpoint.AddrPort().Addr().Unmap() == leg.remote.Addr() && peer.Endpoint.AddrPort().Port() == leg.remote.Port() {
 				return fmt.Errorf("a production peer on %s already uses the candidate %s", link, leg.remote)
 			}
@@ -290,6 +304,7 @@ func (m *Manager) openShadowProof(prepared *agentv1.MeshDesired) error {
 		tunnel, err := openShadow(legs[0].inner, legs[0].mtu, &private)
 		if err != nil {
 			m.logShadow("can't open the recovery shadow tunnel", "lease", lease.GetId(), "error", err)
+			namespaceProbe.Store(0)
 			m.shadowRefused(lease.GetId())
 			return nil
 		}
@@ -367,7 +382,14 @@ func (m *Manager) shadowCapable() bool {
 	return m.Fake || m.shadowSteerable.Load() && namespacesWork()
 }
 
-var namespacesWork = sync.OnceValue(func() bool {
+// namespaceProbe caches whether network namespaces can be made: 0 unknown,
+// 1 yes, 2 no. A failed openShadow sets it back to unknown.
+var namespaceProbe atomic.Int32
+
+func namespacesWork() bool {
+	if v := namespaceProbe.Load(); v != 0 {
+		return v == 1
+	}
 	done := make(chan bool, 1)
 	go func() {
 		// The goroutine returns with its thread locked, so Go retires the
@@ -375,8 +397,14 @@ var namespacesWork = sync.OnceValue(func() bool {
 		runtime.LockOSThread()
 		done <- unix.Unshare(unix.CLONE_NEWNET) == nil
 	}()
-	return <-done
-})
+	ok := <-done
+	if ok {
+		namespaceProbe.Store(1)
+	} else {
+		namespaceProbe.Store(2)
+	}
+	return ok
+}
 
 // shadowReport adds the open shadow's key to a report. The caller holds m.mu.
 func (m *Manager) shadowReport(out *agentv1.MeshReport) {
@@ -429,6 +457,9 @@ func (m *Manager) runShadowProof(ctx context.Context, proof *shadowProof, legs [
 		// The elements expire on their own within shadowSteerTime.
 		m.logShadow("can't clear the recovery steering elements; they expire in 4 s", "lease", proof.lease, "error", clearErr)
 	}
+	if err := clearShadowConntrack(); err != nil {
+		m.logShadow("can't clear the recovery flows; the next proof clears them first", "lease", proof.lease, "error", err)
+	}
 	m.finishShadowProof(proof, passed && err == nil, conclusive, err)
 }
 
@@ -446,6 +477,11 @@ func (m *Manager) proveShadow(ctx context.Context, proof *shadowProof, legs []sh
 		}
 		src, _ := netip.AddrFromSlice(routes[0].Src)
 		legs[i].local = netip.AddrPortFrom(src.Unmap(), legs[i].local.Port())
+	}
+	// A flow from an earlier proof on this tuple, or one an agent killed
+	// mid-proof left, would hold the reply tuple for up to 120 s.
+	if err := clearShadowConntrack(); err != nil {
+		return false, false, err
 	}
 	steer := shadowSteerScript(legs, proof.tunnel.ListenPort())
 	refresh := func() error {
@@ -474,10 +510,16 @@ func (m *Manager) proveShadow(ctx context.Context, proof *shadowProof, legs []sh
 			return !time.Now().Before(deadline)
 		}
 	}
-	// Handshake within 5 s on every leg. The two ends start independently,
-	// so every end that knows the far port initiates, and starts its peer
-	// again every 600 ms until it hears back.
-	refreshed, initiated := time.Now(), time.Now()
+	// Handshake within 5 s on every leg. Every end that knows the far port
+	// sends one early initiation when it adds its peer. Only the leg's
+	// initiator starts its peer again, on a growing, jittered interval, so a
+	// response slower than one interval still lands and crossed initiations
+	// don't repeat in lockstep.
+	refreshed := time.Now()
+	restarts := make([]restartSchedule, len(legs))
+	for i := range restarts {
+		restarts[i] = newRestartSchedule(time.Now(), mrand.Float64)
+	}
 	for {
 		if stopped() {
 			return false, false, errors.New("the recovery proof was cancelled before its handshake")
@@ -501,11 +543,15 @@ func (m *Manager) proveShadow(ctx context.Context, proof *shadowProof, legs []sh
 			return false, false, fmt.Errorf("no shadow handshake within 5 s on shadow port %d with %s", proof.tunnel.ListenPort(), strings.Join(missing, ", "))
 		}
 		time.Sleep(100 * time.Millisecond)
-		if time.Since(initiated) >= 600*time.Millisecond {
-			initiated = time.Now()
+		if now := time.Now(); slices.ContainsFunc(restarts, func(r restartSchedule) bool { return !now.Before(r.next) }) {
+			// Decide from the state after the sleep: a handshake that completed
+			// meanwhile is kept.
+			if state, err = proof.tunnel.peers(); err != nil {
+				return false, false, err
+			}
 			for i := range legs {
 				leg := &legs[i]
-				if leg.remote.Port() != 0 && state[leg.key].handshake.IsZero() {
+				if restarts[i].due(now, leg.initiate && leg.remote.Port() != 0, !state[leg.key].handshake.IsZero()) {
 					if err := proof.tunnel.restartShadowPeer(shadowPeer{key: leg.key, endpoint: leg.remote, inner: leg.peer, keepalive: true}); err != nil {
 						return false, false, err
 					}
@@ -568,6 +614,35 @@ func (m *Manager) proveShadow(ctx context.Context, proof *shadowProof, legs []sh
 		}
 	}
 	return true, true, nil
+}
+
+// restartSchedule paces an initiator's restarts of its shadow peer: 600 ms,
+// then doubling, each within 25% either way.
+type restartSchedule struct {
+	next     time.Time
+	interval time.Duration
+	jitter   func() float64
+}
+
+func newRestartSchedule(start time.Time, jitter func() float64) restartSchedule {
+	r := restartSchedule{interval: 600 * time.Millisecond, jitter: jitter}
+	r.next = start.Add(r.spread())
+	return r
+}
+
+func (r *restartSchedule) spread() time.Duration {
+	return time.Duration(float64(r.interval) * (0.75 + 0.5*r.jitter()))
+}
+
+// due says whether to restart now, and moves the schedule on when it does.
+// A responder, or a leg that has its handshake, never restarts.
+func (r *restartSchedule) due(now time.Time, initiator, handshook bool) bool {
+	if !initiator || handshook || now.Before(r.next) {
+		return false
+	}
+	r.interval *= 2
+	r.next = now.Add(r.spread())
+	return true
 }
 
 func countTrue(rows []bool) int {
@@ -644,6 +719,23 @@ func shadowEchoes(local netip.Addr, sizes map[netip.Addr]int, deadline time.Time
 		}
 	}
 	return answered, nil
+}
+
+// clearShadowConntrack deletes every flow in the shadow zone, in both
+// families. Only steering elements put a flow there.
+func clearShadowConntrack() error {
+	for _, family := range []netlink.InetFamily{netlink.FAMILY_V4, netlink.FAMILY_V6} {
+		if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, family, shadowZoneFlows{}); err != nil {
+			return fmt.Errorf("delete the recovery flows in conntrack zone %d: %w", shadowZone, err)
+		}
+	}
+	return nil
+}
+
+type shadowZoneFlows struct{}
+
+func (shadowZoneFlows) MatchConntrackFlow(flow *netlink.ConntrackFlow) bool {
+	return flow.Zone == shadowZone
 }
 
 // shadowDeclarations adds the shadow's sets, maps and rules to the probe
@@ -755,10 +847,10 @@ func (m *Manager) admitShadowCandidates(ctx context.Context, prepared *agentv1.M
 }
 
 // selfRestore runs when an automatic return's previous-ingress lease
-// expires. It sends this agent's own pinned full-size echoes; a peer whose
-// echo fails on the new path gets its previous endpoint back, still
-// admitted. A connected controller already restores at 30 s; this covers a
-// stream that is gone. It returns settled when every peer confirms.
+// expires. It sends this agent's own pinned full-size echoes; a peer that
+// misses as many in a row as confirmation counts (3, about a second apart)
+// gets its previous endpoint back, still admitted. A connected controller
+// already restores at 30 s; this covers a stream that is gone.
 func (m *Manager) selfRestore(lease *agentv1.MeshPathLease, settled *agentv1.MeshDesired) *agentv1.MeshDesired {
 	if len(lease.GetRestorePeers()) == 0 || m.Fake || !m.running {
 		return settled
@@ -768,27 +860,54 @@ func (m *Manager) selfRestore(lease *agentv1.MeshPathLease, settled *agentv1.Mes
 		m.logShadow("can't read WireGuard to confirm an automatic return; keeping it", "error", err)
 		return settled
 	}
-	probePeerEchoes(settled, rows, true)
-	out, restored := restoreUnconfirmed(lease, settled, rows)
+	out, restored := restoreAfterMisses(lease, settled, rows, probePeerEchoes, func() { time.Sleep(time.Second) })
 	for _, id := range restored {
-		m.logShadow("no full-size echo on the returned path; wrote the previous endpoint back", "peer", id)
+		m.logShadow("no full-size echo on the returned path in 3 tries; wrote the previous endpoint back", "peer", id)
 	}
 	return out
 }
 
-// restoreUnconfirmed keeps each restore peer that passed a pinned full-size
-// echo on the settled endpoint and writes the previous endpoint back for the rest.
-func restoreUnconfirmed(lease *agentv1.MeshPathLease, settled *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) (*agentv1.MeshDesired, []string) {
+// selfRestoreMisses is the miss count the controller's confirmation uses.
+const selfRestoreMisses = 3
+
+// restoreAfterMisses probes until every restore peer has confirmed once or
+// missed selfRestoreMisses full-size echoes in a row.
+func restoreAfterMisses(lease *agentv1.MeshPathLease, settled *agentv1.MeshDesired, rows []*agentv1.MeshHandshake,
+	probe func(*agentv1.MeshDesired, []*agentv1.MeshHandshake, bool), wait func(),
+) (*agentv1.MeshDesired, []string) {
+	confirmed := map[string]bool{}
+	for try := range selfRestoreMisses {
+		if try > 0 {
+			wait()
+		}
+		for _, row := range rows {
+			row.ProbePassed, row.FullProbePassed = false, false
+		}
+		probe(settled, rows, true)
+		pending := false
+		for _, restore := range lease.GetRestorePeers() {
+			if slices.ContainsFunc(rows, func(row *agentv1.MeshHandshake) bool {
+				return row.GetServerId() == restore.GetServerId() && row.GetFullProbePassed() && pinnedSettledEcho(settled, row)
+			}) {
+				confirmed[restore.GetServerId()] = true
+			}
+			pending = pending || !confirmed[restore.GetServerId()]
+		}
+		if !pending {
+			return settled, nil
+		}
+	}
+	return restoreUnconfirmed(lease, settled, confirmed)
+}
+
+// restoreUnconfirmed keeps each confirmed restore peer and writes the
+// previous endpoint back for the rest.
+func restoreUnconfirmed(lease *agentv1.MeshPathLease, settled *agentv1.MeshDesired, confirmed map[string]bool) (*agentv1.MeshDesired, []string) {
 	out := settled
 	var restored []string
 	for _, restore := range lease.GetRestorePeers() {
 		previous, err := fleet.Endpoint(restore.GetEndpoint())
-		if err != nil {
-			continue
-		}
-		if slices.ContainsFunc(rows, func(row *agentv1.MeshHandshake) bool {
-			return row.GetServerId() == restore.GetServerId() && row.GetFullProbePassed() && pinnedSettledEcho(settled, row)
-		}) {
+		if err != nil || confirmed[restore.GetServerId()] {
 			continue
 		}
 		if out == settled {

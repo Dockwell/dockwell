@@ -275,6 +275,9 @@ func (m *Manager) Restore(ctx context.Context) error {
 			if err := m.deletePathRules(ctx); err != nil {
 				cleanup = fmt.Errorf("can't clear abandoned mesh probe rules: %w", err)
 			}
+			if err := clearShadowConntrack(); err != nil {
+				cleanup = errors.Join(cleanup, err)
+			}
 		}
 	}
 	m.mu.Lock()

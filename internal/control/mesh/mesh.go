@@ -582,9 +582,10 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	if restored := s.restoreReviewedPaths(); restored != nil {
 		return m.applyMeasuredPaths(ctx, s, restored)
 	}
-	staged := m.prepareTrial(s, s.nextHandoffs())
+	handoffs := s.nextHandoffs()
+	staged := m.prepareTrial(s, handoffs)
 	if staged == nil {
-		staged = m.prepareRecovery(s)
+		staged = m.prepareRecovery(s, handoffs)
 	}
 	s.paths.stage = staged
 	s.paths.stage = m.distribute(s)

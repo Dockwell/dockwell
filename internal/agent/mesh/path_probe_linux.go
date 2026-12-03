@@ -249,6 +249,7 @@ func pathRules(families []string, lease time.Duration) string {
 }
 
 func (m *Manager) deletePathRules(ctx context.Context) error {
+	m.shadowSteerable.Store(false)
 	return m.runNft(ctx, "table "+pathTable+" {}\ndelete table "+pathTable+"\n", false)
 }
 

@@ -124,7 +124,7 @@ func TestRecoveryGate(t *testing.T) {
 func TestRecoveryLeaseCommitsOnlyInItsWindow(t *testing.T) {
 	s, live, candidate := recoveryFixture(t)
 	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
-	stage := m.prepareRecovery(s)
+	stage := m.prepareRecovery(s, nil)
 	trial := m.pathTrial
 	if len(stage) != 1 || trial == nil || !trial.shadow {
 		t.Fatalf("an eligible working pair didn't open a shadow lease: %v", stage)
@@ -144,7 +144,7 @@ func TestRecoveryLeaseCommitsOnlyInItsWindow(t *testing.T) {
 			t.Fatalf("%s's lease is wrong: %v", id, lease)
 		}
 	}
-	if again := m.prepareRecovery(s); again != nil {
+	if again := m.prepareRecovery(s, nil); again != nil {
 		t.Fatal("a second lease opened while one was active")
 	}
 
@@ -199,7 +199,7 @@ func TestRecoveryLeaseCommitsOnlyInItsWindow(t *testing.T) {
 func TestRecoveryFailureRecordsRejectionAcrossRestart(t *testing.T) {
 	s, live, candidate := recoveryFixture(t)
 	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
-	if m.prepareRecovery(s) == nil {
+	if m.prepareRecovery(s, nil) == nil {
 		t.Fatal("no lease")
 	}
 	m.pathTrial.started = true
@@ -227,7 +227,7 @@ func TestRecoveryFailureRecordsRejectionAcrossRestart(t *testing.T) {
 	if problem := s.recoveryProblem(got, candidate, s.membersInFleet(), nil); problem != recoveryRejected {
 		t.Fatalf("a rejected candidate is %q", problem)
 	}
-	if m.prepareRecovery(s) != nil {
+	if m.prepareRecovery(s, nil) != nil {
 		t.Fatal("a rejected candidate opened a new lease before its deadline")
 	}
 }
@@ -306,7 +306,7 @@ func TestInconclusiveRecoveryHoldsBeforeItRejects(t *testing.T) {
 	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
 	fail := func() {
 		t.Helper()
-		if m.prepareRecovery(s) == nil {
+		if m.prepareRecovery(s, nil) == nil {
 			t.Fatal("no lease")
 		}
 		m.pathTrial.started = true
@@ -331,7 +331,7 @@ func TestInconclusiveRecoveryHoldsBeforeItRejects(t *testing.T) {
 func TestFallbackPreemptsRecovery(t *testing.T) {
 	s, _, _ := recoveryFixture(t)
 	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
-	if m.prepareRecovery(s) == nil {
+	if m.prepareRecovery(s, nil) == nil {
 		t.Fatal("no lease")
 	}
 	m.pathTrial.started = true
@@ -367,5 +367,60 @@ func TestRelayRecoveryRefusesSharedClientSource(t *testing.T) {
 	s.paths.results[pathProbeKey{"x", "c", fleet.PathRelay, candidate.GetRelayEndpoint()}] = &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed, ObservedSource: "203.0.113.10"}
 	if got := s.recoveryProblem(live, candidate, members, members["c"]); got != recoveryExclusive {
 		t.Fatalf("a client outside the group behind a moving client's address gave %q", got)
+	}
+}
+
+// M3: a lease dropped because its working path failed sets no dwell, so
+// fallback starts at once.
+func TestFailedWorkingPathDropsRecoveryWithoutDwell(t *testing.T) {
+	s, live, _ := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if m.prepareRecovery(s, nil) == nil {
+		t.Fatal("no lease")
+	}
+	m.pathTrial.started = true
+	markFallbackFailed(&s, live)
+	m.prepareTrial(s, nil)
+	if m.pathTrial != nil || s.paths.now.Before(m.nextPathTrial) || len(m.failedPathTrials) != 0 {
+		t.Fatalf("the failed path's fallback waits: trial %v, next %v", m.pathTrial, m.nextPathTrial)
+	}
+}
+
+// R4: while fallback names a pair, no recovery lease opens, even if the
+// fallback trial itself can't start yet.
+func TestRecoveryWaitsWhileFallbackNamesAPair(t *testing.T) {
+	s, _, _ := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	failing := map[pathPair]*spec.FleetMeshPath{pairOf("a", "c"): {FirstServer: "a", SecondServer: "c", Kind: fleet.PathIPv4}}
+	for range 3 {
+		m.prepareTrial(s, failing)
+		if m.prepareRecovery(s, failing) != nil || m.pathTrial != nil {
+			t.Fatal("a recovery lease opened while fallback named a pair")
+		}
+	}
+}
+
+// R5: a refusal before the start counts like a failure without a verdict,
+// so a persistent one ends in a rejection.
+func TestRepeatedRefusalEndsInRejection(t *testing.T) {
+	s, _, candidate := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	refuse := func() {
+		t.Helper()
+		if m.prepareRecovery(s, nil) == nil {
+			t.Fatal("no lease")
+		}
+		s.reports["a"] = proto.CloneOf(s.reports["a"])
+		s.reports["a"].TrialFailedLease, s.reports["a"].ShadowInconclusive = m.pathTrial.id, true
+		m.prepareTrial(s, nil)
+	}
+	refuse()
+	if m.rejectedPaths(s) != nil || m.inconclusiveTrials[trialFailure(candidate)] != 1 {
+		t.Fatal("a first refusal rejected or wasn't counted")
+	}
+	m.failedPathTrials, m.nextPathTrial = nil, time.Time{}
+	refuse()
+	if m.rejectedPaths(s) == nil {
+		t.Fatal("a second refusal in a row didn't reject")
 	}
 }
