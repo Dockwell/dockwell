@@ -25,20 +25,15 @@ type iptablesRule struct {
 	args         []string
 }
 
-func (m *Manager) clearTransitGuards(ctx context.Context) error {
+// Transit is already peerless and nft no longer filters the port. Legacy
+// guards match the interface, so a cleanup error cannot keep a foreign UDP
+// listener filtered after we delete the peerless device.
+func (m *Manager) releaseTransit(ctx context.Context) error {
 	err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), false)
 	for _, rule := range transitGuardRules() {
 		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
 	}
-	return err
-}
-
-// The caller has already withdrawn the nft rules for this port.
-func (m *Manager) releaseTransit(ctx context.Context) error {
-	if err := m.clearTransitGuards(ctx); err != nil {
-		return err
-	}
-	return removeMeshLink(fleet.TransitInterface, fleet.TransitAlias)
+	return errors.Join(err, removeMeshLink(fleet.TransitInterface, fleet.TransitAlias))
 }
 
 func markMatch(mark uint32) string { return fmt.Sprintf("%#x/%#x", mark, mark) }

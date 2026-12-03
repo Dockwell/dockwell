@@ -73,7 +73,21 @@ func pauseTransit() error {
 		return err
 	}
 	defer c.Close()
-	return c.ConfigureDevice(fleet.TransitInterface, wgtypes.Config{ReplacePeers: true})
+	device, err := c.Device(fleet.TransitInterface)
+	if err != nil || len(device.Peers) == 0 {
+		return err
+	}
+	if err := c.ConfigureDevice(fleet.TransitInterface, wgtypes.Config{ReplacePeers: true}); err != nil {
+		return err
+	}
+	device, err = c.Device(fleet.TransitInterface)
+	if err != nil {
+		return err
+	}
+	if len(device.Peers) != 0 {
+		return errors.New("the transit WireGuard interface still has peers")
+	}
+	return nil
 }
 
 func removeMeshLink(name, alias string) error {

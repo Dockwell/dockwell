@@ -365,7 +365,7 @@ func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 		selection.Rejected, selection.RetryAfterUnix, selection.TrialRetrySeconds = nil, 0, 0
 		selection.PreviousRelayIdentity, selection.RejectedTrials = nil, nil
 		if path.GetPrevious() != nil &&
-			(path.GetSwitchReason() == mesh.PathFailed || path.GetSwitchReason() == mesh.PathRelayMoved) &&
+			(path.GetSwitchReason() == mesh.PathFailed || path.GetSwitchReason() == mesh.PathRelayMoved || path.GetSwitchReason() == mesh.PathRestored) &&
 			proto.Equal(selection, mesh.PreviousPath(old, relay)) {
 			continue // The live verifier bounds the exact previously authorized selection.
 		}

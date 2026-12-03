@@ -32,6 +32,11 @@ const (
 // ready: a load never reads as the paths closing (N17). Once it's loaded, the
 // proxy is told to look at its fleet lists again.
 func (m *Manager) loadFirewall(ctx context.Context, policy *agentv1.MeshDesired, script, dns string, sockets ingressSockets) error {
+	if policy != nil && policy.GetTransit() == nil {
+		if err := pauseTransit(); err != nil {
+			return err
+		}
+	}
 	if err := m.runNft(ctx, script+dns+trialElements(m.pendingTrialDrops(policy), true, time.Until(m.trialDropUntil)), false); err != nil {
 		return err
 	}
@@ -81,15 +86,17 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
 	m.stopRetry = &previousBlock
-	err := pauseMesh()
+	err := removeMeshLink(fleet.Interface, fleet.InterfaceAlias)
 	m.trialDrops = nil
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
-	firewallErr := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false)
-	if firewallErr == nil {
+	if transitErr := pauseTransit(); transitErr != nil {
+		err = errors.Join(err, transitErr)
+	} else if firewallErr := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false); firewallErr != nil {
+		err = errors.Join(err, firewallErr)
+	} else {
 		err = errors.Join(err, m.releaseTransit(ctx))
 	}
-	err = errors.Join(err, firewallErr)
 	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule()) {
 		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
 	}
@@ -228,7 +235,7 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 		}
 		if settled.GetTransit() == nil && m.desired.GetTransit() != nil {
 			m.forgetTransitDrops()
-			if err := m.clearTransitGuards(ctx); err != nil {
+			if err := m.releaseTransit(ctx); err != nil {
 				return err
 			}
 		}

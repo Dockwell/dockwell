@@ -652,6 +652,9 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 		if created {
 			oldScript, oldSockets := m.lastFirewall, m.loaded.Load()
 			release := func(local context.Context) error {
+				if err := pauseTransit(); err != nil {
+					return err
+				}
 				var firewallErr error
 				if m.lastFirewall != oldScript {
 					if oldSockets != nil {
@@ -667,7 +670,7 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 				m.forgetTransitDrops()
 				if firewallErr != nil {
 					m.loaded.Store(nil)
-					return errors.Join(firewallErr, pauseTransit())
+					return firewallErr
 				}
 				return m.releaseTransit(local)
 			}
@@ -698,7 +701,13 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 			}
 		}
 	}
-	if err := m.updateFirewall(ctx); err != nil {
+	// The rules and WireGuard must use the same policy even if the lease expires
+	// during installation. Maintenance withdraws both after expiry.
+	local, err := m.localNetworks(ctx)
+	if err != nil {
+		return err
+	}
+	if err := m.applyFirewallFor(ctx, m.desired, local, false, m.dnsRules); err != nil {
 		return err
 	}
 	if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err != nil {
@@ -716,7 +725,7 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 	}
 	if m.desired.GetTransit() == nil {
 		m.forgetTransitDrops()
-		if err := m.clearTransitGuards(ctx); err != nil {
+		if err := m.releaseTransit(ctx); err != nil {
 			return err
 		}
 	}
@@ -756,6 +765,10 @@ func (m *Manager) updateFirewall(ctx context.Context) error {
 // the time nft looks fails the whole load; the rules then load without the paths
 // out, rather than take the mesh down, and the next repair tries again.
 func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool, dns string) error {
+	return m.applyFirewallFor(ctx, settledPolicy(m.desired, time.Now()), local, force, dns)
+}
+
+func (m *Manager) applyFirewallFor(ctx context.Context, policy *agentv1.MeshDesired, local []network, force bool, dns string) error {
 	m.lastLocal = local
 	sockets := m.ingressSockets(ctx)
 	if m.approvesVolumePath(m.volumeSource) {
@@ -765,9 +778,11 @@ func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool
 		sockets.volumePull = m.volumePull
 	}
 	builds := m.activeBuildPaths()
-	policy := settledPolicy(m.desired, time.Now())
 	script := firewall(policy, local, true, sockets, builds)
 	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {
+		if policy != nil && policy.GetTransit() == nil {
+			return pauseTransit()
+		}
 		return nil
 	}
 	err := m.loadFirewall(ctx, policy, script, dns, sockets)

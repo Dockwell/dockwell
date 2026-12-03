@@ -220,15 +220,24 @@ func TestPreviousRelayExceptionRequiresTheReviewedIdentity(t *testing.T) {
 		RelayServer: "s", Members: []*spec.FleetMeshMember{relayR, relayS}, Paths: []*spec.FleetMeshPath{live},
 		Candidates: []*spec.FleetMeshCandidate{{ServerId: "s", Kind: mesh.PathRelay, Endpoint: "192.0.2.2:51821"}},
 	}
-	after := proto.CloneOf(before)
-	rollback := proto.CloneOf(previous)
-	rollback.Previous, rollback.SwitchReason = current, mesh.PathFailed
-	after.Paths[0] = rollback
-	if approvedMeshDestinations(before, after) {
-		t.Fatal("S acquired R's previously authorized destination")
-	}
-	before.RelayServer, after.RelayServer = "r", "r"
-	if !approvedMeshDestinations(before, after) {
-		t.Fatal("the exact prior relay identity lost its rollback exception")
+	for _, reason := range []string{mesh.PathFailed, mesh.PathRestored} {
+		t.Run(reason, func(t *testing.T) {
+			before := proto.CloneOf(before)
+			after := proto.CloneOf(before)
+			rollback := proto.CloneOf(previous)
+			rollback.Previous, rollback.SwitchReason = current, reason
+			after.Paths[0] = rollback
+			if approvedMeshDestinations(before, after) {
+				t.Fatal("S acquired R's previously authorized destination")
+			}
+			before.RelayServer, after.RelayServer = "r", "r"
+			if !approvedMeshDestinations(before, after) {
+				t.Fatal("the exact prior relay identity lost its rollback exception")
+			}
+			rollback.RelayEndpoint = "192.0.2.9:51821"
+			if approvedMeshDestinations(before, after) {
+				t.Fatal("the rollback exception admitted a different unapproved address")
+			}
+		})
 	}
 }

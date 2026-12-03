@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -654,7 +655,7 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	meshTrialCommand(ctx, t, "", "ip", "address", "add", source+"/32", "dev", "lo")
 	before = snapshot()
 	tools := m.Tools
-	m.Tools = failTransitInstallAndRestore(t, tools)
+	m.Tools = transitFaultTools(t, tools, false)
 	if err := m.Apply(ctx, newPolicy("both-installers-fail")); err == nil ||
 		!strings.Contains(err.Error(), "fixture transit install failure") || !strings.Contains(err.Error(), "fixture primary restore failure") ||
 		!strings.Contains(err.Error(), "fixture standalone nft restore failure") {
@@ -745,8 +746,39 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	if got := meshTrialCommand(ctx, t, "", "nft", "list", "table", "inet", "dockwell_mesh"); !bytes.Contains(got, []byte("udp dport 51821")) {
 		t.Fatalf("reviewed overlap didn't install transit ingress: %s", got)
 	}
+	wg, err := wgctrl.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wg.Close()
+	if device, err := wg.Device(fleet.TransitInterface); err != nil || len(device.Peers) != 1 {
+		t.Fatalf("reviewed overlap didn't install its transit peer: %v, %v", device, err)
+	}
+	restarted.Tools = transitFaultTools(t, tools, true)
+	checked := false
+	restarted.IngressLoaded = func() {
+		checked = true
+		device, err := wg.Device(fleet.TransitInterface)
+		if err != nil || len(device.Peers) != 0 || device.ListenPort != fleet.TransitPort || !restarted.guardPresent(ctx) {
+			t.Fatalf("nft withdrawal did not leave a guarded, peerless transit listener: %v, %v", device, err)
+		}
+		if listener, err := net.ListenUDP("udp4", &net.UDPAddr{Port: fleet.TransitPort}); err == nil {
+			_ = listener.Close()
+			t.Fatal("nft withdrawal released the port before guard cleanup")
+		}
+	}
 	// Without another controller delivery, maintenance must enforce the saved deadline.
 	time.Sleep(time.Until(time.Unix(overlap.GetPathLease().GetExpiresUnix(), 0)))
+	restarted.repair(ctx)
+	if !checked || !strings.Contains(restarted.probeProblem, "fixture transit guard cleanup failure") {
+		t.Fatalf("did not exercise guard cleanup after nft withdrawal: %q", restarted.probeProblem)
+	}
+	if device, err := wg.Device(fleet.TransitInterface); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a failed legacy guard removal left the transit device behind: %v, %v", device, err)
+	}
+	restarted.IngressLoaded = nil
+	checkForeignTransitListener(t, restarted, netip.MustParseAddr(source))
+	restarted.Tools = tools
 	restarted.repair(ctx)
 	if !proto.Equal(restarted.desired, settled) {
 		t.Fatal("local expiry didn't withdraw the reviewed transit grant")
@@ -757,7 +789,7 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	}
 }
 
-func failTransitInstallAndRestore(t *testing.T, host *hosttool.Runner) *hosttool.Runner {
+func transitFaultTools(t *testing.T, host *hosttool.Runner, failGuardCleanup bool) *hosttool.Runner {
 	t.Helper()
 	root := t.TempDir()
 	marker := filepath.Join(root, "failed")
@@ -784,6 +816,13 @@ case " $* " in
   *" -C "*" -i %s "*) if [ -e %q ]; then echo "fixture primary restore failure" >&2; exit 2; fi ;;
 esac
 `, fleet.Interface, marker)
+			if failGuardCleanup {
+				checks += `
+case " $* " in
+  *" -D "*" --comment dockwell-mesh-transit "*) echo "fixture transit guard cleanup failure" >&2; exit 2 ;;
+esac
+`
+			}
 		case nftables.Tool.Name:
 			checks = fmt.Sprintf(`
 if [ "$*" = "-f -" ] && [ -e %q ]; then
