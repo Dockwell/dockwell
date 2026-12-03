@@ -664,6 +664,90 @@ func pathNamespaceHelper(ctx context.Context, t *testing.T, ns, exe string, fixt
 	return cmd
 }
 
+// pathKernelReadTimeout bounds one kernel health read: the WireGuard and route
+// dumps, probePeers' 900 ms inner echo, and a race-built helper starting on a
+// loaded runner. A healthy read takes about a second.
+const pathKernelReadTimeout = 15 * time.Second
+
+// pathKernelSlowRead is when a read that still finishes is worth a log line.
+const pathKernelSlowRead = 5 * time.Second
+
+// readPathKernelHealth reads each namespace's WireGuard peers, routes and inner
+// echoes in parallel. Each read has its own deadline under ctx, so a caller's
+// phase deadline never kills one in flight, and a read killed by its deadline
+// or a signal is tried once more. A slow or failed read names its command, how
+// long it ran and what it printed.
+func readPathKernelHealth(ctx context.Context, t *testing.T, exe string, ns []string, desired []*agentv1.MeshDesired) []pathKernelHealth {
+	t.Helper()
+	type read struct {
+		ctx            context.Context
+		cancel         context.CancelFunc
+		cmd            *exec.Cmd
+		stdout, stderr bytes.Buffer
+		elapsed        time.Duration
+		err            error
+	}
+	const attempts = 2
+	health := make([]pathKernelHealth, len(ns))
+	pending := make([]int, len(ns))
+	for i := range ns {
+		pending[i] = i
+	}
+	for attempt := 1; len(pending) != 0; attempt++ {
+		reads := make([]*read, len(pending))
+		for j, i := range pending {
+			r := &read{}
+			r.ctx, r.cancel = context.WithTimeout(ctx, pathKernelReadTimeout)
+			r.cmd = pathNamespaceHelper(r.ctx, t, ns[i], exe, pathNamespaceCase{Desired: desired[i], Status: true})
+			r.cmd.Stdout, r.cmd.Stderr = &r.stdout, &r.stderr
+			reads[j] = r
+		}
+		var wg sync.WaitGroup
+		for _, r := range reads {
+			wg.Go(func() {
+				defer r.cancel()
+				start := time.Now()
+				r.err = r.cmd.Run()
+				r.elapsed = time.Since(start)
+			})
+		}
+		wg.Wait()
+		var retry []int
+		for j, i := range pending {
+			r := reads[j]
+			command := strings.Join(r.cmd.Args, " ")
+			elapsed := r.elapsed.Round(time.Millisecond)
+			if r.err == nil {
+				if err := json.NewDecoder(&r.stdout).Decode(&health[i]); err != nil {
+					t.Fatalf("decode kernel health from %s: %v: %s", ns[i], err, &r.stdout)
+				}
+				if r.elapsed >= pathKernelSlowRead || attempt > 1 {
+					t.Logf("kernel health read in %s took %s on attempt %d: %s", ns[i], elapsed, attempt, command)
+				}
+				continue
+			}
+			var exit *exec.ExitError
+			signaled := errors.As(r.err, &exit) && !exit.Exited()
+			ran := fmt.Sprintf("failed (%v)", r.err)
+			switch {
+			case ctx.Err() != nil:
+				ran = fmt.Sprintf("was stopped when the test ran out of time (%v)", r.err)
+			case errors.Is(r.ctx.Err(), context.DeadlineExceeded):
+				ran = fmt.Sprintf("was killed at its %s deadline (%v)", pathKernelReadTimeout, r.err)
+			}
+			if ctx.Err() == nil && attempt < attempts && (signaled || errors.Is(r.ctx.Err(), context.DeadlineExceeded)) {
+				t.Logf("kernel health read in %s %s after %s, trying once more: %s\nstderr: %s", ns[i], ran, elapsed, command, &r.stderr)
+				retry = append(retry, i)
+				continue
+			}
+			t.Fatalf("read kernel health in %s: %s %s after %s on attempt %d of %d\nstdout: %s\nstderr: %s",
+				ns[i], command, ran, elapsed, attempt, attempts, &r.stdout, &r.stderr)
+		}
+		pending = retry
+	}
+	return health
+}
+
 const handoffEchoPort = 18442
 
 func blockMeshWAN(ctx context.Context, t *testing.T, namespaces ...string) {
@@ -817,9 +901,12 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		var lastInnerMiss [2]time.Time
 		var liveProof time.Time
 		t.Helper()
-		ctx, cancel := context.WithTimeout(ctx, timeout)
+		// The phase deadline ends the wait, not the kernel commands in
+		// flight: those run under the test's budget, so a phase that runs out
+		// reports its state and the controller's status instead of a kill.
+		phase, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		for ctx.Err() == nil {
+		for phase.Err() == nil {
 			var pending [2]*agentv1.MeshDesired
 			var commands [2]*exec.Cmd
 			var output [2]bytes.Buffer
@@ -894,26 +981,13 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				liveProof = time.Now()
 				t.Logf("fallback +%s: both live trial proofs are ready", liveProof.Sub(broken).Round(time.Millisecond))
 			}
-			for i, name := range ns {
+			for i := range ns {
 				select {
 				case activeGrants[i] = <-grants[i]:
 				default:
 				}
-				commands[i] = pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Desired: applied[i], Status: true})
-				output[i].Reset()
-				commands[i].Stdout, commands[i].Stderr = &output[i], &output[i]
-				if err := commands[i].Start(); err != nil {
-					t.Fatal(err)
-				}
 			}
-			for i, cmd := range commands {
-				if err := cmd.Wait(); err != nil {
-					t.Fatalf("read kernel health: %v: %s", err, &output[i])
-				}
-				var health pathKernelHealth
-				if err := json.NewDecoder(&output[i]).Decode(&health); err != nil {
-					t.Fatalf("decode kernel health: %v: %s", err, &output[i])
-				}
+			for i, health := range readPathKernelHealth(ctx, t, exe, ns, applied[:]) {
 				reports[i].Peers = health.Peers
 				reports[i].Applied = paths.PolicyDigest(applied[i])
 				reports[i].Generation = applied[i].GetGeneration()
@@ -1018,6 +1092,9 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				endpoint, err := netip.ParseAddrPort(server.GetPeers()[0].GetObservedEndpoint())
 				return err != nil || paths.IsTailscaleAddress(endpoint.Addr()) != (kind == paths.PathTailscale)
 			}) {
+				if phase.Err() != nil {
+					t.Fatalf("reached %s at revision %d only after %s: %s", kind, generation, timeout, state)
+				}
 				if !waitUntil.IsZero() && !sizeEvidence {
 					t.Fatal("the blocked direction never showed small probe success with missing full-size proof")
 				}
@@ -1362,11 +1439,7 @@ func TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel(t *testing.T) {
 	}
 	observation := func(desired *agentv1.MeshDesired) pathKernelHealth {
 		t.Helper()
-		var health pathKernelHealth
-		if err := json.NewDecoder(bytes.NewReader(helper(0, pathNamespaceCase{Status: true, Desired: desired}))).Decode(&health); err != nil {
-			t.Fatal(err)
-		}
-		return health
+		return readPathKernelHealth(ctx, t, exe, names[:1], []*agentv1.MeshDesired{desired})[0]
 	}
 	for i, row := range observation(leased).Peers {
 		if row.GetObservedEndpoint() != net.JoinHostPort(learned[i], "51820") || !row.GetProbePassed() {
