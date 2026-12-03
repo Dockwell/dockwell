@@ -10,6 +10,7 @@ import { RebootCallout } from "../updates/reboot";
 import { ContainersPanel } from "./ContainersPanel";
 import { DiskUsePanel } from "./DiskUse";
 import { FleetUnreadNote } from "./FleetNotes";
+import { FleetTraffic } from "./FleetTraffic";
 import { PhoneServer } from "./PhoneServer";
 import { RunsHere } from "./RunsHere";
 import { ServerLossPreview } from "./Scheduling";
@@ -60,6 +61,8 @@ export function ServerOverview({ id, search, onSearch }: { id: string } & ListRo
               <RunsHere server={server} />
             </>
           )}
+          {/* The fleet domains it's ingress for and the replicas on it they reach, where it has any. */}
+          <FleetTraffic server={server} />
           <ServerLossPreview server={server} />
           {/* What fills the disks, beside the containers Dockwell didn't make once the page has room for both. */}
           <div className="server-pair">

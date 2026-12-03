@@ -30,11 +30,11 @@ import "./TrafficPath.css";
 const REFRESH_MS = 5_000;
 
 /** A share of requests, as people read it. */
-function percent(share: number): string {
+export function percent(share: number): string {
   return `${Math.round(share * 100)}%`;
 }
 
-function replicaStatus(h: HealthState): Status {
+export function replicaStatus(h: HealthState): Status {
   switch (h) {
     case HealthState.HEALTHY:
     case HealthState.NO_CHECK:
@@ -51,7 +51,7 @@ function replicaStatus(h: HealthState): Status {
 }
 
 /** A bar as wide as a share, which the number beside it says for screen readers. */
-function Share({ share }: { share: number }) {
+export function Share({ share }: { share: number }) {
   return (
     <span className="traffic-share" aria-hidden="true">
       <span className="traffic-share-fill" style={{ width: percent(share) }} />
@@ -429,7 +429,7 @@ function ServerName({ id, name }: { id: string; name: string }) {
  * What stands in a replica's way while its badge says it's healthy, as a fact with
  * the warning's mark, never in grey alone.
  */
-function Problem({ children }: { children: ReactNode }) {
+export function Problem({ children }: { children: ReactNode }) {
   return (
     <span className="traffic-problem dw-tone-warning">
       <Glyph shape="triangle" size={8} />
@@ -438,39 +438,68 @@ function Problem({ children }: { children: ReactNode }) {
   );
 }
 
+/** How an ingress server stands for a fleet domain: its badge's state, and why, in words, where it isn't plain serving. */
+export interface IngressLook {
+  status: Status;
+  /** Why it isn't serving, or serves only from its own replicas. Empty while it serves. */
+  reason: string;
+  /** Its agent is too old to serve the domain, so updating that agent is the fix. */
+  oldAgent: boolean;
+}
+
+/**
+ * How each ingress server stands, in the words Traffic path has for it, wherever it's
+ * shown: a server that isn't connected is down, or waiting for its agent, as Servers says it.
+ * Under a server's name the server is "it"; on the server's own page, where each row
+ * names a domain, here says "this server", so "it" never reads as the domain.
+ */
+export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingress: TrafficIngress) => IngressLook {
+  const { t } = useLingui();
+  const connection = useConnectionOf();
+  return (i) => {
+    const waiting = connection(i.serverId) === Connection.PENDING;
+    const reason = (() => {
+      switch (i.problem) {
+        case TrafficProblem.OFFLINE:
+          if (here) return waiting ? t`This server is waiting for its agent` : t`This server is down`;
+          return waiting ? t`It's waiting for its agent` : t`It's down`;
+        case TrafficProblem.OLD_AGENT:
+          return here
+            ? t`This server's agent is outdated, so it doesn't serve this domain`
+            : t`Its agent is outdated, so it doesn't serve the domain`;
+        case TrafficProblem.INGRESS:
+          return i.message;
+        case TrafficProblem.NOT_SERVING:
+          return here
+            ? t`This server doesn't answer with this domain's certificate`
+            : t`It doesn't answer for the domain with its certificate`;
+        case TrafficProblem.REMOTES_CLOSED:
+          return here
+            ? t`This server can't reach replicas on other servers`
+            : t`It can't reach replicas on other servers`;
+        default:
+          return "";
+      }
+    })();
+    const status: Status = i.healthy
+      ? i.problem === TrafficProblem.REMOTES_CLOSED
+        ? "degraded"
+        : "healthy"
+      : i.problem === TrafficProblem.OFFLINE && waiting
+        ? "stopped"
+        : "down";
+    return { status, reason, oldAgent: i.problem === TrafficProblem.OLD_AGENT };
+  };
+}
+
 function IngressRow({ ingress }: { ingress: TrafficIngress }) {
   const { t } = useLingui();
-  // A server that isn't connected is down, or waiting for its agent, as Servers says it.
-  const waiting = useConnectionOf()(ingress.serverId) === Connection.PENDING;
+  const look = useIngressLook()(ingress);
   const mayUpdate = useMayUpdateAgents();
-  const problemWords = (i: TrafficIngress) => {
-    switch (i.problem) {
-      case TrafficProblem.OFFLINE:
-        return waiting ? t`It's waiting for its agent` : t`It's down`;
-      case TrafficProblem.OLD_AGENT:
-        return t`Its agent is outdated, so it doesn't serve the domain`;
-      case TrafficProblem.INGRESS:
-        return i.message;
-      case TrafficProblem.NOT_SERVING:
-        return t`It doesn't answer for the domain with its certificate`;
-      case TrafficProblem.REMOTES_CLOSED:
-        return t`It can't reach replicas on other servers`;
-      default:
-        return "";
-    }
-  };
   return (
     <li className="traffic-item">
       <StatusBadge
-        status={
-          ingress.healthy
-            ? ingress.problem === TrafficProblem.REMOTES_CLOSED
-              ? "degraded"
-              : "healthy"
-            : ingress.problem === TrafficProblem.OFFLINE && waiting
-              ? "stopped"
-              : "down"
-        }
+        status={look.status}
         label={<ServerName id={ingress.serverId} name={ingress.serverName} />}
         meta={ingress.region || undefined}
       />
@@ -481,10 +510,8 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
         </span>
       ) : null}
       {/* Its badge marks the state; this says why, in ink, as what to read next. */}
-      {ingress.problem !== TrafficProblem.UNSPECIFIED ? (
-        <span className="traffic-reason">{problemWords(ingress)}</span>
-      ) : null}
-      {ingress.problem === TrafficProblem.OLD_AGENT && mayUpdate ? (
+      {look.reason ? <span className="traffic-reason">{look.reason}</span> : null}
+      {look.oldAgent && mayUpdate ? (
         <span className="traffic-actions">
           <UpdateAgentLink serverId={ingress.serverId} />
         </span>
@@ -522,7 +549,14 @@ function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh
           {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
         </span>
       ) : null}
-      {replica.fleetAddressProblem ? <Problem>{replica.fleetAddressProblem}</Problem> : null}
+      {replica.fleetAddressProblem ? (
+        <Problem>
+          {/* Beside the button that updates it, the fact, not a sentence asking for what the button does. */}
+          {replica.agentOutdated && mayUpdate
+            ? t`Its agent is too old to check its replicas`
+            : replica.fleetAddressProblem}
+        </Problem>
+      ) : null}
       {(replica.agentOutdated || (oldAgent && replica.fleetAddressProblem)) && mayUpdate ? (
         <span className="traffic-actions">
           <UpdateAgentLink serverId={replica.serverId} />
