@@ -6,16 +6,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/mesh"
 )
 
 func runMeshStream(ctx context.Context, cfg Config, desired <-chan *agentv1.MeshDesired, send func(*agentv1.ConnectRequest) error) error {
 	sample := time.NewTicker(15 * time.Second)
 	defer sample.Stop()
+	pathSample := time.NewTicker(mesh.PathEchoInterval)
+	defer pathSample.Stop()
 	var changed <-chan struct{}
 	if source, ok := cfg.Mesh.(interface{ Changed() <-chan struct{} }); ok {
 		changed = source.Changed()
@@ -91,6 +95,13 @@ func runMeshStream(ctx context.Context, cfg Config, desired <-chan *agentv1.Mesh
 			}
 			force = true
 		case <-changed:
+		case <-pathSample.C:
+			if !slices.ContainsFunc(policy.GetPeers(), func(peer *agentv1.MeshPeer) bool {
+				return peer.GetEndpoint() != "" && peer.GetRouteMtu() != 0
+			}) {
+				continue
+			}
+			force = true // Consecutive liveness misses can have identical reports.
 		case <-sample.C:
 			// The controller needs consecutive samples during the rollback window,
 			// even when each sample reports the same failure.

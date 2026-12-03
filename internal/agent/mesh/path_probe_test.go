@@ -243,6 +243,59 @@ func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {
 	}
 }
 
+func TestPathScheduleRetriesOnlyTheSuspectPeerAndKeepsTheGrant(t *testing.T) {
+	now := time.Unix(100, 0)
+	config := &agentv1.MeshPathProbeConfig{Peers: []*agentv1.MeshPathProbePeer{
+		{ServerId: "suspect", GrantId: "grant-a", Endpoints: []*agentv1.MeshPathProbeEndpoint{{Kind: fleet.PathIPv4, Address: "192.0.2.1:51820"}}},
+		{ServerId: "healthy", GrantId: "grant-b", Endpoints: []*agentv1.MeshPathProbeEndpoint{{Kind: fleet.PathIPv4, Address: "192.0.2.2:51820"}}},
+	}}
+	var schedule probeSchedule
+	schedule.update(config, now)
+	first := now.Add(time.Second)
+	suspect, healthy := schedule.next(first), schedule.next(first)
+	if suspect == nil || healthy == nil {
+		t.Fatal("ordinary discovery did not schedule both peers")
+	}
+	config = proto.CloneOf(config)
+	config.Peers[0].FastRetry = true
+	schedule.update(config, first)
+	if got := schedule.next(first); got != nil {
+		t.Fatal("a retry repeated the just-dispatched sample")
+	}
+	for i := 1; i <= pathRetryChecks; i++ {
+		at := first.Add(time.Duration(i) * pathRetryInterval)
+		if got := schedule.next(at); got != suspect || schedule.next(at) != nil {
+			t.Fatalf("retry %d should only dispatch the retained suspect job", i)
+		}
+		// Credential renewals keep the job and its remaining budget.
+		config = proto.CloneOf(config)
+		config.Peers[0].SendKey = []byte{byte(i)}
+		schedule.update(config, at)
+	}
+	if got := schedule.next(suspect.last.Add(pathRetryInterval)); got != nil {
+		t.Fatal("an unchanged hint extended the retry burst")
+	}
+	if got := schedule.next(first.Add(pathRefresh)); got != healthy {
+		t.Fatal("retrying a failed peer changed healthy discovery")
+	}
+
+	config = proto.CloneOf(config)
+	config.Peers[0].FastRetry = false
+	schedule.update(config, first.Add(pathRefresh))
+	config = proto.CloneOf(config)
+	config.Peers[0].FastRetry = true
+	schedule.update(config, first.Add(pathRefresh))
+	if got := schedule.next(first.Add(pathRefresh)); got != suspect {
+		t.Fatal("a later failure did not rearm the burst")
+	}
+	config = proto.CloneOf(config)
+	config.Peers[0].FastRetry = false
+	schedule.update(config, first.Add(pathRefresh))
+	if got := schedule.next(first.Add(pathRefresh + pathRetryInterval)); got != nil {
+		t.Fatal("a recovering peer still ran a fast retry")
+	}
+}
+
 func TestPaddedPathProbeAuthenticatesTheWholeDatagram(t *testing.T) {
 	for kind, expected := range map[string]uint32{fleet.PathIPv4: 1472, fleet.PathIPv6: 1452, fleet.PathTailscale: 1252, fleet.PathRelay: 1432} {
 		if size := fleet.PathProbePayload(kind); size != expected {

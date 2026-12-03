@@ -50,56 +50,61 @@ func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake
 			}
 		}
 	}
+	if len(small) == 0 {
+		return
+	}
 	c, err := wgctrl.New()
 	if err != nil {
 		return
 	}
 	defer c.Close()
-	run := func(sizes map[netip.Addr]int, full bool) {
-		if len(sizes) == 0 {
-			return
+	before, err := c.Device(fleet.Interface)
+	if err != nil {
+		return
+	}
+	relayBefore := relayProbeEndpoint(c, desired)
+	// Both sizes use independent nonces and share one deadline and endpoint
+	// observation. A dead path costs one timeout for both checks.
+	deadline := time.Now().Add(900 * time.Millisecond)
+	smallPassed := make(map[netip.Addr]bool, len(small))
+	fullPassed := make(map[netip.Addr]bool, len(ceilings))
+	var fullDone chan struct{}
+	if len(ceilings) != 0 {
+		fullDone = make(chan struct{})
+		go func() {
+			probeEchoes(local.Addr(), deadline, ceilings, func(ip netip.Addr) { fullPassed[ip] = true })
+			close(fullDone)
+		}()
+	}
+	probeEchoes(local.Addr(), deadline, small, func(ip netip.Addr) { smallPassed[ip] = true })
+	if fullDone != nil {
+		<-fullDone
+	}
+	after, err := c.Device(fleet.Interface)
+	if err != nil {
+		return
+	}
+	relayAfter := relayProbeEndpoint(c, desired)
+	for ip, i := range index {
+		row, peer := rows[i], desired.GetPeers()[i]
+		row.ProbePassed = smallPassed[ip]
+		endpoint := endpointOf(after, peer.GetPublicKey())
+		if endpoint == "" || endpoint != row.GetObservedEndpoint() || endpoint != endpointOf(before, peer.GetPublicKey()) {
+			continue
 		}
-		before, err := c.Device(fleet.Interface)
-		if err != nil {
-			return
-		}
-		relayBefore := relayProbeEndpoint(c, desired)
-		passed := make(map[netip.Addr]bool, len(sizes))
-		probeEchoes(local.Addr(), time.Now().Add(900*time.Millisecond), sizes, func(ip netip.Addr) { passed[ip] = true })
-		after, err := c.Device(fleet.Interface)
-		if err != nil {
-			return
-		}
-		relayAfter := relayProbeEndpoint(c, desired)
-		for ip := range sizes {
-			i := index[ip]
-			row, peer := rows[i], desired.GetPeers()[i]
-			if !full {
-				row.ProbePassed = passed[ip]
-			}
-			endpoint := endpointOf(after, peer.GetPublicKey())
-			if endpoint == "" || endpoint != row.GetObservedEndpoint() || endpoint != endpointOf(before, peer.GetPublicKey()) {
+		relay := ""
+		if remote, err := netip.ParseAddrPort(peer.GetEndpoint()); err == nil &&
+			slices.Contains(desired.GetTransit().GetForward(), netip.PrefixFrom(remote.Addr(), 32).String()) {
+			if relayBefore == "" || relayBefore != relayAfter {
 				continue
 			}
-			relay := ""
-			if remote, err := netip.ParseAddrPort(peer.GetEndpoint()); err == nil &&
-				slices.Contains(desired.GetTransit().GetForward(), netip.PrefixFrom(remote.Addr(), 32).String()) {
-				if relayBefore == "" || relayBefore != relayAfter {
-					continue
-				}
-				relay = relayBefore
-			}
-			if full && row.GetProbePassed() && (row.GetProbeEndpoint() != endpoint || row.GetProbeRelayEndpoint() != relay) {
-				continue // Only the small echo can bind its own successful reply.
-			}
-			row.ProbeEndpoint, row.ProbeRelayEndpoint, row.ProbeGeneration = endpoint, relay, desired.GetGeneration()
-			if full {
-				row.ProbeMtu, row.FullProbePassed = peer.GetRouteMtu(), passed[ip]
-			}
+			relay = relayBefore
+		}
+		row.ProbeEndpoint, row.ProbeRelayEndpoint, row.ProbeGeneration = endpoint, relay, desired.GetGeneration()
+		if ceilings[ip] != 0 {
+			row.ProbeMtu, row.FullProbePassed = peer.GetRouteMtu(), fullPassed[ip]
 		}
 	}
-	run(small, false)
-	run(ceilings, true)
 }
 
 func relayProbeEndpoint(c *wgctrl.Client, desired *agentv1.MeshDesired) string {

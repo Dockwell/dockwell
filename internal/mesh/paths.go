@@ -31,6 +31,7 @@ const (
 	TailscaleMTU       = 1220  // 1280 minus IPv4 WireGuard overhead
 	ProbeLifetime      = 2 * time.Minute
 	ProbeFreshness     = 75 * time.Second
+	PathEchoInterval   = 4 * time.Second
 	MaxTailscaleIPs    = 2
 	MaxProbeCandidates = 5
 	ProbeBatchSize     = 96

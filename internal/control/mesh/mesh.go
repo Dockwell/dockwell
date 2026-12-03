@@ -238,7 +238,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 		}
 		first := !s.heardAny
 		s.heard(report.GetApplied())
-		s.observePaths(report, now)
+		echoChanged := s.observePaths(report, now)
 		if len(previous) > 0 || len(report.GetPathResults()) > 0 || len(report.GetPathReceipts()) > 0 {
 			report = proto.CloneOf(report)
 			report.PathResults = mergePathResults(previous, report, s.probes, now)
@@ -250,7 +250,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			report = proto.CloneOf(report)
 			report.Applied = nil
 		}
-		dirty := first || !samePolicyInputs(m.reports[server], report)
+		dirty := first || echoChanged || !samePolicyInputs(m.reports[server], report)
 		m.reports[server] = report
 		m.mu.Unlock()
 		if dirty {

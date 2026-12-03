@@ -39,6 +39,7 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 			endpoints:  map[string][]*agentv1.MeshPathProbeEndpoint{},
 			discovered: map[string][]*agentv1.MeshPathProbeEndpoint{},
 			results:    map[pathProbeKey]*agentv1.MeshPathProbeResult{},
+			approved:   map[pathPair]*spec.FleetMeshPath{pair: direct},
 			samples:    map[pathProbeKey]pathSamples{},
 			receipts:   map[string]map[receiptKey]pathReceipt{"a": {}},
 			echoes:     map[string]map[string]echoHistory{"a": {}, "b": {}},
@@ -101,8 +102,12 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 		t.Fatalf("two missed probes changed the path: %v", next)
 	}
 	sample(direct, 3, false, false)
+	echo(1)
+	if !s.fastProbePeers("a")["b"] || s.nextHandoffs()[pair] != nil {
+		t.Fatal("one inner miss must request more discovery without opening a trial")
+	}
 	echo(0)
-	if next := s.nextHandoffs()[pair]; next != nil {
+	if next := s.nextHandoffs()[pair]; next != nil || len(s.fastProbePeers("a")) != 0 {
 		t.Fatalf("outer loss overrode healthy inner echoes: %v", next)
 	}
 	echo(3)
@@ -219,6 +224,25 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 		t.Fatal("small probes alone armed a production trial")
 	}
 	addTestPaddedPath(&s, alternative)
+	key := s.pathKeys(alternative, nil)[0]
+	proven := s.paths.padded[key]
+	pending := proto.CloneOf(proven[0])
+	pending.Nonce[0] ^= 1
+	pending.CheckedUnix = s.paths.now.Unix()
+	s.paths.padded[key] = pathSamples{pending, proven[0], proven[1]}
+	if !s.paddedPath(alternative, nil) {
+		t.Fatal("a newer sender report erased the two corroborated passes while its receipt was in flight")
+	}
+	s.paths.now = s.paths.now.Add(pathReceiptWait + time.Second)
+	if s.paddedPath(alternative, nil) {
+		t.Fatal("an uncorroborated success outlived the receipt window")
+	}
+	s.paths.now = s.paths.now.Add(-pathReceiptWait - time.Second)
+	pending.Outcome = fleet.ProbeNoAnswer
+	if s.paddedPath(alternative, nil) {
+		t.Fatal("a newer failed probe left the old proof eligible")
+	}
+	s.paths.padded[key] = proven
 	syncStreams()
 	failedEcho := s.paths.echoes["a"]["b"]
 	s.paths.echoes["a"]["b"] = echoHistory{at: s.paths.now, selection: failedEcho.selection, passed: true}

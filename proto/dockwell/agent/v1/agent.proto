@@ -4203,6 +4203,8 @@ message MeshPathProbePeer {
   repeated MeshPathProbeEndpoint endpoints = 4;
   // Directional authorization ID, stable across credential rotation.
   string grant_id = 5;
+  // Request a short burst of checks for the already authorized candidates.
+  bool fast_retry = 6;
 }
 
 // MeshPathProbeEndpoint is one address at which this peer may answer.
