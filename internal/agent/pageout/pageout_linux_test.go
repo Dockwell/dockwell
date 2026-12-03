@@ -4,6 +4,7 @@ package pageout
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,6 +76,34 @@ func checkReadahead(t *testing.T, executable bool) {
 		t.Fatal(err)
 	}
 	t.Fatal("mapping flags missing from smaps")
+}
+
+// A kernel or filter can allow MADV_RANDOM and refuse MADV_PAGEOUT. Then
+// nothing was reclaimed, and the data mapping goes back to normal readahead.
+func TestRefusedPageoutKeepsNormalReadahead(t *testing.T) {
+	kernel := madvise
+	t.Cleanup(func() { madvise = kernel })
+	for _, executable := range []bool{false, true} {
+		var calls []uintptr
+		madvise = func(_ mapping, advice uintptr) error {
+			calls = append(calls, advice)
+			if advice == unix.MADV_PAGEOUT {
+				return unix.EPERM
+			}
+			return nil
+		}
+		err := advise(mapping{start: 0x1000, end: 0x2000, executable: executable})
+		if !errors.Is(err, unix.EPERM) {
+			t.Fatalf("executable %v: advise = %v, want EPERM", executable, err)
+		}
+		want := []uintptr{unix.MADV_RANDOM, unix.MADV_PAGEOUT, unix.MADV_NORMAL}
+		if executable {
+			want = []uintptr{unix.MADV_PAGEOUT}
+		}
+		if !slices.Equal(calls, want) {
+			t.Errorf("executable %v: advice %v, want %v", executable, calls, want)
+		}
+	}
 }
 
 func TestExecutableMappings(t *testing.T) {

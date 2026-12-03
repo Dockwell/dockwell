@@ -205,13 +205,21 @@ func advise(m mapping) error {
 	// After pageout, sparse reads of Go's data tables can refill the cache
 	// with unused neighboring pages. Keep readahead for instructions, where
 	// it lets a transfer fault in nearby code together.
-	if !m.executable {
-		_ = madvise(m, unix.MADV_RANDOM)
+	if m.executable {
+		return madvise(m, unix.MADV_PAGEOUT)
 	}
-	return madvise(m, unix.MADV_PAGEOUT)
+	_ = madvise(m, unix.MADV_RANDOM)
+	if err := madvise(m, unix.MADV_PAGEOUT); err != nil {
+		// Nothing was reclaimed, so nothing sparse follows: a kernel or
+		// filter that refuses pageout keeps ordinary readahead.
+		_ = madvise(m, unix.MADV_NORMAL)
+		return err
+	}
+	return nil
 }
 
-func madvise(m mapping, advice uintptr) error {
+// madvise is a variable so a test can refuse one piece of advice.
+var madvise = func(m mapping, advice uintptr) error {
 	_, _, errno := unix.Syscall(unix.SYS_MADVISE, m.start, m.end-m.start, advice)
 	if errno != 0 {
 		return errno
