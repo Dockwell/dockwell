@@ -25745,7 +25745,9 @@ type MeshPathProbePeer struct {
 	ReceiveKey []byte                   `protobuf:"bytes,3,opt,name=receive_key,json=receiveKey,proto3" json:"receive_key,omitempty"`
 	Endpoints  []*MeshPathProbeEndpoint `protobuf:"bytes,4,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
 	// Directional authorization ID, stable across credential rotation.
-	GrantId       string `protobuf:"bytes,5,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
+	GrantId string `protobuf:"bytes,5,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
+	// Request a short burst of checks for the already authorized candidates.
+	FastRetry     bool `protobuf:"varint,6,opt,name=fast_retry,json=fastRetry,proto3" json:"fast_retry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -25813,6 +25815,13 @@ func (x *MeshPathProbePeer) GetGrantId() string {
 		return x.GrantId
 	}
 	return ""
+}
+
+func (x *MeshPathProbePeer) GetFastRetry() bool {
+	if x != nil {
+		return x.FastRetry
+	}
+	return false
 }
 
 // MeshPathProbeEndpoint is one address at which this peer may answer.
@@ -29307,14 +29316,16 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x12trial_failed_lease\x18\xfe\x04 \x01(\tR\x10trialFailedLeaseJ\x06\b\xf8\x04\x10\xf9\x04J\x06\b\xfa\x04\x10\xfb\x04J\x06\b\xfb\x04\x10\xfc\x04J\x06\b\xfc\x04\x10\xfd\x04\"t\n" +
 	"\x13MeshPathProbeConfig\x12!\n" +
 	"\fexpires_unix\x18\x01 \x01(\x03R\vexpiresUnix\x12:\n" +
-	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xcf\x01\n" +
+	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xee\x01\n" +
 	"\x11MeshPathProbePeer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x19\n" +
 	"\bsend_key\x18\x02 \x01(\fR\asendKey\x12\x1f\n" +
 	"\vreceive_key\x18\x03 \x01(\fR\n" +
 	"receiveKey\x12F\n" +
 	"\tendpoints\x18\x04 \x03(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\tendpoints\x12\x19\n" +
-	"\bgrant_id\x18\x05 \x01(\tR\agrantId\"]\n" +
+	"\bgrant_id\x18\x05 \x01(\tR\agrantId\x12\x1d\n" +
+	"\n" +
+	"fast_retry\x18\x06 \x01(\bR\tfastRetry\"]\n" +
 	"\x15MeshPathProbeEndpoint\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x16\n" +

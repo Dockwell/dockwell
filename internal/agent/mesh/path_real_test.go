@@ -36,6 +36,7 @@ import (
 	paths "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -45,6 +46,7 @@ type pathNamespaceCase struct {
 	Self, Peer    string
 	Previous      *agentv1.MeshDesired
 	Config        *agentv1.MeshPathProbeConfig
+	ProbeRound    *agentv1.MeshPathProbeConfig
 	Desired       *agentv1.MeshDesired
 	Key           wgtypes.Key
 	RelayAgent    bool
@@ -58,6 +60,8 @@ type pathNamespaceCase struct {
 	Inspect       string
 	InspectPeers  bool
 	LateCandidate string
+	StreamSocket  string
+	AgentCgroup   string
 }
 
 type pathKernelHealth struct {
@@ -73,10 +77,19 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		t.Fatal(err)
 	}
+	if c.AgentCgroup != "" {
+		if err := os.WriteFile(filepath.Join(nftCgroupRoot, c.AgentCgroup, "cgroup.procs"), []byte("0"), 0o600); err != nil {
+			t.Fatalf("join the fixture's agent cgroup: %v", err)
+		}
+	}
 
 	m := &Manager{Tools: &hosttool.Runner{}}
 	if c.RelayAgent {
 		runReviewedRelayAgent(t, m, c.Self)
+		return
+	}
+	if c.StreamSocket != "" {
+		runPathNamespaceStream(t, m, c)
 		return
 	}
 	if c.TransitCheck {
@@ -291,7 +304,11 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	results := probeRound(t.Context(), c.Config, false)
+	round := c.ProbeRound
+	if round == nil {
+		round = c.Config
+	}
+	results := probeRound(t.Context(), round, false)
 	body, err := json.Marshal(results)
 	if err != nil {
 		t.Fatal(err)
@@ -321,19 +338,20 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 }
 
 func TestMeshChoosesTailnetWhenPublicUDPIsDropped(t *testing.T) {
-	t.Run("tailnet", func(t *testing.T) { checkPathNamespaces(t, false, false, false) })
-	t.Run("asymmetric_snat", func(t *testing.T) { checkPathNamespaces(t, true, false, false) })
+	t.Run("tailnet", func(t *testing.T) { checkPathNamespaces(t, false, false, false, false) })
+	t.Run("asymmetric_snat", func(t *testing.T) { checkPathNamespaces(t, true, false, false, false) })
 }
 
 func TestMeshHandoffKeepsTCPOnRealKernel(t *testing.T) {
-	checkPathNamespaces(t, false, true, false)
+	t.Run("production_streams", func(t *testing.T) { checkPathNamespaces(t, false, true, false, true) })
+	t.Run("reviewed_recovery", func(t *testing.T) { checkPathNamespaces(t, false, true, false, false) })
 }
 
 func TestMeshFullSizeMissesRollBackOnRealKernel(t *testing.T) {
-	checkPathNamespaces(t, false, true, true)
+	checkPathNamespaces(t, false, true, true, false)
 }
 
-func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
+func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool) {
 	t.Helper()
 
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
@@ -393,37 +411,18 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 		blockMeshWAN(ctx, t, a, b)
 	}
 
-	db, _ := storetest.Open(t, store.SQLite)
-	log := slog.New(slog.DiscardHandler)
-	if _, err := revision.Setup(ctx, db, log); err != nil {
-		t.Fatal(err)
-	}
-	hub, err := fleet.New(ctx, db, log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rev := revision.New(db, resource.NewRegistry(fleetmesh.Type{}), nil, nil, log)
-	control := controlmesh.New(db, rev, hub, log)
-	rev.SetMeshPathCheck(control.CheckPaths)
-	go control.Run(ctx)
 	ids := []string{"a", "b"}
+	db, rev, control := startPathFixtureControl(ctx, t, ids, wan)
+	if production {
+		verifyProductionHandoff(ctx, t, []string{a, b}, ids, db, rev, control)
+		return
+	}
 	grants := make([]chan *agentv1.MeshPathProbeConfig, 2)
 	reports := make([]*agentv1.MeshReport, 2)
 	policies := make([]chan *agentv1.MeshDesired, 2)
 	var keys [2]wgtypes.Key
 	publish := make([]func(*agentv1.MeshReport), 2)
 	for i, id := range ids {
-		server := store.Server{ID: id, Name: id, CertSerial: id}
-		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
-			t.Fatal(err)
-		}
-		hub.Joined(server)
-		inventory := &v1.ServerInventory{Addresses: []string{wan[i]}}
-		detach, err := hub.Attach(ctx, server, inventory, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(detach)
 		grants[i] = make(chan *agentv1.MeshPathProbeConfig, 1)
 		policies[i] = make(chan *agentv1.MeshDesired, 1)
 		publish[i] = control.Connect(ctx, id, func(d *agentv1.MeshDesired) error {
@@ -507,7 +506,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 			t.Fatal("the control plane did not issue path grants")
 		}
 	}
-	probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish)
+	probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish, nil)
 	status, err := control.Status(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -576,7 +575,10 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 		report.Running = true
 		report.Applied, report.Generation = paths.PolicyDigest(applied[i]), applied[i].GetGeneration()
 		report.PathResults, report.PathReceipts = nil, nil
-		report.Peers = []*agentv1.MeshHandshake{{ServerId: ids[1-i], LastHandshakeUnix: time.Now().Unix(), ProbePassed: true}}
+		report.Peers = []*agentv1.MeshHandshake{{
+			ServerId: ids[1-i], LastHandshakeUnix: time.Now().Unix(), ProbePassed: true,
+			ProbeEndpoint: applied[i].GetPeers()[0].GetEndpoint(), ProbeGeneration: applied[i].GetGeneration(),
+		}}
 		reports[i] = report
 		publish[i](report)
 	}
@@ -589,6 +591,46 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 	if handoff {
 		verifyLiveHandoff(ctx, t, control, rev, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish, blackhole)
 	}
+}
+
+func startPathFixtureControl(ctx context.Context, t *testing.T, ids, wan []string) (*store.DB, *revision.Engine, *controlmesh.Manager) {
+	t.Helper()
+	db, _ := storetest.Open(t, store.SQLite)
+	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if _, err := revision.Setup(ctx, db, log); err != nil {
+		t.Fatal(err)
+	}
+	hub, err := fleet.New(ctx, db, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := revision.New(db, resource.NewRegistry(fleetmesh.Type{}, &service.Driver{}), nil, nil, log)
+	control := controlmesh.New(db, rev, hub, log)
+	rev.SetMeshPathCheck(control.CheckPaths)
+	for i, id := range ids {
+		server := store.Server{ID: id, Name: id, CertSerial: id}
+		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
+			t.Fatal(err)
+		}
+		hub.Joined(server)
+		inventory := &v1.ServerInventory{Addresses: []string{wan[i]}}
+		detach, err := hub.Attach(ctx, server, inventory, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(detach)
+	}
+	controlCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		control.Run(controlCtx)
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-done
+	})
+	return db, rev, control
 }
 
 func pathNamespaceNFT(ctx context.Context, t *testing.T, ns, rules string) {
@@ -611,7 +653,13 @@ func pathNamespaceHelper(ctx context.Context, t *testing.T, ns, exe string, fixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", ns, exe, "-test.run=^TestMeshPathNamespaceHelper$")
+	var cmd *exec.Cmd
+	if fixture.AgentCgroup != "" {
+		// ip netns exec remounts /sys, hiding the host's cgroup v2 mount.
+		cmd = exec.CommandContext(ctx, "nsenter", "--net=/var/run/netns/"+ns, "--", exe, "-test.run=^TestMeshPathNamespaceHelper$")
+	} else {
+		cmd = exec.CommandContext(ctx, "ip", "netns", "exec", ns, exe, "-test.run=^TestMeshPathNamespaceHelper$")
+	}
 	cmd.Env = append(os.Environ(), "DOCKWELL_PATH_NAMESPACE="+string(raw), "GORACE=atexit_sleep_ms=0")
 	return cmd
 }
@@ -630,14 +678,34 @@ func blockMeshWAN(ctx context.Context, t *testing.T, namespaces ...string) {
 	}
 }
 
-func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, grants []*agentv1.MeshPathProbeConfig, reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport)) []*agentv1.MeshReport {
+// The kernel fixture runs each scheduled round with both responders present.
+// The agent's per-candidate schedule controls which packets are actually sent.
+func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, grants []*agentv1.MeshPathProbeConfig, reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport), schedules []probeSchedule) []*agentv1.MeshReport {
 	t.Helper()
+	rounds := make([]*agentv1.MeshPathProbeConfig, len(ns))
+	sampled := make([]*agentv1.MeshReport, len(ns))
+	for i, report := range reports {
+		sampled[i] = proto.CloneOf(report)
+		sampled[i].PathResults, sampled[i].PathReceipts = nil, nil
+	}
+	if schedules != nil {
+		now := time.Now()
+		for i := range schedules {
+			rounds[i] = scheduledProbeRound(&schedules[i], grants[i], now)
+		}
+		if !slices.ContainsFunc(rounds, func(round *agentv1.MeshPathProbeConfig) bool { return len(round.GetPeers()) > 0 }) {
+			for i, report := range sampled {
+				publish[i](report)
+			}
+			return sampled
+		}
+	}
 	dir := t.TempDir()
 	names := []string{filepath.Join(dir, "a"), filepath.Join(dir, "b")}
 	commands := make([]*exec.Cmd, len(ns))
 	output := make([]bytes.Buffer, len(ns))
 	for i, name := range ns {
-		cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Self: names[i], Peer: names[1-i], Config: grants[i]})
+		cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Self: names[i], Peer: names[1-i], Config: grants[i], ProbeRound: rounds[i]})
 		cmd.Stdout, cmd.Stderr = &output[i], &output[i]
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -649,10 +717,8 @@ func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, 
 			t.Fatalf("namespace %s: %v: %s", ns[i], err, &output[i])
 		}
 	}
-	sampled := make([]*agentv1.MeshReport, len(names))
 	for i, file := range names {
-		report := proto.CloneOf(reports[i])
-		report.PathResults, report.PathReceipts = nil, nil
+		report := sampled[i]
 		for suffix, into := range map[string]any{".results": &report.PathResults, ".receipts": &report.PathReceipts} {
 			data, err := os.ReadFile(file + suffix)
 			if err == nil {
@@ -662,10 +728,26 @@ func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, 
 				t.Fatal(err)
 			}
 		}
-		sampled[i] = report
 		publish[i](report)
 	}
 	return sampled
+}
+
+func scheduledProbeRound(schedule *probeSchedule, grant *agentv1.MeshPathProbeConfig, now time.Time) *agentv1.MeshPathProbeConfig {
+	schedule.update(grant, now)
+	round := &agentv1.MeshPathProbeConfig{ExpiresUnix: grant.GetExpiresUnix()}
+	byServer := make(map[string]*agentv1.MeshPathProbePeer)
+	for job := schedule.next(now); job != nil; job = schedule.next(now) {
+		peer := byServer[job.key.server]
+		if peer == nil {
+			peer = proto.CloneOf(job.peer)
+			peer.Endpoints = nil
+			byServer[job.key.server] = peer
+			round.Peers = append(round.Peers, peer)
+		}
+		peer.Endpoints = append(peer.Endpoints, job.target)
+	}
+	return round
 }
 
 func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.Manager, rev *revision.Engine, exe string, ns []string, keys [2]wgtypes.Key, applied [2]*agentv1.MeshDesired,
@@ -692,10 +774,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		}
 		commands = append(commands, cmd)
 	}
-	maxStall := 75 * time.Second
-	if blackhole {
-		maxStall = 120 * time.Second
-	}
+	maxStall := 35 * time.Second
 	progress := func() tcpProgress {
 		var out tcpProgress
 		if raw, err := os.ReadFile(count); err == nil {
@@ -721,15 +800,22 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		t.Fatalf("%s: the original connection had no echo of a frame sent after frame %d: %s", phase, sent, diagnostics)
 	}
 	readCount("initial IPv4", 5, 15*time.Second)
+	broken := time.Now()
 	blockMeshWAN(ctx, t, ns...)
+	t.Log("fallback +0s: blocking the installed IPv4 path")
 
 	delivered := applied
+	schedules := make([]probeSchedule, len(ns))
 	reviewRecovery := false
 	tailnetBlocked := false
 	check := func(kind string, generation uint64, waitUntil time.Time, timeout time.Duration) {
+		timingFallback := generation == 3 && waitUntil.IsZero()
 		var previous string
 		var lastStatus *v1.GetServerMeshResponse
 		var sizeEvidence bool
+		var innerMisses [2]int
+		var lastInnerMiss [2]time.Time
+		var liveProof time.Time
 		t.Helper()
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -741,8 +827,30 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				select {
 				case policy := <-policies[i]:
 					if !bytes.Equal(paths.PolicyDigest(policy), paths.PolicyDigest(delivered[i])) {
-						if (reviewRecovery || !waitUntil.IsZero()) && policy.GetPathLease().GetId() != "" {
+						lease := policy.GetPathLease()
+						if (reviewRecovery || !waitUntil.IsZero()) && lease.GetId() != "" {
 							t.Fatalf("a working path allowed an automatic trial: %v", policy.GetPathLease())
+						}
+						if timingFallback {
+							elapsed := time.Since(broken).Round(time.Millisecond)
+							switch {
+							case lease.GetTrialStart():
+								t.Logf("fallback +%s: peer %d received live trial activation", elapsed, i+1)
+							case lease.GetId() != "":
+								t.Logf("fallback +%s: peer %d received prepare after failure and padded proof checks", elapsed, i+1)
+							case policy.GetGeneration() == generation:
+								if liveProof.IsZero() {
+									t.Fatal("fallback committed before both live proofs")
+								}
+								commitDelay := time.Since(liveProof).Round(time.Millisecond)
+								t.Logf("fallback +%s: peer %d received committed revision %d (%s after both live proofs)", elapsed, i+1, generation, commitDelay)
+								if elapsed >= 20*time.Second {
+									t.Fatalf("fallback took %s to commit (limit 20s)", elapsed)
+								}
+								if commitDelay >= 6*time.Second {
+									t.Fatalf("committing the verified fallback took %s (limit 6s)", commitDelay)
+								}
+							}
 						}
 						pending[i] = policy
 						commands[i] = pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{
@@ -769,6 +877,9 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					if err := json.NewDecoder(&output[i]).Decode(&result); err != nil {
 						t.Fatalf("decode trial outcome: %v: %s", err, &output[i])
 					}
+					if timingFallback {
+						t.Logf("fallback +%s: peer %d live trial passed=%t, kernel test took %s", time.Since(broken).Round(time.Millisecond), i+1, result.Passed, result.Elapsed)
+					}
 					reports[i].TrialPassedLease, reports[i].TrialFailedLease = "", ""
 					if result.Passed {
 						reports[i].TrialPassedLease = lease.GetId()
@@ -778,25 +889,54 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					applied[i] = lease.GetSettled()
 				}
 			}
+			if timingFallback && liveProof.IsZero() && reports[0].GetTrialPassedLease() != "" &&
+				reports[0].GetTrialPassedLease() == reports[1].GetTrialPassedLease() {
+				liveProof = time.Now()
+				t.Logf("fallback +%s: both live trial proofs are ready", liveProof.Sub(broken).Round(time.Millisecond))
+			}
 			for i, name := range ns {
 				select {
 				case activeGrants[i] = <-grants[i]:
 				default:
 				}
-				cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Desired: applied[i], Status: true})
-				out, err := cmd.Output()
-				if err != nil {
-					t.Fatalf("read kernel health: %v: %s", err, out)
+				commands[i] = pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Desired: applied[i], Status: true})
+				output[i].Reset()
+				commands[i].Stdout, commands[i].Stderr = &output[i], &output[i]
+				if err := commands[i].Start(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, cmd := range commands {
+				if err := cmd.Wait(); err != nil {
+					t.Fatalf("read kernel health: %v: %s", err, &output[i])
 				}
 				var health pathKernelHealth
-				if err := json.NewDecoder(bytes.NewReader(out)).Decode(&health); err != nil {
-					t.Fatalf("decode kernel health: %v: %s", err, out)
+				if err := json.NewDecoder(&output[i]).Decode(&health); err != nil {
+					t.Fatalf("decode kernel health: %v: %s", err, &output[i])
 				}
 				reports[i].Peers = health.Peers
 				reports[i].Applied = paths.PolicyDigest(applied[i])
 				reports[i].Generation = applied[i].GetGeneration()
+				if timingFallback && !health.Peers[0].GetProbePassed() && !health.Peers[0].GetFullProbePassed() &&
+					innerMisses[i] < 3 && time.Since(lastInnerMiss[i]) >= paths.PathEchoInterval {
+					innerMisses[i]++
+					lastInnerMiss[i] = time.Now()
+					t.Logf("fallback +%s: peer %d inner echo miss %d", time.Since(broken).Round(time.Millisecond), i+1, innerMisses[i])
+				}
 			}
-			sampled := probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish)
+			sampled := probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish, schedules)
+			if timingFallback {
+				for i, report := range sampled {
+					for _, row := range report.GetPathResults() {
+						switch {
+						case row.GetEndpoint().GetKind() == paths.PathIPv4 && row.GetPayloadSize() == 0:
+							t.Logf("fallback +%s: peer %d installed IPv4 probe %s", time.Since(broken).Round(time.Millisecond), i+1, row.GetOutcome())
+						case row.GetEndpoint().GetKind() == paths.PathTailscale && row.GetPayloadSize() != 0:
+							t.Logf("fallback +%s: peer %d candidate Tailscale padded probe %s", time.Since(broken).Round(time.Millisecond), i+1, row.GetOutcome())
+						}
+					}
+				}
+			}
 			if !waitUntil.IsZero() {
 				normal, padded := false, false
 				for _, row := range sampled[1].GetPathResults() {
@@ -815,7 +955,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				reports[0].GetPeers()[0].GetFullProbePassed(), reports[1].GetPeers()[0].GetFullProbePassed(),
 				reports[0].GetTrialPassedLease() != "", reports[1].GetTrialPassedLease() != "")
 			if state != previous {
-				t.Log(state)
+				t.Logf("%s after WAN break: %s", time.Since(broken).Round(time.Millisecond), state)
 				previous = state
 			}
 			status, err := control.Status(ctx)
@@ -883,15 +1023,15 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				}
 				return
 			}
-			time.Sleep(3 * time.Second)
+			time.Sleep(500 * time.Millisecond)
 		}
 		t.Fatalf("did not reach %s at revision %d within %s: %s, waiting for review %t, tailnet ingress blocked %t, controller status %v",
 			kind, generation, timeout, previous, reviewRecovery, tailnetBlocked, lastStatus)
 	}
-	check(paths.PathTailscale, 3, time.Time{}, 75*time.Second)
+	check(paths.PathTailscale, 3, time.Time{}, 24*time.Second)
 	// New traffic can use the tunnel as soon as both inner echoes pass.
 	// The established TCP socket retransmits on its own backed-off timer.
-	readCount("Tailscale cutover", progress().Sent, 50*time.Second)
+	readCount("Tailscale cutover", progress().Sent, 35*time.Second)
 	beginPhase := func(name string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, "phase"), []byte(name), 0o600); err != nil {
@@ -907,6 +1047,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		}
 	}
 	if blackhole {
+		maxStall = 120 * time.Second
 		for _, name := range ns {
 			pathNamespaceNFT(ctx, t, name, `flush chain inet upstream inbound
 add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @th,64,32 != 0x44575032 drop
@@ -981,7 +1122,11 @@ type tcpProgress struct {
 
 func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 	t.Helper()
-	address := net.JoinHostPort(c.Peer, strconv.Itoa(handoffEchoPort))
+	port := c.EchoPort
+	if port == 0 {
+		port = handoffEchoPort
+	}
+	address := net.JoinHostPort(c.Peer, strconv.Itoa(int(port)))
 	ready := filepath.Join(c.Self, "ready")
 	if c.TCP == "server" {
 		ln, err := net.Listen("tcp4", address)

@@ -14,12 +14,23 @@ import (
 
 type probeJobKey struct{ server, kind, address string }
 
+const (
+	pathRetryInterval = 1500 * time.Millisecond
+	pathRetryChecks   = 3
+	pathRetryLifetime = 10 * time.Second
+	pathRefreshSlack  = 5 * time.Second
+)
+
 type probeJob struct {
-	peer   *agentv1.MeshPathProbePeer
-	target *agentv1.MeshPathProbeEndpoint
-	key    probeJobKey
-	due    time.Time
-	cancel context.CancelFunc
+	peer       *agentv1.MeshPathProbePeer
+	target     *agentv1.MeshPathProbeEndpoint
+	key        probeJobKey
+	due        time.Time
+	last       time.Time
+	retries    int
+	retryAt    time.Time
+	retryUntil time.Time
+	cancel     context.CancelFunc
 }
 
 type probeSchedule struct {
@@ -41,6 +52,16 @@ func (s *probeSchedule) update(config *agentv1.MeshPathProbeConfig, now time.Tim
 			if job == nil || job.peer.GetGrantId() != peer.GetGrantId() {
 				job = &probeJob{key: key, due: now.Add(time.Second)}
 			}
+			if peer.GetFastRetry() && !job.peer.GetFastRetry() {
+				job.retries = pathRetryChecks
+				job.retryAt = now
+				if next := job.last.Add(pathRetryInterval); next.After(now) {
+					job.retryAt = next
+				}
+				job.retryUntil = now.Add(pathRetryLifetime)
+			} else if !peer.GetFastRetry() {
+				job.retries = 0
+			}
 			job.peer, job.target = peer, target
 			jobs[key] = job
 			s.ordered = append(s.ordered, job)
@@ -55,14 +76,34 @@ func (s *probeSchedule) update(config *agentv1.MeshPathProbeConfig, now time.Tim
 }
 
 func (s *probeSchedule) next(now time.Time) *probeJob {
-	var first *probeJob
+	var ordinary, retry *probeJob
 	for _, job := range s.ordered {
-		if job.cancel == nil && !job.due.After(now) && (first == nil || job.due.Before(first.due)) {
-			first = job
+		if job.cancel != nil {
+			continue
+		}
+		if !job.due.After(now) && (ordinary == nil || job.due.Before(ordinary.due)) {
+			ordinary = job
+		}
+		if !now.Before(job.retryUntil) {
+			job.retries = 0
+		}
+		if job.retries > 0 && !job.retryAt.After(now) && (retry == nil || job.retryAt.Before(retry.retryAt)) {
+			retry = job
 		}
 	}
+	first := ordinary
+	// At maximum fleet size the ordinary queue takes roughly 32 seconds to
+	// dispatch. Promote late ordinary work while there is time to drain it.
+	if retry != nil && (ordinary == nil || now.Sub(ordinary.due) < pathRefreshSlack) {
+		first = retry
+	}
 	if first != nil {
+		first.last = now
 		first.due = now.Add(pathRefresh)
+		if first.retries > 0 && !first.retryAt.After(now) {
+			first.retries--
+			first.retryAt = now.Add(pathRetryInterval)
+		}
 	}
 	return first
 }

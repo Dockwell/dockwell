@@ -441,7 +441,7 @@ func assertTrialOuterProof(ctx context.Context, t *testing.T, ns []string, exe s
 		publish = append(publish, func(report *agentv1.MeshReport) { reports[i] = report })
 	}
 	for range 2 {
-		probeAndReport(ctx, t, exe, ns, config, reports, publish)
+		probeAndReport(ctx, t, exe, ns, config, reports, publish, nil)
 		for i, report := range reports {
 			size := fleet.PathProbePayload(fleet.PathIPv4)
 			if !slices.ContainsFunc(report.GetPathResults(), func(probe *agentv1.MeshPathProbeResult) bool {

@@ -20,11 +20,13 @@ import (
 )
 
 const (
-	pathMisses     = 3
-	pathReturns    = 2
-	pathHold       = 2 * time.Minute
-	pathDwell      = 30 * time.Second
-	pathMaxBackoff = 2
+	pathMisses      = 3
+	pathEchoSpacing = 3 * time.Second
+	pathReceiptWait = 5 * time.Second
+	pathReturns     = 2
+	pathHold        = 2 * time.Minute
+	pathDwell       = 30 * time.Second
+	pathMaxBackoff  = 2
 )
 
 type receiptKey struct {
@@ -60,11 +62,37 @@ func installedEcho(policy *agentv1.MeshDesired, peer *agentv1.MeshPeer) echoSele
 	return key
 }
 
-type pathSamples [pathMisses]*agentv1.MeshPathProbeResult
+type pathSample struct {
+	*agentv1.MeshPathProbeResult
+	acceptedAt time.Time
+}
+
+type pathSamples [pathMisses]pathSample
+
+func (h *pathSamples) add(row *agentv1.MeshPathProbeResult, now time.Time) bool {
+	index := len(h)
+	for i := range h {
+		old := h[i]
+		if old.GetCheckedUnix() == row.GetCheckedUnix() || len(row.GetNonce()) == 16 && len(row.GetKeyId()) == 16 &&
+			bytes.Equal(old.GetNonce(), row.GetNonce()) && bytes.Equal(old.GetKeyId(), row.GetKeyId()) {
+			return false
+		}
+		if index == len(h) && old.GetCheckedUnix() < row.GetCheckedUnix() {
+			index = i
+		}
+	}
+	if index == len(h) {
+		return false
+	}
+	copy(h[index+1:], h[index:])
+	h[index] = pathSample{row, now}
+	return true
+}
 
 // Only current streams own evidence. No report can retain or replay another
 // stream's observations, and a controller restart starts the sampling over.
-func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
+func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
+	wake := false
 	for key, receipt := range s.receipts {
 		if now.Sub(receipt.at) > fleet.ProbeFreshness {
 			delete(s.receipts, key)
@@ -97,7 +125,11 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 				now.Sub(time.Unix(history[0].GetCheckedUnix(), 0)) > fleet.ProbeFreshness
 		})
 	}
-	for _, row := range authorizedPathResults(report, s.probes, now) {
+	rows := authorizedPathResults(report, s.probes, now)
+	slices.SortStableFunc(rows, func(a, b *agentv1.MeshPathProbeResult) int {
+		return cmp.Compare(a.GetCheckedUnix(), b.GetCheckedUnix())
+	})
+	for _, row := range rows {
 		key := pathProbeKey{to: row.GetServerId(), kind: row.GetEndpoint().GetKind(), endpoint: row.GetEndpoint().GetAddress()}
 		samples := &s.samples
 		if row.GetPayloadSize() != 0 {
@@ -110,19 +142,20 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		if history[0].GetGrantId() != row.GetGrantId() {
 			history = pathSamples{}
 		}
-		if row.GetCheckedUnix() <= history[0].GetCheckedUnix() {
+		if !history.add(row, now) {
 			continue
 		}
-		copy(history[1:], history[:len(history)-1])
-		history[0] = row
 		(*samples)[key] = history
+		wake = wake || slices.ContainsFunc(s.probes.GetPeers(), func(peer *agentv1.MeshPathProbePeer) bool {
+			return peer.GetFastRetry() && peer.GetServerId() == row.GetServerId()
+		})
 	}
 	if !report.GetRunning() {
 		clear(s.echoes)
-		return
+		return wake
 	}
 	if s.applied == nil || report.GetGeneration() != s.applied.GetGeneration() {
-		return // A superseded report supplies no fresh evidence for any pair.
+		return wake // A superseded report supplies no fresh echo evidence for any pair.
 	}
 	if s.echoes == nil {
 		s.echoes = make(map[string]echoHistory)
@@ -141,6 +174,7 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		if history.selection != current || now.Sub(history.at) > fleet.ProbeFreshness {
 			history = echoHistory{selection: current}
 		}
+		oldMisses := s.echoes[id].misses
 		pinned := current.endpoint != "" && peer.GetProbeEndpoint() == current.endpoint &&
 			peer.GetProbeRelayEndpoint() == current.relay && peer.GetProbeGeneration() == report.GetGeneration()
 		mtu := installed[id].GetRouteMtu()
@@ -149,10 +183,11 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		if history.passed {
 			history.misses = 0
 			history.at = now
-		} else if history.misses == 0 || now.Sub(history.at) >= 5*time.Second {
+		} else if history.misses == 0 || now.Sub(history.at) >= pathEchoSpacing {
 			history.misses = min(history.misses+1, pathMisses)
 			history.at = now
 		}
+		wake = wake || oldMisses != history.misses && (oldMisses == 0 || history.misses == 0 || history.misses == pathMisses)
 		if full && s.applied.GetPathLease().GetId() == "" {
 			if peer.GetFullProbePassed() {
 				history.fullMisses, history.fullAt = 0, now
@@ -166,6 +201,7 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		}
 		s.echoes[id] = history
 	}
+	return wake
 }
 
 func (s snapshot) sampleCount(key pathProbeKey, passed bool) int {
@@ -189,7 +225,7 @@ func (s snapshot) countPathSamples(key pathProbeKey, history pathSamples, passed
 	grant := s.paths.grants[key.from][key.to]
 	var nonces [pathMisses]receiptKey
 	for _, row := range history {
-		if row == nil || row.GetPayloadSize() != size || size != 0 && row.GetGrantId() != grant.id ||
+		if row.MeshPathProbeResult == nil || row.GetPayloadSize() != size || size != 0 && row.GetGrantId() != grant.id ||
 			s.paths.now.Sub(time.Unix(row.GetCheckedUnix(), 0)) > fleet.ProbeFreshness ||
 			(row.GetOutcome() == fleet.ProbePassed) != passed {
 			break
@@ -200,6 +236,11 @@ func (s snapshot) countPathSamples(key pathProbeKey, history pathSamples, passed
 			}
 			token := receiptKey{key.from, [16]byte(row.GetKeyId()), [16]byte(row.GetNonce())}
 			receipt := s.paths.receipts[key.to][token]
+			// Sender and receiver reports arrive independently. A pending
+			// leading success cannot erase two consecutive corroborated passes.
+			if receipt.row == nil && count == 0 && s.paths.now.Sub(row.acceptedAt) <= pathReceiptWait {
+				continue
+			}
 			delta := receipt.at.Sub(time.Unix(row.GetCheckedUnix(), 0)).Abs()
 			if slices.Contains(nonces[:count], token) || delta > 15*time.Second || receipt.at.Before(grant.started) || receipt.row.GetDestination() != key.endpoint || receipt.row.GetSource() != row.GetObservedSource() ||
 				receipt.row.GetTailscale() != (key.kind == fleet.PathTailscale) || receipt.row.GetPayloadSize() != size ||

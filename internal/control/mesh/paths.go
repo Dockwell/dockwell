@@ -240,6 +240,7 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	expires := start.Add(addresses.ProbeLifetime).Unix()
 	config := &agentv1.MeshPathProbeConfig{ExpiresUnix: expires}
 	grants := make(map[string]probeGrant)
+	fastRetry := s.fastProbePeers(id)
 	for _, server := range s.servers {
 		other := server.GetId()
 		receiver := m.streams[other]
@@ -281,7 +282,7 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 		grants[other] = grant
 		config.Peers = append(config.Peers, &agentv1.MeshPathProbePeer{
 			ServerId: other, SendKey: pathKey(m.probeSecret, expires, from, to), ReceiveKey: pathKey(m.probeSecret, expires, to, from),
-			Endpoints: endpoints, GrantId: grant.id,
+			Endpoints: endpoints, GrantId: grant.id, FastRetry: fastRetry[other],
 		})
 		if len(config.Peers) == addresses.MaxServers-1 {
 			break
@@ -292,6 +293,32 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	}
 	sender.grants = grants
 	return config
+}
+
+// A local inner miss advances discovery for that pair and its relay option.
+// The hint leaves authorization and evidence for the direction intact.
+func (s snapshot) fastProbePeers(id string) map[string]bool {
+	echoes := s.paths.echoes[id]
+	if !s.config.GetReviewedPaths() || len(echoes) == 0 {
+		return nil
+	}
+	members := s.membersInFleet()
+	own, relay := members[id], members[s.config.GetRelayServer()]
+	if !s.handoffCapable(own) {
+		return nil
+	}
+	fast := make(map[string]bool)
+	for peer := range echoes {
+		live, other := s.paths.approved[pairOf(id, peer)], members[peer]
+		if echoes[peer].misses == 0 || live == nil || !s.handoffCapable(other) || s.currentEcho(live, own, other, relay).misses == 0 {
+			continue
+		}
+		fast[peer] = true
+		if relayID := relay.GetServerId(); relayID != "" {
+			fast[relayID] = true
+		}
+	}
+	return fast
 }
 
 // Rollback can re-verify the exact previous selection, even
@@ -364,7 +391,11 @@ func authorizedPathResults(report *agentv1.MeshReport, config *agentv1.MeshPathP
 		grants[peer.GetServerId()] = peer
 	}
 	var rows []*agentv1.MeshPathProbeResult
-	index := map[probeResultKey]int{}
+	type sampleKey struct {
+		probeResultKey
+		checked int64
+	}
+	seen := make(map[sampleKey]bool)
 	for _, row := range report.GetPathResults() {
 		ep := row.GetEndpoint()
 		k := pathProbeKey{to: row.GetServerId(), kind: ep.GetKind(), endpoint: ep.GetAddress()}
@@ -392,12 +423,10 @@ func authorizedPathResults(report *agentv1.MeshReport, config *agentv1.MeshPathP
 		default:
 			continue
 		}
-		result := probeResultKey{k, row.GetPayloadSize()}
-		if i, ok := index[result]; !ok {
-			index[result] = len(rows)
+		result := sampleKey{probeResultKey{k, row.GetPayloadSize()}, row.GetCheckedUnix()}
+		if !seen[result] {
+			seen[result] = true
 			rows = append(rows, row)
-		} else if row.GetCheckedUnix() > rows[i].GetCheckedUnix() {
-			rows[i] = row
 		}
 	}
 	return rows
@@ -894,23 +923,25 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh, reviewed bool) error
 }
 
 func mergePathResults(previous []*agentv1.MeshPathProbeResult, report *agentv1.MeshReport, config *agentv1.MeshPathProbeConfig, now time.Time) []*agentv1.MeshPathProbeResult {
-	rows := authorizedPathResults(&agentv1.MeshReport{PathResults: previous}, config, now)
-	index := make(map[probeResultKey]int, len(rows))
+	var rows []*agentv1.MeshPathProbeResult
+	index := make(map[probeResultKey]int, len(previous))
 	key := func(r *agentv1.MeshPathProbeResult) probeResultKey {
 		return probeResultKey{pathProbeKey{to: r.GetServerId(), kind: r.GetEndpoint().GetKind(), endpoint: r.GetEndpoint().GetAddress()}, r.GetPayloadSize()}
 	}
-	for i, r := range rows {
-		index[key(r)] = i
-	}
-	for _, r := range authorizedPathResults(report, config, now) {
-		k := key(r)
-		if i, ok := index[k]; ok {
-			if r.GetCheckedUnix() > rows[i].GetCheckedUnix() {
-				rows[i] = r
+	for _, batch := range [][]*agentv1.MeshPathProbeResult{
+		authorizedPathResults(&agentv1.MeshReport{PathResults: previous}, config, now),
+		authorizedPathResults(report, config, now),
+	} {
+		for _, r := range batch {
+			k := key(r)
+			if i, ok := index[k]; ok {
+				if r.GetCheckedUnix() > rows[i].GetCheckedUnix() {
+					rows[i] = r
+				}
+			} else {
+				index[k] = len(rows)
+				rows = append(rows, r)
 			}
-		} else {
-			index[k] = len(rows)
-			rows = append(rows, r)
 		}
 	}
 	slices.SortFunc(rows, func(a, b *agentv1.MeshPathProbeResult) int {
