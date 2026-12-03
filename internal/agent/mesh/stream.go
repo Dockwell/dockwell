@@ -90,6 +90,10 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 			sampled = nil
 		}
 	}
+	finishSample := func(next *agentv1.MeshReport) error {
+		sampled = nil
+		return report(next, forceSample)
+	}
 	defer stopSample()
 	startSample(true)
 	for {
@@ -102,8 +106,7 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 		case <-ctx.Done():
 			return nil
 		case next := <-sampled:
-			sampled = nil
-			if err := report(next, forceSample); err != nil {
+			if err := finishSample(next); err != nil {
 				return err
 			}
 		case next := <-desired:
@@ -137,13 +140,24 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 			}
 			lease := next.GetPathLease()
 			fallback := lease.GetId() != "" && !lease.GetShadow()
-			// An echo on the old policy must release the manager before apply.
-			// Discovery rows stay queued until a report is actually sent.
 			if sampled != nil {
-				started := time.Now()
-				stopSample()
-				if fallback {
-					log.DebugContext(ctx, "interrupted mesh health sampling for fallback", "lease", lease.GetId(), "activation", lease.GetTrialStart(), "wait", time.Since(started))
+				// Routine policies wait so churn cannot starve liveness sampling.
+				// Even a fallback publishes a sample that has already finished.
+				if !fallback {
+					if err := finishSample(<-sampled); err != nil {
+						return err
+					}
+				} else {
+					select {
+					case ready := <-sampled:
+						if err := finishSample(ready); err != nil {
+							return err
+						}
+					default:
+						started := time.Now()
+						stopSample()
+						log.DebugContext(ctx, "interrupted mesh health sampling for fallback", "lease", lease.GetId(), "activation", lease.GetTrialStart(), "wait", time.Since(started))
+					}
 				}
 			}
 			policy = next

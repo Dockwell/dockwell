@@ -147,6 +147,10 @@ func probeEchoesContext(ctx context.Context, local netip.Addr, deadline time.Tim
 	if err != nil {
 		return
 	}
+	exchangeEchoes(ctx, sock, deadline, sizes, pass)
+}
+
+func exchangeEchoes(ctx context.Context, sock net.PacketConn, deadline time.Time, sizes map[netip.Addr]int, pass func(netip.Addr)) {
 	defer sock.Close()
 	stop := context.AfterFunc(ctx, func() { _ = sock.Close() })
 	defer stop()

@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -129,6 +133,125 @@ func TestFallbackStreamPreemptsEchoAndReportsProofAfterRestore(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+type deadPathReporter struct{}
+
+func (deadPathReporter) Apply(context.Context, *agentv1.MeshDesired) error { return nil }
+
+func (deadPathReporter) Report(ctx context.Context) *agentv1.MeshReport {
+	timer := time.NewTimer(900 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-timer.C:
+		return &agentv1.MeshReport{Running: true, Generation: 4, Peers: []*agentv1.MeshHandshake{{
+			ServerId: "b", ProbeGeneration: 4, ProbeEndpoint: "192.0.2.2:51820",
+		}}}
+	}
+}
+
+func TestRoutineMeshPoliciesLetThreeMissesFinish(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		desired := make(chan *agentv1.MeshDesired, 1)
+		go func() {
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for i := 0; ; i++ {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+				select {
+				case <-desired:
+				default:
+				}
+				desired <- &agentv1.MeshDesired{Generation: 4, DnsRecords: []*agentv1.MeshDNSRecord{{Name: fmt.Sprintf("app-%d", i)}}}
+			}
+		}()
+		misses := 0
+		var lastMiss time.Time
+		err := RunStream(ctx, deadPathReporter{}, slog.New(slog.DiscardHandler), desired, func(report *agentv1.MeshReport) error {
+			// Count misses at the same minimum spacing as the controller.
+			if peers := report.GetPeers(); len(peers) == 1 && !peers[0].GetProbePassed() && time.Since(lastMiss) >= 3*time.Second {
+				misses++
+				lastMiss = time.Now()
+			}
+			if misses == 3 {
+				cancel()
+			}
+			return nil
+		})
+		if err != nil || misses != 3 {
+			t.Fatalf("routine policies interrupted dead-path sampling: %d reports, %v", misses, err)
+		}
+	})
+}
+
+// Adapt the raw ICMP destination to an unprivileged UDP socket. Cancellation
+// still closes a real kernel socket while the echo exchange awaits a reply.
+type loopbackEchoSocket struct {
+	net.PacketConn
+	remote net.Addr
+}
+
+func (s loopbackEchoSocket) WriteTo(payload []byte, _ net.Addr) (int, error) {
+	return s.PacketConn.WriteTo(payload, s.remote)
+}
+
+func TestCancelledMeshEchoClosesSocketAndLeavesNoEvidence(t *testing.T) {
+	var listener net.ListenConfig
+	remote, err := listener.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Close() })
+	socket, err := listener.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = socket.Close() })
+	m := &Manager{dnsFailures: map[string]uint8{"b": 1}}
+	m.dns.install([]*agentv1.MeshDNSRecord{{Name: "app", ServerId: "b"}})
+	const endpoint = "192.0.2.2:51820"
+	desired := &agentv1.MeshDesired{Generation: 4, Peers: []*agentv1.MeshPeer{{ServerId: "b", Endpoint: endpoint}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan *agentv1.MeshReport, 1)
+	go func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		done <- m.sampleReportLocked(ctx, true, func(context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired) {
+			return &agentv1.MeshReport{Peers: []*agentv1.MeshHandshake{{
+				ServerId: "b", ProbePassed: true, ProbeEndpoint: endpoint, ProbeGeneration: desired.GetGeneration(),
+			}}}, desired
+		}, func(ctx context.Context, _ *agentv1.MeshDesired, _ []*agentv1.MeshHandshake, _ bool) {
+			exchangeEchoes(ctx, loopbackEchoSocket{socket, remote.LocalAddr()}, time.Now().Add(time.Minute),
+				map[netip.Addr]int{netip.MustParseAddr("127.0.0.1"): 44}, func(netip.Addr) {})
+		})
+	}()
+	if err := remote.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := remote.ReadFrom(make([]byte, 64)); err != nil {
+		t.Fatalf("the echo exchange did not start: %v", err)
+	}
+	cancel()
+	select {
+	case report := <-done:
+		if report == nil || len(report.GetPeers()) != 0 || len(m.recentEchoes) != 0 || len(m.echoPolicy) != 0 || m.dnsFailures["b"] != 1 {
+			t.Fatalf("a cancelled sample retained peer or DNS evidence: %v, %v, %v", report, m.recentEchoes, m.dnsFailures)
+		}
+		if err := socket.SetReadDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("echo socket still open after cancellation: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancellation did not close the echo socket")
 	}
 }
 

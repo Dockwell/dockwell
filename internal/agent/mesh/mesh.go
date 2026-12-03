@@ -860,7 +860,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	report := m.sampleReportLocked(ctx, true)
+	report := m.sampleReportLocked(ctx, true, m.readReportLocked, probePeerEchoesContext)
 	m.attachPathReportsLocked(report)
 	return report
 }
@@ -868,14 +868,17 @@ func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 func (m *Manager) sampleReport(ctx context.Context, echo bool) *agentv1.MeshReport {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.sampleReportLocked(ctx, echo)
+	return m.sampleReportLocked(ctx, echo, m.readReportLocked, probePeerEchoesContext)
 }
 
-func (m *Manager) sampleReportLocked(ctx context.Context, echo bool) *agentv1.MeshReport {
+func (m *Manager) sampleReportLocked(ctx context.Context, echo bool,
+	read func(context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired),
+	probe func(context.Context, *agentv1.MeshDesired, []*agentv1.MeshHandshake, bool),
+) *agentv1.MeshReport {
 	if ctx.Err() != nil {
 		return nil
 	}
-	report, desired := m.readReportLocked(ctx)
+	report, desired := read(ctx)
 	if report == nil {
 		return nil
 	}
@@ -883,7 +886,7 @@ func (m *Manager) sampleReportLocked(ctx context.Context, echo bool) *agentv1.Me
 		// Omitting peers from a progress report leaves liveness evidence intact.
 		report.Peers = nil
 	} else if desired != nil {
-		probePeerEchoesContext(ctx, desired, report.GetPeers(), true)
+		probe(ctx, desired, report.GetPeers(), true)
 		if ctx.Err() == nil {
 			m.rememberPeerProbes(desired, report.GetPeers())
 		} else {
