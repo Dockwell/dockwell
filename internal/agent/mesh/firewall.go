@@ -50,12 +50,13 @@ func (s ingressSockets) matches() []string {
 func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sockets ingressSockets, builds []buildPath) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table %s {}\ndelete table %s\ntable %s {\n", table, table, table)
+	writeVerificationChains(&b, desired.GetPathLease())
 	w := strconv.Quote(fleet.Interface)
 	transit := desired.GetTransit()
 	fmt.Fprintln(&b, "chain input { type filter hook input priority -160; policy accept;")
 	writeTransitRules(&b, transit, "input")
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\n", w, ^uint32(nftables.MeshIngressMark))
-	writeVerificationRules(&b, desired.GetPathLease(), "input")
+	fmt.Fprintln(&b, "jump trial_input")
 	localAddress, _ := netip.ParsePrefix(desired.GetAddress())
 	// Host traffic is restricted to scoped probes and active image and volume transfers.
 	for _, peer := range desired.GetPeers() {
@@ -102,7 +103,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	fmt.Fprintln(&b, "chain output { type filter hook output priority -160; policy accept;")
 	writeTransitRules(&b, transit, "output")
 	fmt.Fprintf(&b, "oifname %s meta mark set meta mark & %#x\n", w, ^uint32(nftables.MeshIngressMark))
-	writeVerificationRules(&b, desired.GetPathLease(), "output")
+	fmt.Fprintln(&b, "jump trial_output")
 	for _, peer := range desired.GetPeers() {
 		if p, err := netip.ParsePrefix(peer.GetAddress()); err == nil && p.Bits() == 32 && p.Addr().Is4() && localAddress.Bits() == 32 && localAddress.Addr().Is4() {
 			fmt.Fprintf(&b, "oifname %s ip saddr %s ip daddr %s icmp type { echo-request, echo-reply } meta mark set meta mark | %#x accept\n", w, localAddress, p, nftables.MeshIngressMark)
@@ -127,7 +128,7 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	}
 	fmt.Fprintf(&b, "oifname %s drop\n}\n", w)
 	fmt.Fprintln(&b, "chain forward { type filter hook forward priority -160; policy accept;")
-	writeVerificationRules(&b, desired.GetPathLease(), "forward")
+	fmt.Fprintln(&b, "jump trial_forward")
 	writeTransitRules(&b, transit, "forward")
 	mtu := desired.GetPathMtu()
 	if mtu == 0 && transit != nil &&

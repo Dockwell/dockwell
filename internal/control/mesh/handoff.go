@@ -299,6 +299,15 @@ func (s snapshot) pathConfirmed(live *spec.FleetMeshPath, a, b, relay *spec.Flee
 	return pinned
 }
 
+// Every pair needs the same rollback destination until the new relay address
+// is confirmed across the graph. Hold new relay admissions in the meantime.
+func (s snapshot) relayMoveUnconfirmed(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember) bool {
+	return slices.ContainsFunc(s.config.GetPaths(), func(path *spec.FleetMeshPath) bool {
+		return path.GetKind() == fleet.PathRelay && path.GetPrevious().GetKind() == fleet.PathRelay &&
+			!s.pathConfirmed(path, members[path.GetFirstServer()], members[path.GetSecondServer()], relay)
+	})
+}
+
 func (s snapshot) rejectedPath(live, candidate *spec.FleetMeshPath, relay *spec.FleetMeshMember) bool {
 	if !proto.Equal(live.GetRejected(), pathSelection(candidate)) {
 		return false
@@ -336,6 +345,7 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	s.paths.endpoints = s.reviewedProbeEndpoints()
+	holdRelay := s.relayMoveUnconfirmed(relay, members)
 	for _, live := range s.config.GetPaths() {
 		pair := pairOf(live.GetFirstServer(), live.GetSecondServer())
 		a, b := members[pair.first], members[pair.second]
@@ -383,7 +393,7 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 				continue
 			}
 			if proto.Equal(pathSelection(live), path) || keepPath(live, path) && live.GetKind() != fleet.PathRelay ||
-				path.GetKind() == fleet.PathRelay && (!s.handoffCapable(relay) || !s.reports[relay.GetServerId()].GetSupportsMeshRestrictedPeers()) {
+				path.GetKind() == fleet.PathRelay && (holdRelay && live.GetKind() != fleet.PathRelay || !s.handoffCapable(relay) || !s.reports[relay.GetServerId()].GetSupportsMeshRestrictedPeers()) {
 				continue
 			}
 			if live.GetKind() == fleet.PathRelay && path.GetKind() != fleet.PathRelay && s.relayExitBlocked(pair, relay, members) {

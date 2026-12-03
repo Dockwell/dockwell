@@ -500,6 +500,7 @@ func (s snapshot) appliedPath(a, b, relay *spec.FleetMeshMember) *spec.FleetMesh
 func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.FleetMeshMember) map[pathPair]*spec.FleetMeshPath {
 	previous := s.effectiveMembers()
 	previousRelay := previous[s.config.GetRelayServer()]
+	holdRelay := relay.GetServerId() == previousRelay.GetServerId() && s.relayMoveUnconfirmed(previousRelay, previous)
 	endpoint := legacyRelayEndpoint(relay)
 	if relay.GetServerId() == s.config.GetRelayServer() {
 		endpoint = relayEndpoint(s.config, relay)
@@ -526,7 +527,7 @@ func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.Fleet
 			if keepPath(old, next) {
 				next = old
 			}
-			if next == nil && !s.changesOverride(a, b) && relay != nil && relay != a && relay != b &&
+			if next == nil && (!holdRelay || old.GetKind() == addresses.PathRelay) && !s.changesOverride(a, b) && relay != nil && relay != a && relay != b &&
 				(old == nil || s.pathFailed(old, previousRelay)) && s.relayTested(a, b, relay, endpoint) {
 				next = &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay, RelayEndpoint: endpoint}
 			}
@@ -789,6 +790,7 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh) error {
 		next[p.GetServerId()] = p
 	}
 	selectedRelay := next[after.GetRelayServer()]
+	holdRelay := before.GetRelayServer() == after.GetRelayServer() && s.relayMoveUnconfirmed(relay, old)
 	if before.GetRelayServer() == after.GetRelayServer() && restrictedRelay(after, next) &&
 		s.restrictedRelayUnavailable(after, next) && slices.ContainsFunc(after.GetPaths(), func(p *spec.FleetMeshPath) bool {
 		return p.GetPrevious().GetKind() == addresses.PathRelay && p.GetKind() != addresses.PathRelay &&
@@ -800,6 +802,9 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh) error {
 	for _, p := range after.GetPaths() {
 		a, b := p.GetFirstServer(), p.GetSecondServer()
 		previous := s.appliedPath(old[a], old[b], relay)
+		if holdRelay && p.GetKind() == addresses.PathRelay && previous.GetKind() != addresses.PathRelay {
+			return fault.New(revision.ErrStale, "wait for the relay address change to settle before adding a relayed path")
+		}
 		if proto.Equal(previous, p) && (p.GetKind() != addresses.PathRelay || before.GetRelayServer() == after.GetRelayServer() &&
 			previousRelayEndpoint == selectedRelayEndpoint) {
 			continue

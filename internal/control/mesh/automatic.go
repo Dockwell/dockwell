@@ -31,6 +31,7 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	members := s.membersInFleet()
 	relay := members[next.GetRelayServer()]
 	endpoint := relayEndpoint(next, relay)
+	holdRelay := s.relayMoveUnconfirmed(relay, members)
 
 	for i, path := range next.GetPaths() {
 		if staged := s.paths.stage[pairOf(path.GetFirstServer(), path.GetSecondServer())]; staged != nil {
@@ -49,7 +50,7 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 			}
 			if p := s.chooseDirect(a, b); p != nil {
 				next.Paths = append(next.Paths, p)
-			} else if s.approvedIdentity(relay) && pair.first != relay.GetServerId() && pair.second != relay.GetServerId() &&
+			} else if !holdRelay && s.approvedIdentity(relay) && pair.first != relay.GetServerId() && pair.second != relay.GetServerId() &&
 				slices.ContainsFunc(s.paths.endpoints[relay.GetServerId()], func(ep *agentv1.MeshPathProbeEndpoint) bool {
 					return ep.GetKind() == addresses.PathRelay && ep.GetAddress() == endpoint
 				}) && s.relayTested(a, b, relay, endpoint) {

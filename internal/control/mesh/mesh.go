@@ -58,18 +58,19 @@ type Manager struct {
 	acked         map[string]uint64
 	// ingress says the fleet ingress paths each server is an end of (ADR 0120), and
 	// members is each member as last distributed, for fleet ingress to read.
-	ingress          func(server string) []*agentv1.MeshIngress
-	members          map[string]Member
-	publishedDNS     map[resource.Ref]dnsApp
-	dnsLast          map[string][]*agentv1.MeshDNSObservation
-	dnsActive        bool
-	dnsInputs        map[string][32]byte
-	probeSecret      [32]byte
-	pathHandoffs     bool
-	pathTrial        *pathTrial
-	nextPathTrial    time.Time
-	stableProbes     map[pathProbeKey]probeStability
-	failedPathTrials map[pathPair]failedPathTrial
+	ingress           func(server string) []*agentv1.MeshIngress
+	members           map[string]Member
+	publishedDNS      map[resource.Ref]dnsApp
+	dnsLast           map[string][]*agentv1.MeshDNSObservation
+	dnsActive         bool
+	dnsInputs         map[string][32]byte
+	probeSecret       [32]byte
+	pathHandoffs      bool
+	pathTrial         *pathTrial
+	nextPathTrial     time.Time
+	stableProbes      map[pathProbeKey]probeStability
+	failedPathTrials  map[pathPair]failedPathTrial
+	pathConfirmations map[string]map[[32]byte]bool
 }
 
 // Member is one server of the private network, as last distributed: its address,
@@ -462,6 +463,7 @@ func (m *Manager) readPathReports(s *snapshot) {
 	nowTime := time.Now()
 	maps.DeleteFunc(m.failedPathTrials, func(_ pathPair, trial failedPathTrial) bool { return !nowTime.Before(trial.until) })
 	s.paths.failedPathTrials = maps.Clone(m.failedPathTrials)
+	s.paths.confirmed = m.pathConfirmations
 	s.paths.secret = m.probeSecret
 	s.paths.receipts = make(map[string]map[receiptKey]pathReceipt)
 	s.paths.echoes = make(map[string]map[string]echoHistory)
@@ -509,6 +511,9 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	if err := m.collectNetworks(ctx, &s, true); err != nil {
 		return err
 	}
+	m.mu.Lock()
+	m.pathConfirmations = s.paths.confirmed
+	m.mu.Unlock()
 	m.collectDNS(&s)
 	s.paths.stable = m.stablePathProbes(s)
 	s.paths.stage = m.prepareTrial(s, s.nextHandoffs())

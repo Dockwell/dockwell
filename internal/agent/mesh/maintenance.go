@@ -12,6 +12,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
@@ -58,12 +60,10 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 }
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
-	if err := removeLink(); err != nil {
-		return err
-	}
+	err := errors.Join(m.clearVerification(ctx), removeLink())
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
-	err := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false)
+	err = errors.Join(err, m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false))
 	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule(), interfaceForwardRule(fleet.TransitInterface)) {
 		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
 	}
@@ -108,22 +108,8 @@ func (m *Manager) repair(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if settled := settledPolicy(m.desired, time.Now()); settled != m.desired {
-		if m.running && settled.GetListenPort() != 0 {
-			// An expired checkpoint is safe to read again because Restore
-			// also settles it. Disk pressure must not extend the live lease.
-			pending := m.desired
-			m.desired = settled
-			if err := m.startFrom(ctx, pending); err != nil {
-				m.desired = pending
-				m.startFailed(time.Now(), err)
-			} else {
-				m.applied = fleet.PolicyDigest(settled)
-				if body, err := proto.Marshal(settled); err == nil {
-					_ = writeFile(m.file("desired.pb"), body)
-				}
-			}
-		} else {
-			_ = m.apply(ctx, settled, false)
+		if err := m.expirePathLease(ctx, settled); err != nil {
+			m.startFailed(time.Now(), err)
 		}
 		m.signalChange()
 		return
@@ -181,6 +167,42 @@ func (m *Manager) repair(ctx context.Context) {
 	_ = m.refreshDNS(ctx)
 	m.dns.install(m.desired.GetDnsRecords())
 	m.signalChange()
+}
+
+// Lease cleanup uses the installed rules, routes and WireGuard key. An
+// unavailable Docker daemon or broken production installer cannot extend it.
+func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesired) error {
+	if err := m.clearVerification(ctx); err != nil {
+		return err
+	}
+	if m.running && settled.GetListenPort() != 0 {
+		var sockets ingressSockets
+		if loaded := m.loaded.Load(); loaded != nil {
+			sockets = *loaded
+		}
+		builds := m.activeBuildPaths()
+		script := firewall(settled, m.lastLocal, true, sockets, builds)
+		if err := m.loadFirewall(ctx, script, m.dnsRules, sockets); err != nil {
+			if len(sockets.matches()) == 0 {
+				return err
+			}
+			if retry := m.loadFirewall(ctx, firewall(settled, m.lastLocal, true, ingressSockets{}, builds), m.dnsRules, ingressSockets{}); retry != nil {
+				return errors.Join(err, retry)
+			}
+		}
+		if err := configureKernelFrom(settled, m.desired, &m.key); err != nil {
+			return err
+		}
+		m.desired, m.applied, m.transportRetry = settled, fleet.PolicyDigest(settled), nil
+		m.resetRetry()
+	} else if err := m.apply(ctx, settled, m.desired, false); err != nil {
+		return err
+	}
+	body, err := proto.Marshal(settled)
+	if err == nil {
+		err = writeFile(m.file("desired.pb"), body)
+	}
+	return err
 }
 
 func (m *Manager) startFailed(now time.Time, err error) {

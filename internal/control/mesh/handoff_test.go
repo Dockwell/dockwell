@@ -436,6 +436,25 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 	s.paths.stage = nil
 	s.paths.now = s.paths.now.Add(10 * time.Minute)
 	sample()
+	if got := s.automaticPaths(); got != nil {
+		t.Fatalf("admitted a-c into the unconfirmed relay move: %v", got)
+	}
+	// Show that the missing a-c pair actually qualified at the new address.
+	s.paths.confirmed = map[string]map[[32]byte]bool{}
+	for _, path := range s.config.GetPaths() {
+		a, b := members[path.GetFirstServer()], members[path.GetSecondServer()]
+		for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
+			id := ends[0].GetServerId()
+			if s.paths.confirmed[id] == nil {
+				s.paths.confirmed[id] = map[[32]byte]bool{}
+			}
+			s.paths.confirmed[id][confirmationToken(path, s.echoSelection(path, ends[0], ends[1], relay))] = true
+		}
+	}
+	if path := fleet.ReviewedPath(s.automaticPaths(), "a", "c"); path.GetRelayEndpoint() != candidate {
+		t.Fatalf("the new pair never became admissible after confirmation: %v", path)
+	}
+	s.paths.confirmed = nil
 	setEchoes := func(lives []*spec.FleetMeshPath, misses int) {
 		for _, live := range lives {
 			a, b := members[live.GetFirstServer()], members[live.GetSecondServer()]
@@ -456,7 +475,12 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 		t.Fatalf("a mixed, partially applied group changed its selection while a client was away: %v", changes)
 	}
 	s.paths.connected["c"] = true
-	setEchoes(committed.GetPaths(), pathMisses)
+	setEchoes(committed.GetPaths(), 0)
+	for _, ends := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		h := s.paths.echoes[ends[0]][ends[1]]
+		h.misses = pathMisses
+		s.paths.echoes[ends[0]][ends[1]] = h
+	}
 	rollback := s.nextHandoffs()
 	if len(rollback) != 2 || rollback[ab].GetRelayEndpoint() != original ||
 		rollback[ab].GetRejected().GetRelayEndpoint() != candidate {
@@ -471,7 +495,19 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 	if changes := s.nextHandoffs(); len(changes) != 0 {
 		t.Fatalf("the rejected address was eligible during backoff: %v", changes)
 	}
-	s.paths.now = time.Unix(rollback[ab].GetRetryAfterUnix(), 0).Add(2 * pathHold)
+	deadline := time.Unix(rollback[ab].GetRetryAfterUnix(), 0)
+	s.paths.now = deadline.Add(time.Second)
+	s.paths.stable = map[pathProbeKey]probeStability{}
+	for _, from := range []string{"a", "b", "c"} {
+		s.paths.stable[pathProbeKey{from, "relay", fleet.PathRelay, candidate}] = probeStability{since: deadline.Add(-2 * pathHold)}
+	}
+	sample()
+	setEchoes(s.config.GetPaths(), 0)
+	if changes := s.nextHandoffs(); len(changes) != 0 {
+		t.Fatalf("evidence before the retry deadline counted toward the fresh hold: %v", changes)
+	}
+	s.paths.stable = nil
+	s.paths.now = deadline.Add(2 * pathHold)
 	sample()
 	setEchoes(s.config.GetPaths(), 0)
 	if changes := s.nextHandoffs(); len(changes) != 0 {

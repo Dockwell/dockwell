@@ -262,25 +262,28 @@ func (m *Manager) Restore(ctx context.Context) error {
 	body, err := m.readFile("desired.pb")
 	if errors.Is(err, os.ErrNotExist) {
 		m.inspected.Store(true)
-		return cleanup
+		return errors.Join(cleanup, m.clearVerification(ctx))
 	}
 	if err != nil {
-		return errors.Join(cleanup, err)
+		return errors.Join(cleanup, err, m.clearVerification(ctx))
 	}
 	var desired agentv1.MeshDesired
 	if err := proto.Unmarshal(body, &desired); err != nil {
-		return errors.Join(cleanup, err)
+		return errors.Join(cleanup, err, m.clearVerification(ctx))
 	}
 	_ = os.Remove(m.file("transport.pb"))
 	settled := settledPolicy(&desired, time.Now())
+	var previous *agentv1.MeshDesired
 	if settled != &desired {
+		previous = &desired
+		cleanup = errors.Join(cleanup, m.clearVerification(ctx))
 		body, err := proto.Marshal(settled)
 		if err == nil {
 			err = writeFile(m.file("desired.pb"), body)
 		}
 		cleanup = errors.Join(cleanup, err)
 	}
-	applyErr := m.apply(ctx, settled, false)
+	applyErr := m.apply(ctx, settled, previous, false)
 	if applyErr == nil {
 		m.inspected.Store(true)
 	}
@@ -306,7 +309,7 @@ func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
 }
 
 // Apply checkpoints the full peer set and then converges the local data plane.
-func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
+func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) (err error) {
 	desired = settledPolicy(desired, time.Now())
 	if desired.GetPathProbes() != nil {
 		desired = proto.CloneOf(desired)
@@ -327,6 +330,19 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 	if m.running && proto.Equal(m.desired, desired) {
 		return nil
 	}
+	if trialCleanupRecord(desired.GetPathLease()) != nil && !m.Fake {
+		if err := m.prepareVerification(ctx, desired.GetPathLease()); err != nil {
+			return err
+		}
+		defer func() {
+			if err != nil && trialCleanupRecord(m.desired.GetPathLease()).GetId() != desired.GetPathLease().GetId() {
+				local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+				defer cancel()
+				err = errors.Join(err, m.clearVerification(local))
+			}
+		}()
+	}
+
 	if m.running && sameInnerPolicy(m.desired, desired) && !sameExceptDNS(m.desired, desired) &&
 		transportAuthorityContinues(m.desired, desired) &&
 		(desired.GetPathLease() != nil || m.desired.GetPathLease() != nil || proto.Equal(m.desired.GetTransit(), desired.GetTransit())) {
@@ -363,7 +379,7 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 		m.applied = fleet.PolicyDigest(desired)
 		return nil
 	}
-	return m.apply(ctx, desired, true)
+	return m.apply(ctx, desired, nil, true)
 }
 
 // applyTransport keeps all inner admissions and interfaces live on failure.
@@ -518,7 +534,7 @@ func (m *Manager) checkDocker(ctx context.Context) error {
 	return nil
 }
 
-func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, release bool) error {
+func (m *Manager) apply(ctx context.Context, desired, previous *agentv1.MeshDesired, release bool) error {
 	previousBlock := m.desired.GetContainerBlock()
 	if !proto.Equal(m.desired, desired) {
 		m.transportRetry = nil
@@ -561,9 +577,9 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 			return err
 		}
 		_ = m.refreshDNS(ctx)
-	} else if err := m.start(ctx); err != nil {
+	} else if err := m.startFrom(ctx, previous); err != nil {
 		m.startFailed(time.Now(), err)
-		return errors.Join(err, removeLink())
+		return errors.Join(err, m.clearVerification(ctx), removeLink())
 	} else {
 		m.resetRetry()
 		m.running = true
@@ -589,10 +605,19 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 	if m.desired.GetListenPort() != fleet.Port {
 		return errors.New("unexpected mesh UDP port")
 	}
+	lease := m.desired.GetPathLease()
+	if trialCleanupRecord(lease) == nil {
+		if err := m.clearVerification(ctx); err != nil {
+			return err
+		}
+	}
 	if err := m.checkDocker(ctx); err != nil {
 		return err
 	}
 	if err := m.selectKey(m.desired.GetPublicKey()); err != nil {
+		return err
+	}
+	if err := m.prepareVerification(ctx, lease); err != nil {
 		return err
 	}
 	for _, rule := range m.guardRules() {
@@ -662,7 +687,7 @@ func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool
 		sockets.volumePull = m.volumePull
 	}
 	builds := m.activeBuildPaths()
-	script := firewall(m.desired, local, true, sockets, builds)
+	script := firewall(settledPolicy(m.desired, time.Now()), local, true, sockets, builds)
 	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {
 		return nil
 	}
@@ -670,7 +695,7 @@ func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool
 	if err == nil || len(sockets.matches()) == 0 {
 		return err
 	}
-	if retry := m.loadFirewall(ctx, firewall(m.desired, local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
+	if retry := m.loadFirewall(ctx, firewall(settledPolicy(m.desired, time.Now()), local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
 		return errors.Join(err, retry)
 	}
 	return nil
@@ -708,6 +733,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 		return nil
 	}
 	if err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules); err != nil {
+		_ = m.clearVerification(ctx)
 		_ = removeLink()
 		m.running = false
 		m.applied = nil

@@ -46,7 +46,7 @@ func removeVerification(name, alias string) error {
 // responder uses its real inner listener and allows only the trial's echo /32.
 func configureVerification(lease *agentv1.MeshPathLease) error {
 	if len(lease.GetVerifyPeers()) == 0 {
-		return errors.Join(removeVerification(verificationLink, verificationAlias), removeVerification(verificationRelay, verificationRelayAlias))
+		return nil
 	}
 	if transit := lease.GetVerifyTransit(); len(transit.GetPeers()) != 0 {
 		key, err := wgtypes.NewKey(lease.GetVerifyTransitKey())
@@ -57,8 +57,6 @@ func configureVerification(lease *agentv1.MeshPathLease) error {
 			transit.GetPeers(), nil, transit.GetForward(), nil, &key); err != nil {
 			return err
 		}
-	} else if err := removeVerification(verificationRelay, verificationRelayAlias); err != nil {
-		return err
 	}
 	key, err := wgtypes.NewKey(lease.GetVerifyPrivateKey())
 	if err != nil {

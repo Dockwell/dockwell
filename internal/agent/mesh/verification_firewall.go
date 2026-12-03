@@ -12,6 +12,16 @@ import (
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 )
 
+var verificationChains = [...]string{"input", "output", "forward"}
+
+func writeVerificationChains(b *strings.Builder, lease *agentv1.MeshPathLease) {
+	for _, chain := range verificationChains {
+		fmt.Fprintf(b, "chain trial_%s {\n", chain)
+		writeVerificationRules(b, lease, chain)
+		fmt.Fprintln(b, "}")
+	}
+}
+
 func writeVerificationRules(b *strings.Builder, lease *agentv1.MeshPathLease, chain string) {
 	if lease == nil {
 		return
@@ -30,15 +40,14 @@ func writeVerificationRules(b *strings.Builder, lease *agentv1.MeshPathLease, ch
 						fmt.Fprintf(b, "iifname %q ip saddr %s ip daddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
 							verificationRelay, ep.Addr(), localOuter, ep.Port(), verificationPort, ingress)
 					} else {
-						writeVerificationOuter(b, ep, verificationPort)
+						writeVerificationOuter(b, ep, verificationPort, true)
 					}
 				}
 			}
 			if relayClient && len(transit.GetPeers()) == 1 {
 				if ep, err := fleet.Endpoint(transit.GetPeers()[0].GetEndpoint()); err == nil {
-					writeVerificationOuter(b, ep, verificationRelayPort)
+					writeVerificationOuter(b, ep, verificationRelayPort, true)
 				}
-				fmt.Fprintf(b, "udp dport %d drop\n", verificationRelayPort)
 			}
 		}
 
@@ -48,17 +57,28 @@ func writeVerificationRules(b *strings.Builder, lease *agentv1.MeshPathLease, ch
 		for _, p := range lease.GetVerifyPeers() {
 			writeVerificationEcho(b, verificationLink, p.GetEchoAddress(), lease.GetVerifyAddress(), in)
 		}
+		if !in && len(lease.GetVerifyPeers()) != 0 {
+			for _, p := range lease.GetVerifyPeers() {
+				if ep, err := fleet.Endpoint(p.GetEndpoint()); err == nil {
+					writeVerificationOuter(b, ep, verificationPort, false)
+				}
+			}
+			if relayClient && len(transit.GetPeers()) == 1 {
+				if ep, err := fleet.Endpoint(transit.GetPeers()[0].GetEndpoint()); err == nil {
+					writeVerificationOuter(b, ep, verificationRelayPort, false)
+				}
+			}
+			fmt.Fprintf(b, "meta mark & %#x == %#x udp sport { %d, %d } drop\n",
+				verificationMark, verificationMark, verificationPort, verificationRelayPort)
+		}
 		if relayClient {
 			writeVerificationRelayClient(b, transit, localOuter, in)
-		}
-		if in && len(lease.GetVerifyPeers()) != 0 {
-			fmt.Fprintf(b, "udp dport %d drop\n", verificationPort)
 		}
 		direction := "oifname"
 		if in {
 			direction = "iifname"
 		}
-		fmt.Fprintf(b, "%s { %q, %q } drop\n", direction, verificationLink, verificationRelay)
+		writeTrialLinkDrops(b, lease, direction)
 
 	case "forward":
 		for _, pair := range transit.GetPairs() {
@@ -74,8 +94,17 @@ func writeVerificationRules(b *strings.Builder, lease *agentv1.MeshPathLease, ch
 				}
 			}
 		}
-		fmt.Fprintf(b, "iifname { %q, %q } drop\noifname { %q, %q } drop\n",
-			verificationLink, verificationRelay, verificationLink, verificationRelay)
+		writeTrialLinkDrops(b, lease, "iifname")
+		writeTrialLinkDrops(b, lease, "oifname")
+	}
+}
+
+func writeTrialLinkDrops(b *strings.Builder, lease *agentv1.MeshPathLease, direction string) {
+	if len(lease.GetVerifyPeers()) != 0 {
+		fmt.Fprintf(b, "%s %q drop\n", direction, verificationLink)
+		if len(lease.GetVerifyTransit().GetPeers()) != 0 {
+			fmt.Fprintf(b, "%s %q drop\n", direction, verificationRelay)
+		}
 	}
 }
 
@@ -84,13 +113,18 @@ func verificationIPv4(raw string) (netip.Prefix, bool) {
 	return p, err == nil && p.Bits() == 32 && p.Addr().Is4()
 }
 
-func writeVerificationOuter(b *strings.Builder, ep netip.AddrPort, port int) {
+func writeVerificationOuter(b *strings.Builder, ep netip.AddrPort, port int, in bool) {
 	family := "ip"
 	if ep.Addr().Is6() {
 		family = "ip6"
 	}
-	fmt.Fprintf(b, "%s saddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
-		family, ep.Addr(), ep.Port(), port, nftables.MeshIngressMark)
+	if in {
+		fmt.Fprintf(b, "%s saddr %s udp sport %d udp dport %d meta mark set meta mark | %#x accept\n",
+			family, ep.Addr(), ep.Port(), port, nftables.MeshIngressMark)
+		return
+	}
+	fmt.Fprintf(b, "meta mark & %#x == %#x %s daddr %s udp sport %d udp dport %d meta mark set meta mark & %#x accept\n",
+		verificationMark, verificationMark, family, ep.Addr(), port, ep.Port(), ^uint32(verificationMark))
 }
 
 func writeVerificationEcho(b *strings.Builder, link, remote, local string, in bool) {

@@ -50,6 +50,8 @@ type pathNamespaceCase struct {
 	Status     bool
 	EchoPort   uint16
 	FailApply  *agentv1.MeshDesired
+	Expire     bool
+	TrialCheck bool
 }
 
 type pathKernelHealth struct {
@@ -69,6 +71,18 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	}
 
 	m := &Manager{Tools: &hosttool.Runner{}}
+	if c.TrialCheck {
+		checkVerificationResources(t, m)
+		return
+	}
+	if c.Expire {
+		m.Dir, m.desired, m.running, m.key = t.TempDir(), c.Desired, true, c.Key
+		m.repair(t.Context())
+		if !m.running || m.desired.GetPathLease() != nil {
+			t.Fatalf("lease did not settle without Docker: %s", m.probeProblem)
+		}
+		return
+	}
 	if c.TCP != "" {
 		runHandoffTCP(t, c)
 		return
@@ -101,7 +115,15 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 		return
 	}
 	if c.Desired != nil {
+		m.Dir = t.TempDir()
 		install := func(ctx context.Context, desired, previous *agentv1.MeshDesired) error {
+			if trialCleanupRecord(desired.GetPathLease()) == nil {
+				if err := m.clearVerification(ctx); err != nil {
+					return err
+				}
+			} else if err := m.prepareVerification(ctx, desired.GetPathLease()); err != nil {
+				return err
+			}
 			var rules strings.Builder
 			rules.WriteString(firewall(desired, nil, true, ingressSockets{}, nil))
 			if c.EchoPort != 0 {
@@ -126,7 +148,7 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			}
 			return
 		}
-		m.Dir, m.desired, m.running = t.TempDir(), c.Desired, true
+		m.desired, m.running = c.Desired, true
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		injected := errors.New("injected transport install failure")
@@ -793,12 +815,14 @@ func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 	}
 }
 
-func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
-	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
-		t.Skip("creating private network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
+type testUnderlay struct {
+	iface, center, edge, bits string
+	mtu                       int
+	pathMTU                   uint32
+}
+
+func mixedUnderlays(ctx context.Context, t *testing.T) ([]string, [3]wgtypes.Key, []testUnderlay, []*agentv1.MeshDesired, string) {
+	t.Helper()
 	names := []string{
 		fmt.Sprintf("dockwell-mtu-a-%d", os.Getpid()),
 		fmt.Sprintf("dockwell-mtu-b-%d", os.Getpid()),
@@ -825,12 +849,7 @@ func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
 		}
 		keys[i] = key
 	}
-	type underlay struct {
-		iface, center, edge, bits string
-		mtu                       int
-		pathMTU                   uint32
-	}
-	links := []underlay{
+	links := []testUnderlay{
 		{"wan0", "198.51.100.1", "198.51.100.2", "/24", 1500, paths.PathMTUIPv4},
 		{"tailscale0", "100.64.0.1", "100.64.0.2", "/10", 1280, paths.TailscaleMTU},
 	}
@@ -871,6 +890,17 @@ func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
 		connect(0, i+1, link.edge, link.pathMTU)
 		connect(i+1, 0, link.center, link.pathMTU)
 	}
+	return names, keys, links, desired, exe
+}
+
+func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
+	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
+		t.Skip("creating private network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	names, keys, links, desired, exe := mixedUnderlays(ctx, t)
+
 	for i, ns := range names {
 		cmd := pathNamespaceHelper(ctx, t, ns, exe, pathNamespaceCase{Desired: desired[i], Key: keys[i], EchoPort: handoffEchoPort})
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -878,19 +908,90 @@ func TestMeshPeerRouteMTUForMixedUnderlays(t *testing.T) {
 		}
 	}
 	for i, link := range links {
-		remote, _ := address(i + 1)
+		remote := netip.MustParsePrefix(desired[i+1].GetAddress())
 		size := strconv.Itoa(int(link.pathMTU) - 28) // IPv4 and ICMP echo headers
 		cmd := exec.CommandContext(ctx, "ip", "netns", "exec", names[0], "ping", "-M", "do", "-s", size, "-c", "1", "-w", "6", remote.Addr().String())
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s cannot carry a %d byte inner packet: %v: %s", link.iface, link.pathMTU, err, out)
 		}
 	}
-	remote, _ := address(2)
+	remote := netip.MustParsePrefix(desired[2].GetAddress())
 	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", names[0], "ping", "-M", "do", "-s", "1193", "-c", "1", "-w", "2", remote.Addr().String())
 	if out, err := cmd.CombinedOutput(); err == nil || !bytes.Contains(out, []byte("mtu=1220")) {
 		t.Fatalf("the tailnet pair did not enforce its 1220 byte route MTU: %v: %s", err, out)
 	}
 	verifyTransportRollback(ctx, t, exe, names, keys[0], desired[0])
+}
+
+func TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel(t *testing.T) {
+	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
+		t.Skip("creating private network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	names, keys, links, desired, exe := mixedUnderlays(ctx, t)
+	learned := []string{"198.51.100.3", "100.64.0.3"}
+	desired[0].Peers[1].AlternateOuterAddresses = []string{learned[1]}
+	settled := desired[0]
+	leased := proto.CloneOf(settled)
+	leased.Peers[0].AlternateOuterAddresses = []string{learned[0]}
+	leased.PathLease = &agentv1.MeshPathLease{ExpiresUnix: time.Now().Add(time.Minute).Unix(), Settled: settled}
+	desired[0] = leased
+	ip := func(args ...string) {
+		t.Helper()
+		if out, err := exec.CommandContext(ctx, "ip", args...).CombinedOutput(); err != nil {
+			t.Fatalf("ip %v: %v: %s", args, err, out)
+		}
+	}
+	helper := func(i int, c pathNamespaceCase) []byte {
+		t.Helper()
+		cmd := pathNamespaceHelper(ctx, t, names[i], exe, c)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("namespace %s: %v: %s", names[i], err, out)
+		}
+		return out
+	}
+	for i := range names {
+		helper(i, pathNamespaceCase{Desired: desired[i], Key: keys[i]})
+	}
+	for i, link := range links {
+		ip("-n", names[i+1], "addr", "add", learned[i]+link.bits, "dev", link.iface)
+		pathNamespaceNFT(ctx, t, names[i+1], fmt.Sprintf(`table ip roam {
+			chain outbound {
+				type nat hook postrouting priority srcnat; policy accept;
+				ip daddr %s udp sport 51820 snat to %s
+			}
+		}`, link.center, learned[i]))
+		// An authenticated packet from the alternate source updates the real kernel peer.
+		ip("netns", "exec", names[i+1], "ping", "-c", "1", "-w", "6", netip.MustParsePrefix(settled.GetAddress()).Addr().String())
+	}
+	observation := func(desired *agentv1.MeshDesired) pathKernelHealth {
+		t.Helper()
+		var health pathKernelHealth
+		if err := json.NewDecoder(bytes.NewReader(helper(0, pathNamespaceCase{Status: true, Desired: desired}))).Decode(&health); err != nil {
+			t.Fatal(err)
+		}
+		return health
+	}
+	for i, row := range observation(leased).Peers {
+		if row.GetObservedEndpoint() != net.JoinHostPort(learned[i], "51820") || !row.GetProbePassed() {
+			t.Fatalf("the kernel did not learn a live alternate for peer %d: %v", i, row)
+		}
+	}
+	pathNamespaceNFT(ctx, t, names[1], "delete table ip roam")
+	ip("-n", names[1], "addr", "del", learned[0]+links[0].bits, "dev", links[0].iface)
+	ip("netns", "exec", names[1], "conntrack", "-F")
+	leased.PathLease.ExpiresUnix = time.Now().Add(-time.Second).Unix()
+	helper(0, pathNamespaceCase{Expire: true, Desired: leased, Key: keys[0]})
+	health := observation(settled)
+	want := []string{settled.GetPeers()[0].GetEndpoint(), net.JoinHostPort(learned[1], "51820")}
+	for i, row := range health.Peers {
+		if row.GetObservedEndpoint() != want[i] || !row.GetProbePassed() {
+			t.Fatalf("peer %d after lease expiry has %v, want a working %s", i, row, want[i])
+		}
+	}
+	helper(0, pathNamespaceCase{TrialCheck: true})
 }
 
 func verifyTransportRollback(ctx context.Context, t *testing.T, exe string, namespaces []string, key wgtypes.Key, active *agentv1.MeshDesired) {
