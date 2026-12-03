@@ -68,8 +68,8 @@ func (s *probeSchedule) next(now time.Time) *probeJob {
 }
 
 type completedProbe struct {
-	job *probeJob
-	row *agentv1.MeshPathProbeResult
+	job  *probeJob
+	rows [2]*agentv1.MeshPathProbeResult
 }
 
 // RunPathProbes keeps grants and per-direction schedules on the authenticated
@@ -169,14 +169,18 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 				job.cancel = stop
 				active++
 				peer, target, local := job.peer, job.target, tail
-				go func() { done <- completedProbe{job, testPath(work, peer, target, local, m.Fake)} }()
+				go func() { done <- completedProbe{job, testPathPair(work, peer, target, local, m.Fake)} }()
 			}
 		case result := <-done:
 			active--
 			result.job.cancel()
 			result.job.cancel = nil
-			if result.row != nil && schedule.jobs[result.job.key] == result.job {
-				pending = append(pending, result.row)
+			if schedule.jobs[result.job.key] == result.job {
+				for _, row := range result.rows {
+					if row != nil {
+						pending = append(pending, row)
+					}
+				}
 			}
 		case <-batches.C:
 			n := len(receipts)

@@ -30,7 +30,6 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	next := proto.CloneOf(s.config)
 	members := s.membersInFleet()
 	relay := members[next.GetRelayServer()]
-	endpoint := relayEndpoint(next, relay)
 	holdRelay := s.relayMoveUnconfirmed(relay, members)
 
 	for i, path := range next.GetPaths() {
@@ -39,6 +38,7 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 		}
 	}
 	var relayed []*spec.FleetMeshPath
+	relayChoices := relayClientEndpoints(next, relay)
 	for i, a := range next.GetMembers() {
 		if len(s.paths.stage) != 0 {
 			break
@@ -50,10 +50,11 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 			}
 			if p := s.chooseDirect(a, b); p != nil {
 				next.Paths = append(next.Paths, p)
-			} else if !holdRelay && s.approvedIdentity(relay) && pair.first != relay.GetServerId() && pair.second != relay.GetServerId() &&
+			} else if endpoint := chooseRelayEndpoint(relayChoices, relayEndpoint(next, relay), pair.first, pair.second); endpoint != "" && !holdRelay && s.approvedIdentity(relay) && pair.first != relay.GetServerId() && pair.second != relay.GetServerId() &&
 				slices.ContainsFunc(s.paths.endpoints[relay.GetServerId()], func(ep *agentv1.MeshPathProbeEndpoint) bool {
 					return ep.GetKind() == addresses.PathRelay && ep.GetAddress() == endpoint
 				}) && s.relayTested(a, b, relay, endpoint) {
+				relayChoices[pair.first], relayChoices[pair.second] = endpoint, endpoint
 				relayed = append(relayed, &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay, RelayEndpoint: endpoint})
 			}
 		}
@@ -140,6 +141,12 @@ func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
 		a, b, kind := p.GetFirstServer(), p.GetSecondServer(), p.GetKind()
 		old := s.paths.approved[pairOf(a, b)]
 		if proto.Equal(old, p) {
+			continue
+		}
+		if proto.Equal(pathSelection(old), pathSelection(p)) && p.GetTrialRetrySeconds() != 0 {
+			notes = append(notes, revision.Note{Reason: "mesh_trial_rejected", Message: fmt.Sprintf(
+				"%s and %s could not verify %s and kept their installed path.",
+				s.server(a).GetName(), s.server(b).GetName(), pathName(p.GetRejected().GetKind()))})
 			continue
 		}
 		current := endpoints(p)

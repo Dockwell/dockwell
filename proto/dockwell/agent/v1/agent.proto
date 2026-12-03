@@ -4077,23 +4077,19 @@ message MeshPathLease {
   string id = 1;
   int64 expires_unix = 2;
   MeshDesired settled = 3;
-  bytes verify_private_key = 4;
-  repeated MeshPathVerificationPeer verify_peers = 5;
-  repeated bytes receive_keys = 6;
-  repeated bytes transit_receive_keys = 7;
-  string verify_address = 8;
-  repeated MeshPeer echo_receivers = 9;
-  MeshTransit verify_transit = 10;
-  bytes verify_transit_key = 11;
-  string echo_receiver_address = 12;
+  reserved 4 to 12;
+  repeated MeshPathTrialPeer trial_peers = 13;
+  // Set after every participant has acknowledged the prepared policy.
+  bool trial_start = 14;
 }
 
-// MeshPathVerificationPeer pins the WireGuard identity and endpoint to verify.
-message MeshPathVerificationPeer {
-  bytes public_key = 1;
+// MeshPathTrialPeer describes an existing peer and the path it must prove.
+message MeshPathTrialPeer {
+  string server_id = 1;
   string endpoint = 2;
-  string echo_address = 3;
+  string relay_endpoint = 3;
   uint32 mtu = 4;
+  bool initiate = 5;
 }
 
 // MeshDNSRecord gives one address and the managed source subnets allowed to see it.
@@ -4187,13 +4183,12 @@ message MeshReport {
   string dns_problem = 575;
   bool supports_path_handoff = 630;
   repeated MeshPathReceipt path_receipts = 631;
-  string verified_path_lease = 632;
-  string verified_path_data_lease = 633;
+  reserved 632, 635, 636;
+  string trial_passed_lease = 633;
   // Written only by the controller in its stored mesh observations.
   repeated bytes confirmed_paths = 634;
-  // A trial withheld its acknowledgement because a local UDP port was in use.
-  uint32 blocked_trial_port = 635;
-  string blocked_trial_lease = 636;
+  bool supports_padded_path_probes = 637;
+  string trial_failed_lease = 638;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -4216,6 +4211,7 @@ message MeshPathProbePeer {
 message MeshPathProbeEndpoint {
   string kind = 1;
   string address = 2;
+  bool padded = 3;
 }
 
 // MeshPathProbeResult is a recent bounded round trip or its failure reason.
@@ -4230,6 +4226,7 @@ message MeshPathProbeResult {
   string grant_id = 7;
   bytes nonce = 8;
   bytes key_id = 9;
+  uint32 payload_size = 10;
 }
 
 // MeshPathReceipt is an observation on the authenticated receiver stream.
@@ -4240,6 +4237,7 @@ message MeshPathReceipt {
   string destination = 4;
   string source = 5;
   bool tailscale = 6;
+  uint32 payload_size = 7;
 }
 
 // MeshDNSObservation holds the last eligible workload on a reviewed bridge.

@@ -66,6 +66,34 @@ func relayEndpoint(config *spec.FleetMesh, relay *spec.FleetMeshMember) string {
 	return legacyRelayEndpoint(relay)
 }
 
+func clientRelayEndpoint(config *spec.FleetMesh, relay *spec.FleetMeshMember, client string) string {
+	for _, path := range config.GetPaths() {
+		if path.GetKind() == addresses.PathRelay && (path.GetFirstServer() == client || path.GetSecondServer() == client) {
+			return cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+		}
+	}
+	return ""
+}
+
+func relayClientEndpoints(config *spec.FleetMesh, relay *spec.FleetMeshMember) map[string]string {
+	endpoints := make(map[string]string)
+	for _, path := range config.GetPaths() {
+		if path.GetKind() == addresses.PathRelay {
+			endpoint := cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+			endpoints[path.GetFirstServer()], endpoints[path.GetSecondServer()] = endpoint, endpoint
+		}
+	}
+	return endpoints
+}
+
+func chooseRelayEndpoint(endpoints map[string]string, fallback, a, b string) string {
+	left, right := endpoints[a], endpoints[b]
+	if left != "" && right != "" && left != right {
+		return ""
+	}
+	return cmp.Or(left, right, fallback)
+}
+
 func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember, pool netip.Prefix) *agentv1.MeshTransit {
 	supported := s.transitSupported
 	if s.config.GetReviewedPaths() {
@@ -125,7 +153,7 @@ func (s snapshot) transit(member, relay *spec.FleetMeshMember, members map[strin
 		}
 	case clientsByID[member.GetServerId()] || !s.config.GetReviewedPaths() && member.GetEndpoint() == "":
 		peer := transitPeer(relay, pool)
-		outer, err := netip.ParseAddrPort(relayEndpoint(s.config, relay))
+		outer, err := netip.ParseAddrPort(cmp.Or(clientRelayEndpoint(s.config, relay, member.GetServerId()), relayEndpoint(s.config, relay)))
 		if err != nil {
 			return nil
 		}

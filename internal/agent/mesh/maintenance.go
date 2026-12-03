@@ -60,7 +60,7 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 }
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
-	err := errors.Join(m.clearVerification(ctx), removeLink())
+	err := removeLink()
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
 	err = errors.Join(err, m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false))
@@ -113,9 +113,6 @@ func (m *Manager) repair(ctx context.Context) {
 		}
 		m.signalChange()
 		return
-	}
-	if m.trialCleanupPending && !hasVerification(m.desired.GetPathLease()) {
-		_ = m.clearVerification(ctx)
 	}
 	m.maintainDNS(ctx)
 	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
@@ -175,10 +172,7 @@ func (m *Manager) repair(ctx context.Context) {
 // Lease cleanup uses the installed rules, routes and WireGuard key. An
 // unavailable Docker daemon or broken production installer cannot extend it.
 func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesired) error {
-	if err := m.clearVerification(ctx); err != nil {
-		return err
-	}
-	if m.running && settled.GetListenPort() != 0 {
+	if m.running && settled.GetListenPort() != 0 && !m.Fake {
 		var sockets ingressSockets
 		if loaded := m.loaded.Load(); loaded != nil {
 			sockets = *loaded
@@ -193,7 +187,7 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 				return errors.Join(err, retry)
 			}
 		}
-		if err := m.configureKernelFrom(settled, m.desired, &m.key); err != nil {
+		if err := configureKernelFrom(settled, m.desired, &m.key); err != nil {
 			return err
 		}
 		m.desired, m.applied, m.transportRetry = settled, fleet.PolicyDigest(settled), nil

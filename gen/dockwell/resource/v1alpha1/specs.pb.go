@@ -14638,15 +14638,16 @@ type FleetMeshPath struct {
 	// Selected UDP endpoint of the fleet's relay. Older relay paths use the member endpoint.
 	RelayEndpoint string `protobuf:"bytes,6,opt,name=relay_endpoint,json=relayEndpoint,proto3" json:"relay_endpoint,omitempty"`
 	// The previous selection retains its ingress during an asynchronous handoff.
-	Previous       *FleetMeshPath `protobuf:"bytes,610,opt,name=previous,proto3" json:"previous,omitempty"`
-	SwitchedUnix   int64          `protobuf:"varint,611,opt,name=switched_unix,json=switchedUnix,proto3" json:"switched_unix,omitempty"`
-	SwitchReason   string         `protobuf:"bytes,612,opt,name=switch_reason,json=switchReason,proto3" json:"switch_reason,omitempty"`
-	SwitchBackoff  uint32         `protobuf:"varint,613,opt,name=switch_backoff,json=switchBackoff,proto3" json:"switch_backoff,omitempty"`
-	LastGood       *FleetMeshPath `protobuf:"bytes,614,opt,name=last_good,json=lastGood,proto3" json:"last_good,omitempty"`
-	Rejected       *FleetMeshPath `protobuf:"bytes,615,opt,name=rejected,proto3" json:"rejected,omitempty"`
-	RetryAfterUnix int64          `protobuf:"varint,616,opt,name=retry_after_unix,json=retryAfterUnix,proto3" json:"retry_after_unix,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	Previous          *FleetMeshPath `protobuf:"bytes,610,opt,name=previous,proto3" json:"previous,omitempty"`
+	SwitchedUnix      int64          `protobuf:"varint,611,opt,name=switched_unix,json=switchedUnix,proto3" json:"switched_unix,omitempty"`
+	SwitchReason      string         `protobuf:"bytes,612,opt,name=switch_reason,json=switchReason,proto3" json:"switch_reason,omitempty"`
+	SwitchBackoff     uint32         `protobuf:"varint,613,opt,name=switch_backoff,json=switchBackoff,proto3" json:"switch_backoff,omitempty"`
+	LastGood          *FleetMeshPath `protobuf:"bytes,614,opt,name=last_good,json=lastGood,proto3" json:"last_good,omitempty"`
+	Rejected          *FleetMeshPath `protobuf:"bytes,615,opt,name=rejected,proto3" json:"rejected,omitempty"`
+	RetryAfterUnix    int64          `protobuf:"varint,616,opt,name=retry_after_unix,json=retryAfterUnix,proto3" json:"retry_after_unix,omitempty"`
+	TrialRetrySeconds uint32         `protobuf:"varint,617,opt,name=trial_retry_seconds,json=trialRetrySeconds,proto3" json:"trial_retry_seconds,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *FleetMeshPath) Reset() {
@@ -14766,6 +14767,13 @@ func (x *FleetMeshPath) GetRejected() *FleetMeshPath {
 func (x *FleetMeshPath) GetRetryAfterUnix() int64 {
 	if x != nil {
 		return x.RetryAfterUnix
+	}
+	return 0
+}
+
+func (x *FleetMeshPath) GetTrialRetrySeconds() uint32 {
+	if x != nil {
+		return x.TrialRetrySeconds
 	}
 	return 0
 }
@@ -16816,7 +16824,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x12FleetMeshCandidate\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xda\x04\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\x8b\x05\n" +
 	"\rFleetMeshPath\x12!\n" +
 	"\ffirst_server\x18\x01 \x01(\tR\vfirstServer\x12#\n" +
 	"\rsecond_server\x18\x02 \x01(\tR\fsecondServer\x12%\n" +
@@ -16830,7 +16838,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0eswitch_backoff\x18\xe5\x04 \x01(\rR\rswitchBackoff\x12G\n" +
 	"\tlast_good\x18\xe6\x04 \x01(\v2).dockwell.resource.v1alpha1.FleetMeshPathR\blastGood\x12F\n" +
 	"\brejected\x18\xe7\x04 \x01(\v2).dockwell.resource.v1alpha1.FleetMeshPathR\brejected\x12)\n" +
-	"\x10retry_after_unix\x18\xe8\x04 \x01(\x03R\x0eretryAfterUnix\"\xed\x01\n" +
+	"\x10retry_after_unix\x18\xe8\x04 \x01(\x03R\x0eretryAfterUnix\x12/\n" +
+	"\x13trial_retry_seconds\x18\xe9\x04 \x01(\rR\x11trialRetrySeconds\"\xed\x01\n" +
 	"\x0fFleetMeshMember\x12-\n" +
 	"\x12transit_public_key\x18\xba\x04 \x01(\fR\x10transitPublicKey\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +

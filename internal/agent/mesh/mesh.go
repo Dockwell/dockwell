@@ -96,9 +96,8 @@ type Manager struct {
 	pathReceipts   []*agentv1.MeshPathReceipt
 	transportRetry *agentv1.MeshDesired
 
-	trialCleanupPending bool
-	blockedTrialPort    uint32
-	blockedTrialLease   string
+	trialID     string
+	trialPassed bool
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -266,26 +265,25 @@ func (m *Manager) Restore(ctx context.Context) error {
 	body, err := m.readFile("desired.pb")
 	if errors.Is(err, os.ErrNotExist) {
 		m.inspected.Store(true)
-		return errors.Join(cleanup, m.clearVerification(ctx))
+		return cleanup
 	}
 	if err != nil {
-		return errors.Join(cleanup, err, m.clearVerification(ctx))
+		return errors.Join(cleanup, err)
 	}
 	var desired agentv1.MeshDesired
 	if err := proto.Unmarshal(body, &desired); err != nil {
-		return errors.Join(cleanup, err, m.clearVerification(ctx))
+		return errors.Join(cleanup, err)
 	}
 	_ = os.Remove(m.file("transport.pb"))
 	settled := settledPolicy(&desired, time.Now())
-	if hasVerification(settled.GetPathLease()) {
+	if settled.GetPathLease().GetId() != "" {
 		// The working policy survives a restart. A new trial starts with a new
 		// controller delivery, after stale resources have been removed.
 		settled = settled.GetPathLease().GetSettled()
 	}
 	var previous *agentv1.MeshDesired
 	if settled != &desired {
-		previous = &desired
-		cleanup = errors.Join(cleanup, m.clearVerification(ctx))
+		previous = trialIngress(&desired)
 		body, err := proto.Marshal(settled)
 		if err == nil {
 			err = writeFile(m.file("desired.pb"), body)
@@ -318,7 +316,7 @@ func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
 }
 
 // Apply checkpoints the full peer set and then converges the local data plane.
-func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) (err error) {
+func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
 	desired = settledPolicy(desired, time.Now())
 	if desired.GetPathProbes() != nil {
 		desired = proto.CloneOf(desired)
@@ -330,6 +328,12 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) (err 
 		m.probe(ctx)
 		return nil
 	}
+	if desired.GetPathLease().GetTrialStart() {
+		return m.applyPathTrial(ctx, desired)
+	}
+	if lease := desired.GetPathLease(); lease.GetId() != "" && lease.GetId() == m.trialID {
+		desired = lease.GetSettled()
+	}
 	if !m.probed && desired.GetListenPort() == 0 && desired.GetGeneration() == 0 {
 		return nil
 	}
@@ -338,35 +342,6 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) (err 
 	}
 	if m.running && proto.Equal(m.desired, desired) {
 		return nil
-	}
-	m.blockedTrialPort, m.blockedTrialLease = 0, ""
-	if lease := desired.GetPathLease(); !m.Fake && hasVerification(lease) {
-		settled := lease.GetSettled()
-		current := m.desired
-		prior := current.GetPathLease()
-		if prior.GetSettled() != nil {
-			current = prior.GetSettled()
-		}
-		if !m.running || !proto.Equal(current, settled) || hasVerification(prior) && prior.GetId() != lease.GetId() {
-			// Apply production changes first. Optional trial setup cannot
-			// postpone a withdrawal or send a revoked policy through rollback.
-			if err := m.applyPolicy(ctx, settled); err != nil {
-				return err
-			}
-		}
-		if err := m.prepareVerification(ctx, lease); err != nil {
-			if conflict, ok := errors.AsType[*trialPortInUse](err); ok {
-				m.blockedTrialPort, m.blockedTrialLease = uint32(conflict.port), lease.GetId() //nolint:gosec // fixed UDP ports
-			}
-			return err
-		}
-		defer func() {
-			if err != nil && m.desired.GetPathLease().GetId() != lease.GetId() {
-				local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-				defer cancel()
-				err = errors.Join(err, m.clearVerification(local))
-			}
-		}()
 	}
 	return m.applyPolicy(ctx, desired)
 }
@@ -612,7 +587,7 @@ func (m *Manager) apply(ctx context.Context, desired, previous *agentv1.MeshDesi
 		_ = m.refreshDNS(ctx)
 	} else if err := m.startFrom(ctx, previous); err != nil {
 		m.startFailed(time.Now(), err)
-		return errors.Join(err, m.clearVerification(ctx), removeLink())
+		return errors.Join(err, removeLink())
 	} else {
 		m.resetRetry()
 		m.running = true
@@ -638,19 +613,10 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 	if m.desired.GetListenPort() != fleet.Port {
 		return errors.New("unexpected mesh UDP port")
 	}
-	lease := m.desired.GetPathLease()
-	if !hasVerification(lease) {
-		// Cleanup retries separately and cannot prevent the settled installer
-		// from restoring production with its own firewall and peer set.
-		_ = m.clearVerification(ctx)
-	}
 	if err := m.checkDocker(ctx); err != nil {
 		return err
 	}
 	if err := m.selectKey(m.desired.GetPublicKey()); err != nil {
-		return err
-	}
-	if err := m.prepareVerification(ctx, lease); err != nil {
 		return err
 	}
 	for _, rule := range m.guardRules() {
@@ -672,7 +638,7 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 			return err
 		}
 	}
-	if err := m.configureKernelFrom(m.desired, previous, &m.key); err != nil {
+	if err := configureKernelFrom(m.desired, previous, &m.key); err != nil {
 		return err
 	}
 	return nil
@@ -766,7 +732,6 @@ func (m *Manager) Reload(ctx context.Context) error {
 		return nil
 	}
 	if err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules); err != nil {
-		_ = m.clearVerification(ctx)
 		_ = removeLink()
 		m.running = false
 		m.applied = nil
@@ -795,13 +760,17 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 	out := &agentv1.MeshReport{
 		Unavailable: m.probeProblem, Running: m.running,
 		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
-		DnsProblem:          m.dnsStatus(),
-		SupportsPathProbes:  true,
-		SupportsPathHandoff: true,
-		BlockedTrialPort:    m.blockedTrialPort, BlockedTrialLease: m.blockedTrialLease,
+		DnsProblem:               m.dnsStatus(),
+		SupportsPathProbes:       true,
+		SupportsPathHandoff:      true,
+		SupportsPaddedPathProbes: true,
+	}
+	if m.trialPassed {
+		out.TrialPassedLease = m.trialID
+	} else {
+		out.TrialFailedLease = m.trialID
 	}
 	if !m.Fake {
-		out.VerifiedPathDataLease = verifiedPathLease(m.desired.GetPathLease(), time.Now())
 		out.TailscaleAddresses = tailscaleAddresses()
 	}
 	out.SupportsMeshTransitPairs = true

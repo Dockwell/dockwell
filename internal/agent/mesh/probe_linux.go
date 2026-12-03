@@ -47,7 +47,7 @@ func probePeers(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
 	}
 	defer c.Close()
 	relayBefore := relayProbeEndpoint(c, desired)
-	probeEchoes(local.Addr(), "", results, func(ip netip.Addr) {
+	probeEchoes(local.Addr(), "", time.Now().Add(900*time.Millisecond), results, func(ip netip.Addr) {
 		i := index[ip]
 		row, peer := rows[i], desired.GetPeers()[i]
 		row.ProbePassed = true
@@ -81,7 +81,7 @@ func relayProbeEndpoint(c *wgctrl.Client, desired *agentv1.MeshDesired) string {
 }
 
 // probeEchoes requires an exact, nonce-bound reply at the requested IP size.
-func probeEchoes(local netip.Addr, link string, sizes map[netip.Addr]int, pass func(netip.Addr)) {
+func probeEchoes(local netip.Addr, link string, deadline time.Time, sizes map[netip.Addr]int, pass func(netip.Addr)) {
 	lc := net.ListenConfig{Control: func(_, _ string, conn syscall.RawConn) error {
 		var setErr error
 		err := conn.Control(func(fd uintptr) {
@@ -102,7 +102,7 @@ func probeEchoes(local netip.Addr, link string, sizes map[netip.Addr]int, pass f
 		return
 	}
 	defer sock.Close()
-	if err := sock.SetDeadline(time.Now().Add(900 * time.Millisecond)); err != nil {
+	if err := sock.SetDeadline(deadline); err != nil {
 		return
 	}
 	pending := make(map[netip.Addr][]byte, len(sizes))

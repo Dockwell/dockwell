@@ -118,6 +118,14 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 			t.Fatal(err)
 		}
 		read(4)
+		rejected := proto.CloneOf(recovery)
+		rejected.Paths[0].Rejected = recovery.GetPaths()[0].GetPrevious()
+		rejected.Paths[0].TrialRetrySeconds = 600
+		rejected.Paths[0].RetryAfterUnix = 1700000750
+		if err := again.ApplyMeasuredMeshPaths(ctx, ref, 4, rejected, []Note{{Reason: "mesh_trial_rejected", Message: "the pair kept its installed path"}}); err != nil {
+			t.Fatal(err)
+		}
+		read(5)
 		if err := db.View(ctx, func(tx *store.Tx) error {
 			stored, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
 			if err != nil {
@@ -127,7 +135,7 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 			if err := proto.Unmarshal(stored.Spec, &got); err != nil {
 				return err
 			}
-			if !proto.Equal(&got, recovery) {
+			if !proto.Equal(&got, rejected) {
 				t.Fatalf("restart lost the committed handoff history: %v", &got)
 			}
 			return nil

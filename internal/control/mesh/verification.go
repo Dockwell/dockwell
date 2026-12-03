@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -23,15 +22,9 @@ const (
 	pathPreviousTime = 45 * time.Second
 )
 
-type trialPortBlock struct {
-	server string
-	port   uint32
-}
-
 type failedPathTrial struct {
 	path  *spec.FleetMeshPath
 	until time.Time
-	block trialPortBlock
 }
 
 type pathTrial struct {
@@ -40,7 +33,9 @@ type pathTrial struct {
 	revision int
 	paths    map[pathPair]*spec.FleetMeshPath
 	agents   map[string]*agentv1.MeshPathLease
+	started  bool
 	ready    bool
+	rejected map[pathPair]*spec.FleetMeshPath
 }
 
 // At most one pair (or a coordinated relay move) prepares at once. Repeated
@@ -49,34 +44,52 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := s.paths.now
+	member := s.membersInFleet()
+	relay := member[s.config.GetRelayServer()]
 	if active := m.pathTrial; active != nil {
+		failed := active.started && slices.ContainsFunc(slices.Sorted(maps.Keys(active.agents)), func(id string) bool {
+			return s.paths.connected[id] && s.reports[id].GetTrialFailedLease() == active.id
+		})
 		switch {
 		case s.revision != active.revision:
 			m.pathTrial = nil
-		case !now.Before(active.deadline):
+		case len(active.rejected) != 0:
+			return nil
+		case failed || !now.Before(active.deadline):
 			if m.failedPathTrials == nil {
 				m.failedPathTrials = make(map[pathPair]failedPathTrial)
 			}
 			for pair, path := range active.paths {
-				m.failedPathTrials[pair] = failedPathTrial{path: pathSelection(path), until: now.Add(pathHold), block: s.paths.trialPorts[pair]}
-			}
-			m.pathTrial = nil
-			m.nextPathTrial = now.Add(pathDwell)
-		default:
-			valid := true
-			for pair, proposed := range active.paths {
-				if !proto.Equal(pathSelection(proposed), pathSelection(candidates[pair])) {
-					valid = false
-					break
+				m.failedPathTrials[pair] = failedPathTrial{path: pathSelection(path), until: now.Add(pathHold)}
+				if active.started && path.GetSwitchReason() != fleet.PathFailed {
+					if active.rejected == nil {
+						active.rejected = make(map[pathPair]*spec.FleetMeshPath)
+					}
+					live := fleet.ReviewedPath(s.config, pair.first, pair.second)
+					active.rejected[pair] = rejectedTrialPath(live, path, now)
 				}
 			}
-			if valid {
+			m.nextPathTrial = now.Add(pathDwell)
+			if len(active.rejected) != 0 {
+				return nil
+			}
+			m.pathTrial = nil
+		case slices.ContainsFunc(slices.Collect(maps.Values(active.paths)), func(path *spec.FleetMeshPath) bool { return !s.paddedPath(path, relay) }):
+			m.pathTrial = nil
+			m.nextPathTrial = now.Add(pathDwell)
+		case active.started:
+			return maps.Clone(active.paths)
+		default:
+			if !slices.ContainsFunc(slices.SortedFunc(maps.Keys(active.paths), comparePathPair), func(pair pathPair) bool {
+				return !proto.Equal(pathSelection(active.paths[pair]), pathSelection(candidates[pair]))
+			}) {
 				return maps.Clone(active.paths)
 			}
 			m.pathTrial = nil
 			m.nextPathTrial = now.Add(pathDwell)
 		}
 	}
+
 	if now.Before(m.nextPathTrial) || len(candidates) == 0 ||
 		slices.ContainsFunc(s.config.GetPaths(), func(p *spec.FleetMeshPath) bool {
 			return p.GetSwitchedUnix() != 0 && now.Before(time.Unix(p.GetSwitchedUnix(), 0).Add(pathPreviousTime))
@@ -84,6 +97,23 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		return nil
 	}
 
+	unprovenMoves := map[string]bool{}
+	proven := make(map[pathPair]*spec.FleetMeshPath, len(candidates))
+	for pair, path := range candidates {
+		if s.paddedPath(path, relay) && s.reports[pair.first].GetSupportsPaddedPathProbes() &&
+			s.reports[pair.second].GetSupportsPaddedPathProbes() {
+			proven[pair] = path
+		} else if path.GetSwitchReason() == fleet.PathRelayMoved {
+			unprovenMoves[path.GetRelayEndpoint()] = true
+		}
+	}
+	maps.DeleteFunc(proven, func(_ pathPair, path *spec.FleetMeshPath) bool {
+		return path.GetSwitchReason() == fleet.PathRelayMoved && unprovenMoves[path.GetRelayEndpoint()]
+	})
+	if len(proven) == 0 {
+		return nil
+	}
+	candidates = proven
 	pairs := slices.SortedFunc(maps.Keys(candidates), func(a, b pathPair) int {
 		// Recover a broken connection before trying an improvement.
 		failed := func(p pathPair) int {
@@ -108,102 +138,80 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		id: rand.Text(), deadline: now.Add(pathPrepareTime).Truncate(time.Second), revision: s.revision,
 		paths: stage, agents: make(map[string]*agentv1.MeshPathLease),
 	}
-	member := s.membersInFleet()
-	relay := member[s.config.GetRelayServer()]
 	lease := func(id string) *agentv1.MeshPathLease {
 		if trial.agents[id] == nil {
 			trial.agents[id] = &agentv1.MeshPathLease{Id: trial.id, ExpiresUnix: trial.deadline.Unix()}
 		}
 		return trial.agents[id]
 	}
-	_, pool, err := fleet.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
-	if err != nil {
-		return nil
-	}
-	scratchKey := func(raw *[]byte) ([]byte, error) {
-		if len(*raw) == 0 {
-			key, err := wgtypes.GeneratePrivateKey()
-			if err != nil {
-				return nil, err
-			}
-			*raw = key[:]
-		}
-		key, err := wgtypes.NewKey(*raw)
-		if err != nil {
-			return nil, err
-		}
-		pub := key.PublicKey()
-		return pub[:], nil
-	}
-	addEcho := func(fromID, toID, endpoint string, mtu uint32) bool {
-		from, to := lease(fromID), lease(toID)
-		origin, target := member[fromID], member[toID]
-		src := fleet.VerificationAddress(pool, origin.GetSlot(), fleet.VerificationSource).String()
-		dst := fleet.VerificationAddress(pool, target.GetSlot(), fleet.VerificationDestination)
-		pub, err := scratchKey(&from.VerifyPrivateKey)
-		if err != nil {
-			return false
-		}
-		from.VerifyAddress = src
-		from.VerifyPeers = append(from.VerifyPeers, &agentv1.MeshPathVerificationPeer{
-			PublicKey: target.GetPublicKey(), Endpoint: endpoint, EchoAddress: dst.String(), Mtu: mtu,
-		})
-		to.EchoReceiverAddress = dst.String()
-		to.EchoReceivers = append(to.EchoReceivers, &agentv1.MeshPeer{PublicKey: pub, Address: src, RouteMtu: mtu})
-		return true
-	}
 	for _, pair := range pairs {
 		selected := stage[pair]
 		if selected == nil {
 			continue
 		}
-		lease(pair.first)
-		lease(pair.second)
-		mtu := fleet.PathMTU(selected.GetKind())
-		if selected.GetKind() != fleet.PathRelay {
-			for _, key := range s.pathKeys(selected, relay) {
-				if !addEcho(key.from, key.to, key.endpoint, mtu) {
-					return nil
-				}
-			}
-			continue
+		live := fleet.ReviewedPath(s.config, pair.first, pair.second)
+		if live == nil {
+			return nil
 		}
-		relayLease := lease(relay.GetServerId())
-		if relayLease.VerifyTransit == nil {
-			relayLease.VerifyTransit = &agentv1.MeshTransit{}
-		}
+		mtu := min(cmp.Or(fleet.PathMTU(live.GetKind()), fleet.MTU), fleet.PathMTU(selected.GetKind()))
 		for _, ends := range [][2]string{{pair.first, pair.second}, {pair.second, pair.first}} {
-			fromID, toID := ends[0], ends[1]
-			from := lease(fromID)
-			local := fleet.VerificationAddress(pool, member[fromID].GetSlot(), fleet.VerificationTransit)
-			remote := fleet.VerificationAddress(pool, member[toID].GetSlot(), fleet.VerificationTransit)
-			if from.VerifyTransit == nil {
-				pub, err := scratchKey(&from.VerifyTransitKey)
-				if err != nil {
-					return nil
-				}
-				relayLease.VerifyTransit.RestrictedPeers = append(relayLease.VerifyTransit.RestrictedPeers, &agentv1.MeshPeer{
-					PublicKey: pub, Address: local.String(), Roaming: true,
-				})
-				relayPeer := transitPeer(relay, pool)
-				// The trial must never replace the route to the relay on the live link.
-				relayPeer.Address = fleet.VerificationAddress(pool, relay.GetSlot(), fleet.VerificationTransit).String()
-				relayPeer.Endpoint = cmp.Or(selected.GetRelayEndpoint(), legacyRelayEndpoint(relay))
-				relayPeer.KeepAlive = true
-				from.VerifyTransit = &agentv1.MeshTransit{Address: local.String(), Peers: []*agentv1.MeshPeer{relayPeer}}
-			}
-			from.VerifyTransit.Forward = append(from.VerifyTransit.Forward, remote.String())
-			if !addEcho(fromID, toID, netip.AddrPortFrom(remote.Addr(), fleet.Port).String(), mtu) {
+			from, to := ends[0], ends[1]
+			previous, next := s.echoSelection(live, member[from], member[to], relay), s.echoSelection(selected, member[from], member[to], relay)
+			oldEndpoint, oldErr := fleet.Endpoint(previous.endpoint)
+			newEndpoint, newErr := fleet.Endpoint(next.endpoint)
+			if oldErr != nil || newErr != nil || oldEndpoint != newEndpoint && oldEndpoint.Addr() == newEndpoint.Addr() {
+				// Receive admission works by source address. Without two distinct
+				// addresses, the agent cannot isolate roaming to the active trial.
 				return nil
 			}
+			l := lease(from)
+			l.TrialPeers = append(l.TrialPeers, &agentv1.MeshPathTrialPeer{
+				ServerId: to, Endpoint: next.endpoint, RelayEndpoint: next.relay, Mtu: mtu, Initiate: from == pair.first,
+			})
 		}
-		relayLease.VerifyTransit.Pairs = append(relayLease.VerifyTransit.Pairs, &agentv1.MeshTransitPair{
-			First:  fleet.VerificationAddress(pool, member[pair.first].GetSlot(), fleet.VerificationTransit).String(),
-			Second: fleet.VerificationAddress(pool, member[pair.second].GetSlot(), fleet.VerificationTransit).String(),
-		})
+		if selected.GetKind() == fleet.PathRelay {
+			lease(relay.GetServerId())
+		}
 	}
 	m.pathTrial = trial
 	return maps.Clone(trial.paths)
+}
+
+func comparePathPair(a, b pathPair) int {
+	return cmp.Or(cmp.Compare(a.first, b.first), cmp.Compare(a.second, b.second))
+}
+
+func rejectedTrialPath(live, candidate *spec.FleetMeshPath, now time.Time) *spec.FleetMeshPath {
+	next := proto.CloneOf(live)
+	delay := uint32(600)
+	if proto.Equal(live.GetRejected(), pathSelection(candidate)) {
+		delay = min(max(delay, live.GetTrialRetrySeconds()*2), 86400)
+	}
+	next.Rejected = pathSelection(candidate)
+	next.TrialRetrySeconds, next.RetryAfterUnix = delay, now.Add(time.Duration(delay)*time.Second).Unix()
+	return next
+}
+
+func (m *Manager) rejectedPaths(s snapshot) *spec.FleetMesh {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if trial := m.pathTrial; trial != nil && trial.revision == s.revision && len(trial.rejected) != 0 {
+		next := proto.CloneOf(s.config)
+		for i, path := range next.GetPaths() {
+			if rejected := trial.rejected[pairOf(path.GetFirstServer(), path.GetSecondServer())]; rejected != nil {
+				next.Paths[i] = rejected
+			}
+		}
+		return next
+	}
+	return nil
+}
+
+func (m *Manager) verifiedRejection(path *spec.FleetMeshPath) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.pathTrial
+	return t != nil && proto.Equal(t.rejected[pairOf(path.GetFirstServer(), path.GetSecondServer())], path)
 }
 
 func (m *Manager) verifiedSelection(path *spec.FleetMeshPath, now time.Time) bool {

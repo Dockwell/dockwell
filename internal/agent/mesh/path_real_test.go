@@ -43,7 +43,7 @@ import (
 
 type pathNamespaceCase struct {
 	Self, Peer string
-	StateDir   string
+	Previous   *agentv1.MeshDesired
 	Config     *agentv1.MeshPathProbeConfig
 	Desired    *agentv1.MeshDesired
 	Key        wgtypes.Key
@@ -52,13 +52,12 @@ type pathNamespaceCase struct {
 	EchoPort   uint16
 	FailApply  *agentv1.MeshDesired
 	Expire     bool
-	TrialCheck bool
+	TrialCrash string
+	Inspect    string
 }
 
 type pathKernelHealth struct {
-	Peers            []*agentv1.MeshHandshake
-	Verified         string
-	ScratchHandshake bool
+	Peers []*agentv1.MeshHandshake
 }
 
 func TestMeshPathNamespaceHelper(t *testing.T) {
@@ -72,8 +71,25 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	}
 
 	m := &Manager{Tools: &hosttool.Runner{}}
-	if c.TrialCheck {
-		checkVerificationResources(t, m)
+	if c.Inspect != "" {
+		client, err := wgctrl.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		device, err := client.Device(c.Inspect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var endpoints []string
+		for _, peer := range device.Peers {
+			if peer.Endpoint != nil {
+				endpoints = append(endpoints, peer.Endpoint.String())
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(endpoints); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 	if c.Expire {
@@ -94,40 +110,15 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		probePeers(c.Desired, rows)
-		lease := c.Desired.GetPathLease()
-		health := pathKernelHealth{Peers: rows, Verified: verifiedPathLease(lease, time.Now())}
-		if len(lease.GetVerifyPeers()) > 0 {
-			client, err := wgctrl.New()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			device, err := client.Device(verificationLink)
-			if err != nil {
-				t.Fatal(err)
-			}
-			health.ScratchHandshake = len(device.Peers) > 0 && !slices.ContainsFunc(device.Peers, func(p wgtypes.Peer) bool {
-				return p.LastHandshakeTime.IsZero()
-			})
-		}
+		health := pathKernelHealth{Peers: rows}
 		if err := json.NewEncoder(os.Stdout).Encode(health); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
 	if c.Desired != nil {
-		m.Dir = c.StateDir
-		if m.Dir == "" {
-			m.Dir = t.TempDir()
-		}
-		install := func(ctx context.Context, desired, previous *agentv1.MeshDesired) error {
-			if trialCleanupRecord(desired.GetPathLease()) == nil {
-				if err := m.clearVerification(ctx); err != nil {
-					return err
-				}
-			} else if err := m.prepareVerification(ctx, desired.GetPathLease()); err != nil {
-				return err
-			}
+		m.Dir = t.TempDir()
+		load := func(ctx context.Context, desired *agentv1.MeshDesired) error {
 			var rules strings.Builder
 			rules.WriteString(firewall(desired, nil, true, ingressSockets{}, nil))
 			if c.EchoPort != 0 {
@@ -141,13 +132,72 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 					}
 				}
 			}
-			if err := m.runNft(ctx, rules.String(), false); err != nil {
+			return m.runNft(ctx, rules.String(), false)
+		}
+		install := func(ctx context.Context, desired, previous *agentv1.MeshDesired) error {
+			if err := load(ctx, desired); err != nil {
 				return err
 			}
-			return m.configureKernelFrom(desired, previous, &c.Key)
+			return configureKernelFrom(desired, previous, &c.Key)
+		}
+		if lease := c.Desired.GetPathLease(); lease.GetTrialStart() {
+			prepared := proto.CloneOf(c.Desired)
+			prepared.PathLease.TrialStart = false
+			active := trialIngress(prepared)
+			if err := load(t.Context(), active); err != nil {
+				t.Fatal(err)
+			}
+			if c.TrialCrash != "" {
+				// Kill the helper after moving the existing production peer,
+				// leaving its durable prepare checkpoint for Restore to use.
+				if err := os.MkdirAll(c.TrialCrash, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				raw, err := proto.Marshal(prepared)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := writeFile(filepath.Join(c.TrialCrash, "desired.pb"), raw); err != nil {
+					t.Fatal(err)
+				}
+				if err := configureKernelFrom(active, prepared, &c.Key); err != nil {
+					t.Fatal(err)
+				}
+				local, err := netip.ParsePrefix(active.GetAddress())
+				if err != nil {
+					t.Fatal(err)
+				}
+				peer, err := netip.ParsePrefix(active.GetPeers()[0].GetAddress())
+				if err != nil {
+					t.Fatal(err)
+				}
+				probeEchoes(local.Addr(), paths.Interface, time.Now().Add(120*time.Millisecond), map[netip.Addr]int{peer.Addr(): 56}, func(netip.Addr) {})
+				if err := os.WriteFile(filepath.Join(c.TrialCrash, "moved"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				<-t.Context().Done()
+				return
+			}
+			start := time.Now()
+			pass, err := tryPath(prepared, lease, start.Add(2500*time.Millisecond), func() error { return load(t.Context(), prepared) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			elapsed := time.Since(start)
+			if err := install(t.Context(), lease.GetSettled(), active); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(kernelTrialResult{pass, elapsed}); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if c.TrialCrash != "" {
+			restoreTrialFixture(t, m, c)
+			return
 		}
 		if c.FailApply == nil {
-			if err := install(t.Context(), c.Desired, nil); err != nil {
+			if err := install(t.Context(), c.Desired, c.Previous); err != nil {
 				t.Fatal(err)
 			}
 			return
@@ -363,7 +413,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff bool) {
 		keys[i] = key
 		pub := key.PublicKey()
 		reports[i] = &agentv1.MeshReport{
-			PublicKey: pub[:], SupportsPathProbes: true, SupportsPathHandoff: handoff, TailscaleAddresses: []string{tail[i]},
+			PublicKey: pub[:], SupportsPathProbes: true, SupportsPathHandoff: handoff, SupportsPaddedPathProbes: handoff, TailscaleAddresses: []string{tail[i]},
 		}
 		publish[i](reports[i])
 	}
@@ -538,7 +588,7 @@ func blockMeshWAN(ctx context.Context, t *testing.T, namespaces ...string) {
 	}
 }
 
-func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, grants []*agentv1.MeshPathProbeConfig, reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport)) {
+func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, grants []*agentv1.MeshPathProbeConfig, reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport)) []*agentv1.MeshReport {
 	t.Helper()
 	dir := t.TempDir()
 	names := []string{filepath.Join(dir, "a"), filepath.Join(dir, "b")}
@@ -557,6 +607,7 @@ func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, 
 			t.Fatalf("namespace %s: %v: %s", ns[i], err, &output[i])
 		}
 	}
+	sampled := make([]*agentv1.MeshReport, len(names))
 	for i, file := range names {
 		report := proto.CloneOf(reports[i])
 		report.PathResults, report.PathReceipts = nil, nil
@@ -569,8 +620,10 @@ func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, 
 				t.Fatal(err)
 			}
 		}
+		sampled[i] = report
 		publish[i](report)
 	}
+	return sampled
 }
 
 func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.Manager, exe string, ns []string, keys [2]wgtypes.Key, applied [2]*agentv1.MeshDesired,
@@ -625,25 +678,57 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 	readCount("initial IPv4", 5, 15*time.Second)
 	blockMeshWAN(ctx, t, ns...)
 
-	stateDirs := [2]string{t.TempDir(), t.TempDir()}
+	delivered := applied
 	check := func(kind string, generation uint64, waitUntil time.Time) {
 		var previous string
-		sawSizeFailure := false
+		var sizeEvidence bool
 		t.Helper()
 		for ctx.Err() == nil {
-			var handshakes [2]bool
+			var pending [2]*agentv1.MeshDesired
+			var commands [2]*exec.Cmd
+			var output [2]bytes.Buffer
 			for i, name := range ns {
 				select {
 				case policy := <-policies[i]:
-					if !bytes.Equal(paths.PolicyDigest(policy), paths.PolicyDigest(applied[i])) {
-						cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Desired: policy, Key: keys[i], EchoPort: handoffEchoPort, StateDir: stateDirs[i]})
-						if out, err := cmd.CombinedOutput(); err != nil {
-							t.Fatalf("apply handoff in %s: %v: %s", name, err, out)
+					if !bytes.Equal(paths.PolicyDigest(policy), paths.PolicyDigest(delivered[i])) {
+						if !waitUntil.IsZero() && policy.GetPathLease().GetId() != "" {
+							t.Fatalf("a one-way outer size limit still allowed a trial: %v", policy.GetPathLease())
 						}
-						applied[i] = policy
+						pending[i] = policy
+						commands[i] = pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{
+							Desired: policy, Previous: applied[i], Key: keys[i], EchoPort: handoffEchoPort,
+						})
+						commands[i].Stdout, commands[i].Stderr = &output[i], &output[i]
+						if err := commands[i].Start(); err != nil {
+							t.Fatal(err)
+						}
 					}
 				default:
 				}
+			}
+			for i, cmd := range commands {
+				if cmd == nil {
+					continue
+				}
+				if err := cmd.Wait(); err != nil {
+					t.Fatalf("apply handoff in %s: %v: %s", ns[i], err, &output[i])
+				}
+				delivered[i], applied[i] = pending[i], pending[i]
+				if lease := pending[i].GetPathLease(); lease.GetTrialStart() {
+					var result kernelTrialResult
+					if err := json.NewDecoder(&output[i]).Decode(&result); err != nil {
+						t.Fatalf("decode trial outcome: %v: %s", err, &output[i])
+					}
+					reports[i].TrialPassedLease, reports[i].TrialFailedLease = "", ""
+					if result.Passed {
+						reports[i].TrialPassedLease = lease.GetId()
+					} else {
+						reports[i].TrialFailedLease = lease.GetId()
+					}
+					applied[i] = lease.GetSettled()
+				}
+			}
+			for i, name := range ns {
 				select {
 				case activeGrants[i] = <-grants[i]:
 				default:
@@ -653,24 +738,30 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				if err != nil {
 					t.Fatalf("read kernel health: %v: %s", err, out)
 				}
-				// The helper emits the JSON followed by the Go test driver's PASS.
 				var health pathKernelHealth
 				if err := json.NewDecoder(bytes.NewReader(out)).Decode(&health); err != nil {
 					t.Fatalf("decode kernel health: %v: %s", err, out)
 				}
-				handshakes[i] = health.ScratchHandshake
-				reports[i].Peers, reports[i].VerifiedPathDataLease = health.Peers, health.Verified
+				reports[i].Peers = health.Peers
 				reports[i].Applied = paths.PolicyDigest(applied[i])
 				reports[i].Generation = applied[i].GetGeneration()
 			}
-			probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish)
-			sawSizeFailure = sawSizeFailure || handshakes[1] && reports[0].GetVerifiedPathDataLease() != "" &&
-				reports[1].GetVerifiedPathDataLease() == "" && applied[0].GetPathLease().GetId() == applied[1].GetPathLease().GetId()
+			sampled := probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish)
+			if !waitUntil.IsZero() {
+				normal, padded := false, false
+				for _, row := range sampled[1].GetPathResults() {
+					if row.GetEndpoint().GetKind() == paths.PathIPv4 && row.GetOutcome() == paths.ProbePassed {
+						normal = normal || row.GetPayloadSize() == 0
+						padded = padded || row.GetPayloadSize() == paths.PathProbePayload(paths.PathIPv4)
+					}
+				}
+				sizeEvidence = sizeEvidence || normal && !padded
+			}
 			state := fmt.Sprintf("generation %d/%d, endpoints %s/%s, echo %t/%t, candidate verified %t/%t",
 				applied[0].GetGeneration(), applied[1].GetGeneration(),
 				reports[0].GetPeers()[0].GetObservedEndpoint(), reports[1].GetPeers()[0].GetObservedEndpoint(),
 				reports[0].GetPeers()[0].GetProbePassed(), reports[1].GetPeers()[0].GetProbePassed(),
-				reports[0].GetVerifiedPathDataLease() != "", reports[1].GetVerifiedPathDataLease() != "")
+				reports[0].GetTrialPassedLease() != "", reports[1].GetTrialPassedLease() != "")
 			if state != previous {
 				t.Log(state)
 				previous = state
@@ -694,8 +785,8 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				endpoint, err := netip.ParseAddrPort(server.GetPeers()[0].GetObservedEndpoint())
 				return err != nil || paths.IsTailscaleAddress(endpoint.Addr()) != (kind == paths.PathTailscale)
 			}) {
-				if !waitUntil.IsZero() && !sawSizeFailure {
-					t.Fatal("the recovery window did not observe a working scratch handshake and a one-way full-size echo failure")
+				if !waitUntil.IsZero() && !sizeEvidence {
+					t.Fatal("the blocked direction never showed small probe success with missing full-size proof")
 				}
 				return
 			}
@@ -707,13 +798,30 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 	// New traffic can use the tunnel as soon as both inner echoes pass.
 	// The established TCP socket retransmits on its own backed-off timer.
 	readCount("Tailscale cutover", progress().Sent, 50*time.Second)
+	beginPhase := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "phase"), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		readCount(name, progress().Sent, 5*time.Second)
+	}
+	assertPhase := func(name string) {
+		t.Helper()
+		row := progress()
+		if row.Phase != name || row.PhaseMaxStall >= time.Second {
+			t.Fatalf("%s stalled the established TCP socket: %+v", name, row)
+		}
+	}
+	beginPhase("size limit")
 	// Discovery and WireGuard handshakes cross WAN in both directions. Only
-	// full-size WireGuard packets bound for the first server are blocked.
+	// full-size UDP packets bound for the first server are blocked.
 	pathNamespaceNFT(ctx, t, ns[0], `flush chain inet upstream inbound
 add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 drop`)
 	pathNamespaceNFT(ctx, t, ns[1], "flush chain inet upstream inbound")
 	check(paths.PathTailscale, 3, time.Now().Add(150*time.Second))
 	readCount("Tailscale after blocked recovery", progress().Sent, 5*time.Second)
+	assertPhase("size limit")
+	beginPhase("preferred recovery")
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, "delete table inet upstream")
 	}
@@ -727,6 +835,13 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 
 		}`)
 	}
 	readCount("IPv4 recovery", progress().Sent, 5*time.Second)
+	assertPhase("preferred recovery")
+	for i, name := range ns {
+		route := meshTrialCommand(ctx, t, name, "ip", "route", "show", applied[i].GetPeers()[0].GetAddress())
+		if !bytes.Contains(route, []byte("mtu 1440")) {
+			t.Fatalf("committed IPv4 recovery did not raise the route ceiling in %s: %s", name, route)
+		}
+	}
 	if err := os.WriteFile(done, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -739,6 +854,8 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 
 type tcpProgress struct {
 	Sent, Received int
 	MaxStall       time.Duration
+	Phase          string
+	PhaseMaxStall  time.Duration
 }
 
 func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
@@ -814,6 +931,11 @@ func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 		now := time.Now()
 		progress.Received = i
 		progress.MaxStall = max(progress.MaxStall, now.Sub(lastEcho))
+		if phase, err := os.ReadFile(filepath.Join(c.Self, "phase")); err == nil && string(phase) != progress.Phase {
+			progress.Phase = string(phase)
+			progress.PhaseMaxStall = 0
+		}
+		progress.PhaseMaxStall = max(progress.PhaseMaxStall, now.Sub(lastEcho))
 		lastEcho = now
 		save()
 		time.Sleep(50 * time.Millisecond)
@@ -996,7 +1118,6 @@ func TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel(t *testing.T) {
 			t.Fatalf("peer %d after lease expiry has %v, want a working %s", i, row, want[i])
 		}
 	}
-	helper(0, pathNamespaceCase{TrialCheck: true})
 }
 
 func verifyTransportRollback(ctx context.Context, t *testing.T, exe string, namespaces []string, key wgtypes.Key, active *agentv1.MeshDesired) {

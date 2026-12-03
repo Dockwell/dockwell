@@ -50,6 +50,17 @@ const (
 	PathRelayMoved = "relay_endpoint_changed"
 )
 
+// PathProbePayload is the outer UDP payload for a full-size WireGuard packet.
+func PathProbePayload(kind string) uint32 {
+	if kind == PathRelay {
+		return TransitMTU + 32
+	}
+	if mtu := PathMTU(kind); mtu != 0 {
+		return mtu + 32
+	}
+	return 0
+}
+
 // PathMTU gives the route ceiling for an approved transport. Legacy policies
 // retain their interface-wide defaults until both agents advertise support.
 func PathMTU(kind string) uint32 {

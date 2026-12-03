@@ -3182,6 +3182,7 @@ message FleetMeshPath {
   FleetMeshPath last_good = 614;
   FleetMeshPath rejected = 615;
   int64 retry_after_unix = 616;
+  uint32 trial_retry_seconds = 617;
 }
 
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.

@@ -89,15 +89,22 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 			s.receipts[key] = pathReceipt{now, row}
 		}
 	}
-	for key, history := range s.samples {
-		if s.grants[key.to].id != history[0].GetGrantId() ||
-			now.Sub(time.Unix(history[0].GetCheckedUnix(), 0)) > fleet.ProbeFreshness {
-			delete(s.samples, key)
-		}
+	for _, samples := range []map[pathProbeKey]pathSamples{s.samples, s.padded} {
+		maps.DeleteFunc(samples, func(key pathProbeKey, history pathSamples) bool {
+			return s.grants[key.to].id != history[0].GetGrantId() ||
+				now.Sub(time.Unix(history[0].GetCheckedUnix(), 0)) > fleet.ProbeFreshness
+		})
 	}
 	for _, row := range authorizedPathResults(report, s.probes, now) {
 		key := pathProbeKey{to: row.GetServerId(), kind: row.GetEndpoint().GetKind(), endpoint: row.GetEndpoint().GetAddress()}
-		history := s.samples[key]
+		samples := &s.samples
+		if row.GetPayloadSize() != 0 {
+			samples = &s.padded
+		}
+		if *samples == nil {
+			*samples = make(map[pathProbeKey]pathSamples)
+		}
+		history := (*samples)[key]
 		if history[0].GetGrantId() != row.GetGrantId() {
 			history = pathSamples{}
 		}
@@ -106,10 +113,7 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		}
 		copy(history[1:], history[:len(history)-1])
 		history[0] = row
-		if s.samples == nil {
-			s.samples = make(map[pathProbeKey]pathSamples)
-		}
-		s.samples[key] = history
+		(*samples)[key] = history
 	}
 	if !report.GetRunning() {
 		clear(s.echoes)
@@ -157,10 +161,22 @@ func (s snapshot) sampleCount(key pathProbeKey, passed bool) int {
 	if latest == nil || history[0].GetCheckedUnix() != latest.GetCheckedUnix() {
 		return 0
 	}
+	return s.countPathSamples(key, history, passed, 0)
+}
+
+func (s snapshot) paddedPath(path *spec.FleetMeshPath, relay *spec.FleetMeshMember) bool {
+	keys := s.pathKeys(path, relay)
+	return len(keys) != 0 && !slices.ContainsFunc(keys, func(key pathProbeKey) bool {
+		return s.countPathSamples(key, s.paths.padded[key], true, fleet.PathProbePayload(key.kind)) < 2
+	})
+}
+
+func (s snapshot) countPathSamples(key pathProbeKey, history pathSamples, passed bool, size uint32) int {
 	count := 0
 	var nonces [pathMisses]receiptKey
 	for _, row := range history {
-		if row == nil || s.paths.now.Sub(time.Unix(row.GetCheckedUnix(), 0)) > fleet.ProbeFreshness ||
+		if row == nil || row.GetPayloadSize() != size || size != 0 && row.GetGrantId() != s.paths.grants[key.from][key.to] ||
+			s.paths.now.Sub(time.Unix(row.GetCheckedUnix(), 0)) > fleet.ProbeFreshness ||
 			(row.GetOutcome() == fleet.ProbePassed) != passed {
 			break
 		}
@@ -172,7 +188,7 @@ func (s snapshot) sampleCount(key pathProbeKey, passed bool) int {
 			receipt := s.paths.receipts[key.to][token]
 			delta := receipt.at.Sub(time.Unix(row.GetCheckedUnix(), 0)).Abs()
 			if slices.Contains(nonces[:count], token) || delta > 15*time.Second || receipt.at.Before(s.paths.grantStarted[key.from][key.to]) || receipt.row.GetDestination() != key.endpoint || receipt.row.GetSource() != row.GetObservedSource() ||
-				receipt.row.GetTailscale() != (key.kind == fleet.PathTailscale) ||
+				receipt.row.GetTailscale() != (key.kind == fleet.PathTailscale) || receipt.row.GetPayloadSize() != size ||
 				s.paths.now.Sub(receipt.at) > fleet.ProbeFreshness ||
 				!validReceiptKey(s.paths.identities[key.from], s.paths.identities[key.to], token.key, receipt.at, s.paths.secret) {
 				break
@@ -247,7 +263,13 @@ func (s snapshot) testedAlternatives(a, b, relay *spec.FleetMeshMember, passes i
 		}
 	}
 	endpoint := relayEndpoint(s.config, relay)
-	if a != relay && b != relay && s.approvedIdentity(relay) && s.relayTested(a, b, relay, endpoint) &&
+	left, right := clientRelayEndpoint(s.config, relay, pair.first), clientRelayEndpoint(s.config, relay, pair.second)
+	if left != "" && right != "" && left != right {
+		endpoint = ""
+	} else {
+		endpoint = cmp.Or(left, right, endpoint)
+	}
+	if endpoint != "" && a != relay && b != relay && s.approvedIdentity(relay) && s.relayTested(a, b, relay, endpoint) &&
 		s.sampleCount(pathProbeKey{pair.first, relay.GetServerId(), fleet.PathRelay, endpoint}, true) >= passes &&
 		s.sampleCount(pathProbeKey{pair.second, relay.GetServerId(), fleet.PathRelay, endpoint}, true) >= passes {
 		out = append(out, &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: fleet.PathRelay, RelayEndpoint: endpoint})
@@ -306,7 +328,7 @@ func relayMove(path *spec.FleetMeshPath) bool {
 }
 
 func (s snapshot) relayMoveOpen(path *spec.FleetMeshPath) bool {
-	rolledBack := path.GetRetryAfterUnix() > path.GetSwitchedUnix() && proto.Equal(path.GetRejected(), path.GetPrevious())
+	rolledBack := path.GetTrialRetrySeconds() == 0 && path.GetRetryAfterUnix() > path.GetSwitchedUnix() && proto.Equal(path.GetRejected(), path.GetPrevious())
 	return relayMove(path) && !rolledBack &&
 		s.paths.now.Before(time.Unix(path.GetSwitchedUnix(), 0).Add(relayMoveWindow))
 }
@@ -339,9 +361,10 @@ func (s snapshot) rejectedPath(live, candidate *spec.FleetMeshPath, relay *spec.
 }
 
 func (s snapshot) rememberRejection(next, live *spec.FleetMeshPath, rollback bool) {
-	next.Rejected, next.RetryAfterUnix = live.GetRejected(), live.GetRetryAfterUnix()
+	next.Rejected, next.RetryAfterUnix, next.TrialRetrySeconds = live.GetRejected(), live.GetRetryAfterUnix(), live.GetTrialRetrySeconds()
 	if rollback {
 		next.Rejected = pathSelection(live)
+		next.TrialRetrySeconds = 0
 		next.SwitchBackoff = min(live.GetSwitchBackoff()+1, pathMaxBackoff)
 		next.RetryAfterUnix = s.paths.now.Add(pathHold * time.Duration(1<<next.GetSwitchBackoff())).Unix()
 	}
@@ -353,6 +376,7 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 	}
 	var next map[pathPair]*spec.FleetMeshPath
 	var rollbackRelay string
+	var rollbackGroup map[string]bool
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	s.paths.endpoints = s.reviewedProbeEndpoints()
@@ -389,11 +413,14 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 		rollback := unconfirmed && elapsed >= pathPreviousTime && (left.misses >= pathMisses || right.misses >= pathMisses)
 		failed := left.misses >= pathMisses && right.misses >= pathMisses && outerFailed || rollback
 		candidates := s.testedAlternatives(a, b, relay, pathReturns)
-		if rollback {
+		if rollback || failed && relayMove(live) {
 			keys := s.pathKeys(previous, relay)
 			if len(keys) != 0 && !slices.ContainsFunc(keys, func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns }) {
 				if previous.GetKind() == fleet.PathRelay && live.GetKind() == fleet.PathRelay {
-					rollbackRelay = cmp.Or(previous.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+					if rollbackRelay == "" {
+						rollbackRelay = cmp.Or(previous.GetRelayEndpoint(), legacyRelayEndpoint(relay))
+						rollbackGroup = relayGroup(s.config, pair.first)
+					}
 				} else {
 					candidates = append([]*spec.FleetMeshPath{pathSelection(previous)}, candidates...)
 				}
@@ -445,7 +472,7 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 		replacement = s.measuredRelayReplacement(s.config, members, relay, relayEndpoint(s.config, relay))
 	}
 	if replacement != "" {
-		if moved := s.relayHandoffs(relay, members, replacement, rollbackRelay != ""); len(moved) != 0 {
+		if moved := s.relayHandoffsFor(relay, members, replacement, rollbackRelay != "", rollbackGroup); len(moved) != 0 {
 			if next == nil {
 				next = make(map[pathPair]*spec.FleetMeshPath)
 			}
@@ -462,12 +489,35 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 }
 
 func (s snapshot) relayHandoffs(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember, endpoint string, rollback bool) map[pathPair]*spec.FleetMeshPath {
+	return s.relayHandoffsFor(relay, members, endpoint, rollback, nil)
+}
+
+// Clients sharing a relayed pair must move together because each client has
+// one production transit peer. An unconnected component can stay where it is.
+func relayGroup(config *spec.FleetMesh, client string) map[string]bool {
+	group := map[string]bool{client: true}
+	for {
+		count := len(group)
+		for _, path := range config.GetPaths() {
+			a, b := path.GetFirstServer(), path.GetSecondServer()
+			if path.GetKind() == fleet.PathRelay && (group[a] || group[b]) {
+				group[a], group[b] = true, true
+			}
+		}
+		if len(group) == count {
+			return group
+		}
+	}
+}
+
+func (s snapshot) relayHandoffsFor(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember, endpoint string, rollback bool, group map[string]bool) map[pathPair]*spec.FleetMeshPath {
 	if !s.handoffCapable(relay) {
 		return nil
 	}
 	changes := make(map[pathPair]*spec.FleetMeshPath)
 	for _, live := range s.config.GetPaths() {
-		if live.GetKind() != fleet.PathRelay {
+		if live.GetKind() != fleet.PathRelay || group != nil && !group[live.GetFirstServer()] ||
+			cmp.Or(live.GetRelayEndpoint(), legacyRelayEndpoint(relay)) == endpoint {
 			continue
 		}
 		pair := pairOf(live.GetFirstServer(), live.GetSecondServer())
@@ -504,26 +554,23 @@ func (s snapshot) handoffCapable(member *spec.FleetMeshMember) bool {
 
 // Keep the old and new ingress installed during asynchronous rollout. The
 // endpoint and WireGuard peer identity stay fixed while the agents prepare.
-func (s snapshot) armPeer(peer *agentv1.MeshPeer, live, staged *spec.FleetMeshPath, pool netip.Prefix, slot uint32, relay *spec.FleetMeshMember) {
-	for _, path := range []*spec.FleetMeshPath{s.retainedIngress(live, relay), staged} {
-		if path == nil {
-			continue
-		}
-		id := peer.GetServerId()
-		raw := fleet.PathEndpoint(path, id)
-		if path.GetKind() == fleet.PathRelay {
-			raw = netip.AddrPortFrom(fleet.TransitAddress(pool, slot).Addr(), fleet.Port).String()
-		}
-		endpoint, err := netip.ParseAddrPort(raw)
-		if err != nil || path.GetKind() != fleet.PathRelay &&
-			(path.GetFirstEndpoint() == "" || path.GetSecondEndpoint() == "") {
-			// The same peer key authenticates an asymmetric path before roaming.
-			peer.Roaming = true
-			continue
-		}
-		if ip := endpoint.Addr().String(); ip != peer.GetOuterAddress() && !slices.Contains(peer.GetAlternateOuterAddresses(), ip) {
-			peer.AlternateOuterAddresses = append(peer.AlternateOuterAddresses, ip)
-		}
+func (s snapshot) armPeer(peer *agentv1.MeshPeer, live *spec.FleetMeshPath, pool netip.Prefix, slot uint32, relay *spec.FleetMeshMember) {
+	path := s.retainedIngress(live, relay)
+	if path == nil {
+		return
+	}
+	raw := fleet.PathEndpoint(path, peer.GetServerId())
+	if path.GetKind() == fleet.PathRelay {
+		raw = netip.AddrPortFrom(fleet.TransitAddress(pool, slot).Addr(), fleet.Port).String()
+	}
+	endpoint, err := netip.ParseAddrPort(raw)
+	if err != nil || path.GetKind() != fleet.PathRelay && (path.GetFirstEndpoint() == "" || path.GetSecondEndpoint() == "") {
+		// The same peer key authenticates an asymmetric path before roaming.
+		peer.Roaming = true
+		return
+	}
+	if ip := endpoint.Addr().String(); ip != peer.GetOuterAddress() {
+		peer.AlternateOuterAddresses = append(peer.AlternateOuterAddresses, ip)
 	}
 }
 
@@ -542,7 +589,6 @@ func (s snapshot) retainedIngress(live *spec.FleetMeshPath, relay *spec.FleetMes
 // The primary peers and the inner firewall still follow the active policy.
 func (s snapshot) transitWithHandoffs(relay *spec.FleetMeshMember) snapshot {
 	var paths []*spec.FleetMeshPath
-	endpoint := relayEndpoint(s.config, relay)
 	for _, live := range s.config.GetPaths() {
 		if live.GetKind() == fleet.PathRelay {
 			paths = append(paths, live)
@@ -555,7 +601,7 @@ func (s snapshot) transitWithHandoffs(relay *spec.FleetMeshMember) snapshot {
 		}
 		pair := pairOf(live.GetFirstServer(), live.GetSecondServer())
 		for _, other := range []*spec.FleetMeshPath{s.retainedIngress(live, relay), s.paths.stage[pair]} {
-			if other.GetKind() == fleet.PathRelay && cmp.Or(other.GetRelayEndpoint(), legacyRelayEndpoint(relay)) == endpoint {
+			if other.GetKind() == fleet.PathRelay {
 				paths = append(paths, other)
 				break
 			}

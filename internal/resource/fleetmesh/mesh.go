@@ -135,7 +135,7 @@ func (Type) Validate(m proto.Message) error {
 
 func validatePaths(s *spec.FleetMesh, servers map[string]bool, overlay, pool netip.Prefix) error {
 	seen := map[[2]string]bool{}
-	var relayEndpoint string
+	relayEndpoints := map[string]string{}
 	var legacyEndpoint string
 	for _, member := range s.GetMembers() {
 		if member.GetServerId() == s.GetRelayServer() {
@@ -163,10 +163,10 @@ func validatePaths(s *spec.FleetMesh, servers map[string]bool, overlay, pool net
 			}
 			ep, err := mesh.Endpoint(endpoint)
 			if err != nil || ep.Port() != mesh.TransitPort || mesh.EndpointInRanges(endpoint, overlay, pool) ||
-				relayEndpoint != "" && relayEndpoint != endpoint {
-				return errors.New("relayed pairs need one shared UDP relay endpoint outside the mesh ranges. Review the mesh plan again")
+				relayEndpoints[a] != "" && relayEndpoints[a] != endpoint || relayEndpoints[b] != "" && relayEndpoints[b] != endpoint {
+				return errors.New("each relay client needs one UDP relay endpoint outside the mesh ranges. Review the mesh plan again")
 			}
-			relayEndpoint = endpoint
+			relayEndpoints[a], relayEndpoints[b] = endpoint, endpoint
 			continue
 		}
 		if first == "" && second == "" || path.GetRelayEndpoint() != "" {

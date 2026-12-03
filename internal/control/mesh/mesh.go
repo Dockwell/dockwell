@@ -129,6 +129,7 @@ type stream struct {
 	heardAny bool
 	receipts map[receiptKey]pathReceipt
 	samples  map[pathProbeKey]pathSamples
+	padded   map[pathProbeKey]pathSamples
 	echoes   map[string]echoHistory
 }
 
@@ -144,6 +145,8 @@ func (s *stream) heard(digest []byte) {
 		s.applied = nil
 	case s.last != nil && bytes.Equal(digest, addresses.PolicyDigest(s.last)):
 		s.applied = s.last
+	case s.last.GetPathLease().GetSettled() != nil && bytes.Equal(digest, addresses.PolicyDigest(s.last.GetPathLease().GetSettled())):
+		s.applied = s.last.GetPathLease().GetSettled()
 	case s.applied != nil && bytes.Equal(digest, addresses.PolicyDigest(s.applied)):
 	default:
 		s.applied = nil
@@ -223,7 +226,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 		if !s.heardAny || !bytes.Equal(last.GetPublicKey(), report.GetPublicKey()) ||
 			!bytes.Equal(last.GetTransitPublicKey(), report.GetTransitPublicKey()) {
 			s.probeIdentity = rand.Text()
-			s.receipts, s.samples, s.echoes = nil, nil, nil
+			s.receipts, s.samples, s.padded, s.echoes = nil, nil, nil, nil
 		} else {
 			previous = last.GetPathResults()
 		}
@@ -259,8 +262,8 @@ func samePolicyInputs(a, b *agentv1.MeshReport) bool {
 		bytes.Equal(a.GetNextPublicKey(), b.GetNextPublicKey()) && bytes.Equal(a.GetTransitPublicKey(), b.GetTransitPublicKey()) &&
 		bytes.Equal(a.GetNextTransitPublicKey(), b.GetNextTransitPublicKey()) && a.GetSupportsMeshTransit() == b.GetSupportsMeshTransit() &&
 		a.GetGeneration() == b.GetGeneration() && a.GetRunning() == b.GetRunning() && a.GetUnavailable() == b.GetUnavailable() &&
-		a.GetVerifiedPathDataLease() == b.GetVerifiedPathDataLease() && a.GetBlockedTrialPort() == b.GetBlockedTrialPort() &&
-		a.GetBlockedTrialLease() == b.GetBlockedTrialLease() && a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
+		a.GetTrialPassedLease() == b.GetTrialPassedLease() && a.GetTrialFailedLease() == b.GetTrialFailedLease() &&
+		a.GetSupportsPaddedPathProbes() == b.GetSupportsPaddedPathProbes() && a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
 		slices.EqualFunc(a.GetPathResults(), b.GetPathResults(), samePathOutcome) &&
 		slices.Equal(a.GetOccupied(), b.GetOccupied()) && slices.EqualFunc(a.GetNetworks(), b.GetNetworks(), equalNet) &&
 		slices.EqualFunc(a.GetAllocations(), b.GetAllocations(), equalNet)
@@ -301,6 +304,7 @@ func (m *Manager) Removed(server string) {
 	delete(m.reports, server)
 	delete(m.dnsInputs, server)
 	delete(m.streams, server)
+	m.pathTrial = nil
 	for _, stream := range m.streams {
 		last := stream.last
 		config := stream.probes
@@ -308,49 +312,85 @@ func (m *Manager) Removed(server string) {
 			config = proto.CloneOf(config)
 			config.Peers = slices.DeleteFunc(config.Peers, func(p *agentv1.MeshPathProbePeer) bool { return p.GetServerId() == server })
 		}
-		removedPeer := slices.IndexFunc(last.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetServerId() == server })
-		wasTransitPeer := func(p *agentv1.MeshPeer) bool { return p.GetServerId() == server }
-		transit := last.GetTransit()
-		removeTransit := slices.ContainsFunc(transit.GetPeers(), wasTransitPeer) || slices.ContainsFunc(transit.GetRestrictedPeers(), wasTransitPeer)
-		if removedPeer < 0 {
-			if removeTransit {
-				last = proto.CloneOf(last)
-				last.Transit = nil
-				stream.replaceWithProbes(last, config, false)
-				continue
-			}
-			if last != nil && config != stream.probes {
-				stream.replaceWithProbes(last, config, false)
-			}
-			continue
+		base := last
+		if settled := last.GetPathLease().GetSettled(); settled != nil {
+			base = settled
 		}
-		next := proto.CloneOf(last)
-		block, _ := netip.ParsePrefix(next.Peers[removedPeer].GetContainerBlock())
-		next.DnsRecords = slices.DeleteFunc(next.DnsRecords, func(r *agentv1.MeshDNSRecord) bool {
-			ip, _ := netip.ParseAddr(r.GetAddress())
-			return block.Contains(ip)
-		})
-		// Reconciliation will rebuild the transit paths from the remaining
-		// approved members. Revoke them in the immediate update as well.
-		if transit := next.GetTransit(); transit != nil {
-			relayed := func(p *agentv1.MeshPeer) bool {
-				endpoint, _ := netip.ParseAddrPort(p.GetEndpoint())
-				return endpoint.IsValid() && slices.Contains(transit.GetForward(), netip.PrefixFrom(endpoint.Addr(), 32).String())
-			}
-			if relayed(next.Peers[removedPeer]) || removeTransit {
-				next.Peers = slices.DeleteFunc(next.Peers, relayed)
-				next.DnsRecords = nil // these paths will be rebuilt with their DNS view
-				next.Transit = nil
-			}
+		next := withoutMeshServer(base, server)
+		if next != nil && (next != last || config != stream.probes) {
+			stream.replaceWithProbes(next, config, false)
 		}
-		next.Peers = slices.DeleteFunc(next.Peers, func(p *agentv1.MeshPeer) bool { return p.GetServerId() == server })
-		if len(next.Peers) == 0 {
-			next = &agentv1.MeshDesired{}
-		}
-		stream.replaceWithProbes(next, config, false)
 	}
 	m.mu.Unlock()
 	m.signal()
+}
+
+func withoutMeshServer(base *agentv1.MeshDesired, server string) *agentv1.MeshDesired {
+	isServer := func(p *agentv1.MeshPeer) bool { return p.GetServerId() == server }
+	transit := base.GetTransit()
+	removedTransit := slices.IndexFunc(transitPeersForRemoval(transit), isServer)
+	if !slices.ContainsFunc(base.GetPeers(), isServer) && removedTransit < 0 {
+		return base
+	}
+	next := proto.CloneOf(base)
+	removedRelay := removedTransit >= 0 && transitPeersForRemoval(transit)[removedTransit].GetKeepAlive()
+	var revoked []*agentv1.MeshPeer
+	var transitAddresses []string
+	next.Peers = slices.DeleteFunc(next.Peers, func(p *agentv1.MeshPeer) bool {
+		ep, err := netip.ParseAddrPort(p.GetEndpoint())
+		address := ""
+		if err == nil && ep.IsValid() {
+			address = netip.PrefixFrom(ep.Addr(), 32).String()
+		}
+		relayed := address != "" && slices.Contains(transit.GetForward(), address)
+		if !isServer(p) && (!removedRelay || !relayed) {
+			return false
+		}
+		revoked = append(revoked, p)
+		if relayed {
+			transitAddresses = append(transitAddresses, address)
+		}
+		return true
+	})
+	if removedRelay {
+		next.Transit = nil
+	} else if t := next.GetTransit(); t != nil {
+		if removedTransit >= 0 {
+			transitAddresses = append(transitAddresses, transitPeersForRemoval(transit)[removedTransit].GetAddress())
+		}
+		t.Peers = slices.DeleteFunc(t.Peers, isServer)
+		t.RestrictedPeers = slices.DeleteFunc(t.RestrictedPeers, isServer)
+		t.Forward = slices.DeleteFunc(t.Forward, func(p string) bool { return slices.Contains(transitAddresses, p) })
+		t.Pairs = slices.DeleteFunc(t.Pairs, func(p *agentv1.MeshTransitPair) bool {
+			return slices.Contains(transitAddresses, p.GetFirst()) || slices.Contains(transitAddresses, p.GetSecond())
+		})
+	}
+	for _, p := range revoked {
+		block, _ := netip.ParsePrefix(p.GetContainerBlock())
+		overlay, _ := netip.ParsePrefix(p.GetAddress())
+		isRevoked := func(raw string) bool {
+			ip, err := netip.ParseAddr(raw)
+			if err != nil {
+				prefix, _ := netip.ParsePrefix(raw)
+				ip = prefix.Addr()
+			}
+			return block.Contains(ip) || overlay.Contains(ip)
+		}
+		next.DnsRecords = slices.DeleteFunc(next.DnsRecords, func(r *agentv1.MeshDNSRecord) bool {
+			return r.GetServerId() == p.GetServerId() || isRevoked(r.GetAddress())
+		})
+		next.Ingress = slices.DeleteFunc(next.Ingress, func(r *agentv1.MeshIngress) bool {
+			return isRevoked(r.GetFrom()) || isRevoked(r.GetTo()) || isRevoked(r.GetDockerAddress())
+		})
+	}
+	if len(next.GetPeers()) == 0 && next.GetTransit() == nil {
+		return &agentv1.MeshDesired{}
+	}
+	return next
+}
+
+func transitPeersForRemoval(t *agentv1.MeshTransit) []*agentv1.MeshPeer {
+	return slices.Concat(t.GetPeers(), t.GetRestrictedPeers())
 }
 
 // Run reconciles the latest committed mesh. It creates a reviewable proposal
@@ -464,12 +504,12 @@ func (m *Manager) readPathReports(s *snapshot) {
 	nowTime := time.Now()
 	maps.DeleteFunc(m.failedPathTrials, func(_ pathPair, trial failedPathTrial) bool { return !nowTime.Before(trial.until) })
 	s.paths.failedPathTrials = maps.Clone(m.failedPathTrials)
-	s.paths.trialPorts = nil
 	s.paths.confirmed = m.pathConfirmations
 	s.paths.secret = m.probeSecret
 	s.paths.receipts = make(map[string]map[receiptKey]pathReceipt)
 	s.paths.echoes = make(map[string]map[string]echoHistory)
 	s.paths.samples = make(map[pathProbeKey]pathSamples)
+	s.paths.padded = make(map[pathProbeKey]pathSamples)
 	s.reports = make(map[string]*agentv1.MeshReport, len(m.reports))
 	now := time.Now().Unix()
 	for id, report := range m.reports {
@@ -484,6 +524,10 @@ func (m *Manager) readPathReports(s *snapshot) {
 					key.from = id
 					s.paths.samples[key] = history
 				}
+				for key, history := range stream.padded {
+					key.from = id
+					s.paths.padded[key] = history
+				}
 			}
 			if len(report.GetPathResults()) > 0 && stream.probes.GetExpiresUnix() > now {
 				s.paths.grants[id] = m.currentProbeGrants(stream)
@@ -492,18 +536,6 @@ func (m *Manager) readPathReports(s *snapshot) {
 					starts[peer] = grant.started
 				}
 				s.paths.grantStarted[id] = starts
-			}
-		}
-	}
-	if trial := m.pathTrial; trial != nil && trial.revision == s.revision {
-		for _, id := range slices.Sorted(maps.Keys(trial.agents)) {
-			report := s.reports[id]
-			if port := report.GetBlockedTrialPort(); s.paths.connected[id] && report.GetBlockedTrialLease() == trial.id && (port == 51826 || port == 51827) {
-				s.paths.trialPorts = make(map[pathPair]trialPortBlock, len(trial.paths))
-				for pair := range trial.paths {
-					s.paths.trialPorts[pair] = trialPortBlock{server: id, port: port}
-				}
-				break
 			}
 		}
 	}
@@ -530,9 +562,13 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	m.mu.Unlock()
 	m.collectDNS(&s)
 	s.paths.stable = m.stablePathProbes(s)
-	s.paths.stage = m.prepareTrial(s, s.nextHandoffs())
+	staged := m.prepareTrial(s, s.nextHandoffs())
+	s.paths.stage = staged
 	s.paths.stage = m.distribute(s)
-	if len(servers) < 2 {
+	if rejected := m.rejectedPaths(s); rejected != nil {
+		return m.applyMeasuredPaths(ctx, s, rejected)
+	}
+	if len(servers) < 2 || len(staged) != 0 && len(s.paths.stage) == 0 {
 		return nil
 	}
 	if next := s.automaticPaths(); next != nil {
@@ -660,6 +696,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 	transit := s.transitWithHandoffs(relay)
 	m.pathHandoffs = len(s.config.GetPaths()) > 0 && len(s.paths.echoes) >= 2
 	installed := make(map[string]bool)
+	finished := make(map[string]bool)
 	trial := m.pathTrial
 	waitForRelayReport := relayID != "" && !s.paths.connected[relayID] && restrictedRelay(s.config, members)
 	for id, stream := range m.streams {
@@ -698,6 +735,10 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			d.PathMtu = addresses.TailscaleMTU
 		}
 		d.Transit = transit.transit(member, relay, members, pool)
+		var trialLease *agentv1.MeshPathLease
+		if trial != nil && len(s.paths.stage) != 0 {
+			trialLease = trial.agents[id]
+		}
 		var normalPeers []*agentv1.MeshPeer
 		normalTransit := s.transit(member, relay, members, pool)
 		var expire time.Time
@@ -733,7 +774,6 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 					peer.RouteMtu = addresses.MTU
 				}
 			}
-			stage := s.paths.stage[pairOf(id, other.GetServerId())]
 			previous := s.retainedIngress(path, relay)
 			if previous != nil {
 				until := time.Unix(path.GetSwitchedUnix(), 0).Add(pathPreviousTime)
@@ -741,12 +781,16 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 					expire = until
 				}
 			}
-			armTransit(d.GetTransit(), stage)
 			armTransit(d.GetTransit(), previous)
 			peer.Networks = s.networks[other.GetServerId()]
 			peer.Links = s.peerLinks(id, other.GetServerId())
 			normalPeers = append(normalPeers, proto.CloneOf(peer))
-			s.armPeer(peer, path, stage, pool, other.GetSlot(), relay)
+			for _, row := range trialLease.GetTrialPeers() {
+				if row.GetServerId() == other.GetServerId() {
+					peer.RouteMtu = row.GetMtu()
+				}
+			}
+			s.armPeer(peer, path, pool, other.GetSlot(), relay)
 			d.Peers = append(d.Peers, peer)
 		}
 		if len(d.Peers) == 0 && d.GetTransit() == nil {
@@ -758,8 +802,9 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			}
 		}
 		var lease *agentv1.MeshPathLease
-		if trial != nil && trial.agents[id] != nil && len(s.paths.stage) != 0 {
-			lease = proto.CloneOf(trial.agents[id])
+		if trialLease != nil {
+			lease = proto.CloneOf(trialLease)
+			lease.TrialStart = trial.started && len(lease.GetTrialPeers()) != 0
 		} else if !expire.IsZero() || !proto.Equal(d.GetTransit(), normalTransit) {
 			if expire.IsZero() {
 				for _, path := range s.config.GetPaths() {
@@ -787,18 +832,31 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 		stream.adopt(d)
 		digest := addresses.PolicyDigest(d)
 		installed[id] = bytes.Equal(stream.reported, digest)
+		if lease.GetTrialStart() {
+			finished[id] = bytes.Equal(stream.reported, addresses.PolicyDigest(lease.GetSettled())) &&
+				m.reports[id].GetTrialPassedLease() == trial.id
+		}
 		stream.replaceWithProbes(d, probes, !installed[id])
 	}
 	if trial == nil || len(s.paths.stage) == 0 {
 		return nil
 	}
-	trial.ready = true
+	trial.ready = false
 	for id, lease := range trial.agents {
-		if !installed[id] || len(lease.GetVerifyPeers()) > 0 && m.reports[id].GetVerifiedPathDataLease() != trial.id {
-			trial.ready = false
+		if trial.started && len(lease.GetTrialPeers()) > 0 {
+			if !finished[id] {
+				return nil
+			}
+		} else if !installed[id] {
 			return nil
 		}
 	}
+	if !trial.started {
+		trial.started = true
+		m.signal()
+		return nil
+	}
+	trial.ready = true
 	ready := make(map[pathPair]*spec.FleetMeshPath, len(s.paths.stage))
 	for pair, path := range s.paths.stage {
 		settled := proto.CloneOf(path)

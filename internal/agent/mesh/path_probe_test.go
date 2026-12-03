@@ -242,3 +242,71 @@ func TestPathScheduleKeepsFleetEvidenceFresh(t *testing.T) {
 		t.Fatalf("only %d candidates published results", got)
 	}
 }
+
+func TestPaddedPathProbeAuthenticatesTheWholeDatagram(t *testing.T) {
+	for kind, expected := range map[string]uint32{fleet.PathIPv4: 1472, fleet.PathIPv6: 1452, fleet.PathTailscale: 1252, fleet.PathRelay: 1432} {
+		if size := fleet.PathProbePayload(kind); size != expected {
+			t.Fatalf("%s outer payload is %d, want %d", kind, size, expected)
+		}
+	}
+	key := bytes.Repeat([]byte{9}, 32)
+	small := pathRequest(key, fleet.Port)
+	request := make([]byte, fleet.PathProbePayload(fleet.PathIPv4))
+	copy(request, small[:])
+	signPath(request, key, false)
+	current := time.Now()
+	source := netip.MustParseAddr("192.0.2.1")
+	destination := netip.MustParseAddr("192.0.2.2")
+	var receipt *agentv1.MeshPathReceipt
+	listener := &pathListener{receipt: func(r *agentv1.MeshPathReceipt) { receipt = r }}
+	listener.install(&agentv1.MeshPathProbeConfig{ExpiresUnix: current.Add(time.Minute).Unix(), Peers: []*agentv1.MeshPathProbePeer{{
+		ServerId: "peer", ReceiveKey: key,
+	}}})
+	mutated := bytes.Clone(request)
+	mutated[len(mutated)-1] ^= 1
+	if listener.respondOn(mutated, source, destination, false, current) ||
+		listener.respondOn(request[:fleet.PathProbePayload(fleet.PathIPv6)], source, destination, false, current) {
+		t.Fatal("a changed or truncated signed datagram was accepted")
+	}
+	reply := bytes.Clone(request)
+	if !listener.respondOn(reply, source, destination, false, current) || receipt.GetPayloadSize() != uint32(len(request)) ||
+		readPathReply(request, reply, key) != source {
+		t.Fatal("the full-size reply or receiver attestation was lost")
+	}
+	reply[len(reply)-1] ^= 1
+	if readPathReply(request, reply, key).IsValid() {
+		t.Fatal("altered reply padding still proved the return direction")
+	}
+}
+
+func TestScheduledProbeReportsSmallAndPaddedEvidence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	m := &Manager{Fake: true, probed: true}
+	changed := m.Changed()
+	configs := make(chan *agentv1.MeshPathProbeConfig, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.RunPathProbes(ctx, configs)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	configs <- &agentv1.MeshPathProbeConfig{ExpiresUnix: time.Now().Add(time.Minute).Unix(), Peers: []*agentv1.MeshPathProbePeer{{
+		ServerId: "receiver", SendKey: bytes.Repeat([]byte{3}, 32), GrantId: "grant",
+		Endpoints: []*agentv1.MeshPathProbeEndpoint{{Kind: fleet.PathIPv4, Address: "192.0.2.1:51820", Padded: true}},
+	}}}
+	select {
+	case <-changed:
+	case <-ctx.Done():
+		t.Fatal("the production scheduler did not report either probe")
+	}
+	report := m.Report(ctx)
+	rows := report.GetPathResults()
+	if len(rows) != 2 || rows[0].GetPayloadSize() != 0 || rows[1].GetPayloadSize() != fleet.PathProbePayload(fleet.PathIPv4) ||
+		rows[0].GetOutcome() != fleet.ProbePassed || rows[1].GetOutcome() != fleet.ProbePassed {
+		t.Fatalf("the production scheduler did not retain separate ordinary and padded evidence: %v", rows)
+	}
+}

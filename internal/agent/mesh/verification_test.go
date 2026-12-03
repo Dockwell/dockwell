@@ -142,7 +142,7 @@ func TestRestartRemovesExpiredPrepareFromCheckpoint(t *testing.T) {
 	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 11}
 	prepare := proto.CloneOf(active)
 	prepare.PathLease = &agentv1.MeshPathLease{
-		ExpiresUnix: now.Add(-time.Minute).Unix(), Settled: active, VerifyPrivateKey: bytes.Repeat([]byte{7}, 32),
+		Id: "prepared", ExpiresUnix: now.Add(-time.Minute).Unix(), Settled: active,
 	}
 	body, err := proto.Marshal(prepare)
 	if err != nil {

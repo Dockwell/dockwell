@@ -115,20 +115,6 @@ func TransitAddress(pool netip.Prefix, slot uint32) netip.Prefix {
 	return netip.PrefixFrom(add(pool.Addr(), MaxServers<<(32-BlockBits)|slot), 32)
 }
 
-// VerificationAddress allocates disjoint temporary WireGuard addresses for
-// the echo initiator, echo responder and relay transit.
-func VerificationAddress(pool netip.Prefix, slot, role uint32) netip.Prefix {
-	offset := uint32(MaxServers+2)<<(32-BlockBits) + role*256
-	return netip.PrefixFrom(add(pool.Addr(), offset+slot), 32)
-}
-
-// Roles select disjoint address ranges within the temporary verification block.
-const (
-	VerificationSource uint32 = iota
-	VerificationDestination
-	VerificationTransit
-)
-
 // DNSAddress reserves resolver destinations in the block after relay transit.
 // Slot zero goes to Dockwell. Slots one and two reach host loopback resolvers.
 func DNSAddress(bridge netip.Prefix, slot uint32) netip.Addr {

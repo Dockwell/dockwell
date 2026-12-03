@@ -309,32 +309,35 @@ func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 		if proto.Equal(old, path) {
 			continue
 		}
+		if recordedTrialRejection(old, path) {
+			continue // The live checker requires the exact rejected candidate and deadline.
+		}
 		if prev := path.GetPrevious(); prev != nil {
 			if old == nil {
 				return false
 			}
 			selected := proto.CloneOf(old)
 			selected.Previous, selected.LastGood, selected.SwitchedUnix, selected.SwitchReason, selected.SwitchBackoff = nil, nil, 0, "", 0
-			selected.Rejected, selected.RetryAfterUnix = nil, 0
+			selected.Rejected, selected.RetryAfterUnix, selected.TrialRetrySeconds = nil, 0, 0
 			if !proto.Equal(prev, selected) || path.GetLastGood() != nil &&
 				!proto.Equal(path.GetLastGood(), selected) && !proto.Equal(path.GetLastGood(), old.GetLastGood()) {
 				return false
 			}
 			if rejected := path.GetRejected(); rejected != nil {
-				retained := proto.Equal(rejected, old.GetRejected()) && path.GetRetryAfterUnix() == old.GetRetryAfterUnix()
-				newFailure := proto.Equal(rejected, selected) && path.GetRetryAfterUnix() > path.GetSwitchedUnix()
+				retained := proto.Equal(rejected, old.GetRejected()) && path.GetRetryAfterUnix() == old.GetRetryAfterUnix() && path.GetTrialRetrySeconds() == old.GetTrialRetrySeconds()
+				newFailure := proto.Equal(rejected, selected) && path.GetRetryAfterUnix() > path.GetSwitchedUnix() && path.GetTrialRetrySeconds() == 0
 				if !retained && !newFailure {
 					return false
 				}
-			} else if path.GetRetryAfterUnix() != 0 {
+			} else if path.GetRetryAfterUnix() != 0 || path.GetTrialRetrySeconds() != 0 {
 				return false
 			}
-		} else if path.GetLastGood() != nil || path.GetRejected() != nil || path.GetRetryAfterUnix() != 0 {
+		} else if path.GetLastGood() != nil || path.GetRejected() != nil || path.GetRetryAfterUnix() != 0 || path.GetTrialRetrySeconds() != 0 {
 			return false
 		}
 		selection := proto.CloneOf(path)
 		selection.Previous, selection.LastGood, selection.SwitchedUnix, selection.SwitchReason, selection.SwitchBackoff = nil, nil, 0, "", 0
-		selection.Rejected, selection.RetryAfterUnix = nil, 0
+		selection.Rejected, selection.RetryAfterUnix, selection.TrialRetrySeconds = nil, 0, 0
 		if path.GetPrevious() != nil &&
 			(path.GetSwitchReason() == mesh.PathFailed || path.GetSwitchReason() == mesh.PathRelayMoved) &&
 			proto.Equal(selection, old.GetPrevious()) {
@@ -354,4 +357,14 @@ func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 		}
 	}
 	return len(prior) == 0
+}
+
+func recordedTrialRejection(old, next *spec.FleetMeshPath) bool {
+	delay := next.GetTrialRetrySeconds()
+	if old == nil || delay < 600 || delay > 86400 || next.GetRejected() == nil || next.GetRetryAfterUnix() <= 0 {
+		return false
+	}
+	base := proto.CloneOf(next)
+	base.Rejected, base.RetryAfterUnix, base.TrialRetrySeconds = old.GetRejected(), old.GetRetryAfterUnix(), old.GetTrialRetrySeconds()
+	return proto.Equal(base, old)
 }
