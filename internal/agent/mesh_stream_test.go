@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -67,4 +68,44 @@ func TestMeshPolicySurvivesItsOwnControlStream(t *testing.T) {
 	if err := proto.Unmarshal(raw, &saved); err != nil || !proto.Equal(&saved, policy) {
 		t.Fatalf("losing the stream changed the checkpoint: %v, %v", &saved, err)
 	}
+}
+
+type steadyMeshReport struct{ agentmesh.Manager }
+
+func (*steadyMeshReport) Apply(context.Context, *agentv1.MeshDesired) error { return nil }
+
+func (*steadyMeshReport) Report(context.Context) *agentv1.MeshReport {
+	return &agentv1.MeshReport{Running: true, Peers: []*agentv1.MeshHandshake{{ServerId: "b", ProbeMtu: 1440}}}
+}
+
+func TestMeshStreamRepeatsFailedEchoDuringPreviousIngressOverlap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		desired := make(chan *agentv1.MeshDesired, 1)
+		desired <- &agentv1.MeshDesired{PathLease: &agentv1.MeshPathLease{ExpiresUnix: time.Now().Add(45 * time.Second).Unix()}}
+		done := make(chan error, 1)
+		reports := make(chan struct{}, 10)
+		go func() {
+			done <- runMeshStream(ctx, Config{Mesh: &steadyMeshReport{}}, desired, func(*agentv1.ConnectRequest) error {
+				reports <- struct{}{}
+				return nil
+			})
+		}()
+		defer func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}()
+		time.Sleep(31 * time.Second)
+		synctest.Wait()
+		if got := len(reports); got != 4 {
+			t.Fatalf("expected initial, apply and two unchanged failure samples, got %d", got)
+		}
+		time.Sleep(15 * time.Second)
+		synctest.Wait()
+		if got := len(reports); got != 4 {
+			t.Fatalf("the forced sample outlived the overlap: %d reports", got)
+		}
+	})
 }

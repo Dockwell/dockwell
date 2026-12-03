@@ -159,7 +159,7 @@ type Engine struct {
 	onUnit        func(server string)
 	meshDNSDrain  func(context.Context, resource.Ref, string) (func(bool), error)
 	meshPeerPath  func(string, string) bool
-	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh) error
+	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh, bool) error
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -741,7 +741,7 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
-	// MeshPathsOnly is recorded only after comparing the full mesh specs.
+	// MeshPathsOnly identifies path changes covered by existing endpoint approval.
 	MeshPathsOnly          bool                          `json:",omitempty"`
 	StalePostgresPromotion bool                          `json:",omitempty"`
 	PromotesPostgres       bool                          `json:",omitempty"`
@@ -3956,7 +3956,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	keyNotes = append(keyNotes, shared...)
 	for i := range items {
 		rp := items[i].resourcePlan(actions[items[i].id])
-		rp.MeshPathsOnly = meshPathsOnly(items[i].current, items[i].spec)
+		rp.MeshPathsOnly = meshPathsOnly(items[i].current, items[i].spec) && !meshReviewedSwitch(items[i].current, items[i].spec)
 		w := storage[items[i].id]
 		rp.Storage, rp.StorageBefore, rp.Reads, rp.ReadsBefore = w.storage[1], w.storage[0], w.reads[1], w.reads[0]
 		rp.Sets, rp.SetsBefore = w.sets[1], w.sets[0]
@@ -5126,7 +5126,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
 			return err
 		}
-		if err := e.checkMeshPaths(items); err != nil {
+		if err := e.checkMeshPaths(items, create == nil); err != nil {
 			return err
 		}
 		// Nor may a server it adds a replica on have been cordoned, drained or

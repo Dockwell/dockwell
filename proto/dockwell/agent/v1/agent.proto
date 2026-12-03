@@ -4068,6 +4068,28 @@ message MeshDesired {
   // Mesh 2 uses fields 570 to 579 (ADR 0121).
   repeated MeshDNSRecord dns_records = 570;
   MeshTransit transit = 571;
+  // Temporary receive permissions and WireGuard verification for a path handoff.
+  MeshPathLease path_lease = 630;
+}
+
+// MeshPathLease bounds temporary policy independently of the control stream.
+message MeshPathLease {
+  string id = 1;
+  int64 expires_unix = 2;
+  MeshDesired settled = 3;
+  reserved 4 to 12;
+  repeated MeshPathTrialPeer trial_peers = 13;
+  // Set after every participant has acknowledged the prepared policy.
+  bool trial_start = 14;
+}
+
+// MeshPathTrialPeer describes an existing peer and the path it must prove.
+message MeshPathTrialPeer {
+  string server_id = 1;
+  string endpoint = 2;
+  string relay_endpoint = 3;
+  uint32 mtu = 4;
+  bool initiate = 5;
 }
 
 // MeshDNSRecord gives one address and the managed source subnets allowed to see it.
@@ -4120,6 +4142,9 @@ message MeshPeer {
   repeated MeshNetwork networks = 8;
   repeated MeshLink links = 9;
   bool roaming = 10;
+  // Slice 2. Alternate approved ingress addresses during a handoff.
+  repeated string alternate_outer_addresses = 630;
+  uint32 route_mtu = 631;
 }
 
 // MeshNetwork identifies an environment's routed subnet on one server.
@@ -4156,6 +4181,12 @@ message MeshReport {
   repeated MeshDNSObservation dns_observations = 574;
   // A bridge resolver warning that does not stop the WireGuard mesh.
   string dns_problem = 575;
+  bool supports_path_handoff = 630;
+  repeated MeshPathReceipt path_receipts = 631;
+  reserved 632, 634, 635, 636;
+  string trial_passed_lease = 633;
+  bool supports_padded_path_probes = 637;
+  string trial_failed_lease = 638;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -4178,6 +4209,7 @@ message MeshPathProbePeer {
 message MeshPathProbeEndpoint {
   string kind = 1;
   string address = 2;
+  bool padded = 3;
 }
 
 // MeshPathProbeResult is a recent bounded round trip or its failure reason.
@@ -4190,6 +4222,20 @@ message MeshPathProbeResult {
   // Source IP as seen by the responder, signed in its reply.
   string observed_source = 6;
   string grant_id = 7;
+  bytes nonce = 8;
+  bytes key_id = 9;
+  uint32 payload_size = 10;
+}
+
+// MeshPathReceipt is an observation on the authenticated receiver stream.
+message MeshPathReceipt {
+  string server_id = 1;
+  bytes key_id = 2;
+  bytes nonce = 3;
+  string destination = 4;
+  string source = 5;
+  bool tailscale = 6;
+  uint32 payload_size = 7;
 }
 
 // MeshDNSObservation holds the last eligible workload on a reviewed bridge.
@@ -4211,6 +4257,12 @@ message MeshHandshake {
   string problem = 5;
   string observed_endpoint = 6;
   bool probe_passed = 7;
+  string probe_endpoint = 8;
+  string probe_relay_endpoint = 9;
+  uint64 probe_generation = 10;
+  // Installed route ceiling tested with a DF echo, or zero if untested.
+  uint32 probe_mtu = 11;
+  bool full_probe_passed = 12;
 }
 
 // MeshLink allows traffic between the two named environment subnets on these peers.

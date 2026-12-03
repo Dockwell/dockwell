@@ -118,7 +118,6 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 		}
 		for _, change := range []struct{ override, before, after string }{
 			{"203.0.113.10:51820", "198.51.100.10:51821", "203.0.113.10:51821"},
-			{"", "203.0.113.10:51821", "198.51.100.10:51821"},
 		} {
 			p, err := m.Plan(ctx, &v1.PlanServerMeshRequest{ServerId: "public-a", EndpointOverride: change.override}, by)
 			if err != nil || !engine.TouchesAccess(p) {
@@ -148,10 +147,10 @@ func TestRelayAndRotationRequireAnAppliedMeshPlan(t *testing.T) {
 			reportPathTests(t, m, reporters, passPaths)
 			run()
 			run()
-			assertRelay(change.after)
+			assertRelay(change.before)
 			after := state()
-			if after.revision != before.revision+1 || !proto.Equal(before.membersInFleet()["public-a"], after.membersInFleet()["public-a"]) {
-				t.Fatal("the measured relay move changed membership or needed more than one revision")
+			if after.revision != before.revision || !proto.Equal(before.membersInFleet()["public-a"], after.membersInFleet()["public-a"]) {
+				t.Fatal("discovery from an older agent changed the relay before verification")
 			}
 		}
 		change, err := m.Plan(ctx, &v1.PlanServerMeshRequest{RelayServerId: "public-b", RotateServerId: "nat-a"}, by)
@@ -418,6 +417,17 @@ func TestAutomaticRelayMoveRequiresEveryAffectedPairAndReviewedDestination(t *te
 		t.Fatalf("moved the relay before its last affected pair passed: %v", got)
 	}
 	s.paths.results[pathProbeKey{"c", "relay", addresses.PathRelay, replacement}] = &agentv1.MeshPathProbeResult{Outcome: addresses.ProbePassed}
+	if got := s.automaticPaths(); got != nil {
+		t.Fatalf("discovery alone moved the relay: %v", got)
+	}
+	s.paths.stage = make(map[pathPair]*spec.FleetMeshPath)
+	for _, before := range config.GetPaths() {
+		if before.GetKind() == addresses.PathRelay {
+			after := proto.CloneOf(before)
+			after.RelayEndpoint = replacement
+			s.paths.stage[pairOf(after.GetFirstServer(), after.GetSecondServer())] = after
+		}
+	}
 	got := s.automaticPaths()
 	if len(got.GetPaths()) != 3 || got.GetPaths()[0].GetRelayEndpoint() != replacement || got.GetPaths()[2].GetRelayEndpoint() != replacement {
 		t.Fatalf("the replacement was not installed for both pairs: %v", got)
@@ -439,6 +449,7 @@ func TestAutomaticRelayMoveRequiresEveryAffectedPairAndReviewedDestination(t *te
 			}
 		}
 	}
+	s.paths.stage = nil
 	s.paths.connected["relay"] = false
 	if got := s.automaticPaths(); got != nil {
 		t.Fatalf("a changed restricted path was selected without a current relay report: %v", got)

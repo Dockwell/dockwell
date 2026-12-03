@@ -59,40 +59,50 @@ type Manager struct {
 	// let it reach. It mustn't block.
 	IngressLoaded func()
 	// loaded are the cgroups the rules that are loaded resolved, nil while none are.
-	loaded       atomic.Pointer[ingressSockets]
-	inspected    atomic.Bool
-	lastLocal    []network
-	mu           sync.Mutex
-	desired      *agentv1.MeshDesired
-	key          wgtypes.Key
-	probeProblem string
-	probed       bool
-	running      bool
-	volumeSource volumePath
-	volumePull   volumePath
-	lastFirewall string
-	firewallHash [32]byte
-	lastProbe    time.Time
-	retryAt      time.Time
-	retryDelay   time.Duration
-	probeRoutes  []string
-	applied      []byte
-	changed      chan struct{}
-	defaultMu    sync.Mutex
-	dns          meshDNS
-	dnsRetry     bool
-	dnsRules     string
-	dnsFailures  map[string]uint8
-	dnsLoopback  map[network]bool
-	dnsProblem   string
-	dnsBlocked   bool
-	nextKey      wgtypes.Key
-	keys         publicKeys
-	nextKeys     publicKeys
-	buildPaths   map[buildPath]int
-	buildDirty   bool
-	endpoints    map[string]endpointReservation
-	pathResults  []*agentv1.MeshPathProbeResult
+	loaded         atomic.Pointer[ingressSockets]
+	inspected      atomic.Bool
+	lastLocal      []network
+	mu             sync.Mutex
+	desired        *agentv1.MeshDesired
+	key            wgtypes.Key
+	probeProblem   string
+	probed         bool
+	running        bool
+	volumeSource   volumePath
+	volumePull     volumePath
+	lastFirewall   string
+	firewallHash   [32]byte
+	lastProbe      time.Time
+	retryAt        time.Time
+	retryDelay     time.Duration
+	probeRoutes    []string
+	applied        []byte
+	changed        chan struct{}
+	defaultMu      sync.Mutex
+	dns            meshDNS
+	dnsRetry       bool
+	dnsRules       string
+	dnsFailures    map[string]uint8
+	dnsLoopback    map[network]bool
+	dnsProblem     string
+	dnsBlocked     bool
+	nextKey        wgtypes.Key
+	keys           publicKeys
+	nextKeys       publicKeys
+	buildPaths     map[buildPath]int
+	buildDirty     bool
+	endpoints      map[string]endpointReservation
+	pathResults    []*agentv1.MeshPathProbeResult
+	pathReceipts   []*agentv1.MeshPathReceipt
+	transportRetry *agentv1.MeshDesired
+	stopRetry      *string
+
+	trialID        string
+	trialPassed    bool
+	trialDrops     []trialSource
+	trialDropUntil time.Time
+	echoPolicy     []byte
+	recentEchoes   map[string]time.Time
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -269,15 +279,50 @@ func (m *Manager) Restore(ctx context.Context) error {
 	if err := proto.Unmarshal(body, &desired); err != nil {
 		return errors.Join(cleanup, err)
 	}
-	applyErr := m.apply(ctx, &desired, false)
+	_ = os.Remove(m.file("transport.pb"))
+	settled := settledPolicy(&desired, time.Now())
+	if settled.GetPathLease().GetId() != "" {
+		// The working policy survives a restart. A new trial starts with a new
+		// controller delivery, after stale resources have been removed.
+		settled = settled.GetPathLease().GetSettled()
+	}
+	var previous *agentv1.MeshDesired
+	if settled != &desired {
+		previous = trialIngress(&desired)
+		body, err := proto.Marshal(settled)
+		if err == nil {
+			err = writeFile(m.file("desired.pb"), body)
+		}
+		cleanup = errors.Join(cleanup, err)
+	}
+	applyErr := m.apply(ctx, settled, previous, false)
 	if applyErr == nil {
 		m.inspected.Store(true)
 	}
 	return errors.Join(cleanup, applyErr)
 }
 
+// A path-only policy preserves the inner identity, peers and firewall
+// permissions. Finish applying it even if its control stream closes mid-call.
+func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
+	if a.GetListenPort() == 0 || b.GetListenPort() == 0 || len(a.GetPeers()) != len(b.GetPeers()) {
+		return false
+	}
+	strip := func(d *agentv1.MeshDesired) *agentv1.MeshDesired {
+		d = proto.CloneOf(d)
+		d.PathMtu, d.Generation, d.Transit, d.DnsRecords, d.PathLease = 0, 0, nil, nil, nil
+		for _, peer := range d.GetPeers() {
+			peer.Endpoint, peer.OuterAddress, peer.KeepAlive, peer.Roaming = "", "", false, false
+			peer.AlternateOuterAddresses, peer.RouteMtu = nil, 0
+		}
+		return d
+	}
+	return proto.Equal(strip(a), strip(b))
+}
+
 // Apply checkpoints the full peer set and then converges the local data plane.
 func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
+	desired = settledPolicy(desired, time.Now())
 	if desired.GetPathProbes() != nil {
 		desired = proto.CloneOf(desired)
 		desired.PathProbes = nil
@@ -288,12 +333,45 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 		m.probe(ctx)
 		return nil
 	}
+	if desired.GetPathLease().GetTrialStart() {
+		return m.applyPathTrial(ctx, desired)
+	}
+	if lease := desired.GetPathLease(); lease.GetId() != "" && lease.GetId() == m.trialID {
+		desired = lease.GetSettled()
+	}
 	if !m.probed && desired.GetListenPort() == 0 && desired.GetGeneration() == 0 {
 		return nil
 	}
 	if time.Now().Before(m.retryAt) && proto.Equal(m.desired, desired) {
 		return nil // a repeated control-plane message must respect the retry delay
 	}
+	if m.running && proto.Equal(m.desired, desired) {
+		return nil
+	}
+	if lease := desired.GetPathLease(); m.running && lease.GetId() != "" {
+		settled := lease.GetSettled()
+		// Production revocations take effect even if the optional transport
+		// cannot be prepared. A failed prepare can then only restore that policy.
+		if !sameInnerPolicy(m.desired, settled) || !transportAuthorityContinues(m.desired, settled) {
+			if err := m.applyPolicy(ctx, settled); err != nil {
+				return err
+			}
+		}
+	}
+	return m.applyPolicy(ctx, desired)
+}
+
+func (m *Manager) applyPolicy(ctx context.Context, desired *agentv1.MeshDesired) error {
+	if m.running && proto.Equal(m.desired, desired) {
+		return nil
+	}
+
+	if m.running && sameInnerPolicy(m.desired, desired) && !sameExceptDNS(m.desired, desired) &&
+		transportAuthorityContinues(m.desired, desired) &&
+		(desired.GetPathLease() != nil || m.desired.GetPathLease() != nil || proto.Equal(m.desired.GetTransit(), desired.GetTransit())) {
+		return m.applyTransport(ctx, desired)
+	}
+
 	body, err := proto.Marshal(desired)
 	if err != nil {
 		return err
@@ -305,11 +383,16 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 	if err != nil {
 		// Do not leave removed peers live if the checkpoint couldn't be saved.
 		block := m.desired.GetContainerBlock()
+		if unlinkErr := os.Remove(m.file("desired.pb")); unlinkErr != nil && !errors.Is(unlinkErr, os.ErrNotExist) {
+			err = errors.Join(err, unlinkErr)
+		}
 		m.desired, m.running, m.applied = nil, false, nil
 		m.dns.install(nil)
 		m.resetRetry()
 		if !m.Fake {
-			err = errors.Join(err, m.stop(ctx, block))
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			err = errors.Join(err, m.stop(cleanup, block))
 		}
 		return err
 	}
@@ -319,7 +402,67 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 		m.applied = fleet.PolicyDigest(desired)
 		return nil
 	}
-	return m.apply(ctx, desired, true)
+	return m.apply(ctx, desired, nil, true)
+}
+
+// applyTransport keeps all inner admissions and interfaces live on failure.
+// The durable policy advances only after the kernel accepts the path changes.
+func (m *Manager) applyTransport(ctx context.Context, desired *agentv1.MeshDesired) error {
+	if m.Fake {
+		return m.updateTransport(ctx, desired, func(context.Context) error { return nil })
+	}
+	previous := m.desired
+	var release func(context.Context) error
+	return m.updateTransport(ctx, desired, func(local context.Context) error {
+		if m.desired == previous {
+			var cleanupErr error
+			if release != nil {
+				cleanupErr = release(local)
+				release = nil
+			}
+			return errors.Join(cleanupErr, m.startFrom(local, desired))
+		}
+		return m.installFrom(local, previous, &release)
+	})
+}
+
+func (m *Manager) updateTransport(ctx context.Context, desired *agentv1.MeshDesired, install func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	previous := m.desired
+	body, err := proto.Marshal(desired)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
+		return err
+	}
+	stage := m.file("transport.pb")
+	if err := writeFile(stage, body); err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(stage) }()
+	m.desired = desired
+	err = install(ctx)
+	if err == nil {
+		err = os.Rename(stage, m.file("desired.pb"))
+	}
+	if err != nil {
+		m.desired = previous
+		restore, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer stop()
+		revertErr := install(restore)
+		if revertErr != nil {
+			m.transportRetry = desired
+		} else {
+			m.transportRetry = nil
+		}
+		return errors.Join(err, revertErr)
+	}
+	m.transportRetry = nil
+	m.desired, m.applied = desired, fleet.PolicyDigest(desired)
+	m.dns.install(desired.GetDnsRecords())
+	return nil
 }
 
 // Forget tears down the peer plane while leaving each container's local NAT.
@@ -419,9 +562,10 @@ func (m *Manager) checkDocker(ctx context.Context) error {
 	return nil
 }
 
-func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, release bool) error {
+func (m *Manager) apply(ctx context.Context, desired, previous *agentv1.MeshDesired, release bool) error {
 	previousBlock := m.desired.GetContainerBlock()
 	if !proto.Equal(m.desired, desired) {
+		m.transportRetry = nil
 		m.resetRetry()
 		m.dnsFailures = nil
 		m.dns.reach.Store(nil)
@@ -461,10 +605,11 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 			return err
 		}
 		_ = m.refreshDNS(ctx)
-	} else if err := m.start(ctx); err != nil {
+	} else if err := m.startFrom(ctx, previous); err != nil {
 		m.startFailed(time.Now(), err)
-		return errors.Join(err, removeLink())
+		return errors.Join(err, pauseMesh())
 	} else {
+		m.stopRetry = nil
 		m.resetRetry()
 		m.running = true
 		// A DNS listener failure leaves the mesh and its ingress paths live.
@@ -482,6 +627,14 @@ func (m *Manager) apply(ctx context.Context, desired *agentv1.MeshDesired, relea
 }
 
 func (m *Manager) start(ctx context.Context) error {
+	return m.startFrom(ctx, nil)
+}
+
+func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) error {
+	return m.installFrom(ctx, previous, nil)
+}
+
+func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired, releaseOnCheckpointFailure *func(context.Context) error) (err error) {
 	if m.desired.GetListenPort() != fleet.Port {
 		return errors.New("unexpected mesh UDP port")
 	}
@@ -491,29 +644,92 @@ func (m *Manager) start(ctx context.Context) error {
 	if err := m.selectKey(m.desired.GetPublicKey()); err != nil {
 		return err
 	}
+	if m.desired.GetTransit() != nil {
+		created, reserveErr := reserveTransit()
+		if reserveErr != nil {
+			return reserveErr
+		}
+		if created {
+			oldScript, oldSockets := m.lastFirewall, m.loaded.Load()
+			release := func(local context.Context) error {
+				if err := pauseTransit(); err != nil {
+					return err
+				}
+				var firewallErr error
+				if m.lastFirewall != oldScript {
+					if oldSockets != nil {
+						firewallErr = m.loadFirewall(local, previous, oldScript, m.dnsRules, *oldSockets)
+					} else {
+						firewallErr = m.runNft(local, "table "+table+" {}\ndelete table "+table+"\n", false)
+						if firewallErr == nil {
+							m.lastFirewall, m.firewallHash = "", [32]byte{}
+							m.loaded.Store(nil)
+						}
+					}
+				}
+				m.forgetTransitDrops()
+				if firewallErr != nil {
+					m.loaded.Store(nil)
+					return firewallErr
+				}
+				return m.releaseTransit(local)
+			}
+			defer func() {
+				if err == nil {
+					if releaseOnCheckpointFailure != nil {
+						*releaseOnCheckpointFailure = release
+					}
+					return
+				}
+				local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+				defer cancel()
+				err = errors.Join(err, release(local))
+			}()
+		}
+	}
 	for _, rule := range m.guardRules() {
 		if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
 			return fmt.Errorf("can't install the mesh's iptables-legacy guard: %w", err)
 		}
 	}
-	if err := m.updateFirewall(ctx); err != nil {
+	if m.desired.GetTransit() != nil {
+		// An owned active relay may still carry the unlabelled rules from an
+		// older agent. Install the owned guards before retiring those rules.
+		for _, rule := range interfaceGuardRules(fleet.TransitInterface) {
+			if err := m.setRule(ctx, iptablesLegacy, rule, false); err != nil {
+				return err
+			}
+		}
+	}
+	// The rules and WireGuard must use the same policy even if the lease expires
+	// during installation. Maintenance withdraws both after expiry.
+	local, err := m.localNetworks(ctx)
+	if err != nil {
+		return err
+	}
+	if err := m.applyFirewallFor(ctx, m.desired, local, false, m.dnsRules); err != nil {
 		return err
 	}
 	if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err != nil {
 		return fmt.Errorf("can't install Docker's DOCKER-USER mesh rule: %w", err)
 	}
-	if err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), m.desired.GetTransit() != nil); err != nil {
-		return fmt.Errorf("can't configure Docker's relay forwarding rule: %w", err)
+	if m.desired.GetTransit() != nil {
+		if err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), true); err != nil {
+			return fmt.Errorf("can't configure Docker's relay forwarding rule: %w", err)
+		}
 	}
 	for _, rule := range previousDockerRules(m.desired.GetContainerBlock()) {
 		if err := m.setRule(ctx, iptables, rule, false); err != nil {
 			return err
 		}
 	}
-	if err := configureKernel(m.desired, &m.key); err != nil {
-		return err
+	if m.desired.GetTransit() == nil {
+		m.forgetTransitDrops()
+		if err := m.releaseTransit(ctx); err != nil {
+			return err
+		}
 	}
-	return nil
+	return configureKernelFrom(m.desired, previous, &m.key)
 }
 
 func (m *Manager) runNft(ctx context.Context, script string, check bool) error {
@@ -549,6 +765,10 @@ func (m *Manager) updateFirewall(ctx context.Context) error {
 // the time nft looks fails the whole load; the rules then load without the paths
 // out, rather than take the mesh down, and the next repair tries again.
 func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool, dns string) error {
+	return m.applyFirewallFor(ctx, settledPolicy(m.desired, time.Now()), local, force, dns)
+}
+
+func (m *Manager) applyFirewallFor(ctx context.Context, policy *agentv1.MeshDesired, local []network, force bool, dns string) error {
 	m.lastLocal = local
 	sockets := m.ingressSockets(ctx)
 	if m.approvesVolumePath(m.volumeSource) {
@@ -558,15 +778,18 @@ func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool
 		sockets.volumePull = m.volumePull
 	}
 	builds := m.activeBuildPaths()
-	script := firewall(m.desired, local, true, sockets, builds)
+	script := firewall(policy, local, true, sockets, builds)
 	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {
+		if policy != nil && policy.GetTransit() == nil {
+			return pauseTransit()
+		}
 		return nil
 	}
-	err := m.loadFirewall(ctx, script, dns, sockets)
+	err := m.loadFirewall(ctx, policy, script, dns, sockets)
 	if err == nil || len(sockets.matches()) == 0 {
 		return err
 	}
-	if retry := m.loadFirewall(ctx, firewall(m.desired, local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
+	if retry := m.loadFirewall(ctx, policy, firewall(policy, local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
 		return errors.Join(err, retry)
 	}
 	return nil
@@ -604,7 +827,8 @@ func (m *Manager) Reload(ctx context.Context) error {
 		return nil
 	}
 	if err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules); err != nil {
-		_ = removeLink()
+		_ = pauseMesh()
+		m.trialDrops = nil
 		m.running = false
 		m.applied = nil
 		m.loaded.Store(nil)
@@ -615,7 +839,9 @@ func (m *Manager) Reload(ctx context.Context) error {
 
 // Report reads WireGuard counters and the routable Docker network inventory.
 func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
-	report, desired := m.readReport(ctx)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	report, desired := m.readReportLocked(ctx)
 	if desired != nil {
 		probePeers(desired, report.GetPeers())
 		m.rememberPeerProbes(desired, report.GetPeers())
@@ -623,17 +849,22 @@ func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 	return report
 }
 
-func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired) {
 	if !m.probed {
 		return nil, nil
 	}
 	out := &agentv1.MeshReport{
 		Unavailable: m.probeProblem, Running: m.running,
 		Generation: m.desired.GetGeneration(), Applied: bytes.Clone(m.applied),
-		DnsProblem:         m.dnsStatus(),
-		SupportsPathProbes: true,
+		DnsProblem:               m.dnsStatus(),
+		SupportsPathProbes:       true,
+		SupportsPathHandoff:      true,
+		SupportsPaddedPathProbes: true,
+	}
+	if m.trialPassed {
+		out.TrialPassedLease = m.trialID
+	} else {
+		out.TrialFailedLease = m.trialID
 	}
 	if !m.Fake {
 		out.TailscaleAddresses = tailscaleAddresses()
@@ -646,6 +877,14 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		clear(m.pathResults[:n])
 		m.pathResults = m.pathResults[n:]
 		if len(m.pathResults) != 0 {
+			m.signalChange()
+		}
+	}
+	if n := min(len(m.pathReceipts), fleet.ProbeBatchSize); n > 0 {
+		out.PathReceipts = slices.Clone(m.pathReceipts[:n])
+		clear(m.pathReceipts[:n])
+		m.pathReceipts = m.pathReceipts[n:]
+		if len(m.pathReceipts) != 0 {
 			m.signalChange()
 		}
 	}

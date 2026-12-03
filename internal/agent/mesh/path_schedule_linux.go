@@ -5,6 +5,7 @@ package mesh
 import (
 	"context"
 	"net"
+	"slices"
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -67,8 +68,8 @@ func (s *probeSchedule) next(now time.Time) *probeJob {
 }
 
 type completedProbe struct {
-	job *probeJob
-	row *agentv1.MeshPathProbeResult
+	job  *probeJob
+	rows [2]*agentv1.MeshPathProbeResult
 }
 
 // RunPathProbes keeps grants and per-direction schedules on the authenticated
@@ -79,7 +80,14 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 	var families []string
 	var schedule probeSchedule
 	var tail []string
-	listener := new(pathListener)
+	receipts := make(chan *agentv1.MeshPathReceipt, fleet.ProbeBatchSize*4)
+	listener := &pathListener{receipt: func(receipt *agentv1.MeshPathReceipt) {
+		select {
+		case receipts <- receipt:
+		default:
+		}
+	}}
+
 	ticks := time.NewTicker(time.Second / pathRate)
 	defer ticks.Stop()
 	leases := time.NewTicker(20 * time.Second)
@@ -107,7 +115,7 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 	defer closeListener()
 	defer func() {
 		m.mu.Lock()
-		m.pathResults = nil
+		m.pathResults, m.pathReceipts = nil, nil
 		m.mu.Unlock()
 	}()
 	serve := func() {
@@ -161,18 +169,29 @@ func (m *Manager) RunPathProbes(ctx context.Context, configs <-chan *agentv1.Mes
 				job.cancel = stop
 				active++
 				peer, target, local := job.peer, job.target, tail
-				go func() { done <- completedProbe{job, testPath(work, peer, target, local, m.Fake)} }()
+				go func() { done <- completedProbe{job, testPathPair(work, peer, target, local, m.Fake)} }()
 			}
 		case result := <-done:
 			active--
 			result.job.cancel()
 			result.job.cancel = nil
-			if result.row != nil && schedule.jobs[result.job.key] == result.job {
-				pending = append(pending, result.row)
+			if schedule.jobs[result.job.key] == result.job {
+				for _, row := range result.rows {
+					if row != nil {
+						pending = append(pending, row)
+					}
+				}
 			}
 		case <-batches.C:
-			if len(pending) != 0 {
+			n := len(receipts)
+			if len(pending) != 0 || n != 0 {
 				m.mu.Lock()
+				for range n {
+					m.pathReceipts = append(m.pathReceipts, <-receipts)
+				}
+				if limit := fleet.ProbeBatchSize * 4; len(m.pathReceipts) > limit {
+					m.pathReceipts = slices.Clone(m.pathReceipts[len(m.pathReceipts)-limit:])
+				}
 				m.pathResults = append(m.pathResults, pending...)
 				if len(m.pathResults) > (fleet.MaxServers-1)*fleet.MaxProbeCandidates {
 					m.pathResults = m.pathResults[len(m.pathResults)-(fleet.MaxServers-1)*fleet.MaxProbeCandidates:]

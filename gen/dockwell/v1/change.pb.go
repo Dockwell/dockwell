@@ -15969,8 +15969,10 @@ type PlanServerMeshRequest struct {
 	RelayServerId string `protobuf:"bytes,570,opt,name=relay_server_id,json=relayServerId,proto3" json:"relay_server_id,omitempty"`
 	// Replace this member's key with the new key its agent has staged.
 	RotateServerId string `protobuf:"bytes,571,opt,name=rotate_server_id,json=rotateServerId,proto3" json:"rotate_server_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Review one measured path for an already connected pair.
+	PathSwitch    *ServerMeshPathSwitch `protobuf:"bytes,572,opt,name=path_switch,json=pathSwitch,proto3" json:"path_switch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PlanServerMeshRequest) Reset() {
@@ -16066,6 +16068,74 @@ func (x *PlanServerMeshRequest) GetRotateServerId() string {
 	return ""
 }
 
+func (x *PlanServerMeshRequest) GetPathSwitch() *ServerMeshPathSwitch {
+	if x != nil {
+		return x.PathSwitch
+	}
+	return nil
+}
+
+// ServerMeshPathSwitch identifies the pair and measured path shown in status.
+type ServerMeshPathSwitch struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	FirstServerId  string                 `protobuf:"bytes,1,opt,name=first_server_id,json=firstServerId,proto3" json:"first_server_id,omitempty"`
+	SecondServerId string                 `protobuf:"bytes,2,opt,name=second_server_id,json=secondServerId,proto3" json:"second_server_id,omitempty"`
+	Kind           string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ServerMeshPathSwitch) Reset() {
+	*x = ServerMeshPathSwitch{}
+	mi := &file_dockwell_v1_change_proto_msgTypes[150]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServerMeshPathSwitch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServerMeshPathSwitch) ProtoMessage() {}
+
+func (x *ServerMeshPathSwitch) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_change_proto_msgTypes[150]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServerMeshPathSwitch.ProtoReflect.Descriptor instead.
+func (*ServerMeshPathSwitch) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{150}
+}
+
+func (x *ServerMeshPathSwitch) GetFirstServerId() string {
+	if x != nil {
+		return x.FirstServerId
+	}
+	return ""
+}
+
+func (x *ServerMeshPathSwitch) GetSecondServerId() string {
+	if x != nil {
+		return x.SecondServerId
+	}
+	return ""
+}
+
+func (x *ServerMeshPathSwitch) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
 // PlanServerMeshResponse contains the change for an admin to review.
 type PlanServerMeshResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -16076,7 +16146,7 @@ type PlanServerMeshResponse struct {
 
 func (x *PlanServerMeshResponse) Reset() {
 	*x = PlanServerMeshResponse{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[150]
+	mi := &file_dockwell_v1_change_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16088,7 +16158,7 @@ func (x *PlanServerMeshResponse) String() string {
 func (*PlanServerMeshResponse) ProtoMessage() {}
 
 func (x *PlanServerMeshResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[150]
+	mi := &file_dockwell_v1_change_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16101,7 +16171,7 @@ func (x *PlanServerMeshResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanServerMeshResponse.ProtoReflect.Descriptor instead.
 func (*PlanServerMeshResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{150}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *PlanServerMeshResponse) GetChange() *Change {
@@ -16123,7 +16193,7 @@ type PlanHetznerProjectRequest struct {
 
 func (x *PlanHetznerProjectRequest) Reset() {
 	*x = PlanHetznerProjectRequest{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[151]
+	mi := &file_dockwell_v1_change_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16135,7 +16205,7 @@ func (x *PlanHetznerProjectRequest) String() string {
 func (*PlanHetznerProjectRequest) ProtoMessage() {}
 
 func (x *PlanHetznerProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[151]
+	mi := &file_dockwell_v1_change_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16148,7 +16218,7 @@ func (x *PlanHetznerProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanHetznerProjectRequest.ProtoReflect.Descriptor instead.
 func (*PlanHetznerProjectRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{151}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *PlanHetznerProjectRequest) GetApiToken() string {
@@ -16175,7 +16245,7 @@ type PlanHetznerProjectResponse struct {
 
 func (x *PlanHetznerProjectResponse) Reset() {
 	*x = PlanHetznerProjectResponse{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[152]
+	mi := &file_dockwell_v1_change_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16187,7 +16257,7 @@ func (x *PlanHetznerProjectResponse) String() string {
 func (*PlanHetznerProjectResponse) ProtoMessage() {}
 
 func (x *PlanHetznerProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[152]
+	mi := &file_dockwell_v1_change_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16200,7 +16270,7 @@ func (x *PlanHetznerProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanHetznerProjectResponse.ProtoReflect.Descriptor instead.
 func (*PlanHetznerProjectResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{152}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *PlanHetznerProjectResponse) GetChange() *Change {
@@ -16229,7 +16299,7 @@ type PlanProvisionServerRequest struct {
 
 func (x *PlanProvisionServerRequest) Reset() {
 	*x = PlanProvisionServerRequest{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[153]
+	mi := &file_dockwell_v1_change_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16241,7 +16311,7 @@ func (x *PlanProvisionServerRequest) String() string {
 func (*PlanProvisionServerRequest) ProtoMessage() {}
 
 func (x *PlanProvisionServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[153]
+	mi := &file_dockwell_v1_change_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16254,7 +16324,7 @@ func (x *PlanProvisionServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanProvisionServerRequest.ProtoReflect.Descriptor instead.
 func (*PlanProvisionServerRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{153}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *PlanProvisionServerRequest) GetName() string {
@@ -16323,7 +16393,7 @@ type PlanProvisionServerResponse struct {
 
 func (x *PlanProvisionServerResponse) Reset() {
 	*x = PlanProvisionServerResponse{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[154]
+	mi := &file_dockwell_v1_change_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16335,7 +16405,7 @@ func (x *PlanProvisionServerResponse) String() string {
 func (*PlanProvisionServerResponse) ProtoMessage() {}
 
 func (x *PlanProvisionServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[154]
+	mi := &file_dockwell_v1_change_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16348,7 +16418,7 @@ func (x *PlanProvisionServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanProvisionServerResponse.ProtoReflect.Descriptor instead.
 func (*PlanProvisionServerResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{154}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *PlanProvisionServerResponse) GetChange() *Change {
@@ -16369,7 +16439,7 @@ type PlanDeleteCloudServerRequest struct {
 
 func (x *PlanDeleteCloudServerRequest) Reset() {
 	*x = PlanDeleteCloudServerRequest{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[155]
+	mi := &file_dockwell_v1_change_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16381,7 +16451,7 @@ func (x *PlanDeleteCloudServerRequest) String() string {
 func (*PlanDeleteCloudServerRequest) ProtoMessage() {}
 
 func (x *PlanDeleteCloudServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[155]
+	mi := &file_dockwell_v1_change_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16394,7 +16464,7 @@ func (x *PlanDeleteCloudServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanDeleteCloudServerRequest.ProtoReflect.Descriptor instead.
 func (*PlanDeleteCloudServerRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{155}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *PlanDeleteCloudServerRequest) GetName() string {
@@ -16414,7 +16484,7 @@ type PlanDeleteCloudServerResponse struct {
 
 func (x *PlanDeleteCloudServerResponse) Reset() {
 	*x = PlanDeleteCloudServerResponse{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[156]
+	mi := &file_dockwell_v1_change_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16426,7 +16496,7 @@ func (x *PlanDeleteCloudServerResponse) String() string {
 func (*PlanDeleteCloudServerResponse) ProtoMessage() {}
 
 func (x *PlanDeleteCloudServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[156]
+	mi := &file_dockwell_v1_change_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16439,7 +16509,7 @@ func (x *PlanDeleteCloudServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanDeleteCloudServerResponse.ProtoReflect.Descriptor instead.
 func (*PlanDeleteCloudServerResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{156}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *PlanDeleteCloudServerResponse) GetChange() *Change {
@@ -16464,7 +16534,7 @@ type PlanFleetEntryRequest struct {
 
 func (x *PlanFleetEntryRequest) Reset() {
 	*x = PlanFleetEntryRequest{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[157]
+	mi := &file_dockwell_v1_change_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16476,7 +16546,7 @@ func (x *PlanFleetEntryRequest) String() string {
 func (*PlanFleetEntryRequest) ProtoMessage() {}
 
 func (x *PlanFleetEntryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[157]
+	mi := &file_dockwell_v1_change_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16489,7 +16559,7 @@ func (x *PlanFleetEntryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanFleetEntryRequest.ProtoReflect.Descriptor instead.
 func (*PlanFleetEntryRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{157}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *PlanFleetEntryRequest) GetDomain() string {
@@ -16544,7 +16614,7 @@ type PlanFleetEntryResponse struct {
 
 func (x *PlanFleetEntryResponse) Reset() {
 	*x = PlanFleetEntryResponse{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[158]
+	mi := &file_dockwell_v1_change_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16556,7 +16626,7 @@ func (x *PlanFleetEntryResponse) String() string {
 func (*PlanFleetEntryResponse) ProtoMessage() {}
 
 func (x *PlanFleetEntryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[158]
+	mi := &file_dockwell_v1_change_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16569,7 +16639,7 @@ func (x *PlanFleetEntryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanFleetEntryResponse.ProtoReflect.Descriptor instead.
 func (*PlanFleetEntryResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{158}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *PlanFleetEntryResponse) GetChange() *Change {
@@ -16600,7 +16670,7 @@ type PlanFleetPlacementRequest struct {
 
 func (x *PlanFleetPlacementRequest) Reset() {
 	*x = PlanFleetPlacementRequest{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[159]
+	mi := &file_dockwell_v1_change_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16612,7 +16682,7 @@ func (x *PlanFleetPlacementRequest) String() string {
 func (*PlanFleetPlacementRequest) ProtoMessage() {}
 
 func (x *PlanFleetPlacementRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[159]
+	mi := &file_dockwell_v1_change_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16625,7 +16695,7 @@ func (x *PlanFleetPlacementRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanFleetPlacementRequest.ProtoReflect.Descriptor instead.
 func (*PlanFleetPlacementRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{159}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *PlanFleetPlacementRequest) GetServiceId() string {
@@ -16680,7 +16750,7 @@ type PlanFleetPlacementResponse struct {
 
 func (x *PlanFleetPlacementResponse) Reset() {
 	*x = PlanFleetPlacementResponse{}
-	mi := &file_dockwell_v1_change_proto_msgTypes[160]
+	mi := &file_dockwell_v1_change_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16692,7 +16762,7 @@ func (x *PlanFleetPlacementResponse) String() string {
 func (*PlanFleetPlacementResponse) ProtoMessage() {}
 
 func (x *PlanFleetPlacementResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_change_proto_msgTypes[160]
+	mi := &file_dockwell_v1_change_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16705,7 +16775,7 @@ func (x *PlanFleetPlacementResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanFleetPlacementResponse.ProtoReflect.Descriptor instead.
 func (*PlanFleetPlacementResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{160}
+	return file_dockwell_v1_change_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *PlanFleetPlacementResponse) GetChange() *Change {
@@ -17843,7 +17913,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x11ToolboxActiveSwap\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x19\n" +
 	"\bsize_mib\x18\x02 \x01(\x04R\asizeMib\x12\x19\n" +
-	"\bused_mib\x18\x03 \x01(\x04R\ausedMib\"\xcd\x02\n" +
+	"\bused_mib\x18\x03 \x01(\x04R\ausedMib\"\x92\x03\n" +
 	"\x15PlanServerMeshRequest\x12\x18\n" +
 	"\aoverlay\x18\x01 \x01(\tR\aoverlay\x12%\n" +
 	"\x0econtainer_pool\x18\x02 \x01(\tR\rcontainerPool\x12\x1b\n" +
@@ -17854,7 +17924,13 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\vremove_link\x18\a \x01(\bR\n" +
 	"removeLink\x12'\n" +
 	"\x0frelay_server_id\x18\xba\x04 \x01(\tR\rrelayServerId\x12)\n" +
-	"\x10rotate_server_id\x18\xbb\x04 \x01(\tR\x0erotateServerId\"E\n" +
+	"\x10rotate_server_id\x18\xbb\x04 \x01(\tR\x0erotateServerId\x12C\n" +
+	"\vpath_switch\x18\xbc\x04 \x01(\v2!.dockwell.v1.ServerMeshPathSwitchR\n" +
+	"pathSwitch\"|\n" +
+	"\x14ServerMeshPathSwitch\x12&\n" +
+	"\x0ffirst_server_id\x18\x01 \x01(\tR\rfirstServerId\x12(\n" +
+	"\x10second_server_id\x18\x02 \x01(\tR\x0esecondServerId\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\"E\n" +
 	"\x16PlanServerMeshResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"^\n" +
 	"\x19PlanHetznerProjectRequest\x12!\n" +
@@ -18311,7 +18387,7 @@ func file_dockwell_v1_change_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_change_proto_enumTypes = make([]protoimpl.EnumInfo, 38)
-var file_dockwell_v1_change_proto_msgTypes = make([]protoimpl.MessageInfo, 162)
+var file_dockwell_v1_change_proto_msgTypes = make([]protoimpl.MessageInfo, 163)
 var file_dockwell_v1_change_proto_goTypes = []any{
 	(AppsOnRemoval)(0),                      // 0: dockwell.v1.AppsOnRemoval
 	(SystemServiceAction)(0),                // 1: dockwell.v1.SystemServiceAction
@@ -18501,37 +18577,38 @@ var file_dockwell_v1_change_proto_goTypes = []any{
 	(*HostToolboxStatus)(nil),               // 185: dockwell.v1.HostToolboxStatus
 	(*ToolboxActiveSwap)(nil),               // 186: dockwell.v1.ToolboxActiveSwap
 	(*PlanServerMeshRequest)(nil),           // 187: dockwell.v1.PlanServerMeshRequest
-	(*PlanServerMeshResponse)(nil),          // 188: dockwell.v1.PlanServerMeshResponse
-	(*PlanHetznerProjectRequest)(nil),       // 189: dockwell.v1.PlanHetznerProjectRequest
-	(*PlanHetznerProjectResponse)(nil),      // 190: dockwell.v1.PlanHetznerProjectResponse
-	(*PlanProvisionServerRequest)(nil),      // 191: dockwell.v1.PlanProvisionServerRequest
-	(*PlanProvisionServerResponse)(nil),     // 192: dockwell.v1.PlanProvisionServerResponse
-	(*PlanDeleteCloudServerRequest)(nil),    // 193: dockwell.v1.PlanDeleteCloudServerRequest
-	(*PlanDeleteCloudServerResponse)(nil),   // 194: dockwell.v1.PlanDeleteCloudServerResponse
-	(*PlanFleetEntryRequest)(nil),           // 195: dockwell.v1.PlanFleetEntryRequest
-	(*PlanFleetEntryResponse)(nil),          // 196: dockwell.v1.PlanFleetEntryResponse
-	(*PlanFleetPlacementRequest)(nil),       // 197: dockwell.v1.PlanFleetPlacementRequest
-	(*PlanFleetPlacementResponse)(nil),      // 198: dockwell.v1.PlanFleetPlacementResponse
-	nil,                                     // 199: dockwell.v1.RolloutPlan.RoutePortsEntry
-	(*v1alpha1.Spec)(nil),                   // 200: dockwell.resource.v1alpha1.Spec
-	(*timestamppb.Timestamp)(nil),           // 201: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),             // 202: google.protobuf.Duration
-	(*PackageUpdate)(nil),                   // 203: dockwell.v1.PackageUpdate
-	(TokenScope)(0),                         // 204: dockwell.v1.TokenScope
-	(*v1alpha1.LinkSet)(nil),                // 205: dockwell.resource.v1alpha1.LinkSet
-	(v1alpha1.ImageBuild_Builder)(0),        // 206: dockwell.resource.v1alpha1.ImageBuild.Builder
-	(v1alpha1.LinkPart)(0),                  // 207: dockwell.resource.v1alpha1.LinkPart
+	(*ServerMeshPathSwitch)(nil),            // 188: dockwell.v1.ServerMeshPathSwitch
+	(*PlanServerMeshResponse)(nil),          // 189: dockwell.v1.PlanServerMeshResponse
+	(*PlanHetznerProjectRequest)(nil),       // 190: dockwell.v1.PlanHetznerProjectRequest
+	(*PlanHetznerProjectResponse)(nil),      // 191: dockwell.v1.PlanHetznerProjectResponse
+	(*PlanProvisionServerRequest)(nil),      // 192: dockwell.v1.PlanProvisionServerRequest
+	(*PlanProvisionServerResponse)(nil),     // 193: dockwell.v1.PlanProvisionServerResponse
+	(*PlanDeleteCloudServerRequest)(nil),    // 194: dockwell.v1.PlanDeleteCloudServerRequest
+	(*PlanDeleteCloudServerResponse)(nil),   // 195: dockwell.v1.PlanDeleteCloudServerResponse
+	(*PlanFleetEntryRequest)(nil),           // 196: dockwell.v1.PlanFleetEntryRequest
+	(*PlanFleetEntryResponse)(nil),          // 197: dockwell.v1.PlanFleetEntryResponse
+	(*PlanFleetPlacementRequest)(nil),       // 198: dockwell.v1.PlanFleetPlacementRequest
+	(*PlanFleetPlacementResponse)(nil),      // 199: dockwell.v1.PlanFleetPlacementResponse
+	nil,                                     // 200: dockwell.v1.RolloutPlan.RoutePortsEntry
+	(*v1alpha1.Spec)(nil),                   // 201: dockwell.resource.v1alpha1.Spec
+	(*timestamppb.Timestamp)(nil),           // 202: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),             // 203: google.protobuf.Duration
+	(*PackageUpdate)(nil),                   // 204: dockwell.v1.PackageUpdate
+	(TokenScope)(0),                         // 205: dockwell.v1.TokenScope
+	(*v1alpha1.LinkSet)(nil),                // 206: dockwell.resource.v1alpha1.LinkSet
+	(v1alpha1.ImageBuild_Builder)(0),        // 207: dockwell.resource.v1alpha1.ImageBuild.Builder
+	(v1alpha1.LinkPart)(0),                  // 208: dockwell.resource.v1alpha1.LinkPart
 }
 var file_dockwell_v1_change_proto_depIdxs = []int32{
 	39,  // 0: dockwell.v1.ProposeChangeRequest.edits:type_name -> dockwell.v1.Edit
 	40,  // 1: dockwell.v1.Edit.resource:type_name -> dockwell.v1.ResourceRef
-	200, // 2: dockwell.v1.Edit.spec:type_name -> dockwell.resource.v1alpha1.Spec
+	201, // 2: dockwell.v1.Edit.spec:type_name -> dockwell.resource.v1alpha1.Spec
 	100, // 3: dockwell.v1.ProposeChangeResponse.change:type_name -> dockwell.v1.Change
 	100, // 4: dockwell.v1.GetChangeResponse.change:type_name -> dockwell.v1.Change
 	100, // 5: dockwell.v1.ListChangesResponse.changes:type_name -> dockwell.v1.Change
-	201, // 6: dockwell.v1.ConfirmChangeRequest.deadline:type_name -> google.protobuf.Timestamp
+	202, // 6: dockwell.v1.ConfirmChangeRequest.deadline:type_name -> google.protobuf.Timestamp
 	100, // 7: dockwell.v1.ConfirmChangeResponse.change:type_name -> dockwell.v1.Change
-	201, // 8: dockwell.v1.ChangeConfirmation.deadline:type_name -> google.protobuf.Timestamp
+	202, // 8: dockwell.v1.ChangeConfirmation.deadline:type_name -> google.protobuf.Timestamp
 	100, // 9: dockwell.v1.ApplyChangeResponse.change:type_name -> dockwell.v1.Change
 	100, // 10: dockwell.v1.WatchChangeResponse.change:type_name -> dockwell.v1.Change
 	56,  // 11: dockwell.v1.WatchChangeResponse.step:type_name -> dockwell.v1.StepUpdate
@@ -18539,9 +18616,9 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	100, // 13: dockwell.v1.UndoChangeResponse.change:type_name -> dockwell.v1.Change
 	100, // 14: dockwell.v1.DiscardChangeResponse.change:type_name -> dockwell.v1.Change
 	100, // 15: dockwell.v1.RestartServiceResponse.change:type_name -> dockwell.v1.Change
-	202, // 16: dockwell.v1.FleetRollout.pause:type_name -> google.protobuf.Duration
+	203, // 16: dockwell.v1.FleetRollout.pause:type_name -> google.protobuf.Duration
 	65,  // 17: dockwell.v1.PlanRollout.waves:type_name -> dockwell.v1.RolloutWave
-	202, // 18: dockwell.v1.PlanRollout.pause:type_name -> google.protobuf.Duration
+	203, // 18: dockwell.v1.PlanRollout.pause:type_name -> google.protobuf.Duration
 	63,  // 19: dockwell.v1.PlanInstallUpdatesRequest.rollout:type_name -> dockwell.v1.FleetRollout
 	100, // 20: dockwell.v1.PlanInstallUpdatesResponse.change:type_name -> dockwell.v1.Change
 	63,  // 21: dockwell.v1.PlanRebootRequest.rollout:type_name -> dockwell.v1.FleetRollout
@@ -18561,8 +18638,8 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	2,   // 35: dockwell.v1.HostUnit.guard:type_name -> dockwell.v1.SystemServiceGuard
 	87,  // 36: dockwell.v1.HostPanel.parts:type_name -> dockwell.v1.HostPanelPart
 	88,  // 37: dockwell.v1.HostPanelPart.was_ports:type_name -> dockwell.v1.HostPanelPort
-	202, // 38: dockwell.v1.HostReboot.last_took:type_name -> google.protobuf.Duration
-	203, // 39: dockwell.v1.PackageInstall.packages:type_name -> dockwell.v1.PackageUpdate
+	203, // 38: dockwell.v1.HostReboot.last_took:type_name -> google.protobuf.Duration
+	204, // 39: dockwell.v1.PackageInstall.packages:type_name -> dockwell.v1.PackageUpdate
 	95,  // 40: dockwell.v1.ListDriftResponse.drift:type_name -> dockwell.v1.Drift
 	94,  // 41: dockwell.v1.ListDriftResponse.unchecked_servers:type_name -> dockwell.v1.UncheckedServer
 	40,  // 42: dockwell.v1.Drift.resource:type_name -> dockwell.v1.ResourceRef
@@ -18572,12 +18649,12 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	8,   // 46: dockwell.v1.Change.state:type_name -> dockwell.v1.ChangeState
 	106, // 47: dockwell.v1.Change.proposed_by:type_name -> dockwell.v1.Actor
 	10,  // 48: dockwell.v1.Change.proposed_via:type_name -> dockwell.v1.Surface
-	201, // 49: dockwell.v1.Change.create_time:type_name -> google.protobuf.Timestamp
+	202, // 49: dockwell.v1.Change.create_time:type_name -> google.protobuf.Timestamp
 	108, // 50: dockwell.v1.Change.plan:type_name -> dockwell.v1.Plan
 	106, // 51: dockwell.v1.Change.applied_by:type_name -> dockwell.v1.Actor
 	10,  // 52: dockwell.v1.Change.applied_via:type_name -> dockwell.v1.Surface
-	201, // 53: dockwell.v1.Change.apply_time:type_name -> google.protobuf.Timestamp
-	201, // 54: dockwell.v1.Change.undo_deadline:type_name -> google.protobuf.Timestamp
+	202, // 53: dockwell.v1.Change.apply_time:type_name -> google.protobuf.Timestamp
+	202, // 54: dockwell.v1.Change.undo_deadline:type_name -> google.protobuf.Timestamp
 	147, // 55: dockwell.v1.Change.steps:type_name -> dockwell.v1.StepProgress
 	105, // 56: dockwell.v1.Change.rollback_status:type_name -> dockwell.v1.RollbackStatus
 	101, // 57: dockwell.v1.Change.deploy_origin:type_name -> dockwell.v1.DeployOrigin
@@ -18590,18 +18667,18 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	4,   // 64: dockwell.v1.DeployStatus.state:type_name -> dockwell.v1.DeployStatusState
 	5,   // 65: dockwell.v1.DeployStatus.transition:type_name -> dockwell.v1.DeployStatusTransition
 	3,   // 66: dockwell.v1.DeployStatus.provider:type_name -> dockwell.v1.DeployProvider
-	201, // 67: dockwell.v1.DeployStatus.next_attempt_time:type_name -> google.protobuf.Timestamp
-	201, // 68: dockwell.v1.DeployStatus.deliver_time:type_name -> google.protobuf.Timestamp
-	201, // 69: dockwell.v1.DeployStatus.update_time:type_name -> google.protobuf.Timestamp
+	202, // 67: dockwell.v1.DeployStatus.next_attempt_time:type_name -> google.protobuf.Timestamp
+	202, // 68: dockwell.v1.DeployStatus.deliver_time:type_name -> google.protobuf.Timestamp
+	202, // 69: dockwell.v1.DeployStatus.update_time:type_name -> google.protobuf.Timestamp
 	6,   // 70: dockwell.v1.DeployStatus.reason:type_name -> dockwell.v1.DeployStatusReason
 	7,   // 71: dockwell.v1.RollbackStatus.state:type_name -> dockwell.v1.RollbackState
 	9,   // 72: dockwell.v1.Actor.kind:type_name -> dockwell.v1.ActorKind
 	107, // 73: dockwell.v1.Actor.local_access:type_name -> dockwell.v1.LocalAccess
-	204, // 74: dockwell.v1.LocalAccess.scope:type_name -> dockwell.v1.TokenScope
+	205, // 74: dockwell.v1.LocalAccess.scope:type_name -> dockwell.v1.TokenScope
 	113, // 75: dockwell.v1.Plan.summary:type_name -> dockwell.v1.PlanSummary
 	115, // 76: dockwell.v1.Plan.resources:type_name -> dockwell.v1.PlannedResource
 	117, // 77: dockwell.v1.Plan.servers:type_name -> dockwell.v1.ServerPlan
-	202, // 78: dockwell.v1.Plan.undo_window:type_name -> google.protobuf.Duration
+	203, // 78: dockwell.v1.Plan.undo_window:type_name -> google.protobuf.Duration
 	110, // 79: dockwell.v1.Plan.notes:type_name -> dockwell.v1.PlanNote
 	114, // 80: dockwell.v1.Plan.intent:type_name -> dockwell.v1.Intent
 	109, // 81: dockwell.v1.Plan.places:type_name -> dockwell.v1.PlanPlace
@@ -18610,11 +18687,11 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	40,  // 84: dockwell.v1.PlanNote.resource:type_name -> dockwell.v1.ResourceRef
 	111, // 85: dockwell.v1.PlanNote.mesh_path:type_name -> dockwell.v1.MeshPathEvidence
 	112, // 86: dockwell.v1.MeshPathEvidence.tests:type_name -> dockwell.v1.MeshPathEvidenceTest
-	201, // 87: dockwell.v1.MeshPathEvidenceTest.checked_at:type_name -> google.protobuf.Timestamp
+	202, // 87: dockwell.v1.MeshPathEvidenceTest.checked_at:type_name -> google.protobuf.Timestamp
 	11,  // 88: dockwell.v1.Intent.kind:type_name -> dockwell.v1.IntentKind
-	201, // 89: dockwell.v1.Intent.from_build_time:type_name -> google.protobuf.Timestamp
-	201, // 90: dockwell.v1.Intent.to_build_time:type_name -> google.protobuf.Timestamp
-	201, // 91: dockwell.v1.Intent.to_push_time:type_name -> google.protobuf.Timestamp
+	202, // 89: dockwell.v1.Intent.from_build_time:type_name -> google.protobuf.Timestamp
+	202, // 90: dockwell.v1.Intent.to_build_time:type_name -> google.protobuf.Timestamp
+	202, // 91: dockwell.v1.Intent.to_push_time:type_name -> google.protobuf.Timestamp
 	184, // 92: dockwell.v1.PlannedResource.toolbox:type_name -> dockwell.v1.HostToolboxPlan
 	170, // 93: dockwell.v1.PlannedResource.docker_daemon:type_name -> dockwell.v1.DockerDaemonPlan
 	150, // 94: dockwell.v1.PlannedResource.docker_maintenance:type_name -> dockwell.v1.DockerMaintenance
@@ -18631,14 +18708,14 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	145, // 105: dockwell.v1.PlannedResource.storage_before:type_name -> dockwell.v1.LinkStorage
 	143, // 106: dockwell.v1.PlannedResource.reads:type_name -> dockwell.v1.ConnectionRead
 	143, // 107: dockwell.v1.PlannedResource.reads_before:type_name -> dockwell.v1.ConnectionRead
-	205, // 108: dockwell.v1.PlannedResource.sets:type_name -> dockwell.resource.v1alpha1.LinkSet
-	205, // 109: dockwell.v1.PlannedResource.sets_before:type_name -> dockwell.resource.v1alpha1.LinkSet
+	206, // 108: dockwell.v1.PlannedResource.sets:type_name -> dockwell.resource.v1alpha1.LinkSet
+	206, // 109: dockwell.v1.PlannedResource.sets_before:type_name -> dockwell.resource.v1alpha1.LinkSet
 	144, // 110: dockwell.v1.PlannedResource.needs:type_name -> dockwell.v1.NeedStorage
 	144, // 111: dockwell.v1.PlannedResource.needs_before:type_name -> dockwell.v1.NeedStorage
 	13,  // 112: dockwell.v1.HostAccess.kind:type_name -> dockwell.v1.HostAccessKind
-	202, // 113: dockwell.v1.ServerPlan.downtime:type_name -> google.protobuf.Duration
+	203, // 113: dockwell.v1.ServerPlan.downtime:type_name -> google.protobuf.Duration
 	118, // 114: dockwell.v1.ServerPlan.steps:type_name -> dockwell.v1.PlanStep
-	202, // 115: dockwell.v1.ServerPlan.until_healthy:type_name -> google.protobuf.Duration
+	203, // 115: dockwell.v1.ServerPlan.until_healthy:type_name -> google.protobuf.Duration
 	184, // 116: dockwell.v1.PlanStep.toolbox:type_name -> dockwell.v1.HostToolboxPlan
 	170, // 117: dockwell.v1.PlanStep.docker_daemon:type_name -> dockwell.v1.DockerDaemonPlan
 	166, // 118: dockwell.v1.PlanStep.docker_storage_guard:type_name -> dockwell.v1.DockerStorageGuard
@@ -18646,10 +18723,10 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	40,  // 120: dockwell.v1.PlanStep.resource:type_name -> dockwell.v1.ResourceRef
 	22,  // 121: dockwell.v1.PlanStep.action:type_name -> dockwell.v1.PlanAction
 	23,  // 122: dockwell.v1.PlanStep.effect:type_name -> dockwell.v1.StepEffect
-	202, // 123: dockwell.v1.PlanStep.downtime:type_name -> google.protobuf.Duration
+	203, // 123: dockwell.v1.PlanStep.downtime:type_name -> google.protobuf.Duration
 	24,  // 124: dockwell.v1.PlanStep.warnings:type_name -> dockwell.v1.PlanWarning
 	146, // 125: dockwell.v1.PlanStep.changes:type_name -> dockwell.v1.FieldChange
-	202, // 126: dockwell.v1.PlanStep.until_healthy:type_name -> google.protobuf.Duration
+	203, // 126: dockwell.v1.PlanStep.until_healthy:type_name -> google.protobuf.Duration
 	116, // 127: dockwell.v1.PlanStep.host_access:type_name -> dockwell.v1.HostAccess
 	141, // 128: dockwell.v1.PlanStep.ingress:type_name -> dockwell.v1.IngressEffect
 	142, // 129: dockwell.v1.PlanStep.domain_check:type_name -> dockwell.v1.DomainCheck
@@ -18677,28 +18754,28 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	120, // 151: dockwell.v1.PlanStep.provider:type_name -> dockwell.v1.ProviderStep
 	14,  // 152: dockwell.v1.ProviderStep.action:type_name -> dockwell.v1.ProviderAction
 	15,  // 153: dockwell.v1.VolumeMove.method:type_name -> dockwell.v1.VolumeMoveMethod
-	206, // 154: dockwell.v1.BuildPlan.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
+	207, // 154: dockwell.v1.BuildPlan.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
 	123, // 155: dockwell.v1.BuildPlan.detection:type_name -> dockwell.v1.BuildDetection
-	206, // 156: dockwell.v1.BuildDetection.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
+	207, // 156: dockwell.v1.BuildDetection.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
 	124, // 157: dockwell.v1.BuildDetection.packages:type_name -> dockwell.v1.DetectedPackage
 	125, // 158: dockwell.v1.BuildDetection.steps:type_name -> dockwell.v1.DetectedStep
 	16,  // 159: dockwell.v1.BuildDetection.problem:type_name -> dockwell.v1.DetectionProblem
 	17,  // 160: dockwell.v1.BackupFirst.method:type_name -> dockwell.v1.BackupMethod
 	129, // 161: dockwell.v1.BackupFirst.also:type_name -> dockwell.v1.DatabaseDump
 	17,  // 162: dockwell.v1.RestorePlan.method:type_name -> dockwell.v1.BackupMethod
-	201, // 163: dockwell.v1.RestorePlan.taken_at:type_name -> google.protobuf.Timestamp
+	202, // 163: dockwell.v1.RestorePlan.taken_at:type_name -> google.protobuf.Timestamp
 	18,  // 164: dockwell.v1.RouteGoes.find:type_name -> dockwell.v1.VisitorsFind
 	19,  // 165: dockwell.v1.RouteAnswers.reach:type_name -> dockwell.v1.RouteReach
-	202, // 166: dockwell.v1.RolloutPlan.drain:type_name -> google.protobuf.Duration
-	202, // 167: dockwell.v1.RolloutPlan.healthy_within:type_name -> google.protobuf.Duration
-	202, // 168: dockwell.v1.RolloutPlan.stop_grace:type_name -> google.protobuf.Duration
+	203, // 166: dockwell.v1.RolloutPlan.drain:type_name -> google.protobuf.Duration
+	203, // 167: dockwell.v1.RolloutPlan.healthy_within:type_name -> google.protobuf.Duration
+	203, // 168: dockwell.v1.RolloutPlan.stop_grace:type_name -> google.protobuf.Duration
 	140, // 169: dockwell.v1.RolloutPlan.dropped:type_name -> dockwell.v1.DroppedMount
-	202, // 170: dockwell.v1.RolloutPlan.soak:type_name -> google.protobuf.Duration
-	199, // 171: dockwell.v1.RolloutPlan.route_ports:type_name -> dockwell.v1.RolloutPlan.RoutePortsEntry
+	203, // 170: dockwell.v1.RolloutPlan.soak:type_name -> google.protobuf.Duration
+	200, // 171: dockwell.v1.RolloutPlan.route_ports:type_name -> dockwell.v1.RolloutPlan.RoutePortsEntry
 	20,  // 172: dockwell.v1.IngressEffect.change:type_name -> dockwell.v1.IngressChange
 	21,  // 173: dockwell.v1.DomainCheck.state:type_name -> dockwell.v1.DomainCheckState
-	201, // 174: dockwell.v1.DomainCheck.read_time:type_name -> google.protobuf.Timestamp
-	207, // 175: dockwell.v1.ConnectionRead.part:type_name -> dockwell.resource.v1alpha1.LinkPart
+	202, // 174: dockwell.v1.DomainCheck.read_time:type_name -> google.protobuf.Timestamp
+	208, // 175: dockwell.v1.ConnectionRead.part:type_name -> dockwell.resource.v1alpha1.LinkPart
 	145, // 176: dockwell.v1.NeedStorage.storage:type_name -> dockwell.v1.LinkStorage
 	25,  // 177: dockwell.v1.FieldChange.op:type_name -> dockwell.v1.FieldOp
 	151, // 178: dockwell.v1.StepProgress.docker_receipts:type_name -> dockwell.v1.DockerReceipt
@@ -18706,14 +18783,14 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	40,  // 180: dockwell.v1.StepProgress.resource:type_name -> dockwell.v1.ResourceRef
 	22,  // 181: dockwell.v1.StepProgress.action:type_name -> dockwell.v1.PlanAction
 	27,  // 182: dockwell.v1.StepProgress.state:type_name -> dockwell.v1.StepState
-	201, // 183: dockwell.v1.StepProgress.start_time:type_name -> google.protobuf.Timestamp
-	201, // 184: dockwell.v1.StepProgress.finish_time:type_name -> google.protobuf.Timestamp
+	202, // 183: dockwell.v1.StepProgress.start_time:type_name -> google.protobuf.Timestamp
+	202, // 184: dockwell.v1.StepProgress.finish_time:type_name -> google.protobuf.Timestamp
 	22,  // 185: dockwell.v1.StepProgress.did:type_name -> dockwell.v1.PlanAction
 	52,  // 186: dockwell.v1.StepProgress.confirmation:type_name -> dockwell.v1.ChangeConfirmation
 	26,  // 187: dockwell.v1.StepProgress.phase:type_name -> dockwell.v1.StepPhase
 	28,  // 188: dockwell.v1.DockerCleanupTarget.kind:type_name -> dockwell.v1.DockerCleanupKind
 	29,  // 189: dockwell.v1.DockerCleanupTarget.reason:type_name -> dockwell.v1.DockerCleanupReason
-	201, // 190: dockwell.v1.DockerCleanupTarget.last_used_at:type_name -> google.protobuf.Timestamp
+	202, // 190: dockwell.v1.DockerCleanupTarget.last_used_at:type_name -> google.protobuf.Timestamp
 	149, // 191: dockwell.v1.DockerMaintenance.targets:type_name -> dockwell.v1.DockerCleanupTarget
 	164, // 192: dockwell.v1.DockerMaintenance.image_action:type_name -> dockwell.v1.DockerImageAction
 	172, // 193: dockwell.v1.DockerMaintenance.lifecycle:type_name -> dockwell.v1.DockerContainerLifecycle
@@ -18763,77 +18840,78 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	182, // 237: dockwell.v1.HostToolboxPlan.files:type_name -> dockwell.v1.ToolboxFile
 	186, // 238: dockwell.v1.HostToolboxStatus.active_swap:type_name -> dockwell.v1.ToolboxActiveSwap
 	178, // 239: dockwell.v1.HostToolboxStatus.hosts:type_name -> dockwell.v1.ToolboxHosts
-	100, // 240: dockwell.v1.PlanServerMeshResponse.change:type_name -> dockwell.v1.Change
-	100, // 241: dockwell.v1.PlanHetznerProjectResponse.change:type_name -> dockwell.v1.Change
-	100, // 242: dockwell.v1.PlanProvisionServerResponse.change:type_name -> dockwell.v1.Change
-	100, // 243: dockwell.v1.PlanDeleteCloudServerResponse.change:type_name -> dockwell.v1.Change
-	100, // 244: dockwell.v1.PlanFleetEntryResponse.change:type_name -> dockwell.v1.Change
-	100, // 245: dockwell.v1.PlanFleetPlacementResponse.change:type_name -> dockwell.v1.Change
-	187, // 246: dockwell.v1.ChangeService.PlanServerMesh:input_type -> dockwell.v1.PlanServerMeshRequest
-	189, // 247: dockwell.v1.ChangeService.PlanHetznerProject:input_type -> dockwell.v1.PlanHetznerProjectRequest
-	191, // 248: dockwell.v1.ChangeService.PlanProvisionServer:input_type -> dockwell.v1.PlanProvisionServerRequest
-	193, // 249: dockwell.v1.ChangeService.PlanDeleteCloudServer:input_type -> dockwell.v1.PlanDeleteCloudServerRequest
-	195, // 250: dockwell.v1.ChangeService.PlanFleetEntry:input_type -> dockwell.v1.PlanFleetEntryRequest
-	38,  // 251: dockwell.v1.ChangeService.ProposeChange:input_type -> dockwell.v1.ProposeChangeRequest
-	43,  // 252: dockwell.v1.ChangeService.GetChange:input_type -> dockwell.v1.GetChangeRequest
-	45,  // 253: dockwell.v1.ChangeService.ListChanges:input_type -> dockwell.v1.ListChangesRequest
-	47,  // 254: dockwell.v1.ChangeService.ApplyChange:input_type -> dockwell.v1.ApplyChangeRequest
-	48,  // 255: dockwell.v1.ChangeService.RetryFleetMoveCleanup:input_type -> dockwell.v1.RetryFleetMoveCleanupRequest
-	54,  // 256: dockwell.v1.ChangeService.WatchChange:input_type -> dockwell.v1.WatchChangeRequest
-	57,  // 257: dockwell.v1.ChangeService.UndoChange:input_type -> dockwell.v1.UndoChangeRequest
-	50,  // 258: dockwell.v1.ChangeService.ConfirmChange:input_type -> dockwell.v1.ConfirmChangeRequest
-	59,  // 259: dockwell.v1.ChangeService.DiscardChange:input_type -> dockwell.v1.DiscardChangeRequest
-	61,  // 260: dockwell.v1.ChangeService.RestartService:input_type -> dockwell.v1.RestartServiceRequest
-	66,  // 261: dockwell.v1.ChangeService.PlanInstallUpdates:input_type -> dockwell.v1.PlanInstallUpdatesRequest
-	68,  // 262: dockwell.v1.ChangeService.PlanReboot:input_type -> dockwell.v1.PlanRebootRequest
-	69,  // 263: dockwell.v1.ChangeService.PlanAgentUpgrade:input_type -> dockwell.v1.PlanAgentUpgradeRequest
-	72,  // 264: dockwell.v1.ChangeService.PlanRemoveServer:input_type -> dockwell.v1.PlanRemoveServerRequest
-	173, // 265: dockwell.v1.ChangeService.PlanHostToolbox:input_type -> dockwell.v1.PlanHostToolboxRequest
-	83,  // 266: dockwell.v1.ChangeService.PlanSystemServiceAction:input_type -> dockwell.v1.PlanSystemServiceActionRequest
-	76,  // 267: dockwell.v1.ChangeService.PlanCordonServer:input_type -> dockwell.v1.PlanCordonServerRequest
-	78,  // 268: dockwell.v1.ChangeService.PlanUncordonServer:input_type -> dockwell.v1.PlanUncordonServerRequest
-	197, // 269: dockwell.v1.ChangeService.PlanFleetPlacement:input_type -> dockwell.v1.PlanFleetPlacementRequest
-	80,  // 270: dockwell.v1.ChangeService.PlanDrainServer:input_type -> dockwell.v1.PlanDrainServerRequest
-	74,  // 271: dockwell.v1.ChangeService.PlanServerLabels:input_type -> dockwell.v1.PlanServerLabelsRequest
-	92,  // 272: dockwell.v1.ChangeService.ListDrift:input_type -> dockwell.v1.ListDriftRequest
-	96,  // 273: dockwell.v1.ChangeService.RevertDrift:input_type -> dockwell.v1.RevertDriftRequest
-	98,  // 274: dockwell.v1.ChangeService.AdoptDrift:input_type -> dockwell.v1.AdoptDriftRequest
-	102, // 275: dockwell.v1.ChangeService.RetryDeployStatus:input_type -> dockwell.v1.RetryDeployStatusRequest
-	188, // 276: dockwell.v1.ChangeService.PlanServerMesh:output_type -> dockwell.v1.PlanServerMeshResponse
-	190, // 277: dockwell.v1.ChangeService.PlanHetznerProject:output_type -> dockwell.v1.PlanHetznerProjectResponse
-	192, // 278: dockwell.v1.ChangeService.PlanProvisionServer:output_type -> dockwell.v1.PlanProvisionServerResponse
-	194, // 279: dockwell.v1.ChangeService.PlanDeleteCloudServer:output_type -> dockwell.v1.PlanDeleteCloudServerResponse
-	196, // 280: dockwell.v1.ChangeService.PlanFleetEntry:output_type -> dockwell.v1.PlanFleetEntryResponse
-	42,  // 281: dockwell.v1.ChangeService.ProposeChange:output_type -> dockwell.v1.ProposeChangeResponse
-	44,  // 282: dockwell.v1.ChangeService.GetChange:output_type -> dockwell.v1.GetChangeResponse
-	46,  // 283: dockwell.v1.ChangeService.ListChanges:output_type -> dockwell.v1.ListChangesResponse
-	53,  // 284: dockwell.v1.ChangeService.ApplyChange:output_type -> dockwell.v1.ApplyChangeResponse
-	49,  // 285: dockwell.v1.ChangeService.RetryFleetMoveCleanup:output_type -> dockwell.v1.RetryFleetMoveCleanupResponse
-	55,  // 286: dockwell.v1.ChangeService.WatchChange:output_type -> dockwell.v1.WatchChangeResponse
-	58,  // 287: dockwell.v1.ChangeService.UndoChange:output_type -> dockwell.v1.UndoChangeResponse
-	51,  // 288: dockwell.v1.ChangeService.ConfirmChange:output_type -> dockwell.v1.ConfirmChangeResponse
-	60,  // 289: dockwell.v1.ChangeService.DiscardChange:output_type -> dockwell.v1.DiscardChangeResponse
-	62,  // 290: dockwell.v1.ChangeService.RestartService:output_type -> dockwell.v1.RestartServiceResponse
-	67,  // 291: dockwell.v1.ChangeService.PlanInstallUpdates:output_type -> dockwell.v1.PlanInstallUpdatesResponse
-	71,  // 292: dockwell.v1.ChangeService.PlanReboot:output_type -> dockwell.v1.PlanRebootResponse
-	70,  // 293: dockwell.v1.ChangeService.PlanAgentUpgrade:output_type -> dockwell.v1.PlanAgentUpgradeResponse
-	73,  // 294: dockwell.v1.ChangeService.PlanRemoveServer:output_type -> dockwell.v1.PlanRemoveServerResponse
-	174, // 295: dockwell.v1.ChangeService.PlanHostToolbox:output_type -> dockwell.v1.PlanHostToolboxResponse
-	84,  // 296: dockwell.v1.ChangeService.PlanSystemServiceAction:output_type -> dockwell.v1.PlanSystemServiceActionResponse
-	77,  // 297: dockwell.v1.ChangeService.PlanCordonServer:output_type -> dockwell.v1.PlanCordonServerResponse
-	79,  // 298: dockwell.v1.ChangeService.PlanUncordonServer:output_type -> dockwell.v1.PlanUncordonServerResponse
-	198, // 299: dockwell.v1.ChangeService.PlanFleetPlacement:output_type -> dockwell.v1.PlanFleetPlacementResponse
-	81,  // 300: dockwell.v1.ChangeService.PlanDrainServer:output_type -> dockwell.v1.PlanDrainServerResponse
-	75,  // 301: dockwell.v1.ChangeService.PlanServerLabels:output_type -> dockwell.v1.PlanServerLabelsResponse
-	93,  // 302: dockwell.v1.ChangeService.ListDrift:output_type -> dockwell.v1.ListDriftResponse
-	97,  // 303: dockwell.v1.ChangeService.RevertDrift:output_type -> dockwell.v1.RevertDriftResponse
-	99,  // 304: dockwell.v1.ChangeService.AdoptDrift:output_type -> dockwell.v1.AdoptDriftResponse
-	103, // 305: dockwell.v1.ChangeService.RetryDeployStatus:output_type -> dockwell.v1.RetryDeployStatusResponse
-	276, // [276:306] is the sub-list for method output_type
-	246, // [246:276] is the sub-list for method input_type
-	246, // [246:246] is the sub-list for extension type_name
-	246, // [246:246] is the sub-list for extension extendee
-	0,   // [0:246] is the sub-list for field type_name
+	188, // 240: dockwell.v1.PlanServerMeshRequest.path_switch:type_name -> dockwell.v1.ServerMeshPathSwitch
+	100, // 241: dockwell.v1.PlanServerMeshResponse.change:type_name -> dockwell.v1.Change
+	100, // 242: dockwell.v1.PlanHetznerProjectResponse.change:type_name -> dockwell.v1.Change
+	100, // 243: dockwell.v1.PlanProvisionServerResponse.change:type_name -> dockwell.v1.Change
+	100, // 244: dockwell.v1.PlanDeleteCloudServerResponse.change:type_name -> dockwell.v1.Change
+	100, // 245: dockwell.v1.PlanFleetEntryResponse.change:type_name -> dockwell.v1.Change
+	100, // 246: dockwell.v1.PlanFleetPlacementResponse.change:type_name -> dockwell.v1.Change
+	187, // 247: dockwell.v1.ChangeService.PlanServerMesh:input_type -> dockwell.v1.PlanServerMeshRequest
+	190, // 248: dockwell.v1.ChangeService.PlanHetznerProject:input_type -> dockwell.v1.PlanHetznerProjectRequest
+	192, // 249: dockwell.v1.ChangeService.PlanProvisionServer:input_type -> dockwell.v1.PlanProvisionServerRequest
+	194, // 250: dockwell.v1.ChangeService.PlanDeleteCloudServer:input_type -> dockwell.v1.PlanDeleteCloudServerRequest
+	196, // 251: dockwell.v1.ChangeService.PlanFleetEntry:input_type -> dockwell.v1.PlanFleetEntryRequest
+	38,  // 252: dockwell.v1.ChangeService.ProposeChange:input_type -> dockwell.v1.ProposeChangeRequest
+	43,  // 253: dockwell.v1.ChangeService.GetChange:input_type -> dockwell.v1.GetChangeRequest
+	45,  // 254: dockwell.v1.ChangeService.ListChanges:input_type -> dockwell.v1.ListChangesRequest
+	47,  // 255: dockwell.v1.ChangeService.ApplyChange:input_type -> dockwell.v1.ApplyChangeRequest
+	48,  // 256: dockwell.v1.ChangeService.RetryFleetMoveCleanup:input_type -> dockwell.v1.RetryFleetMoveCleanupRequest
+	54,  // 257: dockwell.v1.ChangeService.WatchChange:input_type -> dockwell.v1.WatchChangeRequest
+	57,  // 258: dockwell.v1.ChangeService.UndoChange:input_type -> dockwell.v1.UndoChangeRequest
+	50,  // 259: dockwell.v1.ChangeService.ConfirmChange:input_type -> dockwell.v1.ConfirmChangeRequest
+	59,  // 260: dockwell.v1.ChangeService.DiscardChange:input_type -> dockwell.v1.DiscardChangeRequest
+	61,  // 261: dockwell.v1.ChangeService.RestartService:input_type -> dockwell.v1.RestartServiceRequest
+	66,  // 262: dockwell.v1.ChangeService.PlanInstallUpdates:input_type -> dockwell.v1.PlanInstallUpdatesRequest
+	68,  // 263: dockwell.v1.ChangeService.PlanReboot:input_type -> dockwell.v1.PlanRebootRequest
+	69,  // 264: dockwell.v1.ChangeService.PlanAgentUpgrade:input_type -> dockwell.v1.PlanAgentUpgradeRequest
+	72,  // 265: dockwell.v1.ChangeService.PlanRemoveServer:input_type -> dockwell.v1.PlanRemoveServerRequest
+	173, // 266: dockwell.v1.ChangeService.PlanHostToolbox:input_type -> dockwell.v1.PlanHostToolboxRequest
+	83,  // 267: dockwell.v1.ChangeService.PlanSystemServiceAction:input_type -> dockwell.v1.PlanSystemServiceActionRequest
+	76,  // 268: dockwell.v1.ChangeService.PlanCordonServer:input_type -> dockwell.v1.PlanCordonServerRequest
+	78,  // 269: dockwell.v1.ChangeService.PlanUncordonServer:input_type -> dockwell.v1.PlanUncordonServerRequest
+	198, // 270: dockwell.v1.ChangeService.PlanFleetPlacement:input_type -> dockwell.v1.PlanFleetPlacementRequest
+	80,  // 271: dockwell.v1.ChangeService.PlanDrainServer:input_type -> dockwell.v1.PlanDrainServerRequest
+	74,  // 272: dockwell.v1.ChangeService.PlanServerLabels:input_type -> dockwell.v1.PlanServerLabelsRequest
+	92,  // 273: dockwell.v1.ChangeService.ListDrift:input_type -> dockwell.v1.ListDriftRequest
+	96,  // 274: dockwell.v1.ChangeService.RevertDrift:input_type -> dockwell.v1.RevertDriftRequest
+	98,  // 275: dockwell.v1.ChangeService.AdoptDrift:input_type -> dockwell.v1.AdoptDriftRequest
+	102, // 276: dockwell.v1.ChangeService.RetryDeployStatus:input_type -> dockwell.v1.RetryDeployStatusRequest
+	189, // 277: dockwell.v1.ChangeService.PlanServerMesh:output_type -> dockwell.v1.PlanServerMeshResponse
+	191, // 278: dockwell.v1.ChangeService.PlanHetznerProject:output_type -> dockwell.v1.PlanHetznerProjectResponse
+	193, // 279: dockwell.v1.ChangeService.PlanProvisionServer:output_type -> dockwell.v1.PlanProvisionServerResponse
+	195, // 280: dockwell.v1.ChangeService.PlanDeleteCloudServer:output_type -> dockwell.v1.PlanDeleteCloudServerResponse
+	197, // 281: dockwell.v1.ChangeService.PlanFleetEntry:output_type -> dockwell.v1.PlanFleetEntryResponse
+	42,  // 282: dockwell.v1.ChangeService.ProposeChange:output_type -> dockwell.v1.ProposeChangeResponse
+	44,  // 283: dockwell.v1.ChangeService.GetChange:output_type -> dockwell.v1.GetChangeResponse
+	46,  // 284: dockwell.v1.ChangeService.ListChanges:output_type -> dockwell.v1.ListChangesResponse
+	53,  // 285: dockwell.v1.ChangeService.ApplyChange:output_type -> dockwell.v1.ApplyChangeResponse
+	49,  // 286: dockwell.v1.ChangeService.RetryFleetMoveCleanup:output_type -> dockwell.v1.RetryFleetMoveCleanupResponse
+	55,  // 287: dockwell.v1.ChangeService.WatchChange:output_type -> dockwell.v1.WatchChangeResponse
+	58,  // 288: dockwell.v1.ChangeService.UndoChange:output_type -> dockwell.v1.UndoChangeResponse
+	51,  // 289: dockwell.v1.ChangeService.ConfirmChange:output_type -> dockwell.v1.ConfirmChangeResponse
+	60,  // 290: dockwell.v1.ChangeService.DiscardChange:output_type -> dockwell.v1.DiscardChangeResponse
+	62,  // 291: dockwell.v1.ChangeService.RestartService:output_type -> dockwell.v1.RestartServiceResponse
+	67,  // 292: dockwell.v1.ChangeService.PlanInstallUpdates:output_type -> dockwell.v1.PlanInstallUpdatesResponse
+	71,  // 293: dockwell.v1.ChangeService.PlanReboot:output_type -> dockwell.v1.PlanRebootResponse
+	70,  // 294: dockwell.v1.ChangeService.PlanAgentUpgrade:output_type -> dockwell.v1.PlanAgentUpgradeResponse
+	73,  // 295: dockwell.v1.ChangeService.PlanRemoveServer:output_type -> dockwell.v1.PlanRemoveServerResponse
+	174, // 296: dockwell.v1.ChangeService.PlanHostToolbox:output_type -> dockwell.v1.PlanHostToolboxResponse
+	84,  // 297: dockwell.v1.ChangeService.PlanSystemServiceAction:output_type -> dockwell.v1.PlanSystemServiceActionResponse
+	77,  // 298: dockwell.v1.ChangeService.PlanCordonServer:output_type -> dockwell.v1.PlanCordonServerResponse
+	79,  // 299: dockwell.v1.ChangeService.PlanUncordonServer:output_type -> dockwell.v1.PlanUncordonServerResponse
+	199, // 300: dockwell.v1.ChangeService.PlanFleetPlacement:output_type -> dockwell.v1.PlanFleetPlacementResponse
+	81,  // 301: dockwell.v1.ChangeService.PlanDrainServer:output_type -> dockwell.v1.PlanDrainServerResponse
+	75,  // 302: dockwell.v1.ChangeService.PlanServerLabels:output_type -> dockwell.v1.PlanServerLabelsResponse
+	93,  // 303: dockwell.v1.ChangeService.ListDrift:output_type -> dockwell.v1.ListDriftResponse
+	97,  // 304: dockwell.v1.ChangeService.RevertDrift:output_type -> dockwell.v1.RevertDriftResponse
+	99,  // 305: dockwell.v1.ChangeService.AdoptDrift:output_type -> dockwell.v1.AdoptDriftResponse
+	103, // 306: dockwell.v1.ChangeService.RetryDeployStatus:output_type -> dockwell.v1.RetryDeployStatusResponse
+	277, // [277:307] is the sub-list for method output_type
+	247, // [247:277] is the sub-list for method input_type
+	247, // [247:247] is the sub-list for extension type_name
+	247, // [247:247] is the sub-list for extension extendee
+	0,   // [0:247] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_change_proto_init() }
@@ -18869,14 +18947,14 @@ func file_dockwell_v1_change_proto_init() {
 		(*HostToolboxOperation_Service)(nil),
 	}
 	file_dockwell_v1_change_proto_msgTypes[143].OneofWrappers = []any{}
-	file_dockwell_v1_change_proto_msgTypes[159].OneofWrappers = []any{}
+	file_dockwell_v1_change_proto_msgTypes[160].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_change_proto_rawDesc), len(file_dockwell_v1_change_proto_rawDesc)),
 			NumEnums:      38,
-			NumMessages:   162,
+			NumMessages:   163,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

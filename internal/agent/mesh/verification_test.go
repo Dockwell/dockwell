@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+)
+
+func TestExpiredPathLeaseRestoresSettledPolicy(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 4}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{Id: "prepared", ExpiresUnix: now.Add(time.Minute).Unix(), Settled: active}
+	if got := settledPolicy(prepare, now); got != prepare {
+		t.Fatal("prepare expired before its deadline")
+	}
+	if got := settledPolicy(prepare, now.Add(time.Minute)); !proto.Equal(got, active) {
+		t.Fatalf("expired prepare did not restore the active policy: %v", got)
+	}
+}
+
+func TestActivationRefusesARecentSettledEcho(t *testing.T) {
+	const endpoint = "192.0.2.2:51820"
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 4, Peers: []*agentv1.MeshPeer{{ServerId: "b", Endpoint: endpoint}}}
+	m := &Manager{Dir: t.TempDir(), Fake: true}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{
+		Id: "fallback", ExpiresUnix: time.Now().Add(time.Minute).Unix(), Settled: active,
+		TrialPeers: []*agentv1.MeshPathTrialPeer{{ServerId: "b", Endpoint: "100.64.0.2:51820"}},
+	}
+	if err := m.Apply(t.Context(), prepare); err != nil {
+		t.Fatal(err)
+	}
+	m.rememberPeerProbes(prepare, []*agentv1.MeshHandshake{{
+		ServerId: "b", ProbePassed: true, ProbeGeneration: active.GetGeneration(), ProbeEndpoint: endpoint,
+	}})
+	activation := proto.CloneOf(prepare)
+	activation.PathLease.TrialStart = true
+	if err := m.Apply(t.Context(), activation); err == nil || !strings.Contains(err.Error(), "pinned echo") {
+		t.Fatalf("the recent pass did not block activation: %v", err)
+	}
+	if got := m.Report(t.Context()); got.GetTrialFailedLease() != "fallback" || !proto.Equal(m.desired, active) {
+		t.Fatalf("the agent did not report the refusal with the settled policy installed: %v", got)
+	}
+}
+
+func TestTrialSourcesCloseFirstUseRelayAndRefuseWildcard(t *testing.T) {
+	settled := &agentv1.MeshDesired{ListenPort: fleet.Port, Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", Endpoint: "192.0.2.2:51820", OuterAddress: "192.0.2.2"},
+		{ServerId: "c", Endpoint: "192.0.2.3:51820", OuterAddress: "192.0.2.3"},
+	}}
+	prepared := proto.CloneOf(settled)
+	prepared.PathLease = &agentv1.MeshPathLease{Settled: settled, TrialPeers: []*agentv1.MeshPathTrialPeer{{
+		ServerId: "b", Endpoint: "10.127.160.2:51820", RelayEndpoint: "192.0.2.4:51821",
+	}}}
+	sources, usable := trialSources(prepared)
+	if !usable || len(sources) != 2 || sources[1].addr.String() != "192.0.2.4" || sources[1].port != fleet.TransitPort {
+		t.Fatalf("the first-use relay listener did not need timed admission: %v", sources)
+	}
+	settled.Peers[1].Roaming = true
+	if _, usable := trialSources(prepared); usable {
+		t.Fatal("a wildcard on the settled listener let the agent activate a candidate")
+	}
+}
+
+func TestPathCheckpointFailureKeepsBothPeers(t *testing.T) {
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 3, Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", Endpoint: "192.0.2.2:51820"}, {ServerId: "c", Endpoint: "192.0.2.3:51820"},
+	}}
+	m := &Manager{Dir: t.TempDir(), Fake: true, desired: active, running: true, applied: fleet.PolicyDigest(active)}
+	raw, err := proto.Marshal(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.Dir, "desired.pb"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An occupied directory fails the staging rename.
+	if err := os.Mkdir(filepath.Join(m.Dir, "transport.pb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next := proto.CloneOf(active)
+	next.Peers[0].Endpoint = "100.64.0.2:51820"
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := m.Apply(ctx, next); err == nil {
+		t.Fatal("the occupied staging file did not fail the apply")
+	}
+	if !m.running || !proto.Equal(m.desired, active) || !bytes.Equal(m.applied, fleet.PolicyDigest(active)) {
+		t.Fatalf("a failed transport apply changed the running policy: %v", m.desired)
+	}
+	checkpoint, err := os.ReadFile(filepath.Join(m.Dir, "desired.pb"))
+	if err != nil || !bytes.Equal(checkpoint, raw) {
+		t.Fatalf("a failed transport apply changed the checkpoint: %v", err)
+	}
+}
+
+func TestPathMSSMatchesFleetProxyAndBridgeSources(t *testing.T) {
+	desired := &agentv1.MeshDesired{Peers: []*agentv1.MeshPeer{
+		{Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20", RouteMtu: fleet.TailscaleMTU},
+	}}
+	rules := firewall(desired, nil, true, ingressSockets{}, nil)
+	for _, match := range []string{"ip saddr { 10.111.255.2/32, 10.112.16.0/20 }", "ip daddr { 10.111.255.2/32, 10.112.16.0/20 }"} {
+		if !bytes.Contains([]byte(rules), []byte(match+" ip protocol tcp tcp flags & syn == syn tcp option maxseg size > 1180 tcp option maxseg size set 1180")) {
+			t.Fatalf("the pair did not clamp the fleet proxy and bridge MSS: %s", match)
+		}
+	}
+}
+
+func TestFailedTransportInstallerRestoresPriorPolicyWithStreamClosed(t *testing.T) {
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", Endpoint: "192.0.2.2:51820"}, {ServerId: "c", Endpoint: "192.0.2.3:51820"},
+	}}
+	m := &Manager{Dir: t.TempDir(), desired: active, running: true, applied: fleet.PolicyDigest(active)}
+	next := proto.CloneOf(active)
+	next.Peers[0].Endpoint = "100.64.0.2:51820"
+	for _, failure := range []string{"firewall", "route"} {
+		errInstall := errors.New(failure)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		calls := 0
+		err := m.updateTransport(ctx, next, func(local context.Context) error {
+			if local.Err() != nil {
+				t.Fatal("transport operations were canceled with the control stream")
+			}
+			calls++
+			if m.desired == next {
+				return errInstall
+			}
+			if m.desired != active || m.desired.GetPeers()[1].GetEndpoint() != "192.0.2.3:51820" {
+				t.Fatalf("rollback changed the unrelated peer: %v", m.desired)
+			}
+			return nil
+		})
+		if !errors.Is(err, errInstall) || calls != 2 || !m.running || !bytes.Equal(m.applied, fleet.PolicyDigest(active)) {
+			t.Fatalf("the failed %s apply was not rolled back: %v", failure, err)
+		}
+	}
+}
+
+func TestReviewedRelayWithdrawalFailsClosedDuringLease(t *testing.T) {
+	active := &agentv1.MeshDesired{
+		ListenPort: fleet.Port, Generation: 3,
+		Transit: &agentv1.MeshTransit{
+			Address: "10.127.160.1/32",
+			Peers: []*agentv1.MeshPeer{
+				{Address: "10.127.160.2/32", Roaming: true}, {Address: "10.127.160.3/32", Roaming: true},
+			},
+			Forward: []string{"10.127.160.2/32", "10.127.160.3/32"},
+		},
+	}
+	pending := proto.CloneOf(active)
+	pending.PathLease = &agentv1.MeshPathLease{ExpiresUnix: time.Now().Add(time.Minute).Unix(), Settled: active}
+	m := &Manager{Dir: t.TempDir(), Fake: true, desired: pending, running: true, applied: fleet.PolicyDigest(pending)}
+	for _, name := range []string{"desired.pb", "transport.pb"} {
+		if err := os.Mkdir(filepath.Join(m.Dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := proto.CloneOf(active)
+	next.Generation++
+	next.Transit = nil
+	if err := m.Apply(t.Context(), next); err == nil {
+		t.Fatal("expected checkpoint failure")
+	}
+	if m.running || m.desired != nil || len(m.applied) > 0 {
+		t.Fatalf("failed checkpoint kept revoked relay authority in service: %v", m.desired)
+	}
+}
+
+func TestRestartRemovesExpiredPrepareFromCheckpoint(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	m := &Manager{Dir: dir, Fake: true}
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 11}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{
+		Id: "prepared", ExpiresUnix: now.Add(-time.Minute).Unix(), Settled: active,
+	}
+	body, err := proto.Marshal(prepare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.file("desired.pb"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !m.running || !proto.Equal(m.desired, active) {
+		t.Fatalf("restart lost the settled production policy: %v", m.desired)
+	}
+	var saved agentv1.MeshDesired
+	body, err = os.ReadFile(m.file("desired.pb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Unmarshal(body, &saved); err != nil || !proto.Equal(&saved, active) {
+		t.Fatalf("restart left the expired verification policy on disk: %v", err)
+	}
+}

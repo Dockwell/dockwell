@@ -92,6 +92,10 @@ func runMeshStream(ctx context.Context, cfg Config, desired <-chan *agentv1.Mesh
 			force = true
 		case <-changed:
 		case <-sample.C:
+			// The controller needs consecutive samples during the rollback window,
+			// even when each sample reports the same failure.
+			lease := policy.GetPathLease()
+			force = lease.GetId() == "" && lease.GetExpiresUnix() > time.Now().Unix()
 		}
 		if err := report(force); err != nil {
 			return err

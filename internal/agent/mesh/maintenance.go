@@ -7,8 +7,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
@@ -26,8 +31,13 @@ const (
 // the rules in force are the old ones, and what they let the proxy reach stays
 // ready: a load never reads as the paths closing (N17). Once it's loaded, the
 // proxy is told to look at its fleet lists again.
-func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets ingressSockets) error {
-	if err := m.runNft(ctx, script+dns, false); err != nil {
+func (m *Manager) loadFirewall(ctx context.Context, policy *agentv1.MeshDesired, script, dns string, sockets ingressSockets) error {
+	if policy != nil && policy.GetTransit() == nil {
+		if err := pauseTransit(); err != nil {
+			return err
+		}
+	}
+	if err := m.runNft(ctx, script+dns+trialElements(m.pendingTrialDrops(policy), true, time.Until(m.trialDropUntil)), false); err != nil {
 		return err
 	}
 	m.loaded.Store(&sockets)
@@ -41,11 +51,30 @@ func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets 
 	return nil
 }
 
+func (m *Manager) pendingTrialDrops(policy *agentv1.MeshDesired) []trialSource {
+	if !time.Now().Before(m.trialDropUntil) {
+		m.trialDrops = nil
+		return nil
+	}
+	var drops []trialSource
+	for _, source := range m.trialDrops {
+		if policy.GetListenPort() != 0 && (source.port != fleet.TransitPort || policy.GetTransit() != nil) &&
+			!trialAllowed(policy.GetPathLease().GetSettled(), source) && !trialAllowed(policy, source) {
+			drops = append(drops, source)
+		}
+	}
+	return drops
+}
+
+func (m *Manager) forgetTransitDrops() {
+	m.trialDrops = slices.DeleteFunc(m.trialDrops, func(source trialSource) bool { return source.port == fleet.TransitPort })
+}
+
 func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 	if m.Tools == nil {
 		return [32]byte{}, errors.New("no nftables runner is available")
 	}
-	res, err := m.Tools.Run(ctx, nftables.Tool, 5*time.Second, nil, "-nn", "list", "table", "inet", "dockwell_mesh")
+	res, err := m.Tools.Run(ctx, nftables.Tool, 5*time.Second, nil, "-nn", "-t", "list", "table", "inet", "dockwell_mesh")
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -56,17 +85,29 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 }
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
-	if err := removeLink(); err != nil {
-		return err
-	}
+	m.stopRetry = &previousBlock
+	err := removeMeshLink(fleet.Interface, fleet.InterfaceAlias)
+	m.trialDrops = nil
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
-	err := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false)
-	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule(), interfaceForwardRule(fleet.TransitInterface)) {
+	if transitErr := pauseTransit(); transitErr != nil {
+		err = errors.Join(err, transitErr)
+	} else if firewallErr := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false); firewallErr != nil {
+		err = errors.Join(err, firewallErr)
+	} else {
+		err = errors.Join(err, m.releaseTransit(ctx))
+	}
+	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule()) {
 		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
 	}
-	for _, rule := range append(meshGuardRules(), interfaceGuardRules(fleet.TransitInterface)...) {
+	for _, rule := range meshGuardRules() {
 		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
+	}
+	if err == nil {
+		m.stopRetry = nil
+		m.resetRetry()
+	} else {
+		m.startFailed(time.Now(), err)
 	}
 	return err
 }
@@ -105,8 +146,30 @@ func (m *Manager) Maintain(ctx context.Context) {
 func (m *Manager) repair(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if settled := settledPolicy(m.desired, time.Now()); settled != m.desired {
+		if err := m.expirePathLease(ctx, settled); err != nil {
+			m.startFailed(time.Now(), err)
+		}
+		m.signalChange()
+		return
+	}
 	m.maintainDNS(ctx)
-	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
+	if time.Now().Before(m.retryAt) {
+		return
+	}
+	if m.desired.GetListenPort() == 0 {
+		if m.stopRetry != nil {
+			_ = m.stop(ctx, *m.stopRetry)
+		}
+		return
+	}
+	if m.transportRetry != nil {
+		if err := m.startFrom(ctx, m.transportRetry); err != nil {
+			m.startFailed(time.Now(), err)
+		} else {
+			m.transportRetry = nil
+			m.resetRetry()
+		}
 		return
 	}
 	if m.running {
@@ -135,20 +198,65 @@ func (m *Manager) repair(ctx context.Context) {
 	// Take the interface down before rebuilding either layer of policy.
 	m.lastFirewall = ""
 	m.loaded.Store(nil)
-	if err := removeLink(); err != nil {
+	if err := pauseMesh(); err != nil {
 		m.startFailed(time.Now(), fmt.Errorf("can't pause the mesh for repair: %w", err))
 		return
 	}
 	if err := m.start(ctx); err != nil {
-		_ = removeLink()
+		_ = pauseMesh()
 		m.startFailed(time.Now(), err)
 		return
 	}
 	m.resetRetry()
+	m.stopRetry = nil
 	m.running, m.applied, m.probeProblem = true, fleet.PolicyDigest(m.desired), ""
 	_ = m.refreshDNS(ctx)
 	m.dns.install(m.desired.GetDnsRecords())
 	m.signalChange()
+}
+
+// Lease cleanup uses the installed rules, routes and WireGuard key. An
+// unavailable Docker daemon or broken production installer cannot extend it.
+func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesired) error {
+	if m.running && settled.GetListenPort() != 0 && !m.Fake {
+		var sockets ingressSockets
+		if loaded := m.loaded.Load(); loaded != nil {
+			sockets = *loaded
+		}
+		builds := m.activeBuildPaths()
+		script := firewall(settled, m.lastLocal, true, sockets, builds)
+		if err := m.loadFirewall(ctx, settled, script, m.dnsRules, sockets); err != nil {
+			if len(sockets.matches()) == 0 {
+				return err
+			}
+			if retry := m.loadFirewall(ctx, settled, firewall(settled, m.lastLocal, true, ingressSockets{}, builds), m.dnsRules, ingressSockets{}); retry != nil {
+				return errors.Join(err, retry)
+			}
+		}
+		if settled.GetTransit() == nil && m.desired.GetTransit() != nil {
+			m.forgetTransitDrops()
+			if err := m.releaseTransit(ctx); err != nil {
+				return err
+			}
+		}
+		previous := m.desired
+		if len(previous.GetPathLease().GetTrialPeers()) != 0 {
+			// Re-pin affected peers even when the trial's first restore write failed.
+			previous = trialIngress(previous)
+		}
+		if err := configureKernelFrom(settled, previous, &m.key); err != nil {
+			return err
+		}
+		m.desired, m.applied, m.transportRetry = settled, fleet.PolicyDigest(settled), nil
+		m.resetRetry()
+	} else if err := m.apply(ctx, settled, m.desired, false); err != nil {
+		return err
+	}
+	body, err := proto.Marshal(settled)
+	if err == nil {
+		err = writeFile(m.file("desired.pb"), body)
+	}
+	return err
 }
 
 func (m *Manager) startFailed(now time.Time, err error) {

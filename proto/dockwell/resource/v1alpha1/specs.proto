@@ -3174,6 +3174,24 @@ message FleetMeshPath {
   string kind = 5;
   // Selected UDP endpoint of the fleet's relay. Older relay paths use the member endpoint.
   string relay_endpoint = 6;
+  // The previous selection retains its ingress during an asynchronous handoff.
+  FleetMeshPath previous = 610;
+  int64 switched_unix = 611;
+  string switch_reason = 612;
+  uint32 switch_backoff = 613;
+  FleetMeshPath last_good = 614;
+  FleetMeshPath rejected = 615;
+  int64 retry_after_unix = 616;
+  uint32 trial_retry_seconds = 617;
+  bytes previous_relay_identity = 618;
+  repeated FleetMeshPathRejection rejected_trials = 619;
+}
+
+// FleetMeshPathRejection bounds retries independently per reviewed selection.
+message FleetMeshPathRejection {
+  FleetMeshPath selection = 1;
+  int64 retry_after_unix = 2;
+  uint32 retry_seconds = 3;
 }
 
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.

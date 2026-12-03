@@ -55,8 +55,39 @@ func ownedMeshLink(name, alias string) (netlink.Link, error) {
 	return link, err
 }
 
-func removeLink() error {
-	return errors.Join(removeMeshLink(fleet.Interface, fleet.InterfaceAlias), removeMeshLink(fleet.TransitInterface, fleet.TransitAlias))
+// Pause forwarding without giving a foreign service a still-filtered port.
+func pauseMesh() error {
+	return errors.Join(removeMeshLink(fleet.Interface, fleet.InterfaceAlias), pauseTransit())
+}
+
+func pauseTransit() error {
+	_, err := ownedMeshLink(fleet.TransitInterface, fleet.TransitAlias)
+	if errors.As(err, &netlink.LinkNotFoundError{}) || errors.Is(err, errForeignMeshLink) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	device, err := c.Device(fleet.TransitInterface)
+	if err != nil || len(device.Peers) == 0 {
+		return err
+	}
+	if err := c.ConfigureDevice(fleet.TransitInterface, wgtypes.Config{ReplacePeers: true}); err != nil {
+		return err
+	}
+	device, err = c.Device(fleet.TransitInterface)
+	if err != nil {
+		return err
+	}
+	if len(device.Peers) != 0 {
+		return errors.New("the transit WireGuard interface still has peers")
+	}
+	return nil
 }
 
 func removeMeshLink(name, alias string) error {
@@ -82,6 +113,10 @@ func transitKey(primary *wgtypes.Key) wgtypes.Key {
 }
 
 func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
+	return configureKernelFrom(desired, nil, key)
+}
+
+func configureKernelFrom(desired, previous *agentv1.MeshDesired, key *wgtypes.Key) error {
 	transit := desired.GetTransit()
 	if transit == nil {
 		if err := removeMeshLink(fleet.TransitInterface, fleet.TransitAlias); err != nil {
@@ -90,7 +125,7 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 	} else {
 		relayKey := transitKey(key)
 		defer clear(relayKey[:])
-		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transit.GetForward(), &relayKey); err != nil {
+		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transitPeers(previous.GetTransit()), transit.GetForward(), desired.GetPathLease().GetTrialPeers(), &relayKey); err != nil {
 			return err
 		}
 	}
@@ -100,29 +135,75 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 	}
 	if desired.GetPathMtu() == fleet.TailscaleMTU {
 		mtu = min(mtu, fleet.TailscaleMTU)
+	} else if slices.ContainsFunc(desired.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRouteMtu() != 0 }) {
+		mtu = fleet.PathMTUIPv4
 	}
-	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), nil, key)
+	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), previous.GetPeers(), nil, desired.GetPathLease().GetTrialPeers(), key)
 }
 
-func configureMeshLink(name, alias string, mtu, port int, local string, rows []*agentv1.MeshPeer, forward []string, key *wgtypes.Key) error {
+func ensureMeshLink(name, alias string, mtu int) (netlink.Link, error) {
 	link, err := ownedMeshLink(name, alias)
 	if errors.As(err, &netlink.LinkNotFoundError{}) {
 		l := &netlink.GenericLink{LinkAttrs: netlink.LinkAttrs{Name: name, MTU: mtu}, LinkType: "wireguard"}
 		if err := netlink.LinkAdd(l); err != nil {
-			return err
+			return nil, err
 		}
 		// The kernel ignores an alias on a link it creates (only a set applies one), so mark the
 		// interface as Dockwell's in a second step, or ownedLink would refuse it as someone else's.
 		created, findErr := netlink.LinkByName(name)
 		if findErr != nil {
-			return findErr
+			return nil, findErr
 		}
 		if err := netlink.LinkSetAlias(created, alias); err != nil {
 			_ = netlink.LinkDel(created)
-			return fmt.Errorf("can't mark the mesh interface as Dockwell's: %w", err)
+			return nil, fmt.Errorf("can't mark the mesh interface as Dockwell's: %w", err)
 		}
 		link, err = ownedMeshLink(name, alias)
 	}
+	return link, err
+}
+
+// Bind the real kernel listener before installing anything that matches the
+// name or port. A newly created interface has no forwarding peers yet.
+func reserveTransit() (bool, error) {
+	prior, findErr := ownedMeshLink(fleet.TransitInterface, fleet.TransitAlias)
+	link, err := ensureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU)
+	if err != nil {
+		return false, err
+	}
+	created := prior == nil && errors.As(findErr, &netlink.LinkNotFoundError{})
+	if err := bindTransit(link); err != nil {
+		if created {
+			err = errors.Join(err, netlink.LinkDel(link))
+		}
+		return false, fmt.Errorf("reserve the fleet relay listener on UDP %d: %w", fleet.TransitPort, err)
+	}
+	return created, nil
+}
+
+func bindTransit(link netlink.Link) error {
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	d, err := c.Device(fleet.TransitInterface)
+	if err != nil {
+		return err
+	}
+	if port := fleet.TransitPort; port != d.ListenPort {
+		if err := c.ConfigureDevice(fleet.TransitInterface, wgtypes.Config{ListenPort: &port}); err != nil {
+			return err
+		}
+	}
+	if link.Attrs().Flags&net.FlagUp == 0 {
+		return netlink.LinkSetUp(link)
+	}
+	return nil
+}
+
+func configureMeshLink(name, alias string, mtu, port int, local string, rows, previous []*agentv1.MeshPeer, forward []string, trial []*agentv1.MeshPathTrialPeer, key *wgtypes.Key) error {
+	link, err := ensureMeshLink(name, alias, mtu)
 	if err != nil {
 		return err
 	}
@@ -140,10 +221,25 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 	if err != nil {
 		return err
 	}
-	config := wgtypes.Config{PrivateKey: key, ListenPort: &port}
+	config := wgtypes.Config{}
+	if device.PublicKey != key.PublicKey() {
+		config.PrivateKey = key
+	}
+	if device.ListenPort != port {
+		config.ListenPort = &port
+	}
+	installed := make(map[wgtypes.Key]*wgtypes.Peer, len(device.Peers))
+	for i := range device.Peers {
+		peer := &device.Peers[i]
+		installed[peer.PublicKey] = peer
+	}
+	priorPeers := make(map[string]*agentv1.MeshPeer, len(previous))
+	for _, peer := range previous {
+		priorPeers[string(peer.GetPublicKey())] = peer
+	}
 	peers := make(map[wgtypes.Key]bool)
 	var updates []wgtypes.PeerConfig
-	var routes []net.IPNet
+	var routes []netlink.Route
 	for _, peer := range rows {
 		pub, err := wgtypes.NewKey(peer.GetPublicKey())
 		if err != nil {
@@ -176,11 +272,48 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 		if peer.GetKeepAlive() {
 			keepalive = 25 * time.Second
 		}
+		if slices.ContainsFunc(trial, func(p *agentv1.MeshPathTrialPeer) bool {
+			if name == fleet.TransitInterface {
+				return peer.GetKeepAlive() && p.GetRelayEndpoint() != ""
+			}
+			return p.GetServerId() == peer.GetServerId()
+		}) {
+			keepalive = time.Second
+		}
 		pc.PersistentKeepaliveInterval = &keepalive
 		peers[pub] = true
-		updates = append(updates, pc)
-		routes = append(routes, allowed...)
+		if prior := installed[pub]; prior != nil {
+			if len(prior.AllowedIPs) == len(allowed) && !slices.ContainsFunc(allowed, func(want net.IPNet) bool {
+				return !slices.ContainsFunc(prior.AllowedIPs, func(ip net.IPNet) bool { return ip.String() == want.String() })
+			}) {
+				pc.AllowedIPs, pc.ReplaceAllowedIPs = nil, false
+			}
+			if prior.PersistentKeepaliveInterval == keepalive {
+				pc.PersistentKeepaliveInterval = nil
+			}
+			past := priorPeers[string(peer.GetPublicKey())]
+			if pc.Endpoint != nil && prior.Endpoint != nil &&
+				(prior.Endpoint.String() == pc.Endpoint.String() || past.GetEndpoint() == peer.GetEndpoint() && !withdrewIngress(past, peer)) {
+				// An unchanged peer can keep roaming unless this update withdraws its overlap.
+				pc.Endpoint = nil
+			}
+		}
+		if installed[pub] == nil || pc.ReplaceAllowedIPs || pc.Endpoint != nil || pc.PersistentKeepaliveInterval != nil {
+			updates = append(updates, pc)
+		}
+		mtu := int(peer.GetRouteMtu())
+		if mtu < 576 || mtu > fleet.PathMTUIPv4 {
+			mtu = 0
+		}
+		for _, ip := range allowed {
+			route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: &ip, Scope: netlink.SCOPE_LINK, MTU: mtu}
+			if mtu != 0 {
+				route.AdvMSS = mtu - 40
+			}
+			routes = append(routes, route)
+		}
 	}
+
 	for i := range device.Peers {
 		previous := &device.Peers[i]
 		if !peers[previous.PublicKey] {
@@ -188,8 +321,10 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 		}
 	}
 	config.Peers = append(config.Peers, updates...)
-	if err := client.ConfigureDevice(name, config); err != nil {
-		return err
+	if len(config.Peers) != 0 || config.PrivateKey != nil || config.ListenPort != nil {
+		if err := client.ConfigureDevice(name, config); err != nil {
+			return err
+		}
 	}
 	address, err := netlink.ParseAddr(local)
 	if err != nil {
@@ -206,8 +341,10 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 			}
 		}
 	}
-	if err := netlink.AddrReplace(link, address); err != nil {
-		return err
+	if !slices.ContainsFunc(addrs, func(old netlink.Addr) bool { return old.Equal(*address) }) {
+		if err := netlink.AddrReplace(link, address); err != nil {
+			return err
+		}
 	}
 	if err := netlink.LinkSetUp(link); err != nil {
 		return err
@@ -215,25 +352,40 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows []*
 	return replaceRoutes(link, routes)
 }
 
-func replaceRoutes(link netlink.Link, wanted []net.IPNet) error {
+func withdrewIngress(previous, next *agentv1.MeshPeer) bool {
+	return previous.GetRoaming() && !next.GetRoaming() ||
+		slices.ContainsFunc(previous.GetAlternateOuterAddresses(), func(address string) bool {
+			return address != next.GetOuterAddress() && !slices.Contains(next.GetAlternateOuterAddresses(), address)
+		})
+}
+
+func replaceRoutes(link netlink.Link, wanted []netlink.Route) error {
 	current, err := netlink.RouteList(link, netlink.FAMILY_V4)
 	if err != nil {
 		return err
 	}
 	for i := range current {
 		route := &current[i]
-		if route.Dst != nil && !slices.ContainsFunc(wanted, func(n net.IPNet) bool { return n.String() == route.Dst.String() }) {
+		if route.Dst != nil && !slices.ContainsFunc(wanted, func(n netlink.Route) bool { return n.Dst.String() == route.Dst.String() }) {
 			if err := netlink.RouteDel(route); err != nil {
 				return err
 			}
 		}
 	}
-	for _, ip := range wanted {
-		if slices.ContainsFunc(current, func(r netlink.Route) bool { return r.Dst != nil && r.Dst.String() == ip.String() }) {
+	for i := range wanted {
+		route := &wanted[i]
+		exact := slices.IndexFunc(current, func(r netlink.Route) bool {
+			return r.Dst != nil && r.Dst.String() == route.Dst.String()
+		})
+		var old *netlink.Route
+		if exact >= 0 {
+			old = &current[exact]
+		}
+		if old != nil && old.MTU == route.MTU && old.AdvMSS == route.AdvMSS {
 			continue
 		}
-		if err := netlink.RouteAdd(&netlink.Route{LinkIndex: link.Attrs().Index, Dst: &ip, Scope: netlink.SCOPE_LINK}); err != nil {
-			return fmt.Errorf("install route to %s: %w", ip.String(), err)
+		if err := netlink.RouteReplace(route); err != nil {
+			return fmt.Errorf("install route to %s: %w", route.Dst.String(), err)
 		}
 	}
 	return nil

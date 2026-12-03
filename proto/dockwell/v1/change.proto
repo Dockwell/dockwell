@@ -3823,6 +3823,15 @@ message PlanServerMeshRequest {
   string relay_server_id = 570;
   // Replace this member's key with the new key its agent has staged.
   string rotate_server_id = 571;
+  // Review one measured path for an already connected pair.
+  ServerMeshPathSwitch path_switch = 572;
+}
+
+// ServerMeshPathSwitch identifies the pair and measured path shown in status.
+message ServerMeshPathSwitch {
+  string first_server_id = 1;
+  string second_server_id = 2;
+  string kind = 3;
 }
 
 // PlanServerMeshResponse contains the change for an admin to review.

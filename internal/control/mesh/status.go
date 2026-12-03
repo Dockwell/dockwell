@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -56,6 +58,23 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 			peer = s.peerStatus(members[to], endpoint, report)
 			peer.Path = live.GetKind()
+			if report.GetSupportsPathHandoff() {
+				peer.PathMtu = addresses.PathMTU(live.GetKind())
+			}
+			if live.GetSwitchedUnix() > 0 {
+				peer.SwitchedAt = timestamppb.New(time.Unix(live.GetSwitchedUnix(), 0))
+				peer.SwitchReason, peer.PreviousPath = live.GetSwitchReason(), live.GetPrevious().GetKind()
+				switch {
+				case live.GetSwitchReason() == addresses.PathRestored:
+					peer.SwitchState = "restored"
+				case live.GetSwitchReason() == addresses.PathRecovered || live.GetSwitchReason() == addresses.PathRelayMoved ||
+					live.GetSwitchReason() == addresses.PathReviewedFallback:
+					peer.SwitchState = "reviewed"
+					if s.pathConfirmed(live, member, members[to], relay) {
+						peer.SwitchState = "confirmed"
+					}
+				}
+			}
 			peer.Running = peer.GetRunning() && connected
 			if live.GetKind() == addresses.PathRelay {
 				peer.RelayServer = s.server(relay.GetServerId()).GetName()
@@ -66,6 +85,10 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 					if blocked == nil {
 						blocked = peer
 					}
+				case s.chooseDirect(member, members[to]) != nil && s.relayExitBlocked(pairOf(id, to), relay, members):
+					name := peer.GetRelayServer()
+					peer.Problem = "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on " + name
+					peer.Reason = &v1.ServerMeshReason{Code: "relay_exit_blocked", Server: name}
 				case peer.GetLastHandshake() == nil:
 					name := peer.GetRelayServer()
 					peer.Problem = fmt.Sprintf("No relayed handshake yet. Check that UDP %d reaches %s and both peers are connected", addresses.TransitPort, name)
@@ -88,14 +111,28 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 		}
 		peer.Tests = s.pairTests(id, to, testsRelay)
+		for _, candidate := range s.reviewedAlternatives(live, members, relay) {
+			peer.FallbackPaths = append(peer.FallbackPaths, candidate.GetKind())
+			if peer.PathSwitch == nil {
+				peer.PathSwitch = &v1.ServerMeshPathSwitch{FirstServerId: id, SecondServerId: to, Kind: candidate.GetKind()}
+			}
+		}
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
 			return test.GetOutcome() == "review_required"
 		})
-		if !peer.GetRunning() && live != nil && peer.GetReason().GetCode() != "relay_update" && s.pathFailed(live, relay) {
+		if !peer.GetRunning() && live != nil && peer.GetReason().GetCode() != "relay_update" && peer.GetReason().GetCode() != "relay_exit_blocked" && s.pathFailed(live, relay) {
 			peer.Problem, peer.Reason = meshProblem("path_lost", "The reviewed path is unavailable. Check the upstream UDP firewall or review an endpoint override")
 			if blocked == nil {
 				blocked = peer
 			}
+		}
+		switch {
+		case relayMove(live) && !rolledBackPath(live) && s.paths.now.Before(previousIngressUntil(live)) &&
+			(s.reviewMiss(live, s.currentEcho(live, member, members[to], relay)) || s.reviewMiss(live, s.currentEcho(live, members[to], member, relay))):
+			peer.Problem, peer.Reason = meshProblem("relay_move_failed", "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address")
+		case live.GetKind() == addresses.PathRelay && s.measuredRelayGroup(live, members, relay) != "" &&
+			!s.relayGroupRollbackReady(live, members, relay):
+			peer.Problem, peer.Reason = meshProblem("relay_move_wait", waitRelayRollback)
 		}
 		if !peer.GetRunning() && live == nil && next == nil {
 			switch {
@@ -122,6 +159,7 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 				}
 			}
 		}
+
 		row.Peers = append(row.Peers, peer)
 	}
 	switch {

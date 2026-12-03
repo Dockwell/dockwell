@@ -19,9 +19,7 @@ import (
 	"github.com/dockwell/dockwell/internal/revision"
 )
 
-// automaticPaths completes approved membership and moves an existing relay
-// to a measured replacement. The reviewed member and candidate records stay
-// byte for byte as they were approved.
+// automaticPaths fills approved pairs and commits verified fallback selections.
 func (s snapshot) automaticPaths() *spec.FleetMesh {
 	if !s.config.GetReviewedPaths() || len(s.config.GetMembers()) < 2 {
 		return nil
@@ -30,17 +28,19 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	next := proto.CloneOf(s.config)
 	members := s.membersInFleet()
 	relay := members[next.GetRelayServer()]
-	endpoint := relayEndpoint(next, relay)
-	if replacement := s.measuredRelayReplacement(next, members, relay, endpoint); replacement != "" {
-		for _, p := range next.GetPaths() {
-			if p.GetKind() == addresses.PathRelay {
-				p.RelayEndpoint = replacement
-			}
+	holdRelay := s.relayAdmissionHeld(relay, members)
+
+	for i, path := range next.GetPaths() {
+		if staged := s.paths.stage[pairOf(path.GetFirstServer(), path.GetSecondServer())]; staged != nil {
+			next.Paths[i] = staged
 		}
-		endpoint = replacement
 	}
 	var relayed []*spec.FleetMeshPath
+	relayChoices := relayClientEndpoints(next, relay)
 	for i, a := range next.GetMembers() {
+		if len(s.paths.stage) != 0 {
+			break
+		}
 		for _, b := range next.GetMembers()[i+1:] {
 			pair := pairOf(a.GetServerId(), b.GetServerId())
 			if s.paths.approved[pair] != nil || !s.approvedIdentity(a) || !s.approvedIdentity(b) {
@@ -48,10 +48,11 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 			}
 			if p := s.chooseDirect(a, b); p != nil {
 				next.Paths = append(next.Paths, p)
-			} else if s.approvedIdentity(relay) && pair.first != relay.GetServerId() && pair.second != relay.GetServerId() &&
+			} else if endpoint := chooseRelayEndpoint(relayChoices, relayEndpoint(next, relay), pair.first, pair.second); endpoint != "" && !holdRelay && s.approvedIdentity(relay) && pair.first != relay.GetServerId() && pair.second != relay.GetServerId() &&
 				slices.ContainsFunc(s.paths.endpoints[relay.GetServerId()], func(ep *agentv1.MeshPathProbeEndpoint) bool {
 					return ep.GetKind() == addresses.PathRelay && ep.GetAddress() == endpoint
 				}) && s.relayTested(a, b, relay, endpoint) {
+				relayChoices[pair.first], relayChoices[pair.second] = endpoint, endpoint
 				relayed = append(relayed, &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay, RelayEndpoint: endpoint})
 			}
 		}
@@ -94,28 +95,6 @@ func (s snapshot) reviewedProbeEndpoints() map[string][]*agentv1.MeshPathProbeEn
 	return out
 }
 
-func (s snapshot) measuredRelayReplacement(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember, active string) string {
-	if !s.approvedIdentity(relay) || s.restrictedRelayUnavailable(config, members) || !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
-		return p.GetKind() == addresses.PathRelay
-	}) {
-		return ""
-	}
-	for _, ep := range s.paths.endpoints[relay.GetServerId()] {
-		candidate := ep.GetAddress()
-		if ep.GetKind() != addresses.PathRelay || candidate == active {
-			continue
-		}
-		allPass := !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
-			a, b := members[p.GetFirstServer()], members[p.GetSecondServer()]
-			return p.GetKind() == addresses.PathRelay && (!s.approvedIdentity(a) || !s.approvedIdentity(b) || !s.relayLegsTested(a, b, relay, candidate))
-		})
-		if allPass {
-			return candidate
-		}
-	}
-	return ""
-}
-
 func (m *Manager) applyMeasuredPaths(ctx context.Context, s snapshot, next *spec.FleetMesh) error {
 	if err := m.engine.ApplyMeasuredMeshPaths(ctx, s.ref, s.revision, next, s.describePathChanges(next)); err != nil {
 		return err
@@ -138,6 +117,12 @@ func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
 		a, b, kind := p.GetFirstServer(), p.GetSecondServer(), p.GetKind()
 		old := s.paths.approved[pairOf(a, b)]
 		if proto.Equal(old, p) {
+			continue
+		}
+		if proto.Equal(pathSelection(old), pathSelection(p)) && p.GetTrialRetrySeconds() != 0 {
+			notes = append(notes, revision.Note{Reason: "mesh_trial_rejected", Message: fmt.Sprintf(
+				"%s and %s could not verify %s and kept their installed path.",
+				s.server(a).GetName(), s.server(b).GetName(), pathName(p.GetRejected().GetKind()))})
 			continue
 		}
 		current := endpoints(p)
@@ -164,9 +149,26 @@ func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
 			details.RelayServer = s.server(relayID).GetName()
 			newPath += " via " + details.RelayServer
 		}
+		why := ""
+		if p.GetSwitchReason() != "" {
+			for _, key := range s.pathKeys(old, relay) {
+				details.Tests = append(details.Tests, s.pathEvidence(a, b, []*v1.ServerMeshPathTest{s.pathTest(key)}).GetTests()...)
+			}
+		}
+		switch p.GetSwitchReason() {
+		case addresses.PathFailed, addresses.PathReviewedFallback:
+			why = "The old path failed its reachability checks. "
+		case addresses.PathRelayMoved:
+			why = "Both clients reached the selected relay address. "
+		case addresses.PathRecovered:
+			why = "The preferred path passed its discovery checks. "
+		}
+		if p.GetSwitchReason() == addresses.PathRestored {
+			why = "Restored the previous path after the new path failed its WireGuard checks. "
+		}
 		notes = append(notes, revision.Note{Reason: "mesh_path_changed", MeshPath: details, Message: fmt.Sprintf(
-			"%s and %s changed from %s to %s (%s). %s",
-			details.GetFirstServer(), details.GetSecondServer(), oldPath, newPath, human.List(current), testEvidence(tests, kind))})
+			"%s and %s changed from %s to %s (%s). %s%s",
+			details.GetFirstServer(), details.GetSecondServer(), oldPath, newPath, human.List(current), why, testEvidence(tests, kind))})
 	}
 	return notes
 }

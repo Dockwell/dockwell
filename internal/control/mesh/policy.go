@@ -147,17 +147,27 @@ func (s snapshot) subnetWords(subnet, env string) string {
 	return fmt.Sprintf("%s / %s (%s)", n.project, n.environment, subnet)
 }
 
+func (s snapshot) usesPeerMTUs(config *spec.FleetMesh) bool {
+	return config.GetReviewedPaths() && !slices.ContainsFunc(config.GetMembers(), func(member *spec.FleetMeshMember) bool {
+		return !s.reports[member.GetServerId()].GetSupportsPathHandoff()
+	})
+}
+
 func (s snapshot) describeMembership(out *spec.FleetMesh, considered []*spec.FleetMeshMember, paths map[pathPair]*spec.FleetMeshPath, notes []revision.Note) []revision.Note {
 	old := s.membersInFleet()
+	bridgeMTU := meshPathMTU(out)
+	if s.usesPeerMTUs(out) {
+		bridgeMTU = addresses.MTU
+	}
 	joining := slices.ContainsFunc(out.GetMembers(), func(m *spec.FleetMeshMember) bool { return old[m.GetServerId()] == nil })
 	if joining {
 		notes = append(notes,
 			revision.Note{Reason: "mesh_paths_on_apply", Message: "After you apply, Dockwell tests the approved endpoints and connects servers as their paths pass"},
 			revision.Note{Reason: "mesh_bridge_options", Message: fmt.Sprintf(
 				"Reserve %s for server addresses and %s for container addresses. New automatic Docker bridges on these members use gateway_mode_ipv4=nat, trusted_host_interfaces=%s, and MTU %d. Docker masquerades public egress. Dockwell permits reviewed container traffic over the mesh and preserves its source addresses",
-				out.GetOverlay(), out.GetContainerPool(), addresses.Interface, meshPathMTU(out))})
+				out.GetOverlay(), out.GetContainerPool(), addresses.Interface, bridgeMTU)})
 	}
-	if meshPathMTU(out) == addresses.TailscaleMTU {
+	if bridgeMTU == addresses.TailscaleMTU {
 		notes = append(notes, revision.Note{Reason: "mesh_tailnet_mtu", Names: []string{strconv.Itoa(addresses.TailscaleMTU)}, Message: fmt.Sprintf(
 			"Use MTU %d on updated members’ private network interfaces and new automatic bridges so Tailscale can carry WireGuard packets. Existing bridges keep their settings", addresses.TailscaleMTU)})
 	}

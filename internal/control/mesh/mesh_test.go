@@ -4,6 +4,7 @@ package mesh
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -164,7 +166,7 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 			t.Fatalf("no replacement plan: %v", err)
 		}
 		beforeAck := m.pending
-		pending, _, err := get().candidate(&v1.PlanServerMeshRequest{})
+		pending, _, err := get().candidate(&v1.PlanServerMeshRequest{}, false)
 		if err != nil || pending.GetMembers()[1].GetSlot() == b.GetSlot() {
 			t.Fatalf("the held slot was reused with a peer away: %v, %v", pending, err)
 		}
@@ -277,7 +279,7 @@ func TestMeshApprovesOutboundOnlyMembersWithoutPathsAndRefusesOverlappingRoutes(
 	}
 	test := func(req *v1.PlanServerMeshRequest, members int, words string) {
 		t.Helper()
-		got, notes, err := s.candidate(req)
+		got, notes, err := s.candidate(req, true)
 		if err != nil || len(got.GetMembers()) != members || len(got.GetPaths()) != 0 || !slices.ContainsFunc(notes, func(n revision.Note) bool {
 			return strings.Contains(n.Message, words)
 		}) {
@@ -504,4 +506,446 @@ func TestAppliedPathsHoldWhileANewPolicyIsOnItsWay(t *testing.T) {
 	if p, known := again.Applied("srv_a"); len(p) != 2 || !known {
 		t.Fatal("after a start, the policy the agent holds and the control plane would send wasn't taken")
 	}
+}
+
+func TestRemovedRelayClientCannotBeRestoredByStaleDistribution(t *testing.T) {
+	path := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: addresses.PathRelay, RelayEndpoint: "192.0.2.1:51821"}
+	members := []*spec.FleetMeshMember{
+		{ServerId: "a", Slot: 1, TransitPublicKey: bytes.Repeat([]byte{1}, 32)},
+		{ServerId: "b", Slot: 2, TransitPublicKey: bytes.Repeat([]byte{2}, 32)},
+		{ServerId: "relay", Slot: 3, Endpoint: "192.0.2.1:51820"},
+	}
+	relayReport := &agentv1.MeshReport{SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true}
+	s := snapshot{
+		config: &spec.FleetMesh{
+			ReviewedPaths: true, Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool,
+			RelayServer: "relay", Members: members, Paths: []*spec.FleetMeshPath{path},
+		},
+		servers: []*v1.Server{{Id: "a"}, {Id: "b"}, {Id: "relay"}},
+		reports: map[string]*agentv1.MeshReport{"relay": relayReport},
+		paths:   pathInventory{connected: map[string]bool{"relay": true}, approved: map[pathPair]*spec.FleetMeshPath{pairOf("a", "b"): path}},
+	}
+	_, pool, err := addresses.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &agentv1.MeshDesired{ListenPort: addresses.Port, Transit: s.transit(members[2], members[2], s.membersInFleet(), pool)}
+	if len(old.GetTransit().GetPeers()) != 2 || len(old.GetTransit().GetForward()) != 2 {
+		t.Fatalf("fixture has no live forwarding for the departing peer: %v", old.GetTransit())
+	}
+	st := &stream{last: old, heardAny: true, send: make(chan *agentv1.MeshDesired, 1)}
+	m := &Manager{removed: map[string]bool{}, streams: map[string]*stream{"relay": st}, reports: map[string]*agentv1.MeshReport{"relay": relayReport}}
+	start, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	m.SetIngress(func(id string) []*agentv1.MeshIngress {
+		if id == "relay" {
+			close(start)
+			<-resume
+		}
+		return nil
+	})
+	go func() {
+		m.distribute(s)
+		close(done)
+	}()
+	select {
+	case <-start:
+	case <-time.After(time.Second):
+		t.Fatal("stale reconciliation did not enter ingress")
+	}
+	m.Removed("b")
+	select {
+	case clean := <-st.send:
+		if len(clean.GetTransit().GetPeers()) != 1 || len(clean.GetTransit().GetForward()) != 1 || clean.GetTransit().GetPeers()[0].GetServerId() != "a" {
+			t.Errorf("immediate withdrawal left transit for b: %v", clean)
+		}
+	case <-time.After(time.Second):
+		t.Error("removal did not send the withdrawn policy")
+	}
+	close(resume)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stale reconciliation did not finish")
+	}
+	select {
+	case got := <-st.send:
+		t.Fatalf("stale reconciliation queued a policy after the removal: %v", got)
+	default:
+	}
+}
+
+func TestMeshConfirmationCheckpointIsInvisibleToOldNetworkReader(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		log := slog.New(slog.DiscardHandler)
+		if _, err := revision.Setup(ctx, db, log); err != nil {
+			t.Fatal(err)
+		}
+		keyA, keyB := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+		for _, server := range []string{"a", "b"} {
+			if err := db.Update(ctx, func(tx *store.Tx) error {
+				return tx.CreateServer(ctx, store.Server{ID: server, Name: server, CertSerial: server})
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := time.Now()
+		a, b := &spec.FleetMeshMember{ServerId: "a", Slot: 1, PublicKey: keyA}, &spec.FleetMeshMember{ServerId: "b", Slot: 2, PublicKey: keyB}
+		path := &spec.FleetMeshPath{
+			FirstServer: "a", SecondServer: "b", Kind: addresses.PathIPv4,
+			FirstEndpoint: "192.0.2.1:51820", SecondEndpoint: "192.0.2.2:51820", SwitchedUnix: now.Add(-time.Minute).Unix(),
+			Previous: &spec.FleetMeshPath{Kind: addresses.PathTailscale},
+		}
+		s := snapshot{
+			config:  &spec.FleetMesh{Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool, Members: []*spec.FleetMeshMember{a, b}, Paths: []*spec.FleetMeshPath{path}},
+			servers: []*v1.Server{{Id: "a"}, {Id: "b"}}, acked: map[string]uint64{"a": 12},
+			paths:  pathInventory{echoes: map[string]map[string]echoHistory{"a": {}}},
+			stored: map[string]string{},
+		}
+		s.paths.echoes["a"]["b"] = echoHistory{selection: s.echoSelection(path, a, b, nil), verified: now}
+		m := New(db, nil, nil, log)
+		if err := m.collectNetworks(ctx, &s, true); err != nil {
+			t.Fatal(err)
+		}
+		var checkpoint map[string][][]byte
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			networks, err := tx.MeshNetworks(ctx)
+			if err != nil {
+				return err
+			}
+			var old agentv1.MeshReport
+			if err := protojson.Unmarshal([]byte(networks["a"]), &old); err != nil {
+				return err
+			}
+			if old.GetGeneration() != 12 {
+				t.Fatalf("the old network reader lost its checkpoint: %v", &old)
+			}
+			raw, err := tx.GetSetting(ctx, pathConfirmationsSetting)
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(raw, &checkpoint); err != nil {
+				return err
+			}
+			// The old controller can still write a subsequent policy acknowledgement.
+			return tx.RecordMeshNetworks(ctx, "a", `{"generation":"13"}`)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(checkpoint["a"]) != 1 || len(checkpoint["a"][0]) != 32 {
+			t.Fatalf("full-size confirmation was not durably written: %v", checkpoint)
+		}
+	})
+}
+
+func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		const old, candidate = "198.51.100.1:51821", "198.51.100.2:51821"
+		config := &spec.FleetMesh{
+			RelayServer: "relay", EndpointOverrides: map[string]string{"relay": "198.51.100.2:51820"},
+			Paths: []*spec.FleetMeshPath{
+				{FirstServer: "a", SecondServer: "b", Kind: addresses.PathRelay, RelayEndpoint: old},
+				{FirstServer: "b", SecondServer: "c", Kind: addresses.PathRelay, RelayEndpoint: old},
+			},
+		}
+		m, engine, reporters := reviewedPathFixture(t, backend, config)
+		ctx := t.Context()
+		reportReviewedPathTests(t, m, reporters, func(_ string, ep *agentv1.MeshPathProbeEndpoint) string {
+			if ep.GetKind() == addresses.PathRelay {
+				return addresses.ProbePassed
+			}
+			return addresses.ProbeNoAnswer
+		})
+		load := func() snapshot {
+			t.Helper()
+			s, err := m.load(ctx, m.fleet.List())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+		setRelayEchoes := func(s snapshot, failed string) {
+			members := s.membersInFleet()
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			for _, ends := range [][2]string{{"a", "b"}, {"b", "a"}, {"b", "c"}, {"c", "b"}} {
+				a, b := ends[0], ends[1]
+				p := addresses.ReviewedPath(s.config, a, b)
+				h := echoHistory{selection: s.echoSelection(p, members[a], members[b], members["relay"]), at: time.Now(), passed: true}
+				if a == failed || b == failed {
+					h.misses, h.passed = pathMisses, false
+				}
+				if m.streams[a].echoes == nil {
+					m.streams[a].echoes = make(map[string]echoHistory)
+				}
+				m.streams[a].echoes[b] = h
+			}
+		}
+		forgetHealthyPair := func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			delete(m.streams["b"].echoes, "c")
+			delete(m.streams["c"].echoes, "b")
+		}
+		setRelayEchoes(load(), "")
+		forgetHealthyPair()
+		by := revision.By{Actor: "user:mesh-review", Via: revision.ViaPanel}
+		request := &v1.PlanServerMeshRequest{PathSwitch: &v1.ServerMeshPathSwitch{
+			FirstServerId: "a", SecondServerId: "b", Kind: addresses.PathRelay,
+		}}
+		if got := reviewedPairStatus(t, m, "a", "b"); got.GetPathSwitch() != nil || got.GetReason().GetCode() != "relay_move_wait" {
+			t.Fatalf("status offered a move before the healthy pair had rollback evidence: %v", got)
+		}
+		if _, err := m.Plan(ctx, request, by); err == nil || !strings.Contains(err.Error(), "next path check") {
+			t.Fatalf("plan accepted a group without evidence for one healthy pair: %v", err)
+		}
+		setRelayEchoes(load(), "")
+		request.PathSwitch = reviewedPathChoice(t, m, "a", "b")
+		plan, err := m.Plan(ctx, request, by)
+		if request.PathSwitch.GetKind() != addresses.PathRelay || err != nil || !engine.TouchesAccess(plan) {
+			t.Fatalf("the measured group move lacked a public passkey review: %v, %v, %v", request, plan, err)
+		}
+		forgetHealthyPair()
+		if err := engine.ApplyBy(ctx, plan.Change, by); err == nil {
+			t.Fatal("apply accepted a reviewed move after one healthy pair lost its rollback evidence")
+		}
+		setRelayEchoes(load(), "")
+		plan, err = m.Plan(ctx, request, by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.ApplyBy(ctx, plan.Change, by); err != nil {
+			t.Fatal(err)
+		}
+		moved := load()
+		for _, p := range moved.config.GetPaths() {
+			if p.GetRelayEndpoint() != candidate || p.GetPrevious().GetRelayEndpoint() != old {
+				t.Fatalf("the public plan lost the previous address or did not move every pair: %v", p)
+			}
+		}
+		if got := reviewedPairStatus(t, m, "a", "b").GetSwitchState(); got != "reviewed" {
+			t.Fatalf("status described the selection as %q before full-size confirmation", got)
+		}
+		if moved.pathConfirmed(pathSelection(moved.config.GetPaths()[0]), nil, nil, nil) {
+			t.Fatal("losing the previous path was mistaken for full-size confirmation")
+		}
+		setRelayEchoes(moved, "")
+		m.mu.Lock()
+		for _, ends := range [][2]string{{"a", "b"}, {"b", "a"}} {
+			h := m.streams[ends[0]].echoes[ends[1]]
+			h.verified = h.at
+			m.streams[ends[0]].echoes[ends[1]] = h
+		}
+		m.mu.Unlock()
+		if got := reviewedPairStatus(t, m, "a", "b").GetSwitchState(); got != "confirmed" {
+			t.Fatalf("status lost full-size confirmation: %q", got)
+		}
+		probeAt := moved.config.GetPaths()[0].GetSwitchedUnix() + 1
+		reportOld := func(noAnswer string) {
+			time.Sleep(time.Until(time.Unix(probeAt, 0)))
+			reportReviewedPathTests(t, m, reporters, func(id string, ep *agentv1.MeshPathProbeEndpoint) string {
+				if ep.GetKind() == addresses.PathRelay && (ep.GetAddress() != old || id != noAnswer) {
+					return addresses.ProbePassed
+				}
+				return addresses.ProbeNoAnswer
+			})
+			probeAt = time.Now().Unix() + 1
+		}
+		reportOld("")
+		// B–C continues answering while the new relay address drops A's data.
+		setRelayEchoes(moved, "a")
+		m.mu.Lock()
+		h := m.streams["b"].echoes["a"]
+		h.misses, h.passed = 0, true
+		m.streams["b"].echoes["a"] = h
+		m.mu.Unlock()
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := load().revision; got != moved.revision {
+			t.Fatal("one client's misses restored the whole group despite a passing peer")
+		}
+		if got := reviewedPairStatus(t, m, "a", "b"); got.GetReason().GetCode() != "relay_move_failed" {
+			t.Fatalf("status hid the misses while holding the group: %v", got)
+		}
+		reportOld("c")
+		setRelayEchoes(moved, "a")
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := load().revision; got != moved.revision {
+			t.Fatal("a healthy pair was restored without a fresh pass to the old address")
+		}
+		reportOld("")
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		restored := load()
+		if restored.revision != moved.revision+1 || m.pathTrial != nil {
+			t.Fatalf("the controller did not restore both pairs in one revision without a live trial: %d -> %d", moved.revision, restored.revision)
+		}
+		for _, p := range restored.config.GetPaths() {
+			if p.GetRelayEndpoint() != old || p.GetRejected().GetRelayEndpoint() != candidate ||
+				restored.retainedIngress(p, restored.membersInFleet()["relay"]) != nil {
+				t.Fatalf("group restore did not put all clients back and withdraw the failed ingress: %v", p)
+			}
+		}
+		if got := reviewedPairStatus(t, m, "a", "b").GetSwitchState(); got != "restored" {
+			t.Fatalf("status described the restoration as %q", got)
+		}
+	})
+}
+
+func TestFailedWildcardPairOffersReviewedRelayFallback(t *testing.T) {
+	const left, right = "203.0.113.11:51820", "203.0.113.12:51820"
+	config := &spec.FleetMesh{RelayServer: "relay", Paths: []*spec.FleetMeshPath{
+		{FirstServer: "a", SecondServer: "b", Kind: addresses.PathIPv4, FirstEndpoint: left, SecondEndpoint: right},
+		{FirstServer: "a", SecondServer: "c", Kind: addresses.PathIPv4, FirstEndpoint: left},
+	}}
+	m, engine, reporters := reviewedPathFixture(t, store.SQLite, config)
+	reportReviewedPathTests(t, m, reporters, func(_ string, ep *agentv1.MeshPathProbeEndpoint) string {
+		if ep.GetKind() == addresses.PathRelay {
+			return addresses.ProbePassed
+		}
+		return addresses.ProbeNoAnswer
+	})
+	ctx := t.Context()
+	s, err := m.load(ctx, m.fleet.List())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := pairOf("a", "b")
+	members := s.membersInFleet()
+	live := s.paths.approved[pair]
+	if got := s.trialProblem(live, &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: addresses.PathRelay}, members["relay"]); got != trialSharedIngress {
+		t.Fatalf("fixture did not contain an unrelated wildcard: %s", got)
+	}
+	choice := reviewedPathChoice(t, m, "a", "b")
+	by := revision.By{Actor: "user:mesh-review", Via: revision.ViaPanel}
+	plan, err := m.Plan(ctx, &v1.PlanServerMeshRequest{PathSwitch: choice}, by)
+	if choice.GetKind() != addresses.PathRelay || err != nil || !engine.TouchesAccess(plan) {
+		t.Fatalf("status and the public plan disagreed on the relay-only fallback: %v, %v", choice, err)
+	}
+	if err := engine.ApplyBy(ctx, plan.Change, by); err != nil {
+		t.Fatal(err)
+	}
+	after, err := m.load(ctx, m.fleet.List())
+	if err != nil || after.paths.approved[pair].GetKind() != addresses.PathRelay ||
+		!proto.Equal(after.paths.approved[pairOf("a", "c")], s.paths.approved[pairOf("a", "c")]) {
+		t.Fatalf("review did not select only the offered peer pair: %v, %v", after.config, err)
+	}
+}
+
+func reviewedPathFixture(t *testing.T, backend store.Backend, config *spec.FleetMesh) (*Manager, *revision.Engine, map[string]func(*agentv1.MeshReport)) {
+	t.Helper()
+	db, _ := storetest.Open(t, backend)
+	ctx := t.Context()
+	log := slog.New(slog.DiscardHandler)
+	if _, err := revision.Setup(ctx, db, log); err != nil {
+		t.Fatal(err)
+	}
+	hub, err := fleet.New(ctx, db, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := revision.New(db, resource.NewRegistry(fleetmesh.Type{}), nil, nil, log)
+	m := New(db, engine, hub, log)
+	config.Overlay, config.ContainerPool, config.ReviewedPaths = addresses.DefaultOverlay, addresses.DefaultPool, true
+	addressesByServer := []string{"203.0.113.11", "203.0.113.12", "203.0.113.13", "198.51.100.1"}
+	reporters := make(map[string]func(*agentv1.MeshReport))
+	for i, id := range []string{"a", "b", "c", "relay"} {
+		server := store.Server{ID: id, Name: id, CertSerial: id}
+		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
+			t.Fatal(err)
+		}
+		hub.Joined(server)
+		detach, err := hub.Attach(ctx, server, &v1.ServerInventory{Addresses: []string{addressesByServer[i]}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(detach)
+		member := &spec.FleetMeshMember{
+			ServerId: id, Slot: uint32(i + 1), PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32),
+			TransitPublicKey: bytes.Repeat([]byte{byte(i + 11)}, 32),
+		}
+		if id == "relay" {
+			member.Endpoint, member.OuterAddress = "198.51.100.1:51820", "198.51.100.1"
+			for _, endpoint := range []string{"198.51.100.1:51821", "198.51.100.2:51821"} {
+				config.Candidates = append(config.Candidates, &spec.FleetMeshCandidate{Kind: addresses.PathRelay, ServerId: id, Endpoint: endpoint})
+			}
+		}
+		config.Members = append(config.Members, member)
+		reporters[id] = m.Connect(ctx, id, func(*agentv1.MeshDesired) error { return nil })
+		reporters[id](&agentv1.MeshReport{
+			PublicKey: member.GetPublicKey(), TransitPublicKey: member.GetTransitPublicKey(), Running: true,
+			SupportsPathProbes: true, SupportsPathHandoff: true, SupportsPaddedPathProbes: true,
+			SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true,
+		})
+	}
+	s, err := m.load(ctx, m.fleet.List())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := engine.Propose(ctx, revision.Proposal{
+		Actor: revision.SystemActor, Summary: "Install the starting mesh",
+		Edits: []revision.Edit{{Ref: s.ref, Spec: config}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Apply(ctx, plan.Change); err != nil {
+		t.Fatal(err)
+	}
+	engine.SetMeshPathCheck(m.CheckPaths)
+	return m, engine, reporters
+}
+
+func reportReviewedPathTests(t *testing.T, m *Manager, reporters map[string]func(*agentv1.MeshReport), outcome func(string, *agentv1.MeshPathProbeEndpoint) string) {
+	t.Helper()
+	if err := m.reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for id, report := range reporters {
+		r := proto.CloneOf(m.reports[id])
+		r.PathResults = nil
+		for _, grant := range m.streams[id].probes.GetPeers() {
+			for _, ep := range grant.GetEndpoints() {
+				r.PathResults = append(r.PathResults, &agentv1.MeshPathProbeResult{
+					ServerId: grant.GetServerId(), Endpoint: ep,
+					GrantId: grant.GetGrantId(), CheckedUnix: time.Now().Unix(), Outcome: outcome(id, ep), RttMicros: 2500,
+				})
+			}
+		}
+		report(r)
+	}
+}
+
+func reviewedPathChoice(t *testing.T, m *Manager, first, second string) *v1.ServerMeshPathSwitch {
+	t.Helper()
+	peer := reviewedPairStatus(t, m, first, second)
+	if peer.GetPathSwitch() == nil {
+		t.Fatalf("pair status had no reviewed path choice: %v", peer)
+	}
+	return peer.GetPathSwitch()
+}
+
+func reviewedPairStatus(t *testing.T, m *Manager, first, second string) *v1.ServerMeshPeer {
+	t.Helper()
+	status, err := m.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range status.GetServers() {
+		if s.GetServerId() != first {
+			continue
+		}
+		for _, p := range s.GetPeers() {
+			if p.GetServerId() == second {
+				return p
+			}
+		}
+	}
+	t.Fatalf("status had no pair %s to %s", first, second)
+	return nil
 }

@@ -24101,6 +24101,9 @@ msgstr "Choose automatically"
 msgid "Configure"
 msgstr "Configure"
 
+msgid "Confirmed {active} at full packet size after switching at {switched}."
+msgstr "Confirmed {active} at full packet size after switching at {switched}."
+
 msgid "Container address range"
 msgstr "Container address range"
 
@@ -24135,9 +24138,15 @@ msgstr "Link to remove"
 msgid "Link two subnets"
 msgstr "Link two subnets"
 
+msgid "Measured alternatives"
+msgstr "Measured alternatives"
+
 msgctxt "private network state"
 msgid "Needs attention"
 msgstr "Needs attention"
+
+msgid "New relay address"
+msgstr "New relay address"
 
 msgctxt "private network state"
 msgid "No network report yet"
@@ -24161,6 +24170,9 @@ msgstr "Offline agents: {away}."
 msgid "Options"
 msgstr "Options"
 
+msgid "Path MTU"
+msgstr "Path MTU"
+
 msgid "Private network"
 msgstr "Private network"
 
@@ -24178,6 +24190,9 @@ msgstr "Relay server"
 
 msgid "Remove a link"
 msgstr "Remove a link"
+
+msgid "Restored {active} at {switched}."
+msgstr "Restored {active} at {switched}."
 
 msgid "Review Tailscale plan"
 msgstr "Review Tailscale plan"
@@ -24220,8 +24235,20 @@ msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
 
+msgid "Switch to {measured}"
+msgstr "Switch to {measured}"
+
+msgid "Switched to the reviewed relay address at {switched}."
+msgstr "Switched to the reviewed relay address at {switched}."
+
+msgid "Switched to the reviewed {active} path at {switched}."
+msgstr "Switched to the reviewed {active} path at {switched}."
+
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
+
+msgid "Using {active}. {previous} was down at {switched}."
+msgstr "Using {active}. {previous} was down at {switched}."
 
 msgctxt "private network state"
 msgid "Waiting for {peer}"
@@ -24230,6 +24257,12 @@ msgstr "Waiting for {peer}"
 #. placeholder {0}: peer.relayServer
 msgid "via {0}"
 msgstr "via {0}"
+
+msgid "{fallbacks} using a fallback"
+msgstr "{fallbacks} using a fallback"
+
+msgid "{measured} passed its checks. Working paths change only after review."
+msgstr "{measured} passed its checks. Working paths change only after review."
 
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
@@ -25887,6 +25920,9 @@ msgstr "Dockwell relay"
 msgid "Endpoint review required"
 msgstr "Endpoint review required"
 
+msgid "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on {server}."
+msgstr "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on {server}."
+
 msgid "No route"
 msgstr "No route"
 
@@ -25926,11 +25962,17 @@ msgstr "The relayed peer has not completed a WireGuard handshake. Check whether 
 msgid "The reviewed path is unavailable. Check the upstream UDP firewall or review another endpoint."
 msgstr "The reviewed path is unavailable. Check the upstream UDP firewall or review another endpoint."
 
+msgid "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address."
+msgstr "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address."
+
 msgid "Update the agent to test private network paths."
 msgstr "Update the agent to test private network paths."
 
 msgid "Update the peer’s agent to test paths."
 msgstr "Update the peer’s agent to test paths."
+
+msgid "Wait for the next path check before reviewing the relay move. Every pair needs a passing check on the installed address."
+msgstr "Wait for the next path check before reviewing the relay move. Every pair needs a passing check on the installed address."
 
 msgid "Waiting for the agent on {server} to report private network paths."
 msgstr "Waiting for the agent on {server} to report private network paths."
