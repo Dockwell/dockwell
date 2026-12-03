@@ -105,7 +105,11 @@ func (s snapshot) recoveryProblem(live, candidate *spec.FleetMeshPath, members m
 	}
 	for _, path := range group {
 		x, y := members[path.GetFirstServer()], members[path.GetSecondServer()]
-		if s.reviewPathFailed(path, x, y, relay) || !s.currentEcho(path, x, y, relay).passed || !s.currentEcho(path, y, x, relay).passed {
+		// Working means the latest echo passed and the path is answering
+		// under the fallback hysteresis, so the rollback target it arms is one
+		// restoreReviewedPaths will restore.
+		left, right := s.currentEcho(path, x, y, relay), s.currentEcho(path, y, x, relay)
+		if s.reviewPathFailed(path, x, y, relay) || !left.passed || !right.passed || !left.answering(s.paths.now) || !right.answering(s.paths.now) {
 			return recoveryNotWorking
 		}
 	}

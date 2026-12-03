@@ -53,7 +53,7 @@ func recoveryFixture(t *testing.T) (snapshot, *spec.FleetMeshPath, *spec.FleetMe
 	s.paths.echoes = map[string]map[string]echoHistory{}
 	for _, ids := range [][2]string{{"a", "b"}, {"b", "a"}} {
 		s.paths.echoes[ids[0]] = map[string]echoHistory{ids[1]: {
-			at: now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], nil),
+			at: now, passedAt: now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], nil),
 		}}
 	}
 	addTestPaddedPath(&s, candidate)
@@ -288,7 +288,7 @@ func TestRelayRecoveryLeaseProvesEveryLeg(t *testing.T) {
 	}
 	for _, ids := range [][2]string{{"a", "b"}, {"b", "a"}} {
 		s.paths.echoes[ids[0]] = map[string]echoHistory{ids[1]: {
-			at: s.paths.now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], members["c"]),
+			at: s.paths.now, passedAt: s.paths.now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], members["c"]),
 		}}
 	}
 	same := pathSelection(live)
@@ -355,7 +355,7 @@ func TestRelayRecoveryRefusesSharedClientSource(t *testing.T) {
 	members := s.membersInFleet()
 	for _, ids := range [][2]string{{"a", "b"}, {"b", "a"}} {
 		s.paths.echoes[ids[0]] = map[string]echoHistory{ids[1]: {
-			at: s.paths.now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], members["c"]),
+			at: s.paths.now, passedAt: s.paths.now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], members["c"]),
 		}}
 	}
 	for id, source := range map[string]string{"a": "203.0.113.10", "b": "203.0.113.20"} {
@@ -467,5 +467,69 @@ func TestHealthyReturnConfirmsDuringOverlap(t *testing.T) {
 	oneSided.paths.echoes = map[string]map[string]echoHistory{"a": observe("a", "b", true), "b": observe("b", "a", false)}
 	if !oneSided.recoveryUnconfirmed(returned, members["a"], members["b"], nil) || oneSided.restoreReviewedPaths() == nil {
 		t.Fatal("a return one end never confirmed was kept past 30 s")
+	}
+}
+
+// An automatic return whose full-size echoes fail rolls back through the
+// reviewed restore: inside the overlap on the third miss, and after it
+// within #1047's grace when the streak began before expiry and both ends
+// report. Either way the decision lands within 20 s of the first miss.
+func TestFailingReturnRestoresWithinTheRollbackBound(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		firstMiss   time.Duration // after the switch
+		wantRestore bool
+	}{
+		{"inside the overlap", 2 * time.Second, true},
+		{"streak that began before expiry", 40 * time.Second, true},
+		{"streak that began after expiry", 52 * time.Second, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, live, candidate := recoveryFixture(t)
+			returned := s.returned(live, candidate, nil, fleet.PathReturned)
+			switched := s.paths.now.Truncate(time.Second)
+			returned.SwitchedUnix = switched.Unix()
+			s.config.Paths = []*spec.FleetMeshPath{returned}
+			s.paths.approved[pairOf("a", "b")] = returned
+			members := s.membersInFleet()
+			var decided time.Time
+			observe := func(own, other string, misses []time.Time) map[string]echoHistory {
+				peerEndpoint := fleet.PathEndpoint(returned, other)
+				policy := &agentv1.MeshDesired{Generation: 9, PublicKey: members[own].GetPublicKey(), Peers: []*agentv1.MeshPeer{{
+					ServerId: other, PublicKey: members[other].GetPublicKey(), Endpoint: peerEndpoint, RouteMtu: fleet.PathMTUIPv4,
+				}}}
+				st := &stream{applied: policy}
+				if misses[0].Before(previousIngressUntil(returned)) {
+					overlap := proto.CloneOf(policy)
+					overlap.PathLease = &agentv1.MeshPathLease{ExpiresUnix: previousIngressUntil(returned).Unix(), Settled: policy}
+					st.applied = overlap
+				}
+				for _, at := range misses {
+					st.observePaths(&agentv1.MeshReport{Running: true, Generation: 9, Peers: []*agentv1.MeshHandshake{{
+						ServerId: other, ProbePassed: true, ProbeEndpoint: peerEndpoint, ProbeGeneration: 9, ProbeMtu: fleet.PathMTUIPv4,
+					}}}, at)
+				}
+				return st.echoes
+			}
+			first := switched.Add(c.firstMiss)
+			misses := []time.Time{first, first.Add(4 * time.Second), first.Add(8 * time.Second)}
+			s.paths.echoes = map[string]map[string]echoHistory{"a": observe("a", "b", misses), "b": observe("b", "a", misses)}
+			for now := misses[2]; now.Before(first.Add(20 * time.Second)); now = now.Add(time.Second) {
+				s.paths.now = now
+				if s.restoreReviewedPaths() != nil {
+					decided = now
+					break
+				}
+			}
+			if c.wantRestore != !decided.IsZero() {
+				t.Fatalf("restored at %v, want restore %v", decided, c.wantRestore)
+			}
+			if c.wantRestore {
+				got := fleet.ReviewedPath(s.restoreReviewedPaths(), "a", "b")
+				if got.GetSwitchReason() != fleet.PathRestored || !proto.Equal(pathSelection(got), pathSelection(live)) || rejectionFor(got, candidate) == nil {
+					t.Fatalf("the failing return wasn't restored with a rejection: %v", got)
+				}
+			}
+		})
 	}
 }
