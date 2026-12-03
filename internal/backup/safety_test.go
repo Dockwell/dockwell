@@ -287,14 +287,17 @@ func TestALoadCutShortGoesBackThenStartsOver(t *testing.T) {
 	b := newBench(t)
 	b.write("data.sql", "the database at backup time")
 	var once sync.Once
-	loading := make(chan struct{})
+	loading, cancelled := make(chan struct{}), make(chan struct{})
 	var cut atomic.Bool
 	b.engine.AddLocalImage("postgres:17", dockertest.Image{Config: docker.Config{Cmd: []string{"postgres"}}, Exec: func(x dockertest.Exec) int {
 		if strings.Contains(strings.Join(x.Cmd, " "), "psql") && !cut.Load() {
 			_ = os.WriteFile(filepath.Join(x.Volumes["/var/lib/postgresql/data"], "data.sql"), []byte("half of the dump"), 0o600)
 			once.Do(func() { close(loading) })
 			_, _ = io.Copy(io.Discard, x.Stdin)
-			return 0
+			// The load is cut short, not done: a small dump can reach its end before
+			// the cancel does, and a load killed midway never exits 0.
+			<-cancelled
+			return 137
 		}
 		return b.postgres(x)
 	}})
@@ -312,6 +315,7 @@ func TestALoadCutShortGoesBackThenStartsOver(t *testing.T) {
 		<-loading
 		cut.Store(true)
 		cancel()
+		close(cancelled)
 	}()
 	err = b.runner.ApplyRestore(ctx, resource.Step{Ref: ref, Decision: dec}, source)
 	if err == nil || !strings.Contains(err.Error(), "What was there is back") {
