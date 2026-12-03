@@ -43,6 +43,11 @@ const (
 	goneFor = 2 * time.Minute
 )
 
+// ActionAddressOnlyRetired is the timeline's word for every ingress reaching an
+// app's replicas by their fleet addresses alone, once each verified them (ADR 0129).
+// Its target is the service.
+const ActionAddressOnlyRetired = "fleet.address_only_retired"
+
 // Balancer is a server's agent, as fleet routes go to it.
 type Balancer interface {
 	BalancesFleet() bool
@@ -1126,7 +1131,7 @@ func (k *Keeper) addressLeases(ctx context.Context, routes []Route, capable map[
 				return err
 			}
 			return tx.RecordEvent(ctx, store.Event{
-				ID: id.New(id.Event), At: k.now(), Actor: "system", Action: "fleet.address_only_retired",
+				ID: id.New(id.Event), At: k.now(), Actor: "system", Action: ActionAddressOnlyRetired,
 				Subject: s.environment, Target: s.service, Surface: store.SurfaceAutomatic,
 				Detail: "Every ingress verified its fleet addresses, so address-only upstreams were withdrawn",
 			})

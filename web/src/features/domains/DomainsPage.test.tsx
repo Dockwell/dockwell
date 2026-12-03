@@ -451,6 +451,24 @@ describe("the list of domains", () => {
     await waitFor(async () => expect(await rowOf(/app\.example\.com/)).toHaveTextContent("hz-1 · production"));
   });
 
+  it("says a domain served from every server in words, where a server's name reads as a name", async () => {
+    const everywhere = { ...aDomain({ name: "app.example.com", certificate: issued }), fleet: true };
+    renderAt(
+      "/domains",
+      api([everywhere], {
+        servers: [hz1, hz2],
+        more: { resources: places("staging") },
+      }),
+    );
+    await waitFor(async () => expect(await rowOf(/app\.example\.com/)).toHaveTextContent("Every server · production"));
+    const row = await rowOf(/app\.example\.com/);
+    expect(
+      within(row)
+        .getByText(/Every server/)
+        .closest("code"),
+    ).toBeNull();
+  });
+
   it("gives each path of a domain its own row, and says what's wrong with the domain once", async () => {
     renderAt(
       "/domains",

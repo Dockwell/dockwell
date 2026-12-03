@@ -78,6 +78,7 @@ import {
   useHealthEventWords,
   useProgress,
 } from "./describe";
+import { MeshPathChanges } from "./MeshPathChanges";
 import { RecordedPlan } from "./RecordedPlan";
 import { type EventFilter, useEvents } from "./useEvents";
 import "./ActivityPage.css";
@@ -1092,6 +1093,7 @@ function Detail({ event, repeats, folded, described, now, time, onClose, onSelec
             ) : null}
           </dl>
           {change?.because ? <BecauseNotice because={change.because} /> : null}
+          {change ? <MeshPathChanges plan={full.data?.change?.plan ?? change.plan} /> : null}
           {change?.state === ChangeState.FAILED ? (
             <RollbackLine change={change} subject={rollbackSubject(full.data?.change?.plan ?? change.plan)} />
           ) : null}

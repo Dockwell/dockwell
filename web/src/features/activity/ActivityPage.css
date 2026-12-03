@@ -230,6 +230,37 @@
   padding-left: var(--space-4);
 }
 
+/* The paths an automatic change moved servers to: a sentence each, its endpoints, then its tests. */
+.activity-paths {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-path {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-path-title {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink);
+}
+
+.activity-path-endpoints {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
 .activity-detail-actions {
   display: flex;
   flex-wrap: wrap;

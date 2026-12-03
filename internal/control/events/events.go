@@ -38,6 +38,7 @@ import (
 	controlfiles "github.com/dockwell/dockwell/internal/control/files"
 	"github.com/dockwell/dockwell/internal/control/firewall"
 	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/githooks"
 	"github.com/dockwell/dockwell/internal/control/health"
 	"github.com/dockwell/dockwell/internal/control/owners"
@@ -125,7 +126,9 @@ var (
 	healthActions = []string{health.Action, publish.ActionGone, publish.ActionReplaced, publish.ActionKept}
 	// What a change wrote at Cloudflare is on its record, beside its steps (ADR 0104),
 	// and a CI status delivery failure is on the timeline alongside it (ADR 0111).
-	changeActions = []string{publish.ActionWrite, cistatus.ActionFailed, cistatus.ActionRetried}
+	// Every ingress reaching an app's replicas by their fleet addresses alone is a change
+	// to how it's served, which the app's own Activity shows too (ADR 0129).
+	changeActions = []string{publish.ActionWrite, cistatus.ActionFailed, cistatus.ActionRetried, fleetingress.ActionAddressOnlyRetired}
 	// A setting of the install isn't managed state, so it's an event, not a change (ADR 0042).
 	// Shared terminal commands live in settings too and are audited there (ADR 0108).
 	settingsActions = slices.Concat(settings.Actions, terminals.CommandActions, controlmove.Actions)
@@ -161,7 +164,6 @@ var (
 		// A certificate's key by DNS going to a server, or revoked as it went (ADR 0088),
 		// or a domain certificate's private key downloaded by an admin.
 		certificates.ActionDeliver, certificates.ActionRevoke, domains.EventCertificateKeyDownloaded,
-		"fleet.address_only_retired",
 		// An app opened through the panel, which is as much as a secret revealed (ADR 0061).
 		"service.open",
 		// One of an app's own values that reads hidden, revealed (ADR 0081).

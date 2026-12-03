@@ -700,6 +700,9 @@ msgstr "{server}'s agent keeps its cache under a key it made since the control p
 msgid "{times, plural, one {# time} other {# times}}"
 msgstr "{times, plural, one {# time} other {# times}}"
 
+msgid "Paths"
+msgstr "Paths"
+
 msgid "CLI on {host}"
 msgstr "CLI on {host}"
 
@@ -1104,6 +1107,12 @@ msgstr "Ended the sessions of a sign-in provider that stopped"
 msgid "Ended {member}'s terminal access on {server}"
 msgstr "Ended {member}'s terminal access on {server}"
 
+msgid "Every server now reaches the app by its fleet addresses"
+msgstr "Every server now reaches the app by its fleet addresses"
+
+msgid "Every server now reaches {app} by its fleet addresses"
+msgstr "Every server now reaches {app} by its fleet addresses"
+
 msgid "Extracted {path} into {to} on {server}"
 msgstr "Extracted {path} into {to} on {server}"
 
@@ -1236,6 +1245,9 @@ msgstr "Moved ownership of this install"
 
 msgid "Moved the control plane to another machine"
 msgstr "Moved the control plane to another machine"
+
+msgid "Moved {a} and {b} to a tested private network path"
+msgstr "Moved {a} and {b} to a tested private network path"
 
 msgid "Moved {name} in the tunnel {where} to the server's proxy"
 msgstr "Moved {name} in the tunnel {where} to the server's proxy"
@@ -1575,9 +1587,6 @@ msgstr "Stopped serving the panel on {previous}"
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "Stopped {what} (PID {pid}) on {server}"
 
-msgid "Switched fleet ingress to verified replica addresses"
-msgstr "Switched fleet ingress to verified replica addresses"
-
 msgid "Tested backup storage"
 msgstr "Tested backup storage"
 
@@ -1728,6 +1737,10 @@ msgstr "an app"
 
 msgid "its server"
 msgstr "its server"
+
+#. placeholder {0}: moved.length
+msgid "{0, plural, one {Moved # pair of servers to tested private network paths} other {Moved # pairs of servers to tested private network paths}}"
+msgstr "{0, plural, one {Moved # pair of servers to tested private network paths} other {Moved # pairs of servers to tested private network paths}}"
 
 #. placeholder {0}: cf.name
 #. placeholder {1}: cf.target
@@ -1906,6 +1919,27 @@ msgstr "{who} joined as {as}"
 
 msgid "{who} joined as {as}, from {from}"
 msgstr "{who} joined as {as}, from {from}"
+
+msgid "From {was} to {now}"
+msgstr "From {was} to {now}"
+
+msgid "Now {now}"
+msgstr "Now {now}"
+
+msgid "{a} and {b} moved from {before} to {after}"
+msgstr "{a} and {b} moved from {before} to {after}"
+
+msgid "{a} and {b} moved to a Dockwell relay endpoint on {relay}"
+msgstr "{a} and {b} moved to a Dockwell relay endpoint on {relay}"
+
+msgid "{a} and {b} moved to another {kind} endpoint"
+msgstr "{a} and {b} moved to another {kind} endpoint"
+
+msgid "{a} and {b} now connect over {after}"
+msgstr "{a} and {b} now connect over {after}"
+
+msgid "{kind} through {relay}"
+msgstr "{kind} through {relay}"
 
 msgid "Cleanup retry requested"
 msgstr "Cleanup retry requested"
@@ -13751,6 +13785,9 @@ msgstr "Dockwell didn't make that network. Whatever else is on it, other project
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 
+msgid "Dockwell doesn't keep {domain}'s DNS records, so they stay as they are"
+msgstr "Dockwell doesn't keep {domain}'s DNS records, so they stay as they are"
+
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell keeps it whole, so undo puts it back."
 
@@ -13765,6 +13802,9 @@ msgstr "Don't write a secret in a variable's name."
 
 msgid "Each keeps running as it is."
 msgstr "Each keeps running as it is."
+
+msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
+msgstr "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 
 msgid "Estimated time while the service is stopped"
 msgstr "Estimated time while the service is stopped"
@@ -13893,6 +13933,9 @@ msgstr "It has the Linux capability <0>{path}</0>, which is the same as root."
 msgid "It isn't in a volume Dockwell made. Undoing this puts the old release back, not what the new one changed in its data."
 msgstr "It isn't in a volume Dockwell made. Undoing this puts the old release back, not what the new one changed in its data."
 
+msgid "It isn't on the private network and runs no replica of {service}."
+msgstr "It isn't on the private network and runs no replica of {service}."
+
 msgid "It joins the group <0>{path}</0>, which is the same as root."
 msgstr "It joins the group <0>{path}</0>, which is the same as root."
 
@@ -13958,6 +14001,9 @@ msgstr "Its environment comes into Dockwell with it, sealed. No plan or log show
 
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "Its last reading says so. Applying this stops before it moves, with nothing changed."
+
+msgid "Its traffic path lists the addresses to point it at."
+msgstr "Its traffic path lists the addresses to point it at."
 
 msgid "Its volumes are backed up first"
 msgstr "Its volumes are backed up first"
@@ -14060,6 +14106,12 @@ msgstr "Only stateless, automatically placed services move"
 msgid "Pauses on every placed server"
 msgstr "Pauses on every placed server"
 
+msgid "Plan this again once it's back to serve it from there too."
+msgstr "Plan this again once it's back to serve it from there too."
+
+msgid "Plan this again once its agent connects to serve it from there too."
+msgstr "Plan this again once its agent connects to serve it from there too."
+
 #. placeholder {0}: server.serverName
 msgid "Ports this plan would close on {0}"
 msgstr "Ports this plan would close on {0}"
@@ -14122,6 +14174,9 @@ msgstr "SSH on {0} stays open only from {from}"
 
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
+
+msgid "Some of these servers send {domain} only to their own replicas"
+msgstr "Some of these servers send {domain} only to their own replicas"
 
 msgid "Something may still manage {container}"
 msgstr "Something may still manage {container}"
@@ -14200,6 +14255,9 @@ msgstr "The hour {name}'s backup gets is a guess"
 
 msgid "The old version may not read its data"
 msgstr "The old version may not read its data"
+
+msgid "The private network is off on them."
+msgstr "The private network is off on them."
 
 msgid "The registry can accept another write between the final check and publication."
 msgstr "The registry can accept another write between the final check and publication."
@@ -14314,6 +14372,9 @@ msgstr "Undoing this, or removing the jail, doesn't lift a ban already made: sig
 
 msgid "Unpauses on every placed server"
 msgstr "Unpauses on every placed server"
+
+msgid "Update its agent and check its network privileges, then plan this again."
+msgstr "Update its agent and check its network privileges, then plan this again."
 
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "Update links and restart {apps} after the service starts on its destination"
@@ -14466,6 +14527,9 @@ msgstr "{database} starts anew on an empty volume and loads the dump, {size}. Pa
 
 msgid "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 msgstr "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
+
+msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
+msgstr "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} moves to {where}, and its DNS record still points at the server it leaves"
@@ -14721,8 +14785,23 @@ msgstr "{project} already runs {names}, and this deletes {deleted}"
 msgid "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 
+msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
+msgstr "{server} can't serve fleet addresses, so it won't serve {domain}"
+
+msgid "{server} is offline, so it won't serve {domain}"
+msgstr "{server} is offline, so it won't serve {domain}"
+
 msgid "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 msgstr "{server} is offline, so what it kept of {name} stays on its disk until it's back"
+
+msgid "{server} is waiting for its agent, so it won't serve {domain}"
+msgstr "{server} is waiting for its agent, so it won't serve {domain}"
+
+msgid "{server} won't serve {where}"
+msgstr "{server} won't serve {where}"
+
+msgid "{service} takes fleet address {slot} on each server it runs on."
+msgstr "{service} takes fleet address {slot} on each server it runs on."
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} keeps the old volumes for 7 days"
@@ -20184,6 +20263,9 @@ msgstr "It doesn't answer for the domain with its certificate"
 msgid "Its agent is offline"
 msgstr "Its agent is offline"
 
+msgid "Its agent is too old to serve the domain"
+msgstr "Its agent is too old to serve the domain"
+
 msgid "Its own server alone reaches it"
 msgstr "Its own server alone reaches it"
 
@@ -20222,9 +20304,6 @@ msgstr "The private network is off, so no server reaches another's replicas."
 msgid "Through a tunnel"
 msgstr "Through a tunnel"
 
-msgid "Update its agent to serve the domain"
-msgstr "Update its agent to serve the domain"
-
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
 msgid "in {0} / {1}"
@@ -20238,6 +20317,13 @@ msgstr "{0} of requests"
 #. placeholder {0}: path.drainSeconds
 msgid "{0} s before a replica stops"
 msgstr "{0} s before a replica stops"
+
+msgid "{blocked, plural, one {# can't use its fleet address} other {# can't use their fleet addresses}}"
+msgstr "{blocked, plural, one {# can't use its fleet address} other {# can't use their fleet addresses}}"
+
+#. placeholder {0}: path.replicas.length
+msgid "{replicasHealthy} of {0} healthy"
+msgstr "{replicasHealthy} of {0} healthy"
 
 #. placeholder {0}: path.ingress.length
 msgid "{serving} of {0} serving"

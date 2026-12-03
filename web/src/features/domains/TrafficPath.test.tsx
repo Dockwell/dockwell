@@ -13,9 +13,34 @@ vi.mock("../../lib/links", () => ({
     children,
   }: {
     to: string;
-    params?: { serviceId?: string };
+    params?: Record<string, string>;
     children?: ReactNode;
-  }) => <a href={params?.serviceId ? to.replace("$serviceId", params.serviceId) : to}>{children}</a>,
+  }) => (
+    <a href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}>
+      {children}
+    </a>
+  ),
+}));
+vi.mock("@tanstack/react-router", async (actual) => ({
+  ...(await actual<typeof import("@tanstack/react-router")>()),
+  Link: ({
+    to,
+    params,
+    children,
+    className,
+  }: {
+    to: string;
+    params?: Record<string, string>;
+    children?: ReactNode;
+    className?: string;
+  }) => (
+    <a
+      href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}
+      className={className}
+    >
+      {children}
+    </a>
+  ),
 }));
 
 import { renderWithApi } from "../../test/render";
@@ -141,6 +166,9 @@ describe("a fleet domain's traffic path", () => {
     expect(within(route).getByRole("link", { name: "shop" })).toHaveAttribute("href", "/apps/svc_1");
 
     const replicas = screen.getByRole("listitem", { name: "Replicas" });
+    // One app's replicas need no heading of their own: the route names it.
+    expect(within(replicas).queryByRole("heading", { name: "shop" })).not.toBeInTheDocument();
+    expect(within(replicas).getByText("2 of 3 healthy · 1 can't use its fleet address")).toBeInTheDocument();
     expect(within(replicas).getAllByText("50% of requests")).toHaveLength(2);
     expect(within(replicas).getByText("Update the agent on web-2 to check its replicas")).toBeInTheDocument();
     expect(within(replicas).getByText("Draining")).toBeInTheDocument();
@@ -148,6 +176,53 @@ describe("a fleet domain's traffic path", () => {
     expect(screen.getByText("Connects every 2 s")).toBeInTheDocument();
     expect(screen.getByText("The fewest connections, in the same region first")).toBeInTheDocument();
     expect(screen.queryByText("Each server sends to its own replicas")).not.toBeInTheDocument();
+  });
+
+  it("names each app above its replicas, opens each server, and offers the agent update an old ingress needs", async () => {
+    const two = {
+      ...kept,
+      ingress: [
+        ...kept.ingress,
+        { serverId: "srv_4", serverName: "cache-1", healthy: false, problem: TrafficProblem.OLD_AGENT },
+      ],
+      routes: [...kept.routes, { path: "/api", service: "shop-api", environment: "production", project: "default" }],
+      replicas: [
+        ...kept.replicas,
+        {
+          service: "shop-api",
+          serverId: "srv_1",
+          serverName: "web-1",
+          health: HealthState.HEALTHY,
+          share: 0,
+          reachable: true,
+          fleetAddressProblem:
+            "Fleet replica addresses need cgroup v2 and a dedicated agent cgroup. Enable cgroup v2 and restart the Dockwell service",
+        },
+      ],
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path: two }) },
+    });
+    const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+    expect(within(ingress).getByText("Its agent is too old to serve the domain")).toBeInTheDocument();
+    expect(within(ingress).getByRole("link", { name: "Update its agent" })).toHaveAttribute(
+      "href",
+      "/servers/srv_4/updates",
+    );
+    expect(within(ingress).getByRole("link", { name: "cache-1" })).toHaveAttribute("href", "/servers/srv_4");
+
+    const replicas = screen.getByRole("listitem", { name: "Replicas" });
+    expect(within(replicas).getByText("3 of 4 healthy · 2 can't use their fleet addresses")).toBeInTheDocument();
+    const shop = within(replicas).getByRole("region", { name: "shop" });
+    expect(within(shop).getAllByRole("listitem")).toHaveLength(3);
+    const api = within(replicas).getByRole("region", { name: "shop-api" });
+    expect(within(api).getByRole("heading", { name: "shop-api" })).toBeInTheDocument();
+    expect(within(api).getByRole("link", { name: "web-1" })).toHaveAttribute("href", "/servers/srv_1");
+    expect(
+      within(api)
+        .getByText(/need cgroup v2/)
+        .closest(".traffic-problem"),
+    ).toHaveClass("dw-tone-warning");
   });
 
   it("says AAAA records follow the IPv4 check where the control server has no IPv6", async () => {

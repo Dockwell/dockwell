@@ -3,6 +3,7 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import {
   BackupMethod,
+  Connection,
   DockerCleanupKind,
   type HostAccess,
   HostAccessKind,
@@ -1105,6 +1106,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
   const managed = useManagedElsewhere();
   const mesh = useMeshWords();
   const words = useChangeWords();
+  const { servers: fleetServers } = useFleetView();
   const list = (names: readonly string[]) =>
     new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(names);
   const { rest } = useReaches(plan);
@@ -1199,6 +1201,62 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           ? t`${firstServer} and ${secondServer} will relay through ${relayServer}`
           : t`${firstServer} and ${secondServer} will use ${kind}`;
         return { key, title, detail: [path.endpoints.join(" · "), tests].filter(Boolean).join(" · ") };
+      }
+      // A domain served from every server, or not from some of them (ADR 0120). Each names the domain first.
+      case "fleet_ingress_away": {
+        const [domain = "", server = ""] = note.names;
+        if (!server) break;
+        // One that joined and whose agent hasn't connected yet is said as the Servers list says it.
+        const waiting = fleetServers?.some((s) => s.name === server && s.connection === Connection.PENDING);
+        return waiting
+          ? {
+              key,
+              server,
+              title: t`${server} is waiting for its agent, so it won't serve ${domain}`,
+              detail: t`Plan this again once its agent connects to serve it from there too.`,
+            }
+          : {
+              key,
+              server,
+              title: t`${server} is offline, so it won't serve ${domain}`,
+              detail: t`Plan this again once it's back to serve it from there too.`,
+            };
+      }
+      case "fleet_ingress_old_agent": {
+        const [domain = "", server = ""] = note.names;
+        if (!server) break;
+        return {
+          key,
+          server,
+          title: t`${server} can't serve fleet addresses, so it won't serve ${domain}`,
+          detail: t`Update its agent and check its network privileges, then plan this again.`,
+        };
+      }
+      case "fleet_ingress_unreached": {
+        const [, server = "", service = "", where = ""] = note.names;
+        if (!where) break;
+        return {
+          key,
+          server,
+          title: t`${server} won't serve ${where}`,
+          detail: t`It isn't on the private network and runs no replica of ${service}.`,
+        };
+      }
+      case "fleet_local_only": {
+        const [domain = ""] = note.names;
+        return {
+          key,
+          title: t`Some of these servers send ${domain} only to their own replicas`,
+          detail: t`The private network is off on them.`,
+        };
+      }
+      case "fleet_records_by_hand": {
+        const [domain = ""] = note.names;
+        return {
+          key,
+          title: t`Dockwell doesn't keep ${domain}'s DNS records, so they stay as they are`,
+          detail: t`Its traffic path lists the addresses to point it at.`,
+        };
       }
       case "firewall_all_ports":
         return { key, title: t`${name} now covers every port for its selected protocols and addresses`, amber: true };
@@ -1819,6 +1877,9 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "uncordon",
     "drain_cordoned",
     "drain_control",
+    "fleet_route",
+    "fleet_records_follow",
+    "fleet_address_slot",
   ]);
   const fromRollouts = rollouts
     .filter((line) => line.warn)
@@ -1888,6 +1949,31 @@ export function useAsides(plan: Plan | undefined): Notice[] {
     }
     // Only the server can say a plan will start what isn't running, and it says how it found it.
     if (note.reason === "starts_stopped") out.push({ key: `starts-${i}`, title: `${note.message}.` });
+    // What serving a domain from every server does, which there's nothing to weigh in (ADR 0120, ADR 0129).
+    if (note.reason === "fleet_route") {
+      const [domain = "", ...servers] = note.names;
+      const on = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(servers);
+      out.push({
+        key: `${note.reason}-${i}`,
+        title: on
+          ? t`${domain} is served from ${on}, each sending requests to the healthy replicas wherever they run.`
+          : `${note.message}.`,
+      });
+    }
+    if (note.reason === "fleet_records_follow") {
+      const [domain = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title: t`Each server's DNS record is written once it serves ${domain} with its certificate, and taken out within 30 s while it doesn't.`,
+      });
+    }
+    if (note.reason === "fleet_address_slot") {
+      const [, service = "", slot = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title: slot ? t`${service} takes fleet address ${slot} on each server it runs on.` : `${note.message}.`,
+      });
+    }
     // Where the scheduler puts each replica, and why, as the control plane decided it (ADR 0118).
     if (note.reason === "placement" || note.reason === "pin_changes" || note.reason === "route_moves") {
       out.push({ key: `${note.reason}-${i}`, title: `${note.message}.` });

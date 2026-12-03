@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -151,7 +152,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 				chosen = append(chosen, s.GetId())
 			} else {
 				notes = append(notes, revision.Note{
-					Reason: "fleet_ingress_away", Ref: ref, Names: []string{domain},
+					Reason: "fleet_ingress_away", Ref: ref, Names: []string{domain, s.GetName()},
 					Message: s.GetName() + " is offline, so it isn't ingress for " + domain + ". Serve it from there too once it's back",
 				})
 			}
@@ -164,7 +165,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		if h.Agents != nil {
 			if session, ok := h.Agents.Session(srv); ok && (!session.BalancesFleet() || !session.FleetAddress()) {
 				notes = append(notes, revision.Note{
-					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain},
+					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain, nameOf(srv)},
 					Message: nameOf(srv) + " cannot serve fleet addresses, so it isn't ingress for " + domain + ". Update its agent and check its network privileges, then plan this again",
 				})
 				continue
@@ -199,7 +200,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		for _, srv := range chosen {
 			if !mesh[srv] && !slices.Contains(replicas[br.res.ID], srv) {
 				notes = append(notes, revision.Note{
-					Reason: "fleet_ingress_unreached", Ref: ref, Names: []string{domain},
+					Reason: "fleet_ingress_unreached", Ref: ref, Names: []string{domain, nameOf(srv), br.spec.GetService(), route.Where(br.spec)},
 					Message: nameOf(srv) + " isn't on the private network and runs no replica of " + br.spec.GetService() + ", so it isn't ingress for " + route.Where(br.spec),
 				})
 				continue
@@ -231,7 +232,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		}
 		next.Fleet.AddressSlot = slot
 		notes = append(notes, revision.Note{
-			Reason: "fleet_address_slot", Ref: ref, Names: []string{domain},
+			Reason: "fleet_address_slot", Ref: ref, Names: []string{domain, br.spec.GetService(), strconv.FormatUint(uint64(slot), 10)},
 			Message: fmt.Sprintf("%s uses fleet address slot %d on each replica server", br.spec.GetService(), slot),
 		})
 		next.Proof = ""
@@ -246,7 +247,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		shown = append(shown, nameOf(srv))
 	}
 	notes = append(notes, revision.Note{
-		Reason: "fleet_route", Ref: ref, Names: []string{domain},
+		Reason: "fleet_route", Ref: ref, Names: append([]string{domain}, shown...),
 		Message: domain + " is served from " + serverWords(shown) + ", each sending requests to the healthy replicas wherever they run",
 	})
 	if meshOff {

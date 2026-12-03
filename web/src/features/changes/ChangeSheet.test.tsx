@@ -10,6 +10,7 @@ import {
   type Change,
   ChangeElsewhereSchema,
   ChangeState,
+  Connection,
   DatabaseDumpSchema,
   DomainCheckSchema,
   DomainCheckState,
@@ -907,6 +908,60 @@ describe("the plan sheet", () => {
     const sheet = await screen.findByRole("dialog", { name: /plan/i });
     expect(sheet).toHaveTextContent("web is stopped, so this starts it.");
     expect(sheet).toHaveTextContent("This reloads the proxy on hz-1");
+  });
+
+  it("says what serving a domain from every server does, and which servers it leaves out, in the panel's words (ADR 0120)", async () => {
+    await activateLocale("zh-CN");
+    const fleet = webPlanned();
+    if (!fleet.plan) throw new Error("webPlanned has no plan");
+    const d = "shop.example.com";
+    const note = (reason: string, message: string, names: string[]) =>
+      create(PlanNoteSchema, {
+        reason,
+        message,
+        names,
+        resource: create(ResourceRefSchema, { kind: "route", name: "www" }),
+      });
+    fleet.plan.notes = [
+      note("fleet_ingress_away", `web-3 is offline, so it isn't ingress for ${d}`, [d, "web-3"]),
+      note("fleet_ingress_away", `cache-2 is offline, so it isn't ingress for ${d}`, [d, "cache-2"]),
+      note("fleet_ingress_old_agent", `cache-1 cannot serve fleet addresses, so it isn't ingress for ${d}`, [
+        d,
+        "cache-1",
+      ]),
+      note("fleet_route", `${d} is served from hz-1 and hz-2, each sending requests to the healthy replicas`, [
+        d,
+        "hz-1",
+        "hz-2",
+      ]),
+      note("fleet_records_by_hand", `Dockwell doesn't keep ${d}'s DNS records, so they stay as they are`, [d]),
+      note("fleet_address_slot", "web uses fleet address slot 2 on each replica server", [d, "web", "2"]),
+    ];
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: fleet }), watchChange: feed<WatchChangeResponse>().stream },
+      servers: {
+        // cache-2 joined, and its agent hasn't connected: said as the Servers list says it.
+        watchServers: async function* (req: unknown, ctx: HandlerContext) {
+          yield changed(aServer({ id: "srv_3", name: "web-3", connection: Connection.UNREACHABLE }));
+          yield changed(aServer({ id: "srv_4", name: "cache-2", connection: Connection.PENDING }));
+          yield snapshotComplete;
+          yield* quietWatch(req, ctx);
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "审查计划" });
+    expect(await within(sheet).findByText(/cache-2 正在等待它的 agent 连接/)).toBeInTheDocument();
+    expect(sheet).toHaveTextContent("web-3 已离线，因此不会提供 shop.example.com");
+    expect(sheet).toHaveTextContent("它恢复后再规划一次，即可也从那里提供服务。");
+    expect(sheet).toHaveTextContent("cache-1 无法使用集群地址，因此不会提供 shop.example.com");
+    expect(sheet).toHaveTextContent("Dockwell 不管理 shop.example.com 的 DNS 记录，因此它们保持不变");
+    expect(sheet).toHaveTextContent("shop.example.com 由 hz-1和hz-2 提供服务");
+    expect(sheet).toHaveTextContent("web 在它运行的每台服务器上使用集群地址 2。");
+    // None of the control plane's English is left.
+    expect(sheet).not.toHaveTextContent("isn't ingress");
+    expect(sheet).not.toHaveTextContent("each sending requests");
+    expect(sheet).not.toHaveTextContent("fleet address slot");
+    await activateLocale("en");
   });
 
   describe("says each proxy note in one line, with the whole of it a click away (#821)", () => {

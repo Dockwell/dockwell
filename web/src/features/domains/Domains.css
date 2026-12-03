@@ -177,6 +177,12 @@
     min-width: 0;
   }
 
+  /* With a fleet's server filter too, three won't share a line and still say what they hold:
+     the order takes a line of its own, and the two filters the next. */
+  .domains-page .apps-filters:has(.apps-server-filter) .domains-sort-filter {
+    flex-basis: 100%;
+  }
+
   .domains-phone-row .domains-visit {
     width: 44px;
     height: 44px;

@@ -11,9 +11,11 @@ import {
   TrafficProblem,
   type TrafficReplica,
 } from "@dockwell/api";
-import { Button, Callout, CopyButton, Loading, Sheet, type Status, StatusBadge } from "@dockwell/ui";
+import { Button, Callout, CopyButton, Glyph, Loading, Sheet, type Status, StatusBadge } from "@dockwell/ui";
+import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
 import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
@@ -135,6 +137,15 @@ export function TrafficPathView({ path }: { path: Path }) {
   const { t } = useLingui();
   const entry = path.entry;
   const serving = path.ingress.filter((i) => i.healthy).length;
+  const replicasHealthy = path.replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
+  const blocked = path.replicas.filter((r) => r.fleetAddressProblem).length;
+  // A domain whose routes reach more than one app names each app above its replicas.
+  const byService: [string, TrafficReplica[]][] = [];
+  for (const r of path.replicas) {
+    const group = byService.find(([service]) => service === r.service);
+    if (group) group[1].push(r);
+    else byService.push([r.service, [r]]);
+  }
   return (
     <div className="traffic">
       <ol className="traffic-steps">
@@ -192,17 +203,13 @@ export function TrafficPathView({ path }: { path: Path }) {
                   {r.path || "/"}
                 </span>
                 <span className="traffic-meta">
+                  {/* The app, as a name in the line, which opens its page; where it is, after it. */}
                   {r.serviceId ? (
-                    <RouterButtonLink
-                      to="/apps/$serviceId"
-                      params={{ serviceId: r.serviceId }}
-                      variant="ghost"
-                      size="sm"
-                    >
+                    <Link to="/apps/$serviceId" params={{ serviceId: r.serviceId }} className="traffic-name">
                       {r.service}
-                    </RouterButtonLink>
+                    </Link>
                   ) : (
-                    r.service
+                    <span className="traffic-name">{r.service}</span>
                   )}{" "}
                   {r.project ? t`in ${r.project} / ${r.environment}` : null}
                 </span>
@@ -217,11 +224,39 @@ export function TrafficPathView({ path }: { path: Path }) {
             </span>
             <Trans>Replicas</Trans>
           </h3>
-          <ul className="traffic-list">
-            {path.replicas.map((r) => (
-              <ReplicaRow key={`${r.service}@${r.serverId}`} replica={r} mesh={path.mesh} />
-            ))}
-          </ul>
+          <p className="traffic-step-sub">
+            {[
+              t`${replicasHealthy} of ${path.replicas.length} healthy`,
+              blocked > 0
+                ? plural(blocked, {
+                    one: "# can't use its fleet address",
+                    other: "# can't use their fleet addresses",
+                  })
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {byService.length > 1 ? (
+            <div className="traffic-groups">
+              {byService.map(([service, replicas]) => (
+                <section key={service} className="traffic-group" aria-label={service}>
+                  <h4 className="traffic-group-title">{service}</h4>
+                  <ul className="traffic-list">
+                    {replicas.map((r) => (
+                      <ReplicaRow key={`${r.service}@${r.serverId}`} replica={r} mesh={path.mesh} />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <ul className="traffic-list traffic-replicas">
+              {path.replicas.map((r) => (
+                <ReplicaRow key={`${r.service}@${r.serverId}`} replica={r} mesh={path.mesh} />
+              ))}
+            </ul>
+          )}
         </li>
       </ol>
       {!path.mesh ? (
@@ -352,6 +387,28 @@ function Entry({ path }: { path: Path }) {
   );
 }
 
+/** A server's name, which opens its page: what's wrong with it, and how to fix it, is there. */
+function ServerName({ id, name }: { id: string; name: string }) {
+  return (
+    <Link to="/servers/$serverId" params={{ serverId: id }} className="traffic-server">
+      {name}
+    </Link>
+  );
+}
+
+/**
+ * What stands in a replica's way while its badge says it's healthy, as a fact with
+ * the warning's mark, never in grey alone.
+ */
+function Problem({ children }: { children: ReactNode }) {
+  return (
+    <span className="traffic-problem dw-tone-warning">
+      <Glyph shape="triangle" size={8} />
+      <span>{children}</span>
+    </span>
+  );
+}
+
 function IngressRow({ ingress }: { ingress: TrafficIngress }) {
   const { t } = useLingui();
   const problemWords = (i: TrafficIngress) => {
@@ -359,7 +416,7 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
       case TrafficProblem.OFFLINE:
         return t`Its agent is offline`;
       case TrafficProblem.OLD_AGENT:
-        return t`Update its agent to serve the domain`;
+        return t`Its agent is too old to serve the domain`;
       case TrafficProblem.INGRESS:
         return i.message;
       case TrafficProblem.NOT_SERVING:
@@ -371,7 +428,7 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
     }
   };
   return (
-    <li className={ingress.healthy ? "traffic-item" : "traffic-item is-down"}>
+    <li className="traffic-item">
       <StatusBadge
         status={
           ingress.healthy
@@ -382,7 +439,7 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
               ? "unknown"
               : "down"
         }
-        label={ingress.serverName}
+        label={<ServerName id={ingress.serverId} name={ingress.serverName} />}
         meta={ingress.region || undefined}
       />
       {ingress.healthy ? (
@@ -391,8 +448,21 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
           <span>{t`${percent(ingress.share)} of requests`}</span>
         </span>
       ) : null}
+      {/* Its badge marks the state; this says why, in ink, as what to read next. */}
       {ingress.problem !== TrafficProblem.UNSPECIFIED ? (
-        <span className="traffic-meta">{problemWords(ingress)}</span>
+        <span className="traffic-reason">{problemWords(ingress)}</span>
+      ) : null}
+      {ingress.problem === TrafficProblem.OLD_AGENT ? (
+        <span className="traffic-actions">
+          <RouterButtonLink
+            to="/servers/$serverId/updates"
+            params={{ serverId: ingress.serverId }}
+            variant="secondary"
+            size="sm"
+          >
+            <Trans>Update its agent</Trans>
+          </RouterButtonLink>
+        </span>
       ) : null}
     </li>
   );
@@ -400,25 +470,31 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
 
 function ReplicaRow({ replica, mesh }: { replica: TrafficReplica; mesh: boolean }) {
   const { t } = useLingui();
+  const status = replica.draining ? "deploying" : replicaStatus(replica.health);
+  // A share is of requests a replica can take: one that's down or stopped takes none, which its badge says.
+  const serves = status === "healthy" || status === "deploying";
+  const alone = mesh && !replica.reachable;
   return (
     <li className="traffic-item">
       <StatusBadge
-        status={replica.draining ? "deploying" : replicaStatus(replica.health)}
-        label={replica.serverName}
+        status={status}
+        label={<ServerName id={replica.serverId} name={replica.serverName} />}
         meta={replica.region || undefined}
       />
-      <span className="traffic-meta traffic-share-line">
-        {replica.draining ? (
-          <span>{t`Draining`}</span>
-        ) : (
-          <>
-            <Share share={replica.share} />
-            <span>{t`${percent(replica.share)} of requests`}</span>
-          </>
-        )}
-        {mesh && !replica.reachable ? <span>{t`Its own server alone reaches it`}</span> : null}
-      </span>
-      {replica.fleetAddressProblem ? <span className="traffic-meta">{replica.fleetAddressProblem}</span> : null}
+      {serves || alone ? (
+        <span className="traffic-meta traffic-share-line">
+          {replica.draining ? (
+            <span>{t`Draining`}</span>
+          ) : serves ? (
+            <>
+              <Share share={replica.share} />
+              <span>{t`${percent(replica.share)} of requests`}</span>
+            </>
+          ) : null}
+          {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
+        </span>
+      ) : null}
+      {replica.fleetAddressProblem ? <Problem>{replica.fleetAddressProblem}</Problem> : null}
     </li>
   );
 }

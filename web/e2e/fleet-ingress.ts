@@ -155,6 +155,12 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await ingress.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
     const reached = sheet.getByRole("listitem", { name: "Replicas" });
     for (const r of replicas) await reached.getByText(r.serverName ?? "", { exact: true }).waitFor();
+    await reached.getByText(`${replicas.length} of ${replicas.length} healthy`).waitFor();
+    // Each server's name opens its page, where what's wrong with it, and the fix, are.
+    for (const r of replicas) {
+      const href = await reached.getByRole("link", { name: r.serverName ?? "", exact: true }).getAttribute("href");
+      if (href !== `/servers/${r.serverId}`) throw new Error(`${r.serverName} in the traffic path opens ${href}`);
+    }
     if ((await reached.getByText("% of requests").count()) !== replicas.length) {
       throw new Error(
         `the traffic path doesn't share requests across all ${replicas.length} replicas: ${await reached.innerText()}`,
