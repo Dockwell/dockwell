@@ -26019,12 +26019,15 @@ func (x *MeshPathProbePeer) GetFastRetry() bool {
 
 // MeshPathProbeEndpoint is one address at which this peer may answer.
 type MeshPathProbeEndpoint struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Address       string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
-	Padded        bool                   `protobuf:"varint,3,opt,name=padded,proto3" json:"padded,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Kind    string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Address string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	Padded  bool                   `protobuf:"varint,3,opt,name=padded,proto3" json:"padded,omitempty"`
+	// In a probe config, replace fast_retry for this installed endpoint with a
+	// deadline to keep checking for misses. Zero pauses retries for the endpoint.
+	InstalledRetryUntilUnix *int64 `protobuf:"varint,4,opt,name=installed_retry_until_unix,json=installedRetryUntilUnix,proto3,oneof" json:"installed_retry_until_unix,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *MeshPathProbeEndpoint) Reset() {
@@ -26076,6 +26079,13 @@ func (x *MeshPathProbeEndpoint) GetPadded() bool {
 		return x.Padded
 	}
 	return false
+}
+
+func (x *MeshPathProbeEndpoint) GetInstalledRetryUntilUnix() int64 {
+	if x != nil && x.InstalledRetryUntilUnix != nil {
+		return *x.InstalledRetryUntilUnix
+	}
+	return 0
 }
 
 // MeshPathProbeResult is a recent bounded round trip or its failure reason.
@@ -29538,11 +29548,13 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\tendpoints\x18\x04 \x03(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\tendpoints\x12\x19\n" +
 	"\bgrant_id\x18\x05 \x01(\tR\agrantId\x12\x1d\n" +
 	"\n" +
-	"fast_retry\x18\x06 \x01(\bR\tfastRetry\"]\n" +
+	"fast_retry\x18\x06 \x01(\bR\tfastRetry\"\xbe\x01\n" +
 	"\x15MeshPathProbeEndpoint\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x16\n" +
-	"\x06padded\x18\x03 \x01(\bR\x06padded\"\xe8\x02\n" +
+	"\x06padded\x18\x03 \x01(\bR\x06padded\x12@\n" +
+	"\x1ainstalled_retry_until_unix\x18\x04 \x01(\x03H\x00R\x17installedRetryUntilUnix\x88\x01\x01B\x1d\n" +
+	"\x1b_installed_retry_until_unix\"\xe8\x02\n" +
 	"\x13MeshPathProbeResult\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12D\n" +
 	"\bendpoint\x18\x02 \x01(\v2(.dockwell.agent.v1.MeshPathProbeEndpointR\bendpoint\x12\x18\n" +
@@ -31123,6 +31135,7 @@ func file_dockwell_agent_v1_agent_proto_init() {
 		(*DatabaseImportControlCall_Inspect)(nil),
 		(*DatabaseImportControlCall_Cancel)(nil),
 	}
+	file_dockwell_agent_v1_agent_proto_msgTypes[293].OneofWrappers = []any{}
 	file_dockwell_agent_v1_agent_proto_msgTypes[300].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

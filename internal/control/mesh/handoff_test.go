@@ -59,7 +59,7 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 		live := s.config.GetPaths()[0]
 		for _, pair := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
 			own, remote := pair[0], pair[1]
-			s.paths.echoes[own.GetServerId()][remote.GetServerId()] = echoHistory{at: s.paths.now, misses: misses, passed: misses == 0, selection: echoSelection{
+			s.paths.echoes[own.GetServerId()][remote.GetServerId()] = echoHistory{at: s.paths.now, missSince: s.paths.now, misses: misses, passed: misses == 0, selection: echoSelection{
 				endpoint: fleet.PathEndpoint(live, remote.GetServerId()), ownKey: string(own.GetPublicKey()), peerKey: string(remote.GetPublicKey()),
 			}}
 		}
@@ -100,16 +100,48 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 	sample(v6, 2, true, true)
 	sample(direct, 2, false, false)
 	echo(3)
+	key := pathProbeKey{"a", "b", fleet.PathIPv4, direct.GetSecondEndpoint()}
+	fast, installed := s.pathProbeRetries("a")
+	if !fast["b"] || len(installed) != 1 || installed[key] != now.Add(pathInstalledRetryLifetime).Unix() {
+		t.Fatalf("two missed probes should keep retrying the installed endpoint: %v, %v", fast, installed)
+	}
 	if next := s.nextHandoffs()[pair]; next != nil {
 		t.Fatalf("two missed probes changed the path: %v", next)
 	}
 	sample(direct, 3, false, false)
 	echo(1)
-	if !s.fastProbePeers("a")["b"] || s.nextHandoffs()[pair] != nil {
+	fast, installed = s.pathProbeRetries("a")
+	if !fast["b"] || len(installed) != 1 || installed[key] != 0 || s.nextHandoffs()[pair] != nil {
 		t.Fatal("one inner miss must request more discovery without opening a trial")
 	}
+	sample(direct, 1, true, false)
+	_, installed = s.pathProbeRetries("a")
+	if until := installed[key]; until != 0 {
+		t.Fatalf("an answer should pause the installed path burst, got deadline %d", until)
+	}
+	miss := s.paths.echoes["a"]["b"]
+	s.paths.now = now.Add(pathEchoSpacing)
+	miss.at = s.paths.now
+	s.paths.echoes["a"]["b"] = miss
+	_, installed = s.pathProbeRetries("a")
+	if until := installed[key]; until != now.Add(pathInstalledRetryLifetime).Unix() {
+		t.Fatalf("another missed echo should resume retries through the original deadline, got %d", until)
+	}
+	s.paths.approved[pair] = tail
+	if _, retries := s.pathProbeRetries("a"); len(retries) != 0 {
+		t.Fatalf("the previous selection kept retrying after fallback: %v", retries)
+	}
+	s.paths.approved[pair] = direct
+	s.paths.now = now.Add(pathInstalledRetryLifetime)
+	_, installed = s.pathProbeRetries("a")
+	if until := installed[key]; until != 0 {
+		t.Fatalf("a continuing echo miss extended the installed path burst to %d", until)
+	}
+	s.paths.now = now
+	sample(direct, 3, false, false)
 	echo(0)
-	if next := s.nextHandoffs()[pair]; next != nil || len(s.fastProbePeers("a")) != 0 {
+	fast, installed = s.pathProbeRetries("a")
+	if next := s.nextHandoffs()[pair]; next != nil || len(fast) != 0 || len(installed) != 0 {
 		t.Fatalf("outer loss overrode healthy inner echoes: %v", next)
 	}
 	echo(3)

@@ -52,14 +52,23 @@ func (s *probeSchedule) update(config *agentv1.MeshPathProbeConfig, now time.Tim
 			if job == nil || job.peer.GetGrantId() != peer.GetGrantId() {
 				job = &probeJob{key: key, due: now.Add(time.Second)}
 			}
-			if peer.GetFastRetry() && !job.peer.GetFastRetry() {
-				job.retries = pathRetryChecks
+			installed := target.InstalledRetryUntilUnix != nil
+			startInstalled := target.GetInstalledRetryUntilUnix() > 0 && job.target.GetInstalledRetryUntilUnix() == 0
+			startShort := !installed && peer.GetFastRetry() && !job.peer.GetFastRetry()
+			if startInstalled || startShort {
 				job.retryAt = now
 				if next := job.last.Add(pathRetryInterval); next.After(now) {
 					job.retryAt = next
 				}
+			}
+			switch {
+			case installed:
+				job.retries = 0
+				job.retryUntil = time.Unix(target.GetInstalledRetryUntilUnix(), 0)
+			case startShort:
+				job.retries = pathRetryChecks
 				job.retryUntil = now.Add(pathRetryLifetime)
-			} else if !peer.GetFastRetry() {
+			case !peer.GetFastRetry():
 				job.retries = 0
 			}
 			job.peer, job.target = peer, target
@@ -75,6 +84,14 @@ func (s *probeSchedule) update(config *agentv1.MeshPathProbeConfig, now time.Tim
 	s.jobs = jobs
 }
 
+func (j *probeJob) retrying(now time.Time) bool {
+	if !now.Before(j.retryUntil) {
+		j.retries = 0
+		return false
+	}
+	return j.target.GetInstalledRetryUntilUnix() > 0 || j.retries > 0
+}
+
 func (s *probeSchedule) next(now time.Time) *probeJob {
 	var ordinary, retry *probeJob
 	for _, job := range s.ordered {
@@ -84,10 +101,7 @@ func (s *probeSchedule) next(now time.Time) *probeJob {
 		if !job.due.After(now) && (ordinary == nil || job.due.Before(ordinary.due)) {
 			ordinary = job
 		}
-		if !now.Before(job.retryUntil) {
-			job.retries = 0
-		}
-		if job.retries > 0 && !job.retryAt.After(now) && (retry == nil || job.retryAt.Before(retry.retryAt)) {
+		if job.retrying(now) && !job.retryAt.After(now) && (retry == nil || job.retryAt.Before(retry.retryAt)) {
 			retry = job
 		}
 	}
@@ -100,8 +114,8 @@ func (s *probeSchedule) next(now time.Time) *probeJob {
 	if first != nil {
 		first.last = now
 		first.due = now.Add(pathRefresh)
-		if first.retries > 0 && !first.retryAt.After(now) {
-			first.retries--
+		if first.retrying(now) && !first.retryAt.After(now) {
+			first.retries = max(0, first.retries-1)
 			first.retryAt = now.Add(pathRetryInterval)
 		}
 	}

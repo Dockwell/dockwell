@@ -22,6 +22,8 @@ import (
 const (
 	pathMisses      = 3
 	pathEchoSpacing = 3 * time.Second
+	// Keep the installed outer probe eligible while echo misses accumulate.
+	pathInstalledRetryLifetime = 30 * time.Second
 	// A path keeps answering through a lost echo or two. Three consecutive
 	// misses or no pass for this long mark it failed for review and rollback.
 	pathAnswering = 15 * time.Second
@@ -216,6 +218,8 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 			}
 			history.misses = min(history.misses+1, pathMisses)
 			history.at = now
+			// A new inner miss can rearm an installed probe after an answer.
+			wake = wake || report.GetSupportsPathHandoff() && now.Before(history.missSince.Add(pathInstalledRetryLifetime))
 		}
 		wake = wake || oldMisses != history.misses && (oldMisses == 0 || history.misses == 0 || history.misses == pathMisses)
 		if full && s.applied.GetPathLease().GetId() == "" {
