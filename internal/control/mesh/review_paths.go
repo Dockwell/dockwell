@@ -84,7 +84,7 @@ func (s snapshot) relayGroupRollbackReady(live *spec.FleetMeshPath, members map[
 		a, b := members[path.GetFirstServer()], members[path.GetSecondServer()]
 		return path.GetKind() == fleet.PathRelay && group[path.GetFirstServer()] &&
 			(cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay)) != endpoint || s.retainedIngress(path, relay) != nil ||
-				!s.currentEcho(path, a, b, relay).passed || !s.currentEcho(path, b, a, relay).passed)
+				!s.currentEcho(path, a, b, relay).answering(s.paths.now) || !s.currentEcho(path, b, a, relay).answering(s.paths.now))
 	})
 }
 
@@ -148,7 +148,8 @@ func (s snapshot) reviewPathChange(change *v1.ServerMeshPathSwitch) (*spec.Fleet
 			}
 			selected.LastGood, selected.SwitchBackoff = path.GetLastGood(), path.GetSwitchBackoff()
 			a, b := members[path.GetFirstServer()], members[path.GetSecondServer()]
-			if s.currentEcho(path, a, b, relay).passed && s.currentEcho(path, b, a, relay).passed {
+			// One lost echo at review time must not forfeit the rollback target.
+			if s.currentEcho(path, a, b, relay).answering(s.paths.now) && s.currentEcho(path, b, a, relay).answering(s.paths.now) {
 				selected.LastGood = selected.GetPrevious()
 			} else if proto.Equal(selected.GetLastGood(), selected.GetPrevious()) {
 				selected.LastGood = nil

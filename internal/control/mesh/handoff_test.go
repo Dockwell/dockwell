@@ -907,3 +907,150 @@ func TestRelayReplacementDoesNotInheritUnreviewedPreviousAddress(t *testing.T) {
 		t.Fatal("a new relay inherited the old relay's rollback authority")
 	}
 }
+
+// Issue #1046: a reviewed move must keep its rollback target through one
+// lost echo, and three full-size misses at the 4 s echo interval restore it.
+func TestReviewedSwitchRollsBackAfterFullSizeMisses(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	pair := pairOf("a", "b")
+	a := &spec.FleetMeshMember{ServerId: "a", PublicKey: bytes.Repeat([]byte{1}, 32)}
+	b := &spec.FleetMeshMember{ServerId: "b", PublicKey: bytes.Repeat([]byte{2}, 32)}
+	direct := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820", SecondEndpoint: "192.0.2.2:51820"}
+	tail := &spec.FleetMeshPath{
+		FirstServer: "a", SecondServer: "b", Kind: fleet.PathTailscale, FirstEndpoint: "100.64.0.1:51820", SecondEndpoint: "100.64.0.2:51820",
+		Previous: pathSelection(direct), SwitchReason: fleet.PathFailed, SwitchedUnix: now.Add(-time.Hour).Unix(),
+	}
+	base := snapshot{
+		servers:  []*v1.Server{{Id: "a"}, {Id: "b"}},
+		revision: 4, config: &spec.FleetMesh{ReviewedPaths: true, Members: []*spec.FleetMeshMember{a, b}, Paths: []*spec.FleetMeshPath{tail}},
+		reports: map[string]*agentv1.MeshReport{
+			"a": {PublicKey: a.GetPublicKey(), SupportsPathHandoff: true, SupportsPathProbes: true, TailscaleAddresses: []string{"100.64.0.1"}},
+			"b": {PublicKey: b.GetPublicKey(), SupportsPathHandoff: true, SupportsPathProbes: true, TailscaleAddresses: []string{"100.64.0.2"}},
+		},
+		paths: pathInventory{
+			now: now, connected: map[string]bool{"a": true, "b": true},
+			identities: map[string]string{"a": "receiver", "b": "sender"},
+			endpoints:  map[string][]*agentv1.MeshPathProbeEndpoint{},
+			discovered: map[string][]*agentv1.MeshPathProbeEndpoint{},
+			results:    map[pathProbeKey]*agentv1.MeshPathProbeResult{},
+			approved:   map[pathPair]*spec.FleetMeshPath{pair: tail},
+			samples:    map[pathProbeKey]pathSamples{},
+			receipts:   map[string]map[receiptKey]pathReceipt{},
+		},
+	}
+	for _, path := range []*spec.FleetMeshPath{direct, tail} {
+		for _, key := range base.pathKeys(path, nil) {
+			ep := &agentv1.MeshPathProbeEndpoint{Kind: key.kind, Address: key.endpoint}
+			base.config.Candidates = append(base.config.Candidates, &spec.FleetMeshCandidate{ServerId: key.to, Kind: ep.GetKind(), Endpoint: ep.GetAddress()})
+			base.paths.endpoints[key.to] = append(base.paths.endpoints[key.to], ep)
+			base.paths.discovered[key.to] = append(base.paths.discovered[key.to], ep)
+			if base.paths.receipts[key.to] == nil {
+				base.paths.receipts[key.to] = map[receiptKey]pathReceipt{}
+			}
+			var rows pathSamples
+			for i := range 2 {
+				at := now.Add(-time.Duration(i) * 30 * time.Second)
+				expiry := at.Truncate(fleet.ProbeLifetime / 2).Add(fleet.ProbeLifetime)
+				sum := sha256.Sum256(pathKey(base.paths.secret, expiry.Unix(), base.paths.identities[key.from], base.paths.identities[key.to]))
+				digest := sha256.Sum256([]byte(key.endpoint + at.String()))
+				nonce := [16]byte(digest[:16])
+				ep, _ := fleet.Endpoint(fleet.PathEndpoint(path, key.from))
+				row := &agentv1.MeshPathProbeResult{CheckedUnix: at.Unix(), Outcome: fleet.ProbePassed, KeyId: sum[:16], Nonce: nonce[:], ObservedSource: ep.Addr().String()}
+				base.paths.receipts[key.to][receiptKey{key.from, [16]byte(sum[:16]), nonce}] = pathReceipt{at, &agentv1.MeshPathReceipt{
+					Destination: key.endpoint, Source: row.ObservedSource, Tailscale: key.kind == fleet.PathTailscale,
+				}}
+				rows[i] = pathSample{row, at}
+			}
+			base.paths.samples[key], base.paths.results[key] = rows, rows[0].MeshPathProbeResult
+		}
+		addTestPaddedPath(&base, path)
+	}
+	echoes := func(path *spec.FleetMeshPath, h echoHistory) map[string]map[string]echoHistory {
+		out := map[string]map[string]echoHistory{}
+		for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
+			h.selection = base.echoSelection(path, ends[0], ends[1], nil)
+			out[ends[0].GetServerId()] = map[string]echoHistory{ends[1].GetServerId(): h}
+		}
+		return out
+	}
+	review := func(h echoHistory) *spec.FleetMeshPath {
+		t.Helper()
+		s := base
+		s.paths.echoes = echoes(tail, h)
+		next, _, err := s.reviewPathChange(&v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "b", Kind: fleet.PathIPv4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := fleet.ReviewedPath(next, "a", "b")
+		if p.GetKind() != fleet.PathIPv4 || p.GetSwitchReason() != fleet.PathRecovered || !proto.Equal(p.GetPrevious(), pathSelection(tail)) {
+			t.Fatalf("review did not offer the measured IPv4 recovery: %v", p)
+		}
+		return p
+	}
+	for _, c := range []struct {
+		name     string
+		h        echoHistory
+		lastGood bool
+	}{
+		{"answering", echoHistory{at: now, passed: true, passedAt: now}, true},
+		{"one lost echo", echoHistory{at: now, misses: 1, passedAt: now.Add(-1500 * time.Millisecond)}, true},
+		{"two lost echoes", echoHistory{at: now, misses: 2, passedAt: now.Add(-7 * time.Second)}, true},
+		{"three lost echoes", echoHistory{at: now, misses: pathMisses, passedAt: now.Add(-11 * time.Second)}, false},
+		{"no recent pass", echoHistory{at: now, misses: 1, passedAt: now.Add(-pathAnswering - time.Second)}, false},
+		{"never answered", echoHistory{at: now, misses: 1}, false},
+	} {
+		if got := review(c.h).GetLastGood() != nil; got != c.lastGood {
+			t.Errorf("%s: the reviewed move kept a rollback target=%t, want %t", c.name, got, c.lastGood)
+		}
+	}
+
+	reviewed := review(echoHistory{at: now, misses: 1, passedAt: now.Add(-time.Second)})
+	s := base
+	s.config = proto.CloneOf(base.config)
+	s.config.Paths = []*spec.FleetMeshPath{reviewed}
+	// The agent reports a pinned echo every 4 s. Small echoes pass on the new
+	// path while full-size echoes at its 1440 ceiling fail.
+	policy := &agentv1.MeshDesired{Generation: 5, PublicKey: a.GetPublicKey(), Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", PublicKey: b.GetPublicKey(), Endpoint: fleet.PathEndpoint(reviewed, "b"), RouteMtu: fleet.PathMTUIPv4},
+	}}
+	st := &stream{applied: policy}
+	sample := func(at time.Time, full bool) bool {
+		return st.observePaths(&agentv1.MeshReport{Running: true, Generation: 5, Peers: []*agentv1.MeshHandshake{{
+			ServerId: "b", ProbePassed: true, ProbeEndpoint: policy.GetPeers()[0].GetEndpoint(), ProbeGeneration: 5,
+			ProbeMtu: fleet.PathMTUIPv4, FullProbePassed: full,
+		}}}, at)
+	}
+	restore := func(at time.Time) *spec.FleetMesh {
+		s.paths.now = at
+		s.paths.echoes = map[string]map[string]echoHistory{"a": st.echoes}
+		return s.restoreReviewedPaths()
+	}
+	first := now.Add(2 * time.Second)
+	sample(first, false)
+	if sample(first.Add(fleet.PathEchoInterval), true) || restore(first.Add(fleet.PathEchoInterval)) != nil {
+		t.Fatal("one lost full-size echo rolled the pair back")
+	}
+	start := first.Add(2 * fleet.PathEchoInterval)
+	for i := range pathMisses {
+		at := start.Add(time.Duration(i) * fleet.PathEchoInterval)
+		woke := sample(at, false)
+		if i < pathMisses-1 {
+			if restore(at) != nil {
+				t.Fatalf("%d full-size misses rolled the pair back", i+1)
+			}
+			continue
+		}
+		if !woke {
+			t.Fatal("the third full-size miss did not wake the controller")
+		}
+		restored := restore(at)
+		p := fleet.ReviewedPath(restored, "a", "b")
+		if p.GetSwitchReason() != fleet.PathRestored || !proto.Equal(pathSelection(p), pathSelection(tail)) {
+			t.Fatalf("three full-size misses did not restore the reviewed rollback: %v", p)
+		}
+		// Within 20 s of the first miss, with time for reconcile and commit.
+		if elapsed := at.Sub(start); elapsed > 10*time.Second {
+			t.Fatalf("counting three full-size misses took %s", elapsed)
+		}
+	}
+}
