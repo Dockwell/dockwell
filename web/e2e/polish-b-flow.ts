@@ -203,8 +203,9 @@ export const flow: Flow = {
       await probe.goto(`${origin}${serverPath}`);
       const historySection = probe.getByRole("region", { name: "History" });
       await historySection.waitFor({ timeout: 20_000 });
-      await historySection.getByText("The agent was offline").waitFor();
-      const offlineCount = await historySection.getByText("The agent was offline").count();
+      // A gap while the server was down, in the word every fleet screen has for it (#1049).
+      await historySection.getByText(/ was down for this time$/).waitFor();
+      const offlineCount = await historySection.getByText(/ was down for this time$/).count();
       if (offlineCount !== 1) {
         throw new Error(`polish-b: expected 1 offline history message, found ${offlineCount}`);
       }

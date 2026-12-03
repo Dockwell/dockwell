@@ -815,8 +815,9 @@ function DatabaseHealth({ db, health }: { db: Database; health: HealthView }) {
 /** A short muted state for a database the agent couldn't read, with the full reason on hover and for screen readers. */
 function Unread({ db }: { db: Database }) {
   const unreadWord = useUnreadWord();
-  const why = firstReading(db)?.unread ?? "";
-  const short = unreadWord(why);
+  const first = firstReading(db);
+  const why = first?.unread ?? "";
+  const short = unreadWord(why, first?.serverId);
   return (
     <span className="databases-muted" title={why || undefined}>
       {short}

@@ -101,10 +101,10 @@ export function LogNote({
   const first = down[0];
   if (first) {
     return first.state === ServerLogState.OFFLINE ? (
-      <LogCallout tone="critical" title={t`${first.serverName} is offline`}>
+      <LogCallout tone="critical" title={t`${first.serverName} is down`}>
         <Trans>
-          Its agent isn't connected, so its logs can't be read now. Its containers keep running and logging. Check the
-          server. Lines written meanwhile arrive when it reconnects, as far as Docker kept them.
+          Its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile
+          arrive when it's back, as far as Docker kept them.
         </Trans>
       </LogCallout>
     ) : (

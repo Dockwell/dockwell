@@ -13,6 +13,7 @@ import {
   DeploymentState,
   EventKind,
   FieldOp,
+  GetVersionResponseSchema,
   JoinReach,
   JoinTicketState,
   PlanAction,
@@ -111,7 +112,7 @@ describe("Servers", () => {
     const mesh = await screen.findByRole("region", { name: "Private network" });
     const waiter = within(mesh).getByText(/waiting for web-1 to confirm removal/);
     expect(waiter).toBeVisible();
-    expect(waiter).toHaveTextContent("Offline agents: web-1.");
+    expect(waiter).toHaveTextContent("Down: web-1.");
   });
 
   it("shows the observed endpoint and both environment names in a saved mesh link", async () => {
@@ -1290,7 +1291,7 @@ describe("Servers", () => {
     const attention = await screen.findByRole("region", { name: "Needs attention" });
     const row = within(attention).getByRole("button", { name: /web-2/ });
     expect(row).toHaveAttribute("aria-pressed", "true");
-    expect(row).toHaveTextContent("Down · Agent not connected");
+    expect(row).toHaveTextContent("Down");
     expect(within(attention).queryByRole("button", { name: /web-1/ })).toBeNull();
     // Every other server is there by name too, a tap away (#795).
     const others = screen.getByRole("region", { name: "Every other server" });
@@ -1893,6 +1894,65 @@ describe("Servers, a long address and a rename", () => {
   });
 });
 
+describe("Servers, an agent older than the control plane (#1049, B1)", () => {
+  it("says it under the row's state with the fleet action that upgrades it, and counts it in the summary", async () => {
+    renderServers([web1, web2({ agentBuild: create(BuildInfoSchema, { version: "v0.3.9" }) })], "/servers?closed=true");
+    const row = await rowOf(/^web-2/);
+    await waitFor(() => expect(row.querySelector(".servers-table-agent")).not.toBeNull());
+    const line = row.querySelector(".servers-table-agent") as HTMLElement;
+    expect(line).toHaveTextContent("Agent v0.3.9");
+    expect(within(line).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
+    const summary = screen.getByRole("region", { name: "Servers at a glance" });
+    expect(within(summary).getByText("1 on an older agent").closest(".dw-status")).toHaveClass("dw-tone-warning");
+    // The control server's agent is the control plane's own build: never older.
+    expect((await rowOf(/^web-1/)).querySelector(".servers-table-agent")).toBeNull();
+  });
+
+  it("never calls a newer agent older (#1049's review, M2)", async () => {
+    renderServers([web1, web2({ agentBuild: create(BuildInfoSchema, { version: "v0.5.0" }) })], "/servers?closed=true");
+    const row = await rowOf(/^web-2/);
+    expect(row.querySelector(".servers-table-agent")).toBeNull();
+    expect(screen.getByRole("region", { name: "Servers at a glance" })).not.toHaveTextContent("older agent");
+  });
+
+  it("says an agent's version under a development build, with no Upgrade agent, as there's no release (#1049's review, M2)", async () => {
+    renderServers(
+      [web1, web2({ agentBuild: create(BuildInfoSchema, { version: "v0.3.9" }) })],
+      "/servers?closed=true",
+      {
+        system: {
+          getVersion: () =>
+            create(GetVersionResponseSchema, { build: { version: "v0.4.1-0.20261203000000-abcdef123456" } }),
+        },
+      },
+    );
+    const row = await rowOf(/^web-2/);
+    await waitFor(() => expect(row.querySelector(".servers-table-agent")).not.toBeNull());
+    const line = row.querySelector(".servers-table-agent") as HTMLElement;
+    expect(line).toHaveTextContent("Agent v0.3.9");
+    expect(line.querySelector(".dw-glyph")).toBeNull();
+    expect(within(line).queryByRole("link", { name: "Upgrade agent" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Servers at a glance" })).not.toHaveTextContent("older agent");
+  });
+
+  it("offers Upgrade agent only to someone who may plan it (#1049's review, M1)", async () => {
+    renderServers(
+      [web1, web2({ agentBuild: create(BuildInfoSchema, { version: "v0.3.9" }) })],
+      "/servers?closed=true",
+      {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.VIEWER } }) },
+      },
+    );
+    const row = await rowOf(/^web-2/);
+    await waitFor(() => expect(row.querySelector(".servers-table-agent")).not.toBeNull());
+    expect(row.querySelector(".servers-table-agent")).toHaveTextContent("Agent v0.3.9");
+    expect(screen.queryByRole("link", { name: "Upgrade agent" })).toBeNull();
+  });
+});
+
 describe("Servers, a row's state and its tags", () => {
   const plan = create(ChangeSchema, {
     id: "chg_uncordon",
@@ -1948,7 +2008,7 @@ describe("Servers, a row's state and its tags", () => {
     const row = await rowOf(/^web-2/);
     expect(row.querySelector(".servers-table-status .dw-status")).toHaveTextContent(/^Waiting for its agent$/);
     const summary = screen.getByRole("region", { name: "Servers at a glance" });
-    expect(summary).toHaveTextContent("1 waiting for an agent");
+    expect(summary).toHaveTextContent("1 waiting for its agent");
     expect(within(summary).getByRole("button", { name: "web-2, Waiting for its agent" })).toBeVisible();
     expect(summary).not.toHaveTextContent(/stopped/i);
     expect(row).not.toHaveTextContent(/stopped/i);
@@ -1959,7 +2019,7 @@ describe("Servers, a row's state and its tags", () => {
     renderServers([web1, web2({ connection: Connection.PENDING })]);
     const list = await screen.findByRole("region", { name: "Needs attention" });
     expect(within(list).getByRole("button", { name: /web-2/ })).toHaveTextContent("web-2Waiting for its agent");
-    expect(screen.getByRole("region", { name: "Servers at a glance" })).toHaveTextContent("1 waiting for an agent");
+    expect(screen.getByRole("region", { name: "Servers at a glance" })).toHaveTextContent("1 waiting for its agent");
   });
 
   it("says the same in the inspector's pill", async () => {

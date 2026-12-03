@@ -320,9 +320,16 @@ describe("the shell on wide screens", () => {
     const top = screen.getByRole("banner");
     expect(await within(top).findByText("4 servers")).toBeVisible();
     expect(within(top).getByText("1 down")).toBeVisible();
-    expect(within(top).getByText("1 waiting for an agent")).toBeVisible();
+    expect(within(top).getByText("1 waiting for its agent")).toBeVisible();
     expect(within(top).getByText("1 in an unknown state")).toBeVisible();
     expect(top).not.toHaveTextContent("All healthy");
+  });
+
+  it("says a lone server waiting for its agent so, never stopped (#1049)", async () => {
+    await renderWith("/", aServer({ ...hz1, connection: Connection.PENDING }));
+    const top = screen.getByRole("banner");
+    expect(await within(top).findByText("Waiting for its agent")).toBeVisible();
+    expect(top).not.toHaveTextContent("Stopped");
   });
 
   it("doesn't call a fleet with a server in an unknown state healthy", async () => {

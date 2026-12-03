@@ -21,7 +21,7 @@ import { READ_EVERY_MS } from "../../lib/standing";
 import type { AppHealth } from "../apps/health";
 import { useMay } from "../auth/may";
 import { installIn, useCatalog, useInstalls } from "../catalog/useCatalog";
-import { useFleetView } from "../servers/useFleet";
+import { useFleetView, useSharedFleetView } from "../servers/useFleet";
 
 /** Every database, with what each says of itself, read again while a screen shows them. */
 export function useDatabases() {
@@ -159,14 +159,22 @@ export function consoleTarget(db: Database, health?: AppHealth): { serverId: str
   return undefined;
 }
 
-/** A short muted state for a database the agent couldn't read, for a table cell or metric caption. */
+/**
+ * A short muted state for a database the agent couldn't read, for a table cell or metric caption. A server
+ * that isn't connected is down, or waiting for its agent, as the fleet says where it knows the server (#1049).
+ */
 export function useUnreadWord() {
   const { t } = useLingui();
-  return (why: string | undefined): string => {
+  const servers = useSharedFleetView()?.servers;
+  return (why: string | undefined, serverId?: string): string => {
     if (!why) return t`Not read yet`;
     if (/refused .*sign-in/i.test(why)) return t`Sign-in refused`;
     if (/isn't running/i.test(why)) return t`Not running`;
-    if (/isn't connected/i.test(why)) return t`Server offline`;
+    // A server that isn't connected is down, as every fleet screen says it (#1049).
+    if (/isn't connected/i.test(why)) {
+      const waiting = servers?.find((s) => s.id === serverId)?.connection === Connection.PENDING;
+      return waiting ? t`Server waiting for its agent` : t`Server down`;
+    }
     if (/isn't taking connections/i.test(why)) return t`Starting up`;
     if (/didn't answer/i.test(why)) return t`Timed out`;
     if (/has no /i.test(why)) return t`No client tool`;

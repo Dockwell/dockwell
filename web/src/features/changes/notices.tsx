@@ -3,6 +3,7 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import {
   BackupMethod,
+  Connection,
   DockerCleanupKind,
   type HostAccess,
   HostAccessKind,
@@ -29,9 +30,9 @@ import { useDetectionWords } from "../apps/detection";
 import { deployKeyNameOf, gitlabConnectionNameOf } from "../apps/gitHost";
 import { useServices } from "../apps/useServices";
 import { engineOfImage } from "../databases/useDatabases";
-import { useAgentBehind, useMayUpdateAgents } from "../servers/AgentUpdate";
+import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
-import { useFleetView } from "../servers/useFleet";
+import { useFleetView, useSharedFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
 import {
   asGoodAsRoot,
@@ -1107,7 +1108,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
   const mesh = useMeshWords();
   const words = useChangeWords();
   const agentBehind = useAgentBehind();
-  const mayUpdateAgents = useMayUpdateAgents();
+  const mayUpdateAgents = useMayUpgradeAgents();
+  const fleetServers = useSharedFleetView()?.servers;
   const list = (names: readonly string[]) =>
     new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(names);
   const { rest } = useReaches(plan);
@@ -1234,16 +1236,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       case "fleet_ingress_old_agent": {
         const [domain = "", server = "", id = ""] = note.names;
         if (!server) break;
-        // Where its agent is known to be behind, the fix is updating it, one step away.
+        // Where its agent is known to be behind, the fix is upgrading it, one step away, as a fleet action.
         const update = id && mayUpdateAgents && agentBehind(id);
         return {
           key,
           server,
           title: t`${server} can't serve fleet addresses, so it won't serve ${domain}`,
           detail: update ? (
-            <Link to="/servers/$serverId/updates" params={{ serverId: id }}>
-              {t`Update its agent`}
-            </Link>
+            <UpgradeAgentTextLink serverId={id} />
           ) : (
             t`Check its network privileges, then plan this again.`
           ),
@@ -1439,15 +1439,32 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       // A fleet action leaves out what isn't connected (ADR 0094).
       case "servers_offline": {
         const names = list(note.names);
+        // Waiting for their agents where the fleet says every one is; down otherwise (#1049's review, M3).
+        const waiting =
+          note.names.length > 0 &&
+          note.names.every((name) => fleetServers?.find((s) => s.name === name)?.connection === Connection.PENDING);
+        if (waiting) {
+          return note.names.length === 1
+            ? {
+                key,
+                title: t`${names} is waiting for its agent, so it isn't in this change`,
+                detail: t`Run it again once its agent connects.`,
+              }
+            : {
+                key,
+                title: t`${names} are waiting for their agents, so they aren't in this change`,
+                detail: t`Run it again once their agents connect.`,
+              };
+        }
         return note.names.length === 1
           ? {
               key,
-              title: t`${names} isn't connected, so it isn't in this change`,
+              title: t`${names} is down, so it isn't in this change`,
               detail: t`Run it again once it's back.`,
             }
           : {
               key,
-              title: t`${names} aren't connected, so they aren't in this change`,
+              title: t`${names} are down, so they aren't in this change`,
               detail: t`Run it again once they're back.`,
             };
       }

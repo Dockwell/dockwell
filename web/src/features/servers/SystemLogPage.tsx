@@ -31,6 +31,7 @@ import { LinesLoading } from "../logs/LinesLoading";
 import { clock, dayNoteOf, dayOf, localIso } from "../logs/words";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { ServerFrame } from "./ServerFrame";
+import { useServerState } from "./serverState";
 import { MAX_QUERY, type SystemLogEntry, type SystemLogRange, type SystemLogSearch, useSystemLog } from "./systemLog";
 import { useSystemServices } from "./systemServices";
 import "../logs/LogsPage.css";
@@ -72,6 +73,8 @@ function SystemLog({
   onSearch: (next: SystemLogSearch) => void;
 }) {
   const { t, i18n } = useLingui();
+  // Down, or waiting for its agent, in the words every fleet screen has for it (#1049).
+  const title = useServerState()(server).title;
   const phone = useMediaQuery(PHONE_QUERY);
   const connected = server.connection === Connection.CONNECTED;
   const log = useSystemLog(server.id, search, connected);
@@ -163,7 +166,7 @@ function SystemLog({
   let empty: React.ReactNode;
   if (!connected) {
     empty = (
-      <p className="procs-note">{t`The agent on ${server.name} isn't connected, so its system log can't be read now. This reads again when it reconnects.`}</p>
+      <p className="procs-note">{t`${title}, so its system log can't be read now. This reads again when its agent connects.`}</p>
     );
   } else if (log.error && isAgentOutdated(log.error)) {
     empty = (

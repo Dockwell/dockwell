@@ -15,6 +15,7 @@ import {
   Connection,
   DeploymentState,
   EventKind,
+  GetVersionResponseSchema,
   HealthState,
   PackageManager,
   type Server,
@@ -118,7 +119,7 @@ describe("Overview with one server", () => {
     watch.push(changed(aServer({ ...hz1, connection: Connection.UNREACHABLE, lastSeenTime: seen })), snapshotComplete);
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("hz-1 isn't reporting");
+    expect(alert).toHaveTextContent("hz-1 is down");
     expect(alert).toHaveTextContent("Last heard 3 min ago; the numbers here are from then.");
     const copy = within(alert).getByRole("button", { name: "Copy the restart command" });
     const write = vi.fn(() => Promise.resolve());
@@ -268,11 +269,18 @@ describe("Overview with a fleet", () => {
     aServer({ id: "srv_2", name: "hz-2", inventory: big, stats: sample(70, 6), agentBuild: agent("0.2.1"), ...init });
   const fleet = () => [aServer({ ...hz1, agentBuild: agent("0.2.1") }), hz2()];
 
-  /** The overview of these servers, with the apps, health and events the test gives. */
-  function renderFleet(servers: Server[], extra: Partial<Api> = {}) {
+  /**
+   * The overview of these servers, with the apps, health and events the test gives, from a control plane
+   * that runs controlVersion, as the fleet's agents do unless a test says otherwise.
+   */
+  function renderFleet(servers: Server[], extra: Partial<Api> = {}, controlVersion = "0.2.1") {
     const watch = feed<WatchServersResponse>();
     watch.push(...servers.map(changed), snapshotComplete);
-    const rendered = renderAt("/", { servers: { watchServers: watch.stream }, ...extra });
+    const rendered = renderAt("/", {
+      servers: { watchServers: watch.stream },
+      system: { getVersion: () => create(GetVersionResponseSchema, { build: { version: controlVersion } }) },
+      ...extra,
+    });
     return { ...rendered, watch };
   }
 
@@ -331,9 +339,32 @@ describe("Overview with a fleet", () => {
     ["v0.2.2-0.20261108005608-b92efc90d686", "2 servers · agent 0.2.2-dev everywhere"],
     ["0.2.0", "2 servers · agents on 2 versions"],
   ])("says which agents run, a build on the way to a release as the rail says it (%s)", async (other, lead) => {
-    const wip = agent("v0.2.2-0.20261108005608-b92efc90d686");
-    renderFleet([aServer({ ...hz1, agentBuild: wip }), hz2({ agentBuild: agent(other) })]);
-    expect(await screen.findByText(lead, { selector: ".page-lead" })).toBeVisible();
+    const wip = "v0.2.2-0.20261108005608-b92efc90d686";
+    renderFleet([aServer({ ...hz1, agentBuild: agent(wip) }), hz2({ agentBuild: agent(other) })], {}, wip);
+    await waitFor(() => expect(document.querySelector(".page-lead")).toHaveTextContent(lead));
+  });
+
+  it("counts several older agents in the plural (#1049's review, L3)", async () => {
+    renderFleet(
+      [hz1, hz2({ agentBuild: agent("0.2.0") }), hz2({ id: "srv_3", name: "hz-3", agentBuild: agent("0.1.9") })],
+      {},
+      "v0.2.1",
+    );
+    expect(await screen.findByRole("link", { name: "2 on older agents" })).toHaveAttribute("href", "/servers");
+  });
+
+  it("names the servers on an agent older than the control plane's, with the fleet action that upgrades them", async () => {
+    renderFleet([hz1, hz2({ agentBuild: agent("0.2.0") })], {}, "v0.2.1");
+
+    const older = await screen.findByRole("link", { name: "1 on an older agent" });
+    expect(older).toHaveAttribute("href", "/servers");
+    const title = await screen.findByText("hz-2 runs agent v0.2.0, older than the control plane's v0.2.1");
+    const callout = title.closest(".dw-callout") as HTMLElement;
+    expect(callout).toHaveClass("dw-tone-warning");
+    expect(within(callout).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
   });
 
   it("says first which server stopped reporting, and leaves its numbers out of the fleet's", async () => {
@@ -343,7 +374,7 @@ describe("Overview with a fleet", () => {
     renderFleet([hz1, hz2({ connection: Connection.UNREACHABLE, lastSeenTime })]);
 
     const callout = await screen.findByRole("alert");
-    expect(callout).toHaveTextContent("hz-2 isn't reporting");
+    expect(callout).toHaveTextContent("hz-2 is down");
     expect(callout).toHaveTextContent("Last heard 3 min ago; its numbers are left out of the fleet's.");
     expect(within(callout).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
     expect(within(callout).getByRole("link", { name: "Inspect" })).toHaveAttribute("href", "/servers/srv_2");
@@ -364,8 +395,8 @@ describe("Overview with a fleet", () => {
     ]);
 
     const callout = await screen.findByRole("alert");
-    expect(callout).toHaveTextContent("2 servers aren't reporting");
-    expect(callout).toHaveTextContent("hz-2 and hz-3 stopped reporting");
+    expect(callout).toHaveTextContent("2 servers are down");
+    expect(callout).toHaveTextContent("hz-2 and hz-3 are down");
     expect(within(callout).getByRole("link", { name: "Inspect" })).toHaveAttribute("href", "/servers");
   });
 
@@ -404,7 +435,7 @@ describe("Overview with a fleet", () => {
     const map = await screen.findByRole("region", { name: "Servers" });
     const lines = within(within(map).getByRole("list", { name: "Each server" })).getAllByRole("link");
     expect(lines[0]).toHaveTextContent("Waiting for its agent");
-    expect(map).toHaveTextContent("1 waiting for an agent");
+    expect(map).toHaveTextContent("1 waiting for its agent");
     expect(map).not.toHaveTextContent(/stopped/i);
   });
 

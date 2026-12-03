@@ -10,6 +10,7 @@ import {
   FleetGrid,
   type FleetGroup,
   type FleetServer,
+  Glyph,
   Icon,
   PHONE_QUERY,
   Sheet,
@@ -37,6 +38,14 @@ import { ListPager, type ListPlace, ListToolbar, sortableColumns, useListPlace, 
 import { type ListPage, type ListSearch, pagedRows, sortedRows } from "../shell/list";
 import { Page } from "../shell/Page";
 import { AddServerSheet, dropHandedJoinTicket, useJoinStart } from "./AddServerSheet";
+import {
+  agentBehind,
+  agentDiffers,
+  agentVersionOf,
+  UpgradeAgentTextLink,
+  useControlVersion,
+  useOutdatedAgents,
+} from "./AgentUpdate";
 import { CopyButton } from "./CopyButton";
 import { Connecting, FleetUnreadNote, usePageReconnecting } from "./FleetNotes";
 import { LabelChips } from "./LabelChips";
@@ -512,6 +521,18 @@ function WideServers({
   const shownPicked = servers.filter((s) => picked.has(s.id));
   const tiles = useServerTiles(mapServers, unknown);
   const legendWords = useServerLegendWords();
+  // An older agent leaves a tile healthy, so the legend counts it apart, drawn degraded (#1049, B1).
+  const { outdated } = useOutdatedAgents(unknown ? [] : mapServers);
+  const legendMore =
+    outdated.length > 0
+      ? [
+          {
+            key: "older-agent",
+            status: "degraded" as const,
+            label: plural(outdated.length, { one: "# on an older agent", other: "# on older agents" }),
+          },
+        ]
+      : undefined;
   const tileGroups = useTileGroups(tiles, groups, groupKey);
   const few = servers.length <= FEW_SERVERS && !tileGroups;
   const layout = useRef<HTMLDivElement>(null);
@@ -550,6 +571,7 @@ function WideServers({
               onSelect={(s) => choose(s.id)}
               readout={!few}
               legendWords={legendWords}
+              {...(legendMore ? { legendMore } : {})}
             />
           </section>
         ) : null}
@@ -580,6 +602,7 @@ const FEW_SERVERS = 8;
 /** Every server as a row: its address, its state, its numbers, and what runs there. */
 function ServersTable({
   servers,
+  unknown,
   tiles,
   chosen,
   select,
@@ -600,6 +623,7 @@ function ServersTable({
   const navigate = useNavigate();
   const context = useRowMenu<Server>();
   const runs = useRunsByServer();
+  const control = useControlVersion();
   const mayRename = useMay()(ServerService.method.renameServer).allowed;
   // Cordon, Drain and Uncordon, as the server's own header menu has them: a row's cells say its state, and its
   // menu holds what changes it, so no row grows a button the others don't have (ADR 0118).
@@ -711,6 +735,9 @@ function ServersTable({
                 const role = s.controlServer ? <Tag words>{t`Control server`}</Tag> : null;
                 const placing = <SchedulingState server={s} />;
                 const tagged = role !== null || s.cordoned || s.drainChangeId !== "";
+                const behind = !unknown && agentBehind(s, control);
+                const differs = !unknown && agentDiffers(s, control);
+                const version = agentVersionOf(s);
                 return (
                   <span className="servers-table-status">
                     <StatusBadge
@@ -719,6 +746,16 @@ function ServersTable({
                       labelIsState={tile?.state !== undefined}
                       meta={tile?.note || undefined}
                     />
+                    {/* An older agent, on a line of its own under the state, with its fix (#1049, B1); one that only
+                        differs from a development build, its version alone. */}
+                    {(behind || differs) && version ? (
+                      <span className="servers-table-agent">
+                        {behind ? <Glyph shape="triangle" size={8} /> : null}
+                        <span>{t`Agent ${version}`}</span>
+                        {/* A row's click inspects the server; a link in it opens the fleet action instead. */}
+                        {behind ? <UpgradeAgentTextLink serverId={s.id} /> : null}
+                      </span>
+                    ) : null}
                     {tagged ? (
                       <span className="servers-table-tags">
                         {role}

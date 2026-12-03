@@ -371,14 +371,14 @@ describe("LogsPage", () => {
         }),
       ),
     );
-    await screen.findByText("hz-1 is offline");
+    await screen.findByText("hz-1 is down");
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Its agent isn't connected, so its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it reconnects, as far as Docker kept them.",
+      "Its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it's back, as far as Docker kept them.",
     );
     await act(() =>
       stream.send(message({ servers: [{ serverId: "srv_1", serverName: "hz-1", state: ServerLogState.READING }] })),
     );
-    await waitFor(() => expect(screen.queryByText("hz-1 is offline")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("hz-1 is down")).toBeNull());
   });
 
   it("says when its container stopped", async () => {
@@ -772,7 +772,7 @@ describe("what a view says of itself", () => {
         }),
       ),
     );
-    await screen.findByText("hz-2 is offline");
+    await screen.findByText("hz-2 is down");
     await screen.findByRole("heading", { name: "Nothing to show until hz-2 is back" });
     expect(screen.queryByText(/no containers yet/)).toBeNull();
   });

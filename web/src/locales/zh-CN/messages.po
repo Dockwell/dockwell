@@ -4244,9 +4244,6 @@ msgstr "不再把 {from} 发送到 {to}"
 msgid "The agent on {server} hasn't said how it runs lately. It may well be running."
 msgstr "{server} 上的代理最近没有报告它的运行情况。它很可能仍在运行。"
 
-msgid "The agent on {server} isn't connected. It may well be running."
-msgstr "{server} 上的代理未连接。它很可能仍在运行。"
-
 msgid "The deploy carries on once its agent reconnects."
 msgstr "代理重新连接后，部署会继续进行。"
 
@@ -4321,8 +4318,12 @@ msgid "{0, plural, one {# change to this app needs your approval} other {# chang
 msgstr "{0, plural, other {这个应用有 # 个变更等你批准}}"
 
 #. placeholder {0}: state.servers.length
-msgid "{0, plural, one {{servers} isn't connected} other {{servers} aren't connected}}"
-msgstr "{0, plural, other {{servers} 未连接}}"
+msgid "{0, plural, one {{servers} is down} other {{servers} are down}}"
+msgstr "{0, plural, other {{servers} 宕机}}"
+
+#. placeholder {0}: state.servers.length
+msgid "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
+msgstr "{0, plural, other {{servers} 正在等待代理连接}}"
 
 #. placeholder {0}: first.summary
 msgid "{0}. It was proposed with an API token, and its plan is one only a signed-in person may apply. Nothing changes until someone does."
@@ -4366,6 +4367,12 @@ msgstr "{revision} 由 Dockwell 回滚于 {when}"
 
 msgid "{revision} started deploying {when}"
 msgstr "{revision} 开始部署于 {when}"
+
+msgid "{server} is down. It may well be running."
+msgstr "{server} 已宕机。它可能仍在运行。"
+
+msgid "{server} is waiting for its agent. It may well be running."
+msgstr "{server} 正在等待代理连接。它可能仍在运行。"
 
 msgid "3 failed checks in a row"
 msgstr "连续 3 次检查失败"
@@ -5533,14 +5540,14 @@ msgstr "请停止此服务器上占用它的程序，然后重新部署。"
 msgid "<0>{server}</0> hasn't reported yet. <1>Check its page</1>"
 msgstr "<0>{server}</0> 尚未上报。<1>查看其页面</1>"
 
-msgid "<0>{server}</0> isn't connected, and hasn't said anything of this yet. <1>Check its page</1>"
-msgstr "<0>{server}</0> 未连接，也尚未上报过此项。<1>查看其页面</1>"
+msgid "<0>{server}</0> is down, and hasn't said anything of this yet. <1>Check its page</1>"
+msgstr "<0>{server}</0> 已宕机，还没有上报过这方面的情况。<1>查看其页面</1>"
 
-msgid "<0>{server}</0> isn't connected, so this is what it last said, {when}: {last}. <1>Check its page</1>"
-msgstr "<0>{server}</0> 未连接，以下是它最后的上报（{when}）：{last}。<1>查看其页面</1>"
+msgid "<0>{server}</0> is down, so this is what it last said, {when}: {last}. <1>Check its page</1>"
+msgstr "<0>{server}</0> 已宕机，以下是它最后的上报（{when}）：{last}。<1>查看其页面</1>"
 
-msgid "<0>{server}</0> isn't connected, so this is what it last said: {last}. <1>Check its page</1>"
-msgstr "<0>{server}</0> 未连接，以下是它最后的上报：{last}。<1>查看其页面</1>"
+msgid "<0>{server}</0> is down, so this is what it last said: {last}. <1>Check its page</1>"
+msgstr "<0>{server}</0> 已宕机，以下是它最后的上报：{last}。<1>查看其页面</1>"
 
 msgid "A tunnel or a proxy in front handles HTTPS"
 msgstr "前面的隧道或代理负责 HTTPS"
@@ -5563,9 +5570,6 @@ msgstr "无服务器"
 msgid "No server runs this any more: remove it, or place it on a server."
 msgstr "已没有服务器运行它：请移除它，或将它放到一台服务器上。"
 
-msgid "Not connected"
-msgstr "未连接"
-
 msgid "On <0>{held}</0>"
 msgstr "位于 <0>{held}</0>"
 
@@ -5577,6 +5581,9 @@ msgstr "端口 <0>{port}</0>"
 
 msgid "Renewal failing"
 msgstr "续期失败"
+
+msgid "Server down"
+msgstr "服务器宕机"
 
 msgid "The certificate on <0>{server}</0> ran out {when}, so browsers refuse it. <1>Check its page</1>"
 msgstr "<0>{server}</0> 上的证书已于 {when} 过期，浏览器会拒绝访问。<1>查看其页面</1>"
@@ -6100,12 +6107,6 @@ msgstr "{name} 上的代理最近没有报告它的运行情况。"
 msgid "The agent on {name} hasn't said how this runs since {ago}, when it read {word}."
 msgstr "{name} 上的代理自 {ago}起没有报告它的运行情况，当时的状态是{word}。"
 
-msgid "The agent on {name} isn't connected, so it can't say how this runs now."
-msgstr "{name} 上的代理没有连接，因此现在无法确定它的运行情况。"
-
-msgid "The agent on {name} isn't connected, so it can't say how this runs now. It last read {word}, {ago}."
-msgstr "{name} 上的代理没有连接，因此现在无法确定它的运行情况。上次的状态是{word}，{ago}。"
-
 msgid "The container is paused. Use Unpause in Docker."
 msgstr "容器已暂停。请在 Docker 页面取消暂停。"
 
@@ -6136,8 +6137,17 @@ msgstr "此浏览器已离线，因此面板无法确定你的应用的运行情
 msgid "for {span}"
 msgstr "已持续 {span}"
 
+msgid "{name} is down, so nobody can say how this runs now."
+msgstr "{name} 已宕机，所以现在无法得知它的运行情况。"
+
+msgid "{name} is down, so nobody can say how this runs now. It last read {word}, {ago}."
+msgstr "{name} 已宕机，所以现在无法得知它的运行情况。最后一次读取为{word}，{ago}。"
+
 msgid "{name} is paused now, so it serves nothing."
 msgstr "{name} 现在已暂停，因此不提供任何服务。"
+
+msgid "{name} is waiting for its agent, so nobody can say how this runs."
+msgstr "{name} 正在等待代理连接，所以无法得知它的运行情况。"
 
 msgid "{name} isn't running now."
 msgstr "{name} 现在没有运行。"
@@ -6383,6 +6393,9 @@ msgstr "如果卷 <0>{source}</0> 还不存在，Dockwell 会创建它。"
 msgid "Don't pass a secret there."
 msgstr "不要在那里传入密钥。"
 
+msgid "Down, so it can't take a new app now"
+msgstr "已宕机，现在无法接收新应用"
+
 msgid "Empty in the image"
 msgstr "镜像中为空"
 
@@ -6485,9 +6498,6 @@ msgstr "不使用登录"
 
 msgid "Nothing outside the server reaches it until you publish a port."
 msgstr "在发布端口之前，服务器外部无法访问它。"
-
-msgid "Offline, so it can't take a new app now"
-msgstr "已离线，目前无法接收新应用"
 
 msgid "Open {label}"
 msgstr "打开 {label}"
@@ -6670,6 +6680,9 @@ msgstr "使用 {projectNext}"
 msgid "Variables"
 msgstr "变量"
 
+msgid "Waiting for its agent, so it can't take a new app now"
+msgstr "正在等待代理连接，现在无法接收新应用"
+
 msgid "What the image starts with."
 msgstr "镜像启动时运行的命令。"
 
@@ -6807,9 +6820,6 @@ msgstr "未检查端口：{0}"
 
 msgid "Ports were checked often just now. Check again in a minute"
 msgstr "刚才检查端口过于频繁。请一分钟后再检查"
-
-msgid "Update its agent"
-msgstr "更新它的 agent"
 
 msgid "{server} isn't answering, so ports aren't checked"
 msgstr "{server} 没有响应，因此未检查端口"
@@ -7476,8 +7486,8 @@ msgstr "它没有计划任何内容"
 msgid "Its plan changed as the others applied"
 msgstr "其他更新应用后，它的计划已改变"
 
-msgid "Its server is offline"
-msgstr "它的服务器离线"
+msgid "Its server is down"
+msgstr "它的服务器已宕机"
 
 msgid "Left for its own review:"
 msgstr "留待单独审阅："
@@ -7846,8 +7856,8 @@ msgstr "部署新提交"
 msgid "Its registry asked Dockwell to wait; checked again later"
 msgstr "镜像仓库要求 Dockwell 稍候；稍后会再次检查"
 
-msgid "Its server is offline; checked when it's back"
-msgstr "其服务器离线；恢复后会检查"
+msgid "Its server is down; checked when it's back"
+msgstr "它的服务器已宕机；恢复后再检查"
 
 msgid "Its server's agent is too old to check; update the agent"
 msgstr "其服务器的代理版本过旧，无法检查；请更新代理"
@@ -8029,8 +8039,12 @@ msgstr "变量"
 msgid "working directory"
 msgstr "工作目录"
 
-msgid "{servers} offline"
-msgstr "{servers} 离线"
+#. placeholder {0}: state.servers.length
+msgid "{0, plural, one {{servers} waiting for its agent} other {{servers} waiting for their agents}}"
+msgstr "{0, plural, other {{servers} 等待代理连接}}"
+
+msgid "{servers} down"
+msgstr "{servers} 宕机"
 
 msgid "Accept an invite"
 msgstr "接受邀请"
@@ -12096,6 +12110,9 @@ msgstr "正在等待 {0} 在端口 {port} 上的测试命令。"
 msgid "or"
 msgstr "或"
 
+msgid "{name} is down, so it puts back its firewall when its time runs out."
+msgstr "{name} 已宕机，所以时间到后它会自行恢复防火墙。"
+
 msgid "{name} is putting back its firewall as it was."
 msgstr "{name} 正在把防火墙恢复为原样。"
 
@@ -12113,9 +12130,6 @@ msgstr "如果不保留这些设置，{name} 将在 {left} 秒后恢复原来的
 
 msgid "{name} restores its host settings in {left} s unless you keep them."
 msgstr "如果不保留设置，{name} 将在 {left} 秒后恢复原设置。"
-
-msgid "{name}'s agent isn't connected, so it puts back its firewall when its time runs out."
-msgstr "{name} 的代理没有连接，因此时间用完后它会恢复防火墙。"
 
 msgid "API tokens"
 msgstr "API 令牌"
@@ -12610,9 +12624,6 @@ msgstr "不会停机"
 
 msgid "No steps: it left the fleet"
 msgstr "没有步骤：它已离开集群"
-
-msgid "Offline"
-msgstr "离线"
 
 msgid "Opens {opening}"
 msgstr "将开放{opening}"
@@ -14191,6 +14202,12 @@ msgstr "路由"
 msgid "Run it again once it's back."
 msgstr "它恢复连接后请再运行一次。"
 
+msgid "Run it again once its agent connects."
+msgstr "它的代理连接后请再运行一次。"
+
+msgid "Run it again once their agents connect."
+msgstr "它们的代理连接后请再运行一次。"
+
 msgid "Run it again once they're back."
 msgstr "它们恢复连接后请再运行一次。"
 
@@ -14579,14 +14596,20 @@ msgstr "{heldBy} 可以改变 {server} 上 {path} 指向的位置"
 msgid "{ids} will come from another catalog"
 msgstr "{ids} 将改由另一个目录提供"
 
-msgid "{names} aren't connected, so they aren't in this change"
-msgstr "{names} 未连接，因此不在此变更中"
+msgid "{names} are down, so they aren't in this change"
+msgstr "{names} 已宕机，因此不在此变更中"
+
+msgid "{names} are waiting for their agents, so they aren't in this change"
+msgstr "{names} 正在等待代理连接，因此不在此变更中"
 
 msgid "{names} have agents older than fleet upgrades, so they aren't in this change"
 msgstr "{names} 的代理早于集群升级功能，因此不在此变更中"
 
-msgid "{names} isn't connected, so it isn't in this change"
-msgstr "{names} 未连接，因此不在此变更中"
+msgid "{names} is down, so it isn't in this change"
+msgstr "{names} 已宕机，因此不在此变更中"
+
+msgid "{names} is waiting for its agent, so it isn't in this change"
+msgstr "{names} 正在等待代理连接，因此不在此变更中"
 
 msgid "{names}'s agent is older than fleet upgrades, so it isn't in this change"
 msgstr "{names} 的代理早于集群升级功能，因此不在此变更中"
@@ -17521,6 +17544,9 @@ msgstr "未读取"
 msgid "Not read yet"
 msgstr "尚未读取"
 
+msgid "Server waiting for its agent"
+msgstr "服务器等待代理连接"
+
 msgid "Starting up"
 msgstr "正在启动"
 
@@ -20287,12 +20313,6 @@ msgstr "它无法连接其他服务器上的副本"
 msgid "It doesn't answer for the domain with its certificate"
 msgstr "它没有用该域名的证书响应"
 
-msgid "It's down"
-msgstr "它已宕机"
-
-msgid "It's waiting for its agent"
-msgstr "它正在等待 agent 连接"
-
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "它的 agent 已过时，因此不提供这个域名"
 
@@ -20341,12 +20361,6 @@ msgstr "这台服务器无法连接其他服务器上的副本"
 
 msgid "This server doesn't answer with this domain's certificate"
 msgstr "这台服务器没有用这个域名的证书响应"
-
-msgid "This server is down"
-msgstr "这台服务器已宕机"
-
-msgid "This server is waiting for its agent"
-msgstr "这台服务器正在等待 agent 连接"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的 agent 已过时，因此不提供这个域名"
@@ -21531,6 +21545,9 @@ msgstr "自动：{auto}"
 msgid "Batch"
 msgstr "每批数量"
 
+msgid "Can't plan {what} on {server}: {reason}"
+msgstr "无法在 {server} 上规划{what}：{reason}"
+
 msgid "Canary"
 msgstr "金丝雀"
 
@@ -21582,6 +21599,9 @@ msgstr "选择器中有无法读取的条件，因此没有服务器匹配"
 msgid "No server takes a step, so there are no waves"
 msgstr "没有服务器需要执行步骤，因此不分批"
 
+msgid "OS updates"
+msgstr "系统更新"
+
 msgid "On the first step that fails"
 msgstr "第一个步骤失败时"
 
@@ -21590,6 +21610,9 @@ msgstr "先单独处理一台服务器"
 
 msgid "One server is a set of one: no waves"
 msgstr "只有一台服务器，不分批"
+
+msgid "Pick a service these servers run, or type another"
+msgstr "选择这些服务器运行的服务，或输入其他服务"
 
 msgid "Pick by labels instead"
 msgstr "改为按标签选择"
@@ -21672,6 +21695,9 @@ msgstr "升级代理"
 msgid "Upgrade the agent to {release}"
 msgstr "将代理升级到 {release}"
 
+msgid "Wave {number}"
+msgstr "第 {number} 批"
+
 msgid "Waves"
 msgstr "批次"
 
@@ -21680,6 +21706,12 @@ msgstr "在每台服务器上执行的操作"
 
 msgid "What to do to it"
 msgstr "对它执行的操作"
+
+msgid "a reboot"
+msgstr "重启"
+
+msgid "a system service"
+msgstr "系统服务"
 
 msgid "failed"
 msgstr "失败"
@@ -21690,8 +21722,18 @@ msgstr "分钟（每批之间）"
 msgid "running"
 msgstr "运行中"
 
+msgid "runs {release} already"
+msgstr "已运行 {release}"
+
 msgid "servers a wave"
 msgstr "台服务器（每批）"
+
+msgid "the agent's upgrade"
+msgstr "代理升级"
+
+#. placeholder {0}: services.length
+msgid "{0, plural, one {Pick the # service every server here has, or type another} other {Pick one of the # services every server here has, or type another}}"
+msgstr "{0, plural, other {从这些服务器都有的 # 个服务中选择，或输入其他服务}}"
 
 msgid "{agents, plural, one {It runs {release} already} other {All # run {release} already}}"
 msgstr "{agents, plural, other {全部 # 台已运行 {release}}}"
@@ -21702,11 +21744,14 @@ msgstr "{count, plural, other {# 台服务器匹配}}"
 msgid "{count, plural, one {# server picked} other {# servers picked}}"
 msgstr "{count, plural, other {已选择 # 台服务器}}"
 
-msgid "{n, plural, one {# server} other {# servers}}"
-msgstr "{n, plural, other {# 台服务器}}"
+msgid "{more, plural, one {{shown} and # more} other {{shown} and # more}}"
+msgstr "{more, plural, other {{shown} 等另外 # 个}}"
 
 msgid "{names} is the control server, which upgrades by the install script on it"
 msgstr "{names} 是控制服务器，需要在其上运行安装脚本来升级"
+
+msgid "{names} left out: {why}"
+msgstr "{names} 未包含：{why}"
 
 msgid "{names} run {release} already"
 msgstr "{names} 已运行 {release}"
@@ -21717,8 +21762,8 @@ msgstr "{names} 已运行 {release}"
 msgid "{pauseMinutes} min between waves"
 msgstr "每批之间 {pauseMinutes} 分钟"
 
-msgid "{serverWords} in {waveWords}"
-msgstr "{serverWords}，分 {waveWords}"
+msgid "{serverWords} in {waveCount}"
+msgstr "{serverWords}，分 {waveCount}"
 
 msgid "{servers, plural, one {# server} other {# servers}}"
 msgstr "{servers, plural, other {# 台服务器}}"
@@ -21851,9 +21896,6 @@ msgstr "{0, plural, other {找到 # 项}}"
 
 msgid "{count, plural, one {Show it} other {Show all #}}"
 msgstr "{count, plural, other {显示全部 # 项}}"
-
-msgid "{more, plural, one {{shown} and # more} other {{shown} and # more}}"
-msgstr "{more, plural, other {{shown} 等另外 # 个}}"
 
 msgid "A version of {name} this wasn't written from"
 msgstr "不是本导入所依据的 {name} 版本"
@@ -22037,11 +22079,11 @@ msgstr "它创建时没有设置日志轮转，日志可能占满磁盘。Dockwe
 msgid "It wrote more than the server keeps of one container, so not all of its lines are here."
 msgstr "它写入的内容超过了服务器为单个容器保留的量，所以这里不是全部日志。"
 
-msgid "Its agent isn't connected, so its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it reconnects, as far as Docker kept them."
-msgstr "它的 Agent 未连接，所以现在无法读取它的日志。它的容器仍在运行并写入日志。请检查服务器。重新连接后，这期间写入的日志会到达，以 Docker 保留的为限。"
-
 msgid "Its container stopped at {at} with exit code {code}. These are its last lines, and new lines show once it starts again."
 msgstr "其容器在 {at} 停止，退出码为 {code}。这是最后的日志，再次启动后会显示新日志。"
+
+msgid "Its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it's back, as far as Docker kept them."
+msgstr "现在无法读取它的日志。它的容器仍在运行并记录日志。请检查服务器。期间写入的日志会在它恢复后送达，以 Docker 保留的为限。"
 
 msgid "Log rotation is off"
 msgstr "日志轮转已关闭"
@@ -22080,8 +22122,8 @@ msgid "{0} can't read logs"
 msgstr "{0} 无法读取日志"
 
 #. placeholder {0}: first.serverName
-msgid "{0} is offline"
-msgstr "{0} 已离线"
+msgid "{0} is down"
+msgstr "{0} 已宕机"
 
 msgid "{name} has no container now, so these are the logs of its last deploy."
 msgstr "{name} 现在没有容器，这里是它上一次部署的日志。"
@@ -22165,14 +22207,14 @@ msgstr "它可能已被删除。Dockwell 在此地址下没有日志。"
 msgid "It may have been removed. Docker keeps a container's log only as long as the container."
 msgstr "它可能已被移除。容器的日志只随容器一同保留。"
 
-msgid "Its agent isn't connected, so its lines weren't read."
-msgstr "它的代理未连接，因此没有读取到它的日志行。"
-
 msgid "Its logs show here as it starts."
 msgstr "它启动后，日志会显示在这里。"
 
 msgid "Its logs show here once they can be read."
 msgstr "能读取时，它的日志就会显示在这里。"
+
+msgid "Its server is down, so its lines weren't read."
+msgstr "它的服务器已宕机，所以未读取它的日志行。"
 
 msgid "Last 1 h"
 msgstr "最近 1 小时"
@@ -22378,9 +22420,6 @@ msgstr "{0, plural, other {{source} 有 {lines} 条较早的匹配未显示：�
 msgid "Copy the command that restarts Docker"
 msgstr "复制重启 Docker 的命令"
 
-msgid "Copy the start command"
-msgstr "复制启动命令"
-
 msgid "It joined, and its agent hasn't connected yet."
 msgstr "它已加入，代理还没有连接。"
 
@@ -22390,41 +22429,45 @@ msgstr "它的代理已断开。"
 msgid "Its agent is connected; Docker doesn't answer."
 msgstr "代理已连接，Docker 没有响应。"
 
-msgid "Last heard {seen}; its numbers are left out of the fleet's."
-msgstr "最后一次收到于{seen}；它的数据未计入集群。"
+msgid "Its agent may lack what newer pages and plans ask of it."
+msgstr "它的代理可能缺少较新页面和计划所需的功能。"
 
 msgid "On {list}, the agent is connected and Docker doesn't answer."
 msgstr "{list} 上代理已连接，Docker 没有响应。"
-
-msgid "Start command copied"
-msgstr "已复制启动命令"
 
 #. placeholder {0}: blind.length
 msgid "{0, plural, one {# server can't read Docker} other {# servers can't read Docker}}"
 msgstr "{0, plural, other {# 台服务器无法读取 Docker}}"
 
+#. placeholder {0}: down.length
+msgid "{0, plural, one {# server is down} other {# servers are down}}"
+msgstr "{0, plural, other {# 台服务器宕机}}"
+
 #. placeholder {0}: waiting.length
 msgid "{0, plural, one {# server is waiting for its agent} other {# servers are waiting for their agents}}"
 msgstr "{0, plural, other {# 台服务器正在等待代理连接}}"
 
-#. placeholder {0}: down.length
-msgid "{0, plural, one {# server isn't reporting} other {# servers aren't reporting}}"
-msgstr "{0, plural, other {# 台服务器没有上报数据}}"
+#. placeholder {0}: outdated.length
+msgid "{0, plural, one {# server runs an agent older than the control plane's {want}} other {# servers run agents older than the control plane's {want}}}"
+msgstr "{0, plural, other {# 台服务器运行的代理旧于控制平面的 {want}}}"
+
+msgid "{heard}; its numbers are left out of the fleet's."
+msgstr "{heard}；它的数据未计入集群。"
+
+msgid "{list} are down; their numbers are left out of the fleet's."
+msgstr "{list} 已宕机；它们的数据未计入集群。"
 
 msgid "{list} joined, and their agents haven't connected yet."
 msgstr "{list} 已加入，代理还没有连接。"
 
-msgid "{list} stopped reporting; their numbers are left out of the fleet's."
-msgstr "{list} 已停止上报；它们的数据未计入集群。"
+msgid "{list} may lack what newer pages and plans ask of their agents."
+msgstr "{list} 的代理可能缺少较新页面和计划所需的功能。"
 
 msgid "{name} can't read Docker"
 msgstr "{name} 无法读取 Docker"
 
-msgid "{name} is waiting for its agent"
-msgstr "{name} 正在等待代理连接"
-
-msgid "{name} isn't reporting"
-msgstr "{name} 没有上报数据"
+msgid "{name} runs agent {version}, older than the control plane's {want}"
+msgstr "{name} 运行代理 {version}，旧于控制平面的 {want}"
 
 msgid "Across {cpus} vCPU"
 msgstr "{cpus} 个 vCPU 合计"
@@ -22466,6 +22509,10 @@ msgstr "{0, plural, other {# 台无法读取 Docker}}"
 #. placeholder {0}: counts.down
 msgid "{0, plural, one {# down} other {# down}}"
 msgstr "{0, plural, other {# 台宕机}}"
+
+#. placeholder {0}: outdated.length
+msgid "{0, plural, one {# on an older agent} other {# on older agents}}"
+msgstr "{0, plural, other {# 台使用旧版代理}}"
 
 #. placeholder {0}: regions.length
 msgid "{0, plural, one {# region} other {# regions}}"
@@ -23061,6 +23108,12 @@ msgstr "{minutes} 分钟"
 msgid "{0}'s agent is outdated"
 msgstr "{0} 的代理已过时"
 
+msgid "Upgrade agent"
+msgstr "升级代理"
+
+msgid "Upgrade agents"
+msgstr "升级代理"
+
 msgid "All protocols"
 msgstr "全部协议"
 
@@ -23113,10 +23166,6 @@ msgstr "服务 {0}"
 msgid "Showing {0} of {1} sockets (bounded at 1,000)."
 msgstr "显示 {1} 个套接字中的 {0} 个（上限 1,000 个）。"
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected; connections read again once it reconnects."
-msgstr "{0} 上的代理未连接；重新连接后将再次读取网络连接。"
-
 #. placeholder {0}: filtered.length
 msgid "{0, plural, one {# connection matches.} other {# connections match.}}"
 msgstr "{0, plural, other {匹配 # 条连接。}}"
@@ -23128,6 +23177,9 @@ msgstr "{0, plural, other {# 个打开的套接字。}}"
 #. placeholder {0}: server.name
 msgid "{0} is slow to list its sockets"
 msgstr "{0} 列出套接字较慢"
+
+msgid "{title}; connections read again once its agent connects."
+msgstr "{title}；它的代理连接后会再次读取连接。"
 
 msgid "30 d"
 msgstr "30 天"
@@ -23907,10 +23959,6 @@ msgstr "{0, plural, other {ufw 和 firewalld 管不到这里的 # 个端口，�
 msgid "{0} is slow to say what filters its traffic"
 msgstr "{0} 返回流量过滤规则较慢"
 
-#. placeholder {0}: server.name
-msgid "{0} isn't reporting, so what filters its traffic can't be read now."
-msgstr "{0} 未在上报，因此现在无法读取过滤其流量的规则。"
-
 msgid "{count}, none on what comes in."
 msgstr "{count}，没有作用于入站流量的。"
 
@@ -23919,6 +23967,9 @@ msgstr "{count}，其中 {input} 作用于入站流量。"
 
 msgid "{count}. Its input chain drops what no rule lets in."
 msgstr "{count}。其 input 链会丢弃没有规则放行的流量。"
+
+msgid "{title}, so what filters its traffic can't be read now."
+msgstr "{title}，所以现在无法读取过滤其流量的规则。"
 
 msgid "A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name} puts it back."
 msgstr "此防火墙有一项更改正等待你保留，因此在它被保留或 {name} 将其恢复之前，这里的其他内容都不会更改。"
@@ -24229,6 +24280,9 @@ msgstr "无法读取私有网络。"
 msgid "Could not refresh the private network. These states may be out of date."
 msgstr "无法刷新私有网络，以下状态可能已过时。"
 
+msgid "Down: {away}."
+msgstr "宕机：{away}。"
+
 msgid "Endpoint override"
 msgstr "自定义端点"
 
@@ -24279,9 +24333,6 @@ msgstr "尚未加入私有网络"
 
 msgid "Observed endpoint"
 msgstr "检测到的端点"
-
-msgid "Offline agents: {away}."
-msgstr "代理已离线：{away}。"
 
 msgid "Options"
 msgstr "选项"
@@ -24447,8 +24498,14 @@ msgstr "复制{label} {address}"
 msgid "Docker hasn't answered for {0}"
 msgstr "Docker 已 {0} 未响应"
 
-msgid "Joined {joined}, not connected yet"
-msgstr "{joined}加入，尚未连接"
+msgid "It joined, and its agent hasn't connected yet"
+msgstr "它已加入，代理还没有连接"
+
+msgid "Its agent disconnected"
+msgstr "它的代理已断开"
+
+msgid "Joined {joined}"
+msgstr "{joined}加入"
 
 msgid "Memory above {HIGH}% since {since}"
 msgstr "自 {since} 起内存超过 {HIGH}%"
@@ -24456,18 +24513,8 @@ msgstr "自 {since} 起内存超过 {HIGH}%"
 msgid "No apps here yet. Deploy one from an image or the catalog."
 msgstr "这里还没有应用。从镜像或应用目录部署一个。"
 
-msgid "Not connected yet"
-msgstr "尚未连接"
-
 msgid "Not known"
 msgstr "未知"
-
-msgid "Not reporting"
-msgstr "没有上报数据"
-
-#. placeholder {0}: lasted(server.lastSeenTime)
-msgid "Not reporting for {0}"
-msgstr "已 {0} 没有上报数据"
 
 msgid "Nothing has happened here yet."
 msgstr "这里还没有发生任何事。"
@@ -24493,9 +24540,6 @@ msgstr "显示全部 {0} 项"
 
 msgid "Up {uptime}"
 msgstr "已运行 {uptime}"
-
-msgid "Waiting for its agent"
-msgstr "等待代理连接"
 
 msgid "{replicas, plural, one {# replica} other {# replicas}}"
 msgstr "{replicas, plural, other {# 个副本}}"
@@ -24635,10 +24679,6 @@ msgstr "交换空间"
 msgid "The agent hasn't reported yet."
 msgstr "代理尚未上报。"
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected; this reads again once it reconnects."
-msgstr "{0} 上的代理未连接；重新连接后会再次读取。"
-
 msgid "Totals"
 msgstr "总计"
 
@@ -24669,6 +24709,9 @@ msgstr "{mem} / {memTotal}"
 
 msgid "{swap} of {swapTotal}"
 msgstr "{swap} / {swapTotal}"
+
+msgid "{title}; this reads again once its agent connects."
+msgstr "{title}；它的代理连接后会再次读取。"
 
 msgid "{total, plural, one {# systemd unit} other {# systemd units}}"
 msgstr "{total, plural, other {# 个 systemd 单元}}"
@@ -24999,11 +25042,14 @@ msgstr "解除隔离"
 msgid "Uncordon {name}"
 msgstr "解除隔离 {name}"
 
-msgid "Last heard {seen}; the numbers here are from then."
-msgstr "最后一次收到于{seen}；这里的数据来自那时。"
+msgid "{heard}; the numbers here are from then."
+msgstr "{heard}；这里的数据来自那时。"
 
 msgid "<0>{id}</0> may have been removed, or the link may be wrong."
 msgstr "<0>{id}</0> 可能已被移除，或者链接有误。"
+
+msgid "Agent {agentVersion}"
+msgstr "代理 {agentVersion}"
 
 msgid "Browse the files on {name}"
 msgstr "浏览 {name} 上的文件"
@@ -25112,9 +25158,6 @@ msgstr "未追踪（超出 128 个容器上限）"
 msgid "Out"
 msgstr "出站"
 
-msgid "The agent was offline"
-msgstr "代理离线"
-
 msgid "The container wasn't created yet"
 msgstr "容器尚未创建"
 
@@ -25124,14 +25167,20 @@ msgstr "容器未运行"
 msgid "The control plane was offline"
 msgstr "控制平面离线"
 
+msgid "The server was down for this time"
+msgstr "这段时间服务器宕机"
+
 msgid "Throughput"
 msgstr "吞吐量"
 
+msgid "{name} has no history until its agent connects"
+msgstr "{name} 的代理连接之前没有历史数据"
+
+msgid "{name} was down for this time"
+msgstr "这段时间 {name} 宕机"
+
 msgid "Close {name}"
 msgstr "关闭 {name}"
-
-msgid "Last heard {seen}."
-msgstr "最后一次收到于{seen}。"
 
 msgid "Last {span}"
 msgstr "最近 {span}"
@@ -25144,6 +25193,9 @@ msgstr "这里没有运行任何应用。"
 
 msgid "Provider"
 msgstr "云服务商"
+
+msgid "{heard}."
+msgstr "{heard}。"
 
 msgid "Edit {name}'s labels"
 msgstr "编辑 {name} 的标签"
@@ -25259,6 +25311,9 @@ msgstr "{size} · 未使用"
 
 msgid "{size} · {inUse} in use"
 msgstr "{size} · 已用 {inUse}"
+
+msgid "Agent {version}"
+msgstr "代理 {version}"
 
 msgid "CPU {cpu}%"
 msgstr "CPU {cpu}%"
@@ -25560,10 +25615,6 @@ msgstr "已搜索到 {searchedWords}"
 msgid "System log filters"
 msgstr "系统日志筛选"
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected, so its system log can't be read now. This reads again when it reconnects."
-msgstr "{0} 上的 agent 未连接，暂时无法读取系统日志。重新连接后会再次读取。"
-
 #. placeholder {0}: e.count
 msgid "{0, plural, one {{n} line dropped here, past this follow's share of the server's rate} other {{n} lines dropped here, past this follow's share of the server's rate}}"
 msgstr "{0, plural, other {此处丢弃了 {n} 行，超出了此跟随在服务器速率中的份额}}"
@@ -25575,6 +25626,9 @@ msgstr "{0} 读取系统日志较慢"
 #. placeholder {0}: server.name
 msgid "{0} keeps no system log Dockwell reads."
 msgstr "{0} 没有 Dockwell 可读取的系统日志。"
+
+msgid "{title}, so its system log can't be read now. This reads again when its agent connects."
+msgstr "{title}，所以现在无法读取它的系统日志。它的代理连接后会再次读取。"
 
 msgctxt "system services"
 msgid "All"
@@ -25733,10 +25787,6 @@ msgstr "停止中…"
 msgid "System services on {0}"
 msgstr "{0} 上的系统服务"
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected, so its system services can't be read now. This page reads again when it reconnects."
-msgstr "{0} 上的代理未连接，所以现在无法读取它的系统服务。代理重新连接后，此页面会再次读取。"
-
 msgctxt "system service"
 msgid "Unmask"
 msgstr "取消屏蔽"
@@ -25776,6 +25826,9 @@ msgstr "{name} 通过它连接网络"
 
 msgid "{name}'s services and sign-ins go through it"
 msgstr "{name} 的服务和登录都依赖它"
+
+msgid "{title}, so its system services can't be read now. This page reads again when its agent connects."
+msgstr "{title}，所以现在无法读取它的系统服务。它的代理连接后，此页面会再次读取。"
 
 msgid "APT package cache"
 msgstr "APT 软件包缓存"
@@ -26210,8 +26263,29 @@ msgstr "云服务商的元数据服务给出此地址，{when}"
 msgid "{provider}'s metadata says so, {when}"
 msgstr "{provider} 的元数据服务给出此地址，{when}"
 
+msgid "Waiting for its agent"
+msgstr "等待代理连接"
+
 msgid "up {uptime}"
 msgstr "已运行 {uptime}"
+
+msgid "Copy the start command"
+msgstr "复制启动命令"
+
+msgid "Last heard {seen}"
+msgstr "最后一次收到于{seen}"
+
+msgid "Start command copied"
+msgstr "已复制启动命令"
+
+msgid "{count, plural, one {# waiting for its agent} other {# waiting for their agents}}"
+msgstr "{count, plural, other {# 台等待代理连接}}"
+
+msgid "{name} is down"
+msgstr "{name} 已宕机"
+
+msgid "{name} is waiting for its agent"
+msgstr "{name} 正在等待代理连接"
 
 msgctxt "system service state"
 msgid "Exited"
@@ -26240,12 +26314,6 @@ msgstr "正在停止"
 msgctxt "system service state"
 msgid "Unknown"
 msgstr "未知"
-
-msgid "Last reported {seen}"
-msgstr "最后上报于 {seen}"
-
-msgid "{count} waiting for an agent"
-msgstr "{count} 台等待代理连接"
 
 msgid "1 event in the last 24 hours."
 msgstr "最近 24 小时内有 1 个事件。"
@@ -26853,6 +26921,9 @@ msgstr "缺少 Checks 权限"
 
 msgid "New webhook secret"
 msgstr "新 Webhook 密钥"
+
+msgid "Not connected"
+msgstr "未连接"
 
 msgid "Organization"
 msgstr "组织"
@@ -28436,9 +28507,6 @@ msgstr "{docker} 台无法读取 Docker"
 
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} 台状态未知"
-
-msgid "{waiting} waiting for an agent"
-msgstr "{waiting} 台等待代理连接"
 
 msgid "Fleet actions"
 msgstr "集群操作"

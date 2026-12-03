@@ -24,7 +24,6 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-
 import { isRoleRefusal, sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useHeldRows } from "../../lib/loading";
@@ -53,6 +52,7 @@ import { type OpenWay, openWaysOf, PrivateButton, PrivateFact, PrivateSheet } fr
 import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { UpgradeAgentTextLink } from "../servers/AgentUpdate";
 import { Reconnecting } from "../servers/FleetNotes";
 import { useAgoNow, useControlPlaneNow, useFleetView } from "../servers/useFleet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
@@ -425,7 +425,7 @@ export function DomainsPage({
     serving: t`Serving`,
     tunnel: t`Behind a tunnel or a proxy`,
     "no-report": t`No report`,
-    "not-connected": t`Not connected`,
+    "not-connected": t`Server down`,
   };
   // A list sorted by name is in the reader's order, not the list's, so nothing is out of place in it.
   const showFirst =
@@ -999,7 +999,7 @@ function Certificates({ standings }: { standings: readonly Standing[] }) {
   if (issuing > 0) facts.push([t`Issuing`, String(issuing)]);
   if (failed > 0) facts.push([t`Failed`, String(failed)]);
   if (inFront > 0) facts.push([t`HTTPS ends in front`, String(inFront)]);
-  if (away > 0) facts.push([t`Not connected`, String(away)]);
+  if (away > 0) facts.push([t`Server down`, String(away)]);
   return (
     <Panel
       className="domains-certificates"
@@ -1339,7 +1339,7 @@ function Folded({ row }: { row: Row }) {
 
 /**
  * A redirect on a server whose agent is too old to serve one, as after a downgrade:
- * where it isn't served, and the way to the server to update its agent (ADR 0070).
+ * where it isn't served, and Upgrade agent, the fleet action that upgrades it (ADR 0070).
  */
 function Unserved({ row }: { row: Row }) {
   if (!row.route.redirect || !row.first) return null;
@@ -1354,10 +1354,7 @@ function Unserved({ row }: { row: Row }) {
               <span>
                 <Trans>Not served on {server}</Trans>
               </span>
-              {" · "}
-              <Link to="/servers/$serverId" params={{ serverId: s.serverId }}>
-                <Trans>Update its agent</Trans>
-              </Link>
+              <UpgradeAgentTextLink serverId={s.serverId} before=" · " />
             </span>
           );
         })}

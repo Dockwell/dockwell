@@ -9,12 +9,14 @@ import { type ReactNode, useState } from "react";
 
 import { formatBitRate, formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
+import { agentBehind, UpgradeAgentLink, useControlVersion } from "./AgentUpdate";
 import { CopyButton } from "./CopyButton";
 import { serviceCommands } from "./commands";
 import { trend } from "./history";
 import { publicAddressesOf, useNetworkWords } from "./network";
 import { SetPublicAddressSheet } from "./SetPublicAddressSheet";
 import { isPrivateAddress, serverStatus } from "./server";
+import { useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
 import "./ServerPanels.css";
 import { useMay } from "../auth/may";
@@ -200,14 +202,10 @@ export function AgentPanel({ server, unknown = false }: { server: Server; unknow
   const controlPlane = useQuery(SystemService.method.getVersion, {}).data?.build?.version;
   const version = server.agentBuild?.version;
   const blind = server.connection === Connection.CONNECTED ? server.dockerUnreadableSince : undefined;
-  const badge =
-    server.connection === Connection.CONNECTED
-      ? blind
-        ? t`Can't read Docker`
-        : t`Connected`
-      : server.connection === Connection.UNREACHABLE
-        ? t`Not connected`
-        : t`Waiting for its agent`;
+  // Down, or waiting for its agent, in the word every fleet screen has for it (#1049).
+  const state = useServerState()(server);
+  const behind = agentBehind(server, useControlVersion());
+  const badge = server.connection === Connection.CONNECTED ? (blind ? t`Can't read Docker` : t`Connected`) : state.word;
   const connected = server.connectTime ? words.span(now - timestampDate(server.connectTime).getTime()) : undefined;
   const joined = server.createTime ? timestampDate(server.createTime) : undefined;
   return (
@@ -234,6 +232,13 @@ export function AgentPanel({ server, unknown = false }: { server: Server; unknow
                 {" · "}
                 {controlPlane === version ? t`same as the control plane` : t`the control plane runs ${controlPlane}`}
               </Muted>
+            ) : null}
+            {/* An older agent's fix, beside its version: the fleet action that upgrades it (#1049, B1). */}
+            {behind ? (
+              <>
+                {" "}
+                <UpgradeAgentLink serverIds={[server.id]} />
+              </>
             ) : null}
           </Fact>
         ) : null}

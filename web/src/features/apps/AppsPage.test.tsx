@@ -594,7 +594,7 @@ describe("the apps list", () => {
     expect(await screen.findByRole("row", { name: /moving/ })).toHaveTextContent("Deploying");
     expect(screen.getByRole("row", { name: /broken/ })).toHaveTextContent("Failed");
     expect(screen.getByRole("row", { name: /back/ })).toHaveTextContent("Rolled back");
-    await waitFor(() => expect(screen.getByRole("row", { name: /away/ })).toHaveTextContent("hz-2 offline"));
+    await waitFor(() => expect(screen.getByRole("row", { name: /away/ })).toHaveTextContent("hz-2 down"));
     expect(screen.getByText(/3 need a look/)).toBeVisible();
     expect(screen.getByText(/1 deploying/)).toBeVisible();
     await expectAccessible(container);

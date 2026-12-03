@@ -452,7 +452,7 @@ function Numbers({
   const phone = useMediaQuery(PHONE_QUERY);
   const locale = i18n.locale;
   const none = "—";
-  const unreadCaption = read ? undefined : unreadWord(reading?.unread);
+  const unreadCaption = read ? undefined : unreadWord(reading?.unread, reading?.serverId);
   const sql = speaksSQL(db.engine);
   const clickHouse = db.engine === DatabaseEngine.CLICKHOUSE;
   const connections = Number(read?.connections ?? 0n);

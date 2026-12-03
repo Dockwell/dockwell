@@ -53,6 +53,11 @@ export interface FleetGridProps {
    */
   legendWords?: Partial<Record<Status, (count: number) => string>>;
   /**
+   * More counts after the legend's own, each with a state's glyph, for what a tile's status doesn't
+   * say, such as "1 on an older agent" drawn degraded while its tile reads healthy.
+   */
+  legendMore?: readonly { key: string; status: Status; label: string }[];
+  /**
    * A picture of the fleet, for a phone, where a tile is too small for a finger and
    * a list beside the grid reaches each server: the tiles take no taps or focus, and
    * the legend says what they show.
@@ -108,6 +113,7 @@ export function FleetGrid({
   readout = true,
   hint,
   legendWords,
+  legendMore = [],
   picture = false,
   className,
 }: FleetGridProps) {
@@ -131,6 +137,12 @@ export function FleetGrid({
                   counts.get(status) ?? 0,
                 )}
               </span>
+            </span>
+          ))}
+          {legendMore.map((more) => (
+            <span key={more.key} className={cx("dw-status", "dw-status-dot", `dw-tone-${STATUS[more.status].tone}`)}>
+              <Glyph shape={STATUS[more.status].shape} />
+              <span className="dw-status-label">{more.label}</span>
             </span>
           ))}
         </div>

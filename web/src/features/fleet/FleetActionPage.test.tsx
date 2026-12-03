@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   BuildInfoSchema,
   ChangeSchema,
@@ -22,8 +23,9 @@ import { describe, expect, it } from "vitest";
 
 import { expectAccessible } from "../../test/a11y";
 import { places } from "../../test/apps";
-import { type Api, feed, renderAt } from "../../test/render";
+import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
+import { fleetPlanError, splitWaves } from "./FleetActionPage";
 import { agentRelease, waveSizes } from "./rollout";
 
 const build = (version: string) => create(BuildInfoSchema, { version });
@@ -37,10 +39,10 @@ function renderFleetAction(servers: Server[], url: string, extra: Partial<Api> =
   const watch = feed<WatchServersResponse>();
   watch.push(...servers.map(changed), snapshotComplete);
   return renderAt(url, {
-    servers: { watchServers: watch.stream },
     resources: places(),
     events: { listEvents: () => ({ events: [] }) },
     ...extra,
+    servers: { watchServers: watch.stream, ...extra.servers },
   });
 }
 
@@ -148,14 +150,19 @@ describe("New fleet action", () => {
       within(waves)
         .getAllByRole("listitem")
         .map((w) => w.textContent),
-    ).toEqual(["Wave 1alpha", "Wave 21 server", "Wave 31 server"]);
+    ).toEqual(["Wave 1alpha", "Wave 2bravo", "Wave 3charlie"]);
     await user.type(screen.getByRole("textbox", { name: "Servers in each wave" }), "2");
     await user.type(screen.getByRole("textbox", { name: "Minutes between waves" }), "5");
     await user.click(screen.getByRole("switch", { name: /A step fails/ }));
     const summary = screen.getByRole("complementary", { name: "Summary" });
     expect(summary).toHaveTextContent("3 servers in 2 waves");
     expect(summary).toHaveTextContent("Restart nginx.service");
-    expect(summary).toHaveTextContent("1 server → 2 servers");
+    // Every wave names its servers (#1049, F1).
+    expect(
+      within(within(summary).getByRole("list"))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["alpha", "bravo and charlie"]);
     expect(summary).toHaveTextContent("5 min between waves");
     expect(summary).toHaveTextContent("Never; fails at the end if any step did");
     await expectAccessible(container);
@@ -304,7 +311,7 @@ describe("New fleet action", () => {
     expect(await screen.findByText("5 servers picked")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: /Upgrade the agent/ }));
     const target = screen.getByRole("region", { name: "Target" });
-    expect(target).toHaveTextContent("delta isn't connected, so it isn't in this change");
+    expect(target).toHaveTextContent("delta is down, so it isn't in this change");
     expect(target).toHaveTextContent("control is the control server, which upgrades by the install script on it");
     expect(target).toHaveTextContent("charlie runs 0.9.4 already");
     expect(screen.getByRole("complementary", { name: "Summary" })).toHaveTextContent("2 servers in 2 waves");
@@ -325,5 +332,124 @@ describe("New fleet action", () => {
     expect(
       screen.getByText("The control plane is a development build, so it has no release to upgrade agents to"),
     ).toBeVisible();
+  });
+});
+
+describe("New fleet action, as Upgrade agent opens it (#1049)", () => {
+  const down = aServer({ ...bravo, connection: Connection.UNREACHABLE });
+
+  it("starts with the action the link names, the picked servers by name, and what it leaves out with why", async () => {
+    renderFleetAction([control, alpha, down, delta], "/fleet-actions?servers=srv_e,srv_b,srv_a&action=upgrade");
+
+    expect(await screen.findByRole("radio", { name: /Upgrade the agent/ })).toBeChecked();
+    const summary = screen.getByRole("complementary", { name: "Summary" });
+    // By name, not by pick order, and only the servers the plan takes; bravo is said apart, in Servers' word.
+    expect(summary).toHaveTextContent("Targetalpha, delta");
+    expect(summary).toHaveTextContent("bravo left out: down");
+    expect(summary).toHaveTextContent("Upgrade the agent to 0.9.4");
+  });
+
+  it("says a plan's refusal in words, with the server's name and never its ID or resource kind", async () => {
+    const user = userEvent.setup();
+    renderFleetAction([control, alpha], "/fleet-actions?servers=srv_a&action=upgrade", {
+      changes: {
+        planAgentUpgrade: () => {
+          throw new ConnectError(
+            "can't plan on alpha: can't plan server.host host in srv_a: the package manager is busy",
+            Code.FailedPrecondition,
+          );
+        },
+        watchChange: feed<WatchChangeResponse>().stream,
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Review plan" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(
+      await within(sheet).findByText(/Can't plan the agent's upgrade on alpha: the package manager is busy/),
+    ).toBeVisible();
+    expect(sheet).not.toHaveTextContent("srv_a");
+    expect(sheet).not.toHaveTextContent("server.host");
+  });
+
+  it("offers the system services every targeted server has, and takes any other name typed", async () => {
+    const user = userEvent.setup();
+    const lists: Record<string, string[]> = {
+      srv_a: ["cron.service", "nginx.service", "ssh.service"],
+      srv_e: ["nginx.service", "postgresql.service", "ssh.service"],
+    };
+    renderFleetAction([control, alpha, delta], "/fleet-actions?servers=srv_a,srv_e", {
+      servers: {
+        watchSystemServices: async function* (req: { serverId: string }) {
+          yield { list: { services: (lists[req.serverId] ?? []).map((name) => ({ name })) } };
+        },
+      },
+    });
+    await user.click(await screen.findByRole("radio", { name: /Act on a system service/ }));
+    const field = screen.getByRole("combobox", { name: "System service" });
+    await waitFor(() => expect(field).toHaveAttribute("list"));
+    const options = [...(document.getElementById(field.getAttribute("list") ?? "")?.querySelectorAll("option") ?? [])];
+    expect(options.map((o) => o.value)).toEqual(["nginx.service", "ssh.service"]);
+    await user.type(field, "redis.service");
+    expect(screen.getByRole("complementary", { name: "Summary" })).toHaveTextContent("Restart redis.service");
+  });
+
+  it("keeps Review plan in reach on a phone, in a foot of its own", async () => {
+    onPhone();
+    renderFleetAction([control, alpha, bravo], "/fleet-actions?servers=srv_a,srv_b");
+    const foot = (await screen.findByRole("button", { name: "Review plan" })).closest(".fleet-action-foot");
+    expect(foot).not.toBeNull();
+    expect(screen.getAllByRole("button", { name: "Review plan" })).toHaveLength(1);
+  });
+});
+
+describe("fleetPlanError", () => {
+  it("words a server's refusal with what was planned and the server's name, and leaves any other error be", () => {
+    const err = fleetPlanError(
+      new ConnectError("can't plan on web-2: can't plan server.host host in srv_01ABC: apt is locked", Code.Internal),
+      "OS updates",
+    ) as ConnectError;
+    expect(err.rawMessage).toBe("Can't plan OS updates on web-2: apt is locked");
+    expect(err.code).toBe(Code.Internal);
+    const other = new ConnectError("permission denied", Code.PermissionDenied);
+    expect(fleetPlanError(other, "OS updates")).toBe(other);
+  });
+
+  it("splits the servers into the waves the rollout has, in order", () => {
+    expect(splitWaves([alpha, bravo, charlie], [1, 2]).map((w) => w.map((s) => s.name))).toEqual([
+      ["alpha"],
+      ["bravo", "charlie"],
+    ]);
+    expect(splitWaves([alpha], []).map((w) => w.map((s) => s.name))).toEqual([["alpha"]]);
+  });
+});
+
+describe("New fleet action, in the fleet's words (#1049's review)", () => {
+  it("says a picked server down, or waiting for its agent, apart, as every fleet screen does (M3)", async () => {
+    const waiting = aServer({ ...bravo, connection: Connection.PENDING });
+    const away = aServer({ ...delta, connection: Connection.UNREACHABLE });
+    renderFleetAction([control, alpha, waiting, away], "/fleet-actions?servers=srv_a,srv_b,srv_e");
+    const target = await screen.findByRole("region", { name: "Target" });
+    expect(await within(target).findByText("delta is down, so it isn't in this change")).toBeVisible();
+    expect(within(target).getByText("bravo is waiting for its agent, so it isn't in this change")).toBeVisible();
+    const summary = screen.getByRole("complementary", { name: "Summary" });
+    expect(summary).toHaveTextContent("bravo left out: waiting for its agent");
+    expect(summary).toHaveTextContent("delta left out: down");
+  });
+
+  it("says every server has a service only once it read every one (L4)", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 5 }, (_, i) =>
+      aServer({ id: `srv_m${i}`, name: `m-${i}`, agentBuild: build("v0.9.3") }),
+    );
+    renderFleetAction([control, ...many], `/fleet-actions?servers=${many.map((s) => s.id).join(",")}`, {
+      servers: {
+        watchSystemServices: async function* () {
+          yield { list: { services: [{ name: "nginx.service" }] } };
+        },
+      },
+    });
+    await user.click(await screen.findByRole("radio", { name: /Act on a system service/ }));
+    expect(await screen.findByText("Pick a service these servers run, or type another")).toBeVisible();
+    expect(screen.queryByText(/every server here has/)).toBeNull();
   });
 });

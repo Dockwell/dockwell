@@ -22,8 +22,9 @@ import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { UpdateAgentLink, useMayUpdateAgents } from "../servers/AgentUpdate";
+import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
+import { type ServerStateFix, ServerStateFixButton, useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { ReplicaActionButton, serverWideReason, useReplicaProblem, useServerProblem } from "./replicaProblem";
 import "./TrafficPath.css";
@@ -457,26 +458,47 @@ export interface IngressLook {
   status: Status;
   /** Why it isn't serving, or serves only from its own replicas. Empty while it serves. */
   reason: string;
-  /** Its agent is too old to serve the domain, so updating that agent is the fix. */
+  /** Its agent is too old to serve the domain, so upgrading that agent is the fix. */
   oldAgent: boolean;
+  /** For a server that's down or waiting for its agent, the command that starts its agent, to copy. */
+  fix?: ServerStateFix | undefined;
 }
 
 /**
  * How each ingress server stands, in the words Traffic path has for it, wherever it's
- * shown: a server that isn't connected is down, or waiting for its agent, as Servers says it.
- * Under a server's name the server is "it"; on the server's own page, where each row
- * names a domain, here says "this server", so "it" never reads as the domain.
+ * shown: a server that isn't connected is down, or waiting for its agent, in the word,
+ * glyph and fix every fleet screen has for it (useServerState). Under a server's name
+ * the server is "it"; on the server's own page, where each row names a domain, here
+ * says "this server", so "it" never reads as the domain.
  */
 export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingress: TrafficIngress) => IngressLook {
   const { t } = useLingui();
-  const connection = useConnectionOf();
+  const { servers } = useFleetView();
+  const stateOf = useServerState();
   return (i) => {
-    const waiting = connection(i.serverId) === Connection.PENDING;
+    const away = i.problem === TrafficProblem.OFFLINE || i.problem === TrafficProblem.WAITING_AGENT;
+    // The fleet's own word for the server where it knows it; the control plane's otherwise, from before it said waiting.
+    const known = servers?.find((s) => s.id === i.serverId);
+    const state = away
+      ? stateOf(
+          known && known.connection !== Connection.CONNECTED
+            ? known
+            : {
+                name: i.serverName,
+                connection: i.problem === TrafficProblem.WAITING_AGENT ? Connection.PENDING : Connection.UNREACHABLE,
+              },
+        )
+      : undefined;
+    if (state) {
+      return {
+        status: state.status,
+        reason: state.heard ? `${state.word} · ${state.heard}` : state.word,
+        oldAgent: false,
+        fix: state.fix,
+      };
+    }
     const reason = (() => {
       switch (i.problem) {
-        case TrafficProblem.OFFLINE:
-          if (here) return waiting ? t`This server is waiting for its agent` : t`This server is down`;
-          return waiting ? t`It's waiting for its agent` : t`It's down`;
         case TrafficProblem.OLD_AGENT:
           return here
             ? t`This server's agent is outdated, so it doesn't serve this domain`
@@ -495,13 +517,7 @@ export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingr
           return "";
       }
     })();
-    const status: Status = i.healthy
-      ? i.problem === TrafficProblem.REMOTES_CLOSED
-        ? "degraded"
-        : "healthy"
-      : i.problem === TrafficProblem.OFFLINE && waiting
-        ? "stopped"
-        : "down";
+    const status: Status = i.healthy ? (i.problem === TrafficProblem.REMOTES_CLOSED ? "degraded" : "healthy") : "down";
     return { status, reason, oldAgent: i.problem === TrafficProblem.OLD_AGENT };
   };
 }
@@ -509,7 +525,7 @@ export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingr
 function IngressRow({ ingress }: { ingress: TrafficIngress }) {
   const { t } = useLingui();
   const look = useIngressLook()(ingress);
-  const mayUpdate = useMayUpdateAgents();
+  const mayUpdate = useMayUpgradeAgents();
   return (
     <li className="traffic-item">
       <StatusBadge
@@ -527,7 +543,11 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
       {look.reason ? <span className="traffic-reason">{look.reason}</span> : null}
       {look.oldAgent && mayUpdate ? (
         <span className="traffic-actions">
-          <UpdateAgentLink serverId={ingress.serverId} />
+          <UpgradeAgentLink serverIds={[ingress.serverId]} />
+        </span>
+      ) : look.fix ? (
+        <span className="traffic-actions">
+          <ServerStateFixButton state={look} />
         </span>
       ) : null}
     </li>

@@ -23,6 +23,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { formatFixed, formatLiveBytesOf } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { OverviewControlBackup } from "../backups/ControlBackup";
+import { useOutdatedAgents } from "../servers/AgentUpdate";
 import { FleetUnreadNote } from "../servers/FleetNotes";
 import { fleetLabels, groupBy, withoutRegion } from "../servers/labels";
 import { byNeed, NEED } from "../servers/server";
@@ -79,18 +80,34 @@ export function FleetOverview({ servers: fleet, status }: { servers: readonly Se
   // As the rail says the control plane's: a build on the way to a release is that release, dev.
   const versions = [...new Set(agentVersions(fleet).map(shortVersion))];
   const [version] = versions;
-  const agents =
-    versions.length === 1 && version
-      ? t`agent ${version} everywhere`
-      : versions.length > 1
-        ? plural(versions.length, { one: "agents on # version", other: "agents on # versions" })
-        : "";
+  // Agents older than the control plane's are named by count, a link to them on Servers (#1049, B1).
+  const { outdated } = useOutdatedAgents(fleet);
+  const agents: ReactNode =
+    outdated.length > 0 ? (
+      <Link to="/servers" className="overview-lead-link">
+        {plural(outdated.length, { one: "# on an older agent", other: "# on older agents" })}
+      </Link>
+    ) : versions.length === 1 && version ? (
+      t`agent ${version} everywhere`
+    ) : versions.length > 1 ? (
+      plural(versions.length, { one: "agents on # version", other: "agents on # versions" })
+    ) : (
+      ""
+    );
   return (
     // A dashboard, as one server's is: wide (Layout in design/system/README.md).
     <Page
       width="wide"
       title={t`Overview`}
-      lead={[count, agents].filter(Boolean).join(" · ")}
+      lead={
+        agents ? (
+          <>
+            {count} · {agents}
+          </>
+        ) : (
+          count
+        )
+      }
       phoneTitle={t`Fleet`}
       phoneSub={count}
       status={status}

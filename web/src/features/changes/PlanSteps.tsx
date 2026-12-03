@@ -4,6 +4,7 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import {
   type BackupFirst,
   BackupMethod,
+  Connection,
   DockerContainerAction,
   DockerDaemonAction,
   DockerImageOutcome,
@@ -29,7 +30,8 @@ import { useTimeWords } from "../../lib/time";
 import { splitVersion } from "../../lib/versions";
 import { DockerCleanupReceipts } from "../docker/DockerCleanupReceipts";
 import { useLifecycleVerbs } from "../docker/DockerLifecycle";
-import { useControlPlaneNow } from "../servers/useFleet";
+import { useServerState } from "../servers/serverState";
+import { useControlPlaneNow, useSharedFleetView } from "../servers/useFleet";
 import { DockerArchiveStep } from "./DockerArchiveStep";
 import { DockerBuildStep } from "./DockerBuildStep";
 import { DockerPushStep } from "./DockerPushStep";
@@ -198,6 +200,12 @@ function ServerSteps({
 }) {
   const { t } = useLingui();
   const time = useTimeWords();
+  const fleetServers = useSharedFleetView()?.servers;
+  const stateOf = useServerState();
+  const awayWord = (id: string) => {
+    const known = fleetServers?.find((s) => s.id === id);
+    return known && known.connection === Connection.PENDING ? stateOf(known).word : t`Down`;
+  };
   const down = longestDowntime([server]);
   const span = time.span(down);
   const healthy = longestUntilHealthy([server]);
@@ -208,7 +216,8 @@ function ServerSteps({
         <div className="plan-server-head">
           <Icon name="server" size={14} />
           <code className="plan-server-name">{server.serverName}</code>
-          {server.offline ? <Tag>{t`Offline`}</Tag> : null}
+          {/* Down, or waiting for its agent, in the word every fleet screen has for it (#1049). */}
+          {server.offline ? <Tag>{awayWord(server.serverId)}</Tag> : null}
           {server.removed ? <Tag>{t`Removed`}</Tag> : null}
           <span className="plan-server-meta">
             {server.removed ? (

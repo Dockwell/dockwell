@@ -266,6 +266,8 @@ function HealthNotice({
       );
       const which = blind ?? gone ?? unknown[0];
       const server = which?.serverName ?? "";
+      const waiting =
+        gone !== undefined && servers?.find((f) => f.id === gone.serverId)?.connection === Connection.PENDING;
       // What puts it right is on the server's page, with the command to run there when only a shell can.
       return (
         <Callout
@@ -275,8 +277,10 @@ function HealthNotice({
         >
           {blind ? (
             <Trans>Docker isn't answering the agent on {server}. It may well be running.</Trans>
+          ) : gone && waiting ? (
+            <Trans>{server} is waiting for its agent. It may well be running.</Trans>
           ) : gone ? (
-            <Trans>The agent on {server} isn't connected. It may well be running.</Trans>
+            <Trans>{server} is down. It may well be running.</Trans>
           ) : (
             <Trans>The agent on {server} hasn't said how it runs lately. It may well be running.</Trans>
           )}
@@ -329,10 +333,14 @@ function AppNotice() {
       return (
         <Callout
           tone="warning"
-          title={plural(state.servers.length, {
-            one: `${servers} isn't connected`,
-            other: `${servers} aren't connected`,
-          })}
+          title={
+            state.away === "waiting"
+              ? plural(state.servers.length, {
+                  one: `${servers} is waiting for its agent`,
+                  other: `${servers} are waiting for their agents`,
+                })
+              : plural(state.servers.length, { one: `${servers} is down`, other: `${servers} are down` })
+          }
           actions={
             <>
               <ServerLinks names={state.servers} />
@@ -438,10 +446,14 @@ function AppNotice() {
       return (
         <Callout
           tone="warning"
-          title={plural(state.servers.length, {
-            one: `${servers} isn't connected`,
-            other: `${servers} aren't connected`,
-          })}
+          title={
+            state.away === "waiting"
+              ? plural(state.servers.length, {
+                  one: `${servers} is waiting for its agent`,
+                  other: `${servers} are waiting for their agents`,
+                })
+              : plural(state.servers.length, { one: `${servers} is down`, other: `${servers} are down` })
+          }
           actions={<ServerLinks names={state.servers} />}
         >
           <Trans>Dockwell can't see or change {name} there until its agent reconnects. It may well be running.</Trans>

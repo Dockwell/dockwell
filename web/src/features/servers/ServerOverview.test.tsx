@@ -16,6 +16,7 @@ import {
   PublicAddressSchema,
   PublicAddressSource,
   Reachable,
+  Role,
   ServerDiskUseSchema,
   ServerInventorySchema,
   ServerNetworkSchema,
@@ -30,7 +31,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
 import { aHealth, anApp, aWebsite } from "../../test/apps";
-import { authError } from "../../test/auth";
+import { authError, authState, mira } from "../../test/auth";
 import { expectMetric } from "../../test/metrics";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, history, sample, snapshotComplete } from "../../test/servers";
@@ -771,6 +772,77 @@ describe("ServerOverview", () => {
     const agent = await screen.findByRole("region", { name: "Agent" });
     expect(await within(agent).findByText("· the control plane runs v0.4.0")).toBeVisible();
     expect(agent).toHaveTextContent("Control planeRuns on another server");
+    // An older agent's fix sits beside its version and in the header: the fleet action that upgrades it (#1049, B1).
+    expect(await within(agent).findByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
+    const lead = document.querySelector(".page-lead") as HTMLElement;
+    expect(lead).toHaveTextContent("Agent v0.3.9");
+    expect(within(lead).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
+  });
+
+  it("shows an older agent on a phone under the header's state, with its mark and Upgrade agent (#1049's review, M4)", async () => {
+    onPhone();
+    const hz2 = aServer({
+      id: "srv_2",
+      name: "hz-2",
+      stats: sample(5),
+      agentBuild: create(BuildInfoSchema, { version: "v0.3.9" }),
+    });
+    await renderServer("/servers/srv_2", hz1, hz2);
+    const line = await waitFor(() => {
+      const found = document.querySelector(".server-phone-sub .server-agent-line");
+      if (!found) throw new Error("no agent line under the phone header's state");
+      return found as HTMLElement;
+    });
+    expect(line).toHaveTextContent("Agent v0.3.9");
+    expect(line.querySelector(".dw-glyph")).not.toBeNull();
+    expect(within(line).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
+  });
+
+  it("says an older agent to someone who can't upgrade it, with no Upgrade agent (#1049's review, M1)", async () => {
+    const hz2 = aServer({
+      id: "srv_2",
+      name: "hz-2",
+      stats: sample(5),
+      agentBuild: create(BuildInfoSchema, { version: "v0.3.9" }),
+    });
+    await renderServerWith(
+      { auth: { getAuthState: () => authState({ user: { ...mira, role: Role.VIEWER } }) } },
+      "/servers/srv_2",
+      hz1,
+      hz2,
+    );
+    await waitFor(() => expect(document.querySelector(".page-lead")).toHaveTextContent("Agent v0.3.9"));
+    expect(screen.queryByRole("link", { name: "Upgrade agent" })).toBeNull();
+  });
+
+  it("offers no upgrade where the agent runs the control plane's version", async () => {
+    const hz2 = aServer({
+      id: "srv_2",
+      name: "hz-2",
+      stats: sample(5),
+      agentBuild: create(BuildInfoSchema, { version: "v0.4.0" }),
+    });
+    await renderServer("/servers/srv_2", hz1, hz2);
+    const agent = await screen.findByRole("region", { name: "Agent" });
+    expect(await within(agent).findByText("· same as the control plane")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Upgrade agent" })).toBeNull();
+  });
+
+  it("says a server waiting for its agent with the idle ring, as the server list draws it (#1049, A3)", async () => {
+    await renderServer("/servers/srv_1", aServer({ ...hz1, connection: Connection.PENDING }));
+    const callout = (await screen.findByText("hz-1 is waiting for its agent")).closest(".dw-callout") as HTMLElement;
+    expect(callout.querySelector(".dw-callout-glyph")).toHaveClass("dw-tone-idle");
+    expect(within(callout).getByRole("button", { name: "Copy the start command" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Agent" })).toHaveTextContent("Waiting for its agent");
   });
 
   it("explains a server whose agent dropped, and keeps what it knew", async () => {
@@ -778,9 +850,10 @@ describe("ServerOverview", () => {
       "/servers/srv_1",
       aServer({ ...hz1, connection: Connection.UNREACHABLE, connectTime: undefined }),
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent("hz-1 isn't reporting");
+    expect(await screen.findByRole("alert")).toHaveTextContent("hz-1 is down");
     const agent = screen.getByRole("region", { name: "Agent" });
-    expect(agent).toHaveTextContent("Not connected");
+    expect(agent).toHaveTextContent("Down");
+    expect(agent).not.toHaveTextContent("Not connected");
     expect(agent).not.toHaveTextContent("For ");
     expect(screen.getByRole("region", { name: "Network" })).not.toHaveTextContent("Traffic");
     expect(screen.getByRole("region", { name: "System" })).toHaveTextContent("Ubuntu 24.04.1 LTS");

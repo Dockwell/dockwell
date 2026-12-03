@@ -367,3 +367,8 @@
 .overview-serving-tile.dw-tone-warning {
   background: var(--warning-soft);
 }
+
+/* The lead's count of servers on an older agent, a link to them, in the link's colour. */
+.overview-lead-link {
+  color: var(--link);
+}

@@ -44,6 +44,7 @@ export function useHealthWords(): HealthWords {
       const server = servers?.find((s) => s.id === id);
       return server !== undefined && server.connection !== Connection.CONNECTED;
     };
+    const waiting = (id: string) => servers?.find((s) => s.id === id)?.connection === Connection.PENDING;
     const kind = (k: HealthKind): string => {
       switch (k) {
         case "healthy":
@@ -123,9 +124,12 @@ export function useHealthWords(): HealthWords {
             const word = server.lastSaid ? kind(server.lastSaid) : "";
             const ago = server.lastKnown ? time.ago(server.lastKnown, now) : "";
             if (gone(server.serverId)) {
+              // Down, or waiting for its agent, in the words every fleet screen has (#1049's review, M3).
+              if (waiting(server.serverId))
+                return t`${name} is waiting for its agent, so nobody can say how this runs.`;
               return word && ago
-                ? t`The agent on ${name} isn't connected, so it can't say how this runs now. It last read ${word}, ${ago}.`
-                : t`The agent on ${name} isn't connected, so it can't say how this runs now.`;
+                ? t`${name} is down, so nobody can say how this runs now. It last read ${word}, ${ago}.`
+                : t`${name} is down, so nobody can say how this runs now.`;
             }
             if (server.stale) {
               return word && ago

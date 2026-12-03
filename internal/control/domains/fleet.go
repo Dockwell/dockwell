@@ -451,19 +451,8 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 				old = true
 			}
 		}
-		switch {
-		case ti.Stale:
-			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OFFLINE
-		case old:
-			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OLD_AGENT
-		case srv.GetIngress() != nil && srv.GetIngress().GetProblem() != dockwellv1.IngressProblem_INGRESS_PROBLEM_UNSPECIFIED:
-			ti.Problem, ti.Message = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_INGRESS, srv.GetIngress().GetMessage()
-		case statuses[i].remotesClosed && slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.server != s }):
-			// It may serve still, from its own replicas: the domain check says.
-			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED
-		case known && !healthy:
-			ti.Problem = dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_NOT_SERVING
-		}
+		remotesClosed := statuses[i].remotesClosed && slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.server != s })
+		ti.Problem, ti.Message = ingressProblem(srv, old, remotesClosed, known, healthy)
 		ti.Healthy = ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED ||
 			ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy)
 		path.Ingress = append(path.Ingress, ti)
@@ -500,6 +489,30 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		}
 	}
 	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
+}
+
+// ingressProblem is why an ingress server doesn't serve a fleet domain, with its
+// agent's words for an ingress problem. One that isn't connected is down, or, if
+// its agent never connected, waiting for it, as the server list says them (#1049).
+// remotesClosed is for one that can't reach replicas on other servers while there
+// are some; known and healthy are what the domain check last said of it.
+func ingressProblem(srv *dockwellv1.Server, old, remotesClosed, known, healthy bool) (dockwellv1.TrafficProblem, string) {
+	switch {
+	case srv.GetConnection() == dockwellv1.Connection_CONNECTION_PENDING:
+		return dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_WAITING_AGENT, ""
+	case srv.GetConnection() != dockwellv1.Connection_CONNECTION_CONNECTED:
+		return dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OFFLINE, ""
+	case old:
+		return dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OLD_AGENT, ""
+	case srv.GetIngress() != nil && srv.GetIngress().GetProblem() != dockwellv1.IngressProblem_INGRESS_PROBLEM_UNSPECIFIED:
+		return dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_INGRESS, srv.GetIngress().GetMessage()
+	case remotesClosed:
+		// It may serve still, from its own replicas: the domain check says.
+		return dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED, ""
+	case known && !healthy:
+		return dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_NOT_SERVING, ""
+	}
+	return dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED, ""
 }
 
 // replicaSampled counts what the ingress servers sent to one app's replica on a

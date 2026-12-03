@@ -396,3 +396,43 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Under the Summary's target, what the plan leaves out, each with why, in the summary's size. */
+.fleet-target-leaving.is-short {
+  margin-top: var(--space-1);
+  font-size: 12px;
+}
+
+.fleet-summary-facts dd .is-mono {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* Each wave's servers on a line of its own, in the order they run. */
+.fleet-summary-waves {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 1.4em;
+}
+
+.fleet-summary-waves li {
+  overflow-wrap: anywhere;
+}
+
+/* On a phone, Review plan stays in reach above the tab bar, as a sheet's foot does (#1049, F4). */
+.fleet-action-foot {
+  position: sticky;
+  bottom: calc(var(--tabbar-height) + var(--space-2));
+  z-index: var(--z-sticky);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+}
+
+.fleet-action-foot .fleet-summary-review {
+  min-height: 44px;
+}

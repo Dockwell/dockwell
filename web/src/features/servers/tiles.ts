@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { Connection, type Server, ServerStrain } from "@dockwell/api";
 import type { FleetServer, Status } from "@dockwell/ui";
 import { useLingui } from "@lingui/react/macro";
 
-import { useTimeWords } from "../../lib/time";
 import { publicAddressOf } from "./network";
 import { HIGH_USE, primaryAddress, serverStatus } from "./server";
-import { useControlPlaneNow } from "./useFleet";
+import { useServerState, useServerStateCounts } from "./serverState";
 
 /**
  * The address to show for a server: its public one as its network says, which a role
@@ -24,17 +22,14 @@ function addressOf(server: Server): string | undefined {
  */
 export function useServerTiles(servers: readonly Server[], unknown: boolean): FleetServer[] {
   const { t } = useLingui();
-  const words = useTimeWords();
-  const now = useControlPlaneNow(15_000);
+  const stateOf = useServerState();
   return servers.map((s) => {
     const stats = s.connection === Connection.CONNECTED ? s.stats : undefined;
     const total = Number(stats?.memoryTotalBytes ?? 0n);
-    const seen = s.lastSeenTime ? words.ago(timestampDate(s.lastSeenTime), now) : undefined;
     const note =
       s.connection === Connection.UNREACHABLE
-        ? seen
-          ? t`Last reported ${seen}`
-          : t`Agent not connected`
+        ? // When it was last heard, as every fleet screen says it (#1049's review, M3).
+          stateOf(s).heard
         : s.connection === Connection.PENDING
           ? undefined
           : s.dockerUnreadableSince
@@ -55,8 +50,8 @@ export function useServerTiles(servers: readonly Server[], unknown: boolean): Fl
       ip: addressOf(s),
       note,
       // One that joined and waits for its agent isn't one that stopped, whatever its glyph: the top bar,
-      // the legend, its row and its tile all say so in the same words.
-      ...(s.connection === Connection.PENDING ? { state: t`Waiting for its agent` } : {}),
+      // the legend, its row and its tile all say so in the same words (useServerState).
+      ...(s.connection === Connection.PENDING ? { state: stateOf(s).word } : {}),
     };
   });
 }
@@ -66,6 +61,6 @@ export function useServerTiles(servers: readonly Server[], unknown: boolean): Fl
  * that waits for its agent (serverStatus), as the top bar counts them.
  */
 export function useServerLegendWords(): Partial<Record<Status, (count: number) => string>> {
-  const { t } = useLingui();
-  return { stopped: (count) => t`${count} waiting for an agent` };
+  const counts = useServerStateCounts();
+  return { stopped: counts.waiting };
 }

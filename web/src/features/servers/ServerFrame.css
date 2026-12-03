@@ -45,3 +45,23 @@
 .server-tabs-menu .action-menu-item.is-current {
   font-weight: 600;
 }
+
+/* The agent's version in the header's line of facts: an older one with the warning's mark and Upgrade agent. */
+.server-agent-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.server-agent-line .dw-glyph {
+  color: var(--warning);
+}
+
+/* On a phone, the agent's line sits under the state, a line of its own. */
+.server-phone-sub {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}

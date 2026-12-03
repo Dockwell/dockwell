@@ -349,7 +349,7 @@ services:
     if (reads.join() !== "Unknown") fail(`with its agent gone, the page reads: ${reads.join()}`);
     await page
       .getByRole("region", { name: "What runs" })
-      .getByText(/The agent on second isn't connected, so it can't say how this runs now\. It last read Running/)
+      .getByText(/second is down, so nobody can say how this runs now\. It last read Running/)
       .waitFor({ timeout: SEEN_WITHIN });
     await page
       .locator(".dw-callout")

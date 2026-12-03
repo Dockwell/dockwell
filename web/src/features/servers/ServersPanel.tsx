@@ -8,6 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { formatBytesOf, formatPercent } from "../../lib/format";
 import { Connecting, FleetUnknown, Reconnecting } from "./FleetNotes";
 import { HIGH_USE, serverStatus, useServerStateWord, useServerWords } from "./server";
+import { useServerState } from "./serverState";
 import { useFleet, useFleetUnread } from "./useFleet";
 import "./ServersPanel.css";
 
@@ -66,18 +67,18 @@ function ServerRow({ server, linked, unknown }: { server: Server; linked: boolea
   const [used, total] = stats ? formatBytesOf(stats.memoryUsedBytes, stats.memoryTotalBytes, i18n.locale) : ["", ""];
   const { uptime = "–" } = useServerWords(server);
   const connected = server.connection === Connection.CONNECTED;
+  // Down or waiting, its state's word says it; one that's down adds when it was last heard (#1049).
+  const state = useServerState()(server);
   const meta =
-    server.connection === Connection.PENDING
-      ? t`Waiting for its agent`
-      : server.connection === Connection.UNREACHABLE
-        ? t`Agent not connected`
-        : server.dockerUnreadableSince
-          ? t`Can't read Docker`
-          : server.strainedSince
-            ? server.strain === ServerStrain.CPU
-              ? t`CPU above ${HIGH_USE}%`
-              : t`Memory above ${HIGH_USE}%`
-            : undefined;
+    state.kind !== "live"
+      ? state.heard
+      : server.dockerUnreadableSince
+        ? t`Can't read Docker`
+        : server.strainedSince
+          ? server.strain === ServerStrain.CPU
+            ? t`CPU above ${HIGH_USE}%`
+            : t`Memory above ${HIGH_USE}%`
+          : undefined;
   return (
     <li className="servers-row">
       <div className="servers-name">

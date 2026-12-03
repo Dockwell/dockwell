@@ -574,6 +574,20 @@
   min-width: 0;
 }
 
+/* An agent older than the control plane, on its own line under the state: the warning's mark, its version, Upgrade agent. */
+.servers-table-agent {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.servers-table-agent .dw-glyph {
+  color: var(--warning);
+}
+
 /* What the server is to the fleet and whether the scheduler places on it, under its state: tags in words, one style. */
 .servers-table-tags {
   display: inline-flex;

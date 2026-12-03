@@ -180,6 +180,14 @@ export function useFleetView(): FleetView {
   return shared ?? own.view;
 }
 
+/**
+ * The fleet as the shell already watches it, or undefined outside the shell: for a card that adds the
+ * fleet's word for a server to what it reads itself, and needn't open a watch of its own to do it.
+ */
+export function useSharedFleetView(): FleetView | undefined {
+  return useContext(ViewContext);
+}
+
 const CONNECTING: FleetState = { status: "connecting" };
 
 function useWatch(enabled: boolean): Watched {

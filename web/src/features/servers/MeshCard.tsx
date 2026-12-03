@@ -37,6 +37,8 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 
 import { useMeshWords } from "./meshWords";
+import { serverStateKind, useServerState, useServerStateCounts } from "./serverState";
+import { useSharedFleetView } from "./useFleet";
 
 import "./MeshCard.css";
 
@@ -88,6 +90,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
   const [editing, setEditing] = useState(false);
   const [unfolded, setUnfoldedHere] = useState(rememberedUnfolded);
   const listId = useId();
+  const states = useMeshStates();
   const mesh = read.data;
   if (!mayRead.allowed || (!showSetup && !mesh?.retirements.length)) return null;
   const setUnfolded = (next: boolean) => {
@@ -150,7 +153,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
   // Folded, the card still shows each server that needs a look, whatever anyone may do about it, and each that has
   // a fix of its own, for whoever may apply it.
   const shown = folded
-    ? servers.filter((s) => NEEDS_LOOK.has(meshKey(s)) || (mayPlan.allowed && rowAction(s) !== undefined))
+    ? servers.filter((s) => NEEDS_LOOK.has(states.key(s)) || (mayPlan.allowed && rowAction(s) !== undefined))
     : servers;
   const longest = Math.max(4, ...servers.map((server) => server.name.length));
   // While it reads, the shape it will take: one line where it will fold, a row for each server, up to two, where not.
@@ -250,7 +253,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
                   {away ? (
                     <>
                       {" "}
-                      <Trans>Offline agents: {away}.</Trans>
+                      <Trans>Down: {away}.</Trans>
                     </>
                   ) : null}
                 </li>
@@ -285,6 +288,8 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
  * state from a newer control plane is "other".
  */
 type MeshKey =
+  | "down"
+  | "waiting"
   | "no_path"
   | "needs_attention"
   | "other"
@@ -297,6 +302,7 @@ type MeshKey =
 
 /** The order the folded line counts states in: what needs a look first, running last. */
 const KEY_ORDER: readonly MeshKey[] = [
+  "down",
   "no_path",
   "needs_attention",
   "other",
@@ -304,11 +310,13 @@ const KEY_ORDER: readonly MeshKey[] = [
   "waiting_peer",
   "checking_paths",
   "starting",
+  "waiting",
   "not_joined",
   "running",
 ];
 
 /** The states folding never hides. */
+// A server that's down or waiting is the server list's to show: folded, the counts line says it, so the fold stays a line.
 const NEEDS_LOOK: ReadonlySet<MeshKey> = new Set(["no_path", "needs_attention", "other"]);
 
 function meshKey(server: ServerMesh): MeshKey {
@@ -335,6 +343,9 @@ function meshKey(server: ServerMesh): MeshKey {
  */
 function keyStatus(key: MeshKey): Status {
   if (key === "running") return "running";
+  // A server that's down, or waiting for its agent, has the glyph the server list draws it with (#1049).
+  if (key === "down") return "down";
+  if (key === "waiting") return "stopped";
   return NEEDS_LOOK.has(key) ? "degraded" : "unknown";
 }
 
@@ -345,9 +356,25 @@ function keyStatus(key: MeshKey): Status {
  */
 function useMeshStates() {
   const { t } = useLingui();
+  const servers = useSharedFleetView()?.servers;
+  const stateOf = useServerState();
+  const fleetCounts = useServerStateCounts();
+  // A server that's down, or waiting for its agent, is that first, whatever the network last said of it: the server's
+  // word, as no network report comes from a server that isn't connected (#1049, A1 and A3).
+  const fleetOf = (server: ServerMesh) => {
+    const known = servers?.find((s) => s.id === server.serverId);
+    return known && serverStateKind(known.connection) !== "live" ? known : undefined;
+  };
+  const key = (server: ServerMesh): MeshKey => {
+    const known = fleetOf(server);
+    return known ? (serverStateKind(known.connection) === "down" ? "down" : "waiting") : meshKey(server);
+  };
   return {
+    key,
     one: (server: ServerMesh) => {
       const peer = server.reason?.server || server.blockedPeer;
+      const known = fleetOf(server);
+      if (known) return stateOf(known).word;
       switch (meshKey(server)) {
         case "running":
           return t({ context: "private network state", message: "Running" });
@@ -371,6 +398,10 @@ function useMeshStates() {
     },
     count: (key: MeshKey, n: number) => {
       switch (key) {
+        case "down":
+          return fleetCounts.down(n);
+        case "waiting":
+          return fleetCounts.waiting(n);
         case "running":
           return t({ context: "private network state", message: plural(n, { one: "# running", other: "# running" }) });
         case "no_report":
@@ -434,7 +465,7 @@ function MeshCounts({ servers }: { servers: readonly ServerMesh[] }) {
   const states = useMeshStates();
   const counts = new Map<MeshKey, number>();
   const fallbacks = servers.filter(onFallback).length;
-  for (const server of servers) counts.set(meshKey(server), (counts.get(meshKey(server)) ?? 0) + 1);
+  for (const server of servers) counts.set(states.key(server), (counts.get(states.key(server)) ?? 0) + 1);
   return (
     <ul className="mesh-counts" aria-label={t`Servers by private network state`}>
       {KEY_ORDER.filter((key) => counts.has(key)).map((key) => (
@@ -476,7 +507,7 @@ function MeshServerRow({
           <code className="mesh-server-name" title={server.name}>
             {server.name}
           </code>
-          <StatusBadge status={keyStatus(meshKey(server))} label={states.one(server)} labelIsState />
+          <StatusBadge status={keyStatus(states.key(server))} label={states.one(server)} labelIsState />
           {server.address ? <code className="mesh-server-address">{server.address}</code> : null}
         </summary>
         {expanded ? (

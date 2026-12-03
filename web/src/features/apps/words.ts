@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { DeploymentState, Protocol, RestartPolicy } from "@dockwell/api";
+import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
 
@@ -36,7 +37,13 @@ export function useAppWords(): AppWords {
           case "rollback-failed":
             return t`Rollback failed`;
           case "offline":
-            return t`${servers} offline`;
+            // Down, or waiting for its agent, as every fleet screen says a server is (#1049).
+            return state.away === "waiting"
+              ? plural(state.servers.length, {
+                  one: `${servers} waiting for its agent`,
+                  other: `${servers} waiting for their agents`,
+                })
+              : t`${servers} down`;
           case "rolled-back":
             return t`Rolled back`;
           case "unplaced":

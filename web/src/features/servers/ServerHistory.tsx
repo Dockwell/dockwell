@@ -19,6 +19,7 @@ import { formatBitRate, formatBytes, formatClock, formatDateTime, formatDay, for
 import { useMay } from "../auth/may";
 import { ReadFailed } from "../shell/ReadFailed";
 import { HIGH_USE } from "./server";
+import { type ServerStateKind, useServerState } from "./serverState";
 import "./ServerHistory.css";
 
 export type RangeKey = "1h" | "6h" | "24h" | "7d" | "30d";
@@ -50,7 +51,11 @@ export function gapKindOf(state: HistoryPointState): TimeSeriesGapKind | null {
   }
 }
 
-export function useHistoryFormatters(range: RangeKey) {
+/**
+ * How a history chart says its ticks, its hover time and its gaps. A gap while the server was
+ * down says so in the word every fleet screen has for it, naming the server where it's known (#1049).
+ */
+export function useHistoryFormatters(range: RangeKey, server?: { name: string; kind: ServerStateKind }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const longRange = range === "7d" || range === "30d";
@@ -60,12 +65,19 @@ export function useHistoryFormatters(range: RangeKey) {
     return longRange ? formatDay(d, locale) : formatClock(d, locale);
   };
   const formatHoverTime = (ms: number) => formatDateTime(new Date(ms), locale);
+  // One whose agent never connected has no history yet: it wasn't down (#1049's review, H1).
+  const name = server?.name ?? "";
+  const offlineGap = !server
+    ? t`The server was down for this time`
+    : server.kind === "waiting"
+      ? t`${name} has no history until its agent connects`
+      : t`${name} was down for this time`;
   const gapLabel = (kind: TimeSeriesGapKind) => {
     switch (kind) {
       case "before-join":
         return t`No data before Dockwell joined`;
       case "offline":
-        return t`The agent was offline`;
+        return offlineGap;
       case "no-control-plane":
         return t`The control plane was offline`;
       case "not-running":
@@ -130,6 +142,7 @@ function formatIops(ops: number, locale: string): string {
  */
 export function ServerHistory({ server }: { server: Server }) {
   const { t } = useLingui();
+  const stateOf = useServerState();
   const may = useMay();
   const allowed = may(ServerService.method.getServerHistory).allowed;
   const [range, setRange] = useState<RangeKey>("24h");
@@ -149,7 +162,10 @@ export function ServerHistory({ server }: { server: Server }) {
     { enabled: allowed, retry: false, refetchInterval: 60_000, refetchOnWindowFocus: false },
   );
 
-  const { locale, formatTick, formatHoverTime, gapLabel, keyboardHint } = useHistoryFormatters(range);
+  const { locale, formatTick, formatHoverTime, gapLabel, keyboardHint } = useHistoryFormatters(range, {
+    name: server.name,
+    kind: stateOf(server).kind,
+  });
 
   const points: readonly ServerHistoryPoint[] = query.data?.points ?? [];
   const timestamps = useMemo(() => points.map((p) => (p.time ? timestampMs(p.time) : 0)), [points]);

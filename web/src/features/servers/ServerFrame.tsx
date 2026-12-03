@@ -14,7 +14,7 @@ import {
   TerminalService,
   UpdateService,
 } from "@dockwell/api";
-import { cx, Icon, type IconName, PHONE_QUERY, TabNav, Tag, useMediaQuery } from "@dockwell/ui";
+import { cx, Glyph, Icon, type IconName, PHONE_QUERY, TabNav, Tag, useMediaQuery } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -30,6 +30,7 @@ import { usePageCommands } from "../shell/CommandMenu";
 import { EmptyState } from "../shell/EmptyState";
 import { Page, type PageProps } from "../shell/Page";
 import { summarize, useServerUpdates } from "../updates/updates";
+import { agentBehind, agentDiffers, agentVersionOf, UpgradeAgentTextLink, useControlVersion } from "./AgentUpdate";
 import { useEditLabels } from "./EditLabelsSheet";
 import { Connecting, usePageReconnecting } from "./FleetNotes";
 import { publicAddressOf } from "./network";
@@ -164,6 +165,19 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
   const onDocker = pathname.startsWith(`/servers/${server.id}/docker`);
   const unread = useFleetUnread();
   const { up, phoneSub } = useServerWords(server);
+  // An agent older than the control plane says so where the server's state is read, with its fix (#1049, B1); one
+  // that only differs from a development build says its version, with no fix, as there's no release to go to.
+  const control = useControlVersion();
+  const behind = agentBehind(server, control);
+  const agentVersion = agentVersionOf(server);
+  const agentLine =
+    agentVersion && (behind || agentDiffers(server, control)) ? (
+      <span className={cx("server-agent-line", behind && "is-behind")}>
+        {behind ? <Glyph shape="triangle" size={8} /> : null}
+        <span>{t`Agent ${agentVersion}`}</span>
+        {behind ? <UpgradeAgentTextLink serverId={server.id} /> : null}
+      </span>
+    ) : null;
   const inv = server.inventory;
   const address = publicAddressOf(server) ?? primaryAddress(inv?.addresses ?? []);
   // The hostname only when it says something the name and address don't.
@@ -172,6 +186,7 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
     { key: "hostname", node: hostname },
     { key: "address", node: address ? <ServerAddress address={address} className="server-address" /> : "" },
     { key: "up", node: up },
+    { key: "agent", node: agentLine },
     {
       key: "cloud",
       node: server.cloud && (
@@ -288,7 +303,19 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
         </>
       }
       lead={lead}
-      phoneSub={unread ? t`Unknown` : phoneSub}
+      phoneSub={
+        unread ? (
+          t`Unknown`
+        ) : agentLine ? (
+          // On a phone, the agent's line under the state, with its mark and its fix (#1049's review, M4).
+          <span className="server-phone-sub">
+            <span>{phoneSub}</span>
+            {agentLine}
+          </span>
+        ) : (
+          phoneSub
+        )
+      }
       back={fleet ? "/servers" : undefined}
       status={status}
       fullBody={fullBody}

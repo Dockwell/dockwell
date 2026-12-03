@@ -11,13 +11,20 @@ vi.mock("../../lib/links", () => ({
   RouterButtonLink: ({
     to,
     params,
+    search,
     children,
   }: {
     to: string;
     params?: Record<string, string>;
+    search?: Record<string, string>;
     children?: ReactNode;
   }) => (
-    <a href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}>
+    <a
+      href={
+        Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to) +
+        (search ? `?${new URLSearchParams(search).toString().replaceAll("%2C", ",")}` : "")
+      }
+    >
       {children}
     </a>
   ),
@@ -195,7 +202,8 @@ describe("a fleet domain's traffic path", () => {
         ...kept.ingress,
         { serverId: "srv_4", serverName: "cache-1", healthy: false, problem: TrafficProblem.OLD_AGENT },
         { serverId: "srv_6", serverName: "web-6", healthy: false, stale: true, problem: TrafficProblem.OFFLINE },
-        { serverId: "srv_7", serverName: "web-7", healthy: false, stale: true, problem: TrafficProblem.OFFLINE },
+        // The control plane says waiting for one whose agent never connected (#1049, A2).
+        { serverId: "srv_7", serverName: "web-7", healthy: false, stale: true, problem: TrafficProblem.WAITING_AGENT },
       ],
       routes: [...kept.routes, { path: "/api", service: "shop-api", environment: "production", project: "default" }],
       replicas: [
@@ -273,8 +281,12 @@ describe("a fleet domain's traffic path", () => {
       open();
       const ingress = await screen.findByRole("listitem", { name: "Ingress" });
       expect(within(ingress).getByText("Its agent is outdated, so it doesn't serve the domain")).toBeInTheDocument();
-      expect(await within(ingress).findByText("It's down")).toBeInTheDocument();
-      expect(await within(ingress).findByText("It's waiting for its agent")).toBeInTheDocument();
+      // Down, or waiting for its agent, in the word Servers has for it, with the command that starts its agent (#1049).
+      const away = (await within(ingress).findByText("Down")).closest("li") as HTMLElement;
+      expect(within(away).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+      const waiting = (await within(ingress).findByText("Waiting for its agent")).closest("li") as HTMLElement;
+      expect(within(waiting).getByRole("button", { name: "Copy the start command" })).toBeVisible();
+      expect(ingress).not.toHaveTextContent("It's down");
       expect(within(ingress).getByRole("link", { name: "cache-1" })).toHaveAttribute("href", "/servers/srv_4");
       const dns = screen.getByRole("listitem", { name: "DNS" });
       expect(await within(dns).findByText("Out while web-6 is down")).toBeInTheDocument();
@@ -304,41 +316,41 @@ describe("a fleet domain's traffic path", () => {
     it("offers to update an agent where that's the fix and it's known to be behind", async () => {
       open();
       const ingress = await screen.findByRole("listitem", { name: "Ingress" });
-      expect(within(ingress).getByRole("link", { name: "Update its agent" })).toHaveAttribute(
+      expect(within(ingress).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
         "href",
-        "/servers/srv_4/updates",
+        "/fleet-actions?servers=srv_4&action=upgrade",
       );
       const api = within(screen.getByRole("listitem", { name: "Replicas" })).getByRole("region", { name: "shop-api" });
       // cache-1 is an ingress too old to serve the domain; edge-5's agent is too old to check its replicas.
       const row = (name: string) => within(api).getByRole("link", { name }).closest("li") as HTMLElement;
       // cache-1's own words have no code, so its row offers nothing: its Ingress row has the update.
       expect(within(row("cache-1")).getByText("Update the agent on cache-1 to check its replicas")).toBeInTheDocument();
-      expect(within(row("cache-1")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      expect(within(row("cache-1")).queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
       // edge-5's agent is too old for every replica there, so Replicas says it once, for edge-5, with the update.
       const replicas = screen.getByRole("listitem", { name: "Replicas" });
       const wide = (await within(replicas).findByText(/agent is too old to check its replicas/)).closest(
         "li",
       ) as HTMLElement;
       expect(wide).toHaveTextContent(/^edge-5's agent is too old to check its replicas/);
-      expect(within(wide).getByRole("link", { name: "Update its agent" })).toHaveAttribute(
+      expect(within(wide).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
         "href",
-        "/servers/srv_5/updates",
+        "/fleet-actions?servers=srv_5&action=upgrade",
       );
       // Its row says nothing of it, and the agent's ask to update it by hand shows nowhere.
       expect(row("edge-5")).not.toHaveTextContent("too old");
-      expect(within(row("edge-5")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      expect(within(row("edge-5")).queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
       expect(screen.queryByText("Update the agent on edge-5 to check its replicas")).not.toBeInTheDocument();
       // web-1's agent is the control plane's version: cgroup v2 is its fix, not an update.
-      expect(within(row("web-1")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      expect(within(row("web-1")).queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
       // edge-8's agent is behind too, but its problem is the network: an update doesn't fix that.
-      expect(within(row("edge-8")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      expect(within(row("edge-8")).queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
     });
 
     it("offers no update to someone who can't open a server's updates", async () => {
       open(authState({ user: { ...mira, role: Role.VIEWER } }));
       const ingress = await screen.findByRole("listitem", { name: "Ingress" });
-      await within(ingress).findByText("It's down");
-      expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      await within(ingress).findByText("Down");
+      expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
       // With no button to do it, the words say what fixes it.
       const wide = screen.getByText(/agent is too old to check its replicas/).closest("li") as HTMLElement;
       expect(wide).toHaveTextContent(/^edge-5's agent is too old to check its replicas\. Updating it fixes this$/);
@@ -403,7 +415,7 @@ describe("a fleet domain's traffic path", () => {
       {
         reason: FleetAddressReason.AGENT_OUTDATED,
         words: "web-2's agent is too old to check its replicas",
-        action: ["Update its agent", "/servers/srv_2/updates"],
+        action: ["Upgrade agent", "/fleet-actions?servers=srv_2&action=upgrade"],
       },
       {
         reason: FleetAddressReason.CGROUP_V1,

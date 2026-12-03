@@ -2,7 +2,14 @@
 
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { ChangeSchema, ChangeState, PlanAction, type WatchChangeResponse } from "@dockwell/api";
+import {
+  ChangeSchema,
+  ChangeState,
+  Connection,
+  PlanAction,
+  type WatchChangeResponse,
+  type WatchServersResponse,
+} from "@dockwell/api";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,8 +17,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { activateLocale } from "../../app/i18n";
 import { openHowItWorks } from "../../test/changes";
 import { feed, onPhone, renderWithApi } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { MeshCard } from "./MeshCard";
+import { FleetProvider } from "./useFleet";
 
 afterEach(() => {
   activateLocale("en");
@@ -559,4 +568,84 @@ it("says what it showed may be out of date when a refresh fails", async () => {
     await within(mesh).findByText("Could not refresh the private network. These states may be out of date."),
   ).toBeVisible();
   expect(within(mesh).getByText("web-1")).toBeVisible();
+});
+
+it("says a server that's down, or waiting for its agent, in the server list's word and glyph, and counts it so (#1049)", async () => {
+  // On a phone three servers fold to a line of counts, which say down and waiting in the server list's words.
+  onPhone();
+  const watch = feed<WatchServersResponse>();
+  watch.push(
+    changed(aServer({ id: "srv_0", name: "web-1" })),
+    changed(aServer({ id: "srv_1", name: "web-2", connection: Connection.UNREACHABLE })),
+    changed(aServer({ id: "srv_2", name: "web-3", connection: Connection.PENDING })),
+    snapshotComplete,
+  );
+  renderWithApi(
+    <FleetProvider>
+      <ChangeSheetProvider>
+        <MeshCard showSetup fleetSize={3} />
+      </ChangeSheetProvider>
+    </FleetProvider>,
+    {
+      servers: {
+        watchServers: watch.stream,
+        getServerMesh: () =>
+          fleet(1, [
+            { serverId: "srv_1", name: "web-2", state: "waiting_agent", address: "10.111.255.2" },
+            { serverId: "srv_2", name: "web-3", state: "not_joined" },
+          ]),
+      },
+      changes: { watchChange: feed<WatchChangeResponse>().stream },
+    },
+  );
+  const mesh = await card();
+  const counts = await within(mesh).findByRole("list", { name: "Servers by private network state" });
+  expect(await within(counts).findByText("1 down")).toBeVisible();
+  expect(within(counts).getByText("1 down").closest(".dw-status")).toHaveClass("dw-tone-critical");
+  expect(counts).not.toHaveTextContent("no network report");
+  // The fold stays a line: a server that's down is the server list's to show.
+  expect(within(mesh).queryByText("web-2", { selector: ".mesh-server-name" })).toBeNull();
+  expect(counts).toHaveTextContent("1 waiting for its agent");
+  expect(within(counts).getByText("1 waiting for its agent").closest(".dw-status")).toHaveClass("dw-tone-idle");
+});
+
+it("says a server down or waiting for its agent so in its row, as the server list does (#1049, A1 and A3)", async () => {
+  const watch = feed<WatchServersResponse>();
+  watch.push(
+    changed(aServer({ id: "srv_0", name: "web-1" })),
+    changed(aServer({ id: "srv_1", name: "web-2", connection: Connection.UNREACHABLE })),
+    changed(aServer({ id: "srv_2", name: "web-3", connection: Connection.PENDING })),
+    snapshotComplete,
+  );
+  renderWithApi(
+    <FleetProvider>
+      <ChangeSheetProvider>
+        <MeshCard showSetup fleetSize={3} />
+      </ChangeSheetProvider>
+    </FleetProvider>,
+    {
+      servers: {
+        watchServers: watch.stream,
+        getServerMesh: () =>
+          fleet(1, [
+            { serverId: "srv_1", name: "web-2", state: "waiting_agent", address: "10.111.255.2" },
+            { serverId: "srv_2", name: "web-3", state: "not_joined" },
+          ]),
+      },
+      changes: { watchChange: feed<WatchChangeResponse>().stream },
+    },
+  );
+  const mesh = await card();
+  const waiting = (await within(mesh).findByText("web-3", { selector: ".mesh-server-name" })).closest(
+    "summary",
+  ) as HTMLElement;
+  expect(await within(waiting).findByText("Waiting for its agent")).toBeVisible();
+  expect(waiting.querySelector(".dw-tone-idle")).not.toBeNull();
+  expect(waiting).not.toHaveTextContent("Not in the network yet");
+  const down = (await within(mesh).findByText("web-2", { selector: ".mesh-server-name" })).closest(
+    "summary",
+  ) as HTMLElement;
+  expect(within(down).getByText("Down")).toBeVisible();
+  expect(down.querySelector(".dw-tone-critical")).not.toBeNull();
+  expect(down).not.toHaveTextContent("No network report yet");
 });

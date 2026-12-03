@@ -7,18 +7,25 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// The card sits on a server's page, so its links stand in for the router's.
+// The card sits on a server's page, so its links stand in for the router's, with their search.
 vi.mock("../../lib/links", () => ({
   RouterButtonLink: ({
     to,
     params,
+    search,
     children,
   }: {
     to: string;
     params?: Record<string, string>;
+    search?: Record<string, string>;
     children?: ReactNode;
   }) => (
-    <a href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}>
+    <a
+      href={
+        Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to) +
+        (search ? `?${new URLSearchParams(search).toString().replaceAll("%2C", ",")}` : "")
+      }
+    >
       {children}
     </a>
   ),
@@ -344,7 +351,7 @@ describe("a server's fleet traffic", () => {
     expect(await within(sheet).findByRole("listitem", { name: "Route" })).toBeInTheDocument();
   });
 
-  it("offers to update its agent where that's why it doesn't serve a domain", async () => {
+  it("says where its agent is why it doesn't serve a domain, and leaves Upgrade agent to the page's header", async () => {
     open({
       getTrafficPath: (req) => ({
         path: (req.domain === "blog.example.com" ? oldBlogPath : shopPath) as typeof shopPath,
@@ -354,13 +361,11 @@ describe("a server's fleet traffic", () => {
     expect(
       await within(ingress).findByText("This server's agent is outdated, so it doesn't serve this domain"),
     ).toBeInTheDocument();
-    expect(await screen.findByRole("link", { name: "Update its agent" })).toHaveAttribute(
-      "href",
-      "/servers/srv_2/updates",
-    );
+    // The server's page has Upgrade agent in its header and Agent card, so the card has none (#1049's review, L1).
+    expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
   });
 
-  it("says once that this server's agent is too old, with the card's one Update its agent", async () => {
+  it("says once that this server's agent is too old", async () => {
     // Two apps here, each told its agent is too old, from two domains.
     const one = {
       ...shopPath.replicas[1],
@@ -386,9 +391,8 @@ describe("a server's fleet traffic", () => {
     expect(replicas).not.toHaveTextContent("too old");
     expect(within(replicas).getByText("2 of 2 healthy · 2 need attention")).toBeInTheDocument();
     expect(screen.queryByText("Update the agent on web-2 to check its replicas")).not.toBeInTheDocument();
-    // The header's is the card's one way to update it.
-    expect(await screen.findAllByRole("link", { name: "Update its agent" })).toHaveLength(1);
-    expect(screen.getByRole("link", { name: "Update its agent" })).toHaveAttribute("href", "/servers/srv_2/updates");
+    // Upgrade agent is the page's, in its header and Agent card (#1049's review, L1).
+    expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
   });
 
   it("offers no update to someone who can't open a server's updates, and says what fixes it", async () => {
@@ -414,7 +418,7 @@ describe("a server's fleet traffic", () => {
     expect(
       await screen.findByText("This server's agent is too old to check its replicas. Updating it fixes this"),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
   });
 
   // Each code has the panel's own words, as Traffic path has them (#1039). The row's name opens
@@ -533,7 +537,7 @@ describe("a server's fleet traffic", () => {
         .map((a) => a.textContent);
       // The app's name is the way to it, so no row says Open app.
       expect(links).toEqual(link && !wide ? ["shop", link] : ["shop"]);
-      expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
     });
   });
 
