@@ -446,7 +446,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 		t.Cleanup(detach)
 	}
 	if production {
-		verifyProductionHandoff(ctx, t, []string{a, b}, ids, rev, control)
+		verifyProductionHandoff(ctx, t, []string{a, b}, ids, db, rev, control)
 		return
 	}
 	grants := make([]chan *agentv1.MeshPathProbeConfig, 2)
