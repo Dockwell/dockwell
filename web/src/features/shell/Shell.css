@@ -302,9 +302,11 @@
   flex: 1 1 var(--space-6);
 }
 
+/* Search gives up its width before New gives up the line: from 300 px down to 200 px, as a fleet's
+   status beside it is long at 1024 px. */
 .topbar-search.dw-btn {
-  width: 300px;
-  max-width: 100%;
+  flex: 1 1 200px;
+  max-width: 300px;
   justify-content: flex-start;
   color: var(--ink-muted);
   font-weight: 450;

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
-/* A fleet domain's traffic path (ADR 0120): four steps side by side, in the order a
-   request takes them, and one under another on a phone. */
+/* A fleet domain's traffic path (ADR 0120): the steps in the order a request takes
+   them, DNS, ingress and route side by side, then the replicas across the width under
+   them, as there are the most of those; one under another on a phone. */
 .traffic {
   display: flex;
   flex-direction: column;
@@ -11,7 +12,7 @@
 
 .traffic-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
   margin: 0;
   padding: 0;
@@ -75,10 +76,6 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-}
-
-.traffic-item.is-down {
-  color: var(--critical);
 }
 
 .traffic-mono {
@@ -150,8 +147,112 @@
   color: var(--ink);
 }
 
+/* The replicas, step 4, take the whole width: one app's in columns, several apps' a column each. */
+.traffic-step:last-child {
+  grid-column: 1 / -1;
+}
+
+.traffic-replicas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.traffic-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+/* A domain whose routes reach several apps: each app's replicas under its name. */
+.traffic-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.traffic-group-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* A server's or an app's name opens its page, with a quiet underline at every width, so a
+   touch screen tells it opens something too, darker once pointed at. */
+.traffic-server,
+a.traffic-name {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.traffic-name {
+  font-weight: 500;
+}
+
+.traffic-server:hover,
+a.traffic-name:hover {
+  text-decoration-color: currentColor;
+}
+
+.traffic-server:focus-visible,
+.traffic-name:focus-visible {
+  border-radius: 2px;
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Why a server isn't serving, under the badge that marks it. */
+.traffic-reason {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* What stands in a healthy replica's way: the warning's mark and the fact. */
+.traffic-problem {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.traffic-problem > svg {
+  flex: none;
+  transform: translateY(-1px);
+}
+
+.traffic-problem > span {
+  color: var(--ink);
+}
+
 @media (max-width: 720px) {
   .traffic-steps {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A finger's target: each name takes 44 px, as everything a phone taps does. */
+  .traffic-server,
+  a.traffic-name {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
+  .traffic-group + .traffic-group {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--line);
   }
 }

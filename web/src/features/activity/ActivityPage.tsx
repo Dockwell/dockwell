@@ -73,11 +73,13 @@ import {
   type Described,
   fleetAlertDetail,
   happenedAt,
+  shownSummary,
   useCounts,
   useDescribe,
   useHealthEventWords,
   useProgress,
 } from "./describe";
+import { MeshPathChanges } from "./MeshPathChanges";
 import { RecordedPlan } from "./RecordedPlan";
 import { type EventFilter, useEvents } from "./useEvents";
 import "./ActivityPage.css";
@@ -158,9 +160,9 @@ export function ActivityPage({
   // Plan titles already visible on this timeline, for undo and passkey events.
   const summaries = useMemo(() => {
     const out = new Map<string, string>();
-    for (const e of events ?? []) if (e.change) out.set(e.id, e.change.summary);
+    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n));
     return out;
-  }, [events]);
+  }, [events, i18n]);
   // A run of the same thing done again, as reading one file over and over, is one row on a
   // wide screen, which says how many times. A phone's timeline has no room to say so.
   // A failed change's rollback and the alert it raised are one row with it, where the failure is listed (#802).
@@ -1092,6 +1094,12 @@ function Detail({ event, repeats, folded, described, now, time, onClose, onSelec
             ) : null}
           </dl>
           {change?.because ? <BecauseNotice because={change.because} /> : null}
+          {change ? (
+            <MeshPathChanges
+              plan={full.data?.change?.plan ?? change.plan}
+              applied={change.state === ChangeState.APPLIED}
+            />
+          ) : null}
           {change?.state === ChangeState.FAILED ? (
             <RollbackLine change={change} subject={rollbackSubject(full.data?.change?.plan ?? change.plan)} />
           ) : null}

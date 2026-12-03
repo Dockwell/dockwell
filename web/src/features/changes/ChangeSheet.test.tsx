@@ -46,6 +46,7 @@ import {
   type WatchChangeResponse,
   WatchChangeResponseSchema,
 } from "@dockwell/api";
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useEffect } from "react";
@@ -907,6 +908,136 @@ describe("the plan sheet", () => {
     const sheet = await screen.findByRole("dialog", { name: /plan/i });
     expect(sheet).toHaveTextContent("web is stopped, so this starts it.");
     expect(sheet).toHaveTextContent("This reloads the proxy on hz-1");
+  });
+
+  describe("says what serving a domain from every server does, and which servers it leaves out (ADR 0120)", () => {
+    const d = "shop.example.com";
+    const note = (reason: string, message: string, names: string[]) =>
+      create(PlanNoteSchema, {
+        reason,
+        message,
+        names,
+        resource: create(ResourceRefSchema, { kind: "route", name: "www" }),
+      });
+    /** The plan as PlanFleetDomain writes it: what it leaves out, what it does, then each app's fleet address. */
+    const fleetPlan = () => {
+      const fleet = webPlanned();
+      if (!fleet.plan) throw new Error("webPlanned has no plan");
+      fleet.plan.notes = [
+        note("fleet_ingress_away", `web-3 is down, so it isn't ingress for ${d}`, [d, "web-3", "srv_3"]),
+        note("fleet_ingress_waiting", `cache-2 is waiting for its agent, so it isn't ingress for ${d}`, [
+          d,
+          "cache-2",
+          "srv_4",
+        ]),
+        note("fleet_ingress_old_agent", `cache-1 cannot serve fleet addresses, so it isn't ingress for ${d}`, [
+          d,
+          "cache-1",
+          "srv_5",
+        ]),
+        note("fleet_ingress_old_agent", `edge-1 cannot serve fleet addresses, so it isn't ingress for ${d}`, [
+          d,
+          "edge-1",
+          "srv_6",
+        ]),
+        note("fleet_ingress_unreached", `edge-2 isn't on the private network and runs no replica of web`, [
+          d,
+          "edge-2",
+          "web",
+          `${d}/api`,
+        ]),
+        note("fleet_route", `${d} is served from hz-1 and hz-2, each sending requests to the healthy replicas`, [
+          d,
+          "hz-1",
+          "hz-2",
+        ]),
+        note("fleet_address_slot", "web uses fleet address slot 2 on each replica server", [d, "web", "2"]),
+        note("fleet_local_only", "The private network is off on some of these servers", [d]),
+        note("fleet_records_by_hand", `Dockwell doesn't keep ${d}'s DNS records, so they stay as they are`, [d]),
+      ];
+      return fleet;
+    };
+    const api = (change: Change) => ({
+      changes: { proposeChange: () => ({ change }), watchChange: feed<WatchChangeResponse>().stream },
+      // cache-1's agent runs an older version than the control plane; edge-1's the same one.
+      system: { getVersion: () => ({ build: { version: "0.7.1" } }) },
+      servers: {
+        watchServers: async function* (req: unknown, ctx: HandlerContext) {
+          yield changed(aServer({ id: "srv_5", name: "cache-1", agentBuild: { version: "0.6.4" } }));
+          yield changed(aServer({ id: "srv_6", name: "edge-1", agentBuild: { version: "0.7.1" } }));
+          yield snapshotComplete;
+          yield* quietWatch(req, ctx);
+        },
+      },
+    });
+
+    /** The sheet inside a router, as the panel always has one: its notes lead to servers. */
+    const renderRouted = (change: Change) => {
+      const root = createRootRoute({
+        component: () => (
+          <ChangeSheetProvider>
+            <Opener opening={proposeWeb} />
+          </ChangeSheetProvider>
+        ),
+      });
+      const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+      return renderWithApi(<RouterProvider router={router} />, api(change));
+    };
+
+    it("in the server list's words, each with the way to its server", async () => {
+      renderRouted(fleetPlan());
+      const sheet = await screen.findByRole("dialog", { name: /plan/i });
+      await within(sheet).findByText(/web-3 is down, so it won't serve shop\.example\.com/);
+      expect(sheet).toHaveTextContent("cache-2 is waiting for its agent, so it won't serve shop.example.com");
+      expect(within(sheet).getByRole("link", { name: "Open web-3" })).toHaveAttribute("href", "/servers/srv_3");
+      expect(within(sheet).getByRole("link", { name: "Open cache-2" })).toHaveAttribute("href", "/servers/srv_4");
+      // Where its agent is known to be behind, the fix is one step away; elsewhere, what to check.
+      expect(await within(sheet).findByRole("link", { name: "Update its agent" })).toHaveAttribute(
+        "href",
+        "/servers/srv_5/updates",
+      );
+      expect(within(sheet).getAllByRole("link", { name: "Update its agent" })).toHaveLength(1);
+      expect(sheet).toHaveTextContent("Check its network privileges, then plan this again.");
+      expect(sheet).toHaveTextContent("edge-2 won't serve shop.example.com/api");
+      expect(sheet).toHaveTextContent("It isn't on the private network and runs no replica of web.");
+      expect(sheet).toHaveTextContent("Some of these servers send shop.example.com only to their own replicas");
+      expect(sheet).toHaveTextContent(
+        "shop.example.com is served from hz-1 and hz-2, each sending requests to the healthy replicas wherever they run.",
+      );
+      expect(sheet).toHaveTextContent("web gets its own fleet address on each server it runs on.");
+      // The address's number is the control plane's, and none of its English is left.
+      expect(sheet).not.toHaveTextContent(/slot|isn't ingress|offline/);
+    });
+
+    it("from an older control plane, which names the domain alone, says its own sentence", async () => {
+      const old = webPlanned();
+      if (!old.plan) throw new Error("webPlanned has no plan");
+      old.plan.notes = [
+        note(
+          "fleet_ingress_away",
+          `web-3 is offline, so it isn't ingress for ${d}. Serve it from there too once it's back`,
+          [d],
+        ),
+      ];
+      renderRouted(old);
+      const sheet = await screen.findByRole("dialog", { name: /plan/i });
+      await within(sheet).findByText(/web-3 is offline, so it isn't ingress for shop\.example\.com/);
+    });
+
+    it("in zh-CN, with none of the control plane's English left", async () => {
+      await activateLocale("zh-CN");
+      try {
+        renderRouted(fleetPlan());
+        const sheet = await screen.findByRole("dialog", { name: "审查计划" });
+        await within(sheet).findByText(/web-3 已宕机，因此不会提供 shop\.example\.com/);
+        expect(sheet).toHaveTextContent("cache-2 正在等待它的 agent 连接，因此不会提供 shop.example.com");
+        expect(sheet).toHaveTextContent("cache-1 无法使用集群地址，因此不会提供 shop.example.com");
+        expect(sheet).toHaveTextContent("shop.example.com 由 hz-1和hz-2 提供服务");
+        expect(sheet).not.toHaveTextContent(/isn't ingress|each sending requests|fleet address|down|waiting/);
+      } finally {
+        await activateLocale("en");
+      }
+    });
   });
 
   describe("says each proxy note in one line, with the whole of it a click away (#821)", () => {

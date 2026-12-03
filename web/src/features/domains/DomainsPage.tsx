@@ -588,7 +588,9 @@ export function DomainsPage({
                     value={place.typed}
                     onChange={place.setTyped}
                   />
-                  {phone ? <ListSortField place={place} columns={{ domain: t`Domain` }} /> : null}
+                  {phone ? (
+                    <ListSortField place={place} columns={{ domain: t`Domain` }} className="domains-sort-filter" />
+                  ) : null}
                   <SelectField
                     aria-label={t`State`}
                     size="sm"
@@ -847,16 +849,15 @@ function Where({
   environment: ((id: string) => string) | undefined;
 }) {
   const { t } = useLingui();
-  const held = fleet
-    ? row.domain.fleet
-      ? t`Every server`
-      : row.domain.servers.map((s) => s.serverName).join(", ")
-    : "";
+  // Server names read as names, in code; every server is words, as the row's other words are.
+  const everywhere = fleet && row.domain.fleet;
+  const held = fleet && !everywhere ? row.domain.servers.map((s) => s.serverName).join(", ") : "";
   const place = environment?.(row.domain.environmentId) ?? "";
   return (
     <>
+      {everywhere ? t`Every server` : null}
       {held ? <code>{held}</code> : null}
-      {held && place ? " · " : null}
+      {(everywhere || held) && place ? " · " : null}
       {place}
     </>
   );

@@ -701,6 +701,43 @@ export function useFieldRows(): FieldRows {
             !(setByWay && (f.path === "tls" || f.path === "trusted_proxies" || f.path === "proof")),
         );
       }
+      // A route served from every server reads as where it's served from, and whether a
+      // visitor goes back to their replica (ADR 0120). Its sign-in key, that key's
+      // fingerprint and its fleet address are Dockwell's own plumbing, and the proof a
+      // fleet route keeps is its own, so none of them is a row of its own.
+      if (kind === "route" && fields.some((f) => f.path.startsWith("fleet."))) {
+        // Only what every fleet route has says where it's served from: a plan lists just
+        // the fields that change, so sticky alone turning on is no move to every server.
+        const fleetAt = (at: "from" | "to") =>
+          fields.some(
+            (f) =>
+              (f.path === "fleet.sign_in_key_fingerprint" || f.path === "fleet.address_slot") &&
+              f.change[at] !== "" &&
+              f.change[at] !== undefined,
+          );
+        const [was, now] = [fleetAt("from"), fleetAt("to")];
+        if (was !== now) {
+          rows.push({
+            path: "fleet",
+            label: t`served from`,
+            from: was ? t`every server` : t`one server`,
+            to: now ? t`every server` : t`one server`,
+            tone: "change",
+          });
+        }
+        const sticky = fields.find((f) => f.path === "fleet.sticky")?.change;
+        if (sticky) {
+          const word = (v: string | undefined) => (v === "true" ? t`yes` : t`no`);
+          rows.push({
+            path: "fleet.sticky",
+            label: t`sends a visitor back to their replica`,
+            from: word(sticky.from),
+            to: word(sticky.to),
+            tone: "change",
+          });
+        }
+        fields = fields.filter((f) => !f.path.startsWith("fleet.") && f.path !== "proof");
+      }
       const kept = storageRow(storage, storageBefore);
       if (kept) rows.push(kept);
       const reading = readsRow(reads, readsBefore);
@@ -737,7 +774,8 @@ export function useFieldRows(): FieldRows {
       if (kind === "route" || kind === "firewall.rule") {
         const byName = new Map(fields.map((f) => [f.path, f.change]));
         const row = kind === "route" ? routeRow(byName) : ruleRow(byName);
-        if (row && fields.every((f) => f.path in labels)) return [...rows, row];
+        // Nothing left to say once rows of its own said it all, as a fleet's do.
+        if (row && fields.length > 0 && fields.every((f) => f.path in labels)) return [...rows, row];
       }
 
       const items = new Map<string, Map<string, FieldChange>>();

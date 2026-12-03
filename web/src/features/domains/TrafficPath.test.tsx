@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { HealthState, TrafficBalancing, TrafficProblem } from "@dockwell/api";
+import type { HandlerContext } from "@connectrpc/connect";
+import { Connection, HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
 import { screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -13,12 +14,39 @@ vi.mock("../../lib/links", () => ({
     children,
   }: {
     to: string;
-    params?: { serviceId?: string };
+    params?: Record<string, string>;
     children?: ReactNode;
-  }) => <a href={params?.serviceId ? to.replace("$serviceId", params.serviceId) : to}>{children}</a>,
+  }) => (
+    <a href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}>
+      {children}
+    </a>
+  ),
+}));
+vi.mock("@tanstack/react-router", async (actual) => ({
+  ...(await actual<typeof import("@tanstack/react-router")>()),
+  Link: ({
+    to,
+    params,
+    children,
+    className,
+  }: {
+    to: string;
+    params?: Record<string, string>;
+    children?: ReactNode;
+    className?: string;
+  }) => (
+    <a
+      href={Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to)}
+      className={className}
+    >
+      {children}
+    </a>
+  ),
 }));
 
-import { renderWithApi } from "../../test/render";
+import { authState, mira } from "../../test/auth";
+import { quietWatch, renderWithApi, version } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { TrafficPathSheet } from "./TrafficPath";
 
 const kept = {
@@ -141,6 +169,9 @@ describe("a fleet domain's traffic path", () => {
     expect(within(route).getByRole("link", { name: "shop" })).toHaveAttribute("href", "/apps/svc_1");
 
     const replicas = screen.getByRole("listitem", { name: "Replicas" });
+    // One app's replicas need no heading of their own: the route names it.
+    expect(within(replicas).queryByRole("heading", { name: "shop" })).not.toBeInTheDocument();
+    expect(within(replicas).getByText("2 of 3 healthy · 1 needs attention")).toBeInTheDocument();
     expect(within(replicas).getAllByText("50% of requests")).toHaveLength(2);
     expect(within(replicas).getByText("Update the agent on web-2 to check its replicas")).toBeInTheDocument();
     expect(within(replicas).getByText("Draining")).toBeInTheDocument();
@@ -148,6 +179,153 @@ describe("a fleet domain's traffic path", () => {
     expect(screen.getByText("Connects every 2 s")).toBeInTheDocument();
     expect(screen.getByText("The fewest connections, in the same region first")).toBeInTheDocument();
     expect(screen.queryByText("Each server sends to its own replicas")).not.toBeInTheDocument();
+  });
+
+  describe("in a fleet with servers in every state", () => {
+    const two = {
+      ...kept,
+      entry: {
+        ...kept.entry,
+        records: [
+          ...kept.entry.records,
+          { type: "A", address: "192.0.2.6", serverId: "srv_6", serverName: "web-6", withdrawn: true },
+        ],
+      },
+      ingress: [
+        ...kept.ingress,
+        { serverId: "srv_4", serverName: "cache-1", healthy: false, problem: TrafficProblem.OLD_AGENT },
+        { serverId: "srv_6", serverName: "web-6", healthy: false, stale: true, problem: TrafficProblem.OFFLINE },
+        { serverId: "srv_7", serverName: "web-7", healthy: false, stale: true, problem: TrafficProblem.OFFLINE },
+      ],
+      routes: [...kept.routes, { path: "/api", service: "shop-api", environment: "production", project: "default" }],
+      replicas: [
+        ...kept.replicas,
+        {
+          service: "shop-api",
+          serverId: "srv_1",
+          serverName: "web-1",
+          health: HealthState.HEALTHY,
+          share: 0.2,
+          reachable: true,
+          fleetAddressProblem:
+            "Fleet replica addresses need cgroup v2 and a dedicated agent cgroup. Enable cgroup v2 and restart the Dockwell service",
+        },
+        {
+          service: "shop-api",
+          serverId: "srv_4",
+          serverName: "cache-1",
+          health: HealthState.UNKNOWN,
+          reachable: true,
+          fleetAddressProblem: "Update the agent on cache-1 to check its replicas",
+        },
+        {
+          service: "shop-api",
+          serverId: "srv_5",
+          serverName: "edge-5",
+          health: HealthState.HEALTHY,
+          share: 0.1,
+          reachable: true,
+          fleetAddressProblem: "Update the agent on edge-5 to check its replicas",
+          agentOutdated: true,
+        },
+        {
+          service: "shop-api",
+          serverId: "srv_8",
+          serverName: "edge-8",
+          health: HealthState.HEALTHY,
+          share: 0.1,
+          reachable: true,
+          fleetAddressProblem:
+            "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses",
+        },
+        {
+          service: "shop-api",
+          serverId: "srv_6",
+          serverName: "web-6",
+          health: HealthState.UNHEALTHY,
+          share: 0,
+          reachable: true,
+        },
+      ],
+    };
+    // web-6 has gone quiet, web-7 joined and its agent hasn't connected, and edge-5's agent is behind.
+    const fleet = async function* (req: unknown, ctx: HandlerContext) {
+      yield changed(aServer({ id: "srv_1", name: "web-1", agentBuild: { version: "v0.4.0" } }));
+      yield changed(aServer({ id: "srv_5", name: "edge-5", agentBuild: { version: "v0.3.9" } }));
+      yield changed(aServer({ id: "srv_8", name: "edge-8", agentBuild: { version: "v0.3.9" } }));
+      yield changed(aServer({ id: "srv_6", name: "web-6", connection: Connection.UNREACHABLE }));
+      yield changed(aServer({ id: "srv_7", name: "web-7", connection: Connection.PENDING }));
+      yield snapshotComplete;
+      yield* quietWatch(req, ctx);
+    };
+    const open = (auth = authState()) =>
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path: two }) },
+        servers: { watchServers: fleet },
+        auth: { getAuthState: () => auth },
+        system: { getVersion: version },
+      });
+
+    it("names each app above its replicas, and each server's state as Servers says it", async () => {
+      open();
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      expect(within(ingress).getByText("Its agent is outdated, so it doesn't serve the domain")).toBeInTheDocument();
+      expect(await within(ingress).findByText("It's down")).toBeInTheDocument();
+      expect(await within(ingress).findByText("It's waiting for its agent")).toBeInTheDocument();
+      expect(within(ingress).getByRole("link", { name: "cache-1" })).toHaveAttribute("href", "/servers/srv_4");
+      const dns = screen.getByRole("listitem", { name: "DNS" });
+      expect(await within(dns).findByText("Out while web-6 is down")).toBeInTheDocument();
+      expect(within(dns).getByText("Out while web-3 is unhealthy")).toBeInTheDocument();
+
+      const replicas = screen.getByRole("listitem", { name: "Replicas" });
+      expect(within(replicas).getByText("5 of 8 healthy · 5 need attention")).toBeInTheDocument();
+      const shop = within(replicas).getByRole("region", { name: "shop" });
+      expect(within(shop).getAllByRole("listitem")).toHaveLength(3);
+      const api = within(replicas).getByRole("region", { name: "shop-api" });
+      expect(within(api).getByRole("heading", { name: "shop-api" })).toBeInTheDocument();
+      expect(within(api).getByRole("link", { name: "web-1" })).toHaveAttribute("href", "/servers/srv_1");
+      expect(
+        within(api)
+          .getByText(/need cgroup v2/)
+          .closest(".traffic-problem"),
+      ).toHaveClass("dw-tone-warning");
+      // A replica that's down or unknown takes no share of requests, which its badge says.
+      const down = within(api).getByRole("link", { name: "web-6" }).closest("li") as HTMLElement;
+      expect(down).not.toHaveTextContent("of requests");
+      const unknown = within(api).getByRole("link", { name: "cache-1" }).closest("li") as HTMLElement;
+      expect(unknown).not.toHaveTextContent("of requests");
+    });
+
+    it("offers to update an agent where that's the fix and it's known to be behind", async () => {
+      open();
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      expect(within(ingress).getByRole("link", { name: "Update its agent" })).toHaveAttribute(
+        "href",
+        "/servers/srv_4/updates",
+      );
+      const api = within(screen.getByRole("listitem", { name: "Replicas" })).getByRole("region", { name: "shop-api" });
+      // cache-1 is an ingress too old to serve the domain; edge-5's agent is too old to check its replicas.
+      const row = (name: string) => within(api).getByRole("link", { name }).closest("li") as HTMLElement;
+      expect(within(row("cache-1")).getByRole("link", { name: "Update its agent" })).toHaveAttribute(
+        "href",
+        "/servers/srv_4/updates",
+      );
+      expect(await within(row("edge-5")).findByRole("link", { name: "Update its agent" })).toHaveAttribute(
+        "href",
+        "/servers/srv_5/updates",
+      );
+      // web-1's agent is the control plane's version: cgroup v2 is its fix, not an update.
+      expect(within(row("web-1")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      // edge-8's agent is behind too, but its problem is the network: an update doesn't fix that.
+      expect(within(row("edge-8")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+    });
+
+    it("offers no update to someone who can't open a server's updates", async () => {
+      open(authState({ user: { ...mira, role: Role.VIEWER } }));
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      await within(ingress).findByText("It's down");
+      expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+    });
   });
 
   it("says AAAA records follow the IPv4 check where the control server has no IPv6", async () => {

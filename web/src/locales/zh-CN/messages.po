@@ -700,6 +700,9 @@ msgstr "{server} 的 agent 用一把新密钥保存缓存，这把密钥是在�
 msgid "{times, plural, one {# time} other {# times}}"
 msgstr "{times, plural, other {# 次}}"
 
+msgid "Paths"
+msgstr "路径"
+
 msgid "CLI on {host}"
 msgstr "{host} 上的 CLI"
 
@@ -1231,6 +1234,9 @@ msgstr "可能已更改 {server} 上的 {path}"
 msgid "May have saved {path} on {server}"
 msgstr "可能已保存 {server} 上的 {path}"
 
+msgid "Move {a} and {b} to a tested private network path"
+msgstr "将 {a} 与 {b} 切换到经过测试的私有网络路径"
+
 msgid "Moved ownership of this install"
 msgstr "转移了此安装的所有权"
 
@@ -1575,14 +1581,14 @@ msgstr "不再在 {previous} 上提供面板"
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "已在 {server} 上停止 {what}（PID {pid}）"
 
-msgid "Switched fleet ingress to verified replica addresses"
-msgstr "已切换集群入口，使用已验证的副本地址"
-
 msgid "Tested backup storage"
 msgstr "测试了备份存储"
 
 msgid "Tested backup storage at {host}"
 msgstr "测试了 {host} 上的备份存储"
+
+msgid "The app is now reached by its fleet addresses alone, from every server"
+msgstr "现在每台服务器都只通过集群地址访问这个应用"
 
 msgid "The backup of {subject} didn't reach {where}"
 msgstr "{subject} 的备份未能送达 {where}"
@@ -1729,6 +1735,10 @@ msgstr "一个应用"
 msgid "its server"
 msgstr "它的服务器"
 
+#. placeholder {0}: moved.length
+msgid "{0, plural, one {Move # pair of servers to tested private network paths} other {Move # pairs of servers to tested private network paths}}"
+msgstr "{0, plural, other {将 # 对服务器切换到经过测试的私有网络路径}}"
+
 #. placeholder {0}: cf.name
 #. placeholder {1}: cf.target
 msgid "{0} is gone from {1} at Cloudflare"
@@ -1753,6 +1763,9 @@ msgstr "{0} 项待重启"
 #. placeholder {0}: s.change
 msgid "{0} to update"
 msgstr "{0} 项待更新"
+
+msgid "{app} is now reached by its fleet addresses alone, from every server"
+msgstr "现在每台服务器都只通过 {app} 的集群地址访问它"
 
 msgid "{app} opened to everyone before its owner was made"
 msgstr "{app} 在所有者创建之前已向所有人开放"
@@ -1906,6 +1919,39 @@ msgstr "{who} 已加入，成为 {as}"
 
 msgid "{who} joined as {as}, from {from}"
 msgstr "{who} 已加入，成为 {as}，来自 {from}"
+
+msgid "Connect {a} and {b} over {after}"
+msgstr "通过{after}连接 {a} 与 {b}"
+
+msgid "From {was} to {now}"
+msgstr "从 {was} 改为 {now}"
+
+msgid "Move {a} and {b} from {before} to {after}"
+msgstr "将 {a} 与 {b} 从{before}切换到{after}"
+
+msgid "Move {a} and {b} to another Dockwell relay endpoint on {relay}"
+msgstr "将 {a} 与 {b} 切换到 {relay} 上的另一个 Dockwell 中继端点"
+
+msgid "Move {a} and {b} to another {kind} endpoint"
+msgstr "将 {a} 与 {b} 切换到另一个{kind}端点"
+
+msgid "Now {now}"
+msgstr "现为 {now}"
+
+msgid "{a} and {b} moved from {before} to {after}"
+msgstr "{a} 与 {b} 已从{before}切换到{after}"
+
+msgid "{a} and {b} moved to another Dockwell relay endpoint on {relay}"
+msgstr "{a} 与 {b} 已切换到 {relay} 上的另一个 Dockwell 中继端点"
+
+msgid "{a} and {b} moved to another {kind} endpoint"
+msgstr "{a} 与 {b} 已切换到另一个{kind}端点"
+
+msgid "{a} and {b} now connect over {after}"
+msgstr "{a} 与 {b} 现在通过{after}连接"
+
+msgid "{kind} through {relay}"
+msgstr "经 {relay} 的{kind}"
 
 msgid "Cleanup retry requested"
 msgstr "已请求重试清理"
@@ -13204,6 +13250,9 @@ msgstr "不再恢复"
 msgid "driver"
 msgstr "驱动"
 
+msgid "every server"
+msgstr "所有服务器"
+
 msgid "external access"
 msgstr "外部访问"
 
@@ -13271,6 +13320,9 @@ msgstr "引用值的字段"
 msgid "no"
 msgstr "否"
 
+msgid "one server"
+msgstr "一台服务器"
+
 msgid "option"
 msgstr "选项"
 
@@ -13335,6 +13387,12 @@ msgstr "规则"
 
 msgid "runs no entrypoint"
 msgstr "不运行入口点"
+
+msgid "sends a visitor back to their replica"
+msgstr "把访客送回之前的副本"
+
+msgid "served from"
+msgstr "提供服务的服务器"
 
 msgid "serves"
 msgstr "服务于"
@@ -13676,6 +13734,9 @@ msgstr "先检查 {destination} 上的新副本，再移除 {source} 上的副�
 msgid "Check it's the commit you mean."
 msgstr "请确认这是你想要的提交。"
 
+msgid "Check its network privileges, then plan this again."
+msgstr "请检查它的网络权限，然后再规划一次。"
+
 msgid "Check that it reads its data, and restore a backup if it won't."
 msgstr "请检查它能否读取数据，如无法读取，请恢复备份。"
 
@@ -13751,6 +13812,9 @@ msgstr "该网络不是 Dockwell 创建的。网络上的其他内容（包括�
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "该卷不是 Dockwell 创建的，Dockwell 也不会删除它。其他挂载它的容器会共享其中的内容。"
 
+msgid "Dockwell doesn't keep {domain}'s DNS records, so they stay as they are"
+msgstr "Dockwell 不管理 {domain} 的 DNS 记录，因此它们保持不变"
+
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell 会完整保留它，撤销即可恢复。"
 
@@ -13765,6 +13829,9 @@ msgstr "不要把机密写在变量名中。"
 
 msgid "Each keeps running as it is."
 msgstr "它们会照常运行。"
+
+msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
+msgstr "每台服务器用自己的证书提供 {domain} 后，才会写入它的 DNS 记录；停止提供后，30 秒内移除。"
 
 msgid "Estimated time while the service is stopped"
 msgstr "预计服务停机时间"
@@ -13893,6 +13960,9 @@ msgstr "它拥有 Linux 能力 <0>{path}</0>，相当于 root。"
 msgid "It isn't in a volume Dockwell made. Undoing this puts the old release back, not what the new one changed in its data."
 msgstr "它的数据不在 Dockwell 创建的卷中。撤销会放回旧版本，但不会恢复新版本对数据所做的更改。"
 
+msgid "It isn't on the private network and runs no replica of {service}."
+msgstr "它不在私有网络中，也没有运行 {service} 的副本。"
+
 msgid "It joins the group <0>{path}</0>, which is the same as root."
 msgstr "它加入用户组 <0>{path}</0>，相当于 root。"
 
@@ -13958,6 +14028,9 @@ msgstr "它的环境变量会加密后一同进入 Dockwell。任何计划或日
 
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "这是它最近一次读数显示的。应用此更改会在迁移前停止，不做任何更改。"
+
+msgid "Its traffic path lists the addresses to point it at."
+msgstr "它的流量路径列出了应指向的地址。"
 
 msgid "Its volumes are backed up first"
 msgstr "它的卷会先备份"
@@ -14057,8 +14130,17 @@ msgstr "从此目录安装的应用不会升级到它们。"
 msgid "Only stateless, automatically placed services move"
 msgstr "只有自动放置的无状态服务会迁移"
 
+msgid "Open {server}"
+msgstr "打开 {server}"
+
 msgid "Pauses on every placed server"
 msgstr "在每台已部署的服务器上暂停"
+
+msgid "Plan this again once it's back."
+msgstr "它恢复后再规划一次。"
+
+msgid "Plan this again once its agent connects."
+msgstr "它的 agent 连接后再规划一次。"
 
 #. placeholder {0}: server.serverName
 msgid "Ports this plan would close on {0}"
@@ -14122,6 +14204,9 @@ msgstr "{0} 上的 SSH 只对 {from} 开放"
 
 msgid "Select {server} for future relay paths"
 msgstr "将 {server} 选为后续中继路径的服务器"
+
+msgid "Some of these servers send {domain} only to their own replicas"
+msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
 
 msgid "Something may still manage {container}"
 msgstr "可能还有其他工具在管理 {container}"
@@ -14200,6 +14285,9 @@ msgstr "{name} 备份的一小时时限只是估计"
 
 msgid "The old version may not read its data"
 msgstr "旧版本可能无法读取它的数据"
+
+msgid "The private network is off on them."
+msgstr "它们的私有网络已关闭。"
 
 msgid "The registry can accept another write between the final check and publication."
 msgstr "从最后检查到发布期间，其他发布者仍可写入此标签。"
@@ -14467,6 +14555,9 @@ msgstr "{database} 会在空卷上重新启动并加载转储（{size}）。密�
 msgid "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 msgstr "{database} 在新卷上启动，并在首次提供服务前加载转储（{size}）。如果无法加载，Dockwell 会删除这次创建的内容。"
 
+msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
+msgstr "{domain} 由 {on} 提供服务，每台都会把请求发往正常运行的副本，无论副本在哪台服务器上。"
+
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} 移到 {where}，但它的 DNS 记录仍指向原来的服务器"
 
@@ -14721,8 +14812,23 @@ msgstr "{project} 已在运行 {names}，此计划会删除 {deleted}"
 msgid "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgstr "{serverShown} 会将 {name} 的数据保留 7 天，之后再删除"
 
+msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
+msgstr "{server} 无法使用集群地址，因此不会提供 {domain}"
+
+msgid "{server} is down, so it won't serve {domain}"
+msgstr "{server} 已宕机，因此不会提供 {domain}"
+
 msgid "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 msgstr "{server} 已离线，它保留的 {name} 日志会留在磁盘上，直到它恢复连接"
+
+msgid "{server} is waiting for its agent, so it won't serve {domain}"
+msgstr "{server} 正在等待它的 agent 连接，因此不会提供 {domain}"
+
+msgid "{server} won't serve {where}"
+msgstr "{server} 不会提供 {where}"
+
+msgid "{service} gets its own fleet address on each server it runs on."
+msgstr "{service} 在它运行的每台服务器上都有自己的集群地址。"
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} 将旧卷保留 7 天"
@@ -20181,8 +20287,14 @@ msgstr "它无法连接其他服务器上的副本"
 msgid "It doesn't answer for the domain with its certificate"
 msgstr "它没有用该域名的证书响应"
 
-msgid "Its agent is offline"
-msgstr "它的代理已离线"
+msgid "It's down"
+msgstr "它已宕机"
+
+msgid "It's waiting for its agent"
+msgstr "它正在等待 agent 连接"
+
+msgid "Its agent is outdated, so it doesn't serve the domain"
+msgstr "它的 agent 已过时，因此不提供这个域名"
 
 msgid "Its own server alone reaches it"
 msgstr "只有它所在的服务器能访问它"
@@ -20190,9 +20302,14 @@ msgstr "只有它所在的服务器能访问它"
 msgid "Method"
 msgstr "方法"
 
-#. placeholder {0}: r.serverName || r.address
-msgid "Out while {0} is unhealthy"
-msgstr "{0} 不健康期间已移出"
+msgid "Out while {name} is down"
+msgstr "{name} 宕机期间已移出"
+
+msgid "Out while {name} is unhealthy"
+msgstr "{name} 不健康期间已移出"
+
+msgid "Out while {name} is waiting for its agent"
+msgstr "{name} 等待 agent 连接期间已移出"
 
 #. placeholder {0}: path.domain
 msgid "Point {0} at"
@@ -20222,9 +20339,6 @@ msgstr "私有网络已关闭，因此服务器无法访问其他服务器上的
 msgid "Through a tunnel"
 msgstr "通过隧道"
 
-msgid "Update its agent to serve the domain"
-msgstr "更新它的代理以提供该域名"
-
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
 msgid "in {0} / {1}"
@@ -20238,6 +20352,13 @@ msgstr "{0} 的请求"
 #. placeholder {0}: path.drainSeconds
 msgid "{0} s before a replica stops"
 msgstr "副本停止前 {0} 秒"
+
+msgid "{attention, plural, one {# needs attention} other {# need attention}}"
+msgstr "{attention, plural, other {# 个需要关注}}"
+
+#. placeholder {0}: path.replicas.length
+msgid "{replicasHealthy} of {0} healthy"
+msgstr "{0} 个中有 {replicasHealthy} 个正常"
 
 #. placeholder {0}: path.ingress.length
 msgid "{serving} of {0} serving"

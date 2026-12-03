@@ -16,6 +16,7 @@ import {
   ProviderAction,
   Role,
   StepState,
+  Surface,
 } from "@dockwell/api";
 import type { IconName, Status } from "@dockwell/ui";
 import type { I18n } from "@lingui/core";
@@ -55,8 +56,16 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
       if (event.kind === EventKind.ALERT) return describeAlert(event, i18n);
       const copyPlace = event.controlBackup?.place;
       switch (event.action) {
-        case "fleet.address_only_retired":
-          return { title: t`Switched fleet ingress to verified replica addresses`, icon: "globe" };
+        case "fleet.address_only_retired": {
+          // Every ingress verified the app's fleet addresses, so none reaches it by its Docker address now (ADR 0129).
+          const app = event.subject?.name;
+          return {
+            title: app
+              ? t`${app} is now reached by its fleet addresses alone, from every server`
+              : t`The app is now reached by its fleet addresses alone, from every server`,
+            icon: "globe",
+          };
+        }
         case "control_backup.requested":
           return { title: t`Requested a control plane backup`, icon: "archive" };
         case "control_backup.taken":
@@ -1570,7 +1579,9 @@ function describeChange(change: Change, summaries: ReadonlyMap<string, string>, 
   const reverted = change.reverts ? summaries.get(change.reverts) : undefined;
   // A change made in a project the reader can't see, which restarts something of theirs,
   // is said in Dockwell's words, not its author's (ADR 0084).
-  let title = change.elsewhere?.editsElsewhere ? i18n._(msg`A change in a project you can't see`) : change.summary;
+  let title = change.elsewhere?.editsElsewhere
+    ? i18n._(msg`A change in a project you can't see`)
+    : shownSummary(change, i18n);
   if (reverted !== undefined) title = i18n._(change.rollback ? msg`Roll back: ${reverted}` : msg`Undo: ${reverted}`);
   const icon = changeIcon(change);
   switch (change.state) {
@@ -1580,6 +1591,34 @@ function describeChange(change: Change, summaries: ReadonlyMap<string, string>, 
       return { title, icon, tone: "cobalt" };
   }
   return change.rollback ? { title, icon, tone: "warning" } : { title, icon };
+}
+
+/**
+ * The private network paths Dockwell moved servers to on its own, as their tests
+ * chose them (ADR 0127), in words of the reader's language, where the summary is
+ * the control plane's English. Undefined for any other change.
+ */
+/**
+ * A change's summary as the timeline says it, which an undo of it names too: the
+ * panel's own words where it has them, else its author's.
+ */
+export function shownSummary(change: Change, i18n: I18n): string {
+  return meshPathTitle(change, i18n) ?? change.summary;
+}
+
+function meshPathTitle(change: Change, i18n: I18n): string | undefined {
+  if (change.proposedVia !== Surface.AUTOMATIC) return undefined;
+  const moved = (change.plan?.notes ?? []).filter((n) => n.reason === "mesh_path_changed" && n.meshPath);
+  const [one] = moved;
+  if (!one?.meshPath) return undefined;
+  if (moved.length === 1) {
+    const { firstServer: a, secondServer: b } = one.meshPath;
+    return i18n._(msg`Move ${a} and ${b} to a tested private network path`);
+  }
+  return plural(moved.length, {
+    one: "Move # pair of servers to tested private network paths",
+    other: "Move # pairs of servers to tested private network paths",
+  });
 }
 
 /**

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,32 @@ func serverWords(names []string) string {
 		return names[0]
 	}
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// connectedIngress picks the fleet's connected servers as ingress for domain, and
+// says why each other one isn't: down, or joined with its agent not connected yet,
+// in the words the server list has for each. A note names the domain, the server
+// and its ID, for the panel's words and its way to the server.
+func connectedIngress(domain string, ref resource.Ref, fleet []*dockwellv1.Server) ([]string, []revision.Note) {
+	var chosen []string
+	var notes []revision.Note
+	for _, s := range fleet {
+		switch s.GetConnection() {
+		case dockwellv1.Connection_CONNECTION_CONNECTED:
+			chosen = append(chosen, s.GetId())
+		case dockwellv1.Connection_CONNECTION_PENDING:
+			notes = append(notes, revision.Note{
+				Reason: "fleet_ingress_waiting", Ref: ref, Names: []string{domain, s.GetName(), s.GetId()},
+				Message: s.GetName() + " is waiting for its agent, so it isn't ingress for " + domain + ". Serve it from there too once its agent connects",
+			})
+		default:
+			notes = append(notes, revision.Note{
+				Reason: "fleet_ingress_away", Ref: ref, Names: []string{domain, s.GetName(), s.GetId()},
+				Message: s.GetName() + " is down, so it isn't ingress for " + domain + ". Serve it from there too once it's back",
+			})
+		}
+	}
+	return chosen, notes
 }
 
 // PlanFleetDomain plans serving a domain from every server as ingress, or back
@@ -146,16 +173,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 			}
 		}
 	} else {
-		for _, s := range fleet {
-			if s.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED {
-				chosen = append(chosen, s.GetId())
-			} else {
-				notes = append(notes, revision.Note{
-					Reason: "fleet_ingress_away", Ref: ref, Names: []string{domain},
-					Message: s.GetName() + " is offline, so it isn't ingress for " + domain + ". Serve it from there too once it's back",
-				})
-			}
-		}
+		var away []revision.Note
+		chosen, away = connectedIngress(domain, ref, fleet)
+		notes = append(notes, away...)
 	}
 	// A server whose agent can't balance fleet routes serves its own replicas alone,
 	// or none, so it isn't an entry point and gets no record (the review's M6).
@@ -164,7 +184,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		if h.Agents != nil {
 			if session, ok := h.Agents.Session(srv); ok && (!session.BalancesFleet() || !session.FleetAddress()) {
 				notes = append(notes, revision.Note{
-					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain},
+					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain, nameOf(srv), srv},
 					Message: nameOf(srv) + " cannot serve fleet addresses, so it isn't ingress for " + domain + ". Update its agent and check its network privileges, then plan this again",
 				})
 				continue
@@ -192,6 +212,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		}
 	}
 	var all []string
+	var slots []revision.Note
 	meshOff, published := false, false
 	for iBr := range b.routes {
 		br := &b.routes[iBr]
@@ -199,7 +220,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		for _, srv := range chosen {
 			if !mesh[srv] && !slices.Contains(replicas[br.res.ID], srv) {
 				notes = append(notes, revision.Note{
-					Reason: "fleet_ingress_unreached", Ref: ref, Names: []string{domain},
+					Reason: "fleet_ingress_unreached", Ref: ref, Names: []string{domain, nameOf(srv), br.spec.GetService(), route.Where(br.spec)},
 					Message: nameOf(srv) + " isn't on the private network and runs no replica of " + br.spec.GetService() + ", so it isn't ingress for " + route.Where(br.spec),
 				})
 				continue
@@ -230,8 +251,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 			predicted[owner], proposed[slot] = slot, true
 		}
 		next.Fleet.AddressSlot = slot
-		notes = append(notes, revision.Note{
-			Reason: "fleet_address_slot", Ref: ref, Names: []string{domain},
+		// Said after what the plan does, which leads the plan's notes.
+		slots = append(slots, revision.Note{
+			Reason: "fleet_address_slot", Ref: ref, Names: []string{domain, br.spec.GetService(), strconv.FormatUint(uint64(slot), 10)},
 			Message: fmt.Sprintf("%s uses fleet address slot %d on each replica server", br.spec.GetService(), slot),
 		})
 		next.Proof = ""
@@ -246,9 +268,10 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		shown = append(shown, nameOf(srv))
 	}
 	notes = append(notes, revision.Note{
-		Reason: "fleet_route", Ref: ref, Names: []string{domain},
+		Reason: "fleet_route", Ref: ref, Names: append([]string{domain}, shown...),
 		Message: domain + " is served from " + serverWords(shown) + ", each sending requests to the healthy replicas wherever they run",
 	})
+	notes = append(notes, slots...)
 	if meshOff {
 		notes = append(notes, revision.Note{
 			Reason: "fleet_local_only", Ref: ref, Names: []string{domain},
@@ -457,11 +480,12 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 			}
 		}
 		replica := fleetingress.Replica{Server: r.server, Environment: b.envID, Service: r.service}
+		problem, outdated := h.fleetAddressProblem(replica, srv.GetName(), statuses)
 		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
 			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
 			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: b.envID, Name: r.service}, r.server),
 			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
-			FleetAddressProblem: h.fleetAddressProblem(replica, srv.GetName(), statuses),
+			FleetAddressProblem: problem, AgentOutdated: outdated,
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
@@ -515,13 +539,16 @@ func fleetReplicaDraining(replica fleetingress.Replica, statuses []*fleetStatus)
 	return false
 }
 
-func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName string, statuses []*fleetStatus) string {
+// fleetAddressProblem says what to check when a replica can't use its fleet address,
+// and whether updating its server's agent is the fix: an agent that reports no
+// fleet address support and no reason of its own is too old to have one.
+func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName string, statuses []*fleetStatus) (string, bool) {
 	if h.Agents != nil {
 		if session, ok := h.Agents.Session(replica.Server); ok && !session.FleetAddress() {
 			if problem := session.FleetAddressProblem(); problem != "" {
-				return problem
+				return problem, false
 			}
-			return "Update the agent on " + serverName + " to check its replicas"
+			return "Update the agent on " + serverName + " to check its replicas", true
 		}
 	}
 	checked, ready, legacy := false, false, false
@@ -529,7 +556,7 @@ func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName s
 		if st.server == replica.Server {
 			for _, target := range st.targets {
 				if target.GetEnvironment() == replica.Environment && target.GetService() == replica.Service && target.GetProblem() != "" {
-					return target.GetProblem()
+					return target.GetProblem(), false
 				}
 			}
 		}
@@ -542,12 +569,12 @@ func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName s
 		}
 	}
 	if legacy {
-		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica"
+		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica", false
 	}
 	if checked && !ready {
-		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses"
+		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses", false
 	}
-	return ""
+	return "", false
 }
 
 // trafficEntry is how clients find an entries server: the records Dockwell keeps

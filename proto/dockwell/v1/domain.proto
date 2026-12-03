@@ -1188,6 +1188,9 @@ message TrafficReplica {
   bool reachable = 8;
   // What to check when this replica cannot use its fleet address.
   string fleet_address_problem = 9;
+  // Its server's agent is too old to set up or check fleet addresses, so updating
+  // that agent is the fix for fleet_address_problem.
+  bool agent_outdated = 10;
 }
 
 // RenewCertificateResponse says what happened to the renewal request.

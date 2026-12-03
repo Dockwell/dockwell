@@ -22,6 +22,7 @@ func TestNoActionIsOfTwoKinds(t *testing.T) {
 		dockwellv1.EventKind_EVENT_KIND_SETTINGS: settingsActions,
 		dockwellv1.EventKind_EVENT_KIND_TASK:     taskActions,
 		dockwellv1.EventKind_EVENT_KIND_ALERT:    alertActions,
+		dockwellv1.EventKind_EVENT_KIND_CHANGE:   changeActions,
 	}
 	of := map[string]dockwellv1.EventKind{}
 	for kind, actions := range kinds {

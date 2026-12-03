@@ -155,6 +155,12 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await ingress.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
     const reached = sheet.getByRole("listitem", { name: "Replicas" });
     for (const r of replicas) await reached.getByText(r.serverName ?? "", { exact: true }).waitFor();
+    await reached.getByText(`${replicas.length} of ${replicas.length} healthy`).waitFor();
+    // Each server's name opens its page, where what's wrong with it, and the fix, are.
+    for (const r of replicas) {
+      const href = await reached.getByRole("link", { name: r.serverName ?? "", exact: true }).getAttribute("href");
+      if (href !== `/servers/${r.serverId}`) throw new Error(`${r.serverName} in the traffic path opens ${href}`);
+    }
     if ((await reached.getByText("% of requests").count()) !== replicas.length) {
       throw new Error(
         `the traffic path doesn't share requests across all ${replicas.length} replicas: ${await reached.innerText()}`,
@@ -177,6 +183,15 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     step("fleet ingress: on a phone, the traffic path fits, one step under another");
     await atWidth(page, { width: 390, height: 844 });
     await run.fitsPhone(page, "The traffic path");
+    // Each server's and app's name opens its page, so a finger has 44 px of it.
+    for (const link of await sheet.locator("a.traffic-server, a.traffic-name").all()) {
+      const box = await link.boundingBox();
+      if (!box || box.width < 44 || box.height < 44) {
+        throw new Error(
+          `"${await link.innerText()}" in the traffic path takes taps over ${box?.width}x${box?.height} px (< 44x44)`,
+        );
+      }
+    }
     await shoot(page, "fleet-ingress-phone");
     await sheet.getByRole("button", { name: "Close" }).click();
     await atWidth(page, { width: 1440, height: 900 });
