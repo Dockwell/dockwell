@@ -4253,6 +4253,9 @@ message MeshPathProbeEndpoint {
   string kind = 1;
   string address = 2;
   bool padded = 3;
+  // In a probe config, replace fast_retry for this installed endpoint with a
+  // deadline to keep checking for misses. Zero pauses retries for the endpoint.
+  optional int64 installed_retry_until_unix = 4;
 }
 
 // MeshPathProbeResult is a recent bounded round trip or its failure reason.

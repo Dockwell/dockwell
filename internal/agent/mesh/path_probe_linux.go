@@ -417,6 +417,10 @@ func testPathSize(ctx context.Context, grant *agentv1.MeshPathProbePeer, candida
 		}) {
 		return nil
 	}
+	if candidate.InstalledRetryUntilUnix != nil {
+		candidate = proto.CloneOf(candidate)
+		candidate.InstalledRetryUntilUnix = nil
+	}
 	out := &agentv1.MeshPathProbeResult{ServerId: grant.GetServerId(), Endpoint: candidate, CheckedUnix: time.Now().Unix(), GrantId: grant.GetGrantId(), PayloadSize: size}
 	ingressPort := uint16(fleet.Port)
 	if candidate.GetKind() == fleet.PathRelay {

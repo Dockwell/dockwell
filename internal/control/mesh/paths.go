@@ -240,7 +240,7 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	expires := start.Add(addresses.ProbeLifetime).Unix()
 	config := &agentv1.MeshPathProbeConfig{ExpiresUnix: expires}
 	grants := make(map[string]probeGrant)
-	fastRetry := s.fastProbePeers(id)
+	fastRetry, installedRetry := s.pathProbeRetries(id)
 	for _, server := range s.servers {
 		other := server.GetId()
 		receiver := m.streams[other]
@@ -280,6 +280,16 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 			grant = probeGrant{id: rand.Text(), from: from, to: to, endpoints: endpoints, started: s.paths.now, relayMove: move}
 		}
 		grants[other] = grant
+		if len(installedRetry) != 0 {
+			// Scheduling changes leave the grant and its evidence intact.
+			endpoints = slices.Clone(endpoints)
+			for i, ep := range endpoints {
+				if until, ok := installedRetry[pathProbeKey{id, other, ep.GetKind(), ep.GetAddress()}]; ok {
+					endpoints[i] = proto.CloneOf(ep)
+					endpoints[i].InstalledRetryUntilUnix = proto.Int64(until)
+				}
+			}
+		}
 		config.Peers = append(config.Peers, &agentv1.MeshPathProbePeer{
 			ServerId: other, SendKey: pathKey(m.probeSecret, expires, from, to), ReceiveKey: pathKey(m.probeSecret, expires, to, from),
 			Endpoints: endpoints, GrantId: grant.id, FastRetry: fastRetry[other],
@@ -295,30 +305,52 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 	return config
 }
 
-// A local inner miss advances discovery for that pair and its relay option.
-// The hint leaves authorization and evidence for the direction intact.
-func (s snapshot) fastProbePeers(id string) map[string]bool {
+// A local inner miss starts a short burst for alternatives and gives the
+// installed destination time to accumulate the misses needed for fallback.
+func (s snapshot) pathProbeRetries(id string) (map[string]bool, map[pathProbeKey]int64) {
 	echoes := s.paths.echoes[id]
 	if !s.config.GetReviewedPaths() || len(echoes) == 0 {
-		return nil
+		return nil, nil
 	}
 	members := s.membersInFleet()
 	own, relay := members[id], members[s.config.GetRelayServer()]
 	if !s.handoffCapable(own) {
-		return nil
+		return nil, nil
 	}
 	fast := make(map[string]bool)
+	installed := make(map[pathProbeKey]int64)
 	for peer := range echoes {
 		live, other := s.paths.approved[pairOf(id, peer)], members[peer]
-		if echoes[peer].misses == 0 || live == nil || !s.handoffCapable(other) || s.currentEcho(live, own, other, relay).misses == 0 {
+		if echoes[peer].misses == 0 || live == nil || !s.handoffCapable(other) {
+			continue
+		}
+		echo := s.currentEcho(live, own, other, relay)
+		if echo.misses == 0 {
 			continue
 		}
 		fast[peer] = true
 		if relayID := relay.GetServerId(); relayID != "" {
 			fast[relayID] = true
 		}
+		for _, key := range s.pathKeys(live, relay) {
+			if key.from != id {
+				continue
+			}
+			until := echo.missSince.Add(pathInstalledRetryLifetime)
+			last := s.paths.samples[key][0]
+			// A probe answer pauses retries. A newer inner miss can resume
+			// them within the same window if the pair still cannot talk.
+			answered := last.GetOutcome() == addresses.ProbePassed && !last.acceptedAt.Before(echo.at) &&
+				last.GetGrantId() == s.paths.grants[id][key.to].id
+			var retryUntil int64
+			if s.paths.now.Before(until) && !answered && s.sampleCount(key, false) < pathMisses {
+				retryUntil = until.Unix()
+			}
+			// Multiple pairs can use the same relay leg.
+			installed[key] = max(installed[key], retryUntil)
+		}
 	}
-	return fast
+	return fast, installed
 }
 
 // Rollback can re-verify the exact previous selection, even
