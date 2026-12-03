@@ -711,10 +711,14 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 
 	delivered := applied
 	reviewRecovery := false
-	check := func(kind string, generation uint64, waitUntil time.Time) {
+	tailnetBlocked := false
+	check := func(kind string, generation uint64, waitUntil time.Time, timeout time.Duration) {
 		var previous string
+		var lastStatus *v1.GetServerMeshResponse
 		var sizeEvidence bool
 		t.Helper()
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
 		for ctx.Err() == nil {
 			var pending [2]*agentv1.MeshDesired
 			var commands [2]*exec.Cmd
@@ -789,10 +793,12 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				}
 				sizeEvidence = sizeEvidence || normal && !padded
 			}
-			state := fmt.Sprintf("generation %d/%d, endpoints %s/%s, echo %t/%t, candidate verified %t/%t",
+			state := fmt.Sprintf("generation %d/%d, configured %s/%s, observed %s/%s, small echo %t/%t, full echo %t/%t, candidate verified %t/%t",
 				applied[0].GetGeneration(), applied[1].GetGeneration(),
+				applied[0].GetPeers()[0].GetEndpoint(), applied[1].GetPeers()[0].GetEndpoint(),
 				reports[0].GetPeers()[0].GetObservedEndpoint(), reports[1].GetPeers()[0].GetObservedEndpoint(),
 				reports[0].GetPeers()[0].GetProbePassed(), reports[1].GetPeers()[0].GetProbePassed(),
+				reports[0].GetPeers()[0].GetFullProbePassed(), reports[1].GetPeers()[0].GetFullProbePassed(),
 				reports[0].GetTrialPassedLease() != "", reports[1].GetTrialPassedLease() != "")
 			if state != previous {
 				t.Log(state)
@@ -801,6 +807,10 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 			status, err := control.Status(ctx)
 			if err != nil {
 				t.Fatal(err)
+			}
+			lastStatus = status
+			if applied[0].GetGeneration() > generation || applied[1].GetGeneration() > generation {
+				t.Fatalf("passed revision %d without observing %s: %s, controller status %v", generation, kind, state, status)
 			}
 			if !waitUntil.IsZero() {
 				for _, server := range status.GetServers() {
@@ -820,8 +830,33 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					t.Fatal(err)
 				}
 				reviewRecovery = false
+				t.Log("applied the reviewed switch to public IPv4")
+				if blackhole {
+					// Keep the old path working until review commits. Then isolate
+					// the selected path so old ingress can't roam WireGuard back
+					// before we measure the installed IPv4 ceiling.
+					for _, name := range ns {
+						pathNamespaceNFT(ctx, t, name, `table inet reviewed_path_fixture {
+							chain inbound { type filter hook prerouting priority -150; policy accept;
+								iifname "tailscale0" udp dport 51820 @th,64,32 != 0x44575032 drop
+							}
+						}`)
+					}
+					tailnetBlocked = true
+				}
 			}
-			if !reviewRecovery && time.Now().After(waitUntil) && applied[0].GetGeneration() >= generation && applied[1].GetGeneration() >= generation &&
+			if tailnetBlocked && kind == paths.PathTailscale && len(status.GetServers()) == 2 &&
+				!slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
+					return len(server.GetPeers()) != 1 || server.GetPeers()[0].GetPath() != kind ||
+						server.GetPeers()[0].GetSwitchState() != "restored"
+				}) {
+				for _, name := range ns {
+					pathNamespaceNFT(ctx, t, name, "delete table inet reviewed_path_fixture")
+				}
+				tailnetBlocked = false
+			}
+			if !reviewRecovery && (kind != paths.PathTailscale || !tailnetBlocked) && time.Now().After(waitUntil) &&
+				applied[0].GetGeneration() == generation && applied[1].GetGeneration() == generation &&
 				len(status.GetServers()) == 2 && !slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
 				if len(server.GetPeers()) != 1 || server.GetPeers()[0].GetPath() != kind || !server.GetPeers()[0].GetRunning() {
 					return true
@@ -836,9 +871,10 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 			}
 			time.Sleep(3 * time.Second)
 		}
-		t.Fatalf("did not reach %s at revision %d", kind, generation)
+		t.Fatalf("did not reach %s at revision %d within %s: %s, waiting for review %t, tailnet ingress blocked %t, controller status %v",
+			kind, generation, timeout, previous, reviewRecovery, tailnetBlocked, lastStatus)
 	}
-	check(paths.PathTailscale, 3, time.Time{})
+	check(paths.PathTailscale, 3, time.Time{}, 75*time.Second)
 	// New traffic can use the tunnel as soon as both inner echoes pass.
 	// The established TCP socket retransmits on its own backed-off timer.
 	readCount("Tailscale cutover", progress().Sent, 50*time.Second)
@@ -863,14 +899,15 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @
 `)
 		}
 		reviewRecovery = true
-		check(paths.PathIPv4, 4, time.Time{})
-		for _, report := range reports {
+		check(paths.PathIPv4, 4, time.Time{}, 65*time.Second)
+		for i, report := range reports {
 			peer := report.GetPeers()[0]
-			if !peer.GetProbePassed() || peer.GetProbeMtu() != paths.PathMTUIPv4 || peer.GetFullProbePassed() {
+			if !peer.GetProbePassed() || peer.GetProbeEndpoint() != applied[i].GetPeers()[0].GetEndpoint() ||
+				peer.GetProbeGeneration() != applied[i].GetGeneration() || peer.GetProbeMtu() != paths.PathMTUIPv4 || peer.GetFullProbePassed() {
 				t.Fatalf("the fixture did not separate small health from the installed ceiling: %v", peer)
 			}
 		}
-		check(paths.PathTailscale, 5, time.Time{})
+		check(paths.PathTailscale, 5, time.Time{}, 50*time.Second)
 		readCount("traffic recovered over the previous route while large public WireGuard remains blocked", progress().Sent, 55*time.Second)
 		if err := os.WriteFile(done, nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -887,7 +924,7 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @
 	pathNamespaceNFT(ctx, t, ns[0], `flush chain inet upstream inbound
 add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 drop`)
 	pathNamespaceNFT(ctx, t, ns[1], "flush chain inet upstream inbound")
-	check(paths.PathTailscale, 3, time.Now().Add(50*time.Second))
+	check(paths.PathTailscale, 3, time.Now().Add(50*time.Second), 70*time.Second)
 	readCount("Tailscale after blocked recovery", progress().Sent, 5*time.Second)
 	assertPhase("size limit", time.Second)
 	beginPhase("preferred recovery")
@@ -895,7 +932,7 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 
 		pathNamespaceNFT(ctx, t, name, "delete table inet upstream")
 	}
 	reviewRecovery = true
-	check(paths.PathIPv4, 4, time.Time{})
+	check(paths.PathIPv4, 4, time.Time{}, 65*time.Second)
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, `table inet upstream {
 			chain inbound {
