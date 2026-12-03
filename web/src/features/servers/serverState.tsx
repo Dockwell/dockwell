@@ -2,12 +2,11 @@
 
 import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { Connection } from "@dockwell/api";
-import { type Status, useUIStrings } from "@dockwell/ui";
+import { CopyButton, type Status, useUIStrings } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 
 import { useTimeWords } from "../../lib/time";
-import { CopyButton } from "../system/CopyCommand";
 import { serviceCommands } from "./commands";
 import { serverStatus, useServerStateWord } from "./server";
 import { useControlPlaneNow } from "./useFleet";

@@ -3,7 +3,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
 
-import { FleetActionPage, type FleetActionSearch, isFleetActionKind } from "../../features/fleet/FleetActionPage";
+import { type FleetActionSearch, isFleetActionKind } from "../../features/fleet/actionKind";
+import { FleetActionPage } from "../../features/fleet/FleetActionPage";
 
 /**
  * Reads the servers picked on Servers, or a selector of their labels, from the URL, and the action
