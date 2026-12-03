@@ -96,8 +96,10 @@ type Manager struct {
 	pathReceipts   []*agentv1.MeshPathReceipt
 	transportRetry *agentv1.MeshDesired
 
-	trialID     string
-	trialPassed bool
+	trialID        string
+	trialPassed    bool
+	trialDrops     []trialSource
+	trialDropUntil time.Time
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -342,6 +344,16 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 	}
 	if m.running && proto.Equal(m.desired, desired) {
 		return nil
+	}
+	if lease := desired.GetPathLease(); m.running && lease.GetId() != "" {
+		settled := lease.GetSettled()
+		// Production revocations take effect even if the optional transport
+		// cannot be prepared. A failed prepare can then only restore that policy.
+		if !sameInnerPolicy(m.desired, settled) || !transportAuthorityContinues(m.desired, settled) {
+			if err := m.applyPolicy(ctx, settled); err != nil {
+				return err
+			}
+		}
 	}
 	return m.applyPolicy(ctx, desired)
 }
@@ -619,9 +631,23 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 	if err := m.selectKey(m.desired.GetPublicKey()); err != nil {
 		return err
 	}
+	if m.desired.GetTransit() != nil {
+		if err := reserveTransit(); err != nil {
+			return err
+		}
+	}
 	for _, rule := range m.guardRules() {
 		if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
 			return fmt.Errorf("can't install the mesh's iptables-legacy guard: %w", err)
+		}
+	}
+	if m.desired.GetTransit() != nil {
+		// An owned active relay may still carry the unlabelled rules from an
+		// older agent. Install the owned guards before retiring those rules.
+		for _, rule := range interfaceGuardRules(fleet.TransitInterface) {
+			if err := m.setRule(ctx, iptablesLegacy, rule, false); err != nil {
+				return err
+			}
 		}
 	}
 	if err := m.updateFirewall(ctx); err != nil {
@@ -630,8 +656,10 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 	if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err != nil {
 		return fmt.Errorf("can't install Docker's DOCKER-USER mesh rule: %w", err)
 	}
-	if err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), m.desired.GetTransit() != nil); err != nil {
-		return fmt.Errorf("can't configure Docker's relay forwarding rule: %w", err)
+	if m.desired.GetTransit() != nil {
+		if err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), true); err != nil {
+			return fmt.Errorf("can't configure Docker's relay forwarding rule: %w", err)
+		}
 	}
 	for _, rule := range previousDockerRules(m.desired.GetContainerBlock()) {
 		if err := m.setRule(ctx, iptables, rule, false); err != nil {
@@ -640,6 +668,9 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 	}
 	if err := configureKernelFrom(m.desired, previous, &m.key); err != nil {
 		return err
+	}
+	if m.desired.GetTransit() == nil {
+		return m.clearTransitGuards(ctx)
 	}
 	return nil
 }

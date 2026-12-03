@@ -30,6 +30,25 @@ func TestExpiredPathLeaseRestoresSettledPolicy(t *testing.T) {
 	}
 }
 
+func TestTrialSourcesCloseFirstUseRelayAndRefuseWildcard(t *testing.T) {
+	settled := &agentv1.MeshDesired{ListenPort: fleet.Port, Peers: []*agentv1.MeshPeer{
+		{ServerId: "b", Endpoint: "192.0.2.2:51820", OuterAddress: "192.0.2.2"},
+		{ServerId: "c", Endpoint: "192.0.2.3:51820", OuterAddress: "192.0.2.3"},
+	}}
+	prepared := proto.CloneOf(settled)
+	prepared.PathLease = &agentv1.MeshPathLease{Settled: settled, TrialPeers: []*agentv1.MeshPathTrialPeer{{
+		ServerId: "b", Endpoint: "10.127.160.2:51820", RelayEndpoint: "192.0.2.4:51821",
+	}}}
+	sources, usable := trialSources(prepared)
+	if !usable || len(sources) != 2 || sources[1].addr.String() != "192.0.2.4" || sources[1].port != fleet.TransitPort {
+		t.Fatalf("the first-use relay listener did not need timed admission: %v", sources)
+	}
+	settled.Peers[1].Roaming = true
+	if _, usable := trialSources(prepared); usable {
+		t.Fatal("a wildcard on the settled listener let the agent activate a candidate")
+	}
+}
+
 func TestPathCheckpointFailureKeepsBothPeers(t *testing.T) {
 	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 3, Peers: []*agentv1.MeshPeer{
 		{ServerId: "b", Endpoint: "192.0.2.2:51820"}, {ServerId: "c", Endpoint: "192.0.2.3:51820"},

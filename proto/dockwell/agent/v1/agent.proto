@@ -4183,10 +4183,8 @@ message MeshReport {
   string dns_problem = 575;
   bool supports_path_handoff = 630;
   repeated MeshPathReceipt path_receipts = 631;
-  reserved 632, 635, 636;
+  reserved 632, 634, 635, 636;
   string trial_passed_lease = 633;
-  // Written only by the controller in its stored mesh observations.
-  repeated bytes confirmed_paths = 634;
   bool supports_padded_path_probes = 637;
   string trial_failed_lease = 638;
 }
@@ -4262,6 +4260,9 @@ message MeshHandshake {
   string probe_endpoint = 8;
   string probe_relay_endpoint = 9;
   uint64 probe_generation = 10;
+  // Installed route ceiling tested with a DF echo, or zero if untested.
+  uint32 probe_mtu = 11;
+  bool full_probe_passed = 12;
 }
 
 // MeshLink allows traffic between the two named environment subnets on these peers.

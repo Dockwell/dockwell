@@ -25,20 +25,29 @@ import (
 // probePeers verifies a data packet arrived through each authenticated peer.
 // Only the peer's exact WireGuard /32 may exchange ICMP echo in the firewall.
 func probePeers(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
+	probePeerEchoes(desired, rows, true)
+}
+
+func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
 	local, err := netip.ParsePrefix(desired.GetAddress())
 	if err != nil || !local.Addr().Is4() {
 		return
 	}
-	results := map[netip.Addr]int{}
+	small := map[netip.Addr]int{}
+	ceilings := map[netip.Addr]int{}
 	index := map[netip.Addr]int{}
 	for i, row := range rows {
 		if row.GetProblem() != "" {
 			continue
 		}
-		remote, err := netip.ParsePrefix(desired.GetPeers()[i].GetAddress())
+		peer := desired.GetPeers()[i]
+		remote, err := netip.ParsePrefix(peer.GetAddress())
 		if err == nil {
-			results[remote.Addr()] = 44 // 20 bytes IPv4, 8 bytes ICMP and a 16-byte nonce.
-			index[remote.Addr()] = i
+			ip := remote.Addr()
+			small[ip], index[ip] = 44, i
+			if mtu := peer.GetRouteMtu(); full && mtu >= 576 && mtu <= fleet.PathMTUIPv4 {
+				ceilings[ip] = int(mtu)
+			}
 		}
 	}
 	c, err := wgctrl.New()
@@ -46,28 +55,48 @@ func probePeers(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
 		return
 	}
 	defer c.Close()
-	relayBefore := relayProbeEndpoint(c, desired)
-	probeEchoes(local.Addr(), "", time.Now().Add(900*time.Millisecond), results, func(ip netip.Addr) {
-		i := index[ip]
-		row, peer := rows[i], desired.GetPeers()[i]
-		row.ProbePassed = true
-		device, err := c.Device(fleet.Interface)
+	run := func(sizes map[netip.Addr]int, full bool) {
+		if len(sizes) == 0 {
+			return
+		}
+		before, err := c.Device(fleet.Interface)
 		if err != nil {
 			return
 		}
-		endpoint := endpointOf(device, peer.GetPublicKey())
-		if endpoint == "" || endpoint != row.GetObservedEndpoint() {
+		relayBefore := relayProbeEndpoint(c, desired)
+		passed := make(map[netip.Addr]bool, len(sizes))
+		probeEchoes(local.Addr(), time.Now().Add(900*time.Millisecond), sizes, func(ip netip.Addr) { passed[ip] = true })
+		after, err := c.Device(fleet.Interface)
+		if err != nil {
 			return
 		}
-		if remote, err := netip.ParseAddrPort(peer.GetEndpoint()); err == nil &&
-			slices.Contains(desired.GetTransit().GetForward(), netip.PrefixFrom(remote.Addr(), 32).String()) {
-			if relayBefore == "" || relayBefore != relayProbeEndpoint(c, desired) {
-				return
+		relayAfter := relayProbeEndpoint(c, desired)
+		for ip := range sizes {
+			i := index[ip]
+			row, peer := rows[i], desired.GetPeers()[i]
+			if !full {
+				row.ProbePassed = passed[ip]
 			}
-			row.ProbeRelayEndpoint = relayBefore
+			endpoint := endpointOf(after, peer.GetPublicKey())
+			if endpoint == "" || endpoint != row.GetObservedEndpoint() || endpoint != endpointOf(before, peer.GetPublicKey()) {
+				continue
+			}
+			relay := ""
+			if remote, err := netip.ParseAddrPort(peer.GetEndpoint()); err == nil &&
+				slices.Contains(desired.GetTransit().GetForward(), netip.PrefixFrom(remote.Addr(), 32).String()) {
+				if relayBefore == "" || relayBefore != relayAfter {
+					continue
+				}
+				relay = relayBefore
+			}
+			row.ProbeEndpoint, row.ProbeRelayEndpoint, row.ProbeGeneration = endpoint, relay, desired.GetGeneration()
+			if full {
+				row.ProbeMtu, row.FullProbePassed = peer.GetRouteMtu(), passed[ip]
+			}
 		}
-		row.ProbeEndpoint, row.ProbeGeneration = endpoint, desired.GetGeneration()
-	})
+	}
+	run(small, false)
+	run(ceilings, true)
 }
 
 func relayProbeEndpoint(c *wgctrl.Client, desired *agentv1.MeshDesired) string {
@@ -81,14 +110,12 @@ func relayProbeEndpoint(c *wgctrl.Client, desired *agentv1.MeshDesired) string {
 }
 
 // probeEchoes requires an exact, nonce-bound reply at the requested IP size.
-func probeEchoes(local netip.Addr, link string, deadline time.Time, sizes map[netip.Addr]int, pass func(netip.Addr)) {
+func probeEchoes(local netip.Addr, deadline time.Time, sizes map[netip.Addr]int, pass func(netip.Addr)) {
 	lc := net.ListenConfig{Control: func(_, _ string, conn syscall.RawConn) error {
 		var setErr error
 		err := conn.Control(func(fd uintptr) {
-			if link != "" {
-				if setErr = unix.BindToDevice(int(fd), link); setErr != nil {
-					return
-				}
+			if setErr = unix.BindToDevice(int(fd), fleet.Interface); setErr != nil {
+				return
 			}
 			setErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_DO)
 		})
@@ -152,7 +179,7 @@ func (m *Manager) probeDNS() {
 	rows, err := readKernel(desired)
 	m.mu.Unlock()
 	if err == nil {
-		probePeers(desired, rows)
+		probePeerEchoes(desired, rows, false)
 		m.rememberPeerProbes(desired, rows)
 	}
 }

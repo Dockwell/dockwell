@@ -159,7 +159,7 @@ type Engine struct {
 	onUnit        func(server string)
 	meshDNSDrain  func(context.Context, resource.Ref, string) (func(bool), error)
 	meshPeerPath  func(string, string) bool
-	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh) error
+	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh, bool) error
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -5126,7 +5126,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
 			return err
 		}
-		if err := e.checkMeshPaths(items); err != nil {
+		if err := e.checkMeshPaths(items, create == nil); err != nil {
 			return err
 		}
 		// Nor may a server it adds a replica on have been cordoned, drained or

@@ -25462,14 +25462,12 @@ type MeshReport struct {
 	// Last validated service observations, stored on the control server.
 	DnsObservations []*MeshDNSObservation `protobuf:"bytes,574,rep,name=dns_observations,json=dnsObservations,proto3" json:"dns_observations,omitempty"`
 	// A bridge resolver warning that does not stop the WireGuard mesh.
-	DnsProblem          string             `protobuf:"bytes,575,opt,name=dns_problem,json=dnsProblem,proto3" json:"dns_problem,omitempty"`
-	SupportsPathHandoff bool               `protobuf:"varint,630,opt,name=supports_path_handoff,json=supportsPathHandoff,proto3" json:"supports_path_handoff,omitempty"`
-	PathReceipts        []*MeshPathReceipt `protobuf:"bytes,631,rep,name=path_receipts,json=pathReceipts,proto3" json:"path_receipts,omitempty"`
-	TrialPassedLease    string             `protobuf:"bytes,633,opt,name=trial_passed_lease,json=trialPassedLease,proto3" json:"trial_passed_lease,omitempty"`
-	// Written only by the controller in its stored mesh observations.
-	ConfirmedPaths           [][]byte `protobuf:"bytes,634,rep,name=confirmed_paths,json=confirmedPaths,proto3" json:"confirmed_paths,omitempty"`
-	SupportsPaddedPathProbes bool     `protobuf:"varint,637,opt,name=supports_padded_path_probes,json=supportsPaddedPathProbes,proto3" json:"supports_padded_path_probes,omitempty"`
-	TrialFailedLease         string   `protobuf:"bytes,638,opt,name=trial_failed_lease,json=trialFailedLease,proto3" json:"trial_failed_lease,omitempty"`
+	DnsProblem               string             `protobuf:"bytes,575,opt,name=dns_problem,json=dnsProblem,proto3" json:"dns_problem,omitempty"`
+	SupportsPathHandoff      bool               `protobuf:"varint,630,opt,name=supports_path_handoff,json=supportsPathHandoff,proto3" json:"supports_path_handoff,omitempty"`
+	PathReceipts             []*MeshPathReceipt `protobuf:"bytes,631,rep,name=path_receipts,json=pathReceipts,proto3" json:"path_receipts,omitempty"`
+	TrialPassedLease         string             `protobuf:"bytes,633,opt,name=trial_passed_lease,json=trialPassedLease,proto3" json:"trial_passed_lease,omitempty"`
+	SupportsPaddedPathProbes bool               `protobuf:"varint,637,opt,name=supports_padded_path_probes,json=supportsPaddedPathProbes,proto3" json:"supports_padded_path_probes,omitempty"`
+	TrialFailedLease         string             `protobuf:"bytes,638,opt,name=trial_failed_lease,json=trialFailedLease,proto3" json:"trial_failed_lease,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -25670,13 +25668,6 @@ func (x *MeshReport) GetTrialPassedLease() string {
 		return x.TrialPassedLease
 	}
 	return ""
-}
-
-func (x *MeshReport) GetConfirmedPaths() [][]byte {
-	if x != nil {
-		return x.ConfirmedPaths
-	}
-	return nil
 }
 
 func (x *MeshReport) GetSupportsPaddedPathProbes() bool {
@@ -26194,8 +26185,11 @@ type MeshHandshake struct {
 	ProbeEndpoint      string                 `protobuf:"bytes,8,opt,name=probe_endpoint,json=probeEndpoint,proto3" json:"probe_endpoint,omitempty"`
 	ProbeRelayEndpoint string                 `protobuf:"bytes,9,opt,name=probe_relay_endpoint,json=probeRelayEndpoint,proto3" json:"probe_relay_endpoint,omitempty"`
 	ProbeGeneration    uint64                 `protobuf:"varint,10,opt,name=probe_generation,json=probeGeneration,proto3" json:"probe_generation,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Installed route ceiling tested with a DF echo, or zero if untested.
+	ProbeMtu        uint32 `protobuf:"varint,11,opt,name=probe_mtu,json=probeMtu,proto3" json:"probe_mtu,omitempty"`
+	FullProbePassed bool   `protobuf:"varint,12,opt,name=full_probe_passed,json=fullProbePassed,proto3" json:"full_probe_passed,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *MeshHandshake) Reset() {
@@ -26296,6 +26290,20 @@ func (x *MeshHandshake) GetProbeGeneration() uint64 {
 		return x.ProbeGeneration
 	}
 	return 0
+}
+
+func (x *MeshHandshake) GetProbeMtu() uint32 {
+	if x != nil {
+		return x.ProbeMtu
+	}
+	return 0
+}
+
+func (x *MeshHandshake) GetFullProbePassed() bool {
+	if x != nil {
+		return x.FullProbePassed
+	}
+	return false
 }
 
 // MeshLink allows traffic between the two named environment subnets on these peers.
@@ -29263,7 +29271,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\troute_mtu\x18\xf7\x04 \x01(\rR\brouteMtu\";\n" +
 	"\vMeshNetwork\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
-	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xf2\n" +
+	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xd0\n" +
 	"\n" +
 	"\n" +
 	"MeshReport\x12\x1d\n" +
@@ -29294,10 +29302,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"dnsProblem\x123\n" +
 	"\x15supports_path_handoff\x18\xf6\x04 \x01(\bR\x13supportsPathHandoff\x12H\n" +
 	"\rpath_receipts\x18\xf7\x04 \x03(\v2\".dockwell.agent.v1.MeshPathReceiptR\fpathReceipts\x12-\n" +
-	"\x12trial_passed_lease\x18\xf9\x04 \x01(\tR\x10trialPassedLease\x12(\n" +
-	"\x0fconfirmed_paths\x18\xfa\x04 \x03(\fR\x0econfirmedPaths\x12>\n" +
+	"\x12trial_passed_lease\x18\xf9\x04 \x01(\tR\x10trialPassedLease\x12>\n" +
 	"\x1bsupports_padded_path_probes\x18\xfd\x04 \x01(\bR\x18supportsPaddedPathProbes\x12-\n" +
-	"\x12trial_failed_lease\x18\xfe\x04 \x01(\tR\x10trialFailedLeaseJ\x06\b\xf8\x04\x10\xf9\x04J\x06\b\xfb\x04\x10\xfc\x04J\x06\b\xfc\x04\x10\xfd\x04\"t\n" +
+	"\x12trial_failed_lease\x18\xfe\x04 \x01(\tR\x10trialFailedLeaseJ\x06\b\xf8\x04\x10\xf9\x04J\x06\b\xfa\x04\x10\xfb\x04J\x06\b\xfb\x04\x10\xfc\x04J\x06\b\xfc\x04\x10\xfd\x04\"t\n" +
 	"\x13MeshPathProbeConfig\x12!\n" +
 	"\fexpires_unix\x18\x01 \x01(\x03R\vexpiresUnix\x12:\n" +
 	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xcf\x01\n" +
@@ -29339,7 +29346,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12\x1c\n" +
 	"\tcontainer\x18\x04 \x01(\tR\tcontainer\x12%\n" +
 	"\x0eneeds_redeploy\x18\x05 \x01(\bR\rneedsRedeploy\x12\x18\n" +
-	"\aserving\x18\x06 \x01(\bR\aserving\"\x90\x03\n" +
+	"\aserving\x18\x06 \x01(\bR\aserving\"\xd9\x03\n" +
 	"\rMeshHandshake\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12.\n" +
 	"\x13last_handshake_unix\x18\x02 \x01(\x03R\x11lastHandshakeUnix\x12%\n" +
@@ -29352,7 +29359,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0eprobe_endpoint\x18\b \x01(\tR\rprobeEndpoint\x120\n" +
 	"\x14probe_relay_endpoint\x18\t \x01(\tR\x12probeRelayEndpoint\x12)\n" +
 	"\x10probe_generation\x18\n" +
-	" \x01(\x04R\x0fprobeGeneration\"\x96\x01\n" +
+	" \x01(\x04R\x0fprobeGeneration\x12\x1b\n" +
+	"\tprobe_mtu\x18\v \x01(\rR\bprobeMtu\x12*\n" +
+	"\x11full_probe_passed\x18\f \x01(\bR\x0ffullProbePassed\"\x96\x01\n" +
 	"\bMeshLink\x12!\n" +
 	"\flocal_subnet\x18\x01 \x01(\tR\vlocalSubnet\x12\x1f\n" +
 	"\vlocal_scope\x18\x02 \x01(\tR\n" +

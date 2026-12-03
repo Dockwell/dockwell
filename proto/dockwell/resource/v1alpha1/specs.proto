@@ -3183,6 +3183,15 @@ message FleetMeshPath {
   FleetMeshPath rejected = 615;
   int64 retry_after_unix = 616;
   uint32 trial_retry_seconds = 617;
+  bytes previous_relay_identity = 618;
+  repeated FleetMeshPathRejection rejected_trials = 619;
+}
+
+// FleetMeshPathRejection bounds retries independently per reviewed selection.
+message FleetMeshPathRejection {
+  FleetMeshPath selection = 1;
+  int64 retry_after_unix = 2;
+  uint32 retry_seconds = 3;
 }
 
 // FleetMeshMember gives one server a durable slot and its reviewed public key and endpoint.

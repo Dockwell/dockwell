@@ -31,7 +31,7 @@ const (
 // ready: a load never reads as the paths closing (N17). Once it's loaded, the
 // proxy is told to look at its fleet lists again.
 func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets ingressSockets) error {
-	if err := m.runNft(ctx, script+dns, false); err != nil {
+	if err := m.runNft(ctx, script+dns+trialElements(m.pendingTrialDrops(), true, time.Until(m.trialDropUntil)), false); err != nil {
 		return err
 	}
 	m.loaded.Store(&sockets)
@@ -45,11 +45,25 @@ func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets 
 	return nil
 }
 
+func (m *Manager) pendingTrialDrops() []trialSource {
+	if !time.Now().Before(m.trialDropUntil) {
+		m.trialDrops = nil
+		return nil
+	}
+	var drops []trialSource
+	for _, source := range m.trialDrops {
+		if !trialAllowed(m.desired.GetPathLease().GetSettled(), source) && !trialAllowed(m.desired, source) {
+			drops = append(drops, source)
+		}
+	}
+	return drops
+}
+
 func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 	if m.Tools == nil {
 		return [32]byte{}, errors.New("no nftables runner is available")
 	}
-	res, err := m.Tools.Run(ctx, nftables.Tool, 5*time.Second, nil, "-nn", "list", "table", "inet", "dockwell_mesh")
+	res, err := m.Tools.Run(ctx, nftables.Tool, 5*time.Second, nil, "-nn", "-t", "list", "table", "inet", "dockwell_mesh")
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -67,7 +81,7 @@ func (m *Manager) stop(ctx context.Context, previousBlock string) error {
 	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule(), interfaceForwardRule(fleet.TransitInterface)) {
 		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
 	}
-	for _, rule := range append(meshGuardRules(), interfaceGuardRules(fleet.TransitInterface)...) {
+	for _, rule := range append(meshGuardRules(), transitGuardRules()...) {
 		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
 	}
 	return err
@@ -189,6 +203,11 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 		}
 		if err := configureKernelFrom(settled, m.desired, &m.key); err != nil {
 			return err
+		}
+		if settled.GetTransit() == nil && m.desired.GetTransit() != nil {
+			if err := m.clearTransitGuards(ctx); err != nil {
+				return err
+			}
 		}
 		m.desired, m.applied, m.transportRetry = settled, fleet.PolicyDigest(settled), nil
 		m.resetRetry()

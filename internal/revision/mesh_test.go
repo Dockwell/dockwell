@@ -46,12 +46,23 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 			},
 		}
 		approval := propose(t, e, "Approve private network members", Edit{Ref: ref, Spec: before})
+		e.SetMeshPathCheck(func(_, _ *spec.FleetMesh, reviewed bool) error {
+			if !reviewed {
+				t.Fatal("applying a stored mesh plan did not require review")
+			}
+			return nil
+		})
 		apply(t, e, approval)
 		next := proto.CloneOf(before)
 		next.Paths = []*spec.FleetMeshPath{{FirstServer: "srv_A", SecondServer: "srv_B", Kind: mesh.PathIPv4, FirstEndpoint: endpoint}}
 		notes := []Note{{Reason: "mesh_path_changed", Message: "srv_A and srv_B connected"}}
 		interrupted := errors.New("stopped after recording the automatic plan")
-		e.SetMeshPathCheck(func(*spec.FleetMesh, *spec.FleetMesh) error { return interrupted })
+		e.SetMeshPathCheck(func(_, _ *spec.FleetMesh, reviewed bool) error {
+			if reviewed {
+				t.Fatal("an automatic measured change was treated as a reviewed plan")
+			}
+			return interrupted
+		})
 		if err := e.ApplyMeasuredMeshPaths(ctx, ref, 1, next, notes); !errors.Is(err, interrupted) {
 			t.Fatalf("the interrupted commit returned %v", err)
 		}
@@ -82,7 +93,7 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 		}
 		read(1)
 		restarted := New(db, e.kinds, e.agents, e.sealer, e.logger)
-		restarted.SetMeshPathCheck(func(*spec.FleetMesh, *spec.FleetMesh) error { return nil })
+		restarted.SetMeshPathCheck(func(*spec.FleetMesh, *spec.FleetMesh, bool) error { return nil })
 		if err := restarted.ApplyMeasuredMeshPaths(ctx, ref, 1, next, notes); err != nil {
 			t.Fatal(err)
 		}
@@ -95,6 +106,11 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 		fallback.Paths[0] = &spec.FleetMeshPath{
 			FirstServer: "srv_A", SecondServer: "srv_B", Kind: mesh.PathTailscale, FirstEndpoint: "100.64.0.1:51820",
 			Previous: next.GetPaths()[0], SwitchedUnix: 1700000000, SwitchReason: mesh.PathFailed, SwitchBackoff: 1,
+		}
+		unleased := proto.CloneOf(fallback)
+		unleased.Paths[0].Previous = nil
+		if err := restarted.ApplyMeasuredMeshPaths(ctx, ref, 2, unleased, notes); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("an automatic move without a prior selection returned %v", err)
 		}
 		unapproved := proto.CloneOf(fallback)
 		unapproved.Paths[0].FirstEndpoint = "100.64.0.9:51820"
@@ -191,4 +207,28 @@ func TestMeshDeploymentPlansDescribeImplicitBridgesAndWithdrawal(t *testing.T) {
 			t.Fatalf("the last service's removal doesn't describe withdrawal: %v", leave.Notes)
 		}
 	})
+}
+
+func TestPreviousRelayExceptionRequiresTheReviewedIdentity(t *testing.T) {
+	relayR := &spec.FleetMeshMember{ServerId: "r", TransitPublicKey: bytes.Repeat([]byte{1}, 32)}
+	relayS := &spec.FleetMeshMember{ServerId: "s", TransitPublicKey: bytes.Repeat([]byte{2}, 32)}
+	previous := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: mesh.PathRelay, RelayEndpoint: "192.0.2.1:51821"}
+	current := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: mesh.PathIPv4, FirstEndpoint: "192.0.2.3:51820"}
+	live := proto.CloneOf(current)
+	live.Previous, live.PreviousRelayIdentity = previous, mesh.RelayIdentity(relayR)
+	before := &spec.FleetMesh{
+		RelayServer: "s", Members: []*spec.FleetMeshMember{relayR, relayS}, Paths: []*spec.FleetMeshPath{live},
+		Candidates: []*spec.FleetMeshCandidate{{ServerId: "s", Kind: mesh.PathRelay, Endpoint: "192.0.2.2:51821"}},
+	}
+	after := proto.CloneOf(before)
+	rollback := proto.CloneOf(previous)
+	rollback.Previous, rollback.SwitchReason = current, mesh.PathFailed
+	after.Paths[0] = rollback
+	if approvedMeshDestinations(before, after) {
+		t.Fatal("S acquired R's previously authorized destination")
+	}
+	before.RelayServer, after.RelayServer = "r", "r"
+	if !approvedMeshDestinations(before, after) {
+		t.Fatal("the exact prior relay identity lost its rollback exception")
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"google.golang.org/protobuf/proto"
 
@@ -28,8 +30,11 @@ import (
 
 func meshTrialCommand(ctx context.Context, t *testing.T, ns string, args ...string) []byte {
 	t.Helper()
-	cmd := append([]string{"netns", "exec", ns}, args...)
-	out, err := exec.CommandContext(ctx, "ip", cmd...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	if ns != "" {
+		cmd = exec.CommandContext(ctx, "ip", append([]string{"netns", "exec", ns}, args...)...)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%s: %v: %s", cmd, err, out)
 	}
@@ -44,11 +49,17 @@ func trialHostSnapshot(ctx context.Context, t *testing.T, ns string) string {
 		{"ip", "-o", "address", "show"},
 		{"ip", "-o", "-4", "route", "show", "table", "all"},
 		{"ip", "-o", "-6", "route", "show", "table", "all"},
+		{"ip", "-o", "-4", "rule", "show"},
+		{"ip", "-o", "-6", "rule", "show"},
 		{"ss", "-H", "-l", "-u", "-n"},
 		{"nft", "-nn", "-s", "list", "ruleset"},
+		{"iptables-legacy", "-t", "raw", "-S"},
+		{"iptables-legacy", "-t", "mangle", "-S"},
+		{"iptables-legacy", "-t", "filter", "-S"},
+		{"iptables", "-t", "filter", "-S"},
 	} {
 		out := meshTrialCommand(ctx, t, ns, args...)
-		if args[0] == "nft" {
+		if args[0] == "nft" || args[0] == "iptables" || args[0] == "iptables-legacy" {
 			snapshot.Write(out)
 		} else {
 			rows := strings.Split(string(out), "\n")
@@ -184,7 +195,8 @@ func TestMeshProductionTrialRestoresHostOnRealKernel(t *testing.T) {
 				if test.drop[i] {
 					pathNamespaceNFT(ctx, t, ns[i], fmt.Sprintf(`table inet trial_fixture {
 						chain input { type filter hook prerouting priority -150; policy accept;
-						ip daddr %s udp dport 51820 @th,64,32 != 0x44575032 drop }
+							ip daddr %s udp dport 51820 @th,64,32 != 0x44575032 drop
+						}
 					}`, candidates[i]))
 				}
 			}
@@ -195,8 +207,12 @@ func TestMeshProductionTrialRestoresHostOnRealKernel(t *testing.T) {
 					net.JoinHostPort(candidates[1-i], "51820"), "", fleet.TailscaleMTU, i == 0)
 				install(i, trials[i], active[i], handoffEchoPort)
 				route := meshTrialCommand(ctx, t, ns[i], "ip", "route", "show", active[i].GetPeers()[0].GetAddress())
-				if !bytes.Contains(route, []byte("mtu 1220")) {
-					t.Fatalf("route ceiling was not lowered before the move: %s", route)
+				if !bytes.Contains(route, []byte("mtu 1220")) || !bytes.Contains(route, []byte("advmss 1180")) {
+					t.Fatalf("route MTU and advertised MSS were not lowered before the move: %s", route)
+				}
+				forward := meshTrialCommand(ctx, t, ns[i], "nft", "list", "chain", "inet", "dockwell_mesh", "forward")
+				if !bytes.Contains(forward, []byte("tcp option maxseg size set 1180")) {
+					t.Fatalf("forwarded MSS was not lowered before the move: %s", forward)
 				}
 				trials[i].PathLease.TrialStart = true
 			}
@@ -205,6 +221,19 @@ func TestMeshProductionTrialRestoresHostOnRealKernel(t *testing.T) {
 					t.Fatalf("trial under this packet filter returned %v", result)
 				}
 			}
+			for i := range 2 {
+				blocked := meshTrialCommand(ctx, t, ns[i], "nft", "list", "set", "inet", "dockwell_mesh", "trial_block4")
+				if !bytes.Contains(blocked, []byte(candidates[1-i])) || !bytes.Contains(blocked, []byte("expires")) {
+					t.Fatalf("the restoring participant did not quarantine its candidate ingress: %s", blocked)
+				}
+			}
+			if test.drop == [2]bool{} {
+				checkLateTrialPacket(ctx, t, ns[:2], exe, tcp, active, candidates)
+			}
+			if p := awaitFrame(progress().Sent); test.drop == [2]bool{} && p.MaxStall >= time.Second {
+				t.Fatalf("healthy recovery stalled %s", p.MaxStall)
+			}
+			time.Sleep(trialDropTime)
 			for i := range 2 {
 				if got := trialHostSnapshot(ctx, t, ns[i]); got != snapshots[i] {
 					t.Fatalf("host changed after trial in %s\nbefore\n%s\nafter\n%s", ns[i], snapshots[i], got)
@@ -216,9 +245,6 @@ func TestMeshProductionTrialRestoresHostOnRealKernel(t *testing.T) {
 				if test.drop[i] {
 					pathNamespaceNFT(ctx, t, ns[i], "delete table inet trial_fixture")
 				}
-			}
-			if p := awaitFrame(progress().Sent); test.drop == [2]bool{} && p.MaxStall >= time.Second {
-				t.Fatalf("healthy recovery stalled %s", p.MaxStall)
 			}
 		})
 	}
@@ -249,13 +275,18 @@ func TestMeshProductionTrialRestoresHostOnRealKernel(t *testing.T) {
 	follower := makeTrial(active[1], active[1].GetPeers()[0], "crash",
 		net.JoinHostPort(candidates[0], "51820"), "", fleet.TailscaleMTU, false)
 	install(1, follower, active[1], 0)
-	follower.PathLease.TrialStart = true
-	remote := pathNamespaceHelper(ctx, t, ns[1], exe, pathNamespaceCase{Desired: follower, Key: keys[1]})
-	var remoteOutput bytes.Buffer
-	remote.Stdout, remote.Stderr = &remoteOutput, &remoteOutput
-	if err := remote.Start(); err != nil {
-		t.Fatal(err)
-	}
+	// The follower never receives activation. Its kernel keepalive is the
+	// only packet that can roam the killed initiator back to the settled path.
+	// Hold that packet until the initiator has been killed on the candidate.
+	settledRemote := active[1].GetPeers()[0].GetOuterAddress()
+	pathNamespaceNFT(ctx, t, ns[1], fmt.Sprintf(`table inet crash_fixture {
+		chain input { type filter hook prerouting priority -150; policy accept;
+			ip daddr %s udp dport 51820 drop
+		}
+		chain hold_keepalive { type filter hook output priority -150; policy accept;
+			ip daddr %s udp sport 51820 udp dport 51820 drop
+		}
+	}`, candidates[1], settledRemote))
 	crashed := pathNamespaceHelper(ctx, t, ns[0], exe, pathNamespaceCase{Desired: trial, Key: keys[0], TrialCrash: crashDir})
 	if err := crashed.Start(); err != nil {
 		t.Fatal(err)
@@ -271,23 +302,38 @@ func TestMeshProductionTrialRestoresHostOnRealKernel(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	if endpoints := trialEndpoints(ctx, t, ns[0], exe, fleet.Interface); !slices.Contains(endpoints, trial.GetPathLease().GetTrialPeers()[0].GetEndpoint()) {
+		_ = crashed.Process.Kill()
+		_ = crashed.Wait()
+		t.Fatalf("the initiator was no longer on the candidate before SIGKILL: %v", endpoints)
+	}
 	if err := crashed.Process.Signal(unix.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	_ = crashed.Wait()
+	pathNamespaceNFT(ctx, t, ns[1], "flush chain inet crash_fixture hold_keepalive")
+	moved, err := os.Stat(filepath.Join(crashDir, "moved"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := active[0].GetPeers()[0].GetEndpoint()
+	for time.Since(moved.ModTime()) < 3*time.Second {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if endpoints := trialEndpoints(ctx, t, ns[0], exe, fleet.Interface); !slices.Contains(endpoints, want) {
+		t.Fatalf("the killed agent's kernel stayed away from %s at the trial bound: %v", want, endpoints)
+	}
+	admission := meshTrialCommand(ctx, t, ns[0], "nft", "list", "set", "inet", "dockwell_mesh", "trial_allow4")
+	if bytes.Contains(admission, []byte(candidates[1])) {
+		t.Fatalf("candidate ingress survived the killed agent's timeout: %s", admission)
+	}
 	restore()
 	if got := trialHostSnapshot(ctx, t, ns[0]); got != crashSnapshot {
 		t.Fatalf("host changed after trial crash\nbefore\n%s\nafter\n%s", crashSnapshot, got)
 	}
-	want := active[0].GetPeers()[0].GetEndpoint()
-	if endpoints := trialEndpoints(ctx, t, ns[0], exe, fleet.Interface); !slices.Contains(endpoints, want) {
-		t.Fatalf("crash recovery did not restore endpoint %s: %s", want, endpoints)
-	}
-	if err := remote.Wait(); err != nil {
-		t.Fatalf("the other end did not settle after the crash: %v: %s", err, &remoteOutput)
-	}
-	if got := trialHostSnapshot(ctx, t, ns[1]); got != remoteSnapshot ||
-		!slices.Contains(trialEndpoints(ctx, t, ns[1], exe, fleet.Interface), active[1].GetPeers()[0].GetEndpoint()) {
+	pathNamespaceNFT(ctx, t, ns[1], "delete table inet crash_fixture")
+	install(1, active[1], follower, 0)
+	if got := trialHostSnapshot(ctx, t, ns[1]); got != remoteSnapshot {
 		t.Fatal("the other end kept state from the crashed trial")
 	}
 
@@ -303,6 +349,68 @@ func TestMeshProductionTrialRestoresHostOnRealKernel(t *testing.T) {
 		slices.Contains(trialEndpoints(ctx, t, ns[0], exe, fleet.Interface), peer.GetEndpoint()) {
 		t.Fatal("removing a peer during prepare kept its route, admission or WireGuard endpoint")
 	}
+}
+
+func checkLateTrialPacket(ctx context.Context, t *testing.T, ns []string, exe string, tcp []*exec.Cmd, settled []*agentv1.MeshDesired, candidates []string) {
+	t.Helper()
+	defer func() {
+		for _, cmd := range tcp {
+			_ = cmd.Process.Signal(unix.SIGCONT)
+		}
+	}()
+	for _, cmd := range tcp {
+		if err := cmd.Process.Signal(unix.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pathNamespaceNFT(ctx, t, ns[0], fmt.Sprintf(`table inet late_trial_fixture {
+		chain input { type filter hook prerouting priority -150; policy accept;
+			ip saddr %s ip daddr %s udp sport 51820 udp dport 51820 counter
+		}
+	}`, candidates[1], candidates[0]))
+	candidate := net.JoinHostPort(candidates[0], "51820")
+	cmd := pathNamespaceHelper(ctx, t, ns[1], exe, pathNamespaceCase{Desired: settled[1], LateCandidate: candidate})
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("send authenticated late candidate traffic: %v: %s", err, out)
+	}
+	input := meshTrialCommand(ctx, t, ns[0], "nft", "list", "chain", "inet", "late_trial_fixture", "input")
+	if bytes.Contains(input, []byte("counter packets 0 ")) {
+		t.Fatalf("late WireGuard traffic did not reach the restored receiver: %s", input)
+	}
+	if endpoints := trialEndpoints(ctx, t, ns[0], exe, fleet.Interface); !slices.Contains(endpoints, settled[0].GetPeers()[0].GetEndpoint()) {
+		t.Fatalf("the restored receiver roamed to the late sender: %v", endpoints)
+	}
+	pathNamespaceNFT(ctx, t, ns[0], "delete table inet late_trial_fixture")
+}
+
+func sendLateTrialPacket(t *testing.T, desired *agentv1.MeshDesired, candidate string) {
+	t.Helper()
+	c, err := wgctrl.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	peer := desired.GetPeers()[0]
+	local, err := netip.ParsePrefix(desired.GetAddress())
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := netip.ParsePrefix(peer.GetAddress())
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := trialEndpoint{link: fleet.Interface, key: peer.GetPublicKey()}
+	if err := endpoint.set(c, candidate); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := endpoint.set(c, peer.GetEndpoint()); err != nil {
+			t.Error(err)
+		}
+	}()
+	probeEchoes(local.Addr(), time.Now().Add(160*time.Millisecond), map[netip.Addr]int{remote.Addr(): 56}, func(netip.Addr) {
+		t.Error("a late candidate packet crossed the restored path")
+	})
 }
 
 func assertTrialOuterProof(ctx context.Context, t *testing.T, ns []string, exe string, candidates []string) {
@@ -342,6 +450,9 @@ func runTrialKernelPair(ctx context.Context, t *testing.T, ns []string, exe stri
 	var output [2]bytes.Buffer
 	var results [2]kernelTrialResult
 	for i, desired := range trials {
+		if i == 1 {
+			time.Sleep(120 * time.Millisecond) // The two activations arrive independently.
+		}
 		commands[i] = pathNamespaceHelper(ctx, t, ns[i], exe, pathNamespaceCase{Desired: desired, Key: keys[i], EchoPort: echo})
 		commands[i].Stdout, commands[i].Stderr = &output[i], &output[i]
 		if err := commands[i].Start(); err != nil {
@@ -425,7 +536,8 @@ func TestMeshProductionRelayTrialRevertsOnRealKernel(t *testing.T) {
 	meshTrialCommand(ctx, t, ns[1], "ping", "-c", "1", "-W", "3", strings.TrimSuffix(active[2].GetAddress(), "/32"))
 	pathNamespaceNFT(ctx, t, ns[0], fmt.Sprintf(`table inet blocked_relay_fixture {
 		chain input { type filter hook prerouting priority -150; policy accept;
-		iifname "tailscale0" ip daddr %s udp dport 51821 @th,64,32 != 0x44575032 drop }
+			iifname "tailscale0" ip daddr %s udp dport 51821 @th,64,32 != 0x44575032 drop
+		}
 	}`, candidate))
 	for i, trial := range trials {
 		install(i+1, trial)
@@ -441,4 +553,121 @@ func TestMeshProductionRelayTrialRevertsOnRealKernel(t *testing.T) {
 		}
 	}
 	meshTrialCommand(ctx, t, ns[1], "ping", "-c", "1", "-W", "3", strings.TrimSuffix(active[2].GetAddress(), "/32"))
+}
+
+func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCase) {
+	t.Helper()
+	ctx := t.Context()
+	dir := t.TempDir()
+	engine := dockertest.New(t)
+	engine.APIVersion, engine.EngineVersion = "1.50", "28.2.0"
+	engine.AddNetwork(docker.Network{Name: "test", Driver: "bridge"})
+	m.Dir, m.Docker, m.key = dir, engine.Client(), fixture.Key
+	meshTrialCommand(ctx, t, "", "iptables", "-N", "DOCKER-USER")
+	settled := fixture.Desired
+	pub := fixture.Key.PublicKey()
+	settled.PublicKey = pub[:]
+	if err := m.Apply(ctx, settled); err != nil {
+		t.Fatal(err)
+	}
+	newPolicy := func(id string) *agentv1.MeshDesired {
+		staged := proto.CloneOf(settled)
+		staged.Transit = &agentv1.MeshTransit{
+			Address: "10.127.160.1/32", Forward: []string{"10.127.160.3/32"},
+			Peers: []*agentv1.MeshPeer{{PublicKey: settled.GetPeers()[0].GetPublicKey(), Address: "10.127.160.2/32", Endpoint: "198.51.100.2:51821", OuterAddress: "198.51.100.2", KeepAlive: true}},
+		}
+		staged.PathLease = &agentv1.MeshPathLease{Id: id, Settled: settled, ExpiresUnix: time.Now().Add(time.Minute).Unix()}
+		return staged
+	}
+	snapshot := func() string {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return trialHostSnapshot(ctx, t, "") + "managed files\n" + strings.Join(names, "\n")
+	}
+	open, err := net.ListenUDP("udp4", &net.UDPAddr{Port: fleet.TransitPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot()
+	if err := m.Apply(ctx, newPolicy("occupied-port")); err == nil {
+		t.Fatal("transit prepare took over the incumbent listener")
+	}
+	if got := snapshot(); got != before {
+		t.Fatalf("occupied-port prepare changed the host\nbefore\n%s\nafter\n%s", before, got)
+	}
+	withdrawal := newPolicy("occupied-port-with-withdrawal")
+	revoked := withdrawal.GetPeers()[1]
+	withdrawal.Peers = withdrawal.Peers[:1]
+	withdrawal.Generation++
+	withdrawal.PathLease.Settled = proto.CloneOf(withdrawal)
+	withdrawal.PathLease.Settled.PathLease, withdrawal.PathLease.Settled.Transit = nil, nil
+	if err := m.Apply(ctx, withdrawal); err == nil || !m.running || !proto.Equal(m.desired, withdrawal.GetPathLease().GetSettled()) {
+		t.Fatalf("the blocked port prevented the production withdrawal from settling: %v, %v", m.desired, err)
+	}
+	if route := meshTrialCommand(ctx, t, "", "ip", "route", "show", revoked.GetAddress()); len(route) != 0 {
+		t.Fatalf("the withdrawn peer kept its route: %s", route)
+	}
+	if rules := meshTrialCommand(ctx, t, "", "nft", "list", "ruleset"); bytes.Contains(rules, []byte(revoked.GetOuterAddress())) {
+		t.Fatal("the withdrawn peer kept its outer admission")
+	}
+	if err := m.Apply(ctx, settled); err != nil {
+		t.Fatal(err)
+	}
+	if err := open.Close(); err != nil {
+		t.Fatal(err)
+	}
+	meshTrialCommand(ctx, t, "", "ip", "link", "add", fleet.TransitInterface, "type", "dummy")
+	before = snapshot()
+	if err := m.Apply(ctx, newPolicy("foreign-link")); err == nil {
+		t.Fatal("transit prepare adopted an unrelated interface")
+	}
+	if got := snapshot(); got != before {
+		t.Fatalf("foreign-interface prepare changed the host\nbefore\n%s\nafter\n%s", before, got)
+	}
+	meshTrialCommand(ctx, t, "", "ip", "link", "delete", fleet.TransitInterface)
+	before = snapshot()
+	staged := newPolicy("abort")
+	if err := m.Apply(ctx, staged); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot(); !strings.Contains(got, "--comment dockwell-mesh-transit") ||
+		!strings.Contains(got, "-A DOCKER-USER -i "+fleet.TransitInterface+" ") {
+		t.Fatalf("fixture never installed first-use transit policy: %s", got)
+	}
+	if err := m.expirePathLease(ctx, settled); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot(); got != before {
+		t.Fatalf("expired prepare left transit state\nbefore\n%s\nafter\n%s", before, got)
+	}
+	if err := m.Apply(ctx, newPolicy("crash")); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Manager{Dir: dir, Docker: m.Docker, Tools: m.Tools, key: fixture.Key}
+	if err := restarted.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot(); got != before {
+		t.Fatalf("restart left transit state\nbefore\n%s\nafter\n%s", before, got)
+	}
+}
+
+func TestMeshFirstTransitPreparePreservesForeignHostStateOnRealKernel(t *testing.T) {
+	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
+		t.Skip("private network namespaces need DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	ns, keys, _, desired, executable := mixedUnderlays(ctx, t)
+	cmd := pathNamespaceHelper(ctx, t, ns[0], executable, pathNamespaceCase{TransitCheck: true, Desired: desired[0], Key: keys[0]})
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("first-use transit prepare: %v: %s", err, out)
+	}
 }

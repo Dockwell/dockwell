@@ -4,6 +4,7 @@ package mesh
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -164,7 +166,7 @@ func TestMeshPlansKeepAndReleaseAddresses(t *testing.T) {
 			t.Fatalf("no replacement plan: %v", err)
 		}
 		beforeAck := m.pending
-		pending, _, err := get().candidate(&v1.PlanServerMeshRequest{})
+		pending, _, err := get().candidate(&v1.PlanServerMeshRequest{}, false)
 		if err != nil || pending.GetMembers()[1].GetSlot() == b.GetSlot() {
 			t.Fatalf("the held slot was reused with a peer away: %v, %v", pending, err)
 		}
@@ -277,7 +279,7 @@ func TestMeshApprovesOutboundOnlyMembersWithoutPathsAndRefusesOverlappingRoutes(
 	}
 	test := func(req *v1.PlanServerMeshRequest, members int, words string) {
 		t.Helper()
-		got, notes, err := s.candidate(req)
+		got, notes, err := s.candidate(req, true)
 		if err != nil || len(got.GetMembers()) != members || len(got.GetPaths()) != 0 || !slices.ContainsFunc(notes, func(n revision.Note) bool {
 			return strings.Contains(n.Message, words)
 		}) {
@@ -504,4 +506,135 @@ func TestAppliedPathsHoldWhileANewPolicyIsOnItsWay(t *testing.T) {
 	if p, known := again.Applied("srv_a"); len(p) != 2 || !known {
 		t.Fatal("after a start, the policy the agent holds and the control plane would send wasn't taken")
 	}
+}
+
+func TestRemovedRelayClientCannotBeRestoredByStaleDistribution(t *testing.T) {
+	path := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: addresses.PathRelay, RelayEndpoint: "192.0.2.1:51821"}
+	members := []*spec.FleetMeshMember{
+		{ServerId: "a", Slot: 1, TransitPublicKey: bytes.Repeat([]byte{1}, 32)},
+		{ServerId: "b", Slot: 2, TransitPublicKey: bytes.Repeat([]byte{2}, 32)},
+		{ServerId: "relay", Slot: 3, Endpoint: "192.0.2.1:51820"},
+	}
+	relayReport := &agentv1.MeshReport{SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true}
+	s := snapshot{
+		config: &spec.FleetMesh{
+			ReviewedPaths: true, Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool,
+			RelayServer: "relay", Members: members, Paths: []*spec.FleetMeshPath{path},
+		},
+		servers: []*v1.Server{{Id: "a"}, {Id: "b"}, {Id: "relay"}},
+		reports: map[string]*agentv1.MeshReport{"relay": relayReport},
+		paths:   pathInventory{connected: map[string]bool{"relay": true}, approved: map[pathPair]*spec.FleetMeshPath{pairOf("a", "b"): path}},
+	}
+	_, pool, err := addresses.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &agentv1.MeshDesired{ListenPort: addresses.Port, Transit: s.transit(members[2], members[2], s.membersInFleet(), pool)}
+	if len(old.GetTransit().GetPeers()) != 2 || len(old.GetTransit().GetForward()) != 2 {
+		t.Fatalf("fixture has no live forwarding for the departing peer: %v", old.GetTransit())
+	}
+	st := &stream{last: old, heardAny: true, send: make(chan *agentv1.MeshDesired, 1)}
+	m := &Manager{removed: map[string]bool{}, streams: map[string]*stream{"relay": st}, reports: map[string]*agentv1.MeshReport{"relay": relayReport}}
+	start, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	m.SetIngress(func(id string) []*agentv1.MeshIngress {
+		if id == "relay" {
+			close(start)
+			<-resume
+		}
+		return nil
+	})
+	go func() {
+		m.distribute(s)
+		close(done)
+	}()
+	select {
+	case <-start:
+	case <-time.After(time.Second):
+		t.Fatal("stale reconciliation did not enter ingress")
+	}
+	m.Removed("b")
+	select {
+	case clean := <-st.send:
+		if len(clean.GetTransit().GetPeers()) != 1 || len(clean.GetTransit().GetForward()) != 1 || clean.GetTransit().GetPeers()[0].GetServerId() != "a" {
+			t.Errorf("immediate withdrawal left transit for b: %v", clean)
+		}
+	case <-time.After(time.Second):
+		t.Error("removal did not send the withdrawn policy")
+	}
+	close(resume)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stale reconciliation did not finish")
+	}
+	select {
+	case got := <-st.send:
+		t.Fatalf("stale reconciliation queued a policy after the removal: %v", got)
+	default:
+	}
+}
+
+func TestMeshConfirmationCheckpointIsInvisibleToOldNetworkReader(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		log := slog.New(slog.DiscardHandler)
+		if _, err := revision.Setup(ctx, db, log); err != nil {
+			t.Fatal(err)
+		}
+		keyA, keyB := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+		for _, server := range []string{"a", "b"} {
+			if err := db.Update(ctx, func(tx *store.Tx) error {
+				return tx.CreateServer(ctx, store.Server{ID: server, Name: server, CertSerial: server})
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := time.Now()
+		a, b := &spec.FleetMeshMember{ServerId: "a", Slot: 1, PublicKey: keyA}, &spec.FleetMeshMember{ServerId: "b", Slot: 2, PublicKey: keyB}
+		path := &spec.FleetMeshPath{
+			FirstServer: "a", SecondServer: "b", Kind: addresses.PathIPv4,
+			FirstEndpoint: "192.0.2.1:51820", SecondEndpoint: "192.0.2.2:51820", SwitchedUnix: now.Add(-time.Minute).Unix(),
+			Previous: &spec.FleetMeshPath{Kind: addresses.PathTailscale},
+		}
+		s := snapshot{
+			config:  &spec.FleetMesh{Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool, Members: []*spec.FleetMeshMember{a, b}, Paths: []*spec.FleetMeshPath{path}},
+			servers: []*v1.Server{{Id: "a"}, {Id: "b"}}, acked: map[string]uint64{"a": 12},
+			paths:  pathInventory{echoes: map[string]map[string]echoHistory{"a": {}}},
+			stored: map[string]string{},
+		}
+		s.paths.echoes["a"]["b"] = echoHistory{selection: s.echoSelection(path, a, b, nil), verified: now}
+		m := New(db, nil, nil, log)
+		if err := m.collectNetworks(ctx, &s, true); err != nil {
+			t.Fatal(err)
+		}
+		var checkpoint map[string][][]byte
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			networks, err := tx.MeshNetworks(ctx)
+			if err != nil {
+				return err
+			}
+			var old agentv1.MeshReport
+			if err := protojson.Unmarshal([]byte(networks["a"]), &old); err != nil {
+				return err
+			}
+			if old.GetGeneration() != 12 {
+				t.Fatalf("the old network reader lost its checkpoint: %v", &old)
+			}
+			raw, err := tx.GetSetting(ctx, pathConfirmationsSetting)
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(raw, &checkpoint); err != nil {
+				return err
+			}
+			// The old controller can still write a subsequent policy acknowledgement.
+			return tx.RecordMeshNetworks(ctx, "a", `{"generation":"13"}`)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(checkpoint["a"]) != 1 || len(checkpoint["a"][0]) != 32 {
+			t.Fatalf("full-size confirmation was not durably written: %v", checkpoint)
+		}
+	})
 }

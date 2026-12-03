@@ -38,11 +38,13 @@ type pathReceipt struct {
 }
 
 type echoHistory struct {
-	at        time.Time
-	verified  time.Time
-	selection echoSelection
-	misses    int
-	passed    bool
+	at         time.Time
+	verified   time.Time
+	selection  echoSelection
+	misses     int
+	fullMisses int
+	fullAt     time.Time
+	passed     bool
 }
 
 type echoSelection struct {
@@ -144,12 +146,17 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		if peer.GetProbePassed() && (pinned || current.endpoint == "") {
 			history.misses, history.passed = 0, true
 			history.at = now
-			if pinned && s.applied.GetPathLease() == nil {
-				history.verified = now
-			}
 		} else if history.misses == 0 || now.Sub(history.at) >= 5*time.Second {
 			history.misses = min(history.misses+1, pathMisses)
 			history.at = now
+		}
+		if mtu := installed[id].GetRouteMtu(); pinned && mtu != 0 && peer.GetProbeMtu() == mtu && s.applied.GetPathLease() == nil {
+			if peer.GetFullProbePassed() {
+				history.fullMisses, history.verified, history.fullAt = 0, now, now
+			} else if history.fullMisses == 0 || now.Sub(history.fullAt) >= 5*time.Second {
+				history.fullMisses = min(history.fullMisses+1, pathMisses)
+				history.fullAt = now
+			}
 		}
 		s.echoes[id] = history
 	}
@@ -255,11 +262,19 @@ func (s snapshot) testedAlternatives(a, b, relay *spec.FleetMeshMember, passes i
 	pair := pairOf(a.GetServerId(), b.GetServerId())
 	var out []*spec.FleetMeshPath
 	for _, kind := range []string{fleet.PathIPv4, fleet.PathIPv6, fleet.PathTailscale} {
-		path := s.directOfKind(pair, kind, func(from, to, kind, endpoint string) bool {
-			return s.sampleCount(pathProbeKey{from, to, kind, endpoint}, true) >= passes
-		})
-		if path != nil {
-			out = append(out, path)
+		for _, first := range s.paths.endpoints[pair.first] {
+			if first.GetKind() != kind || !s.testedTrialDirection(pathProbeKey{pair.second, pair.first, kind, first.GetAddress()}, passes) {
+				continue
+			}
+			for _, second := range s.paths.endpoints[pair.second] {
+				if second.GetKind() == kind && s.testedTrialDirection(pathProbeKey{pair.first, pair.second, kind, second.GetAddress()}, passes) &&
+					s.symmetric(pair, kind, first.GetAddress(), second.GetAddress()) {
+					out = append(out, &spec.FleetMeshPath{
+						FirstServer: pair.first, SecondServer: pair.second, Kind: kind,
+						FirstEndpoint: first.GetAddress(), SecondEndpoint: second.GetAddress(),
+					})
+				}
+			}
 		}
 	}
 	endpoint := relayEndpoint(s.config, relay)
@@ -270,11 +285,16 @@ func (s snapshot) testedAlternatives(a, b, relay *spec.FleetMeshMember, passes i
 		endpoint = cmp.Or(left, right, endpoint)
 	}
 	if endpoint != "" && a != relay && b != relay && s.approvedIdentity(relay) && s.relayTested(a, b, relay, endpoint) &&
-		s.sampleCount(pathProbeKey{pair.first, relay.GetServerId(), fleet.PathRelay, endpoint}, true) >= passes &&
-		s.sampleCount(pathProbeKey{pair.second, relay.GetServerId(), fleet.PathRelay, endpoint}, true) >= passes {
+		s.testedTrialDirection(pathProbeKey{pair.first, relay.GetServerId(), fleet.PathRelay, endpoint}, passes) &&
+		s.testedTrialDirection(pathProbeKey{pair.second, relay.GetServerId(), fleet.PathRelay, endpoint}, passes) {
 		out = append(out, &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: fleet.PathRelay, RelayEndpoint: endpoint})
 	}
 	return out
+}
+
+func (s snapshot) testedTrialDirection(key pathProbeKey, passes int) bool {
+	return s.sampleCount(key, true) >= passes &&
+		s.countPathSamples(key, s.paths.padded[key], true, fleet.PathProbePayload(key.kind)) >= 2
 }
 
 func (s snapshot) echoSelection(live *spec.FleetMeshPath, own, other, relay *spec.FleetMeshMember) echoSelection {
@@ -298,6 +318,7 @@ func confirmationToken(live *spec.FleetMeshPath, key echoSelection) [32]byte {
 		raw = append(raw, part...)
 	}
 	raw = binary.AppendVarint(raw, live.GetSwitchedUnix())
+	raw = binary.AppendUvarint(raw, uint64(fleet.PathMTU(live.GetKind())))
 	return sha256.Sum256(raw)
 }
 
@@ -337,17 +358,21 @@ func (s snapshot) relayMoveOpen(path *spec.FleetMeshPath) bool {
 // committed switch time also bounds admission after a controller restart.
 func (s snapshot) relayMoveUnconfirmed(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember) bool {
 	return slices.ContainsFunc(s.config.GetPaths(), func(path *spec.FleetMeshPath) bool {
-		return s.relayMoveOpen(path) && !s.pathConfirmed(path, members[path.GetFirstServer()], members[path.GetSecondServer()], relay)
+		return fleet.PreviousPath(path, relay) != nil && s.relayMoveOpen(path) && !s.pathConfirmed(path, members[path.GetFirstServer()], members[path.GetSecondServer()], relay)
 	})
 }
 
 func (s snapshot) rejectedPath(live, candidate *spec.FleetMeshPath, relay *spec.FleetMeshMember) bool {
-	if !proto.Equal(live.GetRejected(), pathSelection(candidate)) {
+	deadline := rejectionFor(live, candidate).GetRetryAfterUnix()
+	if proto.Equal(live.GetRejected(), pathSelection(candidate)) {
+		deadline = max(deadline, live.GetRetryAfterUnix())
+	}
+	if deadline == 0 {
 		return false
 	}
 	// Reports following the rollback (and any controller restart) must
 	// corroborate the rejected endpoint throughout a fresh recovery hold.
-	retry := time.Unix(live.GetRetryAfterUnix(), 0)
+	retry := time.Unix(deadline, 0)
 	return s.paths.now.Before(retry) || slices.ContainsFunc(s.pathKeys(candidate, relay), func(key pathProbeKey) bool {
 		start := s.paths.stable[key].since
 		if start.IsZero() {
@@ -362,11 +387,13 @@ func (s snapshot) rejectedPath(live, candidate *spec.FleetMeshPath, relay *spec.
 
 func (s snapshot) rememberRejection(next, live *spec.FleetMeshPath, rollback bool) {
 	next.Rejected, next.RetryAfterUnix, next.TrialRetrySeconds = live.GetRejected(), live.GetRetryAfterUnix(), live.GetTrialRetrySeconds()
+	next.RejectedTrials = live.GetRejectedTrials()
 	if rollback {
 		next.Rejected = pathSelection(live)
 		next.TrialRetrySeconds = 0
 		next.SwitchBackoff = min(live.GetSwitchBackoff()+1, pathMaxBackoff)
 		next.RetryAfterUnix = s.paths.now.Add(pathHold * time.Duration(1<<next.GetSwitchBackoff())).Unix()
+		putRejection(next, &spec.FleetMeshPathRejection{Selection: next.Rejected, RetryAfterUnix: next.RetryAfterUnix})
 	}
 }
 
@@ -404,13 +431,15 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 		if !leftOK || !rightOK {
 			continue
 		}
-		previous := live.GetPrevious()
+		previous := fleet.PreviousPath(live, relay)
 		unconfirmed := previous != nil && (!relayMove(live) || s.relayMoveOpen(live)) && !s.pathConfirmed(live, a, b, relay)
 		outerFailed := slices.ContainsFunc(s.pathKeys(live, relay), func(key pathProbeKey) bool {
 			return s.sampleCount(key, false) >= pathMisses || !s.pathDiscovered(key.to, key.kind, key.endpoint) ||
 				live.GetKind() == fleet.PathRelay && !s.paths.connected[relay.GetServerId()]
 		})
-		rollback := unconfirmed && elapsed >= pathPreviousTime && (left.misses >= pathMisses || right.misses >= pathMisses)
+		fullFailed := left.fullMisses >= pathMisses && s.paths.now.Sub(left.fullAt) <= fleet.ProbeFreshness ||
+			right.fullMisses >= pathMisses && s.paths.now.Sub(right.fullAt) <= fleet.ProbeFreshness
+		rollback := previous != nil && elapsed >= pathPreviousTime && (fullFailed || unconfirmed && (left.misses >= pathMisses || right.misses >= pathMisses))
 		failed := left.misses >= pathMisses && right.misses >= pathMisses && outerFailed || rollback
 		candidates := s.testedAlternatives(a, b, relay, pathReturns)
 		if rollback || failed && relayMove(live) {
@@ -427,7 +456,8 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 			}
 		}
 		for _, path := range candidates {
-			if trial := s.paths.failedPathTrials[pair]; proto.Equal(trial.path, pathSelection(path)) || s.rejectedPath(live, path, relay) {
+			if s.paths.now.Before(s.paths.failedPathTrials[trialFailure(path)]) || s.rejectedPath(live, path, relay) ||
+				!s.paddedPath(path, relay) || s.trialProblem(live, path, relay) != "" {
 				continue
 			}
 			if proto.Equal(pathSelection(live), path) || keepPath(live, path) && live.GetKind() != fleet.PathRelay ||
@@ -451,6 +481,9 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 				continue
 			}
 			path.Previous = pathSelection(live)
+			if live.GetKind() == fleet.PathRelay {
+				path.PreviousRelayIdentity = fleet.RelayIdentity(relay)
+			}
 			path.LastGood = live.GetLastGood()
 			if left.passed && right.passed {
 				path.LastGood = path.Previous
@@ -528,19 +561,21 @@ func (s snapshot) relayHandoffsFor(relay *spec.FleetMeshMember, members map[stri
 		next := pathSelection(live)
 		next.RelayEndpoint = endpoint
 		if rollback {
-			previous := live.GetPrevious()
+			previous := fleet.PreviousPath(live, relay)
 			if previous.GetKind() != fleet.PathRelay || cmp.Or(previous.GetRelayEndpoint(), legacyRelayEndpoint(relay)) != endpoint {
 				return nil
 			}
 			next = pathSelection(previous)
 		}
-		if proto.Equal(s.paths.failedPathTrials[pair].path, next) || s.rejectedPath(live, next, relay) {
+		if s.paths.now.Before(s.paths.failedPathTrials[trialFailure(next)]) || s.rejectedPath(live, next, relay) ||
+			!s.paddedPath(next, relay) || s.trialProblem(live, next, relay) != "" {
 			return nil
 		}
 		if slices.ContainsFunc(s.pathKeys(next, relay), func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns }) {
 			return nil
 		}
 		next.Previous, next.LastGood = pathSelection(live), live.GetLastGood()
+		next.PreviousRelayIdentity = fleet.RelayIdentity(relay)
 		next.SwitchedUnix, next.SwitchReason, next.SwitchBackoff = s.paths.now.Unix(), fleet.PathRelayMoved, live.GetSwitchBackoff()
 		s.rememberRejection(next, live, rollback)
 		changes[pair] = next
@@ -575,7 +610,7 @@ func (s snapshot) armPeer(peer *agentv1.MeshPeer, live *spec.FleetMeshPath, pool
 }
 
 func (s snapshot) retainedIngress(live *spec.FleetMeshPath, relay *spec.FleetMeshMember) *spec.FleetMeshPath {
-	previous := live.GetPrevious()
+	previous := fleet.PreviousPath(live, relay)
 	if previous == nil || !s.paths.now.Before(time.Unix(live.GetSwitchedUnix(), 0).Add(pathPreviousTime)) {
 		return nil
 	}

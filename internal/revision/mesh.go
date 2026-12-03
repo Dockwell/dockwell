@@ -3,6 +3,7 @@
 package revision
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -182,7 +183,7 @@ func meshPlacement(ref resource.Ref) bool {
 }
 
 // SetMeshPathCheck binds live probe validation to the revision commit boundary.
-func (e *Engine) SetMeshPathCheck(check func(*spec.FleetMesh, *spec.FleetMesh) error) {
+func (e *Engine) SetMeshPathCheck(check func(*spec.FleetMesh, *spec.FleetMesh, bool) error) {
 	e.meshPathCheck = check
 }
 
@@ -221,7 +222,7 @@ func (e *Engine) ApplyMeasuredMeshPaths(ctx context.Context, ref resource.Ref, b
 	return e.run(context.WithoutCancel(ctx), r)
 }
 
-func (e *Engine) checkMeshPaths(items []item) error {
+func (e *Engine) checkMeshPaths(items []item, reviewed bool) error {
 	if e.meshPathCheck == nil {
 		return nil
 	}
@@ -232,7 +233,7 @@ func (e *Engine) checkMeshPaths(items []item) error {
 			if legacyMeshDraft(before, next) {
 				return StaleMeshDraft()
 			}
-			if err := e.meshPathCheck(before, next); err != nil {
+			if err := e.meshPathCheck(before, next, reviewed); err != nil {
 				return err
 			}
 		}
@@ -298,6 +299,13 @@ func meshPathsOnly(before, after proto.Message) bool {
 // Keep prior selections valid even when a newer review replaced their inputs.
 func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 	type pair struct{ first, second string }
+	var relay *spec.FleetMeshMember
+	for _, member := range before.GetMembers() {
+		if member.GetServerId() == before.GetRelayServer() {
+			relay = member
+			break
+		}
+	}
 	prior := make(map[pair]*spec.FleetMeshPath, len(before.GetPaths()))
 	for _, path := range before.GetPaths() {
 		prior[pair{path.GetFirstServer(), path.GetSecondServer()}] = path
@@ -319,7 +327,8 @@ func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 			selected := proto.CloneOf(old)
 			selected.Previous, selected.LastGood, selected.SwitchedUnix, selected.SwitchReason, selected.SwitchBackoff = nil, nil, 0, "", 0
 			selected.Rejected, selected.RetryAfterUnix, selected.TrialRetrySeconds = nil, 0, 0
-			if !proto.Equal(prev, selected) || path.GetLastGood() != nil &&
+			selected.PreviousRelayIdentity, selected.RejectedTrials = nil, nil
+			if !proto.Equal(prev, selected) || prev.GetKind() == mesh.PathRelay && !bytes.Equal(path.GetPreviousRelayIdentity(), mesh.RelayIdentity(relay)) || path.GetLastGood() != nil &&
 				!proto.Equal(path.GetLastGood(), selected) && !proto.Equal(path.GetLastGood(), old.GetLastGood()) {
 				return false
 			}
@@ -332,15 +341,16 @@ func approvedMeshDestinations(before, after *spec.FleetMesh) bool {
 			} else if path.GetRetryAfterUnix() != 0 || path.GetTrialRetrySeconds() != 0 {
 				return false
 			}
-		} else if path.GetLastGood() != nil || path.GetRejected() != nil || path.GetRetryAfterUnix() != 0 || path.GetTrialRetrySeconds() != 0 {
+		} else if old != nil || path.GetLastGood() != nil || path.GetRejected() != nil || path.GetRetryAfterUnix() != 0 || path.GetTrialRetrySeconds() != 0 {
 			return false
 		}
 		selection := proto.CloneOf(path)
 		selection.Previous, selection.LastGood, selection.SwitchedUnix, selection.SwitchReason, selection.SwitchBackoff = nil, nil, 0, "", 0
 		selection.Rejected, selection.RetryAfterUnix, selection.TrialRetrySeconds = nil, 0, 0
+		selection.PreviousRelayIdentity, selection.RejectedTrials = nil, nil
 		if path.GetPrevious() != nil &&
 			(path.GetSwitchReason() == mesh.PathFailed || path.GetSwitchReason() == mesh.PathRelayMoved) &&
-			proto.Equal(selection, old.GetPrevious()) {
+			proto.Equal(selection, mesh.PreviousPath(old, relay)) {
 			continue // The live verifier bounds the exact previously authorized selection.
 		}
 		kind := path.GetKind()
@@ -366,5 +376,6 @@ func recordedTrialRejection(old, next *spec.FleetMeshPath) bool {
 	}
 	base := proto.CloneOf(next)
 	base.Rejected, base.RetryAfterUnix, base.TrialRetrySeconds = old.GetRejected(), old.GetRetryAfterUnix(), old.GetTrialRetrySeconds()
+	base.RejectedTrials = old.GetRejectedTrials()
 	return proto.Equal(base, old)
 }

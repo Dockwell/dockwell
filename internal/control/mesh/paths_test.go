@@ -127,7 +127,7 @@ func TestPathsNeedEvidenceAndReview(t *testing.T) {
 		if err != nil || !engine.TouchesAccess(setup) {
 			t.Fatalf("initial approval did not require the mesh passkey: %v", err)
 		}
-		legacy, _, err := s.candidate(&v1.PlanServerMeshRequest{})
+		legacy, _, err := s.candidate(&v1.PlanServerMeshRequest{}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

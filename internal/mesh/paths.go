@@ -3,6 +3,8 @@
 package mesh
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"net/netip"
 	"slices"
 	"time"
@@ -49,6 +51,28 @@ const (
 	// PathRelayMoved records a verified endpoint change for the same relay.
 	PathRelayMoved = "relay_endpoint_changed"
 )
+
+// RelayIdentity binds an authorized historical address to its relay and key.
+func RelayIdentity(relay *spec.FleetMeshMember) []byte {
+	if relay.GetServerId() == "" || len(relay.GetTransitPublicKey()) != 32 {
+		return nil
+	}
+	raw := append([]byte(relay.GetServerId()), relay.GetTransitPublicKey()...)
+	key := sha256.Sum256(raw)
+	return key[:]
+}
+
+// PreviousPath returns the previous selection only while its relay is still authorized.
+func PreviousPath(live *spec.FleetMeshPath, relay *spec.FleetMeshMember) *spec.FleetMeshPath {
+	prev := live.GetPrevious()
+	if prev.GetKind() == PathRelay {
+		id := RelayIdentity(relay)
+		if len(id) == 0 || !bytes.Equal(id, live.GetPreviousRelayIdentity()) {
+			return nil
+		}
+	}
+	return prev
+}
 
 // PathProbePayload is the outer UDP payload for a full-size WireGuard packet.
 func PathProbePayload(kind string) uint32 {

@@ -25,6 +25,14 @@ type iptablesRule struct {
 	args         []string
 }
 
+func (m *Manager) clearTransitGuards(ctx context.Context) error {
+	err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), false)
+	for _, rule := range transitGuardRules() {
+		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
+	}
+	return err
+}
+
 func markMatch(mark uint32) string { return fmt.Sprintf("%#x/%#x", mark, mark) }
 
 // The legacy mangle hooks run after the mesh nft hooks and before Docker's
@@ -36,7 +44,7 @@ func meshGuardRules() []iptablesRule {
 func (m *Manager) guardRules() []iptablesRule {
 	rules := meshGuardRules()
 	if m.desired.GetTransit() != nil {
-		rules = append(rules, interfaceGuardRules(fleet.TransitInterface)...)
+		rules = append(rules, transitGuardRules()...)
 	}
 	for bridge := range m.dnsLoopback {
 		rules = append(rules, dnsLoopbackGuard(bridge)...)
@@ -55,6 +63,14 @@ func interfaceGuardRules(w string) []iptablesRule {
 		// tunnel packets have their outer marks cleared by WireGuard.
 		{"raw", "OUTPUT", []string{"-o", w, "-m", "mark", "--mark", probe, "-j", "DROP"}},
 	}
+}
+
+func transitGuardRules() []iptablesRule {
+	rules := interfaceGuardRules(fleet.TransitInterface)
+	for i := range rules {
+		rules[i].args = slices.Insert(rules[i].args, len(rules[i].args)-2, "-m", "comment", "--comment", "dockwell-mesh-transit")
+	}
+	return rules
 }
 
 func dockerForwardRule() iptablesRule { return interfaceForwardRule(fleet.Interface) }

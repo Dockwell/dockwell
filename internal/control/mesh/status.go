@@ -149,6 +149,22 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 		}
 
+		if live != nil && peer.GetProblem() == "" {
+			candidate := s.chooseDirect(member, members[to])
+			if live.GetKind() == addresses.PathRelay && candidate == nil {
+				if endpoint := s.measuredRelayReplacement(s.config, members, relay, relayEndpoint(s.config, relay)); endpoint != "" {
+					candidate = pathSelection(live)
+					candidate.RelayEndpoint = endpoint
+				}
+			}
+			if candidate != nil && !proto.Equal(pathSelection(live), candidate) {
+				if problem := s.trialProblem(live, candidate, relay); problem != "" {
+					peer.Problem, peer.Reason = meshProblem("path_trial_requires_review", problem)
+					reviewFix = true
+					changeID = "" // Open a fresh plan so it can include the measured path.
+				}
+			}
+		}
 		row.Peers = append(row.Peers, peer)
 	}
 	switch {

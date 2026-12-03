@@ -95,7 +95,7 @@ func configureKernelFrom(desired, previous *agentv1.MeshDesired, key *wgtypes.Ke
 	} else {
 		relayKey := transitKey(key)
 		defer clear(relayKey[:])
-		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transitPeers(previous.GetTransit()), transit.GetForward(), &relayKey); err != nil {
+		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transitPeers(previous.GetTransit()), transit.GetForward(), desired.GetPathLease().GetTrialPeers(), &relayKey); err != nil {
 			return err
 		}
 	}
@@ -108,28 +108,71 @@ func configureKernelFrom(desired, previous *agentv1.MeshDesired, key *wgtypes.Ke
 	} else if slices.ContainsFunc(desired.GetPeers(), func(p *agentv1.MeshPeer) bool { return p.GetRouteMtu() != 0 }) {
 		mtu = fleet.PathMTUIPv4
 	}
-	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), previous.GetPeers(), nil, key)
+	return configureMeshLink(fleet.Interface, fleet.InterfaceAlias, mtu, int(desired.GetListenPort()), desired.GetAddress(), desired.GetPeers(), previous.GetPeers(), nil, desired.GetPathLease().GetTrialPeers(), key)
 }
 
-func configureMeshLink(name, alias string, mtu, port int, local string, rows, previous []*agentv1.MeshPeer, forward []string, key *wgtypes.Key) error {
+func ensureMeshLink(name, alias string, mtu int) (netlink.Link, error) {
 	link, err := ownedMeshLink(name, alias)
 	if errors.As(err, &netlink.LinkNotFoundError{}) {
 		l := &netlink.GenericLink{LinkAttrs: netlink.LinkAttrs{Name: name, MTU: mtu}, LinkType: "wireguard"}
 		if err := netlink.LinkAdd(l); err != nil {
-			return err
+			return nil, err
 		}
 		// The kernel ignores an alias on a link it creates (only a set applies one), so mark the
 		// interface as Dockwell's in a second step, or ownedLink would refuse it as someone else's.
 		created, findErr := netlink.LinkByName(name)
 		if findErr != nil {
-			return findErr
+			return nil, findErr
 		}
 		if err := netlink.LinkSetAlias(created, alias); err != nil {
 			_ = netlink.LinkDel(created)
-			return fmt.Errorf("can't mark the mesh interface as Dockwell's: %w", err)
+			return nil, fmt.Errorf("can't mark the mesh interface as Dockwell's: %w", err)
 		}
 		link, err = ownedMeshLink(name, alias)
 	}
+	return link, err
+}
+
+// Bind the real kernel listener before installing anything that matches the
+// name or port. A newly created interface has no forwarding peers yet.
+func reserveTransit() error {
+	prior, findErr := ownedMeshLink(fleet.TransitInterface, fleet.TransitAlias)
+	link, err := ensureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU)
+	if err != nil {
+		return err
+	}
+	if err := bindTransit(link); err != nil {
+		if prior == nil && errors.As(findErr, &netlink.LinkNotFoundError{}) {
+			err = errors.Join(err, netlink.LinkDel(link))
+		}
+		return fmt.Errorf("reserve the fleet relay listener on UDP %d: %w", fleet.TransitPort, err)
+	}
+	return nil
+}
+
+func bindTransit(link netlink.Link) error {
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	d, err := c.Device(fleet.TransitInterface)
+	if err != nil {
+		return err
+	}
+	if port := fleet.TransitPort; port != d.ListenPort {
+		if err := c.ConfigureDevice(fleet.TransitInterface, wgtypes.Config{ListenPort: &port}); err != nil {
+			return err
+		}
+	}
+	if link.Attrs().Flags&net.FlagUp == 0 {
+		return netlink.LinkSetUp(link)
+	}
+	return nil
+}
+
+func configureMeshLink(name, alias string, mtu, port int, local string, rows, previous []*agentv1.MeshPeer, forward []string, trial []*agentv1.MeshPathTrialPeer, key *wgtypes.Key) error {
+	link, err := ensureMeshLink(name, alias, mtu)
 	if err != nil {
 		return err
 	}
@@ -197,6 +240,14 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows, pr
 		var keepalive time.Duration
 		if peer.GetKeepAlive() {
 			keepalive = 25 * time.Second
+		}
+		if slices.ContainsFunc(trial, func(p *agentv1.MeshPathTrialPeer) bool {
+			if name == fleet.TransitInterface {
+				return peer.GetKeepAlive() && p.GetRelayEndpoint() != ""
+			}
+			return p.GetServerId() == peer.GetServerId()
+		}) {
+			keepalive = time.Second
 		}
 		pc.PersistentKeepaliveInterval = &keepalive
 		peers[pub] = true

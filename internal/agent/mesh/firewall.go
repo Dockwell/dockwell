@@ -50,9 +50,13 @@ func (s ingressSockets) matches() []string {
 func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sockets ingressSockets, builds []buildPath) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table %s {}\ndelete table %s\ntable %s {\n", table, table, table)
+	writeTrialSets(&b)
 	w := strconv.Quote(fleet.Interface)
 	transit := desired.GetTransit()
 	fmt.Fprintln(&b, "chain input { type filter hook input priority -160; policy accept;")
+	if reserved {
+		writeTrialIngress(&b, desired)
+	}
 	writeTransitRules(&b, transit, "input")
 	fmt.Fprintf(&b, "iifname %s meta mark set meta mark & %#x\n", w, ^uint32(nftables.MeshIngressMark))
 	localAddress, _ := netip.ParsePrefix(desired.GetAddress())

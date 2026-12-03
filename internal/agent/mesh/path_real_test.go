@@ -42,18 +42,20 @@ import (
 )
 
 type pathNamespaceCase struct {
-	Self, Peer string
-	Previous   *agentv1.MeshDesired
-	Config     *agentv1.MeshPathProbeConfig
-	Desired    *agentv1.MeshDesired
-	Key        wgtypes.Key
-	TCP        string
-	Status     bool
-	EchoPort   uint16
-	FailApply  *agentv1.MeshDesired
-	Expire     bool
-	TrialCrash string
-	Inspect    string
+	Self, Peer    string
+	Previous      *agentv1.MeshDesired
+	Config        *agentv1.MeshPathProbeConfig
+	Desired       *agentv1.MeshDesired
+	Key           wgtypes.Key
+	TCP           string
+	Status        bool
+	EchoPort      uint16
+	FailApply     *agentv1.MeshDesired
+	Expire        bool
+	TrialCrash    string
+	TransitCheck  bool
+	Inspect       string
+	LateCandidate string
 }
 
 type pathKernelHealth struct {
@@ -71,6 +73,10 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	}
 
 	m := &Manager{Tools: &hosttool.Runner{}}
+	if c.TransitCheck {
+		checkFirstTransitPrepare(t, m, c)
+		return
+	}
 	if c.Inspect != "" {
 		client, err := wgctrl.New()
 		if err != nil {
@@ -102,6 +108,10 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	}
 	if c.TCP != "" {
 		runHandoffTCP(t, c)
+		return
+	}
+	if c.LateCandidate != "" {
+		sendLateTrialPacket(t, c.Desired, c.LateCandidate)
 		return
 	}
 	if c.Status {
@@ -144,7 +154,11 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			prepared := proto.CloneOf(c.Desired)
 			prepared.PathLease.TrialStart = false
 			active := trialIngress(prepared)
-			if err := load(t.Context(), active); err != nil {
+			sources, ok := trialSources(prepared)
+			if !ok {
+				t.Fatal("fixture candidate does not have exclusive ingress")
+			}
+			if err := m.runNft(t.Context(), trialElements(sources, false, 2700*time.Millisecond), false); err != nil {
 				t.Fatal(err)
 			}
 			if c.TrialCrash != "" {
@@ -163,6 +177,9 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 				if err := configureKernelFrom(active, prepared, &c.Key); err != nil {
 					t.Fatal(err)
 				}
+				if err := os.WriteFile(filepath.Join(c.TrialCrash, "moved"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 				local, err := netip.ParsePrefix(active.GetAddress())
 				if err != nil {
 					t.Fatal(err)
@@ -171,20 +188,22 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				probeEchoes(local.Addr(), paths.Interface, time.Now().Add(120*time.Millisecond), map[netip.Addr]int{peer.Addr(): 56}, func(netip.Addr) {})
-				if err := os.WriteFile(filepath.Join(c.TrialCrash, "moved"), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				probeEchoes(local.Addr(), time.Now().Add(120*time.Millisecond), map[netip.Addr]int{peer.Addr(): 56}, func(netip.Addr) {})
 				<-t.Context().Done()
 				return
 			}
 			start := time.Now()
-			pass, err := tryPath(prepared, lease, start.Add(2500*time.Millisecond), func() error { return load(t.Context(), prepared) })
+			pass, err := tryPath(prepared, lease, start.Add(2450*time.Millisecond), func() error {
+				return m.runNft(t.Context(), closeTrialSources(sources), false)
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			elapsed := time.Since(start)
 			if err := install(t.Context(), lease.GetSettled(), active); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.runNft(t.Context(), trialElements(sources, true, trialDropTime), false); err != nil {
 				t.Fatal(err)
 			}
 			if err := json.NewEncoder(os.Stdout).Encode(kernelTrialResult{pass, elapsed}); err != nil {
@@ -288,15 +307,19 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 }
 
 func TestMeshChoosesTailnetWhenPublicUDPIsDropped(t *testing.T) {
-	t.Run("tailnet", func(t *testing.T) { checkPathNamespaces(t, false, false) })
-	t.Run("asymmetric_snat", func(t *testing.T) { checkPathNamespaces(t, true, false) })
+	t.Run("tailnet", func(t *testing.T) { checkPathNamespaces(t, false, false, false) })
+	t.Run("asymmetric_snat", func(t *testing.T) { checkPathNamespaces(t, true, false, false) })
 }
 
 func TestMeshHandoffKeepsTCPOnRealKernel(t *testing.T) {
-	checkPathNamespaces(t, false, true)
+	checkPathNamespaces(t, false, true, false)
 }
 
-func checkPathNamespaces(t *testing.T, snat, handoff bool) {
+func TestMeshFullSizeMissesRollBackOnRealKernel(t *testing.T) {
+	checkPathNamespaces(t, false, true, true)
+}
+
+func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 	t.Helper()
 
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
@@ -550,16 +573,19 @@ func checkPathNamespaces(t *testing.T, snat, handoff bool) {
 		t.Fatalf("the measured private network did not reach Running: %v, %v", status, err)
 	}
 	if handoff {
-		verifyLiveHandoff(ctx, t, control, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish)
+		verifyLiveHandoff(ctx, t, control, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish, blackhole)
 	}
 }
 
 func pathNamespaceNFT(ctx context.Context, t *testing.T, ns, rules string) {
 	t.Helper()
-	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", ns, "nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(rules)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("install namespace rules: %v: %s", err, out)
+	for _, flags := range [][]string{{"-c", "-f", "-"}, {"-f", "-"}} {
+		args := append([]string{"netns", "exec", ns, "nft"}, flags...)
+		cmd := exec.CommandContext(ctx, "ip", args...)
+		cmd.Stdin = strings.NewReader(rules)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("check or install namespace rules: %v: %s", err, out)
+		}
 	}
 }
 
@@ -628,7 +654,7 @@ func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, 
 
 func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.Manager, exe string, ns []string, keys [2]wgtypes.Key, applied [2]*agentv1.MeshDesired,
 	policies []chan *agentv1.MeshDesired, grants []chan *agentv1.MeshPathProbeConfig, activeGrants []*agentv1.MeshPathProbeConfig,
-	reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport),
+	reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport), blackhole bool,
 ) {
 	t.Helper()
 	tcpCtx, stop := context.WithCancel(ctx)
@@ -650,7 +676,10 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		}
 		commands = append(commands, cmd)
 	}
-	const maxStall = 75 * time.Second
+	maxStall := 75 * time.Second
+	if blackhole {
+		maxStall = 120 * time.Second
+	}
 	progress := func() tcpProgress {
 		var out tcpProgress
 		if raw, err := os.ReadFile(count); err == nil {
@@ -812,6 +841,30 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 			t.Fatalf("%s stalled the established TCP socket: %+v", name, row)
 		}
 	}
+	if blackhole {
+		for _, name := range ns {
+			pathNamespaceNFT(ctx, t, name, `flush chain inet upstream inbound
+add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @th,64,32 != 0x44575032 drop
+`)
+		}
+		check(paths.PathIPv4, 4, time.Time{})
+		for _, report := range reports {
+			peer := report.GetPeers()[0]
+			if !peer.GetProbePassed() || peer.GetProbeMtu() != paths.PathMTUIPv4 || peer.GetFullProbePassed() {
+				t.Fatalf("the fixture did not separate small health from the installed ceiling: %v", peer)
+			}
+		}
+		check(paths.PathTailscale, 5, time.Time{})
+		readCount("traffic recovered over the previous route while large public WireGuard remains blocked", progress().Sent, 55*time.Second)
+		if err := os.WriteFile(done, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := commands[0].Wait(); err != nil {
+			t.Fatalf("the original TCP client failed: %v", err)
+		}
+		commands = commands[1:]
+		return
+	}
 	beginPhase("size limit")
 	// Discovery and WireGuard handshakes cross WAN in both directions. Only
 	// full-size UDP packets bound for the first server are blocked.
@@ -964,6 +1017,7 @@ func mixedUnderlays(ctx context.Context, t *testing.T) ([]string, [3]wgtypes.Key
 	var keys [3]wgtypes.Key
 	for i, ns := range names {
 		ip("netns", "add", ns)
+		ip("netns", "exec", ns, "sysctl", "-qw", "net.ipv6.conf.all.accept_dad=0", "net.ipv6.conf.default.accept_dad=0")
 		t.Cleanup(func() {
 			if out, err := exec.Command("ip", "netns", "delete", ns).CombinedOutput(); err != nil {
 				t.Errorf("remove namespace %s: %v: %s", ns, err, out)
