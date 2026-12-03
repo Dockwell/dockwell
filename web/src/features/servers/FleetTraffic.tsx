@@ -4,6 +4,7 @@ import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import {
   type Domain,
   DomainService,
+  type FleetAddressReason,
   type HealthState,
   type Server,
   type ServiceInfo,
@@ -25,7 +26,9 @@ import {
   type ReplicaAction,
   ReplicaActionButton,
   type ReplicaProblem,
+  serverWideReason,
   useReplicaProblem,
+  useServerProblem,
 } from "../domains/replicaProblem";
 import { Problem, percent, replicaStatus, Share, TrafficPathSheet, useIngressLook } from "../domains/TrafficPath";
 import { UpdateAgentLink, useMayUpdateAgents } from "./AgentUpdate";
@@ -65,6 +68,8 @@ interface ReplicaHere {
   problems: ReplicaProblem[];
   /** Updating this server's agent is the fix for a problem it has. */
   agentFix: boolean;
+  /** It has a fleet address problem, its own or this server's. */
+  attention: boolean;
   domains: { domain: string; share: number }[];
 }
 
@@ -110,6 +115,9 @@ export function FleetTraffic({ server }: { server: Server }) {
   const look = useIngressLook({ here: true });
   const mayUpdate = useMayUpdateAgents();
   const problemOf = useReplicaProblem({ here: true });
+  const serverProblemOf = useServerProblem();
+  // What this server's agent says as it connects, which holds for every replica here: said once.
+  const serverWide: FleetAddressReason[] = [];
   const [open, setOpen] = useState<string>();
 
   const ingress: IngressHere[] = [];
@@ -133,11 +141,12 @@ export function FleetTraffic({ server }: { server: Server }) {
     const here = path.ingress.find((x) => x.serverId === server.id);
     if (here) ingress.push({ kind: "read", domain: d.name, ingress: here, stale });
     else if (stale) otherUnread.push(stale);
-    const oldHere = here ? look(here).oldAgent : false;
     for (const r of path.replicas) {
       if (r.serverId !== server.id) continue;
       const serviceId = path.routes.find((x) => x.service === r.service)?.serviceId;
-      addReplica(replicas, path, r, oldHere, problemOf(r, { serviceId: serviceId || undefined, oldIngress: oldHere }));
+      addReplica(replicas, path, r, problemOf(r, { serviceId: serviceId || undefined }));
+      const wide = serverWideReason(r);
+      if (wide !== undefined && !serverWide.includes(wide)) serverWide.push(wide);
     }
   });
   nameClashes(replicas);
@@ -148,7 +157,7 @@ export function FleetTraffic({ server }: { server: Server }) {
   const read = ingress.flatMap((i) => (i.kind === "read" ? [i] : []));
   const serving = read.filter((i) => i.ingress.healthy).length;
   const replicasHealthy = replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
-  const attention = replicas.filter((r) => r.problems.length > 0).length;
+  const attention = replicas.filter((r) => r.attention).length;
   // Where the control plane says this server's agent is the cause, its update is the one fix for every row.
   const agentFix = read.some((i) => look(i.ingress).oldAgent) || replicas.some((r) => r.agentFix);
   const openPath = (domain: string) => setOpen(domain);
@@ -164,6 +173,15 @@ export function FleetTraffic({ server }: { server: Server }) {
       flush
     >
       {pending ? <LoadingStatus label={t`Reading the fleet's traffic`} /> : null}
+      {serverWide.map((reason) => {
+        const problem = serverProblemOf(reason);
+        return problem ? (
+          <div key={reason} className="fleet-traffic-server">
+            <Problem>{problem.words}</Problem>
+            <ReplicaActionButton action={problem.action} />
+          </div>
+        ) : null;
+      })}
       {ingress.length > 0 || replicas.length > 0 ? (
         <div className="fleet-traffic-parts">
           {ingress.length > 0 ? (
@@ -228,13 +246,7 @@ export function FleetTraffic({ server }: { server: Server }) {
 }
 
 /** A replica here, once per app however many fleet domains reach it. */
-function addReplica(
-  into: ReplicaHere[],
-  path: TrafficPath,
-  r: TrafficReplica,
-  oldIngress: boolean,
-  problem: ReplicaProblem | undefined,
-) {
+function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, problem: ReplicaProblem | undefined) {
   const route = path.routes.find((x) => x.service === r.service);
   const key = route?.serviceId || `${route?.project ?? ""}/${route?.environment ?? ""}/${r.service}`;
   let row = into.find((x) => x.key === key);
@@ -249,6 +261,7 @@ function addReplica(
       alone: false,
       problems: [],
       agentFix: false,
+      attention: false,
       domains: [],
     };
     into.push(row);
@@ -256,8 +269,10 @@ function addReplica(
   row.draining ||= r.draining;
   row.alone ||= path.mesh && !r.reachable;
   if (problem?.words && !row.problems.some((p) => p.words === problem.words)) row.problems.push(problem);
-  // As Traffic path offers it: the agent is too old to check fleet addresses, or too old to serve the domain at all.
-  row.agentFix ||= r.agentOutdated || (oldIngress && r.fleetAddressProblem !== "");
+  // The agent is too old to check fleet addresses. One too old to serve the domain at all is the
+  // Ingress part's, which lights the same button.
+  row.agentFix ||= r.agentOutdated;
+  row.attention ||= r.agentOutdated || r.fleetAddressProblem !== "";
   row.domains.push({ domain: path.domain, share: r.share });
 }
 

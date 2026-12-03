@@ -2,6 +2,7 @@
 import { FleetAddressReason, type TrafficReplica } from "@dockwell/api";
 import { ButtonLink } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import type { ReactNode } from "react";
 
 import { RouterButtonLink } from "../../lib/links";
 import { UpdateAgentLink, useMayUpdateAgents } from "../servers/AgentUpdate";
@@ -15,6 +16,91 @@ export type ReplicaAction =
   | { kind: "agent"; serverId: string }
   | { kind: "app"; serviceId: string };
 
+/**
+ * The codes that come from a server's agent as it connects, so they hold for every replica on
+ * that server: said once for the server, not on each replica's row.
+ */
+const SERVER_WIDE: readonly FleetAddressReason[] = [
+  FleetAddressReason.CGROUP_V1,
+  FleetAddressReason.NO_AGENT_CGROUP,
+  FleetAddressReason.SOCKET_MATCHING,
+  FleetAddressReason.NETWORK_PRIVILEGES,
+];
+
+/** The server-wide code a replica's problem has, or undefined for one of its own. */
+export function serverWideReason(replica: TrafficReplica): FleetAddressReason | undefined {
+  return !replica.agentOutdated && SERVER_WIDE.includes(replica.fleetAddressReason)
+    ? replica.fleetAddressReason
+    : undefined;
+}
+
+const docs = (anchor: string, label: string): ReplicaAction => ({
+  kind: "docs",
+  href: `${FLEET_DOCS}#${anchor}`,
+  label,
+});
+
+/** A server-wide problem in the panel's words, with its docs section. */
+export interface ServerProblem {
+  words: ReactNode;
+  action: ReplicaAction;
+}
+
+/**
+ * Words a server-wide code once for its server: "This server…" on the server's own page,
+ * and the server's name, which links it, in Traffic path.
+ */
+export function useServerProblem(): (reason: FleetAddressReason, server?: ReactNode) => ServerProblem | undefined {
+  const { t } = useLingui();
+  return (reason, server) => {
+    switch (reason) {
+      case FleetAddressReason.CGROUP_V1:
+        return {
+          words: server ? (
+            <Trans>{server} runs cgroup v1, so its replicas are reached by their Docker addresses</Trans>
+          ) : (
+            t`This server runs cgroup v1, so its replicas are reached by their Docker addresses`
+          ),
+          action: docs("enable-cgroup-v2", t`How to enable cgroup v2`),
+        };
+      case FleetAddressReason.NO_AGENT_CGROUP:
+        return {
+          words: server ? (
+            <Trans>
+              The agent on {server} shares its cgroup, so its replicas are reached by their Docker addresses
+            </Trans>
+          ) : (
+            t`This server's agent shares its cgroup, so its replicas are reached by their Docker addresses`
+          ),
+          action: docs("run-the-agent-in-its-own-cgroup", t`How to give the agent its own cgroup`),
+        };
+      case FleetAddressReason.SOCKET_MATCHING:
+        return {
+          words: server ? (
+            <Trans>
+              The kernel on {server} can't match sockets by cgroup, so its replicas are reached by their Docker
+              addresses
+            </Trans>
+          ) : (
+            t`This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses`
+          ),
+          action: docs("let-the-kernel-match-fleet-sockets", t`How to enable socket matching`),
+        };
+      case FleetAddressReason.NETWORK_PRIVILEGES:
+        return {
+          words: server ? (
+            <Trans>The agent on {server} lacks the network privileges to set up fleet addresses</Trans>
+          ) : (
+            t`This server's agent lacks the network privileges to set up fleet addresses`
+          ),
+          action: docs("give-the-agent-its-network-privileges", t`How to give it network privileges`),
+        };
+      default:
+        return undefined;
+    }
+  };
+}
+
 /** A replica's fleet address problem in the panel's words, with the action that fixes it where there is one. */
 export interface ReplicaProblem {
   words: string;
@@ -22,26 +108,23 @@ export interface ReplicaProblem {
 }
 
 /**
- * Words each fleet address problem's code (#1039) as a fact, with the one action that
- * fixes it: the docs section, Update its agent, or the replica's app. Beside an action
- * that does the fix, the fact alone; with none, the fix in words too. A problem with
- * no code, or one this panel doesn't know, keeps the words it came with. `here` is the
- * server's own page, which says "this server".
+ * Words a replica's own fleet address problem's code (#1039) as a fact, with the one action
+ * that fixes it: the docs section, Update its agent, or the replica's app. Beside an action
+ * that does the fix, the fact alone; with none, the fix in words too. A server-wide code is
+ * useServerProblem's, so this gives none for it. A problem with no code, or one this panel
+ * doesn't know, keeps the words it came with, and no action: the fix isn't known. `here` is
+ * the server's own page, which says "this server".
  */
 export function useReplicaProblem({
   here = false,
 }: {
   here?: boolean;
-} = {}): (replica: TrafficReplica, where: { serviceId?: string; oldIngress?: boolean }) => ReplicaProblem | undefined {
+} = {}): (replica: TrafficReplica, where: { serviceId?: string }) => ReplicaProblem | undefined {
   const { t } = useLingui();
   const mayUpdate = useMayUpdateAgents();
-  return (replica, { serviceId, oldIngress = false }) => {
+  return (replica, { serviceId }) => {
     if (!replica.fleetAddressProblem && !replica.agentOutdated) return undefined;
-    const docs = (anchor: string, label: string): ReplicaAction => ({
-      kind: "docs",
-      href: `${FLEET_DOCS}#${anchor}`,
-      label,
-    });
+    if (serverWideReason(replica) !== undefined) return undefined;
     const agent: ReplicaAction | undefined = mayUpdate ? { kind: "agent", serverId: replica.serverId } : undefined;
     // Its agent too old to say is the one problem the control plane also flags apart.
     switch (replica.agentOutdated ? FleetAddressReason.AGENT_OUTDATED : replica.fleetAddressReason) {
@@ -59,26 +142,6 @@ export function useReplicaProblem({
             : t`Its agent is too old to check its replicas. Updating it fixes this`,
         };
       }
-      case FleetAddressReason.CGROUP_V1:
-        return {
-          words: t`The server runs cgroup v1, so this replica is reached by its Docker address`,
-          action: docs("enable-cgroup-v2", t`How to enable cgroup v2`),
-        };
-      case FleetAddressReason.NO_AGENT_CGROUP:
-        return {
-          words: t`The server's agent shares its cgroup, so this replica is reached by its Docker address`,
-          action: docs("run-the-agent-in-its-own-cgroup", t`How to give the agent its own cgroup`),
-        };
-      case FleetAddressReason.SOCKET_MATCHING:
-        return {
-          words: t`The server's kernel can't match sockets by cgroup, so this replica is reached by its Docker address`,
-          action: docs("let-the-kernel-match-fleet-sockets", t`How to enable socket matching`),
-        };
-      case FleetAddressReason.NETWORK_PRIVILEGES:
-        return {
-          words: t`The server's agent lacks the network privileges to set up fleet addresses`,
-          action: docs("give-the-agent-its-network-privileges", t`How to give it network privileges`),
-        };
       case FleetAddressReason.FENCE_UNVERIFIED:
         return {
           words: t`The server can't verify the drain fence, so the drain waits`,
@@ -92,19 +155,15 @@ export function useReplicaProblem({
         };
       case FleetAddressReason.DOCKER_ADDRESS_HELD:
         return {
-          words: t`An ingress still reaches this replica by its Docker address during handoff. Replace it only once its fleet address answers`,
+          words: t`An ingress still reaches this replica by its Docker address while it moves to its fleet address`,
         };
       case FleetAddressReason.ENDPOINTS_CHANGED:
         return {
           words: t`Its Docker endpoints changed during the drain. The drain goes on once the fence catches up`,
         };
       default:
-        // No code, or one this panel doesn't know: the words it came with. An agent too old to
-        // serve the domain is too old to have a code, so updating it is the fix.
-        return {
-          words: replica.fleetAddressProblem,
-          action: oldIngress ? agent : undefined,
-        };
+        // No code, or one this panel doesn't know: the words it came with.
+        return { words: replica.fleetAddressProblem };
     }
   };
 }

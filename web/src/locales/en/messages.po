@@ -20389,8 +20389,8 @@ msgstr "No record yet"
 msgid "Proxied by Cloudflare"
 msgstr "Proxied by Cloudflare"
 
-msgid "An ingress still reaches this replica by its Docker address during handoff. Replace it only once its fleet address answers"
-msgstr "An ingress still reaches this replica by its Docker address during handoff. Replace it only once its fleet address answers"
+msgid "An ingress still reaches this replica by its Docker address while it moves to its fleet address"
+msgstr "An ingress still reaches this replica by its Docker address while it moves to its fleet address"
 
 msgid "How to check the drain fence"
 msgstr "How to check the drain fence"
@@ -20419,26 +20419,38 @@ msgstr "Its agent is too old to check its replicas. Updating it fixes this"
 msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 msgstr "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 
+msgid "The agent on {server} lacks the network privileges to set up fleet addresses"
+msgstr "The agent on {server} lacks the network privileges to set up fleet addresses"
+
+msgid "The agent on {server} shares its cgroup, so its replicas are reached by their Docker addresses"
+msgstr "The agent on {server} shares its cgroup, so its replicas are reached by their Docker addresses"
+
+msgid "The kernel on {server} can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+msgstr "The kernel on {server} can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+
 msgid "The server can't verify the drain fence, so the drain waits"
 msgstr "The server can't verify the drain fence, so the drain waits"
 
-msgid "The server runs cgroup v1, so this replica is reached by its Docker address"
-msgstr "The server runs cgroup v1, so this replica is reached by its Docker address"
-
-msgid "The server's agent lacks the network privileges to set up fleet addresses"
-msgstr "The server's agent lacks the network privileges to set up fleet addresses"
-
-msgid "The server's agent shares its cgroup, so this replica is reached by its Docker address"
-msgstr "The server's agent shares its cgroup, so this replica is reached by its Docker address"
-
-msgid "The server's kernel can't match sockets by cgroup, so this replica is reached by its Docker address"
-msgstr "The server's kernel can't match sockets by cgroup, so this replica is reached by its Docker address"
+msgid "This server runs cgroup v1, so its replicas are reached by their Docker addresses"
+msgstr "This server runs cgroup v1, so its replicas are reached by their Docker addresses"
 
 msgid "This server's agent is too old to check its replicas"
 msgstr "This server's agent is too old to check its replicas"
 
 msgid "This server's agent is too old to check its replicas. Updating it fixes this"
 msgstr "This server's agent is too old to check its replicas. Updating it fixes this"
+
+msgid "This server's agent lacks the network privileges to set up fleet addresses"
+msgstr "This server's agent lacks the network privileges to set up fleet addresses"
+
+msgid "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
+msgstr "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
+
+msgid "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+msgstr "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+
+msgid "{server} runs cgroup v1, so its replicas are reached by their Docker addresses"
+msgstr "{server} runs cgroup v1, so its replicas are reached by their Docker addresses"
 
 msgid "$ of $"
 msgstr "$ of $"

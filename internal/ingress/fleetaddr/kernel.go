@@ -127,6 +127,19 @@ func cgroupProblem(base, body string, readErr error) (string, dockwellv1.FleetAd
 	return "", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED
 }
 
+// kernelProblem says what stops fleet addresses once the agent has a cgroup of its
+// own: it can't set up addresses and routes in a scratch network namespace
+// (probes), or nft can't check a rule that matches sockets by cgroup v2 (classifies).
+func kernelProblem(probes, classifies bool) (string, dockwellv1.FleetAddressReason) {
+	switch {
+	case !probes:
+		return problemNetworkPrivileges, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES
+	case !classifies:
+		return problemSocketMatching, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_SOCKET_MATCHING
+	}
+	return "", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED
+}
+
 // Reason is what Problem says, as a code the panel words.
 func (k *Kernel) Reason() dockwellv1.FleetAddressReason {
 	if k == nil {
@@ -149,7 +162,7 @@ func (k *Kernel) Problem() string {
 			return
 		}
 		if k.Tools == nil || Probe() != nil {
-			k.supportProblem, k.supportReason = problemNetworkPrivileges, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES
+			k.supportProblem, k.supportReason = kernelProblem(false, false)
 			return
 		}
 		probe := &Kernel{
@@ -158,9 +171,7 @@ func (k *Kernel) Problem() string {
 		}
 		script := probe.renderRoutingAndLegacy(fenceRules("dockwell_fleet_probe", nil, nil))
 		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, []byte(script), "--check", "-f", "-")
-		if err != nil || result.Code != 0 {
-			k.supportProblem, k.supportReason = problemSocketMatching, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_SOCKET_MATCHING
-		}
+		k.supportProblem, k.supportReason = kernelProblem(true, err == nil && result.Code == 0)
 	})
 	return k.supportProblem
 }

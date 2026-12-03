@@ -426,44 +426,60 @@ describe("a server's fleet traffic", () => {
       return within(replicas).getByRole("link", { name: "shop" }).closest("li") as HTMLElement;
     };
 
-    it("links a host problem to its docs once, however many domains say it", async () => {
-      // blog.example.com reaches shop too, with the same problem on this server.
-      const blogWithShop = { ...withReason(shopPath, FleetAddressReason.CGROUP_V1), domain: "blog.example.com" };
+    it("says a problem of this server's own once, on the card, with its docs", async () => {
+      // shop and shop-api both run here, and blog.example.com reaches shop too: each says web-2 runs cgroup v1.
+      const twoApps = (path: typeof shopPath) => {
+        const one = withReason(path, FleetAddressReason.CGROUP_V1).replicas[0];
+        return {
+          ...path,
+          routes: [
+            ...path.routes,
+            { path: "/api", service: "shop-api", environment: "production", project: "default" },
+          ],
+          replicas: [one, { ...one, service: "shop-api" }],
+        };
+      };
       open({
         getTrafficPath: (req) => ({
           path: (req.domain === "shop.example.com"
-            ? withReason(shopPath, FleetAddressReason.CGROUP_V1)
-            : blogWithShop) as typeof shopPath,
+            ? twoApps(shopPath)
+            : { ...twoApps(shopPath), domain: "blog.example.com" }) as typeof shopPath,
         }),
       });
-      const row = await notesOf();
-      await waitFor(() => expect(within(row).getAllByText(/^\d+% of/)).toHaveLength(2));
+      const replicas = await screen.findByRole("region", { name: "Replicas" });
+      await waitFor(() => expect(within(replicas).getAllByText(/^\d+% of/)).toHaveLength(4));
       expect(
-        within(row).getAllByText("The server runs cgroup v1, so this replica is reached by its Docker address"),
+        screen.getAllByText("This server runs cgroup v1, so its replicas are reached by their Docker addresses"),
       ).toHaveLength(1);
-      expect(within(row).queryByText("What the agent said")).not.toBeInTheDocument();
-      expect(within(row).getAllByRole("link", { name: "How to enable cgroup v2" })).toHaveLength(1);
-      expect(within(row).getByRole("link", { name: "How to enable cgroup v2" })).toHaveAttribute(
+      expect(screen.getAllByRole("link", { name: "How to enable cgroup v2" })).toHaveLength(1);
+      expect(screen.getByRole("link", { name: "How to enable cgroup v2" })).toHaveAttribute(
         "href",
         `${docs}#enable-cgroup-v2`,
       );
+      // The rows say nothing of it, but count it.
+      expect(within(replicas).queryByText(/cgroup v1|What the agent said/)).not.toBeInTheDocument();
+      expect(within(replicas).getByText("2 of 2 healthy · 2 need attention")).toBeInTheDocument();
     });
 
     it.each([
       {
         reason: FleetAddressReason.NO_AGENT_CGROUP,
-        words: "The server's agent shares its cgroup, so this replica is reached by its Docker address",
+        words: "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses",
         link: "How to give the agent its own cgroup",
+        wide: true,
       },
       {
         reason: FleetAddressReason.SOCKET_MATCHING,
-        words: "The server's kernel can't match sockets by cgroup, so this replica is reached by its Docker address",
+        words:
+          "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses",
         link: "How to enable socket matching",
+        wide: true,
       },
       {
         reason: FleetAddressReason.NETWORK_PRIVILEGES,
-        words: "The server's agent lacks the network privileges to set up fleet addresses",
+        words: "This server's agent lacks the network privileges to set up fleet addresses",
         link: "How to give it network privileges",
+        wide: true,
       },
       {
         reason: FleetAddressReason.FENCE_UNVERIFIED,
@@ -476,8 +492,7 @@ describe("a server's fleet traffic", () => {
       },
       {
         reason: FleetAddressReason.DOCKER_ADDRESS_HELD,
-        words:
-          "An ingress still reaches this replica by its Docker address during handoff. Replace it only once its fleet address answers",
+        words: "An ingress still reaches this replica by its Docker address while it moves to its fleet address",
       },
       {
         reason: FleetAddressReason.ENDPOINTS_CHANGED,
@@ -485,19 +500,25 @@ describe("a server's fleet traffic", () => {
       },
       { reason: 99 as FleetAddressReason, words: "What the agent said" },
       { reason: FleetAddressReason.UNSPECIFIED, words: "What the agent said" },
-    ])("code $reason", async ({ reason, words, link }) => {
+    ])("code $reason", async ({ reason, words, link, wide }) => {
       open({
         getTrafficPath: (req) => ({
           path: (req.domain === "shop.example.com" ? withReason(shopPath, reason) : blogPath) as typeof shopPath,
         }),
       });
       const row = await notesOf();
-      expect(await within(row).findByText(words)).toBeInTheDocument();
+      // This server's own problem is the card's, once; the replica's own is its row's.
+      const holder = wide ? (row.closest(".fleet-traffic") as HTMLElement) : row;
+      expect(await within(holder).findByText(words)).toBeInTheDocument();
+      if (wide) {
+        expect(within(row).queryByText(words)).not.toBeInTheDocument();
+        expect(within(holder).getByRole("link", { name: link })).toBeInTheDocument();
+      }
       const links = within(row)
         .getAllByRole("link")
         .map((a) => a.textContent);
       // The app's name is the way to it, so no row says Open app.
-      expect(links).toEqual(link ? ["shop", link] : ["shop"]);
+      expect(links).toEqual(link && !wide ? ["shop", link] : ["shop"]);
       expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
     });
   });

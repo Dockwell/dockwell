@@ -3,6 +3,8 @@
 package fleetaddr
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -210,6 +212,61 @@ func TestFleetCapabilitySaysWhichCgroupItLacks(t *testing.T) {
 				t.Errorf("got %q, %v; want %v", problem, reason, c.want)
 			}
 		})
+	}
+}
+
+// Past its cgroup, a host off fleet addresses says which check stopped it (#1039's
+// review, L4): no scratch network namespace, or no socket matching by cgroup.
+func TestFleetCapabilitySaysWhichKernelCheckFailed(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		probes, classifies bool
+		problem            string
+		want               dockwellv1.FleetAddressReason
+	}{
+		{name: "no network privileges", problem: problemNetworkPrivileges, want: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES},
+		{name: "no network privileges, whatever nft says", classifies: true, problem: problemNetworkPrivileges, want: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES},
+		{name: "no socket matching", probes: true, problem: problemSocketMatching, want: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_SOCKET_MATCHING},
+		{name: "both", probes: true, classifies: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			problem, reason := kernelProblem(c.probes, c.classifies)
+			if problem != c.problem || reason != c.want {
+				t.Errorf("got %q, %v; want %q, %v", problem, reason, c.problem, c.want)
+			}
+		})
+	}
+}
+
+// A fenced drain whose replica's Docker endpoints moved under it says so with its
+// code (#1039's review, L4). A stand-in nft answers for the installed fence.
+func TestADrainWhoseEndpointsMovedSaysSoWithItsCode(t *testing.T) {
+	root := t.TempDir()
+	listing := `{"nftables": [{"table": {"name": "dockwell_fleet", "comment": "witness-1039"}}]}` + "\n"
+	if err := os.MkdirAll(filepath.Join(root, "usr", "sbin"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s' '" + listing + "'\n"
+	if err := os.WriteFile(filepath.Join(root, "usr", "sbin", "nft"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(listing))
+	target := Target{Address: "10.233.255.193", Environment: "env_one", Service: "web", Ports: []uint32{8080}, Draining: true}
+	k := &Kernel{
+		Tools:        &hosttool.Runner{Root: root},
+		stamps:       map[string]Stamp{target.Address: {}},
+		fence:        "elements = { 10.233.255.193 . 8080 }",
+		fenceHash:    hex.EncodeToString(sum[:]),
+		fenceWitness: "witness-1039",
+		// What the fence was built with, which the replica's endpoints no longer give.
+		legacy: map[string][]legacyPath{target.Address: {{Dial: netip.MustParseAddrPort("172.18.0.5:8080")}}},
+	}
+	got, err := k.Status(t.Context(), []Target{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Problem != problemEndpointsChanged || got[0].Reason != dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED {
+		t.Fatalf("a drain whose endpoints moved read as %+v", got)
 	}
 }
 
