@@ -174,6 +174,14 @@ func (s snapshot) reviewedSwitchStillEligible(path, live *spec.FleetMeshPath, me
 		return endpoint != "" && endpoint == path.GetRelayEndpoint() &&
 			proto.Equal(path.GetLastGood(), pathSelection(live)) && s.relayGroupRollbackReady(live, members, old)
 	}
+	// A draft's rollback target reflects readiness at planning. Recheck it at
+	// apply, as a relay move does, so a stale pass can't arm a dead path.
+	if path.GetLastGood() != nil && proto.Equal(path.GetLastGood(), pathSelection(live)) {
+		a, b := members[live.GetFirstServer()], members[live.GetSecondServer()]
+		if !s.currentEcho(live, a, b, old).answering(s.paths.now) || !s.currentEcho(live, b, a, old).answering(s.paths.now) {
+			return false
+		}
+	}
 	return slices.ContainsFunc(s.reviewedAlternatives(live, members, old), func(p *spec.FleetMeshPath) bool {
 		return proto.Equal(p, pathSelection(path))
 	})
