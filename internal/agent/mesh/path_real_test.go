@@ -66,6 +66,32 @@ type pathNamespaceCase struct {
 
 type pathKernelHealth struct {
 	Peers []*agentv1.MeshHandshake
+	// CheckedAt is when the agent's echoes finished, taken in the namespace.
+	CheckedAt time.Time
+}
+
+// policyArrivals records when the controller handed each peer a generation,
+// before the test loop drains the channel.
+type policyArrivals struct {
+	mu sync.Mutex
+	at [2]map[uint64]time.Time
+}
+
+func (p *policyArrivals) record(i int, generation uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.at[i] == nil {
+		p.at[i] = make(map[uint64]time.Time)
+	}
+	if _, ok := p.at[i][generation]; !ok {
+		p.at[i][generation] = time.Now()
+	}
+}
+
+func (p *policyArrivals) get(i int, generation uint64) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.at[i][generation]
 }
 
 func TestMeshPathNamespaceHelper(t *testing.T) {
@@ -147,7 +173,7 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		probePeers(c.Desired, rows)
-		health := pathKernelHealth{Peers: rows}
+		health := pathKernelHealth{Peers: rows, CheckedAt: time.Now()}
 		if err := json.NewEncoder(os.Stdout).Encode(health); err != nil {
 			t.Fatal(err)
 		}
@@ -420,6 +446,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 	grants := make([]chan *agentv1.MeshPathProbeConfig, 2)
 	reports := make([]*agentv1.MeshReport, 2)
 	policies := make([]chan *agentv1.MeshDesired, 2)
+	arrivals := &policyArrivals{}
 	var keys [2]wgtypes.Key
 	publish := make([]func(*agentv1.MeshReport), 2)
 	for i, id := range ids {
@@ -427,6 +454,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 		policies[i] = make(chan *agentv1.MeshDesired, 1)
 		publish[i] = control.Connect(ctx, id, func(d *agentv1.MeshDesired) error {
 			if d.GetListenPort() != 0 {
+				arrivals.record(i, d.GetGeneration())
 				select {
 				case <-policies[i]:
 				default:
@@ -589,7 +617,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 		t.Fatalf("the measured private network did not reach Running: %v, %v", status, err)
 	}
 	if handoff {
-		verifyLiveHandoff(ctx, t, control, rev, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish, blackhole)
+		verifyLiveHandoff(ctx, t, control, rev, exe, ns, keys, applied, policies, arrivals, grants, activeGrants, reports, publish, blackhole)
 	}
 }
 
@@ -835,7 +863,7 @@ func scheduledProbeRound(schedule *probeSchedule, grant *agentv1.MeshPathProbeCo
 }
 
 func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.Manager, rev *revision.Engine, exe string, ns []string, keys [2]wgtypes.Key, applied [2]*agentv1.MeshDesired,
-	policies []chan *agentv1.MeshDesired, grants []chan *agentv1.MeshPathProbeConfig, activeGrants []*agentv1.MeshPathProbeConfig,
+	policies []chan *agentv1.MeshDesired, arrivals *policyArrivals, grants []chan *agentv1.MeshPathProbeConfig, activeGrants []*agentv1.MeshPathProbeConfig,
 	reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport), blackhole bool,
 ) {
 	t.Helper()
@@ -952,8 +980,10 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 							if firstFullMiss.IsZero() {
 								t.Fatal("the reviewed path rolled back before any full-size echo missed")
 							}
-							elapsed := time.Since(firstFullMiss).Round(time.Millisecond)
-							t.Logf("rollback +%s: peer %d received the restored revision %d", elapsed, i+1, generation)
+							// Time the controller's handoff, not when this loop drains it.
+							elapsed := arrivals.get(i, generation).Sub(firstFullMiss).Round(time.Millisecond)
+							t.Logf("rollback +%s: peer %d received the restored revision %d (test loop read it at +%s)",
+								elapsed, i+1, generation, time.Since(firstFullMiss).Round(time.Millisecond))
 							if elapsed >= rollbackLimit {
 								t.Fatalf("the full-size rollback took %s to reach peer %d (limit %s)", elapsed, i+1, rollbackLimit)
 							}
@@ -1029,14 +1059,18 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 							t.Logf("rollback: peer %d full-size echo passed after %d misses", i+1, fullMisses[i])
 						}
 						fullMisses[i] = 0
-					case fullMisses[i] == 0 || time.Since(lastFullMiss[i]) >= 3*time.Second:
-						if firstFullMiss.IsZero() {
-							firstFullMiss = time.Now()
+					case fullMisses[i] == 0 || health.CheckedAt.Sub(lastFullMiss[i]) >= 3*time.Second:
+						// Time each miss when the agent's echo finished. Both
+						// namespaces share the host clock, and the reads run in
+						// parallel, so a later decode can't delay an earlier miss.
+						if firstFullMiss.IsZero() || health.CheckedAt.Before(firstFullMiss) {
+							firstFullMiss = health.CheckedAt
 						}
 						fullMisses[i]++
-						lastFullMiss[i] = time.Now()
-						t.Logf("rollback +%s: peer %d full-size echo miss %d (small echo passed=%t)",
-							time.Since(firstFullMiss).Round(time.Millisecond), i+1, fullMisses[i], peer.GetProbePassed())
+						lastFullMiss[i] = health.CheckedAt
+						t.Logf("rollback +%s: peer %d full-size echo miss %d (small echo passed=%t, test read it at +%s)",
+							health.CheckedAt.Sub(firstFullMiss).Round(time.Millisecond), i+1, fullMisses[i], peer.GetProbePassed(),
+							time.Since(firstFullMiss).Round(time.Millisecond))
 					}
 				}
 			}

@@ -5,6 +5,7 @@ package mesh
 import (
 	"bytes"
 	"crypto/sha256"
+	"maps"
 	"testing"
 	"time"
 
@@ -965,92 +966,157 @@ func TestReviewedSwitchRollsBackAfterFullSizeMisses(t *testing.T) {
 		}
 		addTestPaddedPath(&base, path)
 	}
-	echoes := func(path *spec.FleetMeshPath, h echoHistory) map[string]map[string]echoHistory {
+	// Each end reports pinned small echoes on the old Tailscale path through
+	// the same stream code as production. true is a pass, false a miss.
+	type sample struct {
+		at   time.Duration
+		pass bool
+	}
+	oldPath := func(left, right []sample) map[string]map[string]echoHistory {
 		out := map[string]map[string]echoHistory{}
-		for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
-			h.selection = base.echoSelection(path, ends[0], ends[1], nil)
-			out[ends[0].GetServerId()] = map[string]echoHistory{ends[1].GetServerId(): h}
+		for i, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
+			own, other := ends[0], ends[1]
+			policy := &agentv1.MeshDesired{Generation: 4, PublicKey: own.GetPublicKey(), Peers: []*agentv1.MeshPeer{
+				{ServerId: other.GetServerId(), PublicKey: other.GetPublicKey(), Endpoint: fleet.PathEndpoint(tail, other.GetServerId()), RouteMtu: fleet.TailscaleMTU},
+			}}
+			st := &stream{applied: policy}
+			for _, row := range [][]sample{left, right}[i] {
+				st.observePaths(&agentv1.MeshReport{Running: true, Generation: 4, Peers: []*agentv1.MeshHandshake{{
+					ServerId: other.GetServerId(), ProbePassed: row.pass, ProbeEndpoint: policy.GetPeers()[0].GetEndpoint(), ProbeGeneration: 4,
+				}}}, now.Add(row.at))
+			}
+			out[own.GetServerId()] = st.echoes
 		}
 		return out
 	}
-	review := func(h echoHistory) *spec.FleetMeshPath {
+	review := func(s snapshot, echoes map[string]map[string]echoHistory) *spec.FleetMeshPath {
 		t.Helper()
-		s := base
-		s.paths.echoes = echoes(tail, h)
+		s.paths.echoes = echoes
 		next, _, err := s.reviewPathChange(&v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "b", Kind: fleet.PathIPv4})
 		if err != nil {
 			t.Fatal(err)
 		}
 		p := fleet.ReviewedPath(next, "a", "b")
-		if p.GetKind() != fleet.PathIPv4 || p.GetSwitchReason() != fleet.PathRecovered || !proto.Equal(p.GetPrevious(), pathSelection(tail)) {
-			t.Fatalf("review did not offer the measured IPv4 recovery: %v", p)
+		if p.GetKind() != fleet.PathIPv4 || !proto.Equal(p.GetPrevious(), pathSelection(tail)) {
+			t.Fatalf("review did not offer the measured IPv4 move: %v", p)
 		}
 		return p
 	}
+	answering := []sample{{0, true}}
+	threeLost := []sample{{-12 * time.Second, true}, {-8 * time.Second, false}, {-4 * time.Second, false}, {0, false}}
 	for _, c := range []struct {
-		name     string
-		h        echoHistory
-		lastGood bool
+		name        string
+		left, right []sample
+		lastGood    bool
 	}{
-		{"answering", echoHistory{at: now, passed: true, passedAt: now}, true},
-		{"one lost echo", echoHistory{at: now, misses: 1, passedAt: now.Add(-1500 * time.Millisecond)}, true},
-		{"two lost echoes", echoHistory{at: now, misses: 2, passedAt: now.Add(-7 * time.Second)}, true},
-		{"three lost echoes", echoHistory{at: now, misses: pathMisses, passedAt: now.Add(-11 * time.Second)}, false},
-		{"no recent pass", echoHistory{at: now, misses: 1, passedAt: now.Add(-pathAnswering - time.Second)}, false},
-		{"never answered", echoHistory{at: now, misses: 1}, false},
+		{"answering", answering, answering, true},
+		{"one lost echo", []sample{{-1500 * time.Millisecond, true}, {0, false}}, answering, true},
+		{"two lost echoes", []sample{{-7 * time.Second, true}, {-4 * time.Second, false}, {0, false}}, answering, true},
+		{"three lost echoes", threeLost, answering, false},
+		{"pass 16 s old", []sample{{-16 * time.Second, true}}, answering, false},
+		{"no recent pass", []sample{{-20 * time.Second, true}, {-2 * time.Second, false}}, answering, false},
+		{"never answered", []sample{{0, false}}, answering, false},
+		{"other end lost three", answering, threeLost, false},
 	} {
-		if got := review(c.h).GetLastGood() != nil; got != c.lastGood {
+		p := review(base, oldPath(c.left, c.right))
+		if got := p.GetLastGood() != nil; got != c.lastGood {
 			t.Errorf("%s: the reviewed move kept a rollback target=%t, want %t", c.name, got, c.lastGood)
+		}
+		if p.GetSwitchReason() != fleet.PathRecovered {
+			t.Errorf("%s: a healthy outer path recorded reason %q", c.name, p.GetSwitchReason())
 		}
 	}
 
-	reviewed := review(echoHistory{at: now, misses: 1, passedAt: now.Add(-time.Second)})
-	s := base
-	s.config = proto.CloneOf(base.config)
-	s.config.Paths = []*spec.FleetMeshPath{reviewed}
+	// An outer discovery failure on the old path uses the same echo verdict
+	// for the switch reason, so an armed target is always restorable.
+	failedOuter := base
+	failedOuter.paths.results = maps.Clone(base.paths.results)
+	for _, key := range base.pathKeys(tail, nil) {
+		row := proto.CloneOf(base.paths.results[key])
+		row.Outcome = fleet.ProbeNoAnswer
+		failedOuter.paths.results[key] = row
+	}
+	if !failedOuter.pathFailed(tail, nil) {
+		t.Fatal("fixture: the old path's outer tests did not fail")
+	}
+	lossy := []sample{{-1500 * time.Millisecond, true}, {0, false}}
+	if p := review(failedOuter, oldPath(lossy, lossy)); p.GetSwitchReason() != fleet.PathRecovered || !proto.Equal(p.GetLastGood(), p.GetPrevious()) {
+		t.Errorf("an answering old path with failed outer tests armed reason %q with target %v", p.GetSwitchReason(), p.GetLastGood())
+	}
+	dead := []sample{{-20 * time.Second, true}, {0, false}}
+	if p := review(failedOuter, oldPath(dead, dead)); p.GetSwitchReason() != fleet.PathReviewedFallback || p.GetLastGood() != nil {
+		t.Errorf("a silent old path with failed outer tests recorded reason %q with target %v", p.GetSwitchReason(), p.GetLastGood())
+	}
+
+	reviewed := review(base, oldPath(lossy, lossy))
+	switched := time.Unix(reviewed.GetSwitchedUnix(), 0)
 	// The agent reports a pinned echo every 4 s. Small echoes pass on the new
 	// path while full-size echoes at its 1440 ceiling fail.
-	policy := &agentv1.MeshDesired{Generation: 5, PublicKey: a.GetPublicKey(), Peers: []*agentv1.MeshPeer{
-		{ServerId: "b", PublicKey: b.GetPublicKey(), Endpoint: fleet.PathEndpoint(reviewed, "b"), RouteMtu: fleet.PathMTUIPv4},
-	}}
-	st := &stream{applied: policy}
-	sample := func(at time.Time, full bool) bool {
-		return st.observePaths(&agentv1.MeshReport{Running: true, Generation: 5, Peers: []*agentv1.MeshHandshake{{
-			ServerId: "b", ProbePassed: true, ProbeEndpoint: policy.GetPeers()[0].GetEndpoint(), ProbeGeneration: 5,
-			ProbeMtu: fleet.PathMTUIPv4, FullProbePassed: full,
-		}}}, at)
-	}
-	restore := func(at time.Time) *spec.FleetMesh {
-		s.paths.now = at
-		s.paths.echoes = map[string]map[string]echoHistory{"a": st.echoes}
-		return s.restoreReviewedPaths()
-	}
-	first := now.Add(2 * time.Second)
-	sample(first, false)
-	if sample(first.Add(fleet.PathEchoInterval), true) || restore(first.Add(fleet.PathEchoInterval)) != nil {
-		t.Fatal("one lost full-size echo rolled the pair back")
-	}
-	start := first.Add(2 * fleet.PathEchoInterval)
-	for i := range pathMisses {
-		at := start.Add(time.Duration(i) * fleet.PathEchoInterval)
-		woke := sample(at, false)
-		if i < pathMisses-1 {
-			if restore(at) != nil {
-				t.Fatalf("%d full-size misses rolled the pair back", i+1)
+	run := func(misses []time.Duration, passAt time.Duration, reconcile time.Duration) (restored bool, woke bool) {
+		t.Helper()
+		s := base
+		s.config = proto.CloneOf(base.config)
+		s.config.Paths = []*spec.FleetMeshPath{proto.CloneOf(reviewed)}
+		policy := &agentv1.MeshDesired{Generation: 5, PublicKey: a.GetPublicKey(), Peers: []*agentv1.MeshPeer{
+			{ServerId: "b", PublicKey: b.GetPublicKey(), Endpoint: fleet.PathEndpoint(reviewed, "b"), RouteMtu: fleet.PathMTUIPv4},
+		}}
+		st := &stream{applied: policy}
+		report := func(at time.Duration, full bool) bool {
+			return st.observePaths(&agentv1.MeshReport{Running: true, Generation: 5, Peers: []*agentv1.MeshHandshake{{
+				ServerId: "b", ProbePassed: true, ProbeEndpoint: policy.GetPeers()[0].GetEndpoint(), ProbeGeneration: 5,
+				ProbeMtu: fleet.PathMTUIPv4, FullProbePassed: full,
+			}}}, switched.Add(at))
+		}
+		for i, at := range misses {
+			if passAt != 0 && i == 1 {
+				report(passAt, true)
 			}
-			continue
+			woke = report(at, false) || woke
+		}
+		s.paths.now = switched.Add(reconcile)
+		s.paths.echoes = map[string]map[string]echoHistory{"a": st.echoes}
+		p := fleet.ReviewedPath(s.restoreReviewedPaths(), "a", "b")
+		if p != nil && (p.GetSwitchReason() != fleet.PathRestored || !proto.Equal(pathSelection(p), pathSelection(tail))) {
+			t.Fatalf("the restore chose the wrong path: %v", p)
+		}
+		return p != nil, woke
+	}
+	seconds := func(v ...float64) []time.Duration {
+		out := make([]time.Duration, len(v))
+		for i, x := range v {
+			out[i] = time.Duration(x * float64(time.Second))
+		}
+		return out
+	}
+	if restored, _ := run(seconds(2, 10), 6*time.Second, 10*time.Second); restored {
+		t.Fatal("full-size misses separated by a pass rolled the pair back")
+	}
+	if restored, _ := run(seconds(2, 6), 0, 6*time.Second); restored {
+		t.Fatal("two full-size misses rolled the pair back")
+	}
+	for _, c := range []struct {
+		name      string
+		misses    []time.Duration
+		reconcile time.Duration
+		restored  bool
+	}{
+		// The third miss at the 4 s echo interval lands 8 s after the first.
+		{"early", seconds(2, 6, 10), 10 * time.Second, true},
+		// The overlap ends at 90 s. Streaks that began inside it still count.
+		{"third miss before expiry, reconcile after the debounce", seconds(81.9, 85.9, 89.9), 90200 * time.Millisecond, true},
+		{"third miss after expiry", seconds(83, 87, 91), 91 * time.Second, true},
+		{"streak began after expiry", seconds(90.5, 94.5, 98.5), 98500 * time.Millisecond, false},
+		{"reconcile past the grace", seconds(83, 87, 91), 90*time.Second + pathRestoreGrace + time.Second, false},
+	} {
+		restored, woke := run(c.misses, 0, c.reconcile)
+		if restored != c.restored {
+			t.Errorf("%s: restored=%t, want %t", c.name, restored, c.restored)
 		}
 		if !woke {
-			t.Fatal("the third full-size miss did not wake the controller")
+			t.Errorf("%s: the third full-size miss did not wake the controller", c.name)
 		}
-		restored := restore(at)
-		p := fleet.ReviewedPath(restored, "a", "b")
-		if p.GetSwitchReason() != fleet.PathRestored || !proto.Equal(pathSelection(p), pathSelection(tail)) {
-			t.Fatalf("three full-size misses did not restore the reviewed rollback: %v", p)
-		}
-		// Within 20 s of the first miss, with time for reconcile and commit.
-		if elapsed := at.Sub(start); elapsed > 10*time.Second {
-			t.Fatalf("counting three full-size misses took %s", elapsed)
+		if c.restored && c.reconcile-c.misses[0] >= 20*time.Second {
+			t.Errorf("%s: restored %s after the first miss, past the 20 s bound", c.name, c.reconcile-c.misses[0])
 		}
 	}
 }

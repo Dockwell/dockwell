@@ -24,12 +24,16 @@ const (
 	pathEchoSpacing = 3 * time.Second
 	// A path keeps answering through a lost echo or two. Three consecutive
 	// misses or no pass for this long mark it failed for review and rollback.
-	pathAnswering   = 15 * time.Second
-	pathReceiptWait = 5 * time.Second
-	pathReturns     = 2
-	pathHold        = 2 * time.Minute
-	pathDwell       = 30 * time.Second
-	pathMaxBackoff  = 2
+	pathAnswering = 15 * time.Second
+	// A miss streak that began while the previous ingress was installed can
+	// still restore a direct move this long after the overlap ends. Counting
+	// three misses, the reconcile and the commit fit in it.
+	pathRestoreGrace = 20 * time.Second
+	pathReceiptWait  = 5 * time.Second
+	pathReturns      = 2
+	pathHold         = 2 * time.Minute
+	pathDwell        = 30 * time.Second
+	pathMaxBackoff   = 2
 )
 
 type receiptKey struct {
@@ -47,8 +51,10 @@ type echoHistory struct {
 	verified   time.Time
 	selection  echoSelection
 	misses     int
+	missSince  time.Time // first miss of the current streak
 	fullMisses int
 	fullAt     time.Time
+	fullSince  time.Time // first full-size miss of the current streak
 	passed     bool
 	passedAt   time.Time
 }
@@ -56,7 +62,7 @@ type echoHistory struct {
 // answering applies the same hysteresis as fallback: a single lost echo
 // leaves a recently answering path working.
 func (h echoHistory) answering(now time.Time) bool {
-	return h.passed || !h.passedAt.IsZero() && h.misses < pathMisses && now.Sub(h.passedAt) <= pathAnswering
+	return !h.passedAt.IsZero() && h.misses < pathMisses && now.Sub(h.passedAt) <= pathAnswering
 }
 
 type echoSelection struct {
@@ -194,6 +200,9 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 			history.misses = 0
 			history.at, history.passedAt = now, now
 		} else if history.misses == 0 || now.Sub(history.at) >= pathEchoSpacing {
+			if history.misses == 0 {
+				history.missSince = now
+			}
 			history.misses = min(history.misses+1, pathMisses)
 			history.at = now
 		}
@@ -207,6 +216,9 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 			} else if history.fullMisses == 0 || now.Sub(history.fullAt) >= pathEchoSpacing {
 				// Full-size misses use the liveness spacing, so samples at the 4 s
 				// echo interval each count and a rollback needs no extra rounds.
+				if history.fullMisses == 0 {
+					history.fullSince = now
+				}
 				history.fullMisses = min(history.fullMisses+1, pathMisses)
 				history.fullAt = now
 			}
@@ -560,10 +572,22 @@ func previousIngressUntil(path *spec.FleetMeshPath) time.Time {
 	return time.Unix(path.GetSwitchedUnix(), 0).Add(pathOverlap(path))
 }
 
+// reviewMiss judges a streak by when it began, not by when reconciliation
+// runs: a streak that started before the previous ingress expired counts
+// even if its third miss or the reconcile lands after the deadline.
 func (s snapshot) reviewMiss(live *spec.FleetMeshPath, h echoHistory) bool {
-	switched := time.Unix(live.GetSwitchedUnix(), 0)
-	return h.fullMisses >= pathMisses && !h.fullAt.Before(switched) && s.paths.now.Sub(h.fullAt) <= fleet.ProbeFreshness ||
-		h.misses >= pathMisses && !h.at.Before(switched)
+	switched, until := time.Unix(live.GetSwitchedUnix(), 0), previousIngressUntil(live)
+	open := s.paths.now.Before(until)
+	return h.fullMisses >= pathMisses && !h.fullAt.Before(switched) && s.paths.now.Sub(h.fullAt) <= fleet.ProbeFreshness &&
+		(open || h.fullSince.Before(until)) ||
+		h.misses >= pathMisses && !h.at.Before(switched) && (open || h.missSince.Before(until))
+}
+
+// restoreOpen keeps a reviewed move restorable while its previous ingress is
+// installed and, for a direct move, through a bounded grace after it.
+func (s snapshot) restoreOpen(live *spec.FleetMeshPath) bool {
+	until := previousIngressUntil(live)
+	return s.paths.now.Before(until) || !relayMove(live) && s.paths.now.Before(until.Add(pathRestoreGrace))
 }
 
 func (s snapshot) failedReview(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
@@ -582,7 +606,7 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 	relay := members[s.config.GetRelayServer()]
 	for _, live := range s.config.GetPaths() {
 		if live.GetSwitchReason() != fleet.PathRecovered && live.GetSwitchReason() != fleet.PathRelayMoved ||
-			!s.paths.now.Before(previousIngressUntil(live)) || rolledBackPath(live) {
+			!s.restoreOpen(live) || rolledBackPath(live) {
 			continue
 		}
 		prior := fleet.PreviousPath(live, relay)

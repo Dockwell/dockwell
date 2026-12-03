@@ -19,8 +19,10 @@ import (
 )
 
 func (s snapshot) reviewPathFailed(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
+	// The same verdict arms the rollback target, so a switch never records a
+	// target under a reason restoreReviewedPaths won't restore.
 	return s.fallbackFailed(live, a, b, relay) || s.pathFailed(live, relay) &&
-		!s.currentEcho(live, a, b, relay).passed && !s.currentEcho(live, b, a, relay).passed
+		!s.currentEcho(live, a, b, relay).answering(s.paths.now) && !s.currentEcho(live, b, a, relay).answering(s.paths.now)
 }
 
 // Plan and status use the same candidates. Reviewed changes can use an
