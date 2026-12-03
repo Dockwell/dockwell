@@ -1451,11 +1451,26 @@ func TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel(t *testing.T) {
 	ip("netns", "exec", names[1], "conntrack", "-F")
 	leased.PathLease.ExpiresUnix = time.Now().Add(-time.Second).Unix()
 	helper(0, pathNamespaceCase{Expire: true, Desired: leased, Key: keys[0]})
-	health := observation(settled)
 	want := []string{settled.GetPeers()[0].GetEndpoint(), net.JoinHostPort(learned[1], "51820")}
-	for i, row := range health.Peers {
-		if row.GetObservedEndpoint() != want[i] || !row.GetProbePassed() {
-			t.Fatalf("peer %d after lease expiry has %v, want a working %s", i, row, want[i])
+	// One inner echo can be lost, so a peer counts as working on any of a few
+	// reads in a row. Its endpoint must be right on every one.
+	working := make([]bool, len(want))
+	var last pathKernelHealth
+	for range 5 {
+		last = observation(settled)
+		for i, row := range last.Peers {
+			if row.GetObservedEndpoint() != want[i] {
+				t.Fatalf("peer %d after lease expiry is at %s, want %s: %v", i, row.GetObservedEndpoint(), want[i], row)
+			}
+			working[i] = working[i] || row.GetProbePassed()
+		}
+		if !slices.Contains(working, false) {
+			return
+		}
+	}
+	for i, ok := range working {
+		if !ok {
+			t.Fatalf("peer %d after lease expiry stayed at %s, but no inner echo passed in 5 reads: %v", i, want[i], last.Peers[i])
 		}
 	}
 }
