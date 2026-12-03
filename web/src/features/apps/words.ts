@@ -36,7 +36,8 @@ export function useAppWords(): AppWords {
           case "rollback-failed":
             return t`Rollback failed`;
           case "offline":
-            return t`${servers} offline`;
+            // Down, or waiting for its agent, as every fleet screen says a server is (#1049).
+            return state.away === "waiting" ? t`${servers} waiting for its agent` : t`${servers} down`;
           case "rolled-back":
             return t`Rolled back`;
           case "unplaced":

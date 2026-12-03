@@ -29,6 +29,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { LossPolicyControls, RebalanceButton } from "../servers/LossPolicyControls";
+import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { RefLink } from "../shell/RefLink";
 import { useApp } from "./AppContext";
@@ -74,6 +75,8 @@ export function ReplicasPanel() {
 
 function Replicas() {
   const { t, i18n } = useLingui();
+  const { servers: fleetServers } = useFleetView();
+  const stateOf = useServerState();
   const { service, health } = useApp();
   const words = useHealthWords();
   const sheet = useChangeSheet();
@@ -336,6 +339,9 @@ function Replicas() {
           const picked = want.mode === "servers" && want.servers.includes(s.serverId);
           const gains = want.mode === "servers" ? picked && !s.replica : s.chosen && !s.replica;
           const loses = want.mode === "servers" ? s.replica && !picked : s.replica && !s.chosen;
+          const listed = fleetServers?.find((f) => f.id === s.serverId);
+          const awayState = listed ? stateOf(listed) : undefined;
+          const away = awayState && awayState.kind !== "live" ? awayState : undefined;
           return (
             <li key={s.serverId} className={cx("replicas-row", !s.replica && !gains && "is-idle")}>
               {want.mode === "servers" && !placement.pinnedBecause ? (
@@ -359,11 +365,17 @@ function Replicas() {
                   {s.serverName}
                 </RefLink>
               </code>
-              {s.replica && h ? <StatusBadge status={h.status} label={words.kind(h.kind)} labelIsState /> : null}
+              {away ? (
+                // A server that's down, or waiting for its agent, in the word every fleet screen has for it (#1049).
+                <StatusBadge status={away.status} label={away.word} labelIsState />
+              ) : s.replica && h ? (
+                <StatusBadge status={h.status} label={words.kind(h.kind)} labelIsState />
+              ) : null}
               {gains ? <Tag label={t`Gains a replica`} /> : null}
               {loses ? <Tag label={t`Loses its replica`} /> : null}
               {s.cordoned ? <Tag label={t`Cordoned`} /> : null}
-              <span className="replicas-reason">{s.reason}</span>
+              {/* The scheduler's "offline" is what the badge says already. */}
+              {away && s.reason === "offline" ? null : <span className="replicas-reason">{s.reason}</span>}
             </li>
           );
         })}

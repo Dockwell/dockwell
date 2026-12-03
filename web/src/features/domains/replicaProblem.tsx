@@ -5,7 +5,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
 
 import { RouterButtonLink } from "../../lib/links";
-import { UpdateAgentLink, useMayUpdateAgents } from "../servers/AgentUpdate";
+import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 
 /** Where docs/fleet.md says how to fix what keeps a replica off its fleet address. */
 const FLEET_DOCS = "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md";
@@ -41,7 +41,7 @@ const docs = (anchor: string, label: string): ReplicaAction => ({
   label,
 });
 
-/** A server-wide problem in the panel's words, with its docs section or Update its agent. */
+/** A server-wide problem in the panel's words, with its docs section or Upgrade agent. */
 export interface ServerProblem {
   words: ReactNode;
   /** None for an outdated agent where the reader may not update it: the words say the fix. */
@@ -58,11 +58,11 @@ export function useServerProblem(): (
   server?: ReactNode,
 ) => ServerProblem | undefined {
   const { t } = useLingui();
-  const mayUpdate = useMayUpdateAgents();
+  const mayUpdate = useMayUpgradeAgents();
   return (reason, serverId, server) => {
     switch (reason) {
       case FleetAddressReason.AGENT_OUTDATED:
-        // Beside Update its agent, the fact; with no way to update it, the fix in words too.
+        // Beside Upgrade agent, the fact; with no way to update it, the fix in words too.
         if (mayUpdate)
           return {
             words: server ? (
@@ -184,7 +184,7 @@ function sentenceCase(words: string): string {
 export function ReplicaActionButton({ action }: { action: ReplicaAction }) {
   switch (action.kind) {
     case "agent":
-      return <UpdateAgentLink serverId={action.serverId} />;
+      return <UpgradeAgentLink serverIds={[action.serverId]} />;
     case "app":
       return (
         <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: action.serviceId }} variant="secondary" size="sm">

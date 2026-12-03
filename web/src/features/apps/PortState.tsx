@@ -2,10 +2,9 @@
 
 import { PortAnswer } from "@dockwell/api";
 import { useLingui } from "@lingui/react/macro";
-import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-
 import { reasonOf, sentence } from "../../lib/errors";
+import { UpgradeAgentTextLink } from "../servers/AgentUpdate";
 import type { AppPort, useServicePorts } from "./appPorts";
 import { StateLine } from "./DomainStep";
 
@@ -64,13 +63,7 @@ export function PortState({
         return said(
           t`${server}'s agent is too old to check ports`,
           read.server ? (
-            <Link
-              className="domain-step-act"
-              to="/servers/$serverId/updates"
-              params={{ serverId: read.server.serverId }}
-            >
-              {t`Update its agent`}
-            </Link>
+            <UpgradeAgentTextLink className="domain-step-act" serverId={read.server.serverId} />
           ) : undefined,
         );
       case "unavailable":

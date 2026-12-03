@@ -91,7 +91,7 @@ describe("ServerHistory", () => {
     fireEvent.keyDown(charts[0] as Element, { key: "ArrowRight" });
     expect(screen.getAllByText("No data before Dockwell joined")).toHaveLength(5);
     fireEvent.keyDown(charts[0] as Element, { key: "ArrowRight" });
-    expect(screen.getAllByText("The agent was offline")).toHaveLength(5);
+    expect(screen.getAllByText("web-1 was down for this time")).toHaveLength(5);
     fireEvent.keyDown(charts[0] as Element, { key: "ArrowRight" });
     expect(screen.getByText("42.5%")).toBeInTheDocument();
 
@@ -133,8 +133,8 @@ describe("ServerHistory", () => {
           }),
       },
     });
-    expect(await screen.findByText("The agent was offline")).toBeVisible();
-    expect(screen.getAllByText("The agent was offline")).toHaveLength(1);
+    expect(await screen.findByText("db-3 was down for this time")).toBeVisible();
+    expect(screen.getAllByText("db-3 was down for this time")).toHaveLength(1);
     expect(screen.queryAllByRole("img")).toHaveLength(0);
     expect(screen.getByRole("radiogroup", { name: "Time range" })).toBeVisible();
   });

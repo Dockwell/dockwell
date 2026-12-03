@@ -380,7 +380,10 @@ describe("a server's Firewall tab", () => {
     expect(
       screen.getByText("The agent on hz-1 is older than the control plane, so it can't read the firewall."),
     ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Update its agent" })).toHaveAttribute("href", "/servers/srv_1/updates");
+    expect(screen.getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_1&action=upgrade",
+    );
   });
 
   it("deduplicates identical unreachable errors across firewall, SSH, and fail2ban", async () => {

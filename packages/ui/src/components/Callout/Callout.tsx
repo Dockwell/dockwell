@@ -36,8 +36,15 @@ export function Callout({ tone = "info", title, children, actions, shape, stacke
       className={cx("dw-callout", `dw-tone-${spec.tone}`, stacked && "dw-callout-stacked", className)}
       role={tone === "critical" ? "alert" : "status"}
     >
-      {/* Not knowing is grey wherever it's drawn, as that shape is, whatever the tone around it. */}
-      <span className={cx("dw-callout-glyph", shape === "dashed-ring" && "dw-tone-unknown")}>
+      {/* Not knowing is grey wherever it's drawn, as that shape is, whatever the tone around it, and so is
+          the idle ring of something waiting: a shape keeps its own colour. */}
+      <span
+        className={cx(
+          "dw-callout-glyph",
+          shape === "dashed-ring" && "dw-tone-unknown",
+          shape === "ring" && "dw-tone-idle",
+        )}
+      >
         <Glyph shape={shape ?? spec.shape} size={10} />
       </span>
       <div className="dw-callout-body">

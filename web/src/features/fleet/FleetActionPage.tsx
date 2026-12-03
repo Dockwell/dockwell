@@ -2,7 +2,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { durationFromMs, timestampDate } from "@bufbuild/protobuf/wkt";
-import { createClient } from "@connectrpc/connect";
+import { type Client, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   type Change,
@@ -11,6 +11,7 @@ import {
   type FleetRollout,
   FleetRolloutSchema,
   type Server,
+  ServerService,
   SystemServiceAction,
 } from "@dockwell/api";
 import {
@@ -20,17 +21,20 @@ import {
   type FleetServer,
   Icon,
   type IconName,
+  PHONE_QUERY,
   SegmentedControl,
   StatusBadge,
   Switch,
   TextField,
+  useMediaQuery,
   useUIStrings,
 } from "@dockwell/ui";
-import { plural } from "@lingui/core/macro";
+import { i18n } from "@lingui/core";
+import { msg, plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery as useAnyQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 
 import { formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
@@ -51,6 +55,7 @@ import {
   selectorText,
   termText,
 } from "../servers/labels";
+import { useServerState } from "../servers/serverState";
 import { useServerTiles } from "../servers/tiles";
 import { useFleet } from "../servers/useFleet";
 import { Page } from "../shell/Page";
@@ -63,10 +68,19 @@ export interface FleetActionSearch {
   servers?: string;
   /** A selector of their labels, such as "pool:web region:eu" (ADR 0091). */
   selector?: string;
+  /** The action to start with, as Upgrade agent opens it with upgrade picked (#1049, B2). */
+  action?: ActionKind;
 }
 
 /** The actions a fleet action takes, each a plan method of its own (ADR 0094). */
-type ActionKind = "updates" | "unit" | "upgrade" | "reboot";
+export type ActionKind = "updates" | "unit" | "upgrade" | "reboot";
+
+const ACTION_KINDS: readonly ActionKind[] = ["updates", "unit", "upgrade", "reboot"];
+
+/** Whether a value from the URL names an action. */
+export function isFleetActionKind(value: unknown): value is ActionKind {
+  return typeof value === "string" && (ACTION_KINDS as readonly string[]).includes(value);
+}
 
 /** What a unit action does, of those a fleet runs. */
 type UnitVerb = "restart" | "reload" | "start" | "stop";
@@ -106,7 +120,7 @@ export function FleetActionPage({
     () => (picked ? all.filter((s) => picked.includes(s.id)) : all.filter((s) => matchesSelector(selector, s.labels))),
     [all, picked, selector],
   );
-  const [action, setAction] = useState<ActionKind>("updates");
+  const [action, setAction] = useState<ActionKind>(search.action ?? "updates");
   const [everyUpdate, setEveryUpdate] = useState(false);
   // A reboot may move each server's replicas to servers it doesn't reboot first (ADR 0118).
   const [drainFirst, setDrainFirst] = useState(false);
@@ -117,6 +131,9 @@ export function FleetActionPage({
   const [pause, setPause] = useState("");
   const [stopFirst, setStopFirst] = useState(true);
   const release = agentRelease(all);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const services = useSharedServices(action === "unit" ? targets : []);
+  const servicesId = useId();
 
   if (fleet.status === "connecting") {
     return (
@@ -142,7 +159,24 @@ export function FleetActionPage({
     acting.some((s) => s.controlServer),
   );
   const unitOk = action !== "unit" || SERVICE_NAME.test(unitName.trim());
-  const pickedText = picked ? targets.map((s) => s.name).join(", ") : "";
+  // Each wave's servers, in the order the plan takes them, so every wave can name its own (#1049, F1).
+  const waveServers = splitWaves(acting, waves);
+  const ready = acting.length > 0 && unitOk && (action !== "upgrade" || release !== undefined);
+  const plan: PlanInput = {
+    servers: picked ?? (search.selector ? undefined : all.map((s) => s.id)),
+    selector: picked ? "" : selectorText(selector.terms, selector.bad),
+    rollout: create(FleetRolloutSchema, {
+      noCanary: !canary,
+      batchSize,
+      keepGoing: !stopFirst,
+      ...(pauseMinutes > 0 ? { pause: durationFromMs(Math.round(pauseMinutes * 60_000)) } : {}),
+    }),
+    action,
+    everyUpdate,
+    drainFirst: drainFirst && all.length > 1,
+    unitName: unitName.trim(),
+    unitAction: UNIT_ACTIONS[unitVerb],
+  };
 
   return (
     <Page
@@ -204,20 +238,39 @@ export function FleetActionPage({
             />
             {action === "unit" ? (
               <div className="fleet-action-unit">
+                {/* A pick of the services every targeted server has, as their System services tabs list them,
+                    and any other name typed (#1049, F3). */}
                 <TextField
                   label={t`System service`}
                   mono
-                  placeholder="nginx.service"
+                  placeholder={services[0] ?? "nginx.service"}
                   value={unitName}
                   onChange={(e) => setUnitName(e.target.value)}
                   spellCheck={false}
                   autoCapitalize="off"
+                  autoComplete="off"
+                  list={services.length > 0 ? servicesId : undefined}
+                  hint={
+                    services.length > 0
+                      ? plural(services.length, {
+                          one: "Pick the # service every server here has, or type another",
+                          other: "Pick one of the # services every server here has, or type another",
+                        })
+                      : undefined
+                  }
                   error={
                     unitName.trim() !== "" && !unitOk
                       ? t`That isn't a system service's name, such as nginx.service`
                       : undefined
                   }
                 />
+                {services.length > 0 ? (
+                  <datalist id={servicesId}>
+                    {services.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                ) : null}
                 <SegmentedControl<UnitVerb>
                   label={t`What to do to it`}
                   size="sm"
@@ -235,9 +288,8 @@ export function FleetActionPage({
           </Step>
           <Step number={3} title={t`Rollout`} sub={t`How fast, and when to stop`}>
             <Rollout
-              waves={waves}
+              waves={waveServers}
               servers={acting.length}
-              first={acting[0]?.name}
               canary={canary}
               onCanary={setCanary}
               batch={batch}
@@ -252,9 +304,10 @@ export function FleetActionPage({
         </div>
         <div className="fleet-side">
           <Summary
-            targets={acting.length}
-            waves={waves}
-            target={picked ? pickedText : selectorText(selector.terms) || t`Every server`}
+            acting={acting}
+            waves={waveServers}
+            selector={picked ? undefined : selectorText(selector.terms) || t`Every server`}
+            leftOut={<Leaving offline={offline} control={control} current={current} release={release} short />}
             action={action}
             everyUpdate={everyUpdate}
             unitVerb={unitVerb}
@@ -262,25 +315,16 @@ export function FleetActionPage({
             release={release}
             pauseMinutes={pauseMinutes}
             stopFirst={stopFirst}
-            ready={acting.length > 0 && unitOk && (action !== "upgrade" || release !== undefined)}
-            plan={{
-              servers: picked ?? (search.selector ? undefined : all.map((s) => s.id)),
-              selector: picked ? "" : selectorText(selector.terms, selector.bad),
-              rollout: create(FleetRolloutSchema, {
-                noCanary: !canary,
-                batchSize,
-                keepGoing: !stopFirst,
-                ...(pauseMinutes > 0 ? { pause: durationFromMs(Math.round(pauseMinutes * 60_000)) } : {}),
-              }),
-              action,
-              everyUpdate,
-              drainFirst: drainFirst && all.length > 1,
-              unitName: unitName.trim(),
-              unitAction: UNIT_ACTIONS[unitVerb],
-            }}
+            review={phone ? undefined : <ReviewPlan plan={plan} ready={ready} />}
           />
           <RecentFleetActions />
         </div>
+        {/* On a phone, Review plan stays in reach above the tab bar, as a sheet's foot does (#1049, F4). */}
+        {phone ? (
+          <div className="fleet-action-foot">
+            <ReviewPlan plan={plan} ready={ready} />
+          </div>
+        ) : null}
       </div>
     </Page>
   );
@@ -422,23 +466,42 @@ function Target({
   );
 }
 
-/** What the plan will leave out of the target, and why, in a line each. */
+/**
+ * What the plan will leave out of the target, and why, in a line each. Short, under the Summary's
+ * target, each says the server's state in the word every fleet screen has for it: "web-3 left out: down".
+ */
 function Leaving({
   offline,
   control,
   current,
   release,
+  short = false,
 }: {
   offline: readonly Server[];
   control: readonly Server[];
   current: readonly Server[];
   release: string | undefined;
+  short?: boolean;
 }) {
   const { t, i18n } = useLingui();
+  const stateOf = useServerState();
   const list = (servers: readonly Server[]) =>
-    new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(servers.map((s) => s.name));
+    new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(
+      [...servers].sort((a, b) => a.name.localeCompare(b.name)).map((s) => s.name),
+    );
   const lines: { icon: IconName; text: string }[] = [];
-  if (offline.length > 0) {
+  if (short) {
+    // One line for each reason, its servers by name; a state's word reads in lower case after the colon.
+    const byWhy = new Map<string, Server[]>();
+    const add = (why: string, server: Server) => byWhy.set(why, [...(byWhy.get(why) ?? []), server]);
+    for (const s of offline) add(stateOf(s).word.toLocaleLowerCase(i18n.locale), s);
+    for (const s of control) add(t`the control server`, s);
+    if (release) for (const s of current) add(t`runs ${release} already`, s);
+    for (const [why, servers] of byWhy) {
+      const names = list(servers);
+      lines.push({ icon: "minus", text: t`${names} left out: ${why}` });
+    }
+  } else if (offline.length > 0) {
     const names = list(offline);
     lines.push({
       icon: "clock",
@@ -448,11 +511,11 @@ function Leaving({
           : t`${names} aren't connected, so they aren't in this change`,
     });
   }
-  if (control.length > 0) {
+  if (!short && control.length > 0) {
     const names = list(control);
     lines.push({ icon: "server", text: t`${names} is the control server, which upgrades by the install script on it` });
   }
-  if (current.length > 0 && release) {
+  if (!short && current.length > 0 && release) {
     const names = list(current);
     lines.push({
       icon: "check",
@@ -461,7 +524,7 @@ function Leaving({
   }
   if (lines.length === 0) return null;
   return (
-    <ul className="fleet-target-leaving">
+    <ul className={cx("fleet-target-leaving", short && "is-short")}>
       {lines.map((line) => (
         <li key={line.text}>
           <Icon name={line.icon} size={14} />
@@ -556,7 +619,6 @@ function Actions({
 function Rollout({
   waves,
   servers,
-  first,
   canary,
   onCanary,
   batch,
@@ -567,10 +629,10 @@ function Rollout({
   stopFirst,
   onStopFirst,
 }: {
-  waves: number[];
+  /** Each wave's servers, in the order the plan takes them. */
+  waves: readonly (readonly Server[])[];
   /** How many servers take a step, as the preview has it. */
   servers: number;
-  first: string | undefined;
   canary: boolean;
   onCanary: (on: boolean) => void;
   batch: string;
@@ -583,21 +645,22 @@ function Rollout({
   onStopFirst: (on: boolean) => void;
 }) {
   const { t } = useLingui();
-  const strings = useUIStrings();
+  const waveWords = useWaveWords();
   return (
     <div className="fleet-rollout">
       <div className="fleet-rollout-row">
         <span className="fleet-rollout-label">{t`Waves`}</span>
         {waves.length > 0 ? (
           <ol className="fleet-waves" aria-label={t`Waves`}>
-            {waves.map((n, i) => {
-              const wave = i + 1;
+            {waves.map((wave, i) => {
+              const number = i + 1;
               return (
                 // biome-ignore lint/suspicious/noArrayIndexKey: a wave is its place in the order
-                <li key={i} className="fleet-wave" style={{ flexGrow: n }}>
-                  <span className="fleet-wave-rule">{t`Wave ${wave}`}</span>
-                  <span className={cx("fleet-wave-sub", i === 0 && canary && "is-mono")}>
-                    {i === 0 && canary && first ? first : strings.fleetGrid.servers(n)}
+                <li key={i} className="fleet-wave" style={{ flexGrow: wave.length }}>
+                  <span className="fleet-wave-rule">{t`Wave ${number}`}</span>
+                  {/* Every wave names its servers, as many as fit, then how many more (#1049, F1). */}
+                  <span className="fleet-wave-sub is-mono" title={wave.map((s) => s.name).join(", ")}>
+                    {waveWords(wave)}
                   </span>
                 </li>
               );
@@ -665,36 +728,61 @@ interface PlanInput {
   unitAction: SystemServiceAction;
 }
 
-/** The summary beside the form, with Review plan, which plans the action and opens its sheet. */
-function Summary({
-  targets,
-  waves,
-  target,
-  action,
-  everyUpdate,
-  unitVerb,
-  unitName,
-  release,
-  pauseMinutes,
-  stopFirst,
-  ready,
-  plan,
-}: {
-  targets: number;
-  waves: number[];
-  target: string;
-  action: ActionKind;
-  everyUpdate: boolean;
-  unitVerb: UnitVerb;
-  unitName: string;
-  release: string | undefined;
-  pauseMinutes: number;
-  stopFirst: boolean;
-  ready: boolean;
-  plan: PlanInput;
-}) {
+/** The servers of a wave by name, the first few, then how many more, as a line has room for. */
+function useWaveWords(): (wave: readonly Server[]) => string {
+  const { i18n } = useLingui();
+  return (wave) => {
+    const names = [...wave].sort((a, b) => a.name.localeCompare(b.name)).map((s) => s.name);
+    if (names.length <= WAVE_NAMES) {
+      return new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(names);
+    }
+    const shown = names.slice(0, WAVE_NAMES - 1).join(", ");
+    const more = names.length - (WAVE_NAMES - 1);
+    return plural(more, { one: `${shown} and # more`, other: `${shown} and # more` });
+  };
+}
+
+/** How many servers a wave names before it counts the rest. */
+const WAVE_NAMES = 3;
+
+/** The servers that take a step split into the waves the rollout has, in the order the plan takes them. */
+export function splitWaves(acting: readonly Server[], sizes: readonly number[]): Server[][] {
+  if (sizes.length === 0) return acting.length > 0 ? [[...acting]] : [];
+  const out: Server[][] = [];
+  let at = 0;
+  for (const n of sizes) {
+    out.push(acting.slice(at, at + n));
+    at += n;
+  }
+  return out;
+}
+
+/**
+ * A plan's refusal in words, for a fleet action: "Can't plan OS updates on web-2: {reason}", never the
+ * resource's kind or the server's ID, as the control plane's "can't plan on web-2: can't plan server.host
+ * host in srv_…: {reason}" has them (#1049, F2). Any other error is left as it is.
+ */
+export function fleetPlanError(error: unknown, what: string): unknown {
+  const err = ConnectError.from(error);
+  const said = (err.rawMessage || err.message).trim();
+  const found = /^can't plan on ([^:]+): (.+)$/is.exec(said);
+  if (!found) return error;
+  const [, server = "", rest = ""] = found;
+  const reason = rest
+    .replace(/^can't plan [a-z][\w.]* \S+ in srv_[0-9A-Za-z]+: /i, "")
+    .replace(/ in srv_[0-9A-Za-z]+/g, "");
+  return new ConnectError(
+    i18n._(msg`Can't plan ${what} on ${server}: ${reason}`),
+    err.code,
+    err.metadata,
+    err.details as ConstructorParameters<typeof ConnectError>[3],
+    err.cause,
+  );
+}
+
+/** Review plan: plans the action and opens its sheet, for whoever may plan it. */
+function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
   const { t } = useLingui();
-  const strings = useUIStrings();
   const transport = useTransport();
   const sheet = useChangeSheet();
   const client = useMemo(() => createClient(ChangeService, transport), [transport]);
@@ -706,26 +794,15 @@ function Summary({
     upgrade: may(ChangeService.method.planAgentUpgrade, { install: true }),
     reboot: may(ChangeService.method.planReboot, { install: true }),
   };
-  const allowed = mayPlan[action];
+  const allowed = mayPlan[plan.action];
   const [planning, setPlanning] = useState(false);
-  const serverWords = strings.fleetGrid.servers(targets);
-  const count = waves.length;
-  const waveWords = plural(count, { one: "# wave", other: "# waves" });
-  const headline = count > 1 ? t`${serverWords} in ${waveWords}` : serverWords;
-  const sizes = waves.map((n) => plural(n, { one: "# server", other: "# servers" })).join(" → ");
-  const service = unitName || "…";
-  const unitWords = {
-    restart: t`Restart ${service}`,
-    reload: t`Reload ${service}`,
-    start: t`Start ${service}`,
-    stop: t`Stop ${service}`,
-  }[unitVerb];
-  const actionWords = {
-    updates: everyUpdate ? t`Apply every OS update` : t`Apply OS security updates`,
-    unit: unitWords,
-    upgrade: release ? t`Upgrade the agent to ${release}` : t`Upgrade the agent`,
-    reboot: t`Reboot`,
-  }[action];
+  // What a refusal says the plan was for.
+  const what = {
+    updates: t`OS updates`,
+    unit: plan.unitName || t`a system service`,
+    upgrade: t`the agent's upgrade`,
+    reboot: t`a reboot`,
+  }[plan.action];
   const review = () => {
     setPlanning(true);
     const set = { serverIds: plan.servers ?? [], selector: plan.servers ? "" : plan.selector, rollout: plan.rollout };
@@ -743,12 +820,91 @@ function Summary({
             case "reboot":
               return await client.planReboot({ ...set, drain: plan.drainFirst });
           }
+        } catch (err) {
+          throw fleetPlanError(err, what);
         } finally {
           setPlanning(false);
         }
       },
     });
   };
+  return (
+    <Button
+      variant="primary"
+      icon="commit"
+      className="fleet-summary-review"
+      loading={planning}
+      disabled={!ready || !allowed.allowed}
+      onClick={review}
+      {...allowed.off}
+    >
+      <Trans>Review plan</Trans>
+    </Button>
+  );
+}
+
+/**
+ * The summary beside the form: the servers the plan takes, by name, with what it leaves out
+ * and why under them; the action; each wave's servers; then Review plan, where it isn't in
+ * the phone's foot.
+ */
+function Summary({
+  acting,
+  waves,
+  selector,
+  leftOut,
+  action,
+  everyUpdate,
+  unitVerb,
+  unitName,
+  release,
+  pauseMinutes,
+  stopFirst,
+  review,
+}: {
+  /** The servers that take a step, in the plan's order. */
+  acting: readonly Server[];
+  waves: readonly (readonly Server[])[];
+  /** The selector that picked them, or undefined for servers picked one by one. */
+  selector: string | undefined;
+  leftOut: ReactNode;
+  action: ActionKind;
+  everyUpdate: boolean;
+  unitVerb: UnitVerb;
+  unitName: string;
+  release: string | undefined;
+  pauseMinutes: number;
+  stopFirst: boolean;
+  review: ReactNode;
+}) {
+  const { t, i18n } = useLingui();
+  const strings = useUIStrings();
+  const waveWords = useWaveWords();
+  const serverWords = strings.fleetGrid.servers(acting.length);
+  const count = waves.length > 1 ? waves.length : 0;
+  const waveCount = plural(count, { one: "# wave", other: "# waves" });
+  const headline = count > 1 ? t`${serverWords} in ${waveCount}` : serverWords;
+  // By name, whatever order they were picked in; past a dozen, how many, with the selector that picked them.
+  const names = [...acting].sort((a, b) => a.name.localeCompare(b.name)).map((s) => s.name);
+  const target =
+    names.length === 0
+      ? t`None`
+      : names.length <= NAMED_UP_TO
+        ? new Intl.ListFormat(i18n.locale, { style: "short", type: "unit" }).format(names)
+        : (selector ?? serverWords);
+  const service = unitName || "…";
+  const unitWords = {
+    restart: t`Restart ${service}`,
+    reload: t`Reload ${service}`,
+    start: t`Start ${service}`,
+    stop: t`Stop ${service}`,
+  }[unitVerb];
+  const actionWords = {
+    updates: everyUpdate ? t`Apply every OS update` : t`Apply OS security updates`,
+    unit: unitWords,
+    upgrade: release ? t`Upgrade the agent to ${release}` : t`Upgrade the agent`,
+    reboot: t`Reboot`,
+  }[action];
   return (
     <aside className="dw-panel fleet-summary" aria-label={t`Summary`}>
       <div className="dw-panel-head">
@@ -759,31 +915,90 @@ function Summary({
         <p className="fleet-summary-headline">{headline}</p>
         <dl className="fleet-summary-facts">
           <dt>{t`Target`}</dt>
-          <dd className="is-mono">{target}</dd>
+          <dd>
+            <span className="is-mono">{target}</span>
+            {leftOut}
+          </dd>
           <dt>{t`Action`}</dt>
           <dd className={action === "unit" ? "is-mono" : undefined}>{actionWords}</dd>
           <dt>{t`Waves`}</dt>
-          <dd>{count > 1 ? sizes : t`None`}</dd>
+          <dd>
+            {count > 1 ? (
+              <ol className="fleet-summary-waves">
+                {waves.map((wave, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a wave is its place in the order
+                  <li key={i} className="is-mono">
+                    {waveWords(wave)}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              t`None`
+            )}
+          </dd>
           <dt>{t`Pause`}</dt>
           <dd>{pauseMinutes > 0 ? t`${pauseMinutes} min between waves` : t`None`}</dd>
           <dt>{t`Stops`}</dt>
           <dd>{stopFirst ? t`On the first step that fails` : t`Never; fails at the end if any step did`}</dd>
         </dl>
-        <Button
-          variant="primary"
-          icon="commit"
-          className="fleet-summary-review"
-          loading={planning}
-          disabled={!ready || !allowed.allowed}
-          onClick={review}
-          {...allowed.off}
-        >
-          <Trans>Review plan</Trans>
-        </Button>
+        {review}
         <p className="fleet-summary-note">{t`The plan says what each server would do, before anything runs.`}</p>
       </div>
     </aside>
   );
+}
+
+/**
+ * The names of the system services every one of a few servers has, as their System services tabs
+ * list them, read once: a session watches 8 servers' at most, so past 4 it reads the first 4.
+ */
+function useSharedServices(targets: readonly Server[]): string[] {
+  const transport = useTransport();
+  const ids = targets
+    .filter(connected)
+    .slice(0, SHARED_FROM)
+    .map((s) => s.id)
+    .sort();
+  const read = useAnyQuery({
+    queryKey: ["connect-query", { serviceName: ServerService.typeName, methodName: "SharedSystemServices" }, ids],
+    enabled: ids.length > 0,
+    retry: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const client = createClient(ServerService, transport);
+      const lists = await Promise.all(ids.map((serverId) => firstServices(client, serverId, signal)));
+      const known = lists.filter((list): list is string[] => list !== undefined);
+      const [first = [], ...rest] = known;
+      return first.filter((name) => rest.every((list) => list.includes(name))).sort((a, b) => a.localeCompare(b));
+    },
+  });
+  return read.data ?? [];
+}
+
+/** How many servers' system services the picker reads at most. */
+const SHARED_FROM = 4;
+
+/** The names of a server's system services, from the first list its watch sends, or undefined where it can't. */
+async function firstServices(
+  client: Client<typeof ServerService>,
+  serverId: string,
+  signal: AbortSignal,
+): Promise<string[] | undefined> {
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  signal.addEventListener("abort", stop);
+  try {
+    for await (const res of client.watchSystemServices({ serverId }, { signal: abort.signal })) {
+      return (res.list?.services ?? []).map((service) => service.name);
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    signal.removeEventListener("abort", stop);
+    abort.abort();
+  }
 }
 
 /** How many fleet actions the panel lists, and how many pages of changes it reads at most to find them. */

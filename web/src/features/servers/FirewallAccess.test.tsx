@@ -379,7 +379,7 @@ describe("SSH on a server's Firewall tab", () => {
     expect(
       await screen.findByText("The agent on hz-1 is older than the control plane, so it can't read fail2ban."),
     ).toBeVisible();
-    expect(screen.getAllByRole("link", { name: "Update its agent" })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "Upgrade agent" })).toHaveLength(2);
   });
 
   it("prefills administrator account and client address in SSH settings so Review plan enables after one change", async () => {

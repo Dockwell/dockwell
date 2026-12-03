@@ -77,6 +77,14 @@ describe("an app's state", () => {
     expect(appState(withState(DeploymentState.LIVE), [offline])).toMatchObject({ kind: "offline", servers: ["hz-1"] });
   });
 
+  it("says whether the servers it's about are down or waiting for their agents, as every fleet screen does", () => {
+    expect(appState(withState(DeploymentState.LIVE), [offline])).toMatchObject({ kind: "offline", away: "down" });
+    const pending = { ...offline, connection: Connection.PENDING };
+    expect(appState(withState(DeploymentState.LIVE), [pending])).toMatchObject({ kind: "offline", away: "waiting" });
+    expect(appState(withState(DeploymentState.PENDING), [pending])).toMatchObject({ kind: "waiting", away: "waiting" });
+    expect(appState(withState(DeploymentState.PENDING), [offline])).toMatchObject({ kind: "waiting", away: "down" });
+  });
+
   it("doesn't say live before it knows, while the fleet hasn't answered", () => {
     expect(appState(withState(DeploymentState.LIVE), undefined)).toMatchObject({ kind: "unknown", status: "stopped" });
   });

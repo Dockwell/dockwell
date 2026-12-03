@@ -50,7 +50,11 @@ export function gapKindOf(state: HistoryPointState): TimeSeriesGapKind | null {
   }
 }
 
-export function useHistoryFormatters(range: RangeKey) {
+/**
+ * How a history chart says its ticks, its hover time and its gaps. A gap while the server was
+ * down says so in the word every fleet screen has for it, naming the server where it's known (#1049).
+ */
+export function useHistoryFormatters(range: RangeKey, serverName?: string) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const longRange = range === "7d" || range === "30d";
@@ -65,7 +69,7 @@ export function useHistoryFormatters(range: RangeKey) {
       case "before-join":
         return t`No data before Dockwell joined`;
       case "offline":
-        return t`The agent was offline`;
+        return serverName ? t`${serverName} was down for this time` : t`The server was down for this time`;
       case "no-control-plane":
         return t`The control plane was offline`;
       case "not-running":
@@ -149,7 +153,7 @@ export function ServerHistory({ server }: { server: Server }) {
     { enabled: allowed, retry: false, refetchInterval: 60_000, refetchOnWindowFocus: false },
   );
 
-  const { locale, formatTick, formatHoverTime, gapLabel, keyboardHint } = useHistoryFormatters(range);
+  const { locale, formatTick, formatHoverTime, gapLabel, keyboardHint } = useHistoryFormatters(range, server.name);
 
   const points: readonly ServerHistoryPoint[] = query.data?.points ?? [];
   const timestamps = useMemo(() => points.map((p) => (p.time ? timestampMs(p.time) : 0)), [points]);

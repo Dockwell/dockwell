@@ -1960,8 +1960,8 @@ describe("an app's overview", () => {
       // Why there are no answers, with the way to fix it (the review's L5).
       const why = within(sheet).getByText(/hz-1's agent is too old to check ports/);
       expect(
-        within(why.closest(".domain-step-state") as HTMLElement).getByRole("link", { name: "Update its agent" }),
-      ).toHaveAttribute("href", `/servers/${SERVER}/updates`);
+        within(why.closest(".domain-step-state") as HTMLElement).getByRole("link", { name: "Upgrade agent" }),
+      ).toHaveAttribute("href", `/fleet-actions?servers=${SERVER}&action=upgrade`);
       expect(asked.length).toBeGreaterThan(0);
       expect(new Set(asked)).toEqual(new Set([SERVER]));
     });
@@ -3597,7 +3597,7 @@ describe("an app's overview", () => {
     const panel = await screen.findByRole("region", { name: "What runs" });
     await waitFor(() => expect(panel).toHaveTextContent("hz-1"));
     expect(panel).toHaveTextContent("hz-2");
-    expect(await screen.findByRole("status")).toHaveTextContent("hz-2 isn't connected");
+    expect(await screen.findByRole("status")).toHaveTextContent("hz-2 is down");
     await expectAccessible(container);
   });
 
@@ -3637,7 +3637,7 @@ describe("an app's overview", () => {
       ),
     );
     const note = await screen.findByRole("status");
-    await within(note).findByText(/hz-1 isn't connected/);
+    await within(note).findByText(/hz-1 is down/);
     expect(note).toHaveTextContent("Once it reconnects, Dockwell puts nginx:1.27 back");
     expect(note).not.toHaveTextContent("The deploy carries on");
     expect(within(note).getByRole("button", { name: "See why" })).toBeVisible();
@@ -5445,7 +5445,7 @@ describe("an app's deployments", () => {
     renderAt("/apps/svc_web/deployments", api([web], {}, hzOff));
     const table = await screen.findByRole("table", { name: "Deployments of web" });
     const r3 = await within(table).findByRole("row", { name: /r3/ });
-    await waitFor(() => expect(r3).toHaveTextContent("hz-1 offline"));
+    await waitFor(() => expect(r3).toHaveTextContent("hz-1 down"));
     expect(r3).not.toHaveTextContent("Live");
   });
 

@@ -29,7 +29,7 @@ import { useDetectionWords } from "../apps/detection";
 import { deployKeyNameOf, gitlabConnectionNameOf } from "../apps/gitHost";
 import { useServices } from "../apps/useServices";
 import { engineOfImage } from "../databases/useDatabases";
-import { useAgentBehind, useMayUpdateAgents } from "../servers/AgentUpdate";
+import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
@@ -1107,7 +1107,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
   const mesh = useMeshWords();
   const words = useChangeWords();
   const agentBehind = useAgentBehind();
-  const mayUpdateAgents = useMayUpdateAgents();
+  const mayUpdateAgents = useMayUpgradeAgents();
   const list = (names: readonly string[]) =>
     new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(names);
   const { rest } = useReaches(plan);
@@ -1234,16 +1234,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       case "fleet_ingress_old_agent": {
         const [domain = "", server = "", id = ""] = note.names;
         if (!server) break;
-        // Where its agent is known to be behind, the fix is updating it, one step away.
+        // Where its agent is known to be behind, the fix is upgrading it, one step away, as a fleet action.
         const update = id && mayUpdateAgents && agentBehind(id);
         return {
           key,
           server,
           title: t`${server} can't serve fleet addresses, so it won't serve ${domain}`,
           detail: update ? (
-            <Link to="/servers/$serverId/updates" params={{ serverId: id }}>
-              {t`Update its agent`}
-            </Link>
+            <UpgradeAgentTextLink serverId={id} />
           ) : (
             t`Check its network privileges, then plan this again.`
           ),

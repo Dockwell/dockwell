@@ -121,6 +121,8 @@ export interface ServerSummary {
   control?: boolean;
   /** Its CPU architecture, such as amd64, where its agent has said (ADR 0102). */
   architecture?: string;
+  /** Its OS, such as alpine, where its agent has said, for the commands its service manager takes. */
+  osId?: string;
 }
 
 /**
@@ -193,6 +195,7 @@ function summaries(servers: readonly Server[], prev: readonly ServerSummary[] | 
         : {}),
       ...(server.controlServer ? { control: true } : {}),
       ...(server.inventory?.architecture ? { architecture: server.inventory.architecture } : {}),
+      ...(server.inventory?.osId ? { osId: server.inventory.osId } : {}),
     };
     const old = prev?.[i];
     return old && sameSummary(old, summary) ? old : summary;
@@ -211,6 +214,7 @@ function sameSummary(a: ServerSummary, b: ServerSummary): boolean {
     a.dockerUnreadableSince === b.dockerUnreadableSince &&
     a.strained === b.strained &&
     a.architecture === b.architecture &&
+    a.osId === b.osId &&
     a.lent?.[0] === b.lent?.[0] &&
     a.lent?.[1] === b.lent?.[1] &&
     a.control === b.control

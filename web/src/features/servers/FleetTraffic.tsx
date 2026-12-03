@@ -31,7 +31,7 @@ import {
   useServerProblem,
 } from "../domains/replicaProblem";
 import { Problem, percent, replicaStatus, Share, TrafficPathSheet, useIngressLook } from "../domains/TrafficPath";
-import { UpdateAgentLink, useMayUpdateAgents } from "./AgentUpdate";
+import { UpgradeAgentLink, useMayUpgradeAgents } from "./AgentUpdate";
 import "./FleetTraffic.css";
 
 /** How often each fleet domain's path is read again while the page is open: shares and health move. */
@@ -113,7 +113,7 @@ export function FleetTraffic({ server }: { server: Server }) {
     })),
   });
   const look = useIngressLook({ here: true });
-  const mayUpdate = useMayUpdateAgents();
+  const mayUpdate = useMayUpgradeAgents();
   const problemOf = useReplicaProblem();
   const serverProblemOf = useServerProblem();
   // What this server's agent says as it connects, which holds for every replica here: said once.
@@ -169,7 +169,7 @@ export function FleetTraffic({ server }: { server: Server }) {
     <Panel
       title={t`Fleet traffic`}
       className="fleet-traffic"
-      actions={agentFix && mayUpdate ? <UpdateAgentLink serverId={server.id} /> : undefined}
+      actions={agentFix && mayUpdate ? <UpgradeAgentLink serverIds={[server.id]} /> : undefined}
       flush
     >
       {pending ? <LoadingStatus label={t`Reading the fleet's traffic`} /> : null}
@@ -178,7 +178,7 @@ export function FleetTraffic({ server }: { server: Server }) {
         return problem ? (
           <div key={reason} className="fleet-traffic-server">
             <Problem>{problem.words}</Problem>
-            {/* Update its agent is the card's own, in its header. */}
+            {/* Upgrade agent is the card's own, in its header. */}
             {problem.action && problem.action.kind !== "agent" ? <ReplicaActionButton action={problem.action} /> : null}
           </div>
         ) : null;

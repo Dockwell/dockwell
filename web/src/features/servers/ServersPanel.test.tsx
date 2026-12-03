@@ -83,8 +83,8 @@ describe("ServersPanel", () => {
     watch.push(changed(aServer({ ...controlServer, connection: Connection.UNREACHABLE })), snapshotComplete);
     renderPanel(watch);
 
-    expect(await screen.findByText("Agent not connected")).toBeVisible();
-    expect(screen.getByRole("listitem")).toHaveTextContent("Down: hz-1");
+    expect(await screen.findByRole("listitem")).toHaveTextContent("Down: hz-1");
+    expect(screen.queryByText("Agent not connected")).toBeNull();
     expect(screen.queryByText("CPU")).toBeNull();
   });
 

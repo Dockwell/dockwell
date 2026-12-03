@@ -1893,6 +1893,24 @@ describe("Servers, a long address and a rename", () => {
   });
 });
 
+describe("Servers, an agent older than the control plane (#1049, B1)", () => {
+  it("says it under the row's state with the fleet action that upgrades it, and counts it in the summary", async () => {
+    renderServers([web1, web2({ agentBuild: create(BuildInfoSchema, { version: "v0.3.9" }) })], "/servers?closed=true");
+    const row = await rowOf(/^web-2/);
+    await waitFor(() => expect(row.querySelector(".servers-table-agent")).not.toBeNull());
+    const line = row.querySelector(".servers-table-agent") as HTMLElement;
+    expect(line).toHaveTextContent("Agent v0.3.9");
+    expect(within(line).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
+    const summary = screen.getByRole("region", { name: "Servers at a glance" });
+    expect(within(summary).getByText("1 on an older agent").closest(".dw-status")).toHaveClass("dw-tone-warning");
+    // The control server's agent is the control plane's own build: never older.
+    expect((await rowOf(/^web-1/)).querySelector(".servers-table-agent")).toBeNull();
+  });
+});
+
 describe("Servers, a row's state and its tags", () => {
   const plan = create(ChangeSchema, {
     id: "chg_uncordon",
@@ -1948,7 +1966,7 @@ describe("Servers, a row's state and its tags", () => {
     const row = await rowOf(/^web-2/);
     expect(row.querySelector(".servers-table-status .dw-status")).toHaveTextContent(/^Waiting for its agent$/);
     const summary = screen.getByRole("region", { name: "Servers at a glance" });
-    expect(summary).toHaveTextContent("1 waiting for an agent");
+    expect(summary).toHaveTextContent("1 waiting for its agent");
     expect(within(summary).getByRole("button", { name: "web-2, Waiting for its agent" })).toBeVisible();
     expect(summary).not.toHaveTextContent(/stopped/i);
     expect(row).not.toHaveTextContent(/stopped/i);
@@ -1959,7 +1977,7 @@ describe("Servers, a row's state and its tags", () => {
     renderServers([web1, web2({ connection: Connection.PENDING })]);
     const list = await screen.findByRole("region", { name: "Needs attention" });
     expect(within(list).getByRole("button", { name: /web-2/ })).toHaveTextContent("web-2Waiting for its agent");
-    expect(screen.getByRole("region", { name: "Servers at a glance" })).toHaveTextContent("1 waiting for an agent");
+    expect(screen.getByRole("region", { name: "Servers at a glance" })).toHaveTextContent("1 waiting for its agent");
   });
 
   it("says the same in the inspector's pill", async () => {

@@ -31,7 +31,8 @@ import { serviceCommands } from "./commands";
 import { forwardToOf, isSharedAddress, publicAddressOf } from "./network";
 import { SchedulingState } from "./Scheduling";
 import { ServerLabels } from "./ServerLabels";
-import { HIGH_USE as HIGH, isPrivateAddress, serverStatus, useServerWords } from "./server";
+import { HIGH_USE as HIGH, isPrivateAddress, useServerWords } from "./server";
+import { ServerStateFixButton, useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
 import "./PhoneServer.css";
 
@@ -80,34 +81,22 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
 
   // The line is a phrase, as the mock's is; what to do, when there's something, the command to copy.
   const commands = serviceCommands(server);
-  let status: Status = serverStatus(server);
+  const state = useServerState(1000)(server);
+  let status: Status = state.status;
   let line: string;
   let fix: ReactNode = null;
   if (unread) {
     status = "unknown";
     line = t`Can't say how it is now`;
-  } else if (server.connection === Connection.UNREACHABLE) {
-    line = server.lastSeenTime ? t`Not reporting for ${lasted(server.lastSeenTime)}` : t`Not reporting`;
-    fix = (
-      <CopyButton
-        text={commands.restartAgent}
-        label={t`Copy the restart command`}
-        copiedLabel={t`Restart command copied`}
-        variant="secondary"
-      />
-    );
-  } else if (server.connection === Connection.PENDING) {
+  } else if (state.kind === "down") {
+    // The pill says Down, as every fleet screen does; the line says when it was last heard (#1049).
+    line = state.heard ?? t`Its agent disconnected`;
+    fix = <ServerStateFixButton state={state} />;
+  } else if (state.kind === "waiting") {
     // The pill says it waits for its agent; the line says since when.
     const joined = server.createTime ? words.ago(timestampDate(server.createTime), now) : undefined;
-    line = joined ? t`Joined ${joined}, not connected yet` : t`Not connected yet`;
-    fix = (
-      <CopyButton
-        text={commands.startAgent}
-        label={t`Copy the start command`}
-        copiedLabel={t`Start command copied`}
-        variant="secondary"
-      />
-    );
+    line = joined ? t`Joined ${joined}` : t`It joined, and its agent hasn't connected yet`;
+    fix = <ServerStateFixButton state={state} />;
   } else if (server.dockerUnreadableSince) {
     line = t`Docker hasn't answered for ${lasted(server.dockerUnreadableSince)}`;
     fix = (
@@ -144,8 +133,8 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
           <StatusBadge
             status={status}
             variant="pill"
-            label={server.connection === Connection.PENDING ? t`Waiting for its agent` : undefined}
-            labelIsState={server.connection === Connection.PENDING}
+            label={!unread && state.kind === "waiting" ? state.word : undefined}
+            labelIsState={!unread && state.kind === "waiting"}
           />
         </div>
         <span className="phone-status-line">{line}</span>

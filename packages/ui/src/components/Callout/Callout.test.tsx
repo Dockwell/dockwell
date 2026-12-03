@@ -20,6 +20,16 @@ describe("Callout", () => {
     expect(plain.querySelector(".dw-callout-glyph")).not.toHaveClass("dw-tone-unknown");
   });
 
+  it("draws the idle ring of something waiting in its own colour, not the tone's", () => {
+    const { container } = render(
+      <Callout tone="info" shape="ring" title="cache-1 is waiting for its agent">
+        It joined, and its agent hasn't connected yet.
+      </Callout>,
+    );
+    expect(container.querySelector(".dw-callout")).toHaveClass("dw-tone-cobalt");
+    expect(container.querySelector(".dw-callout-glyph")).toHaveClass("dw-tone-idle");
+  });
+
   it("is a polite status with the tone's shape, by default info", async () => {
     const { container } = render(
       <Callout title="Firewall changes can’t lock you out">Dockwell keeps port 22 open to your address.</Callout>,

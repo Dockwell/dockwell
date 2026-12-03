@@ -74,6 +74,21 @@ describe("FleetGrid", () => {
     expect(container.querySelector(".dw-fleet-readout")).not.toHaveTextContent("Stopped");
   });
 
+  it("adds the caller's counts after its own, each with its state's glyph, leaving the tiles as they are", () => {
+    const { container } = render(
+      <FleetGrid
+        servers={[
+          { id: "a", name: "a", status: "healthy" },
+          { id: "b", name: "b", status: "healthy" },
+        ]}
+        legendMore={[{ key: "older", status: "degraded", label: "1 on an older agent" }]}
+      />,
+    );
+    expect(container.querySelector(".dw-fleet-legend")?.textContent).toBe("2 servers2 healthy1 on an older agent");
+    expect(container.querySelector(".dw-fleet-legend .dw-tone-warning")).toHaveTextContent("1 on an older agent");
+    expect(container.querySelectorAll(".dw-tile-degraded")).toHaveLength(0);
+  });
+
   it("counts and draws servers nobody can say anything of as unknown, never as healthy", () => {
     const { container } = render(
       <FleetGrid

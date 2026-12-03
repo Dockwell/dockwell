@@ -334,7 +334,10 @@ describe("ProcessesPage", () => {
     );
     expect(await screen.findByText("hz-1's agent is outdated")).toBeVisible();
     expect(screen.getByText("It's older than the control plane, so it can't list processes.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Update its agent" })).toHaveAttribute("href", "/servers/srv_1/updates");
+    expect(screen.getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_1&action=upgrade",
+    );
   });
 
   it("speaks Simplified Chinese", async () => {

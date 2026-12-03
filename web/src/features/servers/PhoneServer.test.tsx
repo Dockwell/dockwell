@@ -202,7 +202,8 @@ describe("a server on a phone", () => {
   it("says how long it hasn't reported, with the command that restarts its agent to copy", async () => {
     await renderPhone(aServer({ ...hz1, connection: Connection.UNREACHABLE, lastSeenTime: minutesAgo(5) }));
     const status = screen.getByRole("region", { name: "Status" });
-    expect(status).toHaveTextContent("Not reporting for 5 min");
+    expect(status).toHaveTextContent("Down");
+    expect(status).toHaveTextContent("Last heard 5 min ago");
     expect(within(status).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
   });
 

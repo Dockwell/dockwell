@@ -166,7 +166,8 @@ export function useUnreadWord() {
     if (!why) return t`Not read yet`;
     if (/refused .*sign-in/i.test(why)) return t`Sign-in refused`;
     if (/isn't running/i.test(why)) return t`Not running`;
-    if (/isn't connected/i.test(why)) return t`Server offline`;
+    // A server that isn't connected is down, as every fleet screen says it (#1049).
+    if (/isn't connected/i.test(why)) return t`Server down`;
     if (/isn't taking connections/i.test(why)) return t`Starting up`;
     if (/didn't answer/i.test(why)) return t`Timed out`;
     if (/has no /i.test(why)) return t`No client tool`;

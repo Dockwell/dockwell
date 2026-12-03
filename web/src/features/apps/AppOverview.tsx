@@ -329,10 +329,14 @@ function AppNotice() {
       return (
         <Callout
           tone="warning"
-          title={plural(state.servers.length, {
-            one: `${servers} isn't connected`,
-            other: `${servers} aren't connected`,
-          })}
+          title={
+            state.away === "waiting"
+              ? plural(state.servers.length, {
+                  one: `${servers} is waiting for its agent`,
+                  other: `${servers} are waiting for their agents`,
+                })
+              : plural(state.servers.length, { one: `${servers} is down`, other: `${servers} are down` })
+          }
           actions={
             <>
               <ServerLinks names={state.servers} />
@@ -438,10 +442,14 @@ function AppNotice() {
       return (
         <Callout
           tone="warning"
-          title={plural(state.servers.length, {
-            one: `${servers} isn't connected`,
-            other: `${servers} aren't connected`,
-          })}
+          title={
+            state.away === "waiting"
+              ? plural(state.servers.length, {
+                  one: `${servers} is waiting for its agent`,
+                  other: `${servers} are waiting for their agents`,
+                })
+              : plural(state.servers.length, { one: `${servers} is down`, other: `${servers} are down` })
+          }
           actions={<ServerLinks names={state.servers} />}
         >
           <Trans>Dockwell can't see or change {name} there until its agent reconnects. It may well be running.</Trans>

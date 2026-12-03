@@ -96,6 +96,11 @@ export interface AppState {
   servers: string[];
   /** Why a deployment failed, when one did. */
   error: string;
+  /**
+   * For waiting and offline, whose servers aren't connected: whether they're all waiting for their
+   * agent, or any is down, in the words every fleet screen has for a server (#1049).
+   */
+  away?: "down" | "waiting";
 }
 
 const LOOKS: Readonly<Record<AppStateKind, Status>> = {
@@ -149,14 +154,17 @@ export function appState(
   const pending = placed.filter((d) => d.state === DeploymentState.PENDING);
   // Under a change that has failed, a deployment still pending won't move again.
   if (pending.length > 0 && service.changeState === ChangeState.FAILED) return state("failed", pending);
+  // Waiting for its agent where every server it's about is; down where any is.
+  const awayKind = (on: readonly ServiceDeployment[]) =>
+    on.every((d) => listed(d)?.connection === Connection.PENDING) ? ("waiting" as const) : ("down" as const);
   const stuck = pending.filter(away);
-  if (stuck.length > 0) return state("waiting", stuck);
+  if (stuck.length > 0) return { ...state("waiting", stuck), away: awayKind(stuck) };
   if (pending.length > 0) return state("deploying", pending);
   if (servers === undefined) return state("unknown");
   const still = placed.filter((d) => listed(d) !== undefined);
   if (still.length === 0) return state("unplaced", placed);
   const offline = still.filter(away);
-  if (offline.length > 0) return state("offline", offline);
+  if (offline.length > 0) return { ...state("offline", offline), away: awayKind(offline) };
   return state(service.rolledBackChangeId !== "" ? "rolled-back" : "live");
 }
 

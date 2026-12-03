@@ -606,7 +606,10 @@ describe("the list of domains", () => {
     );
     const row = await rowOf(/^www\.example\.com/);
     expect(row).toHaveTextContent("Not served on hz-1");
-    expect(within(row).getByRole("link", { name: "Update its agent" })).toHaveAttribute("href", `/servers/${SERVER}`);
+    expect(within(row).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      `/fleet-actions?servers=${SERVER}&action=upgrade`,
+    );
   });
 
   it("never folds www that isn't served somewhere: its row says where, with the fix", async () => {
@@ -621,7 +624,7 @@ describe("the list of domains", () => {
     expect(container.querySelector(".page-lead")).toHaveTextContent("2 domains · 1 needs a look");
     const own = await rowOf(/^www\.example\.com/);
     expect(own).toHaveTextContent("Not served on hz-1");
-    expect(within(own).getByRole("link", { name: "Update its agent" })).toBeVisible();
+    expect(within(own).getByRole("link", { name: "Upgrade agent" })).toBeVisible();
   });
 
   it("keeps www's own row where its bare domain is in another environment", async () => {

@@ -23,6 +23,7 @@ import { trend } from "./history";
 import { providerName, publicAddressOf } from "./network";
 import { ServerLabels } from "./ServerLabels";
 import { HIGH_USE as HIGH, isPrivateAddress, serverStatus, useServerStateWord } from "./server";
+import { ServerStateFixButton, useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
 
 /** How many of a server's events the inspector shows; its page and Activity have the rest. */
@@ -101,10 +102,8 @@ function unwellSince(server: Server): number | undefined {
 function Facts({ server, unknown }: { server: Server; unknown: boolean }) {
   const { t, i18n } = useLingui();
   const mayLabel = useMay()(ChangeService.method.planServerLabels, { install: true }).allowed;
-  const words = useTimeWords();
-  const now = useControlPlaneNow(15_000);
+  const stateOf = useServerState();
   const inv = server.inventory;
-  const seen = server.lastSeenTime ? words.ago(timestampDate(server.lastSeenTime), now) : undefined;
   const since = server.strainedSince ? formatClock(timestampDate(server.strainedSince), i18n.locale) : "";
   const strained =
     server.connection === Connection.CONNECTED && server.strainedSince
@@ -117,18 +116,16 @@ function Facts({ server, unknown }: { server: Server; unknown: boolean }) {
   const command = (text: string, label: string, copied: string) => (
     <CopyButton text={text} label={label} copiedLabel={copied} variant="secondary" />
   );
+  // Down or waiting, as every fleet screen says it, with the same command to copy (#1049).
+  const state = stateOf(server);
+  // A sentence, as the other lines here are: "Last heard 3 min ago."
+  const heard = state.heard;
   const [why, fix]: [ReactNode, ReactNode] = unknown
     ? [undefined, undefined]
-    : server.connection === Connection.UNREACHABLE
-      ? [
-          seen ? t`Last heard ${seen}.` : t`Its agent disconnected.`,
-          command(commands.restartAgent, t`Copy the restart command`, t`Restart command copied`),
-        ]
-      : server.connection === Connection.PENDING
-        ? [
-            t`It joined, and its agent hasn't connected yet.`,
-            command(commands.startAgent, t`Copy the start command`, t`Start command copied`),
-          ]
+    : state.kind === "down"
+      ? [heard ? t`${heard}.` : t`Its agent disconnected.`, <ServerStateFixButton key="fix" state={state} />]
+      : state.kind === "waiting"
+        ? [t`It joined, and its agent hasn't connected yet.`, <ServerStateFixButton key="fix" state={state} />]
         : server.dockerUnreadableSince
           ? [
               t`Its agent is connected; Docker doesn't answer.`,

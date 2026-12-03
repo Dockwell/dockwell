@@ -8,6 +8,7 @@ import { useLingui } from "@lingui/react/macro";
 import { useTimeWords } from "../../lib/time";
 import { publicAddressOf } from "./network";
 import { HIGH_USE, primaryAddress, serverStatus } from "./server";
+import { useServerState, useServerStateCounts } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
 
 /**
@@ -26,6 +27,7 @@ export function useServerTiles(servers: readonly Server[], unknown: boolean): Fl
   const { t } = useLingui();
   const words = useTimeWords();
   const now = useControlPlaneNow(15_000);
+  const stateOf = useServerState();
   return servers.map((s) => {
     const stats = s.connection === Connection.CONNECTED ? s.stats : undefined;
     const total = Number(stats?.memoryTotalBytes ?? 0n);
@@ -55,8 +57,8 @@ export function useServerTiles(servers: readonly Server[], unknown: boolean): Fl
       ip: addressOf(s),
       note,
       // One that joined and waits for its agent isn't one that stopped, whatever its glyph: the top bar,
-      // the legend, its row and its tile all say so in the same words.
-      ...(s.connection === Connection.PENDING ? { state: t`Waiting for its agent` } : {}),
+      // the legend, its row and its tile all say so in the same words (useServerState).
+      ...(s.connection === Connection.PENDING ? { state: stateOf(s).word } : {}),
     };
   });
 }
@@ -66,6 +68,6 @@ export function useServerTiles(servers: readonly Server[], unknown: boolean): Fl
  * that waits for its agent (serverStatus), as the top bar counts them.
  */
 export function useServerLegendWords(): Partial<Record<Status, (count: number) => string>> {
-  const { t } = useLingui();
-  return { stopped: (count) => t`${count} waiting for an agent` };
+  const counts = useServerStateCounts();
+  return { stopped: counts.waiting };
 }

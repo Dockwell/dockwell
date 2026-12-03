@@ -992,11 +992,11 @@ describe("the plan sheet", () => {
       expect(within(sheet).getByRole("link", { name: "Open web-3" })).toHaveAttribute("href", "/servers/srv_3");
       expect(within(sheet).getByRole("link", { name: "Open cache-2" })).toHaveAttribute("href", "/servers/srv_4");
       // Where its agent is known to be behind, the fix is one step away; elsewhere, what to check.
-      expect(await within(sheet).findByRole("link", { name: "Update its agent" })).toHaveAttribute(
+      expect(await within(sheet).findByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
         "href",
-        "/servers/srv_5/updates",
+        "/fleet-actions?servers=srv_5&action=upgrade",
       );
-      expect(within(sheet).getAllByRole("link", { name: "Update its agent" })).toHaveLength(1);
+      expect(within(sheet).getAllByRole("link", { name: "Upgrade agent" })).toHaveLength(1);
       expect(sheet).toHaveTextContent("Check its network privileges, then plan this again.");
       expect(sheet).toHaveTextContent("edge-2 won't serve shop.example.com/api");
       expect(sheet).toHaveTextContent("It isn't on the private network and runs no replica of web.");
@@ -3789,6 +3789,10 @@ describe("the plan sheet, once it runs", () => {
     expect(steps).toHaveTextContent("hz-1");
     expect(steps).toHaveTextContent("hz-2");
     expect(steps).toHaveTextContent("Replace web app");
+    // A server that isn't connected is down, in the word every fleet screen has for it (#1049).
+    const hz2 = within(steps).getByText("hz-2").closest(".plan-server-head") as HTMLElement;
+    expect(hz2).toHaveTextContent("Down");
+    expect(hz2).not.toHaveTextContent("Offline");
     expect(sheet).toHaveTextContent("Steps run one at a time on each server, servers side by side.");
     // Apply says why it can't yet, right beside it.
     expect(within(sheet).getByRole("button", { name: /Apply plan/ })).toBeDisabled();

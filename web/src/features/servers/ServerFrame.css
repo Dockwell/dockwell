@@ -45,3 +45,15 @@
 .server-tabs-menu .action-menu-item.is-current {
   font-weight: 600;
 }
+
+/* An agent older than the control plane, in the header's line of facts: the warning's mark, its version, and Upgrade agent. */
+.server-agent-behind {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.server-agent-behind .dw-glyph {
+  color: var(--warning);
+}

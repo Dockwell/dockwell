@@ -4321,8 +4321,12 @@ msgid "{0, plural, one {# change to this app needs your approval} other {# chang
 msgstr "{0, plural, one {# change to this app needs your approval} other {# changes to this app need your approval}}"
 
 #. placeholder {0}: state.servers.length
-msgid "{0, plural, one {{servers} isn't connected} other {{servers} aren't connected}}"
-msgstr "{0, plural, one {{servers} isn't connected} other {{servers} aren't connected}}"
+msgid "{0, plural, one {{servers} is down} other {{servers} are down}}"
+msgstr "{0, plural, one {{servers} is down} other {{servers} are down}}"
+
+#. placeholder {0}: state.servers.length
+msgid "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
+msgstr "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
 
 #. placeholder {0}: first.summary
 msgid "{0}. It was proposed with an API token, and its plan is one only a signed-in person may apply. Nothing changes until someone does."
@@ -6808,9 +6812,6 @@ msgstr "Ports aren't checked: {0}"
 msgid "Ports were checked often just now. Check again in a minute"
 msgstr "Ports were checked often just now. Check again in a minute"
 
-msgid "Update its agent"
-msgstr "Update its agent"
-
 msgid "{server} isn't answering, so ports aren't checked"
 msgstr "{server} isn't answering, so ports aren't checked"
 
@@ -8029,8 +8030,11 @@ msgstr "variables"
 msgid "working directory"
 msgstr "working directory"
 
-msgid "{servers} offline"
-msgstr "{servers} offline"
+msgid "{servers} down"
+msgstr "{servers} down"
+
+msgid "{servers} waiting for its agent"
+msgstr "{servers} waiting for its agent"
 
 msgid "Accept an invite"
 msgstr "Accept an invite"
@@ -12610,9 +12614,6 @@ msgstr "No downtime"
 
 msgid "No steps: it left the fleet"
 msgstr "No steps: it left the fleet"
-
-msgid "Offline"
-msgstr "Offline"
 
 msgid "Opens {opening}"
 msgstr "Opens {opening}"
@@ -17521,6 +17522,9 @@ msgstr "Not read"
 msgid "Not read yet"
 msgstr "Not read yet"
 
+msgid "Server down"
+msgstr "Server down"
+
 msgid "Starting up"
 msgstr "Starting up"
 
@@ -20287,12 +20291,6 @@ msgstr "It can't reach replicas on other servers"
 msgid "It doesn't answer for the domain with its certificate"
 msgstr "It doesn't answer for the domain with its certificate"
 
-msgid "It's down"
-msgstr "It's down"
-
-msgid "It's waiting for its agent"
-msgstr "It's waiting for its agent"
-
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "Its agent is outdated, so it doesn't serve the domain"
 
@@ -20341,12 +20339,6 @@ msgstr "This server can't reach replicas on other servers"
 
 msgid "This server doesn't answer with this domain's certificate"
 msgstr "This server doesn't answer with this domain's certificate"
-
-msgid "This server is down"
-msgstr "This server is down"
-
-msgid "This server is waiting for its agent"
-msgstr "This server is waiting for its agent"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
@@ -21531,6 +21523,9 @@ msgstr "Auto: {auto}"
 msgid "Batch"
 msgstr "Batch"
 
+msgid "Can't plan {what} on {server}: {reason}"
+msgstr "Can't plan {what} on {server}: {reason}"
+
 msgid "Canary"
 msgstr "Canary"
 
@@ -21581,6 +21576,9 @@ msgstr "No server matches while the selector has a term it can't read"
 
 msgid "No server takes a step, so there are no waves"
 msgstr "No server takes a step, so there are no waves"
+
+msgid "OS updates"
+msgstr "OS updates"
 
 msgid "On the first step that fails"
 msgstr "On the first step that fails"
@@ -21672,6 +21670,9 @@ msgstr "Upgrade the agent"
 msgid "Upgrade the agent to {release}"
 msgstr "Upgrade the agent to {release}"
 
+msgid "Wave {number}"
+msgstr "Wave {number}"
+
 msgid "Waves"
 msgstr "Waves"
 
@@ -21680,6 +21681,12 @@ msgstr "What runs on each server"
 
 msgid "What to do to it"
 msgstr "What to do to it"
+
+msgid "a reboot"
+msgstr "a reboot"
+
+msgid "a system service"
+msgstr "a system service"
 
 msgid "failed"
 msgstr "failed"
@@ -21690,8 +21697,18 @@ msgstr "min between waves"
 msgid "running"
 msgstr "running"
 
+msgid "runs {release} already"
+msgstr "runs {release} already"
+
 msgid "servers a wave"
 msgstr "servers a wave"
+
+msgid "the agent's upgrade"
+msgstr "the agent's upgrade"
+
+#. placeholder {0}: services.length
+msgid "{0, plural, one {Pick the # service every server here has, or type another} other {Pick one of the # services every server here has, or type another}}"
+msgstr "{0, plural, one {Pick the # service every server here has, or type another} other {Pick one of the # services every server here has, or type another}}"
 
 msgid "{agents, plural, one {It runs {release} already} other {All # run {release} already}}"
 msgstr "{agents, plural, one {It runs {release} already} other {All # run {release} already}}"
@@ -21702,11 +21719,14 @@ msgstr "{count, plural, one {# server matches} other {# servers match}}"
 msgid "{count, plural, one {# server picked} other {# servers picked}}"
 msgstr "{count, plural, one {# server picked} other {# servers picked}}"
 
-msgid "{n, plural, one {# server} other {# servers}}"
-msgstr "{n, plural, one {# server} other {# servers}}"
+msgid "{more, plural, one {{shown} and # more} other {{shown} and # more}}"
+msgstr "{more, plural, one {{shown} and # more} other {{shown} and # more}}"
 
 msgid "{names} is the control server, which upgrades by the install script on it"
 msgstr "{names} is the control server, which upgrades by the install script on it"
+
+msgid "{names} left out: {why}"
+msgstr "{names} left out: {why}"
 
 msgid "{names} run {release} already"
 msgstr "{names} run {release} already"
@@ -21717,8 +21737,8 @@ msgstr "{names} runs {release} already"
 msgid "{pauseMinutes} min between waves"
 msgstr "{pauseMinutes} min between waves"
 
-msgid "{serverWords} in {waveWords}"
-msgstr "{serverWords} in {waveWords}"
+msgid "{serverWords} in {waveCount}"
+msgstr "{serverWords} in {waveCount}"
 
 msgid "{servers, plural, one {# server} other {# servers}}"
 msgstr "{servers, plural, one {# server} other {# servers}}"
@@ -21851,9 +21871,6 @@ msgstr "{0, plural, one {# thing found} other {# things found}}"
 
 msgid "{count, plural, one {Show it} other {Show all #}}"
 msgstr "{count, plural, one {Show it} other {Show all #}}"
-
-msgid "{more, plural, one {{shown} and # more} other {{shown} and # more}}"
-msgstr "{more, plural, one {{shown} and # more} other {{shown} and # more}}"
 
 msgid "A version of {name} this wasn't written from"
 msgstr "A version of {name} this wasn't written from"
@@ -22378,9 +22395,6 @@ msgstr "{0, plural, one {{lines} older match from {source} not shown: a read to 
 msgid "Copy the command that restarts Docker"
 msgstr "Copy the command that restarts Docker"
 
-msgid "Copy the start command"
-msgstr "Copy the start command"
-
 msgid "It joined, and its agent hasn't connected yet."
 msgstr "It joined, and its agent hasn't connected yet."
 
@@ -22390,41 +22404,45 @@ msgstr "Its agent disconnected."
 msgid "Its agent is connected; Docker doesn't answer."
 msgstr "Its agent is connected; Docker doesn't answer."
 
-msgid "Last heard {seen}; its numbers are left out of the fleet's."
-msgstr "Last heard {seen}; its numbers are left out of the fleet's."
+msgid "Its agent may lack what newer pages and plans ask of it."
+msgstr "Its agent may lack what newer pages and plans ask of it."
 
 msgid "On {list}, the agent is connected and Docker doesn't answer."
 msgstr "On {list}, the agent is connected and Docker doesn't answer."
-
-msgid "Start command copied"
-msgstr "Start command copied"
 
 #. placeholder {0}: blind.length
 msgid "{0, plural, one {# server can't read Docker} other {# servers can't read Docker}}"
 msgstr "{0, plural, one {# server can't read Docker} other {# servers can't read Docker}}"
 
+#. placeholder {0}: down.length
+msgid "{0, plural, one {# server is down} other {# servers are down}}"
+msgstr "{0, plural, one {# server is down} other {# servers are down}}"
+
 #. placeholder {0}: waiting.length
 msgid "{0, plural, one {# server is waiting for its agent} other {# servers are waiting for their agents}}"
 msgstr "{0, plural, one {# server is waiting for its agent} other {# servers are waiting for their agents}}"
 
-#. placeholder {0}: down.length
-msgid "{0, plural, one {# server isn't reporting} other {# servers aren't reporting}}"
-msgstr "{0, plural, one {# server isn't reporting} other {# servers aren't reporting}}"
+#. placeholder {0}: outdated.length
+msgid "{0, plural, one {# server runs an agent older than the control plane's {want}} other {# servers run agents older than the control plane's {want}}}"
+msgstr "{0, plural, one {# server runs an agent older than the control plane's {want}} other {# servers run agents older than the control plane's {want}}}"
+
+msgid "{heard}; its numbers are left out of the fleet's."
+msgstr "{heard}; its numbers are left out of the fleet's."
+
+msgid "{list} are down; their numbers are left out of the fleet's."
+msgstr "{list} are down; their numbers are left out of the fleet's."
 
 msgid "{list} joined, and their agents haven't connected yet."
 msgstr "{list} joined, and their agents haven't connected yet."
 
-msgid "{list} stopped reporting; their numbers are left out of the fleet's."
-msgstr "{list} stopped reporting; their numbers are left out of the fleet's."
+msgid "{list} may lack what newer pages and plans ask of their agents."
+msgstr "{list} may lack what newer pages and plans ask of their agents."
 
 msgid "{name} can't read Docker"
 msgstr "{name} can't read Docker"
 
-msgid "{name} is waiting for its agent"
-msgstr "{name} is waiting for its agent"
-
-msgid "{name} isn't reporting"
-msgstr "{name} isn't reporting"
+msgid "{name} runs agent {version}, older than the control plane's {want}"
+msgstr "{name} runs agent {version}, older than the control plane's {want}"
 
 msgid "Across {cpus} vCPU"
 msgstr "Across {cpus} vCPU"
@@ -22466,6 +22484,10 @@ msgstr "{0, plural, one {# can't read Docker} other {# can't read Docker}}"
 #. placeholder {0}: counts.down
 msgid "{0, plural, one {# down} other {# down}}"
 msgstr "{0, plural, one {# down} other {# down}}"
+
+#. placeholder {0}: outdated.length
+msgid "{0, plural, one {# on an older agent} other {# on an older agent}}"
+msgstr "{0, plural, one {# on an older agent} other {# on an older agent}}"
 
 #. placeholder {0}: regions.length
 msgid "{0, plural, one {# region} other {# regions}}"
@@ -23060,6 +23082,12 @@ msgstr "{minutes} min"
 #. placeholder {0}: server.name
 msgid "{0}'s agent is outdated"
 msgstr "{0}'s agent is outdated"
+
+msgid "Upgrade agent"
+msgstr "Upgrade agent"
+
+msgid "Upgrade agents"
+msgstr "Upgrade agents"
 
 msgid "All protocols"
 msgstr "All protocols"
@@ -24447,8 +24475,14 @@ msgstr "Copy {label} {address}"
 msgid "Docker hasn't answered for {0}"
 msgstr "Docker hasn't answered for {0}"
 
-msgid "Joined {joined}, not connected yet"
-msgstr "Joined {joined}, not connected yet"
+msgid "It joined, and its agent hasn't connected yet"
+msgstr "It joined, and its agent hasn't connected yet"
+
+msgid "Its agent disconnected"
+msgstr "Its agent disconnected"
+
+msgid "Joined {joined}"
+msgstr "Joined {joined}"
 
 msgid "Memory above {HIGH}% since {since}"
 msgstr "Memory above {HIGH}% since {since}"
@@ -24456,18 +24490,8 @@ msgstr "Memory above {HIGH}% since {since}"
 msgid "No apps here yet. Deploy one from an image or the catalog."
 msgstr "No apps here yet. Deploy one from an image or the catalog."
 
-msgid "Not connected yet"
-msgstr "Not connected yet"
-
 msgid "Not known"
 msgstr "Not known"
-
-msgid "Not reporting"
-msgstr "Not reporting"
-
-#. placeholder {0}: lasted(server.lastSeenTime)
-msgid "Not reporting for {0}"
-msgstr "Not reporting for {0}"
 
 msgid "Nothing has happened here yet."
 msgstr "Nothing has happened here yet."
@@ -24493,9 +24517,6 @@ msgstr "Show all {0}"
 
 msgid "Up {uptime}"
 msgstr "Up {uptime}"
-
-msgid "Waiting for its agent"
-msgstr "Waiting for its agent"
 
 msgid "{replicas, plural, one {# replica} other {# replicas}}"
 msgstr "{replicas, plural, one {# replica} other {# replicas}}"
@@ -24999,11 +25020,14 @@ msgstr "Uncordon"
 msgid "Uncordon {name}"
 msgstr "Uncordon {name}"
 
-msgid "Last heard {seen}; the numbers here are from then."
-msgstr "Last heard {seen}; the numbers here are from then."
+msgid "{heard}; the numbers here are from then."
+msgstr "{heard}; the numbers here are from then."
 
 msgid "<0>{id}</0> may have been removed, or the link may be wrong."
 msgstr "<0>{id}</0> may have been removed, or the link may be wrong."
+
+msgid "Agent {agentVersion}"
+msgstr "Agent {agentVersion}"
 
 msgid "Browse the files on {name}"
 msgstr "Browse the files on {name}"
@@ -25112,9 +25136,6 @@ msgstr "Not tracked (past the 128-container limit)"
 msgid "Out"
 msgstr "Out"
 
-msgid "The agent was offline"
-msgstr "The agent was offline"
-
 msgid "The container wasn't created yet"
 msgstr "The container wasn't created yet"
 
@@ -25124,14 +25145,17 @@ msgstr "The container wasn't running"
 msgid "The control plane was offline"
 msgstr "The control plane was offline"
 
+msgid "The server was down for this time"
+msgstr "The server was down for this time"
+
 msgid "Throughput"
 msgstr "Throughput"
 
+msgid "{serverName} was down for this time"
+msgstr "{serverName} was down for this time"
+
 msgid "Close {name}"
 msgstr "Close {name}"
-
-msgid "Last heard {seen}."
-msgstr "Last heard {seen}."
 
 msgid "Last {span}"
 msgstr "Last {span}"
@@ -25144,6 +25168,9 @@ msgstr "No apps run here."
 
 msgid "Provider"
 msgstr "Provider"
+
+msgid "{heard}."
+msgstr "{heard}."
 
 msgid "Edit {name}'s labels"
 msgstr "Edit {name}'s labels"
@@ -25259,6 +25286,9 @@ msgstr "{size} · none in use"
 
 msgid "{size} · {inUse} in use"
 msgstr "{size} · {inUse} in use"
+
+msgid "Agent {version}"
+msgstr "Agent {version}"
 
 msgid "CPU {cpu}%"
 msgstr "CPU {cpu}%"
@@ -26210,8 +26240,29 @@ msgstr "The cloud's metadata says so, {when}"
 msgid "{provider}'s metadata says so, {when}"
 msgstr "{provider}'s metadata says so, {when}"
 
+msgid "Waiting for its agent"
+msgstr "Waiting for its agent"
+
 msgid "up {uptime}"
 msgstr "up {uptime}"
+
+msgid "Copy the start command"
+msgstr "Copy the start command"
+
+msgid "Last heard {seen}"
+msgstr "Last heard {seen}"
+
+msgid "Start command copied"
+msgstr "Start command copied"
+
+msgid "{count, plural, one {# waiting for its agent} other {# waiting for their agents}}"
+msgstr "{count, plural, one {# waiting for its agent} other {# waiting for their agents}}"
+
+msgid "{name} is down"
+msgstr "{name} is down"
+
+msgid "{name} is waiting for its agent"
+msgstr "{name} is waiting for its agent"
 
 msgctxt "system service state"
 msgid "Exited"
@@ -26243,9 +26294,6 @@ msgstr "Unknown"
 
 msgid "Last reported {seen}"
 msgstr "Last reported {seen}"
-
-msgid "{count} waiting for an agent"
-msgstr "{count} waiting for an agent"
 
 msgid "1 event in the last 24 hours."
 msgstr "1 event in the last 24 hours."
@@ -28436,9 +28484,6 @@ msgstr "{docker} can't read Docker"
 
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} in an unknown state"
-
-msgid "{waiting} waiting for an agent"
-msgstr "{waiting} waiting for an agent"
 
 msgid "Fleet actions"
 msgstr "Fleet actions"

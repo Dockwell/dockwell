@@ -7,7 +7,8 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useMay } from "../auth/may";
 import { FleetUnknown, Reconnecting } from "../servers/FleetNotes";
 import { ServerAddress } from "../servers/ServerAddress";
-import { type FleetView, serverStatus } from "../servers/server";
+import type { FleetView } from "../servers/server";
+import { useServerState, useServerStateCounts } from "../servers/serverState";
 import { useFleetUnread } from "../servers/useFleet";
 import { useCommandShortcut, useOpenCommandBar } from "./CommandMenu";
 import { NewMenu } from "./NewMenu";
@@ -45,6 +46,9 @@ function Scope({ view }: { view: FleetView }) {
   const { t } = useLingui();
   const strings = useUIStrings();
   const { servers, only, fleet, counts } = view;
+  // A server down or waiting for its agent in the words, glyph and counts every fleet screen has (#1049).
+  const stateOf = useServerState();
+  const stateCounts = useServerStateCounts();
   // While the watch reconnects, the states are the last ones known, so the bar says that instead of vouching for
   // them. It says it for the page below too, which keeps its own note for phones. Once what it last heard is too
   // old to stand, nobody can say how they are.
@@ -63,7 +67,7 @@ function Scope({ view }: { view: FleetView }) {
           (only.dockerUnreadableSince !== undefined ? (
             <StatusBadge status="degraded" label={t`Can't read Docker`} />
           ) : (
-            <StatusBadge status={serverStatus(only)} />
+            <StatusBadge status={stateOf(only).status} label={stateOf(only).word} labelIsState />
           ))}
         {only.address ? <ServerAddress address={only.address} className="topbar-address" /> : null}
       </div>
@@ -78,7 +82,7 @@ function Scope({ view }: { view: FleetView }) {
       {reconnecting ?? (
         <>
           {down > 0 ? <StatusBadge status="down" label={strings.fleetGrid.count(down, "down")} /> : null}
-          {waiting > 0 ? <StatusBadge status="stopped" label={t`${waiting} waiting for an agent`} /> : null}
+          {waiting > 0 ? <StatusBadge status="stopped" label={stateCounts.waiting(waiting)} /> : null}
           {unknown > 0 ? <StatusBadge status="unknown" label={t`${unknown} in an unknown state`} /> : null}
           {docker > 0 ? <StatusBadge status="degraded" label={t`${docker} can't read Docker`} /> : null}
           {strained > 0 ? (

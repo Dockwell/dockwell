@@ -4,7 +4,8 @@
 // New fleet action, which restarts a system service on each through one plan. The
 // second server's agent, which the health flow left stopped, is left out of the
 // change, as the page and the plan both say; with it connected, the plan has its
-// steps wave by wave. Then New fleet action on a phone.
+// steps wave by wave. Upgrade agent's link opens it with the upgrade picked and its
+// server as the target (#1049). Then New fleet action on a phone, Review plan in reach.
 
 import type { Page } from "playwright-core";
 
@@ -44,10 +45,14 @@ export async function fleetActionsFlow(
   await page.getByText("2 servers picked").waitFor({ timeout: SEEN_WITHIN });
 
   await page.getByRole("radio", { name: /Act on a system service/ }).check();
-  await page.getByRole("textbox", { name: "System service" }).fill("nginx.service");
+  // A pick of the services both servers have, with typing kept (#1049, F3).
+  await page.getByRole("combobox", { name: "System service" }).fill("nginx.service");
   const target = page.getByRole("region", { name: "Target" });
   if (away) await target.getByText(`${second.name} isn't connected, so it isn't in this change`).waitFor();
-  await page.getByRole("complementary", { name: "Summary" }).getByText("Restart nginx.service").waitFor();
+  const summary = page.getByRole("complementary", { name: "Summary" });
+  await summary.getByText("Restart nginx.service").waitFor();
+  // The Summary names only the servers the plan takes, and says why it leaves one out, in Servers' word (#1049, F1).
+  if (away) await summary.getByText(new RegExp(`^${second.name} left out: (down|waiting for its agent)$`)).waitFor();
   await shoot(page, "fleet-action-new");
 
   await page.getByRole("button", { name: "Review plan" }).click();
@@ -67,7 +72,14 @@ export async function fleetActionsFlow(
   await page.getByRole("button", { name: "Done", exact: true }).click({ timeout: 30_000 });
   await plan.waitFor({ state: "hidden" });
 
-  step("on a phone, New fleet action fits its width");
+  step("Upgrade agent opens New fleet action with the upgrade picked and its server as the target");
+  await page.goto(`${origin}/fleet-actions?servers=${second.id}&action=upgrade`);
+  await page.getByText("1 server picked").waitFor({ timeout: SEEN_WITHIN });
+  if (!(await page.getByRole("radio", { name: /Upgrade the agent/ }).isChecked())) {
+    fail("Upgrade agent's link opened New fleet action without the upgrade picked");
+  }
+
+  step("on a phone, New fleet action fits its width, with Review plan in reach");
   await atWidth(page, { width: 390, height: 844 });
   await page.goto(`${origin}/fleet-actions`);
   await page.getByRole("heading", { name: "New fleet action" }).first().waitFor({ timeout: SEEN_WITHIN });
@@ -84,6 +96,10 @@ export async function fleetActionsFlow(
     );
     fail(`New fleet action is ${wide} px wide on a 390 px phone: ${past}`);
   }
+  // Review plan stays above the tab bar, not at the very bottom of the form (#1049, F4).
+  const review = page.locator(".fleet-action-foot").getByRole("button", { name: "Review plan" });
+  const box = await review.boundingBox();
+  if (!box || box.y + box.height > 844) fail(`Review plan isn't in reach on a phone: ${JSON.stringify(box)}`);
   await shoot(page, "fleet-action-phone");
   await atWidth(page, { width: 1440, height: 900 });
 }
