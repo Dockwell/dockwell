@@ -518,8 +518,7 @@ func (m *Manager) readPathReportsLocked(s *snapshot) {
 	s.acked = maps.Clone(m.acked)
 	s.paths.connected = make(map[string]bool, len(m.streams))
 	s.paths.identities = make(map[string]string, len(m.streams))
-	s.paths.grants = make(map[string]map[string]string, len(m.streams))
-	s.paths.grantStarted = make(map[string]map[string]time.Time, len(m.streams))
+	s.paths.grants = make(map[string]map[string]probeGrant, len(m.streams))
 	nowTime := time.Now()
 	maps.DeleteFunc(m.failedPathTrials, func(_ trialFailureKey, until time.Time) bool { return !nowTime.Before(until) })
 	s.paths.failedPathTrials = maps.Clone(m.failedPathTrials)
@@ -551,11 +550,6 @@ func (m *Manager) readPathReportsLocked(s *snapshot) {
 			}
 			if len(report.GetPathResults()) > 0 && stream.probes.GetExpiresUnix() > now {
 				s.paths.grants[id] = m.currentProbeGrants(stream)
-				starts := make(map[string]time.Time, len(stream.grants))
-				for peer, grant := range stream.grants {
-					starts[peer] = grant.started
-				}
-				s.paths.grantStarted[id] = starts
 			}
 		}
 	}

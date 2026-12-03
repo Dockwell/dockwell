@@ -651,12 +651,13 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 		}
 		m, engine, reporters := reviewedPathFixture(t, backend, config)
 		ctx := t.Context()
-		reportReviewedPathTests(t, m, reporters, func(_ string, ep *agentv1.MeshPathProbeEndpoint) string {
+		passRelayProbes := func(_ string, ep *agentv1.MeshPathProbeEndpoint) string {
 			if ep.GetKind() == addresses.PathRelay {
 				return addresses.ProbePassed
 			}
 			return addresses.ProbeNoAnswer
-		})
+		}
+		reportReviewedPathTests(t, m, reporters, passRelayProbes)
 		load := func() snapshot {
 			t.Helper()
 			s, err := m.load(ctx, m.fleet.List())
@@ -715,6 +716,11 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A passing sweep after planning can still be stale at apply. A loses
+		// the new route, and C's old route stops answering before the agents
+		// have run another discovery sweep.
+		time.Sleep(time.Until(time.Unix(time.Now().Unix()+1, 0)))
+		publishReviewedPathTests(m, reporters, passRelayProbes)
 		if err := engine.ApplyBy(ctx, plan.Change, by); err != nil {
 			t.Fatal(err)
 		}
@@ -729,6 +735,16 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 		}
 		if moved.pathConfirmed(pathSelection(moved.config.GetPaths()[0]), nil, nil, nil) {
 			t.Fatal("losing the previous path was mistaken for full-size confirmation")
+		}
+		setRelayEchoes(moved, "a")
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := load().revision; got != moved.revision {
+			t.Fatal("old-address probes from before apply restored the group")
+		}
+		if got := reviewedPairStatus(t, m, "a", "b"); got.GetReason().GetCode() != "relay_move_failed" {
+			t.Fatalf("status hid the failed pair while waiting for post-apply probes: %v", got)
 		}
 		setRelayEchoes(moved, "")
 		m.mu.Lock()
@@ -906,6 +922,10 @@ func reportReviewedPathTests(t *testing.T, m *Manager, reporters map[string]func
 	if err := m.reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	publishReviewedPathTests(m, reporters, outcome)
+}
+
+func publishReviewedPathTests(m *Manager, reporters map[string]func(*agentv1.MeshReport), outcome func(string, *agentv1.MeshPathProbeEndpoint) string) {
 	for id, report := range reporters {
 		r := proto.CloneOf(m.reports[id])
 		r.PathResults = nil

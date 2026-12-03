@@ -47,6 +47,7 @@ type pathNamespaceCase struct {
 	Config        *agentv1.MeshPathProbeConfig
 	Desired       *agentv1.MeshDesired
 	Key           wgtypes.Key
+	RelayAgent    bool
 	TCP           string
 	Status        bool
 	EchoPort      uint16
@@ -73,6 +74,10 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	}
 
 	m := &Manager{Tools: &hosttool.Runner{}}
+	if c.RelayAgent {
+		runReviewedRelayAgent(t, m, c.Self)
+		return
+	}
 	if c.TransitCheck {
 		checkFirstTransitPrepare(t, m, c)
 		return
