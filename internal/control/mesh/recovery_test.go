@@ -424,3 +424,48 @@ func TestRepeatedRefusalEndsInRejection(t *testing.T) {
 		t.Fatal("a second refusal in a row didn't reject")
 	}
 }
+
+// RT-04: a healthy automatic return reports pinned full-size passes while
+// its 45 s previous-ingress overlap lease is installed. They count toward
+// its 30 s deadline, so it isn't restored; without them it is.
+func TestHealthyReturnConfirmsDuringOverlap(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	returned := s.returned(live, candidate, nil, fleet.PathReturned)
+	switched := s.paths.now.Add(-31 * time.Second)
+	returned.SwitchedUnix = switched.Unix()
+	s.config.Paths = []*spec.FleetMeshPath{returned}
+	s.paths.approved[pairOf("a", "b")] = returned
+	members := s.membersInFleet()
+	observe := func(own, other string, full bool) map[string]echoHistory {
+		t.Helper()
+		peerEndpoint := fleet.PathEndpoint(returned, other)
+		policy := &agentv1.MeshDesired{Generation: 9, PublicKey: members[own].GetPublicKey(), Peers: []*agentv1.MeshPeer{{
+			ServerId: other, PublicKey: members[other].GetPublicKey(), Endpoint: peerEndpoint, RouteMtu: fleet.PathMTUIPv4,
+		}}}
+		overlap := proto.CloneOf(policy)
+		overlap.PathLease = &agentv1.MeshPathLease{
+			ExpiresUnix: switched.Add(45 * time.Second).Unix(), Settled: policy,
+			RestorePeers: []*agentv1.MeshPathTrialPeer{{ServerId: other, Endpoint: fleet.PathEndpoint(live, other)}},
+		}
+		st := &stream{applied: overlap}
+		for i := range 7 {
+			st.observePaths(&agentv1.MeshReport{Running: true, Generation: 9, Peers: []*agentv1.MeshHandshake{{
+				ServerId: other, ProbePassed: true, FullProbePassed: full, ProbeEndpoint: peerEndpoint, ProbeGeneration: 9, ProbeMtu: fleet.PathMTUIPv4,
+			}}}, switched.Add(time.Duration(4*i+2)*time.Second))
+		}
+		return st.echoes
+	}
+	healthy := s
+	healthy.paths.echoes = map[string]map[string]echoHistory{"a": observe("a", "b", true), "b": observe("b", "a", true)}
+	if healthy.paths.echoes["a"]["b"].fullPassed.IsZero() || healthy.paths.echoes["b"]["a"].fullPassed.IsZero() {
+		t.Fatal("full-size passes under the overlap lease weren't recorded")
+	}
+	if healthy.recoveryUnconfirmed(returned, members["a"], members["b"], nil) || healthy.restoreReviewedPaths() != nil {
+		t.Fatal("a healthy automatic return was restored at 30 s")
+	}
+	oneSided := s
+	oneSided.paths.echoes = map[string]map[string]echoHistory{"a": observe("a", "b", true), "b": observe("b", "a", false)}
+	if !oneSided.recoveryUnconfirmed(returned, members["a"], members["b"], nil) || oneSided.restoreReviewedPaths() == nil {
+		t.Fatal("a return one end never confirmed was kept past 30 s")
+	}
+}

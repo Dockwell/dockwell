@@ -61,6 +61,11 @@ type echoHistory struct {
 	fullMisses int
 	fullAt     time.Time
 	fullSince  time.Time // first full-size miss of the current streak
+	// fullPassed is the last pinned full-size pass on the committed
+	// selection, also during previous-ingress overlap. Trial and shadow
+	// policies carry a lease ID and never count. An automatic return's 30 s
+	// deadline reads it (#1031); verified stays the durable confirmation.
+	fullPassed time.Time
 	passed     bool
 	passedAt   time.Time
 }
@@ -215,7 +220,7 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 		wake = wake || oldMisses != history.misses && (oldMisses == 0 || history.misses == 0 || history.misses == pathMisses)
 		if full && s.applied.GetPathLease().GetId() == "" {
 			if peer.GetFullProbePassed() {
-				history.fullMisses, history.fullAt = 0, now
+				history.fullMisses, history.fullAt, history.fullPassed = 0, now, now
 				if s.applied.GetPathLease() == nil {
 					history.verified = now
 				}

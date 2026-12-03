@@ -421,10 +421,28 @@ func (m *Manager) verifiedRecovery(path *spec.FleetMeshPath, s snapshot) bool {
 }
 
 // recoveryUnconfirmed restores an automatic return that has no pinned
-// full-size confirmation 30 s after the switch.
+// full-size confirmation 30 s after the switch. A pass during the
+// previous-ingress overlap counts: the overlap lasts 45 s, so the durable
+// confirmation, which waits for the overlap to end, would come too late.
 func (s snapshot) recoveryUnconfirmed(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
-	return fleet.AutomaticReturn(live) && !s.paths.now.Before(time.Unix(live.GetSwitchedUnix(), 0).Add(recoveryConfirm)) &&
-		!s.pathConfirmed(live, a, b, relay)
+	switched := time.Unix(live.GetSwitchedUnix(), 0)
+	// The deadline belongs to the overlap: after it, misses decide, as for
+	// any reviewed direct move, and ordinary fallback handles the rest.
+	if !fleet.AutomaticReturn(live) || s.paths.now.Before(switched.Add(recoveryConfirm)) ||
+		!s.paths.now.Before(previousIngressUntil(live)) || s.pathConfirmed(live, a, b, relay) {
+		return false
+	}
+	passed := false
+	for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
+		if s.echoSelection(live, ends[0], ends[1], relay).endpoint == "" {
+			continue // the initiator's pinned echo proves both directions
+		}
+		if !s.currentEcho(live, ends[0], ends[1], relay).fullPassed.After(switched) {
+			return true
+		}
+		passed = true
+	}
+	return !passed
 }
 
 // recoveryReason is the reason pair status gives for a measured switch.
