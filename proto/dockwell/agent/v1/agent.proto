@@ -742,6 +742,8 @@ message Hello {
   // The agent can install identity addresses for fleet replicas (ADR 0129).
   bool fleet_address = 570;
   string fleet_address_problem = 571;
+  // What fleet_address_problem says, as a code the panel words (#1039).
+  dockwell.v1.FleetAddressReason fleet_address_reason = 572;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -1564,6 +1566,9 @@ message FleetTargetStatus {
   repeated string peer_addresses = 8;
   // Identifies the observed receiving firewall transaction.
   string fence = 9;
+  // What problem says, as a code the panel words. Unspecified for a problem with
+  // no code of its own.
+  dockwell.v1.FleetAddressReason reason = 10;
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.

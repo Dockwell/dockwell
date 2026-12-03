@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { HandlerContext } from "@connectrpc/connect";
-import { Connection, HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
+import { Connection, FleetAddressReason, HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
 import { screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -208,7 +208,8 @@ describe("a fleet domain's traffic path", () => {
           share: 0.2,
           reachable: true,
           fleetAddressProblem:
-            "Fleet replica addresses need cgroup v2 and a dedicated agent cgroup. Enable cgroup v2 and restart the Dockwell service",
+            "Fleet replica addresses need cgroup v2. Enable cgroup v2 and restart the Dockwell service",
+          fleetAddressReason: FleetAddressReason.CGROUP_V1,
         },
         {
           service: "shop-api",
@@ -226,6 +227,7 @@ describe("a fleet domain's traffic path", () => {
           share: 0.1,
           reachable: true,
           fleetAddressProblem: "Update the agent on edge-5 to check its replicas",
+          fleetAddressReason: FleetAddressReason.AGENT_OUTDATED,
           agentOutdated: true,
         },
         {
@@ -237,6 +239,7 @@ describe("a fleet domain's traffic path", () => {
           reachable: true,
           fleetAddressProblem:
             "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses",
+          fleetAddressReason: FleetAddressReason.NOT_ANSWERING,
         },
         {
           service: "shop-api",
@@ -286,7 +289,7 @@ describe("a fleet domain's traffic path", () => {
       expect(within(api).getByRole("link", { name: "web-1" })).toHaveAttribute("href", "/servers/srv_1");
       expect(
         within(api)
-          .getByText(/need cgroup v2/)
+          .getByText(/runs cgroup v1/)
           .closest(".traffic-problem"),
       ).toHaveClass("dw-tone-warning");
       // A replica that's down or unknown takes no share of requests, which its badge says.
@@ -328,8 +331,101 @@ describe("a fleet domain's traffic path", () => {
       const ingress = await screen.findByRole("listitem", { name: "Ingress" });
       await within(ingress).findByText("It's down");
       expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
-      // With no button to do it, the agent's own words say how.
-      expect(screen.getByText("Update the agent on edge-5 to check its replicas")).toBeInTheDocument();
+      // With no button to do it, the words say what fixes it.
+      expect(
+        screen.getByText("Its agent is too old to check its replicas. Updating it fixes this"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  // Each code the control plane gives a replica's fleet address problem has the panel's own words,
+  // in every language, with the one action that fixes it (#1039).
+  describe("words each fleet address problem by its code", () => {
+    const docs = "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md";
+    const cases: {
+      reason: FleetAddressReason;
+      words: string;
+      action?: [name: string, href: string];
+    }[] = [
+      {
+        reason: FleetAddressReason.CGROUP_V1,
+        words: "The server runs cgroup v1, so this replica is reached by its Docker address",
+        action: ["How to enable cgroup v2", `${docs}#enable-cgroup-v2`],
+      },
+      {
+        reason: FleetAddressReason.NO_AGENT_CGROUP,
+        words: "The server's agent shares its cgroup, so this replica is reached by its Docker address",
+        action: ["How to give the agent its own cgroup", `${docs}#run-the-agent-in-its-own-cgroup`],
+      },
+      {
+        reason: FleetAddressReason.SOCKET_MATCHING,
+        words: "The server's kernel can't match sockets by cgroup, so this replica is reached by its Docker address",
+        action: ["How to enable socket matching", `${docs}#let-the-kernel-match-fleet-sockets`],
+      },
+      {
+        reason: FleetAddressReason.NETWORK_PRIVILEGES,
+        words: "The server's agent lacks the network privileges to set up fleet addresses",
+        action: ["How to give it network privileges", `${docs}#give-the-agent-its-network-privileges`],
+      },
+      {
+        reason: FleetAddressReason.FENCE_UNVERIFIED,
+        words: "The server can't verify the drain fence, so the drain waits",
+        action: ["How to check the drain fence", `${docs}#check-the-drain-fence`],
+      },
+      {
+        reason: FleetAddressReason.AGENT_OUTDATED,
+        words: "Its agent is too old to check its replicas",
+        action: ["Update its agent", "/servers/srv_2/updates"],
+      },
+      {
+        reason: FleetAddressReason.NOT_ANSWERING,
+        words: "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one",
+        action: ["Open app", "/apps/svc_1"],
+      },
+      {
+        reason: FleetAddressReason.DOCKER_ADDRESS_HELD,
+        words:
+          "An ingress still reaches this replica by its Docker address during handoff. Replace it only once its fleet address answers",
+      },
+      {
+        reason: FleetAddressReason.ENDPOINTS_CHANGED,
+        words: "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up",
+      },
+      // A code this panel doesn't know, as from a newer control plane, keeps the words it came with.
+      { reason: 99 as FleetAddressReason, words: "What the agent said" },
+      // As does a problem with none, as from an older agent.
+      { reason: FleetAddressReason.UNSPECIFIED, words: "What the agent said" },
+    ];
+    const render = (reason: FleetAddressReason) => {
+      const replica = {
+        ...kept.replicas[1],
+        fleetAddressProblem: "What the agent said",
+        fleetAddressReason: reason,
+        agentOutdated: reason === FleetAddressReason.AGENT_OUTDATED,
+      };
+      const path = { ...kept, replicas: [kept.replicas[0], replica] } as typeof kept;
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path }) },
+        system: { getVersion: version },
+      });
+    };
+    it.each(cases)("code $reason", async ({ reason, words, action }) => {
+      render(reason);
+      const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+      const row = within(replicas).getByRole("link", { name: "web-2" }).closest("li") as HTMLElement;
+      expect(within(row).getByText(words)).toBeInTheDocument();
+      if (words !== "What the agent said")
+        expect(within(row).queryByText("What the agent said")).not.toBeInTheDocument();
+      const links = within(row)
+        .getAllByRole("link")
+        .filter((link) => link.textContent !== "web-2");
+      if (action) {
+        const [name, href] = action;
+        expect(links.map((link) => link.textContent)).toEqual([name]);
+        expect(within(row).getByRole("link", { name })).toHaveAttribute("href", href);
+      } else {
+        expect(links).toHaveLength(0);
+      }
     });
   });
 

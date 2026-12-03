@@ -21,6 +21,12 @@ import { useState } from "react";
 import { environmentOf } from "../apps/app";
 import { useAllDomains } from "../apps/domains";
 import { useServices } from "../apps/useServices";
+import {
+  type ReplicaAction,
+  ReplicaActionButton,
+  type ReplicaProblem,
+  useReplicaProblem,
+} from "../domains/replicaProblem";
 import { Problem, percent, replicaStatus, Share, TrafficPathSheet, useIngressLook } from "../domains/TrafficPath";
 import { UpdateAgentLink, useMayUpdateAgents } from "./AgentUpdate";
 import "./FleetTraffic.css";
@@ -55,7 +61,8 @@ interface ReplicaHere {
   draining: boolean;
   /** Only this server reaches it, though the private network runs. */
   alone: boolean;
-  problems: string[];
+  /** Each problem once, however many domains say it. */
+  problems: ReplicaProblem[];
   /** Updating this server's agent is the fix for a problem it has. */
   agentFix: boolean;
   domains: { domain: string; share: number }[];
@@ -102,6 +109,7 @@ export function FleetTraffic({ server }: { server: Server }) {
   });
   const look = useIngressLook({ here: true });
   const mayUpdate = useMayUpdateAgents();
+  const problemOf = useReplicaProblem({ here: true });
   const [open, setOpen] = useState<string>();
 
   const ingress: IngressHere[] = [];
@@ -128,10 +136,8 @@ export function FleetTraffic({ server }: { server: Server }) {
     const oldHere = here ? look(here).oldAgent : false;
     for (const r of path.replicas) {
       if (r.serverId !== server.id) continue;
-      addReplica(replicas, path, r, oldHere, (problem) =>
-        // Beside the button that updates this agent, the fact, not a sentence asking for what the button does.
-        r.agentOutdated && mayUpdate ? t`This server's agent is too old to check its replicas` : problem,
-      );
+      const serviceId = path.routes.find((x) => x.service === r.service)?.serviceId;
+      addReplica(replicas, path, r, oldHere, problemOf(r, { serviceId: serviceId || undefined, oldIngress: oldHere }));
     }
   });
   nameClashes(replicas);
@@ -227,7 +233,7 @@ function addReplica(
   path: TrafficPath,
   r: TrafficReplica,
   oldIngress: boolean,
-  words: (problem: string) => string,
+  problem: ReplicaProblem | undefined,
 ) {
   const route = path.routes.find((x) => x.service === r.service);
   const key = route?.serviceId || `${route?.project ?? ""}/${route?.environment ?? ""}/${r.service}`;
@@ -249,11 +255,19 @@ function addReplica(
   }
   row.draining ||= r.draining;
   row.alone ||= path.mesh && !r.reachable;
-  const problem = r.fleetAddressProblem ? words(r.fleetAddressProblem) : "";
-  if (problem && !row.problems.includes(problem)) row.problems.push(problem);
+  if (problem?.words && !row.problems.some((p) => p.words === problem.words)) row.problems.push(problem);
   // As Traffic path offers it: the agent is too old to check fleet addresses, or too old to serve the domain at all.
   row.agentFix ||= r.agentOutdated || (oldIngress && r.fleetAddressProblem !== "");
   row.domains.push({ domain: path.domain, share: r.share });
+}
+
+/** Each docs section a row's problems link to, once. */
+function docsActions(problems: ReplicaProblem[]) {
+  const out: Extract<ReplicaAction, { kind: "docs" }>[] = [];
+  for (const { action } of problems) {
+    if (action?.kind === "docs" && !out.some((a) => a.href === action.href)) out.push(action);
+  }
+  return out;
 }
 
 /** Two apps here by one name, in different environments, each say where they are; otherwise nothing does. */
@@ -385,7 +399,13 @@ function ReplicaRow({ replica, onOpen }: { replica: ReplicaHere; onOpen: (domain
             </span>
           ) : null}
           {replica.problems.map((p) => (
-            <Problem key={p}>{p}</Problem>
+            <Problem key={p.words}>{p.words}</Problem>
+          ))}
+          {/* Updating the agent is the panel's own action, and the app is the row's name: what's left is the docs. */}
+          {docsActions(replica.problems).map((action) => (
+            <span key={action.href} className="traffic-actions">
+              <ReplicaActionButton action={action} />
+            </span>
           ))}
         </div>
       ) : null}

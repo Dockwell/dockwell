@@ -9,6 +9,7 @@ import (
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 )
 
 // fleetTimeout is how long an agent has to keep its fleet routes and have its
@@ -24,6 +25,12 @@ func (s *Session) FleetAddress() bool { return s.fleetAddress }
 
 // FleetAddressProblem is the receiving agent's host capability diagnostic.
 func (s *Session) FleetAddressProblem() string { return s.fleetAddressProblem }
+
+// FleetAddressReason is what FleetAddressProblem says, as a code the panel words.
+// Unspecified from an agent older than the codes.
+func (s *Session) FleetAddressReason() dockwellv1.FleetAddressReason {
+	return s.fleetAddressReason
+}
 
 // PutFleet gives the agent its fleet routes, with each one's replicas on other
 // servers, in place of what it had, and says which list it applied.

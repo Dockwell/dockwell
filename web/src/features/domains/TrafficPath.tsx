@@ -24,6 +24,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpdateAgentLink, useMayUpdateAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { useFleetView } from "../servers/useFleet";
+import { ReplicaActionButton, useReplicaProblem } from "./replicaProblem";
 import "./TrafficPath.css";
 
 /** How often the path is read again while it's open: shares and health move. */
@@ -251,6 +252,7 @@ export function TrafficPathView({ path }: { path: Path }) {
                         replica={r}
                         mesh={path.mesh}
                         oldAgent={oldIngress.has(r.serverId)}
+                        serviceId={path.routes.find((route) => route.service === r.service)?.serviceId}
                       />
                     ))}
                   </ul>
@@ -265,6 +267,7 @@ export function TrafficPathView({ path }: { path: Path }) {
                   replica={r}
                   mesh={path.mesh}
                   oldAgent={oldIngress.has(r.serverId)}
+                  serviceId={path.routes.find((route) => route.service === r.service)?.serviceId}
                 />
               ))}
             </ul>
@@ -520,11 +523,20 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
   );
 }
 
-function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh: boolean; oldAgent: boolean }) {
+function ReplicaRow({
+  replica,
+  mesh,
+  oldAgent,
+  serviceId,
+}: {
+  replica: TrafficReplica;
+  mesh: boolean;
+  oldAgent: boolean;
+  /** Its app, which its fix may be in. */
+  serviceId?: string;
+}) {
   const { t } = useLingui();
-  // Where its fix is updating its server's agent: the control plane says that agent is too
-  // old to set up or check fleet addresses, or too old to serve the domain at all.
-  const mayUpdate = useMayUpdateAgents();
+  const problem = useReplicaProblem()(replica, { serviceId: serviceId || undefined, oldIngress: oldAgent });
   const status = replica.draining ? "deploying" : replicaStatus(replica.health);
   // A share is of requests a replica can take: one that's down or stopped takes none, which its badge says.
   const serves = status === "healthy" || status === "deploying";
@@ -549,17 +561,10 @@ function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh
           {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
         </span>
       ) : null}
-      {replica.fleetAddressProblem ? (
-        <Problem>
-          {/* Beside the button that updates it, the fact, not a sentence asking for what the button does. */}
-          {replica.agentOutdated && mayUpdate
-            ? t`Its agent is too old to check its replicas`
-            : replica.fleetAddressProblem}
-        </Problem>
-      ) : null}
-      {(replica.agentOutdated || (oldAgent && replica.fleetAddressProblem)) && mayUpdate ? (
+      {problem?.words ? <Problem>{problem.words}</Problem> : null}
+      {problem?.action ? (
         <span className="traffic-actions">
-          <UpdateAgentLink serverId={replica.serverId} />
+          <ReplicaActionButton action={problem.action} />
         </span>
       ) : null}
     </li>

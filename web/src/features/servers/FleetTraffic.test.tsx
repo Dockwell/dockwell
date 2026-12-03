@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Code, ConnectError } from "@connectrpc/connect";
-import { HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
+import { FleetAddressReason, HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -387,7 +387,7 @@ describe("a server's fleet traffic", () => {
     );
   });
 
-  it("offers no update to someone who can't open a server's updates, and keeps the agent's words for them", async () => {
+  it("offers no update to someone who can't open a server's updates, and says what fixes it", async () => {
     const outdated = {
       ...shopPath,
       replicas: [
@@ -407,8 +407,99 @@ describe("a server's fleet traffic", () => {
       authState({ user: { ...mira, role: Role.VIEWER } }),
     );
     await screen.findByText("This server's agent is outdated, so it doesn't serve this domain");
-    expect(await screen.findByText("Update the agent on web-2 to check its replicas")).toBeInTheDocument();
+    expect(
+      await screen.findByText("This server's agent is too old to check its replicas. Updating it fixes this"),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+  });
+
+  // Each code has the panel's own words, as Traffic path has them (#1039). The row's name opens
+  // the app and the card's own button updates the agent, so the docs are the one link a row adds.
+  describe("words each fleet address problem by its code", () => {
+    const docs = "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md";
+    const withReason = (path: typeof shopPath, reason: FleetAddressReason) => ({
+      ...path,
+      replicas: [{ ...shopPath.replicas[1], fleetAddressProblem: "What the agent said", fleetAddressReason: reason }],
+    });
+    const notesOf = async () => {
+      const replicas = await screen.findByRole("region", { name: "Replicas" });
+      return within(replicas).getByRole("link", { name: "shop" }).closest("li") as HTMLElement;
+    };
+
+    it("links a host problem to its docs once, however many domains say it", async () => {
+      // blog.example.com reaches shop too, with the same problem on this server.
+      const blogWithShop = { ...withReason(shopPath, FleetAddressReason.CGROUP_V1), domain: "blog.example.com" };
+      open({
+        getTrafficPath: (req) => ({
+          path: (req.domain === "shop.example.com"
+            ? withReason(shopPath, FleetAddressReason.CGROUP_V1)
+            : blogWithShop) as typeof shopPath,
+        }),
+      });
+      const row = await notesOf();
+      await waitFor(() => expect(within(row).getAllByText(/^\d+% of/)).toHaveLength(2));
+      expect(
+        within(row).getAllByText("The server runs cgroup v1, so this replica is reached by its Docker address"),
+      ).toHaveLength(1);
+      expect(within(row).queryByText("What the agent said")).not.toBeInTheDocument();
+      expect(within(row).getAllByRole("link", { name: "How to enable cgroup v2" })).toHaveLength(1);
+      expect(within(row).getByRole("link", { name: "How to enable cgroup v2" })).toHaveAttribute(
+        "href",
+        `${docs}#enable-cgroup-v2`,
+      );
+    });
+
+    it.each([
+      {
+        reason: FleetAddressReason.NO_AGENT_CGROUP,
+        words: "The server's agent shares its cgroup, so this replica is reached by its Docker address",
+        link: "How to give the agent its own cgroup",
+      },
+      {
+        reason: FleetAddressReason.SOCKET_MATCHING,
+        words: "The server's kernel can't match sockets by cgroup, so this replica is reached by its Docker address",
+        link: "How to enable socket matching",
+      },
+      {
+        reason: FleetAddressReason.NETWORK_PRIVILEGES,
+        words: "The server's agent lacks the network privileges to set up fleet addresses",
+        link: "How to give it network privileges",
+      },
+      {
+        reason: FleetAddressReason.FENCE_UNVERIFIED,
+        words: "The server can't verify the drain fence, so the drain waits",
+        link: "How to check the drain fence",
+      },
+      {
+        reason: FleetAddressReason.NOT_ANSWERING,
+        words: "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one",
+      },
+      {
+        reason: FleetAddressReason.DOCKER_ADDRESS_HELD,
+        words:
+          "An ingress still reaches this replica by its Docker address during handoff. Replace it only once its fleet address answers",
+      },
+      {
+        reason: FleetAddressReason.ENDPOINTS_CHANGED,
+        words: "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up",
+      },
+      { reason: 99 as FleetAddressReason, words: "What the agent said" },
+      { reason: FleetAddressReason.UNSPECIFIED, words: "What the agent said" },
+    ])("code $reason", async ({ reason, words, link }) => {
+      open({
+        getTrafficPath: (req) => ({
+          path: (req.domain === "shop.example.com" ? withReason(shopPath, reason) : blogPath) as typeof shopPath,
+        }),
+      });
+      const row = await notesOf();
+      expect(await within(row).findByText(words)).toBeInTheDocument();
+      const links = within(row)
+        .getAllByRole("link")
+        .map((a) => a.textContent);
+      // The app's name is the way to it, so no row says Open app.
+      expect(links).toEqual(link ? ["shop", link] : ["shop"]);
+      expect(screen.queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+    });
   });
 
   it("reads no path, and shows nothing, for a server with nothing in the fleet", async () => {

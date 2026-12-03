@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress/fleetaddr"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -1334,6 +1335,11 @@ func (m *Manager) FleetAddress() bool { return m.FleetKernel.Supported() }
 
 // FleetAddressProblem explains why this host needs the legacy upstream path.
 func (m *Manager) FleetAddressProblem() string { return m.FleetKernel.Problem() }
+
+// FleetAddressReason is what FleetAddressProblem says, as a code the panel words.
+func (m *Manager) FleetAddressReason() dockwellv1.FleetAddressReason {
+	return m.FleetKernel.Reason()
+}
 
 // FleetTargets reads receiving-side drain state directly from the kernel.
 func (m *Manager) FleetTargets(ctx context.Context) ([]fleetaddr.Status, error) {

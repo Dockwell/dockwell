@@ -20296,9 +20296,6 @@ msgstr "它正在等待 agent 连接"
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "它的 agent 已过时，因此不提供这个域名"
 
-msgid "Its agent is too old to check its replicas"
-msgstr "它的 agent 版本过旧，无法检查其副本"
-
 msgid "Its own server alone reaches it"
 msgstr "只有它所在的服务器能访问它"
 
@@ -20391,6 +20388,57 @@ msgstr "还没有记录"
 
 msgid "Proxied by Cloudflare"
 msgstr "由 Cloudflare 代理"
+
+msgid "An ingress still reaches this replica by its Docker address during handoff. Replace it only once its fleet address answers"
+msgstr "交接期间仍有入口服务器通过 Docker 地址访问这个副本。请等它的集群地址有响应后再替换它"
+
+msgid "How to check the drain fence"
+msgstr "如何检查排空隔离"
+
+msgid "How to enable cgroup v2"
+msgstr "如何启用 cgroup v2"
+
+msgid "How to enable socket matching"
+msgstr "如何启用套接字匹配"
+
+msgid "How to give it network privileges"
+msgstr "如何授予它网络权限"
+
+msgid "How to give the agent its own cgroup"
+msgstr "如何让 agent 使用独立的 cgroup"
+
+msgid "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up"
+msgstr "排空期间它的 Docker 端点发生了变化。隔离规则跟上后，排空会继续"
+
+msgid "Its agent is too old to check its replicas"
+msgstr "它的 agent 版本过旧，无法检查其副本"
+
+msgid "Its agent is too old to check its replicas. Updating it fixes this"
+msgstr "它的 agent 版本过旧，无法检查其副本。更新 agent 即可解决"
+
+msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
+msgstr "它的集群地址没有响应。请让应用监听所有地址，而不只是它的 Docker 地址"
+
+msgid "The server can't verify the drain fence, so the drain waits"
+msgstr "服务器无法验证排空隔离，因此排空会等待"
+
+msgid "The server runs cgroup v1, so this replica is reached by its Docker address"
+msgstr "服务器运行的是 cgroup v1，因此通过 Docker 地址访问这个副本"
+
+msgid "The server's agent lacks the network privileges to set up fleet addresses"
+msgstr "服务器上的 agent 缺少设置集群地址所需的网络权限"
+
+msgid "The server's agent shares its cgroup, so this replica is reached by its Docker address"
+msgstr "服务器上的 agent 与其他进程共用 cgroup，因此通过 Docker 地址访问这个副本"
+
+msgid "The server's kernel can't match sockets by cgroup, so this replica is reached by its Docker address"
+msgstr "服务器的内核无法按 cgroup 匹配套接字，因此通过 Docker 地址访问这个副本"
+
+msgid "This server's agent is too old to check its replicas"
+msgstr "这台服务器的 agent 版本过旧，无法检查其副本"
+
+msgid "This server's agent is too old to check its replicas. Updating it fixes this"
+msgstr "这台服务器的 agent 版本过旧，无法检查其副本。更新 agent 即可解决"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"
@@ -24054,9 +24102,6 @@ msgstr "正在读取"
 
 msgid "Reading the fleet's traffic"
 msgstr "正在读取集群流量"
-
-msgid "This server's agent is too old to check its replicas"
-msgstr "这台服务器的 agent 版本过旧，无法检查其副本"
 
 #. placeholder {0}: otherUnread.length
 msgid "{0, plural, one {Can't read the traffic path of # more fleet domain with replicas here} other {Can't read the traffic paths of # more fleet domains with replicas here}}"

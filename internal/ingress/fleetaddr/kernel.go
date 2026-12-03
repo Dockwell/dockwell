@@ -22,6 +22,7 @@ import (
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -29,9 +30,12 @@ import (
 
 // Status gives the target's current state. Open is read live from its namespace.
 type Status struct {
-	Target        Target
-	Stamped       bool
-	Problem       string
+	Target  Target
+	Stamped bool
+	Problem string
+	// Reason is what Problem says, as a code the panel words. Unspecified for a
+	// problem with no code of its own, such as a route conflict, whose text names it.
+	Reason        dockwellv1.FleetAddressReason
 	Open          int
 	PeerAddresses []string
 	Fence         string
@@ -51,6 +55,7 @@ type Kernel struct {
 
 	ready          sync.Once
 	supportProblem string
+	supportReason  dockwellv1.FleetAddressReason
 	mu             sync.Mutex
 	loaded         bool
 	owned          bool
@@ -99,6 +104,38 @@ func (k *Kernel) Retained() bool {
 // Supported checks whether this host can select the direct routing table.
 func (k *Kernel) Supported() bool { return k.Problem() == "" }
 
+// The words each support problem has, for the CLI and panels older than the codes.
+const (
+	problemCgroupV1          = "Fleet replica addresses need cgroup v2. Enable cgroup v2 and restart the Dockwell service"
+	problemNoAgentCgroup     = "Fleet replica addresses need the Dockwell service in a cgroup of its own. Run it as the installed service and restart it"
+	problemNetworkPrivileges = "This server cannot configure fleet replica addresses. Check its network namespace and route privileges"
+	problemSocketMatching    = "The kernel cannot classify fleet sockets. Enable nftables cgroup v2 socket matching and restart Dockwell"
+	problemFenceUnverified   = "The kernel fleet drain fence could not be verified. Check nftables and retry"
+	problemEndpointsChanged  = "The replica's Docker endpoints changed during the drain. Wait for the fence to reconcile and retry"
+)
+
+// cgroupProblem says what stops the agent marking its own sockets by cgroup: no
+// cgroup v2 hierarchy at base, or none of its own in it, as at the root or in a
+// path it can't find. body is /proc/self/cgroup, which readErr says couldn't be read.
+func cgroupProblem(base, body string, readErr error) (string, dockwellv1.FleetAddressReason) {
+	switch {
+	case readErr != nil || base == "":
+		return problemCgroupV1, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_CGROUP_V1
+	case agentGroup(base, body) == "":
+		return problemNoAgentCgroup, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NO_AGENT_CGROUP
+	}
+	return "", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED
+}
+
+// Reason is what Problem says, as a code the panel words.
+func (k *Kernel) Reason() dockwellv1.FleetAddressReason {
+	if k == nil {
+		return dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED
+	}
+	k.Problem()
+	return k.supportReason
+}
+
 // Problem gives the operator a reason to keep using the legacy path.
 func (k *Kernel) Problem() string {
 	if k == nil {
@@ -107,12 +144,12 @@ func (k *Kernel) Problem() string {
 	k.ready.Do(func() {
 		body, err := os.ReadFile("/proc/self/cgroup")
 		base := groupRoot()
-		if err != nil || agentGroup(base, string(body)) == "" {
-			k.supportProblem = "Fleet replica addresses need cgroup v2 and a dedicated agent cgroup. Enable cgroup v2 and restart the Dockwell service"
+		if problem, reason := cgroupProblem(base, string(body), err); problem != "" {
+			k.supportProblem, k.supportReason = problem, reason
 			return
 		}
 		if k.Tools == nil || Probe() != nil {
-			k.supportProblem = "This server cannot configure fleet replica addresses. Check its network namespace and route privileges"
+			k.supportProblem, k.supportReason = problemNetworkPrivileges, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES
 			return
 		}
 		probe := &Kernel{
@@ -122,7 +159,7 @@ func (k *Kernel) Problem() string {
 		script := probe.renderRoutingAndLegacy(fenceRules("dockwell_fleet_probe", nil, nil))
 		result, err := k.Tools.Run(context.Background(), nftables.Tool, 5*time.Second, []byte(script), "--check", "-f", "-")
 		if err != nil || result.Code != 0 {
-			k.supportProblem = "The kernel cannot classify fleet sockets. Enable nftables cgroup v2 socket matching and restart Dockwell"
+			k.supportProblem, k.supportReason = problemSocketMatching, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_SOCKET_MATCHING
 		}
 	})
 	return k.supportProblem
@@ -648,14 +685,16 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 			status.Target.Draining = false
 			proof := k.fenceHash
 			if !status.Stamped || proof == "" || k.readFence(ctx) != proof || !k.fencesTarget(target) {
-				status.Problem = cmp.Or(status.Problem, "The kernel fleet drain fence could not be verified. Check nftables and retry")
+				if status.Problem == "" {
+					status.Problem, status.Reason = problemFenceUnverified, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_FENCE_UNVERIFIED
+				}
 				out = append(out, status)
 				continue
 			}
 			aliases, err := k.drainAliases(ctx, target, stamp)
 			needsProxy := slices.ContainsFunc(aliases, func(p legacyPath) bool { return !p.Peer.IsValid() })
 			if err != nil || !slices.Equal(aliases, k.legacy[target.Address]) || needsProxy && k.proxy == "" {
-				status.Problem = "The replica's Docker endpoints changed during the drain. Wait for the fence to reconcile and retry"
+				status.Problem, status.Reason = problemEndpointsChanged, dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED
 				out = append(out, status)
 				continue
 			}

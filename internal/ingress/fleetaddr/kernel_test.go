@@ -20,6 +20,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/docker"
 )
@@ -44,6 +45,10 @@ func TestFleetAddressCapabilityUnderInit(t *testing.T) {
 	}
 	if kernel.Supported() && kernel.Problem() != "" {
 		t.Fatal(kernel.Problem())
+	}
+	// Each problem that keeps a host off fleet addresses comes with its code.
+	if unspecified := kernel.Reason() == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED; unspecified != kernel.Supported() {
+		t.Fatalf("a host that supports fleet addresses is %t, with code %v for %q", kernel.Supported(), kernel.Reason(), kernel.Problem())
 	}
 	t.Run("failed route rolls back its address and neighbor", func(t *testing.T) {
 		if err := inScratchNetwork(checkRejectedRoute); err != nil {
@@ -175,6 +180,58 @@ func TestIncompleteReplicaInventoryCannotProveWithdrawal(t *testing.T) {
 func TestFleetCapabilityRejectsCgroupV1(t *testing.T) {
 	if got := agentGroup("", "1:name=systemd:/system.slice/dockwell.service\n2:cpu:/dockwell\n"); got != "" {
 		t.Fatalf("a cgroup v1 service acquired a v2 selector: %s", got)
+	}
+}
+
+// A host off fleet addresses for its cgroups says which it lacks (#1039): cgroup v2,
+// or a cgroup of the agent's own in it.
+func TestFleetCapabilitySaysWhichCgroupItLacks(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "system.slice", "dockwell.service"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	v1 := dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_CGROUP_V1
+	shared := dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NO_AGENT_CGROUP
+	for _, c := range []struct {
+		name, base, body string
+		readErr          error
+		want             dockwellv1.FleetAddressReason
+	}{
+		{name: "no cgroup v2 hierarchy", body: "1:name=systemd:/system.slice/dockwell.service\n", want: v1},
+		{name: "an unreadable membership", base: base, readErr: os.ErrPermission, want: v1},
+		{name: "the root cgroup, as in a container", base: base, body: "0::/\n", want: shared},
+		{name: "a cgroup the hierarchy lacks", base: base, body: "0::/elsewhere\n", want: shared},
+		{name: "no cgroup v2 membership", base: base, body: "1:cpu:/dockwell\n", want: shared},
+		{name: "a service of its own", base: base, body: "0::/system.slice/dockwell.service\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			problem, reason := cgroupProblem(c.base, c.body, c.readErr)
+			if reason != c.want || (problem == "") != (c.want == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED) {
+				t.Errorf("got %q, %v; want %v", problem, reason, c.want)
+			}
+		})
+	}
+}
+
+// A drain whose fence can't be shown says so with its code; a problem from before,
+// such as a route conflict, keeps its words, which name what conflicts.
+func TestADrainWithoutAFenceSaysSoWithItsCode(t *testing.T) {
+	target := Target{Address: "10.233.255.193", Environment: "env_one", Service: "web", Ports: []uint32{8080}, Draining: true}
+	k := &Kernel{}
+	got, err := k.Status(t.Context(), []Target{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Problem != problemFenceUnverified || got[0].Reason != dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_FENCE_UNVERIFIED {
+		t.Fatalf("an unfenced drain read as %+v", got)
+	}
+	k.rangeProblem = "fleet range 10.233.255.192/26 conflicts with Docker network shop"
+	got, err = k.Status(t.Context(), []Target{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Problem != k.rangeProblem || got[0].Reason != dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED {
+		t.Fatalf("a route conflict read as %+v", got)
 	}
 }
 
