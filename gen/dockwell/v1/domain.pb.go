@@ -757,7 +757,7 @@ type TrafficProblem int32
 
 const (
 	TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED TrafficProblem = 0
-	// Its agent is offline.
+	// Its agent was connected and isn't now: the server is down.
 	TrafficProblem_TRAFFIC_PROBLEM_OFFLINE TrafficProblem = 1
 	// Its ingress has a problem, which message says in the agent's words.
 	TrafficProblem_TRAFFIC_PROBLEM_INGRESS TrafficProblem = 2
@@ -769,6 +769,9 @@ const (
 	// Its ingress can't reach replicas on other servers now, so it sends only to
 	// its own. It may still serve the domain.
 	TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED TrafficProblem = 5
+	// It joined, and its agent has never connected: it waits for its agent,
+	// which isn't down.
+	TrafficProblem_TRAFFIC_PROBLEM_WAITING_AGENT TrafficProblem = 6
 )
 
 // Enum value maps for TrafficProblem.
@@ -780,6 +783,7 @@ var (
 		3: "TRAFFIC_PROBLEM_NOT_SERVING",
 		4: "TRAFFIC_PROBLEM_OLD_AGENT",
 		5: "TRAFFIC_PROBLEM_REMOTES_CLOSED",
+		6: "TRAFFIC_PROBLEM_WAITING_AGENT",
 	}
 	TrafficProblem_value = map[string]int32{
 		"TRAFFIC_PROBLEM_UNSPECIFIED":    0,
@@ -788,6 +792,7 @@ var (
 		"TRAFFIC_PROBLEM_NOT_SERVING":    3,
 		"TRAFFIC_PROBLEM_OLD_AGENT":      4,
 		"TRAFFIC_PROBLEM_REMOTES_CLOSED": 5,
+		"TRAFFIC_PROBLEM_WAITING_AGENT":  6,
 	}
 )
 
@@ -5749,14 +5754,15 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x10TrafficBalancing\x12!\n" +
 	"\x1dTRAFFIC_BALANCING_UNSPECIFIED\x10\x00\x12'\n" +
 	"#TRAFFIC_BALANCING_LEAST_CONNECTIONS\x10\x01\x12\x1c\n" +
-	"\x18TRAFFIC_BALANCING_STICKY\x10\x02*\xcf\x01\n" +
+	"\x18TRAFFIC_BALANCING_STICKY\x10\x02*\xf2\x01\n" +
 	"\x0eTrafficProblem\x12\x1f\n" +
 	"\x1bTRAFFIC_PROBLEM_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17TRAFFIC_PROBLEM_OFFLINE\x10\x01\x12\x1b\n" +
 	"\x17TRAFFIC_PROBLEM_INGRESS\x10\x02\x12\x1f\n" +
 	"\x1bTRAFFIC_PROBLEM_NOT_SERVING\x10\x03\x12\x1d\n" +
 	"\x19TRAFFIC_PROBLEM_OLD_AGENT\x10\x04\x12\"\n" +
-	"\x1eTRAFFIC_PROBLEM_REMOTES_CLOSED\x10\x05*\xb5\x03\n" +
+	"\x1eTRAFFIC_PROBLEM_REMOTES_CLOSED\x10\x05\x12!\n" +
+	"\x1dTRAFFIC_PROBLEM_WAITING_AGENT\x10\x06*\xb5\x03\n" +
 	"\x12FleetAddressReason\x12$\n" +
 	" FLEET_ADDRESS_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eFLEET_ADDRESS_REASON_CGROUP_V1\x10\x01\x12(\n" +

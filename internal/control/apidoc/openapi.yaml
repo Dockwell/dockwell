@@ -42589,6 +42589,7 @@ components:
                         - TRAFFIC_PROBLEM_NOT_SERVING
                         - TRAFFIC_PROBLEM_OLD_AGENT
                         - TRAFFIC_PROBLEM_REMOTES_CLOSED
+                        - TRAFFIC_PROBLEM_WAITING_AGENT
                     type: string
                     description: Why it isn't.
                     format: enum

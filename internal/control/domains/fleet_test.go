@@ -43,3 +43,35 @@ func TestConnectedServersAreIngressAndTheRestAreSaid(t *testing.T) {
 		}
 	}
 }
+
+// An ingress server that isn't connected is down, but one whose agent never
+// connected is waiting for it, as Servers says, and Traffic path and the server's
+// Fleet traffic word it so: never down (#1049, A2).
+func TestAnIngressWaitingForItsAgentIsNotDown(t *testing.T) {
+	broken := &dockwellv1.IngressStatus{Problem: dockwellv1.IngressProblem(1), Message: "caddy stopped"}
+	pending := &dockwellv1.Server{Connection: dockwellv1.Connection_CONNECTION_PENDING}
+	away := &dockwellv1.Server{Connection: dockwellv1.Connection_CONNECTION_UNREACHABLE}
+	live := &dockwellv1.Server{Connection: dockwellv1.Connection_CONNECTION_CONNECTED}
+	failing := &dockwellv1.Server{Connection: dockwellv1.Connection_CONNECTION_CONNECTED, Ingress: broken}
+	for _, c := range []struct {
+		name          string
+		srv           *dockwellv1.Server
+		old, remotes  bool
+		known, health bool
+		want          dockwellv1.TrafficProblem
+		message       string
+	}{
+		{name: "waiting", srv: pending, old: true, want: dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_WAITING_AGENT},
+		{name: "down", srv: away, old: true, want: dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OFFLINE},
+		{name: "old agent", srv: live, old: true, want: dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OLD_AGENT},
+		{name: "ingress", srv: failing, want: dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_INGRESS, message: "caddy stopped"},
+		{name: "remotes closed", srv: live, remotes: true, want: dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED},
+		{name: "not serving", srv: live, known: true, want: dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_NOT_SERVING},
+		{name: "serving", srv: live, known: true, health: true, want: dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED},
+	} {
+		got, message := ingressProblem(c.srv, c.old, c.remotes, c.known, c.health)
+		if got != c.want || message != c.message {
+			t.Errorf("%s: problem %v %q, want %v %q", c.name, got, message, c.want, c.message)
+		}
+	}
+}

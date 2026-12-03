@@ -1095,7 +1095,7 @@ enum TrafficBalancing {
 // TrafficProblem is why an ingress server doesn't serve a fleet domain.
 enum TrafficProblem {
   TRAFFIC_PROBLEM_UNSPECIFIED = 0;
-  // Its agent is offline.
+  // Its agent was connected and isn't now: the server is down.
   TRAFFIC_PROBLEM_OFFLINE = 1;
   // Its ingress has a problem, which message says in the agent's words.
   TRAFFIC_PROBLEM_INGRESS = 2;
@@ -1107,6 +1107,9 @@ enum TrafficProblem {
   // Its ingress can't reach replicas on other servers now, so it sends only to
   // its own. It may still serve the domain.
   TRAFFIC_PROBLEM_REMOTES_CLOSED = 5;
+  // It joined, and its agent has never connected: it waits for its agent,
+  // which isn't down.
+  TRAFFIC_PROBLEM_WAITING_AGENT = 6;
 }
 
 // TrafficEntry is how clients find an ingress server.
