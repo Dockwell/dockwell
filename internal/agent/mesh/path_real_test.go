@@ -750,6 +750,10 @@ func readPathKernelHealth(ctx context.Context, t *testing.T, exe string, ns []st
 
 const handoffEchoPort = 18442
 
+// handoffDialTimeout covers SYN resends at 1, 3, 7 and 15 s, so a dial
+// outlasts a lost first WireGuard handshake, which is tried again after 5 s.
+const handoffDialTimeout = 20 * time.Second
+
 func blockMeshWAN(ctx context.Context, t *testing.T, namespaces ...string) {
 	t.Helper()
 	for _, ns := range namespaces {
@@ -1233,9 +1237,16 @@ func runHandoffTCP(t *testing.T, c pathNamespaceCase) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	conn, err := net.DialTimeout("tcp4", address, 5*time.Second)
-	if err != nil {
-		t.Fatal(err)
+	// The first connection over a just-installed path can lose its opening
+	// packets, for one when WireGuard's first handshake is lost and only tried
+	// again after 5 s. One dial keeps resending its SYN well past that, and
+	// a slow start names itself.
+	dialStart := time.Now()
+	conn, err := net.DialTimeout("tcp4", address, handoffDialTimeout)
+	if took := time.Since(dialStart).Round(time.Millisecond); err != nil {
+		t.Fatalf("dial the TCP echo server at %s failed after %s: %v", address, took, err)
+	} else if took >= 2*time.Second {
+		fmt.Fprintf(os.Stderr, "dial the TCP echo server at %s took %s\n", address, took)
 	}
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
