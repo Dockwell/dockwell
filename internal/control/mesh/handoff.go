@@ -186,9 +186,10 @@ func (s snapshot) paddedPath(path *spec.FleetMeshPath, relay *spec.FleetMeshMemb
 
 func (s snapshot) countPathSamples(key pathProbeKey, history pathSamples, passed bool, size uint32) int {
 	count := 0
+	grant := s.paths.grants[key.from][key.to]
 	var nonces [pathMisses]receiptKey
 	for _, row := range history {
-		if row == nil || row.GetPayloadSize() != size || size != 0 && row.GetGrantId() != s.paths.grants[key.from][key.to] ||
+		if row == nil || row.GetPayloadSize() != size || size != 0 && row.GetGrantId() != grant.id ||
 			s.paths.now.Sub(time.Unix(row.GetCheckedUnix(), 0)) > fleet.ProbeFreshness ||
 			(row.GetOutcome() == fleet.ProbePassed) != passed {
 			break
@@ -200,7 +201,7 @@ func (s snapshot) countPathSamples(key pathProbeKey, history pathSamples, passed
 			token := receiptKey{key.from, [16]byte(row.GetKeyId()), [16]byte(row.GetNonce())}
 			receipt := s.paths.receipts[key.to][token]
 			delta := receipt.at.Sub(time.Unix(row.GetCheckedUnix(), 0)).Abs()
-			if slices.Contains(nonces[:count], token) || delta > 15*time.Second || receipt.at.Before(s.paths.grantStarted[key.from][key.to]) || receipt.row.GetDestination() != key.endpoint || receipt.row.GetSource() != row.GetObservedSource() ||
+			if slices.Contains(nonces[:count], token) || delta > 15*time.Second || receipt.at.Before(grant.started) || receipt.row.GetDestination() != key.endpoint || receipt.row.GetSource() != row.GetObservedSource() ||
 				receipt.row.GetTailscale() != (key.kind == fleet.PathTailscale) || receipt.row.GetPayloadSize() != size ||
 				s.paths.now.Sub(receipt.at) > fleet.ProbeFreshness ||
 				!validReceiptKey(s.paths.identities[key.from], s.paths.identities[key.to], token.key, receipt.at, s.paths.secret) {
@@ -548,7 +549,7 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 				group != nil && (previous.GetKind() != fleet.PathRelay ||
 					cmp.Or(previous.GetRelayEndpoint(), legacyRelayEndpoint(relay)) != cmp.Or(prior.GetRelayEndpoint(), legacyRelayEndpoint(relay)) ||
 					path.GetRelayEndpoint() != live.GetRelayEndpoint() || rolledBackPath(path) ||
-					!s.relayRestoreProbed(previous, relay, live.GetSwitchedUnix())) {
+					!s.relayRestoreProbed(previous, relay, relayProbeMove{live.GetSwitchedUnix(), live.GetRelayEndpoint()})) {
 				valid = false
 				break
 			}
@@ -568,10 +569,9 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 	return nil
 }
 
-func (s snapshot) relayRestoreProbed(prior *spec.FleetMeshPath, relay *spec.FleetMeshMember, switched int64) bool {
+func (s snapshot) relayRestoreProbed(prior *spec.FleetMeshPath, relay *spec.FleetMeshMember, move relayProbeMove) bool {
 	return !slices.ContainsFunc(s.pathKeys(prior, relay), func(key pathProbeKey) bool {
-		result := s.paths.results[key]
-		return result.GetOutcome() != fleet.ProbePassed || result.GetCheckedUnix() <= switched
+		return s.paths.grants[key.from][key.to].relayMove != move || s.paths.results[key].GetOutcome() != fleet.ProbePassed
 	})
 }
 

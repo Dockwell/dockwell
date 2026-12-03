@@ -41,14 +41,21 @@ type probeGrant struct {
 	id, from, to string
 	started      time.Time
 	endpoints    []*agentv1.MeshPathProbeEndpoint
+	relayMove    relayProbeMove
+}
+
+// The planned time identifies the move, but only an applied path can scope a grant.
+type relayProbeMove struct {
+	switched int64
+	endpoint string
 }
 
 type pathInventory struct {
 	now              time.Time
 	connected        map[string]bool
 	identities       map[string]string
-	grants           map[string]map[string]string
-	grantStarted     map[string]map[string]time.Time
+	grants           map[string]map[string]probeGrant
+	relayMoves       map[string]relayProbeMove
 	endpoints        map[string][]*agentv1.MeshPathProbeEndpoint
 	discovered       map[string][]*agentv1.MeshPathProbeEndpoint
 	offered          map[string][]*agentv1.MeshPathProbeEndpoint
@@ -69,8 +76,14 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 	s.paths.now = now
 	s.paths.endpoints = make(map[string][]*agentv1.MeshPathProbeEndpoint, len(s.servers))
 	s.paths.approved = make(map[pathPair]*spec.FleetMeshPath, len(s.config.GetPaths()))
+	s.paths.relayMoves = make(map[string]relayProbeMove)
 	for _, path := range s.config.GetPaths() {
-		s.paths.approved[pairOf(path.GetFirstServer(), path.GetSecondServer())] = path
+		pair := pairOf(path.GetFirstServer(), path.GetSecondServer())
+		s.paths.approved[pair] = path
+		if path.GetSwitchReason() == addresses.PathRelayMoved && relayMove(path) {
+			move := relayProbeMove{path.GetSwitchedUnix(), path.GetRelayEndpoint()}
+			s.paths.relayMoves[pair.first], s.paths.relayMoves[pair.second] = move, move
+		}
 	}
 	s.paths.offered = make(map[string][]*agentv1.MeshPathProbeEndpoint, len(s.servers))
 	s.paths.discovered = make(map[string][]*agentv1.MeshPathProbeEndpoint, len(s.servers))
@@ -146,7 +159,7 @@ func (s *snapshot) inventoryPaths(now time.Time) {
 			}
 			ep := result.GetEndpoint()
 			to := result.GetServerId()
-			if id := s.paths.grants[from][to]; id == "" || id != result.GetGrantId() ||
+			if id := s.paths.grants[from][to].id; id == "" || id != result.GetGrantId() ||
 				!matches(from, ep.GetKind()) || !matches(to, ep.GetKind()) ||
 				ep.GetKind() == addresses.PathTailscale && !s.hasTailscale(from) || now.Sub(time.Unix(result.GetCheckedUnix(), 0)) > addresses.ProbeFreshness {
 				continue
@@ -256,10 +269,14 @@ func (m *Manager) probeConfig(s snapshot, id string, sender *stream) *agentv1.Me
 			continue
 		}
 		grant := previous[other]
+		var move relayProbeMove
+		if other == s.config.GetRelayServer() {
+			move = s.paths.relayMoves[id]
+		}
 		sameEndpoints := slices.EqualFunc(grant.endpoints, endpoints, func(a, b *agentv1.MeshPathProbeEndpoint) bool { return proto.Equal(a, b) })
 		if grant.id == "" || sender.probes.GetExpiresUnix() <= s.paths.now.Unix() ||
-			grant.from != from || grant.to != to || !sameEndpoints {
-			grant = probeGrant{id: rand.Text(), from: from, to: to, endpoints: endpoints, started: s.paths.now}
+			grant.from != from || grant.to != to || !sameEndpoints || grant.relayMove != move {
+			grant = probeGrant{id: rand.Text(), from: from, to: to, endpoints: endpoints, started: s.paths.now, relayMove: move}
 		}
 		grants[other] = grant
 		config.Peers = append(config.Peers, &agentv1.MeshPathProbePeer{
@@ -321,11 +338,11 @@ func pathKey(secret [32]byte, expires int64, from, to string) []byte {
 	return h.Sum(nil)
 }
 
-func (m *Manager) currentProbeGrants(sender *stream) map[string]string {
-	current := make(map[string]string, len(sender.grants))
+func (m *Manager) currentProbeGrants(sender *stream) map[string]probeGrant {
+	current := make(map[string]probeGrant, len(sender.grants))
 	for id, grant := range sender.grants {
 		if receiver := m.streams[id]; receiver != nil && !m.removed[id] && grant.from == sender.probeIdentity && grant.to == receiver.probeIdentity {
-			current[id] = grant.id
+			current[id] = grant
 		}
 	}
 	return current
