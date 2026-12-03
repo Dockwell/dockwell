@@ -226,6 +226,17 @@ describe("a fleet domain's traffic path", () => {
           share: 0.1,
           reachable: true,
           fleetAddressProblem: "Update the agent on edge-5 to check its replicas",
+          agentOutdated: true,
+        },
+        {
+          service: "shop-api",
+          serverId: "srv_8",
+          serverName: "edge-8",
+          health: HealthState.HEALTHY,
+          share: 0.1,
+          reachable: true,
+          fleetAddressProblem:
+            "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses",
         },
         {
           service: "shop-api",
@@ -241,6 +252,7 @@ describe("a fleet domain's traffic path", () => {
     const fleet = async function* (req: unknown, ctx: HandlerContext) {
       yield changed(aServer({ id: "srv_1", name: "web-1", agentBuild: { version: "v0.4.0" } }));
       yield changed(aServer({ id: "srv_5", name: "edge-5", agentBuild: { version: "v0.3.9" } }));
+      yield changed(aServer({ id: "srv_8", name: "edge-8", agentBuild: { version: "v0.3.9" } }));
       yield changed(aServer({ id: "srv_6", name: "web-6", connection: Connection.UNREACHABLE }));
       yield changed(aServer({ id: "srv_7", name: "web-7", connection: Connection.PENDING }));
       yield snapshotComplete;
@@ -266,7 +278,7 @@ describe("a fleet domain's traffic path", () => {
       expect(within(dns).getByText("Out while web-3 is unhealthy")).toBeInTheDocument();
 
       const replicas = screen.getByRole("listitem", { name: "Replicas" });
-      expect(within(replicas).getByText("4 of 7 healthy · 4 need attention")).toBeInTheDocument();
+      expect(within(replicas).getByText("5 of 8 healthy · 5 need attention")).toBeInTheDocument();
       const shop = within(replicas).getByRole("region", { name: "shop" });
       expect(within(shop).getAllByRole("listitem")).toHaveLength(3);
       const api = within(replicas).getByRole("region", { name: "shop-api" });
@@ -292,7 +304,7 @@ describe("a fleet domain's traffic path", () => {
         "/servers/srv_4/updates",
       );
       const api = within(screen.getByRole("listitem", { name: "Replicas" })).getByRole("region", { name: "shop-api" });
-      // cache-1 is an ingress too old to serve the domain; edge-5's agent is another version than the control plane's.
+      // cache-1 is an ingress too old to serve the domain; edge-5's agent is too old to check its replicas.
       const row = (name: string) => within(api).getByRole("link", { name }).closest("li") as HTMLElement;
       expect(within(row("cache-1")).getByRole("link", { name: "Update its agent" })).toHaveAttribute(
         "href",
@@ -304,6 +316,8 @@ describe("a fleet domain's traffic path", () => {
       );
       // web-1's agent is the control plane's version: cgroup v2 is its fix, not an update.
       expect(within(row("web-1")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
+      // edge-8's agent is behind too, but its problem is the network: an update doesn't fix that.
+      expect(within(row("edge-8")).queryByRole("link", { name: "Update its agent" })).not.toBeInTheDocument();
     });
 
     it("offers no update to someone who can't open a server's updates", async () => {

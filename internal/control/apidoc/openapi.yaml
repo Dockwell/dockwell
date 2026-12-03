@@ -42679,6 +42679,11 @@ components:
                     type: string
                     description: What to check when this replica cannot use its fleet
                         address.
+                agentOutdated:
+                    type: boolean
+                    description: |-
+                        Its server's agent is too old to set up or check fleet addresses, so updating
+                         that agent is the fix for fleet_address_problem.
             description: TrafficReplica is one replica a fleet domain reaches.
         TrafficRoute:
             type: object

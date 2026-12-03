@@ -4637,8 +4637,11 @@ type TrafficReplica struct {
 	Reachable bool `protobuf:"varint,8,opt,name=reachable,proto3" json:"reachable,omitempty"`
 	// What to check when this replica cannot use its fleet address.
 	FleetAddressProblem string `protobuf:"bytes,9,opt,name=fleet_address_problem,json=fleetAddressProblem,proto3" json:"fleet_address_problem,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Its server's agent is too old to set up or check fleet addresses, so updating
+	// that agent is the fix for fleet_address_problem.
+	AgentOutdated bool `protobuf:"varint,10,opt,name=agent_outdated,json=agentOutdated,proto3" json:"agent_outdated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TrafficReplica) Reset() {
@@ -4732,6 +4735,13 @@ func (x *TrafficReplica) GetFleetAddressProblem() string {
 		return x.FleetAddressProblem
 	}
 	return ""
+}
+
+func (x *TrafficReplica) GetAgentOutdated() bool {
+	if x != nil {
+		return x.AgentOutdated
+	}
+	return false
 }
 
 // RenewCertificateResponse says what happened to the renewal request.
@@ -5516,7 +5526,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"service_id\x18\x03 \x01(\tR\tserviceId\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\x12\x18\n" +
 	"\aproject\x18\x05 \x01(\tR\aproject\x12\x16\n" +
-	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\xb6\x02\n" +
+	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\xdd\x02\n" +
 	"\x0eTrafficReplica\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1f\n" +
@@ -5527,7 +5537,9 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\bdraining\x18\x06 \x01(\bR\bdraining\x12\x14\n" +
 	"\x05share\x18\a \x01(\x01R\x05share\x12\x1c\n" +
 	"\treachable\x18\b \x01(\bR\treachable\x122\n" +
-	"\x15fleet_address_problem\x18\t \x01(\tR\x13fleetAddressProblem\"\x82\x01\n" +
+	"\x15fleet_address_problem\x18\t \x01(\tR\x13fleetAddressProblem\x12%\n" +
+	"\x0eagent_outdated\x18\n" +
+	" \x01(\bR\ragentOutdated\"\x82\x01\n" +
 	"\x18RenewCertificateResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12L\n" +
 	"\x14previous_expire_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x12previousExpireTime\"\x9f\x01\n" +

@@ -706,8 +706,15 @@ export function useFieldRows(): FieldRows {
       // fingerprint and its fleet address are Dockwell's own plumbing, and the proof a
       // fleet route keeps is its own, so none of them is a row of its own.
       if (kind === "route" && fields.some((f) => f.path.startsWith("fleet."))) {
+        // Only what every fleet route has says where it's served from: a plan lists just
+        // the fields that change, so sticky alone turning on is no move to every server.
         const fleetAt = (at: "from" | "to") =>
-          fields.some((f) => f.path.startsWith("fleet.") && f.change[at] !== "" && f.change[at] !== undefined);
+          fields.some(
+            (f) =>
+              (f.path === "fleet.sign_in_key_fingerprint" || f.path === "fleet.address_slot") &&
+              f.change[at] !== "" &&
+              f.change[at] !== undefined,
+          );
         const [was, now] = [fleetAt("from"), fleetAt("to")];
         if (was !== now) {
           rows.push({

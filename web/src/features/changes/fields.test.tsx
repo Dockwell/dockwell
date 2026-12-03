@@ -408,6 +408,15 @@ describe("a plan's fields, in words", () => {
       }),
     );
     expect(off).toEqual(["served from from every server to one server [change]"]);
+    // A route already served from every server that only turns sticky on or off stays where it is.
+    for (const [change, from, to] of [
+      [added("fleet.sticky", "true"), "no", "yes"],
+      [removed("fleet.sticky", "true"), "yes", "no"],
+    ] as const) {
+      expect(reads(rowsOf({ kind: "route", changes: [change] }))).toEqual([
+        `sends a visitor back to their replica from ${from} to ${to} [change]`,
+      ]);
+    }
   });
 
   it("groups one port's fields into what they mean", () => {

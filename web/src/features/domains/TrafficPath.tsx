@@ -21,7 +21,7 @@ import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { UpdateAgentLink, useAgentBehind, useMayUpdateAgents } from "../servers/AgentUpdate";
+import { UpdateAgentLink, useMayUpdateAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { useFleetView } from "../servers/useFleet";
 import "./TrafficPath.css";
@@ -467,7 +467,7 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
             ? ingress.problem === TrafficProblem.REMOTES_CLOSED
               ? "degraded"
               : "healthy"
-            : waiting
+            : ingress.problem === TrafficProblem.OFFLINE && waiting
               ? "stopped"
               : "down"
         }
@@ -495,9 +495,8 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
 
 function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh: boolean; oldAgent: boolean }) {
   const { t } = useLingui();
-  // Where its fix is updating its server's agent, and that agent is known to be behind:
-  // too old to serve the domain, or another version than the control plane's.
-  const behind = useAgentBehind()(replica.serverId);
+  // Where its fix is updating its server's agent: the control plane says that agent is too
+  // old to set up or check fleet addresses, or too old to serve the domain at all.
   const mayUpdate = useMayUpdateAgents();
   const status = replica.draining ? "deploying" : replicaStatus(replica.health);
   // A share is of requests a replica can take: one that's down or stopped takes none, which its badge says.
@@ -524,7 +523,7 @@ function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh
         </span>
       ) : null}
       {replica.fleetAddressProblem ? <Problem>{replica.fleetAddressProblem}</Problem> : null}
-      {replica.fleetAddressProblem && (oldAgent || behind) && mayUpdate ? (
+      {(replica.agentOutdated || (oldAgent && replica.fleetAddressProblem)) && mayUpdate ? (
         <span className="traffic-actions">
           <UpdateAgentLink serverId={replica.serverId} />
         </span>

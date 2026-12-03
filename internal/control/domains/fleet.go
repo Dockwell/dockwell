@@ -480,11 +480,12 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 			}
 		}
 		replica := fleetingress.Replica{Server: r.server, Environment: b.envID, Service: r.service}
+		problem, outdated := h.fleetAddressProblem(replica, srv.GetName(), statuses)
 		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
 			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
 			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: b.envID, Name: r.service}, r.server),
 			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
-			FleetAddressProblem: h.fleetAddressProblem(replica, srv.GetName(), statuses),
+			FleetAddressProblem: problem, AgentOutdated: outdated,
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
@@ -538,13 +539,16 @@ func fleetReplicaDraining(replica fleetingress.Replica, statuses []*fleetStatus)
 	return false
 }
 
-func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName string, statuses []*fleetStatus) string {
+// fleetAddressProblem says what to check when a replica can't use its fleet address,
+// and whether updating its server's agent is the fix: an agent that reports no
+// fleet address support and no reason of its own is too old to have one.
+func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName string, statuses []*fleetStatus) (string, bool) {
 	if h.Agents != nil {
 		if session, ok := h.Agents.Session(replica.Server); ok && !session.FleetAddress() {
 			if problem := session.FleetAddressProblem(); problem != "" {
-				return problem
+				return problem, false
 			}
-			return "Update the agent on " + serverName + " to check its replicas"
+			return "Update the agent on " + serverName + " to check its replicas", true
 		}
 	}
 	checked, ready, legacy := false, false, false
@@ -552,7 +556,7 @@ func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName s
 		if st.server == replica.Server {
 			for _, target := range st.targets {
 				if target.GetEnvironment() == replica.Environment && target.GetService() == replica.Service && target.GetProblem() != "" {
-					return target.GetProblem()
+					return target.GetProblem(), false
 				}
 			}
 		}
@@ -565,12 +569,12 @@ func (h *Handler) fleetAddressProblem(replica fleetingress.Replica, serverName s
 		}
 	}
 	if legacy {
-		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica"
+		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica", false
 	}
 	if checked && !ready {
-		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses"
+		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses", false
 	}
-	return ""
+	return "", false
 }
 
 // trafficEntry is how clients find an entries server: the records Dockwell keeps
