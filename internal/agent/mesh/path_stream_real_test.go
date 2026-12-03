@@ -181,6 +181,7 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	engine.APIVersion, engine.EngineVersion = "1.50", "28.2.0"
 	events := make(chan pathStreamEvent, 32)
 	roles := []string{"client", "server"}
+	var agentCgroups [2]string
 	for i, name := range ns {
 		meshTrialCommand(ctx, t, name, "sysctl", "-w", "net.ipv4.ip_forward=1")
 		meshTrialCommand(ctx, t, name, "iptables", "-N", "DOCKER-USER")
@@ -188,7 +189,21 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{StreamSocket: engine.Socket, Self: t.TempDir(), Key: key, TCP: roles[i]})
+		// Each agent has its own cgroup. The echo helper uses that same cgroup
+		// so its build-transfer TCP socket follows the production firewall rule.
+		group, err := os.MkdirTemp(nftCgroupRoot, "dockwell-path-agent-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(group); err != nil {
+				t.Errorf("remove fixture agent cgroup %s: %v", group, err)
+			}
+		})
+		agentCgroups[i] = filepath.Base(group)
+		cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{
+			StreamSocket: engine.Socket, Self: t.TempDir(), Key: key, TCP: roles[i], AgentCgroup: agentCgroups[i],
+		})
 		cleanup = append(cleanup, startPathNamespaceStream(ctx, t, cmd, i, ids[i], control, events))
 	}
 	wait := func(phase string, limit time.Duration, reached func(pathStreamEvent) bool) {
@@ -237,7 +252,9 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	dir := t.TempDir()
 	address := strings.TrimSuffix(installed[1].GetAddress(), "/32")
 	for i, role := range roles {
-		cmd := pathNamespaceHelper(ctx, t, ns[i], exe, pathNamespaceCase{TCP: role, Self: dir, Peer: address, EchoPort: paths.BuildPort})
+		cmd := pathNamespaceHelper(ctx, t, ns[i], exe, pathNamespaceCase{
+			TCP: role, Self: dir, Peer: address, EchoPort: paths.BuildPort, AgentCgroup: agentCgroups[i],
+		})
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)

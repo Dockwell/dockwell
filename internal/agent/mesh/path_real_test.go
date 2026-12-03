@@ -60,6 +60,7 @@ type pathNamespaceCase struct {
 	InspectPeers  bool
 	LateCandidate string
 	StreamSocket  string
+	AgentCgroup   string
 }
 
 type pathKernelHealth struct {
@@ -74,6 +75,11 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	var c pathNamespaceCase
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		t.Fatal(err)
+	}
+	if c.AgentCgroup != "" {
+		if err := os.WriteFile(filepath.Join(nftCgroupRoot, c.AgentCgroup, "cgroup.procs"), []byte("0"), 0o600); err != nil {
+			t.Fatalf("join the fixture's agent cgroup: %v", err)
+		}
 	}
 
 	m := &Manager{Tools: &hosttool.Runner{}}
@@ -639,7 +645,13 @@ func pathNamespaceHelper(ctx context.Context, t *testing.T, ns, exe string, fixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", ns, exe, "-test.run=^TestMeshPathNamespaceHelper$")
+	var cmd *exec.Cmd
+	if fixture.AgentCgroup != "" {
+		// ip netns exec remounts /sys, hiding the host's cgroup v2 mount.
+		cmd = exec.CommandContext(ctx, "nsenter", "--net=/var/run/netns/"+ns, "--", exe, "-test.run=^TestMeshPathNamespaceHelper$")
+	} else {
+		cmd = exec.CommandContext(ctx, "ip", "netns", "exec", ns, exe, "-test.run=^TestMeshPathNamespaceHelper$")
+	}
 	cmd.Env = append(os.Environ(), "DOCKWELL_PATH_NAMESPACE="+string(raw), "GORACE=atexit_sleep_ms=0")
 	return cmd
 }
