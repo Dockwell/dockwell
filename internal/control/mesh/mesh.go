@@ -906,7 +906,16 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 	}
 	if !trial.started {
 		trial.started = true
-		m.signal()
+		// The prepared digests just matched under the distribution lock.
+		// Queue activation now using those exact policies.
+		for id, lease := range trial.agents {
+			if len(lease.GetTrialPeers()) != 0 {
+				stream := m.streams[id]
+				active := proto.CloneOf(stream.last)
+				active.PathLease.TrialStart = true
+				stream.replaceWithProbes(active, stream.probes, false)
+			}
+		}
 		return nil
 	}
 	trial.ready = true

@@ -337,13 +337,11 @@ func (s snapshot) pathProbeRetries(id string) (map[string]bool, map[pathProbeKey
 				continue
 			}
 			until := echo.missSince.Add(pathInstalledRetryLifetime)
-			last := s.paths.samples[key][0]
-			// A probe answer pauses retries. A newer inner miss can resume
-			// them within the same window if the pair still cannot talk.
-			answered := last.GetOutcome() == addresses.ProbePassed && !last.acceptedAt.Before(echo.at) &&
-				last.GetGrantId() == s.paths.grants[id][key.to].id
+			// An outer reply breaks the outer miss streak. Only an inner reply
+			// shows the installed path works. The outer sample can predate the
+			// inner miss even when they arrive in the same report.
 			var retryUntil int64
-			if s.paths.now.Before(until) && !answered && s.sampleCount(key, false) < pathMisses {
+			if s.paths.now.Before(until) && s.sampleCount(key, false) < pathMisses {
 				retryUntil = until.Unix()
 			}
 			// Multiple pairs can use the same relay leg.

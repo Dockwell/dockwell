@@ -39,13 +39,16 @@ import (
 )
 
 type pathStreamEvent struct {
-	At      time.Time
-	Peer    int
-	Arrived *agentv1.MeshDesired
-	Applied *agentv1.MeshDesired
-	Proof   string
-	Report  *agentv1.MeshReport
-	Error   string
+	At       time.Time
+	Started  time.Time
+	Accepted time.Time
+	Peer     int
+	Sent     *agentv1.MeshDesired
+	Arrived  *agentv1.MeshDesired
+	Applied  *agentv1.MeshDesired
+	Proof    string
+	Report   *agentv1.MeshReport
+	Error    string
 }
 
 type pathStreamAgent struct {
@@ -54,6 +57,7 @@ type pathStreamAgent struct {
 }
 
 func (a *pathStreamAgent) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
+	start := time.Now()
 	if err := a.Manager.Apply(ctx, desired); err != nil {
 		_ = a.emit(pathStreamEvent{Error: err.Error()})
 		return err
@@ -61,7 +65,7 @@ func (a *pathStreamAgent) Apply(ctx context.Context, desired *agentv1.MeshDesire
 	if desired.GetGeneration() < 2 {
 		return nil
 	}
-	event := pathStreamEvent{Applied: a.desired}
+	event := pathStreamEvent{Started: start, Applied: a.desired}
 	if lease := desired.GetPathLease(); lease.GetTrialStart() && a.trialID == lease.GetId() && a.trialPassed {
 		event.Proof = lease.GetId()
 	}
@@ -73,6 +77,7 @@ func (a *pathStreamAgent) Apply(ctx context.Context, desired *agentv1.MeshDesire
 func runPathNamespaceStream(t *testing.T, manager *Manager, fixture pathNamespaceCase) {
 	t.Helper()
 	manager.Dir, manager.Docker, manager.key = fixture.Self, docker.New(fixture.StreamSocket), fixture.Key
+	manager.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("cgroup", fixture.AgentCgroup)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	encoder := json.NewEncoder(os.Stdout)
@@ -128,7 +133,16 @@ func startPathNamespaceStream(ctx context.Context, t *testing.T, cmd *exec.Cmd, 
 		t.Fatal(err)
 	}
 	encoder := json.NewEncoder(in)
-	publish := control.Connect(ctx, serverID, func(policy *agentv1.MeshDesired) error { return encoder.Encode(policy) })
+	publish := control.Connect(ctx, serverID, func(policy *agentv1.MeshDesired) error {
+		if policy.GetPathLease().GetId() != "" || policy.GetGeneration() >= 3 {
+			select {
+			case events <- pathStreamEvent{Peer: peer, At: time.Now(), Sent: policy}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return encoder.Encode(policy)
+	})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -140,6 +154,7 @@ func startPathNamespaceStream(ctx context.Context, t *testing.T, cmd *exec.Cmd, 
 			}
 			if event.Report != nil {
 				publish(event.Report)
+				event.Accepted = time.Now()
 			}
 			event.Peer = peer
 			select {
@@ -690,9 +705,13 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	// ordinary and padded passes in both directions. Ordinary probes repeat
 	// every 30 s, so a break before the second round leaves fallback waiting
 	// on evidence instead of testing the handoff.
+	var corroborated time.Time
 	wait("corroborated Tailscale passes in both directions", 50*time.Second, func(event pathStreamEvent) bool {
 		sample(event)
-		return evidence.tailscaleReady(time.Now())
+		if evidence.tailscaleReady(event.At) {
+			corroborated = event.At
+		}
+		return !corroborated.IsZero()
 	})
 	wait("fresh installed path samples with live TCP", 45*time.Second, func(event pathStreamEvent) bool {
 		sample(event)
@@ -702,19 +721,38 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	broken := time.Now()
 	blockMeshWAN(ctx, t, ns...)
 	t.Logf("production fallback +0s: WAN drop after samples %s and %s ago", broken.Sub(sampled[0]).Round(time.Millisecond), broken.Sub(sampled[1]).Round(time.Millisecond))
+	t.Logf("production fallback +0s: both Tailscale directions first had corroborated ordinary and padded passes %s before the break", broken.Sub(corroborated).Round(time.Millisecond))
 	var proofs [2]pathStreamEvent
-	var arrivals, applied [2]bool
-	var prepare, activation [2]string
+	var arrivals, applied, thirdMiss [2]bool
+	var prepare, activation, preparedReports, passReports [2]string
+	var prepared [2]*agentv1.MeshDesired
+	var chosen string
+	var commitSent bool
 	// Log each end's fallback evidence when it changes, so a fallback that
 	// never starts says which gate held it.
 	var logged [2]string
 	wait("committed Tailscale policy on both agents", 24*time.Second, func(event pathStreamEvent) bool {
 		i := event.Peer
+		endpoint := installed[i].GetPeers()[0].GetEndpoint()
+		if !event.Accepted.IsZero() && !thirdMiss[i] && evidence.installedMisses(i, endpoint) >= 3 {
+			thirdMiss[i] = true
+			t.Logf("production fallback +%s: controller received the third consecutive outer miss from peer %d", event.Accepted.Sub(broken).Round(time.Millisecond), i+1)
+		}
 		for peer := range ids {
 			if line := evidence.summary(peer, installed[peer].GetPeers()[0].GetEndpoint(), event.At); line != logged[peer] {
 				logged[peer] = line
 				t.Logf("production fallback +%s: peer %d %s", event.At.Sub(broken).Round(time.Millisecond), peer+1, line)
 			}
+		}
+		if lease := event.Sent.GetPathLease(); lease.GetId() != "" && !lease.GetTrialStart() && chosen != lease.GetId() {
+			chosen = lease.GetId()
+			if rows := lease.GetTrialPeers(); len(rows) != 0 {
+				t.Logf("production fallback +%s: controller chose %s and sent prepare to peer %d", event.At.Sub(broken).Round(time.Millisecond), rows[0].GetEndpoint(), i+1)
+			}
+		}
+		if event.Sent.GetGeneration() == 3 && !commitSent {
+			commitSent = true
+			t.Logf("production fallback +%s: controller sent the committed policy", event.At.Sub(broken).Round(time.Millisecond))
 		}
 		if lease := event.Arrived.GetPathLease(); event.Arrived.GetGeneration() == 2 && lease.GetId() != "" {
 			if lease.GetTrialStart() && activation[i] != lease.GetId() {
@@ -725,9 +763,23 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 				t.Logf("production fallback +%s: peer %d received prepare", event.At.Sub(broken).Round(time.Millisecond), i+1)
 			}
 		}
-		if event.Proof != "" {
+		if lease := event.Applied.GetPathLease(); lease.GetId() != "" && lease.GetId() != prepared[i].GetPathLease().GetId() {
+			prepared[i] = event.Applied
+			t.Logf("production fallback +%s: peer %d installed prepare in %s", event.At.Sub(broken).Round(time.Millisecond), i+1, event.At.Sub(event.Started).Round(time.Millisecond))
+		}
+		if event.Proof != "" && event.Proof != proofs[i].Proof {
 			proofs[i] = event
-			t.Logf("production fallback +%s: peer %d restored its settled path after its live proof", event.At.Sub(broken).Round(time.Millisecond), i+1)
+			t.Logf("production fallback +%s: peer %d finished live activation and restored its settled path in %s", event.At.Sub(broken).Round(time.Millisecond), i+1, event.At.Sub(event.Started).Round(time.Millisecond))
+		}
+		if r := event.Report; r != nil {
+			if leaseID := prepared[i].GetPathLease().GetId(); leaseID != "" && preparedReports[i] != leaseID && slices.Equal(r.GetApplied(), paths.PolicyDigest(prepared[i])) {
+				preparedReports[i] = leaseID
+				t.Logf("production fallback +%s: controller received peer %d's prepared digest", event.Accepted.Sub(broken).Round(time.Millisecond), i+1)
+			}
+			if leaseID := r.GetTrialPassedLease(); leaseID != "" && passReports[i] != leaseID {
+				passReports[i] = leaseID
+				t.Logf("production fallback +%s: controller received peer %d's live proof", event.Accepted.Sub(broken).Round(time.Millisecond), i+1)
+			}
 		}
 		if event.Arrived.GetGeneration() == 3 && !arrivals[i] {
 			arrivals[i] = true

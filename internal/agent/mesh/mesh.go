@@ -59,7 +59,7 @@ type Manager struct {
 	// IngressLoaded hears that mesh rules loaded, so the proxy lists again what they
 	// let it reach. It mustn't block.
 	IngressLoaded func()
-	// Log hears why a recovery proof failed (#1031). Nil drops it.
+	// Log reports path trial timings and recovery proof failures. Nil drops them.
 	Log *slog.Logger
 	// loaded are the cgroups the rules that are loaded resolved, nil while none are.
 	loaded         atomic.Pointer[ingressSockets]
@@ -864,6 +864,18 @@ func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 	if desired != nil {
 		probePeers(desired, report.GetPeers())
 		m.rememberPeerProbes(desired, report.GetPeers())
+	}
+	return report
+}
+
+// Acknowledge prepare without spending another echo timeout on the failed
+// path. Omitting peers leaves liveness evidence intact.
+func (m *Manager) reportPreparedPath(ctx context.Context) *agentv1.MeshReport {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	report, _ := m.readReportLocked(ctx)
+	if report != nil {
+		report.Peers = nil
 	}
 	return report
 }

@@ -47,8 +47,8 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 		}
 	}()
 	var sent time.Time
-	report := func(force bool) error {
-		now := manager.Report(ctx)
+	report := func(read func(context.Context) *agentv1.MeshReport, force bool) error {
+		now := read(ctx)
 		if now == nil || !force && time.Since(sent) < time.Minute && sameMeshState(last, now) {
 			return nil
 		}
@@ -59,11 +59,12 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 		}
 		return err
 	}
-	if err := report(true); err != nil {
+	if err := report(manager.Report, true); err != nil {
 		return err
 	}
 	for {
 		force := false
+		read := manager.Report
 		select {
 		case <-ctx.Done():
 			return nil
@@ -100,6 +101,12 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 			if err := manager.Apply(ctx, policy); err != nil {
 				log.WarnContext(ctx, "can't configure the private network", "error", err)
 			}
+			lease := policy.GetPathLease()
+			if progress, ok := manager.(interface {
+				reportPreparedPath(context.Context) *agentv1.MeshReport
+			}); ok && lease.GetId() != "" && !lease.GetShadow() && !lease.GetTrialStart() {
+				read = progress.reportPreparedPath
+			}
 			force = true
 		case <-changed:
 		case <-pathSample.C:
@@ -115,7 +122,7 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 			lease := policy.GetPathLease()
 			force = lease.GetId() == "" && lease.GetExpiresUnix() > time.Now().Unix()
 		}
-		if err := report(force); err != nil {
+		if err := report(read, force); err != nil {
 			return err
 		}
 	}

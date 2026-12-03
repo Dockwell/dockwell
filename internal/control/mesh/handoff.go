@@ -218,8 +218,6 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 			}
 			history.misses = min(history.misses+1, pathMisses)
 			history.at = now
-			// A new inner miss can rearm an installed probe after an answer.
-			wake = wake || report.GetSupportsPathHandoff() && now.Before(history.missSince.Add(pathInstalledRetryLifetime))
 		}
 		wake = wake || oldMisses != history.misses && (oldMisses == 0 || history.misses == 0 || history.misses == pathMisses)
 		if full && s.applied.GetPathLease().GetId() == "" {

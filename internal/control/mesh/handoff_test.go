@@ -114,18 +114,23 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 	if !fast["b"] || len(installed) != 1 || installed[key] != 0 || s.nextHandoffs()[pair] != nil {
 		t.Fatal("one inner miss must request more discovery without opening a trial")
 	}
-	sample(direct, 1, true, false)
-	_, installed = s.pathProbeRetries("a")
-	if until := installed[key]; until != 0 {
-		t.Fatalf("an answer should pause the installed path burst, got deadline %d", until)
-	}
+	t.Run("outer pass received with the first inner miss", func(t *testing.T) {
+		sample(direct, 1, true, false)
+		// The last ordinary check ran before the cut, but its result arrived
+		// in the same report as the first inner miss.
+		s.paths.results[key].CheckedUnix = now.Add(-time.Second).Unix()
+		_, installed := s.pathProbeRetries("a")
+		if until := installed[key]; until != now.Add(pathInstalledRetryLifetime).Unix() {
+			t.Fatalf("a delayed outer pass paused the installed path burst, got deadline %d", until)
+		}
+	})
 	miss := s.paths.echoes["a"]["b"]
 	s.paths.now = now.Add(pathEchoSpacing)
 	miss.at = s.paths.now
 	s.paths.echoes["a"]["b"] = miss
 	_, installed = s.pathProbeRetries("a")
 	if until := installed[key]; until != now.Add(pathInstalledRetryLifetime).Unix() {
-		t.Fatalf("another missed echo should resume retries through the original deadline, got %d", until)
+		t.Fatalf("another missed echo should keep the original deadline, got %d", until)
 	}
 	s.paths.approved[pair] = tail
 	if _, retries := s.pathProbeRetries("a"); len(retries) != 0 {
@@ -301,17 +306,19 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 			t.Fatalf("prepare changed the endpoint or opened ingress before activation on %s: %v", id, d)
 		}
 		m.streams[id].reported = fleet.PolicyDigest(d)
+		if id == "a" {
+			if ready := m.distribute(s); len(ready) != 0 || m.pathTrial.started {
+				t.Fatal("the controller activated before both prepared digests arrived")
+			}
+		}
 	}
 	if ready := m.distribute(s); len(ready) != 0 || !m.pathTrial.started {
 		t.Fatal("prepared digests did not arm the trial")
 	}
-	if ready := m.distribute(s); len(ready) != 0 {
-		t.Fatal("activation substituted for WireGuard proof")
-	}
 	for _, id := range []string{"a", "b"} {
 		lease := m.streams[id].last.GetPathLease()
 		if !lease.GetTrialStart() {
-			t.Fatal("participant was not activated")
+			t.Fatal("participant was not activated as soon as both prepared digests matched")
 		}
 		m.streams[id].reported = fleet.PolicyDigest(lease.GetSettled())
 		m.reports[id].TrialPassedLease = lease.GetId()
