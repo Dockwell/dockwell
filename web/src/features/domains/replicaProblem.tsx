@@ -18,9 +18,11 @@ export type ReplicaAction =
 
 /**
  * The codes that come from a server's agent as it connects, so they hold for every replica on
- * that server: said once for the server, not on each replica's row.
+ * that server: said once for the server, not on each replica's row. An agent too old to check
+ * its replicas is one too.
  */
 const SERVER_WIDE: readonly FleetAddressReason[] = [
+  FleetAddressReason.AGENT_OUTDATED,
   FleetAddressReason.CGROUP_V1,
   FleetAddressReason.NO_AGENT_CGROUP,
   FleetAddressReason.SOCKET_MATCHING,
@@ -29,9 +31,8 @@ const SERVER_WIDE: readonly FleetAddressReason[] = [
 
 /** The server-wide code a replica's problem has, or undefined for one of its own. */
 export function serverWideReason(replica: TrafficReplica): FleetAddressReason | undefined {
-  return !replica.agentOutdated && SERVER_WIDE.includes(replica.fleetAddressReason)
-    ? replica.fleetAddressReason
-    : undefined;
+  if (replica.agentOutdated) return FleetAddressReason.AGENT_OUTDATED;
+  return SERVER_WIDE.includes(replica.fleetAddressReason) ? replica.fleetAddressReason : undefined;
 }
 
 const docs = (anchor: string, label: string): ReplicaAction => ({
@@ -40,20 +41,44 @@ const docs = (anchor: string, label: string): ReplicaAction => ({
   label,
 });
 
-/** A server-wide problem in the panel's words, with its docs section. */
+/** A server-wide problem in the panel's words, with its docs section or Update its agent. */
 export interface ServerProblem {
   words: ReactNode;
-  action: ReplicaAction;
+  /** None for an outdated agent where the reader may not update it: the words say the fix. */
+  action?: ReplicaAction;
 }
 
 /**
  * Words a server-wide code once for its server: "This server…" on the server's own page,
  * and the server's name, which links it, in Traffic path.
  */
-export function useServerProblem(): (reason: FleetAddressReason, server?: ReactNode) => ServerProblem | undefined {
+export function useServerProblem(): (
+  reason: FleetAddressReason,
+  serverId: string,
+  server?: ReactNode,
+) => ServerProblem | undefined {
   const { t } = useLingui();
-  return (reason, server) => {
+  const mayUpdate = useMayUpdateAgents();
+  return (reason, serverId, server) => {
     switch (reason) {
+      case FleetAddressReason.AGENT_OUTDATED:
+        // Beside Update its agent, the fact; with no way to update it, the fix in words too.
+        if (mayUpdate)
+          return {
+            words: server ? (
+              <Trans>{server}'s agent is too old to check its replicas</Trans>
+            ) : (
+              t`This server's agent is too old to check its replicas`
+            ),
+            action: { kind: "agent", serverId },
+          };
+        return {
+          words: server ? (
+            <Trans>{server}'s agent is too old to check its replicas. Updating it fixes this</Trans>
+          ) : (
+            t`This server's agent is too old to check its replicas. Updating it fixes this`
+          ),
+        };
       case FleetAddressReason.CGROUP_V1:
         return {
           words: server ? (
@@ -109,39 +134,20 @@ export interface ReplicaProblem {
 
 /**
  * Words a replica's own fleet address problem's code (#1039) as a fact, with the one action
- * that fixes it: the docs section, Update its agent, or the replica's app. Beside an action
- * that does the fix, the fact alone; with none, the fix in words too. A server-wide code is
- * useServerProblem's, so this gives none for it. A problem with no code, or one this panel
- * doesn't know, keeps the words it came with, and no action: the fix isn't known. `here` is
- * the server's own page, which says "this server".
+ * that helps: the docs section or the replica's app. Beside an action that does the fix, the
+ * fact alone; with none, the fix in words too. A server-wide code, an outdated agent among
+ * them, is useServerProblem's, so this gives none for it. A problem with no code, or one this
+ * panel doesn't know, keeps the words it came with, and no action: the fix isn't known.
  */
-export function useReplicaProblem({
-  here = false,
-}: {
-  here?: boolean;
-} = {}): (replica: TrafficReplica, where: { serviceId?: string }) => ReplicaProblem | undefined {
+export function useReplicaProblem(): (
+  replica: TrafficReplica,
+  where: { serviceId?: string },
+) => ReplicaProblem | undefined {
   const { t } = useLingui();
-  const mayUpdate = useMayUpdateAgents();
   return (replica, { serviceId }) => {
     if (!replica.fleetAddressProblem && !replica.agentOutdated) return undefined;
     if (serverWideReason(replica) !== undefined) return undefined;
-    const agent: ReplicaAction | undefined = mayUpdate ? { kind: "agent", serverId: replica.serverId } : undefined;
-    // Its agent too old to say is the one problem the control plane also flags apart.
-    switch (replica.agentOutdated ? FleetAddressReason.AGENT_OUTDATED : replica.fleetAddressReason) {
-      case FleetAddressReason.AGENT_OUTDATED: {
-        if (agent)
-          return {
-            words: here
-              ? t`This server's agent is too old to check its replicas`
-              : t`Its agent is too old to check its replicas`,
-            action: agent,
-          };
-        return {
-          words: here
-            ? t`This server's agent is too old to check its replicas. Updating it fixes this`
-            : t`Its agent is too old to check its replicas. Updating it fixes this`,
-        };
-      }
+    switch (replica.fleetAddressReason) {
       case FleetAddressReason.FENCE_UNVERIFIED:
         return {
           words: t`The server can't verify the drain fence, so the drain waits`,
@@ -162,10 +168,16 @@ export function useReplicaProblem({
           words: t`Its Docker endpoints changed during the drain. The drain goes on once the fence catches up`,
         };
       default:
-        // No code, or one this panel doesn't know: the words it came with.
-        return { words: replica.fleetAddressProblem };
+        // No code, or one this panel doesn't know: the words it came with, as a sentence starts,
+        // though the agent may start them lowercase, as a route conflict does.
+        return { words: sentenceCase(replica.fleetAddressProblem) };
     }
   };
+}
+
+/** Words from an agent, with a capital first letter, as the panel starts a line. */
+function sentenceCase(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** The action beside a replica's fleet address problem. */

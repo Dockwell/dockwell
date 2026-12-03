@@ -360,31 +360,35 @@ describe("a server's fleet traffic", () => {
     );
   });
 
-  it("offers to update its agent where that's what a replica here needs, and says the fact beside it", async () => {
+  it("says once that this server's agent is too old, with the card's one Update its agent", async () => {
+    // Two apps here, each told its agent is too old, from two domains.
+    const one = {
+      ...shopPath.replicas[1],
+      reachable: true,
+      fleetAddressProblem: "Update the agent on web-2 to check its replicas",
+      agentOutdated: true,
+    };
     const outdated = {
       ...shopPath,
       ingress: [shopPath.ingress[0], { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.4 }],
-      replicas: [
-        {
-          ...shopPath.replicas[1],
-          reachable: true,
-          fleetAddressProblem: "Update the agent on web-2 to check its replicas",
-          agentOutdated: true,
-        },
+      routes: [
+        ...shopPath.routes,
+        { path: "/api", service: "shop-api", environment: "production", project: "default" },
       ],
+      replicas: [one, { ...one, service: "shop-api" }],
     };
     open({
       getTrafficPath: (req) => ({ path: (req.domain === "shop.example.com" ? outdated : blogPath) as typeof shopPath }),
     });
     const replicas = await screen.findByRole("region", { name: "Replicas" });
-    expect(
-      await within(replicas).findByText("This server's agent is too old to check its replicas"),
-    ).toBeInTheDocument();
+    expect(await screen.findAllByText("This server's agent is too old to check its replicas")).toHaveLength(1);
+    // The rows say nothing of it, but count it.
+    expect(replicas).not.toHaveTextContent("too old");
+    expect(within(replicas).getByText("2 of 2 healthy · 2 need attention")).toBeInTheDocument();
     expect(screen.queryByText("Update the agent on web-2 to check its replicas")).not.toBeInTheDocument();
-    expect(await screen.findByRole("link", { name: "Update its agent" })).toHaveAttribute(
-      "href",
-      "/servers/srv_2/updates",
-    );
+    // The header's is the card's one way to update it.
+    expect(await screen.findAllByRole("link", { name: "Update its agent" })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Update its agent" })).toHaveAttribute("href", "/servers/srv_2/updates");
   });
 
   it("offers no update to someone who can't open a server's updates, and says what fixes it", async () => {
@@ -500,10 +504,20 @@ describe("a server's fleet traffic", () => {
       },
       { reason: 99 as FleetAddressReason, words: "What the agent said" },
       { reason: FleetAddressReason.UNSPECIFIED, words: "What the agent said" },
-    ])("code $reason", async ({ reason, words, link, wide }) => {
+      // Words the agent starts lowercase, as a route conflict's, start a line with a capital.
+      {
+        reason: FleetAddressReason.UNSPECIFIED,
+        problem: "fleet range 10.233.255.192/26 conflicts with Docker network shop",
+        words: "Fleet range 10.233.255.192/26 conflicts with Docker network shop",
+      },
+    ])("code $reason: $words", async ({ reason, problem, words, link, wide }) => {
+      const coded = withReason(shopPath, reason);
+      const path = problem
+        ? { ...coded, replicas: coded.replicas.map((r) => ({ ...r, fleetAddressProblem: problem })) }
+        : coded;
       open({
         getTrafficPath: (req) => ({
-          path: (req.domain === "shop.example.com" ? withReason(shopPath, reason) : blogPath) as typeof shopPath,
+          path: (req.domain === "shop.example.com" ? path : blogPath) as typeof shopPath,
         }),
       });
       const row = await notesOf();

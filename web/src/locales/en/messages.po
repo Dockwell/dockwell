@@ -20410,12 +20410,6 @@ msgstr "How to give the agent its own cgroup"
 msgid "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up"
 msgstr "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up"
 
-msgid "Its agent is too old to check its replicas"
-msgstr "Its agent is too old to check its replicas"
-
-msgid "Its agent is too old to check its replicas. Updating it fixes this"
-msgstr "Its agent is too old to check its replicas. Updating it fixes this"
-
 msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 msgstr "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 
@@ -20451,6 +20445,12 @@ msgstr "This server's kernel can't match sockets by cgroup, so its replicas are 
 
 msgid "{server} runs cgroup v1, so its replicas are reached by their Docker addresses"
 msgstr "{server} runs cgroup v1, so its replicas are reached by their Docker addresses"
+
+msgid "{server}'s agent is too old to check its replicas"
+msgstr "{server}'s agent is too old to check its replicas"
+
+msgid "{server}'s agent is too old to check its replicas. Updating it fixes this"
+msgstr "{server}'s agent is too old to check its replicas. Updating it fixes this"
 
 msgid "$ of $"
 msgstr "$ of $"

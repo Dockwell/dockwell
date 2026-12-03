@@ -20410,12 +20410,6 @@ msgstr "如何让 agent 使用独立的 cgroup"
 msgid "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up"
 msgstr "排空期间它的 Docker 端点发生了变化。拦截规则跟上后，排空会继续"
 
-msgid "Its agent is too old to check its replicas"
-msgstr "它的 agent 版本过旧，无法检查其副本"
-
-msgid "Its agent is too old to check its replicas. Updating it fixes this"
-msgstr "它的 agent 版本过旧，无法检查其副本。更新 agent 即可解决"
-
 msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 msgstr "它的集群地址没有响应。请让应用监听所有地址，而不只是它的 Docker 地址"
 
@@ -20451,6 +20445,12 @@ msgstr "这台服务器的内核无法按 cgroup 匹配套接字，因此通过 
 
 msgid "{server} runs cgroup v1, so its replicas are reached by their Docker addresses"
 msgstr "{server} 运行的是 cgroup v1，因此通过 Docker 地址访问它的副本"
+
+msgid "{server}'s agent is too old to check its replicas"
+msgstr "{server} 的 agent 版本过旧，无法检查其副本"
+
+msgid "{server}'s agent is too old to check its replicas. Updating it fixes this"
+msgstr "{server} 的 agent 版本过旧，无法检查其副本。更新 agent 即可解决"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"

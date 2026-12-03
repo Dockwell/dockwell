@@ -4,7 +4,7 @@ import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import {
   type Domain,
   DomainService,
-  type FleetAddressReason,
+  FleetAddressReason,
   type HealthState,
   type Server,
   type ServiceInfo,
@@ -114,7 +114,7 @@ export function FleetTraffic({ server }: { server: Server }) {
   });
   const look = useIngressLook({ here: true });
   const mayUpdate = useMayUpdateAgents();
-  const problemOf = useReplicaProblem({ here: true });
+  const problemOf = useReplicaProblem();
   const serverProblemOf = useServerProblem();
   // What this server's agent says as it connects, which holds for every replica here: said once.
   const serverWide: FleetAddressReason[] = [];
@@ -174,11 +174,12 @@ export function FleetTraffic({ server }: { server: Server }) {
     >
       {pending ? <LoadingStatus label={t`Reading the fleet's traffic`} /> : null}
       {serverWide.map((reason) => {
-        const problem = serverProblemOf(reason);
+        const problem = serverProblemOf(reason, server.id);
         return problem ? (
           <div key={reason} className="fleet-traffic-server">
             <Problem>{problem.words}</Problem>
-            <ReplicaActionButton action={problem.action} />
+            {/* Update its agent is the card's own, in its header. */}
+            {problem.action && problem.action.kind !== "agent" ? <ReplicaActionButton action={problem.action} /> : null}
           </div>
         ) : null;
       })}
@@ -271,7 +272,7 @@ function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, p
   if (problem?.words && !row.problems.some((p) => p.words === problem.words)) row.problems.push(problem);
   // The agent is too old to check fleet addresses. One too old to serve the domain at all is the
   // Ingress part's, which lights the same button.
-  row.agentFix ||= r.agentOutdated;
+  row.agentFix ||= serverWideReason(r) === FleetAddressReason.AGENT_OUTDATED;
   row.attention ||= r.agentOutdated || r.fleetAddressProblem !== "";
   row.domains.push({ domain: path.domain, share: r.share });
 }

@@ -544,14 +544,16 @@ function ServerWideRow({
   serverName: string;
   reason: FleetAddressReason;
 }) {
-  const problem = useServerProblem()(reason, <ServerName id={serverId} name={serverName} />);
+  const problem = useServerProblem()(reason, serverId, <ServerName id={serverId} name={serverName} />);
   if (!problem) return null;
   return (
     <li className="traffic-item">
       <Problem>{problem.words}</Problem>
-      <span className="traffic-actions">
-        <ReplicaActionButton action={problem.action} />
-      </span>
+      {problem.action ? (
+        <span className="traffic-actions">
+          <ReplicaActionButton action={problem.action} />
+        </span>
+      ) : null}
     </li>
   );
 }
