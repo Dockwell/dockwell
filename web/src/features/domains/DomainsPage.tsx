@@ -425,7 +425,7 @@ export function DomainsPage({
     serving: t`Serving`,
     tunnel: t`Behind a tunnel or a proxy`,
     "no-report": t`No report`,
-    "not-connected": t`Not connected`,
+    "not-connected": t`Server down`,
   };
   // A list sorted by name is in the reader's order, not the list's, so nothing is out of place in it.
   const showFirst =
@@ -999,7 +999,7 @@ function Certificates({ standings }: { standings: readonly Standing[] }) {
   if (issuing > 0) facts.push([t`Issuing`, String(issuing)]);
   if (failed > 0) facts.push([t`Failed`, String(failed)]);
   if (inFront > 0) facts.push([t`HTTPS ends in front`, String(inFront)]);
-  if (away > 0) facts.push([t`Not connected`, String(away)]);
+  if (away > 0) facts.push([t`Server down`, String(away)]);
   return (
     <Panel
       className="domains-certificates"
@@ -1354,8 +1354,7 @@ function Unserved({ row }: { row: Row }) {
               <span>
                 <Trans>Not served on {server}</Trans>
               </span>
-              {" · "}
-              <UpgradeAgentTextLink serverId={s.serverId} />
+              <UpgradeAgentTextLink serverId={s.serverId} before=" · " />
             </span>
           );
         })}

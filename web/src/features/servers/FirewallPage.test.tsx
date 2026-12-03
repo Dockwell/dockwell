@@ -409,9 +409,7 @@ describe("a server's Firewall tab", () => {
       {},
       aServer({ id: "srv_1", name: "hz-1", connection: Connection.UNREACHABLE }),
     );
-    expect(
-      await screen.findByText("hz-1 isn't reporting, so what filters its traffic can't be read now."),
-    ).toBeVisible();
+    expect(await screen.findByText("hz-1 is down, so what filters its traffic can't be read now.")).toBeVisible();
     expect(getServerFirewall).not.toHaveBeenCalled();
   });
 

@@ -21,6 +21,7 @@ import { useMemo, useState } from "react";
 import { sentence } from "../../lib/errors";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { formatEndpoint, type ProcessTarget } from "./ProcessDetailSheet";
+import { useServerState } from "./serverState";
 
 const REFRESH_MS = 15_000;
 const PAGE = 50;
@@ -62,6 +63,8 @@ export function ConnectionsView({
   onSelectProcess: (target: ProcessTarget) => void;
 }) {
   const { t } = useLingui();
+  // Down, or waiting for its agent, in the words every fleet screen has for it (#1049).
+  const title = useServerState()(server).title;
   const phone = useMediaQuery(PHONE_QUERY);
   const connected = server.connection === Connection.CONNECTED;
   const [protoFilter, setProtoFilter] = useState("");
@@ -97,7 +100,7 @@ export function ConnectionsView({
   if (!connected) {
     return (
       <p className="procs-note" role="status">
-        {t`The agent on ${server.name} isn't connected; connections read again once it reconnects.`}
+        {t`${title}; connections read again once its agent connects.`}
       </p>
     );
   }

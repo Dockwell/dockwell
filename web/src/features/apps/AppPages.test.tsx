@@ -2797,8 +2797,8 @@ describe("an app's overview", () => {
     const row = (await within(done).findByText("app.example.com", { selector: ".plan-reach-at" })).closest(
       ".plan-reach-row",
     ) as HTMLElement;
-    expect(row).toHaveTextContent("Not connected");
-    expect(row).toHaveTextContent("hz-1 isn't connected, so this is what it last said: Valid.");
+    expect(row).toHaveTextContent("Server down");
+    expect(row).toHaveTextContent("hz-1 is down, so this is what it last said: Valid.");
     expect(within(row).queryByRole("link", { name: "app.example.com" })).toBeNull();
     expect(within(row).queryByRole("button", { name: "Copy app.example.com" })).toBeNull();
     await user.click(within(row).getByRole("link", { name: "Check its page" }));
@@ -2872,7 +2872,7 @@ describe("an app's overview", () => {
     expect(await within(done).findByRole("link", { name: "app.example.com" })).toBeVisible();
     stale = true;
     act(() => fleet.push(changed(aServer({ id: SERVER, name: "hz-1", connection: Connection.UNREACHABLE }))));
-    expect(await within(done).findByText("Not connected")).toBeVisible();
+    expect(await within(done).findByText("Server down")).toBeVisible();
     expect(within(done).queryByRole("link", { name: "app.example.com" })).toBeNull();
   });
 
@@ -2932,8 +2932,8 @@ describe("an app's overview", () => {
     it("doesn't say it's serving: it names the server, and what it last said, and when", async () => {
       const running = await atPage(() => ({ domains: [away(issued(CertificateState.ISSUED))] }));
       const row = (await within(running).findByText("app.example.com")).closest("li") as HTMLElement;
-      expect(row).toHaveTextContent("Not connected");
-      expect(row).toHaveTextContent(/hz-1 isn't connected, so this is what it last said, .*ago: Valid for 61 days\./);
+      expect(row).toHaveTextContent("Server down");
+      expect(row).toHaveTextContent(/hz-1 is down, so this is what it last said, .*ago: Valid for 61 days\./);
       expect(row.querySelector(".dw-tone-healthy")).toBeNull();
       expect(within(row).queryByRole("link", { name: "Open app.example.com" })).toBeNull();
       expect(within(row).getByRole("link", { name: "Check its page" })).toHaveAttribute("href", `/servers/${SERVER}`);
@@ -2945,8 +2945,8 @@ describe("an app's overview", () => {
         "Getting a certificate for app.example.com. It answers over HTTPS once that's done, which usually takes under a minute.";
       const running = await atPage(() => ({ domains: [away(issued(CertificateState.PENDING, said))] }));
       const row = (await within(running).findByText("app.example.com")).closest("li") as HTMLElement;
-      expect(row).toHaveTextContent(/hz-1 isn't connected, so this is what it last said, .*ago: Getting a certificate/);
-      expect(row).toHaveTextContent("Not connected");
+      expect(row).toHaveTextContent(/hz-1 is down, so this is what it last said, .*ago: Getting a certificate/);
+      expect(row).toHaveTextContent("Server down");
       expect(row).not.toHaveTextContent("Issuing");
     });
 
@@ -2962,7 +2962,7 @@ describe("an app's overview", () => {
     it("says it hasn't said anything, when it never has", async () => {
       const running = await atPage(() => ({ domains: [away()] }));
       const row = (await within(running).findByText("app.example.com")).closest("li") as HTMLElement;
-      expect(row).toHaveTextContent("hz-1 isn't connected, and hasn't said anything of this yet.");
+      expect(row).toHaveTextContent("hz-1 is down, and hasn't said anything of this yet.");
     });
 
     it("says so as soon as the server goes, though what serves isn't otherwise read again", async () => {
@@ -2988,13 +2988,13 @@ describe("an app's overview", () => {
       expect(await within(running).findByText("Valid for 61 days")).toBeVisible();
       stale = true;
       act(() => watch.push(changed(aServer({ id: SERVER, name: "hz-1", connection: Connection.UNREACHABLE }))));
-      expect(await within(running).findByText("Not connected")).toBeVisible();
+      expect(await within(running).findByText("Server down")).toBeVisible();
       expect(within(running).queryByText("Valid for 61 days", { exact: true })).toBeNull();
       // And back, the same way.
       stale = false;
       act(() => watch.push(changed(connected)));
       expect(await within(running).findByText("Valid for 61 days")).toBeVisible();
-      expect(within(running).queryByText("Not connected")).toBeNull();
+      expect(within(running).queryByText("Server down")).toBeNull();
     });
 
     it("reads again less often after a while, and goes back to itself once the server's back", async () => {
@@ -3006,7 +3006,7 @@ describe("an app's overview", () => {
           reads += 1;
           return { domains };
         });
-        await within(running).findByText("Not connected");
+        await within(running).findByText("Server down");
         await act(() => vi.advanceTimersByTimeAsync(65_000));
         const settled = reads;
         await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -3019,7 +3019,7 @@ describe("an app's overview", () => {
         ];
         await act(() => vi.advanceTimersByTimeAsync(31_000));
         expect(await within(running).findByText("Valid for 61 days")).toBeVisible();
-        expect(within(running).queryByText("Not connected")).toBeNull();
+        expect(within(running).queryByText("Server down")).toBeNull();
       } finally {
         vi.useRealTimers();
       }

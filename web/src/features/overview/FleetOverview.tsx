@@ -85,7 +85,7 @@ export function FleetOverview({ servers: fleet, status }: { servers: readonly Se
   const agents: ReactNode =
     outdated.length > 0 ? (
       <Link to="/servers" className="overview-lead-link">
-        {plural(outdated.length, { one: "# on an older agent", other: "# on an older agent" })}
+        {plural(outdated.length, { one: "# on an older agent", other: "# on older agents" })}
       </Link>
     ) : versions.length === 1 && version ? (
       t`agent ${version} everywhere`

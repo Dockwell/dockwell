@@ -51,6 +51,7 @@ import { ReadFailed } from "../shell/ReadFailed";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { ServerFrame } from "./ServerFrame";
 import { SystemLog } from "./SystemLog";
+import { useServerState } from "./serverState";
 import {
   fileOf,
   inView,
@@ -98,6 +99,8 @@ export function SystemServicesPage({
 
 function SystemServices({ server, search, onSearch }: { server: Server } & ListRouteProps<SystemServicesSearch>) {
   const { t } = useLingui();
+  // Down, or waiting for its agent, in the words every fleet screen has for it (#1049).
+  const title = useServerState()(server).title;
   const phone = useMediaQuery(PHONE_QUERY);
   const connected = server.connection === Connection.CONNECTED;
   const { list, error, retry } = useSystemServices(server.id, connected);
@@ -189,7 +192,7 @@ function SystemServices({ server, search, onSearch }: { server: Server } & ListR
   if (!connected) {
     body = (
       <p className="procs-note" role="status">
-        {t`The agent on ${server.name} isn't connected, so its system services can't be read now. This page reads again when it reconnects.`}
+        {t`${title}, so its system services can't be read now. This page reads again when its agent connects.`}
       </p>
     );
   } else if (!list) {

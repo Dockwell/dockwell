@@ -170,10 +170,10 @@ describe("the list of domains", () => {
     expect(await rowOf(/^nothing/)).toHaveTextContent("Issuing");
     expect(await rowOf(/^nowhere/)).toHaveTextContent("No server");
     const gone = await rowOf(/^gone/);
-    expect(gone).toHaveTextContent("Not connected");
+    expect(gone).toHaveTextContent("Server down");
     expect(within(gone).queryByRole("link", { name: "Open gone.example.com" })).toBeNull();
     // What it last said is said as that, with where to look.
-    expect(gone).toHaveTextContent(/hz-1 isn't connected, so this is what it last said.*Valid for 47 days/);
+    expect(gone).toHaveTextContent(/hz-1 is down, so this is what it last said.*Valid for 47 days/);
     expect(within(gone).getByRole("link", { name: "Check its page" })).toHaveAttribute("href", `/servers/${SERVER}`);
   });
 
@@ -423,7 +423,7 @@ describe("the list of domains", () => {
     const expired = certificate(CertificateState.ISSUED, "", -2);
     renderAt("/domains", api([aDomain({ name: "old.example.com", certificate: expired, server: { stale: true } })]));
     const row = await rowOf(/old\.example\.com/);
-    expect(row).toHaveTextContent("Not connected");
+    expect(row).toHaveTextContent("Server down");
     expect(row).toHaveTextContent(/what it last said.*Expired/);
     expect(row).not.toHaveTextContent("Valid");
   });
@@ -1039,7 +1039,7 @@ describe("DNS and certificates, as Domains-List has them", () => {
       expect(panel).toHaveTextContent("Valid1");
       expect(panel).toHaveTextContent("Issuing1");
       // Nobody can say how a domain stands whose server isn't connected, and it still counts.
-      expect(panel).toHaveTextContent("Not connected1");
+      expect(panel).toHaveTextContent("Server down1");
     };
     stands();
     await user.type(screen.getByRole("searchbox", { name: "Filter domains" }), "nothing-like-this");
@@ -1106,7 +1106,7 @@ describe("filtering the list of domains", () => {
       ["Waiting", "new.example.com"],
       ["Serving", "shop.example.com"],
       ["Behind a tunnel or a proxy", "tun.example.com"],
-      ["Not connected", "far.example.com"],
+      ["Server down", "far.example.com"],
     ] as const) {
       await user.selectOptions(state, option);
       await waitFor(() => expect(shown()).toEqual([name]));
@@ -1329,7 +1329,7 @@ describe("how long what the list says stands", () => {
     expect(await rowOf(/good\.example\.com/)).toHaveTextContent("Valid for 47 days");
     read.state.domains = [aDomain({ name: "good.example.com", certificate: issued, server: { stale: true } })];
     act(() => watch.push(changed(aServer({ id: SERVER, name: "hz-1", connection: Connection.UNREACHABLE }))));
-    await waitFor(async () => expect(await rowOf(/good\.example\.com/)).toHaveTextContent("Not connected"));
+    await waitFor(async () => expect(await rowOf(/good\.example\.com/)).toHaveTextContent("Server down"));
   });
 
   it("reads Unknown once the panel can't read, says why once, and counts nothing as needing a look", async () => {

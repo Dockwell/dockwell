@@ -52,6 +52,7 @@ import {
   useProcesses,
 } from "./processes";
 import { ServerFrame } from "./ServerFrame";
+import { useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
 // The panels' meta lines and the stop sheet's facts are ServerPanels.css's, which a visit
 // straight to this tab hasn't loaded otherwise.
@@ -78,6 +79,8 @@ export function ProcessesPage({ serverId, search, onSearch }: { serverId: string
 
 function Processes({ server, search, onSearch }: { server: Server } & ListRouteProps) {
   const { t, i18n } = useLingui();
+  // Down, or waiting for its agent, in the words every fleet screen has for it (#1049).
+  const title = useServerState()(server).title;
   const phone = useMediaQuery(PHONE_QUERY);
   const connected = server.connection === Connection.CONNECTED;
   const { list, error } = useProcesses(server.id, connected);
@@ -126,7 +129,7 @@ function Processes({ server, search, onSearch }: { server: Server } & ListRouteP
   } else if (!connected) {
     body = (
       <p className="procs-note" role="status">
-        {t`The agent on ${server.name} isn't connected; this reads again once it reconnects.`}
+        {t`${title}; this reads again once its agent connects.`}
       </p>
     );
   } else if (!list) {

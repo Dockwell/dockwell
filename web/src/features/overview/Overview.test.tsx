@@ -337,11 +337,20 @@ describe("Overview with a fleet", () => {
 
   it.each([
     ["v0.2.2-0.20261108005608-b92efc90d686", "2 servers · agent 0.2.2-dev everywhere"],
-    ["0.2.0", "2 servers · 1 on an older agent"],
+    ["0.2.0", "2 servers · agents on 2 versions"],
   ])("says which agents run, a build on the way to a release as the rail says it (%s)", async (other, lead) => {
     const wip = "v0.2.2-0.20261108005608-b92efc90d686";
     renderFleet([aServer({ ...hz1, agentBuild: agent(wip) }), hz2({ agentBuild: agent(other) })], {}, wip);
     await waitFor(() => expect(document.querySelector(".page-lead")).toHaveTextContent(lead));
+  });
+
+  it("counts several older agents in the plural (#1049's review, L3)", async () => {
+    renderFleet(
+      [hz1, hz2({ agentBuild: agent("0.2.0") }), hz2({ id: "srv_3", name: "hz-3", agentBuild: agent("0.1.9") })],
+      {},
+      "v0.2.1",
+    );
+    expect(await screen.findByRole("link", { name: "2 on older agents" })).toHaveAttribute("href", "/servers");
   });
 
   it("names the servers on an agent older than the control plane's, with the fleet action that upgrades them", async () => {

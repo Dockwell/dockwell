@@ -89,7 +89,7 @@ export function endsInFront(domain: Domain, look: DomainLook, silent: boolean): 
 /** A state's shape and word, as every state has in the brand book. */
 export function useDomainWord(domain: Domain, look: DomainLook, silent: boolean): [Status, string] {
   const { t } = useLingui();
-  if (look.stale) return ["stopped", t`Not connected`];
+  if (look.stale) return ["down", t`Server down`];
   if (look.expired) return ["down", t`Expired`];
   if (look.state === "failed") return ["down", t`Failed`];
   if (look.orphaned) return ["stopped", t`No server`];
@@ -222,7 +222,7 @@ function StaleNote({
   if (said.unreported || said.orphaned) {
     return (
       <Trans>
-        <code>{server}</code> isn't connected, and hasn't said anything of this yet.{" "}
+        <code>{server}</code> is down, and hasn't said anything of this yet.{" "}
         <ServerPage server={stale} onLeave={onLeave}>
           Check its page
         </ServerPage>
@@ -231,14 +231,14 @@ function StaleNote({
   }
   return when ? (
     <Trans>
-      <code>{server}</code> isn't connected, so this is what it last said, {when}: {last}.{" "}
+      <code>{server}</code> is down, so this is what it last said, {when}: {last}.{" "}
       <ServerPage server={stale} onLeave={onLeave}>
         Check its page
       </ServerPage>
     </Trans>
   ) : (
     <Trans>
-      <code>{server}</code> isn't connected, so this is what it last said: {last}.{" "}
+      <code>{server}</code> is down, so this is what it last said: {last}.{" "}
       <ServerPage server={stale} onLeave={onLeave}>
         Check its page
       </ServerPage>

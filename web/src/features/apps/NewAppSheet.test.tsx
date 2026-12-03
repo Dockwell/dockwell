@@ -1727,7 +1727,7 @@ describe("New app, from an image", () => {
     await user.click(within(runsOn).getByRole("button", { name: "Change where it runs" }));
     expect(within(runsOn).getByRole("checkbox", { name: /hz-2/ })).toBeChecked();
     expect(within(runsOn).getByRole("checkbox", { name: /db-3/ })).toBeDisabled();
-    expect(runsOn).toHaveTextContent("Offline, so it can't take a new app now");
+    expect(runsOn).toHaveTextContent("Down, so it can't take a new app now");
   });
 
   it("chooses a healthy server before a degraded one with more free memory", async () => {

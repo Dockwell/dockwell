@@ -174,18 +174,18 @@ export function useFleet(): FleetState {
  * they are. Unlike useFleet, a component that reads only this doesn't
  * render again for each stats sample.
  */
+export function useFleetView(): FleetView {
+  const shared = useContext(ViewContext);
+  const own = useWatch(shared === undefined);
+  return shared ?? own.view;
+}
+
 /**
  * The fleet as the shell already watches it, or undefined outside the shell: for a card that adds the
  * fleet's word for a server to what it reads itself, and needn't open a watch of its own to do it.
  */
 export function useSharedFleetView(): FleetView | undefined {
   return useContext(ViewContext);
-}
-
-export function useFleetView(): FleetView {
-  const shared = useContext(ViewContext);
-  const own = useWatch(shared === undefined);
-  return shared ?? own.view;
 }
 
 const CONNECTING: FleetState = { status: "connecting" };

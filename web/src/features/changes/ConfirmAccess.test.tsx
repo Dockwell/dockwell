@@ -400,9 +400,7 @@ describe("a change that waits for its confirmation", () => {
     const gone = aServer({ id: "srv_1", name: "hz-1", connection: Connection.UNREACHABLE });
     const { change, watch } = show(() => ({}), [gone]);
     await applyAndWait(change, watch, waiting(change, 45));
-    expect(
-      await screen.findByText("hz-1's agent isn't connected, so it puts back its firewall when its time runs out."),
-    ).toBeVisible();
+    expect(await screen.findByText("hz-1 is down, so it puts back its firewall when its time runs out.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Keep the change" })).toBeDisabled();
   });
 

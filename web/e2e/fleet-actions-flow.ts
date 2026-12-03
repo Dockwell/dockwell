@@ -48,7 +48,9 @@ export async function fleetActionsFlow(
   // A pick of the services both servers have, with typing kept (#1049, F3).
   await page.getByRole("combobox", { name: "System service" }).fill("nginx.service");
   const target = page.getByRole("region", { name: "Target" });
-  if (away) await target.getByText(`${second.name} isn't connected, so it isn't in this change`).waitFor();
+  // Down, or waiting for its agent, in the words every fleet screen has (#1049's review, M3).
+  const leftOut = new RegExp(`^${second.name} (is down|is waiting for its agent), so it isn't in this change$`);
+  if (away) await target.getByText(leftOut).waitFor();
   const summary = page.getByRole("complementary", { name: "Summary" });
   await summary.getByText("Restart nginx.service").waitFor();
   // The Summary names only the servers the plan takes, and says why it leaves one out, in Servers' word (#1049, F1).
@@ -63,7 +65,7 @@ export async function fleetActionsFlow(
     .first()
     .waitFor({ timeout: SEEN_WITHIN });
   if (away) {
-    await plan.getByText(`${second.name} isn't connected, so it isn't in this change`).waitFor();
+    await plan.getByText(leftOut).waitFor();
   } else {
     await plan.getByText("Steps by wave").waitFor();
   }
@@ -96,10 +98,13 @@ export async function fleetActionsFlow(
     );
     fail(`New fleet action is ${wide} px wide on a 390 px phone: ${past}`);
   }
-  // Review plan stays above the tab bar, not at the very bottom of the form (#1049, F4).
+  // Review plan stays above the tab bar, not under it or at the very bottom of the form (#1049, F4 and its review, L2).
   const review = page.locator(".fleet-action-foot").getByRole("button", { name: "Review plan" });
   const box = await review.boundingBox();
-  if (!box || box.y + box.height > 844) fail(`Review plan isn't in reach on a phone: ${JSON.stringify(box)}`);
+  const tabbar = await page.locator(".tabbar").first().boundingBox();
+  if (!box || !tabbar || box.y + box.height > tabbar.y) {
+    fail(`Review plan isn't above the tab bar on a phone: ${JSON.stringify({ box, tabbar })}`);
+  }
   await shoot(page, "fleet-action-phone");
   await atWidth(page, { width: 1440, height: 900 });
 }

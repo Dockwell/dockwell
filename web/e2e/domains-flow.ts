@@ -169,7 +169,7 @@ export async function domainsFlow(page: Page, { origin, step, shoot }: DomainsFl
   await row("bad.example.com").getByText("Failed", { exact: true }).waitFor();
   await row("new.example.com").getByText("Issuing").waitFor();
   await row("tunnel.example.com").getByText("HTTPS ends in front").waitFor();
-  await row("gone.example.com").getByText("Not connected").waitFor();
+  await row("gone.example.com").getByText("Server down").waitFor();
   await row("old.example.com").getByText("Expired").waitFor();
   await row("old.example.com")
     .getByText(/so browsers refuse it\./)

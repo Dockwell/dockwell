@@ -326,7 +326,7 @@ describe("an agent that can't read Docker", () => {
     let panel = await screen.findByRole("region", { name: "What runs" });
     await waitFor(() =>
       expect(panel).toHaveTextContent(
-        /The agent on hz-1 isn't connected, so it can't say how this runs now. It last read Running, .* ago./,
+        /hz-1 is down, so nobody can say how this runs now. It last read Running, .* ago./,
       ),
     );
     first.unmount();

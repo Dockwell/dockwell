@@ -637,16 +637,30 @@ export function isFleet(plan: Plan | undefined): boolean {
 }
 
 /**
+ * A server's refusal to plan, as the control plane says it: "can't plan on web-2: can't plan
+ * server.host host in srv_…: why". The server's name, the kind of what it couldn't plan where the
+ * message names one, and why, with no ID in it. Undefined for any other message.
+ */
+export function planRefusal(message: string): { server: string; kind: string; reason: string } | undefined {
+  const found = /^can't plan on ([^:]+): (?:can't plan ([a-z][\w.]*) \S+ in srv_[0-9A-Za-z]+: )?(.+)$/is.exec(
+    message.trim(),
+  );
+  if (!found) return undefined;
+  const [, server = "", kind = "", reason = ""] = found;
+  return { server, kind, reason: reason.replace(/ in srv_[0-9A-Za-z]+/g, "") };
+}
+
+/**
  * A message from the API without the IDs that say nothing to whoever reads it,
  * as an older agent's may have: "service web in env_01M…" reads "web".
  */
 export function withoutIds(message: string): string {
   // A firewall change its server refused at planning says why after the
   // machine's own words for where: only the why is for a person.
-  const refused = message.match(
-    /^can't plan on [^:]+: can't plan firewall\.(?:rule|policy) \S+ in srv_[0-9A-Za-z]+: (.+)$/is,
-  );
-  if (refused?.[1]) return refused[1].charAt(0).toUpperCase() + refused[1].slice(1);
+  const refused = planRefusal(message);
+  if (refused && /^firewall\.(?:rule|policy)$/.test(refused.kind)) {
+    return refused.reason.charAt(0).toUpperCase() + refused.reason.slice(1);
+  }
   return message
     .replace(/^.*?\bisn't valid: /, "")
     .replace(/\bservice (\S+) in env_[0-9A-Za-z]+/g, "$1")

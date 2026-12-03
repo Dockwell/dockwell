@@ -254,7 +254,7 @@ export function UpdateSeveralSheet({
   function ownReview(change: Change): string {
     if (change.waits) return change.waits;
     if (needsConfirming(change.plan)) return t`It destroys data, which you confirm in its own plan`;
-    if ((change.plan?.servers ?? []).some((s) => s.offline && !s.removed)) return t`Its server is offline`;
+    if ((change.plan?.servers ?? []).some((s) => s.offline && !s.removed)) return t`Its server is down`;
     return "";
   }
 

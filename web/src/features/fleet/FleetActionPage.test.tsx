@@ -311,7 +311,7 @@ describe("New fleet action", () => {
     expect(await screen.findByText("5 servers picked")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: /Upgrade the agent/ }));
     const target = screen.getByRole("region", { name: "Target" });
-    expect(target).toHaveTextContent("delta isn't connected, so it isn't in this change");
+    expect(target).toHaveTextContent("delta is down, so it isn't in this change");
     expect(target).toHaveTextContent("control is the control server, which upgrades by the install script on it");
     expect(target).toHaveTextContent("charlie runs 0.9.4 already");
     expect(screen.getByRole("complementary", { name: "Summary" })).toHaveTextContent("2 servers in 2 waves");
@@ -420,5 +420,36 @@ describe("fleetPlanError", () => {
       ["bravo", "charlie"],
     ]);
     expect(splitWaves([alpha], []).map((w) => w.map((s) => s.name))).toEqual([["alpha"]]);
+  });
+});
+
+describe("New fleet action, in the fleet's words (#1049's review)", () => {
+  it("says a picked server down, or waiting for its agent, apart, as every fleet screen does (M3)", async () => {
+    const waiting = aServer({ ...bravo, connection: Connection.PENDING });
+    const away = aServer({ ...delta, connection: Connection.UNREACHABLE });
+    renderFleetAction([control, alpha, waiting, away], "/fleet-actions?servers=srv_a,srv_b,srv_e");
+    const target = await screen.findByRole("region", { name: "Target" });
+    expect(await within(target).findByText("delta is down, so it isn't in this change")).toBeVisible();
+    expect(within(target).getByText("bravo is waiting for its agent, so it isn't in this change")).toBeVisible();
+    const summary = screen.getByRole("complementary", { name: "Summary" });
+    expect(summary).toHaveTextContent("bravo left out: waiting for its agent");
+    expect(summary).toHaveTextContent("delta left out: down");
+  });
+
+  it("says every server has a service only once it read every one (L4)", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 5 }, (_, i) =>
+      aServer({ id: `srv_m${i}`, name: `m-${i}`, agentBuild: build("v0.9.3") }),
+    );
+    renderFleetAction([control, ...many], `/fleet-actions?servers=${many.map((s) => s.id).join(",")}`, {
+      servers: {
+        watchSystemServices: async function* () {
+          yield { list: { services: [{ name: "nginx.service" }] } };
+        },
+      },
+    });
+    await user.click(await screen.findByRole("radio", { name: /Act on a system service/ }));
+    expect(await screen.findByText("Pick a service these servers run, or type another")).toBeVisible();
+    expect(screen.queryByText(/every server here has/)).toBeNull();
   });
 });

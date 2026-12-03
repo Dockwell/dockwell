@@ -253,7 +253,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
                   {away ? (
                     <>
                       {" "}
-                      <Trans>Offline agents: {away}.</Trans>
+                      <Trans>Down: {away}.</Trans>
                     </>
                   ) : null}
                 </li>

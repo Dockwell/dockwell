@@ -16,14 +16,50 @@ export function useControlVersion(): string {
   return version ? shortVersion(version) : "";
 }
 
+/** Whether a short version is a release, such as 0.48.0 or 0.49.0-rc.1, not a development build. */
+export function isRelease(short: string): boolean {
+  return /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(short) && !short.endsWith("dev");
+}
+
 /**
- * Whether a server's agent runs another version than the control plane, as
- * Settings' control plane page says it: known only once both have said theirs.
- * The control server's agent is the control plane's own build, so it never is.
+ * How two releases are ordered, number by number: below 0 when a comes first. A pre-release comes
+ * before its release, as 0.48.0-rc.1 before 0.48.0.
+ */
+export function releaseOrder(a: string, b: string): number {
+  const [coreA = "", preA = ""] = a.split(/-(.*)/s);
+  const [coreB = "", preB = ""] = b.split(/-(.*)/s);
+  const partsA = coreA.split(".").map(Number);
+  const partsB = coreB.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const d = (partsA[i] ?? 0) - (partsB[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  if (preA === preB) return 0;
+  if (preA === "") return 1;
+  if (preB === "") return -1;
+  return preA.localeCompare(preB, undefined, { numeric: true });
+}
+
+/**
+ * Whether a server's agent is older than the control plane: both releases, and the agent's lower,
+ * number by number (#1049's review, M2). A newer agent isn't, and nothing is on a control plane
+ * that's a development build, which has no release to upgrade to. The control server's agent is
+ * the control plane's own build, so it never is.
  */
 export function agentBehind(server: Pick<Server, "controlServer" | "agentBuild">, control: string): boolean {
+  const agent = shortVersion(server.agentBuild?.version ?? "");
+  return !server.controlServer && isRelease(control) && isRelease(agent) && releaseOrder(agent, control) < 0;
+}
+
+/**
+ * Whether a server's agent runs another build than a control plane that's a development build: its
+ * version is worth saying, with no Upgrade agent, as there's no release to upgrade to.
+ */
+export function agentDiffers(server: Pick<Server, "controlServer" | "agentBuild">, control: string): boolean {
   const agent = server.agentBuild?.version ?? "";
-  return !server.controlServer && control !== "" && agent !== "" && shortVersion(agent) !== control;
+  return (
+    !server.controlServer && control !== "" && !isRelease(control) && agent !== "" && shortVersion(agent) !== control
+  );
 }
 
 /** Whether a server's agent is behind the control plane, by its ID, as the fleet says. */
@@ -92,11 +128,26 @@ export function UpgradeAgentLink({
 }
 
 /** Upgrade agent as a link in a line of text, where a button would be too much: the same fleet action. */
-export function UpgradeAgentTextLink({ serverId, className }: { serverId: string; className?: string }) {
+export function UpgradeAgentTextLink({
+  serverId,
+  className,
+  before,
+}: {
+  serverId: string;
+  className?: string;
+  /** What goes before it in a line, such as a separator, shown only with it. */
+  before?: string;
+}) {
   const { t } = useLingui();
+  const may = useMayUpgradeAgents();
+  // Only for a reader who may plan the upgrade, as the button: for anyone else it's a dead end (#1049's review, M1).
+  if (!may) return null;
   return (
-    <Link to="/fleet-actions" search={{ servers: serverId, action: "upgrade" }} {...(className ? { className } : {})}>
-      {t`Upgrade agent`}
-    </Link>
+    <>
+      {before}
+      <Link to="/fleet-actions" search={{ servers: serverId, action: "upgrade" }} {...(className ? { className } : {})}>
+        {t`Upgrade agent`}
+      </Link>
+    </>
   );
 }

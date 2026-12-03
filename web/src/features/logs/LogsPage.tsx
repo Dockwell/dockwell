@@ -1387,7 +1387,7 @@ function emptyOf({
           }
         >
           <p>
-            <Trans>Its agent isn't connected, so its lines weren't read.</Trans>
+            <Trans>Its server is down, so its lines weren't read.</Trans>
           </p>
         </EmptyState>
       );

@@ -5,7 +5,7 @@ import { timestampNow } from "@bufbuild/protobuf/wkt";
 import { PlannedResourceSchema, PlanSchema, StepProgressSchema, StepState } from "@dockwell/api";
 import { describe, expect, it } from "vitest";
 
-import { factAndRest, shownName, shownQuotes, stepGroups, waveProgress, withoutIds } from "./plan";
+import { factAndRest, planRefusal, shownName, shownQuotes, stepGroups, waveProgress, withoutIds } from "./plan";
 
 describe("factAndRest", () => {
   it("leads with what a check answered, and follows with what to do", () => {
@@ -64,6 +64,22 @@ describe("a firewall change refused at planning", () => {
       "Nobody is signed in to this server over SSH from outside it now, so Dockwell can't tell whose address to keep reaching SSH. Sign in over SSH from where you'll come in, or add a rule that allows SSH's port, then plan this again",
     );
     expect(withoutIds("can't plan on web-1: its agent is away")).toBe("can't plan on web-1: its agent is away");
+  });
+});
+
+describe("a server's refusal to plan", () => {
+  it("is read one way for every page: the server, the kind it names, and why, with no ID", () => {
+    expect(planRefusal("can't plan on web-2: can't plan server.host host in srv_01ABC: apt is locked")).toEqual({
+      server: "web-2",
+      kind: "server.host",
+      reason: "apt is locked",
+    });
+    expect(planRefusal("can't plan on web-1: its agent is away")).toEqual({
+      server: "web-1",
+      kind: "",
+      reason: "its agent is away",
+    });
+    expect(planRefusal("permission denied")).toBeUndefined();
   });
 });
 

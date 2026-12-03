@@ -138,6 +138,23 @@ describe("ServerHistory", () => {
     expect(screen.queryAllByRole("img")).toHaveLength(0);
     expect(screen.getByRole("radiogroup", { name: "Time range" })).toBeVisible();
   });
+
+  it("says a server waiting for its agent has no history yet, never that it was down (#1049's review, H1)", async () => {
+    const t0 = Date.UTC(2026, 11, 20, 12, 0, 0);
+    const server = create(ServerSchema, { id: "srv_new", name: "cache-1", connection: Connection.PENDING });
+    renderWithApi(<ServerHistory server={server} />, {
+      servers: {
+        getServerHistory: () =>
+          create(GetServerHistoryResponseSchema, {
+            since: timestampFromMs(t0),
+            until: timestampFromMs(t0 + 60_000),
+            points: [create(ServerHistoryPointSchema, { time: timestampFromMs(t0), state: HistoryPointState.OFFLINE })],
+          }),
+      },
+    });
+    expect(await screen.findByText("cache-1 has no history until its agent connects")).toBeVisible();
+    expect(screen.queryByText(/was down/)).toBeNull();
+  });
 });
 
 describe("ContainerHistory", () => {

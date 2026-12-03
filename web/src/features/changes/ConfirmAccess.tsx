@@ -186,7 +186,7 @@ export function ConfirmAccess({
         ) : wait.sshAccount ? (
           <Trans>{name} is restoring its SSH settings.</Trans>
         ) : gone ? (
-          <Trans>{name}'s agent isn't connected, so it puts back its firewall when its time runs out.</Trans>
+          <Trans>{name} is down, so it puts back its firewall when its time runs out.</Trans>
         ) : open ? (
           <Trans>
             {name} puts back its firewall as it was in {left} s unless you keep it.

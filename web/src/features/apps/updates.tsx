@@ -462,7 +462,7 @@ function ProblemWords({ problem }: { problem: UpdateProblem }): ReactNode {
     case UpdateProblem.RATE_LIMITED:
       return <Trans>Its registry asked Dockwell to wait; checked again later</Trans>;
     case UpdateProblem.SERVER_OFFLINE:
-      return <Trans>Its server is offline; checked when it's back</Trans>;
+      return <Trans>Its server is down; checked when it's back</Trans>;
     case UpdateProblem.AGENT_OUTDATED:
       return <Trans>Its server's agent is too old to check; update the agent</Trans>;
     case UpdateProblem.NOT_RUNNING:

@@ -40,10 +40,10 @@ import { Page } from "../shell/Page";
 import { AddServerSheet, dropHandedJoinTicket, useJoinStart } from "./AddServerSheet";
 import {
   agentBehind,
+  agentDiffers,
   agentVersionOf,
   UpgradeAgentTextLink,
   useControlVersion,
-  useMayUpgradeAgents,
   useOutdatedAgents,
 } from "./AgentUpdate";
 import { CopyButton } from "./CopyButton";
@@ -529,7 +529,7 @@ function WideServers({
           {
             key: "older-agent",
             status: "degraded" as const,
-            label: plural(outdated.length, { one: "# on an older agent", other: "# on an older agent" }),
+            label: plural(outdated.length, { one: "# on an older agent", other: "# on older agents" }),
           },
         ]
       : undefined;
@@ -624,7 +624,6 @@ function ServersTable({
   const context = useRowMenu<Server>();
   const runs = useRunsByServer();
   const control = useControlVersion();
-  const mayUpgrade = useMayUpgradeAgents();
   const mayRename = useMay()(ServerService.method.renameServer).allowed;
   // Cordon, Drain and Uncordon, as the server's own header menu has them: a row's cells say its state, and its
   // menu holds what changes it, so no row grows a button the others don't have (ADR 0118).
@@ -737,6 +736,7 @@ function ServersTable({
                 const placing = <SchedulingState server={s} />;
                 const tagged = role !== null || s.cordoned || s.drainChangeId !== "";
                 const behind = !unknown && agentBehind(s, control);
+                const differs = !unknown && agentDiffers(s, control);
                 const version = agentVersionOf(s);
                 return (
                   <span className="servers-table-status">
@@ -746,13 +746,14 @@ function ServersTable({
                       labelIsState={tile?.state !== undefined}
                       meta={tile?.note || undefined}
                     />
-                    {/* An older agent, on a line of its own under the state, with its fix (#1049, B1). */}
-                    {behind && version ? (
+                    {/* An older agent, on a line of its own under the state, with its fix (#1049, B1); one that only
+                        differs from a development build, its version alone. */}
+                    {(behind || differs) && version ? (
                       <span className="servers-table-agent">
-                        <Glyph shape="triangle" size={8} />
+                        {behind ? <Glyph shape="triangle" size={8} /> : null}
                         <span>{t`Agent ${version}`}</span>
                         {/* A row's click inspects the server; a link in it opens the fleet action instead. */}
-                        {mayUpgrade ? <UpgradeAgentTextLink serverId={s.id} /> : null}
+                        {behind ? <UpgradeAgentTextLink serverId={s.id} /> : null}
                       </span>
                     ) : null}
                     {tagged ? (

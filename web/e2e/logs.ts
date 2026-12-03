@@ -810,7 +810,7 @@ async function main() {
   await page.getByText("before the server went away").waitFor();
   second.kill("SIGTERM");
   await new Promise((r) => second.once("exit", r));
-  await page.getByText("hz-2 is offline").waitFor({ timeout: 40_000 });
+  await page.getByText("hz-2 is down").waitFor({ timeout: 40_000 });
   await post("/print", "while the server was away");
   await shoot(page, "offline");
   await atWidth(page, { width: 360, height: 740 });
@@ -822,7 +822,7 @@ async function main() {
     fail(`with a server offline, the log takes ${Math.round(offlineRoom * 100)}% of a phone's screen`);
   second = startSecond();
   await page.getByText("while the server was away").waitFor({ timeout: 30_000 });
-  await until("the note to go", async () => (await page.getByText("hz-2 is offline").count()) === 0);
+  await until("the note to go", async () => (await page.getByText("hz-2 is down").count()) === 0);
   const seen = (await logBody(page).textContent()) ?? "";
   if (seen.split("before the server went away").length !== 2) fail("a line came twice after the server returned");
   step("  the lines written while it was away arrived, with none twice");

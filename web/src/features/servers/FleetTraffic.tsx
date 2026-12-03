@@ -4,7 +4,7 @@ import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import {
   type Domain,
   DomainService,
-  FleetAddressReason,
+  type FleetAddressReason,
   type HealthState,
   type Server,
   type ServiceInfo,
@@ -31,7 +31,6 @@ import {
   useServerProblem,
 } from "../domains/replicaProblem";
 import { Problem, percent, replicaStatus, Share, TrafficPathSheet, useIngressLook } from "../domains/TrafficPath";
-import { UpgradeAgentLink, useMayUpgradeAgents } from "./AgentUpdate";
 import "./FleetTraffic.css";
 
 /** How often each fleet domain's path is read again while the page is open: shares and health move. */
@@ -66,8 +65,6 @@ interface ReplicaHere {
   alone: boolean;
   /** Each problem once, however many domains say it. */
   problems: ReplicaProblem[];
-  /** Updating this server's agent is the fix for a problem it has. */
-  agentFix: boolean;
   /** It has a fleet address problem, its own or this server's. */
   attention: boolean;
   domains: { domain: string; share: number }[];
@@ -112,8 +109,6 @@ export function FleetTraffic({ server }: { server: Server }) {
       refetchInterval: REFRESH_MS,
     })),
   });
-  const look = useIngressLook({ here: true });
-  const mayUpdate = useMayUpgradeAgents();
   const problemOf = useReplicaProblem();
   const serverProblemOf = useServerProblem();
   // What this server's agent says as it connects, which holds for every replica here: said once.
@@ -158,27 +153,20 @@ export function FleetTraffic({ server }: { server: Server }) {
   const serving = read.filter((i) => i.ingress.healthy).length;
   const replicasHealthy = replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
   const attention = replicas.filter((r) => r.attention).length;
-  // Where the control plane says this server's agent is the cause, its update is the one fix for every row.
-  const agentFix = read.some((i) => look(i.ingress).oldAgent) || replicas.some((r) => r.agentFix);
   const openPath = (domain: string) => setOpen(domain);
   const retryOthers = () => {
     for (const r of otherUnread) r.run();
   };
 
   return (
-    <Panel
-      title={t`Fleet traffic`}
-      className="fleet-traffic"
-      actions={agentFix && mayUpdate ? <UpgradeAgentLink serverIds={[server.id]} /> : undefined}
-      flush
-    >
+    <Panel title={t`Fleet traffic`} className="fleet-traffic" flush>
       {pending ? <LoadingStatus label={t`Reading the fleet's traffic`} /> : null}
       {serverWide.map((reason) => {
         const problem = serverProblemOf(reason, server.id);
         return problem ? (
           <div key={reason} className="fleet-traffic-server">
             <Problem>{problem.words}</Problem>
-            {/* Upgrade agent is the card's own, in its header. */}
+            {/* Upgrade agent is the page's, in its header and the Agent card (#1049's review, L1). */}
             {problem.action && problem.action.kind !== "agent" ? <ReplicaActionButton action={problem.action} /> : null}
           </div>
         ) : null;
@@ -261,7 +249,6 @@ function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, p
       draining: false,
       alone: false,
       problems: [],
-      agentFix: false,
       attention: false,
       domains: [],
     };
@@ -270,9 +257,6 @@ function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, p
   row.draining ||= r.draining;
   row.alone ||= path.mesh && !r.reachable;
   if (problem?.words && !row.problems.some((p) => p.words === problem.words)) row.problems.push(problem);
-  // The agent is too old to check fleet addresses. One too old to serve the domain at all is the
-  // Ingress part's, which lights the same button.
-  row.agentFix ||= serverWideReason(r) === FleetAddressReason.AGENT_OUTDATED;
   row.attention ||= r.agentOutdated || r.fleetAddressProblem !== "";
   row.domains.push({ domain: path.domain, share: r.share });
 }

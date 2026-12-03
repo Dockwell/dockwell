@@ -42,6 +42,7 @@ import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { Fail2banPanel, SshPanel } from "./FirewallAccess";
 import { DockwellRules, policyEdit, usePortUser } from "./FirewallRules";
 import { ServerFrame } from "./ServerFrame";
+import { useServerState } from "./serverState";
 import "./FirewallPage.css";
 
 /** How often the page reads the firewall again while it's open. */
@@ -77,13 +78,13 @@ function useFirewallRead(server: Server, connected: boolean) {
 
 function Firewall({ server, search, onSearch }: { server: Server } & ListRouteProps) {
   const { t } = useLingui();
+  // Down, or waiting for its agent, in the words every fleet screen has for it (#1049).
+  const title = useServerState()(server).title;
   const connected = server.connection === Connection.CONNECTED;
   const read = useFirewallRead(server, connected);
   const [retryNonce, setRetryNonce] = useState(0);
   if (!connected) {
-    return (
-      <Callout tone="info">{t`${server.name} isn't reporting, so what filters its traffic can't be read now.`}</Callout>
-    );
+    return <Callout tone="info">{t`${title}, so what filters its traffic can't be read now.`}</Callout>;
   }
   const fw = read.data?.firewall;
   const suppressedError = read.error ? sentence(read.error) : undefined;

@@ -3115,8 +3115,14 @@ export function RunsOnField({
       </span>
       <div className="app-servers">
         {servers.map((server) => {
-          const offline = server.connection !== Connection.CONNECTED;
-          const why = unfit?.(server) ?? (offline ? t`Offline, so it can't take a new app now` : undefined);
+          // Down, or waiting for its agent, in the words every fleet screen has (#1049's review, M3).
+          const why =
+            unfit?.(server) ??
+            (server.connection === Connection.PENDING
+              ? t`Waiting for its agent, so it can't take a new app now`
+              : server.connection !== Connection.CONNECTED
+                ? t`Down, so it can't take a new app now`
+                : undefined);
           return (
             <label key={server.id} className={cx("app-check is-server", why !== undefined && "is-off")}>
               <input

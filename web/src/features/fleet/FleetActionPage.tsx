@@ -40,6 +40,7 @@ import { formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { planRefusal } from "../changes/plan";
 import { Connecting } from "../servers/FleetNotes";
 import { LabelChips } from "../servers/LabelChips";
 import {
@@ -55,7 +56,7 @@ import {
   selectorText,
   termText,
 } from "../servers/labels";
-import { useServerState } from "../servers/serverState";
+import { serverStateKind, useServerState } from "../servers/serverState";
 import { useServerTiles } from "../servers/tiles";
 import { useFleet } from "../servers/useFleet";
 import { Page } from "../shell/Page";
@@ -132,7 +133,8 @@ export function FleetActionPage({
   const [stopFirst, setStopFirst] = useState(true);
   const release = agentRelease(all);
   const phone = useMediaQuery(PHONE_QUERY);
-  const services = useSharedServices(action === "unit" ? targets : []);
+  const shared = useSharedServices(action === "unit" ? targets : []);
+  const services = shared.names;
   const servicesId = useId();
 
   if (fleet.status === "connecting") {
@@ -251,12 +253,15 @@ export function FleetActionPage({
                   autoComplete="off"
                   list={services.length > 0 ? servicesId : undefined}
                   hint={
-                    services.length > 0
-                      ? plural(services.length, {
-                          one: "Pick the # service every server here has, or type another",
-                          other: "Pick one of the # services every server here has, or type another",
-                        })
-                      : undefined
+                    services.length === 0
+                      ? undefined
+                      : shared.everyServer
+                        ? plural(services.length, {
+                            one: "Pick the # service every server here has, or type another",
+                            other: "Pick one of the # services every server here has, or type another",
+                          })
+                        : // Read from only some of them, it can't say every server has these (#1049's review, L4).
+                          t`Pick a service these servers run, or type another`
                   }
                   error={
                     unitName.trim() !== "" && !unitOk
@@ -502,14 +507,29 @@ function Leaving({
       lines.push({ icon: "minus", text: t`${names} left out: ${why}` });
     }
   } else if (offline.length > 0) {
-    const names = list(offline);
-    lines.push({
-      icon: "clock",
-      text:
-        offline.length === 1
-          ? t`${names} isn't connected, so it isn't in this change`
-          : t`${names} aren't connected, so they aren't in this change`,
-    });
+    // Down, and waiting for their agents, apart, in the words every fleet screen has (#1049's review, M3).
+    const down = offline.filter((s) => serverStateKind(s.connection) !== "waiting");
+    const waiting = offline.filter((s) => serverStateKind(s.connection) === "waiting");
+    if (down.length > 0) {
+      const names = list(down);
+      lines.push({
+        icon: "clock",
+        text:
+          down.length === 1
+            ? t`${names} is down, so it isn't in this change`
+            : t`${names} are down, so they aren't in this change`,
+      });
+    }
+    if (waiting.length > 0) {
+      const names = list(waiting);
+      lines.push({
+        icon: "clock",
+        text:
+          waiting.length === 1
+            ? t`${names} is waiting for its agent, so it isn't in this change`
+            : t`${names} are waiting for their agents, so they aren't in this change`,
+      });
+    }
   }
   if (!short && control.length > 0) {
     const names = list(control);
@@ -764,13 +784,9 @@ export function splitWaves(acting: readonly Server[], sizes: readonly number[]):
  */
 export function fleetPlanError(error: unknown, what: string): unknown {
   const err = ConnectError.from(error);
-  const said = (err.rawMessage || err.message).trim();
-  const found = /^can't plan on ([^:]+): (.+)$/is.exec(said);
-  if (!found) return error;
-  const [, server = "", rest = ""] = found;
-  const reason = rest
-    .replace(/^can't plan [a-z][\w.]* \S+ in srv_[0-9A-Za-z]+: /i, "")
-    .replace(/ in srv_[0-9A-Za-z]+/g, "");
+  const refused = planRefusal(err.rawMessage || err.message);
+  if (!refused) return error;
+  const { server, reason } = refused;
   return new ConnectError(
     i18n._(msg`Can't plan ${what} on ${server}: ${reason}`),
     err.code,
@@ -950,12 +966,13 @@ function Summary({
 
 /**
  * The names of the system services every one of a few servers has, as their System services tabs
- * list them, read once: a session watches 8 servers' at most, so past 4 it reads the first 4.
+ * list them, read once: a session watches 8 servers' at most, so past 4 it reads the first 4. Whether
+ * that was every server that takes a step, so the field can say "every server" only then.
  */
-function useSharedServices(targets: readonly Server[]): string[] {
+function useSharedServices(targets: readonly Server[]): { names: string[]; everyServer: boolean } {
   const transport = useTransport();
-  const ids = targets
-    .filter(connected)
+  const live = targets.filter(connected);
+  const ids = live
     .slice(0, SHARED_FROM)
     .map((s) => s.id)
     .sort();
@@ -970,10 +987,15 @@ function useSharedServices(targets: readonly Server[]): string[] {
       const lists = await Promise.all(ids.map((serverId) => firstServices(client, serverId, signal)));
       const known = lists.filter((list): list is string[] => list !== undefined);
       const [first = [], ...rest] = known;
-      return first.filter((name) => rest.every((list) => list.includes(name))).sort((a, b) => a.localeCompare(b));
+      return {
+        names: first.filter((name) => rest.every((list) => list.includes(name))).sort((a, b) => a.localeCompare(b)),
+        // Every server that takes a step was read: none past the first few, and no read failed.
+        read: known.length,
+      };
     },
   });
-  return read.data ?? [];
+  const names = read.data?.names ?? [];
+  return { names, everyServer: live.length <= SHARED_FROM && (read.data?.read ?? 0) === ids.length };
 }
 
 /** How many servers' system services the picker reads at most. */

@@ -4244,9 +4244,6 @@ msgstr "Stop sending {from} to {to}"
 msgid "The agent on {server} hasn't said how it runs lately. It may well be running."
 msgstr "The agent on {server} hasn't said how it runs lately. It may well be running."
 
-msgid "The agent on {server} isn't connected. It may well be running."
-msgstr "The agent on {server} isn't connected. It may well be running."
-
 msgid "The deploy carries on once its agent reconnects."
 msgstr "The deploy carries on once its agent reconnects."
 
@@ -4370,6 +4367,12 @@ msgstr "{revision} rolled back by Dockwell {when}"
 
 msgid "{revision} started deploying {when}"
 msgstr "{revision} started deploying {when}"
+
+msgid "{server} is down. It may well be running."
+msgstr "{server} is down. It may well be running."
+
+msgid "{server} is waiting for its agent. It may well be running."
+msgstr "{server} is waiting for its agent. It may well be running."
 
 msgid "3 failed checks in a row"
 msgstr "3 failed checks in a row"
@@ -5537,14 +5540,14 @@ msgstr "Stop what uses it on this server, then deploy again."
 msgid "<0>{server}</0> hasn't reported yet. <1>Check its page</1>"
 msgstr "<0>{server}</0> hasn't reported yet. <1>Check its page</1>"
 
-msgid "<0>{server}</0> isn't connected, and hasn't said anything of this yet. <1>Check its page</1>"
-msgstr "<0>{server}</0> isn't connected, and hasn't said anything of this yet. <1>Check its page</1>"
+msgid "<0>{server}</0> is down, and hasn't said anything of this yet. <1>Check its page</1>"
+msgstr "<0>{server}</0> is down, and hasn't said anything of this yet. <1>Check its page</1>"
 
-msgid "<0>{server}</0> isn't connected, so this is what it last said, {when}: {last}. <1>Check its page</1>"
-msgstr "<0>{server}</0> isn't connected, so this is what it last said, {when}: {last}. <1>Check its page</1>"
+msgid "<0>{server}</0> is down, so this is what it last said, {when}: {last}. <1>Check its page</1>"
+msgstr "<0>{server}</0> is down, so this is what it last said, {when}: {last}. <1>Check its page</1>"
 
-msgid "<0>{server}</0> isn't connected, so this is what it last said: {last}. <1>Check its page</1>"
-msgstr "<0>{server}</0> isn't connected, so this is what it last said: {last}. <1>Check its page</1>"
+msgid "<0>{server}</0> is down, so this is what it last said: {last}. <1>Check its page</1>"
+msgstr "<0>{server}</0> is down, so this is what it last said: {last}. <1>Check its page</1>"
 
 msgid "A tunnel or a proxy in front handles HTTPS"
 msgstr "A tunnel or a proxy in front handles HTTPS"
@@ -5567,9 +5570,6 @@ msgstr "No server"
 msgid "No server runs this any more: remove it, or place it on a server."
 msgstr "No server runs this any more: remove it, or place it on a server."
 
-msgid "Not connected"
-msgstr "Not connected"
-
 msgid "On <0>{held}</0>"
 msgstr "On <0>{held}</0>"
 
@@ -5581,6 +5581,9 @@ msgstr "Port <0>{port}</0>"
 
 msgid "Renewal failing"
 msgstr "Renewal failing"
+
+msgid "Server down"
+msgstr "Server down"
 
 msgid "The certificate on <0>{server}</0> ran out {when}, so browsers refuse it. <1>Check its page</1>"
 msgstr "The certificate on <0>{server}</0> ran out {when}, so browsers refuse it. <1>Check its page</1>"
@@ -6104,12 +6107,6 @@ msgstr "The agent on {name} hasn't said how this runs lately."
 msgid "The agent on {name} hasn't said how this runs since {ago}, when it read {word}."
 msgstr "The agent on {name} hasn't said how this runs since {ago}, when it read {word}."
 
-msgid "The agent on {name} isn't connected, so it can't say how this runs now."
-msgstr "The agent on {name} isn't connected, so it can't say how this runs now."
-
-msgid "The agent on {name} isn't connected, so it can't say how this runs now. It last read {word}, {ago}."
-msgstr "The agent on {name} isn't connected, so it can't say how this runs now. It last read {word}, {ago}."
-
 msgid "The container is paused. Use Unpause in Docker."
 msgstr "The container is paused. Use Unpause in Docker."
 
@@ -6140,8 +6137,17 @@ msgstr "This browser is offline, so the panel can't say how your apps run, and t
 msgid "for {span}"
 msgstr "for {span}"
 
+msgid "{name} is down, so nobody can say how this runs now."
+msgstr "{name} is down, so nobody can say how this runs now."
+
+msgid "{name} is down, so nobody can say how this runs now. It last read {word}, {ago}."
+msgstr "{name} is down, so nobody can say how this runs now. It last read {word}, {ago}."
+
 msgid "{name} is paused now, so it serves nothing."
 msgstr "{name} is paused now, so it serves nothing."
+
+msgid "{name} is waiting for its agent, so nobody can say how this runs."
+msgstr "{name} is waiting for its agent, so nobody can say how this runs."
 
 msgid "{name} isn't running now."
 msgstr "{name} isn't running now."
@@ -6387,6 +6393,9 @@ msgstr "Dockwell makes the volume <0>{source}</0> if it doesn't exist yet."
 msgid "Don't pass a secret there."
 msgstr "Don't pass a secret there."
 
+msgid "Down, so it can't take a new app now"
+msgstr "Down, so it can't take a new app now"
+
 msgid "Empty in the image"
 msgstr "Empty in the image"
 
@@ -6489,9 +6498,6 @@ msgstr "No login"
 
 msgid "Nothing outside the server reaches it until you publish a port."
 msgstr "Nothing outside the server reaches it until you publish a port."
-
-msgid "Offline, so it can't take a new app now"
-msgstr "Offline, so it can't take a new app now"
 
 msgid "Open {label}"
 msgstr "Open {label}"
@@ -6673,6 +6679,9 @@ msgstr "Use {projectNext}"
 
 msgid "Variables"
 msgstr "Variables"
+
+msgid "Waiting for its agent, so it can't take a new app now"
+msgstr "Waiting for its agent, so it can't take a new app now"
 
 msgid "What the image starts with."
 msgstr "What the image starts with."
@@ -7477,8 +7486,8 @@ msgstr "It planned nothing"
 msgid "Its plan changed as the others applied"
 msgstr "Its plan changed as the others applied"
 
-msgid "Its server is offline"
-msgstr "Its server is offline"
+msgid "Its server is down"
+msgstr "Its server is down"
 
 msgid "Left for its own review:"
 msgstr "Left for its own review:"
@@ -7847,8 +7856,8 @@ msgstr "Deploy the new commits"
 msgid "Its registry asked Dockwell to wait; checked again later"
 msgstr "Its registry asked Dockwell to wait; checked again later"
 
-msgid "Its server is offline; checked when it's back"
-msgstr "Its server is offline; checked when it's back"
+msgid "Its server is down; checked when it's back"
+msgstr "Its server is down; checked when it's back"
 
 msgid "Its server's agent is too old to check; update the agent"
 msgstr "Its server's agent is too old to check; update the agent"
@@ -8030,11 +8039,12 @@ msgstr "variables"
 msgid "working directory"
 msgstr "working directory"
 
+#. placeholder {0}: state.servers.length
+msgid "{0, plural, one {{servers} waiting for its agent} other {{servers} waiting for their agents}}"
+msgstr "{0, plural, one {{servers} waiting for its agent} other {{servers} waiting for their agents}}"
+
 msgid "{servers} down"
 msgstr "{servers} down"
-
-msgid "{servers} waiting for its agent"
-msgstr "{servers} waiting for its agent"
 
 msgid "Accept an invite"
 msgstr "Accept an invite"
@@ -12100,6 +12110,9 @@ msgstr "Waiting for the test command for {0} on port {port}."
 msgid "or"
 msgstr "or"
 
+msgid "{name} is down, so it puts back its firewall when its time runs out."
+msgstr "{name} is down, so it puts back its firewall when its time runs out."
+
 msgid "{name} is putting back its firewall as it was."
 msgstr "{name} is putting back its firewall as it was."
 
@@ -12117,9 +12130,6 @@ msgstr "{name} restores its SSH settings in {left} s unless you keep them."
 
 msgid "{name} restores its host settings in {left} s unless you keep them."
 msgstr "{name} restores its host settings in {left} s unless you keep them."
-
-msgid "{name}'s agent isn't connected, so it puts back its firewall when its time runs out."
-msgstr "{name}'s agent isn't connected, so it puts back its firewall when its time runs out."
 
 msgid "API tokens"
 msgstr "API tokens"
@@ -14192,6 +14202,12 @@ msgstr "Routes"
 msgid "Run it again once it's back."
 msgstr "Run it again once it's back."
 
+msgid "Run it again once its agent connects."
+msgstr "Run it again once its agent connects."
+
+msgid "Run it again once their agents connect."
+msgstr "Run it again once their agents connect."
+
 msgid "Run it again once they're back."
 msgstr "Run it again once they're back."
 
@@ -14580,14 +14596,20 @@ msgstr "{heldBy} can move what {path} leads to on {server}"
 msgid "{ids} will come from another catalog"
 msgstr "{ids} will come from another catalog"
 
-msgid "{names} aren't connected, so they aren't in this change"
-msgstr "{names} aren't connected, so they aren't in this change"
+msgid "{names} are down, so they aren't in this change"
+msgstr "{names} are down, so they aren't in this change"
+
+msgid "{names} are waiting for their agents, so they aren't in this change"
+msgstr "{names} are waiting for their agents, so they aren't in this change"
 
 msgid "{names} have agents older than fleet upgrades, so they aren't in this change"
 msgstr "{names} have agents older than fleet upgrades, so they aren't in this change"
 
-msgid "{names} isn't connected, so it isn't in this change"
-msgstr "{names} isn't connected, so it isn't in this change"
+msgid "{names} is down, so it isn't in this change"
+msgstr "{names} is down, so it isn't in this change"
+
+msgid "{names} is waiting for its agent, so it isn't in this change"
+msgstr "{names} is waiting for its agent, so it isn't in this change"
 
 msgid "{names}'s agent is older than fleet upgrades, so it isn't in this change"
 msgstr "{names}'s agent is older than fleet upgrades, so it isn't in this change"
@@ -17522,8 +17544,8 @@ msgstr "Not read"
 msgid "Not read yet"
 msgstr "Not read yet"
 
-msgid "Server down"
-msgstr "Server down"
+msgid "Server waiting for its agent"
+msgstr "Server waiting for its agent"
 
 msgid "Starting up"
 msgstr "Starting up"
@@ -21589,6 +21611,9 @@ msgstr "One server first, on its own"
 msgid "One server is a set of one: no waves"
 msgstr "One server is a set of one: no waves"
 
+msgid "Pick a service these servers run, or type another"
+msgstr "Pick a service these servers run, or type another"
+
 msgid "Pick by labels instead"
 msgstr "Pick by labels instead"
 
@@ -22054,11 +22079,11 @@ msgstr "It was made without rotation, so its log can fill the disk. Dockwell set
 msgid "It wrote more than the server keeps of one container, so not all of its lines are here."
 msgstr "It wrote more than the server keeps of one container, so not all of its lines are here."
 
-msgid "Its agent isn't connected, so its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it reconnects, as far as Docker kept them."
-msgstr "Its agent isn't connected, so its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it reconnects, as far as Docker kept them."
-
 msgid "Its container stopped at {at} with exit code {code}. These are its last lines, and new lines show once it starts again."
 msgstr "Its container stopped at {at} with exit code {code}. These are its last lines, and new lines show once it starts again."
+
+msgid "Its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it's back, as far as Docker kept them."
+msgstr "Its logs can't be read now. Its containers keep running and logging. Check the server. Lines written meanwhile arrive when it's back, as far as Docker kept them."
 
 msgid "Log rotation is off"
 msgstr "Log rotation is off"
@@ -22097,8 +22122,8 @@ msgid "{0} can't read logs"
 msgstr "{0} can't read logs"
 
 #. placeholder {0}: first.serverName
-msgid "{0} is offline"
-msgstr "{0} is offline"
+msgid "{0} is down"
+msgstr "{0} is down"
 
 msgid "{name} has no container now, so these are the logs of its last deploy."
 msgstr "{name} has no container now, so these are the logs of its last deploy."
@@ -22182,14 +22207,14 @@ msgstr "It may have been deleted. Dockwell has no logs under this address."
 msgid "It may have been removed. Docker keeps a container's log only as long as the container."
 msgstr "It may have been removed. Docker keeps a container's log only as long as the container."
 
-msgid "Its agent isn't connected, so its lines weren't read."
-msgstr "Its agent isn't connected, so its lines weren't read."
-
 msgid "Its logs show here as it starts."
 msgstr "Its logs show here as it starts."
 
 msgid "Its logs show here once they can be read."
 msgstr "Its logs show here once they can be read."
+
+msgid "Its server is down, so its lines weren't read."
+msgstr "Its server is down, so its lines weren't read."
 
 msgid "Last 1 h"
 msgstr "Last 1 h"
@@ -22486,8 +22511,8 @@ msgid "{0, plural, one {# down} other {# down}}"
 msgstr "{0, plural, one {# down} other {# down}}"
 
 #. placeholder {0}: outdated.length
-msgid "{0, plural, one {# on an older agent} other {# on an older agent}}"
-msgstr "{0, plural, one {# on an older agent} other {# on an older agent}}"
+msgid "{0, plural, one {# on an older agent} other {# on older agents}}"
+msgstr "{0, plural, one {# on an older agent} other {# on older agents}}"
 
 #. placeholder {0}: regions.length
 msgid "{0, plural, one {# region} other {# regions}}"
@@ -23141,10 +23166,6 @@ msgstr "Service {0}"
 msgid "Showing {0} of {1} sockets (bounded at 1,000)."
 msgstr "Showing {0} of {1} sockets (bounded at 1,000)."
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected; connections read again once it reconnects."
-msgstr "The agent on {0} isn't connected; connections read again once it reconnects."
-
 #. placeholder {0}: filtered.length
 msgid "{0, plural, one {# connection matches.} other {# connections match.}}"
 msgstr "{0, plural, one {# connection matches.} other {# connections match.}}"
@@ -23156,6 +23177,9 @@ msgstr "{0, plural, one {# open socket.} other {# open sockets.}}"
 #. placeholder {0}: server.name
 msgid "{0} is slow to list its sockets"
 msgstr "{0} is slow to list its sockets"
+
+msgid "{title}; connections read again once its agent connects."
+msgstr "{title}; connections read again once its agent connects."
 
 msgid "30 d"
 msgstr "30 d"
@@ -23935,10 +23959,6 @@ msgstr "{0, plural, one {ufw and firewalld don't cover # port here, as Docker fo
 msgid "{0} is slow to say what filters its traffic"
 msgstr "{0} is slow to say what filters its traffic"
 
-#. placeholder {0}: server.name
-msgid "{0} isn't reporting, so what filters its traffic can't be read now."
-msgstr "{0} isn't reporting, so what filters its traffic can't be read now."
-
 msgid "{count}, none on what comes in."
 msgstr "{count}, none on what comes in."
 
@@ -23947,6 +23967,9 @@ msgstr "{count}, {input} of them on what comes in."
 
 msgid "{count}. Its input chain drops what no rule lets in."
 msgstr "{count}. Its input chain drops what no rule lets in."
+
+msgid "{title}, so what filters its traffic can't be read now."
+msgstr "{title}, so what filters its traffic can't be read now."
 
 msgid "A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name} puts it back."
 msgstr "A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name} puts it back."
@@ -24257,6 +24280,9 @@ msgstr "Could not read the private network."
 msgid "Could not refresh the private network. These states may be out of date."
 msgstr "Could not refresh the private network. These states may be out of date."
 
+msgid "Down: {away}."
+msgstr "Down: {away}."
+
 msgid "Endpoint override"
 msgstr "Endpoint override"
 
@@ -24307,9 +24333,6 @@ msgstr "Not in the network yet"
 
 msgid "Observed endpoint"
 msgstr "Observed endpoint"
-
-msgid "Offline agents: {away}."
-msgstr "Offline agents: {away}."
 
 msgid "Options"
 msgstr "Options"
@@ -24656,10 +24679,6 @@ msgstr "Swap"
 msgid "The agent hasn't reported yet."
 msgstr "The agent hasn't reported yet."
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected; this reads again once it reconnects."
-msgstr "The agent on {0} isn't connected; this reads again once it reconnects."
-
 msgid "Totals"
 msgstr "Totals"
 
@@ -24690,6 +24709,9 @@ msgstr "{mem} of {memTotal}"
 
 msgid "{swap} of {swapTotal}"
 msgstr "{swap} of {swapTotal}"
+
+msgid "{title}; this reads again once its agent connects."
+msgstr "{title}; this reads again once its agent connects."
 
 msgid "{total, plural, one {# systemd unit} other {# systemd units}}"
 msgstr "{total, plural, one {# systemd unit} other {# systemd units}}"
@@ -25151,8 +25173,11 @@ msgstr "The server was down for this time"
 msgid "Throughput"
 msgstr "Throughput"
 
-msgid "{serverName} was down for this time"
-msgstr "{serverName} was down for this time"
+msgid "{name} has no history until its agent connects"
+msgstr "{name} has no history until its agent connects"
+
+msgid "{name} was down for this time"
+msgstr "{name} was down for this time"
 
 msgid "Close {name}"
 msgstr "Close {name}"
@@ -25590,10 +25615,6 @@ msgstr "Searched back to {searchedWords}"
 msgid "System log filters"
 msgstr "System log filters"
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected, so its system log can't be read now. This reads again when it reconnects."
-msgstr "The agent on {0} isn't connected, so its system log can't be read now. This reads again when it reconnects."
-
 #. placeholder {0}: e.count
 msgid "{0, plural, one {{n} line dropped here, past this follow's share of the server's rate} other {{n} lines dropped here, past this follow's share of the server's rate}}"
 msgstr "{0, plural, one {{n} line dropped here, past this follow's share of the server's rate} other {{n} lines dropped here, past this follow's share of the server's rate}}"
@@ -25605,6 +25626,9 @@ msgstr "{0} is slow to read its system log"
 #. placeholder {0}: server.name
 msgid "{0} keeps no system log Dockwell reads."
 msgstr "{0} keeps no system log Dockwell reads."
+
+msgid "{title}, so its system log can't be read now. This reads again when its agent connects."
+msgstr "{title}, so its system log can't be read now. This reads again when its agent connects."
 
 msgctxt "system services"
 msgid "All"
@@ -25763,10 +25787,6 @@ msgstr "Stopping…"
 msgid "System services on {0}"
 msgstr "System services on {0}"
 
-#. placeholder {0}: server.name
-msgid "The agent on {0} isn't connected, so its system services can't be read now. This page reads again when it reconnects."
-msgstr "The agent on {0} isn't connected, so its system services can't be read now. This page reads again when it reconnects."
-
 msgctxt "system service"
 msgid "Unmask"
 msgstr "Unmask"
@@ -25806,6 +25826,9 @@ msgstr "{name} reaches the network through it"
 
 msgid "{name}'s services and sign-ins go through it"
 msgstr "{name}'s services and sign-ins go through it"
+
+msgid "{title}, so its system services can't be read now. This page reads again when its agent connects."
+msgstr "{title}, so its system services can't be read now. This page reads again when its agent connects."
 
 msgid "APT package cache"
 msgstr "APT package cache"
@@ -26291,9 +26314,6 @@ msgstr "Stopping"
 msgctxt "system service state"
 msgid "Unknown"
 msgstr "Unknown"
-
-msgid "Last reported {seen}"
-msgstr "Last reported {seen}"
 
 msgid "1 event in the last 24 hours."
 msgstr "1 event in the last 24 hours."
@@ -26901,6 +26921,9 @@ msgstr "Missing Checks"
 
 msgid "New webhook secret"
 msgstr "New webhook secret"
+
+msgid "Not connected"
+msgstr "Not connected"
 
 msgid "Organization"
 msgstr "Organization"
