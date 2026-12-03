@@ -53,9 +53,12 @@ func (m *Manager) applyPathTrial(ctx context.Context, desired *agentv1.MeshDesir
 	m.trialID, m.trialPassed = lease.GetId(), false
 	ctx = context.WithoutCancel(ctx)
 	settled := lease.GetSettled()
+	started := time.Now()
+	alive := m.settledTrialAlive(settled, lease.GetTrialPeers())
+	checked := time.Now()
 	var trialErr error
 	switch {
-	case m.settledTrialAlive(settled, lease.GetTrialPeers()):
+	case alive:
 		trialErr = errors.New("the settled WireGuard path answered a pinned echo, so the trial was refused")
 	case m.Fake:
 		m.trialPassed = true
@@ -76,9 +79,15 @@ func (m *Manager) applyPathTrial(ctx context.Context, desired *agentv1.MeshDesir
 			}
 		}
 	}
+	finished := time.Now()
 	revert, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := m.expirePathLease(revert, settled); err != nil {
+	err := m.expirePathLease(revert, settled)
+	if m.Log != nil {
+		m.Log.DebugContext(ctx, "finished fallback trial", "lease", lease.GetId(), "settled_check", checked.Sub(started),
+			"live_trial", finished.Sub(checked), "restore", time.Since(finished))
+	}
+	if err != nil {
 		m.trialPassed = false
 		return errors.Join(trialErr, err)
 	}

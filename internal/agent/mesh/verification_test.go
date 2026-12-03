@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,42 @@ func TestActivationRefusesARecentSettledEcho(t *testing.T) {
 	}
 	if got := m.Report(t.Context()); got.GetTrialFailedLease() != "fallback" || !proto.Equal(m.desired, active) {
 		t.Fatalf("the agent did not report the refusal with the settled policy installed: %v", got)
+	}
+}
+
+func TestFallbackStreamAcknowledgesPrepareBeforeSamplingEchoes(t *testing.T) {
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 4, Peers: []*agentv1.MeshPeer{{ServerId: "b", Endpoint: "192.0.2.2:51820"}}}
+	m := &Manager{Dir: t.TempDir(), Fake: true, probed: true, running: true, desired: active, applied: fleet.PolicyDigest(active)}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{
+		Id: "fallback", ExpiresUnix: time.Now().Add(time.Minute).Unix(), Settled: active,
+		TrialPeers: []*agentv1.MeshPathTrialPeer{{ServerId: "b", Endpoint: "100.64.0.2:51820"}},
+	}
+	activate := proto.CloneOf(prepare)
+	activate.PathLease.TrialStart = true
+	desired := make(chan *agentv1.MeshDesired, 1)
+	desired <- prepare
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var reports []*agentv1.MeshReport
+	err := RunStream(ctx, m, slog.New(slog.DiscardHandler), desired, func(report *agentv1.MeshReport) error {
+		reports = append(reports, report)
+		switch len(reports) {
+		case 2:
+			desired <- activate
+		case 3:
+			cancel()
+		}
+		return nil
+	})
+	if err != nil || len(reports) != 3 {
+		t.Fatalf("wanted initial, prepared and settled reports, got %v, %v", reports, err)
+	}
+	if ack := reports[1]; !bytes.Equal(ack.GetApplied(), fleet.PolicyDigest(prepare)) || len(ack.GetPeers()) != 0 {
+		t.Fatalf("prepare acknowledgement carried the wrong digest or sampled echoes: %v", ack)
+	}
+	if proof := reports[2]; proof.GetTrialPassedLease() != "fallback" || !bytes.Equal(proof.GetApplied(), fleet.PolicyDigest(active)) || len(proof.GetPeers()) != 1 {
+		t.Fatalf("proof report did not include the restored digest and liveness: %v", proof)
 	}
 }
 
