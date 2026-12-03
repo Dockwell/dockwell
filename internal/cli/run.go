@@ -571,7 +571,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// which goes back at once.
 	var privateMesh *mesh.Manager
 	if !isSet(stdio.Getenv(envTest)) || stdio.Getenv("DOCKWELL_TEST_MESH") == "1" {
-		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest)), IngressCgroup: proxy.Cgroup, IngressLoaded: routes.KickFleet}
+		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest)), IngressCgroup: proxy.Cgroup, IngressLoaded: routes.KickFleet, Log: logger}
 		meshOf.Store(privateMesh)
 	}
 	units.AfterFirewall = func(ctx context.Context) error {

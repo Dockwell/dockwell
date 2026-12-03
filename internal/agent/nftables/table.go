@@ -203,6 +203,9 @@ func (t Table) Script() (string, error) {
 	fmt.Fprintf(&b, "\t\tudp dport { %d, %d } meta mark & %#x == %#x accept\n", mesh.Port, mesh.TransitPort, MeshIngressMark, MeshIngressMark)
 	fmt.Fprintf(&b, "\t\tudp dport %d ct status dnat ct original proto-dst { %d, %d } meta mark & %#x == %#x accept\n",
 		mesh.ProbePort, mesh.Port, mesh.TransitPort, MeshIngressMark, MeshIngressMark)
+	// A recovery proof's packets reach the shadow's kernel-chosen port in their
+	// own conntrack zone, marked only for the steered tuple (#1031).
+	fmt.Fprintf(&b, "\t\tct zone %d meta l4proto udp meta mark & %#x == %#x accept\n", mesh.ShadowZone, MeshIngressMark, MeshIngressMark)
 	fmt.Fprintf(&b, "\t\tiifname %q icmp type { echo-request, echo-reply } meta mark & %#x == %#x accept\n",
 		mesh.Interface, MeshIngressMark, MeshIngressMark)
 	// The mesh input hook marks a build image transfer only for the reviewed

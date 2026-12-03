@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+)
+
+// recoveryFixture is a working Tailscale pair whose public IPv4 path has
+// held a corroborated padded proof for 11 minutes.
+func recoveryFixture(t *testing.T) (snapshot, *spec.FleetMeshPath, *spec.FleetMeshPath) {
+	t.Helper()
+	now := time.Now().Truncate(time.Second)
+	s := snapshot{
+		revision: 3,
+		config:   &spec.FleetMesh{Overlay: fleet.DefaultOverlay, ContainerPool: fleet.DefaultPool, ReviewedPaths: true},
+		reports:  map[string]*agentv1.MeshReport{},
+		paths: pathInventory{
+			now: now, approved: map[pathPair]*spec.FleetMeshPath{}, connected: map[string]bool{}, identities: map[string]string{},
+			endpoints: map[string][]*agentv1.MeshPathProbeEndpoint{}, results: map[pathProbeKey]*agentv1.MeshPathProbeResult{},
+			stable: map[pathProbeKey]probeStability{}, failedPathTrials: map[trialFailureKey]time.Time{},
+		},
+	}
+	for i, id := range []string{"a", "b", "c"} {
+		key := bytes.Repeat([]byte{byte(i + 1)}, 32)
+		s.config.Members = append(s.config.Members, &spec.FleetMeshMember{ServerId: id, PublicKey: key, Slot: uint32(i + 1)})
+		s.servers = append(s.servers, &v1.Server{Id: id})
+		s.reports[id] = &agentv1.MeshReport{
+			PublicKey: key, SupportsPathProbes: true, SupportsPathHandoff: true, SupportsPaddedPathProbes: true, SupportsShadowRecovery: true,
+		}
+		s.paths.connected[id] = true
+		s.paths.identities[id] = "stream-" + id
+	}
+	live := &spec.FleetMeshPath{
+		FirstServer: "a", SecondServer: "b", Kind: fleet.PathTailscale,
+		FirstEndpoint: "100.64.0.1:51820", SecondEndpoint: "100.64.0.2:51820", SwitchedUnix: now.Add(-time.Hour).Unix(),
+	}
+	candidate := &spec.FleetMeshPath{
+		FirstServer: "a", SecondServer: "b", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820", SecondEndpoint: "192.0.2.2:51820",
+	}
+	s.config.Paths = []*spec.FleetMeshPath{live}
+	s.paths.approved[pairOf("a", "b")] = live
+	members := s.membersInFleet()
+	s.paths.echoes = map[string]map[string]echoHistory{}
+	for _, ids := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		s.paths.echoes[ids[0]] = map[string]echoHistory{ids[1]: {
+			at: now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], nil),
+		}}
+	}
+	addTestPaddedPath(&s, candidate)
+	for _, ids := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		from, to := ids[0], ids[1]
+		endpoint := fleet.PathEndpoint(candidate, to)
+		s.config.Candidates = append(s.config.Candidates, &spec.FleetMeshCandidate{ServerId: to, Kind: fleet.PathIPv4, Endpoint: endpoint})
+		s.paths.endpoints[to] = append(s.paths.endpoints[to], &agentv1.MeshPathProbeEndpoint{Kind: fleet.PathIPv4, Address: endpoint})
+		source, _ := fleet.Endpoint(fleet.PathEndpoint(candidate, from))
+		key := pathProbeKey{from, to, fleet.PathIPv4, endpoint}
+		s.paths.results[key] = &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed, ObservedSource: source.Addr().String()}
+		s.paths.stable[key] = probeStability{since: now.Add(-11 * time.Minute), latest: now}
+	}
+	return s, live, candidate
+}
+
+func TestRecoveryGate(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	members := s.membersInFleet()
+	if problem := s.recoveryProblem(live, candidate, members, nil); problem != "" {
+		t.Fatalf("an eligible pair has a problem: %s", problem)
+	}
+	if got := s.recoveryReason(live, candidate, members, nil).GetCode(); got != recoveryScheduled {
+		t.Fatalf("status says %q for an eligible pair", got)
+	}
+	for _, c := range []struct {
+		name, want string
+		change     func(*snapshot)
+	}{
+		{"old agent", recoveryAgentUpdate, func(s *snapshot) { s.reports["b"].SupportsShadowRecovery = false }},
+		{"old controller report", recoveryAgentUpdate, func(s *snapshot) { s.reports["a"].SupportsPathHandoff = false }},
+		{"proof under 10 minutes", recoveryHolding, func(s *snapshot) {
+			for key, st := range s.paths.stable {
+				st.since = s.paths.now.Add(-9 * time.Minute)
+				s.paths.stable[key] = st
+			}
+		}},
+		{"padded proof missing", recoveryHolding, func(s *snapshot) { clear(s.paths.padded) }},
+		{"failed current path", recoveryNotWorking, func(s *snapshot) { markFallbackFailed(s, live) }},
+		{"any-source host", recoveryExclusive, func(s *snapshot) {
+			s.config.Paths = append(s.config.Paths, &spec.FleetMeshPath{FirstServer: "a", SecondServer: "c", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820"})
+		}},
+		{"pending rejection", recoveryRejected, func(s *snapshot) {
+			s.paths.failedPathTrials[trialFailure(candidate)] = s.paths.now.Add(time.Minute)
+		}},
+		{"previous ingress pending", recoveryOverlap, func(s *snapshot) {
+			moved := proto.CloneOf(live)
+			moved.Previous, moved.SwitchedUnix, moved.SwitchReason = pathSelection(candidate), s.paths.now.Unix(), fleet.PathFailed
+			s.config.Paths = []*spec.FleetMeshPath{moved}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, candidate := recoveryFixture(t)
+			c.change(&s)
+			live := fleet.ReviewedPath(s.config, "a", "b")
+			if got := s.recoveryProblem(live, candidate, s.membersInFleet(), nil); got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+	asymmetric := proto.CloneOf(candidate)
+	asymmetric.SecondEndpoint = ""
+	if got := s.recoveryProblem(live, asymmetric, members, nil); got != recoveryEndpoints {
+		t.Fatalf("one fixed endpoint gave %q", got)
+	}
+}
+
+func TestRecoveryLeaseCommitsOnlyInItsWindow(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	stage := m.prepareRecovery(s)
+	trial := m.pathTrial
+	if len(stage) != 1 || trial == nil || !trial.shadow {
+		t.Fatalf("an eligible working pair didn't open a shadow lease: %v", stage)
+	}
+	staged := stage[pairOf("a", "b")]
+	if !proto.Equal(pathSelection(staged), candidate) || staged.GetSwitchReason() != fleet.PathReturned ||
+		!proto.Equal(staged.GetPrevious(), pathSelection(live)) || !proto.Equal(staged.GetLastGood(), pathSelection(live)) {
+		t.Fatalf("the staged return is wrong: %v", staged)
+	}
+	for id, want := range map[string]*agentv1.MeshShadowLeg{
+		"a": {ServerId: "b", Remote: "192.0.2.2:51820", Local: "192.0.2.1:51820", Address: "192.0.2.1", PeerAddress: "192.0.2.2", Mtu: 1440, Initiate: true},
+		"b": {ServerId: "a", Remote: "192.0.2.1:51820", Local: "192.0.2.2:51820", Address: "192.0.2.2", PeerAddress: "192.0.2.1", Mtu: 1440},
+	} {
+		lease := trial.agents[id]
+		if !lease.GetShadow() || len(lease.GetShadowLegs()) != 1 || !proto.Equal(lease.GetShadowLegs()[0], want) ||
+			len(lease.GetTrialPeers()) != 1 || lease.GetTrialPeers()[0].GetMtu() != fleet.TailscaleMTU {
+			t.Fatalf("%s's lease is wrong: %v", id, lease)
+		}
+	}
+	if again := m.prepareRecovery(s); again != nil {
+		t.Fatal("a second lease opened while one was active")
+	}
+
+	installed := map[string]bool{"a": true, "b": true}
+	if ready := m.shadowReady(trial, s, map[string]bool{"a": true}, nil); ready != nil || trial.started {
+		t.Fatal("the proof started before every agent prepared")
+	}
+	trial.keys["a"], trial.keys["b"] = bytes.Repeat([]byte{7}, 32), bytes.Repeat([]byte{8}, 32)
+	if ready := m.shadowReady(trial, s, installed, nil); ready != nil || !trial.started {
+		t.Fatal("the proof didn't start once every agent prepared")
+	}
+	if lease := trial.shadowLeaseFor("a"); !lease.GetTrialStart() || !bytes.Equal(lease.GetShadowLegs()[0].GetPublicKey(), trial.keys["b"]) {
+		t.Fatalf("a's start doesn't carry b's shadow key: %v", lease)
+	}
+	if ready := m.shadowReady(trial, s, map[string]bool{"a": true}, map[string]bool{"a": true}); ready != nil || !trial.passed.IsZero() {
+		t.Fatal("one pass counted as both")
+	}
+	passes := map[string]bool{"a": true, "b": true}
+	if ready := m.shadowReady(trial, s, installed, passes); ready != nil || trial.passed.IsZero() {
+		t.Fatal("the commit came before the steering elements expired")
+	}
+	later := s
+	later.paths.now = s.paths.now.Add(6 * time.Second)
+	ready := m.shadowReady(trial, later, installed, passes)
+	if returned := ready[pairOf("a", "b")]; returned == nil || returned.GetSwitchedUnix() != later.paths.now.Unix() {
+		t.Fatalf("no commit inside the window: %v", ready)
+	}
+	if !m.verifiedRecovery(ready[pairOf("a", "b")], later) {
+		t.Fatal("the revision gate refused the proved return")
+	}
+	replaced := later
+	replaced.paths.identities = map[string]string{"a": "stream-a", "b": "stream-b2", "c": "stream-c"}
+	if m.verifiedRecovery(ready[pairOf("a", "b")], replaced) || replaced.recoveryStillValid(trial, replaced.membersInFleet(), nil) {
+		t.Fatal("a replaced stream kept its pass")
+	}
+	failed := later
+	markFallbackFailed(&failed, live)
+	if failed.recoveryStillValid(trial, failed.membersInFleet(), nil) {
+		t.Fatal("a failed current path kept the return; fallback takes the pair")
+	}
+	stale := s
+	stale.paths.now = s.paths.now.Add(17 * time.Second)
+	if m.shadowReady(trial, stale, installed, passes) != nil || m.verifiedRecovery(ready[pairOf("a", "b")], stale) {
+		t.Fatal("a stale pass still committed")
+	}
+	m.prepareTrial(stale, nil)
+	if m.pathTrial != nil || len(m.failedPathTrials) != 0 {
+		t.Fatal("a missed commit window kept the lease or recorded a rejection")
+	}
+}
+
+func TestRecoveryFailureRecordsRejectionAcrossRestart(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if m.prepareRecovery(s) == nil {
+		t.Fatal("no lease")
+	}
+	m.pathTrial.started = true
+	s.reports["b"] = proto.CloneOf(s.reports["b"])
+	s.reports["b"].TrialFailedLease = m.pathTrial.id
+	if m.prepareTrial(s, nil) != nil {
+		t.Fatal("a failed proof stayed staged")
+	}
+	rejection := m.rejectedPaths(s)
+	raw, err := proto.Marshal(rejection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := &spec.FleetMesh{}
+	if err := proto.Unmarshal(raw, restored); err != nil {
+		t.Fatal(err)
+	}
+	got := fleet.ReviewedPath(restored, "a", "b")
+	if !proto.Equal(pathSelection(got), pathSelection(live)) || got.GetTrialRetrySeconds() != 600 || !s.rejectedPath(got, candidate, nil) {
+		t.Fatalf("the rejection didn't survive a restart: %v", got)
+	}
+	s.config = restored
+	s.paths.approved[pairOf("a", "b")] = got
+	m.pathTrial, m.failedPathTrials = nil, nil
+	if problem := s.recoveryProblem(got, candidate, s.membersInFleet(), nil); problem != recoveryRejected {
+		t.Fatalf("a rejected candidate is %q", problem)
+	}
+	if m.prepareRecovery(s) != nil {
+		t.Fatal("a rejected candidate opened a new lease before its deadline")
+	}
+}
+
+func TestUnconfirmedReturnRestoresAfter30Seconds(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	returned := s.returned(live, candidate, nil, fleet.PathReturned)
+	returned.SwitchedUnix = s.paths.now.Add(-31 * time.Second).Unix()
+	s.config.Paths = []*spec.FleetMeshPath{returned}
+	s.paths.approved[pairOf("a", "b")] = returned
+	if pathOverlap(returned) != pathPreviousTime {
+		t.Fatal("an automatic return keeps previous ingress longer than 45 s")
+	}
+	restored := s.restoreReviewedPaths()
+	got := fleet.ReviewedPath(restored, "a", "b")
+	if got == nil || !proto.Equal(pathSelection(got), pathSelection(live)) || got.GetSwitchReason() != fleet.PathRestored ||
+		rejectionFor(got, candidate) == nil {
+		t.Fatalf("an unconfirmed return wasn't restored with a rejection: %v", got)
+	}
+	early := s
+	early.paths.now = time.Unix(returned.GetSwitchedUnix(), 0).Add(20 * time.Second)
+	if early.restoreReviewedPaths() != nil {
+		t.Fatal("restored before 30 s without a miss")
+	}
+}
+
+func TestRelayRecoveryLeaseProvesEveryLeg(t *testing.T) {
+	s, _, _ := recoveryFixture(t)
+	s.config.RelayServer = "c"
+	s.config.Members[2].TransitPublicKey = bytes.Repeat([]byte{9}, 32)
+	live := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: fleet.PathRelay, RelayEndpoint: "198.51.100.1:51821"}
+	s.config.Paths = []*spec.FleetMeshPath{live}
+	candidate := pathSelection(live)
+	candidate.RelayEndpoint = "198.51.100.2:51821"
+	for id, source := range map[string]string{"a": "203.0.113.10", "b": "203.0.113.20"} {
+		s.paths.results[pathProbeKey{id, "c", fleet.PathRelay, candidate.GetRelayEndpoint()}] = &agentv1.MeshPathProbeResult{
+			Outcome: fleet.ProbePassed, ObservedSource: source,
+		}
+	}
+	members := s.membersInFleet()
+	stage, rows, legs := s.relayRecoveryLease(live, candidate, members, members["c"])
+	moved := stage[pairOf("a", "b")]
+	if moved.GetSwitchReason() != fleet.PathRelayReturned || moved.GetRelayEndpoint() != candidate.GetRelayEndpoint() ||
+		!proto.Equal(moved.GetPrevious(), pathSelection(live)) || len(moved.GetPreviousRelayIdentity()) == 0 {
+		t.Fatalf("the staged relay move is wrong: %v", moved)
+	}
+	if len(rows["a"]) != 1 || rows["a"][0].GetRelayEndpoint() != candidate.GetRelayEndpoint() || len(rows["c"]) != 0 {
+		t.Fatalf("the clients don't prepare the new relay address: %v", rows)
+	}
+	if got := legs["a"]; len(got) != 1 || got[0].GetServerId() != "c" || got[0].GetRemote() != "198.51.100.2:51821" ||
+		got[0].GetLocal() != "0.0.0.0:51821" || !got[0].GetInitiate() || got[0].GetMtu() != fleet.TransitMTU {
+		t.Fatalf("a's relay leg is wrong: %v", got)
+	}
+	relay := legs["c"]
+	if len(relay) != 2 || relay[0].GetRemote() != "203.0.113.10:0" || relay[1].GetRemote() != "203.0.113.20:0" ||
+		relay[0].GetLocal() != "198.51.100.2:51821" || relay[0].GetInitiate() || relay[0].GetAddress() != "192.0.2.1" {
+		t.Fatalf("the relay's legs are wrong: %v", relay)
+	}
+	for _, ids := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		s.paths.echoes[ids[0]] = map[string]echoHistory{ids[1]: {
+			at: s.paths.now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], members["c"]),
+		}}
+	}
+	same := pathSelection(live)
+	same.RelayEndpoint = "198.51.100.1:51822"
+	if got := s.recoveryProblem(live, same, members, members["c"]); got != recoveryExclusive {
+		t.Fatalf("two relay addresses on one local address gave %q", got)
+	}
+}
+
+// M1: a proof that failed without a verdict (a lost handshake, a local
+// error) holds its candidate without a rejection; a second one in a row
+// records the rejection.
+func TestInconclusiveRecoveryHoldsBeforeItRejects(t *testing.T) {
+	s, _, candidate := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	fail := func() {
+		t.Helper()
+		if m.prepareRecovery(s) == nil {
+			t.Fatal("no lease")
+		}
+		m.pathTrial.started = true
+		s.reports["b"] = proto.CloneOf(s.reports["b"])
+		s.reports["b"].TrialFailedLease, s.reports["b"].ShadowInconclusive = m.pathTrial.id, true
+		m.prepareTrial(s, nil)
+	}
+	fail()
+	key := trialFailure(candidate)
+	if m.rejectedPaths(s) != nil || m.pathTrial != nil || m.inconclusiveTrials[key] != 1 || !s.paths.now.Before(m.failedPathTrials[key]) {
+		t.Fatalf("a handshake miss recorded a rejection or no hold: %v %v", m.pathTrial, m.inconclusiveTrials)
+	}
+	m.failedPathTrials, m.nextPathTrial = nil, time.Time{}
+	fail()
+	if rejected := m.rejectedPaths(s); rejected == nil || fleet.ReviewedPath(rejected, "a", "b").GetTrialRetrySeconds() != 600 {
+		t.Fatalf("a second inconclusive failure in a row didn't reject: %v", rejected)
+	}
+}
+
+// M3: a pair that needs fallback cancels a recovery lease at once, with no
+// rejection and no dwell, so fallback's bound holds.
+func TestFallbackPreemptsRecovery(t *testing.T) {
+	s, _, _ := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if m.prepareRecovery(s) == nil {
+		t.Fatal("no lease")
+	}
+	m.pathTrial.started = true
+	failing := map[pathPair]*spec.FleetMeshPath{pairOf("a", "c"): {FirstServer: "a", SecondServer: "c", Kind: fleet.PathIPv4}}
+	m.prepareTrial(s, failing)
+	if m.pathTrial != nil && m.pathTrial.shadow || len(m.failedPathTrials) != 0 || s.paths.now.Before(m.nextPathTrial) || m.rejectedPaths(s) != nil {
+		t.Fatalf("fallback waited on a recovery lease: %+v", m.pathTrial)
+	}
+}
+
+// H2: a relayed client outside the moving group that sends from a moving
+// client's address, as behind one NAT, makes the relay move ineligible.
+func TestRelayRecoveryRefusesSharedClientSource(t *testing.T) {
+	s, _, _ := recoveryFixture(t)
+	s.config.RelayServer = "c"
+	s.config.Members[2].TransitPublicKey = bytes.Repeat([]byte{9}, 32)
+	live := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: fleet.PathRelay, RelayEndpoint: "198.51.100.1:51821"}
+	s.config.Paths = []*spec.FleetMeshPath{live}
+	candidate := pathSelection(live)
+	candidate.RelayEndpoint = "198.51.100.2:51821"
+	members := s.membersInFleet()
+	for _, ids := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		s.paths.echoes[ids[0]] = map[string]echoHistory{ids[1]: {
+			at: s.paths.now, passed: true, selection: s.echoSelection(live, members[ids[0]], members[ids[1]], members["c"]),
+		}}
+	}
+	for id, source := range map[string]string{"a": "203.0.113.10", "b": "203.0.113.20"} {
+		s.paths.results[pathProbeKey{id, "c", fleet.PathRelay, candidate.GetRelayEndpoint()}] = &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed, ObservedSource: source}
+	}
+	if got := s.recoveryProblem(live, candidate, members, members["c"]); got == recoveryExclusive {
+		t.Fatal("distinct client sources were refused")
+	}
+	s.paths.results[pathProbeKey{"x", "c", fleet.PathRelay, candidate.GetRelayEndpoint()}] = &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed, ObservedSource: "203.0.113.10"}
+	if got := s.recoveryProblem(live, candidate, members, members["c"]); got != recoveryExclusive {
+		t.Fatalf("a client outside the group behind a moving client's address gave %q", got)
+	}
+}

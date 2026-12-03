@@ -568,6 +568,9 @@ func relayGroup(config *spec.FleetMesh, client string) map[string]bool {
 }
 
 func pathOverlap(path *spec.FleetMeshPath) time.Duration {
+	if fleet.AutomaticReturn(path) {
+		return pathPreviousTime
+	}
 	if relayMove(path) || path.GetSwitchReason() == fleet.PathRecovered {
 		return 90 * time.Second
 	}
@@ -611,13 +614,14 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	for _, live := range s.config.GetPaths() {
-		if live.GetSwitchReason() != fleet.PathRecovered && live.GetSwitchReason() != fleet.PathRelayMoved ||
+		if live.GetSwitchReason() != fleet.PathRecovered && live.GetSwitchReason() != fleet.PathRelayMoved && !fleet.AutomaticReturn(live) ||
 			!s.restoreOpen(live) || rolledBackPath(live) {
 			continue
 		}
 		prior := fleet.PreviousPath(live, relay)
 		a, b := members[live.GetFirstServer()], members[live.GetSecondServer()]
-		if prior == nil || !proto.Equal(live.GetLastGood(), prior) || !s.failedReview(live, a, b, relay) {
+		if prior == nil || !proto.Equal(live.GetLastGood(), prior) ||
+			!s.failedReview(live, a, b, relay) && !s.recoveryUnconfirmed(live, a, b, relay) {
 			continue
 		}
 		// After the overlap the old ingress is gone, so both ends must be

@@ -27,8 +27,11 @@ const (
 	ProbeNoAddress  = "no_address"
 	ProbeNotChecked = "not_checked"
 
-	ProbePort          = 51825 // local nft redirect, never an outer endpoint
-	TailscaleMTU       = 1220  // 1280 minus IPv4 WireGuard overhead
+	ProbePort = 51825 // local nft redirect, never an outer endpoint
+	// ShadowZone is the conntrack zone that carries a recovery proof's outer
+	// packets beside production's identical tuple (#1031).
+	ShadowZone         = 51826
+	TailscaleMTU       = 1220 // 1280 minus IPv4 WireGuard overhead
 	ProbeLifetime      = 2 * time.Minute
 	ProbeFreshness     = 75 * time.Second
 	PathEchoInterval   = 4 * time.Second
@@ -55,7 +58,27 @@ const (
 	PathRelayMoved = "relay_endpoint_changed"
 	// PathRestored records a return to the prior reviewed selection.
 	PathRestored = "reviewed_path_restored"
+	// PathReturned records an automatic return to a preferred transport after
+	// a shadow tunnel proved it (#1031).
+	PathReturned = "preferred_path_returned"
+	// PathRelayReturned records an automatic move of a relay group to another
+	// approved relay address after a shadow tunnel proved every leg (#1031).
+	PathRelayReturned = "relay_endpoint_returned"
 )
+
+// AutomaticReturn says whether a switch moved a working path on its own.
+func AutomaticReturn(path *spec.FleetMeshPath) bool {
+	return path.GetSwitchReason() == PathReturned || path.GetSwitchReason() == PathRelayReturned
+}
+
+// RecoveryCeiling is the IP size of each shadow echo: the candidate's
+// ceiling, or the relay link's for a relay leg.
+func RecoveryCeiling(kind string) uint32 {
+	if kind == PathRelay {
+		return TransitMTU
+	}
+	return PathMTU(kind)
+}
 
 // RelayIdentity binds an authorized historical address to its relay and key.
 func RelayIdentity(relay *spec.FleetMeshMember) []byte {

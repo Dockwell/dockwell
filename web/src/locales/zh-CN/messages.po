@@ -24254,6 +24254,9 @@ msgstr "连接两个子网"
 msgid "Measured alternatives"
 msgstr "已检测的备用路径"
 
+msgid "Moved to a faster relay address on its own at {switched}."
+msgstr "已于 {switched} 自动切换到更快的中继地址。"
+
 msgctxt "private network state"
 msgid "Needs attention"
 msgstr "需要关注"
@@ -24306,6 +24309,9 @@ msgstr "移除链接"
 
 msgid "Restored {active} at {switched}."
 msgstr "已于 {switched} 恢复 {active}。"
+
+msgid "Returned to {active} on its own at {switched}."
+msgstr "已于 {switched} 自动切回{active}。"
 
 msgid "Review Tailscale plan"
 msgstr "审核 Tailscale 方案"
@@ -24373,6 +24379,9 @@ msgstr "经由 {0}"
 
 msgid "{fallbacks} using a fallback"
 msgstr "{fallbacks} 台正在使用备用路径"
+
+msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
+msgstr "{measured}已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"
 
 msgid "{measured} passed its checks. Working paths change only after review."
 msgstr "{measured}已通过检测。正在使用的路径只会在审核后切换。"
@@ -26048,6 +26057,18 @@ msgstr "先前审核的路径"
 msgid "Review the advertised endpoints to let the agents test them."
 msgstr "审核服务器报告的端点，代理才能测试这些端点。"
 
+msgid "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."
+msgstr "自动切换需要连续 10 分钟通过完整包大小的检测，正在等待。"
+
+msgid "Switching on its own needs a fixed endpoint at both ends. Review the switch to make it."
+msgstr "自动切换需要两端都有固定端点。请审核切换来完成。"
+
+msgid "Switching on its own needs an address no other peer uses. Review the switch to make it."
+msgstr "自动切换需要一个其他对端都不使用的地址。请审核切换来完成。"
+
+msgid "Switching on its own needs an updated agent on both servers."
+msgstr "自动切换需要两台服务器都更新代理。"
+
 msgid "Tailscale"
 msgstr "Tailscale"
 
@@ -26059,6 +26080,9 @@ msgstr "尚未收到代理的最新私有网络报告。"
 
 msgid "The initiating peer has not reached this server. Check its outbound route and this server’s UDP endpoint."
 msgstr "发起连接的对等服务器尚未连通。请检查其出站路由及本服务器的 UDP 端点。"
+
+msgid "The last switch is still settling. Dockwell checks again when it ends."
+msgstr "上一次切换仍在收尾。结束后 Dockwell 会再次检查。"
 
 msgid "The peer’s WireGuard key is missing. Review the mesh plan again."
 msgstr "缺少对等服务器的 WireGuard 密钥。请重新审核私有网络方案。"
@@ -26077,6 +26101,9 @@ msgstr "已审核的路径不可用。检查上游 UDP 防火墙，或审核其�
 
 msgid "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address."
 msgstr "此对等连接未通过 WireGuard 检查。代理将检查故障和旧地址，期间该中继组继续使用当前地址。"
+
+msgid "This path failed its last proof. Dockwell tries again later, or you can review the switch."
+msgstr "此路径上次验证失败。Dockwell 稍后会重试，你也可以审核切换。"
 
 msgid "Update the agent to test private network paths."
 msgstr "请更新代理以测试私有网络路径。"

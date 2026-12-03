@@ -38608,6 +38608,11 @@ components:
                     type: string
                     description: Reviewed, confirmed at the installed MTU, or restored
                         to the prior path.
+                switchReviewReason:
+                    allOf:
+                        - $ref: '#/components/schemas/ServerMeshReason'
+                    description: Why the measured switch waits for review instead
+                        of happening on its own.
             description: ServerMeshPeer describes a peer handshake, transfer and observed
                 problem.
         ServerMeshReason:

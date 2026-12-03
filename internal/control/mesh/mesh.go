@@ -61,20 +61,22 @@ type Manager struct {
 	acked         map[string]uint64
 	// ingress says the fleet ingress paths each server is an end of (ADR 0120), and
 	// members is each member as last distributed, for fleet ingress to read.
-	ingress           func(server string) []*agentv1.MeshIngress
-	members           map[string]Member
-	publishedDNS      map[resource.Ref]dnsApp
-	dnsLast           map[string][]*agentv1.MeshDNSObservation
-	dnsActive         bool
-	dnsInputs         map[string][32]byte
-	probeSecret       [32]byte
-	pathHandoffs      bool
-	pathTrial         *pathTrial
-	nextPathTrial     time.Time
-	stableProbes      map[pathProbeKey]probeStability
-	failedPathTrials  map[trialFailureKey]time.Time
-	pathConfirmations map[string]map[[32]byte]bool
-	removalGeneration uint64
+	ingress          func(server string) []*agentv1.MeshIngress
+	members          map[string]Member
+	publishedDNS     map[resource.Ref]dnsApp
+	dnsLast          map[string][]*agentv1.MeshDNSObservation
+	dnsActive        bool
+	dnsInputs        map[string][32]byte
+	probeSecret      [32]byte
+	pathHandoffs     bool
+	pathTrial        *pathTrial
+	nextPathTrial    time.Time
+	stableProbes     map[pathProbeKey]probeStability
+	failedPathTrials map[trialFailureKey]time.Time
+	// inconclusiveTrials counts recovery proofs that failed without a verdict.
+	inconclusiveTrials map[trialFailureKey]int
+	pathConfirmations  map[string]map[[32]byte]bool
+	removalGeneration  uint64
 }
 
 // Member is one server of the private network, as last distributed: its address,
@@ -581,6 +583,9 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		return m.applyMeasuredPaths(ctx, s, restored)
 	}
 	staged := m.prepareTrial(s, s.nextHandoffs())
+	if staged == nil {
+		staged = m.prepareRecovery(s)
+	}
 	s.paths.stage = staged
 	s.paths.stage = m.distribute(s)
 	m.mu.Lock()
@@ -841,10 +846,13 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			}
 		}
 		var lease *agentv1.MeshPathLease
-		if trialLease != nil {
+		switch {
+		case trialLease != nil && trial.shadow:
+			lease = trial.shadowLeaseFor(id)
+		case trialLease != nil:
 			lease = proto.CloneOf(trialLease)
 			lease.TrialStart = trial.started && len(lease.GetTrialPeers()) != 0
-		} else if !expire.IsZero() || !proto.Equal(d.GetTransit(), normalTransit) {
+		case !expire.IsZero() || !proto.Equal(d.GetTransit(), normalTransit):
 			if expire.IsZero() {
 				for _, path := range s.config.GetPaths() {
 					if s.retainedIngress(path, relay).GetKind() == addresses.PathRelay {
@@ -856,7 +864,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 				}
 			}
 			if !expire.IsZero() {
-				lease = &agentv1.MeshPathLease{ExpiresUnix: expire.Unix()}
+				lease = &agentv1.MeshPathLease{ExpiresUnix: expire.Unix(), RestorePeers: s.restorePeers(member, members, relay)}
 			}
 		}
 		if lease != nil {
@@ -871,7 +879,9 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 		stream.adopt(d)
 		digest := addresses.PolicyDigest(d)
 		installed[id] = bytes.Equal(stream.reported, digest)
-		if lease.GetTrialStart() {
+		if trialLease != nil && trial.shadow {
+			installed[id], finished[id] = m.shadowProgress(trial, id, stream.reported, d)
+		} else if lease.GetTrialStart() {
 			finished[id] = bytes.Equal(stream.reported, addresses.PolicyDigest(lease.GetSettled())) &&
 				m.reports[id].GetTrialPassedLease() == trial.id
 		}
@@ -879,6 +889,9 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 	}
 	if trial == nil || len(s.paths.stage) == 0 {
 		return nil
+	}
+	if trial.shadow {
+		return m.shadowReady(trial, s, installed, finished)
 	}
 	trial.ready = false
 	for id, lease := range trial.agents {

@@ -37,7 +37,7 @@ func (m *Manager) loadFirewall(ctx context.Context, policy *agentv1.MeshDesired,
 			return err
 		}
 	}
-	if err := m.runNft(ctx, script+dns+trialElements(m.pendingTrialDrops(policy), true, time.Until(m.trialDropUntil)), false); err != nil {
+	if err := m.runNft(ctx, script+dns+trialElements(m.pendingTrialDrops(policy), true, time.Until(m.trialDropUntil))+shadowAdmission(policy), false); err != nil {
 		return err
 	}
 	m.loaded.Store(&sockets)
@@ -147,6 +147,7 @@ func (m *Manager) repair(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if settled := settledPolicy(m.desired, time.Now()); settled != m.desired {
+		settled = m.selfRestore(m.desired.GetPathLease(), settled)
 		if err := m.expirePathLease(ctx, settled); err != nil {
 			m.startFailed(time.Now(), err)
 		}
