@@ -55,9 +55,25 @@ func ownedMeshLink(name, alias string) (netlink.Link, error) {
 	return link, err
 }
 
-func removeLink() error {
-	return errors.Join(removeMeshLink(fleet.Interface, fleet.InterfaceAlias),
-		removeMeshLink(fleet.TransitInterface, fleet.TransitAlias))
+// Pause forwarding without giving a foreign service a still-filtered port.
+func pauseMesh() error {
+	return errors.Join(removeMeshLink(fleet.Interface, fleet.InterfaceAlias), pauseTransit())
+}
+
+func pauseTransit() error {
+	_, err := ownedMeshLink(fleet.TransitInterface, fleet.TransitAlias)
+	if errors.As(err, &netlink.LinkNotFoundError{}) || errors.Is(err, errForeignMeshLink) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return c.ConfigureDevice(fleet.TransitInterface, wgtypes.Config{ReplacePeers: true})
 }
 
 func removeMeshLink(name, alias string) error {

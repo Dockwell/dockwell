@@ -69,13 +69,10 @@ func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 			if switched := peer.GetSwitchedAt(); switched != nil {
 				previous, active := meshPathName(peer.GetPreviousPath()), meshPathName(peer.GetPath())
 				when := switched.AsTime().Format(time.RFC3339)
-				switch peer.GetSwitchReason() {
-				case mesh.PathFailed:
+				if line := meshSwitchText(peer, active, when); line != "" {
+					fmt.Fprintln(w, "    "+line)
+				} else if peer.GetSwitchReason() == mesh.PathFailed {
 					fmt.Fprintf(w, "    Using %s. %s was down at %s.\n", active, previous, when)
-				case mesh.PathRecovered:
-					fmt.Fprintf(w, "    Returned to %s at %s after it passed repeated checks.\n", active, when)
-				case mesh.PathRelayMoved:
-					fmt.Fprintln(w, "    "+relayMoveText(when))
 				}
 			}
 			if peer.GetObservedEndpoint() != "" {
@@ -137,16 +134,50 @@ func meshPathName(kind string) string {
 	}
 }
 
-func relayMoveText(when string) string {
+func meshSwitchText(peer *v1.ServerMeshPeer, active, when string) string {
+	chinese := false
 	for _, name := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		locale := strings.ReplaceAll(strings.ToLower(os.Getenv(name)), "_", "-")
 		if locale == "" {
 			continue
 		}
-		if language, _, _ := strings.Cut(locale, "."); language == "zh-cn" {
-			return "已于 " + when + " 切换到经过验证的中继地址。"
-		}
+		language, _, _ := strings.Cut(locale, ".")
+		chinese = language == "zh-cn"
 		break
 	}
-	return "Switched to a verified relay address at " + when + "."
+	if chinese {
+		switch peer.GetPath() {
+		case mesh.PathIPv4:
+			active = "公网 IPv4"
+		case mesh.PathIPv6:
+			active = "公网 IPv6"
+		case mesh.PathRelay:
+			active = "Dockwell 中继"
+		}
+	}
+	switch peer.GetSwitchState() {
+	case "restored":
+		if chinese {
+			return "已于 " + when + " 恢复 " + active + "。"
+		}
+		return "Restored " + active + " at " + when + "."
+	case "confirmed":
+		if chinese {
+			return "已于 " + when + " 切换到 " + active + "，并通过了完整包大小的检查。"
+		}
+		return "Confirmed " + active + " at full packet size after switching at " + when + "."
+	}
+	if peer.GetSwitchReason() == mesh.PathRelayMoved {
+		if chinese {
+			return "已于 " + when + " 切换到已审核的中继地址。"
+		}
+		return "Switched to the reviewed relay address at " + when + "."
+	}
+	if peer.GetSwitchState() == "reviewed" || peer.GetSwitchReason() == mesh.PathRecovered {
+		if chinese {
+			return "已于 " + when + " 切换到已审核的 " + active + " 路径。"
+		}
+		return "Switched to the reviewed " + active + " path at " + when + "."
+	}
+	return ""
 }

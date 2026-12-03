@@ -40,6 +40,7 @@ type pathTrial struct {
 	revision int
 	paths    map[pathPair]*spec.FleetMeshPath
 	agents   map[string]*agentv1.MeshPathLease
+	streams  map[string]string
 	started  bool
 	ready    bool
 	rejected map[pathPair]*spec.FleetMeshPath
@@ -103,10 +104,7 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		}
 	}
 
-	if now.Before(m.nextPathTrial) || len(candidates) == 0 ||
-		slices.ContainsFunc(s.config.GetPaths(), func(p *spec.FleetMeshPath) bool {
-			return p.GetSwitchedUnix() != 0 && now.Before(time.Unix(p.GetSwitchedUnix(), 0).Add(pathPreviousTime))
-		}) {
+	if now.Before(m.nextPathTrial) || len(candidates) == 0 || s.hasPathOverlap(relay) {
 		return nil
 	}
 
@@ -127,11 +125,12 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 
 	trial := &pathTrial{
 		id: rand.Text(), deadline: now.Add(pathPrepareTime).Truncate(time.Second), revision: s.revision,
-		paths: stage, agents: make(map[string]*agentv1.MeshPathLease),
+		paths: stage, agents: make(map[string]*agentv1.MeshPathLease), streams: make(map[string]string),
 	}
 	lease := func(id string) *agentv1.MeshPathLease {
 		if trial.agents[id] == nil {
 			trial.agents[id] = &agentv1.MeshPathLease{Id: trial.id, ExpiresUnix: trial.deadline.Unix()}
+			trial.streams[id] = s.paths.identities[id]
 		}
 		return trial.agents[id]
 	}
@@ -155,6 +154,32 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 	}
 	m.pathTrial = trial
 	return maps.Clone(trial.paths)
+}
+
+func (s snapshot) hasPathOverlap(relay *spec.FleetMeshMember) bool {
+	return slices.ContainsFunc(s.config.GetPaths(), func(path *spec.FleetMeshPath) bool {
+		return s.retainedIngress(path, relay) != nil
+	})
+}
+
+// The caller holds the distribution lock through the ensuing queue writes.
+func (m *Manager) trialStillFailed(s snapshot, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) bool {
+	trial := m.pathTrial
+	if trial == nil || trial.revision != s.revision || !s.paths.now.Before(trial.deadline) || s.hasPathOverlap(relay) {
+		return false
+	}
+	for id, identity := range trial.streams {
+		if !s.handoffCapable(members[id]) || !s.reports[id].GetSupportsPaddedPathProbes() || s.paths.identities[id] != identity {
+			return false
+		}
+	}
+	for pair, candidate := range trial.paths {
+		live := fleet.ReviewedPath(s.config, pair.first, pair.second)
+		if !s.fallbackFailed(live, members[pair.first], members[pair.second], relay) || !s.paddedPath(candidate, relay) {
+			return false
+		}
+	}
+	return true
 }
 
 func comparePathPair(a, b pathPair) int {

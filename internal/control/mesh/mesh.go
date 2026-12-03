@@ -510,6 +510,11 @@ func (m *Manager) load(ctx context.Context, servers []*v1.Server) (snapshot, err
 
 func (m *Manager) readPathReports(s *snapshot) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.readPathReportsLocked(s)
+}
+
+func (m *Manager) readPathReportsLocked(s *snapshot) {
 	s.acked = maps.Clone(m.acked)
 	s.paths.connected = make(map[string]bool, len(m.streams))
 	s.paths.identities = make(map[string]string, len(m.streams))
@@ -554,7 +559,6 @@ func (m *Manager) readPathReports(s *snapshot) {
 			}
 		}
 	}
-	m.mu.Unlock()
 }
 
 func (m *Manager) reconcile(ctx context.Context) error {
@@ -689,6 +693,15 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 		delete(members, id)
 	}
 	relay := members[s.config.GetRelayServer()]
+	if len(s.paths.stage) != 0 {
+		// Ingress collection may have blocked while an agent recovered or rejoined.
+		m.readPathReportsLocked(&s)
+		s.inventoryPaths(time.Now())
+		if !m.trialStillFailed(s, members, relay) {
+			m.pathTrial = nil
+			s.paths.stage = nil
+		}
+	}
 	if id := relay.GetServerId(); id != "" {
 		stream := m.streams[id]
 		s.paths.connected[id] = stream != nil && stream.heardAny

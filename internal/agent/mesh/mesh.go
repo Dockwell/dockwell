@@ -95,11 +95,14 @@ type Manager struct {
 	pathResults    []*agentv1.MeshPathProbeResult
 	pathReceipts   []*agentv1.MeshPathReceipt
 	transportRetry *agentv1.MeshDesired
+	stopRetry      *string
 
 	trialID        string
 	trialPassed    bool
 	trialDrops     []trialSource
 	trialDropUntil time.Time
+	echoPolicy     []byte
+	recentEchoes   map[string]time.Time
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -604,8 +607,9 @@ func (m *Manager) apply(ctx context.Context, desired, previous *agentv1.MeshDesi
 		_ = m.refreshDNS(ctx)
 	} else if err := m.startFrom(ctx, previous); err != nil {
 		m.startFailed(time.Now(), err)
-		return errors.Join(err, removeLink())
+		return errors.Join(err, pauseMesh())
 	} else {
+		m.stopRetry = nil
 		m.resetRetry()
 		m.running = true
 		// A DNS listener failure leaves the mesh and its ingress paths live.
@@ -661,7 +665,11 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 					}
 				}
 				m.forgetTransitDrops()
-				return errors.Join(firewallErr, m.clearTransitGuards(local), removeMeshLink(fleet.TransitInterface, fleet.TransitAlias))
+				if firewallErr != nil {
+					m.loaded.Store(nil)
+					return errors.Join(firewallErr, pauseTransit())
+				}
+				return m.releaseTransit(local)
 			}
 			defer func() {
 				if err == nil {
@@ -708,14 +716,11 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 	}
 	if m.desired.GetTransit() == nil {
 		m.forgetTransitDrops()
+		if err := m.clearTransitGuards(ctx); err != nil {
+			return err
+		}
 	}
-	if err := configureKernelFrom(m.desired, previous, &m.key); err != nil {
-		return err
-	}
-	if m.desired.GetTransit() == nil {
-		return m.clearTransitGuards(ctx)
-	}
-	return nil
+	return configureKernelFrom(m.desired, previous, &m.key)
 }
 
 func (m *Manager) runNft(ctx context.Context, script string, check bool) error {
@@ -807,7 +812,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 		return nil
 	}
 	if err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules); err != nil {
-		_ = removeLink()
+		_ = pauseMesh()
 		m.trialDrops = nil
 		m.running = false
 		m.applied = nil
@@ -819,7 +824,9 @@ func (m *Manager) Reload(ctx context.Context) error {
 
 // Report reads WireGuard counters and the routable Docker network inventory.
 func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
-	report, desired := m.readReport(ctx)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	report, desired := m.readReportLocked(ctx)
 	if desired != nil {
 		probePeers(desired, report.GetPeers())
 		m.rememberPeerProbes(desired, report.GetPeers())
@@ -827,9 +834,7 @@ func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 	return report
 }
 
-func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired) {
 	if !m.probed {
 		return nil, nil
 	}

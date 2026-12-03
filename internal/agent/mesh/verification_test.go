@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,31 @@ func TestExpiredPathLeaseRestoresSettledPolicy(t *testing.T) {
 	}
 	if got := settledPolicy(prepare, now.Add(time.Minute)); !proto.Equal(got, active) {
 		t.Fatalf("expired prepare did not restore the active policy: %v", got)
+	}
+}
+
+func TestActivationRefusesARecentSettledEcho(t *testing.T) {
+	const endpoint = "192.0.2.2:51820"
+	active := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 4, Peers: []*agentv1.MeshPeer{{ServerId: "b", Endpoint: endpoint}}}
+	m := &Manager{Dir: t.TempDir(), Fake: true}
+	prepare := proto.CloneOf(active)
+	prepare.PathLease = &agentv1.MeshPathLease{
+		Id: "fallback", ExpiresUnix: time.Now().Add(time.Minute).Unix(), Settled: active,
+		TrialPeers: []*agentv1.MeshPathTrialPeer{{ServerId: "b", Endpoint: "100.64.0.2:51820"}},
+	}
+	if err := m.Apply(t.Context(), prepare); err != nil {
+		t.Fatal(err)
+	}
+	m.rememberPeerProbes(prepare, []*agentv1.MeshHandshake{{
+		ServerId: "b", ProbePassed: true, ProbeGeneration: active.GetGeneration(), ProbeEndpoint: endpoint,
+	}})
+	activation := proto.CloneOf(prepare)
+	activation.PathLease.TrialStart = true
+	if err := m.Apply(t.Context(), activation); err == nil || !strings.Contains(err.Error(), "pinned echo") {
+		t.Fatalf("the recent pass did not block activation: %v", err)
+	}
+	if got := m.Report(t.Context()); got.GetTrialFailedLease() != "fallback" || !proto.Equal(m.desired, active) {
+		t.Fatalf("the agent did not report the refusal with the settled policy installed: %v", got)
 	}
 }
 

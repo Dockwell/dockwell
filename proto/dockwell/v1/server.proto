@@ -1507,6 +1507,8 @@ message ServerMeshPeer {
   string previous_path = 16;
   uint32 path_mtu = 17;
   ServerMeshPathSwitch path_switch = 18;
+  // Reviewed, confirmed at the installed MTU, or restored to the prior path.
+  string switch_state = 19;
 }
 
 // ServerMeshReason supplies localization arguments for a mesh status problem.

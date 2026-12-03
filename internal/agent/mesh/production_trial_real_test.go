@@ -583,6 +583,10 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	if err := m.Apply(ctx, settled); err != nil {
 		t.Fatal(err)
 	}
+	// Normal reports stage a future key. Include those files in every snapshot.
+	if err := m.stageKey(); err != nil {
+		t.Fatal(err)
+	}
 	newPolicy := func(id string) *agentv1.MeshDesired {
 		staged := proto.CloneOf(settled)
 		staged.Transit = &agentv1.MeshTransit{
@@ -652,10 +656,20 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	tools := m.Tools
 	m.Tools = failTransitInstallAndRestore(t, tools)
 	if err := m.Apply(ctx, newPolicy("both-installers-fail")); err == nil ||
-		!strings.Contains(err.Error(), "fixture transit install failure") || !strings.Contains(err.Error(), "fixture primary restore failure") {
-		t.Fatalf("did not exercise both failures after binding transit: %v", err)
+		!strings.Contains(err.Error(), "fixture transit install failure") || !strings.Contains(err.Error(), "fixture primary restore failure") ||
+		!strings.Contains(err.Error(), "fixture standalone nft restore failure") {
+		t.Fatalf("did not exercise all failures after binding transit: %v", err)
+	}
+	if got := meshTrialCommand(ctx, t, "", "nft", "list", "table", "inet", "dockwell_mesh"); !bytes.Contains(got, []byte("udp dport 51821")) {
+		t.Fatalf("the failed nft restore didn't retain the transit filter: %s", got)
+	}
+	if listener, err := net.ListenUDP("udp4", &net.UDPAddr{Port: fleet.TransitPort}); err == nil {
+		_ = listener.Close()
+		t.Fatal("the port was released while the staged filter was still active")
 	}
 	m.Tools = tools
+	m.repair(ctx)
+	checkForeignTransitListener(t, m, netip.MustParseAddr(source))
 	if got := snapshot(); got != before {
 		t.Fatalf("failed prepare or restore retained transit resources\nbefore\n%s\nafter\n%s", before, got)
 	}
@@ -668,6 +682,27 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 		Mtu: fleet.TailscaleMTU, Initiate: true,
 	}}
 	staged.Peers[0].RouteMtu = fleet.TailscaleMTU
+	healthy := proto.CloneOf(staged)
+	healthy.PathLease.Id = "recovered-before-activation"
+	if err := m.Apply(ctx, healthy); err != nil {
+		t.Fatal(err)
+	}
+	healthy = proto.CloneOf(healthy)
+	healthy.PathLease.TrialStart = true
+	err = m.Apply(ctx, healthy)
+	m.mu.Lock()
+	report, _ := m.readReportLocked(ctx)
+	m.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "answered a pinned echo") ||
+		report.GetTrialFailedLease() != healthy.GetPathLease().GetId() || !proto.Equal(m.desired, settled) {
+		t.Fatalf("activation was not refused and reported after the installed path answered: %v", err)
+	}
+	oldEndpoint := netip.MustParseAddrPort(settled.GetPeers()[0].GetEndpoint())
+	pathNamespaceNFT(ctx, t, "", fmt.Sprintf(`table inet first_use_fixture {
+		chain output { type filter hook output priority -150; policy accept;
+			ip daddr %s udp dport %d drop
+		}
+	}`, oldEndpoint.Addr(), oldEndpoint.Port()))
 	if err := m.Apply(ctx, staged); err != nil {
 		t.Fatal(err)
 	}
@@ -683,6 +718,7 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	if m.trialPassed || !proto.Equal(m.desired, settled) || slices.ContainsFunc(m.trialDrops, func(d trialSource) bool { return d.port == fleet.TransitPort }) {
 		t.Fatal("the failed trial did not release its transit listener and pending source drop")
 	}
+	pathNamespaceNFT(ctx, t, "", "delete table inet first_use_fixture")
 	checkForeignTransitListener(t, m, netip.MustParseAddr(source))
 	// Let the remaining primary candidate quarantine expire before comparing.
 	time.Sleep(time.Until(m.trialDropUntil))
@@ -699,6 +735,26 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	if got := snapshot(); got != before {
 		t.Fatalf("restart left transit state\nbefore\n%s\nafter\n%s", before, got)
 	}
+	overlap := newPolicy("")
+	overlap.Transit.Peers[0].Endpoint, overlap.Transit.Peers[0].OuterAddress = "", ""
+	overlap.Transit.Peers[0].KeepAlive, overlap.Transit.Peers[0].Roaming = false, true
+	overlap.PathLease.ExpiresUnix = time.Now().Add(3 * time.Second).Unix()
+	if err := restarted.Apply(ctx, overlap); err != nil {
+		t.Fatal(err)
+	}
+	if got := meshTrialCommand(ctx, t, "", "nft", "list", "table", "inet", "dockwell_mesh"); !bytes.Contains(got, []byte("udp dport 51821")) {
+		t.Fatalf("reviewed overlap didn't install transit ingress: %s", got)
+	}
+	// Without another controller delivery, maintenance must enforce the saved deadline.
+	time.Sleep(time.Until(time.Unix(overlap.GetPathLease().GetExpiresUnix(), 0)))
+	restarted.repair(ctx)
+	if !proto.Equal(restarted.desired, settled) {
+		t.Fatal("local expiry didn't withdraw the reviewed transit grant")
+	}
+	checkForeignTransitListener(t, restarted, netip.MustParseAddr(source))
+	if got := snapshot(); got != before {
+		t.Fatalf("local expiry left review overlap resources\nbefore\n%s\nafter\n%s", before, got)
+	}
 }
 
 func failTransitInstallAndRestore(t *testing.T, host *hosttool.Runner) *hosttool.Runner {
@@ -714,20 +770,29 @@ func failTransitInstallAndRestore(t *testing.T, host *hosttool.Runner) *hosttool
 		if err := os.MkdirAll(filepath.Dir(fixture), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if tool.Name != iptables.Name {
-			if err := os.Symlink(path, fixture); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		script := fmt.Sprintf(`#!/bin/sh
+		var checks string
+		switch tool.Name {
+		case iptables.Name:
+			checks = fmt.Sprintf(`
 case " $* " in
   *" -I DOCKER-USER -i %s "*) : > %q; echo "fixture transit install failure" >&2; exit 2 ;;
-  *" -C DOCKER-USER -i %s "*)
-    if [ -e %q ]; then echo "fixture primary restore failure" >&2; exit 2; fi ;;
 esac
-exec %q "$@"
-`, fleet.TransitInterface, marker, fleet.Interface, marker, path)
+`, fleet.TransitInterface, marker)
+		case iptablesLegacy.Name:
+			checks = fmt.Sprintf(`
+case " $* " in
+  *" -C "*" -i %s "*) if [ -e %q ]; then echo "fixture primary restore failure" >&2; exit 2; fi ;;
+esac
+`, fleet.Interface, marker)
+		case nftables.Tool.Name:
+			checks = fmt.Sprintf(`
+if [ "$*" = "-f -" ] && [ -e %q ]; then
+  echo "fixture standalone nft restore failure" >&2
+  exit 2
+fi
+`, marker)
+		}
+		script := fmt.Sprintf("#!/bin/sh\n%sexec %q \"$@\"\n", checks, path)
 		if err := os.WriteFile(fixture, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}

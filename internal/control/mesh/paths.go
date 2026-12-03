@@ -513,7 +513,7 @@ func (s snapshot) appliedPath(a, b, relay *spec.FleetMeshMember) *spec.FleetMesh
 func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.FleetMeshMember) map[pathPair]*spec.FleetMeshPath {
 	previous := s.effectiveMembers()
 	previousRelay := previous[s.config.GetRelayServer()]
-	holdRelay := relay.GetServerId() == previousRelay.GetServerId() && s.relayMoveUnconfirmed(previousRelay, previous)
+	holdRelay := relay.GetServerId() == previousRelay.GetServerId() && s.relayAdmissionHeld(previousRelay, previous)
 	fallback := legacyRelayEndpoint(relay)
 	relayChoices := map[string]string{}
 	if relay.GetServerId() == s.config.GetRelayServer() {
@@ -810,7 +810,7 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh, reviewed bool) error
 	if !reviewed && matchesRestore(before, s.restoreReviewedPaths(), after, s.paths.now) {
 		return nil
 	}
-	holdRelay := before.GetRelayServer() == after.GetRelayServer() && s.relayMoveUnconfirmed(relay, old)
+	holdRelay := before.GetRelayServer() == after.GetRelayServer() && s.relayAdmissionHeld(relay, old)
 	if before.GetRelayServer() == after.GetRelayServer() && restrictedRelay(after, next) &&
 		s.restrictedRelayUnavailable(after, next) && slices.ContainsFunc(after.GetPaths(), func(p *spec.FleetMeshPath) bool {
 		return p.GetPrevious().GetKind() == addresses.PathRelay && p.GetKind() != addresses.PathRelay &&

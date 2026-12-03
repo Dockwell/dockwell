@@ -46,10 +46,14 @@ const (
 
 	// PathFailed records replacement of a confirmed failed transport.
 	PathFailed = "active_path_failed"
+	// PathReviewedFallback records an operator-reviewed switch off a failed path.
+	PathReviewedFallback = "reviewed_fallback"
 	// PathRecovered records return to a preferred transport.
 	PathRecovered = "preferred_path_recovered"
-	// PathRelayMoved records a verified endpoint change for the same relay.
+	// PathRelayMoved records a reviewed endpoint change for the same relay.
 	PathRelayMoved = "relay_endpoint_changed"
+	// PathRestored records a return to the prior reviewed selection.
+	PathRestored = "reviewed_path_restored"
 )
 
 // RelayIdentity binds an authorized historical address to its relay and key.

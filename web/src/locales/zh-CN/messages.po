@@ -24101,6 +24101,9 @@ msgstr "自动选择"
 msgid "Configure"
 msgstr "配置"
 
+msgid "Confirmed {active} at full packet size after switching at {switched}."
+msgstr "已于 {switched} 切换到 {active}，并通过了完整包大小的检查。"
+
 msgid "Container address range"
 msgstr "容器地址范围"
 
@@ -24188,8 +24191,8 @@ msgstr "中继服务器"
 msgid "Remove a link"
 msgstr "移除链接"
 
-msgid "Returned to {active} at {switched} after it passed repeated checks."
-msgstr "{active} 多次通过检测，已于 {switched} 切回。"
+msgid "Restored {active} at {switched}."
+msgstr "已于 {switched} 恢复 {active}。"
 
 msgid "Review Tailscale plan"
 msgstr "审核 Tailscale 方案"
@@ -24235,8 +24238,11 @@ msgstr "正在启动 WireGuard"
 msgid "Switch to {measured}"
 msgstr "切换到{measured}"
 
-msgid "Switched to a verified relay address at {switched}."
-msgstr "已于 {switched} 切换到经过验证的中继地址。"
+msgid "Switched to the reviewed relay address at {switched}."
+msgstr "已于 {switched} 切换到已审核的中继地址。"
+
+msgid "Switched to the reviewed {active} path at {switched}."
+msgstr "已于 {switched} 切换到已审核的 {active} 路径。"
 
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
@@ -25956,11 +25962,17 @@ msgstr "经中继连接的对等服务器尚未完成 WireGuard 握手。检查 
 msgid "The reviewed path is unavailable. Check the upstream UDP firewall or review another endpoint."
 msgstr "已审核的路径不可用。检查上游 UDP 防火墙，或审核其他端点。"
 
+msgid "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address."
+msgstr "此对等连接未通过 WireGuard 检查。代理将检查故障和旧地址，期间该中继组继续使用当前地址。"
+
 msgid "Update the agent to test private network paths."
 msgstr "请更新代理以测试私有网络路径。"
 
 msgid "Update the peer’s agent to test paths."
 msgstr "请更新对等服务器的代理以测试路径。"
+
+msgid "Wait for the next path check before reviewing the relay move. Every pair needs a passing check on the installed address."
+msgstr "请等待下一次路径检查，再审核中继地址变更。每个对等连接都必须通过当前地址的检查。"
 
 msgid "Waiting for the agent on {server} to report private network paths."
 msgstr "正在等待 {server} 上的代理报告私有网络路径。"

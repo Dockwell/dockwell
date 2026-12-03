@@ -54,9 +54,12 @@ func (m *Manager) applyPathTrial(ctx context.Context, desired *agentv1.MeshDesir
 	ctx = context.WithoutCancel(ctx)
 	settled := lease.GetSettled()
 	var trialErr error
-	if m.Fake {
+	switch {
+	case m.settledTrialAlive(settled, lease.GetTrialPeers()):
+		trialErr = errors.New("the settled WireGuard path answered a pinned echo, so the trial was refused")
+	case m.Fake:
 		m.trialPassed = true
-	} else {
+	default:
 		sources, usable := trialSources(prepared)
 		if usable {
 			deadline := time.Now().Add(2450 * time.Millisecond)
@@ -80,6 +83,48 @@ func (m *Manager) applyPathTrial(ctx context.Context, desired *agentv1.MeshDesir
 		return errors.Join(trialErr, err)
 	}
 	return trialErr
+}
+
+func pinnedSettledEcho(settled *agentv1.MeshDesired, row *agentv1.MeshHandshake) bool {
+	passed := row.GetProbePassed() || row.GetFullProbePassed()
+	if !passed || row.GetProbeEndpoint() == "" || row.GetProbeGeneration() != settled.GetGeneration() {
+		return false
+	}
+	for _, peer := range settled.GetPeers() {
+		if peer.GetServerId() != row.GetServerId() || peer.GetEndpoint() != row.GetProbeEndpoint() {
+			continue
+		}
+		relay := ""
+		ep, err := fleet.Endpoint(peer.GetEndpoint())
+		if err == nil && slices.Contains(settled.GetTransit().GetForward(), netip.PrefixFrom(ep.Addr(), 32).String()) && len(settled.GetTransit().GetPeers()) == 1 {
+			relay = settled.GetTransit().GetPeers()[0].GetEndpoint()
+		}
+		return relay == row.GetProbeRelayEndpoint()
+	}
+	return false
+}
+
+func (m *Manager) settledTrialAlive(settled *agentv1.MeshDesired, trial []*agentv1.MeshPathTrialPeer) bool {
+	if bytes.Equal(m.echoPolicy, fleet.PolicyDigest(settled)) && slices.ContainsFunc(trial, func(p *agentv1.MeshPathTrialPeer) bool {
+		return time.Since(m.recentEchoes[p.GetServerId()]) <= 5*time.Second
+	}) {
+		return true
+	}
+	if m.Fake {
+		return false
+	}
+	// Check only the affected peers on the installed endpoint, before opening
+	// candidate ingress or writing an endpoint to the production device.
+	policy := proto.CloneOf(settled)
+	policy.Peers = slices.DeleteFunc(policy.Peers, func(p *agentv1.MeshPeer) bool {
+		return !slices.ContainsFunc(trial, func(row *agentv1.MeshPathTrialPeer) bool { return row.GetServerId() == p.GetServerId() })
+	})
+	rows, err := readKernel(policy)
+	if err != nil {
+		return false
+	}
+	probePeerEchoes(policy, rows, false)
+	return slices.ContainsFunc(rows, func(row *agentv1.MeshHandshake) bool { return pinnedSettledEcho(policy, row) })
 }
 
 const trialDropTime = 3 * time.Second

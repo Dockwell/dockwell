@@ -38604,6 +38604,10 @@ components:
                     format: uint32
                 pathSwitch:
                     $ref: '#/components/schemas/ServerMeshPathSwitch'
+                switchState:
+                    type: string
+                    description: Reviewed, confirmed at the installed MTU, or restored
+                        to the prior path.
             description: ServerMeshPeer describes a peer handshake, transfer and observed
                 problem.
         ServerMeshReason:

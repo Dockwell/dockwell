@@ -580,8 +580,10 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 func pathNamespaceNFT(ctx context.Context, t *testing.T, ns, rules string) {
 	t.Helper()
 	for _, flags := range [][]string{{"-c", "-f", "-"}, {"-f", "-"}} {
-		args := append([]string{"netns", "exec", ns, "nft"}, flags...)
-		cmd := exec.CommandContext(ctx, "ip", args...)
+		cmd := exec.CommandContext(ctx, "nft", flags...)
+		if ns != "" {
+			cmd = exec.CommandContext(ctx, "ip", append([]string{"netns", "exec", ns, "nft"}, flags...)...)
+		}
 		cmd.Stdin = strings.NewReader(rules)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("check or install namespace rules: %v: %s", err, out)

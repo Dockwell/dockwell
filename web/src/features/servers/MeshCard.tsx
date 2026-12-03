@@ -566,21 +566,33 @@ function MeshPeer({
         ) : null}
         {peer.running ? <StatusBadge status="running" label={t`Running`} /> : null}
       </div>
-      {fallback ? (
+      {switched && peer.switchState === "restored" ? (
         <span>
           <Trans>
-            Using {active}. {previous} was down at {switched}.
+            Restored {active} at {switched}.
           </Trans>
         </span>
-      ) : switched && peer.switchReason === "preferred_path_recovered" ? (
+      ) : switched && peer.switchState === "confirmed" ? (
         <span>
           <Trans>
-            Returned to {active} at {switched} after it passed repeated checks.
+            Confirmed {active} at full packet size after switching at {switched}.
           </Trans>
         </span>
       ) : switched && peer.switchReason === "relay_endpoint_changed" ? (
         <span>
-          <Trans>Switched to a verified relay address at {switched}.</Trans>
+          <Trans>Switched to the reviewed relay address at {switched}.</Trans>
+        </span>
+      ) : switched && (peer.switchState === "reviewed" || peer.switchReason === "preferred_path_recovered") ? (
+        <span>
+          <Trans>
+            Switched to the reviewed {active} path at {switched}.
+          </Trans>
+        </span>
+      ) : fallback ? (
+        <span>
+          <Trans>
+            Using {active}. {previous} was down at {switched}.
+          </Trans>
         </span>
       ) : null}
       {fallbacks ? (

@@ -28,7 +28,7 @@ func (s snapshot) automaticPaths() *spec.FleetMesh {
 	next := proto.CloneOf(s.config)
 	members := s.membersInFleet()
 	relay := members[next.GetRelayServer()]
-	holdRelay := s.relayMoveUnconfirmed(relay, members)
+	holdRelay := s.relayAdmissionHeld(relay, members)
 
 	for i, path := range next.GetPaths() {
 		if staged := s.paths.stage[pairOf(path.GetFirstServer(), path.GetSecondServer())]; staged != nil {
@@ -156,14 +156,14 @@ func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
 			}
 		}
 		switch p.GetSwitchReason() {
-		case addresses.PathFailed:
+		case addresses.PathFailed, addresses.PathReviewedFallback:
 			why = "The old path failed its reachability checks. "
 		case addresses.PathRelayMoved:
 			why = "Both clients reached the selected relay address. "
 		case addresses.PathRecovered:
 			why = "The preferred path passed its discovery checks. "
 		}
-		if rolledBackPath(p) {
+		if p.GetSwitchReason() == addresses.PathRestored {
 			why = "Restored the previous path after the new path failed its WireGuard checks. "
 		}
 		notes = append(notes, revision.Note{Reason: "mesh_path_changed", MeshPath: details, Message: fmt.Sprintf(

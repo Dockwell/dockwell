@@ -143,14 +143,17 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) {
 		}
 		pinned := current.endpoint != "" && peer.GetProbeEndpoint() == current.endpoint &&
 			peer.GetProbeRelayEndpoint() == current.relay && peer.GetProbeGeneration() == report.GetGeneration()
-		if peer.GetProbePassed() && (pinned || current.endpoint == "") {
-			history.misses, history.passed = 0, true
+		mtu := installed[id].GetRouteMtu()
+		full := pinned && mtu != 0 && peer.GetProbeMtu() == mtu
+		history.passed = peer.GetProbePassed() && (pinned || current.endpoint == "") || full && peer.GetFullProbePassed()
+		if history.passed {
+			history.misses = 0
 			history.at = now
 		} else if history.misses == 0 || now.Sub(history.at) >= 5*time.Second {
 			history.misses = min(history.misses+1, pathMisses)
 			history.at = now
 		}
-		if mtu := installed[id].GetRouteMtu(); pinned && mtu != 0 && peer.GetProbeMtu() == mtu && s.applied.GetPathLease().GetId() == "" {
+		if full && s.applied.GetPathLease().GetId() == "" {
 			if peer.GetFullProbePassed() {
 				history.fullMisses, history.fullAt = 0, now
 				if s.applied.GetPathLease() == nil {
@@ -327,7 +330,7 @@ func confirmationToken(live *spec.FleetMeshPath, key echoSelection) [32]byte {
 
 func (s snapshot) pathConfirmed(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
 	if live.GetPrevious() == nil {
-		return true
+		return false
 	}
 	pinned := false
 	for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
@@ -361,11 +364,12 @@ func rolledBackPath(path *spec.FleetMeshPath) bool {
 		path.GetRetryAfterUnix() > path.GetSwitchedUnix() && proto.Equal(path.GetRejected(), path.GetPrevious())
 }
 
-// Keep the graph stable for rollback during the confirmation window. The
-// committed switch time also bounds admission after a controller restart.
-func (s snapshot) relayMoveUnconfirmed(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember) bool {
+// Keep the relay graph stable until previous ingress is withdrawn, even when
+// the new address has already confirmed. The switch time bounds the hold.
+func (s snapshot) relayAdmissionHeld(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember) bool {
 	return slices.ContainsFunc(s.config.GetPaths(), func(path *spec.FleetMeshPath) bool {
-		return fleet.PreviousPath(path, relay) != nil && s.relayMoveOpen(path) && !s.pathConfirmed(path, members[path.GetFirstServer()], members[path.GetSecondServer()], relay)
+		return fleet.PreviousPath(path, relay) != nil && s.relayMoveOpen(path) &&
+			(s.retainedIngress(path, relay) != nil || !s.pathConfirmed(path, members[path.GetFirstServer()], members[path.GetSecondServer()], relay))
 	})
 }
 
@@ -433,7 +437,7 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
 	s.paths.endpoints = s.reviewedProbeEndpoints()
-	holdRelay := s.relayMoveUnconfirmed(relay, members)
+	holdRelay := s.relayAdmissionHeld(relay, members)
 	for _, live := range s.config.GetPaths() {
 		pair := pairOf(live.GetFirstServer(), live.GetSecondServer())
 		a, b := members[pair.first], members[pair.second]
@@ -499,16 +503,19 @@ func previousIngressUntil(path *spec.FleetMeshPath) time.Time {
 	return time.Unix(path.GetSwitchedUnix(), 0).Add(pathOverlap(path))
 }
 
-func (s snapshot) failedReview(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
+func (s snapshot) reviewMiss(live *spec.FleetMeshPath, h echoHistory) bool {
 	switched := time.Unix(live.GetSwitchedUnix(), 0)
-	for _, ends := range [][2]*spec.FleetMeshMember{{a, b}, {b, a}} {
-		h := s.currentEcho(live, ends[0], ends[1], relay)
-		if h.fullMisses >= pathMisses && !h.fullAt.Before(switched) && s.paths.now.Sub(h.fullAt) <= fleet.ProbeFreshness ||
-			h.misses >= pathMisses && !h.at.Before(switched) {
-			return true
-		}
+	return h.fullMisses >= pathMisses && !h.fullAt.Before(switched) && s.paths.now.Sub(h.fullAt) <= fleet.ProbeFreshness ||
+		h.misses >= pathMisses && !h.at.Before(switched)
+}
+
+func (s snapshot) failedReview(live *spec.FleetMeshPath, a, b, relay *spec.FleetMeshMember) bool {
+	left := s.reviewMiss(live, s.currentEcho(live, a, b, relay))
+	right := s.reviewMiss(live, s.currentEcho(live, b, a, relay))
+	if relayMove(live) {
+		return left && right
 	}
-	return false
+	return left || right
 }
 
 // Restore the same reviewed selection while its ingress is still installed.
@@ -538,8 +545,10 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 			}
 			previous := fleet.PreviousPath(path, relay)
 			if previous == nil || !proto.Equal(path.GetLastGood(), previous) || path.GetSwitchedUnix() != live.GetSwitchedUnix() ||
-				group != nil && (previous.GetKind() != fleet.PathRelay || previous.GetRelayEndpoint() != prior.GetRelayEndpoint() ||
-					path.GetRelayEndpoint() != live.GetRelayEndpoint() || rolledBackPath(path)) {
+				group != nil && (previous.GetKind() != fleet.PathRelay ||
+					cmp.Or(previous.GetRelayEndpoint(), legacyRelayEndpoint(relay)) != cmp.Or(prior.GetRelayEndpoint(), legacyRelayEndpoint(relay)) ||
+					path.GetRelayEndpoint() != live.GetRelayEndpoint() || rolledBackPath(path) ||
+					!s.relayRestoreProbed(previous, relay, live.GetSwitchedUnix())) {
 				valid = false
 				break
 			}
@@ -548,10 +557,7 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 			if path.GetKind() == fleet.PathRelay {
 				reverted.PreviousRelayIdentity = fleet.RelayIdentity(relay)
 			}
-			reverted.SwitchedUnix, reverted.SwitchReason = s.paths.now.Unix(), fleet.PathFailed
-			if group != nil {
-				reverted.SwitchReason = fleet.PathRelayMoved
-			}
+			reverted.SwitchedUnix, reverted.SwitchReason = s.paths.now.Unix(), fleet.PathRestored
 			s.rememberRejection(reverted, path, true)
 			next.Paths[i] = reverted
 		}
@@ -560,6 +566,13 @@ func (s snapshot) restoreReviewedPaths() *spec.FleetMesh {
 		}
 	}
 	return nil
+}
+
+func (s snapshot) relayRestoreProbed(prior *spec.FleetMeshPath, relay *spec.FleetMeshMember, switched int64) bool {
+	return !slices.ContainsFunc(s.pathKeys(prior, relay), func(key pathProbeKey) bool {
+		result := s.paths.results[key]
+		return result.GetOutcome() != fleet.ProbePassed || result.GetCheckedUnix() <= switched
+	})
 }
 
 func (s snapshot) handoffCapable(member *spec.FleetMeshMember) bool {

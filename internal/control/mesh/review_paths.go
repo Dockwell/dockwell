@@ -4,6 +4,7 @@ package mesh
 
 import (
 	"bytes"
+	"cmp"
 	"slices"
 	"time"
 
@@ -50,14 +51,14 @@ func (s snapshot) reviewedAlternatives(live *spec.FleetMeshPath, members map[str
 		return alternatives
 	}
 	if live.GetKind() == fleet.PathRelay {
-		if replacement := s.measuredRelayGroup(live, members, relay); replacement != "" {
+		if replacement := s.measuredRelayGroup(live, members, relay); replacement != "" && s.relayGroupRollbackReady(live, members, relay) {
 			p := pathSelection(live)
 			p.RelayEndpoint = replacement
 			if !s.rejectedPath(live, p, relay) {
 				alternatives = append(alternatives, p)
 			}
 		}
-	} else if failed && relay != a && relay != b && !s.relayMoveUnconfirmed(relay, members) {
+	} else if failed && relay != a && relay != b && !s.relayAdmissionHeld(relay, members) {
 		endpoints := relayClientEndpoints(s.config, relay)
 		endpoint := chooseRelayEndpoint(endpoints, relayEndpoint(s.config, relay), pair.first, pair.second)
 		p := &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: fleet.PathRelay, RelayEndpoint: endpoint}
@@ -72,6 +73,19 @@ func (s snapshot) reviewedAlternatives(live *spec.FleetMeshPath, members map[str
 		}
 	}
 	return alternatives
+}
+
+const waitRelayRollback = "Wait for the next path check before reviewing the relay move. Every pair needs a passing check on the installed address"
+
+func (s snapshot) relayGroupRollbackReady(live *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) bool {
+	group := relayGroup(s.config, live.GetFirstServer())
+	endpoint := clientRelayEndpoint(s.config, relay, live.GetFirstServer())
+	return !slices.ContainsFunc(s.config.GetPaths(), func(path *spec.FleetMeshPath) bool {
+		a, b := members[path.GetFirstServer()], members[path.GetSecondServer()]
+		return path.GetKind() == fleet.PathRelay && group[path.GetFirstServer()] &&
+			(cmp.Or(path.GetRelayEndpoint(), legacyRelayEndpoint(relay)) != endpoint || s.retainedIngress(path, relay) != nil ||
+				!s.currentEcho(path, a, b, relay).passed || !s.currentEcho(path, b, a, relay).passed)
+	})
 }
 
 func (s snapshot) measuredRelayGroup(live *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) string {
@@ -100,6 +114,10 @@ func (s snapshot) reviewPathChange(change *v1.ServerMeshPathSwitch) (*spec.Fleet
 	live := fleet.ReviewedPath(s.config, pair.first, pair.second)
 	members := s.membersInFleet()
 	relay := members[s.config.GetRelayServer()]
+	if live.GetKind() == fleet.PathRelay && change.GetKind() == fleet.PathRelay &&
+		s.measuredRelayGroup(live, members, relay) != "" && !s.relayGroupRollbackReady(live, members, relay) {
+		return nil, nil, fault.New(revision.ErrStale, waitRelayRollback)
+	}
 	for _, candidate := range s.reviewedAlternatives(live, members, relay) {
 		if candidate.GetKind() != change.GetKind() {
 			continue
@@ -126,7 +144,7 @@ func (s snapshot) reviewPathChange(change *v1.ServerMeshPathSwitch) (*spec.Fleet
 			if group != nil {
 				selected.SwitchReason = fleet.PathRelayMoved
 			} else if s.reviewPathFailed(live, members[pair.first], members[pair.second], relay) {
-				selected.SwitchReason = fleet.PathFailed
+				selected.SwitchReason = fleet.PathReviewedFallback
 			}
 			selected.LastGood, selected.SwitchBackoff = path.GetLastGood(), path.GetSwitchBackoff()
 			a, b := members[path.GetFirstServer()], members[path.GetSecondServer()]
@@ -150,7 +168,8 @@ func (s snapshot) reviewedSwitchStillEligible(path, live *spec.FleetMeshPath, me
 	}
 	if path.GetSwitchReason() == fleet.PathRelayMoved && relayMove(path) {
 		endpoint := s.measuredRelayGroup(live, members, old)
-		return endpoint != "" && endpoint == path.GetRelayEndpoint()
+		return endpoint != "" && endpoint == path.GetRelayEndpoint() &&
+			proto.Equal(path.GetLastGood(), pathSelection(live)) && s.relayGroupRollbackReady(live, members, old)
 	}
 	return slices.ContainsFunc(s.reviewedAlternatives(live, members, old), func(p *spec.FleetMeshPath) bool {
 		return proto.Equal(p, pathSelection(path))

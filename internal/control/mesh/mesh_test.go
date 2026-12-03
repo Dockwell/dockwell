@@ -682,12 +682,38 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 				m.streams[a].echoes[b] = h
 			}
 		}
+		forgetHealthyPair := func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			delete(m.streams["b"].echoes, "c")
+			delete(m.streams["c"].echoes, "b")
+		}
 		setRelayEchoes(load(), "")
-		choice := reviewedPathChoice(t, m, "a", "b")
+		forgetHealthyPair()
 		by := revision.By{Actor: "user:mesh-review", Via: revision.ViaPanel}
-		plan, err := m.Plan(ctx, &v1.PlanServerMeshRequest{PathSwitch: choice}, by)
-		if choice.GetKind() != addresses.PathRelay || err != nil || !engine.TouchesAccess(plan) {
-			t.Fatalf("the measured group move lacked a public passkey review: %v, %v, %v", choice, plan, err)
+		request := &v1.PlanServerMeshRequest{PathSwitch: &v1.ServerMeshPathSwitch{
+			FirstServerId: "a", SecondServerId: "b", Kind: addresses.PathRelay,
+		}}
+		if got := reviewedPairStatus(t, m, "a", "b"); got.GetPathSwitch() != nil || got.GetReason().GetCode() != "relay_move_wait" {
+			t.Fatalf("status offered a move before the healthy pair had rollback evidence: %v", got)
+		}
+		if _, err := m.Plan(ctx, request, by); err == nil || !strings.Contains(err.Error(), "next path check") {
+			t.Fatalf("plan accepted a group without evidence for one healthy pair: %v", err)
+		}
+		setRelayEchoes(load(), "")
+		request.PathSwitch = reviewedPathChoice(t, m, "a", "b")
+		plan, err := m.Plan(ctx, request, by)
+		if request.PathSwitch.GetKind() != addresses.PathRelay || err != nil || !engine.TouchesAccess(plan) {
+			t.Fatalf("the measured group move lacked a public passkey review: %v, %v, %v", request, plan, err)
+		}
+		forgetHealthyPair()
+		if err := engine.ApplyBy(ctx, plan.Change, by); err == nil {
+			t.Fatal("apply accepted a reviewed move after one healthy pair lost its rollback evidence")
+		}
+		setRelayEchoes(load(), "")
+		plan, err = m.Plan(ctx, request, by)
+		if err != nil {
+			t.Fatal(err)
 		}
 		if err := engine.ApplyBy(ctx, plan.Change, by); err != nil {
 			t.Fatal(err)
@@ -698,8 +724,60 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 				t.Fatalf("the public plan lost the previous address or did not move every pair: %v", p)
 			}
 		}
+		if got := reviewedPairStatus(t, m, "a", "b").GetSwitchState(); got != "reviewed" {
+			t.Fatalf("status described the selection as %q before full-size confirmation", got)
+		}
+		if moved.pathConfirmed(pathSelection(moved.config.GetPaths()[0]), nil, nil, nil) {
+			t.Fatal("losing the previous path was mistaken for full-size confirmation")
+		}
+		setRelayEchoes(moved, "")
+		m.mu.Lock()
+		for _, ends := range [][2]string{{"a", "b"}, {"b", "a"}} {
+			h := m.streams[ends[0]].echoes[ends[1]]
+			h.verified = h.at
+			m.streams[ends[0]].echoes[ends[1]] = h
+		}
+		m.mu.Unlock()
+		if got := reviewedPairStatus(t, m, "a", "b").GetSwitchState(); got != "confirmed" {
+			t.Fatalf("status lost full-size confirmation: %q", got)
+		}
+		probeAt := moved.config.GetPaths()[0].GetSwitchedUnix() + 1
+		reportOld := func(noAnswer string) {
+			time.Sleep(time.Until(time.Unix(probeAt, 0)))
+			reportReviewedPathTests(t, m, reporters, func(id string, ep *agentv1.MeshPathProbeEndpoint) string {
+				if ep.GetKind() == addresses.PathRelay && (ep.GetAddress() != old || id != noAnswer) {
+					return addresses.ProbePassed
+				}
+				return addresses.ProbeNoAnswer
+			})
+			probeAt = time.Now().Unix() + 1
+		}
+		reportOld("")
 		// B–C continues answering while the new relay address drops A's data.
 		setRelayEchoes(moved, "a")
+		m.mu.Lock()
+		h := m.streams["b"].echoes["a"]
+		h.misses, h.passed = 0, true
+		m.streams["b"].echoes["a"] = h
+		m.mu.Unlock()
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := load().revision; got != moved.revision {
+			t.Fatal("one client's misses restored the whole group despite a passing peer")
+		}
+		if got := reviewedPairStatus(t, m, "a", "b"); got.GetReason().GetCode() != "relay_move_failed" {
+			t.Fatalf("status hid the misses while holding the group: %v", got)
+		}
+		reportOld("c")
+		setRelayEchoes(moved, "a")
+		if err := m.reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := load().revision; got != moved.revision {
+			t.Fatal("a healthy pair was restored without a fresh pass to the old address")
+		}
+		reportOld("")
 		if err := m.reconcile(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -712,6 +790,9 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 				restored.retainedIngress(p, restored.membersInFleet()["relay"]) != nil {
 				t.Fatalf("group restore did not put all clients back and withdraw the failed ingress: %v", p)
 			}
+		}
+		if got := reviewedPairStatus(t, m, "a", "b").GetSwitchState(); got != "restored" {
+			t.Fatalf("status described the restoration as %q", got)
 		}
 	})
 }
@@ -827,6 +908,7 @@ func reportReviewedPathTests(t *testing.T, m *Manager, reporters map[string]func
 	}
 	for id, report := range reporters {
 		r := proto.CloneOf(m.reports[id])
+		r.PathResults = nil
 		for _, grant := range m.streams[id].probes.GetPeers() {
 			for _, ep := range grant.GetEndpoints() {
 				r.PathResults = append(r.PathResults, &agentv1.MeshPathProbeResult{
@@ -841,6 +923,15 @@ func reportReviewedPathTests(t *testing.T, m *Manager, reporters map[string]func
 
 func reviewedPathChoice(t *testing.T, m *Manager, first, second string) *v1.ServerMeshPathSwitch {
 	t.Helper()
+	peer := reviewedPairStatus(t, m, first, second)
+	if peer.GetPathSwitch() == nil {
+		t.Fatalf("pair status had no reviewed path choice: %v", peer)
+	}
+	return peer.GetPathSwitch()
+}
+
+func reviewedPairStatus(t *testing.T, m *Manager, first, second string) *v1.ServerMeshPeer {
+	t.Helper()
 	status, err := m.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -851,10 +942,7 @@ func reviewedPathChoice(t *testing.T, m *Manager, first, second string) *v1.Serv
 		}
 		for _, p := range s.GetPeers() {
 			if p.GetServerId() == second {
-				if choice := p.GetPathSwitch(); choice != nil {
-					return choice
-				}
-				t.Fatalf("pair status had no reviewed path choice: %v", p)
+				return p
 			}
 		}
 	}

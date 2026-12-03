@@ -189,16 +189,37 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 			stage:    map[pathPair]*spec.FleetMeshPath{pair: alternative},
 		},
 	}
-	m := &Manager{streams: map[string]*stream{
+	for i, member := range s.config.GetMembers() {
+		key := bytes.Repeat([]byte{byte(i + 1)}, 32)
+		member.PublicKey = key
+		s.reports[member.GetServerId()].PublicKey = key
+		s.reports[member.GetServerId()].SupportsPathProbes = true
+	}
+	m := &Manager{reports: s.reports, streams: map[string]*stream{
 		"a": {send: make(chan *agentv1.MeshDesired, 1), heardAny: true},
 		"b": {send: make(chan *agentv1.MeshDesired, 1), heardAny: true},
 	}}
 	s.paths.now = time.Now()
+	s.paths.connected = map[string]bool{"a": true, "b": true}
+	s.paths.identities = map[string]string{"a": "current-a", "b": "current-b"}
 	markFallbackFailed(&s, active)
+	syncStreams := func() {
+		for id, stream := range m.streams {
+			stream.probeIdentity, stream.echoes, stream.receipts = s.paths.identities[id], s.paths.echoes[id], s.paths.receipts[id]
+			stream.padded = make(map[pathProbeKey]pathSamples)
+			for key, rows := range s.paths.padded {
+				if key.from == id {
+					stream.padded[key] = rows
+				}
+			}
+		}
+	}
+	syncStreams()
 	if stage := m.prepareTrial(s, s.paths.stage); stage != nil {
 		t.Fatal("small probes alone armed a production trial")
 	}
 	addTestPaddedPath(&s, alternative)
+	syncStreams()
 	failedEcho := s.paths.echoes["a"]["b"]
 	s.paths.echoes["a"]["b"] = echoHistory{at: s.paths.now, selection: failedEcho.selection, passed: true}
 	if stage := m.prepareTrial(s, s.paths.stage); stage != nil {
@@ -214,7 +235,6 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 	if ready := m.distribute(s); len(ready) != 0 || m.pathTrial == nil {
 		t.Fatal("the path did not enter prepare")
 	}
-	m.reports = s.reports
 	for _, id := range []string{"a", "b"} {
 		d := m.streams[id].last
 		peer := d.GetPeers()[0]
@@ -241,24 +261,64 @@ func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
 			t.Fatalf("wrong readiness after %s reported its trial: %v", id, ready)
 		}
 	}
-	delete(m.streams, "b")
+	m.streams["b"].probeIdentity = "reconnected-b"
 	if ready := m.distribute(s); len(ready) != 0 {
 		t.Fatal("the disconnected agent's old acknowledgement allowed a switch")
+	}
+	s.paths.stage = map[pathPair]*spec.FleetMeshPath{pair: alternative}
+	s.paths.identities["b"] = "reconnected-b"
+	addTestPaddedPath(&s, alternative)
+	syncStreams()
+	s.paths.stage = m.prepareTrial(s, s.paths.stage)
+	if len(s.paths.stage) == 0 {
+		t.Fatal("failed fixture could not prepare again")
+	}
+	entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	m.SetIngress(func(id string) []*agentv1.MeshIngress {
+		if id == "a" {
+			close(entered)
+			<-resume
+		}
+		return nil
+	})
+	go func() {
+		defer close(done)
+		m.distribute(s)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		close(resume)
+		t.Fatal("distribution did not block in ingress")
+	}
+	m.mu.Lock()
+	m.streams["a"].echoes["b"] = echoHistory{at: time.Now(), selection: failedEcho.selection, passed: true}
+	m.mu.Unlock()
+	close(resume)
+	<-done
+	if m.pathTrial != nil || m.streams["a"].last.GetPathLease() != nil || m.streams["b"].last.GetPathLease() != nil {
+		t.Fatal("stale reconciliation queued a trial after the installed path recovered")
 	}
 }
 
 func TestEchoHistorySurvivesUnrelatedRevisions(t *testing.T) {
 	now := time.Now()
 	p := &agentv1.MeshDesired{PublicKey: bytes.Repeat([]byte{1}, 32), Peers: []*agentv1.MeshPeer{
-		{ServerId: "b", PublicKey: bytes.Repeat([]byte{2}, 32), Endpoint: "192.0.2.2:51820"},
+		{ServerId: "b", PublicKey: bytes.Repeat([]byte{2}, 32), Endpoint: "192.0.2.2:51820", RouteMtu: fleet.PathMTUIPv4},
 	}}
 	s := &stream{applied: p}
+	s.observePaths(&agentv1.MeshReport{Running: true, Peers: []*agentv1.MeshHandshake{{
+		ServerId: "b", ProbeEndpoint: p.GetPeers()[0].GetEndpoint(), ProbeMtu: fleet.PathMTUIPv4, FullProbePassed: true,
+	}}}, now.Add(-time.Second))
+	if !s.echoes["b"].passed {
+		t.Fatal("a pinned full-size reply did not prove the settled path was answering")
+	}
 	for i := range 3 {
 		p.Generation = uint64(i + 1)
 		s.observePaths(&agentv1.MeshReport{Running: true, Generation: p.GetGeneration(), Peers: []*agentv1.MeshHandshake{{ServerId: "b"}}}, now.Add(time.Duration(i)*6*time.Second))
 	}
-	if s.echoes["b"].misses != 3 {
-		t.Fatalf("unrelated revisions reset the failure evidence: %+v", s.echoes["b"])
+	if h := s.echoes["b"]; h.misses != 3 || h.passed {
+		t.Fatalf("unrelated revisions reset the misses or preserved a stale pass: %+v", h)
 	}
 	p.Peers[0].Endpoint = "100.64.0.2:51820"
 	s.observePaths(&agentv1.MeshReport{Running: true, Generation: p.GetGeneration(), Peers: []*agentv1.MeshHandshake{{ServerId: "b"}}}, now.Add(time.Minute))
@@ -425,6 +485,16 @@ func TestReviewedRelayAdmissionEndsAtDeadline(t *testing.T) {
 	for _, id := range []string{"d", "e"} {
 		s.paths.results[pathProbeKey{id, "relay", fleet.PathRelay, candidate}] = &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed}
 	}
+	members := s.membersInFleet()
+	s.paths.confirmed = map[string]map[[32]byte]bool{
+		"a": {confirmationToken(live, s.echoSelection(live, members["a"], members["b"], relay)): true},
+		"b": {confirmationToken(live, s.echoSelection(live, members["b"], members["a"], relay)): true},
+	}
+	s.paths.now = now.Add(time.Minute)
+	if p := fleet.ReviewedPath(s.automaticPaths(), "d", "e"); p != nil {
+		t.Fatal("full-size confirmation opened the relay graph while group restoration was still possible")
+	}
+	s.paths.confirmed = nil
 	s.paths.now = now.Add(relayMoveWindow - time.Second)
 	if p := fleet.ReviewedPath(s.automaticPaths(), "d", "e"); p != nil {
 		t.Fatal("relay admission opened before the shared move settled")
@@ -449,6 +519,79 @@ func TestReviewedRelayAdmissionEndsAtDeadline(t *testing.T) {
 	s.paths.now = deadline.Add(pathHold)
 	if s.rejectedPath(restored, live, relay) {
 		t.Fatal("a complete hold after the deadline did not qualify the selection")
+	}
+}
+
+func TestReviewedRelayOverlapKeepsItsOriginalExpiry(t *testing.T) {
+	const relayAddr = "198.51.100.1:51821"
+	now := time.Now().Truncate(time.Second)
+	s := snapshot{
+		revision: 1,
+		config: &spec.FleetMesh{
+			ReviewedPaths: true, RelayServer: "relay", Overlay: fleet.DefaultOverlay, ContainerPool: fleet.DefaultPool,
+			Candidates: []*spec.FleetMeshCandidate{{ServerId: "relay", Kind: fleet.PathRelay, Endpoint: relayAddr}},
+		},
+		reports: make(map[string]*agentv1.MeshReport),
+		paths: pathInventory{
+			now: now, connected: make(map[string]bool), identities: make(map[string]string),
+		},
+	}
+	m := &Manager{streams: make(map[string]*stream), reports: s.reports}
+	for i, id := range []string{"a", "b", "c", "d", "relay"} {
+		member := &spec.FleetMeshMember{
+			ServerId: id, Slot: uint32(i + 1),
+			PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), TransitPublicKey: bytes.Repeat([]byte{byte(i + 11)}, 32),
+		}
+		if id == "relay" {
+			member.Endpoint, member.OuterAddress = "198.51.100.1:51820", "198.51.100.1"
+		}
+		s.config.Members = append(s.config.Members, member)
+		s.servers = append(s.servers, &v1.Server{Id: id})
+		s.paths.connected[id], s.paths.identities[id] = true, id
+		s.reports[id] = &agentv1.MeshReport{
+			PublicKey: member.GetPublicKey(), TransitPublicKey: member.GetTransitPublicKey(),
+			SupportsPathProbes: true, SupportsPathHandoff: true, SupportsPaddedPathProbes: true,
+			SupportsMeshTransit: true, SupportsMeshRestrictedPeers: true,
+		}
+		m.streams[id] = &stream{send: make(chan *agentv1.MeshDesired, 1), heardAny: true, probeIdentity: id}
+	}
+	relay := s.membersInFleet()["relay"]
+	reviewed := &spec.FleetMeshPath{
+		FirstServer: "a", SecondServer: "b", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820", SecondEndpoint: "192.0.2.2:51820",
+		SwitchReason: fleet.PathRecovered, SwitchedUnix: now.Add(-time.Minute).Unix(),
+		Previous:              &spec.FleetMeshPath{FirstServer: "a", SecondServer: "b", Kind: fleet.PathRelay, RelayEndpoint: relayAddr},
+		PreviousRelayIdentity: fleet.RelayIdentity(relay),
+	}
+	failed := &spec.FleetMeshPath{
+		FirstServer: "c", SecondServer: "d", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.3:51820", SecondEndpoint: "192.0.2.4:51820",
+	}
+	candidate := &spec.FleetMeshPath{FirstServer: "c", SecondServer: "d", Kind: fleet.PathRelay, RelayEndpoint: relayAddr, Previous: failed}
+	s.config.Paths = []*spec.FleetMeshPath{reviewed, failed}
+	s.inventoryPaths(now)
+	markFallbackFailed(&s, failed)
+	addTestPaddedPath(&s, candidate)
+	for id, stream := range m.streams {
+		stream.echoes = s.paths.echoes[id]
+	}
+	choices := map[pathPair]*spec.FleetMeshPath{pairOf("c", "d"): candidate}
+	open := s
+	open.config = proto.CloneOf(s.config)
+	open.config.Paths[0].SwitchedUnix = now.Add(-2 * time.Minute).Unix()
+	probe := &Manager{}
+	if len(probe.prepareTrial(open, choices)) != 1 || probe.pathTrial.agents["relay"] == nil {
+		t.Fatal("fixture does not have an eligible trial on the same relay after overlap")
+	}
+	if stage := m.prepareTrial(s, choices); len(stage) != 0 {
+		t.Fatal("a trial replaced the reviewed lease before its 90-second deadline")
+	}
+	// Revalidate a trial selected before the overlap became visible to the queue.
+	m.pathTrial, s.paths.stage = probe.pathTrial, choices
+	m.distribute(s)
+	d := <-m.streams["relay"].send
+	lease := d.GetPathLease()
+	if m.pathTrial != nil || lease.GetId() != "" || lease.GetExpiresUnix() != previousIngressUntil(reviewed).Unix() ||
+		len(d.GetTransit().GetForward()) != 2 || lease.GetSettled().GetTransit() != nil {
+		t.Fatalf("the relay didn't get the original local withdrawal policy and deadline: %v", d)
 	}
 }
 
@@ -477,7 +620,7 @@ func addTestPaddedPath(s *snapshot, path *spec.FleetMeshPath) {
 	if s.paths.receipts == nil {
 		s.paths.receipts = make(map[string]map[receiptKey]pathReceipt)
 	}
-	for _, key := range s.pathKeys(path, nil) {
+	for _, key := range s.pathKeys(path, s.membersInFleet()[s.config.GetRelayServer()]) {
 		if s.paths.receipts[key.to] == nil {
 			s.paths.receipts[key.to] = make(map[receiptKey]pathReceipt)
 		}

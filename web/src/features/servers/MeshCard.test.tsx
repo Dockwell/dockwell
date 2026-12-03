@@ -227,9 +227,13 @@ it("opens a review for the pair and measured path named by the switch action", a
 });
 
 it.each([
-  ["en", /Switched to a verified relay address at .+\./],
-  ["zh-CN", /已于 .+ 切换到经过验证的中继地址。/],
-] as const)("shows the relay address move and time in %s", async (locale, message) => {
+  ["en", "reviewed", /Switched to the reviewed relay address at .+\./],
+  ["en", "confirmed", /Confirmed .+ at full packet size after switching at .+\./],
+  ["en", "restored", /Restored .+ at .+\./],
+  ["zh-CN", "reviewed", /已于 .+ 切换到已审核的中继地址。/],
+  ["zh-CN", "confirmed", /已于 .+ 切换到 .+，并通过了完整包大小的检查。/],
+  ["zh-CN", "restored", /已于 .+ 恢复 .+。/],
+] as const)("shows the relay address move in %s when %s", async (locale, switchState, message) => {
   await activateLocale(locale);
   renderMesh(() =>
     fleet(2, [
@@ -245,6 +249,7 @@ it.each([
             relayServer: "Relay",
             running: true,
             switchReason: "relay_endpoint_changed",
+            switchState,
             switchedAt: { seconds: 1764662400n, nanos: 0 },
           },
         ],

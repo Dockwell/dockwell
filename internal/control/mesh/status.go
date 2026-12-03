@@ -64,6 +64,16 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			if live.GetSwitchedUnix() > 0 {
 				peer.SwitchedAt = timestamppb.New(time.Unix(live.GetSwitchedUnix(), 0))
 				peer.SwitchReason, peer.PreviousPath = live.GetSwitchReason(), live.GetPrevious().GetKind()
+				switch {
+				case live.GetSwitchReason() == addresses.PathRestored:
+					peer.SwitchState = "restored"
+				case live.GetSwitchReason() == addresses.PathRecovered || live.GetSwitchReason() == addresses.PathRelayMoved ||
+					live.GetSwitchReason() == addresses.PathReviewedFallback:
+					peer.SwitchState = "reviewed"
+					if s.pathConfirmed(live, member, members[to], relay) {
+						peer.SwitchState = "confirmed"
+					}
+				}
 			}
 			peer.Running = peer.GetRunning() && connected
 			if live.GetKind() == addresses.PathRelay {
@@ -115,6 +125,14 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			if blocked == nil {
 				blocked = peer
 			}
+		}
+		switch {
+		case relayMove(live) && !rolledBackPath(live) && s.paths.now.Before(previousIngressUntil(live)) &&
+			(s.reviewMiss(live, s.currentEcho(live, member, members[to], relay)) || s.reviewMiss(live, s.currentEcho(live, members[to], member, relay))):
+			peer.Problem, peer.Reason = meshProblem("relay_move_failed", "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address")
+		case live.GetKind() == addresses.PathRelay && s.measuredRelayGroup(live, members, relay) != "" &&
+			!s.relayGroupRollbackReady(live, members, relay):
+			peer.Problem, peer.Reason = meshProblem("relay_move_wait", waitRelayRollback)
 		}
 		if !peer.GetRunning() && live == nil && next == nil {
 			switch {

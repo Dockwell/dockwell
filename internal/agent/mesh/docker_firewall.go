@@ -33,6 +33,14 @@ func (m *Manager) clearTransitGuards(ctx context.Context) error {
 	return err
 }
 
+// The caller has already withdrawn the nft rules for this port.
+func (m *Manager) releaseTransit(ctx context.Context) error {
+	if err := m.clearTransitGuards(ctx); err != nil {
+		return err
+	}
+	return removeMeshLink(fleet.TransitInterface, fleet.TransitAlias)
+}
+
 func markMatch(mark uint32) string { return fmt.Sprintf("%#x/%#x", mark, mark) }
 
 // The legacy mangle hooks run after the mesh nft hooks and before Docker's

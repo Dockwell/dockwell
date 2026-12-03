@@ -89,6 +89,9 @@ func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake
 				}
 				relay = relayBefore
 			}
+			if full && row.GetProbePassed() && (row.GetProbeEndpoint() != endpoint || row.GetProbeRelayEndpoint() != relay) {
+				continue // Only the small echo can bind its own successful reply.
+			}
 			row.ProbeEndpoint, row.ProbeRelayEndpoint, row.ProbeGeneration = endpoint, relay, desired.GetGeneration()
 			if full {
 				row.ProbeMtu, row.FullProbePassed = peer.GetRouteMtu(), passed[ip]
@@ -171,23 +174,37 @@ func probeEchoes(local netip.Addr, deadline time.Time, sizes map[netip.Addr]int,
 // probeDNS follows data-plane reachability even when there is no control stream.
 func (m *Manager) probeDNS() {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if !m.running || m.dns.records.Load() == nil {
-		m.mu.Unlock()
 		return
 	}
 	desired := m.desired
 	rows, err := readKernel(desired)
-	m.mu.Unlock()
 	if err == nil {
 		probePeerEchoes(desired, rows, false)
 		m.rememberPeerProbes(desired, rows)
 	}
 }
 
+// Record under the same lock used for trial activation, so an in-flight
+// settled echo cannot finish with its result still waiting to be recorded.
 func (m *Manager) rememberPeerProbes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.desired != desired || !m.running || m.dns.records.Load() == nil {
+	settled := desired.GetPathLease().GetSettled()
+	if settled == nil {
+		settled = desired
+	}
+	digest := fleet.PolicyDigest(settled)
+	if !bytes.Equal(m.echoPolicy, digest) {
+		m.echoPolicy = digest
+		m.recentEchoes = make(map[string]time.Time)
+	}
+	now := time.Now()
+	for _, row := range rows {
+		if pinnedSettledEcho(settled, row) {
+			m.recentEchoes[row.GetServerId()] = now
+		}
+	}
+	if m.dns.records.Load() == nil {
 		return
 	}
 	if m.dnsFailures == nil {

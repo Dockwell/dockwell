@@ -5917,8 +5917,10 @@ type ServerMeshPeer struct {
 	PreviousPath     string                 `protobuf:"bytes,16,opt,name=previous_path,json=previousPath,proto3" json:"previous_path,omitempty"`
 	PathMtu          uint32                 `protobuf:"varint,17,opt,name=path_mtu,json=pathMtu,proto3" json:"path_mtu,omitempty"`
 	PathSwitch       *ServerMeshPathSwitch  `protobuf:"bytes,18,opt,name=path_switch,json=pathSwitch,proto3" json:"path_switch,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Reviewed, confirmed at the installed MTU, or restored to the prior path.
+	SwitchState   string `protobuf:"bytes,19,opt,name=switch_state,json=switchState,proto3" json:"switch_state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServerMeshPeer) Reset() {
@@ -6082,6 +6084,13 @@ func (x *ServerMeshPeer) GetPathSwitch() *ServerMeshPathSwitch {
 		return x.PathSwitch
 	}
 	return nil
+}
+
+func (x *ServerMeshPeer) GetSwitchState() string {
+	if x != nil {
+		return x.SwitchState
+	}
+	return ""
 }
 
 // ServerMeshReason supplies localization arguments for a mesh status problem.
@@ -7581,7 +7590,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	" \x03(\v2\x1e.dockwell.v1.ServerMeshNetworkR\bnetworks\x125\n" +
 	"\x06action\x18\v \x01(\v2\x1d.dockwell.v1.ServerMeshActionR\x06action\x12!\n" +
 	"\fblocked_peer\x18\f \x01(\tR\vblockedPeer\x125\n" +
-	"\x06reason\x18\r \x01(\v2\x1d.dockwell.v1.ServerMeshReasonR\x06reason\"\x81\x06\n" +
+	"\x06reason\x18\r \x01(\v2\x1d.dockwell.v1.ServerMeshReasonR\x06reason\"\xa4\x06\n" +
 	"\x0eServerMeshPeer\x12\"\n" +
 	"\frelay_server\x18\xba\x04 \x01(\tR\vrelayServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
@@ -7605,7 +7614,8 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\rprevious_path\x18\x10 \x01(\tR\fpreviousPath\x12\x19\n" +
 	"\bpath_mtu\x18\x11 \x01(\rR\apathMtu\x12B\n" +
 	"\vpath_switch\x18\x12 \x01(\v2!.dockwell.v1.ServerMeshPathSwitchR\n" +
-	"pathSwitch\"R\n" +
+	"pathSwitch\x12!\n" +
+	"\fswitch_state\x18\x13 \x01(\tR\vswitchState\"R\n" +
 	"\x10ServerMeshReason\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +

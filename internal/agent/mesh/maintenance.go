@@ -80,16 +80,27 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 }
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
-	err := removeLink()
+	m.stopRetry = &previousBlock
+	err := pauseMesh()
 	m.trialDrops = nil
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
-	err = errors.Join(err, m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false))
-	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule(), interfaceForwardRule(fleet.TransitInterface)) {
+	firewallErr := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false)
+	if firewallErr == nil {
+		err = errors.Join(err, m.releaseTransit(ctx))
+	}
+	err = errors.Join(err, firewallErr)
+	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule()) {
 		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
 	}
-	for _, rule := range append(meshGuardRules(), transitGuardRules()...) {
+	for _, rule := range meshGuardRules() {
 		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
+	}
+	if err == nil {
+		m.stopRetry = nil
+		m.resetRetry()
+	} else {
+		m.startFailed(time.Now(), err)
 	}
 	return err
 }
@@ -136,7 +147,13 @@ func (m *Manager) repair(ctx context.Context) {
 		return
 	}
 	m.maintainDNS(ctx)
-	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
+	if time.Now().Before(m.retryAt) {
+		return
+	}
+	if m.desired.GetListenPort() == 0 {
+		if m.stopRetry != nil {
+			_ = m.stop(ctx, *m.stopRetry)
+		}
 		return
 	}
 	if m.transportRetry != nil {
@@ -174,16 +191,17 @@ func (m *Manager) repair(ctx context.Context) {
 	// Take the interface down before rebuilding either layer of policy.
 	m.lastFirewall = ""
 	m.loaded.Store(nil)
-	if err := removeLink(); err != nil {
+	if err := pauseMesh(); err != nil {
 		m.startFailed(time.Now(), fmt.Errorf("can't pause the mesh for repair: %w", err))
 		return
 	}
 	if err := m.start(ctx); err != nil {
-		_ = removeLink()
+		_ = pauseMesh()
 		m.startFailed(time.Now(), err)
 		return
 	}
 	m.resetRetry()
+	m.stopRetry = nil
 	m.running, m.applied, m.probeProblem = true, fleet.PolicyDigest(m.desired), ""
 	_ = m.refreshDNS(ctx)
 	m.dns.install(m.desired.GetDnsRecords())
@@ -210,6 +228,9 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 		}
 		if settled.GetTransit() == nil && m.desired.GetTransit() != nil {
 			m.forgetTransitDrops()
+			if err := m.clearTransitGuards(ctx); err != nil {
+				return err
+			}
 		}
 		previous := m.desired
 		if len(previous.GetPathLease().GetTrialPeers()) != 0 {
@@ -218,11 +239,6 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 		}
 		if err := configureKernelFrom(settled, previous, &m.key); err != nil {
 			return err
-		}
-		if settled.GetTransit() == nil && m.desired.GetTransit() != nil {
-			if err := m.clearTransitGuards(ctx); err != nil {
-				return err
-			}
 		}
 		m.desired, m.applied, m.transportRetry = settled, fleet.PolicyDigest(settled), nil
 		m.resetRetry()
