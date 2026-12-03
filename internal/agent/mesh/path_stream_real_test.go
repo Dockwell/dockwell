@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -32,6 +33,7 @@ import (
 	paths "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/mesh/meshtest"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -180,11 +182,11 @@ func placePathStreamWorkloads(ctx context.Context, t *testing.T, db *store.DB, s
 		if err := tx.CreateChange(ctx, store.Change{ID: change, Summary: "Place TCP echo workloads", Actor: revision.SystemActor, State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: now}); err != nil {
 			return err
 		}
-		raw, err := resource.Encode(&spec.Service{})
+		raw, err := resource.Encode(&spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "busybox:1.37"}}})
 		if err != nil {
 			return err
 		}
-		workload, err := tx.AddRevision(ctx, store.NewRevision{Kind: "service", Scope: scope, Name: "mesh-echo", ID: id.New(id.Service), Spec: raw, Change: change, At: now})
+		workload, err := tx.AddRevision(ctx, store.NewRevision{Kind: string(service.Kind), Scope: scope, Name: "mesh-echo", ID: id.New(id.Service), Spec: raw, Change: change, At: now})
 		if err != nil {
 			return err
 		}
@@ -201,6 +203,92 @@ func placePathStreamWorkloads(ctx context.Context, t *testing.T, db *store.DB, s
 		t.Fatal(err)
 	}
 	return scope
+}
+
+func approvePathStreamMembers(ctx context.Context, t *testing.T, rev *revision.Engine, control *controlmesh.Manager) {
+	t.Helper()
+	by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+	plan, err := control.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
+	if err != nil {
+		t.Fatalf("plan the fixture's mesh: %v", err)
+	}
+	if err := rev.Apply(ctx, plan.Change); err != nil {
+		t.Fatalf("apply the fixture's mesh: %v", err)
+	}
+	control.Wake()
+}
+
+func TestMeshPathStreamWorkloadSetup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ids := []string{"a", "b"}
+	wan := []string{"198.51.100.1", "198.51.100.2"}
+	db, rev, control := startPathFixtureControl(ctx, t, ids, wan)
+	scope := placePathStreamWorkloads(ctx, t, db, ids)
+	var updates [2]chan *agentv1.MeshDesired
+	var publish [2]func(*agentv1.MeshReport)
+	var reports [2]*agentv1.MeshReport
+	for i, serverID := range ids {
+		key, err := wgtypes.GeneratePrivateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub := key.PublicKey()
+		reports[i] = &agentv1.MeshReport{PublicKey: pub[:], SupportsPathProbes: true, SupportsPathHandoff: true, SupportsPaddedPathProbes: true}
+		updates[i] = make(chan *agentv1.MeshDesired, 8)
+		publish[i] = control.Connect(ctx, serverID, func(policy *agentv1.MeshDesired) error {
+			select {
+			case updates[i] <- policy:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		publish[i](reports[i])
+	}
+	approvePathStreamMembers(ctx, t, rev, control)
+	wait := func(peer int, phase string, ready func(*agentv1.MeshDesired) bool) *agentv1.MeshDesired {
+		t.Helper()
+		for {
+			select {
+			case d := <-updates[peer]:
+				if ready(d) {
+					return d
+				}
+			case <-ctx.Done():
+				t.Fatalf("peer %s did not receive %s: %v", ids[peer], phase, ctx.Err())
+			}
+		}
+	}
+	for i := range ids {
+		grant := wait(i, "its initial probe grant", func(d *agentv1.MeshDesired) bool {
+			return len(d.GetPathProbes().GetPeers()) == 1 && len(d.GetPathProbes().GetPeers()[0].GetEndpoints()) == 1
+		}).GetPathProbes().GetPeers()[0]
+		report := proto.CloneOf(reports[i])
+		report.PathResults = []*agentv1.MeshPathProbeResult{{
+			ServerId: grant.GetServerId(), GrantId: grant.GetGrantId(), Endpoint: grant.GetEndpoints()[0],
+			Outcome: paths.ProbePassed, ObservedSource: wan[i], RttMicros: 1000, CheckedUnix: time.Now().Unix(),
+		}}
+		publish[i](report)
+	}
+	var subnets [2]string
+	for i := range ids {
+		d := wait(i, "the measured IPv4 policy", func(d *agentv1.MeshDesired) bool {
+			return d.GetGeneration() == 2 && len(d.GetPeers()) == 1 && d.GetPeers()[0].GetEndpoint() == wan[1-i]+":51820"
+		})
+		subnets[i] = paths.Network(netip.MustParsePrefix(d.GetContainerBlock()), 0).String()
+		report := proto.CloneOf(reports[i])
+		report.Running, report.Generation, report.Applied = true, d.GetGeneration(), paths.PolicyDigest(d)
+		report.Networks = []*agentv1.MeshNetwork{{Scope: scope, Subnet: subnets[i]}}
+		publish[i](report)
+	}
+	for i := range ids {
+		wait(i, "the remote workload's forwarding policy", func(d *agentv1.MeshDesired) bool {
+			return len(d.GetPeers()) == 1 && slices.ContainsFunc(d.GetPeers()[0].GetNetworks(), func(network *agentv1.MeshNetwork) bool {
+				return network.GetScope() == scope && network.GetSubnet() == subnets[1-i]
+			})
+		})
+	}
 }
 
 type pathStreamWorkload struct {
@@ -334,15 +422,7 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 		}
 		return ready[0] && ready[1]
 	})
-	by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
-	plan, err := control.Plan(ctx, &v1.PlanServerMeshRequest{}, by)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := rev.Apply(ctx, plan.Change); err != nil {
-		t.Fatal(err)
-	}
-	control.Wake()
+	approvePathStreamMembers(ctx, t, rev, control)
 	var installed [2]*agentv1.MeshDesired
 	wait("initial IPv4 installation", 20*time.Second, func(event pathStreamEvent) bool {
 		if d := event.Applied; d.GetGeneration() == 2 && len(d.GetPeers()) == 1 && strings.HasPrefix(d.GetPeers()[0].GetEndpoint(), "198.51.100.") {

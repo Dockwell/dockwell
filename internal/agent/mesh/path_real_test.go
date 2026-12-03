@@ -36,6 +36,7 @@ import (
 	paths "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -410,41 +411,8 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 		blockMeshWAN(ctx, t, a, b)
 	}
 
-	db, _ := storetest.Open(t, store.SQLite)
-	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelWarn}))
-	if _, err := revision.Setup(ctx, db, log); err != nil {
-		t.Fatal(err)
-	}
-	hub, err := fleet.New(ctx, db, log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rev := revision.New(db, resource.NewRegistry(fleetmesh.Type{}), nil, nil, log)
-	control := controlmesh.New(db, rev, hub, log)
-	rev.SetMeshPathCheck(control.CheckPaths)
-	controlDone := make(chan struct{})
-	go func() {
-		defer close(controlDone)
-		control.Run(ctx)
-	}()
-	defer func() {
-		cancel()
-		<-controlDone
-	}()
 	ids := []string{"a", "b"}
-	for i, id := range ids {
-		server := store.Server{ID: id, Name: id, CertSerial: id}
-		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
-			t.Fatal(err)
-		}
-		hub.Joined(server)
-		inventory := &v1.ServerInventory{Addresses: []string{wan[i]}}
-		detach, err := hub.Attach(ctx, server, inventory, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(detach)
-	}
+	db, rev, control := startPathFixtureControl(ctx, t, ids, wan)
 	if production {
 		verifyProductionHandoff(ctx, t, []string{a, b}, ids, db, rev, control)
 		return
@@ -623,6 +591,46 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 	if handoff {
 		verifyLiveHandoff(ctx, t, control, rev, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish, blackhole)
 	}
+}
+
+func startPathFixtureControl(ctx context.Context, t *testing.T, ids, wan []string) (*store.DB, *revision.Engine, *controlmesh.Manager) {
+	t.Helper()
+	db, _ := storetest.Open(t, store.SQLite)
+	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if _, err := revision.Setup(ctx, db, log); err != nil {
+		t.Fatal(err)
+	}
+	hub, err := fleet.New(ctx, db, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := revision.New(db, resource.NewRegistry(fleetmesh.Type{}, &service.Driver{}), nil, nil, log)
+	control := controlmesh.New(db, rev, hub, log)
+	rev.SetMeshPathCheck(control.CheckPaths)
+	for i, id := range ids {
+		server := store.Server{ID: id, Name: id, CertSerial: id}
+		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, server) }); err != nil {
+			t.Fatal(err)
+		}
+		hub.Joined(server)
+		inventory := &v1.ServerInventory{Addresses: []string{wan[i]}}
+		detach, err := hub.Attach(ctx, server, inventory, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(detach)
+	}
+	controlCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		control.Run(controlCtx)
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-done
+	})
+	return db, rev, control
 }
 
 func pathNamespaceNFT(ctx context.Context, t *testing.T, ns, rules string) {
