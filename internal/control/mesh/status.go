@@ -101,17 +101,10 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 		}
 		peer.Tests = s.pairTests(id, to, testsRelay)
-		if live != nil {
-			for _, kind := range []string{addresses.PathIPv4, addresses.PathIPv6, addresses.PathTailscale, addresses.PathRelay} {
-				if kind == live.GetKind() || kind == addresses.PathRelay &&
-					(relay.GetServerId() == id || relay.GetServerId() == to || relay.GetServerId() == "") {
-					continue
-				}
-				if slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
-					return test.GetKind() == kind && test.GetEndpoint() != "" && test.GetOutcome() != "review_required" && test.GetOutcome() != addresses.ProbeNoAddress
-				}) {
-					peer.FallbackPaths = append(peer.FallbackPaths, kind)
-				}
+		for _, candidate := range s.reviewedAlternatives(live, members, relay) {
+			peer.FallbackPaths = append(peer.FallbackPaths, candidate.GetKind())
+			if peer.PathSwitch == nil {
+				peer.PathSwitch = &v1.ServerMeshPathSwitch{FirstServerId: id, SecondServerId: to, Kind: candidate.GetKind()}
 			}
 		}
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
@@ -149,22 +142,6 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 		}
 
-		if live != nil && peer.GetProblem() == "" {
-			candidate := s.chooseDirect(member, members[to])
-			if live.GetKind() == addresses.PathRelay && candidate == nil {
-				if endpoint := s.measuredRelayReplacement(s.config, members, relay, relayEndpoint(s.config, relay)); endpoint != "" {
-					candidate = pathSelection(live)
-					candidate.RelayEndpoint = endpoint
-				}
-			}
-			if candidate != nil && !proto.Equal(pathSelection(live), candidate) {
-				if problem := s.trialProblem(live, candidate, relay); problem != "" {
-					peer.Problem, peer.Reason = meshProblem("path_trial_requires_review", problem)
-					reviewFix = true
-					changeID = "" // Open a fresh plan so it can include the measured path.
-				}
-			}
-		}
 		row.Peers = append(row.Peers, peer)
 	}
 	switch {

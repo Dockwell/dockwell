@@ -409,12 +409,17 @@ func (m *Manager) applyTransport(ctx context.Context, desired *agentv1.MeshDesir
 		return m.updateTransport(ctx, desired, func(context.Context) error { return nil })
 	}
 	previous := m.desired
+	var release func(context.Context) error
 	return m.updateTransport(ctx, desired, func(local context.Context) error {
-		from := previous
 		if m.desired == previous {
-			from = desired
+			var cleanupErr error
+			if release != nil {
+				cleanupErr = release(local)
+				release = nil
+			}
+			return errors.Join(cleanupErr, m.startFrom(local, desired))
 		}
-		return m.startFrom(local, from)
+		return m.installFrom(local, previous, &release)
 	})
 }
 
@@ -622,6 +627,10 @@ func (m *Manager) start(ctx context.Context) error {
 }
 
 func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) error {
+	return m.installFrom(ctx, previous, nil)
+}
+
+func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired, releaseOnCheckpointFailure *func(context.Context) error) (err error) {
 	if m.desired.GetListenPort() != fleet.Port {
 		return errors.New("unexpected mesh UDP port")
 	}
@@ -632,8 +641,39 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 		return err
 	}
 	if m.desired.GetTransit() != nil {
-		if err := reserveTransit(); err != nil {
-			return err
+		created, reserveErr := reserveTransit()
+		if reserveErr != nil {
+			return reserveErr
+		}
+		if created {
+			oldScript, oldSockets := m.lastFirewall, m.loaded.Load()
+			release := func(local context.Context) error {
+				var firewallErr error
+				if m.lastFirewall != oldScript {
+					if oldSockets != nil {
+						firewallErr = m.loadFirewall(local, previous, oldScript, m.dnsRules, *oldSockets)
+					} else {
+						firewallErr = m.runNft(local, "table "+table+" {}\ndelete table "+table+"\n", false)
+						if firewallErr == nil {
+							m.lastFirewall, m.firewallHash = "", [32]byte{}
+							m.loaded.Store(nil)
+						}
+					}
+				}
+				m.forgetTransitDrops()
+				return errors.Join(firewallErr, m.clearTransitGuards(local), removeMeshLink(fleet.TransitInterface, fleet.TransitAlias))
+			}
+			defer func() {
+				if err == nil {
+					if releaseOnCheckpointFailure != nil {
+						*releaseOnCheckpointFailure = release
+					}
+					return
+				}
+				local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+				defer cancel()
+				err = errors.Join(err, release(local))
+			}()
 		}
 	}
 	for _, rule := range m.guardRules() {
@@ -665,6 +705,9 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 		if err := m.setRule(ctx, iptables, rule, false); err != nil {
 			return err
 		}
+	}
+	if m.desired.GetTransit() == nil {
+		m.forgetTransitDrops()
 	}
 	if err := configureKernelFrom(m.desired, previous, &m.key); err != nil {
 		return err
@@ -717,15 +760,16 @@ func (m *Manager) applyFirewall(ctx context.Context, local []network, force bool
 		sockets.volumePull = m.volumePull
 	}
 	builds := m.activeBuildPaths()
-	script := firewall(settledPolicy(m.desired, time.Now()), local, true, sockets, builds)
+	policy := settledPolicy(m.desired, time.Now())
+	script := firewall(policy, local, true, sockets, builds)
 	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {
 		return nil
 	}
-	err := m.loadFirewall(ctx, script, dns, sockets)
+	err := m.loadFirewall(ctx, policy, script, dns, sockets)
 	if err == nil || len(sockets.matches()) == 0 {
 		return err
 	}
-	if retry := m.loadFirewall(ctx, firewall(settledPolicy(m.desired, time.Now()), local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
+	if retry := m.loadFirewall(ctx, policy, firewall(policy, local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
 		return errors.Join(err, retry)
 	}
 	return nil
@@ -764,6 +808,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 	}
 	if err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules); err != nil {
 		_ = removeLink()
+		m.trialDrops = nil
 		m.running = false
 		m.applied = nil
 		m.loaded.Store(nil)

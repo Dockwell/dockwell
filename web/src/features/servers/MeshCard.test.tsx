@@ -195,8 +195,35 @@ it.each([false, true])("folds fallback rows and explains the pair after disclosu
   await user.click(mesh.getByRole("button", { name: /show.*server/i }));
   await user.click(await mesh.findByText("North"));
   expect(await mesh.findByText(/Using Tailscale\. Public IPv4 was down at/)).toBeVisible();
-  expect(mesh.getByText(/Other paths being checked/)).toHaveTextContent("Public IPv4 · Public IPv6 · Dockwell relay");
+  expect(mesh.getByText(/Measured alternatives/)).toHaveTextContent("Public IPv4 · Public IPv6 · Dockwell relay");
   expect(mesh.getByText("1220")).toBeVisible();
+});
+
+it("opens a review for the pair and measured path named by the switch action", async () => {
+  const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
+  const planServerMesh = vi.fn((_request: { pathSwitch?: typeof pathSwitch }) => ({
+    change: create(ChangeSchema, { id: "chg_mesh", state: ChangeState.PLANNED, plan: meshPlan }),
+  }));
+  renderMesh(
+    () =>
+      fleet(0, [
+        {
+          serverId: "srv_north",
+          name: "North",
+          state: "running",
+          peers: [{ serverId: "srv_south", name: "South", path: "tailscale", running: true, pathSwitch }],
+        },
+      ]),
+    { changes: { planServerMesh } },
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("North"));
+  expect(
+    await screen.findByText("Public IPv4 passed its checks. Working paths change only after review."),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Switch to Public IPv4" }));
+  expect(await screen.findByRole("dialog", { name: /review plan/i })).toBeVisible();
+  expect(planServerMesh.mock.calls[0]?.[0]).toMatchObject({ pathSwitch });
 });
 
 it.each([

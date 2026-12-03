@@ -102,6 +102,12 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
       onDone: again,
     });
   const openChange = (id: string) => changes.open({ kind: "change", id, onDone: again });
+  const switchPath = (pathSwitch: NonNullable<ServerMeshPeer["pathSwitch"]>) =>
+    changes.open({
+      kind: "plan",
+      make: () => createClient(ChangeService, transport).planServerMesh({ pathSwitch }),
+      onDone: again,
+    });
   const act = (action: ServerMeshAction) => {
     if (action.kind === "configure") setEditing(true);
     else if (action.changeId) openChange(action.changeId);
@@ -220,6 +226,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
               server={server}
               action={rowAction(server)}
               onAction={mayPlan.allowed ? act : undefined}
+              onSwitchPath={mayPlan.allowed ? switchPath : undefined}
               onRotate={mayPlan.allowed && server.canRotateKey ? rotate : undefined}
             />
           ))}
@@ -449,12 +456,14 @@ function MeshServerRow({
   action,
   onAction,
   onRotate,
+  onSwitchPath,
 }: {
   server: ServerMesh;
   /** Its own fix, where it has one; the plan the fleet shares is at the card's head. */
   action: ServerMeshAction | undefined;
   onAction?: ((action: ServerMeshAction) => void) | undefined;
   onRotate?: ((id: string) => void) | undefined;
+  onSwitchPath?: ((path: NonNullable<ServerMeshPeer["pathSwitch"]>) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { problem } = useMeshWords();
@@ -493,7 +502,7 @@ function MeshServerRow({
             {server.peers.length ? (
               <ul className="mesh-peers">
                 {server.peers.map((peer) => (
-                  <MeshPeer key={peer.serverId} peer={peer} />
+                  <MeshPeer key={peer.serverId} peer={peer} onSwitchPath={onSwitchPath} />
                 ))}
               </ul>
             ) : null}
@@ -519,7 +528,13 @@ function MeshServerRow({
   );
 }
 
-function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
+function MeshPeer({
+  peer,
+  onSwitchPath,
+}: {
+  peer: ServerMeshPeer;
+  onSwitchPath?: ((path: NonNullable<ServerMeshPeer["pathSwitch"]>) => void) | undefined;
+}) {
   const { t, i18n } = useLingui();
   const { path, outcome, problem } = useMeshWords();
   const received = formatBytes(peer.receivedBytes, i18n.locale);
@@ -531,6 +546,9 @@ function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
   const switched = peer.switchedAt ? formatDateTime(timestampDate(peer.switchedAt), i18n.locale) : "";
   const fallbacks = peer.fallbackPaths.map(path).join(" · ");
   const fallback = peer.switchReason === "active_path_failed" && switched !== "";
+  const pathSwitch = peer.pathSwitch;
+  const measured =
+    pathSwitch?.kind === "relay" && peer.path === "relay" ? t`New relay address` : path(pathSwitch?.kind ?? "");
   return (
     <li>
       <div className="mesh-peer-heading">
@@ -567,8 +585,18 @@ function MeshPeer({ peer }: { peer: ServerMeshPeer }) {
       ) : null}
       {fallbacks ? (
         <span>
-          <Trans>Other paths being checked</Trans> · {fallbacks}
+          <Trans>Measured alternatives</Trans> · {fallbacks}
         </span>
+      ) : null}
+      {pathSwitch ? (
+        <div>
+          {peer.running ? <Trans>{measured} passed its checks. Working paths change only after review.</Trans> : null}
+          {onSwitchPath ? (
+            <Button variant="secondary" size="sm" onClick={() => onSwitchPath(pathSwitch)}>
+              <Trans>Switch to {measured}</Trans>
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {peer.pathMtu ? (
         <span>

@@ -61,7 +61,10 @@ func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 				for i, kind := range kinds {
 					paths[i] = meshPathName(kind)
 				}
-				fmt.Fprintln(w, "    Other paths being checked · "+strings.Join(paths, " · "))
+				fmt.Fprintln(w, "    Measured alternatives · "+strings.Join(paths, " · "))
+			}
+			if next := peer.GetPathSwitch(); next != nil {
+				fmt.Fprintf(w, "    Review a switch to %s. Working paths change only after review.\n", meshPathName(next.GetKind()))
 			}
 			if switched := peer.GetSwitchedAt(); switched != nil {
 				previous, active := meshPathName(peer.GetPreviousPath()), meshPathName(peer.GetPath())

@@ -44,7 +44,7 @@ esac
 		IngressLoaded: func() { notified++ },
 	}
 	const meshRules, dnsRules = "mesh rules\n", "DNS rules\n"
-	if err := m.loadFirewall(t.Context(), meshRules, dnsRules, sockets); err != nil {
+	if err := m.loadFirewall(t.Context(), nil, meshRules, dnsRules, sockets); err != nil {
 		t.Fatalf("committed rules were reported as a failed load: %v", err)
 	}
 	if got := m.loaded.Load(); got == nil || *got != sockets || notified != 1 {

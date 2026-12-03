@@ -510,7 +510,7 @@ func (s snapshot) appliedPath(a, b, relay *spec.FleetMeshMember) *spec.FleetMesh
 	return &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: addresses.PathRelay}
 }
 
-func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.FleetMeshMember, manual bool, reviewServer string) map[pathPair]*spec.FleetMeshPath {
+func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.FleetMeshMember) map[pathPair]*spec.FleetMeshPath {
 	previous := s.effectiveMembers()
 	previousRelay := previous[s.config.GetRelayServer()]
 	holdRelay := relay.GetServerId() == previousRelay.GetServerId() && s.relayMoveUnconfirmed(previousRelay, previous)
@@ -532,9 +532,7 @@ func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.Fleet
 				old = nil
 			}
 			next := s.chooseDirect(a, b)
-			explicit := manual && (reviewServer == "" || reviewServer == pair.first || reviewServer == pair.second) &&
-				old != nil && next != nil && !proto.Equal(pathSelection(old), next) && s.trialProblem(old, next, relay) != ""
-			if !explicit && s.config.GetReviewedPaths() && old != nil && !s.changesOverride(a, b) &&
+			if s.config.GetReviewedPaths() && old != nil && !s.changesOverride(a, b) &&
 				bytes.Equal(a.GetPublicKey(), oldA.GetPublicKey()) && bytes.Equal(b.GetPublicKey(), oldB.GetPublicKey()) &&
 				relay.GetServerId() == previousRelay.GetServerId() && s.handoffCapable(oldA) && s.handoffCapable(oldB) {
 				selected[pair] = old
@@ -542,7 +540,7 @@ func (s snapshot) choosePaths(pending []*spec.FleetMeshMember, relay *spec.Fleet
 			}
 			// Keep a working reviewed endpoint when another direction of the
 			// same path answers later.
-			if !explicit && keepPath(old, next) {
+			if keepPath(old, next) {
 				next = old
 			}
 			if next == nil && endpoint != "" && (!holdRelay || old.GetKind() == addresses.PathRelay) && !s.changesOverride(a, b) && relay != nil && relay != a && relay != b &&
@@ -809,6 +807,9 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh, reviewed bool) error
 		next[p.GetServerId()] = p
 	}
 	selectedRelay := next[after.GetRelayServer()]
+	if !reviewed && matchesRestore(before, s.restoreReviewedPaths(), after, s.paths.now) {
+		return nil
+	}
 	holdRelay := before.GetRelayServer() == after.GetRelayServer() && s.relayMoveUnconfirmed(relay, old)
 	if before.GetRelayServer() == after.GetRelayServer() && restrictedRelay(after, next) &&
 		s.restrictedRelayUnavailable(after, next) && slices.ContainsFunc(after.GetPaths(), func(p *spec.FleetMeshPath) bool {
@@ -836,9 +837,12 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh, reviewed bool) error
 			}
 			// A reviewed same-relay move still needs current measured legs below.
 			// Its history preserves rollback without granting automatic apply.
-			if !reviewedRelayMove(reviewed, p, relay, selectedRelay) &&
+			manualSwitch := reviewed && s.reviewedSwitchStillEligible(p, previous, old, relay, selectedRelay) &&
+				s.paths.now.Sub(time.Unix(p.GetSwitchedUnix(), 0)) <= 45*time.Second
+			if !manualSwitch &&
 				(p.GetSwitchedUnix() < s.paths.now.Add(-addresses.ProbeFreshness).Unix() ||
-					p.GetSwitchReason() != addresses.PathFailed && p.GetSwitchReason() != addresses.PathRecovered && p.GetSwitchReason() != addresses.PathRelayMoved ||
+					p.GetSwitchReason() != addresses.PathFailed ||
+					!s.fallbackFailed(previous, old[a], old[b], relay) ||
 					!m.verifiedSelection(p, s.paths.now) || !s.paddedPath(p, selectedRelay) ||
 					!s.handoffCapable(old[a]) || !s.handoffCapable(old[b]) ||
 					slices.ContainsFunc(s.pathKeys(p, selectedRelay), func(key pathProbeKey) bool { return s.sampleCount(key, true) < pathReturns })) {
@@ -870,12 +874,6 @@ func (m *Manager) CheckPaths(before, after *spec.FleetMesh, reviewed bool) error
 		}
 	}
 	return nil
-}
-
-func reviewedRelayMove(reviewed bool, p *spec.FleetMeshPath, old, selected *spec.FleetMeshMember) bool {
-	return reviewed && p.GetKind() == addresses.PathRelay && p.GetSwitchReason() == addresses.PathRelayMoved &&
-		addresses.PreviousPath(p, old).GetKind() == addresses.PathRelay &&
-		bytes.Equal(addresses.RelayIdentity(old), addresses.RelayIdentity(selected))
 }
 
 func mergePathResults(previous []*agentv1.MeshPathProbeResult, report *agentv1.MeshReport, config *agentv1.MeshPathProbeConfig, now time.Time) []*agentv1.MeshPathProbeResult {

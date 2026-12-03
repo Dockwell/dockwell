@@ -19,9 +19,7 @@ import (
 	"github.com/dockwell/dockwell/internal/revision"
 )
 
-// automaticPaths completes approved membership and moves an existing relay
-// to a measured replacement. The reviewed member and candidate records stay
-// byte for byte as they were approved.
+// automaticPaths fills approved pairs and commits verified fallback selections.
 func (s snapshot) automaticPaths() *spec.FleetMesh {
 	if !s.config.GetReviewedPaths() || len(s.config.GetMembers()) < 2 {
 		return nil
@@ -97,28 +95,6 @@ func (s snapshot) reviewedProbeEndpoints() map[string][]*agentv1.MeshPathProbeEn
 	return out
 }
 
-func (s snapshot) measuredRelayReplacement(config *spec.FleetMesh, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember, active string) string {
-	if !s.approvedIdentity(relay) || s.restrictedRelayUnavailable(config, members) || !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
-		return p.GetKind() == addresses.PathRelay
-	}) {
-		return ""
-	}
-	for _, ep := range s.paths.endpoints[relay.GetServerId()] {
-		candidate := ep.GetAddress()
-		if ep.GetKind() != addresses.PathRelay || candidate == active {
-			continue
-		}
-		allPass := !slices.ContainsFunc(config.GetPaths(), func(p *spec.FleetMeshPath) bool {
-			a, b := members[p.GetFirstServer()], members[p.GetSecondServer()]
-			return p.GetKind() == addresses.PathRelay && (!s.approvedIdentity(a) || !s.approvedIdentity(b) || !s.relayLegsTested(a, b, relay, candidate))
-		})
-		if allPass {
-			return candidate
-		}
-	}
-	return ""
-}
-
 func (m *Manager) applyMeasuredPaths(ctx context.Context, s snapshot, next *spec.FleetMesh) error {
 	if err := m.engine.ApplyMeasuredMeshPaths(ctx, s.ref, s.revision, next, s.describePathChanges(next)); err != nil {
 		return err
@@ -181,11 +157,14 @@ func (s snapshot) describePathChanges(next *spec.FleetMesh) []revision.Note {
 		}
 		switch p.GetSwitchReason() {
 		case addresses.PathFailed:
-			why = "The old path lost outer reachability and both inner WireGuard echoes repeatedly failed. "
+			why = "The old path failed its reachability checks. "
 		case addresses.PathRelayMoved:
-			why = "Both clients verified the relay at its new address. "
+			why = "Both clients reached the selected relay address. "
 		case addresses.PathRecovered:
-			why = "The preferred path passed repeated probes and receiver checks. "
+			why = "The preferred path passed its discovery checks. "
+		}
+		if rolledBackPath(p) {
+			why = "Restored the previous path after the new path failed its WireGuard checks. "
 		}
 		notes = append(notes, revision.Note{Reason: "mesh_path_changed", MeshPath: details, Message: fmt.Sprintf(
 			"%s and %s changed from %s to %s (%s). %s%s",

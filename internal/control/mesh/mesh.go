@@ -519,6 +519,7 @@ func (m *Manager) readPathReports(s *snapshot) {
 	maps.DeleteFunc(m.failedPathTrials, func(_ trialFailureKey, until time.Time) bool { return !nowTime.Before(until) })
 	s.paths.failedPathTrials = maps.Clone(m.failedPathTrials)
 	s.paths.confirmed = m.pathConfirmations
+	s.paths.stable = maps.Clone(m.stableProbes)
 	s.paths.secret = m.probeSecret
 	s.paths.receipts = make(map[string]map[receiptKey]pathReceipt)
 	s.paths.echoes = make(map[string]map[string]echoHistory)
@@ -578,6 +579,9 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	m.mu.Unlock()
 	m.collectDNS(&s)
 	s.paths.stable = m.stablePathProbes(s)
+	if restored := s.restoreReviewedPaths(); restored != nil {
+		return m.applyMeasuredPaths(ctx, s, restored)
+	}
 	staged := m.prepareTrial(s, s.nextHandoffs())
 	s.paths.stage = staged
 	s.paths.stage = m.distribute(s)
@@ -804,7 +808,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			}
 			previous := s.retainedIngress(path, relay)
 			if previous != nil {
-				until := time.Unix(path.GetSwitchedUnix(), 0).Add(pathPreviousTime)
+				until := previousIngressUntil(path)
 				if until.After(expire) {
 					expire = until
 				}
@@ -837,7 +841,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			if expire.IsZero() {
 				for _, path := range s.config.GetPaths() {
 					if s.retainedIngress(path, relay).GetKind() == addresses.PathRelay {
-						until := time.Unix(path.GetSwitchedUnix(), 0).Add(pathPreviousTime)
+						until := previousIngressUntil(path)
 						if until.After(expire) {
 							expire = until
 						}
@@ -1111,6 +1115,9 @@ func (m *Manager) propose(ctx context.Context, s snapshot, config *spec.FleetMes
 }
 
 func (s snapshot) candidate(req *v1.PlanServerMeshRequest, manual bool) (*spec.FleetMesh, []revision.Note, error) {
+	if change := req.GetPathSwitch(); manual && change != nil {
+		return s.reviewPathChange(change)
+	}
 	overlay := cmp.Or(req.GetOverlay(), s.config.GetOverlay())
 	pool := cmp.Or(req.GetContainerPool(), s.config.GetContainerPool())
 	if len(s.config.GetMembers()) > 0 && (overlay != s.config.GetOverlay() || pool != s.config.GetContainerPool()) {
@@ -1255,31 +1262,9 @@ func (s snapshot) candidate(req *v1.PlanServerMeshRequest, manual bool) (*spec.F
 		return nil, nil, fault.New(revision.ErrInvalid, "the chosen server can't relay private traffic. Choose an updated server with a public UDP endpoint")
 	}
 	if req.GetRelayServerId() == "auto" || relay == nil && automatic {
-		relay = s.testedRelay(pending, s.choosePaths(pending, nil, false, ""))
+		relay = s.testedRelay(pending, s.choosePaths(pending, nil))
 	}
-	selected := s.choosePaths(pending, relay, manual, req.GetServerId())
-	if manual && relay != nil && relay.GetServerId() == s.config.GetRelayServer() && (req.GetServerId() == "" || req.GetServerId() == relay.GetServerId()) {
-		members := s.membersInFleet()
-		if replacement := s.measuredRelayReplacement(s.config, members, relay, relayEndpoint(s.config, relay)); replacement != "" {
-			for pair, path := range selected {
-				if path.GetKind() != addresses.PathRelay {
-					continue
-				}
-				live := s.oldPath(members[pair.first], members[pair.second])
-				if live.GetKind() != addresses.PathRelay {
-					delete(selected, pair) // Admission waits for the reviewed move to settle.
-					continue
-				}
-				if cmp.Or(live.GetRelayEndpoint(), legacyRelayEndpoint(members[relay.GetServerId()])) != replacement {
-					next := proto.CloneOf(live)
-					next.RelayEndpoint, next.Previous = replacement, pathSelection(live)
-					next.PreviousRelayIdentity = addresses.RelayIdentity(members[relay.GetServerId()])
-					next.SwitchedUnix, next.SwitchReason = s.paths.now.Unix(), addresses.PathRelayMoved
-					selected[pair] = next
-				}
-			}
-		}
-	}
+	selected := s.choosePaths(pending, relay)
 	if initial {
 		clear(selected)
 	}

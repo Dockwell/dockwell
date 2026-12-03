@@ -135,19 +135,20 @@ func ensureMeshLink(name, alias string, mtu int) (netlink.Link, error) {
 
 // Bind the real kernel listener before installing anything that matches the
 // name or port. A newly created interface has no forwarding peers yet.
-func reserveTransit() error {
+func reserveTransit() (bool, error) {
 	prior, findErr := ownedMeshLink(fleet.TransitInterface, fleet.TransitAlias)
 	link, err := ensureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU)
 	if err != nil {
-		return err
+		return false, err
 	}
+	created := prior == nil && errors.As(findErr, &netlink.LinkNotFoundError{})
 	if err := bindTransit(link); err != nil {
-		if prior == nil && errors.As(findErr, &netlink.LinkNotFoundError{}) {
+		if created {
 			err = errors.Join(err, netlink.LinkDel(link))
 		}
-		return fmt.Errorf("reserve the fleet relay listener on UDP %d: %w", fleet.TransitPort, err)
+		return false, fmt.Errorf("reserve the fleet relay listener on UDP %d: %w", fleet.TransitPort, err)
 	}
-	return nil
+	return created, nil
 }
 
 func bindTransit(link netlink.Link) error {

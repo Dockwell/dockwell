@@ -23,6 +23,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
@@ -59,9 +61,20 @@ func trialHostSnapshot(ctx context.Context, t *testing.T, ns string) string {
 		{"iptables", "-t", "filter", "-S"},
 	} {
 		out := meshTrialCommand(ctx, t, ns, args...)
-		if args[0] == "nft" || args[0] == "iptables" || args[0] == "iptables-legacy" {
+		switch args[0] {
+		case "nft":
+			// An atomic replacement moves the mesh table in the listing.
+			// Preserve all contents and ordering inside each table.
+			tables := strings.Split("\n"+string(out), "\ntable ")
+			for i := range tables[1:] {
+				tables[i+1] = strings.TrimRight(tables[i+1], "\n")
+			}
+			slices.Sort(tables[1:])
+			snapshot.WriteString(strings.Join(tables, "\ntable ")[1:])
+			snapshot.WriteByte('\n')
+		case "iptables", "iptables-legacy":
 			snapshot.Write(out)
-		} else {
+		default:
 			rows := strings.Split(string(out), "\n")
 			slices.Sort(rows)
 			snapshot.WriteString(strings.Join(rows, "\n"))
@@ -632,8 +645,29 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 		t.Fatalf("foreign-interface prepare changed the host\nbefore\n%s\nafter\n%s", before, got)
 	}
 	meshTrialCommand(ctx, t, "", "ip", "link", "delete", fleet.TransitInterface)
+	const source = "198.51.100.21"
+	const relay = source + ":51821"
+	meshTrialCommand(ctx, t, "", "ip", "address", "add", source+"/32", "dev", "lo")
 	before = snapshot()
+	tools := m.Tools
+	m.Tools = failTransitInstallAndRestore(t, tools)
+	if err := m.Apply(ctx, newPolicy("both-installers-fail")); err == nil ||
+		!strings.Contains(err.Error(), "fixture transit install failure") || !strings.Contains(err.Error(), "fixture primary restore failure") {
+		t.Fatalf("did not exercise both failures after binding transit: %v", err)
+	}
+	m.Tools = tools
+	if got := snapshot(); got != before {
+		t.Fatalf("failed prepare or restore retained transit resources\nbefore\n%s\nafter\n%s", before, got)
+	}
+	meshTrialCommand(ctx, t, "", "ping", "-c", "1", "-W", "3", strings.TrimSuffix(settled.GetPeers()[0].GetAddress(), "/32"))
+
 	staged := newPolicy("abort")
+	staged.Transit.Peers[0].Endpoint, staged.Transit.Peers[0].OuterAddress = relay, source
+	staged.PathLease.TrialPeers = []*agentv1.MeshPathTrialPeer{{
+		ServerId: staged.GetPeers()[0].GetServerId(), Endpoint: "10.127.160.3:51820", RelayEndpoint: relay,
+		Mtu: fleet.TailscaleMTU, Initiate: true,
+	}}
+	staged.Peers[0].RouteMtu = fleet.TailscaleMTU
 	if err := m.Apply(ctx, staged); err != nil {
 		t.Fatal(err)
 	}
@@ -641,9 +675,17 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 		!strings.Contains(got, "-A DOCKER-USER -i "+fleet.TransitInterface+" ") {
 		t.Fatalf("fixture never installed first-use transit policy: %s", got)
 	}
-	if err := m.expirePathLease(ctx, settled); err != nil {
+	activated := proto.CloneOf(staged)
+	activated.PathLease.TrialStart = true
+	if err := m.Apply(ctx, activated); err != nil {
 		t.Fatal(err)
 	}
+	if m.trialPassed || !proto.Equal(m.desired, settled) || slices.ContainsFunc(m.trialDrops, func(d trialSource) bool { return d.port == fleet.TransitPort }) {
+		t.Fatal("the failed trial did not release its transit listener and pending source drop")
+	}
+	checkForeignTransitListener(t, m, netip.MustParseAddr(source))
+	// Let the remaining primary candidate quarantine expire before comparing.
+	time.Sleep(time.Until(m.trialDropUntil))
 	if got := snapshot(); got != before {
 		t.Fatalf("expired prepare left transit state\nbefore\n%s\nafter\n%s", before, got)
 	}
@@ -659,6 +701,70 @@ func checkFirstTransitPrepare(t *testing.T, m *Manager, fixture pathNamespaceCas
 	}
 }
 
+func failTransitInstallAndRestore(t *testing.T, host *hosttool.Runner) *hosttool.Runner {
+	t.Helper()
+	root := t.TempDir()
+	marker := filepath.Join(root, "failed")
+	for _, tool := range []hosttool.Tool{iptables, iptablesLegacy, nftables.Tool} {
+		path, ok := host.Find(tool)
+		if !ok {
+			t.Fatalf("fixture is missing %s", tool.Name)
+		}
+		fixture := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(fixture), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if tool.Name != iptables.Name {
+			if err := os.Symlink(path, fixture); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		script := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+  *" -I DOCKER-USER -i %s "*) : > %q; echo "fixture transit install failure" >&2; exit 2 ;;
+  *" -C DOCKER-USER -i %s "*)
+    if [ -e %q ]; then echo "fixture primary restore failure" >&2; exit 2; fi ;;
+esac
+exec %q "$@"
+`, fleet.TransitInterface, marker, fleet.Interface, marker, path)
+		if err := os.WriteFile(fixture, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &hosttool.Runner{Root: root}
+}
+
+func checkForeignTransitListener(t *testing.T, m *Manager, source netip.Addr) {
+	t.Helper()
+	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: fleet.TransitPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	// Even a pending drop from a previous listener is unrelated to this socket.
+	m.trialDrops = append(m.trialDrops, trialSource{source, fleet.TransitPort})
+	m.trialDropUntil = time.Now().Add(trialDropTime)
+	if err := m.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: source.AsSlice()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+	if _, err := sender.WriteToUDP([]byte("foreign service"), listener.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var buffer [64]byte
+	if n, _, err := listener.ReadFromUDP(buffer[:]); err != nil || string(buffer[:n]) != "foreign service" {
+		t.Fatalf("the mesh reload blocked the foreign UDP listener: %q, %v", buffer[:n], err)
+	}
+}
+
 func TestMeshFirstTransitPreparePreservesForeignHostStateOnRealKernel(t *testing.T) {
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
 		t.Skip("private network namespaces need DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
@@ -666,6 +772,10 @@ func TestMeshFirstTransitPreparePreservesForeignHostStateOnRealKernel(t *testing
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	ns, keys, _, desired, executable := mixedUnderlays(ctx, t)
+	peer := pathNamespaceHelper(ctx, t, ns[1], executable, pathNamespaceCase{Desired: desired[1], Key: keys[1]})
+	if out, err := peer.CombinedOutput(); err != nil {
+		t.Fatalf("install the settled peer: %v: %s", err, out)
+	}
 	cmd := pathNamespaceHelper(ctx, t, ns[0], executable, pathNamespaceCase{TransitCheck: true, Desired: desired[0], Key: keys[0]})
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("first-use transit prepare: %v: %s", err, out)

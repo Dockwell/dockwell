@@ -88,7 +88,7 @@ func (m *Manager) WithdrawFleetIngress(ctx context.Context) error {
 		desired.Ingress = nil
 		sockets := m.ingressSockets(ctx)
 		sockets.noFleet = true
-		if err := m.loadFirewall(ctx, firewall(desired, local, true, sockets, m.activeBuildPaths()), m.dnsRules, sockets); err != nil {
+		if err := m.loadFirewall(ctx, desired, firewall(desired, local, true, sockets, m.activeBuildPaths()), m.dnsRules, sockets); err != nil {
 			return err
 		}
 	}

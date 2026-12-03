@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,8 +31,8 @@ const (
 // the rules in force are the old ones, and what they let the proxy reach stays
 // ready: a load never reads as the paths closing (N17). Once it's loaded, the
 // proxy is told to look at its fleet lists again.
-func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets ingressSockets) error {
-	if err := m.runNft(ctx, script+dns+trialElements(m.pendingTrialDrops(), true, time.Until(m.trialDropUntil)), false); err != nil {
+func (m *Manager) loadFirewall(ctx context.Context, policy *agentv1.MeshDesired, script, dns string, sockets ingressSockets) error {
+	if err := m.runNft(ctx, script+dns+trialElements(m.pendingTrialDrops(policy), true, time.Until(m.trialDropUntil)), false); err != nil {
 		return err
 	}
 	m.loaded.Store(&sockets)
@@ -45,18 +46,23 @@ func (m *Manager) loadFirewall(ctx context.Context, script, dns string, sockets 
 	return nil
 }
 
-func (m *Manager) pendingTrialDrops() []trialSource {
+func (m *Manager) pendingTrialDrops(policy *agentv1.MeshDesired) []trialSource {
 	if !time.Now().Before(m.trialDropUntil) {
 		m.trialDrops = nil
 		return nil
 	}
 	var drops []trialSource
 	for _, source := range m.trialDrops {
-		if !trialAllowed(m.desired.GetPathLease().GetSettled(), source) && !trialAllowed(m.desired, source) {
+		if policy.GetListenPort() != 0 && (source.port != fleet.TransitPort || policy.GetTransit() != nil) &&
+			!trialAllowed(policy.GetPathLease().GetSettled(), source) && !trialAllowed(policy, source) {
 			drops = append(drops, source)
 		}
 	}
 	return drops
+}
+
+func (m *Manager) forgetTransitDrops() {
+	m.trialDrops = slices.DeleteFunc(m.trialDrops, func(source trialSource) bool { return source.port == fleet.TransitPort })
 }
 
 func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
@@ -75,6 +81,7 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
 	err := removeLink()
+	m.trialDrops = nil
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
 	err = errors.Join(err, m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false))
@@ -193,15 +200,23 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 		}
 		builds := m.activeBuildPaths()
 		script := firewall(settled, m.lastLocal, true, sockets, builds)
-		if err := m.loadFirewall(ctx, script, m.dnsRules, sockets); err != nil {
+		if err := m.loadFirewall(ctx, settled, script, m.dnsRules, sockets); err != nil {
 			if len(sockets.matches()) == 0 {
 				return err
 			}
-			if retry := m.loadFirewall(ctx, firewall(settled, m.lastLocal, true, ingressSockets{}, builds), m.dnsRules, ingressSockets{}); retry != nil {
+			if retry := m.loadFirewall(ctx, settled, firewall(settled, m.lastLocal, true, ingressSockets{}, builds), m.dnsRules, ingressSockets{}); retry != nil {
 				return errors.Join(err, retry)
 			}
 		}
-		if err := configureKernelFrom(settled, m.desired, &m.key); err != nil {
+		if settled.GetTransit() == nil && m.desired.GetTransit() != nil {
+			m.forgetTransitDrops()
+		}
+		previous := m.desired
+		if len(previous.GetPathLease().GetTrialPeers()) != 0 {
+			// Re-pin affected peers even when the trial's first restore write failed.
+			previous = trialIngress(previous)
+		}
+		if err := configureKernelFrom(settled, previous, &m.key); err != nil {
 			return err
 		}
 		if settled.GetTransit() == nil && m.desired.GetTransit() != nil {

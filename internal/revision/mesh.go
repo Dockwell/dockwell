@@ -295,6 +295,22 @@ func meshPathsOnly(before, after proto.Message) bool {
 	return proto.Equal(x, y)
 }
 
+func meshReviewedSwitch(before, after proto.Message) bool {
+	live, _ := before.(*spec.FleetMesh)
+	next, _ := after.(*spec.FleetMesh)
+	for _, current := range live.GetPaths() {
+		selected := mesh.ReviewedPath(next, current.GetFirstServer(), current.GetSecondServer())
+		if selected.GetPrevious() == nil {
+			continue
+		}
+		if selected.GetKind() != current.GetKind() || selected.GetFirstEndpoint() != current.GetFirstEndpoint() ||
+			selected.GetSecondEndpoint() != current.GetSecondEndpoint() || selected.GetRelayEndpoint() != current.GetRelayEndpoint() {
+			return true
+		}
+	}
+	return false
+}
+
 // The automatic actor can use only destinations from the applied review.
 // Keep prior selections valid even when a newer review replaced their inputs.
 func approvedMeshDestinations(before, after *spec.FleetMesh) bool {

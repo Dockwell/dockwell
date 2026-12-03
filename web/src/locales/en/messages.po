@@ -24135,9 +24135,15 @@ msgstr "Link to remove"
 msgid "Link two subnets"
 msgstr "Link two subnets"
 
+msgid "Measured alternatives"
+msgstr "Measured alternatives"
+
 msgctxt "private network state"
 msgid "Needs attention"
 msgstr "Needs attention"
+
+msgid "New relay address"
+msgstr "New relay address"
 
 msgctxt "private network state"
 msgid "No network report yet"
@@ -24160,9 +24166,6 @@ msgstr "Offline agents: {away}."
 
 msgid "Options"
 msgstr "Options"
-
-msgid "Other paths being checked"
-msgstr "Other paths being checked"
 
 msgid "Path MTU"
 msgstr "Path MTU"
@@ -24229,6 +24232,9 @@ msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
 
+msgid "Switch to {measured}"
+msgstr "Switch to {measured}"
+
 msgid "Switched to a verified relay address at {switched}."
 msgstr "Switched to a verified relay address at {switched}."
 
@@ -24248,6 +24254,9 @@ msgstr "via {0}"
 
 msgid "{fallbacks} using a fallback"
 msgstr "{fallbacks} using a fallback"
+
+msgid "{measured} passed its checks. Working paths change only after review."
+msgstr "{measured} passed its checks. Working paths change only after review."
 
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"

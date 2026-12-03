@@ -573,7 +573,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole bool) {
 		t.Fatalf("the measured private network did not reach Running: %v, %v", status, err)
 	}
 	if handoff {
-		verifyLiveHandoff(ctx, t, control, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish, blackhole)
+		verifyLiveHandoff(ctx, t, control, rev, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish, blackhole)
 	}
 }
 
@@ -652,7 +652,7 @@ func probeAndReport(ctx context.Context, t *testing.T, exe string, ns []string, 
 	return sampled
 }
 
-func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.Manager, exe string, ns []string, keys [2]wgtypes.Key, applied [2]*agentv1.MeshDesired,
+func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.Manager, rev *revision.Engine, exe string, ns []string, keys [2]wgtypes.Key, applied [2]*agentv1.MeshDesired,
 	policies []chan *agentv1.MeshDesired, grants []chan *agentv1.MeshPathProbeConfig, activeGrants []*agentv1.MeshPathProbeConfig,
 	reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport), blackhole bool,
 ) {
@@ -708,6 +708,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 	blockMeshWAN(ctx, t, ns...)
 
 	delivered := applied
+	reviewRecovery := false
 	check := func(kind string, generation uint64, waitUntil time.Time) {
 		var previous string
 		var sizeEvidence bool
@@ -720,8 +721,8 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				select {
 				case policy := <-policies[i]:
 					if !bytes.Equal(paths.PolicyDigest(policy), paths.PolicyDigest(delivered[i])) {
-						if !waitUntil.IsZero() && policy.GetPathLease().GetId() != "" {
-							t.Fatalf("a one-way outer size limit still allowed a trial: %v", policy.GetPathLease())
+						if (reviewRecovery || !waitUntil.IsZero()) && policy.GetPathLease().GetId() != "" {
+							t.Fatalf("a working path allowed an automatic trial: %v", policy.GetPathLease())
 						}
 						pending[i] = policy
 						commands[i] = pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{
@@ -806,7 +807,19 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					}
 				}
 			}
-			if time.Now().After(waitUntil) && applied[0].GetGeneration() >= generation && applied[1].GetGeneration() >= generation &&
+			if reviewRecovery && status.GetServers()[0].GetPeers()[0].GetPathSwitch().GetKind() == paths.PathIPv4 {
+				choice := status.GetServers()[0].GetPeers()[0].GetPathSwitch()
+				by := revision.By{Actor: "user:mesh-review", Via: revision.ViaPanel}
+				plan, err := control.Plan(ctx, &v1.PlanServerMeshRequest{PathSwitch: choice}, by)
+				if err != nil || !rev.TouchesAccess(plan) {
+					t.Fatalf("preferred recovery did not require review: %v, %v", plan, err)
+				}
+				if err := rev.ApplyBy(ctx, plan.Change, by); err != nil {
+					t.Fatal(err)
+				}
+				reviewRecovery = false
+			}
+			if !reviewRecovery && time.Now().After(waitUntil) && applied[0].GetGeneration() >= generation && applied[1].GetGeneration() >= generation &&
 				len(status.GetServers()) == 2 && !slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
 				if len(server.GetPeers()) != 1 || server.GetPeers()[0].GetPath() != kind || !server.GetPeers()[0].GetRunning() {
 					return true
@@ -834,10 +847,10 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		}
 		readCount(name, progress().Sent, 5*time.Second)
 	}
-	assertPhase := func(name string) {
+	assertPhase := func(name string, limit time.Duration) {
 		t.Helper()
 		row := progress()
-		if row.Phase != name || row.PhaseMaxStall >= time.Second {
+		if row.Phase != name || row.PhaseMaxStall >= limit {
 			t.Fatalf("%s stalled the established TCP socket: %+v", name, row)
 		}
 	}
@@ -847,6 +860,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @th,64,32 != 0x44575032 drop
 `)
 		}
+		reviewRecovery = true
 		check(paths.PathIPv4, 4, time.Time{})
 		for _, report := range reports {
 			peer := report.GetPeers()[0]
@@ -871,13 +885,14 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @
 	pathNamespaceNFT(ctx, t, ns[0], `flush chain inet upstream inbound
 add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 drop`)
 	pathNamespaceNFT(ctx, t, ns[1], "flush chain inet upstream inbound")
-	check(paths.PathTailscale, 3, time.Now().Add(150*time.Second))
+	check(paths.PathTailscale, 3, time.Now().Add(50*time.Second))
 	readCount("Tailscale after blocked recovery", progress().Sent, 5*time.Second)
-	assertPhase("size limit")
+	assertPhase("size limit", time.Second)
 	beginPhase("preferred recovery")
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, "delete table inet upstream")
 	}
+	reviewRecovery = true
 	check(paths.PathIPv4, 4, time.Time{})
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, `table inet upstream {
@@ -888,7 +903,7 @@ add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length >= 1200 
 		}`)
 	}
 	readCount("IPv4 recovery", progress().Sent, 5*time.Second)
-	assertPhase("preferred recovery")
+	assertPhase("preferred recovery", 5*time.Second)
 	for i, name := range ns {
 		route := meshTrialCommand(ctx, t, name, "ip", "route", "show", applied[i].GetPeers()[0].GetAddress())
 		if !bytes.Contains(route, []byte("mtu 1440")) {

@@ -45,7 +45,7 @@ type pathTrial struct {
 	rejected map[pathPair]*spec.FleetMeshPath
 }
 
-// At most one pair (or a coordinated relay move) prepares at once. Repeated
+// At most one failed pair prepares at once. Repeated
 // reports never renew a trial, and a restart requires fresh verification.
 func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMeshPath) map[pathPair]*spec.FleetMeshPath {
 	m.mu.Lock()
@@ -71,7 +71,7 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 			}
 			for pair, path := range active.paths {
 				m.failedPathTrials[trialFailure(path)] = now.Add(pathHold)
-				if active.started && path.GetSwitchReason() != fleet.PathFailed {
+				if active.started {
 					if active.rejected == nil {
 						active.rejected = make(map[pathPair]*spec.FleetMeshPath)
 					}
@@ -84,7 +84,10 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 				return nil
 			}
 			m.pathTrial = nil
-		case slices.ContainsFunc(slices.Collect(maps.Values(active.paths)), func(path *spec.FleetMeshPath) bool { return !s.paddedPath(path, relay) }):
+		case slices.ContainsFunc(slices.Collect(maps.Values(active.paths)), func(path *spec.FleetMeshPath) bool {
+			a, b := path.GetFirstServer(), path.GetSecondServer()
+			return !s.paddedPath(path, relay) || !s.fallbackFailed(fleet.ReviewedPath(s.config, a, b), member[a], member[b], relay)
+		}):
 			m.pathTrial = nil
 			m.nextPathTrial = now.Add(pathDwell)
 		case active.started:
@@ -107,43 +110,20 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		return nil
 	}
 
-	unprovenMoves := map[string]bool{}
 	proven := make(map[pathPair]*spec.FleetMeshPath, len(candidates))
 	for pair, path := range candidates {
 		if live := fleet.ReviewedPath(s.config, pair.first, pair.second); live != nil &&
-			s.trialProblem(live, path, relay) == "" && relayTrialApproved(s.config, live, path, relay) && s.paddedPath(path, relay) && s.reports[pair.first].GetSupportsPaddedPathProbes() &&
-			s.reports[pair.second].GetSupportsPaddedPathProbes() {
+			s.fallbackFailed(live, member[pair.first], member[pair.second], relay) &&
+			s.trialProblem(live, path, relay) == "" && relayTrialApproved(s.config, live, path, relay) && s.paddedPath(path, relay) &&
+			s.reports[pair.first].GetSupportsPaddedPathProbes() && s.reports[pair.second].GetSupportsPaddedPathProbes() {
 			proven[pair] = path
-		} else if path.GetSwitchReason() == fleet.PathRelayMoved {
-			unprovenMoves[path.GetRelayEndpoint()] = true
 		}
 	}
-	maps.DeleteFunc(proven, func(_ pathPair, path *spec.FleetMeshPath) bool {
-		return path.GetSwitchReason() == fleet.PathRelayMoved && unprovenMoves[path.GetRelayEndpoint()]
-	})
 	if len(proven) == 0 {
 		return nil
 	}
-	candidates = proven
-	pairs := slices.SortedFunc(maps.Keys(candidates), func(a, b pathPair) int {
-		// Recover a broken connection before trying an improvement.
-		failed := func(p pathPair) int {
-			if candidates[p].GetSwitchReason() == fleet.PathFailed {
-				return 0
-			}
-			return 1
-		}
-		return cmp.Or(cmp.Compare(failed(a), failed(b)), cmp.Compare(a.first, b.first), cmp.Compare(a.second, b.second))
-	})
-	chosen := pairs[0]
-	stage := map[pathPair]*spec.FleetMeshPath{chosen: candidates[chosen]}
-	if endpoint := candidates[chosen].GetRelayEndpoint(); candidates[chosen].GetSwitchReason() == fleet.PathRelayMoved {
-		for pair, candidate := range candidates {
-			if candidate.GetSwitchReason() == fleet.PathRelayMoved && candidate.GetRelayEndpoint() == endpoint {
-				stage[pair] = candidate
-			}
-		}
-	}
+	chosen := slices.SortedFunc(maps.Keys(proven), comparePathPair)[0]
+	stage := map[pathPair]*spec.FleetMeshPath{chosen: proven[chosen]}
 
 	trial := &pathTrial{
 		id: rand.Text(), deadline: now.Add(pathPrepareTime).Truncate(time.Second), revision: s.revision,
@@ -155,11 +135,7 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 		}
 		return trial.agents[id]
 	}
-	for _, pair := range pairs {
-		selected := stage[pair]
-		if selected == nil {
-			continue
-		}
+	for pair, selected := range stage {
 		live := fleet.ReviewedPath(s.config, pair.first, pair.second)
 		if live == nil {
 			return nil
@@ -230,19 +206,8 @@ const (
 func (s snapshot) trialProblem(live, candidate *spec.FleetMeshPath, relay *spec.FleetMeshMember) string {
 	members := s.membersInFleet()
 	pair := pairOf(live.GetFirstServer(), live.GetSecondServer())
-	if live.GetKind() == fleet.PathRelay && candidate.GetKind() == fleet.PathRelay &&
-		cmp.Or(live.GetRelayEndpoint(), legacyRelayEndpoint(relay)) != cmp.Or(candidate.GetRelayEndpoint(), legacyRelayEndpoint(relay)) {
-		// A relay's WireGuard socket can learn the candidate local source
-		// even when replies from that source can't reach the client. Its
-		// keepalives would then be unable to recover a killed client.
-		for _, ends := range [][2]string{{pair.first, pair.second}, {pair.second, pair.first}} {
-			h := s.paths.echoes[ends[0]][ends[1]]
-			if h.selection != s.echoSelection(live, members[ends[0]], members[ends[1]], relay) ||
-				s.paths.now.Sub(h.at) > fleet.ProbeFreshness ||
-				h.misses < pathMisses && (h.fullMisses < pathMisses || s.paths.now.Sub(h.fullAt) > fleet.ProbeFreshness) {
-				return trialLiveRelay
-			}
-		}
+	if live.GetKind() == fleet.PathRelay && candidate.GetKind() == fleet.PathRelay {
+		return trialLiveRelay
 	}
 	for _, ends := range [][2]string{{pair.first, pair.second}, {pair.second, pair.first}} {
 		from, to := ends[0], ends[1]
@@ -378,6 +343,8 @@ type probeStability struct {
 // A preferred direction has to stay good across probe rounds. A new grant,
 // explicit failure or gap in corroboration starts its recovery hold again.
 func (m *Manager) stablePathProbes(s snapshot) map[pathProbeKey]probeStability {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	next := make(map[pathProbeKey]probeStability)
 	for key, row := range s.paths.results {
 		if row.GetOutcome() != fleet.ProbePassed {
