@@ -131,7 +131,40 @@ What changes on a server that takes part:
 - The agent gives each fleet service a stable address from a reserved range, adds it inside the replica's network as a `/32`, and installs a host route and a neighbor entry for it, in a routing table of its own. Its nftables rules mark only traffic to those addresses from the reviewed WireGuard tunnels and from Caddy, and admit nothing else to them.
 - An app that listens only on its Docker address has to listen on its fleet address too, or on every address. **Traffic path** says so for a replica that doesn't.
 - New fleet routes need the direct addresses on both ends: the server that serves the domain and the server the replica runs on. An agent too old to offer them keeps the replica out of the new way, and **Traffic path** says to update it. Upgrade every participating agent before you rely on a fleet domain.
-- A host with no cgroup v2 keeps the old way of reaching replicas. Nothing breaks, and **Traffic path** says how to enable cgroup v2 and restart the service so the server can take the new way.
+- A host with no cgroup v2 keeps the old way of reaching replicas. Nothing breaks, and **Traffic path** and the server's **Fleet traffic** card link to [how to enable cgroup v2](#enable-cgroup-v2) so the server can take the new way.
+
+### When a replica can't use its fleet address
+
+**Traffic path** and the **Fleet traffic** card on a server's page say what keeps a replica off its fleet address, with the fix beside it. A problem with the server itself, such as cgroup v1, is said once for the server, since it holds for every replica there. Until it's fixed, the replica keeps the old way and goes on serving.
+
+#### Enable cgroup v2
+
+Fleet addresses need the unified cgroup v2 hierarchy, which current releases of every supported distribution use by default. `stat -fc %T /sys/fs/cgroup` prints `cgroup2fs` on a server that has it. On one that doesn't:
+
+- With systemd and GRUB, add `systemd.unified_cgroup_hierarchy=1` to `GRUB_CMDLINE_LINUX` in `/etc/default/grub`, run `update-grub` on Debian and Ubuntu or `grub2-mkconfig -o /boot/grub2/grub.cfg` on the RHEL family, and reboot.
+- On Alpine with OpenRC, set `rc_cgroup_mode="unified"` in `/etc/rc.conf` and reboot.
+
+As the agent connects again, it says it can take fleet addresses, and its replicas move over.
+
+#### Run the agent in its own cgroup
+
+The agent tells its own connections apart by its cgroup, so it needs one of its own. The installed service has one under systemd and OpenRC. An agent in a container sits at the root of its cgroup namespace and has none of its own, and so does one whose cgroup the server's cgroup hierarchy doesn't show. Run it as the installed service instead.
+
+#### Let the kernel match fleet sockets
+
+The agent's nftables rules match sockets by their cgroup v2 path, which needs Linux 5.13 or later with the `nft_socket` module, and the `nftables` package (nft 1.0 or later). Update the kernel or the package, or load the module with `modprobe nft_socket`, then restart the Dockwell service.
+
+#### Give the agent its network privileges
+
+The agent tries each fleet address setup in a scratch network namespace first, which needs root on the host with `CAP_NET_ADMIN` and `CAP_SYS_ADMIN`. Run the agent as the installed service, undo any unit change that drops those capabilities, and restart it.
+
+#### Check the drain fence
+
+Before a replica stops, the kernel on its server turns away new connections to it, and the agent reads that fence back. When it can't, the drain waits, and the change fails at its deadline with the replica still running. Check that nothing else on the server flushes the nftables ruleset, such as a firewall service that runs `nft flush ruleset` as it reloads, then retry the change.
+
+#### Make the app answer on its fleet address
+
+An app that listens only on its Docker address doesn't answer on its fleet address. Make it listen on every address, `0.0.0.0`, as most images do by default, and redeploy it. If it already does, check the private network between its server and the ingress servers, as [Connect the servers privately](#connect-the-servers-privately) says.
 
 ## Call another app by name
 

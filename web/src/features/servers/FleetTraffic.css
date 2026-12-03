@@ -144,6 +144,17 @@
   padding: var(--space-2) var(--space-4);
 }
 
+/* A problem of the server's own, which holds for every replica here, once, with its fix beside it. */
+.fleet-traffic-server {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
 .fleet-traffic-parts + .fleet-traffic-foot {
   border-top: 1px solid var(--line);
 }

@@ -42720,6 +42720,24 @@ components:
                     description: |-
                         Its server's agent is too old to set up or check fleet addresses, so updating
                          that agent is the fix for fleet_address_problem.
+                fleetAddressReason:
+                    enum:
+                        - FLEET_ADDRESS_REASON_UNSPECIFIED
+                        - FLEET_ADDRESS_REASON_CGROUP_V1
+                        - FLEET_ADDRESS_REASON_NO_AGENT_CGROUP
+                        - FLEET_ADDRESS_REASON_AGENT_OUTDATED
+                        - FLEET_ADDRESS_REASON_NOT_ANSWERING
+                        - FLEET_ADDRESS_REASON_DOCKER_ADDRESS_HELD
+                        - FLEET_ADDRESS_REASON_FENCE_UNVERIFIED
+                        - FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES
+                        - FLEET_ADDRESS_REASON_SOCKET_MATCHING
+                        - FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED
+                    type: string
+                    description: |-
+                        What fleet_address_problem says, for a client to word in its own language with
+                         the action that fixes it. Unspecified for a problem with no code, as from an
+                         older agent, where the text is all there is.
+                    format: enum
             description: TrafficReplica is one replica a fleet domain reaches.
         TrafficRoute:
             type: object

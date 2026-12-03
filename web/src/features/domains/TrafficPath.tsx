@@ -5,6 +5,7 @@ import {
   ChangeService,
   Connection,
   DomainService,
+  type FleetAddressReason,
   HealthState,
   type TrafficPath as Path,
   TrafficBalancing,
@@ -24,6 +25,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpdateAgentLink, useMayUpdateAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { useFleetView } from "../servers/useFleet";
+import { ReplicaActionButton, serverWideReason, useReplicaProblem, useServerProblem } from "./replicaProblem";
 import "./TrafficPath.css";
 
 /** How often the path is read again while it's open: shares and health move. */
@@ -144,8 +146,13 @@ export function TrafficPathView({ path }: { path: Path }) {
   // What each replica's server says it should check: a problem's words come from the agent,
   // so the line counts them as needing attention, not as one known state.
   const attention = path.replicas.filter((r) => r.fleetAddressProblem).length;
-  // A replica on a server whose agent is too old to serve the domain is too old to check its replicas.
-  const oldIngress = new Set(path.ingress.filter((i) => i.problem === TrafficProblem.OLD_AGENT).map((i) => i.serverId));
+  // What a server's agent says as it connects holds for every replica there: said once for the server.
+  const serverWide: { serverId: string; serverName: string; reason: FleetAddressReason }[] = [];
+  for (const r of path.replicas) {
+    const reason = serverWideReason(r);
+    if (reason !== undefined && !serverWide.some((w) => w.serverId === r.serverId && w.reason === reason))
+      serverWide.push({ serverId: r.serverId, serverName: r.serverName, reason });
+  }
   // A domain whose routes reach more than one app names each app above its replicas.
   const byService: [string, TrafficReplica[]][] = [];
   for (const r of path.replicas) {
@@ -239,6 +246,13 @@ export function TrafficPathView({ path }: { path: Path }) {
               .filter(Boolean)
               .join(" · ")}
           </p>
+          {serverWide.length > 0 ? (
+            <ul className="traffic-list traffic-server-wide">
+              {serverWide.map((w) => (
+                <ServerWideRow key={`${w.serverId}:${w.reason}`} {...w} />
+              ))}
+            </ul>
+          ) : null}
           {byService.length > 1 ? (
             <div className="traffic-groups">
               {byService.map(([service, replicas]) => (
@@ -250,7 +264,7 @@ export function TrafficPathView({ path }: { path: Path }) {
                         key={`${r.service}@${r.serverId}`}
                         replica={r}
                         mesh={path.mesh}
-                        oldAgent={oldIngress.has(r.serverId)}
+                        serviceId={path.routes.find((route) => route.service === r.service)?.serviceId}
                       />
                     ))}
                   </ul>
@@ -264,7 +278,7 @@ export function TrafficPathView({ path }: { path: Path }) {
                   key={`${r.service}@${r.serverId}`}
                   replica={r}
                   mesh={path.mesh}
-                  oldAgent={oldIngress.has(r.serverId)}
+                  serviceId={path.routes.find((route) => route.service === r.service)?.serviceId}
                 />
               ))}
             </ul>
@@ -520,11 +534,42 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
   );
 }
 
-function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh: boolean; oldAgent: boolean }) {
+/** A problem that holds for every replica on one server, once, with its docs. */
+function ServerWideRow({
+  serverId,
+  serverName,
+  reason,
+}: {
+  serverId: string;
+  serverName: string;
+  reason: FleetAddressReason;
+}) {
+  const problem = useServerProblem()(reason, serverId, <ServerName id={serverId} name={serverName} />);
+  if (!problem) return null;
+  return (
+    <li className="traffic-item">
+      <Problem>{problem.words}</Problem>
+      {problem.action ? (
+        <span className="traffic-actions">
+          <ReplicaActionButton action={problem.action} />
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+function ReplicaRow({
+  replica,
+  mesh,
+  serviceId,
+}: {
+  replica: TrafficReplica;
+  mesh: boolean;
+  /** Its app, which its fix may be in. */
+  serviceId?: string;
+}) {
   const { t } = useLingui();
-  // Where its fix is updating its server's agent: the control plane says that agent is too
-  // old to set up or check fleet addresses, or too old to serve the domain at all.
-  const mayUpdate = useMayUpdateAgents();
+  const problem = useReplicaProblem()(replica, { serviceId: serviceId || undefined });
   const status = replica.draining ? "deploying" : replicaStatus(replica.health);
   // A share is of requests a replica can take: one that's down or stopped takes none, which its badge says.
   const serves = status === "healthy" || status === "deploying";
@@ -549,17 +594,10 @@ function ReplicaRow({ replica, mesh, oldAgent }: { replica: TrafficReplica; mesh
           {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
         </span>
       ) : null}
-      {replica.fleetAddressProblem ? (
-        <Problem>
-          {/* Beside the button that updates it, the fact, not a sentence asking for what the button does. */}
-          {replica.agentOutdated && mayUpdate
-            ? t`Its agent is too old to check its replicas`
-            : replica.fleetAddressProblem}
-        </Problem>
-      ) : null}
-      {(replica.agentOutdated || (oldAgent && replica.fleetAddressProblem)) && mayUpdate ? (
+      {problem?.words ? <Problem>{problem.words}</Problem> : null}
+      {problem?.action ? (
         <span className="traffic-actions">
-          <UpdateAgentLink serverId={replica.serverId} />
+          <ReplicaActionButton action={problem.action} />
         </span>
       ) : null}
     </li>

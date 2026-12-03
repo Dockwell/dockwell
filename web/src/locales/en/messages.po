@@ -20296,9 +20296,6 @@ msgstr "It's waiting for its agent"
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "Its agent is outdated, so it doesn't serve the domain"
 
-msgid "Its agent is too old to check its replicas"
-msgstr "Its agent is too old to check its replicas"
-
 msgid "Its own server alone reaches it"
 msgstr "Its own server alone reaches it"
 
@@ -20391,6 +20388,69 @@ msgstr "No record yet"
 
 msgid "Proxied by Cloudflare"
 msgstr "Proxied by Cloudflare"
+
+msgid "An ingress still reaches this replica by its Docker address while it moves to its fleet address"
+msgstr "An ingress still reaches this replica by its Docker address while it moves to its fleet address"
+
+msgid "How to check the drain fence"
+msgstr "How to check the drain fence"
+
+msgid "How to enable cgroup v2"
+msgstr "How to enable cgroup v2"
+
+msgid "How to enable socket matching"
+msgstr "How to enable socket matching"
+
+msgid "How to give it network privileges"
+msgstr "How to give it network privileges"
+
+msgid "How to give the agent its own cgroup"
+msgstr "How to give the agent its own cgroup"
+
+msgid "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up"
+msgstr "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up"
+
+msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
+msgstr "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
+
+msgid "The agent on {server} lacks the network privileges to set up fleet addresses"
+msgstr "The agent on {server} lacks the network privileges to set up fleet addresses"
+
+msgid "The agent on {server} shares its cgroup, so its replicas are reached by their Docker addresses"
+msgstr "The agent on {server} shares its cgroup, so its replicas are reached by their Docker addresses"
+
+msgid "The kernel on {server} can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+msgstr "The kernel on {server} can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+
+msgid "The server can't verify the drain fence, so the drain waits"
+msgstr "The server can't verify the drain fence, so the drain waits"
+
+msgid "This server runs cgroup v1, so its replicas are reached by their Docker addresses"
+msgstr "This server runs cgroup v1, so its replicas are reached by their Docker addresses"
+
+msgid "This server's agent is too old to check its replicas"
+msgstr "This server's agent is too old to check its replicas"
+
+msgid "This server's agent is too old to check its replicas. Updating it fixes this"
+msgstr "This server's agent is too old to check its replicas. Updating it fixes this"
+
+msgid "This server's agent lacks the network privileges to set up fleet addresses"
+msgstr "This server's agent lacks the network privileges to set up fleet addresses"
+
+msgid "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
+msgstr "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
+
+msgid "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+msgstr "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
+
+msgid "{server} runs cgroup v1, so its replicas are reached by their Docker addresses"
+msgstr "{server} runs cgroup v1, so its replicas are reached by their Docker addresses"
+
+msgid "{server}'s agent is too old to check its replicas"
+msgstr "{server}'s agent is too old to check its replicas"
+
+msgid "{server}'s agent is too old to check its replicas. Updating it fixes this"
+msgstr "{server}'s agent is too old to check its replicas. Updating it fixes this"
 
 msgid "$ of $"
 msgstr "$ of $"
@@ -24054,9 +24114,6 @@ msgstr "Reading"
 
 msgid "Reading the fleet's traffic"
 msgstr "Reading the fleet's traffic"
-
-msgid "This server's agent is too old to check its replicas"
-msgstr "This server's agent is too old to check its replicas"
 
 #. placeholder {0}: otherUnread.length
 msgid "{0, plural, one {Can't read the traffic path of # more fleet domain with replicas here} other {Can't read the traffic paths of # more fleet domains with replicas here}}"

@@ -290,6 +290,25 @@ type FleetBalancer interface {
 	RemotesClosed() bool
 }
 
+// sayFleetAddress tells the control plane whether this server can give fleet
+// replicas their own addresses, and if not, why, in words and as a code (#1039).
+func sayFleetAddress(hello *agentv1.Hello, fleet FleetBalancer) {
+	if f, ok := fleet.(interface{ FleetAddress() bool }); ok {
+		hello.FleetAddress = f.FleetAddress()
+	}
+	if hello.FleetAddress {
+		return
+	}
+	if f, ok := fleet.(interface{ FleetAddressProblem() string }); ok {
+		hello.FleetAddressProblem = f.FleetAddressProblem()
+	}
+	if f, ok := fleet.(interface {
+		FleetAddressReason() dockwellv1.FleetAddressReason
+	}); ok {
+		hello.FleetAddressReason = f.FleetAddressReason()
+	}
+}
+
 // DomainReporter says where a server's routes' domains stand (ADR 0024).
 type DomainReporter interface {
 	// Domains is each domain, sorted.
@@ -869,12 +888,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		inventory.Tunnels = cfg.Tunnels.Find(ctx)
 	}
 	hello := &agentv1.Hello{SftpBackups: cfg.Backups != nil, TestsSftpDestinations: cfg.Backups != nil, HostToolbox: cfg.toolbox != nil, Build: cfg.Build.Proto(), Inventory: inventory, ReadsTunnels: cfg.Tunnels != nil, DeliveryKey: key.Public(), WritesReferences: true, ServesRedirects: true, GuardsWaysIn: true, MakesFolders: true, OwnSettings: true, WritesFiles: true, MountsSecretFiles: cfg.mountsSecretFiles(), OwnsVolumes: true, Updates: cfg.Updates != nil, FollowsPace: true, ReadsOnepanel: cfg.OnePanel != nil, ManagesFiles: true, TransfersFiles: true, ArchivesFiles: true, FilesRest: true, ManagesSsh: cfg.ssh != nil, ManagesFirewall: true, GuardsDockerUdp: true, PagesListings: true, FirstPasswords: true, Forwards: cfg.Docker != nil, Drills: cfg.Backups != nil, ClickhouseBackups: cfg.Backups != nil, ActsOnUnits: cfg.System != nil, RegistryLogins: true, BuildLogins: true, BuildGitAuth: true, BuildGitBundle: true, Links: cfg.Docker != nil, ReadsPanels: cfg.Panels != nil, StopsPanels: cfg.Docker != nil, RemakesSwarmApps: cfg.Docker != nil, RunsHostAccess: cfg.Docker != nil, ReadsTakenReferences: true, ChecksPanelDomains: cfg.Panels != nil, KeepsRoutesPrivate: true, SignsIn: true, OneDatabaseBackups: cfg.Backups != nil, VolumeMoves: cfg.Backups != nil, LoadsCertificates: cfg.Certificates != nil, UpgradesItself: cfg.UpgradesItself, ProbesConnections: cfg.Probes != nil, MakesAppOwners: cfg.Docker != nil, ReadsAppPorts: cfg.Docker != nil, ReadsSockets: true, ReadsLogWindows: true, WebsiteHandy: true, BalancesFleet: cfg.Fleet != nil}
-	if fleet, ok := cfg.Fleet.(interface{ FleetAddress() bool }); ok {
-		hello.FleetAddress = fleet.FleetAddress()
-	}
-	if fleet, ok := cfg.Fleet.(interface{ FleetAddressProblem() string }); ok && !hello.FleetAddress {
-		hello.FleetAddressProblem = fleet.FleetAddressProblem()
-	}
+	sayFleetAddress(hello, cfg.Fleet)
 	if cfg.Backups != nil {
 		hello.BackupSealVersion = backupseal.ArchiveVersion
 	}
