@@ -56,6 +56,7 @@ type pathNamespaceCase struct {
 	TrialCrash    string
 	TransitCheck  bool
 	Inspect       string
+	InspectPeers  bool
 	LateCandidate string
 }
 
@@ -91,6 +92,14 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 		device, err := client.Device(c.Inspect)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if c.InspectPeers {
+			fmt.Printf("%s listens on UDP %d with %d peers\n", device.Name, device.ListenPort, len(device.Peers))
+			for _, peer := range device.Peers {
+				fmt.Printf("peer %s endpoint=%v allowed_ips=%v handshake=%t rx_bytes=%d tx_bytes=%d\n",
+					peer.PublicKey, peer.Endpoint, peer.AllowedIPs, !peer.LastHandshakeTime.IsZero(), peer.ReceiveBytes, peer.TransmitBytes)
+			}
+			return
 		}
 		var endpoints []string
 		for _, peer := range device.Peers {

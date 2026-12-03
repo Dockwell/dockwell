@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -43,6 +44,7 @@ import (
 type relayNamespaceRequest struct {
 	Self, Inspect string
 	RelayAgent    bool
+	InspectPeers  bool
 }
 
 func TestMeshReviewedRelayGroupRestoresOnRealKernel(t *testing.T) {
@@ -75,6 +77,7 @@ func testReviewedRelayGroup(t *testing.T, exe string, failLeg bool) {
 		publish   func(*agentv1.MeshReport)
 		report    *agentv1.MeshReport
 		delivered *agentv1.MeshDesired
+		discovery map[string]*agentv1.MeshPathProbeResult
 	}
 	nodes := make(map[string]*node, len(ids))
 	command := func(ns, input string, args ...string) []byte {
@@ -107,7 +110,10 @@ func testReviewedRelayGroup(t *testing.T, exe string, failLeg bool) {
 		return cmd
 	}
 	for i, id := range ids {
-		n := &node{server: store.Server{ID: id, Name: id, CertSerial: id}, ns: fmt.Sprintf("dockwell-relay-%s-%d", id, os.Getpid()), dir: t.TempDir()}
+		n := &node{
+			server: store.Server{ID: id, Name: id, CertSerial: id}, ns: fmt.Sprintf("dockwell-relay-%s-%d", id, os.Getpid()),
+			dir: t.TempDir(), discovery: make(map[string]*agentv1.MeshPathProbeResult),
+		}
 		nodes[id] = n
 		ip("netns", "add", n.ns)
 		t.Cleanup(func() {
@@ -151,12 +157,13 @@ func testReviewedRelayGroup(t *testing.T, exe string, failLeg bool) {
 		})
 		n.send, n.receive = json.NewEncoder(in), json.NewDecoder(out)
 	}
-	// The only working routes between clients use the transit listener.
-	nft(nodes[relay].ns, `table inet relay_fixture {
-		chain direct { type filter hook prerouting priority -150; policy accept; udp dport 51820 drop; }
+	// Block direct discovery to the relay's underlay addresses. Decapsulated
+	// client packets also use UDP 51820 and must cross prerouting to be relayed.
+	nft(nodes[relay].ns, fmt.Sprintf(`table inet relay_fixture {
+		chain direct { type filter hook prerouting priority -150; policy accept; ip daddr { %s, %s } udp dport 51820 drop; }
 		chain old_data { type filter hook prerouting priority -150; policy accept; }
 		chain failed_client { type filter hook prerouting priority -150; policy accept; }
-	}`)
+	}`, oldIP, newIP))
 
 	sample := func(id string, desired *agentv1.MeshDesired) {
 		t.Helper()
@@ -171,6 +178,12 @@ func testReviewedRelayGroup(t *testing.T, exe string, failLeg bool) {
 		}
 		if n.report == nil || n.report.GetUnavailable() != "" {
 			t.Fatalf("agent %s could not report: %v", id, n.report)
+		}
+		// Reports contain only the new discovery results since the last sample.
+		for _, row := range n.report.GetPathResults() {
+			if row.GetServerId() == relay && row.GetEndpoint().GetKind() == paths.PathRelay && row.GetPayloadSize() == 0 {
+				n.discovery[row.GetEndpoint().GetAddress()] = row
+			}
 		}
 	}
 	for _, id := range ids {
@@ -306,8 +319,21 @@ func testReviewedRelayGroup(t *testing.T, exe string, failLeg bool) {
 			time.Sleep(600 * time.Millisecond)
 		}
 		for _, id := range ids {
-			t.Logf("%s generation %d, peers %v", id, nodes[id].report.GetGeneration(), nodes[id].report.GetPeers())
+			n := nodes[id]
+			t.Logf("%s generation %d, primary peers %v", id, n.report.GetGeneration(), n.report.GetPeers())
+			if id != relay {
+				if len(n.discovery) == 0 {
+					t.Logf("%s reported no relay discovery results", id)
+				}
+				for _, endpoint := range slices.Sorted(maps.Keys(n.discovery)) {
+					row := n.discovery[endpoint]
+					t.Logf("%s discovery to %s: %s (observed source %q, RTT %d µs)", id, endpoint, row.GetOutcome(), row.GetObservedSource(), row.GetRttMicros())
+				}
+			}
 		}
+		t.Logf("relay delivered transit policy: %v", nodes[relay].delivered.GetTransit())
+		out, err := namespaceHelper(nodes[relay].ns, relayNamespaceRequest{Inspect: paths.TransitInterface, InspectPeers: true}).CombinedOutput()
+		t.Logf("relay kernel transit state (error %v):\n%s", err, out)
 		status, err := servers.GetServerMesh(ctx, connect.NewRequest(&v1.GetServerMeshRequest{}))
 		t.Fatalf("%s did not converge before its deadline: %v, %v", phase, status, err)
 	}
