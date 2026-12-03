@@ -23,9 +23,15 @@ const (
 	pathPreviousTime = 45 * time.Second
 )
 
+type trialPortBlock struct {
+	server string
+	port   uint32
+}
+
 type failedPathTrial struct {
 	path  *spec.FleetMeshPath
 	until time.Time
+	block trialPortBlock
 }
 
 type pathTrial struct {
@@ -52,7 +58,7 @@ func (m *Manager) prepareTrial(s snapshot, candidates map[pathPair]*spec.FleetMe
 				m.failedPathTrials = make(map[pathPair]failedPathTrial)
 			}
 			for pair, path := range active.paths {
-				m.failedPathTrials[pair] = failedPathTrial{pathSelection(path), now.Add(pathHold)}
+				m.failedPathTrials[pair] = failedPathTrial{path: pathSelection(path), until: now.Add(pathHold), block: s.paths.trialPorts[pair]}
 			}
 			m.pathTrial = nil
 			m.nextPathTrial = now.Add(pathDwell)

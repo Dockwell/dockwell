@@ -43,6 +43,7 @@ import (
 
 type pathNamespaceCase struct {
 	Self, Peer string
+	StateDir   string
 	Config     *agentv1.MeshPathProbeConfig
 	Desired    *agentv1.MeshDesired
 	Key        wgtypes.Key
@@ -115,7 +116,10 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 		return
 	}
 	if c.Desired != nil {
-		m.Dir = t.TempDir()
+		m.Dir = c.StateDir
+		if m.Dir == "" {
+			m.Dir = t.TempDir()
+		}
 		install := func(ctx context.Context, desired, previous *agentv1.MeshDesired) error {
 			if trialCleanupRecord(desired.GetPathLease()) == nil {
 				if err := m.clearVerification(ctx); err != nil {
@@ -140,7 +144,7 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			if err := m.runNft(ctx, rules.String(), false); err != nil {
 				return err
 			}
-			return configureKernelFrom(desired, previous, &c.Key)
+			return m.configureKernelFrom(desired, previous, &c.Key)
 		}
 		if c.FailApply == nil {
 			if err := install(t.Context(), c.Desired, nil); err != nil {
@@ -621,6 +625,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 	readCount("initial IPv4", 5, 15*time.Second)
 	blockMeshWAN(ctx, t, ns...)
 
+	stateDirs := [2]string{t.TempDir(), t.TempDir()}
 	check := func(kind string, generation uint64, waitUntil time.Time) {
 		var previous string
 		sawSizeFailure := false
@@ -631,7 +636,7 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				select {
 				case policy := <-policies[i]:
 					if !bytes.Equal(paths.PolicyDigest(policy), paths.PolicyDigest(applied[i])) {
-						cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Desired: policy, Key: keys[i], EchoPort: handoffEchoPort})
+						cmd := pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{Desired: policy, Key: keys[i], EchoPort: handoffEchoPort, StateDir: stateDirs[i]})
 						if out, err := cmd.CombinedOutput(); err != nil {
 							t.Fatalf("apply handoff in %s: %v: %s", name, err, out)
 						}

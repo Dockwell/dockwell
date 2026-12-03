@@ -4191,6 +4191,9 @@ message MeshReport {
   string verified_path_data_lease = 633;
   // Written only by the controller in its stored mesh observations.
   repeated bytes confirmed_paths = 634;
+  // A trial withheld its acknowledgement because a local UDP port was in use.
+  uint32 blocked_trial_port = 635;
+  string blocked_trial_lease = 636;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.

@@ -259,7 +259,8 @@ func samePolicyInputs(a, b *agentv1.MeshReport) bool {
 		bytes.Equal(a.GetNextPublicKey(), b.GetNextPublicKey()) && bytes.Equal(a.GetTransitPublicKey(), b.GetTransitPublicKey()) &&
 		bytes.Equal(a.GetNextTransitPublicKey(), b.GetNextTransitPublicKey()) && a.GetSupportsMeshTransit() == b.GetSupportsMeshTransit() &&
 		a.GetGeneration() == b.GetGeneration() && a.GetRunning() == b.GetRunning() && a.GetUnavailable() == b.GetUnavailable() &&
-		a.GetVerifiedPathDataLease() == b.GetVerifiedPathDataLease() && a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
+		a.GetVerifiedPathDataLease() == b.GetVerifiedPathDataLease() && a.GetBlockedTrialPort() == b.GetBlockedTrialPort() &&
+		a.GetBlockedTrialLease() == b.GetBlockedTrialLease() && a.GetSupportsPathHandoff() == b.GetSupportsPathHandoff() && a.GetSupportsPathProbes() == b.GetSupportsPathProbes() && a.GetSupportsMeshRestrictedPeers() == b.GetSupportsMeshRestrictedPeers() && slices.Equal(a.GetTailscaleAddresses(), b.GetTailscaleAddresses()) &&
 		slices.EqualFunc(a.GetPathResults(), b.GetPathResults(), samePathOutcome) &&
 		slices.Equal(a.GetOccupied(), b.GetOccupied()) && slices.EqualFunc(a.GetNetworks(), b.GetNetworks(), equalNet) &&
 		slices.EqualFunc(a.GetAllocations(), b.GetAllocations(), equalNet)
@@ -463,6 +464,7 @@ func (m *Manager) readPathReports(s *snapshot) {
 	nowTime := time.Now()
 	maps.DeleteFunc(m.failedPathTrials, func(_ pathPair, trial failedPathTrial) bool { return !nowTime.Before(trial.until) })
 	s.paths.failedPathTrials = maps.Clone(m.failedPathTrials)
+	s.paths.trialPorts = nil
 	s.paths.confirmed = m.pathConfirmations
 	s.paths.secret = m.probeSecret
 	s.paths.receipts = make(map[string]map[receiptKey]pathReceipt)
@@ -490,6 +492,18 @@ func (m *Manager) readPathReports(s *snapshot) {
 					starts[peer] = grant.started
 				}
 				s.paths.grantStarted[id] = starts
+			}
+		}
+	}
+	if trial := m.pathTrial; trial != nil && trial.revision == s.revision {
+		for _, id := range slices.Sorted(maps.Keys(trial.agents)) {
+			report := s.reports[id]
+			if port := report.GetBlockedTrialPort(); s.paths.connected[id] && report.GetBlockedTrialLease() == trial.id && (port == 51826 || port == 51827) {
+				s.paths.trialPorts = make(map[pathPair]trialPortBlock, len(trial.paths))
+				for pair := range trial.paths {
+					s.paths.trialPorts[pair] = trialPortBlock{server: id, port: port}
+				}
+				break
 			}
 		}
 	}

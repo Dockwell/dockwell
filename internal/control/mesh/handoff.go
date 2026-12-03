@@ -299,12 +299,23 @@ func (s snapshot) pathConfirmed(live *spec.FleetMeshPath, a, b, relay *spec.Flee
 	return pinned
 }
 
-// Every pair needs the same rollback destination until the new relay address
-// is confirmed across the graph. Hold new relay admissions in the meantime.
+const relayMoveWindow = 5 * time.Minute
+
+func relayMove(path *spec.FleetMeshPath) bool {
+	return path.GetKind() == fleet.PathRelay && path.GetPrevious().GetKind() == fleet.PathRelay
+}
+
+func (s snapshot) relayMoveOpen(path *spec.FleetMeshPath) bool {
+	rolledBack := path.GetRetryAfterUnix() > path.GetSwitchedUnix() && proto.Equal(path.GetRejected(), path.GetPrevious())
+	return relayMove(path) && !rolledBack &&
+		s.paths.now.Before(time.Unix(path.GetSwitchedUnix(), 0).Add(relayMoveWindow))
+}
+
+// Keep the graph stable for rollback during the confirmation window. The
+// committed switch time also bounds admission after a controller restart.
 func (s snapshot) relayMoveUnconfirmed(relay *spec.FleetMeshMember, members map[string]*spec.FleetMeshMember) bool {
 	return slices.ContainsFunc(s.config.GetPaths(), func(path *spec.FleetMeshPath) bool {
-		return path.GetKind() == fleet.PathRelay && path.GetPrevious().GetKind() == fleet.PathRelay &&
-			!s.pathConfirmed(path, members[path.GetFirstServer()], members[path.GetSecondServer()], relay)
+		return s.relayMoveOpen(path) && !s.pathConfirmed(path, members[path.GetFirstServer()], members[path.GetSecondServer()], relay)
 	})
 }
 
@@ -370,7 +381,7 @@ func (s snapshot) nextHandoffs() map[pathPair]*spec.FleetMeshPath {
 			continue
 		}
 		previous := live.GetPrevious()
-		unconfirmed := previous != nil && !s.pathConfirmed(live, a, b, relay)
+		unconfirmed := previous != nil && (!relayMove(live) || s.relayMoveOpen(live)) && !s.pathConfirmed(live, a, b, relay)
 		outerFailed := slices.ContainsFunc(s.pathKeys(live, relay), func(key pathProbeKey) bool {
 			return s.sampleCount(key, false) >= pathMisses || !s.pathDiscovered(key.to, key.kind, key.endpoint) ||
 				live.GetKind() == fleet.PathRelay && !s.paths.connected[relay.GetServerId()]

@@ -25516,8 +25516,11 @@ type MeshReport struct {
 	VerifiedPathDataLease string             `protobuf:"bytes,633,opt,name=verified_path_data_lease,json=verifiedPathDataLease,proto3" json:"verified_path_data_lease,omitempty"`
 	// Written only by the controller in its stored mesh observations.
 	ConfirmedPaths [][]byte `protobuf:"bytes,634,rep,name=confirmed_paths,json=confirmedPaths,proto3" json:"confirmed_paths,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// A trial withheld its acknowledgement because a local UDP port was in use.
+	BlockedTrialPort  uint32 `protobuf:"varint,635,opt,name=blocked_trial_port,json=blockedTrialPort,proto3" json:"blocked_trial_port,omitempty"`
+	BlockedTrialLease string `protobuf:"bytes,636,opt,name=blocked_trial_lease,json=blockedTrialLease,proto3" json:"blocked_trial_lease,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *MeshReport) Reset() {
@@ -25730,6 +25733,20 @@ func (x *MeshReport) GetConfirmedPaths() [][]byte {
 		return x.ConfirmedPaths
 	}
 	return nil
+}
+
+func (x *MeshReport) GetBlockedTrialPort() uint32 {
+	if x != nil {
+		return x.BlockedTrialPort
+	}
+	return 0
+}
+
+func (x *MeshReport) GetBlockedTrialLease() string {
+	if x != nil {
+		return x.BlockedTrialLease
+	}
+	return ""
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -29284,8 +29301,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\troute_mtu\x18\xf7\x04 \x01(\rR\brouteMtu\";\n" +
 	"\vMeshNetwork\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
-	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xa7\n" +
-	"\n" +
+	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\x87\v\n" +
 	"\n" +
 	"MeshReport\x12\x1d\n" +
 	"\n" +
@@ -29317,7 +29333,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\rpath_receipts\x18\xf7\x04 \x03(\v2\".dockwell.agent.v1.MeshPathReceiptR\fpathReceipts\x12/\n" +
 	"\x13verified_path_lease\x18\xf8\x04 \x01(\tR\x11verifiedPathLease\x128\n" +
 	"\x18verified_path_data_lease\x18\xf9\x04 \x01(\tR\x15verifiedPathDataLease\x12(\n" +
-	"\x0fconfirmed_paths\x18\xfa\x04 \x03(\fR\x0econfirmedPaths\"t\n" +
+	"\x0fconfirmed_paths\x18\xfa\x04 \x03(\fR\x0econfirmedPaths\x12-\n" +
+	"\x12blocked_trial_port\x18\xfb\x04 \x01(\rR\x10blockedTrialPort\x12/\n" +
+	"\x13blocked_trial_lease\x18\xfc\x04 \x01(\tR\x11blockedTrialLease\"t\n" +
 	"\x13MeshPathProbeConfig\x12!\n" +
 	"\fexpires_unix\x18\x01 \x01(\x03R\vexpiresUnix\x12:\n" +
 	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xcf\x01\n" +

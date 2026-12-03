@@ -47,7 +47,7 @@ func probePeers(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
 	}
 	defer c.Close()
 	relayBefore := relayProbeEndpoint(c, desired)
-	probeEchoes(local.Addr(), results, func(ip netip.Addr) {
+	probeEchoes(local.Addr(), "", results, func(ip netip.Addr) {
 		i := index[ip]
 		row, peer := rows[i], desired.GetPeers()[i]
 		row.ProbePassed = true
@@ -81,10 +81,15 @@ func relayProbeEndpoint(c *wgctrl.Client, desired *agentv1.MeshDesired) string {
 }
 
 // probeEchoes requires an exact, nonce-bound reply at the requested IP size.
-func probeEchoes(local netip.Addr, sizes map[netip.Addr]int, pass func(netip.Addr)) {
+func probeEchoes(local netip.Addr, link string, sizes map[netip.Addr]int, pass func(netip.Addr)) {
 	lc := net.ListenConfig{Control: func(_, _ string, conn syscall.RawConn) error {
 		var setErr error
 		err := conn.Control(func(fd uintptr) {
+			if link != "" {
+				if setErr = unix.BindToDevice(int(fd), link); setErr != nil {
+					return
+				}
+			}
 			setErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_DO)
 		})
 		if err != nil {

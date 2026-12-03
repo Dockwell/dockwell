@@ -44,7 +44,7 @@ func removeVerification(name, alias string) error {
 
 // Scratch keys and routes keep candidate tests off the production peers. The
 // responder uses its real inner listener and allows only the trial's echo /32.
-func configureVerification(lease *agentv1.MeshPathLease) error {
+func configureVerification(lease *agentv1.MeshPathLease, journal *trialRouteJournal) error {
 	if len(lease.GetVerifyPeers()) == 0 {
 		return nil
 	}
@@ -54,7 +54,7 @@ func configureVerification(lease *agentv1.MeshPathLease) error {
 			return err
 		}
 		if err := configureMeshLink(verificationRelay, verificationRelayAlias, fleet.TransitMTU, verificationRelayPort, transit.GetAddress(), "",
-			transit.GetPeers(), nil, transit.GetForward(), nil, &key); err != nil {
+			transit.GetPeers(), nil, transit.GetForward(), nil, &key, journal); err != nil {
 			return err
 		}
 	}
@@ -68,7 +68,7 @@ func configureVerification(lease *agentv1.MeshPathLease) error {
 			PublicKey: target.GetPublicKey(), Endpoint: target.GetEndpoint(), Address: target.GetEchoAddress(), RouteMtu: target.GetMtu(),
 		})
 	}
-	return configureMeshLink(verificationLink, verificationAlias, fleet.PathMTUIPv4, verificationPort, lease.GetVerifyAddress(), "", peers, nil, nil, nil, &key)
+	return configureMeshLink(verificationLink, verificationAlias, fleet.PathMTUIPv4, verificationPort, lease.GetVerifyAddress(), "", peers, nil, nil, nil, &key, journal)
 }
 
 func verifiedPathLease(lease *agentv1.MeshPathLease, now time.Time) string {
@@ -88,7 +88,7 @@ func verifiedPathLease(lease *agentv1.MeshPathLease, now time.Time) string {
 		sizes[remote.Addr()] = int(target.GetMtu())
 	}
 	passed := 0
-	probeEchoes(local.Addr(), sizes, func(netip.Addr) { passed++ })
+	probeEchoes(local.Addr(), verificationLink, sizes, func(netip.Addr) { passed++ })
 	if passed != len(sizes) || time.Now().Unix() >= lease.GetExpiresUnix() {
 		return ""
 	}

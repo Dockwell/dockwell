@@ -68,8 +68,10 @@ func writeVerificationRules(b *strings.Builder, lease *agentv1.MeshPathLease, ch
 					writeVerificationOuter(b, ep, verificationRelayPort, false)
 				}
 			}
-			fmt.Fprintf(b, "meta mark & %#x == %#x udp sport { %d, %d } drop\n",
-				verificationMark, verificationMark, verificationPort, verificationRelayPort)
+			fmt.Fprintf(b, "udp sport %d drop\n", verificationPort)
+			if relayClient {
+				fmt.Fprintf(b, "udp sport %d drop\n", verificationRelayPort)
+			}
 		}
 		if relayClient {
 			writeVerificationRelayClient(b, transit, localOuter, in)
@@ -123,8 +125,7 @@ func writeVerificationOuter(b *strings.Builder, ep netip.AddrPort, port int, in 
 			family, ep.Addr(), ep.Port(), port, nftables.MeshIngressMark)
 		return
 	}
-	fmt.Fprintf(b, "meta mark & %#x == %#x %s daddr %s udp sport %d udp dport %d meta mark set meta mark & %#x accept\n",
-		verificationMark, verificationMark, family, ep.Addr(), port, ep.Port(), ^uint32(verificationMark))
+	fmt.Fprintf(b, "%s daddr %s udp sport %d udp dport %d accept\n", family, ep.Addr(), port, ep.Port())
 }
 
 func writeVerificationEcho(b *strings.Builder, link, remote, local string, in bool) {

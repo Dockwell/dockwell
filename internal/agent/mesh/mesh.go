@@ -95,6 +95,10 @@ type Manager struct {
 	pathResults    []*agentv1.MeshPathProbeResult
 	pathReceipts   []*agentv1.MeshPathReceipt
 	transportRetry *agentv1.MeshDesired
+
+	trialCleanupPending bool
+	blockedTrialPort    uint32
+	blockedTrialLease   string
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -273,6 +277,11 @@ func (m *Manager) Restore(ctx context.Context) error {
 	}
 	_ = os.Remove(m.file("transport.pb"))
 	settled := settledPolicy(&desired, time.Now())
+	if hasVerification(settled.GetPathLease()) {
+		// The working policy survives a restart. A new trial starts with a new
+		// controller delivery, after stale resources have been removed.
+		settled = settled.GetPathLease().GetSettled()
+	}
 	var previous *agentv1.MeshDesired
 	if settled != &desired {
 		previous = &desired
@@ -330,17 +339,41 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) (err 
 	if m.running && proto.Equal(m.desired, desired) {
 		return nil
 	}
-	if trialCleanupRecord(desired.GetPathLease()) != nil && !m.Fake {
-		if err := m.prepareVerification(ctx, desired.GetPathLease()); err != nil {
+	m.blockedTrialPort, m.blockedTrialLease = 0, ""
+	if lease := desired.GetPathLease(); !m.Fake && hasVerification(lease) {
+		settled := lease.GetSettled()
+		current := m.desired
+		prior := current.GetPathLease()
+		if prior.GetSettled() != nil {
+			current = prior.GetSettled()
+		}
+		if !m.running || !proto.Equal(current, settled) || hasVerification(prior) && prior.GetId() != lease.GetId() {
+			// Apply production changes first. Optional trial setup cannot
+			// postpone a withdrawal or send a revoked policy through rollback.
+			if err := m.applyPolicy(ctx, settled); err != nil {
+				return err
+			}
+		}
+		if err := m.prepareVerification(ctx, lease); err != nil {
+			if conflict, ok := errors.AsType[*trialPortInUse](err); ok {
+				m.blockedTrialPort, m.blockedTrialLease = uint32(conflict.port), lease.GetId() //nolint:gosec // fixed UDP ports
+			}
 			return err
 		}
 		defer func() {
-			if err != nil && trialCleanupRecord(m.desired.GetPathLease()).GetId() != desired.GetPathLease().GetId() {
+			if err != nil && m.desired.GetPathLease().GetId() != lease.GetId() {
 				local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 				defer cancel()
 				err = errors.Join(err, m.clearVerification(local))
 			}
 		}()
+	}
+	return m.applyPolicy(ctx, desired)
+}
+
+func (m *Manager) applyPolicy(ctx context.Context, desired *agentv1.MeshDesired) error {
+	if m.running && proto.Equal(m.desired, desired) {
+		return nil
 	}
 
 	if m.running && sameInnerPolicy(m.desired, desired) && !sameExceptDNS(m.desired, desired) &&
@@ -606,10 +639,10 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 		return errors.New("unexpected mesh UDP port")
 	}
 	lease := m.desired.GetPathLease()
-	if trialCleanupRecord(lease) == nil {
-		if err := m.clearVerification(ctx); err != nil {
-			return err
-		}
+	if !hasVerification(lease) {
+		// Cleanup retries separately and cannot prevent the settled installer
+		// from restoring production with its own firewall and peer set.
+		_ = m.clearVerification(ctx)
 	}
 	if err := m.checkDocker(ctx); err != nil {
 		return err
@@ -639,7 +672,7 @@ func (m *Manager) startFrom(ctx context.Context, previous *agentv1.MeshDesired) 
 			return err
 		}
 	}
-	if err := configureKernelFrom(m.desired, previous, &m.key); err != nil {
+	if err := m.configureKernelFrom(m.desired, previous, &m.key); err != nil {
 		return err
 	}
 	return nil
@@ -765,6 +798,7 @@ func (m *Manager) readReport(ctx context.Context) (*agentv1.MeshReport, *agentv1
 		DnsProblem:          m.dnsStatus(),
 		SupportsPathProbes:  true,
 		SupportsPathHandoff: true,
+		BlockedTrialPort:    m.blockedTrialPort, BlockedTrialLease: m.blockedTrialLease,
 	}
 	if !m.Fake {
 		out.VerifiedPathDataLease = verifiedPathLease(m.desired.GetPathLease(), time.Now())

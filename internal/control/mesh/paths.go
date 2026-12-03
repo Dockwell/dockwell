@@ -52,6 +52,7 @@ type pathInventory struct {
 	samples          map[pathProbeKey]pathSamples
 	stable           map[pathProbeKey]probeStability
 	failedPathTrials map[pathPair]failedPathTrial
+	trialPorts       map[pathPair]trialPortBlock
 	receipts         map[string]map[receiptKey]pathReceipt
 	echoes           map[string]map[string]echoHistory
 	confirmed        map[string]map[[32]byte]bool

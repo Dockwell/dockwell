@@ -114,6 +114,9 @@ func (m *Manager) repair(ctx context.Context) {
 		m.signalChange()
 		return
 	}
+	if m.trialCleanupPending && !hasVerification(m.desired.GetPathLease()) {
+		_ = m.clearVerification(ctx)
+	}
 	m.maintainDNS(ctx)
 	if m.desired.GetListenPort() == 0 || time.Now().Before(m.retryAt) {
 		return
@@ -190,7 +193,7 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 				return errors.Join(err, retry)
 			}
 		}
-		if err := configureKernelFrom(settled, m.desired, &m.key); err != nil {
+		if err := m.configureKernelFrom(settled, m.desired, &m.key); err != nil {
 			return err
 		}
 		m.desired, m.applied, m.transportRetry = settled, fleet.PolicyDigest(settled), nil

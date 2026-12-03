@@ -3,6 +3,7 @@
 package mesh
 
 import (
+	"bytes"
 	"errors"
 	"net"
 	"os"
@@ -17,6 +18,9 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/id"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 )
 
@@ -82,6 +86,20 @@ func checkVerificationResources(t *testing.T, m *Manager) {
 		t.Fatalf("the host route disappeared: %v", err)
 	}
 
+	foreign.Table = 10001
+	if err := netlink.RouteAdd(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.prepareVerification(ctx, lease); err != nil {
+		t.Fatalf("a route in an unused table blocked the trial: %v", err)
+	}
+	if err := m.clearVerification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := netlink.RouteDel(&foreign); err != nil {
+		t.Fatalf("the unused-table route disappeared: %v", err)
+	}
+
 	const interrupted = "dwt012345abcdef"
 	if err := writeFile(m.file(trialLinks[0].intent), []byte(interrupted)); err != nil {
 		t.Fatal(err)
@@ -121,13 +139,22 @@ func checkVerificationResources(t *testing.T, m *Manager) {
 		if err := m.runNft(ctx, firewall(leased, nil, true, ingressSockets{}, nil), false); err != nil {
 			t.Fatal(err)
 		}
-		if err := configureKernel(leased, &key); err != nil {
+		if err := m.configureKernelFrom(leased, nil, &key); err != nil {
 			t.Fatal(err)
 		}
 	}
 	install()
 	if err := m.prepareVerification(ctx, lease); err != nil {
 		t.Fatalf("the live trial could not retain its own addresses: %v", err)
+	}
+	client, err := wgctrl.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := client.Device(verificationLink)
+	client.Close()
+	if err != nil || dev.FirewallMark != 0 {
+		t.Fatalf("the trial UDP socket changes host routing: %v %v", dev, err)
 	}
 	// A crash can leave the link, real-listener peer and nft rules in
 	// place with no readable production policy.
@@ -144,6 +171,121 @@ func checkVerificationResources(t *testing.T, m *Manager) {
 		t.Fatalf("the trial did not expire with Docker unavailable: %s", m.probeProblem)
 	}
 	assertVerificationClosed(t, m, lease)
+	checkWithdrawalAndBadTrialJournal(t, m, key, lease)
+}
+
+func checkWithdrawalAndBadTrialJournal(t *testing.T, m *Manager, key wgtypes.Key, trial *agentv1.MeshPathLease) {
+	t.Helper()
+	ctx := t.Context()
+	engine := dockertest.New(t)
+	engine.APIVersion, engine.EngineVersion = "1.50", "28.2.0"
+	m.Docker = engine.Client()
+	result, err := m.iptablesCommand(ctx, iptables, "-N", "DOCKER-USER")
+	if err != nil || result.Code != 0 {
+		t.Fatalf("create the namespace's Docker forwarding chain: %v %v", err, result)
+	}
+	scope := id.New(id.Environment)
+	const local, remote = "10.112.0.0/26", "10.112.16.64/26"
+	engine.AddNetwork(docker.Network{
+		Name: "mesh-test", Driver: "bridge",
+		Labels: map[string]string{labelSubnet: local, labelScope: scope},
+		IPAM:   docker.IPAM{Config: []docker.IPAMConfig{{Subnet: local}}},
+	})
+	other, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, peer := key.PublicKey(), other.PublicKey()
+	active := &agentv1.MeshDesired{
+		PublicKey: public[:], Address: "10.111.255.1/32", ListenPort: fleet.Port, Generation: 8,
+		ContainerBlock: "10.112.0.0/20", OverlayRange: fleet.DefaultOverlay, ContainerPool: fleet.DefaultPool,
+		Peers: []*agentv1.MeshPeer{{
+			ServerId: "second", PublicKey: peer[:], Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20",
+			Networks: []*agentv1.MeshNetwork{{Scope: scope, Subnet: remote}},
+		}},
+	}
+	if err := m.Apply(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.lastFirewall, remote) {
+		t.Fatal("fixture did not install the admission it is about to withdraw")
+	}
+	next := proto.CloneOf(active)
+	next.Generation++
+	next.Peers[0].Networks = nil
+	leased := proto.CloneOf(next)
+	leased.PathLease = proto.CloneOf(trial)
+	leased.PathLease.ExpiresUnix = time.Now().Add(time.Minute).Unix()
+	leased.PathLease.Settled = next
+	incumbent, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: verificationPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer incumbent.Close()
+	if err := m.Apply(ctx, leased); err == nil || !errors.As(err, new(*trialPortInUse)) {
+		t.Fatalf("expected an occupied trial port: %v", err)
+	}
+	if !m.running || !proto.Equal(m.desired, next) || strings.Contains(m.lastFirewall, remote) ||
+		!bytes.Equal(m.applied, fleet.PolicyDigest(next)) || m.blockedTrialPort != verificationPort {
+		t.Fatalf("the port conflict prevented the settled withdrawal: %s", m.lastFirewall)
+	}
+	if err := incumbent.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A competing route can even share the old protocol, prefix and link.
+	// The exact journal identity is the one thing that authorizes deletion.
+	if err := m.Apply(ctx, leased); err != nil {
+		t.Fatal(err)
+	}
+	installed, err := m.readTrialRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := ownedLink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foreign netlink.Route
+	for i := range installed.routes {
+		if route := &installed.routes[i]; route.LinkIndex == link.Attrs().Index {
+			foreign = *route
+			foreign.Priority--
+			break
+		}
+	}
+	if foreign.Dst == nil {
+		t.Fatal("fixture did not journal a trial route on the production link")
+	}
+	if err := netlink.RouteAdd(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := proto.Marshal(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(m.file("desired.pb"), saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(m.file(trialFile), []byte{0xff}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Manager{Dir: m.Dir, Docker: m.Docker, Tools: m.Tools, key: key}
+	if err := restarted.Restore(ctx); err != nil {
+		t.Fatalf("corrupt trial journal stopped the settled mesh: %v", err)
+	}
+	if !restarted.running || !proto.Equal(restarted.desired, next) {
+		t.Fatal("the settled mesh did not recover")
+	}
+	if _, err := os.Stat(m.file(trialFile + ".bad")); err != nil {
+		t.Fatalf("the corrupt trial journal was not quarantined: %v", err)
+	}
+	if err := netlink.RouteDel(&foreign); err != nil {
+		t.Fatalf("the competing route disappeared: %v", err)
+	}
+	if remaining, err := netlink.RouteList(link, netlink.FAMILY_V4); err != nil || len(remaining) != 2 {
+		t.Fatalf("trial routes survived or production routes disappeared: %v %v", remaining, err)
+	}
 }
 
 func checkIncumbentTrialPort(t *testing.T, m *Manager, policy *agentv1.MeshPathLease, port int) {

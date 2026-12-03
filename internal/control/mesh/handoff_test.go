@@ -5,6 +5,7 @@ package mesh
 import (
 	"bytes"
 	"crypto/sha256"
+	"strings"
 	"testing"
 	"time"
 
@@ -434,7 +435,7 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 	}
 	s.revision++
 	s.paths.stage = nil
-	s.paths.now = s.paths.now.Add(10 * time.Minute)
+	s.paths.now = s.paths.now.Add(2 * time.Minute)
 	sample()
 	if got := s.automaticPaths(); got != nil {
 		t.Fatalf("admitted a-c into the unconfirmed relay move: %v", got)
@@ -474,6 +475,44 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 	if changes := s.nextHandoffs(); len(changes) != 0 {
 		t.Fatalf("a mixed, partially applied group changed its selection while a client was away: %v", changes)
 	}
+	// C is still absent. Two unrelated enrolled clients must be able to
+	// use the current relay once the persisted window ends.
+	beforeDeadline := s.paths.now
+	for i, id := range []string{"d", "e"} {
+		member := &spec.FleetMeshMember{
+			ServerId: id, Slot: uint32(5 + i), PublicKey: bytes.Repeat([]byte{byte(9 + i)}, 32),
+			TransitPublicKey: bytes.Repeat([]byte{byte(19 + i)}, 32),
+		}
+		s.config.Members = append(s.config.Members, member)
+		s.servers = append(s.servers, &v1.Server{Id: id, Name: id})
+		s.paths.connected[id] = true
+		s.reports[id] = &agentv1.MeshReport{
+			PublicKey: member.GetPublicKey(), TransitPublicKey: member.GetTransitPublicKey(),
+			SupportsPathProbes: true, SupportsPathHandoff: true, SupportsMeshTransit: true,
+		}
+		s.paths.results[pathProbeKey{id, "relay", fleet.PathRelay, candidate}] = &agentv1.MeshPathProbeResult{Outcome: fleet.ProbePassed}
+	}
+	deadlineAt := time.Unix(committed.GetPaths()[0].GetSwitchedUnix(), 0).Add(relayMoveWindow)
+	s.paths.now = deadlineAt.Add(-time.Second)
+	olderRejection := proto.CloneOf(committed.GetPaths()[0])
+	olderRejection.Rejected = olderRejection.GetPrevious()
+	olderRejection.RetryAfterUnix = olderRejection.GetSwitchedUnix() - 1
+	if !s.relayMoveOpen(olderRejection) {
+		t.Fatal("an earlier rejection was mistaken for rollback of the current move")
+	}
+	if got := fleet.ReviewedPath(s.automaticPaths(), "d", "e"); got != nil {
+		t.Fatalf("admitted a relay pair before the window elapsed: %v", got)
+	}
+	s.paths.now = deadlineAt
+	if got := fleet.ReviewedPath(s.automaticPaths(), "d", "e"); got.GetRelayEndpoint() != candidate {
+		t.Fatalf("an absent original client still held a healthy pair after the deadline: %v", got)
+	}
+	// Continue the original client's rollback case inside the window.
+	s.config.Members = s.config.Members[:len(s.config.Members)-2]
+	s.servers = s.servers[:len(s.servers)-2]
+	delete(s.paths.connected, "d")
+	delete(s.paths.connected, "e")
+	s.paths.now = beforeDeadline
 	s.paths.connected["c"] = true
 	setEchoes(committed.GetPaths(), 0)
 	for _, ends := range [][2]string{{"a", "b"}, {"b", "a"}} {
@@ -489,6 +528,9 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 	s.paths.stage = rollback
 	s.config = s.automaticPaths()
 	s.paths.stage = nil
+	if s.relayMoveUnconfirmed(relay, members) {
+		t.Fatal("a verified rollback started a new admission hold")
+	}
 	s.paths.now = s.paths.now.Add(3 * time.Minute)
 	sample()
 	setEchoes(s.config.GetPaths(), 0)
@@ -519,5 +561,41 @@ func TestRelayHandoffProofAndRollbackSurviveControlRestart(t *testing.T) {
 	}
 	if changes := s.nextHandoffs(); len(changes) != 2 || changes[ab].GetRelayEndpoint() != candidate {
 		t.Fatalf("continuous evidence after the retry deadline did not rearm the candidate: %v", changes)
+	}
+}
+
+func TestTrialPortStatusIdentifiesTheBlockedPair(t *testing.T) {
+	a := &v1.Server{Id: "a", Name: "North", Connection: v1.Connection_CONNECTION_CONNECTED}
+	b := &v1.Server{Id: "b", Name: "South", Connection: v1.Connection_CONNECTION_CONNECTED}
+	c := &v1.Server{Id: "c", Name: "West", Connection: v1.Connection_CONNECTION_CONNECTED}
+	pair := pairOf("a", "b")
+	m := &Manager{
+		streams: map[string]*stream{"b": {heardAny: true}},
+		reports: map[string]*agentv1.MeshReport{"b": {BlockedTrialPort: 51827, BlockedTrialLease: "stale"}},
+		pathTrial: &pathTrial{
+			id: "current", revision: 4,
+			agents: map[string]*agentv1.MeshPathLease{"b": {}},
+			paths:  map[pathPair]*spec.FleetMeshPath{pair: {FirstServer: "a", SecondServer: "b"}},
+		},
+	}
+	s := snapshot{revision: 4, servers: []*v1.Server{a, b, c}, config: &spec.FleetMesh{}}
+	m.readPathReports(&s)
+	if len(s.paths.trialPorts) > 0 {
+		t.Fatal("a stale report supplied the current trial's diagnostic")
+	}
+	m.reports["b"].BlockedTrialLease = "current"
+	m.readPathReports(&s)
+	host, pool, err := fleet.Ranges(fleet.DefaultOverlay, fleet.DefaultPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := s.serverStatus(a, nil, nil, "", nil, host, pool, "")
+	got := status.GetPeers()[0]
+	if reason := got.GetReason(); reason.GetCode() != "trial_port_in_use" || reason.GetServer() != "South" ||
+		reason.GetPort() != 51827 || !strings.Contains(got.GetProblem(), "UDP port 51827") {
+		t.Fatalf("missing the occupied-port diagnostic: %v", got)
+	}
+	if status.GetPeers()[1].GetReason().GetCode() == "trial_port_in_use" {
+		t.Fatal("a port conflict appeared on an unrelated pair")
 	}
 }

@@ -148,6 +148,17 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 				}
 			}
 		}
+		pair := pairOf(id, to)
+		trial := s.paths.trialPorts[pair]
+		if trial.port == 0 {
+			trial = s.paths.failedPathTrials[pair].block
+		}
+		if trial.port != 0 {
+			name := s.server(trial.server).GetName()
+			peer.Problem = fmt.Sprintf("Path verification on %s needs UDP port %d, which is in use", name, trial.port)
+			peer.Reason = &v1.ServerMeshReason{Code: "trial_port_in_use", Server: name, Port: trial.port}
+		}
+
 		row.Peers = append(row.Peers, peer)
 	}
 	switch {
