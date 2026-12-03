@@ -31,8 +31,10 @@ const (
 	pathRestoreGrace = 20 * time.Second
 	// A miss is recorded when its report arrives. An echo that finished
 	// before the overlap ended can arrive this much later: the 900 ms echo
-	// deadline plus the report's trip. The ingress deadline doesn't move.
-	pathReceiptAllowance = 2 * time.Second
+	// deadline, the wait for the agent's next report and its trip. As wide as
+	// the receipt wait: a late restore still needs both ends reporting and the
+	// old path answering. The ingress deadline doesn't move.
+	pathReceiptAllowance = pathReceiptWait
 	pathReceiptWait      = 5 * time.Second
 	pathReturns          = 2
 	pathHold             = 2 * time.Minute

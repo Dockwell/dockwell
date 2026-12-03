@@ -1137,7 +1137,9 @@ func TestReviewedSwitchRollsBackAfterFullSizeMisses(t *testing.T) {
 		{"third miss after expiry", seconds(83, 87, 91), 91 * time.Second, "", true},
 		// The first echo finished at 89.95 s and its report arrived at 90.05 s.
 		{"first miss crossed expiry in transit", seconds(90.05, 94.05, 98.05), 98050 * time.Millisecond, "", true},
-		{"streak began after expiry", seconds(92.5, 96.5, 100.5), 100500 * time.Millisecond, "", false},
+		// A report that waited for the agent's next send, 4.5 s after expiry.
+		{"first miss's report waited for the next send", seconds(94.5, 98.5, 102.5), 102500 * time.Millisecond, "", true},
+		{"streak began after expiry", seconds(95.5, 99.5, 103.5), 103500 * time.Millisecond, "", false},
 		{"reconcile past the grace", seconds(83, 87, 91), 90*time.Second + pathRestoreGrace + time.Second, "", false},
 		// After the overlap, one end alone can't install the old endpoint.
 		{"late, one end disconnected", seconds(83, 87, 91), 91 * time.Second, "b", false},
