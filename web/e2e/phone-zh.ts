@@ -1142,12 +1142,21 @@ export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string
         prev.focus({ preventScroll: true });
       }
       document.querySelector('[data-phone-zh-scope="1"]')?.removeAttribute("data-phone-zh-scope");
+      const put = new Set<Element>();
       for (const [id, top, left] of scrolled) {
         const el = document.querySelector<HTMLElement>(`[data-phone-zh-scroll="${id}"]`);
         if (!el) continue;
         el.scrollTop = top;
         el.scrollLeft = left;
         el.removeAttribute("data-phone-zh-scroll");
+        put.add(el);
+      }
+      // What a Tab scrolled to show a control, from where it rested, goes back there too.
+      for (const el of document.querySelectorAll("*")) {
+        if ((el.scrollTop || el.scrollLeft) && !put.has(el)) {
+          el.scrollTop = 0;
+          el.scrollLeft = 0;
+        }
       }
       scrollTo({ left: x, top: y, behavior: "instant" });
     }, start);
