@@ -74,10 +74,13 @@ export const flow: Flow = {
       await page.goto(files);
       await page.getByText("note-119.txt").first().waitFor({ timeout: 20_000 });
       await page.evaluate(() => scrollTo({ top: 600, behavior: "instant" }));
-      if ((await scrolledAt(page, "body")).page < 300) fail("focus-scroll: the phone's Files list doesn't scroll the page");
+      if ((await scrolledAt(page, "body")).page < 300)
+        fail("focus-scroll: the phone's Files list doesn't scroll the page");
       await tabThrough(page, ".mobile-header", "body", "the phone's header", ".shell-skip");
 
-      step("focus-scroll: Tab through Files' sticky sort buttons, its table scrolled down, moves nothing on a wide screen");
+      step(
+        "focus-scroll: Tab through Files' sticky sort buttons, its table scrolled down, moves nothing on a wide screen",
+      );
       await atWidth(page, { width: 1440, height: 720 });
       await page.goto(files);
       await page.getByText("note-119.txt").first().waitFor({ timeout: 20_000 });
@@ -88,7 +91,8 @@ export const flow: Flow = {
         wrap.scrollTop = 400;
         return wrap.scrollTop > 0;
       }, table);
-      if (!scrolls) fail("focus-scroll: Files' table doesn't scroll on its own at 1440 by 720, so its header can't stick");
+      if (!scrolls)
+        fail("focus-scroll: Files' table doesn't scroll on its own at 1440 by 720, so its header can't stick");
       await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
       await tabThrough(page, `${table} thead`, table, "Files' sticky table header");
     } finally {
