@@ -1279,10 +1279,10 @@ function GitFields({
   // rest, and a tag or commit someone typed, which the repository's branches don't list.
   const branchOptions = [
     ...repoBranches.map((name) =>
-      name === repoDefaultBranch ? { value: "", label: t`${name} (default)` } : { value: name, label: name },
+      name === repoDefaultBranch ? { value: "", label: t`${name} (default)` } : { value: name, label: name, name: true },
     ),
     ...(git.ref !== "" && git.ref !== repoDefaultBranch && !repoBranches.includes(git.ref)
-      ? [{ value: git.ref, label: git.ref }]
+      ? [{ value: git.ref, label: git.ref, name: true }]
       : []),
   ];
   // The port the Dockerfile exposes goes in "In the app", with a free port on the

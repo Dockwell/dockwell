@@ -4,37 +4,35 @@
 const OWN_SCROLL =
   '.cm-editor, .xterm, [contenteditable=""], [contenteditable="true" i], [contenteditable="plaintext-only" i]';
 
-/** Whether a box round el that clips or scrolls cuts any of it off. */
-function cutOff(el: Element, doc: Document): boolean {
-  const view = doc.defaultView;
-  if (!view) return false;
-  const r = el.getBoundingClientRect();
-  for (let c = el.parentElement; c && c !== doc.body && c !== doc.documentElement; c = c.parentElement) {
-    const st = view.getComputedStyle(c);
-    if (st.overflowX === "visible" && st.overflowY === "visible") continue;
-    const box = c.getBoundingClientRect();
-    const left = box.left + c.clientLeft;
-    const top = box.top + c.clientTop;
-    if (
-      r.left < left - 0.5 ||
-      r.top < top - 0.5 ||
-      r.right > left + c.clientWidth + 0.5 ||
-      r.bottom > top + c.clientHeight + 0.5
-    ) {
-      return true;
-    }
+/** How far a focus ring reaches past its control: --focus-ring's 2 px gap and 2 px of colour. */
+const RING = 4;
+
+/** Whether el, or anything between it and the box it scrolls in, is pinned in a sticky or fixed bar. */
+function pinned(el: Element, scroller: Element, view: Window): boolean {
+  for (let c: Element | null = el; c && c !== scroller; c = c.parentElement) {
+    const position = view.getComputedStyle(c).position;
+    if (position === "sticky" || position === "fixed") return true;
   }
   return false;
 }
 
+/** How far a box must scroll along one axis to show from..to whole inside start..end, or 0 when it shows already or can't. */
+function shortBy(from: number, to: number, start: number, end: number): number {
+  if (to - from > end - start) return 0;
+  if (from < start - 0.5) return from - start;
+  if (to > end + 0.5) return to - end;
+  return 0;
+}
+
 /**
- * Scrolls a control Tab just moved focus to whole into view, with the room for its
- * ring its scroll-margin keeps (base.css), when a box round it that scrolls cuts it
- * off. A browser leaves one it can partly see where it is, as along a row that
- * scrolls sideways, so its ring and part of its label stay cut off (#975). A control
- * wholly in view, as in a sticky bar, is left alone, so the page never creeps under
- * it. Only the browser's own Tab counts: a handler that took the key, and moves
- * focus itself, keeps its own choice, preventScroll included. Returns what stops it.
+ * Scrolls a control Tab just moved focus to, with its ring, into view inside each box
+ * round it that scrolls and cuts it off. A browser leaves one it can partly see where
+ * it is, as along a row that scrolls sideways, and leaves one flush with a box's edge,
+ * its ring cut off (#975). A control wholly in view with its ring is left alone, as is
+ * one pinned in a sticky or fixed bar, which scrolling can't move, so the page never
+ * creeps under it; the page itself is the browser's to scroll. Only the browser's own
+ * Tab counts: a handler that took the key, and moves focus itself, keeps its own
+ * choice, preventScroll included. Returns what stops it.
  */
 export function keepFocusInView(doc: Document = document): () => void {
   const view = doc.defaultView;
@@ -56,11 +54,20 @@ export function keepFocusInView(doc: Document = document): () => void {
     if (!moving) return;
     done();
     const el = event.target;
-    if (!(el instanceof HTMLElement) || el.closest(OWN_SCROLL)) return;
-    const box = el.getBoundingClientRect();
-    // One taller or wider than the screen can't be shown whole; the browser's own scroll is the best there is.
-    if (view && (box.height > view.innerHeight || box.width > view.innerWidth)) return;
-    if (cutOff(el, doc)) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!view || !(el instanceof HTMLElement) || el.closest(OWN_SCROLL)) return;
+    for (let c = el.parentElement; c && c !== doc.body && c !== doc.documentElement; c = c.parentElement) {
+      const st = view.getComputedStyle(c);
+      if (st.overflowX === "visible" && st.overflowY === "visible") continue;
+      if (c.scrollWidth <= c.clientWidth && c.scrollHeight <= c.clientHeight) continue;
+      if (pinned(el, c, view)) return;
+      const r = el.getBoundingClientRect();
+      const box = c.getBoundingClientRect();
+      const left = box.left + c.clientLeft;
+      const top = box.top + c.clientTop;
+      const dx = shortBy(r.left - RING, r.right + RING, left, left + c.clientWidth);
+      const dy = shortBy(r.top - RING, r.bottom + RING, top, top + c.clientHeight);
+      if (dx !== 0 || dy !== 0) c.scrollBy({ left: dx, top: dy, behavior: "instant" });
+    }
   };
   view?.addEventListener("keydown", onKey);
   doc.addEventListener("focusin", onFocus);

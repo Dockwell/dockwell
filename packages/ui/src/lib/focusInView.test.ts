@@ -4,11 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { keepFocusInView } from "./focusInView";
 
-/** Gives an element a box on the screen, as jsdom lays nothing out. */
-function place(el: Element, left: number, top: number, width: number, height: number) {
+/** Gives an element a box on the screen, and what it holds, as jsdom lays nothing out. */
+function place(el: Element, left: number, top: number, width: number, height: number, holds = { width, height }) {
   el.getBoundingClientRect = () => DOMRect.fromRect({ x: left, y: top, width, height });
-  Object.defineProperty(el, "clientWidth", { configurable: true, value: width });
-  Object.defineProperty(el, "clientHeight", { configurable: true, value: height });
+  for (const [key, value] of Object.entries({
+    clientWidth: width,
+    clientHeight: height,
+    scrollWidth: holds.width,
+    scrollHeight: holds.height,
+  })) {
+    Object.defineProperty(el, key, { configurable: true, value });
+  }
 }
 
 const tab = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
@@ -21,14 +27,16 @@ describe("keepFocusInView", () => {
   let shown: HTMLElement;
 
   beforeEach(() => {
-    document.body.innerHTML = `<nav style="overflow-x: auto"><a href="#1">一</a><a href="#2">二</a><span tabindex="0" contenteditable="false">三</span></nav><div class="cm-editor"><div contenteditable="true" tabindex="0"></div></div><div tabindex="0" id="tall"></div>`;
-    HTMLElement.prototype.scrollIntoView = scrolled;
+    document.body.innerHTML = `<nav style="overflow-x: auto"><a href="#1">一</a><a href="#2">二</a><span tabindex="0" contenteditable="false">三</span><div tabindex="0" id="tall"></div><div style="position: sticky"><button>四</button></div></nav><div class="cm-editor" style="overflow: auto"><div contenteditable="true" tabindex="0"></div></div>`;
     nav = document.querySelector("nav") as HTMLElement;
-    [shown, hidden] = [...document.querySelectorAll("a")] as HTMLElement[];
-    // A row 300 px wide: the first link is wholly in it, the second runs past its end.
-    place(nav, 0, 100, 300, 52);
-    place(shown as HTMLElement, 4, 104, 120, 44);
-    place(hidden as HTMLElement, 250, 104, 120, 44);
+    nav.scrollBy = scrolled;
+    const links = [...document.querySelectorAll<HTMLElement>("a")];
+    shown = links[0] as HTMLElement;
+    hidden = links[1] as HTMLElement;
+    // A row 300 px wide that holds 500: the first link is wholly in it, ring and all; the second runs past its end.
+    place(nav, 0, 100, 300, 52, { width: 500, height: 52 });
+    place(shown, 4, 104, 120, 44);
+    place(hidden, 250, 104, 120, 44);
     stop = keepFocusInView(document);
   });
 
@@ -38,16 +46,24 @@ describe("keepFocusInView", () => {
     vi.useRealTimers();
   });
 
-  it("scrolls a control Tab moved to, which a box that scrolls cuts off, whole into view at the nearest edge", () => {
+  it("scrolls the box that cuts off a control Tab moved to, by enough to show it and its ring", () => {
     tab();
     hidden.focus();
-    expect(scrolled).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    expect(scrolled).toHaveBeenCalledWith({ left: 74, top: 0, behavior: "instant" });
   });
 
-  // #975's review, M1: a control in a sticky bar is wholly in view, and moving the page for it made the page creep.
-  it("leaves a control wholly in view where it is", () => {
+  // #975's review, M1: a control wholly in view is left where it is, so the page never creeps.
+  it("leaves a control wholly in view, ring and all, where it is", () => {
     tab();
     shown.focus();
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("leaves a control pinned in a sticky bar where it is, as scrolling can't move it", () => {
+    const button = document.querySelector("button") as HTMLElement;
+    place(button, 280, 104, 44, 44);
+    tab();
+    button.focus();
     expect(scrolled).not.toHaveBeenCalled();
   });
 
@@ -90,10 +106,16 @@ describe("keepFocusInView", () => {
     expect(scrolled).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves one taller than the screen to the browser's own scroll", () => {
+  it("scrolls one larger than the box it scrolls in only along the axis it fits", () => {
     const tall = document.getElementById("tall") as HTMLElement;
-    nav.append(tall);
-    place(tall, 250, 104, 120, window.innerHeight + 100);
+    place(nav, 0, 100, 300, 52, { width: 500, height: 400 });
+    place(tall, 250, 60, 120, 400);
+    tab();
+    tall.focus();
+    expect(scrolled).toHaveBeenCalledWith({ left: 74, top: 0, behavior: "instant" });
+    scrolled.mockReset();
+    place(tall, -100, 60, 600, 400);
+    tall.blur();
     tab();
     tall.focus();
     expect(scrolled).not.toHaveBeenCalled();

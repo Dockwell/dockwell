@@ -493,10 +493,16 @@ export async function checkNoOverflow(page: Page): Promise<string | undefined> {
       const wider = body.scrollWidth - body.clientWidth;
       if (wider <= 1) continue;
       const right = body.getBoundingClientRect().left + body.clientLeft + body.clientWidth;
-      const past = [...body.querySelectorAll("*")]
-        .filter((el) => el.getBoundingClientRect().right > right + 1 && el.getBoundingClientRect().width > 0)
-        .slice(-1)
-        .map((el) => `${named(el)} "${(el.textContent ?? "").trim().slice(0, 40)}"`);
+      // The text that runs past its right edge, which is what a person pans to read.
+      const past: string[] = [];
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node && past.length < 2; node = walker.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (range.getBoundingClientRect().right > right + 1 && node.parentElement) {
+          past.push(`"${(node.textContent ?? "").trim().slice(0, 40)}" in ${named(node.parentElement)}`);
+        }
+      }
       return `${named(body)} scrolls sideways by ${wider} px${past.length ? `: ${past.join(", ")}` : ""}`;
     }
     const fixed = [...document.querySelectorAll("body *")].filter((el) => getComputedStyle(el).position === "fixed");
