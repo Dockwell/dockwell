@@ -51,6 +51,9 @@ func (h *Handler) ReplicasWith(engine *revision.Engine, mesh func(context.Contex
 	h.replicaEngine, h.replicaMesh = engine, mesh
 	engine.ManagePostgresReplicas(h.applyReplica, h.checkPromotion)
 	engine.PostgresFenceWith(h.fenceRecorded)
+	if h.agents != nil {
+		h.agents.OnConnect(func(string) { h.wakeReplicaJobs() })
+	}
 }
 
 func (h *Handler) replicaDatabase(ctx context.Context, databaseID, project, environment string) (*placed, error) {
@@ -95,6 +98,15 @@ func (h *Handler) replicas(ctx context.Context, p *placed) ([]replicaStoreRow, e
 
 func replicaProblem(reason, message string) error {
 	return authapi.ReasonError(connect.CodeFailedPrecondition, errors.New(message), reason)
+}
+
+func replicaAgentOutdated(serverID, name string) *connect.Error {
+	name = cmp.Or(name, serverID)
+	err := authapi.ReasonError(connect.CodeFailedPrecondition,
+		fmt.Errorf("%s's agent needs an update to add a replica", name), "replica_agent_outdated")
+	err.Meta().Set("Dockwell-Server-Id", serverID)
+	err.Meta().Set("Dockwell-Server-Name", name)
+	return err
 }
 
 func (h *Handler) replicaCandidates(ctx context.Context, p *placed) ([]*v1.DatabaseReplica, bool, error) {
@@ -252,15 +264,17 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 	var edits []revision.Edit
 	switch {
 	case engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		if !source.GetReviewsWalRetention() {
+			return nil, replicaAgentOutdated(p.servers[0].ID, p.servers[0].Name)
+		}
 		replica.WalLimitMib = source.GetWalLimitMib()
-		if replica.WalLimitMib == 0 {
+		if replica.WalLimitMib == 0 || source.CurrentRetention == nil {
 			return nil, replicaProblem("replica_primary_unready", "The primary did not report a bounded WAL budget. Check its storage and update its agent")
 		}
+		reviewedCap := source.GetCurrentRetention()
+		replica.ReviewedWalCapMib = &reviewedCap
 		notes = append(notes, revision.Note{Reason: "postgres_replica_seed", Ref: ref, Message: fmt.Sprintf("Create a private replication login and WAL slot on %s. Copy a base backup to a separate volume on %s, then start streaming", p.servers[0].Name, target.GetServerName())},
-			revision.Note{Reason: "postgres_replica_wal_limit", Ref: ref, Message: fmt.Sprintf("Cap slot retention on the primary's WAL disk at %d MiB at checkpoints. If the slot loses required WAL, remove the replica and seed it again", replica.GetWalLimitMib())})
-		if current := source.GetCurrentRetention(); current > int64(replica.WalLimitMib) {
-			notes = append(notes, revision.Note{Reason: "postgres_replica_wal_limit_lowered", Ref: ref, Message: fmt.Sprintf("Lowers slot retention on %s from %d to %d MiB for every standby", p.servers[0].Name, current, replica.WalLimitMib)})
-		}
+			postgresRetentionNote(ref, p.servers[0].Name, source))
 	case database.ReplicaSQL(engine):
 		replica.Retention = database.ReplicaBinlogSeconds
 		if current := source.GetCurrentRetention(); current > 0 {
@@ -453,14 +467,21 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 	out := &v1.DatabaseReplica{ServerId: p.GetServer(), ServerName: h.replicaServerName(ctx, p.GetServer()), PrimaryServerId: p.GetPrimaryServer(), Port: p.GetPort(), State: "unknown", EnvironmentId: scope}
 	if p.GetPromoted() {
 		out.ServerId, out.ServerName, out.PrimaryServerId = p.GetPrimaryServer(), h.replicaServerName(ctx, p.GetPrimaryServer()), p.GetServer()
-		out.State = "retired"
-		if p.GetPrimaryAway() {
-			switch h.fenceReceipt(ctx, p) {
-			case "":
-				out.State = "fence_pending"
-			case "revoked":
-				out.State = "fence_revoked"
-			}
+		fence := h.fenceOutcome(ctx, p)
+		if out.ServerName == out.ServerId && fence.ServerName != "" {
+			out.ServerName = fence.ServerName
+		}
+		switch {
+		case fence.State == "fenced":
+			out.State = "retired"
+		case fence.State == "revoked":
+			out.State = "fence_revoked"
+		case fence.State == "removed":
+			out.State = "fence_removed"
+		case p.GetPrimaryAway():
+			out.State = "fence_pending"
+		default:
+			out.State = "promotion_unconfirmed"
 		}
 		return out
 	}
@@ -657,7 +678,8 @@ func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agen
 		ask.Accounts = nil
 	}
 	needsObserver := op == agentv1.PostgresReplicaCall_OPERATION_FENCE && database.ReplicaSQL(p.GetEngine()) && !p.GetPrimaryAway()
-	if !needsObserver && op != agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE && op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
+	authorizes := op == agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE || op == agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED
+	if !needsObserver && !authorizes && op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
 		ask.Password = ""
 	}
 	if op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
@@ -769,6 +791,16 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 	if source.GetAddress() != p.GetPrimaryAddress() || source.GetPort() != p.GetPort() || source.GetMajor() != p.GetMajor() || source.GetImage() != p.GetImage() || source.GetPrimaryVolume() != "" && source.GetPrimaryVolume() != p.GetPrimaryVolume() || p.GetPrimaryVolumeCreated() != "" && source.GetPrimaryVolumeCreated() != p.GetPrimaryVolumeCreated() {
 		return "", errors.New("the primary's address, volume or database version changed. Review a new replica plan")
 	}
+	authorize := agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE
+	if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		if !source.GetReviewsWalRetention() {
+			return "", replicaAgentOutdated(p.GetPrimaryServer(), h.replicaServerName(ctx, p.GetPrimaryServer()))
+		}
+		if p.ReviewedWalCapMib == nil || source.CurrentRetention == nil || source.GetCurrentRetention() != p.GetReviewedWalCapMib() || source.GetWalLimitMib() < p.GetWalLimitMib() {
+			return "", errors.New("the primary's WAL cap or available space changed after review. Review a new replica plan")
+		}
+		authorize = agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED
+	}
 	authorizing := false
 	defer func() {
 		if err == nil {
@@ -795,7 +827,7 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 	p = proto.CloneOf(p)
 	p.PrimaryContainer = source.GetContainer()
 	p.ReplicaAddress = standby.GetAddress()
-	if _, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, p, standby.GetAddress()); err != nil {
+	if _, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, authorize, p, standby.GetAddress()); err != nil {
 		return "", err
 	}
 	if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_SEED, p, ""); err != nil {
@@ -882,15 +914,13 @@ func (h *Handler) recordReplicaPlan(by revision.By, ref resource.Ref, summary st
 	}
 }
 
-func replicaCurrentWAL(p *spec.PostgresReplica, state *v1.DatabaseReplica) uint32 {
-	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		return 0
+func replicaCurrentWAL(p *spec.PostgresReplica, state *v1.DatabaseReplica) *uint32 {
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || state.CurrentRetention == nil {
+		return nil
 	}
-	if state.CurrentRetention != nil {
-		if current := state.GetCurrentRetention(); current >= 0 && current <= int64(^uint32(0)) {
-			return uint32(current)
-		}
-		return 0
+	if current := state.GetCurrentRetention(); current >= 0 && current <= int64(^uint32(0)) {
+		limit := uint32(current)
+		return &limit
 	}
-	return p.GetWalLimitMib()
+	return nil
 }

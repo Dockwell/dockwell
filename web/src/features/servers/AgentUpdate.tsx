@@ -105,11 +105,13 @@ export function UpgradeAgentLink({
   size = "sm",
   variant = "secondary",
   className,
+  onClick,
 }: {
   serverIds: readonly string[];
   size?: "sm" | "md";
   variant?: "primary" | "secondary" | "ghost";
   className?: string;
+  onClick?: () => void;
 }) {
   const { t } = useLingui();
   const may = useMayUpgradeAgents();
@@ -120,6 +122,7 @@ export function UpgradeAgentLink({
       search={{ servers: [...serverIds].join(","), action: "upgrade" }}
       variant={variant}
       size={size}
+      onClick={onClick}
       {...(className ? { className } : {})}
     >
       {serverIds.length === 1 ? t`Upgrade agent` : t`Upgrade agents`}

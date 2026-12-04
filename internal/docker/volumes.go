@@ -89,11 +89,32 @@ func (c *Client) InspectVolume(ctx context.Context, name string) (*Volume, error
 // CreateVolume creates a volume. The engine returns the one there is when
 // one of the name exists already.
 func (c *Client) CreateVolume(ctx context.Context, v *VolumeCreate) (*Volume, error) {
+	if c.GuardVolumeCreate != nil {
+		release, err := c.GuardVolumeCreate(ctx, v.Name)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	var out Volume
 	if err := c.do(ctx, http.MethodPost, "/volumes/create", nil, v, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ReconcileMissingVolume clears local deletion guards after confirming the
+// volume is absent. It leaves any volume recreated since the first read alone.
+func (c *Client) ReconcileMissingVolume(ctx context.Context, name string) error {
+	if c.GuardVolumeRemoval == nil {
+		return nil
+	}
+	finish := c.GuardVolumeRemoval(name)
+	_, err := c.InspectVolume(ctx, name)
+	if IsNotFound(err) {
+		return finish(true)
+	}
+	return errors.Join(err, finish(false))
 }
 
 // RemoveVolume removes a volume and its data. One a container uses is
@@ -105,7 +126,13 @@ func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 	}
 	err := c.do(ctx, http.MethodDelete, "/volumes/"+esc(name), url.Values{"force": {"false"}}, nil, nil)
 	if finish != nil {
-		return errors.Join(err, finish(err == nil || IsNotFound(err)))
+		finishErr := finish(err == nil || IsNotFound(err))
+		if finishErr != nil && IsNotFound(err) {
+			// An already deleted volume still needs its fence removed. Return
+			// the cleanup error so callers cannot mistake it for a Docker 404.
+			return finishErr
+		}
+		return errors.Join(err, finishErr)
 	}
 	return err
 }

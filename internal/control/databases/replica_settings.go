@@ -13,8 +13,23 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/revision"
 )
+
+func postgresRetentionNote(ref resource.Ref, primary string, source *agentv1.PostgresReplicaResult) revision.Note {
+	limit := source.GetWalLimitMib()
+	current := source.GetCurrentRetention()
+	names := []string{primary, strconv.FormatInt(current, 10), strconv.FormatUint(uint64(limit), 10)}
+	switch {
+	case current > int64(limit):
+		return revision.Note{Reason: "postgres_replica_wal_limit_lowered", Ref: ref, Names: names, Message: fmt.Sprintf("Lowers slot retention on %s from %d to %d MiB for every standby", primary, current, limit)}
+	case current == -1:
+		return revision.Note{Reason: "postgres_replica_wal_limit_lowered", Ref: ref, Names: names, Message: fmt.Sprintf("Lowers slot retention on %s from unlimited to %d MiB for every standby", primary, limit)}
+	default:
+		return revision.Note{Reason: "postgres_replica_wal_limit", Ref: ref, Names: names, Message: fmt.Sprintf("Cap slot retention on the primary's WAL disk at %d MiB at checkpoints. If the slot loses required WAL, remove the replica and seed it again", limit)}
+	}
+}
 
 func cacheReplicaEngine(engine spec.ReplicaEngine) bool {
 	return engine == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || engine == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY

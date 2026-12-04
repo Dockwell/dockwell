@@ -77,6 +77,7 @@ type Handler struct {
 	replicaMesh      func(context.Context) (*dockwellv1.GetServerMeshResponse, error)
 	replicaRPC       func(context.Context, string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
 	replicaConnected func(string) bool
+	replicaJobWake   chan struct{}
 	changes          Changes
 	agents           *agentapi.Agents
 	backups          Backups
@@ -128,7 +129,7 @@ type keptReading struct {
 // New returns a handler that reads the store through keeper, asks agents what each
 // database says, and backups for what's kept of each.
 func New(ch Changes, agents *agentapi.Agents, backups Backups, db *store.DB, keeper Secrets, logger *slog.Logger) *Handler {
-	return &Handler{changes: ch, agents: agents, backups: backups, db: db, keeper: keeper, logger: logger, now: time.Now, kept: map[string]keptReading{}, features: map[string]string{}, signIns: map[string]signInAnswer{}, signInsBy: map[string][]time.Time{}}
+	return &Handler{changes: ch, agents: agents, backups: backups, db: db, keeper: keeper, logger: logger, now: time.Now, replicaJobWake: make(chan struct{}, 1), kept: map[string]keptReading{}, features: map[string]string{}, signIns: map[string]signInAnswer{}, signInsBy: map[string][]time.Time{}}
 }
 
 // ImportWith sets how PlanDatabaseImport plans a restore from a staged dump upload.

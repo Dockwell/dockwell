@@ -132,6 +132,11 @@ func (p *Progress) ended(server, resourceID string) bool {
 	return i >= 0 && p.Steps[i].State.Final()
 }
 
+func (p *Progress) stepSucceeded(server, resourceID string) bool {
+	i := p.index(server, resourceID)
+	return i >= 0 && p.Steps[i].State == StepDone
+}
+
 // Update is one event of a watched change: a step moved on, or the change
 // did.
 type Update struct {

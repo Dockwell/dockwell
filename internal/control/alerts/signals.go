@@ -1021,7 +1021,7 @@ type ReplicaReading struct {
 	WalStatus    string
 	Primary      string
 	Replica      string
-	WalLimitMiB  uint32
+	WalLimitMiB  *uint32
 }
 
 func (s *signals) databaseReplicas(ctx context.Context, r rule) ([]finding, error) {
@@ -1040,10 +1040,14 @@ func (s *signals) databaseReplicas(ctx context.Context, r rule) ([]finding, erro
 			subjectName: row.Database, path: "/databases/" + row.DatabaseID, verdict: fine,
 		}
 		switch {
-		case row.State == "retired" || row.State == "fence_revoked":
+		case row.State == "retired":
 			// A completed fence resolves the alert.
+		case row.State == "fence_revoked" || row.State == "fence_removed":
+			f.ended = replicaFenceRetired
+			f.facts.Server = row.Replica
 		case row.State == "fence_pending":
 			f.verdict = holds
+			f.facts.Server = row.Replica
 			f.title = "Old primary on " + row.Replica + " not fenced yet"
 			f.detail = "The old primary may still accept writes. Reconnect its agent and check that Docker can stop the old database."
 		case row.WalStatus == "lost" || slotWALHigh(row):
@@ -1077,9 +1081,12 @@ func (s *signals) databaseReplicas(ctx context.Context, r rule) ([]finding, erro
 }
 
 func slotWALHigh(row *ReplicaReading) bool {
-	if row.RetainedWAL == nil || row.WalLimitMiB == 0 {
+	if row.RetainedWAL == nil || row.WalLimitMiB == nil {
 		return false
 	}
-	limit := int64(row.WalLimitMiB) << 20
+	limit := int64(*row.WalLimitMiB) << 20
+	if limit == 0 {
+		return *row.RetainedWAL > 0
+	}
 	return *row.RetainedWAL >= limit*3/4 || row.SafeWAL != nil && *row.SafeWAL <= limit/4
 }

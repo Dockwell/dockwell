@@ -1128,6 +1128,27 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "postgres_replica_wal_limit_lowered": {
+        const [primary, current, limit] = note.names;
+        if (!primary || !current || !limit) break;
+        return {
+          key,
+          title:
+            current === "-1"
+              ? t`Lowers slot retention on ${primary} from unlimited to ${limit} MiB for every standby`
+              : t`Lowers slot retention on ${primary} from ${current} to ${limit} MiB for every standby`,
+          detail: t`If a slot loses required WAL, remove its replica and add it again.`,
+        };
+      }
+      case "postgres_replica_wal_limit": {
+        const limit = note.names[2];
+        if (!limit) break;
+        return {
+          key,
+          title: t`Caps slot retention on the primary's WAL disk at ${limit} MiB at checkpoints`,
+          detail: t`If a slot loses required WAL, remove its replica and add it again.`,
+        };
+      }
       case "mesh_paths_on_apply":
         return {
           key,

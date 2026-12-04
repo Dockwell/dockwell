@@ -158,8 +158,9 @@ func TestAnEditReplacedAtCloudflareIsSaid(t *testing.T) {
 
 func TestReplicaAlertsIdentifyTheDiskAndPendingFence(t *testing.T) {
 	held := int64(100 << 20)
+	limit := uint32(128)
 	replicas := []ReplicaReading{
-		{DatabaseID: "svc_db", ReplicaID: "dbr_slot", ServerID: "srv_replica", Database: "db", Primary: "primary example", Replica: "replica example", State: "broken", WalLimitMiB: 128, RetainedWAL: &held},
+		{DatabaseID: "svc_db", ReplicaID: "dbr_slot", ServerID: "srv_replica", Database: "db", Primary: "primary example", Replica: "replica example", State: "broken", WalLimitMiB: &limit, RetainedWAL: &held},
 		{DatabaseID: "svc_db", ReplicaID: "dbr_retired", ServerID: "srv_old", Database: "db", Replica: "old example", State: "fence_pending"},
 	}
 	rule := rule{spec: &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_REPLICA}}
@@ -184,4 +185,62 @@ func TestReplicaAlertsIdentifyTheDiskAndPendingFence(t *testing.T) {
 	if f := read()[1]; f.verdict != fine {
 		t.Errorf("completed fence did not resolve the alert: %+v", f)
 	}
+	limit = 0
+	if f := read()[0]; f.facts.Variant != "slot_wal" {
+		t.Errorf("retained WAL with a zero cap should still warn: %+v", f)
+	}
+}
+
+func TestReplicaFenceAlertResolvesWithTheReasonWhenServerLosesAccess(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		row := ReplicaReading{DatabaseID: "svc_db", ReplicaID: "dbr_old", ServerID: "srv_old", Database: "db", Replica: "old example", State: "fence_pending"}
+		e := &Evaluator{DB: db, Replicas: func(context.Context) ([]ReplicaReading, error) { return []ReplicaReading{row}, nil }}
+		e.init()
+		r := rule{id: "alr_replica", spec: &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_REPLICA, Duration: "2m"}}
+		read := func() []finding {
+			t.Helper()
+			s := &signals{e: e}
+			found, err := s.databaseReplicas(ctx, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return found
+		}
+		e.judge(r, read(), nil, t0, false)
+		openedAt := t0.Add(2 * time.Minute)
+		open, _ := e.judge(r, read(), nil, openedAt, false)
+		if len(open) != 1 {
+			t.Fatalf("pending fence opened %d alerts", len(open))
+		}
+		if err := e.write(ctx, open, nil, openedAt); err != nil {
+			t.Fatal(err)
+		}
+		row.State = "fence_revoked"
+		now := openedAt.Add(time.Second)
+		_, resolved := e.judge(r, read(), open, now, false)
+		if len(resolved) != 1 {
+			t.Fatalf("access revoked, got %d resolutions", len(resolved))
+		}
+		if err := e.write(ctx, nil, resolved, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			a, err := tx.GetAlert(ctx, open[0].ID)
+			if err != nil {
+				return err
+			}
+			if a.ResolvedAt == nil || a.Ended != replicaFenceRetired {
+				t.Errorf("alert resolved without its reason: %+v", a)
+			}
+			message := (Message{Status: "resolved", Alerts: []store.Alert{a}}).Text()
+			if !strings.Contains(message, "old example lost access to Dockwell") || !strings.Contains(message, "Stop the old primary on old example") {
+				t.Errorf("resolution notification = %q", message)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

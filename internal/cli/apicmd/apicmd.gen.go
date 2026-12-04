@@ -6156,6 +6156,7 @@ func Kinds() []*apicli.Kind {
 				{Path: "source_server_id"},
 				{Path: "configures_primary"},
 				{Path: "binlog_size_limit"},
+				{Path: "reviewed_wal_cap_mib", Help: "PostgreSQL's cluster-wide cap seen at review, in MiB. -1 means unlimited."},
 			},
 		},
 		{

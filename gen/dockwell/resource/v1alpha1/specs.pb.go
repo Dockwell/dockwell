@@ -15154,8 +15154,10 @@ type PostgresReplica struct {
 	SourceServerId       uint32                    `protobuf:"varint,24,opt,name=source_server_id,json=sourceServerId,proto3" json:"source_server_id,omitempty"`
 	ConfiguresPrimary    bool                      `protobuf:"varint,25,opt,name=configures_primary,json=configuresPrimary,proto3" json:"configures_primary,omitempty"`
 	BinlogSizeLimit      int64                     `protobuf:"varint,26,opt,name=binlog_size_limit,json=binlogSizeLimit,proto3" json:"binlog_size_limit,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// PostgreSQL's cluster-wide cap seen at review, in MiB. -1 means unlimited.
+	ReviewedWalCapMib *int64 `protobuf:"varint,27,opt,name=reviewed_wal_cap_mib,json=reviewedWalCapMib,proto3,oneof" json:"reviewed_wal_cap_mib,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PostgresReplica) Reset() {
@@ -15366,6 +15368,13 @@ func (x *PostgresReplica) GetConfiguresPrimary() bool {
 func (x *PostgresReplica) GetBinlogSizeLimit() int64 {
 	if x != nil {
 		return x.BinlogSizeLimit
+	}
+	return 0
+}
+
+func (x *PostgresReplica) GetReviewedWalCapMib() int64 {
+	if x != nil && x.ReviewedWalCapMib != nil {
+		return *x.ReviewedWalCapMib
 	}
 	return 0
 }
@@ -16962,7 +16971,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"generation\x12\x19\n" +
 	"\bwait_for\x18\x04 \x03(\tR\awaitFor\x12\x1f\n" +
 	"\vserver_name\x18\x05 \x01(\tR\n" +
-	"serverName\"\xe9\a\n" +
+	"serverName\"\xb8\b\n" +
 	"\x0fPostgresReplica\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x18\n" +
@@ -16992,7 +17001,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x16primary_volume_created\x18\x17 \x01(\tR\x14primaryVolumeCreated\x12(\n" +
 	"\x10source_server_id\x18\x18 \x01(\rR\x0esourceServerId\x12-\n" +
 	"\x12configures_primary\x18\x19 \x01(\bR\x11configuresPrimary\x12*\n" +
-	"\x11binlog_size_limit\x18\x1a \x01(\x03R\x0fbinlogSizeLimit\"\xbf\x01\n" +
+	"\x11binlog_size_limit\x18\x1a \x01(\x03R\x0fbinlogSizeLimit\x124\n" +
+	"\x14reviewed_wal_cap_mib\x18\x1b \x01(\x03H\x00R\x11reviewedWalCapMib\x88\x01\x01B\x17\n" +
+	"\x15_reviewed_wal_cap_mib\"\xbf\x01\n" +
 	"\x16PostgresReplicaAccount\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
 	"\x04user\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.DatabaseUserH\x00R\x04user\x12I\n" +
@@ -17702,6 +17713,7 @@ func file_dockwell_resource_v1alpha1_specs_proto_init() {
 		(*AlertChannel_Discord)(nil),
 		(*AlertChannel_Telegram)(nil),
 	}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[132].OneofWrappers = []any{}
 	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[133].OneofWrappers = []any{
 		(*PostgresReplicaAccount_User)(nil),
 		(*PostgresReplicaAccount_Database)(nil),

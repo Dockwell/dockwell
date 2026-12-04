@@ -17,6 +17,7 @@ import (
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 )
@@ -26,7 +27,9 @@ import (
 func (r *ReplicaRuntime) InstallFence() {
 	r.Client.GuardCreate = r.guardCreate
 	r.Client.GuardStart = r.guardStart
+	r.Client.GuardVolumeCreate = r.guardVolumeCreate
 	r.Client.GuardVolumeRemoval = r.guardVolumeRemoval
+	r.Client.GuardVolumeRestore = r.guardVolumeRestore
 }
 
 func replicaVolume(scope string, p *spec.PostgresReplica) string {
@@ -72,7 +75,7 @@ func (r *ReplicaRuntime) mark(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-var errPrimaryFenced = errors.New("this database primary was fenced for promotion. Rebuild its data as a standby before starting it")
+var errPrimaryFenced = errors.New("this database was fenced during promotion. Dockwell will not start it. Rebuild it as a standby before using its data")
 
 func (r *ReplicaRuntime) checkFenced(container string, volumes []string) error {
 	if container != "" {
@@ -82,17 +85,30 @@ func (r *ReplicaRuntime) checkFenced(container string, volumes []string) error {
 	}
 	for _, name := range volumes {
 		if fenced, err := marked(r.marker("volume", name, "")); fenced || err != nil {
-			return errors.Join(errPrimaryFenced, err)
+			return fault.New(errors.Join(errPrimaryFenced, err), "volume %s still holds data from a primary fenced during promotion. Dockwell will not start a database on it. Install the database under a different name", name)
 		}
 	}
 	return nil
 }
 
-func (r *ReplicaRuntime) guardCreate(req *docker.CreateRequest) (func(), error) {
+func (r *ReplicaRuntime) guardVolumeRestore(name string, eligible time.Time) error {
+	r.fences.Lock()
+	defer r.fences.Unlock()
+	if fenced, err := marked(r.marker("volume", name, "")); fenced || err != nil {
+		return fault.New(errors.Join(errPrimaryFenced, err), "volume %s still holds data from a primary fenced during promotion. Dockwell will not restore it. Install under a different database name, or wait for Dockwell to remove the volume after %s UTC", name, eligible.UTC().Format("2006-01-02 15:04"))
+	}
+	return nil
+}
+
+func (r *ReplicaRuntime) guardCreate(ctx context.Context, req *docker.CreateRequest) (func(), error) {
 	r.fences.Lock()
 	var volumes []string
 	for _, mount := range req.HostConfig.Mounts {
 		if mount.Type == "volume" && !mount.ReadOnly {
+			if err := r.clearMissingVolumeFence(ctx, mount.Source); err != nil {
+				r.fences.Unlock()
+				return nil, err
+			}
 			volumes = append(volumes, mount.Source)
 		}
 	}
@@ -102,6 +118,27 @@ func (r *ReplicaRuntime) guardCreate(req *docker.CreateRequest) (func(), error) 
 		return nil, err
 	}
 	return r.fences.Unlock, nil
+}
+
+func (r *ReplicaRuntime) guardVolumeCreate(ctx context.Context, name string) (func(), error) {
+	r.fences.Lock()
+	if err := r.clearMissingVolumeFence(ctx, name); err != nil {
+		r.fences.Unlock()
+		return nil, err
+	}
+	return r.fences.Unlock, nil
+}
+
+// The fence lock is held across the absence check and the Docker create.
+func (r *ReplicaRuntime) clearMissingVolumeFence(ctx context.Context, name string) error {
+	hasFence, err := marked(r.marker("volume", name, ""))
+	if err != nil || !hasFence {
+		return err
+	}
+	if _, err := r.Client.InspectVolume(ctx, name); !docker.IsNotFound(err) {
+		return err
+	}
+	return r.clearVolumeFence(name)
 }
 
 func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), error) {
@@ -139,19 +176,23 @@ func (r *ReplicaRuntime) guardVolumeRemoval(name string) func(bool) error {
 		if !removed {
 			return nil
 		}
-		err := os.Remove(r.marker("volume", name, ""))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		dir, err := os.Open(r.FenceDir)
-		if err != nil {
-			return err
-		}
-		return errors.Join(dir.Sync(), dir.Close())
+		return r.clearVolumeFence(name)
 	}
+}
+
+func (r *ReplicaRuntime) clearVolumeFence(name string) error {
+	err := os.Remove(r.marker("volume", name, ""))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(r.FenceDir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 func (r *ReplicaRuntime) checkPrimaryVolume(ctx context.Context, p *spec.PostgresReplica) (bool, error) {
@@ -438,6 +479,11 @@ func waitForPrimaryDrain(ctx context.Context, deadline time.Time) error {
 }
 
 func (r *ReplicaRuntime) promote(ctx context.Context, scope string, p *spec.PostgresReplica) error {
+	r.primary.Lock()
+	defer r.primary.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	marker := r.marker("promoted", scope, p.GetSlot())
 	done, err := marked(marker)
 	if err != nil {
@@ -505,6 +551,8 @@ func (r *ReplicaRuntime) promotePostgres(ctx context.Context, c *docker.Containe
 	} else if out != "f" {
 		return errors.New("PostgreSQL did not report a recovery state")
 	}
+	// PostgreSQL has switched timelines. The normal shutdown of this container
+	// flushes its changes, so a separate checkpoint cannot block the handoff.
 	hba, err := r.psql(ctx, c.ID, p.GetFirstUser(), "SHOW hba_file")
 	if err != nil {
 		return err

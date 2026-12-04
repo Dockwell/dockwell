@@ -1899,6 +1899,9 @@ msgstr "{service} 在目标服务器上运行正常。清理将在 {source} 重�
 msgid "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
 msgstr "无法连接 {source}，{service} 少了一个副本。释放容量或重新连接 {source}。"
 
+msgid "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
+msgstr "{source} 已无法访问 Dockwell。旧主库可能仍接受写入。请在 {source} 上停止旧主库。"
+
 msgid "{source} was unreachable. A replica of {service} now runs on {target}."
 msgstr "{source} 曾失联。{service} 的一个副本现已在 {target} 上运行。"
 
@@ -14444,6 +14447,9 @@ msgstr "通过 {driver} 驱动，用于 {what}。"
 msgid "By the {driver} driver."
 msgstr "通过 {driver} 驱动。"
 
+msgid "Caps slot retention on the primary's WAL disk at {limit} MiB at checkpoints"
+msgstr "在检查点将主库 WAL 磁盘上的复制槽保留量限制为 {limit} MiB"
+
 msgid "Change Docker daemon settings on {server}"
 msgstr "更改 {server} 上的 Docker 守护进程设置"
 
@@ -14605,6 +14611,9 @@ msgstr "健康检查将恢复，路由可重新转发流量。依赖此工作负
 
 msgid "If a backup fails, the upgrade stops there, with nothing else done. Undoing this puts the old version back, but not what the new one changed in its data: restore the backup for that."
 msgstr "如果备份失败，升级会就此停止，不做其他操作。撤销会恢复旧版本，但不会恢复新版本对数据的改动：如需恢复数据，请恢复备份。"
+
+msgid "If a slot loses required WAL, remove its replica and add it again."
+msgstr "如果复制槽缺少所需的 WAL，请移除对应的副本后重新添加。"
 
 msgid "If it's a secret, set it in environment for the app to read instead."
 msgstr "如果它是机密，请改为在 environment 中设置，让应用从那里读取。"
@@ -14789,6 +14798,12 @@ msgstr "如果它的功能兼容版本更高，请先降到 {to}。"
 
 msgid "Lower its feature compatibility version to {to} first."
 msgstr "请先把它的功能兼容版本降到 {to}。"
+
+msgid "Lowers slot retention on {primary} from unlimited to {limit} MiB for every standby"
+msgstr "将 {primary} 上所有备用库的复制槽保留上限从无限制降至 {limit} MiB"
+
+msgid "Lowers slot retention on {primary} from {current} to {limit} MiB for every standby"
+msgstr "将 {primary} 上所有备用库的复制槽保留上限从 {current} MiB 降至 {limit} MiB"
 
 msgid "Measured at {rate}/s, plus time to verify the data and start the service."
 msgstr "实测速率为 {rate}/秒，另需预留验证数据和启动服务的时间。"
@@ -17759,8 +17774,9 @@ msgstr "最后重放的写入：{0}"
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 msgstr "{0} 上的旧主库尚未隔离。请重新连接其代理并检查 Docker。"
 
-msgid "Open server to stop the old primary"
-msgstr "打开服务器以停止旧主库"
+#. placeholder {0}: label(row)
+msgid "Open {0} to stop the old primary"
+msgstr "打开 {0} 以停止旧主库"
 
 msgid "Private network is off"
 msgstr "私有网络未启用"
@@ -17795,6 +17811,9 @@ msgstr "已退役的主库"
 msgid "Review step 2"
 msgstr "审查第 2 步"
 
+msgid "Server removed before fencing"
+msgstr "服务器在隔离前已被移除"
+
 msgid "Server revoked before fencing"
 msgstr "服务器在隔离前已被撤销"
 
@@ -17812,6 +17831,10 @@ msgstr "正在流式复制"
 
 msgid "Streaming stopped"
 msgstr "流式复制已停止"
+
+#. placeholder {0}: label(row)
+msgid "The old primary may still accept writes. Stop the old primary on {0}."
+msgstr "旧主库可能仍接受写入。请在 {0} 上停止旧主库。"
 
 msgid "The primary isn't healthy"
 msgstr "主库不健康"
@@ -17846,6 +17869,9 @@ msgstr "{name} 已宕机，因此它的副本已停止"
 
 msgid "{name} is down, so streaming stopped"
 msgstr "{name} 已宕机，因此流式复制已停止"
+
+msgid "{name}'s agent needs an update to add a replica"
+msgstr "需要升级 {name} 的代理才能添加副本"
 
 msgid "Create a database to import into"
 msgstr "请先创建一个用于导入的数据库"

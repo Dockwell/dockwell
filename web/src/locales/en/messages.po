@@ -1899,6 +1899,9 @@ msgstr "{service} is healthy on its destination. Cleanup waits for {source} to r
 msgid "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
 msgstr "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
 
+msgid "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
+msgstr "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
+
 msgid "{source} was unreachable. A replica of {service} now runs on {target}."
 msgstr "{source} was unreachable. A replica of {service} now runs on {target}."
 
@@ -14444,6 +14447,9 @@ msgstr "By the {driver} driver, for {what}."
 msgid "By the {driver} driver."
 msgstr "By the {driver} driver."
 
+msgid "Caps slot retention on the primary's WAL disk at {limit} MiB at checkpoints"
+msgstr "Caps slot retention on the primary's WAL disk at {limit} MiB at checkpoints"
+
 msgid "Change Docker daemon settings on {server}"
 msgstr "Change Docker daemon settings on {server}"
 
@@ -14605,6 +14611,9 @@ msgstr "Health checks resume and routes can serve the workload again. Dependent 
 
 msgid "If a backup fails, the upgrade stops there, with nothing else done. Undoing this puts the old version back, but not what the new one changed in its data: restore the backup for that."
 msgstr "If a backup fails, the upgrade stops there, with nothing else done. Undoing this puts the old version back, but not what the new one changed in its data: restore the backup for that."
+
+msgid "If a slot loses required WAL, remove its replica and add it again."
+msgstr "If a slot loses required WAL, remove its replica and add it again."
 
 msgid "If it's a secret, set it in environment for the app to read instead."
 msgstr "If it's a secret, set it in environment for the app to read instead."
@@ -14789,6 +14798,12 @@ msgstr "Lower its feature compatibility version to {to} first if it's higher."
 
 msgid "Lower its feature compatibility version to {to} first."
 msgstr "Lower its feature compatibility version to {to} first."
+
+msgid "Lowers slot retention on {primary} from unlimited to {limit} MiB for every standby"
+msgstr "Lowers slot retention on {primary} from unlimited to {limit} MiB for every standby"
+
+msgid "Lowers slot retention on {primary} from {current} to {limit} MiB for every standby"
+msgstr "Lowers slot retention on {primary} from {current} to {limit} MiB for every standby"
 
 msgid "Measured at {rate}/s, plus time to verify the data and start the service."
 msgstr "Measured at {rate}/s, plus time to verify the data and start the service."
@@ -17759,8 +17774,9 @@ msgstr "Last replayed write: {0}"
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 msgstr "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 
-msgid "Open server to stop the old primary"
-msgstr "Open server to stop the old primary"
+#. placeholder {0}: label(row)
+msgid "Open {0} to stop the old primary"
+msgstr "Open {0} to stop the old primary"
 
 msgid "Private network is off"
 msgstr "Private network is off"
@@ -17795,6 +17811,9 @@ msgstr "Retired primary"
 msgid "Review step 2"
 msgstr "Review step 2"
 
+msgid "Server removed before fencing"
+msgstr "Server removed before fencing"
+
 msgid "Server revoked before fencing"
 msgstr "Server revoked before fencing"
 
@@ -17812,6 +17831,10 @@ msgstr "Streaming"
 
 msgid "Streaming stopped"
 msgstr "Streaming stopped"
+
+#. placeholder {0}: label(row)
+msgid "The old primary may still accept writes. Stop the old primary on {0}."
+msgstr "The old primary may still accept writes. Stop the old primary on {0}."
 
 msgid "The primary isn't healthy"
 msgstr "The primary isn't healthy"
@@ -17846,6 +17869,9 @@ msgstr "{name} is down, so its replica stopped"
 
 msgid "{name} is down, so streaming stopped"
 msgstr "{name} is down, so streaming stopped"
+
+msgid "{name}'s agent needs an update to add a replica"
+msgstr "{name}'s agent needs an update to add a replica"
 
 msgid "Create a database to import into"
 msgstr "Create a database to import into"

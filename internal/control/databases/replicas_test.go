@@ -4,11 +4,13 @@ package databases
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -159,7 +161,7 @@ func fixtureReplica() *spec.PostgresReplica {
 		DatabaseId: "svc_database", Service: "db", PrimaryServer: "srv_primary", Server: "srv_standby",
 		PrimaryContainer: "primary-container", PrimaryAddress: "10.112.0.2", PrimaryVolume: "primary-volume",
 		Image: replicaImage, Major: 17, Port: 5432, FirstUser: "postgres", Password: strings.Repeat("p", 32),
-		Slot: "dw_rep_1234567890abcdef12345678", WalLimitMib: 128,
+		Slot: "dw_rep_1234567890abcdef12345678", WalLimitMib: 128, ReviewedWalCapMib: proto.Int64(128),
 	}
 }
 
@@ -197,15 +199,24 @@ func TestReplicaCleanupDropsWALBeforeWaitingForTheStandby(t *testing.T) {
 		f.retryReplicaJobs(ctx)
 		f.operations(t)
 
+		inspected := &agentv1.PostgresReplicaResult{
+			Address: p.GetPrimaryAddress(), Port: p.GetPort(), Major: p.GetMajor(), Image: p.GetImage(),
+			WalLimitMib: p.GetWalLimitMib(), CurrentRetention: p.ReviewedWalCapMib, ReviewsWalRetention: true,
+		}
 		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 			switch call.GetOperation() {
 			case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
-				return &agentv1.PostgresReplicaResult{Address: p.GetPrimaryAddress(), Port: p.GetPort(), Major: p.GetMajor(), Image: p.GetImage()}, nil
+				return inspected, nil
 			case agentv1.PostgresReplicaCall_OPERATION_PREPARE:
 				if call.GetReplica().GetPassword() != "" {
 					t.Fatal("PREPARE received the replication password")
 				}
 				return &agentv1.PostgresReplicaResult{Address: "10.112.0.62"}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED:
+				if call.GetReplica().GetPassword() != p.GetPassword() || call.GetReplica().GetReviewedWalCapMib() != p.GetReviewedWalCapMib() {
+					t.Fatal("reviewed authorization lost the password or the reviewed cap")
+				}
+				return &agentv1.PostgresReplicaResult{}, nil
 			case agentv1.PostgresReplicaCall_OPERATION_SEED:
 				f.up[p.GetServer()] = false
 				return nil, resource.ErrLost
@@ -217,7 +228,7 @@ func TestReplicaCleanupDropsWALBeforeWaitingForTheStandby(t *testing.T) {
 			t.Fatalf("failed add = %v, want a failed change whose slot is dropped", err)
 		}
 		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY, agentv1.PostgresReplicaCall_OPERATION_PREPARE,
-			agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_SEED,
+			agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED, agentv1.PostgresReplicaCall_OPERATION_SEED,
 			agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_REMOVE)
 		f.up[p.GetServer()] = true
 		f.retryReplicaJobs(ctx)
@@ -227,7 +238,7 @@ func TestReplicaCleanupDropsWALBeforeWaitingForTheStandby(t *testing.T) {
 			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PREPARE {
 				return nil, errors.New("the standby container could not be made")
 			}
-			return &agentv1.PostgresReplicaResult{Address: p.GetPrimaryAddress(), Port: p.GetPort(), Major: p.GetMajor(), Image: p.GetImage()}, nil
+			return inspected, nil
 		}
 		if _, err := f.addReplica(ctx, replicaEnv, p); err == nil {
 			t.Fatal("PREPARE failure was ignored")
@@ -289,11 +300,47 @@ func TestReplicaPromotionVerifiesReachabilityAndRetriesTheFence(t *testing.T) {
 			t.Fatal("successful retry did not record the fence")
 		}
 		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_FENCE, agentv1.PostgresReplicaCall_OPERATION_FENCE)
-		p.PrimaryAway = false
+		if _, err := f.promoteReplica(ctx, replicaEnv, p); err != nil {
+			t.Fatal(err)
+		}
+		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_PROMOTE)
+	})
+}
+
+func TestReplicaPromotionWithLostReplyUsesTheRecordedFence(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, ctx, p := newReplicaFixture(t, backend), t.Context(), fixtureReplica()
+		p.Promoted = true
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
+				return nil, resource.ErrLost
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+		if _, err := f.promoteReplica(ctx, replicaEnv, p); !errors.Is(err, resource.ErrLost) {
+			t.Fatalf("promotion with a lost reply: %v", err)
+		}
+		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_FENCE, agentv1.PostgresReplicaCall_OPERATION_PROMOTE)
+		f.up[p.GetPrimaryServer()] = false
+		f.ask = nil
+		if _, err := f.promoteReplica(ctx, replicaEnv, p); err != nil {
+			t.Fatalf("resume contacted the already fenced primary: %v", err)
+		}
+		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_PROMOTE)
+	})
+}
+
+func TestReplicaPromotionFencesAReturnedPrimaryBeforePromoting(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, ctx, p := newReplicaFixture(t, backend), t.Context(), fixtureReplica()
+		p.Promoted, p.PrimaryAway = true, true
 		if _, err := f.promoteReplica(ctx, replicaEnv, p); err != nil {
 			t.Fatal(err)
 		}
 		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_FENCE, agentv1.PostgresReplicaCall_OPERATION_PROMOTE)
+		if !f.fenceRecorded(ctx, p) {
+			t.Fatal("promotion never recorded the returning primary's fence")
+		}
 	})
 }
 
@@ -303,15 +350,17 @@ func TestReplicaRPCsReviewAddRemoveAndPromotion(t *testing.T) {
 		f.save(t, "service", replicaEnv, p.GetService(), p.GetDatabaseId(), fixturePrimary(), p.GetPrimaryServer())
 		f.save(t, "service", replicaEnv, "web", "svc_web", &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx"}}}, p.GetServer())
 		peer := &v1.ServerMeshPeer{ServerId: p.GetServer(), Name: p.GetServer(), Running: true}
+		reviewsWAL := true
 		f.replicaMesh = func(context.Context) (*v1.GetServerMeshResponse, error) {
 			return &v1.GetServerMeshResponse{Servers: []*v1.ServerMesh{{ServerId: p.GetPrimaryServer(), Address: "10.111.255.1", Peers: []*v1.ServerMeshPeer{peer}}}}, nil
 		}
 		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 			switch call.GetOperation() {
 			case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
+				current := int64(200)
 				return &agentv1.PostgresReplicaResult{
 					Address: p.GetPrimaryAddress(), Port: p.GetPort(), Major: p.GetMajor(), Image: p.GetImage(),
-					Container: p.GetPrimaryContainer(), PrimaryVolume: p.GetPrimaryVolume(), WalLimitMib: p.GetWalLimitMib(),
+					Container: p.GetPrimaryContainer(), PrimaryVolume: p.GetPrimaryVolume(), WalLimitMib: p.GetWalLimitMib(), CurrentRetention: &current, ReviewsWalRetention: reviewsWAL,
 				}, nil
 			case agentv1.PostgresReplicaCall_OPERATION_STATUS:
 				return &agentv1.PostgresReplicaResult{Address: "10.112.0.62", InRecovery: true, State: "streaming", ReceivedLsn: "0/1200", ReplayUnix: f.now().Add(-30 * time.Minute).Unix()}, nil
@@ -338,12 +387,17 @@ func TestReplicaRPCsReviewAddRemoveAndPromotion(t *testing.T) {
 		refused(add(p.GetServer(), 0), "no reachable mesh path")
 		peer.Running = true
 		refused(add(p.GetServer(), 16), "major differs")
+		reviewsWAL = false
+		checkReplicaUpgradeRefusal(t, add(p.GetServer(), 17), p.GetPrimaryServer())
+		reviewsWAL = true
 		if err := add(p.GetServer(), 17); err != nil {
 			t.Fatal(err)
 		}
 		planned := f.plans.Edits[0]
-		if planned.Ref.Kind != pgreplica.Kind || planned.Spec.(*spec.PostgresReplica).GetWalLimitMib() != 128 ||
-			!slices.ContainsFunc(f.plans.Notes, func(n revision.Note) bool { return strings.Contains(n.Message, "128 MiB") }) {
+		if planned.Ref.Kind != pgreplica.Kind || planned.Spec.(*spec.PostgresReplica).GetWalLimitMib() != 128 || planned.Spec.(*spec.PostgresReplica).GetReviewedWalCapMib() != 200 ||
+			!slices.ContainsFunc(f.plans.Notes, func(n revision.Note) bool {
+				return n.Message == "Lowers slot retention on srv_primary from 200 to 128 MiB for every standby" && slices.Equal(n.Names, []string{"srv_primary", "200", "128"})
+			}) || slices.ContainsFunc(f.plans.Notes, func(n revision.Note) bool { return n.Reason == "postgres_replica_wal_limit" }) {
 			t.Fatalf("add plan omits the reviewed WAL bound: %+v", f.plans.Notes)
 		}
 		f.save(t, string(pgreplica.Kind), replicaEnv, planned.Ref.Name, "dbr_standby", p, p.GetServer())
@@ -420,6 +474,63 @@ func TestReplicaRPCsReviewAddRemoveAndPromotion(t *testing.T) {
 		other.Server, other.Slot = "srv_other", "dw_rep_2234567890abcdef12345678"
 		f.save(t, string(pgreplica.Kind), replicaEnv, "other-standby", "dbr_other", other, other.GetServer())
 		refused(promote(), "Other standbys still follow this timeline")
+	})
+}
+
+func checkReplicaUpgradeRefusal(t *testing.T, err error, server string) {
+	t.Helper()
+	var problem *connect.Error
+	if !errors.As(err, &problem) || problem.Code() != connect.CodeFailedPrecondition ||
+		problem.Meta().Get("Dockwell-Error") != "replica_agent_outdated" ||
+		problem.Meta().Get("Dockwell-Server-Id") != server || problem.Meta().Get("Dockwell-Server-Name") != server {
+		t.Fatalf("older agent refusal omitted the reason or server: %v", err)
+	}
+}
+
+func TestReplicaAddRejectsUnreviewedWALBeforePreparing(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		for _, tc := range []struct {
+			name   string
+			change func(*spec.PostgresReplica, *agentv1.PostgresReplicaResult)
+		}{
+			{"old agent", func(_ *spec.PostgresReplica, result *agentv1.PostgresReplicaResult) {
+				result.ReviewsWalRetention = false
+			}},
+			{"unrecorded review", func(p *spec.PostgresReplica, result *agentv1.PostgresReplicaResult) {
+				p.ReviewedWalCapMib = nil
+				result.CurrentRetention = proto.Int64(0)
+			}},
+			{"missing live cap", func(p *spec.PostgresReplica, result *agentv1.PostgresReplicaResult) {
+				p.ReviewedWalCapMib = proto.Int64(0)
+				result.CurrentRetention = nil
+			}},
+			{"changed live cap", func(_ *spec.PostgresReplica, result *agentv1.PostgresReplicaResult) {
+				result.CurrentRetention = proto.Int64(100)
+			}},
+			{"smaller budget", func(_ *spec.PostgresReplica, result *agentv1.PostgresReplicaResult) { result.WalLimitMib = 100 }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f, p := newReplicaFixture(t, backend), fixtureReplica()
+				source := &agentv1.PostgresReplicaResult{
+					Address: p.GetPrimaryAddress(), Port: p.GetPort(), Major: p.GetMajor(), Image: p.GetImage(),
+					WalLimitMib: p.GetWalLimitMib(), CurrentRetention: p.ReviewedWalCapMib, ReviewsWalRetention: true,
+				}
+				tc.change(p, source)
+				f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+					if call.GetOperation() != agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY {
+						t.Fatalf("stale add reached %s", call.GetOperation())
+					}
+					return source, nil
+				}
+				_, err := f.addReplica(t.Context(), replicaEnv, p)
+				if tc.name == "old agent" {
+					checkReplicaUpgradeRefusal(t, err, p.GetPrimaryServer())
+				} else if err == nil || !strings.Contains(err.Error(), "Review a new replica plan") {
+					t.Fatalf("stale add = %v, want a fresh review", err)
+				}
+				f.operations(t, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY)
+			})
+		}
 	})
 }
 
@@ -626,7 +737,10 @@ func TestRevokingPrimaryEndsItsPendingFence(t *testing.T) {
 		if err := f.store.Update(ctx, func(tx *store.Tx) error { return tx.RevokeServer(ctx, p.GetPrimaryServer(), f.now()) }); err != nil {
 			t.Fatal(err)
 		}
+		// The store can revoke a server before its stream has been closed.
+		f.up[p.GetPrimaryServer()] = true
 		f.retryReplicaJobs(ctx)
+		f.operations(t)
 		if got := f.fenceReceipt(ctx, p); got != "revoked" {
 			t.Fatalf("revoked primary receipt = %s", got)
 		}
@@ -639,6 +753,129 @@ func TestRevokingPrimaryEndsItsPendingFence(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestPendingFenceEndsWhenTheServerRecordIsGone(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, p, ctx := newReplicaFixture(t, backend), fixtureReplica(), t.Context()
+		p.Promoted, p.PrimaryAway, p.PrimaryServer = true, true, "srv_removed"
+		if err := f.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), replicaEnv, p); err != nil {
+			t.Fatal(err)
+		}
+		// The fleet retains server records today. Simulate a missing record
+		// with a job queued while the old server's name was still known.
+		key := replicaJobKey(agentv1.PostgresReplicaCall_OPERATION_FENCE, p)
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			raw, err := tx.GetSetting(ctx, key)
+			if err != nil {
+				return err
+			}
+			var job replicaJob
+			if err := json.Unmarshal(raw, &job); err != nil {
+				return err
+			}
+			job.ServerName = "web-2"
+			raw, err = json.Marshal(job)
+			if err != nil {
+				return err
+			}
+			return tx.PutSetting(ctx, key, raw)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.retryReplicaJobs(ctx)
+		if status := f.replicaStatus(ctx, replicaEnv, p); status.GetState() != "fence_removed" || status.GetServerName() != "web-2" {
+			t.Fatalf("the removed primary lost its state or name: %v", status)
+		}
+		f.operations(t)
+	})
+}
+
+func TestReplicaOnlyShowsRetiredAfterThePrimaryIsFenced(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, p := newReplicaFixture(t, backend), fixtureReplica()
+		p.Promoted = true
+		ctx := t.Context()
+		if got := f.replicaStatus(ctx, replicaEnv, p).GetState(); got != "promotion_unconfirmed" {
+			t.Fatalf("unfenced primary appeared as %s", got)
+		}
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			return recordReplicaFence(ctx, tx, p, replicaFenceOutcome{State: "fenced"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.replicaStatus(ctx, replicaEnv, p).GetState(); got != "retired" {
+			t.Fatalf("fenced primary appeared as %s", got)
+		}
+	})
+}
+
+func TestReplicaFenceDistinguishesFleetRemovalFromRevocation(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, p, ctx := newReplicaFixture(t, backend), fixtureReplica(), t.Context()
+		p.Promoted, p.PrimaryAway = true, true
+		server := p.GetPrimaryServer()
+		if err := f.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, server, replicaEnv, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.RevokeServer(ctx, server, f.now()); err != nil {
+				return err
+			}
+			return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: f.now(), Action: "server.revoke", Subject: server, Target: server, Detail: "chg_remove"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.retryReplicaJobs(ctx)
+		if got := f.replicaStatus(ctx, replicaEnv, p).GetState(); got != "fence_removed" {
+			t.Fatalf("an ordinary fleet removal was labeled %s", got)
+		}
+		f.operations(t)
+	})
+}
+
+func TestReplicaReconnectWakesPendingFence(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, p := newReplicaFixture(t, backend), fixtureReplica()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var connected atomic.Bool
+		checked, fenced := make(chan struct{}, 1), make(chan struct{}, 1)
+		f.replicaConnected = func(string) bool {
+			if connected.Load() {
+				return true
+			}
+			checked <- struct{}{}
+			return false
+		}
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_FENCE {
+				fenced <- struct{}{}
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+		if err := f.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), replicaEnv, p); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f.RunReplicaJobs(ctx)
+		}()
+		t.Cleanup(func() { cancel(); <-done })
+		select {
+		case <-checked:
+		case <-time.After(4 * time.Second):
+			t.Fatal("replica jobs did not check the offline server")
+		}
+		connected.Store(true)
+		f.wakeReplicaJobs()
+		select {
+		case <-fenced:
+		case <-time.After(4 * time.Second):
+			t.Fatal("the returning primary waited for the periodic fence sweep")
 		}
 	})
 }
@@ -668,15 +905,19 @@ func TestReplicaAlertUsesTheLiveClusterRetention(t *testing.T) {
 	p := fixtureReplica()
 	actual := int64(64)
 	state := &v1.DatabaseReplica{CurrentRetention: &actual}
-	if got := replicaCurrentWAL(p, state); got != 64 {
-		t.Fatalf("replica warning uses %d MiB, want the live 64 MiB cap", got)
+	if got := replicaCurrentWAL(p, state); got == nil || *got != 64 {
+		t.Fatal("replica warning should use the live 64 MiB cap")
 	}
 	actual = -1
-	if got := replicaCurrentWAL(p, state); got != 0 {
-		t.Fatalf("an unlimited live cap became %d MiB", got)
+	if replicaCurrentWAL(p, state) != nil {
+		t.Fatal("an unlimited live cap became a numeric threshold")
 	}
-	if got := replicaCurrentWAL(p, &v1.DatabaseReplica{}); got != p.GetWalLimitMib() {
-		t.Fatalf("the older agent's recorded cap was lost: %d MiB", got)
+	actual = 0
+	if got := replicaCurrentWAL(p, state); got == nil || *got != 0 {
+		t.Fatal("a zero cap must be distinguishable from a missing WAL reading")
+	}
+	if replicaCurrentWAL(p, &v1.DatabaseReplica{}) != nil {
+		t.Fatal("a missing WAL reading used the recorded cap")
 	}
 }
 

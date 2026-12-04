@@ -1420,11 +1420,11 @@ export function alertTitle(
 }
 
 export function fleetAlertDetail(
-  a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverName" | "variant" | "where">,
+  a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverId" | "serverName" | "variant" | "where">,
   i18n: I18n,
 ): string {
   const service = a.subjectName;
-  const source = a.serverName;
+  const source = a.serverName || a.serverId;
   const target = a.where;
   switch (a.variant) {
     case "fleet_replica_replaced":
@@ -1437,6 +1437,10 @@ export function fleetAlertDetail(
       return i18n._(msg`${service} is healthy on its destination. Cleanup waits for ${source} to reconnect.`);
     case "fleet_move_cleanup_retry":
       return i18n._(msg`${service} is healthy on its destination. Cleanup failed on ${source}: ${target}.`);
+    case "replica_fence_retired":
+      return i18n._(
+        msg`${source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on ${source}.`,
+      );
     default:
       return "";
   }

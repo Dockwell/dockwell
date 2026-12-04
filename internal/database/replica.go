@@ -48,6 +48,11 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 		return r.primaryStatus(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
 		return r.inspectPrimary(ctx, scope, p)
+	case agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED:
+		if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || p.ReviewedWalCapMib == nil {
+			return nil, errors.New("the PostgreSQL WAL cap was not recorded at review. Review a new replica plan")
+		}
+		fallthrough
 	case agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_FINISH_SEED:
 		r.primary.Lock()
 		defer r.primary.Unlock()
@@ -124,12 +129,12 @@ func (r *ReplicaRuntime) inspectPrimary(ctx context.Context, scope string, p *sp
 	var limit uint32
 	var current int64
 	if !p.GetPromoted() {
-		limit, current, err = r.walBudget(ctx, c.ID, p.GetFirstUser())
+		limit, current, err = r.walBudget(ctx, c.ID, p.GetFirstUser(), p.ReviewedWalCapMib == nil)
 		if err != nil {
 			return nil, err
 		}
 	}
-	res := &agentv1.PostgresReplicaResult{Address: address, Container: c.ID, Image: c.Config.Image, Major: uint32(major), Port: uint32(port), WalLimitMib: limit, CurrentRetention: &current}
+	res := &agentv1.PostgresReplicaResult{Address: address, Container: c.ID, Image: c.Config.Image, Major: uint32(major), Port: uint32(port), WalLimitMib: limit, CurrentRetention: &current, ReviewsWalRetention: true}
 	for _, m := range c.Mounts {
 		if m.Type != "volume" || !m.RW || m.Destination != postgresVolume(int(major)) {
 			continue
@@ -349,7 +354,7 @@ func (r *ReplicaRuntime) authorize(ctx context.Context, scope string, call *agen
 	}
 	address := call.GetReplicaAddress()
 	var sql string
-	if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE {
+	if op := call.GetOperation(); op == agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE || op == agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED {
 		ip, err := netip.ParseAddr(address)
 		if err != nil || !ip.Is4() || !ip.IsPrivate() || !pgreplica.ValidPassword(p.GetPassword()) {
 			return errors.New("the replica needs a private IPv4 address and a generated replication password")
@@ -468,11 +473,13 @@ func (r *ReplicaRuntime) status(ctx context.Context, scope string, p *spec.Postg
 	res := &agentv1.PostgresReplicaResult{State: "catching_up", Address: address, Container: c.ID}
 	if err := r.checkFenced(c.ID, []string{replicaVolume(scope, p)}); err != nil {
 		res.State = "target_fenced"
-		return res, nil //nolint:nilerr // report the fence as a standby state.
+		return res, nil
 	}
 	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 		return r.nonPostgresStatus(ctx, c, p, res)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	out, err := r.psql(ctx, c.ID, p.GetFirstUser(), `SELECT pg_is_in_recovery(),
 COALESCE((SELECT status FROM pg_stat_wal_receiver LIMIT 1), ''),
 GREATEST(0, pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()))::bigint,
@@ -480,6 +487,9 @@ CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN 0
      ELSE GREATEST(0, EXTRACT(EPOCH FROM clock_timestamp() - pg_last_xact_replay_timestamp())::bigint) END,
 pg_last_wal_receive_lsn(), EXTRACT(EPOCH FROM pg_last_xact_replay_timestamp())::bigint`)
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, err
+		}
 		if c.State.StartedAt.Before(time.Now().Add(-time.Minute)) {
 			res.State = "broken"
 		}
@@ -553,9 +563,11 @@ func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, p *spe
 SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint,
        CASE WHEN pg_current_wal_lsn() = replay_lsn THEN 0
             ELSE EXTRACT(EPOCH FROM replay_lag)::bigint END,
-       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint, safe_wal_size, wal_status, setting
-FROM pg_settings LEFT JOIN pg_replication_slots ON slot_name = '%s' AND slot_type = 'physical'
-LEFT JOIN pg_stat_replication ON pid = active_pid WHERE name = 'max_slot_wal_keep_size'`, slot))
+	       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint, safe_wal_size, wal_status,
+       CASE WHEN cap = '-1' THEN -1 ELSE pg_size_bytes(cap) / 1048576 END
+FROM (SELECT current_setting('max_slot_wal_keep_size') AS cap) settings
+LEFT JOIN pg_replication_slots ON slot_name = '%s' AND slot_type = 'physical'
+LEFT JOIN pg_stat_replication ON pid = active_pid`, slot))
 	if err != nil {
 		return nil, err
 	}
@@ -587,7 +599,7 @@ const (
 )
 
 // The cluster-wide limit bounds space held by the oldest slot at checkpoints.
-func (r *ReplicaRuntime) walBudget(ctx context.Context, cid, user string) (uint32, int64, error) {
+func (r *ReplicaRuntime) walBudget(ctx context.Context, cid, user string, reviewing bool) (uint32, int64, error) {
 	out, err := r.psql(ctx, cid, user, `SELECT current_setting('data_directory'), setting FROM pg_settings WHERE name = 'max_slot_wal_keep_size'`)
 	if err != nil {
 		return 0, 0, err
@@ -605,18 +617,24 @@ func (r *ReplicaRuntime) walBudget(ctx context.Context, cid, user string) (uint3
 	if err != nil || kib/(10*1024) < minimumWALMiB {
 		return 0, 0, errors.New("the primary WAL filesystem has less than 640 MiB free. Free space before adding a replica")
 	}
-	limit := int64(min(kib/(10*1024), maximumWALMiB))
+	budget := kib / (10 * 1024)
+	if reviewing {
+		// Reserve a tenth of the calculated budget for writes between review
+		// and apply. The safety check during apply uses the full budget.
+		budget = max(minimumWALMiB, budget-budget/10)
+	}
+	limit := int64(min(budget, maximumWALMiB))
 	if current >= 0 {
 		limit = min(limit, current)
 	}
 	if limit <= 0 {
 		return 0, 0, errors.New("the primary has disabled slot WAL retention. Set a positive WAL limit before adding a replica")
 	}
-	return uint32(limit), current, nil //nolint:gosec // limit is positive and capped at maximumWALMiB.
+	return uint32(limit), current, nil
 }
 
 func (r *ReplicaRuntime) boundWAL(ctx context.Context, cid string, p *spec.PostgresReplica) error {
-	safe, current, err := r.walBudget(ctx, cid, p.GetFirstUser())
+	safe, current, err := r.walBudget(ctx, cid, p.GetFirstUser(), false)
 	if err != nil {
 		return err
 	}
@@ -624,12 +642,14 @@ func (r *ReplicaRuntime) boundWAL(ctx context.Context, cid string, p *spec.Postg
 	if limit == 0 || limit > maximumWALMiB {
 		return errors.New("the replica plan has no valid WAL retention limit. Review a new replica plan")
 	}
-	// Free space moves between review and apply on a primary taking writes, and
-	// one MiB of limit stands for 10 MiB of it, so a small drop mustn't refuse
-	// the add. Take the lower of the reviewed and fresh budgets: walBudget has
-	// already refused anything under the 64 MiB floor, and a tighter limit set
-	// since stays as it is.
-	limit = min(limit, safe)
+	// A single reviewed add may lower retention for every slot. Keep the
+	// reviewed cap and its precondition together under the primary's lock.
+	if p.ReviewedWalCapMib != nil && current != p.GetReviewedWalCapMib() {
+		return errors.New("the primary's WAL retention changed after review. Review a new replica plan for the current cap")
+	}
+	if safe < limit {
+		return errors.New("the primary's WAL disk can no longer support the reviewed limit. Review a new replica plan for the available space")
+	}
 	if current == int64(limit) {
 		return nil
 	}

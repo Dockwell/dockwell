@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -234,6 +235,9 @@ func TestPostgresReplicaPlanSealsItsPasswordAndRemovesItsVolume(t *testing.T) {
 			t.Fatalf("apply ran %d remove operations", removed)
 		}
 		fleet["srv_B"].online.Store(true)
+		if undo, err := e.Undo(ctx, del.Change, By{Actor: "usr_test"}); undo != nil || !errors.Is(err, ErrCantUndo) || !strings.Contains(err.Error(), "Add the replica again") {
+			t.Fatalf("undo of applied replica removal = %v, %v; want a refusal before apply", undo, err)
+		}
 		p.Slot = "dw_rep_2234567890abcdef12345678"
 		apply(t, e, propose(t, e, "Add replacement standby", Edit{Ref: ref, Spec: p, Servers: []string{"srv_B"}}))
 		fleet["srv_A"].online.Store(false)
@@ -309,6 +313,250 @@ func TestPostgresReplicaPromotionCanRetireAnOfflinePlacement(t *testing.T) {
 			t.Fatal("ordinary undo could unfence the old primary")
 		}
 	})
+}
+
+func TestPostgresPromotionResumesRepointWhileTheOldPrimaryIsAway(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		e, fleet, db := setup(t, backend, "srv_A", "srv_B")
+		ctx := t.Context()
+		kinds := e.kinds.With(pgreplica.Type{})
+		e.kinds, e.sealer = kinds, secretstest.Keeper(db, kinds)
+		env := production(t, db)
+		dbEdit := app(env, "postgres:17.11@sha256:"+strings.Repeat("a", 64), "srv_A")
+		dbEdit.Ref.Name = "db"
+		initial := propose(t, e, "Primary", dbEdit)
+		apply(t, e, initial)
+		reader := app(env, "nginx:1.27", "srv_A", "srv_B")
+		reader.Spec.(*spec.Service).GetApp().Env = map[string]string{"DB_HOST": "192.0.2.1"}
+		apply(t, e, propose(t, e, "App uses the old primary", reader))
+		standby := &spec.PostgresReplica{
+			Service: dbEdit.Ref.Name, DatabaseId: initial.Resources[0].ID, PrimaryServer: "srv_A", Server: "srv_B",
+			Image: dbEdit.Spec.(*spec.Service).GetApp().GetImage(), Major: 17, Port: 5432, FirstUser: "postgres",
+			PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2", PrimaryVolume: "primary-data",
+			Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+		}
+		ref := resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}
+		promotions := 0
+		e.ManagePostgresReplicas(func(_ context.Context, _ string, _, next *spec.PostgresReplica) (string, error) {
+			if next.GetPromoted() {
+				promotions++
+			}
+			return "Replica configured", nil
+		}, nil)
+		apply(t, e, propose(t, e, "Add standby", Edit{Ref: ref, Spec: standby, Servers: []string{"srv_B"}}))
+		fleet["srv_A"].online.Store(false)
+		e.PostgresFenceWith(func(context.Context, *spec.PostgresReplica) bool { return false })
+		standby.PrimaryAway, standby.Promoted = true, true
+		dbEdit.Servers = []string{"srv_B"}
+		reader.Spec.(*spec.Service).GetApp().Env["DB_HOST"] = "192.0.2.2"
+		plan := propose(t, e, "Promote and repoint", Edit{Ref: ref, Spec: standby, Servers: []string{"srv_B"}}, dbEdit, reader)
+
+		plain := fleet["srv_B"].agent
+		repointing := make(chan struct{})
+		fleet["srv_B"].agent = hooked{Agent: plain, apply: func(ctx context.Context, step resource.Step, _ proto.Message) error {
+			if step.Ref == reader.Ref {
+				close(repointing)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return nil
+		}}
+		if err := e.Start(ctx, plan.Change, By{Actor: "user:usr_mira", Via: ViaPanel}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-repointing:
+		case <-time.After(5 * time.Second):
+			t.Fatal("promotion did not reach the application repoint")
+		}
+		grace, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+		defer cancel()
+		if err := e.Stop(grace); err != nil {
+			t.Fatal(err)
+		}
+		if c := stored(t, db, plan.Change); c.State != store.ChangeApplying || promotions != 1 {
+			t.Fatalf("interrupted promotion has state %s, promoted %d times", c.State, promotions)
+		}
+
+		fleet["srv_B"].agent = plain
+		restarted := New(db, kinds, fleet, secretstest.Keeper(db, kinds), slog.New(slog.DiscardHandler))
+		restarted.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
+			return "", errors.New("promotion already finished")
+		}, nil)
+		fenced := false
+		restarted.PostgresFenceWith(func(context.Context, *spec.PostgresReplica) bool { return fenced })
+		if err := restarted.Resume(ctx); err != nil {
+			t.Fatal(err)
+		}
+		restarted.Wait()
+		checkRepoint := func(server string) {
+			t.Helper()
+			if got := deployments(t, db, reader.Ref); !slices.Contains(got, server+"@2=live") {
+				t.Fatalf("app on %s still points at the old primary: %v", server, got)
+			}
+		}
+		checkRepoint("srv_B")
+		if c := stored(t, db, plan.Change); c.State != store.ChangeApplying {
+			t.Fatalf("the app on the old server should wait for its fence, change is %s: %s", c.State, c.Error)
+		}
+		fenced = true
+		fleet["srv_A"].online.Store(true)
+		if err := restarted.Resume(ctx); err != nil {
+			t.Fatal(err)
+		}
+		restarted.Wait()
+		checkRepoint("srv_A")
+		if c := stored(t, db, plan.Change); c.State != store.ChangeApplied {
+			t.Fatalf("resumed promotion is %s: %s", c.State, c.Error)
+		}
+	})
+}
+
+func TestPostgresPromotionResumesARecordedFailureWithoutRepointing(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		outcome      StepState
+		drainAborted bool
+	}{
+		{name: "failed after fencing", outcome: StepFailed},
+		{name: "skipped", outcome: StepSkipped},
+		{name: "drain aborted", outcome: StepFailed, drainAborted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, backend store.Backend) {
+				e, agents, db := setup(t, backend, "srv_A", "srv_B")
+				ctx := t.Context()
+				kinds := e.kinds.With(pgreplica.Type{})
+				e.kinds, e.sealer = kinds, secretstest.Keeper(db, kinds)
+				env := production(t, db)
+				dbEdit := app(env, "postgres:17.11@sha256:"+strings.Repeat("a", 64), "srv_A")
+				dbEdit.Ref.Name = "db"
+				first := propose(t, e, "Primary", dbEdit)
+				apply(t, e, first)
+				reader := app(env, "nginx:1.27", "srv_B")
+				reader.Spec.(*spec.Service).GetApp().Env = map[string]string{"DB_HOST": "192.0.2.1"}
+				apply(t, e, propose(t, e, "Link app to the old primary", reader))
+				standby := &spec.PostgresReplica{
+					Service: dbEdit.Ref.Name, DatabaseId: first.Resources[0].ID, PrimaryServer: "srv_A", Server: "srv_B",
+					Image: dbEdit.Spec.(*spec.Service).GetApp().GetImage(), Major: 17, Port: 5432, FirstUser: "postgres",
+					PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2", PrimaryVolume: "primary-data",
+					Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+				}
+				ref := resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}
+				e.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
+					return "Replica configured", nil
+				}, nil)
+				apply(t, e, propose(t, e, "Add standby", Edit{Ref: ref, Spec: standby, Servers: []string{"srv_B"}}))
+				standby.Promoted = true
+				dbEdit.Servers = []string{"srv_B"}
+				reader.Spec.(*spec.Service).GetApp().Env["DB_HOST"] = "192.0.2.2"
+				p := propose(t, e, "Promote standby and repoint apps", Edit{Ref: ref, Spec: standby, Servers: []string{"srv_B"}}, dbEdit, reader)
+
+				// Stop at the persistence boundary in run.stop: the step's
+				// outcome is on disk, but the change's failure is not.
+				committed, err := e.commit(ctx, p.Change, By{Actor: "user:usr_mira", Via: ViaPanel})
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(e.progress(p.Change).Steps, func(s StepProgress) bool { return s.Ref == ref })
+				j := slices.IndexFunc(committed.items, func(it item) bool { return it.ref == ref })
+				if i < 0 || j < 0 {
+					t.Fatal("the committed change omitted promotion")
+				}
+				message := "the standby did not become writable"
+				if tc.outcome == StepFailed {
+					cause := errors.New(message)
+					if tc.drainAborted {
+						cause = errors.Join(cause, resource.ErrPostgresDrainAborted)
+						message = cause.Error()
+					}
+					progress, _ := e.failed(p.Change, i, cause)
+					if !e.deployed(ctx, p.Change, &committed.items[j], "srv_B", cause, progress) {
+						t.Fatal("could not record the failed promotion step")
+					}
+				} else {
+					message = "Promotion was skipped"
+					e.step(p.Change, i, tc.outcome, message)
+					if !e.recordProgress(ctx, p.Change) {
+						t.Fatal("could not record the skipped promotion step")
+					}
+				}
+				if err := e.Stop(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if c := stored(t, db, p.Change); c.State != store.ChangeApplying {
+					t.Fatalf("expected interrupted change, got %s", c.State)
+				}
+
+				restarted := New(db, kinds, agents, secretstest.Keeper(db, kinds), slog.New(slog.DiscardHandler))
+				promoteAttempts := 0
+				restarted.ManagePostgresReplicas(func(_ context.Context, _ string, _, next *spec.PostgresReplica) (string, error) {
+					if next.GetPromoted() {
+						promoteAttempts++
+						return "", errors.New("the failed promotion ran again")
+					}
+					return "Standby stays configured", nil
+				}, nil)
+				var failed *FailedError
+				if err := restarted.Resume(ctx); !errors.As(err, &failed) {
+					t.Fatalf("resume = %v, want the recorded failure", err)
+				}
+				if c := stored(t, db, p.Change); c.State != store.ChangeFailed || c.Error != message || promoteAttempts != 0 {
+					t.Fatalf("interrupted change became %s (%q), with %d new promotion attempts", c.State, c.Error, promoteAttempts)
+				}
+				if tc.drainAborted {
+					if failed.Rollback == "" || failed.RollbackErr != nil || !errors.Is(failed, resource.ErrPostgresDrainAborted) {
+						t.Fatalf("resume lost the safe drain-abort rollback: %+v", failed)
+					}
+					if err := db.View(ctx, func(tx *store.Tx) error {
+						primary, err := tx.GetResourceByID(ctx, standby.GetDatabaseId())
+						if err != nil {
+							return err
+						}
+						where, err := tx.Placement(ctx, primary.ID, primary.Revision)
+						if err != nil {
+							return err
+						}
+						if !slices.Equal(where, []string{"srv_A"}) {
+							t.Errorf("primary placement after rollback = %v", where)
+						}
+						row, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
+						if err != nil {
+							return err
+						}
+						current, err := restarted.decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+						if err == nil && current.(*spec.PostgresReplica).GetPromoted() {
+							t.Error("rollback still describes the writable primary as retired")
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if got := deployments(t, db, reader.Ref); !slices.Contains(got, "srv_B@1=live") || slices.Contains(got, "srv_B@2=live") {
+					t.Fatalf("the app was repointed without promotion: %v", got)
+				}
+				if got := deployments(t, db, dbEdit.Ref); !slices.Contains(got, "srv_A@1=live") || slices.Contains(got, "srv_B@2=live") {
+					t.Fatalf("resume changed the known primary deployment: %v", got)
+				}
+			})
+		})
+	}
+}
+
+func TestResumeKeepsOnlyTheRecordedSuccessfulPromotion(t *testing.T) {
+	standby := &spec.PostgresReplica{Server: "srv_B"}
+	promoted := proto.CloneOf(standby)
+	promoted.Promoted = true
+	for _, state := range []StepState{StepDone, StepFailed, StepSkipped} {
+		it := item{id: "dbr_standby", current: standby, spec: promoted}
+		before := Progress{Steps: []StepProgress{{Server: "srv_B", ResourceID: it.id, State: state}}}
+		keepCompletedPromotion(&it, before, "srv_B")
+		if got := it.current.(*spec.PostgresReplica).GetPromoted(); got != (state == StepDone) {
+			t.Errorf("promotion step %s was treated as promoted=%t", state, got)
+		}
+	}
 }
 
 func TestPostgresReplicaAbortedDrainRestoresThePrimaryPlacement(t *testing.T) {

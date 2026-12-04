@@ -29,7 +29,9 @@ func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresRepl
 		timeout = 5 * time.Minute
 	case agentv1.PostgresReplicaCall_OPERATION_SEED:
 		timeout = 30 * time.Minute
-	case agentv1.PostgresReplicaCall_OPERATION_FENCE:
+	case agentv1.PostgresReplicaCall_OPERATION_FENCE, agentv1.PostgresReplicaCall_OPERATION_PROMOTE:
+		// Promotion also has to stop the temporary database cleanly after it
+		// switches timelines and takes over the managed accounts.
 		timeout = 90 * time.Second
 	default:
 		// The other calls use the ordinary read and mutation deadline.

@@ -48,9 +48,11 @@ type Client struct {
 	Adopted *Adopted
 
 	// Guards hold local runtime intent stable through each Docker mutation.
-	GuardCreate        func(*CreateRequest) (func(), error)
+	GuardCreate        func(context.Context, *CreateRequest) (func(), error)
 	GuardStart         func(context.Context, string) (func(), error)
+	GuardVolumeCreate  func(context.Context, string) (func(), error)
 	GuardVolumeRemoval func(string) func(bool) error
+	GuardVolumeRestore func(string, time.Time) error
 
 	socket string
 	http   *http.Client

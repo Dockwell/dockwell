@@ -120,13 +120,15 @@ func TestPostgresReplicaStreamsAndFencesOnRealDocker(t *testing.T) {
 	makeStandby := func(serial int) string {
 		t.Helper()
 		p.Slot = fmt.Sprintf("dw_rep_%024x", serial)
+		reviewed := call(agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY, "")
+		p.ReviewedWalCapMib, p.WalLimitMib = reviewed.CurrentRetention, reviewed.GetWalLimitMib()
 		vol, slot := replicaVolume(env, p), p.GetSlot()
 		t.Cleanup(func() {
 			_ = client.RemoveContainer(context.Background(), slot, true)
 			_ = client.RemoveVolume(context.Background(), vol)
 		})
 		standby := call(agentv1.PostgresReplicaCall_OPERATION_PREPARE, "")
-		call(agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, standby.GetAddress())
+		call(agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED, standby.GetAddress())
 		call(agentv1.PostgresReplicaCall_OPERATION_SEED, "")
 		waitFor("streaming WAL", func() bool {
 			return call(agentv1.PostgresReplicaCall_OPERATION_STATUS, "").GetState() == "streaming"
@@ -137,6 +139,14 @@ func TestPostgresReplicaStreamsAndFencesOnRealDocker(t *testing.T) {
 	if limit := say(primary, "SELECT setting FROM pg_settings WHERE name = 'max_slot_wal_keep_size'"); limit != strconv.FormatUint(uint64(p.GetWalLimitMib()), 10) {
 		t.Fatalf("primary WAL retention = %s, want %d MiB", limit, p.GetWalLimitMib())
 	}
+	// A second add can lower the cluster cap after this standby's plan was
+	// stored. The first standby's status must read the changed setting too.
+	say(primary, "ALTER SYSTEM SET max_slot_wal_keep_size = '32MB';\nSELECT pg_reload_conf();")
+	waitFor("the updated cluster-wide WAL cap", func() bool {
+		status := call(agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, "")
+		return status.CurrentRetention != nil && status.GetCurrentRetention() == 32
+	})
+	say(primary, fmt.Sprintf("ALTER SYSTEM SET max_slot_wal_keep_size = '%dMB';\nSELECT pg_reload_conf();", p.GetWalLimitMib()))
 	otherVolume := docker.ScopedName(project, "unapproved")
 	t.Cleanup(func() { _ = client.RemoveVolume(context.Background(), otherVolume) })
 	other := newContainer("unapproved", otherVolume, []string{"POSTGRES_PASSWORD=fixture-postgres-password"})
