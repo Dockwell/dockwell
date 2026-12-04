@@ -184,6 +184,12 @@
     font-size: 16px;
   }
   .dw-folder-row {
+    min-height: var(--control-md);
+  }
+}
+/* On a phone each row is a finger's height; a touch screen as wide as a tablet keeps the list's density (#975). */
+@media (max-width: 639.98px) {
+  .dw-folder-row {
     min-height: var(--touch-target);
   }
 }

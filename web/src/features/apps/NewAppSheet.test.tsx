@@ -383,6 +383,13 @@ describe("New app, from Git", () => {
         .getAllByRole("option")
         .map((o) => o.textContent),
     ).toEqual(["main (default)", "fix/cart", "next"]);
+    // A branch's name is left to no translation, and the words beside the default one aren't (#975's review, M2).
+    expect(
+      within(branch)
+        .getAllByRole("option")
+        .map((o) => o.getAttribute("translate")),
+    ).toEqual([null, "no", "no"]);
+    expect(branch).not.toHaveAttribute("translate");
     expect(branch).toHaveValue("");
     // The port the Dockerfile exposes goes in the app, with a free one on the server.
     await waitFor(() => expect(within(sheet).getByLabelText("In the app")).toHaveValue("8080"), { timeout: 3000 });

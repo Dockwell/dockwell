@@ -368,7 +368,10 @@ export function ServerHistory({ server }: { server: Server }) {
                     aria-label={t`Disk`}
                     value={disk}
                     onChange={(e) => setDisk(e.target.value)}
-                    options={[{ value: "", label: t`All disks` }, ...disks.map((d) => ({ value: d, label: d }))]}
+                    options={[
+                      { value: "", label: t`All disks` },
+                      ...disks.map((d) => ({ value: d, label: d, name: true })),
+                    ]}
                   />
                 ) : disks.length === 1 ? (
                   <code className="srv-hist-tag">{disks[0]}</code>
@@ -443,7 +446,7 @@ export function ServerHistory({ server }: { server: Server }) {
                   onChange={(e) => setIface(e.target.value)}
                   options={[
                     { value: "", label: t`All interfaces` },
-                    ...interfaces.map((name) => ({ value: name, label: name })),
+                    ...interfaces.map((name) => ({ value: name, label: name, name: true })),
                   ]}
                 />
               ) : interfaces.length === 1 ? (

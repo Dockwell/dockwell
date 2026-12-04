@@ -201,6 +201,7 @@ function TakeItOn({
           <SelectField
             label={places.showsEnvironment ? t`Environment` : t`Project`}
             value={chosen}
+            names
             options={places.environments.map((e) => ({ value: e.id, label: e.label }))}
             onChange={(event) => setEnvironment(event.target.value)}
           />

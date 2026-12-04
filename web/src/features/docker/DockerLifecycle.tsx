@@ -177,7 +177,7 @@ export function useDockerLifecycle() {
 const customSignals = [
   ...lifecycleSignals.names,
   ...Array.from({ length: lifecycleSignals.maxNumber }, (_, index) => String(index + 1)),
-].map((signal) => ({ value: signal, label: signal }));
+].map((signal) => ({ value: signal, label: signal, name: true }));
 
 function LifecycleOptions({
   request,
@@ -232,7 +232,7 @@ function LifecycleOptions({
   const signalOptions = restrictSignals
     ? [
         { value: "", label: t`SIGTERM, then SIGKILL` },
-        { value: "SIGKILL", label: "SIGKILL" },
+        { value: "SIGKILL", label: "SIGKILL", name: true },
       ]
     : [{ value: "", label: t`SIGTERM, then SIGKILL` }, ...customSignals];
   const prefix = request.rows.length > 1 || request.rows[0]?.key?.kind === DockerObjectKind.COMPOSE;

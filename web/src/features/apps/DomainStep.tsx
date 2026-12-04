@@ -107,7 +107,7 @@ export function DomainName({
           value={zone}
           disabled={readOnly}
           options={[
-            ...zones.map((z) => ({ value: z.zone, label: `.${z.zone}` })),
+            ...zones.map((z) => ({ value: z.zone, label: `.${z.zone}`, name: true })),
             { value: "", label: t({ message: "Another domain", context: "a domain in no connected zone" }) },
           ]}
           onChange={(event) => onZone(event.target.value)}

@@ -362,6 +362,10 @@
   .dw-log-head {
     padding-inline-start: var(--space-3);
   }
+  /* Its buttons fill the head's height here, where a ring outside them would be cut off by the log's edge (#975). */
+  .dw-log-tools .dw-btn:focus-visible {
+    box-shadow: var(--focus-ring-inset);
+  }
   .dw-log-line,
   .dw-log.no-source .dw-log-line {
     /* The source gives way, so the level's word is whole at the end (#800). */

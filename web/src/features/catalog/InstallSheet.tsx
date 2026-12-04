@@ -1455,7 +1455,7 @@ function Parts({ parts, typed }: { parts: readonly CatalogPart[]; typed: (input:
     );
     const words: Partial<Record<HostAccessKind, [string, PlanChange["to"]]>> = {
       [HostAccessKind.DOCKER_SOCKET]: [t`Docker's socket`, shown],
-      [HostAccessKind.HOST_NETWORK]: [t`server's network`, t`the server's own`],
+      [HostAccessKind.HOST_NETWORK]: [t`server's network`, <>{t`the server's own`}</>],
       [HostAccessKind.SERVER_PATH]: [t`server path`, shown],
       [HostAccessKind.EXTERNAL_NETWORK]: [t`server's network`, access.path],
       [HostAccessKind.CAPABILITY]: [t`capability`, access.path],

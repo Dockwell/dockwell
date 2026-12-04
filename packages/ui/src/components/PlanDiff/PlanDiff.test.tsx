@@ -150,8 +150,11 @@ describe("PlanDiff", () => {
     );
     expect(screen.getByText("port")).toHaveClass("dw-plan-label");
     expect(screen.getByText("8080 → 3000, TCP")).toHaveClass("dw-diff-to");
+    // A machine value is left alone by a translation, and words aren't (#975).
+    expect(screen.getByText("8080 → 3000, TCP")).toHaveAttribute("translate", "no");
     const volume = screen.getByText("web-data").closest(".dw-diff-to");
     expect(volume).toHaveClass("is-words");
+    expect(volume).not.toHaveAttribute("translate");
     expect(volume).toHaveTextContent("web-data at /data");
     expect(screen.getByText("variable").nextElementSibling).toHaveTextContent("API");
     expect(screen.getByText("variable").nextElementSibling?.querySelector(".dw-diff-secret")).toHaveTextContent(
@@ -182,6 +185,7 @@ describe("PlanDiff", () => {
     );
     const shown = screen.getByTitle(pinned);
     expect(shown).toHaveClass("dw-diff-to");
+    expect(shown).toHaveAttribute("translate", "no");
     expect(shown).toHaveTextContent(/^wordpress:7\.1\.3-apache@sha256:8901759bfbb7$/);
     // The digest never breaks inside: it's one piece, which takes the next line whole.
     expect(shown.querySelector(".dw-digest-hash")).toHaveTextContent(/^@sha256:8901759bfbb7$/);

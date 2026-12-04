@@ -149,7 +149,9 @@ export function ProjectPicker({
         }}
       >
         <Icon name="folder" size={16} />
-        <span className="variables-pick-label">{chosen?.label ?? <Trans>Choose a project</Trans>}</span>
+        <span className="variables-pick-label" translate={chosen ? "no" : undefined}>
+          {chosen?.label ?? <Trans>Choose a project</Trans>}
+        </span>
         <Icon name="chevron-down" size={14} />
       </button>
       {open ? (

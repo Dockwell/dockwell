@@ -369,6 +369,7 @@ a.plan-reach-at:focus-visible {
   font-size: 13px;
   line-height: 18px;
   color: var(--ink-muted);
+  overflow-wrap: anywhere;
 }
 
 /* A note's way out, as the page that opened the plan offers it (#798). */
@@ -597,11 +598,13 @@ code.plan-server-chip .middle-name-head {
   min-width: 0;
 }
 
+/* A long name in it, such as a server's, breaks anywhere rather than make the sheet scroll sideways (#975's review, M3). */
 .plan-effect-title {
   font-size: 14px;
   line-height: 20px;
   font-weight: 550;
   color: var(--ink);
+  overflow-wrap: anywhere;
   text-wrap: balance;
 }
 

@@ -123,6 +123,7 @@ export {
 } from "./components/TimeSeriesChart/TimeSeriesChart";
 export { Toast, type ToastAction, type ToastProps } from "./components/Toast/Toast";
 export { cx } from "./lib/cx";
+export { keepFocusInView } from "./lib/focusInView";
 export { type Off, useOff, useOffReasons } from "./lib/off";
 export { type GlyphShape, STATUS, type Status, TONE, type Tone, type ToneClass } from "./lib/status";
 export { englishStrings, inSentence, type UIStrings, UIStringsProvider, useUIStrings } from "./lib/strings";

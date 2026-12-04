@@ -26,6 +26,27 @@ describe("SelectField", () => {
     await expectAccessible(container);
   });
 
+  // #975: a project's name is a name, in any language the page is shown in; the review's M2: words in a mono select aren't.
+  it("leaves names to no translation, option by option, and words to it", () => {
+    const { rerender } = render(<SelectField label="Environment" names options={options} />);
+    const environment = screen.getByRole("combobox", { name: "Environment" });
+    expect(environment).not.toHaveAttribute("translate");
+    expect(screen.getByRole("option", { name: "Production" })).toHaveAttribute("translate", "no");
+    rerender(
+      <SelectField
+        label="Server"
+        mono
+        options={[
+          { value: "", label: "Not set" },
+          { value: "hz-1", label: "hz-1", name: true },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "Server" })).not.toHaveAttribute("translate");
+    expect(screen.getByRole("option", { name: "Not set" })).not.toHaveAttribute("translate");
+    expect(screen.getByRole("option", { name: "hz-1" })).toHaveAttribute("translate", "no");
+  });
+
   it("says what is wrong in place of its hint", () => {
     render(<SelectField label="Environment" hint="Where it runs" error="Choose one" options={options} />);
     const select = screen.getByLabelText("Environment");

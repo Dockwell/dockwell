@@ -454,7 +454,7 @@ export function VariablesPage({ environment, query, app, from, sort, page, onEnv
   return (
     <Page
       title={t`Variables`}
-      phoneSub={envName || undefined}
+      phoneSub={envName ? <span translate="no">{envName}</span> : undefined}
       back="/more"
       lead={
         envName ? (
