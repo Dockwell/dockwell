@@ -68,7 +68,11 @@ describe("a plan's fields, in words", () => {
     expect(isValidElement(internal?.to)).toBe(true);
     expect(isValidElement(internal?.from)).toBe(true);
     expect(read(internal?.to ?? "")).toBe("yes");
-    const needs = rowsOf({ kind: "project", changes: [], needs: [create(NeedStorageSchema, { need: "storage", own: true })] });
+    const needs = rowsOf({
+      kind: "project",
+      changes: [],
+      needs: [create(NeedStorageSchema, { need: "storage", own: true })],
+    });
     expect(isValidElement(needs[0]?.to)).toBe(true);
   });
 

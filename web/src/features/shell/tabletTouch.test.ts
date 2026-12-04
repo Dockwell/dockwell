@@ -62,7 +62,9 @@ describe("touch rules at a tablet's width", () => {
     const css = readFileSync(file, "utf8");
     const rows = byQuery(css, ".dw-folder-row");
     expect(rows.find((r) => r.query.includes("pointer: coarse"))).toBeDefined();
-    expect(css).toMatch(/@media \(pointer: coarse\), \(max-width: 639\.98px\) \{[^@]*\.dw-folder-row \{\s*min-height: var\(--control-md\);/);
+    expect(css).toMatch(
+      /@media \(pointer: coarse\), \(max-width: 639\.98px\) \{[^@]*\.dw-folder-row \{\s*min-height: var\(--control-md\);/,
+    );
     expect(css).toMatch(/@media \(max-width: 639\.98px\) \{\s*\.dw-folder-row \{\s*min-height: var\(--touch-target\);/);
   });
 });

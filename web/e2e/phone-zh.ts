@@ -28,7 +28,14 @@ import { join, resolve } from "node:path";
 
 import type { Page } from "playwright-core";
 
-import { type FocusPart, focusVerdict, strayEnglish, type TextClipper, type TextRow, textCut } from "./phone-zh-rules.ts";
+import {
+  type FocusPart,
+  focusVerdict,
+  strayEnglish,
+  type TextClipper,
+  type TextRow,
+  textCut,
+} from "./phone-zh-rules.ts";
 import { atWidth, LONG_HOSTNAME, pastTheEdge, shellFits } from "./sheets.ts";
 
 /** Phone widths covered by the launch checks, with standard portrait heights. */
@@ -1055,12 +1062,17 @@ export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string
           const own = { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
           if (!pseudo) return own;
           const s = getComputedStyle(p, pseudo);
-          if (s.position !== "absolute" || s.transform !== "none" || getComputedStyle(p).position === "static") return own;
+          if (s.position !== "absolute" || s.transform !== "none" || getComputedStyle(p).position === "static")
+            return own;
           const left = b.left + p.clientLeft + px(s.left);
           const top = b.top + p.clientTop + px(s.top);
           const edges = (a: string, z: string) =>
-            s.boxSizing === "border-box" ? 0 : px(s[`padding${a}` as "paddingLeft"]) + px(s[`padding${z}` as "paddingRight"]) +
-              px(s[`border${a}Width` as "borderLeftWidth"]) + px(s[`border${z}Width` as "borderRightWidth"]);
+            s.boxSizing === "border-box"
+              ? 0
+              : px(s[`padding${a}` as "paddingLeft"]) +
+                px(s[`padding${z}` as "paddingRight"]) +
+                px(s[`border${a}Width` as "borderLeftWidth"]) +
+                px(s[`border${z}Width` as "borderRightWidth"]);
           return {
             left,
             top,
@@ -1070,8 +1082,17 @@ export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string
         };
         /** The boxes round a part that clip or scroll, along the axes they do, out to the page's. */
         const clippersOf = (p: Element) => {
-          const out: { name: string; box: { left: number; top: number; right: number; bottom: number }; x: boolean; y: boolean }[] = [];
-          for (let c = p.parentElement; c && c !== document.body && c !== document.documentElement; c = c.parentElement) {
+          const out: {
+            name: string;
+            box: { left: number; top: number; right: number; bottom: number };
+            x: boolean;
+            y: boolean;
+          }[] = [];
+          for (
+            let c = p.parentElement;
+            c && c !== document.body && c !== document.documentElement;
+            c = c.parentElement
+          ) {
             const s = getComputedStyle(c);
             if (s.overflowX === "visible" && s.overflowY === "visible") continue;
             const b = c.getBoundingClientRect();
@@ -1201,7 +1222,8 @@ export async function checkChineseText(
       };
 
       const named = (el: Element) => {
-        const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3) : [];
+        const cls =
+          typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3) : [];
         return `${el.tagName.toLowerCase()}${cls.map((c) => `.${c}`).join("")}`;
       };
 
@@ -1249,7 +1271,8 @@ export async function checkChineseText(
       )) {
         if (isHidden(field) || field.value || field.closest(machineText)) continue;
         const text = field.placeholder.trim();
-        if (/[A-Za-z]{2,}/.test(text)) out.push({ text, where: `${named(field)} (placeholder)`, inServerText: false, inName: false });
+        if (/[A-Za-z]{2,}/.test(text))
+          out.push({ text, where: `${named(field)} (placeholder)`, inServerText: false, inName: false });
       }
       return out;
     },

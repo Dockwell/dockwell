@@ -8,9 +8,9 @@ import {
   colourAlpha,
   type FocusPart,
   focusVerdict,
+  type RingStyle,
   ringAdded,
   ringCutBy,
-  type RingStyle,
   shadows,
   strayEnglish,
   textCut,
@@ -90,8 +90,15 @@ describe("a focus ring", () => {
       box: box(0, 0, 44, 44),
       clippers: [{ name: "div.track", box: box(0, 0, 300, 44), x: true, y: true }],
     };
-    expect(focusVerdict([button])).toEqual({ ring: false, why: "has its ring, on button, cut off by div.track at its left edge, by 4 px" });
-    const inset: FocusPart = { ...button, name: "span", focused: { ...none, boxShadow: `${FOCUS_RING.split(",")[1]} inset` } };
+    expect(focusVerdict([button])).toEqual({
+      ring: false,
+      why: "has its ring, on button, cut off by div.track at its left edge, by 4 px",
+    });
+    const inset: FocusPart = {
+      ...button,
+      name: "span",
+      focused: { ...none, boxShadow: `${FOCUS_RING.split(",")[1]} inset` },
+    };
     expect(focusVerdict([button, inset])).toEqual({ ring: true });
     expect(focusVerdict([{ ...button, focused: none }])).toEqual({ ring: false, why: "shows no focus ring" });
   });
@@ -114,7 +121,15 @@ describe("clipped text", () => {
       scrollY: true,
       truncated: false,
     };
-    const card = { ...scroller, name: "div.card", box: box(0, 0, 120, 40), clipX: true, clipY: true, scrollX: false, scrollY: false };
+    const card = {
+      ...scroller,
+      name: "div.card",
+      box: box(0, 0, 120, 40),
+      clipX: true,
+      clipY: true,
+      scrollX: false,
+      scrollY: false,
+    };
     expect(textCut([line], [scroller, card], false)).toEqual({ cut: "horizontal", by: "div.card", truncated: false });
     // What the scroller has scrolled away isn't on the screen to be cut.
     expect(textCut([box(500, 10, 600, 30)], [scroller, card], false)).toBeUndefined();
@@ -147,7 +162,10 @@ describe("English on a zh-CN screen", () => {
       "now",
     ]);
     expect(
-      strayEnglish({ text: "Deploy 1a2b3c4 to web", where: "span" }, { allow, names: ["web"], deferred: ["Deploy {commit} to"] }),
+      strayEnglish(
+        { text: "Deploy 1a2b3c4 to web", where: "span" },
+        { allow, names: ["web"], deferred: ["Deploy {commit} to"] },
+      ),
     ).toEqual(["web"]);
     expect(
       strayEnglish({ text: "Then Deploy 1a2b3c4 to", where: "span" }, { allow, deferred: ["Deploy {commit} to"] }),
@@ -156,21 +174,29 @@ describe("English on a zh-CN screen", () => {
 
   it("clears a deferred string anywhere inside the control plane's own text", () => {
     expect(
-      strayEnglish({ text: "Restart web", where: "h2", inServerText: true, inName: true }, { allow, names: ["web"], deferred: ["Restart"] }),
+      strayEnglish(
+        { text: "Restart web", where: "h2", inServerText: true, inName: true },
+        { allow, names: ["web"], deferred: ["Restart"] },
+      ),
     ).toEqual([]);
   });
 
   it("takes a quoted part of a deferred string as {text}", () => {
     const failed = 'The build failed at step 4 of 4, "RUN make": its log marks what it printed last';
     expect(
-      strayEnglish({ text: failed, where: "div" }, { allow, deferred: ["The build failed at step {n} of {n}, {text}: its log marks what it printed last"] }),
+      strayEnglish(
+        { text: failed, where: "div" },
+        { allow, deferred: ["The build failed at step {n} of {n}, {text}: its log marks what it printed last"] },
+      ),
     ).toEqual([]);
   });
 
   it("allows a one-word held name only inside a name or a translated sentence, and one of several words anywhere", () => {
     expect(strayEnglish({ text: "data", where: "dt" }, { allow, names: ["data"] })).toEqual(["data"]);
     expect(strayEnglish({ text: "data volume", where: "dt" }, { allow, names: ["data"] })).toEqual(["data", "volume"]);
-    expect(strayEnglish({ text: "告警触发：data 未通过健康检查", where: "div" }, { allow, names: ["data"] })).toEqual([]);
+    expect(strayEnglish({ text: "告警触发：data 未通过健康检查", where: "div" }, { allow, names: ["data"] })).toEqual(
+      [],
+    );
     expect(strayEnglish({ text: "data", where: "h1", inName: true }, { allow, names: ["data"] })).toEqual([]);
     expect(strayEnglish({ text: "打开 Mira Chen 的", where: "p" }, { allow, names: ["Mira Chen"] })).toEqual([]);
   });
