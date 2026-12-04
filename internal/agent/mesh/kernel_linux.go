@@ -462,22 +462,28 @@ func readKernel(desired *agentv1.MeshDesired) ([]*agentv1.MeshHandshake, error) 
 	if err := repinOverlap(desired); err != nil {
 		return nil, fmt.Errorf("restore the selected mesh endpoint: %w", err)
 	}
+	rows, _, err := readKernelPath(desired, false)
+	return rows, err
+}
+
+// readKernelPath observes the routes and endpoints without changing them.
+func readKernelPath(desired *agentv1.MeshDesired, relay bool) ([]*agentv1.MeshHandshake, string, error) {
 	c, err := wgctrl.New()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer c.Close()
 	d, err := c.Device(fleet.Interface)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	link, err := ownedLink()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	routes, err := netlink.RouteList(link, netlink.FAMILY_V4)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := make([]*agentv1.MeshHandshake, 0, len(desired.GetPeers()))
 	for _, peer := range desired.GetPeers() {
@@ -501,7 +507,11 @@ func readKernel(desired *agentv1.MeshDesired) ([]*agentv1.MeshHandshake, error) 
 		}
 		out = append(out, row)
 	}
-	return out, nil
+	var relayEndpoint string
+	if relay {
+		relayEndpoint = relayProbeEndpoint(c, desired)
+	}
+	return out, relayEndpoint, nil
 }
 
 func hasRoute(routes []netlink.Route, cidr string) bool {

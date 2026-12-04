@@ -143,8 +143,10 @@ func (m *Manager) Maintain(ctx context.Context) {
 			m.repair(ctx)
 			if now.Sub(probed) >= probeInterval-repairInterval/2 {
 				probed = now
-				m.probeDNS()
-				m.probeDNSBridges(ctx)
+				m.probeDNS(ctx)
+				if ctx.Err() == nil {
+					m.probeDNSBridges(ctx)
+				}
 			}
 		}
 	}
@@ -154,6 +156,7 @@ func (m *Manager) repair(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if settled := settledPolicy(m.desired, time.Now()); settled != m.desired {
+		m.cancelDNSProbe()
 		settled = m.selfRestore(m.desired.GetPathLease(), settled)
 		if err := m.expirePathLease(ctx, settled); err != nil {
 			m.startFailed(time.Now(), err)
@@ -172,6 +175,7 @@ func (m *Manager) repair(ctx context.Context) {
 		return
 	}
 	if m.transportRetry != nil {
+		m.cancelDNSProbe()
 		if err := m.startFrom(ctx, m.transportRetry); err != nil {
 			m.startFailed(time.Now(), err)
 		} else {
@@ -207,6 +211,7 @@ func (m *Manager) repair(ctx context.Context) {
 		m.dns.install(nil)
 	}
 	// Take the interface down before rebuilding either layer of policy.
+	m.cancelDNSProbe()
 	m.lastFirewall = ""
 	m.loaded.Store(nil)
 	if err := m.restoreGuardAliases(); err != nil {

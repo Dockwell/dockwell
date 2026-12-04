@@ -89,6 +89,7 @@ type Manager struct {
 	dnsRetry       bool
 	dnsRules       string
 	dnsFailures    map[string]uint8
+	dnsProbeCancel context.CancelFunc
 	dnsLoopback    map[network]bool
 	dnsProblem     string
 	dnsBlocked     bool
@@ -316,6 +317,7 @@ func (m *Manager) Restore(ctx context.Context) error {
 		}
 		cleanup = errors.Join(cleanup, err)
 	}
+	m.cancelDNSProbe()
 	applyErr := m.apply(ctx, settled, previous, false)
 	if !m.Fake && settled.GetListenPort() == 0 {
 		cleanup = errors.Join(cleanup, reapIdleBPFGuard())
@@ -357,6 +359,9 @@ func (m *Manager) Apply(ctx context.Context, desired *agentv1.MeshDesired) error
 	if desired.GetProbe() {
 		m.probe(ctx)
 		return nil
+	}
+	if m.dnsProbeCancel != nil && !proto.Equal(m.desired, desired) {
+		m.cancelDNSProbe()
 	}
 	if desired.GetPathLease().GetShadow() {
 		return m.applyShadowLease(ctx, desired)
@@ -903,6 +908,8 @@ func (m *Manager) sampleReportLocked(ctx context.Context, echo bool,
 	} else if desired != nil {
 		probe(ctx, desired, report.GetPeers(), true)
 		if ctx.Err() == nil {
+			// A completed stream sample supersedes an overlapping DNS sample.
+			m.cancelDNSProbe()
 			m.rememberPeerProbes(desired, report.GetPeers())
 		} else {
 			report.Peers = nil
