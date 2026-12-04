@@ -4,6 +4,7 @@ package control
 
 import (
 	"context"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/domains"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -314,5 +316,110 @@ func TestTheFleetHearsChangesAgainOnceDropped(t *testing.T) {
 	}
 	if len(woken) != 0 {
 		t.Errorf("a step woke the keepers")
+	}
+}
+
+// A server the plan serving a domain from every server left out, as down, is added
+// to the route in a change of Dockwell's own once it's back, and comes off the
+// route's awaited list, so nobody has to plan the domain again (ADR 0120, #1049).
+func TestAServerThatsBackServesItsFleetDomainAgain(t *testing.T) {
+	t.Parallel()
+	s := newPublishStandOn(t, store.SQLite)
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	s.f.addServerNamed(t, "hz-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
+	var second string
+	for deadline := time.Now().Add(10 * time.Second); second == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		_ = s.f.store.View(t.Context(), func(tx *store.Tx) error {
+			servers, err := tx.ListServers(t.Context())
+			for _, srv := range servers {
+				if srv.Name == "hz-2" {
+					second = srv.ID
+				}
+			}
+			return err
+		})
+	}
+	if second == "" {
+		t.Fatal("hz-2 never joined")
+	}
+	ref := resource.Ref{Kind: route.Kind, Scope: s.env, Name: "www"}
+	edit := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "www"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			// srv_left awaited, then removed from the fleet before it came back (#1049's review, M4).
+			Domain: "app.example.com", Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{Awaiting: []string{second, "srv_left"}},
+		}}},
+		Servers: []string{s.server},
+	}
+	ch := propose(t, s.person, "Serve app.example.com from every server", edit)
+	if err := s.applyWithPasskey(t, ch); err != nil {
+		t.Fatal(err)
+	}
+	placed := func() ([]string, *resourcev1.Route) {
+		t.Helper()
+		var on []string
+		var rt *resourcev1.Route
+		if err := s.f.store.View(t.Context(), func(tx *store.Tx) error {
+			row, err := tx.GetResource(t.Context(), string(route.Kind), ref.Scope, ref.Name)
+			if err != nil {
+				return err
+			}
+			spec, err := s.f.server.fleetIngress.records.Decoder.Decode(t.Context(), tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+			if err != nil {
+				return err
+			}
+			rt = spec.(*resourcev1.Route)
+			on, err = tx.Placement(t.Context(), row.ID, row.Revision)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(on)
+		return on, rt
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		if on, _ := placed(); slices.Equal(on, []string{s.server}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first change never applied")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	ready := false
+	r := &domains.Returns{
+		DB: s.f.store, Decoder: s.f.server.fleetIngress.records.Decoder, Engine: s.f.server.changes, Logger: slog.New(slog.DiscardHandler),
+		Ready: func(id string) bool { return ready && id == second },
+		Mesh:  func() map[string]bool { return map[string]bool{s.server: true, second: true} },
+	}
+	// Still away: nothing is added, and the server that left comes off the list.
+	if err := r.Once(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if on, rt := placed(); !slices.Equal(on, []string{s.server}) || !slices.Equal(rt.GetFleet().GetAwaiting(), []string{second}) {
+		t.Fatalf("while hz-2 is away the route is on %v awaiting %v", on, rt.GetFleet().GetAwaiting())
+	}
+	ready = true
+	if err := r.Once(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{s.server, second}
+	slices.Sort(want)
+	on, rt := placed()
+	if !slices.Equal(on, want) || len(rt.GetFleet().GetAwaiting()) != 0 {
+		t.Fatalf("once hz-2 is back the route is on %v awaiting %v, want both and nothing awaited", on, rt.GetFleet().GetAwaiting())
+	}
+	var last store.Change
+	if err := s.f.store.View(t.Context(), func(tx *store.Tx) error {
+		page, err := tx.ListChanges(t.Context(), store.ChangePage{}, 1)
+		if len(page) > 0 {
+			last = page[0]
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if last.Summary != "Serve app.example.com from hz-2 again" || last.Actor != revision.SystemActor {
+		t.Errorf("the change is %q by %q, want Dockwell's own naming the domain and hz-2", last.Summary, last.Actor)
 	}
 }

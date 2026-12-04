@@ -10,6 +10,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import { activateLocale } from "../../app/i18n";
 import { anApp, places, SERVER } from "../../test/apps";
 import { type Api, feed, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
@@ -191,6 +192,45 @@ describe("an app's replicas", () => {
     const panel = await screen.findByRole("region", { name: "Replicas" });
     await within(panel).findByText("web keeps its data in the volume data on its server, so it stays where it runs.");
     expect(within(panel).queryByRole("button", { name: "More replicas" })).not.toBeInTheDocument();
+  });
+});
+
+describe("each server's row (#1049)", () => {
+  const coded = (req: GetServicePlacementRequest) => {
+    const p = placement(req);
+    return {
+      ...p,
+      servers: p.servers.map((s) =>
+        s.serverId === SERVER
+          ? { ...s, reasonCode: "runs_already" }
+          : s.serverId === "srv_3"
+            ? { ...s, reasonCode: "cordoned" }
+            : { ...s, reasonCode: "may_take" },
+      ),
+    };
+  };
+
+  it("picks a server by its whole name, with Open beside it (G9)", async () => {
+    const user = userEvent.setup();
+    renderAt("/apps/svc_web", api({ getServicePlacement: coded }, hz1, hz2, hz3));
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    const box = await within(panel).findByRole("checkbox", { name: "hz-2" });
+    await user.click(within(panel).getByText("hz-2"));
+    expect(box).toBeChecked();
+    expect(within(panel).getByRole("link", { name: "Open hz-2" })).toHaveAttribute("href", "/servers/srv_2");
+  });
+
+  it("says the scheduler's reasons in zh-CN, from their codes (H1)", async () => {
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/apps/svc_web", api({ getServicePlacement: coded }, hz1, hz2, hz3));
+      const panel = await screen.findByRole("region", { name: "副本" });
+      expect(await within(panel).findByText("已运行一个副本")).toBeVisible();
+      expect(within(panel).getByText("可以运行一个副本")).toBeVisible();
+      expect(within(panel).queryByText(/runs a replica already|may take one/)).toBeNull();
+    } finally {
+      await activateLocale("en");
+    }
   });
 });
 

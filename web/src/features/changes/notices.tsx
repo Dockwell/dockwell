@@ -16,6 +16,7 @@ import {
   type RestorePlan,
   type StepProgress,
 } from "@dockwell/api";
+import { CopyButton } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
@@ -23,6 +24,7 @@ import type { ReactNode } from "react";
 
 import { shownRef } from "../../lib/built";
 import { formatBytes, formatDateTime } from "../../lib/format";
+import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { appOf as appOfService } from "../apps/app";
 import { shownRepository } from "../apps/Build";
@@ -1206,33 +1208,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         return { key, title, detail: [path.endpoints.join(" · "), tests].filter(Boolean).join(" · ") };
       }
       // A domain served from every server, or not from some of them (ADR 0120). Each names the domain first.
-      // The control plane says which servers it leaves out and why, each by name and ID,
-      // in the words the server list has for its state, with the way to its server.
-      case "fleet_ingress_away":
-      case "fleet_ingress_waiting": {
-        const [domain = "", server = "", id = ""] = note.names;
-        if (!server) break;
-        const open = id ? (
-          <Link to="/servers/$serverId" params={{ serverId: id }}>
-            {t`Open ${server}`}
-          </Link>
-        ) : null;
-        const waiting = note.reason === "fleet_ingress_waiting";
-        return {
-          key,
-          server,
-          title: waiting
-            ? t`${server} is waiting for its agent, so it won't serve ${domain}`
-            : t`${server} is down, so it won't serve ${domain}`,
-          detail: (
-            <>
-              {waiting ? t`Plan this again once its agent connects.` : t`Plan this again once it's back.`}
-              {open ? " " : null}
-              {open}
-            </>
-          ),
-        };
-      }
+      // A server down or waiting for its agent is added once it's back, so it's a quiet line among the
+      // plan's notes (useAsides), not a warning to act on (#1049, D3).
       case "fleet_ingress_old_agent": {
         const [domain = "", server = "", id = ""] = note.names;
         if (!server) break;
@@ -1268,11 +1245,12 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         };
       }
       case "fleet_records_by_hand": {
-        const [domain = ""] = note.names;
+        // After the domain, "zone" where a connected zone holds it, then the addresses to point it at (#1049, D3).
+        const [domain = "", zone = "", ...addresses] = note.names;
         return {
           key,
-          title: t`Dockwell doesn't keep ${domain}'s DNS records, so they stay as they are`,
-          detail: t`Its traffic path lists the addresses to point it at.`,
+          title: t`Dockwell doesn't keep ${domain}'s DNS`,
+          detail: <ByHandActions addresses={addresses} connected={zone === "zone"} />,
         };
       }
       case "firewall_all_ports":
@@ -1914,6 +1892,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "fleet_route",
     "fleet_records_follow",
     "fleet_address_slot",
+    "fleet_ingress_away",
+    "fleet_ingress_waiting",
   ]);
   const fromRollouts = rollouts
     .filter((line) => line.warn)
@@ -1992,6 +1972,21 @@ export function useAsides(plan: Plan | undefined): Notice[] {
         title: on
           ? t`${domain} is served from ${on}, each sending requests to the healthy replicas wherever they run.`
           : `${note.message}.`,
+      });
+    }
+    // A server the plan leaves out for now, which Dockwell adds once it's back (ADR 0120, #1049).
+    if (note.reason === "fleet_ingress_away" || note.reason === "fleet_ingress_waiting") {
+      const [, server = "", , awaited = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        // Only a plan that awaits the server says it's added when it's back: an older one, made before the control
+        // plane did that, says its own sentence (the review's L3).
+        title:
+          !server || awaited !== "awaited"
+            ? `${note.message}.`
+            : note.reason === "fleet_ingress_waiting"
+              ? t`${server} is waiting for its agent · added when it connects`
+              : t`${server} is down · added when it's back`,
       });
     }
     if (note.reason === "fleet_records_follow") {
@@ -2316,4 +2311,32 @@ export function useSubject(plan: Plan | undefined): string {
   const all = changing(plan);
   if (all.length === 1) return all[0]?.resource?.name ?? "";
   return plural(all.length, { one: "# resource", other: "# resources" });
+}
+
+/**
+ * The way to a domain's DNS where Dockwell doesn't keep it: its zone to connect, where no
+ * connected zone holds it, and the addresses to point it at, to copy (#1049, D3).
+ */
+function ByHandActions({ addresses, connected }: { addresses: readonly string[]; connected: boolean }) {
+  const { t } = useLingui();
+  const count = addresses.length;
+  return (
+    <span className="plan-note-actions">
+      {connected ? null : (
+        // A button's size, so a finger has 44 px of it on a phone (#1049's review, L2).
+        <RouterButtonLink to="/settings/integrations" size="sm" variant="secondary">
+          <Trans>Connect Cloudflare</Trans>
+        </RouterButtonLink>
+      )}
+      {count > 0 ? (
+        <CopyButton
+          text={addresses.join("\n")}
+          label={plural(count, { one: "Copy the address", other: "Copy the # addresses" })}
+          copiedLabel={t`Addresses copied`}
+          size="sm"
+          variant={connected ? "secondary" : "ghost"}
+        />
+      ) : null}
+    </span>
+  );
 }

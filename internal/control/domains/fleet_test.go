@@ -18,7 +18,7 @@ import (
 // the panel reads its words and its way to the server from (ADR 0120).
 func TestConnectedServersAreIngressAndTheRestAreSaid(t *testing.T) {
 	ref := resource.Ref{Kind: route.Kind, Scope: "env_01", Name: "www"}
-	chosen, notes := connectedIngress("app.example.com", ref, []*dockwellv1.Server{
+	chosen, awaiting, notes := connectedIngress("app.example.com", ref, []*dockwellv1.Server{
 		{Id: "srv_1", Name: "web-1", Connection: dockwellv1.Connection_CONNECTION_CONNECTED},
 		{Id: "srv_2", Name: "web-2", Connection: dockwellv1.Connection_CONNECTION_UNREACHABLE},
 		{Id: "srv_3", Name: "cache-1", Connection: dockwellv1.Connection_CONNECTION_PENDING},
@@ -26,6 +26,10 @@ func TestConnectedServersAreIngressAndTheRestAreSaid(t *testing.T) {
 	})
 	if !slices.Equal(chosen, []string{"srv_1", "srv_4"}) {
 		t.Errorf("ingress is %v, want the connected servers", chosen)
+	}
+	// Each one left out is awaited, so it's added once it connects.
+	if !slices.Equal(awaiting, []string{"srv_2", "srv_3"}) {
+		t.Errorf("awaiting %v, want the servers left out", awaiting)
 	}
 	if len(notes) != 2 {
 		t.Fatalf("notes %v, want one for each server left out", notes)
@@ -35,7 +39,7 @@ func TestConnectedServersAreIngressAndTheRestAreSaid(t *testing.T) {
 		{"fleet_ingress_waiting", "cache-1", "srv_3", "cache-1 is waiting for its agent, so it isn't ingress for app.example.com"},
 	} {
 		n := notes[i]
-		if n.Reason != want.reason || !slices.Equal(n.Names, []string{"app.example.com", want.server, want.id}) || n.Ref != ref {
+		if n.Reason != want.reason || !slices.Equal(n.Names, []string{"app.example.com", want.server, want.id, "awaited"}) || n.Ref != ref {
 			t.Errorf("note %d is %+v, want %s naming the domain, %s and %s", i, n, want.reason, want.server, want.id)
 		}
 		if !strings.HasPrefix(n.Message, want.says) {

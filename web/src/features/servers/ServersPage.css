@@ -403,6 +403,13 @@
   box-shadow: var(--shadow-float);
 }
 
+/* Its close: a finger's target, at the bar's end. */
+.servers-phone-chosen-close {
+  flex: none;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+}
+
 .servers-phone-chosen-text {
   display: flex;
   flex: 1 1 auto;
@@ -572,6 +579,16 @@
   align-items: flex-start;
   gap: 2px;
   min-width: 0;
+}
+
+/* Why a server isn't well, or since when it's down, under its state: whole, wrapping where it's long. */
+.servers-table-note {
+  max-width: 100%;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* An agent older than the control plane, on its own line under the state: the warning's mark, its version, Upgrade agent. */

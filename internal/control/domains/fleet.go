@@ -50,26 +50,31 @@ func serverWords(names []string) string {
 // says why each other one isn't: down, or joined with its agent not connected yet,
 // in the words the server list has for each. A note names the domain, the server
 // and its ID, for the panel's words and its way to the server.
-func connectedIngress(domain string, ref resource.Ref, fleet []*dockwellv1.Server) ([]string, []revision.Note) {
-	var chosen []string
-	var notes []revision.Note
+//
+// Each server it leaves out is awaited: the route keeps its ID in
+// RouteFleet.awaiting, and Returns adds it once it connects (ADR 0120). Its note
+// names "awaited" fourth, so the panel says so only of a plan that does it.
+func connectedIngress(domain string, ref resource.Ref, fleet []*dockwellv1.Server) (chosen, awaiting []string, notes []revision.Note) {
 	for _, s := range fleet {
 		switch s.GetConnection() {
 		case dockwellv1.Connection_CONNECTION_CONNECTED:
 			chosen = append(chosen, s.GetId())
 		case dockwellv1.Connection_CONNECTION_PENDING:
+			awaiting = append(awaiting, s.GetId())
 			notes = append(notes, revision.Note{
-				Reason: "fleet_ingress_waiting", Ref: ref, Names: []string{domain, s.GetName(), s.GetId()},
-				Message: s.GetName() + " is waiting for its agent, so it isn't ingress for " + domain + ". Serve it from there too once its agent connects",
+				Reason: "fleet_ingress_waiting", Ref: ref, Names: []string{domain, s.GetName(), s.GetId(), "awaited"},
+				Message: s.GetName() + " is waiting for its agent, so it isn't ingress for " + domain + " yet. Dockwell adds it once its agent connects",
 			})
 		default:
+			awaiting = append(awaiting, s.GetId())
 			notes = append(notes, revision.Note{
-				Reason: "fleet_ingress_away", Ref: ref, Names: []string{domain, s.GetName(), s.GetId()},
-				Message: s.GetName() + " is down, so it isn't ingress for " + domain + ". Serve it from there too once it's back",
+				Reason: "fleet_ingress_away", Ref: ref, Names: []string{domain, s.GetName(), s.GetId(), "awaited"},
+				Message: s.GetName() + " is down, so it isn't ingress for " + domain + " now. Dockwell adds it once it's back",
 			})
 		}
 	}
-	return chosen, notes
+	slices.Sort(awaiting)
+	return chosen, awaiting, notes
 }
 
 // PlanFleetDomain plans serving a domain from every server as ingress, or back
@@ -162,7 +167,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 			return nil, authapi.Invalid(fmt.Errorf("%s has a route that doesn't send to a service, so it can't be served from every server. Send each of its routes to a service first", domain))
 		}
 	}
-	var chosen []string
+	var chosen, awaiting []string
 	if ids := m.GetServerIds(); len(ids) > 0 {
 		for _, id := range ids {
 			if _, ok := names[id]; !ok {
@@ -174,7 +179,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		}
 	} else {
 		var away []revision.Note
-		chosen, away = connectedIngress(domain, ref, fleet)
+		chosen, awaiting, away = connectedIngress(domain, ref, fleet)
 		notes = append(notes, away...)
 	}
 	// A server whose agent can't balance fleet routes serves its own replicas alone,
@@ -237,7 +242,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		way := br.spec.GetPublish().GetWay()
 		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		next := proto.CloneOf(br.spec)
-		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint}
+		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint, Awaiting: awaiting}
 		owner := addressOwner{br.res.Scope, br.spec.GetService()}
 		slot := predicted[owner]
 		if slot == 0 {
@@ -285,8 +290,16 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 			Message: "Each server's record is written once it serves " + domain + " with its certificate. A server that stops serving it leaves its records within 30 s, and is back once it serves it again",
 		})
 	} else {
+		// The note names, after the domain, whether a connected zone holds it, and the
+		// addresses to point it at, for the panel's Copy and Connect (#1049, D3).
+		zone := ""
+		if h.Cloudflare != nil {
+			if _, in, err := h.Cloudflare.ZoneRecordsAt(ctx, domain); err == nil && in {
+				zone = "zone"
+			}
+		}
 		notes = append(notes, revision.Note{
-			Reason: "fleet_records_by_hand", Ref: ref, Names: []string{domain},
+			Reason: "fleet_records_by_hand", Ref: ref, Names: byHandNames(domain, zone, all, fleet),
 			Message: "Dockwell doesn't keep " + domain + "'s DNS records, so they stay as they are. Its traffic path lists the addresses to point it at",
 		})
 	}
@@ -298,6 +311,54 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.PlanFleetDomainResponse{Change: c}), nil
+}
+
+// awaitedNow is why an awaited server isn't ingress yet, as Returns judges it: down or
+// waiting for its agent, an agent that can't serve fleet routes, its private network off
+// with no replica of its own, or READY, which Returns adds within a minute.
+func (h *Handler) awaitedNow(srv *dockwellv1.Server, mesh map[string]bool, runsReplica bool) dockwellv1.TrafficAwaitedReason {
+	switch srv.GetConnection() {
+	case dockwellv1.Connection_CONNECTION_CONNECTED:
+	case dockwellv1.Connection_CONNECTION_PENDING:
+		return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_WAITING_AGENT
+	default:
+		return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN
+	}
+	if h.Agents != nil {
+		session, ok := h.Agents.Session(srv.GetId())
+		switch {
+		case !ok:
+			return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN
+		case !session.BalancesFleet():
+			return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_OLD_AGENT
+		case !session.FleetAddress():
+			return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS
+		}
+	}
+	var replicas []string
+	if runsReplica {
+		replicas = []string{srv.GetId()}
+	}
+	return awaitedReason(srv.GetId(), func(string) bool { return true }, mesh, replicas)
+}
+
+// byHandNames are what the note of records kept by hand names: the domain, "zone"
+// where a connected zone holds it or "", then each public address of the servers
+// it's served from, once.
+func byHandNames(domain, zone string, on []string, fleet []*dockwellv1.Server) []string {
+	byID := map[string]*dockwellv1.Server{}
+	for _, s := range fleet {
+		byID[s.GetId()] = s
+	}
+	names := []string{domain, zone}
+	for _, srv := range on {
+		for _, a := range publicOf(byID[srv]) {
+			if !slices.Contains(names[2:], a.String()) {
+				names = append(names, a.String())
+			}
+		}
+	}
+	return names
 }
 
 // GetTrafficPath says how a request for a fleet domain travels (ADR 0120).
@@ -488,6 +549,22 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 			path.CloudEntry = entry
 		}
 	}
+	// The servers its plan left out and the control plane still waits for, each with why it isn't ingress yet
+	// (#1049's review, M4): what the plan promised, kept in sight until it's kept.
+	for iBr := range b.routes {
+		br := &b.routes[iBr]
+		for _, id := range br.spec.GetFleet().GetAwaiting() {
+			srv := servers[id]
+			if srv == nil || slices.Contains(br.placed, id) || slices.ContainsFunc(path.Awaiting, func(a *dockwellv1.TrafficAwaited) bool { return a.GetServerId() == id }) {
+				continue
+			}
+			runs := slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == id })
+			path.Awaiting = append(path.Awaiting, &dockwellv1.TrafficAwaited{
+				ServerId: id, ServerName: srv.GetName(), Reason: h.awaitedNow(srv, mesh, runs),
+			})
+		}
+	}
+	slices.SortFunc(path.Awaiting, func(a, b *dockwellv1.TrafficAwaited) int { return strings.Compare(a.GetServerName(), b.GetServerName()) })
 	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
 }
 

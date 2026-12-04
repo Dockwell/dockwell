@@ -173,6 +173,35 @@
     justify-self: start;
   }
 
+  /* A replica that takes no share keeps its name and its domain on one line, "shop · shop.example.com",
+     and what's wrong under both (#1049, G7). */
+  .fleet-traffic-row.is-idle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-2);
+  }
+
+  .fleet-traffic-row.is-idle > .dw-status {
+    flex: 0 1 auto;
+  }
+
+  .fleet-traffic-row.is-idle > .fleet-traffic-shares {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-2);
+  }
+
+  .fleet-traffic-row.is-idle > .fleet-traffic-shares::before {
+    content: "·";
+    color: var(--ink-faint);
+  }
+
+  .fleet-traffic-row.is-idle > .fleet-traffic-notes {
+    flex-basis: 100%;
+  }
+
   .fleet-traffic-end {
     justify-content: flex-start;
   }

@@ -397,14 +397,14 @@ export function ServerHistory({ server }: { server: Server }) {
                 ? [
                     {
                       id: "disk-read",
-                      label: t`Read`,
+                      label: t({ message: "Read", context: "disk I/O: bytes or operations read" }),
                       values: diskReadBytes,
                       tone: "cobalt",
                       formatValue: (v) => formatByteRate(v, locale),
                     },
                     {
                       id: "disk-write",
-                      label: t`Write`,
+                      label: t({ message: "Write", context: "disk I/O: bytes or operations written" }),
                       values: diskWriteBytes,
                       tone: "warning",
                       formatValue: (v) => formatByteRate(v, locale),
@@ -413,14 +413,14 @@ export function ServerHistory({ server }: { server: Server }) {
                 : [
                     {
                       id: "disk-read-iops",
-                      label: t`Read`,
+                      label: t({ message: "Read", context: "disk I/O: bytes or operations read" }),
                       values: diskReadIops,
                       tone: "cobalt",
                       formatValue: (v) => formatIops(v, locale),
                     },
                     {
                       id: "disk-write-iops",
-                      label: t`Write`,
+                      label: t({ message: "Write", context: "disk I/O: bytes or operations written" }),
                       values: diskWriteIops,
                       tone: "warning",
                       formatValue: (v) => formatIops(v, locale),

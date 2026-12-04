@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dockwell/dockwell/internal/human"
@@ -74,7 +75,31 @@ type Ask struct {
 type Choice struct {
 	Server, Name string
 	Reason       string
+	// Code and Args are Reason in parts, for a reader's own language: Code says
+	// which reason (Code* below) and Args fill it in, in the order its constant
+	// says. Empty where only Reason says it.
+	Code string
+	Args []string
 }
+
+// The reasons the scheduler gives, each as a code a panel words itself (#1049),
+// with the Args each takes.
+const (
+	CodeDraining      = "draining"       // none
+	CodeNotIn         = "not_in"         // the selector
+	CodeCordoned      = "cordoned"       // none
+	CodeArchUnknown   = "arch_unknown"   // none
+	CodeArch          = "arch"           // its architecture, the service, then each architecture it runs on
+	CodeOffline       = "offline"        // none
+	CodeFewer         = "fewer"          // none
+	CodeCordonedFirst = "cordoned_first" // none
+	CodeFewerBusiest  = "fewer_busiest"  // its load: free bytes ("" when not known), free memory %, free CPU %
+	CodeRunsAlready   = "runs_already"   // none
+	CodeRunsCordoned  = "runs_cordoned"  // none
+	CodeNew           = "new"            // the service, the selector or "", "known" or "", then its load
+	CodeRuns          = "runs"           // none
+	CodeMayTake       = "may_take"       // none
+)
 
 // Result is where a service's replicas go.
 type Result struct {
@@ -104,9 +129,12 @@ type Verdict struct {
 	Server
 	// Runs says it runs a replica now.
 	Runs bool
-	// Eligible says it may take a new replica; Why says why not, when it may not.
+	// Eligible says it may take a new replica; Why says why not, when it may not,
+	// and WhyCode and WhyArgs say the same in parts, as Choice's Code and Args do.
 	Eligible bool
 	Why      string
+	WhyCode  string
+	WhyArgs  []string
 	// Keeps says it runs a replica it may keep, as a cordoned server does.
 	Keeps bool
 }
@@ -123,7 +151,7 @@ func Judge(ask Ask, fleet []Server) []Verdict {
 	out := make([]Verdict, 0, len(fleet))
 	for _, s := range fleet {
 		v := Verdict{Server: s, Runs: slices.Contains(ask.Current, s.ID)}
-		v.Why = whyNot(ask, s)
+		v.Why, v.WhyCode, v.WhyArgs = whyNotCoded(ask, s)
 		v.Eligible = v.Why == ""
 		v.Keeps = v.Runs && whyGoes(ask, s) == ""
 		out = append(out, v)
@@ -133,36 +161,50 @@ func Judge(ask Ask, fleet []Server) []Verdict {
 
 // whyNot is why server s may not take a new replica for ask, or "".
 func whyNot(ask Ask, s Server) string {
+	why, _, _ := whyNotCoded(ask, s)
+	return why
+}
+
+// whyNotCoded is whyNot, with its code and args.
+func whyNotCoded(ask Ask, s Server) (string, string, []string) {
 	switch {
 	case slices.Contains(ask.Leaving, s.ID):
-		return "draining"
+		return "draining", CodeDraining, nil
 	case !ask.Selector.Matches(s.Labels):
-		return "not in " + ask.Selector.String()
+		return "not in " + ask.Selector.String(), CodeNotIn, []string{ask.Selector.String()}
 	case s.Cordoned:
-		return "cordoned"
+		return "cordoned", CodeCordoned, nil
 	case !archFits(ask.Architectures, s.Architecture):
 		if s.Architecture == "" {
-			return "hasn't said its architecture yet"
+			return "hasn't said its architecture yet", CodeArchUnknown, nil
 		}
-		return fmt.Sprintf("%s, and %s runs on %s alone", s.Architecture, ask.Service, strings.Join(ask.Architectures, " or "))
+		return fmt.Sprintf("%s, and %s runs on %s alone", s.Architecture, ask.Service, strings.Join(ask.Architectures, " or ")),
+			CodeArch, append([]string{s.Architecture, ask.Service}, ask.Architectures...)
 	case !s.Connected:
-		return "offline"
+		return "offline", CodeOffline, nil
 	}
-	return ""
+	return "", "", nil
 }
 
 // whyGoes is why a server that runs a replica can't keep it, or "": a cordon
 // keeps what runs, and so does a server that's offline for now.
 func whyGoes(ask Ask, s Server) string {
+	why, _, _ := whyGoesCoded(ask, s)
+	return why
+}
+
+// whyGoesCoded is whyGoes, with its code and args.
+func whyGoesCoded(ask Ask, s Server) (string, string, []string) {
 	switch {
 	case slices.Contains(ask.Leaving, s.ID):
-		return "draining"
+		return "draining", CodeDraining, nil
 	case !ask.Selector.Matches(s.Labels):
-		return "not in " + ask.Selector.String()
+		return "not in " + ask.Selector.String(), CodeNotIn, []string{ask.Selector.String()}
 	case s.Architecture != "" && !archFits(ask.Architectures, s.Architecture):
-		return fmt.Sprintf("%s, and %s runs on %s alone", s.Architecture, ask.Service, strings.Join(ask.Architectures, " or "))
+		return fmt.Sprintf("%s, and %s runs on %s alone", s.Architecture, ask.Service, strings.Join(ask.Architectures, " or ")),
+			CodeArch, append([]string{s.Architecture, ask.Service}, ask.Architectures...)
 	}
-	return ""
+	return "", "", nil
 }
 
 func archFits(want []string, has string) bool {
@@ -189,8 +231,8 @@ func Place(ask Ask, fleet []Server) (Result, error) {
 		if !ok {
 			continue // a server that left the fleet runs nothing of it any more
 		}
-		if why := whyGoes(ask, s); why != "" {
-			res.Remove = append(res.Remove, Choice{Server: s.ID, Name: s.Name, Reason: why})
+		if why, code, args := whyGoesCoded(ask, s); why != "" {
+			res.Remove = append(res.Remove, Choice{Server: s.ID, Name: s.Name, Reason: why, Code: code, Args: args})
 			continue
 		}
 		kept = append(kept, s)
@@ -215,23 +257,23 @@ func Place(ask Ask, fleet []Server) (Result, error) {
 			if why := ask.Held[s.ID]; why != "" {
 				return Result{}, &Refusal{fmt.Sprintf("%s's replica on %s stays, as %s, so %s can't run fewer than %d. Keep %d, or move that first", ask.Service, s.Name, why, ask.Service, held, held)}
 			}
-			reason := "fewer replicas asked"
+			reason, code, args := "fewer replicas asked", CodeFewer, []string(nil)
 			switch {
 			case s.Cordoned:
-				reason = "cordoned, so its replica goes first"
+				reason, code = "cordoned, so its replica goes first", CodeCordonedFirst
 			case s.Known:
-				reason = "fewer replicas asked, and it's the busiest: " + loadWords(s)
+				reason, code, args = "fewer replicas asked, and it's the busiest: "+loadWords(s), CodeFewerBusiest, loadArgs(s)
 			}
-			res.Remove = append(res.Remove, Choice{Server: s.ID, Name: s.Name, Reason: reason})
+			res.Remove = append(res.Remove, Choice{Server: s.ID, Name: s.Name, Reason: reason, Code: code, Args: args})
 		}
 		kept = kept[extra:]
 	}
 	for _, s := range kept {
-		reason := "runs a replica already"
+		reason, code := "runs a replica already", CodeRunsAlready
 		if s.Cordoned {
-			reason = "runs a replica already, which stays though it's cordoned"
+			reason, code = "runs a replica already, which stays though it's cordoned", CodeRunsCordoned
 		}
-		res.Keep = append(res.Keep, Choice{Server: s.ID, Name: s.Name, Reason: reason})
+		res.Keep = append(res.Keep, Choice{Server: s.ID, Name: s.Name, Reason: reason, Code: code})
 	}
 	need := ask.Replicas - len(kept)
 	if need <= 0 {
@@ -253,7 +295,7 @@ func Place(ask Ask, fleet []Server) (Result, error) {
 		return cmp.Or(-compareLoad(a, b), cmp.Compare(a.Services, b.Services), strings.Compare(a.Name, b.Name))
 	})
 	for _, s := range free[:need] {
-		res.Add = append(res.Add, Choice{Server: s.ID, Name: s.Name, Reason: addReason(ask, s)})
+		res.Add = append(res.Add, Choice{Server: s.ID, Name: s.Name, Reason: addReason(ask, s), Code: CodeNew, Args: addArgs(ask, s)})
 	}
 	sortChoices(res.Keep)
 	sortChoices(res.Remove)
@@ -272,6 +314,28 @@ func addReason(ask Ask, s Server) string {
 		parts = append(parts, "its load isn't known yet")
 	}
 	return strings.Join(parts, ", ")
+}
+
+// addArgs are addReason's Args: the service, the selector or "", and "known"
+// with its load, or "" alone.
+func addArgs(ask Ask, s Server) []string {
+	selector := ""
+	if len(ask.Selector) > 0 {
+		selector = ask.Selector.String()
+	}
+	if !s.Known {
+		return []string{ask.Service, selector, ""}
+	}
+	return append([]string{ask.Service, selector, "known"}, loadArgs(s)...)
+}
+
+// loadArgs are loadWords in parts: free bytes, or "" where not known, then free memory and CPU, each a percent.
+func loadArgs(s Server) []string {
+	free := ""
+	if s.FreeBytes > 0 {
+		free = strconv.FormatUint(min(s.FreeBytes, 1<<62), 10)
+	}
+	return []string{free, strconv.Itoa(percent(s.MemoryFree)), strconv.Itoa(percent(s.CPUFree))}
 }
 
 // loadWords says a server's free memory and CPU: "41% memory free, 80% CPU free".

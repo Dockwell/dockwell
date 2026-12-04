@@ -10,9 +10,18 @@
   min-width: 0;
 }
 
+/* DNS with the route under it, as each holds a line or two, beside ingress, which lists every server: two columns,
+   so no box stands as tall as ingress with little in it (#1049, G6). */
 .traffic-steps {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  grid-template-areas:
+    "dns ingress"
+    "route ingress"
+    "replicas replicas";
+  /* DNS takes its own height, and Route sits right under it, the rest of Ingress's height below Route. */
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
   gap: var(--space-3);
   margin: 0;
   padding: 0;
@@ -152,6 +161,23 @@
   grid-column: 1 / -1;
 }
 
+.traffic-step:nth-child(1) {
+  grid-area: dns;
+}
+
+.traffic-step:nth-child(2) {
+  grid-area: ingress;
+  align-self: stretch;
+}
+
+.traffic-step:nth-child(3) {
+  grid-area: route;
+}
+
+.traffic-step:nth-child(4) {
+  grid-area: replicas;
+}
+
 .traffic-replicas {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -239,6 +265,12 @@ a.traffic-name:hover {
 @media (max-width: 720px) {
   .traffic-steps {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "dns"
+      "ingress"
+      "route"
+      "replicas";
+    grid-template-rows: auto;
   }
 
   /* A finger's target: each name takes 44 px, as everything a phone taps does. */

@@ -924,11 +924,12 @@ describe("the plan sheet", () => {
       const fleet = webPlanned();
       if (!fleet.plan) throw new Error("webPlanned has no plan");
       fleet.plan.notes = [
-        note("fleet_ingress_away", `web-3 is down, so it isn't ingress for ${d}`, [d, "web-3", "srv_3"]),
+        note("fleet_ingress_away", `web-3 is down, so it isn't ingress for ${d}`, [d, "web-3", "srv_3", "awaited"]),
         note("fleet_ingress_waiting", `cache-2 is waiting for its agent, so it isn't ingress for ${d}`, [
           d,
           "cache-2",
           "srv_4",
+          "awaited",
         ]),
         note("fleet_ingress_old_agent", `cache-1 cannot serve fleet addresses, so it isn't ingress for ${d}`, [
           d,
@@ -987,10 +988,18 @@ describe("the plan sheet", () => {
     it("in the server list's words, each with the way to its server", async () => {
       renderRouted(fleetPlan());
       const sheet = await screen.findByRole("dialog", { name: /plan/i });
-      await within(sheet).findByText(/web-3 is down, so it won't serve shop\.example\.com/);
-      expect(sheet).toHaveTextContent("cache-2 is waiting for its agent, so it won't serve shop.example.com");
-      expect(within(sheet).getByRole("link", { name: "Open web-3" })).toHaveAttribute("href", "/servers/srv_3");
-      expect(within(sheet).getByRole("link", { name: "Open cache-2" })).toHaveAttribute("href", "/servers/srv_4");
+      // A server down or waiting is added once it's back: a quiet note each, nothing to do (#1049, D3).
+      await within(sheet).findByText("web-3 is down · added when it's back");
+      expect(sheet).toHaveTextContent("cache-2 is waiting for its agent · added when it connects");
+      expect(within(sheet).queryByRole("link", { name: "Open web-3" })).toBeNull();
+      expect(sheet).not.toHaveTextContent(/Plan this again once/);
+      // Dockwell doesn't keep the domain's DNS: its zone is one step away.
+      expect(sheet).toHaveTextContent("Dockwell doesn't keep shop.example.com's DNS");
+      expect(within(sheet).getByRole("link", { name: "Connect Cloudflare" })).toHaveAttribute(
+        "href",
+        "/settings/integrations",
+      );
+      expect(sheet).not.toHaveTextContent(/traffic path lists/);
       // Where its agent is known to be behind, the fix is one step away; elsewhere, what to check.
       expect(await within(sheet).findByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
         "href",
@@ -1007,6 +1016,40 @@ describe("the plan sheet", () => {
       expect(sheet).toHaveTextContent("web gets its own fleet address on each server it runs on.");
       // The address's number is the control plane's, and none of its English is left.
       expect(sheet).not.toHaveTextContent(/slot|isn't ingress|offline/);
+    });
+
+    it("gives the addresses to copy, and leaves out Connect where a connected zone holds the domain", async () => {
+      const plan = fleetPlan();
+      if (!plan.plan) throw new Error("fleetPlan has no plan");
+      plan.plan.notes = [
+        note("fleet_records_by_hand", `Dockwell doesn't keep ${d}'s DNS records`, [
+          d,
+          "zone",
+          "198.51.100.7",
+          "198.51.100.8",
+          "2001:db8::8",
+        ]),
+      ];
+      renderRouted(plan);
+      const sheet = await screen.findByRole("dialog", { name: /plan/i });
+      expect(await within(sheet).findByRole("button", { name: "Copy the 3 addresses" })).toBeInTheDocument();
+      expect(within(sheet).queryByRole("link", { name: "Connect Cloudflare" })).toBeNull();
+    });
+
+    it("from a plan made before servers were awaited, says its own sentence, not that it's added when back (L3)", async () => {
+      const old = webPlanned();
+      if (!old.plan) throw new Error("webPlanned has no plan");
+      old.plan.notes = [
+        note(
+          "fleet_ingress_away",
+          `web-3 is down, so it isn't ingress for ${d}. Serve it from there too once it's back`,
+          [d, "web-3", "srv_3"],
+        ),
+      ];
+      renderRouted(old);
+      const sheet = await screen.findByRole("dialog", { name: /plan/i });
+      await within(sheet).findByText(/web-3 is down, so it isn't ingress for shop\.example\.com/);
+      expect(sheet).not.toHaveTextContent("added when it's back");
     });
 
     it("from an older control plane, which names the domain alone, says its own sentence", async () => {
@@ -1029,8 +1072,9 @@ describe("the plan sheet", () => {
       try {
         renderRouted(fleetPlan());
         const sheet = await screen.findByRole("dialog", { name: "审查计划" });
-        await within(sheet).findByText(/web-3 已宕机，因此不会提供 shop\.example\.com/);
-        expect(sheet).toHaveTextContent("cache-2 正在等待它的 agent 连接，因此不会提供 shop.example.com");
+        await within(sheet).findByText("web-3 已宕机 · 恢复后自动加入");
+        expect(sheet).toHaveTextContent("cache-2 正在等待代理连接 · 连接后自动加入");
+        expect(sheet).toHaveTextContent("Dockwell 不管理 shop.example.com 的 DNS");
         expect(sheet).toHaveTextContent("cache-1 无法使用集群地址，因此不会提供 shop.example.com");
         expect(sheet).toHaveTextContent("shop.example.com 由 hz-1和hz-2 提供服务");
         expect(sheet).not.toHaveTextContent(/isn't ingress|each sending requests|fleet address|down|waiting/);

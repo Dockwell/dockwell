@@ -3377,3 +3377,16 @@
 .deploy-phone > li > .ci-deploy-source {
   padding: 0 var(--space-3) var(--space-3);
 }
+
+/* No health check, said once under the rows, with the way to add one (#1049, D4). */
+.app-runs-unchecked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}

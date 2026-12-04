@@ -21,6 +21,7 @@ import {
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { keepPreviousData } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
@@ -29,6 +30,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { LossPolicyControls, RebalanceButton } from "../servers/LossPolicyControls";
+import { usePlacementReason } from "../servers/placementWords";
 import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { RefLink } from "../shell/RefLink";
@@ -67,6 +69,9 @@ function selectorOf(want: Asked): string {
  * change them, and Review plan, which plans it. With one server there's nothing to
  * choose, so it isn't shown (PRD principle 4).
  */
+/** A server's name as a pick's label, which Open beside it makes a way to its page. */
+const pickName = (s: PlacementServer) => s.serverName;
+
 export function ReplicasPanel() {
   const { fleet } = useFleetView();
   if (!fleet) return null;
@@ -77,6 +82,7 @@ function Replicas() {
   const { t, i18n } = useLingui();
   const { servers: fleetServers } = useFleetView();
   const stateOf = useServerState();
+  const reasonWords = usePlacementReason();
   const { service, health } = useApp();
   const words = useHealthWords();
   const sheet = useChangeSheet();
@@ -345,26 +351,32 @@ function Replicas() {
           return (
             <li key={s.serverId} className={cx("replicas-row", !s.replica && !gains && "is-idle")}>
               {want.mode === "servers" && !placement.pinnedBecause ? (
-                <input
-                  type="checkbox"
-                  className="replicas-pick"
-                  aria-label={s.serverName}
-                  checked={picked}
-                  disabled={!may.allowed || (!s.eligible && !s.replica)}
-                  onChange={(e) =>
-                    setWant({
-                      servers: e.target.checked
-                        ? [...want.servers, s.serverId]
-                        : want.servers.filter((id) => id !== s.serverId),
-                    })
-                  }
-                />
-              ) : null}
-              <code className="replicas-server">
-                <RefLink kind="server" id={s.serverId} look="plain">
-                  {s.serverName}
-                </RefLink>
-              </code>
+                // Picking: the whole of the server's name takes the tap, as one label, and Open is its own (#1049, G9).
+                <label className="replicas-pick-label">
+                  <input
+                    type="checkbox"
+                    className="dw-checkbox replicas-pick"
+                    checked={picked}
+                    disabled={!may.allowed || (!s.eligible && !s.replica)}
+                    onChange={(e) =>
+                      setWant({
+                        servers: e.target.checked
+                          ? [...want.servers, s.serverId]
+                          : want.servers.filter((id) => id !== s.serverId),
+                      })
+                    }
+                  />
+                  {/* A link can't sit in a checkbox's label: the name is the label's words, and Open beside the
+                      row opens its page, so the name still leads to the server. */}
+                  <code className="replicas-server">{pickName(s)}</code>
+                </label>
+              ) : (
+                <code className="replicas-server">
+                  <RefLink kind="server" id={s.serverId} look="plain">
+                    {s.serverName}
+                  </RefLink>
+                </code>
+              )}
               {away ? (
                 // A server that's down, or waiting for its agent, in the word every fleet screen has for it (#1049).
                 <StatusBadge status={away.status} label={away.word} labelIsState />
@@ -374,8 +386,20 @@ function Replicas() {
               {gains ? <Tag label={t`Gains a replica`} /> : null}
               {loses ? <Tag label={t`Loses its replica`} /> : null}
               {s.cordoned ? <Tag label={t`Cordoned`} /> : null}
-              {/* The scheduler's "offline" is what the badge says already. */}
-              {away && s.reason === "offline" ? null : <span className="replicas-reason">{s.reason}</span>}
+              {/* The scheduler's "offline" is what the badge says already. Its reason in the reader's words (#1049, H1). */}
+              {away && (s.reasonCode === "offline" || s.reason === "offline") ? null : (
+                <span className="replicas-reason">{reasonWords(s)}</span>
+              )}
+              {want.mode === "servers" && !placement.pinnedBecause ? (
+                <Link
+                  to="/servers/$serverId"
+                  params={{ serverId: s.serverId }}
+                  className="replicas-open"
+                  aria-label={t`Open ${s.serverName}`}
+                >
+                  <Trans>Open</Trans>
+                </Link>
+              ) : null}
             </li>
           );
         })}

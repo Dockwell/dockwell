@@ -44,9 +44,9 @@ func (s *Service) PreviewServerLoss(ctx context.Context, req *connect.Request[v1
 		return nil, authapi.Invalid(err)
 	}
 	for _, r := range rows {
-		candidate := &v1.ServerLossCandidate{ServiceId: r.ID, ServiceName: r.Name, StaysReason: r.Stays, Pinned: r.Pinned}
+		candidate := &v1.ServerLossCandidate{ServiceId: r.ID, ServiceName: r.Name, StaysReason: r.Stays, StaysCode: r.StaysCode, StaysArgs: r.StaysArgs, Pinned: r.Pinned}
 		for _, target := range r.Targets {
-			candidate.Targets = append(candidate.Targets, &v1.ServerLossTarget{ServerId: target.Server, ServerName: target.Name, Reason: target.Reason})
+			candidate.Targets = append(candidate.Targets, &v1.ServerLossTarget{ServerId: target.Server, ServerName: target.Name, Reason: target.Reason, ReasonCode: target.Code, ReasonArgs: target.Args})
 		}
 		out.Candidates = append(out.Candidates, candidate)
 	}

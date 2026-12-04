@@ -1637,6 +1637,12 @@ message ServerLossCandidate {
   string stays_reason = 3;
   bool pinned = 4;
   repeated ServerLossTarget targets = 5;
+  // stays_reason in parts, for a panel to say in the reader's language: a code
+  // ("volume", "host_path", "database", "image_volumes", "unbuilt", "unread" or
+  // "no_room") and what fills it in, in the order internal/revision's Stay*
+  // constants give. Empty where only stays_reason says it.
+  string stays_code = 6;
+  repeated string stays_args = 7;
 }
 
 // ServerLossTarget names a possible destination and why it was selected.
@@ -1644,4 +1650,7 @@ message ServerLossTarget {
   string server_id = 1;
   string server_name = 2;
   string reason = 3;
+  // The reason in parts, as PlacementServer's reason_code and reason_args.
+  string reason_code = 4;
+  repeated string reason_args = 5;
 }

@@ -250,6 +250,14 @@ export function ActivityPage({
     { value: "alerts", label: t`Alerts`, count: countOf("alerts"), more: counts?.capped },
   ];
 
+  const pickKind = (value: string) =>
+    onSearch({
+      ...search,
+      kind: value === "all" ? undefined : (value as ActivityKind),
+      event: undefined,
+      page: undefined,
+    });
+
   let body: ReactNode;
   if (!events) {
     body = state.error ? (
@@ -351,19 +359,21 @@ export function ActivityPage({
       className="activity"
     >
       <div ref={filters} className="activity-filters">
-        <SegmentedControl
-          options={kindOptions}
-          value={kind}
-          label={t`Event type`}
-          onChange={(value) =>
-            onSearch({
-              ...search,
-              kind: value === "all" ? undefined : (value as ActivityKind),
-              event: undefined,
-              page: undefined,
-            })
-          }
-        />
+        {phone ? (
+          // Eight kinds don't fit a phone's width side by side: a select, with each count, as Domains has (#1049, G4).
+          <SelectField
+            aria-label={t`Event type`}
+            className="activity-kind-select"
+            value={kind}
+            options={kindOptions.map((o) => ({
+              value: o.value,
+              label: o.count === undefined ? o.label : `${o.label} · ${o.count}${o.more ? "+" : ""}`,
+            }))}
+            onChange={(event) => pickKind(event.target.value)}
+          />
+        ) : (
+          <SegmentedControl options={kindOptions} value={kind} label={t`Event type`} onChange={pickKind} />
+        )}
         <span className="activity-fill" />
         <ActorFilter
           events={events ?? []}

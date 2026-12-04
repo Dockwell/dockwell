@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import type { HandlerContext } from "@connectrpc/connect";
+import {
+  Connection,
+  DatabaseReadingSchema,
+  DatabaseReplicaSchema,
+  DatabaseSchema,
+  ResourceRefSchema,
+  type WatchServersResponse,
+} from "@dockwell/api";
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { webPlanned } from "../../test/changes";
+import { type Api, quietWatch, renderWithApi } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
+import { ChangeSheetProvider } from "../changes/ChangeSheet";
+import { DatabaseReplicas } from "./DatabaseReplicas";
+
+const db = create(DatabaseSchema, {
+  id: "db_1",
+  resource: create(ResourceRefSchema, { kind: "service", scope: "env_1", name: "shop-data" }),
+});
+const replica = (init: MessageInitShape<typeof DatabaseReplicaSchema>) =>
+  create(DatabaseReplicaSchema, {
+    serverId: "srv_2",
+    serverName: "web-2",
+    primaryServerId: "srv_1",
+    placementId: "p_2",
+    ...init,
+  });
+const primary = aServer({ id: "srv_1", name: "db-1" });
+
+/** The panel inside a router and a change sheet, as the database page has them, with the fleet the test gives. */
+function renderReplicas(
+  props: Partial<Parameters<typeof DatabaseReplicas>[0]>,
+  api: Api = {},
+  servers = [primary, aServer({ id: "srv_2", name: "web-2" }), aServer({ id: "srv_3", name: "web-3" })],
+) {
+  const root = createRootRoute({
+    component: () => (
+      <ChangeSheetProvider>
+        <DatabaseReplicas
+          db={db}
+          replicas={[]}
+          candidates={[]}
+          meshEnabled
+          cacheAppendonly={undefined}
+          canDisablePrimaryReplication={false}
+          error={undefined}
+          refresh={() => {}}
+          {...props}
+        />
+      </ChangeSheetProvider>
+    ),
+  });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+  return renderWithApi(<RouterProvider router={router} />, {
+    servers: {
+      watchServers: async function* (req: unknown, ctx: HandlerContext): AsyncGenerator<WatchServersResponse> {
+        for (const s of servers) yield changed(s);
+        yield snapshotComplete;
+        yield* quietWatch(req, ctx);
+      },
+    },
+    ...api,
+  });
+}
+
+describe("database replicas say what's wrong with the button that fixes it (#1049, D1)", () => {
+  it("with the private network off, sets it up from here", async () => {
+    const user = userEvent.setup();
+    const planServerMesh = vi.fn(() => ({ change: webPlanned() }));
+    renderReplicas({ meshEnabled: false }, { changes: { planServerMesh } });
+    const callout = (await screen.findByText("Private network is off")).closest(".dw-callout") as HTMLElement;
+    expect(callout).toHaveTextContent("Replicas can't receive changes.");
+    expect(callout).not.toHaveTextContent(/Turn on the private network on Servers/);
+    await user.click(within(callout).getByRole("button", { name: "Set up private network" }));
+    await screen.findByRole("dialog", { name: /plan/i });
+    expect(planServerMesh).toHaveBeenCalled();
+  });
+
+  it("with a replica's server down, says so, with the way to it", async () => {
+    renderReplicas(
+      { replicas: [replica({ serverId: "srv_3", serverName: "web-3", state: "broken", placementId: "p_3" })] },
+      {},
+      [primary, aServer({ id: "srv_3", name: "web-3", connection: Connection.UNREACHABLE })],
+    );
+    expect(await screen.findByText("web-3 is down, so its replica stopped")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open web-3" })).toHaveAttribute("href", "/servers/srv_3");
+    expect(screen.queryByText(/Check the server and private network/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+  });
+
+  it("with streaming stopped and both servers well, adds it again in two steps, the first saying so (M3)", async () => {
+    const user = userEvent.setup();
+    const removeDatabaseReplica = vi.fn(() => ({ change: webPlanned() }));
+    const addDatabaseReplica = vi.fn(() => ({ change: webPlanned() }));
+    renderReplicas(
+      { replicas: [replica({ state: "stopped" })] },
+      { databases: { removeDatabaseReplica, addDatabaseReplica } },
+    );
+    expect(await screen.findByText("Streaming stopped")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Add it again" }));
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    expect(
+      await within(sheet).findByText(
+        "Step 1 of 2: remove the replica on web-2. Step 2 seeds it again there, as a plan of its own.",
+      ),
+    ).toBeVisible();
+    expect(removeDatabaseReplica).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "db_1", server: "srv_2" }),
+      expect.anything(),
+    );
+    // Closing the first stops there: no second plan.
+    await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /plan/i })).toBeNull());
+    expect(addDatabaseReplica).not.toHaveBeenCalled();
+  });
+
+  it("with the primary's server down, says so and points to Promote, never to removing it (H1)", async () => {
+    renderReplicas({ replicas: [replica({ state: "broken", canPromote: true })] }, {}, [
+      aServer({ id: "srv_1", name: "db-1", connection: Connection.UNREACHABLE }),
+      aServer({ id: "srv_2", name: "web-2" }),
+    ]);
+    expect(await screen.findByText("db-1 is down, so streaming stopped")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Promote replica" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
+  });
+
+  it("with the primary's database not answering, offers nothing that deletes the replica (H1)", async () => {
+    renderReplicas({ replicas: [replica({ state: "broken", primaryUnanswered: true })] });
+    expect(await screen.findByText("The primary isn't healthy, so streaming stopped")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open db-1" })).toHaveAttribute("href", "/servers/srv_1");
+    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
+  });
+
+  it("with the primary's database unread on a live server, the same (H1)", async () => {
+    const unread = create(DatabaseSchema, {
+      id: "db_1",
+      resource: db.resource,
+      readings: [
+        create(DatabaseReadingSchema, { serverId: "srv_1", serverName: "db-1", unread: "PostgreSQL isn't running" }),
+      ],
+    });
+    renderReplicas({ db: unread, replicas: [replica({ state: "stopped" })] });
+    expect(await screen.findByText("The primary isn't healthy, so streaming stopped")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+  });
+
+  it("names the one server a replica can go on in its button, and offers a picker for several (G5)", async () => {
+    const { unmount } = renderReplicas({ candidates: [replica({ serverId: "srv_4", serverName: "db-1" })] });
+    expect(await screen.findByRole("button", { name: "Add a replica on db-1" })).toBeVisible();
+    unmount();
+    renderReplicas({
+      candidates: [
+        replica({ serverId: "srv_4", serverName: "db-1" }),
+        replica({ serverId: "srv_5", serverName: "db-2" }),
+      ],
+    });
+    expect(await screen.findByRole("combobox", { name: "Replica server" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add a replica" })).toBeVisible();
+  });
+});

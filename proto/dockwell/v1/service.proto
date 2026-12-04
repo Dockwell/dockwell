@@ -811,4 +811,10 @@ message PlacementServer {
   bool eligible = 6;
   // It's cordoned: what runs there stays, and nothing new goes.
   bool cordoned = 7;
+  // The reason in parts, for a panel to say in the reader's language: a code,
+  // such as "offline", "runs_already" or "new", and what fills it in, in the
+  // order the scheduler's Code constants give (internal/scheduler). Empty where
+  // only reason says it, which a panel shows as it is.
+  string reason_code = 8;
+  repeated string reason_args = 9;
 }

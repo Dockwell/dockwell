@@ -156,6 +156,15 @@ async function manyServersFlow(page: Page, { origin, step }: Pick<FlowRun, "orig
       }
     }
     step("servers: phone keyboard focus stays above the chosen card and tab bar through the last row");
+    // The chosen card has its close, and a tap elsewhere lets it go too (#1049, G2).
+    const card = probe.getByRole("region", { name: "Chosen server" });
+    await card.getByRole("button", { name: /^Close / }).click();
+    await card.waitFor({ state: "hidden" });
+    await rows.first().click();
+    await card.waitFor();
+    await probe.locator(".servers-phone-head").first().click();
+    await card.waitFor({ state: "hidden" });
+    step("servers: the chosen card closes from its close and from a tap elsewhere");
   } finally {
     await probe.close();
   }

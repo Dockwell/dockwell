@@ -298,7 +298,21 @@ describe("Overview with a fleet", () => {
 
     const map = screen.getByRole("region", { name: "Servers" });
     expect(within(map).getByRole("link", { name: "View all" })).toHaveAttribute("href", "/servers");
-    await user.hover(within(map).getByRole("button", { name: "hz-2, Healthy, CPU 70%" }));
+    // A few servers are a line each, and no tiles or counts: the metric and the top bar say those (#1049, G8, L1).
+    expect(within(map).queryAllByRole("button")).toHaveLength(0);
+    expect(map).not.toHaveTextContent(/2 healthy/);
+    const line = within(within(map).getByRole("list", { name: "Each server" })).getByRole("link", { name: /hz-2/ });
+    expect(line).toHaveTextContent("198.51.100.20");
+    await user.click(line);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/servers/srv_2"));
+  });
+
+  it("draws seven servers or more as tiles, each opening its server", async () => {
+    const user = userEvent.setup();
+    const more = [3, 4, 5, 6, 7].map((n) => aServer({ id: `srv_${n}`, name: `hz-${n}` }));
+    const { router } = renderFleet([...fleet(), ...more]);
+    const map = await screen.findByRole("region", { name: "Servers" });
+    await user.hover(await within(map).findByRole("button", { name: "hz-2, Healthy, CPU 70%" }));
     expect(within(map).getByText("198.51.100.20")).toBeVisible();
     await user.click(within(map).getByRole("button", { name: "hz-2, Healthy, CPU 70%" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/servers/srv_2"));
@@ -309,10 +323,12 @@ describe("Overview with a fleet", () => {
     const eu = aServer({ ...hz1, labels: { region: "eu" } });
     const us = hz2({ labels: { region: "us" } });
     const none = aServer({ id: "srv_3", name: "hz-3" });
-    renderFleet([eu, us, none]);
+    // Seven, so the fleet is tiles by region rather than a line each.
+    const more = [4, 5, 6, 7].map((n) => aServer({ id: `srv_${n}`, name: `hz-${n}`, labels: { region: "eu" } }));
+    renderFleet([eu, us, none, ...more]);
 
     expect(
-      await screen.findByText("3 servers in 2 regions, 1 without a region · agent 0.2.1 everywhere", {
+      await screen.findByText("7 servers in 2 regions, 1 without a region · agent 0.2.1 everywhere", {
         selector: ".page-lead",
       }),
     ).toBeVisible();
@@ -321,8 +337,11 @@ describe("Overview with a fleet", () => {
     expect(within(map).getByText("No region")).toBeVisible();
     const region = screen.getByRole("radiogroup", { name: "Region" });
     await user.click(within(region).getByRole("radio", { name: /^us/ }));
+    // us holds hz-2 alone, a line of its own.
     await waitFor(() => expect(within(map).queryByRole("button", { name: /^hz-1,/ })).toBeNull());
-    expect(within(map).getByRole("button", { name: /^hz-2,/ })).toBeVisible();
+    const lines = within(within(map).getByRole("list", { name: "Each server" }));
+    expect(lines.getByRole("link", { name: /hz-2/ })).toBeVisible();
+    expect(lines.queryByRole("link", { name: /hz-1/ })).toBeNull();
     expect(within(map).queryByText("No region")).toBeNull();
   });
 
@@ -384,7 +403,8 @@ describe("Overview with a fleet", () => {
     expect(inspect.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expectMetric("Servers serving", "1", "of 2", "1 down");
     expectMetric("CPU", "23.4", "%", "Across 4 vCPU");
-    expect(screen.getByRole("button", { name: "hz-2, Down" })).toBeVisible();
+    const lines = within(screen.getByRole("list", { name: "Each server" }));
+    expect(lines.getByRole("link", { name: /hz-2/ })).toHaveTextContent("Down");
   });
 
   it("names several servers that stopped reporting in one callout, and opens Servers", async () => {
@@ -408,12 +428,12 @@ describe("Overview with a fleet", () => {
   });
 
   it("says why a strained server reads Degraded, in the server list's words", async () => {
-    const user = userEvent.setup();
     renderFleet([hz1, hz2({ strainedSince: timestampFromDate(new Date()), strain: ServerStrain.MEMORY })]);
 
     const map = await screen.findByRole("region", { name: "Servers" });
-    await user.hover(within(map).getByRole("button", { name: /^hz-2, Degraded/ }));
-    expect(within(map).getByText("Memory above 90%")).toBeVisible();
+    const line = within(within(map).getByRole("list", { name: "Each server" })).getByRole("link", { name: /hz-2/ });
+    expect(line).toHaveTextContent("Degraded");
+    expect(line).toHaveTextContent("Memory above 90%");
   });
 
   it("names each of a few servers on a line of its own, worst first, each opening its page", async () => {
@@ -429,13 +449,12 @@ describe("Overview with a fleet", () => {
     expect(within(map).queryByText("Hover or focus a server to inspect it.")).toBeNull();
   });
 
-  it("says a server that waits for its agent is waiting, on its line and in the legend, as the top bar does", async () => {
+  it("says a server that waits for its agent is waiting, on its line, as the top bar does", async () => {
     renderFleet([hz1, hz2({ connection: Connection.PENDING })]);
 
     const map = await screen.findByRole("region", { name: "Servers" });
     const lines = within(within(map).getByRole("list", { name: "Each server" })).getAllByRole("link");
     expect(lines[0]).toHaveTextContent("Waiting for its agent");
-    expect(map).toHaveTextContent("1 waiting for its agent");
     expect(map).not.toHaveTextContent(/stopped/i);
   });
 
@@ -565,11 +584,12 @@ describe("Overview with a fleet", () => {
         },
       },
     });
-    await screen.findByRole("button", { name: "hz-2, Healthy, CPU 70%" });
+    const line = () => within(screen.getByRole("list", { name: "Each server" })).getByRole("link", { name: /hz-2/ });
+    await waitFor(() => expect(line()).toHaveTextContent("Healthy"));
     answering = false;
     await vi.advanceTimersByTimeAsync(35_000);
-    expect(await screen.findByRole("button", { name: "hz-2, Unknown" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Healthy/ })).toBeNull();
+    await waitFor(() => expect(line()).toHaveTextContent("Unknown"));
+    expect(line()).not.toHaveTextContent("Healthy");
   });
 
   it("passes axe", async () => {
@@ -585,9 +605,9 @@ describe("Overview with a fleet", () => {
     if (layout === "phone") onPhone();
     const { watch } = renderOverview();
     watch.push(changed(hz1), changed(aServer({ id: "srv_2", name: "hz-2", stats: sample(8) })), snapshotComplete);
-    // A phone's map is one link to Servers; a wide one's tiles are buttons.
+    // A phone's map is one link to Servers; a wide one's few servers are a line each.
     if (layout === "phone") await screen.findByRole("link", { name: /^2 servers/ });
-    else await screen.findByRole("button", { name: /^hz-2, / });
+    else await screen.findByRole("list", { name: "Each server" });
 
     act(() => watch.fail(new ConnectError("the watch fell behind", Code.Unavailable)));
 

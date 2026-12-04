@@ -8916,7 +8916,13 @@ type RouteFleet struct {
 	// The key's SHA-256 fingerprint, which a server reads back in its place.
 	SignInKeyFingerprint string `protobuf:"bytes,3,opt,name=sign_in_key_fingerprint,json=signInKeyFingerprint,proto3" json:"sign_in_key_fingerprint,omitempty"`
 	// The reviewed stable address slot for this route's service (ADR 0129).
-	AddressSlot   uint32 `protobuf:"varint,4,opt,name=address_slot,json=addressSlot,proto3" json:"address_slot,omitempty"`
+	AddressSlot uint32 `protobuf:"varint,4,opt,name=address_slot,json=addressSlot,proto3" json:"address_slot,omitempty"`
+	// The servers, by ID, that the plan serving it from every server left out
+	// because they were down or waiting for their agent. As each one connects and
+	// can serve the route, the control plane adds it to the route's servers in a
+	// change of its own and takes it off this list (ADR 0120). The control
+	// plane's alone: no server reads it back.
+	Awaiting      []string `protobuf:"bytes,5,rep,name=awaiting,proto3" json:"awaiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8977,6 +8983,13 @@ func (x *RouteFleet) GetAddressSlot() uint32 {
 		return x.AddressSlot
 	}
 	return 0
+}
+
+func (x *RouteFleet) GetAwaiting() []string {
+	if x != nil {
+		return x.Awaiting
+	}
+	return nil
 }
 
 // RouteRateLimit caps requests per minute from each believed visitor address.
@@ -16404,13 +16417,14 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"rate_limit\x18\x82\x01 \x01(\v2*.dockwell.resource.v1alpha1.RouteRateLimitR\trateLimit\x12M\n" +
 	"\vcustom_cert\x18\x83\x01 \x01(\v2+.dockwell.resource.v1alpha1.RouteCustomCertR\n" +
 	"customCert\x12=\n" +
-	"\x05fleet\x18\xb0\x04 \x01(\v2&.dockwell.resource.v1alpha1.RouteFleetR\x05fleet\"\xa4\x01\n" +
+	"\x05fleet\x18\xb0\x04 \x01(\v2&.dockwell.resource.v1alpha1.RouteFleetR\x05fleet\"\xc0\x01\n" +
 	"\n" +
 	"RouteFleet\x12\x16\n" +
 	"\x06sticky\x18\x01 \x01(\bR\x06sticky\x12$\n" +
 	"\vsign_in_key\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\tsignInKey\x125\n" +
 	"\x17sign_in_key_fingerprint\x18\x03 \x01(\tR\x14signInKeyFingerprint\x12!\n" +
-	"\faddress_slot\x18\x04 \x01(\rR\vaddressSlot\"V\n" +
+	"\faddress_slot\x18\x04 \x01(\rR\vaddressSlot\x12\x1a\n" +
+	"\bawaiting\x18\x05 \x03(\tR\bawaiting\"V\n" +
 	"\x0eRouteRateLimit\x12.\n" +
 	"\x13requests_per_minute\x18\x01 \x01(\rR\x11requestsPerMinute\x12\x14\n" +
 	"\x05burst\x18\x02 \x01(\rR\x05burst\"t\n" +

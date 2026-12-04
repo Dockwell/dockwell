@@ -4127,16 +4127,37 @@ describe("an app's overview", () => {
     expect(name.querySelectorAll("wbr")).toHaveLength(3);
   });
 
-  it("puts Shell on its server's line, before what it last said (#797)", async () => {
+  it("puts Shell on its server's line, and says once under the rows that it has no health check (#797, #1049)", async () => {
     const app = anApp("web", "nginx:1.4");
     renderAt("/apps/svc_web", api([app], { health: running(app) }));
     const running_ = await screen.findByRole("region", { name: "What runs" });
     const shell = await within(running_).findByRole("link", { name: /^Open a shell in env_1-svc_web-1/ });
-    const said = running_.querySelector(".app-runs-said");
-    expect(said).not.toBeNull();
-    // Laid out on the line of its state, at its end: in the row, it comes before the line under it.
-    expect(shell.compareDocumentPosition(said as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(shell.closest(".app-runs-row")).toBe(said?.closest(".app-runs-row"));
+    expect(shell.closest(".app-runs-row")).not.toBeNull();
+    // Running with no check: not a line on each row, but one under them all, with the way to add a check (D4).
+    expect(running_.querySelector(".app-runs-said")).toBeNull();
+    const unchecked = running_.querySelector(".app-runs-unchecked") as HTMLElement;
+    expect(unchecked).toHaveTextContent("No health check, so Running only means it started.");
+    expect(within(unchecked).getByRole("link", { name: "Add a health check" })).toHaveAttribute(
+      "href",
+      "/apps/svc_web/settings#health",
+    );
+    expect(within(running_).getAllByText(/No health check/)).toHaveLength(1);
+  });
+
+  it("says no health check to a viewer too, without a way to a form they can't save (#1049's review, L4)", async () => {
+    const app = anApp("web", "nginx:1.4");
+    renderAt(
+      "/apps/svc_web",
+      api([app], {
+        health: running(app),
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.VIEWER } }) },
+      }),
+    );
+    const running_ = await screen.findByRole("region", { name: "What runs" });
+    expect(await within(running_).findByText("No health check, so Running only means it started.")).toBeVisible();
+    // Once who's signed in is read, the way to the form isn't offered.
+    await waitFor(() => expect(within(running_).queryByRole("link", { name: "Add a health check" })).toBeNull());
+    expect(within(running_).getByText("No health check, so Running only means it started.")).toBeVisible();
   });
 
   it("names it one thing, a deployment, from its tab to its heading and its log link (#797)", async () => {

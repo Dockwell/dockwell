@@ -150,6 +150,9 @@
 }
 
 .phone-section-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
   margin-left: auto;
   font-size: 13px;
   font-weight: 500;

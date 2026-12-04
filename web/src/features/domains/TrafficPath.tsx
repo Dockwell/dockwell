@@ -8,6 +8,8 @@ import {
   type FleetAddressReason,
   HealthState,
   type TrafficPath as Path,
+  type TrafficAwaited,
+  TrafficAwaitedReason,
   TrafficBalancing,
   type TrafficIngress,
   TrafficProblem,
@@ -200,6 +202,9 @@ export function TrafficPathView({ path }: { path: Path }) {
           <ul className="traffic-list">
             {path.ingress.map((i) => (
               <IngressRow key={i.serverId} ingress={i} />
+            ))}
+            {path.awaiting.map((a) => (
+              <AwaitedRow key={`awaited-${a.serverId}`} awaited={a} domain={path.domain} />
             ))}
           </ul>
         </li>
@@ -548,6 +553,62 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
       ) : look.fix ? (
         <span className="traffic-actions">
           <ServerStateFixButton state={look} />
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * A server the plan left out, which the control plane adds once it's back and can serve the domain (ADR 0120), with
+ * why it isn't added yet and the way to it (#1049's review, M4).
+ */
+function AwaitedRow({ awaited, domain }: { awaited: TrafficAwaited; domain: string }) {
+  const { t } = useLingui();
+  const mayUpdate = useMayUpgradeAgents();
+  const sheet = useChangeSheet();
+  const transport = useTransport();
+  const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
+  const name = awaited.serverName;
+  const back = awaited.reason !== TrafficAwaitedReason.DOWN && awaited.reason !== TrafficAwaitedReason.WAITING_AGENT;
+  const why = (() => {
+    switch (awaited.reason) {
+      case TrafficAwaitedReason.DOWN:
+        return t`Down · added when it's back`;
+      case TrafficAwaitedReason.WAITING_AGENT:
+        return t`Waiting for its agent · added when it connects`;
+      case TrafficAwaitedReason.OLD_AGENT:
+        return t`Back · its agent is too old to serve ${domain}`;
+      case TrafficAwaitedReason.NO_FLEET_ADDRESS:
+        return t`Back · its agent can't give replicas fleet addresses`;
+      case TrafficAwaitedReason.MESH_OFF:
+        return t`Back · its private network is off`;
+      case TrafficAwaitedReason.READY:
+        return t`Back · added within a minute`;
+    }
+    return t`Not serving ${domain} yet`;
+  })();
+  return (
+    <li className="traffic-item traffic-awaited">
+      <StatusBadge
+        status={back ? "deploying" : awaited.reason === TrafficAwaitedReason.DOWN ? "down" : "stopped"}
+        label={<ServerName id={awaited.serverId} name={name} />}
+      />
+      <span className="traffic-reason">{why}</span>
+      {awaited.reason === TrafficAwaitedReason.OLD_AGENT && mayUpdate ? (
+        <span className="traffic-actions">
+          <UpgradeAgentLink serverIds={[awaited.serverId]} />
+        </span>
+      ) : awaited.reason === TrafficAwaitedReason.MESH_OFF && mayMesh.allowed ? (
+        <span className="traffic-actions">
+          <Button
+            size="sm"
+            onClick={() =>
+              sheet.open({ kind: "plan", make: () => createClient(ChangeService, transport).planServerMesh({}) })
+            }
+          >
+            <Trans>Set up private network</Trans>
+          </Button>
         </span>
       ) : null}
     </li>

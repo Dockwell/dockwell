@@ -356,6 +356,27 @@ func TestReplicaRPCsReviewAddRemoveAndPromotion(t *testing.T) {
 		f.up[p.GetPrimaryServer()] = false
 		refused(remove(), "primary is away")
 		f.up[p.GetPrimaryServer()] = true
+		// A primary whose database doesn't answer may have left the replica the only good copy (#1049's review, H1):
+		// the listing says so, and the removal, which deletes the replica's volume, waits.
+		healthy := f.ask
+		f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if server == p.GetPrimaryServer() && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+				return nil, errors.New("PostgreSQL isn't running")
+			}
+			if healthy != nil {
+				return healthy(server, call)
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+		refused(remove(), "isn't answering")
+		listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: p.GetDatabaseId()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := listed.Msg.GetReplicas(); len(got) != 1 || !got[0].GetPrimaryUnanswered() {
+			t.Fatalf("the listing doesn't say the primary is unanswered: %+v", got)
+		}
+		f.ask = healthy
 		f.up[p.GetServer()] = false
 		if err := remove(); err != nil {
 			t.Fatal(err)

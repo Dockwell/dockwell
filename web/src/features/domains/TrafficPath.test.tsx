@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { HandlerContext } from "@connectrpc/connect";
-import { Connection, FleetAddressReason, HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
+import {
+  Connection,
+  FleetAddressReason,
+  HealthState,
+  Role,
+  TrafficAwaitedReason,
+  TrafficBalancing,
+  TrafficProblem,
+} from "@dockwell/api";
 import { screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -520,5 +528,24 @@ describe("a fleet domain's traffic path", () => {
       "/settings/integrations",
     );
     expect(screen.getByText("Each server sends to its own replicas")).toBeInTheDocument();
+  });
+
+  it("keeps the servers its plan left out in sight, each with why it waits and its way on (#1049's review, M4)", async () => {
+    const waits = {
+      ...kept,
+      awaiting: [
+        { serverId: "srv_3", serverName: "web-3", reason: TrafficAwaitedReason.DOWN },
+        { serverId: "srv_4", serverName: "web-4", reason: TrafficAwaitedReason.OLD_AGENT },
+        { serverId: "srv_5", serverName: "web-5", reason: TrafficAwaitedReason.MESH_OFF },
+      ],
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path: waits }) },
+    });
+    const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+    expect(within(ingress).getByText("Down · added when it's back")).toBeInTheDocument();
+    expect(within(ingress).getByText("Back · its agent is too old to serve app.example.com")).toBeInTheDocument();
+    expect(within(ingress).getByText("Back · its private network is off")).toBeInTheDocument();
+    expect(within(ingress).getByRole("button", { name: "Set up private network" })).toBeInTheDocument();
   });
 });

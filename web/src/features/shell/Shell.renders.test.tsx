@@ -2,7 +2,7 @@
 
 import type { WatchServersResponse } from "@dockwell/api";
 import type { CommandBarProps } from "@dockwell/ui";
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -49,9 +49,18 @@ vi.mock("@dockwell/ui", async (load) => {
 const hz1 = aServer({ id: "srv_1", name: "hz-1", stats: sample(10) });
 const hz2 = aServer({ id: "srv_2", name: "hz-2", stats: sample(20) });
 
-/** A server's tile on the fleet's overview, which names its CPU, behind a dialog too. */
+/** A server's line on the fleet's overview, as a few servers have one each, which names its CPU, behind a dialog too. */
 const tile = (name: string, cpu: number) =>
-  screen.findByRole("button", { name: `${name}, Healthy, CPU ${cpu}%`, hidden: true });
+  waitFor(
+    () => {
+      const line = screen
+        .getAllByRole("link", { hidden: true })
+        .find((l) => l.textContent?.includes(name) && l.textContent.includes(`CPU ${cpu}%`));
+      if (!line) throw new Error(`no line for ${name} at CPU ${cpu}%`);
+      return line;
+    },
+    { timeout: 4000 },
+  );
 
 /** A phone's fleet map, one link to Servers, as its tiles are a picture. */
 const phoneMap = () => screen.findByRole("link", { name: /^2 servers/, hidden: true });

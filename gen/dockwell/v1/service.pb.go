@@ -2782,7 +2782,13 @@ type PlacementServer struct {
 	// It may take a replica under the selector asked.
 	Eligible bool `protobuf:"varint,6,opt,name=eligible,proto3" json:"eligible,omitempty"`
 	// It's cordoned: what runs there stays, and nothing new goes.
-	Cordoned      bool `protobuf:"varint,7,opt,name=cordoned,proto3" json:"cordoned,omitempty"`
+	Cordoned bool `protobuf:"varint,7,opt,name=cordoned,proto3" json:"cordoned,omitempty"`
+	// The reason in parts, for a panel to say in the reader's language: a code,
+	// such as "offline", "runs_already" or "new", and what fills it in, in the
+	// order the scheduler's Code constants give (internal/scheduler). Empty where
+	// only reason says it, which a panel shows as it is.
+	ReasonCode    string   `protobuf:"bytes,8,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
+	ReasonArgs    []string `protobuf:"bytes,9,rep,name=reason_args,json=reasonArgs,proto3" json:"reason_args,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2864,6 +2870,20 @@ func (x *PlacementServer) GetCordoned() bool {
 		return x.Cordoned
 	}
 	return false
+}
+
+func (x *PlacementServer) GetReasonCode() string {
+	if x != nil {
+		return x.ReasonCode
+	}
+	return ""
+}
+
+func (x *PlacementServer) GetReasonArgs() []string {
+	if x != nil {
+		return x.ReasonArgs
+	}
+	return nil
 }
 
 var File_dockwell_v1_service_proto protoreflect.FileDescriptor
@@ -3071,7 +3091,7 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\x13move_back_change_id\x18\xd9\x04 \x01(\tR\x10moveBackChangeId\x12C\n" +
 	"\x0fmove_back_until\x18\xda\x04 \x01(\v2\x1a.google.protobuf.TimestampR\rmoveBackUntil\x12&\n" +
 	"\x0ecan_reschedule\x18\xdb\x04 \x01(\bR\rcanReschedule\x12,\n" +
-	"\x11rebalance_servers\x18\xdc\x04 \x03(\tR\x10rebalanceServers\"\xd1\x01\n" +
+	"\x11rebalance_servers\x18\xdc\x04 \x03(\tR\x10rebalanceServers\"\x93\x02\n" +
 	"\x0fPlacementServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -3080,7 +3100,11 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\x06chosen\x18\x04 \x01(\bR\x06chosen\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x1a\n" +
 	"\beligible\x18\x06 \x01(\bR\beligible\x12\x1a\n" +
-	"\bcordoned\x18\a \x01(\bR\bcordoned*o\n" +
+	"\bcordoned\x18\a \x01(\bR\bcordoned\x12\x1f\n" +
+	"\vreason_code\x18\b \x01(\tR\n" +
+	"reasonCode\x12\x1f\n" +
+	"\vreason_args\x18\t \x03(\tR\n" +
+	"reasonArgs*o\n" +
 	"\n" +
 	"PortAnswer\x12\x1b\n" +
 	"\x17PORT_ANSWER_UNSPECIFIED\x10\x00\x12\x14\n" +

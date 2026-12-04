@@ -465,6 +465,8 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		return out
 	}
 	var primary, status *agentv1.PostgresReplicaResult
+	var primaryErr error
+	asked := false
 	online := h.replicaOnline(p.GetPrimaryServer())
 	keyValue := p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY
 	if online && !keyValue {
@@ -474,18 +476,22 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 			return nil
 		})
 		calls.Go(func() error {
-			primary, _ = h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, p, "")
+			primary, primaryErr = h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, p, "")
 			return nil
 		})
 		_ = calls.Wait()
+		asked = true
 	} else {
 		status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
 		if online && status.GetAddress() != "" {
 			probe := proto.CloneOf(p)
 			probe.ReplicaAddress = status.GetAddress()
-			primary, _ = h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
+			primary, primaryErr = h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
+			asked = true
 		}
 	}
+	// The same call RemoveDatabaseReplica asks before it removes anything (#1049's review, H1).
+	out.PrimaryUnanswered = asked && primaryErr != nil
 	if status != nil {
 		out.State, out.Host = status.GetState(), status.GetAddress()
 		out.ReceivedLsn, out.ReplayUnix = status.GetReceivedLsn(), status.GetReplayUnix()
@@ -583,6 +589,12 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 	}
 	if !h.replicaOnline(row.spec.GetPrimaryServer()) {
 		return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot clean up replication there. Reconnect the primary and review the plan again")
+	}
+	// A primary whose database doesn't answer may have left the replica the only good copy, and removing the
+	// replica deletes its volume, so it waits for a healthy primary (#1049's review, H1).
+	if _, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil {
+		return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
+			" isn't answering, so this replica may hold the only good copy, and removing it deletes its volume. Promote the replica, or bring the primary back and review the plan again")
 	}
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: p.ref.Scope, Name: row.row.Name}
 	message := "Stop the standby and delete its volume when its agent is available"

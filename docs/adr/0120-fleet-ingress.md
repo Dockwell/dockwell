@@ -100,7 +100,7 @@ ADR 0120, migration 0067. Fields added to existing messages take 560 to 569, in 
 - **HTTP-01 answered by any ingress through the control plane,** for a fleet domain whose zone no provider here manages: its challenge would go to every ingress as a route of its own. Until then such a domain is served from one server, or its zone is connected.
 - **Trace a request,** and an Ingress tab on Domains, from the PRD's "Seeing it".
 - **Records at providers other than Cloudflare,** which ADR 0088's provider interface takes as small clients.
-- **A server that joins** isn't made ingress for existing fleet routes on its own; planning the domain again adds it.
+- **A server that joins** after the plan isn't made ingress for existing fleet routes on its own; planning the domain again adds it. A server the plan left out because it was down or waiting for its agent is different (amended 2026-12-03, #1049): the route keeps its ID in `RouteFleet.awaiting`, and once that server connects, its agent can serve fleet routes, and it reaches the route's replicas, by the private network or by running one, the control plane adds it to the route in a change of its own and takes it off the list (`domains.Returns`, on each agent's connection and every minute). The plan says so: "web-3 is down · added when it's back".
 
 ## Consequences
 

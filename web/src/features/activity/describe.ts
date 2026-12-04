@@ -27,6 +27,7 @@ import { useMemo } from "react";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useRolePhrase } from "../auth/user";
+import { summaryInWords } from "./summaries";
 
 /** How an event shows on the timeline. */
 export interface Described {
@@ -1612,7 +1613,21 @@ function describeChange(change: Change, summaries: ReadonlyMap<string, string>, 
  * panel's own words where it has them, else its author's.
  */
 export function shownSummary(change: Change, i18n: I18n): string {
-  return meshPathTitle(change, i18n) ?? change.summary;
+  return (
+    meshPathTitle(change, i18n) ?? returnedTitle(change, i18n) ?? summaryInWords(change.summary, i18n) ?? change.summary
+  );
+}
+
+/** A server that's back, added to the domains a plan served from every server without it (ADR 0120, #1049). */
+function returnedTitle(change: Change, i18n: I18n): string | undefined {
+  if (change.proposedVia !== Surface.AUTOMATIC) return undefined;
+  const back = (change.plan?.notes ?? []).filter((n) => n.reason === "fleet_ingress_returned" && n.names.length >= 2);
+  if (back.length === 0) return undefined;
+  const list = (items: string[]) =>
+    new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format([...new Set(items)].sort());
+  const domains = list(back.map((n) => n.names[0] ?? ""));
+  const servers = list(back.map((n) => n.names[1] ?? ""));
+  return i18n._(msg`Serve ${domains} from ${servers} again`);
 }
 
 function meshPathTitle(change: Change, i18n: I18n): string | undefined {

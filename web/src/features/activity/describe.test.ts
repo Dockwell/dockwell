@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { create } from "@bufbuild/protobuf";
-import { ChangeSchema, IntentKind } from "@dockwell/api";
+import { ChangeSchema, IntentKind, PlanNoteSchema, PlanSchema, Surface } from "@dockwell/api";
+import { i18n } from "@lingui/core";
 import { describe, expect, it } from "vitest";
 
-import { changeIcon } from "./describe";
+import { activateLocale } from "../../app/i18n";
+import { changeIcon, shownSummary } from "./describe";
 
 describe("a change's mark", () => {
   it("says what it does: an undo, a restart, a deploy, taking away, or a plan", () => {
@@ -18,5 +20,40 @@ describe("a change's mark", () => {
     // Taking one thing away to make another is a plan like any other.
     expect(change({ plan: { summary: { destroy: 1, create: 1 } } })).toBe("commit");
     expect(change({ plan: { summary: { create: 3 } } })).toBe("commit");
+  });
+});
+
+describe("a change's title in the reader's language (#1049, H1)", () => {
+  const change = (summary: string) => create(ChangeSchema, { summary });
+  it("words the control plane's own summaries, and leaves anyone else's as written", async () => {
+    await activateLocale("zh-CN");
+    try {
+      expect(shownSummary(change("Install PostgreSQL 17.11 as shop-data"), i18n)).toBe(
+        "安装 PostgreSQL 17.11，命名为 shop-data",
+      );
+      expect(shownSummary(change("Serve blog.example.com from every server"), i18n)).toBe(
+        "由每台服务器提供 blog.example.com",
+      );
+      expect(shownSummary(change("Remove the PostgreSQL replica on web-3"), i18n)).toBe(
+        "移除 web-3 上的 PostgreSQL 副本",
+      );
+      expect(shownSummary(change("Tidy the blog's settings"), i18n)).toBe("Tidy the blog's settings");
+    } finally {
+      await activateLocale("en");
+    }
+    expect(shownSummary(change("Serve blog.example.com from every server"), i18n)).toBe(
+      "Serve blog.example.com from every server",
+    );
+  });
+
+  it("names the domains and servers Dockwell added back once they returned", () => {
+    const note = (domain: string, server: string) =>
+      create(PlanNoteSchema, { reason: "fleet_ingress_returned", names: [domain, server, `id-${server}`] });
+    const back = create(ChangeSchema, {
+      summary: "Serve blog.example.com and shop.example.com from web-3 again",
+      proposedVia: Surface.AUTOMATIC,
+      plan: create(PlanSchema, { notes: [note("shop.example.com", "web-3"), note("blog.example.com", "web-3")] }),
+    });
+    expect(shownSummary(back, i18n)).toBe("Serve blog.example.com and shop.example.com from web-3 again");
   });
 });

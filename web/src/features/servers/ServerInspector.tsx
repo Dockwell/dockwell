@@ -11,6 +11,7 @@ import { formatBytes, formatClock, formatFixed, formatLiveBytesOf } from "../../
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { EventTimeline } from "../activity/ActivityPage";
+import { shownSummary } from "../activity/describe";
 import { type EventFilter, useEvents } from "../activity/useEvents";
 import { HealthBadge } from "../apps/Health";
 import { useHealth } from "../apps/health";
@@ -263,7 +264,7 @@ function RunsHere({ server }: { server: Server }) {
 
 /** The newest of what happened on this server, as Activity draws it. */
 function Recent({ server }: { server: Server }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const now = useControlPlaneNow(15_000);
   const filter = useMemo<EventFilter>(
     () => ({ kinds: HAPPENED, serverId: server.id, resourceId: "", actorId: "", actorKind: ActorKind.UNSPECIFIED }),
@@ -273,9 +274,9 @@ function Recent({ server }: { server: Server }) {
   const events = state.status === "connecting" ? undefined : state.events.slice(0, RECENT);
   const summaries = useMemo(() => {
     const out = new Map<string, string>();
-    for (const e of events ?? []) if (e.change) out.set(e.id, e.change.summary);
+    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n));
     return out;
-  }, [events]);
+  }, [events, i18n]);
   if (events === undefined) return null;
   return (
     <section className="servers-inspector-section" aria-label={t`Recent`}>

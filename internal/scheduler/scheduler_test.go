@@ -266,3 +266,49 @@ func TestPools(t *testing.T) {
 		t.Errorf("Pools = %v", got)
 	}
 }
+
+// Each reason comes with its code and args, so a panel can say it in its reader's language (#1049).
+func TestReasonsHaveCodes(t *testing.T) {
+	ask := scheduler.Ask{Service: "api", Replicas: 2, Current: []string{"a", "b", "c"}, Architectures: []string{"amd64"}}
+	fleet := []scheduler.Server{
+		srv("a", 0.5, 0.5),
+		srv("b", 0.2, 0.3),
+		srv("c", 0.6, 0.6, "arm64"),
+		srv("d", 0.9, 0.9, "offline"),
+	}
+	res, err := scheduler.Place(ask, fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := func(c []scheduler.Choice) []string {
+		out := make([]string, len(c))
+		for i := range c {
+			out[i] = c[i].Name + ":" + c[i].Code + ":" + strings.Join(c[i].Args, ",")
+		}
+		return out
+	}
+	if got, want := codes(res.Keep), []string{"a:runs_already:", "b:runs_already:"}; !slices.Equal(got, want) {
+		t.Errorf("keep %v, want %v", got, want)
+	}
+	if got, want := codes(res.Remove), []string{"c:arch:arm64,api,amd64"}; !slices.Equal(got, want) {
+		t.Errorf("remove %v, want %v", got, want)
+	}
+	v := scheduler.Judge(ask, fleet)
+	if v[3].WhyCode != scheduler.CodeOffline || v[3].Why != "offline" {
+		t.Errorf("d: %q %q, want offline", v[3].WhyCode, v[3].Why)
+	}
+	grow, err := scheduler.Place(scheduler.Ask{Service: "api", Replicas: 2, Current: []string{"a"}}, []scheduler.Server{srv("a", 0.5, 0.5), srv("b", 0.41, 0.8), srv("c", 0.1, 0.1, "unknown")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := codes(grow.Add), []string{"b:new:api,,known,,41,80"}; !slices.Equal(got, want) {
+		t.Errorf("add %v, want %v", got, want)
+	}
+	shrink, err := scheduler.Place(scheduler.Ask{Service: "api", Replicas: 1, Current: []string{"a", "b"}}, []scheduler.Server{srv("a", 0.5, 0.5), srv("b", 0.1, 0.2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := codes(shrink.Remove), []string{"b:fewer_busiest:,10,20"}; !slices.Equal(got, want) {
+		t.Errorf("remove %v, want %v", got, want)
+	}
+}

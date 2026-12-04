@@ -291,15 +291,18 @@ function FleetMap({ servers, compact, byRegion }: { servers: readonly Server[]; 
         )
       }
     >
-      {/* On a phone a tile is too small for a finger, so the map as a whole opens the list, which reaches each server. */}
+      {/* On a phone a tile is too small for a finger, so the map as a whole opens the list, which reaches each server.
+          A few servers are their lines alone: the fleet's counts are the metric's and the top bar's to say, so the
+          card doesn't say them a third time (#1049, G8, and its review's L1). */}
       {compact ? (
         <Link to="/servers" className="overview-fleet-map-link">
           {grid}
         </Link>
+      ) : few ? (
+        <FewServers tiles={tiles} />
       ) : (
         grid
       )}
-      {few ? <FewServers tiles={tiles} /> : null}
     </Panel>
   );
 }

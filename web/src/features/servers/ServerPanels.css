@@ -47,6 +47,13 @@
   flex: none;
 }
 
+/* A finger's target on a phone: 44 px each way, the row taller to hold it (#1049, G9). */
+@media (pointer: coarse), (max-width: 639.98px) {
+  .fact-copy .copy-button {
+    --h: var(--touch-target);
+  }
+}
+
 .fact-copy .dw-btn {
   flex: none;
 }

@@ -119,13 +119,14 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--critical) 22%, transparent);
 }
 
-/* A finger needs 44 px, and iOS zooms the page into any field under 16 px. */
+/* A finger needs 44 px, and iOS zooms the page into any field under 16 px. The field itself, inside the frame's
+   1 px border, is what takes the tap, so the frame is 46 px and the field 44 (#1049, G9). */
 @media (pointer: coarse), (max-width: 639.98px) {
   .dw-input,
   .dw-input-sm,
   .dw-input-lg {
     height: auto;
-    min-height: 44px;
+    min-height: calc(var(--touch-target) + 2px);
   }
   .dw-input .dw-input-el {
     font-size: 16px;

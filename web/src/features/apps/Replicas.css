@@ -87,3 +87,32 @@
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
+
+/* Picking servers: the box and the name are one label, the whole of it a target (#1049, G9). */
+.replicas-pick-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.replicas-open {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .replicas-pick-label,
+  .replicas-open {
+    min-height: var(--touch-target);
+  }
+
+  .replicas-open {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    justify-content: flex-end;
+  }
+}

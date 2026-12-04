@@ -288,6 +288,9 @@ describe("a server's fleet traffic", () => {
     const api = (await within(replicas).findByRole("link", { name: "api" })).closest("li") as HTMLElement;
     expect(within(api).getByRole("button", { name: "api.example.com" })).toBeInTheDocument();
     expect(api).not.toHaveTextContent("%");
+    // Taking no share, its name and domain keep to one line on a phone, its reason under them (#1049, G7).
+    expect(shop).toHaveClass("is-idle");
+    expect(api).toHaveClass("is-idle");
     expect(within(replicas).getByText("0 of 2 healthy")).toBeInTheDocument();
   });
 
