@@ -917,21 +917,25 @@ const (
 	FleetAddressReason_FLEET_ADDRESS_REASON_SOCKET_MATCHING FleetAddressReason = 8
 	// Its Docker endpoints changed during a drain, so the fence is catching up.
 	FleetAddressReason_FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED FleetAddressReason = 9
+	// Its server's fleet range overlaps a route, a policy rule or a Docker network,
+	// which a FleetRangeConflict names (#1041).
+	FleetAddressReason_FLEET_ADDRESS_REASON_RANGE_CONFLICT FleetAddressReason = 10
 )
 
 // Enum value maps for FleetAddressReason.
 var (
 	FleetAddressReason_name = map[int32]string{
-		0: "FLEET_ADDRESS_REASON_UNSPECIFIED",
-		1: "FLEET_ADDRESS_REASON_CGROUP_V1",
-		2: "FLEET_ADDRESS_REASON_NO_AGENT_CGROUP",
-		3: "FLEET_ADDRESS_REASON_AGENT_OUTDATED",
-		4: "FLEET_ADDRESS_REASON_NOT_ANSWERING",
-		5: "FLEET_ADDRESS_REASON_DOCKER_ADDRESS_HELD",
-		6: "FLEET_ADDRESS_REASON_FENCE_UNVERIFIED",
-		7: "FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES",
-		8: "FLEET_ADDRESS_REASON_SOCKET_MATCHING",
-		9: "FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED",
+		0:  "FLEET_ADDRESS_REASON_UNSPECIFIED",
+		1:  "FLEET_ADDRESS_REASON_CGROUP_V1",
+		2:  "FLEET_ADDRESS_REASON_NO_AGENT_CGROUP",
+		3:  "FLEET_ADDRESS_REASON_AGENT_OUTDATED",
+		4:  "FLEET_ADDRESS_REASON_NOT_ANSWERING",
+		5:  "FLEET_ADDRESS_REASON_DOCKER_ADDRESS_HELD",
+		6:  "FLEET_ADDRESS_REASON_FENCE_UNVERIFIED",
+		7:  "FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES",
+		8:  "FLEET_ADDRESS_REASON_SOCKET_MATCHING",
+		9:  "FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED",
+		10: "FLEET_ADDRESS_REASON_RANGE_CONFLICT",
 	}
 	FleetAddressReason_value = map[string]int32{
 		"FLEET_ADDRESS_REASON_UNSPECIFIED":         0,
@@ -944,6 +948,7 @@ var (
 		"FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES":  7,
 		"FLEET_ADDRESS_REASON_SOCKET_MATCHING":     8,
 		"FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED":   9,
+		"FLEET_ADDRESS_REASON_RANGE_CONFLICT":      10,
 	}
 )
 
@@ -972,6 +977,66 @@ func (x FleetAddressReason) Number() protoreflect.EnumNumber {
 // Deprecated: Use FleetAddressReason.Descriptor instead.
 func (FleetAddressReason) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{13}
+}
+
+// FleetRangeConflictKind is what kind of thing a fleet range conflicts with.
+type FleetRangeConflictKind int32
+
+const (
+	FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_UNSPECIFIED FleetRangeConflictKind = 0
+	// A Docker network whose subnet overlaps the range.
+	FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK FleetRangeConflictKind = 1
+	// A host route whose destination overlaps the range.
+	FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_ROUTE FleetRangeConflictKind = 2
+	// A policy rule that sends the range's traffic elsewhere.
+	FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_RULE FleetRangeConflictKind = 3
+	// A route Dockwell doesn't own in its fleet routing table.
+	FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_FLEET_TABLE_ROUTE FleetRangeConflictKind = 4
+)
+
+// Enum value maps for FleetRangeConflictKind.
+var (
+	FleetRangeConflictKind_name = map[int32]string{
+		0: "FLEET_RANGE_CONFLICT_KIND_UNSPECIFIED",
+		1: "FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK",
+		2: "FLEET_RANGE_CONFLICT_KIND_ROUTE",
+		3: "FLEET_RANGE_CONFLICT_KIND_RULE",
+		4: "FLEET_RANGE_CONFLICT_KIND_FLEET_TABLE_ROUTE",
+	}
+	FleetRangeConflictKind_value = map[string]int32{
+		"FLEET_RANGE_CONFLICT_KIND_UNSPECIFIED":       0,
+		"FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK":    1,
+		"FLEET_RANGE_CONFLICT_KIND_ROUTE":             2,
+		"FLEET_RANGE_CONFLICT_KIND_RULE":              3,
+		"FLEET_RANGE_CONFLICT_KIND_FLEET_TABLE_ROUTE": 4,
+	}
+)
+
+func (x FleetRangeConflictKind) Enum() *FleetRangeConflictKind {
+	p := new(FleetRangeConflictKind)
+	*p = x
+	return p
+}
+
+func (x FleetRangeConflictKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FleetRangeConflictKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_domain_proto_enumTypes[14].Descriptor()
+}
+
+func (FleetRangeConflictKind) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_domain_proto_enumTypes[14]
+}
+
+func (x FleetRangeConflictKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FleetRangeConflictKind.Descriptor instead.
+func (FleetRangeConflictKind) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{14}
 }
 
 // ListSigninProvidersRequest asks for the sign-in providers the caller may use.
@@ -4872,8 +4937,10 @@ type TrafficReplica struct {
 	// the action that fixes it. Unspecified for a problem with no code, as from an
 	// older agent, where the text is all there is.
 	FleetAddressReason FleetAddressReason `protobuf:"varint,11,opt,name=fleet_address_reason,json=fleetAddressReason,proto3,enum=dockwell.v1.FleetAddressReason" json:"fleet_address_reason,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// For FLEET_ADDRESS_REASON_RANGE_CONFLICT, the range and what it conflicts with.
+	RangeConflict *FleetRangeConflict `protobuf:"bytes,12,opt,name=range_conflict,json=rangeConflict,proto3" json:"range_conflict,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TrafficReplica) Reset() {
@@ -4983,6 +5050,98 @@ func (x *TrafficReplica) GetFleetAddressReason() FleetAddressReason {
 	return FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED
 }
 
+func (x *TrafficReplica) GetRangeConflict() *FleetRangeConflict {
+	if x != nil {
+		return x.RangeConflict
+	}
+	return nil
+}
+
+// FleetRangeConflict is what a server's fleet range overlaps, so the agent can't
+// route it (#1041).
+type FleetRangeConflict struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The fleet range, such as "10.233.255.192/26".
+	Range string                 `protobuf:"bytes,1,opt,name=range,proto3" json:"range,omitempty"`
+	Kind  FleetRangeConflictKind `protobuf:"varint,2,opt,name=kind,proto3,enum=dockwell.v1.FleetRangeConflictKind" json:"kind,omitempty"`
+	// What conflicts, by name: the Docker network's name, the route's destination
+	// such as "10.233.255.0/24", also for a route in the fleet routing table, where
+	// a default route leaves it empty, or the policy rule's priority such as "100".
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// The routing table the route or rule uses.
+	Table uint32 `protobuf:"varint,4,opt,name=table,proto3" json:"table,omitempty"`
+	// The Docker network's Engine ID, which opens it in the panel. Empty for a
+	// caller who can't open Docker networks.
+	NetworkId     string `protobuf:"bytes,5,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FleetRangeConflict) Reset() {
+	*x = FleetRangeConflict{}
+	mi := &file_dockwell_v1_domain_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FleetRangeConflict) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FleetRangeConflict) ProtoMessage() {}
+
+func (x *FleetRangeConflict) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_domain_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FleetRangeConflict.ProtoReflect.Descriptor instead.
+func (*FleetRangeConflict) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *FleetRangeConflict) GetRange() string {
+	if x != nil {
+		return x.Range
+	}
+	return ""
+}
+
+func (x *FleetRangeConflict) GetKind() FleetRangeConflictKind {
+	if x != nil {
+		return x.Kind
+	}
+	return FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_UNSPECIFIED
+}
+
+func (x *FleetRangeConflict) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FleetRangeConflict) GetTable() uint32 {
+	if x != nil {
+		return x.Table
+	}
+	return 0
+}
+
+func (x *FleetRangeConflict) GetNetworkId() string {
+	if x != nil {
+		return x.NetworkId
+	}
+	return ""
+}
+
 // RenewCertificateResponse says what happened to the renewal request.
 type RenewCertificateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4996,7 +5155,7 @@ type RenewCertificateResponse struct {
 
 func (x *RenewCertificateResponse) Reset() {
 	*x = RenewCertificateResponse{}
-	mi := &file_dockwell_v1_domain_proto_msgTypes[46]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5008,7 +5167,7 @@ func (x *RenewCertificateResponse) String() string {
 func (*RenewCertificateResponse) ProtoMessage() {}
 
 func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_domain_proto_msgTypes[46]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5021,7 +5180,7 @@ func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateResponse.ProtoReflect.Descriptor instead.
 func (*RenewCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{46}
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *RenewCertificateResponse) GetMessage() string {
@@ -5057,7 +5216,7 @@ type SetCustomCertificateRequest struct {
 
 func (x *SetCustomCertificateRequest) Reset() {
 	*x = SetCustomCertificateRequest{}
-	mi := &file_dockwell_v1_domain_proto_msgTypes[47]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5069,7 +5228,7 @@ func (x *SetCustomCertificateRequest) String() string {
 func (*SetCustomCertificateRequest) ProtoMessage() {}
 
 func (x *SetCustomCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_domain_proto_msgTypes[47]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5082,7 +5241,7 @@ func (x *SetCustomCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCustomCertificateRequest.ProtoReflect.Descriptor instead.
 func (*SetCustomCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{47}
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SetCustomCertificateRequest) GetDomain() string {
@@ -5131,7 +5290,7 @@ type SetCustomCertificateResponse struct {
 
 func (x *SetCustomCertificateResponse) Reset() {
 	*x = SetCustomCertificateResponse{}
-	mi := &file_dockwell_v1_domain_proto_msgTypes[48]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5143,7 +5302,7 @@ func (x *SetCustomCertificateResponse) String() string {
 func (*SetCustomCertificateResponse) ProtoMessage() {}
 
 func (x *SetCustomCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_domain_proto_msgTypes[48]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5156,7 +5315,7 @@ func (x *SetCustomCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCustomCertificateResponse.ProtoReflect.Descriptor instead.
 func (*SetCustomCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{48}
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SetCustomCertificateResponse) GetChange() *Change {
@@ -5183,7 +5342,7 @@ type DownloadCertificateRequest struct {
 
 func (x *DownloadCertificateRequest) Reset() {
 	*x = DownloadCertificateRequest{}
-	mi := &file_dockwell_v1_domain_proto_msgTypes[49]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5195,7 +5354,7 @@ func (x *DownloadCertificateRequest) String() string {
 func (*DownloadCertificateRequest) ProtoMessage() {}
 
 func (x *DownloadCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_domain_proto_msgTypes[49]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5208,7 +5367,7 @@ func (x *DownloadCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadCertificateRequest.ProtoReflect.Descriptor instead.
 func (*DownloadCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{49}
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *DownloadCertificateRequest) GetDomain() string {
@@ -5261,7 +5420,7 @@ type DownloadCertificateResponse struct {
 
 func (x *DownloadCertificateResponse) Reset() {
 	*x = DownloadCertificateResponse{}
-	mi := &file_dockwell_v1_domain_proto_msgTypes[50]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5273,7 +5432,7 @@ func (x *DownloadCertificateResponse) String() string {
 func (*DownloadCertificateResponse) ProtoMessage() {}
 
 func (x *DownloadCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_domain_proto_msgTypes[50]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5286,7 +5445,7 @@ func (x *DownloadCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadCertificateResponse.ProtoReflect.Descriptor instead.
 func (*DownloadCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{50}
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *DownloadCertificateResponse) GetCertPem() string {
@@ -5369,7 +5528,7 @@ type CloudTrafficEntry struct {
 
 func (x *CloudTrafficEntry) Reset() {
 	*x = CloudTrafficEntry{}
-	mi := &file_dockwell_v1_domain_proto_msgTypes[51]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5381,7 +5540,7 @@ func (x *CloudTrafficEntry) String() string {
 func (*CloudTrafficEntry) ProtoMessage() {}
 
 func (x *CloudTrafficEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_domain_proto_msgTypes[51]
+	mi := &file_dockwell_v1_domain_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5394,7 +5553,7 @@ func (x *CloudTrafficEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudTrafficEntry.ProtoReflect.Descriptor instead.
 func (*CloudTrafficEntry) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{51}
+	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CloudTrafficEntry) GetProvider() string {
@@ -5771,7 +5930,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"service_id\x18\x03 \x01(\tR\tserviceId\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\x12\x18\n" +
 	"\aproject\x18\x05 \x01(\tR\aproject\x12\x16\n" +
-	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\xb0\x03\n" +
+	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\xf8\x03\n" +
 	"\x0eTrafficReplica\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1f\n" +
@@ -5785,7 +5944,15 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x15fleet_address_problem\x18\t \x01(\tR\x13fleetAddressProblem\x12%\n" +
 	"\x0eagent_outdated\x18\n" +
 	" \x01(\bR\ragentOutdated\x12Q\n" +
-	"\x14fleet_address_reason\x18\v \x01(\x0e2\x1f.dockwell.v1.FleetAddressReasonR\x12fleetAddressReason\"\x82\x01\n" +
+	"\x14fleet_address_reason\x18\v \x01(\x0e2\x1f.dockwell.v1.FleetAddressReasonR\x12fleetAddressReason\x12F\n" +
+	"\x0erange_conflict\x18\f \x01(\v2\x1f.dockwell.v1.FleetRangeConflictR\rrangeConflict\"\xac\x01\n" +
+	"\x12FleetRangeConflict\x12\x14\n" +
+	"\x05range\x18\x01 \x01(\tR\x05range\x127\n" +
+	"\x04kind\x18\x02 \x01(\x0e2#.dockwell.v1.FleetRangeConflictKindR\x04kind\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
+	"\x05table\x18\x04 \x01(\rR\x05table\x12\x1d\n" +
+	"\n" +
+	"network_id\x18\x05 \x01(\tR\tnetworkId\"\x82\x01\n" +
 	"\x18RenewCertificateResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12L\n" +
 	"\x14previous_expire_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x12previousExpireTime\"\x9f\x01\n" +
@@ -5918,7 +6085,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x1bTRAFFIC_PROBLEM_NOT_SERVING\x10\x03\x12\x1d\n" +
 	"\x19TRAFFIC_PROBLEM_OLD_AGENT\x10\x04\x12\"\n" +
 	"\x1eTRAFFIC_PROBLEM_REMOTES_CLOSED\x10\x05\x12!\n" +
-	"\x1dTRAFFIC_PROBLEM_WAITING_AGENT\x10\x06*\xb5\x03\n" +
+	"\x1dTRAFFIC_PROBLEM_WAITING_AGENT\x10\x06*\xde\x03\n" +
 	"\x12FleetAddressReason\x12$\n" +
 	" FLEET_ADDRESS_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eFLEET_ADDRESS_REASON_CGROUP_V1\x10\x01\x12(\n" +
@@ -5929,7 +6096,15 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"%FLEET_ADDRESS_REASON_FENCE_UNVERIFIED\x10\x06\x12+\n" +
 	"'FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES\x10\a\x12(\n" +
 	"$FLEET_ADDRESS_REASON_SOCKET_MATCHING\x10\b\x12*\n" +
-	"&FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED\x10\t2\xb5\x1c\n" +
+	"&FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED\x10\t\x12'\n" +
+	"#FLEET_ADDRESS_REASON_RANGE_CONFLICT\x10\n" +
+	"*\xeb\x01\n" +
+	"\x16FleetRangeConflictKind\x12)\n" +
+	"%FLEET_RANGE_CONFLICT_KIND_UNSPECIFIED\x10\x00\x12,\n" +
+	"(FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK\x10\x01\x12#\n" +
+	"\x1fFLEET_RANGE_CONFLICT_KIND_ROUTE\x10\x02\x12\"\n" +
+	"\x1eFLEET_RANGE_CONFLICT_KIND_RULE\x10\x03\x12/\n" +
+	"+FLEET_RANGE_CONFLICT_KIND_FLEET_TABLE_ROUTE\x10\x042\xb5\x1c\n" +
 	"\rDomainService\x12x\n" +
 	"\vListDomains\x12\x1f.dockwell.v1.ListDomainsRequest\x1a .dockwell.v1.ListDomainsResponse\"&\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\r\x12\v/v1/domains\x90\x02\x01\x12\x81\x01\n" +
 	"\vCheckDomain\x12\x1f.dockwell.v1.CheckDomainRequest\x1a .dockwell.v1.CheckDomainResponse\"/\xa0\xbb\x18\x02\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/domains:check\x90\x02\x01\x12\x8c\x01\n" +
@@ -5967,8 +6142,8 @@ func file_dockwell_v1_domain_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_domain_proto_rawDescData
 }
 
-var file_dockwell_v1_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_dockwell_v1_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_dockwell_v1_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
+var file_dockwell_v1_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_dockwell_v1_domain_proto_goTypes = []any{
 	(SigninProviderState)(0),             // 0: dockwell.v1.SigninProviderState
 	(Capability)(0),                      // 1: dockwell.v1.Capability
@@ -5984,170 +6159,174 @@ var file_dockwell_v1_domain_proto_goTypes = []any{
 	(TrafficBalancing)(0),                // 11: dockwell.v1.TrafficBalancing
 	(TrafficProblem)(0),                  // 12: dockwell.v1.TrafficProblem
 	(FleetAddressReason)(0),              // 13: dockwell.v1.FleetAddressReason
-	(*ListSigninProvidersRequest)(nil),   // 14: dockwell.v1.ListSigninProvidersRequest
-	(*ListSigninProvidersResponse)(nil),  // 15: dockwell.v1.ListSigninProvidersResponse
-	(*SigninProviderInfo)(nil),           // 16: dockwell.v1.SigninProviderInfo
-	(*CheckSigninProviderRequest)(nil),   // 17: dockwell.v1.CheckSigninProviderRequest
-	(*CheckSigninProviderResponse)(nil),  // 18: dockwell.v1.CheckSigninProviderResponse
-	(*ListCertificatesRequest)(nil),      // 19: dockwell.v1.ListCertificatesRequest
-	(*ListCertificatesResponse)(nil),     // 20: dockwell.v1.ListCertificatesResponse
-	(*CertificateInfo)(nil),              // 21: dockwell.v1.CertificateInfo
-	(*ListDnsProvidersRequest)(nil),      // 22: dockwell.v1.ListDnsProvidersRequest
-	(*ListDnsProvidersResponse)(nil),     // 23: dockwell.v1.ListDnsProvidersResponse
-	(*SyncDnsProviderRequest)(nil),       // 24: dockwell.v1.SyncDnsProviderRequest
-	(*SyncDnsProviderResponse)(nil),      // 25: dockwell.v1.SyncDnsProviderResponse
-	(*DnsProviderInfo)(nil),              // 26: dockwell.v1.DnsProviderInfo
-	(*KeptRecord)(nil),                   // 27: dockwell.v1.KeptRecord
-	(*CheckDnsProviderRequest)(nil),      // 28: dockwell.v1.CheckDnsProviderRequest
-	(*CheckDnsProviderResponse)(nil),     // 29: dockwell.v1.CheckDnsProviderResponse
-	(*ProviderCapability)(nil),           // 30: dockwell.v1.ProviderCapability
-	(*DnsZoneCheck)(nil),                 // 31: dockwell.v1.DnsZoneCheck
-	(*CheckDomainRequest)(nil),           // 32: dockwell.v1.CheckDomainRequest
-	(*CheckDomainResponse)(nil),          // 33: dockwell.v1.CheckDomainResponse
-	(*CloudflareCheck)(nil),              // 34: dockwell.v1.CloudflareCheck
-	(*HandRule)(nil),                     // 35: dockwell.v1.HandRule
-	(*WayOption)(nil),                    // 36: dockwell.v1.WayOption
-	(*CompanionCheck)(nil),               // 37: dockwell.v1.CompanionCheck
-	(*ListDomainsRequest)(nil),           // 38: dockwell.v1.ListDomainsRequest
-	(*ListDomainsResponse)(nil),          // 39: dockwell.v1.ListDomainsResponse
-	(*Domain)(nil),                       // 40: dockwell.v1.Domain
-	(*DomainPublished)(nil),              // 41: dockwell.v1.DomainPublished
-	(*DomainRoute)(nil),                  // 42: dockwell.v1.DomainRoute
-	(*DomainServer)(nil),                 // 43: dockwell.v1.DomainServer
-	(*IngressStatus)(nil),                // 44: dockwell.v1.IngressStatus
-	(*DomainStatus)(nil),                 // 45: dockwell.v1.DomainStatus
-	(*StrangerCheck)(nil),                // 46: dockwell.v1.StrangerCheck
-	(*Certificate)(nil),                  // 47: dockwell.v1.Certificate
-	(*RenewCertificateRequest)(nil),      // 48: dockwell.v1.RenewCertificateRequest
-	(*PlanFleetDomainRequest)(nil),       // 49: dockwell.v1.PlanFleetDomainRequest
-	(*PlanFleetDomainResponse)(nil),      // 50: dockwell.v1.PlanFleetDomainResponse
-	(*GetTrafficPathRequest)(nil),        // 51: dockwell.v1.GetTrafficPathRequest
-	(*GetTrafficPathResponse)(nil),       // 52: dockwell.v1.GetTrafficPathResponse
-	(*TrafficPath)(nil),                  // 53: dockwell.v1.TrafficPath
-	(*TrafficAwaited)(nil),               // 54: dockwell.v1.TrafficAwaited
-	(*TrafficEntry)(nil),                 // 55: dockwell.v1.TrafficEntry
-	(*TrafficRecord)(nil),                // 56: dockwell.v1.TrafficRecord
-	(*TrafficIngress)(nil),               // 57: dockwell.v1.TrafficIngress
-	(*TrafficRoute)(nil),                 // 58: dockwell.v1.TrafficRoute
-	(*TrafficReplica)(nil),               // 59: dockwell.v1.TrafficReplica
-	(*RenewCertificateResponse)(nil),     // 60: dockwell.v1.RenewCertificateResponse
-	(*SetCustomCertificateRequest)(nil),  // 61: dockwell.v1.SetCustomCertificateRequest
-	(*SetCustomCertificateResponse)(nil), // 62: dockwell.v1.SetCustomCertificateResponse
-	(*DownloadCertificateRequest)(nil),   // 63: dockwell.v1.DownloadCertificateRequest
-	(*DownloadCertificateResponse)(nil),  // 64: dockwell.v1.DownloadCertificateResponse
-	(*CloudTrafficEntry)(nil),            // 65: dockwell.v1.CloudTrafficEntry
-	(*timestamppb.Timestamp)(nil),        // 66: google.protobuf.Timestamp
-	(*v1alpha1.RoutePublish)(nil),        // 67: dockwell.resource.v1alpha1.RoutePublish
-	(*DomainCheck)(nil),                  // 68: dockwell.v1.DomainCheck
-	(v1alpha1.RouteWay)(0),               // 69: dockwell.resource.v1alpha1.RouteWay
-	(*v1alpha1.RouteSignIn)(nil),         // 70: dockwell.resource.v1alpha1.RouteSignIn
-	(*v1alpha1.RouteRedirect)(nil),       // 71: dockwell.resource.v1alpha1.RouteRedirect
-	(*v1alpha1.RouteRateLimit)(nil),      // 72: dockwell.resource.v1alpha1.RouteRateLimit
-	(*Change)(nil),                       // 73: dockwell.v1.Change
-	(HealthState)(0),                     // 74: dockwell.v1.HealthState
+	(FleetRangeConflictKind)(0),          // 14: dockwell.v1.FleetRangeConflictKind
+	(*ListSigninProvidersRequest)(nil),   // 15: dockwell.v1.ListSigninProvidersRequest
+	(*ListSigninProvidersResponse)(nil),  // 16: dockwell.v1.ListSigninProvidersResponse
+	(*SigninProviderInfo)(nil),           // 17: dockwell.v1.SigninProviderInfo
+	(*CheckSigninProviderRequest)(nil),   // 18: dockwell.v1.CheckSigninProviderRequest
+	(*CheckSigninProviderResponse)(nil),  // 19: dockwell.v1.CheckSigninProviderResponse
+	(*ListCertificatesRequest)(nil),      // 20: dockwell.v1.ListCertificatesRequest
+	(*ListCertificatesResponse)(nil),     // 21: dockwell.v1.ListCertificatesResponse
+	(*CertificateInfo)(nil),              // 22: dockwell.v1.CertificateInfo
+	(*ListDnsProvidersRequest)(nil),      // 23: dockwell.v1.ListDnsProvidersRequest
+	(*ListDnsProvidersResponse)(nil),     // 24: dockwell.v1.ListDnsProvidersResponse
+	(*SyncDnsProviderRequest)(nil),       // 25: dockwell.v1.SyncDnsProviderRequest
+	(*SyncDnsProviderResponse)(nil),      // 26: dockwell.v1.SyncDnsProviderResponse
+	(*DnsProviderInfo)(nil),              // 27: dockwell.v1.DnsProviderInfo
+	(*KeptRecord)(nil),                   // 28: dockwell.v1.KeptRecord
+	(*CheckDnsProviderRequest)(nil),      // 29: dockwell.v1.CheckDnsProviderRequest
+	(*CheckDnsProviderResponse)(nil),     // 30: dockwell.v1.CheckDnsProviderResponse
+	(*ProviderCapability)(nil),           // 31: dockwell.v1.ProviderCapability
+	(*DnsZoneCheck)(nil),                 // 32: dockwell.v1.DnsZoneCheck
+	(*CheckDomainRequest)(nil),           // 33: dockwell.v1.CheckDomainRequest
+	(*CheckDomainResponse)(nil),          // 34: dockwell.v1.CheckDomainResponse
+	(*CloudflareCheck)(nil),              // 35: dockwell.v1.CloudflareCheck
+	(*HandRule)(nil),                     // 36: dockwell.v1.HandRule
+	(*WayOption)(nil),                    // 37: dockwell.v1.WayOption
+	(*CompanionCheck)(nil),               // 38: dockwell.v1.CompanionCheck
+	(*ListDomainsRequest)(nil),           // 39: dockwell.v1.ListDomainsRequest
+	(*ListDomainsResponse)(nil),          // 40: dockwell.v1.ListDomainsResponse
+	(*Domain)(nil),                       // 41: dockwell.v1.Domain
+	(*DomainPublished)(nil),              // 42: dockwell.v1.DomainPublished
+	(*DomainRoute)(nil),                  // 43: dockwell.v1.DomainRoute
+	(*DomainServer)(nil),                 // 44: dockwell.v1.DomainServer
+	(*IngressStatus)(nil),                // 45: dockwell.v1.IngressStatus
+	(*DomainStatus)(nil),                 // 46: dockwell.v1.DomainStatus
+	(*StrangerCheck)(nil),                // 47: dockwell.v1.StrangerCheck
+	(*Certificate)(nil),                  // 48: dockwell.v1.Certificate
+	(*RenewCertificateRequest)(nil),      // 49: dockwell.v1.RenewCertificateRequest
+	(*PlanFleetDomainRequest)(nil),       // 50: dockwell.v1.PlanFleetDomainRequest
+	(*PlanFleetDomainResponse)(nil),      // 51: dockwell.v1.PlanFleetDomainResponse
+	(*GetTrafficPathRequest)(nil),        // 52: dockwell.v1.GetTrafficPathRequest
+	(*GetTrafficPathResponse)(nil),       // 53: dockwell.v1.GetTrafficPathResponse
+	(*TrafficPath)(nil),                  // 54: dockwell.v1.TrafficPath
+	(*TrafficAwaited)(nil),               // 55: dockwell.v1.TrafficAwaited
+	(*TrafficEntry)(nil),                 // 56: dockwell.v1.TrafficEntry
+	(*TrafficRecord)(nil),                // 57: dockwell.v1.TrafficRecord
+	(*TrafficIngress)(nil),               // 58: dockwell.v1.TrafficIngress
+	(*TrafficRoute)(nil),                 // 59: dockwell.v1.TrafficRoute
+	(*TrafficReplica)(nil),               // 60: dockwell.v1.TrafficReplica
+	(*FleetRangeConflict)(nil),           // 61: dockwell.v1.FleetRangeConflict
+	(*RenewCertificateResponse)(nil),     // 62: dockwell.v1.RenewCertificateResponse
+	(*SetCustomCertificateRequest)(nil),  // 63: dockwell.v1.SetCustomCertificateRequest
+	(*SetCustomCertificateResponse)(nil), // 64: dockwell.v1.SetCustomCertificateResponse
+	(*DownloadCertificateRequest)(nil),   // 65: dockwell.v1.DownloadCertificateRequest
+	(*DownloadCertificateResponse)(nil),  // 66: dockwell.v1.DownloadCertificateResponse
+	(*CloudTrafficEntry)(nil),            // 67: dockwell.v1.CloudTrafficEntry
+	(*timestamppb.Timestamp)(nil),        // 68: google.protobuf.Timestamp
+	(*v1alpha1.RoutePublish)(nil),        // 69: dockwell.resource.v1alpha1.RoutePublish
+	(*DomainCheck)(nil),                  // 70: dockwell.v1.DomainCheck
+	(v1alpha1.RouteWay)(0),               // 71: dockwell.resource.v1alpha1.RouteWay
+	(*v1alpha1.RouteSignIn)(nil),         // 72: dockwell.resource.v1alpha1.RouteSignIn
+	(*v1alpha1.RouteRedirect)(nil),       // 73: dockwell.resource.v1alpha1.RouteRedirect
+	(*v1alpha1.RouteRateLimit)(nil),      // 74: dockwell.resource.v1alpha1.RouteRateLimit
+	(*Change)(nil),                       // 75: dockwell.v1.Change
+	(HealthState)(0),                     // 76: dockwell.v1.HealthState
 }
 var file_dockwell_v1_domain_proto_depIdxs = []int32{
-	16, // 0: dockwell.v1.ListSigninProvidersResponse.providers:type_name -> dockwell.v1.SigninProviderInfo
+	17, // 0: dockwell.v1.ListSigninProvidersResponse.providers:type_name -> dockwell.v1.SigninProviderInfo
 	0,  // 1: dockwell.v1.CheckSigninProviderResponse.state:type_name -> dockwell.v1.SigninProviderState
-	21, // 2: dockwell.v1.ListCertificatesResponse.certificates:type_name -> dockwell.v1.CertificateInfo
+	22, // 2: dockwell.v1.ListCertificatesResponse.certificates:type_name -> dockwell.v1.CertificateInfo
 	8,  // 3: dockwell.v1.CertificateInfo.state:type_name -> dockwell.v1.CertificateState
-	66, // 4: dockwell.v1.CertificateInfo.expire_time:type_name -> google.protobuf.Timestamp
-	66, // 5: dockwell.v1.CertificateInfo.next_time:type_name -> google.protobuf.Timestamp
-	26, // 6: dockwell.v1.ListDnsProvidersResponse.providers:type_name -> dockwell.v1.DnsProviderInfo
-	26, // 7: dockwell.v1.SyncDnsProviderResponse.provider:type_name -> dockwell.v1.DnsProviderInfo
-	27, // 8: dockwell.v1.DnsProviderInfo.kept:type_name -> dockwell.v1.KeptRecord
-	66, // 9: dockwell.v1.DnsProviderInfo.read_at:type_name -> google.protobuf.Timestamp
-	66, // 10: dockwell.v1.KeptRecord.kept_at:type_name -> google.protobuf.Timestamp
+	68, // 4: dockwell.v1.CertificateInfo.expire_time:type_name -> google.protobuf.Timestamp
+	68, // 5: dockwell.v1.CertificateInfo.next_time:type_name -> google.protobuf.Timestamp
+	27, // 6: dockwell.v1.ListDnsProvidersResponse.providers:type_name -> dockwell.v1.DnsProviderInfo
+	27, // 7: dockwell.v1.SyncDnsProviderResponse.provider:type_name -> dockwell.v1.DnsProviderInfo
+	28, // 8: dockwell.v1.DnsProviderInfo.kept:type_name -> dockwell.v1.KeptRecord
+	68, // 9: dockwell.v1.DnsProviderInfo.read_at:type_name -> google.protobuf.Timestamp
+	68, // 10: dockwell.v1.KeptRecord.kept_at:type_name -> google.protobuf.Timestamp
 	3,  // 11: dockwell.v1.CheckDnsProviderResponse.state:type_name -> dockwell.v1.DnsProviderState
-	31, // 12: dockwell.v1.CheckDnsProviderResponse.zones:type_name -> dockwell.v1.DnsZoneCheck
-	30, // 13: dockwell.v1.CheckDnsProviderResponse.capabilities:type_name -> dockwell.v1.ProviderCapability
+	32, // 12: dockwell.v1.CheckDnsProviderResponse.zones:type_name -> dockwell.v1.DnsZoneCheck
+	31, // 13: dockwell.v1.CheckDnsProviderResponse.capabilities:type_name -> dockwell.v1.ProviderCapability
 	1,  // 14: dockwell.v1.ProviderCapability.capability:type_name -> dockwell.v1.Capability
 	2,  // 15: dockwell.v1.ProviderCapability.state:type_name -> dockwell.v1.CapabilityState
-	67, // 16: dockwell.v1.CheckDomainRequest.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
-	68, // 17: dockwell.v1.CheckDomainResponse.check:type_name -> dockwell.v1.DomainCheck
-	37, // 18: dockwell.v1.CheckDomainResponse.companion_check:type_name -> dockwell.v1.CompanionCheck
-	34, // 19: dockwell.v1.CheckDomainResponse.cloudflare:type_name -> dockwell.v1.CloudflareCheck
+	69, // 16: dockwell.v1.CheckDomainRequest.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
+	70, // 17: dockwell.v1.CheckDomainResponse.check:type_name -> dockwell.v1.DomainCheck
+	38, // 18: dockwell.v1.CheckDomainResponse.companion_check:type_name -> dockwell.v1.CompanionCheck
+	35, // 19: dockwell.v1.CheckDomainResponse.cloudflare:type_name -> dockwell.v1.CloudflareCheck
 	4,  // 20: dockwell.v1.CloudflareCheck.state:type_name -> dockwell.v1.CloudflareName
-	69, // 21: dockwell.v1.CloudflareCheck.way:type_name -> dockwell.resource.v1alpha1.RouteWay
-	36, // 22: dockwell.v1.CloudflareCheck.ways:type_name -> dockwell.v1.WayOption
-	66, // 23: dockwell.v1.CloudflareCheck.checks_again:type_name -> google.protobuf.Timestamp
-	35, // 24: dockwell.v1.CloudflareCheck.hand_rule:type_name -> dockwell.v1.HandRule
-	69, // 25: dockwell.v1.WayOption.way:type_name -> dockwell.resource.v1alpha1.RouteWay
-	68, // 26: dockwell.v1.CompanionCheck.check:type_name -> dockwell.v1.DomainCheck
-	40, // 27: dockwell.v1.ListDomainsResponse.domains:type_name -> dockwell.v1.Domain
-	42, // 28: dockwell.v1.Domain.routes:type_name -> dockwell.v1.DomainRoute
-	43, // 29: dockwell.v1.Domain.servers:type_name -> dockwell.v1.DomainServer
-	41, // 30: dockwell.v1.Domain.published:type_name -> dockwell.v1.DomainPublished
-	68, // 31: dockwell.v1.Domain.dns:type_name -> dockwell.v1.DomainCheck
-	69, // 32: dockwell.v1.DomainPublished.way:type_name -> dockwell.resource.v1alpha1.RouteWay
+	71, // 21: dockwell.v1.CloudflareCheck.way:type_name -> dockwell.resource.v1alpha1.RouteWay
+	37, // 22: dockwell.v1.CloudflareCheck.ways:type_name -> dockwell.v1.WayOption
+	68, // 23: dockwell.v1.CloudflareCheck.checks_again:type_name -> google.protobuf.Timestamp
+	36, // 24: dockwell.v1.CloudflareCheck.hand_rule:type_name -> dockwell.v1.HandRule
+	71, // 25: dockwell.v1.WayOption.way:type_name -> dockwell.resource.v1alpha1.RouteWay
+	70, // 26: dockwell.v1.CompanionCheck.check:type_name -> dockwell.v1.DomainCheck
+	41, // 27: dockwell.v1.ListDomainsResponse.domains:type_name -> dockwell.v1.Domain
+	43, // 28: dockwell.v1.Domain.routes:type_name -> dockwell.v1.DomainRoute
+	44, // 29: dockwell.v1.Domain.servers:type_name -> dockwell.v1.DomainServer
+	42, // 30: dockwell.v1.Domain.published:type_name -> dockwell.v1.DomainPublished
+	70, // 31: dockwell.v1.Domain.dns:type_name -> dockwell.v1.DomainCheck
+	71, // 32: dockwell.v1.DomainPublished.way:type_name -> dockwell.resource.v1alpha1.RouteWay
 	5,  // 33: dockwell.v1.DomainPublished.state:type_name -> dockwell.v1.PublishedState
-	66, // 34: dockwell.v1.DomainPublished.taken_on:type_name -> google.protobuf.Timestamp
-	70, // 35: dockwell.v1.DomainRoute.sign_in:type_name -> dockwell.resource.v1alpha1.RouteSignIn
-	71, // 36: dockwell.v1.DomainRoute.redirect:type_name -> dockwell.resource.v1alpha1.RouteRedirect
-	67, // 37: dockwell.v1.DomainRoute.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
-	72, // 38: dockwell.v1.DomainRoute.rate_limit:type_name -> dockwell.resource.v1alpha1.RouteRateLimit
-	45, // 39: dockwell.v1.DomainServer.status:type_name -> dockwell.v1.DomainStatus
-	44, // 40: dockwell.v1.DomainServer.ingress:type_name -> dockwell.v1.IngressStatus
+	68, // 34: dockwell.v1.DomainPublished.taken_on:type_name -> google.protobuf.Timestamp
+	72, // 35: dockwell.v1.DomainRoute.sign_in:type_name -> dockwell.resource.v1alpha1.RouteSignIn
+	73, // 36: dockwell.v1.DomainRoute.redirect:type_name -> dockwell.resource.v1alpha1.RouteRedirect
+	69, // 37: dockwell.v1.DomainRoute.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
+	74, // 38: dockwell.v1.DomainRoute.rate_limit:type_name -> dockwell.resource.v1alpha1.RouteRateLimit
+	46, // 39: dockwell.v1.DomainServer.status:type_name -> dockwell.v1.DomainStatus
+	45, // 40: dockwell.v1.DomainServer.ingress:type_name -> dockwell.v1.IngressStatus
 	6,  // 41: dockwell.v1.IngressStatus.problem:type_name -> dockwell.v1.IngressProblem
-	47, // 42: dockwell.v1.DomainStatus.certificate:type_name -> dockwell.v1.Certificate
-	68, // 43: dockwell.v1.DomainStatus.dns:type_name -> dockwell.v1.DomainCheck
-	46, // 44: dockwell.v1.DomainStatus.strangers:type_name -> dockwell.v1.StrangerCheck
+	48, // 42: dockwell.v1.DomainStatus.certificate:type_name -> dockwell.v1.Certificate
+	70, // 43: dockwell.v1.DomainStatus.dns:type_name -> dockwell.v1.DomainCheck
+	47, // 44: dockwell.v1.DomainStatus.strangers:type_name -> dockwell.v1.StrangerCheck
 	7,  // 45: dockwell.v1.StrangerCheck.outcome:type_name -> dockwell.v1.StrangerOutcome
 	8,  // 46: dockwell.v1.Certificate.state:type_name -> dockwell.v1.CertificateState
 	9,  // 47: dockwell.v1.Certificate.problem:type_name -> dockwell.v1.CertificateProblem
-	66, // 48: dockwell.v1.Certificate.expire_time:type_name -> google.protobuf.Timestamp
-	66, // 49: dockwell.v1.Certificate.not_before:type_name -> google.protobuf.Timestamp
-	73, // 50: dockwell.v1.PlanFleetDomainResponse.change:type_name -> dockwell.v1.Change
-	53, // 51: dockwell.v1.GetTrafficPathResponse.path:type_name -> dockwell.v1.TrafficPath
-	55, // 52: dockwell.v1.TrafficPath.entry:type_name -> dockwell.v1.TrafficEntry
-	57, // 53: dockwell.v1.TrafficPath.ingress:type_name -> dockwell.v1.TrafficIngress
-	58, // 54: dockwell.v1.TrafficPath.routes:type_name -> dockwell.v1.TrafficRoute
-	59, // 55: dockwell.v1.TrafficPath.replicas:type_name -> dockwell.v1.TrafficReplica
+	68, // 48: dockwell.v1.Certificate.expire_time:type_name -> google.protobuf.Timestamp
+	68, // 49: dockwell.v1.Certificate.not_before:type_name -> google.protobuf.Timestamp
+	75, // 50: dockwell.v1.PlanFleetDomainResponse.change:type_name -> dockwell.v1.Change
+	54, // 51: dockwell.v1.GetTrafficPathResponse.path:type_name -> dockwell.v1.TrafficPath
+	56, // 52: dockwell.v1.TrafficPath.entry:type_name -> dockwell.v1.TrafficEntry
+	58, // 53: dockwell.v1.TrafficPath.ingress:type_name -> dockwell.v1.TrafficIngress
+	59, // 54: dockwell.v1.TrafficPath.routes:type_name -> dockwell.v1.TrafficRoute
+	60, // 55: dockwell.v1.TrafficPath.replicas:type_name -> dockwell.v1.TrafficReplica
 	11, // 56: dockwell.v1.TrafficPath.balancing:type_name -> dockwell.v1.TrafficBalancing
-	65, // 57: dockwell.v1.TrafficPath.cloud_entry:type_name -> dockwell.v1.CloudTrafficEntry
-	65, // 58: dockwell.v1.TrafficPath.pending_cloud_entry:type_name -> dockwell.v1.CloudTrafficEntry
-	54, // 59: dockwell.v1.TrafficPath.awaiting:type_name -> dockwell.v1.TrafficAwaited
+	67, // 57: dockwell.v1.TrafficPath.cloud_entry:type_name -> dockwell.v1.CloudTrafficEntry
+	67, // 58: dockwell.v1.TrafficPath.pending_cloud_entry:type_name -> dockwell.v1.CloudTrafficEntry
+	55, // 59: dockwell.v1.TrafficPath.awaiting:type_name -> dockwell.v1.TrafficAwaited
 	10, // 60: dockwell.v1.TrafficAwaited.reason:type_name -> dockwell.v1.TrafficAwaitedReason
-	56, // 61: dockwell.v1.TrafficEntry.records:type_name -> dockwell.v1.TrafficRecord
-	66, // 62: dockwell.v1.TrafficRecord.withdrawn_at:type_name -> google.protobuf.Timestamp
+	57, // 61: dockwell.v1.TrafficEntry.records:type_name -> dockwell.v1.TrafficRecord
+	68, // 62: dockwell.v1.TrafficRecord.withdrawn_at:type_name -> google.protobuf.Timestamp
 	12, // 63: dockwell.v1.TrafficIngress.problem:type_name -> dockwell.v1.TrafficProblem
-	74, // 64: dockwell.v1.TrafficReplica.health:type_name -> dockwell.v1.HealthState
+	76, // 64: dockwell.v1.TrafficReplica.health:type_name -> dockwell.v1.HealthState
 	13, // 65: dockwell.v1.TrafficReplica.fleet_address_reason:type_name -> dockwell.v1.FleetAddressReason
-	66, // 66: dockwell.v1.RenewCertificateResponse.previous_expire_time:type_name -> google.protobuf.Timestamp
-	73, // 67: dockwell.v1.SetCustomCertificateResponse.change:type_name -> dockwell.v1.Change
-	66, // 68: dockwell.v1.DownloadCertificateResponse.not_before:type_name -> google.protobuf.Timestamp
-	66, // 69: dockwell.v1.DownloadCertificateResponse.not_after:type_name -> google.protobuf.Timestamp
-	38, // 70: dockwell.v1.DomainService.ListDomains:input_type -> dockwell.v1.ListDomainsRequest
-	32, // 71: dockwell.v1.DomainService.CheckDomain:input_type -> dockwell.v1.CheckDomainRequest
-	19, // 72: dockwell.v1.DomainService.ListCertificates:input_type -> dockwell.v1.ListCertificatesRequest
-	22, // 73: dockwell.v1.DomainService.ListDnsProviders:input_type -> dockwell.v1.ListDnsProvidersRequest
-	24, // 74: dockwell.v1.DomainService.SyncDnsProvider:input_type -> dockwell.v1.SyncDnsProviderRequest
-	28, // 75: dockwell.v1.DomainService.CheckDnsProvider:input_type -> dockwell.v1.CheckDnsProviderRequest
-	14, // 76: dockwell.v1.DomainService.ListSigninProviders:input_type -> dockwell.v1.ListSigninProvidersRequest
-	17, // 77: dockwell.v1.DomainService.CheckSigninProvider:input_type -> dockwell.v1.CheckSigninProviderRequest
-	49, // 78: dockwell.v1.DomainService.PlanFleetDomain:input_type -> dockwell.v1.PlanFleetDomainRequest
-	51, // 79: dockwell.v1.DomainService.GetTrafficPath:input_type -> dockwell.v1.GetTrafficPathRequest
-	48, // 80: dockwell.v1.DomainService.RenewCertificate:input_type -> dockwell.v1.RenewCertificateRequest
-	61, // 81: dockwell.v1.DomainService.SetCustomCertificate:input_type -> dockwell.v1.SetCustomCertificateRequest
-	63, // 82: dockwell.v1.DomainService.DownloadCertificate:input_type -> dockwell.v1.DownloadCertificateRequest
-	39, // 83: dockwell.v1.DomainService.ListDomains:output_type -> dockwell.v1.ListDomainsResponse
-	33, // 84: dockwell.v1.DomainService.CheckDomain:output_type -> dockwell.v1.CheckDomainResponse
-	20, // 85: dockwell.v1.DomainService.ListCertificates:output_type -> dockwell.v1.ListCertificatesResponse
-	23, // 86: dockwell.v1.DomainService.ListDnsProviders:output_type -> dockwell.v1.ListDnsProvidersResponse
-	25, // 87: dockwell.v1.DomainService.SyncDnsProvider:output_type -> dockwell.v1.SyncDnsProviderResponse
-	29, // 88: dockwell.v1.DomainService.CheckDnsProvider:output_type -> dockwell.v1.CheckDnsProviderResponse
-	15, // 89: dockwell.v1.DomainService.ListSigninProviders:output_type -> dockwell.v1.ListSigninProvidersResponse
-	18, // 90: dockwell.v1.DomainService.CheckSigninProvider:output_type -> dockwell.v1.CheckSigninProviderResponse
-	50, // 91: dockwell.v1.DomainService.PlanFleetDomain:output_type -> dockwell.v1.PlanFleetDomainResponse
-	52, // 92: dockwell.v1.DomainService.GetTrafficPath:output_type -> dockwell.v1.GetTrafficPathResponse
-	60, // 93: dockwell.v1.DomainService.RenewCertificate:output_type -> dockwell.v1.RenewCertificateResponse
-	62, // 94: dockwell.v1.DomainService.SetCustomCertificate:output_type -> dockwell.v1.SetCustomCertificateResponse
-	64, // 95: dockwell.v1.DomainService.DownloadCertificate:output_type -> dockwell.v1.DownloadCertificateResponse
-	83, // [83:96] is the sub-list for method output_type
-	70, // [70:83] is the sub-list for method input_type
-	70, // [70:70] is the sub-list for extension type_name
-	70, // [70:70] is the sub-list for extension extendee
-	0,  // [0:70] is the sub-list for field type_name
+	61, // 66: dockwell.v1.TrafficReplica.range_conflict:type_name -> dockwell.v1.FleetRangeConflict
+	14, // 67: dockwell.v1.FleetRangeConflict.kind:type_name -> dockwell.v1.FleetRangeConflictKind
+	68, // 68: dockwell.v1.RenewCertificateResponse.previous_expire_time:type_name -> google.protobuf.Timestamp
+	75, // 69: dockwell.v1.SetCustomCertificateResponse.change:type_name -> dockwell.v1.Change
+	68, // 70: dockwell.v1.DownloadCertificateResponse.not_before:type_name -> google.protobuf.Timestamp
+	68, // 71: dockwell.v1.DownloadCertificateResponse.not_after:type_name -> google.protobuf.Timestamp
+	39, // 72: dockwell.v1.DomainService.ListDomains:input_type -> dockwell.v1.ListDomainsRequest
+	33, // 73: dockwell.v1.DomainService.CheckDomain:input_type -> dockwell.v1.CheckDomainRequest
+	20, // 74: dockwell.v1.DomainService.ListCertificates:input_type -> dockwell.v1.ListCertificatesRequest
+	23, // 75: dockwell.v1.DomainService.ListDnsProviders:input_type -> dockwell.v1.ListDnsProvidersRequest
+	25, // 76: dockwell.v1.DomainService.SyncDnsProvider:input_type -> dockwell.v1.SyncDnsProviderRequest
+	29, // 77: dockwell.v1.DomainService.CheckDnsProvider:input_type -> dockwell.v1.CheckDnsProviderRequest
+	15, // 78: dockwell.v1.DomainService.ListSigninProviders:input_type -> dockwell.v1.ListSigninProvidersRequest
+	18, // 79: dockwell.v1.DomainService.CheckSigninProvider:input_type -> dockwell.v1.CheckSigninProviderRequest
+	50, // 80: dockwell.v1.DomainService.PlanFleetDomain:input_type -> dockwell.v1.PlanFleetDomainRequest
+	52, // 81: dockwell.v1.DomainService.GetTrafficPath:input_type -> dockwell.v1.GetTrafficPathRequest
+	49, // 82: dockwell.v1.DomainService.RenewCertificate:input_type -> dockwell.v1.RenewCertificateRequest
+	63, // 83: dockwell.v1.DomainService.SetCustomCertificate:input_type -> dockwell.v1.SetCustomCertificateRequest
+	65, // 84: dockwell.v1.DomainService.DownloadCertificate:input_type -> dockwell.v1.DownloadCertificateRequest
+	40, // 85: dockwell.v1.DomainService.ListDomains:output_type -> dockwell.v1.ListDomainsResponse
+	34, // 86: dockwell.v1.DomainService.CheckDomain:output_type -> dockwell.v1.CheckDomainResponse
+	21, // 87: dockwell.v1.DomainService.ListCertificates:output_type -> dockwell.v1.ListCertificatesResponse
+	24, // 88: dockwell.v1.DomainService.ListDnsProviders:output_type -> dockwell.v1.ListDnsProvidersResponse
+	26, // 89: dockwell.v1.DomainService.SyncDnsProvider:output_type -> dockwell.v1.SyncDnsProviderResponse
+	30, // 90: dockwell.v1.DomainService.CheckDnsProvider:output_type -> dockwell.v1.CheckDnsProviderResponse
+	16, // 91: dockwell.v1.DomainService.ListSigninProviders:output_type -> dockwell.v1.ListSigninProvidersResponse
+	19, // 92: dockwell.v1.DomainService.CheckSigninProvider:output_type -> dockwell.v1.CheckSigninProviderResponse
+	51, // 93: dockwell.v1.DomainService.PlanFleetDomain:output_type -> dockwell.v1.PlanFleetDomainResponse
+	53, // 94: dockwell.v1.DomainService.GetTrafficPath:output_type -> dockwell.v1.GetTrafficPathResponse
+	62, // 95: dockwell.v1.DomainService.RenewCertificate:output_type -> dockwell.v1.RenewCertificateResponse
+	64, // 96: dockwell.v1.DomainService.SetCustomCertificate:output_type -> dockwell.v1.SetCustomCertificateResponse
+	66, // 97: dockwell.v1.DomainService.DownloadCertificate:output_type -> dockwell.v1.DownloadCertificateResponse
+	85, // [85:98] is the sub-list for method output_type
+	72, // [72:85] is the sub-list for method input_type
+	72, // [72:72] is the sub-list for extension type_name
+	72, // [72:72] is the sub-list for extension extendee
+	0,  // [0:72] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_domain_proto_init() }
@@ -6163,8 +6342,8 @@ func file_dockwell_v1_domain_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_domain_proto_rawDesc), len(file_dockwell_v1_domain_proto_rawDesc)),
-			NumEnums:      14,
-			NumMessages:   52,
+			NumEnums:      15,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -5,7 +5,6 @@ import {
   ChangeService,
   Connection,
   DomainService,
-  type FleetAddressReason,
   HealthState,
   type TrafficPath as Path,
   type TrafficAwaited,
@@ -28,7 +27,15 @@ import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
-import { ReplicaActionButton, serverWideReason, useReplicaProblem, useServerProblem } from "./replicaProblem";
+import {
+  ReplicaActionButton,
+  ServerProblemActions,
+  type ServerWide,
+  sameServerWide,
+  serverWideOf,
+  useReplicaProblem,
+  useServerProblem,
+} from "./replicaProblem";
 import "./TrafficPath.css";
 
 /** How often the path is read again while it's open: shares and health move. */
@@ -150,11 +157,11 @@ export function TrafficPathView({ path }: { path: Path }) {
   // so the line counts them as needing attention, not as one known state.
   const attention = path.replicas.filter((r) => r.fleetAddressProblem).length;
   // What a server's agent says as it connects holds for every replica there: said once for the server.
-  const serverWide: { serverId: string; serverName: string; reason: FleetAddressReason }[] = [];
+  const serverWide: { serverId: string; serverName: string; problem: ServerWide }[] = [];
   for (const r of path.replicas) {
-    const reason = serverWideReason(r);
-    if (reason !== undefined && !serverWide.some((w) => w.serverId === r.serverId && w.reason === reason))
-      serverWide.push({ serverId: r.serverId, serverName: r.serverName, reason });
+    const problem = serverWideOf(r);
+    if (problem && !serverWide.some((w) => w.serverId === r.serverId && sameServerWide(w.problem, problem)))
+      serverWide.push({ serverId: r.serverId, serverName: r.serverName, problem });
   }
   // A domain whose routes reach more than one app names each app above its replicas.
   const byService: [string, TrafficReplica[]][] = [];
@@ -255,7 +262,10 @@ export function TrafficPathView({ path }: { path: Path }) {
           {serverWide.length > 0 ? (
             <ul className="traffic-list traffic-server-wide">
               {serverWide.map((w) => (
-                <ServerWideRow key={`${w.serverId}:${w.reason}`} {...w} />
+                <ServerWideRow
+                  key={`${w.serverId}:${w.problem.reason}:${w.problem.conflict?.range ?? ""}:${w.problem.conflict?.name ?? ""}`}
+                  {...w}
+                />
               ))}
             </ul>
           ) : null}
@@ -619,20 +629,20 @@ function AwaitedRow({ awaited, domain }: { awaited: TrafficAwaited; domain: stri
 function ServerWideRow({
   serverId,
   serverName,
-  reason,
+  problem: wide,
 }: {
   serverId: string;
   serverName: string;
-  reason: FleetAddressReason;
+  problem: ServerWide;
 }) {
-  const problem = useServerProblem()(reason, serverId, <ServerName id={serverId} name={serverName} />);
+  const problem = useServerProblem()(wide, serverId, <ServerName id={serverId} name={serverName} />);
   if (!problem) return null;
   return (
     <li className="traffic-item">
       <Problem>{problem.words}</Problem>
-      {problem.action ? (
+      {problem.action || problem.copy ? (
         <span className="traffic-actions">
-          <ReplicaActionButton action={problem.action} />
+          <ServerProblemActions problem={problem} />
         </span>
       ) : null}
     </li>

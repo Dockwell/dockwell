@@ -6,14 +6,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
 )
@@ -163,16 +166,37 @@ func targetRanges(targets []Target) (map[netip.Prefix]bool, error) {
 	return wanted, nil
 }
 
-func describeConflict(p netip.Prefix, description string) error {
-	return fmt.Errorf("fleet range %s conflicts with %s. Use a fleet range outside that policy or move the conflicting rule or route", p, description)
-}
-
 func builtinRule(r *netlink.Rule) bool {
 	expected := map[int]int{0: unix.RT_TABLE_LOCAL, 32766: unix.RT_TABLE_MAIN, 32767: unix.RT_TABLE_DEFAULT}
 	table, found := expected[r.Priority]
 	return found && r.Table == table && r.Dst == nil && r.Src == nil && r.Mark == 0 &&
 		r.Mask == nil && !r.Invert && r.IifName == "" && r.OifName == "" && r.UIDRange == nil &&
 		r.Goto < 0 && r.SuppressPrefixlen < 0 && r.SuppressIfgroup < 0 && r.IPProto == 0
+}
+
+const (
+	hostRoute       = dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_ROUTE
+	fleetTableRoute = dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_FLEET_TABLE_ROUTE
+)
+
+// tableNumber is a routing table's number as the API carries it.
+func tableNumber(table int) uint32 { return uint32(min(max(table, 0), math.MaxInt32)) }
+
+// routeConflict names a conflicting route by its destination and table.
+func routeConflict(r *netlink.Route, kind dockwellv1.FleetRangeConflictKind) *dockwellv1.FleetRangeConflict {
+	c := &dockwellv1.FleetRangeConflict{Kind: kind, Table: tableNumber(r.Table)}
+	if r.Dst != nil {
+		c.Name = r.Dst.String()
+	}
+	return c
+}
+
+// ruleConflict names a conflicting policy rule by its priority, as ip rule lists it.
+func ruleConflict(r *netlink.Rule) *dockwellv1.FleetRangeConflict {
+	return &dockwellv1.FleetRangeConflict{
+		Kind: dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_RULE,
+		Name: strconv.Itoa(r.Priority), Table: tableNumber(r.Table),
+	}
 }
 
 func (k *Kernel) checkRangeConflicts(in inventory, want netip.Prefix) error {
@@ -187,10 +211,10 @@ func (k *Kernel) checkRangeConflicts(in inventory, want netip.Prefix) error {
 		r := &in.routes[i]
 		if r.Table == routeTable {
 			if !k.ownsRoute(*r) {
-				return describeConflict(want, fmt.Sprintf("an unowned route in table %d", routeTable))
+				return describeConflict(want, fmt.Sprintf("an unowned route in table %d", routeTable), routeConflict(r, fleetTableRoute))
 			}
 		} else if r.Dst != nil && r.Dst.String() != "0.0.0.0/0" && overlap(r.Dst) {
-			return describeConflict(want, fmt.Sprintf("host route %s in table %d", r.Dst, r.Table))
+			return describeConflict(want, fmt.Sprintf("host route %s in table %d", r.Dst, r.Table), routeConflict(r, hostRoute))
 		}
 	}
 	for i := range in.rules {
@@ -199,10 +223,10 @@ func (k *Kernel) checkRangeConflicts(in inventory, want netip.Prefix) error {
 			continue
 		}
 		if r.Table == routeTable {
-			return describeConflict(want, r.String())
+			return describeConflict(want, r.String(), ruleConflict(r))
 		}
 		if r.Dst != nil && (overlap(r.Dst) || r.Invert) {
-			return describeConflict(want, r.String())
+			return describeConflict(want, r.String(), ruleConflict(r))
 		}
 		// Tailscale's bypass rules only see outer packets with its own mark.
 		if r.Dst != nil || r.Mark == 0x80000 && r.Mask != nil && *r.Mask == 0xff0000 && !r.Invert {
@@ -212,14 +236,16 @@ func (k *Kernel) checkRangeConflicts(in inventory, want netip.Prefix) error {
 			r.SuppressPrefixlen < 0 && slices.ContainsFunc(in.routes, func(candidate netlink.Route) bool {
 				return candidate.Table == r.Table && (candidate.Dst == nil || candidate.Dst.String() == "0.0.0.0/0") && candidate.Type != unix.RTN_THROW
 			}) {
-			return describeConflict(want, r.String())
+			return describeConflict(want, r.String(), ruleConflict(r))
 		}
 	}
 	for i := range in.networks {
 		n := &in.networks[i]
 		for _, entry := range n.IPAM.Config {
 			if want.Overlaps(netip.MustParsePrefix(entry.Subnet)) {
-				return describeConflict(want, "Docker network "+n.Name)
+				return describeConflict(want, "Docker network "+n.Name, &dockwellv1.FleetRangeConflict{
+					Kind: dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK, Name: n.Name, NetworkId: n.ID,
+				})
 			}
 		}
 	}

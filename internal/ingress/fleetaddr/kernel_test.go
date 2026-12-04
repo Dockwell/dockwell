@@ -271,7 +271,7 @@ func TestADrainWhoseEndpointsMovedSaysSoWithItsCode(t *testing.T) {
 }
 
 // A drain whose fence can't be shown says so with its code; a problem from before,
-// such as a route conflict, keeps its words, which name what conflicts.
+// such as a range's routes that couldn't be installed, keeps its words.
 func TestADrainWithoutAFenceSaysSoWithItsCode(t *testing.T) {
 	target := Target{Address: "10.233.255.193", Environment: "env_one", Service: "web", Ports: []uint32{8080}, Draining: true}
 	k := &Kernel{}
@@ -282,13 +282,13 @@ func TestADrainWithoutAFenceSaysSoWithItsCode(t *testing.T) {
 	if len(got) != 1 || got[0].Problem != problemFenceUnverified || got[0].Reason != dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_FENCE_UNVERIFIED {
 		t.Fatalf("an unfenced drain read as %+v", got)
 	}
-	k.rangeProblem = "fleet range 10.233.255.192/26 conflicts with Docker network shop"
+	k.rangeProblem = "the fleet range's routes could not be installed"
 	got, err = k.Status(t.Context(), []Target{target})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].Problem != k.rangeProblem || got[0].Reason != dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED {
-		t.Fatalf("a route conflict read as %+v", got)
+		t.Fatalf("a range install failure read as %+v", got)
 	}
 }
 

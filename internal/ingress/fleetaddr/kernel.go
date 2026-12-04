@@ -34,8 +34,10 @@ type Status struct {
 	Stamped bool
 	Problem string
 	// Reason is what Problem says, as a code the panel words. Unspecified for a
-	// problem with no code of its own, such as a route conflict, whose text names it.
-	Reason        dockwellv1.FleetAddressReason
+	// problem with no code of its own, such as a stamp that failed to sync.
+	Reason dockwellv1.FleetAddressReason
+	// Conflict is what the fleet range conflicts with, for a range conflict.
+	Conflict      *dockwellv1.FleetRangeConflict
 	Open          int
 	PeerAddresses []string
 	Fence         string
@@ -78,6 +80,9 @@ type Kernel struct {
 	fenceWitness   string
 	ranges         map[netip.Prefix]bool
 	rangeProblem   string
+	// rangeConflicts is what rangeProblem says, sorted by range, when it's a range
+	// conflict rather than a failure to install the range's routes.
+	rangeConflicts []*dockwellv1.FleetRangeConflict
 }
 
 // Reserved reports whether this server successfully reserved the range before
@@ -113,6 +118,71 @@ const (
 	problemFenceUnverified   = "The kernel fleet drain fence could not be verified. Check nftables and retry"
 	problemEndpointsChanged  = "The replica's Docker endpoints changed during the drain. Wait for the fence to reconcile and retry"
 )
+
+// rangeConflict is a fleet range that overlaps a route, a rule or a Docker network
+// on its server: its words, for the CLI and older panels, and what conflicts, for
+// a panel to word in its reader's language (#1041).
+type rangeConflict struct {
+	conflict *dockwellv1.FleetRangeConflict
+	words    string
+}
+
+func (e *rangeConflict) Error() string { return e.words }
+
+// describeConflict says that p conflicts with what description names, which
+// conflict gives in parts.
+func describeConflict(p netip.Prefix, description string, conflict *dockwellv1.FleetRangeConflict) error {
+	conflict.Range = p.String()
+	return &rangeConflict{
+		conflict: conflict,
+		words:    fmt.Sprintf("fleet range %s conflicts with %s. Use a fleet range outside that policy or move the conflicting rule or route", p, description),
+	}
+}
+
+// noteRanges records what sync found of its ranges, for Status: the conflicts
+// checkRangeConflicts gave, in words and in parts; or, with none, the error that
+// installing the ranges' routes gave, in words alone; or, with neither, nothing,
+// which clears what it found before.
+func (k *Kernel) noteRanges(conflicts []error, installErr error) {
+	switch {
+	case len(conflicts) > 0:
+		k.rangeProblem, k.rangeConflicts = errors.Join(conflicts...).Error(), conflictsOf(conflicts)
+	case installErr != nil:
+		k.rangeProblem, k.rangeConflicts = installErr.Error(), nil
+	default:
+		k.rangeProblem, k.rangeConflicts = "", nil
+	}
+}
+
+// conflictsOf is what each of errs that's a range conflict conflicts with, sorted
+// by range.
+func conflictsOf(errs []error) []*dockwellv1.FleetRangeConflict {
+	var out []*dockwellv1.FleetRangeConflict
+	for _, err := range errs {
+		if c, ok := errors.AsType[*rangeConflict](err); ok {
+			out = append(out, c.conflict)
+		}
+	}
+	slices.SortFunc(out, func(a, b *dockwellv1.FleetRangeConflict) int { return cmp.Compare(a.GetRange(), b.GetRange()) })
+	return out
+}
+
+// conflictFor is the range conflict a target hears of: its own range's, or, as
+// one conflict stops every range on the server, the first.
+func conflictFor(conflicts []*dockwellv1.FleetRangeConflict, address string) *dockwellv1.FleetRangeConflict {
+	if len(conflicts) == 0 {
+		return nil
+	}
+	if a, err := netip.ParseAddr(address); err == nil {
+		own := netip.PrefixFrom(a, 26).Masked().String()
+		for _, c := range conflicts {
+			if c.GetRange() == own {
+				return c
+			}
+		}
+	}
+	return conflicts[0]
+}
 
 // cgroupProblem says what stops the agent marking its own sockets by cgroup: no
 // cgroup v2 hierarchy at base, or none of its own in it, as at the root or in a
@@ -313,7 +383,7 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 	k.proxy = proxy
 	slices.Sort(k.blocked)
 	if len(conflicts) > 0 {
-		k.rangeProblem = errors.Join(conflicts...).Error()
+		k.noteRanges(conflicts, nil)
 		if err := k.installFence(ctx, targets, nil); err != nil {
 			return errors.Join(errors.Join(conflicts...), err)
 		}
@@ -396,10 +466,10 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		return err
 	}
 	if err := k.installRangeRoutes(in, wanted); err != nil {
-		k.rangeProblem = err.Error()
+		k.noteRanges(nil, err)
 		return err
 	}
-	k.rangeProblem = ""
+	k.noteRanges(nil, nil)
 	for addr, r := range removing {
 		if staying[addr] {
 			continue
@@ -692,6 +762,10 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 		stamp, stamped := k.stamps[target.Address]
 		problem := cmp.Or(k.rangeProblem, k.issues[target.Address])
 		status := Status{Target: target, Stamped: stamped && problem == "", Problem: problem}
+		if k.rangeProblem != "" && len(k.rangeConflicts) > 0 {
+			status.Reason = dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_RANGE_CONFLICT
+			status.Conflict = conflictFor(k.rangeConflicts, target.Address)
+		}
 		if target.Draining {
 			status.Target.Draining = false
 			proof := k.fenceHash

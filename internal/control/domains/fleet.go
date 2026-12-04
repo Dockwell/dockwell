@@ -518,17 +518,18 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 			ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy)
 		path.Ingress = append(path.Ingress, ti)
 	}
+	mayOpenNetworks := callerIsInstallAdmin(ctx)
 	for iR := range replicas {
 		r := &replicas[iR]
 		srv := servers[r.server]
 		n := replicaSampled(statuses[:len(entries)], r.server, r.service)
 		replica := fleetingress.Replica{Server: r.server, Environment: b.envID, Service: r.service}
-		problem, reason := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
+		problem, reason, conflict := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
 		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
 			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
 			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: b.envID, Name: r.service}, r.server),
 			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
-			FleetAddressProblem: problem, FleetAddressReason: reason,
+			FleetAddressProblem: problem, FleetAddressReason: reason, RangeConflict: shownConflict(conflict, mayOpenNetworks),
 			AgentOutdated: reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED,
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
@@ -640,6 +641,19 @@ func fleetReplicaDraining(replica fleetingress.Replica, statuses []*fleetStatus)
 	return false
 }
 
+// shownConflict is a range conflict as a caller sees it: a Docker network's Engine
+// ID only for one who may open Docker networks, an install admin, as the server's
+// networks aren't the caller's project's (#1041's review, L4). The name stays, as
+// the agent's words, which every caller sees, give it too.
+func shownConflict(c *dockwellv1.FleetRangeConflict, mayOpenNetworks bool) *dockwellv1.FleetRangeConflict {
+	if c == nil || mayOpenNetworks || c.GetNetworkId() == "" {
+		return c
+	}
+	shown := proto.CloneOf(c)
+	shown.NetworkId = ""
+	return shown
+}
+
 // fleetAddressAgent is what a replica's server's agent said of fleet addresses as
 // it connected.
 type fleetAddressAgent interface {
@@ -661,21 +675,22 @@ func (h *Handler) fleetAddressAgent(server string) fleetAddressAgent {
 // fleetAddressProblem says what to check when a replica can't use its fleet address,
 // with the code for it, which an agent's own problem carries as it said it, and
 // unspecified from an agent older than the codes: an agent that reports no fleet
-// address support and no reason of its own is too old to have one. agent is the
-// replica's server's agent, nil while it's away.
-func fleetAddressProblem(agent fleetAddressAgent, replica fleetingress.Replica, serverName string, statuses []*fleetStatus) (string, dockwellv1.FleetAddressReason) {
+// address support and no reason of its own is too old to have one. A range
+// conflict comes with what conflicts (#1041). agent is the replica's server's
+// agent, nil while it's away.
+func fleetAddressProblem(agent fleetAddressAgent, replica fleetingress.Replica, serverName string, statuses []*fleetStatus) (string, dockwellv1.FleetAddressReason, *dockwellv1.FleetRangeConflict) {
 	if agent != nil && !agent.FleetAddress() {
 		if problem := agent.FleetAddressProblem(); problem != "" {
-			return problem, agent.FleetAddressReason()
+			return problem, agent.FleetAddressReason(), nil
 		}
-		return "Update the agent on " + serverName + " to check its replicas", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED
+		return "Update the agent on " + serverName + " to check its replicas", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED, nil
 	}
 	checked, ready, legacy := false, false, false
 	for _, st := range statuses {
 		if st.server == replica.Server {
 			for _, target := range st.targets {
 				if target.GetEnvironment() == replica.Environment && target.GetService() == replica.Service && target.GetProblem() != "" {
-					return target.GetProblem(), target.GetReason()
+					return target.GetProblem(), target.GetReason(), target.GetRangeConflict()
 				}
 			}
 		}
@@ -688,12 +703,12 @@ func fleetAddressProblem(agent fleetAddressAgent, replica fleetingress.Replica, 
 		}
 	}
 	if legacy {
-		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_DOCKER_ADDRESS_HELD
+		return "An ingress still has this replica's Docker address during handoff. Verify the fleet address before replacing the replica", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_DOCKER_ADDRESS_HELD, nil
 	}
 	if checked && !ready {
-		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NOT_ANSWERING
+		return "The replica's fleet address has not answered. Check its private network path and that the app listens on all IPv4 addresses", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NOT_ANSWERING, nil
 	}
-	return "", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED
+	return "", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED, nil
 }
 
 // trafficEntry is how clients find an entries server: the records Dockwell keeps
