@@ -14,6 +14,8 @@ export interface SelectOption {
   label: string;
   /** Shown, but it can't be chosen, as a server an app can't run on. Say why in its label. */
   disabled?: boolean;
+  /** Its label is a name or a machine value, such as a server's, which no translation touches. */
+  name?: boolean;
 }
 
 export interface SelectFieldProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> {
@@ -24,9 +26,9 @@ export interface SelectFieldProps extends Omit<SelectHTMLAttributes<HTMLSelectEl
   /** Replaces the hint. Say what is wrong and how to fix it. */
   error?: ReactNode;
   options: readonly SelectOption[];
-  /** Mono font for options a machine parses, such as server names. No translation touches them. */
+  /** Mono font for options a machine parses, such as server names. Mark those that are names with name. */
   mono?: boolean;
-  /** Its options are names, such as projects or environments, which no translation touches. */
+  /** Every option is a name, such as a project or an environment, which no translation touches. */
   names?: boolean;
   size?: "sm" | "md" | "lg";
   ref?: Ref<HTMLSelectElement>;
@@ -68,12 +70,16 @@ export function SelectField({
           {...rest}
           id={inputId}
           className={cx("dw-input-el", "dw-select-el", mono && "is-mono")}
-          translate={mono || names ? "no" : undefined}
           aria-invalid={invalid || undefined}
           aria-describedby={cx(hasMessage && messageId, describedBy) || undefined}
         >
           {options.map((option) => (
-            <option key={option.value} value={option.value} disabled={option.disabled}>
+            <option
+              key={option.value}
+              value={option.value}
+              disabled={option.disabled}
+              translate={names || option.name ? "no" : undefined}
+            >
               {option.label}
             </option>
           ))}

@@ -14,7 +14,7 @@ const phone = (css: string) => css.slice(css.indexOf("@media (max-width: 639.98p
 describe("focus rings at a scroller's edge", () => {
   it("scrolls what takes focus into view with room for its ring", () => {
     expect(read(ui, "styles", "base.css")).toMatch(
-      /:where\(a\[href\], button, input, select, textarea, summary, \[tabindex\]\) \{\s*scroll-margin: var\(--space-2\);/,
+      /:where\(a\[href\], button, input, select, textarea, summary, \[tabindex\]\) \{\s*scroll-margin-inline: var\(--space-2\);/,
     );
   });
 

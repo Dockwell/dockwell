@@ -292,6 +292,34 @@ export async function settled(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Takes focus off a control that shows a keyboard ring, for a shot, as a person on a
+ * phone wouldn't see one; a field keeps its focus, which shows to a finger too.
+ * Returns whether there's focus to put back.
+ */
+async function setRingAside(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || el === document.body || !el.matches(":focus-visible")) return false;
+    if (el.matches("input:not([type=checkbox], [type=radio], [type=button]), textarea, select, [contenteditable]")) {
+      return false;
+    }
+    el.dataset["phoneZhRingAside"] = "1";
+    el.blur();
+    return true;
+  });
+}
+
+/** Puts back focus setRingAside took. */
+async function putRingBack(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-phone-zh-ring-aside="1"]');
+    if (!el) return;
+    el.removeAttribute("data-phone-zh-ring-aside");
+    el.focus({ preventScroll: true });
+  });
+}
+
 /** Switches the panel's stored locale and reloads so the whole document updates. */
 export async function setLocale(page: Page, locale: "en" | "zh-CN" | null): Promise<void> {
   const prev = await page.evaluate((next) => {
@@ -385,7 +413,9 @@ export async function checkPhoneZh(
       const targets = await checkTouchTargets(page);
       for (const item of targets) issues.push({ screen, width, kind: item.kind, detail: item.detail });
 
-      // 6. Screenshots, before the Tab probe leaves a keyboard ring on the page
+      // 6. Screenshots, before the Tab probe leaves a keyboard ring on the page, and with no ring
+      // an earlier screen's probe left, as one a screen focuses itself shows only to a keyboard.
+      const ringSetAside = shotsDir || (options.shoot && width === widths.at(-1)) ? await setRingAside(page) : false;
       if (shotsDir) {
         const dir = resolve(shotsDir);
         await mkdir(dir, { recursive: true });
@@ -399,6 +429,7 @@ export async function checkPhoneZh(
         await page.screenshot({ path: join(dir, `${screen}-${width}.png`), fullPage: !hasModal });
       }
       if (options.shoot && width === widths.at(-1)) await options.shoot(page, `phone-zh-${screen}`);
+      if (ringSetAside) await putRingBack(page);
 
       // 4. A focus ring on every Tab stop
       if (!options.skipFocus) {
@@ -429,14 +460,22 @@ export async function checkPhoneZh(
 }
 
 /**
- * 1. No element wider than the viewport, and nothing the page's scroll doesn't count
- * past the screen's edge: a dialog, the command bar, a toast, or anything else fixed
- * to the viewport, such as a bar along its bottom.
+ * The boxes a page or a sheet scrolls its content in, which scroll up and down: what
+ * they make a person pan sideways to read is cut off as surely as what the screen's
+ * edge cuts. A row designed to scroll sideways, such as chips or a wide table, isn't one.
+ */
+const PAGE_BODY = ".dw-sheet-body, #main, main, .page, .standalone";
+
+/**
+ * 1. No element wider than the viewport, no page or sheet body that scrolls sideways,
+ * and nothing the page's scroll doesn't count past the screen's edge: a dialog, the
+ * command bar, a toast, or anything else fixed to the viewport, such as a bar along
+ * its bottom.
  */
 export async function checkNoOverflow(page: Page): Promise<string | undefined> {
   const edge = await pastTheEdge(page);
   if (edge.wider > 0) return `page scrolls sideways by ${edge.wider} px: ${edge.what}`;
-  const dialogEdge = await page.evaluate(() => {
+  const dialogEdge = await page.evaluate((pageBody) => {
     const vw = document.documentElement.clientWidth;
     const shown = (el: Element) => {
       for (let cur: Element | null = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
@@ -445,6 +484,21 @@ export async function checkNoOverflow(page: Page): Promise<string | undefined> {
       }
       return true;
     };
+    const named = (el: Element) =>
+      `${el.tagName.toLowerCase()}${typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/).slice(0, 3).join(".")}` : ""}`;
+    for (const body of document.querySelectorAll(pageBody)) {
+      if (!shown(body)) continue;
+      const st = getComputedStyle(body);
+      if (st.overflowX !== "auto" && st.overflowX !== "scroll") continue;
+      const wider = body.scrollWidth - body.clientWidth;
+      if (wider <= 1) continue;
+      const right = body.getBoundingClientRect().left + body.clientLeft + body.clientWidth;
+      const past = [...body.querySelectorAll("*")]
+        .filter((el) => el.getBoundingClientRect().right > right + 1 && el.getBoundingClientRect().width > 0)
+        .slice(-1)
+        .map((el) => `${named(el)} "${(el.textContent ?? "").trim().slice(0, 40)}"`);
+      return `${named(body)} scrolls sideways by ${wider} px${past.length ? `: ${past.join(", ")}` : ""}`;
+    }
     const fixed = [...document.querySelectorAll("body *")].filter((el) => getComputedStyle(el).position === "fixed");
     const layers = new Set([...document.querySelectorAll('[role="dialog"], .dw-cmd, .dw-toast'), ...fixed]);
     for (const d of layers) {
@@ -458,7 +512,7 @@ export async function checkNoOverflow(page: Page): Promise<string | undefined> {
       }
     }
     return undefined;
-  });
+  }, PAGE_BODY);
   return dialogEdge;
 }
 
@@ -1260,9 +1314,11 @@ export async function checkChineseText(
         if (/[A-Za-z]{2,}/.test(text)) out.push({ text, where: named(el), inServerText: true, inName: true });
       }
       // What a closed select shows is its chosen option.
+      // Read by the option itself, as a select may hold names and words both.
       for (const select of root.querySelectorAll("select")) {
-        if (isHidden(select) || select.closest(machineText)) continue;
-        const text = (select as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() ?? "";
+        const chosen = (select as HTMLSelectElement).selectedOptions[0];
+        if (isHidden(select) || !chosen || chosen.closest(machineText)) continue;
+        const text = chosen.textContent?.trim() ?? "";
         if (/[A-Za-z]{2,}/.test(text)) out.push({ text, where: `${named(select)} (chosen option)`, ...where(select) });
       }
       // An empty field shows its placeholder.

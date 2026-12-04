@@ -91,6 +91,16 @@ const PLANTS: readonly Plant[] = [
     expect: { kind: "english", detail: "All" },
   },
   {
+    name: "an English word chosen in a mono select of machine values",
+    body: `<select class="t is-mono"><option>Not set</option><option translate="no">hz-1</option></select>`,
+    expect: { kind: "english", detail: "Not, set" },
+  },
+  {
+    name: "a machine value chosen in a mono select",
+    body: `<select class="t is-mono"><option translate="no">hz-1</option><option>未设置</option></select>`,
+    expect: null,
+  },
+  {
     name: "a page wider than the viewport",
     body: `<div style="width: 520px; height: 20px; background: #eee">宽</div>`,
     expect: { kind: "overflow", detail: "sideways" },
@@ -99,6 +109,11 @@ const PLANTS: readonly Plant[] = [
     name: "a bar fixed to the viewport, past its edge",
     body: `<div style="position: fixed; left: 0; bottom: 0; width: 420px; height: 44px; background: #eee">底栏</div>`,
     expect: { kind: "overflow", detail: "spans 0..420" },
+  },
+  {
+    name: "a sheet body that scrolls sideways to show a line that doesn't wrap",
+    body: `<div class="dw-sheet-body" style="height: 120px; overflow: auto"><p style="white-space: nowrap">先在 ip10x0x12x34a7f3c9d1e5b8a4f60d2c7e9b1a3f5d8c0b6e2a9f4d71 上构建</p></div><button class="t">应用</button>`,
+    expect: { kind: "overflow", detail: "div.dw-sheet-body scrolls sideways" },
   },
   {
     name: "text a scroller pushes past the box round it that clips",

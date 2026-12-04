@@ -194,9 +194,10 @@ h1[tabindex="-1"]:focus {
   outline: none;
 }
 
-/* What takes focus scrolls into view with room for its ring, which the edge of a box that scrolls would cut off (#975). */
+/* What takes focus scrolls into view with room for its ring along a row that scrolls sideways, whose edge would cut it off (#975).
+   Sideways only: a control in a sticky bar never gets room above or below it, and asking for it moved the page on every Tab. */
 :where(a[href], button, input, select, textarea, summary, [tabindex]) {
-  scroll-margin: var(--space-2);
+  scroll-margin-inline: var(--space-2);
 }
 
 /* Inline links: cobalt, underline on hover; focus uses the shared focus ring. */
