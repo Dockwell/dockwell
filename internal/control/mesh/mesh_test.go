@@ -295,6 +295,48 @@ func TestMeshApprovesOutboundOnlyMembersWithoutPathsAndRefusesOverlappingRoutes(
 	test(override, 2, "tests the approved endpoints")
 }
 
+func TestMeshPlanAcceptsEitherFirewallGuardAndKeepsTheFix(t *testing.T) {
+	const fix = "the kernel doesn't support BPF netfilter links. Boot Linux 6.4 or newer, or a distribution kernel that backports them, or install iptables-legacy"
+	s := snapshot{
+		config: &spec.FleetMesh{Overlay: addresses.DefaultOverlay, ContainerPool: addresses.DefaultPool},
+		servers: []*v1.Server{
+			{Id: "legacy", Name: "Legacy", Connection: v1.Connection_CONNECTION_CONNECTED},
+			{Id: "bpf", Name: "BPF", Connection: v1.Connection_CONNECTION_CONNECTED},
+			{Id: "neither", Name: "Neither", Connection: v1.Connection_CONNECTION_CONNECTED},
+		},
+		reports: map[string]*agentv1.MeshReport{
+			"legacy":  {Running: true, PublicKey: bytes.Repeat([]byte{1}, 32), SupportsPathProbes: true, FirewallGuard: "iptables-legacy"},
+			"bpf":     {Running: true, PublicKey: bytes.Repeat([]byte{2}, 32), SupportsPathProbes: true, FirewallGuard: "bpf-netfilter"},
+			"neither": {Unavailable: fix},
+		},
+		paths: pathInventory{connected: map[string]bool{"legacy": true, "bpf": true, "neither": true}},
+	}
+	plan, notes, err := s.candidate(&v1.PlanServerMeshRequest{}, false)
+	if err != nil || len(plan.GetMembers()) != 2 || plan.GetMembers()[0].GetServerId() != "bpf" || plan.GetMembers()[1].GetServerId() != "legacy" {
+		t.Fatalf("expected a plan with the BPF and legacy servers: %v, %v", plan, err)
+	}
+	var skipped []revision.Note
+	for _, note := range notes {
+		if note.Reason == "mesh_skipped" {
+			skipped = append(skipped, note)
+		}
+	}
+	if len(skipped) != 1 || skipped[0].Ref.Scope != "neither" || !strings.Contains(skipped[0].Message, fix) {
+		t.Fatalf("expected the guard fix for the excluded server: %v", notes)
+	}
+	for _, server := range s.servers {
+		row := s.serverStatus(server, nil, nil, "", notes, netip.Prefix{}, netip.Prefix{}, "")
+		if got, want := row.GetFirewallGuard(), s.reports[server.GetId()].GetFirewallGuard(); got != want {
+			t.Fatalf("%s reports guard %q, want %q", server.GetName(), got, want)
+		}
+	}
+	s.reports["bpf"].Running = false
+	row := s.serverStatus(s.servers[1], nil, nil, "", notes, netip.Prefix{}, netip.Prefix{}, "")
+	if row.GetFirewallGuard() != "" {
+		t.Fatalf("an inactive server reported an active guard: %v", row)
+	}
+}
+
 func TestMeshLinkBindsBothSubnetsToTheirServerAndEnvironment(t *testing.T) {
 	db, _ := storetest.Open(t, store.SQLite)
 	env := meshtest.Environments(t, db, 3)

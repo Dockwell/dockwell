@@ -112,6 +112,7 @@ var agentPackages = []string{
 // agentModules are the other modules the agent build may link packages of.
 var agentModules = []string{
 	"connectrpc.com/connect",                    // the agent's stream to the control plane
+	"github.com/cilium/ebpf",                    // pinned mesh guard without legacy netfilter; branch measured +0.4 MB agent idle RSS
 	"github.com/docker/go-units",                // Docker's own parser for log sizes
 	"github.com/google/go-cmp",                  // wgctrl's generic netlink dependencies
 	"github.com/josharian/native",               // native netlink byte order

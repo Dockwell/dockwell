@@ -4230,6 +4230,8 @@ message MeshReport {
   // candidate: no shadow handshake, a local error or a refusal. The controller
   // holds the candidate without recording a rejection.
   bool shadow_inconclusive = 642;
+  // Independent packet filter selected on this server, if known.
+  string firewall_guard = 643;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.

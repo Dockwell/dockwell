@@ -75,6 +75,9 @@ type Manager struct {
 	volumePull     volumePath
 	lastFirewall   string
 	firewallHash   [32]byte
+	guard          guardKind
+	bpfGuard       *bpfGuard
+	bpfProbe       *bpfProbeVerdict
 	lastProbe      time.Time
 	retryAt        time.Time
 	retryDelay     time.Duration
@@ -285,6 +288,9 @@ func (m *Manager) Restore(ctx context.Context) error {
 	body, err := m.readFile("desired.pb")
 	if errors.Is(err, os.ErrNotExist) {
 		m.inspected.Store(true)
+		if !m.Fake {
+			cleanup = errors.Join(cleanup, reapIdleBPFGuard())
+		}
 		return cleanup
 	}
 	if err != nil {
@@ -311,6 +317,9 @@ func (m *Manager) Restore(ctx context.Context) error {
 		cleanup = errors.Join(cleanup, err)
 	}
 	applyErr := m.apply(ctx, settled, previous, false)
+	if !m.Fake && settled.GetListenPort() == 0 {
+		cleanup = errors.Join(cleanup, reapIdleBPFGuard())
+	}
 	if applyErr == nil {
 		m.inspected.Store(true)
 	}
@@ -556,10 +565,15 @@ func (m *Manager) checkCapabilities(ctx context.Context) string {
 	if err := m.checkChain(ctx, iptables, "filter", "DOCKER-USER"); err != nil {
 		return "Docker's iptables forwarding chain is unavailable, so this server can't route mesh bridges. Use Docker's iptables firewall backend"
 	}
-	for _, tableName := range []string{"mangle", "raw"} {
-		if err := m.checkChain(ctx, iptablesLegacy, tableName, "OUTPUT"); err != nil {
-			return "the mesh's independent firewall guard is unavailable, so this server can't join. Install iptables-legacy and enable its IPv4 kernel tables"
+	guard, err := m.checkGuard(ctx)
+	if err != nil {
+		if m.Log != nil {
+			m.Log.WarnContext(ctx, "can't prepare the mesh firewall guard", "error", err)
 		}
+		return guardReason(err)
+	}
+	if !m.running || m.guard == guardNone {
+		m.guard = guard
 	}
 	return ""
 }
@@ -661,8 +675,19 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 	if err := m.checkDocker(ctx); err != nil {
 		return err
 	}
+	knownKey := m.key != (wgtypes.Key{})
+	if knownKey {
+		if err := m.restoreGuardAliases(); err != nil {
+			return err
+		}
+	}
 	if err := m.selectKey(m.desired.GetPublicKey()); err != nil {
 		return err
+	}
+	if !knownKey {
+		if err := m.restoreGuardAliases(); err != nil {
+			return err
+		}
 	}
 	if m.desired.GetTransit() != nil {
 		created, reserveErr := reserveTransit()
@@ -707,19 +732,8 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 			}()
 		}
 	}
-	for _, rule := range m.guardRules() {
-		if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
-			return fmt.Errorf("can't install the mesh's iptables-legacy guard: %w", err)
-		}
-	}
-	if m.desired.GetTransit() != nil {
-		// An owned active relay may still carry the unlabelled rules from an
-		// older agent. Install the owned guards before retiring those rules.
-		for _, rule := range interfaceGuardRules(fleet.TransitInterface) {
-			if err := m.setRule(ctx, iptablesLegacy, rule, false); err != nil {
-				return err
-			}
-		}
+	if err := m.installGuard(ctx); err != nil {
+		return err
 	}
 	// The rules and WireGuard must use the same policy even if the lease expires
 	// during installation. Maintenance withdraws both after expiry.
@@ -937,6 +951,9 @@ func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *a
 		SupportsPathProbes:       true,
 		SupportsPathHandoff:      true,
 		SupportsPaddedPathProbes: true,
+	}
+	if m.running {
+		out.FirewallGuard = string(m.guard)
 	}
 	if m.trialPassed {
 		out.TrialPassedLease = m.trialID

@@ -25645,8 +25645,10 @@ type MeshReport struct {
 	// candidate: no shadow handshake, a local error or a refusal. The controller
 	// holds the candidate without recording a rejection.
 	ShadowInconclusive bool `protobuf:"varint,642,opt,name=shadow_inconclusive,json=shadowInconclusive,proto3" json:"shadow_inconclusive,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Independent packet filter selected on this server, if known.
+	FirewallGuard string `protobuf:"bytes,643,opt,name=firewall_guard,json=firewallGuard,proto3" json:"firewall_guard,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MeshReport) Reset() {
@@ -25887,6 +25889,13 @@ func (x *MeshReport) GetShadowInconclusive() bool {
 		return x.ShadowInconclusive
 	}
 	return false
+}
+
+func (x *MeshReport) GetFirewallGuard() string {
+	if x != nil {
+		return x.FirewallGuard
+	}
+	return ""
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -29522,7 +29531,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fpin_endpoint\x18\xf8\x04 \x01(\bR\vpinEndpoint\";\n" +
 	"\vMeshNetwork\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
-	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\x8e\f\n" +
+	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\xb6\f\n" +
 	"\n" +
 	"MeshReport\x12\x1d\n" +
 	"\n" +
@@ -29558,7 +29567,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x18supports_shadow_recovery\x18\xff\x04 \x01(\bR\x16supportsShadowRecovery\x12\"\n" +
 	"\fshadow_lease\x18\x80\x05 \x01(\tR\vshadowLease\x12+\n" +
 	"\x11shadow_public_key\x18\x81\x05 \x01(\fR\x0fshadowPublicKey\x120\n" +
-	"\x13shadow_inconclusive\x18\x82\x05 \x01(\bR\x12shadowInconclusiveJ\x06\b\xf8\x04\x10\xf9\x04J\x06\b\xfa\x04\x10\xfb\x04J\x06\b\xfb\x04\x10\xfc\x04J\x06\b\xfc\x04\x10\xfd\x04\"t\n" +
+	"\x13shadow_inconclusive\x18\x82\x05 \x01(\bR\x12shadowInconclusive\x12&\n" +
+	"\x0efirewall_guard\x18\x83\x05 \x01(\tR\rfirewallGuardJ\x06\b\xf8\x04\x10\xf9\x04J\x06\b\xfa\x04\x10\xfb\x04J\x06\b\xfb\x04\x10\xfc\x04J\x06\b\xfc\x04\x10\xfd\x04\"t\n" +
 	"\x13MeshPathProbeConfig\x12!\n" +
 	"\fexpires_unix\x18\x01 \x01(\x03R\vexpiresUnix\x12:\n" +
 	"\x05peers\x18\x02 \x03(\v2$.dockwell.agent.v1.MeshPathProbePeerR\x05peers\"\xee\x01\n" +

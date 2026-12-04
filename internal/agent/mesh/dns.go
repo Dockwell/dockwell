@@ -625,7 +625,7 @@ func (m *Manager) refreshDNS(ctx context.Context) (err error) {
 			}
 		}
 	}
-	if len(loopbacks) != 0 {
+	if len(loopbacks) != 0 && m.guard != guardBPF {
 		if m.dnsLoopback == nil {
 			m.dnsLoopback = map[network]bool{}
 		}
@@ -668,9 +668,9 @@ func (m *Manager) dnsStatus() string {
 		return strings.TrimSpace(problem + " Private DNS has no host nameservers. Configure a resolver on this server to look up other names.")
 	}
 	if ups := m.dns.upstreams.Load(); ups != nil && problem == "" && !slices.ContainsFunc(*ups, func(upstream netip.AddrPort) bool {
-		return upstream.Addr().Is4() || !upstream.Addr().IsLoopback()
+		return !upstream.Addr().IsLoopback() || upstream.Addr().Is4() && m.guard != guardBPF
 	}) {
-		return "Host DNS is on IPv6 loopback. Add a resolver reachable from Docker bridges to keep public lookups working during agent downtime."
+		return "Host DNS is on loopback. Add a resolver reachable from Docker bridges to keep public lookups working during agent downtime."
 	}
 	return problem
 }
