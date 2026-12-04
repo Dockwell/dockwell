@@ -21176,8 +21176,17 @@ msgstr "Proxied by Cloudflare"
 msgid "An ingress still reaches this replica by its Docker address while it moves to its fleet address"
 msgstr "An ingress still reaches this replica by its Docker address while it moves to its fleet address"
 
+msgid "Copy the command"
+msgstr "Copy the command"
+
+msgid "How an admin clears it"
+msgstr "How an admin clears it"
+
 msgid "How to check the drain fence"
 msgstr "How to check the drain fence"
+
+msgid "How to clear the conflict"
+msgstr "How to clear the conflict"
 
 msgid "How to enable cgroup v2"
 msgstr "How to enable cgroup v2"
@@ -21196,6 +21205,9 @@ msgstr "Its Docker endpoints changed during the drain. The drain goes on once th
 
 msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 msgstr "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
+
+msgid "Open network"
+msgstr "Open network"
 
 msgid "The agent on {server} lacks the network privileges to set up fleet addresses"
 msgstr "The agent on {server} lacks the network privileges to set up fleet addresses"
@@ -21224,6 +21236,21 @@ msgstr "This server's agent lacks the network privileges to set up fleet address
 msgid "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
 msgstr "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
 
+msgid "This server's fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
+msgstr "This server's fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
+
+msgid "This server's fleet range {range} conflicts with a route Dockwell didn't add to its fleet routing table, so its replicas are reached by their Docker addresses"
+msgstr "This server's fleet range {range} conflicts with a route Dockwell didn't add to its fleet routing table, so its replicas are reached by their Docker addresses"
+
+msgid "This server's fleet range {range} conflicts with a route, a policy rule or a Docker network, so its replicas are reached by their Docker addresses"
+msgstr "This server's fleet range {range} conflicts with a route, a policy rule or a Docker network, so its replicas are reached by their Docker addresses"
+
+msgid "This server's fleet range {range} conflicts with the policy rule at priority {name}, so its replicas are reached by their Docker addresses"
+msgstr "This server's fleet range {range} conflicts with the policy rule at priority {name}, so its replicas are reached by their Docker addresses"
+
+msgid "This server's fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
+msgstr "This server's fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
+
 msgid "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
 msgstr "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
 
@@ -21235,6 +21262,21 @@ msgstr "{server}'s agent is too old to check its replicas"
 
 msgid "{server}'s agent is too old to check its replicas. Updating it fixes this"
 msgstr "{server}'s agent is too old to check its replicas. Updating it fixes this"
+
+msgid "{server}'s fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
+msgstr "{server}'s fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
+
+msgid "{server}'s fleet range {range} conflicts with a route Dockwell didn't add to its fleet routing table, so its replicas are reached by their Docker addresses"
+msgstr "{server}'s fleet range {range} conflicts with a route Dockwell didn't add to its fleet routing table, so its replicas are reached by their Docker addresses"
+
+msgid "{server}'s fleet range {range} conflicts with a route, a policy rule or a Docker network, so its replicas are reached by their Docker addresses"
+msgstr "{server}'s fleet range {range} conflicts with a route, a policy rule or a Docker network, so its replicas are reached by their Docker addresses"
+
+msgid "{server}'s fleet range {range} conflicts with the policy rule at priority {name}, so its replicas are reached by their Docker addresses"
+msgstr "{server}'s fleet range {range} conflicts with the policy rule at priority {name}, so its replicas are reached by their Docker addresses"
+
+msgid "{server}'s fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
+msgstr "{server}'s fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
 
 msgid "$ of $"
 msgstr "$ of $"
@@ -30933,9 +30975,6 @@ msgstr "Containers stop with it, and only those set to restart start again"
 
 msgid "Containers stop; those set to restart start again"
 msgstr "Containers stop; those set to restart start again"
-
-msgid "Copy the command"
-msgstr "Copy the command"
 
 msgid "Copy the reboot command"
 msgstr "Copy the reboot command"

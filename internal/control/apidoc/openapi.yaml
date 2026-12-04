@@ -25952,6 +25952,39 @@ components:
                          rule, it may close what listens on the server.
                     format: uint32
             description: FirewallTool is one firewall on a server, and what it does.
+        FleetRangeConflict:
+            type: object
+            properties:
+                range:
+                    type: string
+                    description: The fleet range, such as "10.233.255.192/26".
+                kind:
+                    enum:
+                        - FLEET_RANGE_CONFLICT_KIND_UNSPECIFIED
+                        - FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK
+                        - FLEET_RANGE_CONFLICT_KIND_ROUTE
+                        - FLEET_RANGE_CONFLICT_KIND_RULE
+                        - FLEET_RANGE_CONFLICT_KIND_FLEET_TABLE_ROUTE
+                    type: string
+                    format: enum
+                name:
+                    type: string
+                    description: |-
+                        What conflicts, by name: the Docker network's name, the route's destination
+                         such as "10.233.255.0/24", also for a route in the fleet routing table, where
+                         a default route leaves it empty, or the policy rule's priority such as "100".
+                table:
+                    type: integer
+                    description: The routing table the route or rule uses.
+                    format: uint32
+                networkId:
+                    type: string
+                    description: |-
+                        The Docker network's Engine ID, which opens it in the panel. Empty for a
+                         caller who can't open Docker networks.
+            description: |-
+                FleetRangeConflict is what a server's fleet range overlaps, so the agent can't
+                 route it (#1041).
         FleetRollout:
             type: object
             properties:
@@ -42908,12 +42941,18 @@ components:
                         - FLEET_ADDRESS_REASON_NETWORK_PRIVILEGES
                         - FLEET_ADDRESS_REASON_SOCKET_MATCHING
                         - FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED
+                        - FLEET_ADDRESS_REASON_RANGE_CONFLICT
                     type: string
                     description: |-
                         What fleet_address_problem says, for a client to word in its own language with
                          the action that fixes it. Unspecified for a problem with no code, as from an
                          older agent, where the text is all there is.
                     format: enum
+                rangeConflict:
+                    allOf:
+                        - $ref: '#/components/schemas/FleetRangeConflict'
+                    description: For FLEET_ADDRESS_REASON_RANGE_CONFLICT, the range
+                        and what it conflicts with.
             description: TrafficReplica is one replica a fleet domain reaches.
         TrafficRoute:
             type: object

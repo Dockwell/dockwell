@@ -170,6 +170,17 @@ Before a replica stops, the kernel on its server turns away new connections to i
 
 An app that listens only on its Docker address doesn't answer on its fleet address. Make it listen on every address, `0.0.0.0`, as most images do by default, and redeploy it. If it already does, check the private network between its server and the ingress servers, as [Connect the servers privately](#connect-the-servers-privately) says.
 
+#### Move what conflicts with the fleet range
+
+Each server gives its fleet addresses from a range of its own: the last `/26` of its container addresses on the private network, or `10.233.255.192/26` on a server without one. That range stays as long as the server is on the private network, so when a Docker network, a route or a policy rule on the server overlaps it, move what overlaps. Until then, the server's replicas are reached by their Docker addresses. **Traffic path** and the **Fleet traffic** card name the range and what conflicts with it, and for an admin they offer the fix:
+
+- **A Docker network.** An admin's **Open network** shows what uses it, as `docker network inspect <name>` does on the server. Remove it if nothing does, or create it again with a subnet outside the range. For a Compose network, take its `ipam` subnet out of the file, or change it, and redeploy the stack.
+- **A route.** `ip route show table all` lists it by its destination. Delete it with `ip route del <destination> table <table>`, which an admin's **Copy the command** gives, and take it out of what adds it, such as netplan, a VPN client or a startup script, so it doesn't come back.
+- **A policy rule.** `ip rule show` lists it by its priority. Delete it with `ip rule del priority <priority>`, which an admin's **Copy the command** gives, and take it out of what adds it.
+- **A route in the fleet routing table that Dockwell didn't add.** Dockwell's fleet routes are in table 24629. `ip route show table 24629` lists them; delete any other with `ip route del <destination> table 24629`, which an admin's **Copy the command** gives.
+
+The agent checks again every few seconds, and once nothing conflicts, the server's replicas move to their fleet addresses.
+
 ## Call another app by name
 
 Apps in the same environment reach each other at `<service>.<environment>.dockwell.internal`, such as `api.production.dockwell.internal`, wherever their replicas run. An app in another environment needs an approved link, and then uses the name with the project, `api.production.shop.dockwell.internal`. Names an environment can't see don't resolve. An app's **Variables** shows its name.

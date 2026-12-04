@@ -5,9 +5,13 @@ package domains
 import (
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/store"
 )
 
 // agentSaid is what a replica's server's agent said of fleet addresses as it connected.
@@ -26,10 +30,16 @@ func (a agentSaid) FleetAddressReason() dockwellv1.FleetAddressReason { return a
 // control server's own where it decides.
 func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 	replica := fleetingress.Replica{Server: "replica", Environment: "env_one", Service: "web"}
-	target := func(problem string, reason dockwellv1.FleetAddressReason) []*fleetStatus {
+	conflicting := func(problem string, reason dockwellv1.FleetAddressReason, conflict *dockwellv1.FleetRangeConflict) []*fleetStatus {
 		return []*fleetStatus{{server: replica.Server, ok: true, targets: []*agentv1.FleetTargetStatus{{
-			Environment: replica.Environment, Service: replica.Service, Problem: problem, Reason: reason,
+			Environment: replica.Environment, Service: replica.Service, Problem: problem, Reason: reason, RangeConflict: conflict,
 		}}}}
+	}
+	target := func(problem string, reason dockwellv1.FleetAddressReason) []*fleetStatus {
+		return conflicting(problem, reason, nil)
+	}
+	shop := &dockwellv1.FleetRangeConflict{
+		Range: "10.233.255.192/26", Kind: dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK, Name: "shop", NetworkId: "4f1c9a",
 	}
 	upstream := func(up sampledAt) []*fleetStatus {
 		up.server, up.service = replica.Server, replica.Service
@@ -41,6 +51,7 @@ func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 		statuses []*fleetStatus
 		problem  string
 		reason   dockwellv1.FleetAddressReason
+		conflict *dockwellv1.FleetRangeConflict
 	}{
 		{
 			name:    "an agent on cgroup v1",
@@ -70,7 +81,14 @@ func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 			problem:  "fence", reason: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_FENCE_UNVERIFIED,
 		},
 		{
-			name:     "a route conflict, whose words name it",
+			name:     "a range conflict, with what conflicts",
+			agent:    agentSaid{supported: true},
+			statuses: conflicting("fleet range conflicts", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_RANGE_CONFLICT, shop),
+			problem:  "fleet range conflicts", reason: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_RANGE_CONFLICT, conflict: shop,
+		},
+		{
+			// An agent older than the range conflict's code says only its words, which stay.
+			name:     "a range conflict from an older agent, whose words name it",
 			statuses: target("fleet range conflicts", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED),
 			problem:  "fleet range conflicts", reason: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED,
 		},
@@ -94,10 +112,37 @@ func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			problem, reason := fleetAddressProblem(c.agent, replica, "hz-2", c.statuses)
-			if problem != c.problem || reason != c.reason {
-				t.Errorf("got %q, %v; want %q, %v", problem, reason, c.problem, c.reason)
+			problem, reason, conflict := fleetAddressProblem(c.agent, replica, "hz-2", c.statuses)
+			if problem != c.problem || reason != c.reason || !proto.Equal(conflict, c.conflict) {
+				t.Errorf("got %q, %v, %v; want %q, %v, %v", problem, reason, conflict, c.problem, c.reason, c.conflict)
 			}
 		})
+	}
+}
+
+// A Docker network's Engine ID goes only to a caller who may open the server's
+// Docker networks, an install admin; others keep what the agent's words already
+// say, its name (#1041's review, L4). What the agent said stays as it was.
+func TestARangeConflictShowsANetworkIDOnlyToWhoMayOpenIt(t *testing.T) {
+	said := &dockwellv1.FleetRangeConflict{
+		Range: "10.233.255.192/26", Kind: dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK, Name: "shop", NetworkId: "4f1c9a",
+	}
+	if got := shownConflict(said, true); !proto.Equal(got, said) {
+		t.Errorf("an install admin saw %v", got)
+	}
+	got := shownConflict(said, false)
+	if got.GetNetworkId() != "" || got.GetName() != "shop" || got.GetRange() != said.GetRange() || got.GetKind() != said.GetKind() {
+		t.Errorf("a project member saw %v", got)
+	}
+	if said.GetNetworkId() != "4f1c9a" {
+		t.Errorf("narrowing changed what the agent said: %v", said)
+	}
+	if shownConflict(nil, false) != nil {
+		t.Error("no conflict became one")
+	}
+	if !callerIsInstallAdmin(place.WithCaller(t.Context(), place.Caller{Grants: []store.Grant{{Role: store.RoleAdmin}}})) ||
+		callerIsInstallAdmin(place.WithCaller(t.Context(), place.Caller{Grants: []store.Grant{{ProjectID: "prj_a", Role: store.RoleAdmin}}})) ||
+		callerIsInstallAdmin(place.WithCaller(t.Context(), place.Caller{Grants: []store.Grant{{Role: store.RoleViewer}}})) {
+		t.Error("only an install admin may open a server's Docker networks")
 	}
 }

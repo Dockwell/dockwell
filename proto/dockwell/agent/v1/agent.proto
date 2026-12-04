@@ -1569,6 +1569,8 @@ message FleetTargetStatus {
   // What problem says, as a code the panel words. Unspecified for a problem with
   // no code of its own.
   dockwell.v1.FleetAddressReason reason = 10;
+  // For FLEET_ADDRESS_REASON_RANGE_CONFLICT, the range and what it conflicts with.
+  dockwell.v1.FleetRangeConflict range_conflict = 11;
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.

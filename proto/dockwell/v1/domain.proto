@@ -1228,6 +1228,8 @@ message TrafficReplica {
   // the action that fixes it. Unspecified for a problem with no code, as from an
   // older agent, where the text is all there is.
   FleetAddressReason fleet_address_reason = 11;
+  // For FLEET_ADDRESS_REASON_RANGE_CONFLICT, the range and what it conflicts with.
+  FleetRangeConflict range_conflict = 12;
 }
 
 // FleetAddressReason is why a replica can't use its fleet address (ADR 0129).
@@ -1252,6 +1254,39 @@ enum FleetAddressReason {
   FLEET_ADDRESS_REASON_SOCKET_MATCHING = 8;
   // Its Docker endpoints changed during a drain, so the fence is catching up.
   FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED = 9;
+  // Its server's fleet range overlaps a route, a policy rule or a Docker network,
+  // which a FleetRangeConflict names (#1041).
+  FLEET_ADDRESS_REASON_RANGE_CONFLICT = 10;
+}
+
+// FleetRangeConflict is what a server's fleet range overlaps, so the agent can't
+// route it (#1041).
+message FleetRangeConflict {
+  // The fleet range, such as "10.233.255.192/26".
+  string range = 1;
+  FleetRangeConflictKind kind = 2;
+  // What conflicts, by name: the Docker network's name, the route's destination
+  // such as "10.233.255.0/24", also for a route in the fleet routing table, where
+  // a default route leaves it empty, or the policy rule's priority such as "100".
+  string name = 3;
+  // The routing table the route or rule uses.
+  uint32 table = 4;
+  // The Docker network's Engine ID, which opens it in the panel. Empty for a
+  // caller who can't open Docker networks.
+  string network_id = 5;
+}
+
+// FleetRangeConflictKind is what kind of thing a fleet range conflicts with.
+enum FleetRangeConflictKind {
+  FLEET_RANGE_CONFLICT_KIND_UNSPECIFIED = 0;
+  // A Docker network whose subnet overlaps the range.
+  FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK = 1;
+  // A host route whose destination overlaps the range.
+  FLEET_RANGE_CONFLICT_KIND_ROUTE = 2;
+  // A policy rule that sends the range's traffic elsewhere.
+  FLEET_RANGE_CONFLICT_KIND_RULE = 3;
+  // A route Dockwell doesn't own in its fleet routing table.
+  FLEET_RANGE_CONFLICT_KIND_FLEET_TABLE_ROUTE = 4;
 }
 
 // RenewCertificateResponse says what happened to the renewal request.

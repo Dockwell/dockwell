@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Code, ConnectError } from "@connectrpc/connect";
-import { FleetAddressReason, HealthState, Role, TrafficBalancing, TrafficProblem } from "@dockwell/api";
+import {
+  FleetAddressReason,
+  FleetRangeConflictKind,
+  HealthState,
+  Role,
+  TrafficBalancing,
+  TrafficProblem,
+} from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -52,6 +59,7 @@ vi.mock("@tanstack/react-router", async (actual) => ({
   ),
 }));
 
+import { activateLocale } from "../../app/i18n";
 import { authState, mira } from "../../test/auth";
 import { type Api, renderWithApi, version } from "../../test/render";
 import { aServer } from "../../test/servers";
@@ -511,7 +519,7 @@ describe("a server's fleet traffic", () => {
       },
       { reason: 99 as FleetAddressReason, words: "What the agent said" },
       { reason: FleetAddressReason.UNSPECIFIED, words: "What the agent said" },
-      // Words the agent starts lowercase, as a route conflict's, start a line with a capital.
+      // Words the agent starts lowercase, as an older agent's range conflict, start a line with a capital.
       {
         reason: FleetAddressReason.UNSPECIFIED,
         problem: "fleet range 10.233.255.192/26 conflicts with Docker network shop",
@@ -541,6 +549,143 @@ describe("a server's fleet traffic", () => {
       // The app's name is the way to it, so no row says Open app.
       expect(links).toEqual(link && !wide ? ["shop", link] : ["shop"]);
       expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
+    });
+
+    // A fleet range conflict holds for every replica here: the card says it once, naming the
+    // range and what conflicts, with what fixes it (#1041).
+    describe("a fleet range conflict", () => {
+      const network = "4f1c9a8b7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a";
+      const conflicted = (rangeConflict: object) => {
+        const one = {
+          ...shopPath.replicas[1],
+          fleetAddressProblem: "fleet range 10.233.255.192/26 conflicts with Docker network shop",
+          fleetAddressReason: FleetAddressReason.RANGE_CONFLICT,
+          rangeConflict: { range: "10.233.255.192/26", ...rangeConflict },
+        };
+        return {
+          ...shopPath,
+          routes: [
+            ...shopPath.routes,
+            { path: "/api", service: "shop-api", environment: "production", project: "default" },
+          ],
+          replicas: [one, { ...one, service: "shop-api" }],
+        } as unknown as typeof shopPath;
+      };
+      const openWith = (rangeConflict: object, auth = authState()) => {
+        const path = conflicted(rangeConflict);
+        open(
+          {
+            getTrafficPath: (req) => ({
+              path:
+                req.domain === "shop.example.com" ? path : ({ ...path, domain: "blog.example.com" } as typeof shopPath),
+            }),
+          },
+          auth,
+        );
+      };
+
+      const then = ", so its replicas are reached by their Docker addresses";
+
+      it("says a Docker network once, with Open network", async () => {
+        openWith({ kind: FleetRangeConflictKind.DOCKER_NETWORK, name: "shop", networkId: network });
+        const replicas = await screen.findByRole("region", { name: "Replicas" });
+        await waitFor(() => expect(within(replicas).getAllByText(/^\d+% of/)).toHaveLength(4));
+        expect(
+          screen.getAllByText(`This server's fleet range 10.233.255.192/26 conflicts with Docker network shop${then}`),
+        ).toHaveLength(1);
+        expect(screen.getAllByRole("link", { name: "Open network" })).toHaveLength(1);
+        expect(screen.getByRole("link", { name: "Open network" })).toHaveAttribute(
+          "href",
+          `/servers/srv_2/docker/networks/${network}`,
+        );
+        expect(screen.queryByRole("button", { name: "Copy the command" })).not.toBeInTheDocument();
+        // The rows say nothing of it, but count it.
+        expect(within(replicas).queryByText(/fleet range/)).not.toBeInTheDocument();
+        expect(within(replicas).getByText("2 of 2 healthy · 2 need attention")).toBeInTheDocument();
+      });
+
+      it.each([
+        {
+          kind: FleetRangeConflictKind.ROUTE,
+          name: "10.233.255.0/24",
+          table: 100,
+          words: `This server's fleet range 10.233.255.192/26 conflicts with the route to 10.233.255.0/24${then}`,
+          command: "sudo ip route del 10.233.255.0/24 table 100",
+        },
+        {
+          kind: FleetRangeConflictKind.RULE,
+          name: "100",
+          table: 100,
+          words: `This server's fleet range 10.233.255.192/26 conflicts with the policy rule at priority 100${then}`,
+          command: "sudo ip rule del priority 100",
+        },
+        {
+          kind: FleetRangeConflictKind.FLEET_TABLE_ROUTE,
+          name: "10.233.255.200/32",
+          table: 24629,
+          words: `This server's fleet range 10.233.255.192/26 conflicts with a route Dockwell didn't add to its fleet routing table${then}`,
+          command: "sudo ip route del 10.233.255.200/32 table 24629",
+        },
+      ])("says kind $kind once, with its command and its docs", async ({ kind, name, table, words, command }) => {
+        const writeText = vi.fn(async () => {});
+        Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+        openWith({ kind, name, table });
+        expect(await screen.findByText(words)).toBeInTheDocument();
+        expect(screen.getAllByText(words)).toHaveLength(1);
+        const copy = screen.getAllByRole("button", { name: "Copy the command" });
+        expect(copy).toHaveLength(1);
+        await userEvent.click(copy[0] as HTMLElement);
+        expect(writeText).toHaveBeenCalledWith(command);
+        expect(screen.getByRole("link", { name: "How to clear the conflict" })).toHaveAttribute(
+          "href",
+          `${docs}#move-what-conflicts-with-the-fleet-range`,
+        );
+        expect(screen.queryByRole("link", { name: "Open network" })).not.toBeInTheDocument();
+      });
+
+      it.each([
+        { kind: FleetRangeConflictKind.DOCKER_NETWORK, name: "shop", networkId: network },
+        { kind: FleetRangeConflictKind.ROUTE, name: "10.233.255.0/24", table: 254 },
+      ])("gives someone who can't change the server, for kind $kind, the docs an admin follows", async (conflict) => {
+        openWith(conflict, authState({ user: { ...mira, role: Role.DEVELOPER } }));
+        expect(
+          await screen.findByText(/^This server's fleet range 10\.233\.255\.192\/26 conflicts with /),
+        ).toBeVisible();
+        expect(screen.queryByRole("link", { name: "Open network" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Copy the command" })).not.toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "How an admin clears it" })).toBeInTheDocument();
+      });
+
+      it("says it in zh-CN", async () => {
+        await activateLocale("zh-CN");
+        try {
+          openWith({ kind: FleetRangeConflictKind.DOCKER_NETWORK, name: "shop", networkId: network });
+          expect(
+            await screen.findByText(
+              "这台服务器的集群地址段 10.233.255.192/26 与 Docker 网络 shop 冲突，因此通过 Docker 地址访问它的副本",
+            ),
+          ).toBeVisible();
+          expect(screen.getByRole("link", { name: "打开网络" })).toBeInTheDocument();
+        } finally {
+          await activateLocale("en");
+        }
+      });
+
+      it("says a route in zh-CN, with its command and its docs", async () => {
+        await activateLocale("zh-CN");
+        try {
+          openWith({ kind: FleetRangeConflictKind.ROUTE, name: "10.233.255.0/24", table: 254 });
+          expect(
+            await screen.findByText(
+              "这台服务器的集群地址段 10.233.255.192/26 与通往 10.233.255.0/24 的路由冲突，因此通过 Docker 地址访问它的副本",
+            ),
+          ).toBeVisible();
+          expect(screen.getByRole("button", { name: "复制命令" })).toBeVisible();
+          expect(screen.getByRole("link", { name: "如何解决冲突" })).toBeInTheDocument();
+        } finally {
+          await activateLocale("en");
+        }
+      });
     });
   });
 

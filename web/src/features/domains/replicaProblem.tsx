@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { FleetAddressReason, type TrafficReplica } from "@dockwell/api";
-import { ButtonLink } from "@dockwell/ui";
+import {
+  DockerService,
+  FleetAddressReason,
+  type FleetRangeConflict,
+  FleetRangeConflictKind,
+  type TrafficReplica,
+} from "@dockwell/api";
+import { ButtonLink, CopyButton } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
 
 import { RouterButtonLink } from "../../lib/links";
+import { useMay } from "../auth/may";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 
 /** Where docs/fleet.md says how to fix what keeps a replica off its fleet address. */
 const FLEET_DOCS = "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md";
 
+/** docs/fleet.md's section on moving what conflicts with a server's fleet range. */
+const RANGE_CONFLICT_DOCS = "move-what-conflicts-with-the-fleet-range";
+
 /** The one action beside a replica's fleet address problem. */
 export type ReplicaAction =
   | { kind: "docs"; href: string; label: string }
   | { kind: "agent"; serverId: string }
-  | { kind: "app"; serviceId: string };
+  | { kind: "app"; serviceId: string }
+  | { kind: "network"; serverId: string; networkId: string };
 
 /**
  * The codes that come from a server's agent as it connects, so they hold for every replica on
@@ -29,10 +40,41 @@ const SERVER_WIDE: readonly FleetAddressReason[] = [
   FleetAddressReason.NETWORK_PRIVILEGES,
 ];
 
-/** The server-wide code a replica's problem has, or undefined for one of its own. */
+/**
+ * The server-wide code a replica's problem has, or undefined for one of its own. A range
+ * conflict is one too (#1041): it stops every fleet address on its server, so it's said once,
+ * naming the range and what conflicts. One that came without them stays on the replica's row,
+ * in the words it came with.
+ */
 export function serverWideReason(replica: TrafficReplica): FleetAddressReason | undefined {
   if (replica.agentOutdated) return FleetAddressReason.AGENT_OUTDATED;
+  if (replica.fleetAddressReason === FleetAddressReason.RANGE_CONFLICT)
+    return replica.rangeConflict ? FleetAddressReason.RANGE_CONFLICT : undefined;
   return SERVER_WIDE.includes(replica.fleetAddressReason) ? replica.fleetAddressReason : undefined;
+}
+
+/** A server-wide problem as Traffic path and the Fleet traffic card list it: once per server and state. */
+export interface ServerWide {
+  reason: FleetAddressReason;
+  /** For a range conflict, the range and what conflicts. */
+  conflict?: FleetRangeConflict;
+}
+
+/** A replica's server-wide problem, or undefined for one of its own. */
+export function serverWideOf(replica: TrafficReplica): ServerWide | undefined {
+  const reason = serverWideReason(replica);
+  if (reason === undefined) return undefined;
+  return reason === FleetAddressReason.RANGE_CONFLICT ? { reason, conflict: replica.rangeConflict } : { reason };
+}
+
+/** Whether two server-wide problems say the same thing, to say it once. */
+export function sameServerWide(a: ServerWide, b: ServerWide): boolean {
+  return (
+    a.reason === b.reason &&
+    a.conflict?.range === b.conflict?.range &&
+    a.conflict?.kind === b.conflict?.kind &&
+    a.conflict?.name === b.conflict?.name
+  );
 }
 
 const docs = (anchor: string, label: string): ReplicaAction => ({
@@ -44,8 +86,29 @@ const docs = (anchor: string, label: string): ReplicaAction => ({
 /** A server-wide problem in the panel's words, with its docs section or Upgrade agent. */
 export interface ServerProblem {
   words: ReactNode;
+  /** A command that fixes it on the server, to copy, before the action. */
+  copy?: CopyCommand;
   /** None for an outdated agent where the reader may not update it: the words say the fix. */
   action?: ReplicaAction;
+}
+
+/** A command to copy, with its button's words. */
+export interface CopyCommand {
+  text: string;
+  label: string;
+  copied: string;
+}
+
+/** A server-wide problem's command to copy, then its action. */
+export function ServerProblemActions({ problem }: { problem: ServerProblem }) {
+  return (
+    <>
+      {problem.copy ? (
+        <CopyButton text={problem.copy.text} label={problem.copy.label} copiedLabel={problem.copy.copied} size="sm" />
+      ) : null}
+      {problem.action ? <ReplicaActionButton action={problem.action} /> : null}
+    </>
+  );
 }
 
 /**
@@ -53,14 +116,17 @@ export interface ServerProblem {
  * and the server's name, which links it, in Traffic path.
  */
 export function useServerProblem(): (
-  reason: FleetAddressReason,
+  problem: ServerWide,
   serverId: string,
   server?: ReactNode,
 ) => ServerProblem | undefined {
   const { t } = useLingui();
   const mayUpdate = useMayUpgradeAgents();
-  return (reason, serverId, server) => {
+  const rangeConflict = useRangeConflict();
+  return ({ reason, conflict }, serverId, server) => {
     switch (reason) {
+      case FleetAddressReason.RANGE_CONFLICT:
+        return conflict ? rangeConflict(conflict, serverId, server) : undefined;
       case FleetAddressReason.AGENT_OUTDATED:
         // Beside Upgrade agent, the fact; with no way to update it, the fix in words too.
         if (mayUpdate)
@@ -126,6 +192,130 @@ export function useServerProblem(): (
   };
 }
 
+/** The routing table Dockwell keeps fleet routes in, as the agent's routeTable. */
+const FLEET_TABLE = 24629;
+
+/**
+ * The command that removes a route or a policy rule a fleet range conflicts with, as root on
+ * its server, or undefined for a Docker network, which opens on its own page.
+ */
+export function removeCommand({ kind, name, table }: FleetRangeConflict): string | undefined {
+  // What goes into a command a person runs as root is only ever a prefix or a number: anything
+  // else the server reports gets the docs, never a command to paste (#1041).
+  const routeTable = table || (kind === FleetRangeConflictKind.ROUTE ? 254 : FLEET_TABLE);
+  if (!Number.isInteger(routeTable) || routeTable < 0) return undefined;
+  switch (kind) {
+    case FleetRangeConflictKind.ROUTE:
+      return isPrefix(name) ? `sudo ip route del ${name} table ${routeTable}` : undefined;
+    case FleetRangeConflictKind.FLEET_TABLE_ROUTE: {
+      const dest = name || "default";
+      return dest === "default" || isPrefix(dest) ? `sudo ip route del ${dest} table ${routeTable}` : undefined;
+    }
+    case FleetRangeConflictKind.RULE:
+      return /^\d{1,10}$/.test(name) ? `sudo ip rule del priority ${name}` : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** An IPv4 or IPv6 address, with or without a prefix length, and nothing else. */
+function isPrefix(value: string): boolean {
+  const [address = "", length, extra] = value.split("/");
+  if (extra !== undefined || (length !== undefined && !/^\d{1,3}$/.test(length))) return false;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
+  if (v4) return v4.slice(1).every((part) => Number(part) <= 255) && Number(length ?? 32) <= 32;
+  return /^[0-9a-fA-F:]+$/.test(address) && address.includes(":") && Number(length ?? 128) <= 128;
+}
+
+/**
+ * Words a range conflict (#1041) as fact and consequence: the range, what conflicts by its kind
+ * and name, and that the server's replicas keep their Docker addresses, on the server's own page,
+ * and with the server's name in Traffic path. Someone who may change the server gets the fix: a
+ * Docker network opens on its page, which shows what uses it and removes it, and a route or a
+ * rule comes as the command that removes it, beside the docs, which say to remove what adds it
+ * back too. Anyone else gets the docs, which say what an admin does.
+ */
+function useRangeConflict(): (conflict: FleetRangeConflict, serverId: string, server?: ReactNode) => ServerProblem {
+  const { t } = useLingui();
+  const may = useMay();
+  // Docker's networks and the host's routes are the server's, not a project's: an install admin's.
+  const mayFix = may(DockerService.method.getDockerObject).allowed;
+  return (conflict, serverId, server) => {
+    const { range, kind, name, networkId } = conflict;
+    const command = mayFix ? removeCommand(conflict) : undefined;
+    const howTo = mayFix
+      ? docs(RANGE_CONFLICT_DOCS, t`How to clear the conflict`)
+      : docs(RANGE_CONFLICT_DOCS, t`How an admin clears it`);
+    const copy = command ? { text: command, label: t`Copy the command`, copied: t`Command copied` } : undefined;
+    switch (kind) {
+      case FleetRangeConflictKind.DOCKER_NETWORK:
+        return {
+          words: server ? (
+            <Trans>
+              {server}'s fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their
+              Docker addresses
+            </Trans>
+          ) : (
+            t`This server's fleet range ${range} conflicts with Docker network ${name}, so its replicas are reached by their Docker addresses`
+          ),
+          action: networkId && mayFix ? { kind: "network", serverId, networkId } : howTo,
+        };
+      case FleetRangeConflictKind.ROUTE:
+        return {
+          words: server ? (
+            <Trans>
+              {server}'s fleet range {range} conflicts with the route to {name}, so its replicas are reached by their
+              Docker addresses
+            </Trans>
+          ) : (
+            t`This server's fleet range ${range} conflicts with the route to ${name}, so its replicas are reached by their Docker addresses`
+          ),
+          copy,
+          action: howTo,
+        };
+      case FleetRangeConflictKind.RULE:
+        return {
+          words: server ? (
+            <Trans>
+              {server}'s fleet range {range} conflicts with the policy rule at priority {name}, so its replicas are
+              reached by their Docker addresses
+            </Trans>
+          ) : (
+            t`This server's fleet range ${range} conflicts with the policy rule at priority ${name}, so its replicas are reached by their Docker addresses`
+          ),
+          copy,
+          action: howTo,
+        };
+      case FleetRangeConflictKind.FLEET_TABLE_ROUTE:
+        return {
+          words: server ? (
+            <Trans>
+              {server}'s fleet range {range} conflicts with a route Dockwell didn't add to its fleet routing table, so
+              its replicas are reached by their Docker addresses
+            </Trans>
+          ) : (
+            t`This server's fleet range ${range} conflicts with a route Dockwell didn't add to its fleet routing table, so its replicas are reached by their Docker addresses`
+          ),
+          copy,
+          action: howTo,
+        };
+      default:
+        // A kind this panel doesn't know yet: what it may be, as the docs list each.
+        return {
+          words: server ? (
+            <Trans>
+              {server}'s fleet range {range} conflicts with a route, a policy rule or a Docker network, so its replicas
+              are reached by their Docker addresses
+            </Trans>
+          ) : (
+            t`This server's fleet range ${range} conflicts with a route, a policy rule or a Docker network, so its replicas are reached by their Docker addresses`
+          ),
+          action: howTo,
+        };
+    }
+  };
+}
+
 /** A replica's fleet address problem in the panel's words, with the action that fixes it where there is one. */
 export interface ReplicaProblem {
   words: string;
@@ -167,6 +357,12 @@ export function useReplicaProblem(): (
         return {
           words: t`Its Docker endpoints changed during the drain. The drain goes on once the fence catches up`,
         };
+      case FleetAddressReason.RANGE_CONFLICT:
+        // One that came without what conflicts: the words it came with, which name it, and the docs.
+        return {
+          words: sentenceCase(replica.fleetAddressProblem),
+          action: docs(RANGE_CONFLICT_DOCS, t`How to clear the conflict`),
+        };
       default:
         // No code, or one this panel doesn't know: the words it came with, as a sentence starts,
         // though the agent may start them lowercase, as a route conflict does.
@@ -189,6 +385,17 @@ export function ReplicaActionButton({ action }: { action: ReplicaAction }) {
       return (
         <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: action.serviceId }} variant="secondary" size="sm">
           <Trans>Open app</Trans>
+        </RouterButtonLink>
+      );
+    case "network":
+      return (
+        <RouterButtonLink
+          to="/servers/$serverId/docker/networks/$networkId"
+          params={{ serverId: action.serverId, networkId: action.networkId }}
+          variant="secondary"
+          size="sm"
+        >
+          <Trans>Open network</Trans>
         </RouterButtonLink>
       );
     case "docs":

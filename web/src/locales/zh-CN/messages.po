@@ -21176,8 +21176,17 @@ msgstr "由 Cloudflare 代理"
 msgid "An ingress still reaches this replica by its Docker address while it moves to its fleet address"
 msgstr "入口服务器仍通过 Docker 地址访问这个副本，正在切换到它的集群地址"
 
+msgid "Copy the command"
+msgstr "复制命令"
+
+msgid "How an admin clears it"
+msgstr "管理员如何解决冲突"
+
 msgid "How to check the drain fence"
 msgstr "如何检查排空拦截规则"
+
+msgid "How to clear the conflict"
+msgstr "如何解决冲突"
 
 msgid "How to enable cgroup v2"
 msgstr "如何启用 cgroup v2"
@@ -21196,6 +21205,9 @@ msgstr "排空期间它的 Docker 端点发生了变化。拦截规则跟上后�
 
 msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 msgstr "它的集群地址没有响应。请让应用监听所有地址，而不只是它的 Docker 地址"
+
+msgid "Open network"
+msgstr "打开网络"
 
 msgid "The agent on {server} lacks the network privileges to set up fleet addresses"
 msgstr "{server} 上的 agent 缺少设置集群地址所需的网络权限"
@@ -21224,6 +21236,21 @@ msgstr "这台服务器上的 agent 缺少设置集群地址所需的网络权�
 msgid "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
 msgstr "这台服务器上的 agent 与其他进程共用 cgroup，因此通过 Docker 地址访问它的副本"
 
+msgid "This server's fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
+msgstr "这台服务器的集群地址段 {range} 与 Docker 网络 {name} 冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "This server's fleet range {range} conflicts with a route Dockwell didn't add to its fleet routing table, so its replicas are reached by their Docker addresses"
+msgstr "这台服务器的集群地址段 {range} 与集群路由表中一条非 Dockwell 添加的路由冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "This server's fleet range {range} conflicts with a route, a policy rule or a Docker network, so its replicas are reached by their Docker addresses"
+msgstr "这台服务器的集群地址段 {range} 与某条路由、策略路由规则或 Docker 网络冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "This server's fleet range {range} conflicts with the policy rule at priority {name}, so its replicas are reached by their Docker addresses"
+msgstr "这台服务器的集群地址段 {range} 与优先级为 {name} 的策略路由规则冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "This server's fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
+msgstr "这台服务器的集群地址段 {range} 与通往 {name} 的路由冲突，因此通过 Docker 地址访问它的副本"
+
 msgid "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
 msgstr "这台服务器的内核无法按 cgroup 匹配套接字，因此通过 Docker 地址访问它的副本"
 
@@ -21235,6 +21262,21 @@ msgstr "{server} 的 agent 版本过旧，无法检查其副本"
 
 msgid "{server}'s agent is too old to check its replicas. Updating it fixes this"
 msgstr "{server} 的 agent 版本过旧，无法检查其副本。更新 agent 即可解决"
+
+msgid "{server}'s fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
+msgstr "{server} 的集群地址段 {range} 与 Docker 网络 {name} 冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "{server}'s fleet range {range} conflicts with a route Dockwell didn't add to its fleet routing table, so its replicas are reached by their Docker addresses"
+msgstr "{server} 的集群地址段 {range} 与集群路由表中一条非 Dockwell 添加的路由冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "{server}'s fleet range {range} conflicts with a route, a policy rule or a Docker network, so its replicas are reached by their Docker addresses"
+msgstr "{server} 的集群地址段 {range} 与某条路由、策略路由规则或 Docker 网络冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "{server}'s fleet range {range} conflicts with the policy rule at priority {name}, so its replicas are reached by their Docker addresses"
+msgstr "{server} 的集群地址段 {range} 与优先级为 {name} 的策略路由规则冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "{server}'s fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
+msgstr "{server} 的集群地址段 {range} 与通往 {name} 的路由冲突，因此通过 Docker 地址访问它的副本"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"
@@ -30933,9 +30975,6 @@ msgstr "容器会随之停止，只有设置了重启策略的会再次启动"
 
 msgid "Containers stop; those set to restart start again"
 msgstr "容器会停止；设置了重启策略的会再次启动"
-
-msgid "Copy the command"
-msgstr "复制命令"
 
 msgid "Copy the reboot command"
 msgstr "复制重启命令"

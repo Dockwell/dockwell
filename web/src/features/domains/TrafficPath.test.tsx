@@ -4,6 +4,8 @@ import type { HandlerContext } from "@connectrpc/connect";
 import {
   Connection,
   FleetAddressReason,
+  type FleetRangeConflict,
+  FleetRangeConflictKind,
   HealthState,
   Role,
   TrafficAwaitedReason,
@@ -11,6 +13,7 @@ import {
   TrafficProblem,
 } from "@dockwell/api";
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -59,9 +62,11 @@ vi.mock("@tanstack/react-router", async (actual) => ({
   ),
 }));
 
+import { activateLocale } from "../../app/i18n";
 import { authState, mira } from "../../test/auth";
 import { quietWatch, renderWithApi, version } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
+import { removeCommand } from "./replicaProblem";
 import { TrafficPathSheet } from "./TrafficPath";
 
 const kept = {
@@ -398,7 +403,7 @@ describe("a fleet domain's traffic path", () => {
       { reason: 99 as FleetAddressReason, words: "What the agent said" },
       // As does a problem with none, as from an older agent.
       { reason: FleetAddressReason.UNSPECIFIED, words: "What the agent said" },
-      // Words the agent starts lowercase, as a route conflict's, start a line with a capital.
+      // Words the agent starts lowercase, as an older agent's range conflict, start a line with a capital.
       {
         reason: FleetAddressReason.UNSPECIFIED,
         problem: "fleet range 10.233.255.192/26 conflicts with Docker network shop",
@@ -487,6 +492,198 @@ describe("a fleet domain's traffic path", () => {
         expect(links).toHaveLength(0);
       }
     });
+  });
+
+  // A fleet range conflict names the range and what conflicts in fields of their own, so the panel
+  // says it in every language, once for its server, with what fixes it (#1041).
+  describe("names what a fleet range conflicts with", () => {
+    const docs =
+      "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#move-what-conflicts-with-the-fleet-range";
+    const network = "4f1c9a8b7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a";
+    const said =
+      "fleet range 10.233.255.192/26 conflicts with Docker network shop. Use a fleet range outside that policy";
+    const render = (rangeConflict: object | undefined, auth = authState()) => {
+      const one = {
+        ...kept.replicas[1],
+        fleetAddressProblem: said,
+        fleetAddressReason: FleetAddressReason.RANGE_CONFLICT,
+        rangeConflict: rangeConflict && { range: "10.233.255.192/26", ...rangeConflict },
+      };
+      // Two apps' replicas on web-2, each with its server's conflict.
+      const path = {
+        ...kept,
+        routes: [...kept.routes, { path: "/api", service: "shop-api", environment: "production", project: "default" }],
+        replicas: [kept.replicas[0], one, { ...one, service: "shop-api" }],
+      } as typeof kept;
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path }) },
+        auth: { getAuthState: () => auth },
+        system: { getVersion: version },
+      });
+    };
+    const problems = (replicas: HTMLElement) =>
+      within(replicas)
+        .getAllByText((_, el) => el?.classList.contains("traffic-problem") ?? false)
+        .map((el) => el.textContent);
+
+    const then = ", so its replicas are reached by their Docker addresses";
+    it.each([
+      {
+        kind: FleetRangeConflictKind.DOCKER_NETWORK,
+        name: "shop",
+        table: 0,
+        words: `web-2's fleet range 10.233.255.192/26 conflicts with Docker network shop${then}`,
+        links: [["Open network", `/servers/srv_2/docker/networks/${network}`]],
+      },
+      {
+        kind: FleetRangeConflictKind.ROUTE,
+        name: "10.233.255.0/24",
+        table: 254,
+        words: `web-2's fleet range 10.233.255.192/26 conflicts with the route to 10.233.255.0/24${then}`,
+        command: "sudo ip route del 10.233.255.0/24 table 254",
+        links: [["How to clear the conflict", docs]],
+      },
+      {
+        kind: FleetRangeConflictKind.RULE,
+        name: "100",
+        table: 100,
+        words: `web-2's fleet range 10.233.255.192/26 conflicts with the policy rule at priority 100${then}`,
+        command: "sudo ip rule del priority 100",
+        links: [["How to clear the conflict", docs]],
+      },
+      {
+        kind: FleetRangeConflictKind.FLEET_TABLE_ROUTE,
+        name: "",
+        table: 24629,
+        words: `web-2's fleet range 10.233.255.192/26 conflicts with a route Dockwell didn't add to its fleet routing table${then}`,
+        command: "sudo ip route del default table 24629",
+        links: [["How to clear the conflict", docs]],
+      },
+      {
+        // A kind this panel doesn't know yet, as from a newer control plane.
+        kind: 99 as FleetRangeConflictKind,
+        name: "something",
+        table: 0,
+        words: `web-2's fleet range 10.233.255.192/26 conflicts with a route, a policy rule or a Docker network${then}`,
+        links: [["How to clear the conflict", docs]],
+      },
+    ])("kind $kind, once for its server, with its fix", async ({ kind, name, table, words, command, links }) => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      render({ kind, name, table, networkId: network });
+      const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+      expect(problems(replicas)).toEqual([words]);
+      const shown = within(replicas)
+        .getAllByRole("link")
+        .filter((link) => !/^(web|cache)-\d$/.test(link.textContent ?? ""))
+        .map((link) => [link.textContent, link.getAttribute("href")]);
+      expect(shown.filter(([label]) => label !== "Upgrade agent")).toEqual(links);
+      const copy = within(replicas).queryAllByRole("button", { name: "Copy the command" });
+      if (command) {
+        expect(copy).toHaveLength(1);
+        await userEvent.click(copy[0] as HTMLElement);
+        expect(writeText).toHaveBeenCalledWith(command);
+      } else {
+        expect(copy).toHaveLength(0);
+      }
+      expect(within(replicas).queryByText(/Use a fleet range outside/)).not.toBeInTheDocument();
+      expect(within(replicas).getByText("3 of 3 healthy · 2 need attention")).toBeInTheDocument();
+    });
+
+    it.each([
+      { kind: FleetRangeConflictKind.DOCKER_NETWORK, name: "shop" },
+      { kind: FleetRangeConflictKind.ROUTE, name: "10.233.255.0/24", table: 254 },
+      { kind: FleetRangeConflictKind.RULE, name: "100", table: 100 },
+    ])("gives someone who can't change the server, for kind $kind, the docs an admin follows", async (conflict) => {
+      render({ ...conflict, networkId: network }, authState({ user: { ...mira, role: Role.DEVELOPER } }));
+      const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+      expect(await within(replicas).findByRole("link", { name: "How an admin clears it" })).toHaveAttribute(
+        "href",
+        docs,
+      );
+      expect(problems(replicas)[0]).toMatch(/^web-2's fleet range 10\.233\.255\.192\/26 conflicts with /);
+      expect(within(replicas).queryByRole("link", { name: "Open network" })).not.toBeInTheDocument();
+      expect(within(replicas).queryByRole("button", { name: "Copy the command" })).not.toBeInTheDocument();
+    });
+
+    it("keeps the words it came with on each replica, with the docs, when it names nothing", async () => {
+      render(undefined);
+      const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+      expect(problems(replicas)).toEqual([
+        "Fleet range 10.233.255.192/26 conflicts with Docker network shop. Use a fleet range outside that policy",
+        "Fleet range 10.233.255.192/26 conflicts with Docker network shop. Use a fleet range outside that policy",
+      ]);
+      expect(within(replicas).getAllByRole("link", { name: "How to clear the conflict" })[0]).toHaveAttribute(
+        "href",
+        docs,
+      );
+    });
+
+    it("says it in zh-CN", async () => {
+      await activateLocale("zh-CN");
+      try {
+        render({ kind: FleetRangeConflictKind.DOCKER_NETWORK, name: "shop", networkId: network });
+        const replicas = await screen.findByRole("listitem", { name: "副本" });
+        expect(problems(replicas)).toEqual([
+          "web-2 的集群地址段 10.233.255.192/26 与 Docker 网络 shop 冲突，因此通过 Docker 地址访问它的副本",
+        ]);
+        expect(within(replicas).getByRole("link", { name: "打开网络" })).toHaveAttribute(
+          "href",
+          `/servers/srv_2/docker/networks/${network}`,
+        );
+      } finally {
+        await activateLocale("en");
+      }
+    });
+
+    it("gives the command and the docs in zh-CN for a policy rule", async () => {
+      await activateLocale("zh-CN");
+      try {
+        render({ kind: FleetRangeConflictKind.RULE, name: "100", table: 100 });
+        const replicas = await screen.findByRole("listitem", { name: "副本" });
+        expect(problems(replicas)).toEqual([
+          "web-2 的集群地址段 10.233.255.192/26 与优先级为 100 的策略路由规则冲突，因此通过 Docker 地址访问它的副本",
+        ]);
+        expect(within(replicas).getByRole("button", { name: "复制命令" })).toBeVisible();
+        expect(within(replicas).getByRole("link", { name: "如何解决冲突" })).toHaveAttribute("href", docs);
+      } finally {
+        await activateLocale("en");
+      }
+    });
+  });
+
+  // The command that removes what conflicts, for each kind the panel can name (#1041's review, M3).
+  it.each([
+    [
+      { kind: FleetRangeConflictKind.ROUTE, name: "10.233.255.0/24", table: 100 },
+      "sudo ip route del 10.233.255.0/24 table 100",
+    ],
+    [
+      { kind: FleetRangeConflictKind.ROUTE, name: "10.233.255.0/24", table: 0 },
+      "sudo ip route del 10.233.255.0/24 table 254",
+    ],
+    [
+      { kind: FleetRangeConflictKind.FLEET_TABLE_ROUTE, name: "10.233.255.200/32", table: 24629 },
+      "sudo ip route del 10.233.255.200/32 table 24629",
+    ],
+    [{ kind: FleetRangeConflictKind.FLEET_TABLE_ROUTE, name: "", table: 0 }, "sudo ip route del default table 24629"],
+    [{ kind: FleetRangeConflictKind.RULE, name: "32000", table: 52 }, "sudo ip rule del priority 32000"],
+    [{ kind: FleetRangeConflictKind.DOCKER_NETWORK, name: "shop", table: 0 }, undefined],
+    [{ kind: FleetRangeConflictKind.RULE, name: "", table: 0 }, undefined],
+    [
+      { kind: FleetRangeConflictKind.ROUTE, name: "2001:db8::/48", table: 254 },
+      "sudo ip route del 2001:db8::/48 table 254",
+    ],
+    // Anything but a prefix or a number never becomes a command a person runs as root.
+    [{ kind: FleetRangeConflictKind.ROUTE, name: "10.0.0.0/8; rm -rf /", table: 254 }, undefined],
+    [{ kind: FleetRangeConflictKind.ROUTE, name: "$(id)", table: 254 }, undefined],
+    [{ kind: FleetRangeConflictKind.ROUTE, name: "300.1.1.1/24", table: 254 }, undefined],
+    [{ kind: FleetRangeConflictKind.FLEET_TABLE_ROUTE, name: "default && id", table: 24629 }, undefined],
+    [{ kind: FleetRangeConflictKind.RULE, name: "100 || id", table: 0 }, undefined],
+  ])("removes %o with %s", (conflict, command) => {
+    expect(removeCommand({ range: "10.233.255.192/26", networkId: "", ...conflict } as FleetRangeConflict)).toBe(
+      command,
+    );
   });
 
   it("says AAAA records follow the IPv4 check where the control server has no IPv6", async () => {

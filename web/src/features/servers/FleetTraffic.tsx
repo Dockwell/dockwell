@@ -4,7 +4,6 @@ import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import {
   type Domain,
   DomainService,
-  type FleetAddressReason,
   type HealthState,
   type Server,
   type ServiceInfo,
@@ -26,7 +25,10 @@ import {
   type ReplicaAction,
   ReplicaActionButton,
   type ReplicaProblem,
-  serverWideReason,
+  ServerProblemActions,
+  type ServerWide,
+  sameServerWide,
+  serverWideOf,
   useReplicaProblem,
   useServerProblem,
 } from "../domains/replicaProblem";
@@ -112,7 +114,7 @@ export function FleetTraffic({ server }: { server: Server }) {
   const problemOf = useReplicaProblem();
   const serverProblemOf = useServerProblem();
   // What this server's agent says as it connects, which holds for every replica here: said once.
-  const serverWide: FleetAddressReason[] = [];
+  const serverWide: ServerWide[] = [];
   const [open, setOpen] = useState<string>();
 
   const ingress: IngressHere[] = [];
@@ -140,8 +142,8 @@ export function FleetTraffic({ server }: { server: Server }) {
       if (r.serverId !== server.id) continue;
       const serviceId = path.routes.find((x) => x.service === r.service)?.serviceId;
       addReplica(replicas, path, r, problemOf(r, { serviceId: serviceId || undefined }));
-      const wide = serverWideReason(r);
-      if (wide !== undefined && !serverWide.includes(wide)) serverWide.push(wide);
+      const wide = serverWideOf(r);
+      if (wide && !serverWide.some((w) => sameServerWide(w, wide))) serverWide.push(wide);
     }
   });
   nameClashes(replicas);
@@ -161,13 +163,22 @@ export function FleetTraffic({ server }: { server: Server }) {
   return (
     <Panel title={t`Fleet traffic`} className="fleet-traffic" flush>
       {pending ? <LoadingStatus label={t`Reading the fleet's traffic`} /> : null}
-      {serverWide.map((reason) => {
-        const problem = serverProblemOf(reason, server.id);
+      {serverWide.map((wide) => {
+        const problem = serverProblemOf(wide, server.id);
         return problem ? (
-          <div key={reason} className="fleet-traffic-server">
+          <div
+            key={`${wide.reason}:${wide.conflict?.range ?? ""}:${wide.conflict?.name ?? ""}`}
+            className="fleet-traffic-server"
+          >
             <Problem>{problem.words}</Problem>
             {/* Upgrade agent is the page's, in its header and the Agent card (#1049's review, L1). */}
-            {problem.action && problem.action.kind !== "agent" ? <ReplicaActionButton action={problem.action} /> : null}
+            {problem.copy || (problem.action && problem.action.kind !== "agent") ? (
+              <span className="traffic-actions">
+                <ServerProblemActions
+                  problem={{ ...problem, action: problem.action?.kind === "agent" ? undefined : problem.action }}
+                />
+              </span>
+            ) : null}
           </div>
         ) : null;
       })}

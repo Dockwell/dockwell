@@ -6,6 +6,8 @@ import (
 	"context"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/ingress"
@@ -53,16 +55,23 @@ func TestTheHelloSaysWhyFleetAddressesAreOff(t *testing.T) {
 	}
 }
 
-// Each fleet target's problem goes to the control plane with its code.
+// Each fleet target's problem goes to the control plane with its code, and a range
+// conflict with what conflicts.
 func TestFleetStatusCarriesEachTargetsCode(t *testing.T) {
 	fence := dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_FENCE_UNVERIFIED
+	conflict := dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_RANGE_CONFLICT
+	shop := &dockwellv1.FleetRangeConflict{
+		Range: "10.233.255.192/26", Kind: dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK, Name: "shop", NetworkId: "4f1c9a",
+	}
 	c := &calls{cfg: Config{Fleet: &fleetAddresses{targets: []fleetaddr.Status{
 		{Target: fleetaddr.Target{Address: "10.233.255.193", Environment: "env_one", Service: "web"}, Problem: "fence", Reason: fence},
-		{Target: fleetaddr.Target{Address: "10.233.255.194", Environment: "env_one", Service: "api"}, Problem: "a route conflict"},
+		{Target: fleetaddr.Target{Address: "10.233.255.194", Environment: "env_one", Service: "api"}, Problem: "a range conflict", Reason: conflict, Conflict: shop},
+		{Target: fleetaddr.Target{Address: "10.233.255.195", Environment: "env_one", Service: "db"}, Problem: "a stamp that failed"},
 	}}}}
 	targets := c.fleetStatus(t.Context()).GetFleetStatus().GetTargets()
-	if len(targets) != 2 || targets[0].GetReason() != fence || targets[0].GetProblem() != "fence" ||
-		targets[1].GetReason() != dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED || targets[1].GetProblem() != "a route conflict" {
+	if len(targets) != 3 || targets[0].GetReason() != fence || targets[0].GetProblem() != "fence" || targets[0].GetRangeConflict() != nil ||
+		targets[1].GetReason() != conflict || targets[1].GetProblem() != "a range conflict" || !proto.Equal(targets[1].GetRangeConflict(), shop) ||
+		targets[2].GetReason() != dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED || targets[2].GetProblem() != "a stamp that failed" {
 		t.Errorf("the targets went as %v", targets)
 	}
 }
