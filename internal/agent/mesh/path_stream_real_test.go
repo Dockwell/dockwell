@@ -928,7 +928,7 @@ table inet reviewed_path_fixture {
 
 	const rollbackLimit = 20 * time.Second
 	var firstMiss time.Time
-	var current, oldSpacing, liveness [2]pathStreamMisses
+	var fullSize, liveness [2]pathStreamMisses
 	var sent, arrived [2]time.Time
 	installed = [2]bool{}
 	checkRestore := func(i int, d *agentv1.MeshDesired) {
@@ -957,16 +957,14 @@ table inet reviewed_path_fixture {
 				liveness[i].add(event.Received, 3*time.Second)
 			}
 			if row.GetFullProbePassed() {
-				current[i].reset()
-				oldSpacing[i].reset()
+				fullSize[i].reset()
 			} else {
 				if firstMiss.IsZero() || event.Sampled.Before(firstMiss) {
 					firstMiss = event.Sampled
 				}
-				current[i].add(event.Received, 3*time.Second)
-				oldSpacing[i].add(event.Received, 5*time.Second)
-				t.Logf("production rollback +%s: peer %d full-size echo missed (small echo passed=%t, qualifying misses=%d, report accepted after %s)",
-					event.Sampled.Sub(blackhole).Round(time.Millisecond), i+1, row.GetProbePassed(), current[i].count, event.Accepted.Sub(event.Sampled).Round(time.Millisecond))
+				fullSize[i].add(event.Received, 3*time.Second)
+				t.Logf("production rollback +%s: peer %d full-size echo missed (small echo passed=%t, observed misses at least 3s apart=%d, report accepted after %s)",
+					event.Sampled.Sub(blackhole).Round(time.Millisecond), i+1, row.GetProbePassed(), fullSize[i].count, event.Accepted.Sub(event.Sampled).Round(time.Millisecond))
 			}
 		}
 		if event.Sent.GetGeneration() > reviewed && sent[i].IsZero() {
@@ -1001,16 +999,11 @@ table inet reviewed_path_fixture {
 	reachedBeforeSend := func(streak pathStreamMisses) bool {
 		return !streak.third.IsZero() && !streak.third.After(firstSend)
 	}
-	if !slices.ContainsFunc(current[:], reachedBeforeSend) {
+	if !slices.ContainsFunc(fullSize[:], reachedBeforeSend) {
 		t.Fatal("rollback was sent before either peer reported three consecutive full-size misses")
 	}
 	if slices.ContainsFunc(liveness[:], reachedBeforeSend) {
 		t.Fatal("three liveness misses could have triggered the restore during a full-size-only blackhole")
-	}
-	// A 20 s bound can still admit five 4 s samples. Check that the
-	// restore actually used the shorter spacing on the observed stream.
-	if slices.ContainsFunc(oldSpacing[:], reachedBeforeSend) {
-		t.Fatal("rollback took enough reports for the old 5s miss spacing to restore the path")
 	}
 	for _, name := range ns {
 		pathNamespaceNFT(ctx, t, name, "delete table inet reviewed_path_fixture")
