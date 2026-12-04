@@ -1198,6 +1198,11 @@ button.files-tree-toggle:hover {
     height: var(--touch-target);
   }
 
+  /* A row's buttons end the table that scrolls sideways, so their ring is drawn inside them, as the edge would cut one outside (#975). */
+  .files-table-wrap .dw-btn:focus-visible {
+    box-shadow: var(--focus-ring-inset);
+  }
+
   /* A finger's size, inside its header cell: the negative margin that lines a small one up with the text would push it past the table's top edge (#975). */
   .files-sort-btn {
     min-width: var(--touch-target);
