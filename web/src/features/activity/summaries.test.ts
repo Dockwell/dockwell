@@ -7,7 +7,7 @@ import { i18n } from "@lingui/core";
 import { describe, expect, it } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { summaryInWords } from "./summaries";
+import { type KnownNames, summaryInWords } from "./summaries";
 
 // Vitest runs in the panel's package, web/.
 const repo = resolve("..");
@@ -23,6 +23,9 @@ function files(dir: string, keep: (name: string) => boolean): string[] {
   return out;
 }
 
+/** Every name known, so the coverage tests measure the templates alone. */
+const ANY: KnownNames = { has: () => true };
+
 /** What stands in for a value: a name that fits every slot but a number, a count, or an engine. */
 const SAMPLE = "a.example.com";
 
@@ -31,6 +34,21 @@ const SAMPLE = "a.example.com";
  * title, though the field has the name, is left out by its file or its words.
  */
 const GO_SUMMARY = /(?:\bSummary:|\bsummary\s*:?=|\.summary\s*=|\bSummary\s*=)\s*(.*)$/;
+
+/** A variable a file passes as a change's Summary, as loss_policy.go passes words (the re-check's N3). */
+const SUMMARY_VAR = /\bSummary:\s*([a-z]\w*)\s*[,}]/g;
+
+/**
+ * A function that builds a title, as `cleanupSummary` or `upgradeSummary` does: what it returns is a title too (the
+ * re-check's N3). Those that build something else by the same name are left out by their files.
+ */
+const SUMMARY_FUNC = /^func (?:\([^)]*\) )?\w*Summary\(/;
+const NOT_SUMMARY_FUNCS = [
+  "internal/cli/apicli/builds.go",
+  "internal/cli/apicli/commands.go",
+  "internal/catalog/",
+  "internal/docker/",
+];
 const NOT_TITLES = [
   // The steps an import lists, a CI status, what a panel's evidence says, a package's summary.
   "internal/control/importapi/",
@@ -56,6 +74,8 @@ const SAMPLES: Record<string, string> = {
   '"Promote the " + name + " replica on " + target': "Promote the PostgreSQL replica on web-2",
   "Upgrade the %s on %s to %s": "Upgrade the agents on 3 servers to v0.49.0",
   "Roll back %s": "Roll back Install updates on web-1",
+  "%s %s on %s": "Restart nginx on web-1 and web-2",
+  "Label %s %s": "Label web-1, web-2 region=eu, without pool",
 };
 
 /** The template a Go line sets, as its format, or its literals joined around what goes between them. */
@@ -102,11 +122,20 @@ function titles(): { where: string; template: string; sample: string }[] {
     ...files(join(repo, "cmd"), (n) => n.endsWith(".go") && !n.endsWith("_test.go")),
   ]) {
     const where = relative(repo, path);
-    const lines = readFileSync(path, "utf8").split("\n");
+    const text = readFileSync(path, "utf8");
+    const lines = text.split("\n");
+    // Each variable the file titles a change with, other than summary itself, set where it's assigned.
+    const vars = [...text.matchAll(SUMMARY_VAR)].map((m) => m[1]).filter((v) => v !== "summary");
+    const assigned = vars.length ? new RegExp(`\\b(?:${vars.join("|")})\\s*:?=\\s*(.*)$`) : undefined;
+    let inSummaryFunc = false;
     for (const [n, line] of lines.entries()) {
-      const m = GO_SUMMARY.exec(line);
-      if (!m?.[1] || /^cmp\.Or\(\w+,\s*$/.test(m[1])) continue;
-      const rhs = m[1].replace(/^cmp\.Or\([^,]*,\s*/, "").trim();
+      if (SUMMARY_FUNC.test(line)) inSummaryFunc = !NOT_SUMMARY_FUNCS.some((x) => where.startsWith(x));
+      else if (line.startsWith("}")) inSummaryFunc = false;
+      const returned = inSummaryFunc ? /^\s*return (.*)$/.exec(line) : null;
+      const m = returned ?? GO_SUMMARY.exec(line) ?? assigned?.exec(line) ?? null;
+      if (!m?.[1] || /^(cmp\.Or|cmpOr)\(\w+,\s*$/.test(m[1])) continue;
+      // cmp.Or(m.GetSummary(), …) and cmpOr(strings.TrimSpace(summary), …) give their own title where none was asked.
+      const rhs = m[1].replace(/^(?:cmp\.Or|cmpOr)\((?:[^(),]|\([^()]*\))*,\s*/, "").trim();
       const template = goTemplate(rhs);
       if (!template || template.trim() === "" || template === "%s") continue;
       if (NOT_TITLES.some((x) => where.startsWith(x) || template.includes(x) || line.includes(x))) continue;
@@ -137,6 +166,16 @@ function titles(): { where: string; template: string; sample: string }[] {
     "Remove the secret DB_PASSWORD",
     "Change the alert rule high-cpu",
     "Delete the volume data",
+    // The kinds the re-check found unworded (N3); the Go test in internal/cli holds NOUNS to every kind there is.
+    "Add the database user shop_app",
+    "Change the server host web-1",
+    "Change the docker daemon web-1",
+    "Change the app owner shop",
+    "Add the git deploy_key k1",
+    "Change the database logical shop",
+    "Add the database replica r1",
+    "Add the compose template t1",
+    "Remove the container c1",
   ]) {
     out.push({ where: "internal/cli/apicli/commands.go", template: said, sample: said });
   }
@@ -153,7 +192,7 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
 
   it("words each title the control plane, the CLI and the panel make", () => {
     const unworded = titles()
-      .filter((t) => summaryInWords(t.sample, i18n) === undefined)
+      .filter((t) => summaryInWords(t.sample, i18n, ANY) === undefined)
       .map((t) => `${t.where}: "${t.template}" (as "${t.sample}")`);
     expect(unworded, "add each to summaries.ts").toEqual([]);
   });
@@ -162,7 +201,7 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
     await activateLocale("zh-CN");
     try {
       const english = titles().filter((t) => {
-        const said = summaryInWords(t.sample, i18n);
+        const said = summaryInWords(t.sample, i18n, ANY);
         // What's left of the template once its values are taken out: none of it should read as before.
         const words = t.sample.replaceAll(SAMPLE, "").replace(/\d+/g, "").trim();
         return said === undefined || (words.length > 3 && said.includes(words));
@@ -173,10 +212,35 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
     }
   });
 
-  it("leaves a sentence someone wrote as it is, though it starts as a template does (L5)", () => {
-    expect(summaryInWords("Remove the old replica on Friday", i18n)).toBeUndefined();
-    expect(summaryInWords("Tidy the blog's settings", i18n)).toBeUndefined();
-    expect(summaryInWords("Add the tools project", i18n)).toBeUndefined();
-    expect(summaryInWords("Undo: Create the project garden", i18n)).toBe("Undo: Create the project garden");
+  it("leaves a title someone typed exactly as typed, whatever names it has (L5, N4)", async () => {
+    // What the panel knows: two servers, two apps, a project.
+    const known = new Set(["web-1", "web-2", "shop", "blog", "tools"]);
+    const knows: KnownNames = { has: (name) => known.has(name) };
+    await activateLocale("zh-CN");
+    try {
+      for (const typed of [
+        "Stop the noisy job on Friday",
+        "Start the queue again on Monday",
+        "Hand over the keys from Bob on Monday",
+        "Add caching to checkout",
+        "Remove old cron jobs from worker",
+        "Move shop to the new server next week",
+        "Pin nginx to 1.27 for now",
+        "Remove the old replica on Friday",
+        "Tidy the blog's settings",
+        "Add the tools project",
+      ]) {
+        expect(summaryInWords(typed, i18n, knows), typed).toBeUndefined();
+      }
+      // An undo of one keeps it as typed, its prefix in the reader's words.
+      expect(summaryInWords("Undo: Add the tools project", i18n, knows)).toBe("撤销：Add the tools project");
+      // Dockwell's own, naming what the panel knows, is worded.
+      expect(summaryInWords("Cordon web-2", i18n, knows)).toBe("隔离 web-2");
+      expect(summaryInWords("Move shop to web-1", i18n, knows)).toBe("将 shop 迁移到 web-1");
+      // The same template naming what the panel doesn't know stays as it is.
+      expect(summaryInWords("Cordon friday", i18n, knows)).toBeUndefined();
+    } finally {
+      await activateLocale("en");
+    }
   });
 });

@@ -25,23 +25,26 @@ describe("a change's mark", () => {
 
 describe("a change's title in the reader's language (#1049, H1)", () => {
   const change = (summary: string) => create(ChangeSchema, { summary });
+  // What the panel knows of this fleet, as its lists say it.
+  const known = new Set(["shop-data", "web-3", "blog.example.com"]);
+  const knows = { has: (name: string) => known.has(name) };
   it("words the control plane's own summaries, and leaves anyone else's as written", async () => {
     await activateLocale("zh-CN");
     try {
-      expect(shownSummary(change("Install PostgreSQL 17.11 as shop-data"), i18n)).toBe(
+      expect(shownSummary(change("Install PostgreSQL 17.11 as shop-data"), i18n, knows)).toBe(
         "安装 PostgreSQL 17.11，命名为 shop-data",
       );
-      expect(shownSummary(change("Serve blog.example.com from every server"), i18n)).toBe(
+      expect(shownSummary(change("Serve blog.example.com from every server"), i18n, knows)).toBe(
         "由每台服务器提供 blog.example.com",
       );
-      expect(shownSummary(change("Remove the PostgreSQL replica on web-3"), i18n)).toBe(
+      expect(shownSummary(change("Remove the PostgreSQL replica on web-3"), i18n, knows)).toBe(
         "移除 web-3 上的 PostgreSQL 副本",
       );
-      expect(shownSummary(change("Tidy the blog's settings"), i18n)).toBe("Tidy the blog's settings");
+      expect(shownSummary(change("Tidy the blog's settings"), i18n, knows)).toBe("Tidy the blog's settings");
     } finally {
       await activateLocale("en");
     }
-    expect(shownSummary(change("Serve blog.example.com from every server"), i18n)).toBe(
+    expect(shownSummary(change("Serve blog.example.com from every server"), i18n, knows)).toBe(
       "Serve blog.example.com from every server",
     );
   });

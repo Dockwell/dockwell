@@ -164,6 +164,7 @@ import { useAlsoWords, useChangeWords } from "./words";
 import "./ChangeSheet.css";
 import { localHost, useActorWords } from "../activity/actor";
 import { shownSummary } from "../activity/describe";
+import { useKnownNames } from "../activity/knownNames";
 import { placesOfChange, useMay } from "../auth/may";
 import { cleanupKindToParam } from "../docker/search";
 
@@ -557,6 +558,7 @@ function ChangeSheet({
   onClose: (change: Change | undefined) => void;
 }) {
   const { t, i18n } = useLingui();
+  const known = useKnownNames();
   const transport = useTransport();
   const client = useMemo(() => createClient(ChangeService, transport), [transport]);
   const explain = useAuthError();
@@ -818,7 +820,7 @@ function ChangeSheet({
       : change?.elsewhere?.editsElsewhere
         ? t`A change in a project you can't see`
         : change
-          ? shownSummary(change, i18n)
+          ? shownSummary(change, i18n, known)
           : opening.kind === "propose"
             ? opening.summary
             : undefined;

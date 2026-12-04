@@ -88,6 +88,7 @@ import "./ActivityPage.css";
 import { placesOfChange, useMay } from "../auth/may";
 import { ServerStateFixButton, useServerState } from "../servers/serverState";
 import { RefLink, refKindOf } from "../shell/RefLink";
+import { useKnownNames } from "./knownNames";
 
 /** The kinds of event Activity filters by, as its search names them. */
 export type ActivityKind = "changes" | "servers" | "fleet" | "access" | "health" | "backups" | "alerts";
@@ -162,11 +163,12 @@ export function ActivityPage({
   const events = state.status === "connecting" ? undefined : state.events;
 
   // Plan titles already visible on this timeline, for undo and passkey events.
+  const known = useKnownNames();
   const summaries = useMemo(() => {
     const out = new Map<string, string>();
-    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n));
+    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n, known));
     return out;
-  }, [events, i18n]);
+  }, [events, i18n, known]);
   // A run of the same thing done again, as reading one file over and over, is one row on a
   // wide screen, which says how many times. A phone's timeline has no room to say so.
   // A failed change's rollback and the alert it raised are one row with it, where the failure is listed (#802).

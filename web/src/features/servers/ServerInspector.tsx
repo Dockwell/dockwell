@@ -12,6 +12,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { EventTimeline } from "../activity/ActivityPage";
 import { shownSummary } from "../activity/describe";
+import { useKnownNames } from "../activity/knownNames";
 import { type EventFilter, useEvents } from "../activity/useEvents";
 import { HealthBadge } from "../apps/Health";
 import { useHealth } from "../apps/health";
@@ -272,11 +273,12 @@ function Recent({ server }: { server: Server }) {
   );
   const { state } = useEvents(filter);
   const events = state.status === "connecting" ? undefined : state.events.slice(0, RECENT);
+  const known = useKnownNames();
   const summaries = useMemo(() => {
     const out = new Map<string, string>();
-    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n));
+    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n, known));
     return out;
-  }, [events, i18n]);
+  }, [events, i18n, known]);
   if (events === undefined) return null;
   return (
     <section className="servers-inspector-section" aria-label={t`Recent`}>

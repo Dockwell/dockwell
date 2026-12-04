@@ -27,7 +27,8 @@ import { useMemo } from "react";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useRolePhrase } from "../auth/user";
-import { summaryInWords } from "./summaries";
+import { useKnownNames } from "./knownNames";
+import { type KnownNames, NO_NAMES, summaryInWords } from "./summaries";
 
 /** How an event shows on the timeline. */
 export interface Described {
@@ -44,12 +45,13 @@ export interface Described {
  */
 export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, string>) => Described {
   const { t, i18n } = useLingui();
+  const known = useKnownNames();
   const time = useTimeWords();
   const rolePhrase = useRolePhrase();
   return useMemo(
     () => (event: Event, summaries: ReadonlyMap<string, string>) => {
       const change = event.change;
-      if (event.kind === EventKind.CHANGE && change) return describeChange(change, summaries, i18n);
+      if (event.kind === EventKind.CHANGE && change) return describeChange(change, summaries, i18n, known);
       const name = event.subject?.name ?? "";
       // What the drift timer found at Cloudflare is a health event with words of its own, below.
       if (event.kind === EventKind.HEALTH && !event.cloudflare) return describeHealth(event, i18n);
@@ -1289,7 +1291,7 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
       }
       return { title: event.action, icon: event.kind === EventKind.SERVER ? "server" : "users" };
     },
-    [t, i18n, time, rolePhrase],
+    [t, i18n, time, rolePhrase, known],
   );
 }
 
@@ -1585,13 +1587,18 @@ export function useHealthEventWords(): HealthEventWords {
   }, [t, time]);
 }
 
-function describeChange(change: Change, summaries: ReadonlyMap<string, string>, i18n: I18n): Described {
+function describeChange(
+  change: Change,
+  summaries: ReadonlyMap<string, string>,
+  i18n: I18n,
+  known: KnownNames,
+): Described {
   const reverted = change.reverts ? summaries.get(change.reverts) : undefined;
   // A change made in a project the reader can't see, which restarts something of theirs,
   // is said in Dockwell's words, not its author's (ADR 0084).
   let title = change.elsewhere?.editsElsewhere
     ? i18n._(msg`A change in a project you can't see`)
-    : shownSummary(change, i18n);
+    : shownSummary(change, i18n, known);
   if (reverted !== undefined) title = i18n._(change.rollback ? msg`Roll back: ${reverted}` : msg`Undo: ${reverted}`);
   const icon = changeIcon(change);
   switch (change.state) {
@@ -1612,9 +1619,18 @@ function describeChange(change: Change, summaries: ReadonlyMap<string, string>, 
  * A change's summary as the timeline says it, which an undo of it names too: the
  * panel's own words where it has them, else its author's.
  */
-export function shownSummary(change: Change, i18n: I18n): string {
+export function shownSummary(change: Change, i18n: I18n, known: KnownNames = NO_NAMES): string {
+  // What the change's own plan names is known too: its resources, its servers and what its notes name.
+  const own = new Set<string>();
+  for (const r of change.plan?.resources ?? []) if (r.resource?.name) own.add(r.resource.name);
+  for (const s of change.plan?.servers ?? []) if (s.serverName) own.add(s.serverName);
+  for (const n of change.plan?.notes ?? []) for (const name of n.names) own.add(name);
+  const knows: KnownNames = { has: (name) => own.has(name) || known.has(name) };
   return (
-    meshPathTitle(change, i18n) ?? returnedTitle(change, i18n) ?? summaryInWords(change.summary, i18n) ?? change.summary
+    meshPathTitle(change, i18n) ??
+    returnedTitle(change, i18n) ??
+    summaryInWords(change.summary, i18n, knows) ??
+    change.summary
   );
 }
 

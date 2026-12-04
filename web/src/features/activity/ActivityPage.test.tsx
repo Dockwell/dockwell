@@ -1871,7 +1871,8 @@ describe("Activity's restarts", () => {
     try {
       const restart = applied(shopPlanned(), new Date(Date.now() - 2 * 60_000));
       restart.id = "chg_restart";
-      restart.summary = "Restart web";
+      // Its plan names shop, so the panel knows the name its title has (#1049's re-check, N4).
+      restart.summary = "Restart shop";
       restart.restart = true;
       if (restart.plan?.summary) {
         restart.plan.summary.create = 0;
@@ -1880,7 +1881,7 @@ describe("Activity's restarts", () => {
       renderAt("/activity", {
         events: { watchEvents: feedOf(snapshot([changeEvent(restart)])), listEvents: () => ({}) },
       });
-      expect(await screen.findByRole("row", { name: /重启 web/ })).toHaveTextContent("1 项待重启");
+      expect(await screen.findByRole("row", { name: /重启 shop/ })).toHaveTextContent("1 项待重启");
     } finally {
       await activateLocale("en");
     }
