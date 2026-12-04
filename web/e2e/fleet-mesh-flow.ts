@@ -157,7 +157,8 @@ export const flow: Flow = {
         const counts = mesh.getByRole("list", { name: "Servers by private network state" });
         await counts.getByText("2 with pairs on a fallback", { exact: true }).waitFor({ timeout: 20_000 });
         await counts.getByText("1 switch to review", { exact: true }).waitFor();
-        if (width === 390) await mesh.getByRole("button", { name: "Show each server" }).click();
+        // Folded on a phone, the card still shows each server with a pair on a fallback. Opening the fold would be
+        // remembered for the flows after this one.
         await mesh
           .locator(".mesh-server summary", { hasText: "stand-in server" })
           .getByText("1 pair on a fallback", { exact: true })
