@@ -38608,6 +38608,10 @@ components:
                         state is no_path.
                 reason:
                     $ref: '#/components/schemas/ServerMeshReason'
+                firewallGuard:
+                    type: string
+                    description: Independent packet filter selected on this server,
+                        if known.
             description: ServerMesh is a server's allocation and recent view of its
                 mesh peers.
         ServerMeshAction:

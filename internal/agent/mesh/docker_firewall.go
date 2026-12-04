@@ -30,9 +30,7 @@ type iptablesRule struct {
 // listener filtered after we delete the peerless device.
 func (m *Manager) releaseTransit(ctx context.Context) error {
 	err := m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), false)
-	for _, rule := range transitGuardRules() {
-		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
-	}
+	err = errors.Join(err, m.removeLegacyGuard(ctx, transitGuardRules()))
 	return errors.Join(err, removeMeshLink(fleet.TransitInterface, fleet.TransitAlias))
 }
 
@@ -113,9 +111,9 @@ func (m *Manager) checkChain(ctx context.Context, tool hosttool.Tool, tableName,
 	return err
 }
 
-// guardPresent reads both legacy tables with two commands instead of a
+// legacyGuardPresent reads both legacy tables with two commands instead of a
 // separate invocation for each guard rule.
-func (m *Manager) guardPresent(ctx context.Context) bool {
+func (m *Manager) legacyGuardPresent(ctx context.Context) bool {
 	rules := m.guardRules()
 	for _, tableName := range []string{"mangle", "raw"} {
 		res, err := m.iptablesCommand(ctx, iptablesLegacy, "-t", tableName, "-S")

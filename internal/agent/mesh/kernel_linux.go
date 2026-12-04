@@ -537,3 +537,64 @@ func plausiblePrivateRoute(p netip.Prefix) bool {
 		p.Overlaps(netip.MustParsePrefix("172.16.0.0/12")) ||
 		p.Overlaps(netip.MustParsePrefix("192.168.0.0/16"))
 }
+
+// A renamed ownership alias must not disarm a running BPF guard or prevent
+// repair from pausing it. Only reclaim a WireGuard link with our private key.
+func (m *Manager) restoreGuardAliases() error {
+	if m.key == (wgtypes.Key{}) {
+		return nil
+	}
+	relay := transitKey(&m.key)
+	defer clear(relay[:])
+	return errors.Join(
+		restoreGuardAlias(fleet.Interface, fleet.InterfaceAlias, m.key.PublicKey()),
+		restoreGuardAlias(fleet.TransitInterface, fleet.TransitAlias, relay.PublicKey()),
+	)
+}
+
+func restoreGuardAlias(name, alias string, key wgtypes.Key) error {
+	link, err := netlink.LinkByName(name)
+	if _, missing := errors.AsType[netlink.LinkNotFoundError](err); missing {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if link.Type() != "wireguard" || link.Attrs().Alias == alias {
+		return nil
+	}
+	client, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	device, err := client.Device(name)
+	if err != nil {
+		return err
+	}
+	if device.PublicKey != key {
+		return nil
+	}
+	if err := netlink.LinkSetAlias(link, alias); err != nil {
+		return fmt.Errorf("can't restore the ownership alias on %s: %w", name, err)
+	}
+	return nil
+}
+
+// With no reserved WireGuard link, there is no packet path for pins to guard.
+func reapIdleBPFGuard() error {
+	for _, name := range []string{fleet.Interface, fleet.TransitInterface} {
+		link, err := netlink.LinkByName(name)
+		if _, missing := errors.AsType[netlink.LinkNotFoundError](err); missing {
+			continue
+		}
+		if err != nil || link.Type() == "wireguard" {
+			return err
+		}
+	}
+	dir, err := guardPinDir()
+	if err != nil {
+		return err
+	}
+	return errors.Join(removeBPFGuard(dir), removeBPFProbe(dir+"_probe"))
+}

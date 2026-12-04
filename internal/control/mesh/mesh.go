@@ -219,7 +219,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 	return func(report *agentv1.MeshReport) {
 		if proto.Size(report) > 256*1024 || len(report.GetPublicKey()) > 32 || len(report.GetNetworks()) > 64 ||
 			len(report.GetNextPublicKey()) > 32 || len(report.GetTransitPublicKey()) > 32 || len(report.GetNextTransitPublicKey()) > 32 || len(report.GetAllocations()) > 64 || len(report.GetOccupied()) > 512 ||
-			len(report.GetPeers()) > addresses.MaxServers || len(report.GetUnavailable()) > 240 || len(report.GetDnsProblem()) > 240 ||
+			len(report.GetPeers()) > addresses.MaxServers || len(report.GetUnavailable()) > 240 || len(report.GetDnsProblem()) > 240 || len(report.GetFirewallGuard()) > 32 ||
 			len(report.GetPathReceipts()) > addresses.ProbeBatchSize ||
 			len(report.GetPathResults()) > (addresses.MaxServers-1)*addresses.MaxProbeCandidates ||
 			report.GetPathResultsDelta() && len(report.GetPathResults()) > addresses.ProbeBatchSize || len(report.GetTailscaleAddresses()) > addresses.MaxTailscaleIPs {

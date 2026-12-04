@@ -35,6 +35,9 @@ func serverMeshView(w io.Writer, status *v1.GetServerMeshResponse) {
 				fmt.Fprintln(w, "  "+value)
 			}
 		}
+		if guard := server.GetFirewallGuard(); guard != "" {
+			fmt.Fprintln(w, "  Firewall guard · "+guard)
+		}
 		for _, peer := range server.GetPeers() {
 			fmt.Fprint(w, "  "+peer.GetName())
 			if path := peer.GetPath(); path != "" {

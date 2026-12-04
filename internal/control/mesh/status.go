@@ -27,6 +27,9 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 		row.Networks = append(row.Networks, s.network(n.GetSubnet(), n.GetScope()))
 	}
 	connected := srv.GetConnection() == v1.Connection_CONNECTION_CONNECTED
+	if connected && report.GetRunning() {
+		row.FirewallGuard = report.GetFirewallGuard()
+	}
 	if member != nil {
 		ip, block := addresses.Server(host, pool, member.GetSlot())
 		row.Address, row.ContainerBlock = ip.Addr().String(), block.String()

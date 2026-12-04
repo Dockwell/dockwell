@@ -81,6 +81,44 @@ func TestMeshGuardCheckRequiresBothLegacyTables(t *testing.T) {
 	}
 }
 
+func TestMeshGuardSelection(t *testing.T) {
+	unavailable := errors.New("the kernel has no BPF netfilter hooks")
+	for _, test := range []struct {
+		name   string
+		legacy bool
+		bpfErr error
+		want   guardKind
+	}{
+		{"prefer legacy", true, unavailable, guardLegacy},
+		{"use BPF without legacy", false, nil, guardBPF},
+		{"require an independent guard", false, unavailable, guardNone},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := chooseGuard(func() (bool, error) { return test.legacy, nil }, func() error {
+				if test.legacy {
+					t.Fatal("the agent probed BPF when the legacy guard worked")
+				}
+				return test.bpfErr
+			})
+			wantErr := test.want == guardNone
+			if got != test.want || (err != nil) != wantErr || wantErr && !errors.Is(err, unavailable) {
+				t.Fatalf("selected %q, error %v, want %q", got, err, test.want)
+			}
+		})
+	}
+}
+
+func TestMeshGuardStaysOnLegacyDuringTransientFailure(t *testing.T) {
+	busy := errors.New("iptables-legacy couldn't acquire the xtables lock")
+	_, err := chooseGuard(func() (bool, error) { return false, guardProblem(guardLegacyBusy, busy) }, func() error {
+		t.Fatal("a temporary xtables failure triggered the BPF fallback")
+		return nil
+	})
+	if !errors.Is(err, busy) || guardReason(err) != guardLegacyBusy {
+		t.Fatalf("legacy retry reason was lost: %v", err)
+	}
+}
+
 func TestMeshStartFailureKeepsItsReasonAndBacksOff(t *testing.T) {
 	m := &Manager{Dir: t.TempDir(), Fake: true, probed: true, desired: &agentv1.MeshDesired{ListenPort: 51820}}
 	now := time.Now()
@@ -601,5 +639,20 @@ func TestFleetRoutingClassifiesOnlyReviewedNewTuples(t *testing.T) {
 	if !strings.Contains(rules, want) || strings.Count(rules, "tcp dport") != 1 ||
 		strings.Contains(rules, "8081") || !strings.Contains(rules, "ct state established ct direction original ct mark") {
 		t.Fatalf("unexpected fleet classifier:\n%s", rules)
+	}
+}
+
+// Each way a host can lack the legacy tables sends the agent to the BPF guard,
+// including a kernel with no legacy x_tables at all (#978's re-check, N1).
+func TestMeshLegacyTableMissing(t *testing.T) {
+	for text, missing := range map[string]bool{
+		"iptables v1.8.10 (legacy): can't initialize iptables table `raw': Table does not exist (do you need to insmod?)": true,
+		"iptables v1.8.10 (legacy): iptables who? (do you need to insmod?)":                                               true,
+		"iptables v1.8.10 (legacy): Another app is currently holding the xtables lock":                                    false,
+		"iptables v1.8.10 (legacy): Permission denied (you must be root)":                                                 false,
+	} {
+		if got := legacyTableMissing(errors.New(text)); got != missing {
+			t.Errorf("legacyTableMissing(%q) = %v, want %v", text, got, missing)
+		}
 	}
 }

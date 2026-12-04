@@ -1483,6 +1483,8 @@ message ServerMesh {
   // Peer to which the server has no usable path, when state is no_path.
   string blocked_peer = 12;
   ServerMeshReason reason = 13;
+  // Independent packet filter selected on this server, if known.
+  string firewall_guard = 14;
 }
 
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.

@@ -5753,8 +5753,10 @@ type ServerMesh struct {
 	Networks         []*ServerMeshNetwork `protobuf:"bytes,10,rep,name=networks,proto3" json:"networks,omitempty"`
 	Action           *ServerMeshAction    `protobuf:"bytes,11,opt,name=action,proto3" json:"action,omitempty"`
 	// Peer to which the server has no usable path, when state is no_path.
-	BlockedPeer   string            `protobuf:"bytes,12,opt,name=blocked_peer,json=blockedPeer,proto3" json:"blocked_peer,omitempty"`
-	Reason        *ServerMeshReason `protobuf:"bytes,13,opt,name=reason,proto3" json:"reason,omitempty"`
+	BlockedPeer string            `protobuf:"bytes,12,opt,name=blocked_peer,json=blockedPeer,proto3" json:"blocked_peer,omitempty"`
+	Reason      *ServerMeshReason `protobuf:"bytes,13,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Independent packet filter selected on this server, if known.
+	FirewallGuard string `protobuf:"bytes,14,opt,name=firewall_guard,json=firewallGuard,proto3" json:"firewall_guard,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5892,6 +5894,13 @@ func (x *ServerMesh) GetReason() *ServerMeshReason {
 		return x.Reason
 	}
 	return nil
+}
+
+func (x *ServerMesh) GetFirewallGuard() string {
+	if x != nil {
+		return x.FirewallGuard
+	}
+	return ""
 }
 
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.
@@ -7640,7 +7649,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\tchange_id\x18\x04 \x01(\tR\bchangeId\x121\n" +
 	"\x05links\x18\x05 \x03(\v2\x1b.dockwell.v1.ServerMeshLinkR\x05links\x12C\n" +
 	"\vretirements\x18\x06 \x03(\v2!.dockwell.v1.ServerMeshRetirementR\vretirements\x12\x10\n" +
-	"\x03mtu\x18\a \x01(\rR\x03mtu\"\xbe\x04\n" +
+	"\x03mtu\x18\a \x01(\rR\x03mtu\"\xe5\x04\n" +
 	"\n" +
 	"ServerMesh\x12%\n" +
 	"\x0ecan_rotate_key\x18\xba\x04 \x01(\bR\fcanRotateKey\x12\x1c\n" +
@@ -7658,7 +7667,8 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	" \x03(\v2\x1e.dockwell.v1.ServerMeshNetworkR\bnetworks\x125\n" +
 	"\x06action\x18\v \x01(\v2\x1d.dockwell.v1.ServerMeshActionR\x06action\x12!\n" +
 	"\fblocked_peer\x18\f \x01(\tR\vblockedPeer\x125\n" +
-	"\x06reason\x18\r \x01(\v2\x1d.dockwell.v1.ServerMeshReasonR\x06reason\"\xe0\a\n" +
+	"\x06reason\x18\r \x01(\v2\x1d.dockwell.v1.ServerMeshReasonR\x06reason\x12%\n" +
+	"\x0efirewall_guard\x18\x0e \x01(\tR\rfirewallGuard\"\xe0\a\n" +
 	"\x0eServerMeshPeer\x12\"\n" +
 	"\frelay_server\x18\xba\x04 \x01(\tR\vrelayServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +

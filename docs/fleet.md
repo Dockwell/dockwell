@@ -28,6 +28,8 @@ Choose **Set up private network** on Servers. The plan shows which servers join,
 
 Each server's key stays on that server. Only public keys travel. Traffic is allowed only between the same environment's containers, and between environments only through a link you approve.
 
+Servers need a system Docker Engine 28.2 or later with its iptables firewall backend, nftables, IPv4 forwarding and kernel WireGuard. Dockwell uses the legacy IPv4 raw and mangle tables where available. RHEL 9 and 10 and other servers without those tables can join when their kernel supports BPF netfilter links, netfilter hook dumps and BTF. The agent mounts bpffs at `/sys/fs/bpf` when needed. The plan gives a fix for each server that lacks a working guard. `dockwell servers mesh` shows the guard on each running mesh server. [ADR 0117](adr/0117-a-private-network-between-servers.md#independent-guards-on-kernels-without-legacy-tables-2026-12-04)
+
 ### How Dockwell picks a path
 
 After the review, the agents test the approved addresses with signed UDP probes on the port WireGuard will use, UDP 51820, or UDP 51821 to a relay. A test counts only when the other server answers, so an address alone never proves a pair can talk.

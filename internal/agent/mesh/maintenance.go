@@ -86,7 +86,12 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
 	m.stopRetry = &previousBlock
-	err := removeMeshLink(fleet.Interface, fleet.InterfaceAlias)
+	if err := m.restoreGuardAliases(); err != nil {
+		m.startFailed(time.Now(), err)
+		return err
+	}
+	linkErr := removeMeshLink(fleet.Interface, fleet.InterfaceAlias)
+	err := linkErr
 	m.trialDrops = nil
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
 	m.loaded.Store(nil)
@@ -95,15 +100,17 @@ func (m *Manager) stop(ctx context.Context, previousBlock string) error {
 	} else if firewallErr := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false); firewallErr != nil {
 		err = errors.Join(err, firewallErr)
 	} else {
-		err = errors.Join(err, m.releaseTransit(ctx))
+		transitErr := m.releaseTransit(ctx)
+		err = errors.Join(err, transitErr)
+		if linkErr == nil && transitErr == nil {
+			err = errors.Join(err, m.removeGuard(ctx))
+		}
 	}
 	for _, rule := range append(previousDockerRules(previousBlock), dockerForwardRule()) {
 		err = errors.Join(err, m.setRule(ctx, iptables, rule, false))
 	}
-	for _, rule := range meshGuardRules() {
-		err = errors.Join(err, m.setRule(ctx, iptablesLegacy, rule, false))
-	}
 	if err == nil {
+		m.guard, m.bpfGuard = guardNone, nil
 		m.stopRetry = nil
 		m.resetRetry()
 	} else {
@@ -202,13 +209,19 @@ func (m *Manager) repair(ctx context.Context) {
 	// Take the interface down before rebuilding either layer of policy.
 	m.lastFirewall = ""
 	m.loaded.Store(nil)
+	if err := m.restoreGuardAliases(); err != nil {
+		// The mesh stays paused while its guard can't be trusted (#978's re-check, N6).
+		_ = pauseMesh()
+		m.repairFailed(ctx, err)
+		return
+	}
 	if err := pauseMesh(); err != nil {
 		m.startFailed(time.Now(), fmt.Errorf("can't pause the mesh for repair: %w", err))
 		return
 	}
 	if err := m.start(ctx); err != nil {
 		_ = pauseMesh()
-		m.startFailed(time.Now(), err)
+		m.repairFailed(ctx, err)
 		return
 	}
 	m.resetRetry()
@@ -263,12 +276,21 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 	return err
 }
 
+// repairFailed records a repair that failed, with its cause in the agent's
+// log, which the reason points to (#978's re-check, N2).
+func (m *Manager) repairFailed(ctx context.Context, err error) {
+	if m.Log != nil {
+		m.Log.WarnContext(ctx, "can't repair the mesh, so it stays paused and retries", "error", err)
+	}
+	m.startFailed(time.Now(), err)
+}
+
 func (m *Manager) startFailed(now time.Time, err error) {
 	m.retryDelay = min(maxRepairDelay, max(repairInterval, m.retryDelay*2))
 	m.retryAt = now.Add(m.retryDelay)
 	// Keep the reason when a command prints several lines. Reports have a
 	// bounded diagnostic field, so truncate without breaking UTF-8.
-	problem := strings.Join(strings.Fields(err.Error()), " ")
+	problem := strings.Join(strings.Fields(guardReason(err)), " ")
 	m.probeProblem = strings.ToValidUTF8(problem[:min(len(problem), 240)], "")
 	m.signalChange()
 }
