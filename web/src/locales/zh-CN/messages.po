@@ -24345,9 +24345,6 @@ msgstr "自动选择"
 msgid "Configure"
 msgstr "配置"
 
-msgid "Confirmed {active} at full packet size after switching at {switched}."
-msgstr "已于 {switched} 切换到 {active}，并通过了完整包大小的检查。"
-
 msgid "Container address range"
 msgstr "容器地址范围"
 
@@ -24385,18 +24382,9 @@ msgstr "要移除的链接"
 msgid "Link two subnets"
 msgstr "连接两个子网"
 
-msgid "Measured alternatives"
-msgstr "已检测的备用路径"
-
-msgid "Moved to a faster relay address on its own at {switched}."
-msgstr "已于 {switched} 自动切换到更快的中继地址。"
-
 msgctxt "private network state"
 msgid "Needs attention"
 msgstr "需要关注"
-
-msgid "New relay address"
-msgstr "新中继地址"
 
 msgctxt "private network state"
 msgid "No network report yet"
@@ -24411,23 +24399,14 @@ msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "尚未加入私有网络"
 
-msgid "Observed endpoint"
-msgstr "检测到的端点"
-
 msgid "Options"
 msgstr "选项"
-
-msgid "Path MTU"
-msgstr "路径 MTU"
 
 msgid "Private network"
 msgstr "私有网络"
 
 msgid "Private network options"
 msgstr "私有网络选项"
-
-msgid "Proposed path {planned}"
-msgstr "建议使用 {planned}"
 
 msgid "Reading the private network"
 msgstr "正在读取私有网络"
@@ -24437,12 +24416,6 @@ msgstr "中继服务器"
 
 msgid "Remove a link"
 msgstr "移除链接"
-
-msgid "Restored {active} at {switched}."
-msgstr "已于 {switched} 恢复 {active}。"
-
-msgid "Returned to {active} on its own at {switched}."
-msgstr "已于 {switched} 自动切回{active}。"
 
 msgid "Review Tailscale plan"
 msgstr "审核 Tailscale 方案"
@@ -24485,37 +24458,16 @@ msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "正在启动 WireGuard"
 
-msgid "Switch to {measured}"
-msgstr "切换到{measured}"
-
-msgid "Switched to the reviewed relay address at {switched}."
-msgstr "已于 {switched} 切换到已审核的中继地址。"
-
-msgid "Switched to the reviewed {active} path at {switched}."
-msgstr "已于 {switched} 切换到已审核的 {active} 路径。"
-
 msgid "Use detected endpoints"
 msgstr "使用检测到的端点"
-
-msgid "Using {active}. {previous} was down at {switched}."
-msgstr "正在使用 {active}。切换时（{switched}）{previous} 不可用。"
 
 msgctxt "private network state"
 msgid "Waiting for {peer}"
 msgstr "正在等待 {peer}"
 
-#. placeholder {0}: peer.relayServer
-msgid "via {0}"
-msgstr "经由 {0}"
-
-msgid "{fallbacks} using a fallback"
-msgstr "{fallbacks} 台正在使用备用路径"
-
-msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
-msgstr "{measured}已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"
-
-msgid "{measured} passed its checks. Working paths change only after review."
-msgstr "{measured}已通过检测。正在使用的路径只会在审核后切换。"
+msgctxt "private network pair state"
+msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
+msgstr "{confirming, plural, other {# 个节点对正在确认切回}}"
 
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
@@ -24534,6 +24486,10 @@ msgid "{n, plural, one {# not in the network yet} other {# not in the network ye
 msgstr "{n, plural, other {# 台尚未加入私有网络}}"
 
 msgctxt "private network state"
+msgid "{n, plural, one {# pair on a fallback} other {# pairs on a fallback}}"
+msgstr "{n, plural, other {# 个节点对在回退路径上}}"
+
+msgctxt "private network state"
 msgid "{n, plural, one {# running} other {# running}}"
 msgstr "{n, plural, other {# 台正在运行}}"
 
@@ -24546,6 +24502,10 @@ msgid "{n, plural, one {# waiting for another server} other {# waiting for anoth
 msgstr "{n, plural, other {# 台在等待其他服务器}}"
 
 msgctxt "private network state"
+msgid "{n, plural, one {# with a pair on a fallback} other {# with pairs on a fallback}}"
+msgstr "{n, plural, other {# 台有节点对在回退路径上}}"
+
+msgctxt "private network state"
 msgid "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
 msgstr "{n, plural, other {# 台尚未报告网络}}"
 
@@ -24553,11 +24513,147 @@ msgctxt "private network state"
 msgid "{n, plural, one {# with no path} other {# with no path}}"
 msgstr "{n, plural, other {# 台无可用路径}}"
 
+msgctxt "private network pair state"
+msgid "{proving, plural, one {# pair proving a faster path} other {# pairs proving a faster path}}"
+msgstr "{proving, plural, other {# 个节点对正在验证更快的路径}}"
+
+msgctxt "private network pair state"
+msgid "{review, plural, one {# switch to review} other {# switches to review}}"
+msgstr "{review, plural, other {# 个切换待审核}}"
+
+msgid "A faster path failed its last proof. Dockwell tries again in <0/>."
+msgstr "更快的路径上次验证失败。Dockwell 将在 <0/> 后重试。"
+
+msgid "A faster path failed its last proof. Dockwell tries again once its checks hold."
+msgstr "更快的路径上次验证失败。检查稳定后，Dockwell 会再次尝试。"
+
+msgid "A faster path failed its last switch. You can review it again in <0/>."
+msgstr "更快的路径上次切换失败。你可以在 <0/> 后再次审核。"
+
+msgid "A faster path failed its last switch. You can review it again once its checks hold."
+msgstr "更快的路径上次切换失败。检查稳定后，你可以再次审核。"
+
+msgid "Back on {active} <0/>, after the new path failed"
+msgstr "新路径失败后，已于 <0/> 回到{active}"
+
+msgid "Back on {active} on its own <0/>, checked at full packet size"
+msgstr "已于 <0/> 自动回到{active}，并通过了完整包大小的检查"
+
+msgid "Back on {active} on its own <0/>, checking at full packet size"
+msgstr "已于 <0/> 自动回到{active}，正在以完整包大小检查"
+
+msgctxt "private network pair state"
+msgid "Confirming the return"
+msgstr "正在确认切回"
+
+msgid "Each pair"
+msgstr "每个节点对"
+
+msgid "Every pair is running."
+msgstr "所有节点对都在运行。"
+
+msgid "Last handshake"
+msgstr "上次握手"
+
+msgid "Measured alternatives"
+msgstr "已检测的备用路径"
+
+msgid "Moved to a faster relay address on its own <0/>, checking at full packet size"
+msgstr "已于 <0/> 自动切换到更快的中继地址，正在以完整包大小检查"
+
+msgid "New relay address"
+msgstr "新中继地址"
+
+msgctxt "private network pair state"
+msgid "Not connected yet"
+msgstr "尚未连通"
+
+msgid "Observed endpoint"
+msgstr "检测到的端点"
+
+msgctxt "private network pair state"
+msgid "On a fallback"
+msgstr "在回退路径上"
+
+msgid "On the reviewed relay address since <0/>"
+msgstr "自 <0/> 起使用已审核的中继地址"
+
+msgid "On the reviewed relay address since <0/>, checked at full packet size"
+msgstr "自 <0/> 起使用已审核的中继地址，并通过了完整包大小的检查"
+
+msgid "On {active} since your review <0/>"
+msgstr "经你审核，自 <0/> 起使用{active}"
+
+msgid "On {active} since your review <0/>, checked at full packet size"
+msgstr "经你审核，自 <0/> 起使用{active}，并通过了完整包大小的检查"
+
+msgid "Packet size"
+msgstr "包大小"
+
+msgid "Pairs"
+msgstr "节点对"
+
+msgid "Pairs that need a look"
+msgstr "需要查看的节点对"
+
+msgid "Proposed path"
+msgstr "建议路径"
+
+msgid "Proposed path {planned}"
+msgstr "建议使用 {planned}"
+
+msgctxt "private network pair state"
+msgid "Proving a faster path"
+msgstr "正在验证更快的路径"
+
+msgid "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
+msgstr "正在影子隧道上验证{measured}。验证通过后，该节点对会自动切换过去。"
+
+msgid "Show all {total} pairs"
+msgstr "显示全部 {total} 个节点对"
+
+msgid "Show fewer pairs"
+msgstr "收起节点对"
+
+msgctxt "private network pair"
+msgid "Since"
+msgstr "开始时间"
+
+msgid "Switch to {measured}"
+msgstr "切换到{measured}"
+
+msgid "Traffic"
+msgstr "流量"
+
+msgid "via {relay}"
+msgstr "经由 {relay}"
+
+msgid "{first} and {second}"
+msgstr "{first} 与 {second}"
+
+msgid "{measured} failed its last proof. Dockwell tries again in <0/>."
+msgstr "{measured}上次验证失败。Dockwell 将在 <0/> 后重试。"
+
+msgid "{measured} failed its last proof. Dockwell tries again once its checks hold."
+msgstr "{measured}上次验证失败。检查稳定后，Dockwell 会再次尝试。"
+
+msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
+msgstr "{measured}已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"
+
+msgid "{measured} passed its checks. Working paths change only after review."
+msgstr "{measured}已通过检测。正在使用的路径只会在审核后切换。"
+
+msgid "{mtu} bytes"
+msgstr "{mtu} 字节"
+
+msgid "{previous} stopped answering <0/>"
+msgstr "{previous}于 <0/> 停止响应"
+
 msgid "{received} received · {sent} sent"
 msgstr "已接收 {received} · 已发送 {sent}"
 
-msgid "{rtt} ms"
-msgstr "{rtt} 毫秒"
+msgid "{state} in {ms} ms"
+msgstr "{ms} 毫秒内{state}"
 
 msgid "All activity"
 msgstr "全部动态"
@@ -25363,9 +25459,6 @@ msgstr "开机以来"
 
 msgid "The agent hasn't said what this server is yet."
 msgstr "代理尚未上报这台服务器的信息。"
-
-msgid "Traffic"
-msgstr "流量"
 
 msgid "Traffic over the last few minutes, now {rx} in and {tx} out"
 msgstr "最近几分钟的流量，当前接收 {rx}、发送 {tx}"
@@ -26264,9 +26357,6 @@ msgstr "从 {fromServer} 经{kind}到 {toServer}（{result}）"
 
 msgid "{fromServer} to {toServer} over {kind} ({result}, source {source})"
 msgstr "从 {fromServer} 经{kind}到 {toServer}（{result}，来源 {source}）"
-
-msgid "{state} in {ms} ms"
-msgstr "{ms} 毫秒内{state}"
 
 msgid "A certificate came for {domain} on port 80 or 443, as of {when}"
 msgstr "{domain} 的证书已通过 80 或 443 端口签发，截至{when}"

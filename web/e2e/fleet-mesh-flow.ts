@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 import type { Flow } from "./flows.ts";
+import { atWidth, pastTheEdge } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
 
 export const flow: Flow = {
@@ -57,6 +58,7 @@ export const flow: Flow = {
         ),
       }),
     );
+    const seconds = Math.floor(Date.now() / 1000);
     const peer = Buffer.concat([
       bytes(1, "srv_stand_secondary"),
       bytes(2, "stand-by"),
@@ -64,8 +66,27 @@ export const flow: Flow = {
       number(4, 1024),
       number(5, 2048),
       bytes(6, "a mesh route is missing. Check for an overlapping route and reconnect the agent"),
+      bytes(9, "relay"),
       bytes(570, "relay-stand"),
     ]);
+    // A pair that fell back to Tailscale 14 minutes ago, whose public IPv4 failed its proof and is tried again
+    // in 8 minutes, with the reviewed switch beside it. Both ends report it; the card lists it once.
+    const fellBack = (id: string, name: string) =>
+      Buffer.concat([
+        bytes(1, id),
+        bytes(2, name),
+        bytes(3, number(1, seconds - 60)),
+        number(8, 1),
+        bytes(9, "tailscale"),
+        bytes(13, "public_ipv4"),
+        bytes(14, number(1, seconds - 14 * 60)),
+        bytes(15, "active_path_failed"),
+        bytes(16, "public_ipv4"),
+        number(17, 1280),
+        bytes(18, Buffer.concat([bytes(1, "srv_stand_primary"), bytes(2, "srv_stand_third"), bytes(3, "public_ipv4")])),
+        bytes(20, bytes(1, "recovery_rejected")),
+        bytes(21, number(1, seconds + 8 * 60)),
+      ]);
     const server = Buffer.concat([
       bytes(1, "srv_stand_primary"),
       bytes(2, "stand-in server"),
@@ -74,6 +95,16 @@ export const flow: Flow = {
       bytes(5, "192.0.2.10:51820"),
       bytes(6, "running"),
       bytes(8, peer),
+      bytes(8, fellBack("srv_stand_third", "stand-third")),
+    ]);
+    const third = Buffer.concat([
+      bytes(1, "srv_stand_third"),
+      bytes(2, "stand-third"),
+      bytes(3, "10.111.255.3"),
+      bytes(4, "10.112.32.0/20"),
+      bytes(5, "192.0.2.30:51820"),
+      bytes(6, "running"),
+      bytes(8, fellBack("srv_stand_primary", "stand-in server")),
     ]);
     const candidate = Buffer.concat([
       bytes(1, "srv_stand_primary"),
@@ -112,22 +143,57 @@ export const flow: Flow = {
       route.fulfill({
         status: 200,
         contentType: "application/proto",
-        body: Buffer.concat([bytes(3, server), bytes(3, waiting)]),
+        body: Buffer.concat([bytes(3, server), bytes(3, waiting), bytes(3, third)]),
       }),
     );
     try {
-      await page.goto(`${origin}/servers`);
+      for (const width of [1440, 390]) {
+        step(
+          `fleet mesh: at ${width} px the fallback shows on the server, its pair and the counts, with one Switch to`,
+        );
+        await atWidth(page, { width, height: width === 390 ? 844 : 900 });
+        await page.goto(`${origin}/servers`);
+        const mesh = page.getByRole("region", { name: "Private network" });
+        const counts = mesh.getByRole("list", { name: "Servers by private network state" });
+        await counts.getByText("2 with pairs on a fallback", { exact: true }).waitFor({ timeout: 20_000 });
+        // Dockwell tries the failed path again on its own, so it isn't a switch for a person to review.
+        if ((await counts.locator(".mesh-count-review").count()) !== 0) {
+          throw new Error("a switch Dockwell retries on its own counts as one to review");
+        }
+        // Folded on a phone, the card still shows each server with a pair on a fallback. Opening the fold would be
+        // remembered for the flows after this one.
+        await mesh
+          .locator(".mesh-server summary", { hasText: "stand-in server" })
+          .getByText("1 pair on a fallback", { exact: true })
+          .waitFor();
+        const pairs = mesh.getByRole("list", { name: "Each pair" });
+        const fallback = pairs.getByRole("listitem").filter({
+          has: page.getByRole("button", { name: "stand-in server and stand-third" }),
+        });
+        await fallback.getByText("On a fallback", { exact: true }).waitFor();
+        await fallback.getByText(/Public IPv4 stopped answering 14 min ago/).waitFor();
+        await fallback.getByText(/Public IPv4 failed its last proof\. Dockwell tries again in [78] min\./).waitFor();
+        if ((await mesh.getByRole("button", { name: "Switch to Public IPv4" }).count()) !== 1) {
+          throw new Error("the pair both ends report has more than one Switch to");
+        }
+        const edge = await pastTheEdge(page);
+        if (edge.wider > 0) throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
+      }
+      await atWidth(page, { width: 1440, height: 900 });
+
       const mesh = page.getByRole("region", { name: "Private network" });
-      await mesh.getByText("stand-in server", { exact: true }).click({ timeout: 20_000 });
-      await mesh.getByText("Running", { exact: true }).waitFor();
-      await mesh.locator(".mesh-peers").getByText("stand-by", { exact: true }).waitFor();
-      await mesh.getByText("via relay-stand", { exact: true }).waitFor();
-      await mesh.getByText(/received.*sent/).waitFor();
-      await mesh.getByText(/mesh route is missing/).waitFor();
-      await mesh.getByText("Not in the network yet", { exact: true }).click();
-      await mesh.getByText("Proposed path Tailscale", { exact: true }).waitFor();
-      await mesh.getByText("No answer", { exact: true }).waitFor();
-      await mesh.getByText("2.4 ms", { exact: true }).waitFor();
+      const pair = mesh.getByRole("listitem").filter({
+        has: page.getByRole("button", { name: "stand-in server and stand-by" }),
+      });
+      await pair.getByText("Needs attention", { exact: true }).waitFor();
+      await pair.getByText("via relay-stand", { exact: true }).waitFor();
+      await pair.getByText(/mesh route is missing/).waitFor();
+      await pair.getByRole("button", { name: "stand-in server and stand-by" }).click();
+      await pair.getByText(/received.*sent/).waitFor();
+      await pair.getByText("Proposed path", { exact: true }).waitFor();
+      await pair.getByText("No answer", { exact: true }).waitFor();
+      await pair.getByText("Answered in 2.4 ms", { exact: true }).waitFor();
+      await mesh.getByText("Not in the network yet", { exact: true }).waitFor();
       await mesh.getByRole("button", { name: "Review Tailscale plan" }).click();
       const plan = page.getByRole("dialog", { name: "Review plan" }).last();
       await plan.getByText("Applying this asks for your passkey").waitFor({ timeout: 20_000 });

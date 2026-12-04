@@ -1510,6 +1510,7 @@ func (m *Manager) Status(ctx context.Context) (*v1.GetServerMeshResponse, error)
 	for _, srv := range s.servers {
 		out.Servers = append(out.Servers, s.serverStatus(srv, members, proposal, proposed.GetRelayServer(), notes, host, pool, out.GetChangeId()))
 	}
+	markProving(out.Servers, m.provingPairs())
 	return out, nil
 }
 

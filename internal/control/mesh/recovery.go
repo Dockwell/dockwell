@@ -88,6 +88,13 @@ func (s snapshot) recoveryKeys(candidate *spec.FleetMeshPath, group []*spec.Flee
 // shadow proof may move the working path on its own. The controller checks
 // it under the queue lock; each agent checks its end again.
 func (s snapshot) recoveryProblem(live, candidate *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) string {
+	return s.recoveryCheck(live, candidate, members, relay, false)
+}
+
+// recoveryCheck is recoveryProblem. Settled judges the candidate as if every
+// switch in flight had settled: it skips the overlap gate, which lifts on its
+// own, so what keeps a candidate for review shows through it.
+func (s snapshot) recoveryCheck(live, candidate *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember, settled bool) string {
 	if live == nil || candidate == nil {
 		return recoveryNotWorking
 	}
@@ -113,7 +120,7 @@ func (s snapshot) recoveryProblem(live, candidate *spec.FleetMeshPath, members m
 			return recoveryNotWorking
 		}
 	}
-	if s.paths.now.Before(previousIngressUntil(live)) || s.hasPathOverlap(relay) || s.relayAdmissionHeld(relay, members) {
+	if !settled && (s.paths.now.Before(previousIngressUntil(live)) || s.hasPathOverlap(relay) || s.relayAdmissionHeld(relay, members)) {
 		return recoveryOverlap
 	}
 	if s.rejectedPath(live, candidate, relay) || s.paths.now.Before(s.paths.failedPathTrials[trialFailure(candidate)]) {
@@ -459,6 +466,105 @@ func (s snapshot) recoveryReason(live, candidate *spec.FleetMeshPath, members ma
 		return nil // the path has failed or isn't confirmed; fallback and review cover it
 	}
 	return &v1.ServerMeshReason{Code: code}
+}
+
+// rejectedUntil is when a candidate that failed its proof may be proved
+// again: its rejection's deadline, then a fresh hold of checks in every
+// direction, as rejectedPath counts them. It is zero while a direction has
+// no stable checks to count from, so the wait is on checks, not a time.
+func (s snapshot) rejectedUntil(live, candidate *spec.FleetMeshPath, relay *spec.FleetMeshMember) time.Time {
+	var until time.Time
+	deadline := rejectionFor(live, candidate).GetRetryAfterUnix()
+	if proto.Equal(live.GetRejected(), pathSelection(candidate)) {
+		deadline = max(deadline, live.GetRetryAfterUnix())
+	}
+	if deadline > 0 {
+		retry := time.Unix(deadline, 0)
+		until = retry
+		for _, key := range s.pathKeys(candidate, relay) {
+			start := s.paths.stable[key].since
+			if start.IsZero() {
+				return time.Time{}
+			}
+			if start.Before(retry) {
+				start = retry
+			}
+			if at := start.Add(pathHold); at.After(until) {
+				until = at
+			}
+		}
+	}
+	if failed := s.paths.failedPathTrials[trialFailure(candidate)]; failed.After(until) {
+		until = failed
+	}
+	return until
+}
+
+// faster says whether a candidate would move a pair to a faster path: a
+// better kind, or another address on the same relay.
+func faster(live, candidate *spec.FleetMeshPath) bool {
+	return pathRank(candidate.GetKind()) < pathRank(live.GetKind()) ||
+		live.GetKind() == fleet.PathRelay && candidate.GetKind() == fleet.PathRelay
+}
+
+// recoveryAfterRejection is why a held candidate would wait once its
+// rejection, and any trial's hold on it, lift: "" when Dockwell may prove it
+// on its own then. It looks past a switch still settling, here or anywhere in
+// the fleet, which ends well before the rejection does.
+func (s snapshot) recoveryAfterRejection(live, candidate *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) string {
+	cleared := proto.CloneOf(live)
+	cleared.Rejected, cleared.RetryAfterUnix, cleared.RejectedTrials = nil, 0, nil
+	lifted := s
+	lifted.paths.failedPathTrials = maps.Clone(s.paths.failedPathTrials)
+	delete(lifted.paths.failedPathTrials, trialFailure(candidate))
+	return lifted.recoveryCheck(cleared, candidate, members, relay, true)
+}
+
+// heldReason is what status says of a held candidate, from why it would
+// wait once its rejection lifts: recovery_rejected when Dockwell proves it
+// again on its own (now, or after a hold of checks or a settling switch),
+// the code that keeps it for review otherwise, and "" when the working path
+// doesn't work, which fallback covers.
+func heldReason(after string) string {
+	switch after {
+	case "", recoveryHolding, recoveryOverlap, recoveryRejected:
+		return recoveryRejected
+	case recoveryNotWorking:
+		return ""
+	default:
+		return after
+	}
+}
+
+// provingPairs are the pairs a shadow tunnel is proving now, with the path
+// each is proving.
+func (m *Manager) provingPairs() map[pathPair]*spec.FleetMeshPath {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	trial := m.pathTrial
+	if trial == nil || !trial.shadow {
+		return nil
+	}
+	return maps.Clone(trial.paths)
+}
+
+// markProving says which pairs' faster paths a shadow tunnel is proving. The
+// proof takes the first candidate that may switch on its own, which needn't
+// be the first one offered, so the offer becomes the path under proof.
+func markProving(rows []*v1.ServerMesh, pairs map[pathPair]*spec.FleetMeshPath) {
+	for _, row := range rows {
+		for _, peer := range row.GetPeers() {
+			proved := pairs[pairOf(row.GetServerId(), peer.GetServerId())]
+			offer := peer.GetPathSwitch()
+			peer.SwitchProving = proved != nil && offer != nil
+			if peer.GetSwitchProving() && proved.GetKind() != offer.GetKind() {
+				peer.PathSwitch = &v1.ServerMeshPathSwitch{
+					FirstServerId: offer.GetFirstServerId(), SecondServerId: offer.GetSecondServerId(), Kind: proved.GetKind(),
+				}
+				peer.SwitchReviewReason, peer.SwitchRetryAt = &v1.ServerMeshReason{Code: recoveryScheduled}, nil
+			}
+		}
+	}
 }
 
 // restorePeers names, for each automatic return this member ends that still

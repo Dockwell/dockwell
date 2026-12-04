@@ -153,13 +153,7 @@ details[open] > summary > .mesh-chevron,
   box-shadow: var(--focus-ring);
 }
 
-.mesh-peer-heading > *,
-.mesh-tests li > * {
-  margin-inline-end: var(--space-2);
-}
-
 .mesh-details,
-.mesh-peers,
 .mesh-form {
   display: grid;
   gap: var(--space-2);
@@ -177,22 +171,229 @@ details[open] > summary > .mesh-chevron,
   padding-inline-start: calc(14px + var(--space-6));
 }
 
-.mesh-peers,
-.mesh-tests {
+.mesh-server-problem {
   margin: 0;
-  padding-inline-start: var(--space-4);
 }
 
-.mesh-peers > li > * {
-  display: block;
-}
-
-.mesh-peer-heading {
-  color: var(--ink);
-}
-
-.mesh-tests {
+/* Something a pair is doing that a person may act on, beside the counts, as text with no state glyph of its own. */
+.mesh-count-review {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
   color: var(--ink-muted);
+  font-size: 13px;
+}
+
+/* Pairs: each pair once, set apart from the servers above by a rule. */
+.mesh-pairs {
+  display: grid;
+  gap: var(--space-1);
+  padding-block-start: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.mesh-pairs-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  min-block-size: var(--control-sm);
+}
+
+.mesh-pairs-head > h3 {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.mesh-pairs-calm {
+  margin: 0;
+  padding-inline-start: calc(14px + var(--space-3));
+  color: var(--ink-muted);
+}
+
+.mesh-pair-list {
+  /* A list item's width is the list's, so the list can be the container: it never sizes to its content. */
+  container: mesh-pairs / inline-size;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mesh-pair-list:empty {
+  display: none;
+}
+
+/*
+ * A pair: its head on one line (names, path, state, what happened when), its action at the end of that line, why it
+ * waits under the head, and its facts under that when opened.
+ */
+.mesh-pair-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head act"
+    "why act"
+    "facts facts";
+  column-gap: var(--space-3);
+  align-items: start;
+  padding-block: var(--space-1);
+}
+
+.mesh-pair-row + .mesh-pair-row {
+  border-top: 1px solid var(--line);
+}
+
+.mesh-pair-head {
+  position: relative;
+  display: grid;
+  grid-area: head;
+  /* Names, path, state and what happened, each in a column every pair shares, so the states and notes line up. */
+  grid-template-columns: max-content minmax(0, 11rem) minmax(0, 11rem) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  min-block-size: var(--control-sm);
+}
+
+/* The names open the facts; the whole head is their target, so a click on the state opens them too. */
+.mesh-pair-toggle {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.mesh-pair-toggle::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.mesh-pair-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.mesh-pair-toggle[aria-expanded="true"] > .mesh-chevron {
+  transform: rotate(90deg);
+}
+
+.mesh-pair-names {
+  overflow: hidden;
+  width: min(var(--mesh-pair-names, 20ch), 36ch);
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mesh-pair-names code {
+  font-size: inherit;
+}
+
+.mesh-pair-names > [aria-hidden] {
+  color: var(--ink-faint);
+}
+
+.mesh-pair-path {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mesh-pair-via,
+.mesh-pair-note {
+  color: var(--ink-muted);
+}
+
+.mesh-pair-note {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.mesh-pair-why {
+  grid-area: why;
+  margin: 0;
+  padding-block-end: var(--space-1);
+  padding-inline-start: calc(14px + var(--space-3));
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.mesh-pair-act {
+  display: flex;
+  grid-area: act;
+  justify-content: end;
+}
+
+.mesh-pair-facts {
+  grid-area: facts;
+  padding-block: var(--space-2) var(--space-3);
+  padding-inline-start: calc(14px + var(--space-3));
+}
+
+.mesh-pair-facts[hidden] {
+  display: none;
+}
+
+/* Terms as wide as the longest a pair can have, so every pair's facts start in one line. */
+.mesh-pair-facts > .facts {
+  grid-template-columns: minmax(10rem, max-content) minmax(0, 1fr);
+}
+
+/* Checks, one a line; a long address breaks anywhere, and nothing else does (#1049, C5). */
+.mesh-tests {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mesh-tests li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  overflow-wrap: normal;
+}
+
+.mesh-tests li > * {
+  white-space: nowrap;
+}
+
+.mesh-tests li > code {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mesh-tests li > :last-child {
+  color: var(--ink-muted);
+}
+
+/* Where the list is narrow, as in a 1024 px window with an action beside, what happened goes under the path and state. */
+@container mesh-pairs (max-width: 52rem) {
+  .mesh-pair-head {
+    grid-template-columns: max-content minmax(0, 11rem) minmax(0, 1fr);
+  }
+
+  .mesh-pair-note {
+    grid-column: 2 / -1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -233,6 +434,64 @@ details[open] > summary > .mesh-chevron,
 
   .mesh-more > summary {
     min-block-size: var(--touch-target);
+  }
+
+  /* On a phone, a pair's names over its state and path, then what happened, why it waits and its action. */
+  .mesh-pair-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "why"
+      "act"
+      "facts";
+  }
+
+  .mesh-pair-head {
+    grid-template-columns: 14px auto minmax(0, 1fr);
+    gap: 2px var(--space-3);
+    padding-block: var(--space-1);
+  }
+
+  .mesh-pair-toggle {
+    grid-column: 1 / -1;
+    min-block-size: var(--touch-target);
+  }
+
+  .mesh-pair-names {
+    width: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .mesh-pair-state {
+    grid-row: 2;
+    grid-column: 2;
+  }
+
+  .mesh-pair-path {
+    grid-row: 2;
+    grid-column: 3;
+    color: var(--ink-muted);
+  }
+
+  .mesh-pair-note {
+    grid-column: 2 / -1;
+  }
+
+  /* A term over its value, so neither wraps in a column a third of a phone wide. */
+  .mesh-pair-facts > .facts {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+
+  .mesh-pair-facts > .facts > dd + dt {
+    margin-block-start: var(--space-2);
+  }
+
+  .mesh-pair-act {
+    justify-content: start;
+    padding-block-end: var(--space-1);
+    padding-inline-start: calc(14px + var(--space-3));
   }
 
   .mesh-fold-toggle {

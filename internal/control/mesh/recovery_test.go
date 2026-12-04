@@ -4,6 +4,7 @@ package mesh
 
 import (
 	"bytes"
+	"maps"
 	"testing"
 	"time"
 
@@ -531,5 +532,272 @@ func TestFailingReturnRestoresWithinTheRollbackBound(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// fixtureStatus is a's row as GetServerMesh shows it, with b its peer.
+func fixtureStatus(t *testing.T, s snapshot) *v1.ServerMeshPeer {
+	t.Helper()
+	for _, srv := range s.servers {
+		srv.Connection = v1.Connection_CONNECTION_CONNECTED
+	}
+	host, pool, err := fleet.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := s.serverStatus(s.servers[0], s.membersInFleet(), nil, "", nil, host, pool, "")
+	for _, peer := range row.GetPeers() {
+		if peer.GetServerId() == "b" {
+			return peer
+		}
+	}
+	t.Fatalf("a's row has no peer b: %v", row)
+	return nil
+}
+
+func TestStatusSaysWhenARejectedReturnRetries(t *testing.T) {
+	s, _, candidate := recoveryFixture(t)
+	if peer := fixtureStatus(t, s); peer.GetSwitchReviewReason().GetCode() != recoveryScheduled || peer.GetSwitchRetryAt() != nil {
+		t.Fatalf("an eligible pair shows a retry: %v", peer)
+	}
+
+	failed := s.paths.now.Add(90 * time.Second)
+	s.paths.failedPathTrials[trialFailure(candidate)] = failed
+	peer := fixtureStatus(t, s)
+	if peer.GetSwitchReviewReason().GetCode() != recoveryRejected || !peer.GetSwitchRetryAt().AsTime().Equal(failed) {
+		t.Fatalf("a held trial failure shows %v", peer)
+	}
+
+	// A recorded rejection lifts at its deadline and then after a fresh hold
+	// of checks, counted from the later of the two.
+	s, live, candidate := recoveryFixture(t)
+	deadline := s.paths.now.Add(5 * time.Minute)
+	rejected := proto.CloneOf(live)
+	rejected.Rejected, rejected.RetryAfterUnix = pathSelection(candidate), deadline.Unix()
+	s.config.Paths = []*spec.FleetMeshPath{rejected}
+	s.paths.approved[pairOf("a", "b")] = rejected
+	if got := s.rejectedUntil(rejected, candidate, nil); !got.Equal(deadline.Add(pathHold)) {
+		t.Fatalf("retry at %v, want %v", got, deadline.Add(pathHold))
+	}
+	// The trial's own hold is shorter than the rejection it recorded, so the
+	// rejection's time is the one status gives.
+	s.paths.failedPathTrials[trialFailure(candidate)] = s.paths.now.Add(pathHold)
+	if got := s.rejectedUntil(rejected, candidate, nil); !got.Equal(deadline.Add(pathHold)) {
+		t.Fatalf("retry at %v beside a trial hold, want %v", got, deadline.Add(pathHold))
+	}
+
+	// A direction with no stable checks waits on checks, not a time.
+	for key, st := range s.paths.stable {
+		st.since = time.Time{}
+		s.paths.stable[key] = st
+		break
+	}
+	if got := s.rejectedUntil(rejected, candidate, nil); !got.IsZero() {
+		t.Fatalf("unstable checks gave a retry time %v", got)
+	}
+}
+
+func TestStatusMarksAPairUnderProof(t *testing.T) {
+	s, _, _ := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if m.provingPairs() != nil {
+		t.Fatal("no lease, yet a pair is proving")
+	}
+	if m.prepareRecovery(s, nil) == nil {
+		t.Fatal("no lease")
+	}
+	peer := fixtureStatus(t, s)
+	row := &v1.ServerMesh{ServerId: "a", Peers: []*v1.ServerMeshPeer{peer, {ServerId: "c"}}}
+	markProving([]*v1.ServerMesh{row}, m.provingPairs())
+	if !row.GetPeers()[0].GetSwitchProving() || row.GetPeers()[1].GetSwitchProving() {
+		t.Fatalf("proving marks are wrong: %v", row.GetPeers())
+	}
+	m.pathTrial.shadow = false
+	markProving([]*v1.ServerMesh{row}, m.provingPairs())
+	if row.GetPeers()[0].GetSwitchProving() {
+		t.Fatal("a fallback trial reads as a proof of a faster path")
+	}
+}
+
+// A pair on a fallback whose faster path failed its proof: GetServerMesh
+// says so, and when it is tried again, for the whole rejection, never
+// offering the switch a plan would refuse; then offers it again once the
+// rejection lifts, and an automatic return may prove it.
+func TestStatusHoldsARejectedReturnForItsWholeRejection(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	fell := proto.CloneOf(live)
+	fell.SwitchReason, fell.Previous = fleet.PathFailed, pathSelection(candidate)
+	s.config.Paths = []*spec.FleetMeshPath{fell}
+	s.paths.approved[pairOf("a", "b")] = fell
+	if peer := fixtureStatus(t, s); peer.GetPathSwitch().GetKind() != fleet.PathIPv4 ||
+		peer.GetSwitchReviewReason().GetCode() != recoveryScheduled {
+		t.Fatalf("before its proof, the faster path isn't offered: %v", peer)
+	}
+
+	// Its proof fails, conclusively: the trial holds it for 2 minutes and
+	// records a rejection for 10.
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if m.prepareRecovery(s, nil) == nil {
+		t.Fatal("no lease")
+	}
+	m.pathTrial.started = true
+	s.reports["b"] = proto.CloneOf(s.reports["b"])
+	s.reports["b"].TrialFailedLease = m.pathTrial.id
+	m.prepareTrial(s, nil)
+	restored := m.rejectedPaths(s)
+	if restored == nil {
+		t.Fatal("the failed proof recorded no rejection")
+	}
+	s.config = restored
+	rejected := fleet.ReviewedPath(restored, "a", "b")
+	s.paths.approved[pairOf("a", "b")] = rejected
+	s.paths.failedPathTrials = maps.Clone(m.failedPathTrials)
+	hold := s.paths.failedPathTrials[trialFailure(candidate)]
+	deadline := time.Unix(rejected.GetRetryAfterUnix(), 0)
+	if hold.IsZero() || !hold.Before(deadline) {
+		t.Fatalf("the trial's hold %v isn't inside the rejection to %v", hold, deadline)
+	}
+	held := func(phase string) {
+		t.Helper()
+		peer := fixtureStatus(t, s)
+		if peer.GetPathSwitch() != nil {
+			t.Fatalf("%s: a switch the plan would refuse is offered: %v", phase, peer.GetPathSwitch())
+		}
+		if peer.GetSwitchReviewReason().GetCode() != recoveryRejected ||
+			!peer.GetSwitchRetryAt().AsTime().Equal(deadline.Add(pathHold)) {
+			t.Fatalf("%s: status says %v, retry %v; want rejected until %v", phase,
+				peer.GetSwitchReviewReason(), peer.GetSwitchRetryAt().AsTime(), deadline.Add(pathHold))
+		}
+		if _, _, err := s.reviewPathChange(&v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "b", Kind: fleet.PathIPv4}); err == nil {
+			t.Fatalf("%s: a plan took the rejected path", phase)
+		}
+	}
+	held("during the trial's hold")
+
+	// The trial's hold ends: the manager drops it from the snapshot it reads.
+	delete(s.paths.failedPathTrials, trialFailure(candidate))
+	held("after the trial's hold")
+
+	// The rejection lifts, and its checks have held since: offered again,
+	// and Dockwell may prove it on its own.
+	lifted := proto.CloneOf(rejected)
+	past := s.paths.now.Add(-pathHold - time.Minute).Unix()
+	lifted.RetryAfterUnix = past
+	for _, row := range lifted.GetRejectedTrials() {
+		row.RetryAfterUnix = past
+	}
+	s.config.Paths = []*spec.FleetMeshPath{lifted}
+	s.paths.approved[pairOf("a", "b")] = lifted
+	s.reports["b"] = proto.CloneOf(s.reports["b"])
+	s.reports["b"].TrialFailedLease = ""
+	peer := fixtureStatus(t, s)
+	if peer.GetPathSwitch().GetKind() != fleet.PathIPv4 || peer.GetSwitchReviewReason().GetCode() != recoveryScheduled ||
+		peer.GetSwitchRetryAt() != nil {
+		t.Fatalf("once the rejection lifts, status says %v", peer)
+	}
+	again := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if again.prepareRecovery(s, nil) == nil {
+		t.Fatal("once the rejection lifts, no proof opens for the return")
+	}
+}
+
+func TestFasterIsABetterKindOrAnotherRelayAddress(t *testing.T) {
+	_, live, candidate := recoveryFixture(t)
+	if faster(candidate, live) || !faster(live, candidate) {
+		t.Fatal("Tailscale reads as faster than public IPv4")
+	}
+	relay := &spec.FleetMeshPath{Kind: fleet.PathRelay}
+	if !faster(relay, relay) {
+		t.Fatal("another relay address isn't a move status may hold")
+	}
+}
+
+// A reviewed switch to a path that can't return on its own fails and rolls
+// back: the path is held for its rejection, and status says it is offered
+// for review again then, never that Dockwell tries it on its own.
+func TestStatusSaysAHeldPathThatCantReturnOnItsOwnIsOfferedForReview(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	// Another pair shares a's public IPv4 ingress, so a return can't be proved on a shadow tunnel.
+	shared := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "c", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820"}
+	failed := proto.CloneOf(candidate)
+	failed.SwitchReason, failed.Previous, failed.SwitchedUnix = fleet.PathRecovered, pathSelection(live), s.paths.now.Add(-time.Minute).Unix()
+	back := proto.CloneOf(live)
+	back.SwitchReason, back.SwitchedUnix = fleet.PathRestored, s.paths.now.Unix()-1
+	s.rememberRejection(back, failed, true)
+	s.config.Paths = []*spec.FleetMeshPath{back, shared}
+	s.paths.approved[pairOf("a", "b")] = back
+	// A second after the rollback its previous ingress is still open. That
+	// overlap settles on its own, as one anywhere in the fleet does, so it
+	// never stands in for the review the path waits on (#1049's re-check,
+	// N3). Status says nothing of the pair's candidates until its own switch
+	// settles, and never that Dockwell tries again.
+	if got := s.recoveryAfterRejection(back, candidate, s.membersInFleet(), nil); got != recoveryExclusive {
+		t.Fatalf("right after the rollback, the held path waits for %q, want %q", got, recoveryExclusive)
+	}
+	if peer := fixtureStatus(t, s); peer.GetSwitchReviewReason().GetCode() == recoveryRejected {
+		t.Fatalf("right after the rollback, status promises a try: %v", peer.GetSwitchReviewReason())
+	}
+	back.SwitchedUnix = s.paths.now.Add(-time.Hour).Unix() // its previous ingress is long gone
+	if got := s.recoveryAfterRejection(back, candidate, s.membersInFleet(), nil); got != recoveryExclusive {
+		t.Fatalf("once lifted, the held path waits for %q, want %q", got, recoveryExclusive)
+	}
+	peer := fixtureStatus(t, s)
+	want := time.Unix(back.GetRetryAfterUnix(), 0).Add(pathHold)
+	if peer.GetPathSwitch() != nil || peer.GetSwitchReviewReason().GetCode() != recoveryExclusive ||
+		!peer.GetSwitchRetryAt().AsTime().Equal(want) {
+		t.Fatalf("status says %v, switch %v, retry %v; want %s until %v", peer.GetSwitchReviewReason(),
+			peer.GetPathSwitch(), peer.GetSwitchRetryAt().AsTime(), recoveryExclusive, want)
+	}
+
+	// Without the shared ingress, the same rejection is one Dockwell tries again on its own.
+	s.config.Paths = []*spec.FleetMeshPath{back}
+	if peer := fixtureStatus(t, s); peer.GetSwitchReviewReason().GetCode() != recoveryRejected {
+		t.Fatalf("an automatic return's rejection says %v", peer.GetSwitchReviewReason())
+	}
+}
+
+func TestHeldReasonPromisesATryOnlyWhenDockwellMakesIt(t *testing.T) {
+	for after, want := range map[string]string{
+		"": recoveryRejected, recoveryHolding: recoveryRejected, recoveryOverlap: recoveryRejected,
+		recoveryEndpoints: recoveryEndpoints, recoveryExclusive: recoveryExclusive, recoveryAgentUpdate: recoveryAgentUpdate,
+		recoveryNotWorking: "",
+	} {
+		if got := heldReason(after); got != want {
+			t.Errorf("heldReason(%q) = %q, want %q", after, got, want)
+		}
+	}
+}
+
+// The proof takes the first candidate that may switch on its own; when the
+// first offered can't, the offer becomes the path under proof.
+func TestProvingNamesThePathUnderProof(t *testing.T) {
+	offer := func(kind, code string) *v1.ServerMeshPeer {
+		return &v1.ServerMeshPeer{
+			ServerId:           "b",
+			PathSwitch:         &v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "b", Kind: kind},
+			SwitchReviewReason: &v1.ServerMeshReason{Code: code},
+		}
+	}
+	rows := []*v1.ServerMesh{{ServerId: "a", Peers: []*v1.ServerMeshPeer{
+		offer(fleet.PathIPv4, recoveryEndpoints),
+		{ServerId: "c", PathSwitch: &v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "c", Kind: fleet.PathIPv4}},
+	}}}
+	markProving(rows, map[pathPair]*spec.FleetMeshPath{
+		pairOf("a", "b"): {FirstServer: "a", SecondServer: "b", Kind: fleet.PathIPv6},
+	})
+	ab, ac := rows[0].GetPeers()[0], rows[0].GetPeers()[1]
+	if !ab.GetSwitchProving() || ab.GetPathSwitch().GetKind() != fleet.PathIPv6 ||
+		ab.GetSwitchReviewReason().GetCode() != recoveryScheduled || ab.GetPathSwitch().GetFirstServerId() != "a" {
+		t.Fatalf("a proof of public IPv6 reads as %v", ab)
+	}
+	if ac.GetSwitchProving() || ac.GetPathSwitch().GetKind() != fleet.PathIPv4 {
+		t.Fatalf("a pair under no proof changed: %v", ac)
+	}
+	same := []*v1.ServerMesh{{ServerId: "b", Peers: []*v1.ServerMeshPeer{{
+		ServerId: "a", PathSwitch: &v1.ServerMeshPathSwitch{Kind: fleet.PathIPv6}, SwitchReviewReason: &v1.ServerMeshReason{Code: recoveryScheduled},
+	}}}}
+	markProving(same, map[pathPair]*spec.FleetMeshPath{pairOf("a", "b"): {Kind: fleet.PathIPv6}})
+	if p := same[0].GetPeers()[0]; !p.GetSwitchProving() || p.GetPathSwitch().GetKind() != fleet.PathIPv6 {
+		t.Fatalf("the other end's view of the proof reads as %v", p)
 	}
 }
