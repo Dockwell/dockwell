@@ -41,6 +41,8 @@ import (
 type pathStreamEvent struct {
 	At       time.Time
 	Started  time.Time
+	Sampled  time.Time
+	Received time.Time
 	Accepted time.Time
 	Peer     int
 	Sent     *agentv1.MeshDesired
@@ -53,7 +55,16 @@ type pathStreamEvent struct {
 
 type pathStreamAgent struct {
 	*Manager
-	emit func(pathStreamEvent) error
+	emit    func(pathStreamEvent) error
+	sampled time.Time
+}
+
+func (a *pathStreamAgent) sampleReport(ctx context.Context, echo bool) *agentv1.MeshReport {
+	report := a.Manager.sampleReport(ctx, echo)
+	// RunStream joins the sample before it sends the report. Timestamp the
+	// completed kernel read in the namespace, before encoding or delivery.
+	a.sampled = time.Now()
+	return report
 }
 
 func (a *pathStreamAgent) Apply(ctx context.Context, desired *agentv1.MeshDesired) error {
@@ -112,7 +123,7 @@ func runPathNamespaceStream(t *testing.T, manager *Manager, fixture pathNamespac
 	}()
 	agent := &pathStreamAgent{Manager: manager, emit: emit}
 	if err := RunStream(ctx, agent, manager.Log, desired, func(report *agentv1.MeshReport) error {
-		return emit(pathStreamEvent{Report: report})
+		return emit(pathStreamEvent{Report: report, Sampled: agent.sampled})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +164,7 @@ func startPathNamespaceStream(ctx context.Context, t *testing.T, cmd *exec.Cmd, 
 				event.Error = fmt.Sprintf("agent stream ended: %v", err)
 			}
 			if event.Report != nil {
+				event.Received = time.Now()
 				publish(event.Report)
 				event.Accepted = time.Now()
 			}
@@ -543,7 +555,7 @@ func TestPathStreamEvidenceCountsCorroboratedPasses(t *testing.T) {
 	}
 }
 
-func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string, db *store.DB, rev *revision.Engine, control *controlmesh.Manager) {
+func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string, db *store.DB, rev *revision.Engine, control *controlmesh.Manager, rollback bool) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
 	var cleanup []func()
@@ -723,7 +735,8 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	t.Logf("production fallback +0s: WAN drop after samples %s and %s ago", broken.Sub(sampled[0]).Round(time.Millisecond), broken.Sub(sampled[1]).Round(time.Millisecond))
 	t.Logf("production fallback +0s: both Tailscale directions first had corroborated ordinary and padded passes %s before the break", broken.Sub(corroborated).Round(time.Millisecond))
 	var proofs [2]pathStreamEvent
-	var arrivals, applied, thirdMiss [2]bool
+	var arrivals, thirdMiss [2]bool
+	var applied [2]*agentv1.MeshDesired
 	var prepare, activation, preparedReports, passReports [2]string
 	var prepareReceived, activationReceived [2]time.Time
 	var prepared [2]*agentv1.MeshDesired
@@ -803,32 +816,251 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 				t.Fatalf("production fallback exceeded its commit limit: %s after break, %s after both proofs", elapsed, commit)
 			}
 		}
-		if event.Applied.GetGeneration() == 3 && !applied[i] {
+		if event.Applied.GetGeneration() == 3 && applied[i] == nil {
 			if !strings.HasPrefix(event.Applied.GetPeers()[0].GetEndpoint(), "100.64.0.") {
 				t.Fatalf("peer %d installed the wrong fallback: %v", i+1, event.Applied)
 			}
-			applied[i] = true
+			applied[i] = event.Applied
 			t.Logf("production fallback +%s: peer %d installed the committed policy", event.At.Sub(broken).Round(time.Millisecond), i+1)
 		}
-		return applied[0] && applied[1]
+		return applied[0] != nil && applied[1] != nil
 	})
-	sent := progress().Sent
-	deadline := time.Now().Add(35 * time.Second)
-	for time.Now().Before(deadline) {
-		if row := progress(); row.Received > sent {
-			if row.MaxStall >= 35*time.Second {
-				diagnostics()
-				t.Fatalf("the original TCP connection stalled %s (limit 35s)", row.MaxStall)
+	waitForTCP := func(phase string, limit, maxStall time.Duration) {
+		t.Helper()
+		sent := progress().Sent
+		for deadline := time.Now().Add(limit); time.Now().Before(deadline); {
+			if row := progress(); row.Received > sent {
+				if row.MaxStall >= maxStall {
+					diagnostics()
+					t.Fatalf("the original TCP connection stalled %s (limit %s)", row.MaxStall, maxStall)
+				}
+				t.Logf("%s echoed frame %d, longest stall %s", phase, row.Received, row.MaxStall)
+				return
 			}
-			t.Logf("production TCP cutover echoed frame %d, longest stall %s", row.Received, row.MaxStall)
-			return
+			select {
+			case event := <-events:
+				recordReport(event)
+			case <-time.After(30 * time.Millisecond):
+			}
 		}
-		select {
-		case event := <-events:
-			recordReport(event)
-		case <-time.After(30 * time.Millisecond):
+		diagnostics()
+		t.Fatalf("%s: the original TCP connection never echoed a new frame", phase)
+	}
+	waitForTCP("production TCP cutover", 35*time.Second, 35*time.Second)
+	if rollback {
+		waitState = nil
+		verifyProductionRollback(ctx, t, ns, rev, control, installed, applied, wait)
+		waitForTCP("production TCP after rollback", 55*time.Second, 120*time.Second)
+	}
+}
+
+func verifyProductionRollback(ctx context.Context, t *testing.T, ns []string, rev *revision.Engine, control *controlmesh.Manager,
+	ipv4, tailscale [2]*agentv1.MeshDesired, wait func(string, time.Duration, func(pathStreamEvent) bool),
+) {
+	t.Helper()
+	for _, name := range ns {
+		pathNamespaceNFT(ctx, t, name, "flush chain inet upstream inbound")
+	}
+	t.Log("production rollback: public UDP reopened for discovery and review")
+	var choice *v1.ServerMeshPathSwitch
+	wait("reviewable IPv4 recovery", 75*time.Second, func(event pathStreamEvent) bool {
+		if event.Report.GetGeneration() != tailscale[0].GetGeneration() {
+			return false
+		}
+		status, err := control.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, server := range status.GetServers() {
+			for _, peer := range server.GetPeers() {
+				if peer.GetPath() == paths.PathTailscale && peer.GetPathSwitch().GetKind() == paths.PathIPv4 {
+					choice = peer.GetPathSwitch()
+					return true
+				}
+			}
+		}
+		return false
+	})
+	by := revision.By{Actor: "user:mesh-review", Via: revision.ViaPanel}
+	plan, err := control.Plan(ctx, &v1.PlanServerMeshRequest{PathSwitch: choice}, by)
+	if err != nil || !rev.TouchesAccess(plan) {
+		t.Fatalf("preferred IPv4 recovery lacked a public passkey review: %v, %v", plan, err)
+	}
+	reviewedAt := time.Now()
+	if err := rev.ApplyBy(ctx, plan.Change, by); err != nil {
+		t.Fatal(err)
+	}
+	reviewed := tailscale[0].GetGeneration() + 1
+	t.Logf("production rollback: approved the reviewed IPv4 move at revision %d", reviewed)
+	var installed, healthy [2]bool
+	wait("pinned full-size echoes on the reviewed IPv4 path", 20*time.Second, func(event pathStreamEvent) bool {
+		i := event.Peer
+		destination := ipv4[i].GetPeers()[0].GetEndpoint()
+		if d := event.Applied; d.GetGeneration() == reviewed && !installed[i] {
+			if d.GetPathLease().GetId() != "" || len(d.GetPeers()) != 1 ||
+				d.GetPeers()[0].GetEndpoint() != destination || !d.GetPeers()[0].GetPinEndpoint() {
+				t.Fatalf("peer %d installed an unexpected reviewed policy: %v", i+1, d)
+			}
+			installed[i] = true
+			t.Logf("production rollback: peer %d installed reviewed IPv4 in %s", i+1, event.At.Sub(reviewedAt).Round(time.Millisecond))
+		}
+		if row := pathStreamPinnedEcho(event.Report, reviewed, destination, paths.PathMTUIPv4); row.GetFullProbePassed() && !healthy[i] {
+			healthy[i] = true
+			t.Logf("production rollback: peer %d reported a full-size IPv4 pass", i+1)
+		}
+		return installed[0] && installed[1] && healthy[0] && healthy[1]
+	})
+
+	blackhole := time.Now()
+	for _, name := range ns {
+		// Keep discovery, the WireGuard handshake and small IPv4 echoes
+		// working. Isolate the selected path from roaming on old ingress
+		// until the controller sends the restore.
+		pathNamespaceNFT(ctx, t, name, `add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @th,64,32 != 0x44575032 drop
+table inet reviewed_path_fixture {
+	chain inbound { type filter hook prerouting priority -150; policy accept;
+		iifname "tailscale0" udp dport 51820 @th,64,32 != 0x44575032 drop
+	}
+}
+`)
+	}
+	t.Log("production rollback: blocking full-size public WireGuard packets")
+
+	const rollbackLimit = 20 * time.Second
+	var firstMiss time.Time
+	var current, oldSpacing, liveness [2]pathStreamMisses
+	var sent, arrived [2]time.Time
+	installed = [2]bool{}
+	checkRestore := func(i int, d *agentv1.MeshDesired) {
+		t.Helper()
+		if d.GetGeneration() != reviewed+1 || d.GetPathLease() != nil || len(d.GetPeers()) != 1 ||
+			d.GetPeers()[0].GetEndpoint() != tailscale[i].GetPeers()[0].GetEndpoint() {
+			t.Fatalf("peer %d got an unexpected restored policy: %v", i+1, d)
 		}
 	}
-	diagnostics()
-	t.Fatal("the original TCP connection never echoed a new frame after production fallback")
+	recordInstall := func(event pathStreamEvent) {
+		i := event.Peer
+		if event.Applied.GetGeneration() == reviewed+1 && !installed[i] {
+			checkRestore(i, event.Applied)
+			installed[i] = true
+			t.Logf("production rollback +%s: peer %d installed the restored policy", event.At.Sub(blackhole).Round(time.Millisecond), i+1)
+		}
+	}
+	observe := func(event pathStreamEvent) bool {
+		recordInstall(event)
+		i := event.Peer
+		endpoint := ipv4[i].GetPeers()[0].GetEndpoint()
+		if row := pathStreamPinnedEcho(event.Report, reviewed, endpoint, paths.PathMTUIPv4); row != nil && !event.Sampled.Before(blackhole) {
+			if row.GetProbePassed() || row.GetFullProbePassed() {
+				liveness[i].reset()
+			} else {
+				liveness[i].add(event.Received, 3*time.Second)
+			}
+			if row.GetFullProbePassed() {
+				current[i].reset()
+				oldSpacing[i].reset()
+			} else {
+				if firstMiss.IsZero() || event.Sampled.Before(firstMiss) {
+					firstMiss = event.Sampled
+				}
+				current[i].add(event.Received, 3*time.Second)
+				oldSpacing[i].add(event.Received, 5*time.Second)
+				t.Logf("production rollback +%s: peer %d full-size echo missed (small echo passed=%t, qualifying misses=%d, report accepted after %s)",
+					event.Sampled.Sub(blackhole).Round(time.Millisecond), i+1, row.GetProbePassed(), current[i].count, event.Accepted.Sub(event.Sampled).Round(time.Millisecond))
+			}
+		}
+		if event.Sent.GetGeneration() > reviewed && sent[i].IsZero() {
+			checkRestore(i, event.Sent)
+			sent[i] = event.At
+			t.Logf("production rollback +%s: controller sent restored revision %d to peer %d",
+				event.At.Sub(blackhole).Round(time.Millisecond), event.Sent.GetGeneration(), i+1)
+		}
+		if event.Arrived.GetGeneration() > reviewed && arrived[i].IsZero() {
+			checkRestore(i, event.Arrived)
+			arrived[i] = event.At
+			t.Logf("production rollback +%s: peer %d received the restored policy", event.At.Sub(blackhole).Round(time.Millisecond), i+1)
+		}
+		return !arrived[0].IsZero() && !arrived[1].IsZero()
+	}
+	wait("the first full-size IPv4 miss", 12*time.Second, func(event pathStreamEvent) bool {
+		observe(event)
+		return !firstMiss.IsZero()
+	})
+	wait("rollback delivery to both agents within 20s of the first miss", time.Until(firstMiss.Add(rollbackLimit)), observe)
+	for i, at := range arrived {
+		elapsed := at.Sub(firstMiss)
+		if elapsed < 0 || elapsed >= rollbackLimit {
+			t.Fatalf("the full-size rollback reached peer %d %s after the first miss (limit %s)", i+1, elapsed, rollbackLimit)
+		}
+		t.Logf("production rollback: peer %d received the restore %s after the first full-size miss", i+1, elapsed.Round(time.Millisecond))
+	}
+	firstSend := sent[0]
+	if sent[1].Before(firstSend) {
+		firstSend = sent[1]
+	}
+	reachedBeforeSend := func(streak pathStreamMisses) bool {
+		return !streak.third.IsZero() && !streak.third.After(firstSend)
+	}
+	if !slices.ContainsFunc(current[:], reachedBeforeSend) {
+		t.Fatal("rollback was sent before either peer reported three consecutive full-size misses")
+	}
+	if slices.ContainsFunc(liveness[:], reachedBeforeSend) {
+		t.Fatal("three liveness misses could have triggered the restore during a full-size-only blackhole")
+	}
+	// A 20 s bound can still admit five 4 s samples. Check that the
+	// restore actually used the shorter spacing on the observed stream.
+	if slices.ContainsFunc(oldSpacing[:], reachedBeforeSend) {
+		t.Fatal("rollback took enough reports for the old 5s miss spacing to restore the path")
+	}
+	for _, name := range ns {
+		pathNamespaceNFT(ctx, t, name, "delete table inet reviewed_path_fixture")
+	}
+	var restored [2]bool
+	wait("full-size echoes over the restored Tailscale path", 15*time.Second, func(event pathStreamEvent) bool {
+		recordInstall(event)
+		i := event.Peer
+		if row := pathStreamPinnedEcho(event.Report, reviewed+1, tailscale[i].GetPeers()[0].GetEndpoint(), paths.TailscaleMTU); row.GetFullProbePassed() {
+			restored[i] = true
+		}
+		return installed[0] && installed[1] && restored[0] && restored[1]
+	})
+	status, err := control.Status(ctx)
+	if err != nil || len(status.GetServers()) != 2 || slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
+		peers := server.GetPeers()
+		return len(peers) != 1 || peers[0].GetPath() != paths.PathTailscale || peers[0].GetSwitchState() != "restored"
+	}) {
+		t.Fatalf("controller did not record the Tailscale restore: %v, %v", status, err)
+	}
+	t.Log("production rollback: both agents reported full-size passes over the restored Tailscale path")
+}
+
+func pathStreamPinnedEcho(report *agentv1.MeshReport, generation uint64, endpoint string, mtu uint32) *agentv1.MeshHandshake {
+	if !report.GetRunning() || report.GetGeneration() != generation || len(report.GetPeers()) != 1 {
+		return nil
+	}
+	row := report.GetPeers()[0]
+	if row.GetProbeGeneration() != generation || row.GetProbeEndpoint() != endpoint || row.GetProbeMtu() != mtu {
+		return nil
+	}
+	return row
+}
+
+type pathStreamMisses struct {
+	count       int
+	last, third time.Time
+}
+
+func (m *pathStreamMisses) reset() {
+	m.count = 0
+	m.last = time.Time{}
+}
+
+func (m *pathStreamMisses) add(at time.Time, spacing time.Duration) {
+	if m.count < 3 && (m.count == 0 || at.Sub(m.last) >= spacing) {
+		m.count++
+		m.last = at
+		if m.count == 3 && m.third.IsZero() {
+			m.third = at
+		}
+	}
 }

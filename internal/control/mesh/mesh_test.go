@@ -753,18 +753,45 @@ func TestReviewedRelayMoveRestoresGroupWhenOneClientFails(t *testing.T) {
 		if err := engine.ApplyBy(ctx, plan.Change, by); err == nil {
 			t.Fatal("apply accepted a reviewed move after one healthy pair lost its rollback evidence")
 		}
-		setRelayEchoes(load(), "")
-		plan, err = m.Plan(ctx, request, by)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// A passing sweep after planning can still be stale at apply. A loses
-		// the new route, and C's old route stops answering before the agents
-		// have run another discovery sweep.
+		// Refresh discovery before the final review, then record one missed
+		// data-path echo from C on the installed relay address.
 		time.Sleep(time.Until(time.Unix(time.Now().Unix()+1, 0)))
 		publishReviewedPathTests(m, reporters, passRelayProbes)
+		setRelayEchoes(load(), "")
+		m.mu.Lock()
+		installed := m.streams["c"].last
+		report := proto.CloneOf(m.reports["c"])
+		m.mu.Unlock()
+		index := slices.IndexFunc(installed.GetPeers(), func(peer *agentv1.MeshPeer) bool { return peer.GetServerId() == "b" })
+		if index < 0 {
+			t.Fatalf("C did not receive the installed relay policy: %v", installed)
+		}
+		report.Generation, report.Applied = installed.GetGeneration(), addresses.PolicyDigest(installed)
+		report.Peers = []*agentv1.MeshHandshake{{
+			ServerId: "b", ProbeGeneration: installed.GetGeneration(),
+			ProbeEndpoint: installed.GetPeers()[index].GetEndpoint(), ProbeRelayEndpoint: old,
+		}}
+		pass := proto.CloneOf(report)
+		pass.Peers[0].ProbePassed = true
+		missC := func() {
+			t.Helper()
+			reporters["c"](pass)
+			reporters["c"](report)
+			m.mu.Lock()
+			h := m.streams["c"].echoes["b"]
+			m.mu.Unlock()
+			if h.passed || h.misses != 1 || !h.answering(time.Now()) {
+				t.Fatalf("C should still be answering after one recent miss: %+v", h)
+			}
+		}
+		missC()
+		plan, err = m.Plan(ctx, request, by)
+		if err != nil {
+			t.Fatalf("plan refused an answering relay group after one client miss: %v", err)
+		}
+		missC()
 		if err := engine.ApplyBy(ctx, plan.Change, by); err != nil {
-			t.Fatal(err)
+			t.Fatalf("apply refused an answering relay group after one client miss: %v", err)
 		}
 		moved := load()
 		for _, p := range moved.config.GetPaths() {

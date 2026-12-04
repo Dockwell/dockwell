@@ -277,6 +277,7 @@ jobs:
           grep -q '^--- PASS: TestMeshHandoffKeepsTCPOnRealKernel ' "$RUNNER_TEMP/mesh.out"
           grep -q '^[[:blank:]]*--- PASS: TestMeshHandoffKeepsTCPOnRealKernel/production_streams ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshFullSizeMissesRollBackOnRealKernel ' "$RUNNER_TEMP/mesh.out"
+          grep -q '^[[:blank:]]*--- PASS: TestMeshFullSizeMissesRollBackOnRealKernel/production_streams ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshPeerRouteMTUForMixedUnderlays ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshLeaseExpiryKeepsUnrelatedRoamingOnRealKernel ' "$RUNNER_TEMP/mesh.out"
           grep -q '^--- PASS: TestMeshProductionTrialRestoresHostOnRealKernel ' "$RUNNER_TEMP/mesh.out"
