@@ -286,7 +286,7 @@ export function MeshPairs({
   const shown = folds && !all ? rows.filter((row) => !calmPair(row.pair, row.state)) : rows;
   const total = rows.length;
   // The names' column is as wide as the longest pair, in mono, up to 36 characters, so every state starts in one line.
-  const names = Math.min(36, Math.max(...rows.map((row) => row.pair.from.name.length + row.pair.to.name.length + 3)));
+  const names = Math.min(36, Math.max(...rows.map((row) => row.pair.from.name.length + row.pair.to.name.length + 4)));
   return (
     <section className="mesh-pairs" aria-labelledby={headingId}>
       <div className="mesh-pairs-head">

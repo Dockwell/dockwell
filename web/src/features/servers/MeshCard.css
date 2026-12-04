@@ -215,6 +215,8 @@ details[open] > summary > .mesh-chevron,
 }
 
 .mesh-pair-list {
+  /* A list item's width is the list's, so the list can be the container: it never sizes to its content. */
+  container: mesh-pairs / inline-size;
   display: grid;
   margin: 0;
   padding: 0;
@@ -249,7 +251,8 @@ details[open] > summary > .mesh-chevron,
   position: relative;
   display: grid;
   grid-area: head;
-  grid-template-columns: max-content minmax(0, 11rem) auto minmax(0, 1fr);
+  /* Names, path, state and what happened, each in a column every pair shares, so the states and notes line up. */
+  grid-template-columns: max-content minmax(0, 11rem) minmax(0, 11rem) minmax(0, 1fr);
   gap: var(--space-1) var(--space-3);
   align-items: center;
   min-block-size: var(--control-sm);
@@ -347,6 +350,11 @@ details[open] > summary > .mesh-chevron,
   display: none;
 }
 
+/* Terms as wide as the longest a pair can have, so every pair's facts start in one line. */
+.mesh-pair-facts > .facts {
+  grid-template-columns: minmax(10rem, max-content) minmax(0, 1fr);
+}
+
 /* Checks, one a line; a long address breaks anywhere, and nothing else does (#1049, C5). */
 .mesh-tests {
   display: grid;
@@ -375,6 +383,17 @@ details[open] > summary > .mesh-chevron,
 
 .mesh-tests li > :last-child {
   color: var(--ink-muted);
+}
+
+/* Where the list is narrow, as in a 1024 px window with an action beside, what happened goes under the path and state. */
+@container mesh-pairs (max-width: 52rem) {
+  .mesh-pair-head {
+    grid-template-columns: max-content minmax(0, 11rem) minmax(0, 1fr);
+  }
+
+  .mesh-pair-note {
+    grid-column: 2 / -1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -457,6 +476,16 @@ details[open] > summary > .mesh-chevron,
 
   .mesh-pair-note {
     grid-column: 2 / -1;
+  }
+
+  /* A term over its value, so neither wraps in a column a third of a phone wide. */
+  .mesh-pair-facts > .facts {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+
+  .mesh-pair-facts > .facts > dd + dt {
+    margin-block-start: var(--space-2);
   }
 
   .mesh-pair-act {
