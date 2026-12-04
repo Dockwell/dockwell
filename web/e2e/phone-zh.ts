@@ -258,11 +258,12 @@ export const SERVER_TEXT = ".plan-sheet .dw-sheet-sub, .incident-changes a, .ale
 
 /**
  * Elements whose text is a name, where a one-word name the control plane holds may
- * show: headings, a plan's resource, and the control plane's own words, which name
+ * show: headings, a reference to a thing Dockwell keeps (RefLink, always how the
+ * panel names one), a plan's resource, and the control plane's own words, which name
  * what they're about. A name elsewhere is marked translate="no", as no translation
  * should touch it.
  */
-export const NAME_TEXT = `h1, h2, h3, h4, .dw-plan-name, ${SERVER_TEXT}`;
+export const NAME_TEXT = `h1, h2, h3, h4, .dw-ref, .dw-ref-plain, .dw-plan-name, ${SERVER_TEXT}`;
 
 /** Waits for fonts, sheet transitions, and two animation frames so layout measurements have settled. */
 export async function settled(page: Page): Promise<void> {
