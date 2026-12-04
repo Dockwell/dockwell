@@ -555,7 +555,7 @@ func fixtureStatus(t *testing.T, s snapshot) *v1.ServerMeshPeer {
 }
 
 func TestStatusSaysWhenARejectedReturnRetries(t *testing.T) {
-	s, live, candidate := recoveryFixture(t)
+	s, _, candidate := recoveryFixture(t)
 	if peer := fixtureStatus(t, s); peer.GetSwitchReviewReason().GetCode() != recoveryScheduled || peer.GetSwitchRetryAt() != nil {
 		t.Fatalf("an eligible pair shows a retry: %v", peer)
 	}
@@ -569,7 +569,7 @@ func TestStatusSaysWhenARejectedReturnRetries(t *testing.T) {
 
 	// A recorded rejection lifts at its deadline and then after a fresh hold
 	// of checks, counted from the later of the two.
-	s, live, candidate = recoveryFixture(t)
+	s, live, candidate := recoveryFixture(t)
 	deadline := s.paths.now.Add(5 * time.Minute)
 	rejected := proto.CloneOf(live)
 	rejected.Rejected, rejected.RetryAfterUnix = pathSelection(candidate), deadline.Unix()
