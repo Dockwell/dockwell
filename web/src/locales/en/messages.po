@@ -24465,6 +24465,10 @@ msgctxt "private network state"
 msgid "Waiting for {peer}"
 msgstr "Waiting for {peer}"
 
+msgctxt "private network pair state"
+msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
+msgstr "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
+
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
 msgstr "{n, plural, one {# checking paths} other {# checking paths}}"
@@ -24514,10 +24518,6 @@ msgid "{proving, plural, one {# pair proving a faster path} other {# pairs provi
 msgstr "{proving, plural, one {# pair proving a faster path} other {# pairs proving a faster path}}"
 
 msgctxt "private network pair state"
-msgid "{returning, plural, one {# pair returning} other {# pairs returning}}"
-msgstr "{returning, plural, one {# pair returning} other {# pairs returning}}"
-
-msgctxt "private network pair state"
 msgid "{review, plural, one {# switch to review} other {# switches to review}}"
 msgstr "{review, plural, one {# switch to review} other {# switches to review}}"
 
@@ -24527,6 +24527,12 @@ msgstr "A faster path failed its last proof. Dockwell tries again in <0/>."
 msgid "A faster path failed its last proof. Dockwell tries again once its checks hold."
 msgstr "A faster path failed its last proof. Dockwell tries again once its checks hold."
 
+msgid "A faster path failed its last switch. You can review it again in <0/>."
+msgstr "A faster path failed its last switch. You can review it again in <0/>."
+
+msgid "A faster path failed its last switch. You can review it again once its checks hold."
+msgstr "A faster path failed its last switch. You can review it again once its checks hold."
+
 msgid "Back on {active} <0/>, after the new path failed"
 msgstr "Back on {active} <0/>, after the new path failed"
 
@@ -24535,6 +24541,10 @@ msgstr "Back on {active} on its own <0/>, checked at full packet size"
 
 msgid "Back on {active} on its own <0/>, checking at full packet size"
 msgstr "Back on {active} on its own <0/>, checking at full packet size"
+
+msgctxt "private network pair state"
+msgid "Confirming the return"
+msgstr "Confirming the return"
 
 msgid "Each pair"
 msgstr "Each pair"
@@ -24598,10 +24608,6 @@ msgstr "Proving a faster path"
 
 msgid "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
 msgstr "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
-
-msgctxt "private network pair state"
-msgid "Returning"
-msgstr "Returning"
 
 msgid "Show all {total} pairs"
 msgstr "Show all {total} pairs"

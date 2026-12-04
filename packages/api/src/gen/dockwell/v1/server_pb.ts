@@ -3185,15 +3185,18 @@ export type ServerMeshPeer = Message<"dockwell.v1.ServerMeshPeer"> & {
   switchReviewReason?: ServerMeshReason | undefined;
 
   /**
-   * When a faster path that failed its last proof may be tried again; unset
-   * while that waits on fresh checks rather than a time.
+   * When a faster path that failed may be tried again, or offered for review
+   * again, as switch_review_reason says; unset while that waits on fresh
+   * checks rather than a time. Without path_switch, the path is held back
+   * until then and no switch to it is offered.
    *
    * @generated from field: google.protobuf.Timestamp switch_retry_at = 21;
    */
   switchRetryAt?: Timestamp | undefined;
 
   /**
-   * A shadow tunnel is proving path_switch now, before the pair moves to it.
+   * A shadow tunnel is proving path_switch now, before the pair moves to it;
+   * path_switch then names the path under proof.
    *
    * @generated from field: bool switch_proving = 22;
    */

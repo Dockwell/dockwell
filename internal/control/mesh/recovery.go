@@ -500,26 +500,61 @@ func faster(live, candidate *spec.FleetMeshPath) bool {
 		live.GetKind() == fleet.PathRelay && candidate.GetKind() == fleet.PathRelay
 }
 
-// provingPairs are the pairs a shadow tunnel is proving now.
-func (m *Manager) provingPairs() map[pathPair]bool {
+// recoveryAfterRejection is why a held candidate would wait once its
+// rejection, and any trial's hold on it, lift: "" when Dockwell may prove it
+// on its own then.
+func (s snapshot) recoveryAfterRejection(live, candidate *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) string {
+	cleared := proto.CloneOf(live)
+	cleared.Rejected, cleared.RetryAfterUnix, cleared.RejectedTrials = nil, 0, nil
+	lifted := s
+	lifted.paths.failedPathTrials = maps.Clone(s.paths.failedPathTrials)
+	delete(lifted.paths.failedPathTrials, trialFailure(candidate))
+	return lifted.recoveryProblem(cleared, candidate, members, relay)
+}
+
+// heldReason is what status says of a held candidate, from why it would
+// wait once its rejection lifts: recovery_rejected when Dockwell proves it
+// again on its own (now, or after a hold of checks or a settling switch),
+// the code that keeps it for review otherwise, and "" when the working path
+// doesn't work, which fallback covers.
+func heldReason(after string) string {
+	switch after {
+	case "", recoveryHolding, recoveryOverlap, recoveryRejected:
+		return recoveryRejected
+	case recoveryNotWorking:
+		return ""
+	default:
+		return after
+	}
+}
+
+// provingPairs are the pairs a shadow tunnel is proving now, with the path
+// each is proving.
+func (m *Manager) provingPairs() map[pathPair]*spec.FleetMeshPath {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	trial := m.pathTrial
 	if trial == nil || !trial.shadow {
 		return nil
 	}
-	pairs := make(map[pathPair]bool, len(trial.paths))
-	for pair := range trial.paths {
-		pairs[pair] = true
-	}
-	return pairs
+	return maps.Clone(trial.paths)
 }
 
-// markProving says which pairs' faster paths a shadow tunnel is proving.
-func markProving(rows []*v1.ServerMesh, pairs map[pathPair]bool) {
+// markProving says which pairs' faster paths a shadow tunnel is proving. The
+// proof takes the first candidate that may switch on its own, which needn't
+// be the first one offered, so the offer becomes the path under proof.
+func markProving(rows []*v1.ServerMesh, pairs map[pathPair]*spec.FleetMeshPath) {
 	for _, row := range rows {
 		for _, peer := range row.GetPeers() {
-			peer.SwitchProving = peer.GetPathSwitch() != nil && pairs[pairOf(row.GetServerId(), peer.GetServerId())]
+			proved := pairs[pairOf(row.GetServerId(), peer.GetServerId())]
+			offer := peer.GetPathSwitch()
+			peer.SwitchProving = proved != nil && offer != nil
+			if peer.GetSwitchProving() && proved.GetKind() != offer.GetKind() {
+				peer.PathSwitch = &v1.ServerMeshPathSwitch{
+					FirstServerId: offer.GetFirstServerId(), SecondServerId: offer.GetSecondServerId(), Kind: proved.GetKind(),
+				}
+				peer.SwitchReviewReason, peer.SwitchRetryAt = &v1.ServerMeshReason{Code: recoveryScheduled}, nil
+			}
 		}
 	}
 }

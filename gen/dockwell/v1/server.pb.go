@@ -5921,10 +5921,13 @@ type ServerMeshPeer struct {
 	SwitchState string `protobuf:"bytes,19,opt,name=switch_state,json=switchState,proto3" json:"switch_state,omitempty"`
 	// Why the measured switch waits for review instead of happening on its own.
 	SwitchReviewReason *ServerMeshReason `protobuf:"bytes,20,opt,name=switch_review_reason,json=switchReviewReason,proto3" json:"switch_review_reason,omitempty"`
-	// When a faster path that failed its last proof may be tried again; unset
-	// while that waits on fresh checks rather than a time.
+	// When a faster path that failed may be tried again, or offered for review
+	// again, as switch_review_reason says; unset while that waits on fresh
+	// checks rather than a time. Without path_switch, the path is held back
+	// until then and no switch to it is offered.
 	SwitchRetryAt *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=switch_retry_at,json=switchRetryAt,proto3" json:"switch_retry_at,omitempty"`
-	// A shadow tunnel is proving path_switch now, before the pair moves to it.
+	// A shadow tunnel is proving path_switch now, before the pair moves to it;
+	// path_switch then names the path under proof.
 	SwitchProving bool `protobuf:"varint,22,opt,name=switch_proving,json=switchProving,proto3" json:"switch_proving,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

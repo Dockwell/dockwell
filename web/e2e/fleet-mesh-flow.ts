@@ -156,7 +156,10 @@ export const flow: Flow = {
         const mesh = page.getByRole("region", { name: "Private network" });
         const counts = mesh.getByRole("list", { name: "Servers by private network state" });
         await counts.getByText("2 with pairs on a fallback", { exact: true }).waitFor({ timeout: 20_000 });
-        await counts.getByText("1 switch to review", { exact: true }).waitFor();
+        // Dockwell tries the failed path again on its own, so it isn't a switch for a person to review.
+        if ((await counts.locator(".mesh-count-review").count()) !== 0) {
+          throw new Error("a switch Dockwell retries on its own counts as one to review");
+        }
         // Folded on a phone, the card still shows each server with a pair on a fallback. Opening the fold would be
         // remembered for the flows after this one.
         await mesh

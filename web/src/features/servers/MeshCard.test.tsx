@@ -244,7 +244,8 @@ describe("pairs", () => {
     const facts = row.querySelector("dl") as HTMLElement;
     const fact = (term: string) => within(facts).getByText(term).nextElementSibling;
     expect(fact("Path")).toHaveTextContent("Tailscale");
-    expect(fact("Since")).toHaveTextContent("Public IPv4 stopped answering 14 min ago");
+    // The row's note already says since when, so the facts don't say it again.
+    expect(within(facts).queryByText("Since")).toBeNull();
     expect(fact("Packet size")).toHaveTextContent("1220 bytes");
     expect(fact("Last handshake")).toHaveTextContent("1 min ago");
     expect(fact("Measured alternatives")).toHaveTextContent("Public IPv4 · Public IPv6 · Dockwell relay");
@@ -290,9 +291,10 @@ describe("pairs", () => {
       within(row).getByRole("button", { name: locale === "en" ? "Switch to Public IPv4" : /公网 IPv4/ }),
     ).toBeVisible();
     const counts = screen.getByRole("list", { name: /Servers by private network state|按私有网络状态/ });
-    // A switch Dockwell makes on its own isn't one to review.
-    if (code === "recovery_scheduled") expect(counts.querySelector(".mesh-count-review")).toBeNull();
-    else expect(counts.querySelector(".mesh-count-review")).not.toBeNull();
+    // A switch Dockwell makes on its own, now or once its checks hold, isn't one to review.
+    if (code === "recovery_scheduled" || code === "recovery_holding") {
+      expect(counts.querySelector(".mesh-count-review")).toBeNull();
+    } else expect(counts.querySelector(".mesh-count-review")).not.toBeNull();
   });
 
   it("says when a faster path that failed its proof is tried again, with the time on hover", async () => {
@@ -340,6 +342,18 @@ describe("pairs", () => {
     );
   });
 
+  it("says when a held-back path it can't prove on its own can be reviewed again, never that Dockwell tries it", async () => {
+    renderMesh(() =>
+      both({ ...fallback, switchReviewReason: { code: "recovery_exclusive" }, switchRetryAt: ahead(9) }),
+    );
+    const row = await pairRow("North", "South");
+    expect(row.querySelector(".mesh-pair-why")).toHaveTextContent(
+      /^A faster path failed its last switch\. You can review it again in [89] min\.$/,
+    );
+    expect(row).not.toHaveTextContent("Dockwell tries again");
+    expect(within(row).queryByRole("button", { name: /Switch to/ })).toBeNull();
+  });
+
   it("shows a pair proving a faster path as work in flight, with nothing to press", async () => {
     const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
     renderMesh(() =>
@@ -350,6 +364,8 @@ describe("pairs", () => {
     );
     const row = await pairRow("North", "South");
     expect(within(row).getByText("Proving a faster path").closest(".dw-status")).toHaveClass("dw-tone-cobalt");
+    // Still on its fallback while the proof runs, as its server's row and the counts say (#1049's review, L4).
+    expect(row.querySelector(".mesh-pair-note")).toHaveTextContent("Public IPv4 stopped answering 14 min ago");
     expect(row).toHaveTextContent(
       "Proving Public IPv4 on a shadow tunnel. The pair moves to it on its own if the proof holds.",
     );
@@ -363,31 +379,39 @@ describe("pairs", () => {
     [
       "en",
       "preferred_path_returned",
-      "Returning",
+      "Confirming the return",
       /Back on Public IPv4 on its own \d+ min ago, checking at full packet size/,
     ],
-    ["en", "relay_endpoint_returned", "Returning", /Moved to a faster relay address on its own \d+ min ago/],
-    ["zh-CN", "preferred_path_returned", "正在切回", /公网 IPv4/],
-  ] as const)("shows in %s a pair returning on its own after %s", async (locale, switchReason, word, note) => {
-    await activateLocale(locale);
-    const relay = switchReason === "relay_endpoint_returned";
-    renderMesh(() =>
-      both({
-        path: relay ? "relay" : "public_ipv4",
-        running: true,
-        previousPath: relay ? "relay" : "tailscale",
-        switchReason,
-        switchState: "returned",
-        switchedAt: ago(2),
-      }),
-    );
-    const row = await pairRow("North", "South");
-    expect(within(row).getByText(word).closest(".dw-status")).toHaveClass("dw-tone-cobalt");
-    expect(row.querySelector(".mesh-pair-note")).toHaveTextContent(note);
-    expect(screen.getByRole("list", { name: /Servers by private network state|按私有网络状态/ })).toHaveTextContent(
-      locale === "en" ? "1 pair returning" : /1/,
-    );
-  });
+    [
+      "en",
+      "relay_endpoint_returned",
+      "Confirming the return",
+      /Moved to a faster relay address on its own \d+ min ago/,
+    ],
+    ["zh-CN", "preferred_path_returned", "正在确认切回", /已于 \d+ 分钟前 自动回到/],
+  ] as const)(
+    "shows in %s a pair confirming its return on its own after %s",
+    async (locale, switchReason, word, note) => {
+      await activateLocale(locale);
+      const relay = switchReason === "relay_endpoint_returned";
+      renderMesh(() =>
+        both({
+          path: relay ? "relay" : "public_ipv4",
+          running: true,
+          previousPath: relay ? "relay" : "tailscale",
+          switchReason,
+          switchState: "returned",
+          switchedAt: ago(2),
+        }),
+      );
+      const row = await pairRow("North", "South");
+      expect(within(row).getByText(word).closest(".dw-status")).toHaveClass("dw-tone-cobalt");
+      expect(row.querySelector(".mesh-pair-note")).toHaveTextContent(note);
+      expect(screen.getByRole("list", { name: /Servers by private network state|按私有网络状态/ })).toHaveTextContent(
+        locale === "en" ? "1 pair confirming its return" : "1 个节点对正在确认切回",
+      );
+    },
+  );
 
   it.each([
     ["confirmed", "preferred_path_returned", /Back on Public IPv4 on its own 6 min ago, checked at full packet size/],
@@ -456,6 +480,62 @@ describe("pairs", () => {
     expect(row.querySelector(".mesh-pair-path")).toHaveTextContent("Dockwell relay via web-2");
     expect(within(row).queryByRole("button", { name: /Switch to/ })).toBeNull();
   });
+
+  it.each([
+    [
+      "relay_exit_blocked",
+      "Needs attention",
+      "dw-tone-warning",
+      "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on relay-1.",
+    ],
+    [
+      "relay_move_failed",
+      "Needs attention",
+      "dw-tone-warning",
+      "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address.",
+    ],
+    [
+      "relay_move_wait",
+      "Running",
+      "dw-tone-running",
+      "Wait for the next path check before reviewing the relay move. Every pair needs a passing check on the installed address.",
+    ],
+  ] as const)(
+    "keeps a running pair's %s in sight, past four pairs, with its line (#1049's review, H1)",
+    async (code, word, tone, line) => {
+      const names = ["a", "b", "c", "d"];
+      const trouble = {
+        path: "relay",
+        relayServer: "relay-1",
+        running: true,
+        problem: "the control plane's English",
+        reason: { code, server: "relay-1" },
+      };
+      renderMesh(() => ({
+        servers: names.map((name, i) => ({
+          serverId: `srv_${name}`,
+          name,
+          state: "running",
+          address: `10.111.255.${i + 1}`,
+          peers: names
+            .filter((other) => other !== name)
+            .map((other) => ({
+              serverId: `srv_${other}`,
+              name: other,
+              path: "public_ipv4",
+              running: true,
+              ...((name === "a" && other === "b") || (name === "b" && other === "a") ? trouble : {}),
+            })),
+        })),
+      }));
+      const list = await screen.findByRole("list", { name: "Pairs that need a look" });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+      const row = await pairRow("a", "b");
+      expect(within(row).getByText(word).closest(".dw-status")).toHaveClass(tone);
+      expect(row.querySelector(".mesh-pair-why")).toHaveTextContent(line);
+      expect(screen.queryByText("Every pair is running.")).toBeNull();
+    },
+  );
 
   it("shows the pairs that need a look past four, and the way to every pair", async () => {
     const names = ["a", "b", "c", "d"];

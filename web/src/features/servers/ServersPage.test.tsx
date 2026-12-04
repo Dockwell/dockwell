@@ -149,6 +149,50 @@ describe("Servers", () => {
     expect(mesh.getByText("Store / Production (10.112.0.0/26) ↔ Orders / Preview (10.112.16.0/26)")).toBeVisible();
   });
 
+  it("offers Upgrade agent for the relay that keeps a running pair, on the pair's row (#1049's review, H1)", async () => {
+    const relay = aServer({ id: "srv_relay", name: "relay-1" });
+    const kept = (id: string, name: string) => ({
+      serverId: id,
+      name,
+      path: "relay",
+      relayServer: "relay-1",
+      running: true,
+      problem:
+        "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on relay-1",
+      reason: { code: "relay_exit_blocked", server: "relay-1" },
+    });
+    renderServers([web1, relay], "/servers", {
+      servers: {
+        getServerMesh: () => ({
+          servers: [
+            {
+              serverId: "srv_a",
+              name: "mesh-a",
+              state: "running",
+              address: "10.111.255.1",
+              peers: [kept("srv_b", "mesh-b")],
+            },
+            {
+              serverId: "srv_b",
+              name: "mesh-b",
+              state: "running",
+              address: "10.111.255.2",
+              peers: [kept("srv_a", "mesh-a")],
+            },
+          ],
+        }),
+      },
+    });
+    const mesh = within(await screen.findByRole("region", { name: "Private network" }));
+    const row = (await mesh.findByRole("button", { name: "mesh-a and mesh-b" })).closest("li") as HTMLElement;
+    expect(within(row).getByText("Needs attention")).toBeVisible();
+    expect(within(row).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("srv_relay"),
+    );
+    expect(within(row).queryByRole("button", { name: /Switch to/ })).toBeNull();
+  });
+
   it("shows every server as a tile and a row, with its numbers and what runs there", async () => {
     renderServers([web1, web2()]);
 

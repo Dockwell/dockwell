@@ -9,6 +9,7 @@ import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 
+import { UpgradeAgentLink } from "./AgentUpdate";
 import { type MeshPair, onFallback } from "./meshPairs";
 import { useMeshWords } from "./meshWords";
 import { type ServerState, ServerStateFixButton, serverStateKind, useServerState } from "./serverState";
@@ -22,7 +23,7 @@ export type PairKey =
   | "down"
   | "fallback"
   | "proving"
-  | "returning"
+  | "confirming"
   | "waiting"
   | "checking"
   | "starting"
@@ -35,7 +36,7 @@ const PAIR_ORDER: readonly PairKey[] = [
   "down",
   "fallback",
   "proving",
-  "returning",
+  "confirming",
   "waiting",
   "checking",
   "starting",
@@ -52,7 +53,30 @@ export interface PairState {
   word: string;
   /** The end whose server is down or waiting for its agent, in the server list's words. */
   end?: { name: string; state: ServerState } | undefined;
+  /** The relay whose agent a person has to update or reconnect, for a pair the relay keeps (relay_exit_blocked). */
+  relay?: { id: string; state: ServerState | undefined } | undefined;
 }
+
+/**
+ * Problems a running pair can have that need a person, or that a person should see while the agents settle them. The
+ * control plane keeps such a pair running, so its word comes from the problem, not from running.
+ */
+const RUNNING_ATTENTION: ReadonlySet<string> = new Set(["relay_exit_blocked", "relay_move_failed"]);
+
+/** Codes for a switch Dockwell makes on its own, now or later, so none is a switch for a person to review. */
+const AUTOMATIC: ReadonlySet<string> = new Set([
+  "recovery_scheduled",
+  "recovery_holding",
+  "recovery_rejected",
+  "recovery_overlap",
+]);
+
+/** Codes a held-back path waits on for a person, once its rejection lifts: it is offered for review then. */
+const REVIEW_AFTER_HOLD: ReadonlySet<string> = new Set([
+  "recovery_endpoints",
+  "recovery_exclusive",
+  "recovery_agent_update",
+]);
 
 /** What a measured switch would move a pair to. */
 function useMeasured() {
@@ -77,6 +101,10 @@ export function usePairStates(): (pair: MeshPair) => PairState {
     if (!known || serverStateKind(known.connection) === "live") return undefined;
     return stateOf(known);
   };
+  const relayOf = (name: string) => {
+    const known = fleet?.find((s) => s.name === name);
+    return known ? { id: known.id, state: away(known.id) } : undefined;
+  };
   return (pair) => {
     const peer = pair.peer;
     for (const end of [pair.to, pair.from]) {
@@ -90,6 +118,15 @@ export function usePairStates(): (pair: MeshPair) => PairState {
         };
       }
     }
+    const code = peer.reason?.code ?? "";
+    if (peer.running && peer.problem && RUNNING_ATTENTION.has(code)) {
+      return {
+        key: "needs_attention",
+        status: "degraded",
+        word: t({ context: "private network state", message: "Needs attention" }),
+        relay: code === "relay_exit_blocked" && peer.reason?.server ? relayOf(peer.reason.server) : undefined,
+      };
+    }
     if (pair.proving) {
       return {
         key: "proving",
@@ -98,10 +135,11 @@ export function usePairStates(): (pair: MeshPair) => PairState {
       };
     }
     if (peer.running && peer.switchState === "returned") {
+      // Already on the faster path, which is checked at full packet size before it counts as confirmed.
       return {
-        key: "returning",
+        key: "confirming",
         status: "deploying",
-        word: t({ context: "private network pair state", message: "Returning" }),
+        word: t({ context: "private network pair state", message: "Confirming the return" }),
       };
     }
     if (onFallback(peer)) {
@@ -143,19 +181,19 @@ export function usePairStates(): (pair: MeshPair) => PairState {
   };
 }
 
-/** Whether a pair says nothing a person needs to see: it runs, with no switch to offer. */
+/** Whether a pair says nothing a person needs to see: it runs, with no problem and no switch to offer. */
 export function calmPair(pair: MeshPair, state: PairState): boolean {
-  return state.key === "running" && !pair.peer.pathSwitch;
+  return state.key === "running" && !pair.peer.pathSwitch && !pair.peer.problem && !pair.peer.switchReviewReason;
 }
 
-/** Whether a pair has a measured switch waiting for a person rather than for Dockwell's own proof. */
+/** Whether a pair has a measured switch that waits for a person: one Dockwell never makes on its own. */
 export function switchToReview(pair: MeshPair, state: PairState): boolean {
   return (
     pair.peer.pathSwitch !== undefined &&
     state.key !== "proving" &&
     state.key !== "down" &&
     state.key !== "waiting" &&
-    pair.peer.switchReviewReason?.code !== "recovery_scheduled"
+    !AUTOMATIC.has(pair.peer.switchReviewReason?.code ?? "")
   );
 }
 
@@ -325,6 +363,9 @@ export function MeshPairs({
   );
 }
 
+/** States whose note is how the pair came to its path, so its facts leave Since out rather than say it twice. */
+const NOTE_HISTORY: ReadonlySet<PairKey> = new Set(["fallback", "proving", "confirming"]);
+
 function MeshPairRow({
   pair,
   state,
@@ -353,7 +394,7 @@ function MeshPairRow({
         {state.end.name}
         {state.end.state.heard ? ` · ${state.end.state.heard}` : null}
       </>
-    ) : state.key === "fallback" || state.key === "returning" ? (
+    ) : NOTE_HISTORY.has(state.key) ? (
       history(peer, now)
     ) : !peer.path && peer.plannedPath ? (
       <Trans>Proposed path {planned}</Trans>
@@ -393,6 +434,14 @@ function MeshPairRow({
         <div className="mesh-pair-act">
           <ServerStateFixButton state={state.end.state} size="sm" />
         </div>
+      ) : state.relay?.state?.fix ? (
+        <div className="mesh-pair-act">
+          <ServerStateFixButton state={state.relay.state} size="sm" />
+        </div>
+      ) : state.relay ? (
+        <div className="mesh-pair-act">
+          <UpgradeAgentLink serverIds={[state.relay.id]} />
+        </div>
       ) : switchable && onSwitchPath ? (
         <div className="mesh-pair-act">
           <Button variant="secondary" size="sm" onClick={() => onSwitchPath(pathSwitch)}>
@@ -401,7 +450,7 @@ function MeshPairRow({
         </div>
       ) : null}
       <div id={factsId} className="mesh-pair-facts" hidden={!open}>
-        {open ? <PairFacts pair={pair} now={now} /> : null}
+        {open ? <PairFacts pair={pair} now={now} sinceInNote={NOTE_HISTORY.has(state.key)} /> : null}
       </div>
     </li>
   );
@@ -411,6 +460,7 @@ function MeshPairRow({
 function useWhy() {
   const { problem } = useMeshWords();
   const measuredOf = useMeasured();
+  const switchWhy = useSwitchWhy();
   return (pair: MeshPair, state: PairState, now: number): ReactNode => {
     const peer = pair.peer;
     const measured = measuredOf(peer);
@@ -418,20 +468,48 @@ function useWhy() {
       return <Trans>Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds.</Trans>;
     }
     if (!peer.running) return peer.problem ? problem(peer.reason, peer.problem) : null;
+    // A running pair can have a problem too, as a relay that keeps it or a relay move the agents still check (H1).
+    const trouble = peer.problem ? problem(peer.reason, peer.problem) : null;
+    const offer = switchWhy(peer, measured, now);
+    return trouble && offer ? (
+      <>
+        {trouble} {offer}
+      </>
+    ) : (
+      (trouble ?? offer)
+    );
+  };
+}
+
+/** Why a running pair's measured switch waits, or what Dockwell does with it on its own. */
+function useSwitchWhy() {
+  const { problem } = useMeshWords();
+  return (peer: ServerMeshPeer, measured: string, now: number): ReactNode => {
     const reason = peer.switchReviewReason;
     const retry = peer.switchRetryAt;
     const waits = retry !== undefined && timestampDate(retry).getTime() > now;
     if (!peer.pathSwitch) {
-      // A faster path that failed its proof is held back for its whole rejection, with nothing to switch to until then:
-      // the pair says when Dockwell tries it again.
-      if (reason?.code !== "recovery_rejected") return null;
-      return waits ? (
-        <Trans>
-          A faster path failed its last proof. Dockwell tries again in <Until at={retry} now={now} />.
-        </Trans>
-      ) : (
-        <Trans>A faster path failed its last proof. Dockwell tries again once its checks hold.</Trans>
-      );
+      // A faster path that failed is held back for its whole rejection, with nothing to switch to until then: the pair
+      // says when Dockwell tries it again, or, for one it can't prove on its own, when it can be reviewed again.
+      if (reason?.code === "recovery_rejected") {
+        return waits ? (
+          <Trans>
+            A faster path failed its last proof. Dockwell tries again in <Until at={retry} now={now} />.
+          </Trans>
+        ) : (
+          <Trans>A faster path failed its last proof. Dockwell tries again once its checks hold.</Trans>
+        );
+      }
+      if (REVIEW_AFTER_HOLD.has(reason?.code ?? "")) {
+        return waits ? (
+          <Trans>
+            A faster path failed its last switch. You can review it again in <Until at={retry} now={now} />.
+          </Trans>
+        ) : (
+          <Trans>A faster path failed its last switch. You can review it again once its checks hold.</Trans>
+        );
+      }
+      return null;
     }
     switch (reason?.code) {
       case undefined:
@@ -466,7 +544,7 @@ function Fact({ term, children }: { term: ReactNode; children: ReactNode }) {
 }
 
 /** A pair's facts, each with its label, in the panel's two columns. */
-function PairFacts({ pair, now }: { pair: MeshPair; now: number }) {
+function PairFacts({ pair, now, sinceInNote }: { pair: MeshPair; now: number; sinceInNote: boolean }) {
   const { t, i18n } = useLingui();
   const { path, outcome } = useMeshWords();
   const history = useHistory();
@@ -477,7 +555,7 @@ function PairFacts({ pair, now }: { pair: MeshPair; now: number }) {
   const mtu = peer.pathMtu;
   const milliseconds = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
   const fallbacks = peer.fallbackPaths.map(path).join(" · ");
-  const since = history(peer, now);
+  const since = sinceInNote ? null : history(peer, now);
   return (
     <dl className="facts">
       <Fact term={t`Path`}>

@@ -136,15 +136,18 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 				}
 			}
 		}
-		// A faster path that failed its proof stays held back for its whole
-		// rejection, not only the trial's own hold. A plan would refuse it, so
-		// it isn't offered: status says it was rejected and when it is tried
-		// again, and an older panel, which shows the reason only beside a
-		// switch, shows what it did before.
+		// A faster path that failed stays held back for its whole rejection,
+		// not only a trial's own hold. A plan would refuse it, so it isn't
+		// offered: status says what comes when the rejection lifts, and when.
+		// recovery_rejected means Dockwell proves it again on its own; another
+		// recovery code means it is offered for review then. An older panel,
+		// which shows the reason only beside a switch, shows what it did before.
 		if peer.PathSwitch == nil && held != nil {
-			peer.SwitchReviewReason = &v1.ServerMeshReason{Code: recoveryRejected}
-			if at := s.rejectedUntil(live, held, relay); !at.IsZero() {
-				peer.SwitchRetryAt = timestamppb.New(at)
+			if code := heldReason(s.recoveryAfterRejection(live, held, members, relay)); code != "" {
+				peer.SwitchReviewReason = &v1.ServerMeshReason{Code: code}
+				if at := s.rejectedUntil(live, held, relay); !at.IsZero() {
+					peer.SwitchRetryAt = timestamppb.New(at)
+				}
 			}
 		}
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {

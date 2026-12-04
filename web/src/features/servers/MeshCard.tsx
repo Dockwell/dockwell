@@ -34,7 +34,7 @@ import { type CSSProperties, useId, useState } from "react";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 
-import { calmPair, MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
+import { MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
 import { type MeshPair, meshPairs, onFallback } from "./meshPairs";
 import { useMeshWords } from "./meshWords";
 import { serverStateKind, useServerState, useServerStateCounts } from "./serverState";
@@ -490,13 +490,13 @@ function MeshCounts({ servers, pairs }: { servers: readonly ServerMesh[]; pairs:
   const counts = new Map<MeshKey, number>();
   for (const server of servers) counts.set(states.key(server), (counts.get(states.key(server)) ?? 0) + 1);
   let proving = 0;
-  let returning = 0;
+  let confirming = 0;
   let review = 0;
   for (const pair of pairs) {
     const state = pairStates(pair);
     if (state.key === "proving") proving++;
-    else if (state.key === "returning") returning++;
-    if (!calmPair(pair, state) && switchToReview(pair, state)) review++;
+    else if (state.key === "confirming") confirming++;
+    if (switchToReview(pair, state)) review++;
   }
   return (
     <ul className="mesh-counts" aria-label={t`Servers by private network state`}>
@@ -517,13 +517,16 @@ function MeshCounts({ servers, pairs }: { servers: readonly ServerMesh[]; pairs:
           />
         </li>
       ) : null}
-      {returning > 0 ? (
+      {confirming > 0 ? (
         <li>
           <StatusBadge
             status="deploying"
             label={t({
               context: "private network pair state",
-              message: plural(returning, { one: "# pair returning", other: "# pairs returning" }),
+              message: plural(confirming, {
+                one: "# pair confirming its return",
+                other: "# pairs confirming their return",
+              }),
             })}
             labelIsState
           />

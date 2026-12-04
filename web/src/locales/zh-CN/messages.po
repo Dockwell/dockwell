@@ -24465,6 +24465,10 @@ msgctxt "private network state"
 msgid "Waiting for {peer}"
 msgstr "正在等待 {peer}"
 
+msgctxt "private network pair state"
+msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
+msgstr "{confirming, plural, other {# 个节点对正在确认切回}}"
+
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
 msgstr "{n, plural, other {# 台正在检查路径}}"
@@ -24514,27 +24518,33 @@ msgid "{proving, plural, one {# pair proving a faster path} other {# pairs provi
 msgstr "{proving, plural, other {# 个节点对正在验证更快的路径}}"
 
 msgctxt "private network pair state"
-msgid "{returning, plural, one {# pair returning} other {# pairs returning}}"
-msgstr "{returning, plural, other {# 个节点对正在切回}}"
-
-msgctxt "private network pair state"
 msgid "{review, plural, one {# switch to review} other {# switches to review}}"
 msgstr "{review, plural, other {# 个切换待审核}}"
 
 msgid "A faster path failed its last proof. Dockwell tries again in <0/>."
-msgstr "更快的路径上次验证失败。Dockwell 将在<0/>后重试。"
+msgstr "更快的路径上次验证失败。Dockwell 将在 <0/> 后重试。"
 
 msgid "A faster path failed its last proof. Dockwell tries again once its checks hold."
 msgstr "更快的路径上次验证失败。检查稳定后，Dockwell 会再次尝试。"
 
+msgid "A faster path failed its last switch. You can review it again in <0/>."
+msgstr "更快的路径上次切换失败。你可以在 <0/> 后再次审核。"
+
+msgid "A faster path failed its last switch. You can review it again once its checks hold."
+msgstr "更快的路径上次切换失败。检查稳定后，你可以再次审核。"
+
 msgid "Back on {active} <0/>, after the new path failed"
-msgstr "新路径失败后，已于<0/>回到{active}"
+msgstr "新路径失败后，已于 <0/> 回到{active}"
 
 msgid "Back on {active} on its own <0/>, checked at full packet size"
-msgstr "已于<0/>自动回到{active}，并通过了完整包大小的检查"
+msgstr "已于 <0/> 自动回到{active}，并通过了完整包大小的检查"
 
 msgid "Back on {active} on its own <0/>, checking at full packet size"
-msgstr "已于<0/>自动回到{active}，正在以完整包大小检查"
+msgstr "已于 <0/> 自动回到{active}，正在以完整包大小检查"
+
+msgctxt "private network pair state"
+msgid "Confirming the return"
+msgstr "正在确认切回"
 
 msgid "Each pair"
 msgstr "每个节点对"
@@ -24549,7 +24559,7 @@ msgid "Measured alternatives"
 msgstr "已检测的备用路径"
 
 msgid "Moved to a faster relay address on its own <0/>, checking at full packet size"
-msgstr "已于<0/>自动切换到更快的中继地址，正在以完整包大小检查"
+msgstr "已于 <0/> 自动切换到更快的中继地址，正在以完整包大小检查"
 
 msgid "New relay address"
 msgstr "新中继地址"
@@ -24566,16 +24576,16 @@ msgid "On a fallback"
 msgstr "在回退路径上"
 
 msgid "On the reviewed relay address since <0/>"
-msgstr "自<0/>起使用已审核的中继地址"
+msgstr "自 <0/> 起使用已审核的中继地址"
 
 msgid "On the reviewed relay address since <0/>, checked at full packet size"
-msgstr "自<0/>起使用已审核的中继地址，并通过了完整包大小的检查"
+msgstr "自 <0/> 起使用已审核的中继地址，并通过了完整包大小的检查"
 
 msgid "On {active} since your review <0/>"
-msgstr "经你审核，自<0/>起使用{active}"
+msgstr "经你审核，自 <0/> 起使用{active}"
 
 msgid "On {active} since your review <0/>, checked at full packet size"
-msgstr "经你审核，自<0/>起使用{active}，并通过了完整包大小的检查"
+msgstr "经你审核，自 <0/> 起使用{active}，并通过了完整包大小的检查"
 
 msgid "Packet size"
 msgstr "包大小"
@@ -24598,10 +24608,6 @@ msgstr "正在验证更快的路径"
 
 msgid "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
 msgstr "正在影子隧道上验证{measured}。验证通过后，该节点对会自动切换过去。"
-
-msgctxt "private network pair state"
-msgid "Returning"
-msgstr "正在切回"
 
 msgid "Show all {total} pairs"
 msgstr "显示全部 {total} 个节点对"
@@ -24626,7 +24632,7 @@ msgid "{first} and {second}"
 msgstr "{first} 与 {second}"
 
 msgid "{measured} failed its last proof. Dockwell tries again in <0/>."
-msgstr "{measured}上次验证失败。Dockwell 将在<0/>后重试。"
+msgstr "{measured}上次验证失败。Dockwell 将在 <0/> 后重试。"
 
 msgid "{measured} failed its last proof. Dockwell tries again once its checks hold."
 msgstr "{measured}上次验证失败。检查稳定后，Dockwell 会再次尝试。"
@@ -24641,7 +24647,7 @@ msgid "{mtu} bytes"
 msgstr "{mtu} 字节"
 
 msgid "{previous} stopped answering <0/>"
-msgstr "{previous}于<0/>停止响应"
+msgstr "{previous}于 <0/> 停止响应"
 
 msgid "{received} received · {sent} sent"
 msgstr "已接收 {received} · 已发送 {sent}"

@@ -711,3 +711,82 @@ func TestFasterIsABetterKindOrAnotherRelayAddress(t *testing.T) {
 		t.Fatal("another relay address isn't a move status may hold")
 	}
 }
+
+// A reviewed switch to a path that can't return on its own fails and rolls
+// back: the path is held for its rejection, and status says it is offered
+// for review again then, never that Dockwell tries it on its own.
+func TestStatusSaysAHeldPathThatCantReturnOnItsOwnIsOfferedForReview(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	// Another pair shares a's public IPv4 ingress, so a return can't be proved on a shadow tunnel.
+	shared := &spec.FleetMeshPath{FirstServer: "a", SecondServer: "c", Kind: fleet.PathIPv4, FirstEndpoint: "192.0.2.1:51820"}
+	failed := proto.CloneOf(candidate)
+	failed.SwitchReason, failed.Previous, failed.SwitchedUnix = fleet.PathRecovered, pathSelection(live), s.paths.now.Add(-time.Minute).Unix()
+	back := proto.CloneOf(live)
+	back.SwitchReason, back.SwitchedUnix = fleet.PathRestored, s.paths.now.Unix()-1
+	s.rememberRejection(back, failed, true)
+	back.SwitchedUnix = s.paths.now.Add(-time.Hour).Unix() // its previous ingress is long gone
+	s.config.Paths = []*spec.FleetMeshPath{back, shared}
+	s.paths.approved[pairOf("a", "b")] = back
+	if got := s.recoveryAfterRejection(back, candidate, s.membersInFleet(), nil); got != recoveryExclusive {
+		t.Fatalf("once lifted, the held path waits for %q, want %q", got, recoveryExclusive)
+	}
+	peer := fixtureStatus(t, s)
+	want := time.Unix(back.GetRetryAfterUnix(), 0).Add(pathHold)
+	if peer.GetPathSwitch() != nil || peer.GetSwitchReviewReason().GetCode() != recoveryExclusive ||
+		!peer.GetSwitchRetryAt().AsTime().Equal(want) {
+		t.Fatalf("status says %v, switch %v, retry %v; want %s until %v", peer.GetSwitchReviewReason(),
+			peer.GetPathSwitch(), peer.GetSwitchRetryAt().AsTime(), recoveryExclusive, want)
+	}
+
+	// Without the shared ingress, the same rejection is one Dockwell tries again on its own.
+	s.config.Paths = []*spec.FleetMeshPath{back}
+	if peer := fixtureStatus(t, s); peer.GetSwitchReviewReason().GetCode() != recoveryRejected {
+		t.Fatalf("an automatic return's rejection says %v", peer.GetSwitchReviewReason())
+	}
+}
+
+func TestHeldReasonPromisesATryOnlyWhenDockwellMakesIt(t *testing.T) {
+	for after, want := range map[string]string{
+		"": recoveryRejected, recoveryHolding: recoveryRejected, recoveryOverlap: recoveryRejected,
+		recoveryEndpoints: recoveryEndpoints, recoveryExclusive: recoveryExclusive, recoveryAgentUpdate: recoveryAgentUpdate,
+		recoveryNotWorking: "",
+	} {
+		if got := heldReason(after); got != want {
+			t.Errorf("heldReason(%q) = %q, want %q", after, got, want)
+		}
+	}
+}
+
+// The proof takes the first candidate that may switch on its own; when the
+// first offered can't, the offer becomes the path under proof.
+func TestProvingNamesThePathUnderProof(t *testing.T) {
+	offer := func(kind, code string) *v1.ServerMeshPeer {
+		return &v1.ServerMeshPeer{
+			ServerId:           "b",
+			PathSwitch:         &v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "b", Kind: kind},
+			SwitchReviewReason: &v1.ServerMeshReason{Code: code},
+		}
+	}
+	rows := []*v1.ServerMesh{{ServerId: "a", Peers: []*v1.ServerMeshPeer{
+		offer(fleet.PathIPv4, recoveryEndpoints),
+		{ServerId: "c", PathSwitch: &v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "c", Kind: fleet.PathIPv4}},
+	}}}
+	markProving(rows, map[pathPair]*spec.FleetMeshPath{
+		pairOf("a", "b"): {FirstServer: "a", SecondServer: "b", Kind: fleet.PathIPv6},
+	})
+	ab, ac := rows[0].GetPeers()[0], rows[0].GetPeers()[1]
+	if !ab.GetSwitchProving() || ab.GetPathSwitch().GetKind() != fleet.PathIPv6 ||
+		ab.GetSwitchReviewReason().GetCode() != recoveryScheduled || ab.GetPathSwitch().GetFirstServerId() != "a" {
+		t.Fatalf("a proof of public IPv6 reads as %v", ab)
+	}
+	if ac.GetSwitchProving() || ac.GetPathSwitch().GetKind() != fleet.PathIPv4 {
+		t.Fatalf("a pair under no proof changed: %v", ac)
+	}
+	same := []*v1.ServerMesh{{ServerId: "b", Peers: []*v1.ServerMeshPeer{{
+		ServerId: "a", PathSwitch: &v1.ServerMeshPathSwitch{Kind: fleet.PathIPv6}, SwitchReviewReason: &v1.ServerMeshReason{Code: recoveryScheduled},
+	}}}}
+	markProving(same, map[pathPair]*spec.FleetMeshPath{pairOf("a", "b"): {Kind: fleet.PathIPv6}})
+	if p := same[0].GetPeers()[0]; !p.GetSwitchProving() || p.GetPathSwitch().GetKind() != fleet.PathIPv6 {
+		t.Fatalf("the other end's view of the proof reads as %v", p)
+	}
+}
