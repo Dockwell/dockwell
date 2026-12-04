@@ -178,7 +178,9 @@ const ahead = (minutes: number) => ({ seconds: BigInt(Math.floor(Date.now() / 10
 
 /** A pair's row, by its two names. */
 const pairRow = async (first: string, second: string) => {
-  const list = await screen.findByRole("list", { name: /^(Each pair|Pairs that need a look|每个节点对|需要查看的节点对)$/ });
+  const list = await screen.findByRole("list", {
+    name: /^(Each pair|Pairs that need a look|每个节点对|需要查看的节点对)$/,
+  });
   const toggle = await within(list).findByRole("button", { name: new RegExp(`^${first} .+ ${second}$`) });
   return toggle.closest("li") as HTMLElement;
 };
@@ -219,10 +221,10 @@ describe("pairs", () => {
     renderMesh(() => both(fallback));
     const mesh = within(await card());
     const counts = await mesh.findByRole("list", { name: "Servers by private network state" });
-    expect(within(counts).getByText("2 with pairs on a fallback").closest(".dw-status")).toHaveClass(
-      "dw-tone-warning",
-    );
-    const server = (await mesh.findByText("North", { selector: ".mesh-server-name" })).closest("summary") as HTMLElement;
+    expect(within(counts).getByText("2 with pairs on a fallback").closest(".dw-status")).toHaveClass("dw-tone-warning");
+    const server = (await mesh.findByText("North", { selector: ".mesh-server-name" })).closest(
+      "summary",
+    ) as HTMLElement;
     expect(within(server).getByText("1 pair on a fallback").closest(".dw-status")).toHaveClass("dw-tone-warning");
     expect(server).not.toHaveTextContent("Running");
     const row = await pairRow("North", "South");
@@ -256,9 +258,13 @@ describe("pairs", () => {
     renderMesh(() => both({ ...fallback, pathSwitch }), { changes: { planServerMesh } });
     const mesh = within(await card());
     const row = await pairRow("North", "South");
-    expect(within(row).getByText("Public IPv4 passed its checks. Working paths change only after review.")).toBeVisible();
+    expect(
+      within(row).getByText("Public IPv4 passed its checks. Working paths change only after review."),
+    ).toBeVisible();
     expect(mesh.getAllByRole("button", { name: "Switch to Public IPv4" })).toHaveLength(1);
-    expect(mesh.getByRole("list", { name: "Servers by private network state" })).toHaveTextContent("1 switch to review");
+    expect(mesh.getByRole("list", { name: "Servers by private network state" })).toHaveTextContent(
+      "1 switch to review",
+    );
     await userEvent.setup().click(within(row).getByRole("button", { name: "Switch to Public IPv4" }));
     expect(await screen.findByRole("dialog", { name: /review plan/i })).toBeVisible();
     expect(planServerMesh.mock.calls[0]?.[0]).toMatchObject({ pathSwitch });
@@ -280,7 +286,9 @@ describe("pairs", () => {
     renderMesh(() => both({ path: "tailscale", running: true, pathSwitch, switchReviewReason: { code } }));
     const row = await pairRow("North", "South");
     expect(within(row).getByText(message)).toBeVisible();
-    expect(within(row).getByRole("button", { name: locale === "en" ? "Switch to Public IPv4" : /公网 IPv4/ })).toBeVisible();
+    expect(
+      within(row).getByRole("button", { name: locale === "en" ? "Switch to Public IPv4" : /公网 IPv4/ }),
+    ).toBeVisible();
     const counts = screen.getByRole("list", { name: /Servers by private network state|按私有网络状态/ });
     // A switch Dockwell makes on its own isn't one to review.
     if (code === "recovery_scheduled") expect(counts.querySelector(".mesh-count-review")).toBeNull();
@@ -328,7 +336,12 @@ describe("pairs", () => {
   });
 
   it.each([
-    ["en", "preferred_path_returned", "Returning", /Back on Public IPv4 on its own \d+ min ago, checking at full packet size/],
+    [
+      "en",
+      "preferred_path_returned",
+      "Returning",
+      /Back on Public IPv4 on its own \d+ min ago, checking at full packet size/,
+    ],
     ["en", "relay_endpoint_returned", "Returning", /Moved to a faster relay address on its own \d+ min ago/],
     ["zh-CN", "preferred_path_returned", "正在切回", /公网 IPv4/],
   ] as const)("shows in %s a pair returning on its own after %s", async (locale, switchReason, word, note) => {
@@ -354,7 +367,11 @@ describe("pairs", () => {
 
   it.each([
     ["confirmed", "preferred_path_returned", /Back on Public IPv4 on its own 6 min ago, checked at full packet size/],
-    ["confirmed", "preferred_path_recovered", /On Public IPv4 since your review 6 min ago, checked at full packet size/],
+    [
+      "confirmed",
+      "preferred_path_recovered",
+      /On Public IPv4 since your review 6 min ago, checked at full packet size/,
+    ],
     ["reviewed", "preferred_path_recovered", /On Public IPv4 since your review 6 min ago$/],
     ["restored", "reviewed_path_restored", /Back on Public IPv4 6 min ago, after the new path failed/],
     ["reviewed", "relay_endpoint_changed", /On the reviewed relay address since 6 min ago$/],

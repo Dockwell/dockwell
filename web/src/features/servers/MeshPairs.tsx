@@ -59,7 +59,9 @@ function useMeasured() {
   const { t } = useLingui();
   const { path } = useMeshWords();
   return (peer: ServerMeshPeer) =>
-    peer.pathSwitch?.kind === "relay" && peer.path === "relay" ? t`New relay address` : path(peer.pathSwitch?.kind ?? "");
+    peer.pathSwitch?.kind === "relay" && peer.path === "relay"
+      ? t`New relay address`
+      : path(peer.pathSwitch?.kind ?? "");
 }
 
 /**
@@ -96,7 +98,11 @@ export function usePairStates(): (pair: MeshPair) => PairState {
       };
     }
     if (peer.running && peer.switchState === "returned") {
-      return { key: "returning", status: "deploying", word: t({ context: "private network pair state", message: "Returning" }) };
+      return {
+        key: "returning",
+        status: "deploying",
+        word: t({ context: "private network pair state", message: "Returning" }),
+      };
     }
     if (onFallback(peer)) {
       return {
@@ -185,7 +191,8 @@ function useHistory() {
     const at = peer.switchedAt;
     const active = path(peer.path);
     const previous = path(peer.previousPath);
-    const automatic = peer.switchReason === "preferred_path_returned" || peer.switchReason === "relay_endpoint_returned";
+    const automatic =
+      peer.switchReason === "preferred_path_returned" || peer.switchReason === "relay_endpoint_returned";
     if (peer.switchReason === "active_path_failed") {
       return (
         <Trans>
@@ -378,7 +385,7 @@ function MeshPairRow({
           {peer.path ? path(peer.path) : null}
           {relay ? <span className="mesh-pair-via"> {t`via ${relay}`}</span> : null}
         </span>
-        <StatusBadge status={state.status} label={state.word} labelIsState />
+        <StatusBadge status={state.status} label={state.word} labelIsState className="mesh-pair-state" />
         {note ? <span className="mesh-pair-note">{note}</span> : null}
       </div>
       {reason ? <p className="mesh-pair-why">{reason}</p> : null}

@@ -83,10 +83,7 @@ export const flow: Flow = {
         bytes(15, "active_path_failed"),
         bytes(16, "public_ipv4"),
         number(17, 1280),
-        bytes(
-          18,
-          Buffer.concat([bytes(1, "srv_stand_primary"), bytes(2, "srv_stand_third"), bytes(3, "public_ipv4")]),
-        ),
+        bytes(18, Buffer.concat([bytes(1, "srv_stand_primary"), bytes(2, "srv_stand_third"), bytes(3, "public_ipv4")])),
         bytes(20, bytes(1, "recovery_rejected")),
         bytes(21, number(1, seconds + 8 * 60)),
       ]);
@@ -151,7 +148,9 @@ export const flow: Flow = {
     );
     try {
       for (const width of [1440, 390]) {
-        step(`fleet mesh: at ${width} px the fallback shows on the server, its pair and the counts, with one Switch to`);
+        step(
+          `fleet mesh: at ${width} px the fallback shows on the server, its pair and the counts, with one Switch to`,
+        );
         await atWidth(page, { width, height: width === 390 ? 844 : 900 });
         await page.goto(`${origin}/servers`);
         const mesh = page.getByRole("region", { name: "Private network" });
