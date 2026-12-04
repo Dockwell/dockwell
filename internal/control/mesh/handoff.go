@@ -206,6 +206,11 @@ func (s *stream) observePaths(report *agentv1.MeshReport, now time.Time) bool {
 		oldMisses, oldFull := s.echoes[id].misses, s.echoes[id].fullMisses
 		pinned := current.endpoint != "" && peer.GetProbeEndpoint() == current.endpoint &&
 			peer.GetProbeRelayEndpoint() == current.relay && peer.GetProbeGeneration() == report.GetGeneration()
+		if installed[id].GetPinEndpoint() && !pinned {
+			// Traffic on a retained ingress can roam the peer between echoes.
+			// Count only samples that measured the selected path during the move.
+			continue
+		}
 		mtu := installed[id].GetRouteMtu()
 		full := pinned && mtu != 0 && peer.GetProbeMtu() == mtu
 		history.passed = peer.GetProbePassed() && (pinned || current.endpoint == "") || full && peer.GetFullProbePassed()
@@ -705,6 +710,19 @@ func (s snapshot) relayRestoreProbed(prior *spec.FleetMeshPath, relay *spec.Flee
 
 func (s snapshot) handoffCapable(member *spec.FleetMeshMember) bool {
 	return s.approvedIdentity(member) && s.reports[member.GetServerId()].GetSupportsPathHandoff()
+}
+
+// Name the fixed endpoints to restore if old-ingress traffic roams them.
+func (s snapshot) pinMovedPeer(peer *agentv1.MeshPeer, transit *agentv1.MeshTransit, live, previous *spec.FleetMeshPath, own, remote, relay *spec.FleetMeshMember) {
+	if previous == nil || peer.GetEndpoint() == "" || peer.GetRoaming() {
+		return
+	}
+	old := s.echoSelection(previous, own, remote, relay)
+	current := s.echoSelection(live, own, remote, relay)
+	peer.PinEndpoint = old.endpoint != current.endpoint || old.relay != current.relay
+	if peers := transit.GetPeers(); len(peers) == 1 && current.relay != "" && current.relay != old.relay && peers[0].GetEndpoint() == current.relay {
+		peers[0].PinEndpoint = true
+	}
 }
 
 // Keep the old and new ingress installed during asynchronous rollout. The

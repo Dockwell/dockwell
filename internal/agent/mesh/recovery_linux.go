@@ -855,12 +855,22 @@ func (m *Manager) selfRestore(lease *agentv1.MeshPathLease, settled *agentv1.Mes
 	if len(lease.GetRestorePeers()) == 0 || m.Fake || !m.running {
 		return settled
 	}
-	rows, err := readKernel(settled)
-	if err != nil {
-		m.logShadow("can't read WireGuard to confirm an automatic return; keeping it", "error", err)
-		return settled
+	sample := func() []*agentv1.MeshHandshake {
+		// The lease has expired, but its overlap rules remain in the kernel
+		// until this check decides which policy to install.
+		if err := repinMovedPeers(m.desired); err != nil {
+			m.logShadow("can't restore the selected endpoint to confirm an automatic return", "error", err)
+			return nil
+		}
+		rows, err := readKernel(settled)
+		if err != nil {
+			m.logShadow("can't read WireGuard to confirm an automatic return", "error", err)
+			return nil
+		}
+		probePeerEchoes(settled, rows, true)
+		return rows
 	}
-	out, restored := restoreAfterMisses(lease, settled, rows, probePeerEchoes, func() { time.Sleep(time.Second) })
+	out, restored := restoreAfterMisses(lease, settled, sample, func() { time.Sleep(time.Second) })
 	for _, id := range restored {
 		m.logShadow("no full-size echo on the returned path in 3 tries; wrote the previous endpoint back", "peer", id)
 	}
@@ -872,29 +882,39 @@ const selfRestoreMisses = 3
 
 // restoreAfterMisses probes until every restore peer has confirmed once or
 // missed selfRestoreMisses full-size echoes in a row.
-func restoreAfterMisses(lease *agentv1.MeshPathLease, settled *agentv1.MeshDesired, rows []*agentv1.MeshHandshake,
-	probe func(*agentv1.MeshDesired, []*agentv1.MeshHandshake, bool), wait func(),
+func restoreAfterMisses(lease *agentv1.MeshPathLease, settled *agentv1.MeshDesired,
+	sample func() []*agentv1.MeshHandshake, wait func(),
 ) (*agentv1.MeshDesired, []string) {
 	confirmed := map[string]bool{}
+	misses := map[string]int{}
 	for try := range selfRestoreMisses {
 		if try > 0 {
 			wait()
 		}
-		for _, row := range rows {
-			row.ProbePassed, row.FullProbePassed = false, false
+		for _, row := range sample() {
+			if row.GetProbeMtu() == 0 || !measuredSettledPath(settled, row) {
+				continue
+			}
+			id := row.GetServerId()
+			if row.GetFullProbePassed() {
+				confirmed[id] = true
+			} else {
+				misses[id]++
+			}
 		}
-		probe(settled, rows, true)
 		pending := false
 		for _, restore := range lease.GetRestorePeers() {
-			if slices.ContainsFunc(rows, func(row *agentv1.MeshHandshake) bool {
-				return row.GetServerId() == restore.GetServerId() && row.GetFullProbePassed() && pinnedSettledEcho(settled, row)
-			}) {
-				confirmed[restore.GetServerId()] = true
-			}
 			pending = pending || !confirmed[restore.GetServerId()]
 		}
 		if !pending {
 			return settled, nil
+		}
+	}
+	for _, restore := range lease.GetRestorePeers() {
+		id := restore.GetServerId()
+		if misses[id] < selfRestoreMisses {
+			// An echo off the selected endpoint supplies no rollback evidence.
+			confirmed[id] = true
 		}
 	}
 	return restoreUnconfirmed(lease, settled, confirmed)

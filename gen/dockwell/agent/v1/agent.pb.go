@@ -25419,8 +25419,10 @@ type MeshPeer struct {
 	// Slice 2. Alternate approved ingress addresses during a handoff.
 	AlternateOuterAddresses []string `protobuf:"bytes,630,rep,name=alternate_outer_addresses,json=alternateOuterAddresses,proto3" json:"alternate_outer_addresses,omitempty"`
 	RouteMtu                uint32   `protobuf:"varint,631,opt,name=route_mtu,json=routeMtu,proto3" json:"route_mtu,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Reapply the selected endpoint if WireGuard roams during an ingress overlap.
+	PinEndpoint   bool `protobuf:"varint,632,opt,name=pin_endpoint,json=pinEndpoint,proto3" json:"pin_endpoint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MeshPeer) Reset() {
@@ -25535,6 +25537,13 @@ func (x *MeshPeer) GetRouteMtu() uint32 {
 		return x.RouteMtu
 	}
 	return 0
+}
+
+func (x *MeshPeer) GetPinEndpoint() bool {
+	if x != nil {
+		return x.PinEndpoint
+	}
+	return false
 }
 
 // MeshNetwork identifies an environment's routed subnet on one server.
@@ -29481,7 +29490,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
 	"\x04port\x18\x03 \x01(\rR\x04port\x12%\n" +
-	"\x0edocker_address\x18\x04 \x01(\tR\rdockerAddress\"\xcd\x03\n" +
+	"\x0edocker_address\x18\x04 \x01(\tR\rdockerAddress\"\xf1\x03\n" +
 	"\bMeshPeer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1d\n" +
 	"\n" +
@@ -29497,7 +29506,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\aroaming\x18\n" +
 	" \x01(\bR\aroaming\x12;\n" +
 	"\x19alternate_outer_addresses\x18\xf6\x04 \x03(\tR\x17alternateOuterAddresses\x12\x1c\n" +
-	"\troute_mtu\x18\xf7\x04 \x01(\rR\brouteMtu\";\n" +
+	"\troute_mtu\x18\xf7\x04 \x01(\rR\brouteMtu\x12\"\n" +
+	"\fpin_endpoint\x18\xf8\x04 \x01(\bR\vpinEndpoint\";\n" +
 	"\vMeshNetwork\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x16\n" +
 	"\x06subnet\x18\x02 \x01(\tR\x06subnet\"\x8e\f\n" +

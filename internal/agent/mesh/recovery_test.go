@@ -165,30 +165,34 @@ func TestSelfRestoreNeedsThreeFullSizeMisses(t *testing.T) {
 	}}
 	// passes says, per try, whether each peer's full-size echo answers. A
 	// small echo always answers.
-	run := func(passes map[string][]bool) (*agentv1.MeshDesired, []string, int) {
+	run := func(passes map[string][]bool, roam bool) (*agentv1.MeshDesired, []string, int) {
 		t.Helper()
-		rows := []*agentv1.MeshHandshake{{ServerId: "b"}, {ServerId: "c"}}
 		tries := 0
-		probe := func(d *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
-			if !full {
-				t.Fatal("self-restore decided on small echoes only")
-			}
+		sample := func() []*agentv1.MeshHandshake {
+			rows := []*agentv1.MeshHandshake{{ServerId: "b"}, {ServerId: "c"}}
 			for i, row := range rows {
-				row.ProbePassed, row.ProbeEndpoint, row.ProbeGeneration, row.ProbeMtu = true, d.GetPeers()[i].GetEndpoint(), 4, 1440
+				row.ProbePassed, row.ProbeEndpoint, row.ProbeGeneration, row.ProbeMtu = true, settled.GetPeers()[i].GetEndpoint(), 4, 1440
 				row.FullProbePassed = passes[row.GetServerId()][tries]
+				if roam && row.GetServerId() == "c" {
+					row.ProbeEndpoint = "100.64.0.3:51820"
+				}
 			}
 			tries++
+			return rows
 		}
-		out, restored := restoreAfterMisses(lease, settled, rows, probe, func() {})
+		out, restored := restoreAfterMisses(lease, settled, sample, func() {})
 		return out, restored, tries
 	}
-	if out, restored, tries := run(map[string][]bool{"b": {true, true, true}, "c": {false, false, true}}); out != settled || len(restored) != 0 || tries != 3 {
+	if out, restored, tries := run(map[string][]bool{"b": {true, true, true}, "c": {false, false, true}}, false); out != settled || len(restored) != 0 || tries != 3 {
 		t.Fatalf("a peer that missed twice and then answered was restored: %v %v after %d tries", out, restored, tries)
 	}
-	if out, restored, tries := run(map[string][]bool{"b": {true, true, true}, "c": {true, false, false}}); out != settled || len(restored) != 0 || tries != 1 {
+	if out, restored, tries := run(map[string][]bool{"b": {true, true, true}, "c": {true, false, false}}, false); out != settled || len(restored) != 0 || tries != 1 {
 		t.Fatalf("a peer confirmed on the first try was probed again or restored: %v %v after %d tries", out, restored, tries)
 	}
-	out, restored, tries := run(map[string][]bool{"b": {true, true, true}, "c": {false, false, false}})
+	if out, restored, _ := run(map[string][]bool{"b": {true, true, true}, "c": {false, false, false}}, true); out != settled || len(restored) != 0 {
+		t.Fatalf("off-path misses restored the previous selection: %v %v", out, restored)
+	}
+	out, restored, tries := run(map[string][]bool{"b": {true, true, true}, "c": {false, false, false}}, false)
 	if tries != 3 || len(restored) != 1 || restored[0] != "c" || out.GetPeers()[0].GetEndpoint() != "192.0.2.2:51820" ||
 		out.GetPeers()[1].GetEndpoint() != "100.64.0.3:51820" || out.GetPeers()[1].GetAlternateOuterAddresses()[0] != "100.64.0.3" ||
 		settled.GetPeers()[1].GetEndpoint() != "192.0.2.3:51820" {

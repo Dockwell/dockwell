@@ -182,6 +182,9 @@ func (m *Manager) repair(ctx context.Context) {
 		if sum, err := m.firewallState(ctx); err == nil && linkErr == nil && sum == m.firewallHash && m.guardPresent(ctx) {
 			if err := m.setRule(ctx, iptables, dockerForwardRule(), true); err == nil {
 				if m.desired.GetTransit() == nil || m.setRule(ctx, iptables, interfaceForwardRule(fleet.TransitInterface), true) == nil {
+					if err := repinOverlap(m.desired); err != nil && m.Log != nil {
+						m.Log.WarnContext(ctx, "can't restore the selected mesh endpoint", "error", err)
+					}
 					// A proxy made again is in another cgroup, or one with another ID,
 					// which the rules name.
 					if len(m.desired.GetIngress()) > 0 || len(m.buildPaths) > 0 || m.buildDirty {

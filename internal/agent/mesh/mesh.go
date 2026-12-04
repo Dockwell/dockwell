@@ -328,6 +328,7 @@ func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
 		d.PathMtu, d.Generation, d.Transit, d.DnsRecords, d.PathLease = 0, 0, nil, nil, nil
 		for _, peer := range d.GetPeers() {
 			peer.Endpoint, peer.OuterAddress, peer.KeepAlive, peer.Roaming = "", "", false, false
+			peer.PinEndpoint = false
 			peer.AlternateOuterAddresses, peer.RouteMtu = nil, 0
 		}
 		return d

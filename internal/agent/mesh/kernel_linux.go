@@ -293,7 +293,8 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows, pr
 			}
 			past := priorPeers[string(peer.GetPublicKey())]
 			if pc.Endpoint != nil && prior.Endpoint != nil &&
-				(prior.Endpoint.String() == pc.Endpoint.String() || past.GetEndpoint() == peer.GetEndpoint() && !withdrewIngress(past, peer)) {
+				(prior.Endpoint.String() == pc.Endpoint.String() || past.GetEndpoint() == peer.GetEndpoint() &&
+					!past.GetPinEndpoint() && !peer.GetPinEndpoint() && !withdrewIngress(past, peer)) {
 				// An unchanged peer can keep roaming unless this update withdraws its overlap.
 				pc.Endpoint = nil
 			}
@@ -391,7 +392,76 @@ func replaceRoutes(link netlink.Link, wanted []netlink.Route) error {
 	return nil
 }
 
+// Restore only the fixed endpoints named by a live overlap. Previous ingress
+// stays available to peers that are still applying the move.
+func repinOverlap(desired *agentv1.MeshDesired) error {
+	lease := desired.GetPathLease()
+	if lease == nil || lease.GetId() != "" || settledPolicy(desired, time.Now()) != desired {
+		return nil
+	}
+	return repinMovedPeers(desired)
+}
+
+func repinMovedPeers(desired *agentv1.MeshDesired) error {
+	primary, transit := desired.GetPeers(), transitPeers(desired.GetTransit())
+	primaryPins := slices.ContainsFunc(primary, (*agentv1.MeshPeer).GetPinEndpoint)
+	transitPins := slices.ContainsFunc(transit, (*agentv1.MeshPeer).GetPinEndpoint)
+	if !primaryPins && !transitPins {
+		return nil
+	}
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if transitPins {
+		if err := repinMeshLink(c, fleet.TransitInterface, fleet.TransitAlias, transit); err != nil {
+			return err
+		}
+	}
+	if primaryPins {
+		return repinMeshLink(c, fleet.Interface, fleet.InterfaceAlias, primary)
+	}
+	return nil
+}
+
+func repinMeshLink(c *wgctrl.Client, name, alias string, peers []*agentv1.MeshPeer) error {
+	if _, err := ownedMeshLink(name, alias); err != nil {
+		return err
+	}
+	device, err := c.Device(name)
+	if err != nil {
+		return err
+	}
+	if updates := roamedEndpointUpdates(device, peers); len(updates) != 0 {
+		return c.ConfigureDevice(name, wgtypes.Config{Peers: updates})
+	}
+	return nil
+}
+
+func roamedEndpointUpdates(device *wgtypes.Device, peers []*agentv1.MeshPeer) []wgtypes.PeerConfig {
+	var updates []wgtypes.PeerConfig
+	for _, peer := range peers {
+		if !peer.GetPinEndpoint() {
+			continue
+		}
+		key, keyErr := wgtypes.NewKey(peer.GetPublicKey())
+		endpoint, endpointErr := fleet.Endpoint(peer.GetEndpoint())
+		if keyErr != nil || endpointErr != nil {
+			continue
+		}
+		i := slices.IndexFunc(device.Peers, func(installed wgtypes.Peer) bool { return installed.PublicKey == key })
+		if i >= 0 && (device.Peers[i].Endpoint == nil || device.Peers[i].Endpoint.String() != endpoint.String()) {
+			updates = append(updates, wgtypes.PeerConfig{PublicKey: key, UpdateOnly: true, Endpoint: net.UDPAddrFromAddrPort(endpoint)})
+		}
+	}
+	return updates
+}
+
 func readKernel(desired *agentv1.MeshDesired) ([]*agentv1.MeshHandshake, error) {
+	if err := repinOverlap(desired); err != nil {
+		return nil, fmt.Errorf("restore the selected mesh endpoint: %w", err)
+	}
 	c, err := wgctrl.New()
 	if err != nil {
 		return nil, err

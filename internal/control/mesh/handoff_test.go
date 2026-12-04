@@ -609,6 +609,46 @@ func TestConfirmationRequiresEchoOnTheSettledSelectionAndGeneration(t *testing.T
 	}
 }
 
+func TestRoamingDuringReviewedMoveDoesNotCountTowardRollback(t *testing.T) {
+	now := time.Now()
+	const selected, previous = "198.51.100.2:51820", "100.64.0.2:51820"
+	move := &spec.FleetMeshPath{
+		Kind: fleet.PathIPv4, FirstServer: "a", SecondServer: "b", FirstEndpoint: "198.51.100.1:51820", SecondEndpoint: selected,
+		SwitchReason: fleet.PathRecovered, SwitchedUnix: now.Unix(),
+	}
+	prior := &spec.FleetMeshPath{
+		Kind: fleet.PathTailscale, FirstServer: "a", SecondServer: "b", FirstEndpoint: "100.64.0.1:51820", SecondEndpoint: previous,
+	}
+	settled := &agentv1.MeshDesired{Generation: 4, Peers: []*agentv1.MeshPeer{{
+		ServerId: "b", Endpoint: selected, RouteMtu: fleet.PathMTUIPv4,
+	}}}
+	policy := proto.CloneOf(settled)
+	policy.PathLease = &agentv1.MeshPathLease{Settled: settled, ExpiresUnix: now.Add(90 * time.Second).Unix()}
+	snap := snapshot{paths: pathInventory{now: now}}
+	snap.pinMovedPeer(policy.Peers[0], nil, move, prior, &spec.FleetMeshMember{ServerId: "a"}, &spec.FleetMeshMember{ServerId: "b"}, nil)
+	if !policy.Peers[0].GetPinEndpoint() || settled.Peers[0].GetPinEndpoint() {
+		t.Fatal("the reviewed move did not limit endpoint pinning to the overlap")
+	}
+	s := &stream{applied: policy}
+	row := &agentv1.MeshHandshake{ServerId: "b", ObservedEndpoint: previous, ProbeEndpoint: previous, ProbeGeneration: 4, ProbeMtu: fleet.PathMTUIPv4}
+	report := &agentv1.MeshReport{Running: true, Generation: 4, Peers: []*agentv1.MeshHandshake{row}}
+	for range pathMisses {
+		snap.paths.now = snap.paths.now.Add(4 * time.Second)
+		s.observePaths(report, snap.paths.now)
+	}
+	if snap.reviewMiss(move, s.echoes["b"]) {
+		t.Fatal("off-path echoes triggered rollback")
+	}
+	row.ObservedEndpoint, row.ProbeEndpoint, row.ProbePassed = selected, selected, true
+	for range pathMisses {
+		snap.paths.now = snap.paths.now.Add(4 * time.Second)
+		s.observePaths(report, snap.paths.now)
+	}
+	if !snap.reviewMiss(move, s.echoes["b"]) {
+		t.Fatal("full-size misses on the selected endpoint did not trigger rollback")
+	}
+}
+
 func TestLegacyRelayKeepsOtherPairsWhenOneCanExit(t *testing.T) {
 	members := map[string]*spec.FleetMeshMember{}
 	for _, id := range []string{"a", "b", "c", "relay"} {

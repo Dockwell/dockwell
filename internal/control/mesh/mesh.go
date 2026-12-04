@@ -848,6 +848,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			peer.Networks = s.networks[other.GetServerId()]
 			peer.Links = s.peerLinks(id, other.GetServerId())
 			normalPeers = append(normalPeers, proto.CloneOf(peer))
+			s.pinMovedPeer(peer, d.GetTransit(), path, previous, member, other, relay)
 			for _, row := range trialLease.GetTrialPeers() {
 				if row.GetServerId() == other.GetServerId() {
 					peer.RouteMtu = row.GetMtu()

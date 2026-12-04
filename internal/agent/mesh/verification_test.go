@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -33,6 +34,26 @@ func TestExpiredPathLeaseRestoresSettledPolicy(t *testing.T) {
 	}
 	if got := settledPolicy(prepare, now.Add(time.Minute)); !proto.Equal(got, active) {
 		t.Fatalf("expired prepare did not restore the active policy: %v", got)
+	}
+}
+
+func TestOverlapRepinsOnlyMovedWireGuardPeers(t *testing.T) {
+	moved, unrelated, alreadyPinned := wgtypes.Key{1}, wgtypes.Key{2}, wgtypes.Key{3}
+	old := &net.UDPAddr{IP: net.ParseIP("100.64.0.2"), Port: 51820}
+	selected := &net.UDPAddr{IP: net.ParseIP("198.51.100.2"), Port: 51820}
+	device := &wgtypes.Device{Peers: []wgtypes.Peer{
+		{PublicKey: moved, Endpoint: old},
+		{PublicKey: unrelated, Endpoint: old},
+		{PublicKey: alreadyPinned, Endpoint: selected},
+	}}
+	peers := []*agentv1.MeshPeer{
+		{PublicKey: moved[:], Endpoint: selected.String(), PinEndpoint: true, AlternateOuterAddresses: []string{old.IP.String()}},
+		{PublicKey: unrelated[:], Endpoint: selected.String()},
+		{PublicKey: alreadyPinned[:], Endpoint: selected.String(), PinEndpoint: true},
+	}
+	updates := roamedEndpointUpdates(device, peers)
+	if len(updates) != 1 || updates[0].PublicKey != moved || !updates[0].UpdateOnly || updates[0].Endpoint.String() != selected.String() || updates[0].ReplaceAllowedIPs {
+		t.Fatalf("want an endpoint-only update for the moved peer, got %v", updates)
 	}
 }
 
