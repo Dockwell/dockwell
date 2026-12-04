@@ -4,6 +4,7 @@ package mesh
 
 import (
 	"bytes"
+	"maps"
 	"testing"
 	"time"
 
@@ -615,5 +616,98 @@ func TestStatusMarksAPairUnderProof(t *testing.T) {
 	markProving([]*v1.ServerMesh{row}, m.provingPairs())
 	if row.GetPeers()[0].GetSwitchProving() {
 		t.Fatal("a fallback trial reads as a proof of a faster path")
+	}
+}
+
+// A pair on a fallback whose faster path failed its proof: GetServerMesh
+// says so, and when it is tried again, for the whole rejection, never
+// offering the switch a plan would refuse; then offers it again once the
+// rejection lifts, and an automatic return may prove it.
+func TestStatusHoldsARejectedReturnForItsWholeRejection(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	fell := proto.CloneOf(live)
+	fell.SwitchReason, fell.Previous = fleet.PathFailed, pathSelection(candidate)
+	s.config.Paths = []*spec.FleetMeshPath{fell}
+	s.paths.approved[pairOf("a", "b")] = fell
+	if peer := fixtureStatus(t, s); peer.GetPathSwitch().GetKind() != fleet.PathIPv4 ||
+		peer.GetSwitchReviewReason().GetCode() != recoveryScheduled {
+		t.Fatalf("before its proof, the faster path isn't offered: %v", peer)
+	}
+
+	// Its proof fails, conclusively: the trial holds it for 2 minutes and
+	// records a rejection for 10.
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if m.prepareRecovery(s, nil) == nil {
+		t.Fatal("no lease")
+	}
+	m.pathTrial.started = true
+	s.reports["b"] = proto.CloneOf(s.reports["b"])
+	s.reports["b"].TrialFailedLease = m.pathTrial.id
+	m.prepareTrial(s, nil)
+	restored := m.rejectedPaths(s)
+	if restored == nil {
+		t.Fatal("the failed proof recorded no rejection")
+	}
+	s.config = restored
+	rejected := fleet.ReviewedPath(restored, "a", "b")
+	s.paths.approved[pairOf("a", "b")] = rejected
+	s.paths.failedPathTrials = maps.Clone(m.failedPathTrials)
+	hold := s.paths.failedPathTrials[trialFailure(candidate)]
+	deadline := time.Unix(rejected.GetRetryAfterUnix(), 0)
+	if hold.IsZero() || !hold.Before(deadline) {
+		t.Fatalf("the trial's hold %v isn't inside the rejection to %v", hold, deadline)
+	}
+	held := func(phase string) {
+		t.Helper()
+		peer := fixtureStatus(t, s)
+		if peer.GetPathSwitch() != nil {
+			t.Fatalf("%s: a switch the plan would refuse is offered: %v", phase, peer.GetPathSwitch())
+		}
+		if peer.GetSwitchReviewReason().GetCode() != recoveryRejected ||
+			!peer.GetSwitchRetryAt().AsTime().Equal(deadline.Add(pathHold)) {
+			t.Fatalf("%s: status says %v, retry %v; want rejected until %v", phase,
+				peer.GetSwitchReviewReason(), peer.GetSwitchRetryAt().AsTime(), deadline.Add(pathHold))
+		}
+		if _, _, err := s.reviewPathChange(&v1.ServerMeshPathSwitch{FirstServerId: "a", SecondServerId: "b", Kind: fleet.PathIPv4}); err == nil {
+			t.Fatalf("%s: a plan took the rejected path", phase)
+		}
+	}
+	held("during the trial's hold")
+
+	// The trial's hold ends: the manager drops it from the snapshot it reads.
+	delete(s.paths.failedPathTrials, trialFailure(candidate))
+	held("after the trial's hold")
+
+	// The rejection lifts, and its checks have held since: offered again,
+	// and Dockwell may prove it on its own.
+	lifted := proto.CloneOf(rejected)
+	past := s.paths.now.Add(-pathHold - time.Minute).Unix()
+	lifted.RetryAfterUnix = past
+	for _, row := range lifted.GetRejectedTrials() {
+		row.RetryAfterUnix = past
+	}
+	s.config.Paths = []*spec.FleetMeshPath{lifted}
+	s.paths.approved[pairOf("a", "b")] = lifted
+	s.reports["b"] = proto.CloneOf(s.reports["b"])
+	s.reports["b"].TrialFailedLease = ""
+	peer := fixtureStatus(t, s)
+	if peer.GetPathSwitch().GetKind() != fleet.PathIPv4 || peer.GetSwitchReviewReason().GetCode() != recoveryScheduled ||
+		peer.GetSwitchRetryAt() != nil {
+		t.Fatalf("once the rejection lifts, status says %v", peer)
+	}
+	again := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if again.prepareRecovery(s, nil) == nil {
+		t.Fatal("once the rejection lifts, no proof opens for the return")
+	}
+}
+
+func TestFasterIsABetterKindOrAnotherRelayAddress(t *testing.T) {
+	_, live, candidate := recoveryFixture(t)
+	if faster(candidate, live) || !faster(live, candidate) {
+		t.Fatal("Tailscale reads as faster than public IPv4")
+	}
+	relay := &spec.FleetMeshPath{Kind: fleet.PathRelay}
+	if !faster(relay, relay) {
+		t.Fatal("another relay address isn't a move status may hold")
 	}
 }

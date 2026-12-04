@@ -316,6 +316,30 @@ describe("pairs", () => {
     expect(row).toHaveTextContent("Public IPv4 failed its last proof. Dockwell tries again once its checks hold.");
   });
 
+  it("says a faster path is held back for its whole rejection, with no switch the plan would refuse", async () => {
+    // After the trial's own hold, the control plane offers no switch, and says when the path is tried again.
+    const view = renderMesh(() =>
+      both({ ...fallback, switchReviewReason: { code: "recovery_rejected" }, switchRetryAt: ahead(5) }),
+    );
+    let row = await pairRow("North", "South");
+    expect(within(row).getByText("On a fallback").closest(".dw-status")).toHaveClass("dw-tone-warning");
+    expect(row.querySelector(".mesh-pair-why")).toHaveTextContent(
+      /^A faster path failed its last proof\. Dockwell tries again in [45] min\.$/,
+    );
+    expect(row.querySelector(".mesh-pair-why time")).toHaveAttribute("title", expect.stringMatching(/\d{2}:\d{2}/));
+    expect(within(row).queryByRole("button", { name: /Switch to/ })).toBeNull();
+    expect(
+      screen.getByRole("list", { name: "Servers by private network state" }).querySelector(".mesh-count-review"),
+    ).toBeNull();
+    view.unmount();
+
+    renderMesh(() => both({ ...fallback, switchReviewReason: { code: "recovery_rejected" } }));
+    row = await pairRow("North", "South");
+    expect(row.querySelector(".mesh-pair-why")).toHaveTextContent(
+      "A faster path failed its last proof. Dockwell tries again once its checks hold.",
+    );
+  });
+
   it("shows a pair proving a faster path as work in flight, with nothing to press", async () => {
     const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
     renderMesh(() =>

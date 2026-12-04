@@ -28,6 +28,25 @@ func (s snapshot) reviewPathFailed(live *spec.FleetMeshPath, a, b, relay *spec.F
 // Plan and status use the same candidates. Reviewed changes can use an
 // asymmetric or shared ingress because they never open an automatic trial.
 func (s snapshot) reviewedAlternatives(live *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) []*spec.FleetMeshPath {
+	var offered []*spec.FleetMeshPath
+	for _, candidate := range s.measuredAlternatives(live, members, relay) {
+		if !candidate.rejected {
+			offered = append(offered, candidate.path)
+		}
+	}
+	return offered
+}
+
+// measuredAlternative is a candidate that passed its checks, and whether a
+// failed proof holds it back until its rejection lifts. A held candidate is
+// never offered, as a plan would refuse it; status says when it is tried
+// again instead.
+type measuredAlternative struct {
+	path     *spec.FleetMeshPath
+	rejected bool
+}
+
+func (s snapshot) measuredAlternatives(live *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) []measuredAlternative {
 	if !s.config.GetReviewedPaths() || live == nil {
 		return nil
 	}
@@ -37,16 +56,16 @@ func (s snapshot) reviewedAlternatives(live *spec.FleetMeshPath, members map[str
 		return nil
 	}
 	failed := s.reviewPathFailed(live, a, b, relay)
-	var alternatives []*spec.FleetMeshPath
+	var alternatives []measuredAlternative
 	for _, kind := range []string{fleet.PathIPv4, fleet.PathIPv6, fleet.PathTailscale} {
 		if !failed && pathRank(kind) > pathRank(live.GetKind()) ||
 			live.GetKind() == fleet.PathRelay && s.relayExitBlocked(pair, relay, members) {
 			continue
 		}
 		if p := s.directOfKind(pair, kind, s.probePassed); p != nil &&
-			!proto.Equal(pathSelection(live), p) && !keepPath(live, p) && !s.rejectedPath(live, p, relay) &&
+			!proto.Equal(pathSelection(live), p) && !keepPath(live, p) &&
 			(failed || p.GetFirstEndpoint() == "" || p.GetSecondEndpoint() == "" || s.paddedPath(p, relay)) {
-			alternatives = append(alternatives, p)
+			alternatives = append(alternatives, measuredAlternative{p, s.rejectedPath(live, p, relay)})
 		}
 	}
 	if relay == nil || !s.handoffCapable(relay) {
@@ -56,9 +75,7 @@ func (s snapshot) reviewedAlternatives(live *spec.FleetMeshPath, members map[str
 		if replacement := s.measuredRelayGroup(live, members, relay); replacement != "" && s.relayGroupRollbackReady(live, members, relay) {
 			p := pathSelection(live)
 			p.RelayEndpoint = replacement
-			if !s.rejectedPath(live, p, relay) {
-				alternatives = append(alternatives, p)
-			}
+			alternatives = append(alternatives, measuredAlternative{p, s.rejectedPath(live, p, relay)})
 		}
 	} else if failed && relay != a && relay != b && !s.relayAdmissionHeld(relay, members) {
 		endpoints := relayClientEndpoints(s.config, relay)
@@ -66,11 +83,11 @@ func (s snapshot) reviewedAlternatives(live *spec.FleetMeshPath, members map[str
 		p := &spec.FleetMeshPath{FirstServer: pair.first, SecondServer: pair.second, Kind: fleet.PathRelay, RelayEndpoint: endpoint}
 		if s.relayTested(a, b, relay, endpoint) && slices.ContainsFunc(s.paths.endpoints[relay.GetServerId()], func(ep *agentv1.MeshPathProbeEndpoint) bool {
 			return ep.GetKind() == fleet.PathRelay && ep.GetAddress() == endpoint
-		}) && !s.rejectedPath(live, p, relay) {
+		}) {
 			graph := proto.CloneOf(s.config)
 			graph.Paths = append(graph.Paths, p)
 			if !s.restrictedRelayUnavailable(graph, members) {
-				alternatives = append(alternatives, p)
+				alternatives = append(alternatives, measuredAlternative{p, s.rejectedPath(live, p, relay)})
 			}
 		}
 	}

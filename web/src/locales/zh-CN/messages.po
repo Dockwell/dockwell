@@ -24521,6 +24521,12 @@ msgctxt "private network pair state"
 msgid "{review, plural, one {# switch to review} other {# switches to review}}"
 msgstr "{review, plural, other {# 个切换待审核}}"
 
+msgid "A faster path failed its last proof. Dockwell tries again in <0/>."
+msgstr "更快的路径上次验证失败。Dockwell 将在<0/>后重试。"
+
+msgid "A faster path failed its last proof. Dockwell tries again once its checks hold."
+msgstr "更快的路径上次验证失败。检查稳定后，Dockwell 会再次尝试。"
+
 msgid "Back on {active} <0/>, after the new path failed"
 msgstr "新路径失败后，已于<0/>回到{active}"
 

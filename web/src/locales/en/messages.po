@@ -24521,6 +24521,12 @@ msgctxt "private network pair state"
 msgid "{review, plural, one {# switch to review} other {# switches to review}}"
 msgstr "{review, plural, one {# switch to review} other {# switches to review}}"
 
+msgid "A faster path failed its last proof. Dockwell tries again in <0/>."
+msgstr "A faster path failed its last proof. Dockwell tries again in <0/>."
+
+msgid "A faster path failed its last proof. Dockwell tries again once its checks hold."
+msgstr "A faster path failed its last proof. Dockwell tries again once its checks hold."
+
 msgid "Back on {active} <0/>, after the new path failed"
 msgstr "Back on {active} <0/>, after the new path failed"
 

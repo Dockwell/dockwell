@@ -116,7 +116,15 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			}
 		}
 		peer.Tests = s.pairTests(id, to, testsRelay)
-		for _, candidate := range s.reviewedAlternatives(live, members, relay) {
+		var held *spec.FleetMeshPath
+		for _, measured := range s.measuredAlternatives(live, members, relay) {
+			candidate := measured.path
+			if measured.rejected {
+				if held == nil && faster(live, candidate) {
+					held = candidate
+				}
+				continue
+			}
 			peer.FallbackPaths = append(peer.FallbackPaths, candidate.GetKind())
 			if peer.PathSwitch == nil {
 				peer.PathSwitch = &v1.ServerMeshPathSwitch{FirstServerId: id, SecondServerId: to, Kind: candidate.GetKind()}
@@ -126,6 +134,17 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 						peer.SwitchRetryAt = timestamppb.New(at)
 					}
 				}
+			}
+		}
+		// A faster path that failed its proof stays held back for its whole
+		// rejection, not only the trial's own hold. A plan would refuse it, so
+		// it isn't offered: status says it was rejected and when it is tried
+		// again, and an older panel, which shows the reason only beside a
+		// switch, shows what it did before.
+		if peer.PathSwitch == nil && held != nil {
+			peer.SwitchReviewReason = &v1.ServerMeshReason{Code: recoveryRejected}
+			if at := s.rejectedUntil(live, held, relay); !at.IsZero() {
+				peer.SwitchRetryAt = timestamppb.New(at)
 			}
 		}
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {

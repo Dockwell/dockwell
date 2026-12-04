@@ -418,8 +418,21 @@ function useWhy() {
       return <Trans>Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds.</Trans>;
     }
     if (!peer.running) return peer.problem ? problem(peer.reason, peer.problem) : null;
-    if (!peer.pathSwitch) return null;
     const reason = peer.switchReviewReason;
+    const retry = peer.switchRetryAt;
+    const waits = retry !== undefined && timestampDate(retry).getTime() > now;
+    if (!peer.pathSwitch) {
+      // A faster path that failed its proof is held back for its whole rejection, with nothing to switch to until then:
+      // the pair says when Dockwell tries it again.
+      if (reason?.code !== "recovery_rejected") return null;
+      return waits ? (
+        <Trans>
+          A faster path failed its last proof. Dockwell tries again in <Until at={retry} now={now} />.
+        </Trans>
+      ) : (
+        <Trans>A faster path failed its last proof. Dockwell tries again once its checks hold.</Trans>
+      );
+    }
     switch (reason?.code) {
       case undefined:
       case "":
@@ -429,8 +442,7 @@ function useWhy() {
           <Trans>{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own.</Trans>
         );
       case "recovery_rejected": {
-        const retry = peer.switchRetryAt;
-        return retry && timestampDate(retry).getTime() > now ? (
+        return waits ? (
           <Trans>
             {measured} failed its last proof. Dockwell tries again in <Until at={retry} now={now} />.
           </Trans>

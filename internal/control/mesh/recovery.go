@@ -493,6 +493,13 @@ func (s snapshot) rejectedUntil(live, candidate *spec.FleetMeshPath, relay *spec
 	return until
 }
 
+// faster says whether a candidate would move a pair to a faster path: a
+// better kind, or another address on the same relay.
+func faster(live, candidate *spec.FleetMeshPath) bool {
+	return pathRank(candidate.GetKind()) < pathRank(live.GetKind()) ||
+		live.GetKind() == fleet.PathRelay && candidate.GetKind() == fleet.PathRelay
+}
+
 // provingPairs are the pairs a shadow tunnel is proving now.
 func (m *Manager) provingPairs() map[pathPair]bool {
 	m.mu.Lock()
