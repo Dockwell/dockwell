@@ -36,8 +36,8 @@ import (
 )
 
 const (
-	labelScope  = docker.OwnPrefix + "mesh.scope"
-	labelSubnet = docker.OwnPrefix + "mesh.subnet"
+	labelScope  = docker.LabelMeshScope
+	labelSubnet = docker.LabelMeshSubnet
 	keyPurpose  = "fleet mesh WireGuard private key"
 )
 
@@ -99,6 +99,10 @@ type Manager struct {
 	buildPaths     map[buildPath]int
 	buildDirty     bool
 	endpoints      map[string]endpointReservation
+	// bridgesChanged takes in a bridge a fleet range move made, or nil after one
+	// that went or was put back: nil refreshes the firewall, routes and DNS, which
+	// a test leaves as they are.
+	bridgesChanged func(context.Context, *docker.NetworkCreate) error
 	pathResults    []*agentv1.MeshPathProbeResult
 	pathReceipts   []*agentv1.MeshPathReceipt
 	transportRetry *agentv1.MeshDesired
@@ -1061,6 +1065,14 @@ func (m *Manager) ConfigureNetwork(ctx context.Context, req *docker.NetworkCreat
 	if err != nil {
 		return err
 	}
+	m.leaseRequest(req, scope, pool)
+	return nil
+}
+
+// leaseRequest makes req the private network's bridge for scope on pool: its
+// lease's labels, its subnet, and the bridge options the mesh routes it with,
+// over any options req has. Under mu.
+func (m *Manager) leaseRequest(req *docker.NetworkCreate, scope string, pool netip.Prefix) {
 	if req.Labels == nil {
 		req.Labels = map[string]string{}
 	}
@@ -1070,12 +1082,12 @@ func (m *Manager) ConfigureNetwork(ctx context.Context, req *docker.NetworkCreat
 	if m.desired.GetPathMtu() == fleet.TailscaleMTU {
 		mtu = fleet.TailscaleMTU
 	}
-	req.Options = map[string]string{
-		"com.docker.network.bridge.gateway_mode_ipv4":       "nat",
-		"com.docker.network.bridge.trusted_host_interfaces": fleet.Interface,
-		"com.docker.network.driver.mtu":                     strconv.Itoa(mtu),
+	if req.Options == nil {
+		req.Options = map[string]string{}
 	}
-	return nil
+	req.Options["com.docker.network.bridge.gateway_mode_ipv4"] = "nat"
+	req.Options["com.docker.network.bridge.trusted_host_interfaces"] = fleet.Interface
+	req.Options["com.docker.network.driver.mtu"] = strconv.Itoa(mtu)
 }
 
 func (m *Manager) checkExplicitPool(req *docker.NetworkCreate) error {

@@ -245,6 +245,7 @@ func (k *Kernel) checkRangeConflicts(in inventory, want netip.Prefix) error {
 			if want.Overlaps(netip.MustParsePrefix(entry.Subnet)) {
 				return describeConflict(want, "Docker network "+n.Name, &dockwellv1.FleetRangeConflict{
 					Kind: dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK, Name: n.Name, NetworkId: n.ID,
+					Leased: leasedBridge(n, entry.Subnet),
 				})
 			}
 		}

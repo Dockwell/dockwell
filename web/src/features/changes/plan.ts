@@ -95,9 +95,15 @@ export function cleansDocker(plan: Plan | undefined): boolean {
       (item) =>
         item.dockerMaintenance !== undefined &&
         !item.dockerMaintenance.imageAction &&
-        !item.dockerMaintenance.lifecycle,
+        !item.dockerMaintenance.lifecycle &&
+        !item.dockerMaintenance.networkMove,
     )
   );
+}
+
+/** A plan that moves a network out of its server's fleet range (#1060): the move, or undefined. */
+export function dockerNetworkMove(plan: Plan | undefined) {
+  return plan?.resources.find((resource) => resource.dockerMaintenance?.networkMove)?.dockerMaintenance?.networkMove;
 }
 
 export function dockerLifecycle(plan: Plan | undefined) {

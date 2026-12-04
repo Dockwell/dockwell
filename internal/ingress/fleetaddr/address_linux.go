@@ -20,6 +20,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/netif"
 )
@@ -381,7 +382,27 @@ func attachment(ctx context.Context, client *docker.Client, c *docker.Container,
 	if replacementBridge != 0 {
 		return replacementBridge, replacementMAC, nil
 	}
-	return 0, nil, errors.New("the fleet replica has no suitable Docker bridge")
+	return 0, nil, bridgeless(ctx, client, c, names)
+}
+
+// bridgeless says why a replica has no bridge to stamp: on none at all, as on
+// macvlan, ipvlan or an overlay alone, a lasting state with its code and the
+// networks it's on (#1060); otherwise, as a bridge it's on changes under it, the
+// words alone, as the next reconcile may find it.
+func bridgeless(ctx context.Context, client *docker.Client, c *docker.Container, names []string) error {
+	on := make([]*dockwellv1.FleetReplicaNetwork, 0, len(names))
+	for _, name := range names {
+		ep := c.NetworkSettings.Networks[name]
+		if ep == nil || ep.NetworkID == "" {
+			continue
+		}
+		nw, err := client.InspectNetwork(ctx, ep.NetworkID)
+		if err != nil || nw.Driver == "bridge" {
+			return errors.New(problemNoBridge)
+		}
+		on = append(on, &dockwellv1.FleetReplicaNetwork{Name: name, Driver: nw.Driver})
+	}
+	return &noBridge{networks: on}
 }
 
 // stampRemoval holds a verified removal across inventory reads.

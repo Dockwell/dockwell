@@ -37,7 +37,9 @@ type Status struct {
 	// problem with no code of its own, such as a stamp that failed to sync.
 	Reason dockwellv1.FleetAddressReason
 	// Conflict is what the fleet range conflicts with, for a range conflict.
-	Conflict      *dockwellv1.FleetRangeConflict
+	Conflict *dockwellv1.FleetRangeConflict
+	// Networks are the networks a replica on no Docker bridge is on (#1060).
+	Networks      []*dockwellv1.FleetReplicaNetwork
 	Open          int
 	PeerAddresses []string
 	Fence         string
@@ -75,11 +77,14 @@ type Kernel struct {
 	retained       bool
 	boot           string
 	issues         map[string]string
-	fence          string
-	fenceHash      string
-	fenceWitness   string
-	ranges         map[netip.Prefix]bool
-	rangeProblem   string
+	// bridgeless are the networks of each target whose issue is that it's on no
+	// Docker bridge, by its address.
+	bridgeless   map[string][]*dockwellv1.FleetReplicaNetwork
+	fence        string
+	fenceHash    string
+	fenceWitness string
+	ranges       map[netip.Prefix]bool
+	rangeProblem string
 	// rangeConflicts is what rangeProblem says, sorted by range, when it's a range
 	// conflict rather than a failure to install the range's routes.
 	rangeConflicts []*dockwellv1.FleetRangeConflict
@@ -136,6 +141,43 @@ func describeConflict(p netip.Prefix, description string, conflict *dockwellv1.F
 	return &rangeConflict{
 		conflict: conflict,
 		words:    fmt.Sprintf("fleet range %s conflicts with %s. Use a fleet range outside that policy or move the conflicting rule or route", p, description),
+	}
+}
+
+// leasedBridge reports whether n is a bridge the private network gave subnet, its
+// own lease, which a reviewed plan moves out of the fleet range (#1060), rather
+// than one a person or another tool made.
+func leasedBridge(n *docker.Network, subnet string) bool {
+	p, err := netip.ParsePrefix(subnet)
+	return err == nil && n.Driver == "bridge" && p.Bits() == 26 && p.Addr().Is4() &&
+		n.Labels[docker.LabelMeshScope] != "" && n.Labels[docker.LabelMeshSubnet] == p.String()
+}
+
+// The words a replica on no Docker bridge has, for the CLI and panels older than
+// its code (#1060).
+const problemNoBridge = "the fleet replica has no suitable Docker bridge"
+
+// noBridge is a replica on no Docker bridge network, as on macvlan, ipvlan or an
+// overlay alone: its words, and the networks it's on, for a panel to word in its
+// reader's language (#1060).
+type noBridge struct {
+	networks []*dockwellv1.FleetReplicaNetwork
+}
+
+func (*noBridge) Error() string { return problemNoBridge }
+
+// clearIssues forgets what the last sync's stamps failed with, as a sync begins.
+func (k *Kernel) clearIssues() { k.issues, k.bridgeless = make(map[string]string), nil }
+
+// noteIssue records what syncing target's stamp failed with, for Status: its words,
+// and, for a replica on no bridge, the networks it's on.
+func (k *Kernel) noteIssue(address string, err error) {
+	k.issues[address] = err.Error()
+	if nb, ok := errors.AsType[*noBridge](err); ok {
+		if k.bridgeless == nil {
+			k.bridgeless = make(map[string][]*dockwellv1.FleetReplicaNetwork)
+		}
+		k.bridgeless[address] = nb.networks
 	}
 }
 
@@ -484,7 +526,7 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 			return err
 		}
 	}
-	k.issues = make(map[string]string)
+	k.clearIssues()
 	changedStamp := false
 	for i := range targets {
 		t := targets[i]
@@ -493,7 +535,7 @@ func (k *Kernel) sync(ctx context.Context, targets []Target, uninstall bool) err
 		}
 		was := k.stamps[t.Address]
 		if err := k.syncStamp(ctx, t); err != nil {
-			k.issues[t.Address] = err.Error()
+			k.noteIssue(t.Address, err)
 		}
 		changedStamp = changedStamp || k.stamps[t.Address] != was
 	}
@@ -765,6 +807,8 @@ func (k *Kernel) Status(ctx context.Context, targets []Target) ([]Status, error)
 		if k.rangeProblem != "" && len(k.rangeConflicts) > 0 {
 			status.Reason = dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_RANGE_CONFLICT
 			status.Conflict = conflictFor(k.rangeConflicts, target.Address)
+		} else if networks, ok := k.bridgeless[target.Address]; ok && k.rangeProblem == "" {
+			status.Reason, status.Networks = dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NO_BRIDGE, networks
 		}
 		if target.Draining {
 			status.Target.Draining = false

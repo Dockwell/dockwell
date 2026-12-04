@@ -41,6 +41,7 @@ func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 	shop := &dockwellv1.FleetRangeConflict{
 		Range: "10.233.255.192/26", Kind: dockwellv1.FleetRangeConflictKind_FLEET_RANGE_CONFLICT_KIND_DOCKER_NETWORK, Name: "shop", NetworkId: "4f1c9a",
 	}
+	lan := []*dockwellv1.FleetReplicaNetwork{{Name: "lan", Driver: "macvlan"}}
 	upstream := func(up sampledAt) []*fleetStatus {
 		up.server, up.service = replica.Server, replica.Service
 		return []*fleetStatus{{server: "ingress", ok: true, to: []sampledAt{up}}}
@@ -52,6 +53,7 @@ func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 		problem  string
 		reason   dockwellv1.FleetAddressReason
 		conflict *dockwellv1.FleetRangeConflict
+		networks []*dockwellv1.FleetReplicaNetwork
 	}{
 		{
 			name:    "an agent on cgroup v1",
@@ -87,6 +89,17 @@ func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 			problem:  "fleet range conflicts", reason: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_RANGE_CONFLICT, conflict: shop,
 		},
 		{
+			// A replica on no Docker bridge says what it's on (#1060).
+			name:  "a replica on no Docker bridge, with the networks it's on",
+			agent: agentSaid{supported: true},
+			statuses: []*fleetStatus{{server: replica.Server, ok: true, targets: []*agentv1.FleetTargetStatus{{
+				Environment: replica.Environment, Service: replica.Service, Problem: "the fleet replica has no suitable Docker bridge",
+				Reason: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NO_BRIDGE, Networks: lan,
+			}}}},
+			problem: "the fleet replica has no suitable Docker bridge", reason: dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_NO_BRIDGE,
+			networks: lan,
+		},
+		{
 			// An agent older than the range conflict's code says only its words, which stay.
 			name:     "a range conflict from an older agent, whose words name it",
 			statuses: target("fleet range conflicts", dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_UNSPECIFIED),
@@ -112,9 +125,14 @@ func TestAReplicasFleetAddressProblemCarriesItsCode(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			problem, reason, conflict := fleetAddressProblem(c.agent, replica, "hz-2", c.statuses)
-			if problem != c.problem || reason != c.reason || !proto.Equal(conflict, c.conflict) {
-				t.Errorf("got %q, %v, %v; want %q, %v, %v", problem, reason, conflict, c.problem, c.reason, c.conflict)
+			got := fleetAddressProblem(c.agent, replica, "hz-2", c.statuses)
+			if got.text != c.problem || got.reason != c.reason || !proto.Equal(got.conflict, c.conflict) || len(got.networks) != len(c.networks) {
+				t.Errorf("got %q, %v, %v, %v; want %q, %v, %v, %v", got.text, got.reason, got.conflict, got.networks, c.problem, c.reason, c.conflict, c.networks)
+			}
+			for i := range c.networks {
+				if !proto.Equal(got.networks[i], c.networks[i]) {
+					t.Errorf("network %d was %v, want %v", i, got.networks[i], c.networks[i])
+				}
 			}
 		})
 	}

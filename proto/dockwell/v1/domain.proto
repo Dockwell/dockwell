@@ -1230,6 +1230,18 @@ message TrafficReplica {
   FleetAddressReason fleet_address_reason = 11;
   // For FLEET_ADDRESS_REASON_RANGE_CONFLICT, the range and what it conflicts with.
   FleetRangeConflict range_conflict = 12;
+  // For FLEET_ADDRESS_REASON_NO_BRIDGE, the networks the replica is on, none of
+  // them a Docker bridge (#1060).
+  repeated FleetReplicaNetwork replica_networks = 13;
+}
+
+// FleetReplicaNetwork is a Docker network a replica is on, by its name and driver
+// (#1060).
+message FleetReplicaNetwork {
+  // Its name, such as "lan".
+  string name = 1;
+  // Its driver, such as "macvlan". Empty where the Engine didn't say.
+  string driver = 2;
 }
 
 // FleetAddressReason is why a replica can't use its fleet address (ADR 0129).
@@ -1257,6 +1269,10 @@ enum FleetAddressReason {
   // Its server's fleet range overlaps a route, a policy rule or a Docker network,
   // which a FleetRangeConflict names (#1041).
   FLEET_ADDRESS_REASON_RANGE_CONFLICT = 10;
+  // The replica is on no Docker bridge network, as on macvlan, ipvlan or an
+  // overlay alone, so its fleet address has nowhere to go. TrafficReplica's
+  // replica_networks names what it's on (#1060).
+  FLEET_ADDRESS_REASON_NO_BRIDGE = 11;
 }
 
 // FleetRangeConflict is what a server's fleet range overlaps, so the agent can't
@@ -1274,6 +1290,10 @@ message FleetRangeConflict {
   // The Docker network's Engine ID, which opens it in the panel. Empty for a
   // caller who can't open Docker networks.
   string network_id = 5;
+  // The Docker network is a bridge Dockwell's private network gave this subnet
+  // before the range was reserved, which a reviewed plan moves out of the range
+  // (PlanDockerMaintenance's network_move, #1060).
+  bool leased = 6;
 }
 
 // FleetRangeConflictKind is what kind of thing a fleet range conflicts with.

@@ -22766,6 +22766,12 @@ components:
                     $ref: '#/components/schemas/DockerImageAction'
                 lifecycle:
                     $ref: '#/components/schemas/DockerContainerLifecycle'
+                networkMove:
+                    allOf:
+                        - $ref: '#/components/schemas/DockerNetworkMove'
+                    description: |-
+                        Moves a network Dockwell's private network addressed out of its server's
+                         fleet range (#1060).
             description: DockerMaintenance is the exact scope of a reviewed local
                 Docker action.
         DockerNetwork:
@@ -22891,6 +22897,58 @@ components:
                     type: string
             description: DockerNetworkFinding identifies a rejected field and an optional
                 conflict.
+        DockerNetworkMove:
+            type: object
+            properties:
+                engineId:
+                    type: string
+                    description: 'The network as reviewed: its Engine ID and name.'
+                name:
+                    type: string
+                subnet:
+                    type: string
+                    description: The subnet it holds now, inside the fleet range,
+                        such as "10.112.15.192/26".
+                containers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DockerNetworkMoveContainer'
+                    description: The containers on it as reviewed. The move stops
+                        if others joined since.
+                remove:
+                    type: boolean
+                    description: |-
+                        Nothing uses it and Dockwell makes it again on demand, so it goes rather than
+                         moves.
+            description: |-
+                DockerNetworkMove moves a bridge that Dockwell's private network gave a subnet
+                 in its server's fleet range, from before the range was reserved, to a free
+                 subnet outside it (#1060). The agent takes the reviewed containers off it, makes
+                 it again with the same name, labels and options, and puts them back with the
+                 names they answer to there; they keep running. An environment's own bridge that
+                 nothing uses goes instead, and Dockwell makes it again outside the range when an
+                 app needs it.
+        DockerNetworkMoveContainer:
+            type: object
+            properties:
+                containerId:
+                    type: string
+                name:
+                    type: string
+            description: |-
+                DockerNetworkMoveContainer is a container a network move takes off the network
+                 and puts back.
+        DockerNetworkMoveSelection:
+            type: object
+            properties:
+                network:
+                    allOf:
+                        - $ref: '#/components/schemas/DockerObjectKey'
+                    description: The network, by its server and Engine ID.
+            description: |-
+                DockerNetworkMoveSelection asks for the plan that moves a network Dockwell's
+                 private network addressed out of its server's fleet range, as a range conflict
+                 offers it (#1060).
         DockerObject:
             type: object
             properties:
@@ -25982,9 +26040,28 @@ components:
                     description: |-
                         The Docker network's Engine ID, which opens it in the panel. Empty for a
                          caller who can't open Docker networks.
+                leased:
+                    type: boolean
+                    description: |-
+                        The Docker network is a bridge Dockwell's private network gave this subnet
+                         before the range was reserved, which a reviewed plan moves out of the range
+                         (PlanDockerMaintenance's network_move, #1060).
             description: |-
                 FleetRangeConflict is what a server's fleet range overlaps, so the agent can't
                  route it (#1041).
+        FleetReplicaNetwork:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: Its name, such as "lan".
+                driver:
+                    type: string
+                    description: Its driver, such as "macvlan". Empty where the Engine
+                        didn't say.
+            description: |-
+                FleetReplicaNetwork is a Docker network a replica is on, by its name and driver
+                 (#1060).
         FleetRollout:
             type: object
             properties:
@@ -33535,6 +33612,8 @@ components:
                     $ref: '#/components/schemas/DockerImagePull'
                 lifecycle:
                     $ref: '#/components/schemas/DockerLifecycleSelection'
+                networkMove:
+                    $ref: '#/components/schemas/DockerNetworkMoveSelection'
             description: PlanDockerMaintenanceRequest names exact reviewed targets
                 or the pause to clear.
         PlanDockerMaintenanceResponse:
@@ -42942,6 +43021,7 @@ components:
                         - FLEET_ADDRESS_REASON_SOCKET_MATCHING
                         - FLEET_ADDRESS_REASON_ENDPOINTS_CHANGED
                         - FLEET_ADDRESS_REASON_RANGE_CONFLICT
+                        - FLEET_ADDRESS_REASON_NO_BRIDGE
                     type: string
                     description: |-
                         What fleet_address_problem says, for a client to word in its own language with
@@ -42953,6 +43033,13 @@ components:
                         - $ref: '#/components/schemas/FleetRangeConflict'
                     description: For FLEET_ADDRESS_REASON_RANGE_CONFLICT, the range
                         and what it conflicts with.
+                replicaNetworks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/FleetReplicaNetwork'
+                    description: |-
+                        For FLEET_ADDRESS_REASON_NO_BRIDGE, the networks the replica is on, none of
+                         them a Docker bridge (#1060).
             description: TrafficReplica is one replica a fleet domain reaches.
         TrafficRoute:
             type: object

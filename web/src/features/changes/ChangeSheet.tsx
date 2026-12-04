@@ -123,6 +123,7 @@ import {
   diffResources,
   dockerImageAction,
   dockerLifecycle,
+  dockerNetworkMove,
   failedStep,
   foldPlumbing,
   foundNothingNewer,
@@ -869,6 +870,7 @@ function ChangeSheet({
       panelStartsAgain(plan) ||
       cleansDocker(plan) ||
       dockerLifecycle(plan) ||
+      dockerNetworkMove(plan) ||
       dockerImageAction(plan) ? (
         <Trans>No undo</Trans>
       ) : onlyIfNewer(plan) ? (
@@ -1293,6 +1295,16 @@ function useTitle(phase: Phase, plan: Plan | undefined, change: Change | undefin
     if (phase === "failed") return t`Image action failed`;
     if (phase === "history" || phase === "arrived") return pull ? t`Image pulled` : t`Image tag set`;
   }
+  const networkMove = dockerNetworkMove(plan);
+  if (networkMove?.remove) {
+    if (phase === "applying") return t`Removing network`;
+    if (phase === "failed") return t`Network removal failed`;
+    if (phase === "history" || phase === "arrived") return t`Network removed`;
+  } else if (networkMove) {
+    if (phase === "applying") return t`Moving network`;
+    if (phase === "failed") return t`Network move failed`;
+    if (phase === "history" || phase === "arrived") return t`Network moved`;
+  }
   if (dockerLifecycle(plan)) {
     if (phase === "applying") return t`Applying Docker actions`;
     if (phase === "failed") return t`Docker actions ended with errors`;
@@ -1701,6 +1713,7 @@ function PlanBody({
   const showSteps =
     cleansDocker(plan) ||
     !!dockerLifecycle(plan) ||
+    !!dockerNetworkMove(plan) ||
     !!dockerImageAction(plan) ||
     (plan?.resources.some((r) => r.dockerDaemon !== undefined) ?? false) ||
     (phase === "applying" && !phased) ||
@@ -1894,6 +1907,7 @@ function PlanBody({
       plan?.resources.some((r) => r.toolbox) ||
       cleansDocker(plan) ||
       dockerLifecycle(plan) ||
+      dockerNetworkMove(plan) ||
       dockerImageAction(plan) ? null : (
         <section className="plan-section" aria-label={cameToNothing ? setOut : t`Plan`}>
           {cameToNothing ? (

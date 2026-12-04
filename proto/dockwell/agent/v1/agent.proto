@@ -744,6 +744,9 @@ message Hello {
   string fleet_address_problem = 571;
   // What fleet_address_problem says, as a code the panel words (#1039).
   dockwell.v1.FleetAddressReason fleet_address_reason = 572;
+  // The agent moves a network its private network addressed out of the fleet
+  // range, as DockerMaintenance's network_move asks (#1060).
+  bool moves_fleet_range_networks = 660;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -1571,6 +1574,8 @@ message FleetTargetStatus {
   dockwell.v1.FleetAddressReason reason = 10;
   // For FLEET_ADDRESS_REASON_RANGE_CONFLICT, the range and what it conflicts with.
   dockwell.v1.FleetRangeConflict range_conflict = 11;
+  // For FLEET_ADDRESS_REASON_NO_BRIDGE, the networks the replica is on (#1060).
+  repeated dockwell.v1.FleetReplicaNetwork networks = 12;
 }
 
 // FleetUpstreamStatus is one replica as one ingress sees it.

@@ -12342,6 +12342,21 @@ msgstr "已在 {server} 上屏蔽 {name}"
 msgid "Masking {name} on {server}"
 msgstr "正在 {server} 上屏蔽 {name}"
 
+msgid "Moving network"
+msgstr "正在移动网络"
+
+msgid "Network move failed"
+msgstr "网络移动失败"
+
+msgid "Network moved"
+msgstr "网络已移动"
+
+msgid "Network removal failed"
+msgstr "网络删除失败"
+
+msgid "Network removed"
+msgstr "网络已删除"
+
 msgid "Next, point the tunnel on {on} at http://127.0.0.1:80. https:// there fails, as this route takes no certificate."
 msgstr "接下来，将 {on} 上的隧道指向 http://127.0.0.1:80。使用 https:// 会失败，因为此路由不使用证书。"
 
@@ -12422,6 +12437,9 @@ msgstr "正在 {server} 上重载 {name}"
 
 msgid "Remove {serverName}"
 msgstr "移除 {serverName}"
+
+msgid "Removing network"
+msgstr "正在删除网络"
 
 msgid "Restarted {name} on {server}"
 msgstr "已在 {server} 上重启 {name}"
@@ -13256,6 +13274,9 @@ msgstr "从 <1>{name}</1> 单独转储 <0>{0}</0>，不停止任何服务"
 msgid "Dump {databases} alone from <0>{name}</0>, each as a backup of its own, with nothing stopped"
 msgstr "从 <0>{name}</0> 分别单独转储 {databases}，各自作为一份备份，不停止任何服务"
 
+msgid "From <0>{subnet}</0> to a free subnet. Its containers come off it and go back on, and keep running"
+msgstr "从 <0>{subnet}</0> 移到一个空闲子网。其上的容器会先断开再重新接入，并保持运行"
+
 msgid "Host access"
 msgstr "主机访问权限"
 
@@ -13314,6 +13335,9 @@ msgstr "实时恢复已开启。正在运行的独立容器预计会继续运行
 msgid "May cut off access to {server}"
 msgstr "可能切断对 {server} 的访问"
 
+msgid "Move network <0>{name}</0> on <1>{server}</1> out of the fleet range"
+msgstr "将 <1>{server}</1> 上的网络 <0>{name}</0> 移出集群地址段"
+
 msgid "New image ID"
 msgstr "新镜像 ID"
 
@@ -13335,6 +13359,9 @@ msgstr "不会停机"
 
 msgid "No steps: it left the fleet"
 msgstr "没有步骤：它已离开集群"
+
+msgid "Nothing uses it. Dockwell makes it again outside the fleet range when an app needs it"
+msgstr "没有任何内容使用它。应用需要时，Dockwell 会在集群地址段之外重新创建它"
 
 msgid "Opens {opening}"
 msgstr "将开放{opening}"
@@ -13373,6 +13400,9 @@ msgstr "镜像索引摘要"
 
 msgid "Reload Docker on {server}"
 msgstr "重新加载 {server} 上的 Docker"
+
+msgid "Remove network <0>{name}</0> on <1>{server}</1>"
+msgstr "删除 <1>{server}</1> 上的网络 <0>{name}</0>"
 
 msgid "Restart Docker on {server}"
 msgstr "重启 {server} 上的 Docker"
@@ -21200,11 +21230,23 @@ msgstr "如何授予它网络权限"
 msgid "How to give the agent its own cgroup"
 msgstr "如何让 agent 使用独立的 cgroup"
 
+msgid "How to put it on a bridge"
+msgstr "如何接入网桥"
+
+msgid "It's on no Docker bridge, only {on}, so it's reached by its Docker address. Put the app on a bridge network"
+msgstr "它不在任何 Docker 网桥上，只在 {on} 上，因此通过 Docker 地址访问它。请把应用加入一个网桥网络"
+
+msgid "It's on no Docker bridge, so it's reached by its Docker address. Put the app on a bridge network"
+msgstr "它不在任何 Docker 网桥上，因此通过 Docker 地址访问它。请把应用加入一个网桥网络"
+
 msgid "Its Docker endpoints changed during the drain. The drain goes on once the fence catches up"
 msgstr "排空期间它的 Docker 端点发生了变化。拦截规则跟上后，排空会继续"
 
 msgid "Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one"
 msgstr "它的集群地址没有响应。请让应用监听所有地址，而不只是它的 Docker 地址"
+
+msgid "Move network"
+msgstr "移动网络"
 
 msgid "Open network"
 msgstr "打开网络"
@@ -21251,6 +21293,9 @@ msgstr "这台服务器的集群地址段 {range} 与优先级为 {name} 的策�
 msgid "This server's fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
 msgstr "这台服务器的集群地址段 {range} 与通往 {name} 的路由冲突，因此通过 Docker 地址访问它的副本"
 
+msgid "This server's fleet range {range} is held by private network bridge {name}, so its replicas are reached by their Docker addresses"
+msgstr "这台服务器的集群地址段 {range} 被私有网络网桥 {name} 占用，因此通过 Docker 地址访问它的副本"
+
 msgid "This server's kernel can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
 msgstr "这台服务器的内核无法按 cgroup 匹配套接字，因此通过 Docker 地址访问它的副本"
 
@@ -21277,6 +21322,9 @@ msgstr "{server} 的集群地址段 {range} 与优先级为 {name} 的策略路�
 
 msgid "{server}'s fleet range {range} conflicts with the route to {name}, so its replicas are reached by their Docker addresses"
 msgstr "{server} 的集群地址段 {range} 与通往 {name} 的路由冲突，因此通过 Docker 地址访问它的副本"
+
+msgid "{server}'s fleet range {range} is held by private network bridge {name}, so its replicas are reached by their Docker addresses"
+msgstr "{server} 的集群地址段 {range} 被私有网络网桥 {name} 占用，因此通过 Docker 地址访问它的副本"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"

@@ -3194,6 +3194,7 @@ type PlanDockerMaintenanceRequest struct {
 	//	*PlanDockerMaintenanceRequest_Export
 	//	*PlanDockerMaintenanceRequest_Pull
 	//	*PlanDockerMaintenanceRequest_Lifecycle
+	//	*PlanDockerMaintenanceRequest_NetworkMove
 	Operation     isPlanDockerMaintenanceRequest_Operation `protobuf_oneof:"operation"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3338,6 +3339,15 @@ func (x *PlanDockerMaintenanceRequest) GetLifecycle() *DockerLifecycleSelection 
 	return nil
 }
 
+func (x *PlanDockerMaintenanceRequest) GetNetworkMove() *DockerNetworkMoveSelection {
+	if x != nil {
+		if x, ok := x.Operation.(*PlanDockerMaintenanceRequest_NetworkMove); ok {
+			return x.NetworkMove
+		}
+	}
+	return nil
+}
+
 type isPlanDockerMaintenanceRequest_Operation interface {
 	isPlanDockerMaintenanceRequest_Operation()
 }
@@ -3378,6 +3388,10 @@ type PlanDockerMaintenanceRequest_Lifecycle struct {
 	Lifecycle *DockerLifecycleSelection `protobuf:"bytes,19,opt,name=lifecycle,proto3,oneof"`
 }
 
+type PlanDockerMaintenanceRequest_NetworkMove struct {
+	NetworkMove *DockerNetworkMoveSelection `protobuf:"bytes,20,opt,name=network_move,json=networkMove,proto3,oneof"`
+}
+
 func (*PlanDockerMaintenanceRequest_Cleanup) isPlanDockerMaintenanceRequest_Operation() {}
 
 func (*PlanDockerMaintenanceRequest_ResumeCleanupToken) isPlanDockerMaintenanceRequest_Operation() {}
@@ -3396,6 +3410,56 @@ func (*PlanDockerMaintenanceRequest_Pull) isPlanDockerMaintenanceRequest_Operati
 
 func (*PlanDockerMaintenanceRequest_Lifecycle) isPlanDockerMaintenanceRequest_Operation() {}
 
+func (*PlanDockerMaintenanceRequest_NetworkMove) isPlanDockerMaintenanceRequest_Operation() {}
+
+// DockerNetworkMoveSelection asks for the plan that moves a network Dockwell's
+// private network addressed out of its server's fleet range, as a range conflict
+// offers it (#1060).
+type DockerNetworkMoveSelection struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The network, by its server and Engine ID.
+	Network       *DockerObjectKey `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DockerNetworkMoveSelection) Reset() {
+	*x = DockerNetworkMoveSelection{}
+	mi := &file_dockwell_v1_docker_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DockerNetworkMoveSelection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DockerNetworkMoveSelection) ProtoMessage() {}
+
+func (x *DockerNetworkMoveSelection) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_docker_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DockerNetworkMoveSelection.ProtoReflect.Descriptor instead.
+func (*DockerNetworkMoveSelection) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *DockerNetworkMoveSelection) GetNetwork() *DockerObjectKey {
+	if x != nil {
+		return x.Network
+	}
+	return nil
+}
+
 // DockerCleanupSelection is the user's selection from a cleanup preview.
 type DockerCleanupSelection struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3407,7 +3471,7 @@ type DockerCleanupSelection struct {
 
 func (x *DockerCleanupSelection) Reset() {
 	*x = DockerCleanupSelection{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[30]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3419,7 +3483,7 @@ func (x *DockerCleanupSelection) String() string {
 func (*DockerCleanupSelection) ProtoMessage() {}
 
 func (x *DockerCleanupSelection) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[30]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3432,7 +3496,7 @@ func (x *DockerCleanupSelection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerCleanupSelection.ProtoReflect.Descriptor instead.
 func (*DockerCleanupSelection) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{30}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *DockerCleanupSelection) GetFilters() *DockerCleanupFilters {
@@ -3460,7 +3524,7 @@ type PlanDockerMaintenanceResponse struct {
 
 func (x *PlanDockerMaintenanceResponse) Reset() {
 	*x = PlanDockerMaintenanceResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[31]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3472,7 +3536,7 @@ func (x *PlanDockerMaintenanceResponse) String() string {
 func (*PlanDockerMaintenanceResponse) ProtoMessage() {}
 
 func (x *PlanDockerMaintenanceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[31]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3485,7 +3549,7 @@ func (x *PlanDockerMaintenanceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanDockerMaintenanceResponse.ProtoReflect.Descriptor instead.
 func (*PlanDockerMaintenanceResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{31}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *PlanDockerMaintenanceResponse) GetChange() *Change {
@@ -3518,7 +3582,7 @@ type DockerImageSupport struct {
 
 func (x *DockerImageSupport) Reset() {
 	*x = DockerImageSupport{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[32]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3530,7 +3594,7 @@ func (x *DockerImageSupport) String() string {
 func (*DockerImageSupport) ProtoMessage() {}
 
 func (x *DockerImageSupport) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[32]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3543,7 +3607,7 @@ func (x *DockerImageSupport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerImageSupport.ProtoReflect.Descriptor instead.
 func (*DockerImageSupport) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{32}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DockerImageSupport) GetDefaultRegistry() string {
@@ -3607,7 +3671,7 @@ type DockerImageDigestCheck struct {
 
 func (x *DockerImageDigestCheck) Reset() {
 	*x = DockerImageDigestCheck{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[33]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3619,7 +3683,7 @@ func (x *DockerImageDigestCheck) String() string {
 func (*DockerImageDigestCheck) ProtoMessage() {}
 
 func (x *DockerImageDigestCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[33]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3632,7 +3696,7 @@ func (x *DockerImageDigestCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerImageDigestCheck.ProtoReflect.Descriptor instead.
 func (*DockerImageDigestCheck) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{33}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DockerImageDigestCheck) GetCurrent() *DockerRegistryDescriptor {
@@ -3677,7 +3741,7 @@ type DockerNetwork struct {
 
 func (x *DockerNetwork) Reset() {
 	*x = DockerNetwork{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[34]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3689,7 +3753,7 @@ func (x *DockerNetwork) String() string {
 func (*DockerNetwork) ProtoMessage() {}
 
 func (x *DockerNetwork) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[34]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3702,7 +3766,7 @@ func (x *DockerNetwork) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerNetwork.ProtoReflect.Descriptor instead.
 func (*DockerNetwork) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{34}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DockerNetwork) GetDriver() string {
@@ -3803,7 +3867,7 @@ type DockerNetworkEndpoint struct {
 
 func (x *DockerNetworkEndpoint) Reset() {
 	*x = DockerNetworkEndpoint{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[35]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3815,7 +3879,7 @@ func (x *DockerNetworkEndpoint) String() string {
 func (*DockerNetworkEndpoint) ProtoMessage() {}
 
 func (x *DockerNetworkEndpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[35]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3828,7 +3892,7 @@ func (x *DockerNetworkEndpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerNetworkEndpoint.ProtoReflect.Descriptor instead.
 func (*DockerNetworkEndpoint) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{35}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *DockerNetworkEndpoint) GetContainerId() string {
@@ -3887,7 +3951,7 @@ type DockerVolume struct {
 
 func (x *DockerVolume) Reset() {
 	*x = DockerVolume{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[36]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3899,7 +3963,7 @@ func (x *DockerVolume) String() string {
 func (*DockerVolume) ProtoMessage() {}
 
 func (x *DockerVolume) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[36]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3912,7 +3976,7 @@ func (x *DockerVolume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerVolume.ProtoReflect.Descriptor instead.
 func (*DockerVolume) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{36}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DockerVolume) GetDriver() string {
@@ -4013,7 +4077,7 @@ type DockerVolumeAttachment struct {
 
 func (x *DockerVolumeAttachment) Reset() {
 	*x = DockerVolumeAttachment{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[37]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4025,7 +4089,7 @@ func (x *DockerVolumeAttachment) String() string {
 func (*DockerVolumeAttachment) ProtoMessage() {}
 
 func (x *DockerVolumeAttachment) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[37]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4038,7 +4102,7 @@ func (x *DockerVolumeAttachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerVolumeAttachment.ProtoReflect.Descriptor instead.
 func (*DockerVolumeAttachment) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{37}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *DockerVolumeAttachment) GetContainerId() string {
@@ -4087,7 +4151,7 @@ type DockerVolumeMountRef struct {
 
 func (x *DockerVolumeMountRef) Reset() {
 	*x = DockerVolumeMountRef{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[38]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4099,7 +4163,7 @@ func (x *DockerVolumeMountRef) String() string {
 func (*DockerVolumeMountRef) ProtoMessage() {}
 
 func (x *DockerVolumeMountRef) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[38]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4112,7 +4176,7 @@ func (x *DockerVolumeMountRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerVolumeMountRef.ProtoReflect.Descriptor instead.
 func (*DockerVolumeMountRef) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{38}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *DockerVolumeMountRef) GetMountTarget() string {
@@ -4141,7 +4205,7 @@ type DockerNetworkCandidate struct {
 
 func (x *DockerNetworkCandidate) Reset() {
 	*x = DockerNetworkCandidate{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[39]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4153,7 +4217,7 @@ func (x *DockerNetworkCandidate) String() string {
 func (*DockerNetworkCandidate) ProtoMessage() {}
 
 func (x *DockerNetworkCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[39]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4166,7 +4230,7 @@ func (x *DockerNetworkCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerNetworkCandidate.ProtoReflect.Descriptor instead.
 func (*DockerNetworkCandidate) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{39}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *DockerNetworkCandidate) GetEnvironmentId() string {
@@ -4201,7 +4265,7 @@ type CheckDockerNetworkRequest struct {
 
 func (x *CheckDockerNetworkRequest) Reset() {
 	*x = CheckDockerNetworkRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[40]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4213,7 +4277,7 @@ func (x *CheckDockerNetworkRequest) String() string {
 func (*CheckDockerNetworkRequest) ProtoMessage() {}
 
 func (x *CheckDockerNetworkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[40]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4226,7 +4290,7 @@ func (x *CheckDockerNetworkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerNetworkRequest.ProtoReflect.Descriptor instead.
 func (*CheckDockerNetworkRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{40}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *CheckDockerNetworkRequest) GetServerIds() []string {
@@ -4254,7 +4318,7 @@ type CheckDockerNetworkResponse struct {
 
 func (x *CheckDockerNetworkResponse) Reset() {
 	*x = CheckDockerNetworkResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[41]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4266,7 +4330,7 @@ func (x *CheckDockerNetworkResponse) String() string {
 func (*CheckDockerNetworkResponse) ProtoMessage() {}
 
 func (x *CheckDockerNetworkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[41]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4279,7 +4343,7 @@ func (x *CheckDockerNetworkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerNetworkResponse.ProtoReflect.Descriptor instead.
 func (*CheckDockerNetworkResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{41}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CheckDockerNetworkResponse) GetFindings() []*DockerNetworkFinding {
@@ -4310,7 +4374,7 @@ type DockerNetworkFinding struct {
 
 func (x *DockerNetworkFinding) Reset() {
 	*x = DockerNetworkFinding{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[42]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4322,7 +4386,7 @@ func (x *DockerNetworkFinding) String() string {
 func (*DockerNetworkFinding) ProtoMessage() {}
 
 func (x *DockerNetworkFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[42]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4335,7 +4399,7 @@ func (x *DockerNetworkFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerNetworkFinding.ProtoReflect.Descriptor instead.
 func (*DockerNetworkFinding) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{42}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *DockerNetworkFinding) GetServerId() string {
@@ -4386,7 +4450,7 @@ type PlanDockerNetworkAttachmentRequest struct {
 
 func (x *PlanDockerNetworkAttachmentRequest) Reset() {
 	*x = PlanDockerNetworkAttachmentRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[43]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4398,7 +4462,7 @@ func (x *PlanDockerNetworkAttachmentRequest) String() string {
 func (*PlanDockerNetworkAttachmentRequest) ProtoMessage() {}
 
 func (x *PlanDockerNetworkAttachmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[43]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4411,7 +4475,7 @@ func (x *PlanDockerNetworkAttachmentRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use PlanDockerNetworkAttachmentRequest.ProtoReflect.Descriptor instead.
 func (*PlanDockerNetworkAttachmentRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{43}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *PlanDockerNetworkAttachmentRequest) GetNetwork() *DockerObjectKey {
@@ -4452,7 +4516,7 @@ type PlanDockerNetworkAttachmentResponse struct {
 
 func (x *PlanDockerNetworkAttachmentResponse) Reset() {
 	*x = PlanDockerNetworkAttachmentResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[44]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4464,7 +4528,7 @@ func (x *PlanDockerNetworkAttachmentResponse) String() string {
 func (*PlanDockerNetworkAttachmentResponse) ProtoMessage() {}
 
 func (x *PlanDockerNetworkAttachmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[44]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4477,7 +4541,7 @@ func (x *PlanDockerNetworkAttachmentResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use PlanDockerNetworkAttachmentResponse.ProtoReflect.Descriptor instead.
 func (*PlanDockerNetworkAttachmentResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{44}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *PlanDockerNetworkAttachmentResponse) GetChange() *Change {
@@ -4509,7 +4573,7 @@ type DockerArtifactInfo struct {
 
 func (x *DockerArtifactInfo) Reset() {
 	*x = DockerArtifactInfo{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[45]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4521,7 +4585,7 @@ func (x *DockerArtifactInfo) String() string {
 func (*DockerArtifactInfo) ProtoMessage() {}
 
 func (x *DockerArtifactInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[45]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4534,7 +4598,7 @@ func (x *DockerArtifactInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArtifactInfo.ProtoReflect.Descriptor instead.
 func (*DockerArtifactInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{45}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *DockerArtifactInfo) GetArtifactId() string {
@@ -4639,7 +4703,7 @@ type DockerArtifactSpace struct {
 
 func (x *DockerArtifactSpace) Reset() {
 	*x = DockerArtifactSpace{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[46]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4651,7 +4715,7 @@ func (x *DockerArtifactSpace) String() string {
 func (*DockerArtifactSpace) ProtoMessage() {}
 
 func (x *DockerArtifactSpace) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[46]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4664,7 +4728,7 @@ func (x *DockerArtifactSpace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArtifactSpace.ProtoReflect.Descriptor instead.
 func (*DockerArtifactSpace) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{46}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *DockerArtifactSpace) GetRequiredBytes() uint64 {
@@ -4694,7 +4758,7 @@ type DockerArchiveImage struct {
 
 func (x *DockerArchiveImage) Reset() {
 	*x = DockerArchiveImage{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[47]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4706,7 +4770,7 @@ func (x *DockerArchiveImage) String() string {
 func (*DockerArchiveImage) ProtoMessage() {}
 
 func (x *DockerArchiveImage) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[47]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4719,7 +4783,7 @@ func (x *DockerArchiveImage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerArchiveImage.ProtoReflect.Descriptor instead.
 func (*DockerArchiveImage) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{47}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *DockerArchiveImage) GetImageId() string {
@@ -4765,7 +4829,7 @@ type BeginDockerArtifactUploadRequest struct {
 
 func (x *BeginDockerArtifactUploadRequest) Reset() {
 	*x = BeginDockerArtifactUploadRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[48]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4777,7 +4841,7 @@ func (x *BeginDockerArtifactUploadRequest) String() string {
 func (*BeginDockerArtifactUploadRequest) ProtoMessage() {}
 
 func (x *BeginDockerArtifactUploadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[48]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4790,7 +4854,7 @@ func (x *BeginDockerArtifactUploadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginDockerArtifactUploadRequest.ProtoReflect.Descriptor instead.
 func (*BeginDockerArtifactUploadRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{48}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *BeginDockerArtifactUploadRequest) GetServerId() string {
@@ -4845,7 +4909,7 @@ type ListDockerArtifactsRequest struct {
 
 func (x *ListDockerArtifactsRequest) Reset() {
 	*x = ListDockerArtifactsRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[49]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4857,7 +4921,7 @@ func (x *ListDockerArtifactsRequest) String() string {
 func (*ListDockerArtifactsRequest) ProtoMessage() {}
 
 func (x *ListDockerArtifactsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[49]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4870,7 +4934,7 @@ func (x *ListDockerArtifactsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDockerArtifactsRequest.ProtoReflect.Descriptor instead.
 func (*ListDockerArtifactsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{49}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ListDockerArtifactsRequest) GetServerId() string {
@@ -4890,7 +4954,7 @@ type ListDockerArtifactsResponse struct {
 
 func (x *ListDockerArtifactsResponse) Reset() {
 	*x = ListDockerArtifactsResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[50]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4902,7 +4966,7 @@ func (x *ListDockerArtifactsResponse) String() string {
 func (*ListDockerArtifactsResponse) ProtoMessage() {}
 
 func (x *ListDockerArtifactsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[50]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4915,7 +4979,7 @@ func (x *ListDockerArtifactsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDockerArtifactsResponse.ProtoReflect.Descriptor instead.
 func (*ListDockerArtifactsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{50}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ListDockerArtifactsResponse) GetArtifacts() []*DockerArtifactInfo {
@@ -4936,7 +5000,7 @@ type GetDockerArtifactRequest struct {
 
 func (x *GetDockerArtifactRequest) Reset() {
 	*x = GetDockerArtifactRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[51]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4948,7 +5012,7 @@ func (x *GetDockerArtifactRequest) String() string {
 func (*GetDockerArtifactRequest) ProtoMessage() {}
 
 func (x *GetDockerArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[51]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4961,7 +5025,7 @@ func (x *GetDockerArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDockerArtifactRequest.ProtoReflect.Descriptor instead.
 func (*GetDockerArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{51}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *GetDockerArtifactRequest) GetServerId() string {
@@ -4989,7 +5053,7 @@ type FinishDockerArtifactUploadRequest struct {
 
 func (x *FinishDockerArtifactUploadRequest) Reset() {
 	*x = FinishDockerArtifactUploadRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[52]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5001,7 +5065,7 @@ func (x *FinishDockerArtifactUploadRequest) String() string {
 func (*FinishDockerArtifactUploadRequest) ProtoMessage() {}
 
 func (x *FinishDockerArtifactUploadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[52]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5014,7 +5078,7 @@ func (x *FinishDockerArtifactUploadRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use FinishDockerArtifactUploadRequest.ProtoReflect.Descriptor instead.
 func (*FinishDockerArtifactUploadRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{52}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *FinishDockerArtifactUploadRequest) GetServerId() string {
@@ -5042,7 +5106,7 @@ type AbortDockerArtifactRequest struct {
 
 func (x *AbortDockerArtifactRequest) Reset() {
 	*x = AbortDockerArtifactRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[53]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5054,7 +5118,7 @@ func (x *AbortDockerArtifactRequest) String() string {
 func (*AbortDockerArtifactRequest) ProtoMessage() {}
 
 func (x *AbortDockerArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[53]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5067,7 +5131,7 @@ func (x *AbortDockerArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbortDockerArtifactRequest.ProtoReflect.Descriptor instead.
 func (*AbortDockerArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{53}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *AbortDockerArtifactRequest) GetServerId() string {
@@ -5097,7 +5161,7 @@ type UploadDockerArtifactRequest struct {
 
 func (x *UploadDockerArtifactRequest) Reset() {
 	*x = UploadDockerArtifactRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[54]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5109,7 +5173,7 @@ func (x *UploadDockerArtifactRequest) String() string {
 func (*UploadDockerArtifactRequest) ProtoMessage() {}
 
 func (x *UploadDockerArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[54]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5122,7 +5186,7 @@ func (x *UploadDockerArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadDockerArtifactRequest.ProtoReflect.Descriptor instead.
 func (*UploadDockerArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{54}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *UploadDockerArtifactRequest) GetServerId() string {
@@ -5166,7 +5230,7 @@ type DownloadDockerArtifactRequest struct {
 
 func (x *DownloadDockerArtifactRequest) Reset() {
 	*x = DownloadDockerArtifactRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[55]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5178,7 +5242,7 @@ func (x *DownloadDockerArtifactRequest) String() string {
 func (*DownloadDockerArtifactRequest) ProtoMessage() {}
 
 func (x *DownloadDockerArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[55]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5191,7 +5255,7 @@ func (x *DownloadDockerArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadDockerArtifactRequest.ProtoReflect.Descriptor instead.
 func (*DownloadDockerArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{55}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *DownloadDockerArtifactRequest) GetServerId() string {
@@ -5232,7 +5296,7 @@ type DownloadDockerArtifactResponse struct {
 
 func (x *DownloadDockerArtifactResponse) Reset() {
 	*x = DownloadDockerArtifactResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[56]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5244,7 +5308,7 @@ func (x *DownloadDockerArtifactResponse) String() string {
 func (*DownloadDockerArtifactResponse) ProtoMessage() {}
 
 func (x *DownloadDockerArtifactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[56]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5257,7 +5321,7 @@ func (x *DownloadDockerArtifactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadDockerArtifactResponse.ProtoReflect.Descriptor instead.
 func (*DownloadDockerArtifactResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{56}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DownloadDockerArtifactResponse) GetBody() *httpbody.HttpBody {
@@ -5299,7 +5363,7 @@ type DockerSettings struct {
 
 func (x *DockerSettings) Reset() {
 	*x = DockerSettings{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[57]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5311,7 +5375,7 @@ func (x *DockerSettings) String() string {
 func (*DockerSettings) ProtoMessage() {}
 
 func (x *DockerSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[57]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5324,7 +5388,7 @@ func (x *DockerSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerSettings.ProtoReflect.Descriptor instead.
 func (*DockerSettings) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{57}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *DockerSettings) GetObservedAt() *timestamppb.Timestamp {
@@ -5493,7 +5557,7 @@ type DockerSettingSource struct {
 
 func (x *DockerSettingSource) Reset() {
 	*x = DockerSettingSource{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[58]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5505,7 +5569,7 @@ func (x *DockerSettingSource) String() string {
 func (*DockerSettingSource) ProtoMessage() {}
 
 func (x *DockerSettingSource) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[58]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5518,7 +5582,7 @@ func (x *DockerSettingSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerSettingSource.ProtoReflect.Descriptor instead.
 func (*DockerSettingSource) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{58}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *DockerSettingSource) GetField() string {
@@ -5555,7 +5619,7 @@ type DockerSettingsFinding struct {
 
 func (x *DockerSettingsFinding) Reset() {
 	*x = DockerSettingsFinding{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[59]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5567,7 +5631,7 @@ func (x *DockerSettingsFinding) String() string {
 func (*DockerSettingsFinding) ProtoMessage() {}
 
 func (x *DockerSettingsFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[59]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5580,7 +5644,7 @@ func (x *DockerSettingsFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerSettingsFinding.ProtoReflect.Descriptor instead.
 func (*DockerSettingsFinding) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{59}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *DockerSettingsFinding) GetField() string {
@@ -5622,7 +5686,7 @@ type GetDockerSettingsRequest struct {
 
 func (x *GetDockerSettingsRequest) Reset() {
 	*x = GetDockerSettingsRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[60]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5634,7 +5698,7 @@ func (x *GetDockerSettingsRequest) String() string {
 func (*GetDockerSettingsRequest) ProtoMessage() {}
 
 func (x *GetDockerSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[60]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5647,7 +5711,7 @@ func (x *GetDockerSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDockerSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetDockerSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{60}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *GetDockerSettingsRequest) GetServerId() string {
@@ -5674,7 +5738,7 @@ type GetDockerSettingsResponse struct {
 
 func (x *GetDockerSettingsResponse) Reset() {
 	*x = GetDockerSettingsResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[61]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5686,7 +5750,7 @@ func (x *GetDockerSettingsResponse) String() string {
 func (*GetDockerSettingsResponse) ProtoMessage() {}
 
 func (x *GetDockerSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[61]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5699,7 +5763,7 @@ func (x *GetDockerSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDockerSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetDockerSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{61}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *GetDockerSettingsResponse) GetSettings() *DockerSettings {
@@ -5720,7 +5784,7 @@ type CheckDockerSettingsRequest struct {
 
 func (x *CheckDockerSettingsRequest) Reset() {
 	*x = CheckDockerSettingsRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[62]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5732,7 +5796,7 @@ func (x *CheckDockerSettingsRequest) String() string {
 func (*CheckDockerSettingsRequest) ProtoMessage() {}
 
 func (x *CheckDockerSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[62]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5745,7 +5809,7 @@ func (x *CheckDockerSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerSettingsRequest.ProtoReflect.Descriptor instead.
 func (*CheckDockerSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{62}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *CheckDockerSettingsRequest) GetServerId() string {
@@ -5775,7 +5839,7 @@ type CheckDockerSettingsResponse struct {
 
 func (x *CheckDockerSettingsResponse) Reset() {
 	*x = CheckDockerSettingsResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[63]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5787,7 +5851,7 @@ func (x *CheckDockerSettingsResponse) String() string {
 func (*CheckDockerSettingsResponse) ProtoMessage() {}
 
 func (x *CheckDockerSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[63]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5800,7 +5864,7 @@ func (x *CheckDockerSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDockerSettingsResponse.ProtoReflect.Descriptor instead.
 func (*CheckDockerSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{63}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *CheckDockerSettingsResponse) GetFindings() []*DockerSettingsFinding {
@@ -5836,7 +5900,7 @@ type PlanDockerContainerLoggingRequest struct {
 
 func (x *PlanDockerContainerLoggingRequest) Reset() {
 	*x = PlanDockerContainerLoggingRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[64]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5848,7 +5912,7 @@ func (x *PlanDockerContainerLoggingRequest) String() string {
 func (*PlanDockerContainerLoggingRequest) ProtoMessage() {}
 
 func (x *PlanDockerContainerLoggingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[64]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5861,7 +5925,7 @@ func (x *PlanDockerContainerLoggingRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use PlanDockerContainerLoggingRequest.ProtoReflect.Descriptor instead.
 func (*PlanDockerContainerLoggingRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{64}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *PlanDockerContainerLoggingRequest) GetContainer() *DockerObjectKey {
@@ -5895,7 +5959,7 @@ type PlanDockerContainerLoggingResponse struct {
 
 func (x *PlanDockerContainerLoggingResponse) Reset() {
 	*x = PlanDockerContainerLoggingResponse{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[65]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5907,7 +5971,7 @@ func (x *PlanDockerContainerLoggingResponse) String() string {
 func (*PlanDockerContainerLoggingResponse) ProtoMessage() {}
 
 func (x *PlanDockerContainerLoggingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[65]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5920,7 +5984,7 @@ func (x *PlanDockerContainerLoggingResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use PlanDockerContainerLoggingResponse.ProtoReflect.Descriptor instead.
 func (*PlanDockerContainerLoggingResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{65}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *PlanDockerContainerLoggingResponse) GetChange() *Change {
@@ -5942,7 +6006,7 @@ type WatchDockerImageBuildRequest struct {
 
 func (x *WatchDockerImageBuildRequest) Reset() {
 	*x = WatchDockerImageBuildRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[66]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5954,7 +6018,7 @@ func (x *WatchDockerImageBuildRequest) String() string {
 func (*WatchDockerImageBuildRequest) ProtoMessage() {}
 
 func (x *WatchDockerImageBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[66]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5967,7 +6031,7 @@ func (x *WatchDockerImageBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchDockerImageBuildRequest.ProtoReflect.Descriptor instead.
 func (*WatchDockerImageBuildRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{66}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *WatchDockerImageBuildRequest) GetServerId() string {
@@ -6002,7 +6066,7 @@ type CancelDockerImageBuildRequest struct {
 
 func (x *CancelDockerImageBuildRequest) Reset() {
 	*x = CancelDockerImageBuildRequest{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[67]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6014,7 +6078,7 @@ func (x *CancelDockerImageBuildRequest) String() string {
 func (*CancelDockerImageBuildRequest) ProtoMessage() {}
 
 func (x *CancelDockerImageBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[67]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6027,7 +6091,7 @@ func (x *CancelDockerImageBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelDockerImageBuildRequest.ProtoReflect.Descriptor instead.
 func (*CancelDockerImageBuildRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{67}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *CancelDockerImageBuildRequest) GetServerId() string {
@@ -6059,7 +6123,7 @@ type DockerLifecycleSelection struct {
 
 func (x *DockerLifecycleSelection) Reset() {
 	*x = DockerLifecycleSelection{}
-	mi := &file_dockwell_v1_docker_proto_msgTypes[68]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6071,7 +6135,7 @@ func (x *DockerLifecycleSelection) String() string {
 func (*DockerLifecycleSelection) ProtoMessage() {}
 
 func (x *DockerLifecycleSelection) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_docker_proto_msgTypes[68]
+	mi := &file_dockwell_v1_docker_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6084,7 +6148,7 @@ func (x *DockerLifecycleSelection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerLifecycleSelection.ProtoReflect.Descriptor instead.
 func (*DockerLifecycleSelection) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{68}
+	return file_dockwell_v1_docker_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *DockerLifecycleSelection) GetKeys() []*DockerObjectKey {
@@ -6381,7 +6445,7 @@ const file_dockwell_v1_docker_proto_rawDesc = "" +
 	"\x12DockerCleanupPause\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x128\n" +
-	"\x06reason\x18\x03 \x01(\x0e2 .dockwell.v1.DockerReceiptReasonR\x06reason\"\x8b\x05\n" +
+	"\x06reason\x18\x03 \x01(\x0e2 .dockwell.v1.DockerReceiptReasonR\x06reason\"\xd9\x05\n" +
 	"\x1cPlanDockerMaintenanceRequest\x12\x18\n" +
 	"\asummary\x18\x01 \x01(\tR\asummary\x12\x1d\n" +
 	"\n" +
@@ -6396,8 +6460,11 @@ const file_dockwell_v1_docker_proto_rawDesc = "" +
 	"\x04push\x18\x0f \x01(\v2\x1c.dockwell.v1.DockerImagePushH\x00R\x04push\x128\n" +
 	"\x06export\x18\x11 \x01(\v2\x1e.dockwell.v1.DockerImageExportH\x00R\x06export\x122\n" +
 	"\x04pull\x18\x12 \x01(\v2\x1c.dockwell.v1.DockerImagePullH\x00R\x04pull\x12E\n" +
-	"\tlifecycle\x18\x13 \x01(\v2%.dockwell.v1.DockerLifecycleSelectionH\x00R\tlifecycleB\v\n" +
-	"\toperation\"\x91\x01\n" +
+	"\tlifecycle\x18\x13 \x01(\v2%.dockwell.v1.DockerLifecycleSelectionH\x00R\tlifecycle\x12L\n" +
+	"\fnetwork_move\x18\x14 \x01(\v2'.dockwell.v1.DockerNetworkMoveSelectionH\x00R\vnetworkMoveB\v\n" +
+	"\toperation\"T\n" +
+	"\x1aDockerNetworkMoveSelection\x126\n" +
+	"\anetwork\x18\x01 \x01(\v2\x1c.dockwell.v1.DockerObjectKeyR\anetwork\"\x91\x01\n" +
 	"\x16DockerCleanupSelection\x12;\n" +
 	"\afilters\x18\x01 \x01(\v2!.dockwell.v1.DockerCleanupFiltersR\afilters\x12:\n" +
 	"\atargets\x18\x02 \x03(\v2 .dockwell.v1.DockerCleanupTargetR\atargets\"\x94\x01\n" +
@@ -6766,7 +6833,7 @@ func file_dockwell_v1_docker_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_docker_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_dockwell_v1_docker_proto_msgTypes = make([]protoimpl.MessageInfo, 70)
+var file_dockwell_v1_docker_proto_msgTypes = make([]protoimpl.MessageInfo, 71)
 var file_dockwell_v1_docker_proto_goTypes = []any{
 	(DockerObjectKind)(0),                       // 0: dockwell.v1.DockerObjectKind
 	(DockerOwnership)(0),                        // 1: dockwell.v1.DockerOwnership
@@ -6810,108 +6877,109 @@ var file_dockwell_v1_docker_proto_goTypes = []any{
 	(*DockerCleanupServerLimits)(nil),           // 39: dockwell.v1.DockerCleanupServerLimits
 	(*DockerCleanupPause)(nil),                  // 40: dockwell.v1.DockerCleanupPause
 	(*PlanDockerMaintenanceRequest)(nil),        // 41: dockwell.v1.PlanDockerMaintenanceRequest
-	(*DockerCleanupSelection)(nil),              // 42: dockwell.v1.DockerCleanupSelection
-	(*PlanDockerMaintenanceResponse)(nil),       // 43: dockwell.v1.PlanDockerMaintenanceResponse
-	(*DockerImageSupport)(nil),                  // 44: dockwell.v1.DockerImageSupport
-	(*DockerImageDigestCheck)(nil),              // 45: dockwell.v1.DockerImageDigestCheck
-	(*DockerNetwork)(nil),                       // 46: dockwell.v1.DockerNetwork
-	(*DockerNetworkEndpoint)(nil),               // 47: dockwell.v1.DockerNetworkEndpoint
-	(*DockerVolume)(nil),                        // 48: dockwell.v1.DockerVolume
-	(*DockerVolumeAttachment)(nil),              // 49: dockwell.v1.DockerVolumeAttachment
-	(*DockerVolumeMountRef)(nil),                // 50: dockwell.v1.DockerVolumeMountRef
-	(*DockerNetworkCandidate)(nil),              // 51: dockwell.v1.DockerNetworkCandidate
-	(*CheckDockerNetworkRequest)(nil),           // 52: dockwell.v1.CheckDockerNetworkRequest
-	(*CheckDockerNetworkResponse)(nil),          // 53: dockwell.v1.CheckDockerNetworkResponse
-	(*DockerNetworkFinding)(nil),                // 54: dockwell.v1.DockerNetworkFinding
-	(*PlanDockerNetworkAttachmentRequest)(nil),  // 55: dockwell.v1.PlanDockerNetworkAttachmentRequest
-	(*PlanDockerNetworkAttachmentResponse)(nil), // 56: dockwell.v1.PlanDockerNetworkAttachmentResponse
-	(*DockerArtifactInfo)(nil),                  // 57: dockwell.v1.DockerArtifactInfo
-	(*DockerArtifactSpace)(nil),                 // 58: dockwell.v1.DockerArtifactSpace
-	(*DockerArchiveImage)(nil),                  // 59: dockwell.v1.DockerArchiveImage
-	(*BeginDockerArtifactUploadRequest)(nil),    // 60: dockwell.v1.BeginDockerArtifactUploadRequest
-	(*ListDockerArtifactsRequest)(nil),          // 61: dockwell.v1.ListDockerArtifactsRequest
-	(*ListDockerArtifactsResponse)(nil),         // 62: dockwell.v1.ListDockerArtifactsResponse
-	(*GetDockerArtifactRequest)(nil),            // 63: dockwell.v1.GetDockerArtifactRequest
-	(*FinishDockerArtifactUploadRequest)(nil),   // 64: dockwell.v1.FinishDockerArtifactUploadRequest
-	(*AbortDockerArtifactRequest)(nil),          // 65: dockwell.v1.AbortDockerArtifactRequest
-	(*UploadDockerArtifactRequest)(nil),         // 66: dockwell.v1.UploadDockerArtifactRequest
-	(*DownloadDockerArtifactRequest)(nil),       // 67: dockwell.v1.DownloadDockerArtifactRequest
-	(*DownloadDockerArtifactResponse)(nil),      // 68: dockwell.v1.DownloadDockerArtifactResponse
-	(*DockerSettings)(nil),                      // 69: dockwell.v1.DockerSettings
-	(*DockerSettingSource)(nil),                 // 70: dockwell.v1.DockerSettingSource
-	(*DockerSettingsFinding)(nil),               // 71: dockwell.v1.DockerSettingsFinding
-	(*GetDockerSettingsRequest)(nil),            // 72: dockwell.v1.GetDockerSettingsRequest
-	(*GetDockerSettingsResponse)(nil),           // 73: dockwell.v1.GetDockerSettingsResponse
-	(*CheckDockerSettingsRequest)(nil),          // 74: dockwell.v1.CheckDockerSettingsRequest
-	(*CheckDockerSettingsResponse)(nil),         // 75: dockwell.v1.CheckDockerSettingsResponse
-	(*PlanDockerContainerLoggingRequest)(nil),   // 76: dockwell.v1.PlanDockerContainerLoggingRequest
-	(*PlanDockerContainerLoggingResponse)(nil),  // 77: dockwell.v1.PlanDockerContainerLoggingResponse
-	(*WatchDockerImageBuildRequest)(nil),        // 78: dockwell.v1.WatchDockerImageBuildRequest
-	(*CancelDockerImageBuildRequest)(nil),       // 79: dockwell.v1.CancelDockerImageBuildRequest
-	(*DockerLifecycleSelection)(nil),            // 80: dockwell.v1.DockerLifecycleSelection
-	nil,                                         // 81: dockwell.v1.DockerSettings.KnownFeaturesEntry
-	(*timestamppb.Timestamp)(nil),               // 82: google.protobuf.Timestamp
-	(*ResourceRef)(nil),                         // 83: dockwell.v1.ResourceRef
-	(ContainerState)(0),                         // 84: dockwell.v1.ContainerState
-	(*ContainerPort)(nil),                       // 85: dockwell.v1.ContainerPort
-	(*ContainerMount)(nil),                      // 86: dockwell.v1.ContainerMount
-	(DockerCleanupKind)(0),                      // 87: dockwell.v1.DockerCleanupKind
-	(*DockerCleanupTarget)(nil),                 // 88: dockwell.v1.DockerCleanupTarget
-	(DockerReceiptReason)(0),                    // 89: dockwell.v1.DockerReceiptReason
-	(*DockerImageTag)(nil),                      // 90: dockwell.v1.DockerImageTag
-	(*DockerImageLoad)(nil),                     // 91: dockwell.v1.DockerImageLoad
-	(*DockerImageBuild)(nil),                    // 92: dockwell.v1.DockerImageBuild
-	(*DockerImagePush)(nil),                     // 93: dockwell.v1.DockerImagePush
-	(*DockerImageExport)(nil),                   // 94: dockwell.v1.DockerImageExport
-	(*DockerImagePull)(nil),                     // 95: dockwell.v1.DockerImagePull
-	(*Change)(nil),                              // 96: dockwell.v1.Change
-	(*DockerRegistryDescriptor)(nil),            // 97: dockwell.v1.DockerRegistryDescriptor
-	(*v1alpha1.NetworkIPAMPool)(nil),            // 98: dockwell.resource.v1alpha1.NetworkIPAMPool
-	(*v1alpha1.Network)(nil),                    // 99: dockwell.resource.v1alpha1.Network
-	(DockerNetworkAttachmentAction)(0),          // 100: dockwell.v1.DockerNetworkAttachmentAction
-	(DockerImageReason)(0),                      // 101: dockwell.v1.DockerImageReason
-	(*httpbody.HttpBody)(nil),                   // 102: google.api.HttpBody
-	(*v1alpha1.DockerDaemonLogging)(nil),        // 103: dockwell.resource.v1alpha1.DockerDaemonLogging
-	(*v1alpha1.DockerAddressPool)(nil),          // 104: dockwell.resource.v1alpha1.DockerAddressPool
-	(*v1alpha1.DockerDaemon)(nil),               // 105: dockwell.resource.v1alpha1.DockerDaemon
-	(*DockerDaemonImpact)(nil),                  // 106: dockwell.v1.DockerDaemonImpact
-	(*v1alpha1.ContainerLogging)(nil),           // 107: dockwell.resource.v1alpha1.ContainerLogging
-	(DockerContainerAction)(0),                  // 108: dockwell.v1.DockerContainerAction
-	(*WatchBuildResponse)(nil),                  // 109: dockwell.v1.WatchBuildResponse
-	(*CancelBuildResponse)(nil),                 // 110: dockwell.v1.CancelBuildResponse
+	(*DockerNetworkMoveSelection)(nil),          // 42: dockwell.v1.DockerNetworkMoveSelection
+	(*DockerCleanupSelection)(nil),              // 43: dockwell.v1.DockerCleanupSelection
+	(*PlanDockerMaintenanceResponse)(nil),       // 44: dockwell.v1.PlanDockerMaintenanceResponse
+	(*DockerImageSupport)(nil),                  // 45: dockwell.v1.DockerImageSupport
+	(*DockerImageDigestCheck)(nil),              // 46: dockwell.v1.DockerImageDigestCheck
+	(*DockerNetwork)(nil),                       // 47: dockwell.v1.DockerNetwork
+	(*DockerNetworkEndpoint)(nil),               // 48: dockwell.v1.DockerNetworkEndpoint
+	(*DockerVolume)(nil),                        // 49: dockwell.v1.DockerVolume
+	(*DockerVolumeAttachment)(nil),              // 50: dockwell.v1.DockerVolumeAttachment
+	(*DockerVolumeMountRef)(nil),                // 51: dockwell.v1.DockerVolumeMountRef
+	(*DockerNetworkCandidate)(nil),              // 52: dockwell.v1.DockerNetworkCandidate
+	(*CheckDockerNetworkRequest)(nil),           // 53: dockwell.v1.CheckDockerNetworkRequest
+	(*CheckDockerNetworkResponse)(nil),          // 54: dockwell.v1.CheckDockerNetworkResponse
+	(*DockerNetworkFinding)(nil),                // 55: dockwell.v1.DockerNetworkFinding
+	(*PlanDockerNetworkAttachmentRequest)(nil),  // 56: dockwell.v1.PlanDockerNetworkAttachmentRequest
+	(*PlanDockerNetworkAttachmentResponse)(nil), // 57: dockwell.v1.PlanDockerNetworkAttachmentResponse
+	(*DockerArtifactInfo)(nil),                  // 58: dockwell.v1.DockerArtifactInfo
+	(*DockerArtifactSpace)(nil),                 // 59: dockwell.v1.DockerArtifactSpace
+	(*DockerArchiveImage)(nil),                  // 60: dockwell.v1.DockerArchiveImage
+	(*BeginDockerArtifactUploadRequest)(nil),    // 61: dockwell.v1.BeginDockerArtifactUploadRequest
+	(*ListDockerArtifactsRequest)(nil),          // 62: dockwell.v1.ListDockerArtifactsRequest
+	(*ListDockerArtifactsResponse)(nil),         // 63: dockwell.v1.ListDockerArtifactsResponse
+	(*GetDockerArtifactRequest)(nil),            // 64: dockwell.v1.GetDockerArtifactRequest
+	(*FinishDockerArtifactUploadRequest)(nil),   // 65: dockwell.v1.FinishDockerArtifactUploadRequest
+	(*AbortDockerArtifactRequest)(nil),          // 66: dockwell.v1.AbortDockerArtifactRequest
+	(*UploadDockerArtifactRequest)(nil),         // 67: dockwell.v1.UploadDockerArtifactRequest
+	(*DownloadDockerArtifactRequest)(nil),       // 68: dockwell.v1.DownloadDockerArtifactRequest
+	(*DownloadDockerArtifactResponse)(nil),      // 69: dockwell.v1.DownloadDockerArtifactResponse
+	(*DockerSettings)(nil),                      // 70: dockwell.v1.DockerSettings
+	(*DockerSettingSource)(nil),                 // 71: dockwell.v1.DockerSettingSource
+	(*DockerSettingsFinding)(nil),               // 72: dockwell.v1.DockerSettingsFinding
+	(*GetDockerSettingsRequest)(nil),            // 73: dockwell.v1.GetDockerSettingsRequest
+	(*GetDockerSettingsResponse)(nil),           // 74: dockwell.v1.GetDockerSettingsResponse
+	(*CheckDockerSettingsRequest)(nil),          // 75: dockwell.v1.CheckDockerSettingsRequest
+	(*CheckDockerSettingsResponse)(nil),         // 76: dockwell.v1.CheckDockerSettingsResponse
+	(*PlanDockerContainerLoggingRequest)(nil),   // 77: dockwell.v1.PlanDockerContainerLoggingRequest
+	(*PlanDockerContainerLoggingResponse)(nil),  // 78: dockwell.v1.PlanDockerContainerLoggingResponse
+	(*WatchDockerImageBuildRequest)(nil),        // 79: dockwell.v1.WatchDockerImageBuildRequest
+	(*CancelDockerImageBuildRequest)(nil),       // 80: dockwell.v1.CancelDockerImageBuildRequest
+	(*DockerLifecycleSelection)(nil),            // 81: dockwell.v1.DockerLifecycleSelection
+	nil,                                         // 82: dockwell.v1.DockerSettings.KnownFeaturesEntry
+	(*timestamppb.Timestamp)(nil),               // 83: google.protobuf.Timestamp
+	(*ResourceRef)(nil),                         // 84: dockwell.v1.ResourceRef
+	(ContainerState)(0),                         // 85: dockwell.v1.ContainerState
+	(*ContainerPort)(nil),                       // 86: dockwell.v1.ContainerPort
+	(*ContainerMount)(nil),                      // 87: dockwell.v1.ContainerMount
+	(DockerCleanupKind)(0),                      // 88: dockwell.v1.DockerCleanupKind
+	(*DockerCleanupTarget)(nil),                 // 89: dockwell.v1.DockerCleanupTarget
+	(DockerReceiptReason)(0),                    // 90: dockwell.v1.DockerReceiptReason
+	(*DockerImageTag)(nil),                      // 91: dockwell.v1.DockerImageTag
+	(*DockerImageLoad)(nil),                     // 92: dockwell.v1.DockerImageLoad
+	(*DockerImageBuild)(nil),                    // 93: dockwell.v1.DockerImageBuild
+	(*DockerImagePush)(nil),                     // 94: dockwell.v1.DockerImagePush
+	(*DockerImageExport)(nil),                   // 95: dockwell.v1.DockerImageExport
+	(*DockerImagePull)(nil),                     // 96: dockwell.v1.DockerImagePull
+	(*Change)(nil),                              // 97: dockwell.v1.Change
+	(*DockerRegistryDescriptor)(nil),            // 98: dockwell.v1.DockerRegistryDescriptor
+	(*v1alpha1.NetworkIPAMPool)(nil),            // 99: dockwell.resource.v1alpha1.NetworkIPAMPool
+	(*v1alpha1.Network)(nil),                    // 100: dockwell.resource.v1alpha1.Network
+	(DockerNetworkAttachmentAction)(0),          // 101: dockwell.v1.DockerNetworkAttachmentAction
+	(DockerImageReason)(0),                      // 102: dockwell.v1.DockerImageReason
+	(*httpbody.HttpBody)(nil),                   // 103: google.api.HttpBody
+	(*v1alpha1.DockerDaemonLogging)(nil),        // 104: dockwell.resource.v1alpha1.DockerDaemonLogging
+	(*v1alpha1.DockerAddressPool)(nil),          // 105: dockwell.resource.v1alpha1.DockerAddressPool
+	(*v1alpha1.DockerDaemon)(nil),               // 106: dockwell.resource.v1alpha1.DockerDaemon
+	(*DockerDaemonImpact)(nil),                  // 107: dockwell.v1.DockerDaemonImpact
+	(*v1alpha1.ContainerLogging)(nil),           // 108: dockwell.resource.v1alpha1.ContainerLogging
+	(DockerContainerAction)(0),                  // 109: dockwell.v1.DockerContainerAction
+	(*WatchBuildResponse)(nil),                  // 110: dockwell.v1.WatchBuildResponse
+	(*CancelBuildResponse)(nil),                 // 111: dockwell.v1.CancelBuildResponse
 }
 var file_dockwell_v1_docker_proto_depIdxs = []int32{
 	0,   // 0: dockwell.v1.DockerObjectKey.kind:type_name -> dockwell.v1.DockerObjectKind
 	12,  // 1: dockwell.v1.DockerObject.key:type_name -> dockwell.v1.DockerObjectKey
 	1,   // 2: dockwell.v1.DockerObject.ownership:type_name -> dockwell.v1.DockerOwnership
-	82,  // 3: dockwell.v1.DockerObject.observed_at:type_name -> google.protobuf.Timestamp
-	83,  // 4: dockwell.v1.DockerObject.managed_resource:type_name -> dockwell.v1.ResourceRef
-	84,  // 5: dockwell.v1.DockerObject.state:type_name -> dockwell.v1.ContainerState
+	83,  // 3: dockwell.v1.DockerObject.observed_at:type_name -> google.protobuf.Timestamp
+	84,  // 4: dockwell.v1.DockerObject.managed_resource:type_name -> dockwell.v1.ResourceRef
+	85,  // 5: dockwell.v1.DockerObject.state:type_name -> dockwell.v1.ContainerState
 	14,  // 6: dockwell.v1.DockerObject.container:type_name -> dockwell.v1.DockerContainer
 	16,  // 7: dockwell.v1.DockerObject.compose:type_name -> dockwell.v1.DockerCompose
 	31,  // 8: dockwell.v1.DockerObject.image:type_name -> dockwell.v1.DockerImage
-	46,  // 9: dockwell.v1.DockerObject.network:type_name -> dockwell.v1.DockerNetwork
-	48,  // 10: dockwell.v1.DockerObject.volume:type_name -> dockwell.v1.DockerVolume
-	82,  // 11: dockwell.v1.DockerContainer.created_at:type_name -> google.protobuf.Timestamp
-	82,  // 12: dockwell.v1.DockerContainer.started_at:type_name -> google.protobuf.Timestamp
-	82,  // 13: dockwell.v1.DockerContainer.finished_at:type_name -> google.protobuf.Timestamp
+	47,  // 9: dockwell.v1.DockerObject.network:type_name -> dockwell.v1.DockerNetwork
+	49,  // 10: dockwell.v1.DockerObject.volume:type_name -> dockwell.v1.DockerVolume
+	83,  // 11: dockwell.v1.DockerContainer.created_at:type_name -> google.protobuf.Timestamp
+	83,  // 12: dockwell.v1.DockerContainer.started_at:type_name -> google.protobuf.Timestamp
+	83,  // 13: dockwell.v1.DockerContainer.finished_at:type_name -> google.protobuf.Timestamp
 	2,   // 14: dockwell.v1.DockerContainer.health:type_name -> dockwell.v1.DockerHealth
-	85,  // 15: dockwell.v1.DockerContainer.ports:type_name -> dockwell.v1.ContainerPort
+	86,  // 15: dockwell.v1.DockerContainer.ports:type_name -> dockwell.v1.ContainerPort
 	15,  // 16: dockwell.v1.DockerContainer.endpoints:type_name -> dockwell.v1.DockerEndpoint
-	86,  // 17: dockwell.v1.DockerContainer.mounts:type_name -> dockwell.v1.ContainerMount
-	85,  // 18: dockwell.v1.DockerContainer.configured_ports:type_name -> dockwell.v1.ContainerPort
-	50,  // 19: dockwell.v1.DockerContainer.volume_mounts:type_name -> dockwell.v1.DockerVolumeMountRef
+	87,  // 17: dockwell.v1.DockerContainer.mounts:type_name -> dockwell.v1.ContainerMount
+	86,  // 18: dockwell.v1.DockerContainer.configured_ports:type_name -> dockwell.v1.ContainerPort
+	51,  // 19: dockwell.v1.DockerContainer.volume_mounts:type_name -> dockwell.v1.DockerVolumeMountRef
 	9,   // 20: dockwell.v1.DockerContainer.log_rotation:type_name -> dockwell.v1.DockerLogRotationState
 	12,  // 21: dockwell.v1.DockerSample.key:type_name -> dockwell.v1.DockerObjectKey
-	82,  // 22: dockwell.v1.DockerSample.observed_at:type_name -> google.protobuf.Timestamp
+	83,  // 22: dockwell.v1.DockerSample.observed_at:type_name -> google.protobuf.Timestamp
 	3,   // 23: dockwell.v1.DockerUnavailable.state:type_name -> dockwell.v1.DockerReadState
-	82,  // 24: dockwell.v1.DockerServerSummary.observed_at:type_name -> google.protobuf.Timestamp
+	83,  // 24: dockwell.v1.DockerServerSummary.observed_at:type_name -> google.protobuf.Timestamp
 	13,  // 25: dockwell.v1.DockerServerSummary.attention:type_name -> dockwell.v1.DockerObject
-	44,  // 26: dockwell.v1.DockerServerSummary.image_operations:type_name -> dockwell.v1.DockerImageSupport
+	45,  // 26: dockwell.v1.DockerServerSummary.image_operations:type_name -> dockwell.v1.DockerImageSupport
 	19,  // 27: dockwell.v1.GetDockerOverviewResponse.server_summaries:type_name -> dockwell.v1.DockerServerSummary
 	18,  // 28: dockwell.v1.GetDockerOverviewResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
 	9,   // 29: dockwell.v1.DockerObjectFilter.log_rotation:type_name -> dockwell.v1.DockerLogRotationState
-	84,  // 30: dockwell.v1.DockerObjectFilter.state:type_name -> dockwell.v1.ContainerState
+	85,  // 30: dockwell.v1.DockerObjectFilter.state:type_name -> dockwell.v1.ContainerState
 	1,   // 31: dockwell.v1.DockerObjectFilter.ownership:type_name -> dockwell.v1.DockerOwnership
 	4,   // 32: dockwell.v1.DockerObjectFilter.image_state:type_name -> dockwell.v1.DockerImageState
 	0,   // 33: dockwell.v1.ListDockerObjectsRequest.kind:type_name -> dockwell.v1.DockerObjectKind
@@ -6925,134 +6993,136 @@ var file_dockwell_v1_docker_proto_depIdxs = []int32{
 	12,  // 41: dockwell.v1.WatchDockerObjectsRequest.visible_keys:type_name -> dockwell.v1.DockerObjectKey
 	12,  // 42: dockwell.v1.DockerHealthUpdate.key:type_name -> dockwell.v1.DockerObjectKey
 	2,   // 43: dockwell.v1.DockerHealthUpdate.health:type_name -> dockwell.v1.DockerHealth
-	82,  // 44: dockwell.v1.DockerHealthUpdate.observed_at:type_name -> google.protobuf.Timestamp
+	83,  // 44: dockwell.v1.DockerHealthUpdate.observed_at:type_name -> google.protobuf.Timestamp
 	12,  // 45: dockwell.v1.WatchDockerObjectsResponse.changed_keys:type_name -> dockwell.v1.DockerObjectKey
 	17,  // 46: dockwell.v1.WatchDockerObjectsResponse.samples:type_name -> dockwell.v1.DockerSample
 	18,  // 47: dockwell.v1.WatchDockerObjectsResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
 	28,  // 48: dockwell.v1.WatchDockerObjectsResponse.health_updates:type_name -> dockwell.v1.DockerHealthUpdate
 	29,  // 49: dockwell.v1.WatchDockerObjectsResponse.watch_status:type_name -> dockwell.v1.DockerWatchStatus
-	82,  // 50: dockwell.v1.DockerImage.created_at:type_name -> google.protobuf.Timestamp
+	83,  // 50: dockwell.v1.DockerImage.created_at:type_name -> google.protobuf.Timestamp
 	4,   // 51: dockwell.v1.DockerImage.state:type_name -> dockwell.v1.DockerImageState
 	32,  // 52: dockwell.v1.DockerImage.containers:type_name -> dockwell.v1.DockerImageContainer
 	34,  // 53: dockwell.v1.DockerImage.deployments:type_name -> dockwell.v1.DockerImageDeployment
 	33,  // 54: dockwell.v1.DockerImage.layers:type_name -> dockwell.v1.DockerImageLayer
 	35,  // 55: dockwell.v1.DockerImage.history:type_name -> dockwell.v1.DockerImageHistory
 	12,  // 56: dockwell.v1.DockerImageContainer.key:type_name -> dockwell.v1.DockerObjectKey
-	82,  // 57: dockwell.v1.DockerImageHistory.created_at:type_name -> google.protobuf.Timestamp
-	87,  // 58: dockwell.v1.DockerCleanupFilters.kinds:type_name -> dockwell.v1.DockerCleanupKind
+	83,  // 57: dockwell.v1.DockerImageHistory.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 58: dockwell.v1.DockerCleanupFilters.kinds:type_name -> dockwell.v1.DockerCleanupKind
 	36,  // 59: dockwell.v1.PreviewDockerCleanupRequest.filters:type_name -> dockwell.v1.DockerCleanupFilters
-	88,  // 60: dockwell.v1.PreviewDockerCleanupResponse.candidates:type_name -> dockwell.v1.DockerCleanupTarget
-	88,  // 61: dockwell.v1.PreviewDockerCleanupResponse.exclusions:type_name -> dockwell.v1.DockerCleanupTarget
+	89,  // 60: dockwell.v1.PreviewDockerCleanupResponse.candidates:type_name -> dockwell.v1.DockerCleanupTarget
+	89,  // 61: dockwell.v1.PreviewDockerCleanupResponse.exclusions:type_name -> dockwell.v1.DockerCleanupTarget
 	18,  // 62: dockwell.v1.PreviewDockerCleanupResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
 	40,  // 63: dockwell.v1.PreviewDockerCleanupResponse.pauses:type_name -> dockwell.v1.DockerCleanupPause
 	39,  // 64: dockwell.v1.PreviewDockerCleanupResponse.server_limits:type_name -> dockwell.v1.DockerCleanupServerLimits
-	87,  // 65: dockwell.v1.DockerCleanupServerLimits.supported_kinds:type_name -> dockwell.v1.DockerCleanupKind
-	89,  // 66: dockwell.v1.DockerCleanupPause.reason:type_name -> dockwell.v1.DockerReceiptReason
-	42,  // 67: dockwell.v1.PlanDockerMaintenanceRequest.cleanup:type_name -> dockwell.v1.DockerCleanupSelection
-	90,  // 68: dockwell.v1.PlanDockerMaintenanceRequest.tag:type_name -> dockwell.v1.DockerImageTag
-	91,  // 69: dockwell.v1.PlanDockerMaintenanceRequest.load:type_name -> dockwell.v1.DockerImageLoad
-	92,  // 70: dockwell.v1.PlanDockerMaintenanceRequest.build:type_name -> dockwell.v1.DockerImageBuild
-	93,  // 71: dockwell.v1.PlanDockerMaintenanceRequest.push:type_name -> dockwell.v1.DockerImagePush
-	94,  // 72: dockwell.v1.PlanDockerMaintenanceRequest.export:type_name -> dockwell.v1.DockerImageExport
-	95,  // 73: dockwell.v1.PlanDockerMaintenanceRequest.pull:type_name -> dockwell.v1.DockerImagePull
-	80,  // 74: dockwell.v1.PlanDockerMaintenanceRequest.lifecycle:type_name -> dockwell.v1.DockerLifecycleSelection
-	36,  // 75: dockwell.v1.DockerCleanupSelection.filters:type_name -> dockwell.v1.DockerCleanupFilters
-	88,  // 76: dockwell.v1.DockerCleanupSelection.targets:type_name -> dockwell.v1.DockerCleanupTarget
-	96,  // 77: dockwell.v1.PlanDockerMaintenanceResponse.change:type_name -> dockwell.v1.Change
-	45,  // 78: dockwell.v1.PlanDockerMaintenanceResponse.digest_check:type_name -> dockwell.v1.DockerImageDigestCheck
-	97,  // 79: dockwell.v1.DockerImageDigestCheck.current:type_name -> dockwell.v1.DockerRegistryDescriptor
-	97,  // 80: dockwell.v1.DockerImageDigestCheck.candidate:type_name -> dockwell.v1.DockerRegistryDescriptor
-	98,  // 81: dockwell.v1.DockerNetwork.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
-	82,  // 82: dockwell.v1.DockerNetwork.created_at:type_name -> google.protobuf.Timestamp
-	47,  // 83: dockwell.v1.DockerNetwork.attachments:type_name -> dockwell.v1.DockerNetworkEndpoint
-	5,   // 84: dockwell.v1.DockerNetwork.protection:type_name -> dockwell.v1.DockerStorageProtection
-	84,  // 85: dockwell.v1.DockerNetworkEndpoint.state:type_name -> dockwell.v1.ContainerState
-	82,  // 86: dockwell.v1.DockerVolume.size_observed_at:type_name -> google.protobuf.Timestamp
-	82,  // 87: dockwell.v1.DockerVolume.created_at:type_name -> google.protobuf.Timestamp
-	49,  // 88: dockwell.v1.DockerVolume.attachments:type_name -> dockwell.v1.DockerVolumeAttachment
-	5,   // 89: dockwell.v1.DockerVolume.protection:type_name -> dockwell.v1.DockerStorageProtection
-	84,  // 90: dockwell.v1.DockerVolumeAttachment.state:type_name -> dockwell.v1.ContainerState
-	12,  // 91: dockwell.v1.DockerVolumeMountRef.volume_key:type_name -> dockwell.v1.DockerObjectKey
-	99,  // 92: dockwell.v1.DockerNetworkCandidate.spec:type_name -> dockwell.resource.v1alpha1.Network
-	51,  // 93: dockwell.v1.CheckDockerNetworkRequest.candidate:type_name -> dockwell.v1.DockerNetworkCandidate
-	54,  // 94: dockwell.v1.CheckDockerNetworkResponse.findings:type_name -> dockwell.v1.DockerNetworkFinding
-	18,  // 95: dockwell.v1.CheckDockerNetworkResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
-	6,   // 96: dockwell.v1.DockerNetworkFinding.code:type_name -> dockwell.v1.DockerNetworkCheckCode
-	12,  // 97: dockwell.v1.PlanDockerNetworkAttachmentRequest.network:type_name -> dockwell.v1.DockerObjectKey
-	12,  // 98: dockwell.v1.PlanDockerNetworkAttachmentRequest.container:type_name -> dockwell.v1.DockerObjectKey
-	100, // 99: dockwell.v1.PlanDockerNetworkAttachmentRequest.action:type_name -> dockwell.v1.DockerNetworkAttachmentAction
-	96,  // 100: dockwell.v1.PlanDockerNetworkAttachmentResponse.change:type_name -> dockwell.v1.Change
-	7,   // 101: dockwell.v1.DockerArtifactInfo.kind:type_name -> dockwell.v1.DockerArtifactKind
-	8,   // 102: dockwell.v1.DockerArtifactInfo.state:type_name -> dockwell.v1.DockerArtifactState
-	82,  // 103: dockwell.v1.DockerArtifactInfo.expires_at:type_name -> google.protobuf.Timestamp
-	59,  // 104: dockwell.v1.DockerArtifactInfo.images:type_name -> dockwell.v1.DockerArchiveImage
-	101, // 105: dockwell.v1.DockerArtifactInfo.failure:type_name -> dockwell.v1.DockerImageReason
-	58,  // 106: dockwell.v1.DockerArtifactInfo.failure_space:type_name -> dockwell.v1.DockerArtifactSpace
-	7,   // 107: dockwell.v1.BeginDockerArtifactUploadRequest.kind:type_name -> dockwell.v1.DockerArtifactKind
-	57,  // 108: dockwell.v1.ListDockerArtifactsResponse.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
-	102, // 109: dockwell.v1.UploadDockerArtifactRequest.content:type_name -> google.api.HttpBody
-	102, // 110: dockwell.v1.DownloadDockerArtifactResponse.body:type_name -> google.api.HttpBody
-	82,  // 111: dockwell.v1.DockerSettings.observed_at:type_name -> google.protobuf.Timestamp
-	103, // 112: dockwell.v1.DockerSettings.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
-	104, // 113: dockwell.v1.DockerSettings.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
-	81,  // 114: dockwell.v1.DockerSettings.known_features:type_name -> dockwell.v1.DockerSettings.KnownFeaturesEntry
-	70,  // 115: dockwell.v1.DockerSettings.provenance:type_name -> dockwell.v1.DockerSettingSource
-	10,  // 116: dockwell.v1.DockerSettingsFinding.reason:type_name -> dockwell.v1.DockerSettingsFindingReason
-	69,  // 117: dockwell.v1.GetDockerSettingsResponse.settings:type_name -> dockwell.v1.DockerSettings
-	105, // 118: dockwell.v1.CheckDockerSettingsRequest.draft:type_name -> dockwell.resource.v1alpha1.DockerDaemon
-	71,  // 119: dockwell.v1.CheckDockerSettingsResponse.findings:type_name -> dockwell.v1.DockerSettingsFinding
-	106, // 120: dockwell.v1.CheckDockerSettingsResponse.impact:type_name -> dockwell.v1.DockerDaemonImpact
-	11,  // 121: dockwell.v1.CheckDockerSettingsResponse.mirror_reachability:type_name -> dockwell.v1.DockerMirrorReachability
-	12,  // 122: dockwell.v1.PlanDockerContainerLoggingRequest.container:type_name -> dockwell.v1.DockerObjectKey
-	107, // 123: dockwell.v1.PlanDockerContainerLoggingRequest.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
-	96,  // 124: dockwell.v1.PlanDockerContainerLoggingResponse.change:type_name -> dockwell.v1.Change
-	12,  // 125: dockwell.v1.DockerLifecycleSelection.keys:type_name -> dockwell.v1.DockerObjectKey
-	108, // 126: dockwell.v1.DockerLifecycleSelection.action:type_name -> dockwell.v1.DockerContainerAction
-	20,  // 127: dockwell.v1.DockerService.GetDockerOverview:input_type -> dockwell.v1.GetDockerOverviewRequest
-	23,  // 128: dockwell.v1.DockerService.ListDockerObjects:input_type -> dockwell.v1.ListDockerObjectsRequest
-	25,  // 129: dockwell.v1.DockerService.GetDockerObject:input_type -> dockwell.v1.GetDockerObjectRequest
-	37,  // 130: dockwell.v1.DockerService.PreviewDockerCleanup:input_type -> dockwell.v1.PreviewDockerCleanupRequest
-	41,  // 131: dockwell.v1.DockerService.PlanDockerMaintenance:input_type -> dockwell.v1.PlanDockerMaintenanceRequest
-	78,  // 132: dockwell.v1.DockerService.WatchDockerImageBuild:input_type -> dockwell.v1.WatchDockerImageBuildRequest
-	79,  // 133: dockwell.v1.DockerService.CancelDockerImageBuild:input_type -> dockwell.v1.CancelDockerImageBuildRequest
-	52,  // 134: dockwell.v1.DockerService.CheckDockerNetwork:input_type -> dockwell.v1.CheckDockerNetworkRequest
-	55,  // 135: dockwell.v1.DockerService.PlanDockerNetworkAttachment:input_type -> dockwell.v1.PlanDockerNetworkAttachmentRequest
-	60,  // 136: dockwell.v1.DockerService.BeginDockerArtifactUpload:input_type -> dockwell.v1.BeginDockerArtifactUploadRequest
-	63,  // 137: dockwell.v1.DockerService.GetDockerArtifact:input_type -> dockwell.v1.GetDockerArtifactRequest
-	61,  // 138: dockwell.v1.DockerService.ListDockerArtifacts:input_type -> dockwell.v1.ListDockerArtifactsRequest
-	64,  // 139: dockwell.v1.DockerService.FinishDockerArtifactUpload:input_type -> dockwell.v1.FinishDockerArtifactUploadRequest
-	65,  // 140: dockwell.v1.DockerService.AbortDockerArtifact:input_type -> dockwell.v1.AbortDockerArtifactRequest
-	66,  // 141: dockwell.v1.DockerService.UploadDockerArtifact:input_type -> dockwell.v1.UploadDockerArtifactRequest
-	67,  // 142: dockwell.v1.DockerService.DownloadDockerArtifact:input_type -> dockwell.v1.DownloadDockerArtifactRequest
-	72,  // 143: dockwell.v1.DockerService.GetDockerSettings:input_type -> dockwell.v1.GetDockerSettingsRequest
-	74,  // 144: dockwell.v1.DockerService.CheckDockerSettings:input_type -> dockwell.v1.CheckDockerSettingsRequest
-	76,  // 145: dockwell.v1.DockerService.PlanDockerContainerLogging:input_type -> dockwell.v1.PlanDockerContainerLoggingRequest
-	27,  // 146: dockwell.v1.DockerService.WatchDockerObjects:input_type -> dockwell.v1.WatchDockerObjectsRequest
-	21,  // 147: dockwell.v1.DockerService.GetDockerOverview:output_type -> dockwell.v1.GetDockerOverviewResponse
-	24,  // 148: dockwell.v1.DockerService.ListDockerObjects:output_type -> dockwell.v1.ListDockerObjectsResponse
-	26,  // 149: dockwell.v1.DockerService.GetDockerObject:output_type -> dockwell.v1.GetDockerObjectResponse
-	38,  // 150: dockwell.v1.DockerService.PreviewDockerCleanup:output_type -> dockwell.v1.PreviewDockerCleanupResponse
-	43,  // 151: dockwell.v1.DockerService.PlanDockerMaintenance:output_type -> dockwell.v1.PlanDockerMaintenanceResponse
-	109, // 152: dockwell.v1.DockerService.WatchDockerImageBuild:output_type -> dockwell.v1.WatchBuildResponse
-	110, // 153: dockwell.v1.DockerService.CancelDockerImageBuild:output_type -> dockwell.v1.CancelBuildResponse
-	53,  // 154: dockwell.v1.DockerService.CheckDockerNetwork:output_type -> dockwell.v1.CheckDockerNetworkResponse
-	56,  // 155: dockwell.v1.DockerService.PlanDockerNetworkAttachment:output_type -> dockwell.v1.PlanDockerNetworkAttachmentResponse
-	57,  // 156: dockwell.v1.DockerService.BeginDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
-	57,  // 157: dockwell.v1.DockerService.GetDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
-	62,  // 158: dockwell.v1.DockerService.ListDockerArtifacts:output_type -> dockwell.v1.ListDockerArtifactsResponse
-	57,  // 159: dockwell.v1.DockerService.FinishDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
-	57,  // 160: dockwell.v1.DockerService.AbortDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
-	57,  // 161: dockwell.v1.DockerService.UploadDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
-	68,  // 162: dockwell.v1.DockerService.DownloadDockerArtifact:output_type -> dockwell.v1.DownloadDockerArtifactResponse
-	73,  // 163: dockwell.v1.DockerService.GetDockerSettings:output_type -> dockwell.v1.GetDockerSettingsResponse
-	75,  // 164: dockwell.v1.DockerService.CheckDockerSettings:output_type -> dockwell.v1.CheckDockerSettingsResponse
-	77,  // 165: dockwell.v1.DockerService.PlanDockerContainerLogging:output_type -> dockwell.v1.PlanDockerContainerLoggingResponse
-	30,  // 166: dockwell.v1.DockerService.WatchDockerObjects:output_type -> dockwell.v1.WatchDockerObjectsResponse
-	147, // [147:167] is the sub-list for method output_type
-	127, // [127:147] is the sub-list for method input_type
-	127, // [127:127] is the sub-list for extension type_name
-	127, // [127:127] is the sub-list for extension extendee
-	0,   // [0:127] is the sub-list for field type_name
+	88,  // 65: dockwell.v1.DockerCleanupServerLimits.supported_kinds:type_name -> dockwell.v1.DockerCleanupKind
+	90,  // 66: dockwell.v1.DockerCleanupPause.reason:type_name -> dockwell.v1.DockerReceiptReason
+	43,  // 67: dockwell.v1.PlanDockerMaintenanceRequest.cleanup:type_name -> dockwell.v1.DockerCleanupSelection
+	91,  // 68: dockwell.v1.PlanDockerMaintenanceRequest.tag:type_name -> dockwell.v1.DockerImageTag
+	92,  // 69: dockwell.v1.PlanDockerMaintenanceRequest.load:type_name -> dockwell.v1.DockerImageLoad
+	93,  // 70: dockwell.v1.PlanDockerMaintenanceRequest.build:type_name -> dockwell.v1.DockerImageBuild
+	94,  // 71: dockwell.v1.PlanDockerMaintenanceRequest.push:type_name -> dockwell.v1.DockerImagePush
+	95,  // 72: dockwell.v1.PlanDockerMaintenanceRequest.export:type_name -> dockwell.v1.DockerImageExport
+	96,  // 73: dockwell.v1.PlanDockerMaintenanceRequest.pull:type_name -> dockwell.v1.DockerImagePull
+	81,  // 74: dockwell.v1.PlanDockerMaintenanceRequest.lifecycle:type_name -> dockwell.v1.DockerLifecycleSelection
+	42,  // 75: dockwell.v1.PlanDockerMaintenanceRequest.network_move:type_name -> dockwell.v1.DockerNetworkMoveSelection
+	12,  // 76: dockwell.v1.DockerNetworkMoveSelection.network:type_name -> dockwell.v1.DockerObjectKey
+	36,  // 77: dockwell.v1.DockerCleanupSelection.filters:type_name -> dockwell.v1.DockerCleanupFilters
+	89,  // 78: dockwell.v1.DockerCleanupSelection.targets:type_name -> dockwell.v1.DockerCleanupTarget
+	97,  // 79: dockwell.v1.PlanDockerMaintenanceResponse.change:type_name -> dockwell.v1.Change
+	46,  // 80: dockwell.v1.PlanDockerMaintenanceResponse.digest_check:type_name -> dockwell.v1.DockerImageDigestCheck
+	98,  // 81: dockwell.v1.DockerImageDigestCheck.current:type_name -> dockwell.v1.DockerRegistryDescriptor
+	98,  // 82: dockwell.v1.DockerImageDigestCheck.candidate:type_name -> dockwell.v1.DockerRegistryDescriptor
+	99,  // 83: dockwell.v1.DockerNetwork.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
+	83,  // 84: dockwell.v1.DockerNetwork.created_at:type_name -> google.protobuf.Timestamp
+	48,  // 85: dockwell.v1.DockerNetwork.attachments:type_name -> dockwell.v1.DockerNetworkEndpoint
+	5,   // 86: dockwell.v1.DockerNetwork.protection:type_name -> dockwell.v1.DockerStorageProtection
+	85,  // 87: dockwell.v1.DockerNetworkEndpoint.state:type_name -> dockwell.v1.ContainerState
+	83,  // 88: dockwell.v1.DockerVolume.size_observed_at:type_name -> google.protobuf.Timestamp
+	83,  // 89: dockwell.v1.DockerVolume.created_at:type_name -> google.protobuf.Timestamp
+	50,  // 90: dockwell.v1.DockerVolume.attachments:type_name -> dockwell.v1.DockerVolumeAttachment
+	5,   // 91: dockwell.v1.DockerVolume.protection:type_name -> dockwell.v1.DockerStorageProtection
+	85,  // 92: dockwell.v1.DockerVolumeAttachment.state:type_name -> dockwell.v1.ContainerState
+	12,  // 93: dockwell.v1.DockerVolumeMountRef.volume_key:type_name -> dockwell.v1.DockerObjectKey
+	100, // 94: dockwell.v1.DockerNetworkCandidate.spec:type_name -> dockwell.resource.v1alpha1.Network
+	52,  // 95: dockwell.v1.CheckDockerNetworkRequest.candidate:type_name -> dockwell.v1.DockerNetworkCandidate
+	55,  // 96: dockwell.v1.CheckDockerNetworkResponse.findings:type_name -> dockwell.v1.DockerNetworkFinding
+	18,  // 97: dockwell.v1.CheckDockerNetworkResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
+	6,   // 98: dockwell.v1.DockerNetworkFinding.code:type_name -> dockwell.v1.DockerNetworkCheckCode
+	12,  // 99: dockwell.v1.PlanDockerNetworkAttachmentRequest.network:type_name -> dockwell.v1.DockerObjectKey
+	12,  // 100: dockwell.v1.PlanDockerNetworkAttachmentRequest.container:type_name -> dockwell.v1.DockerObjectKey
+	101, // 101: dockwell.v1.PlanDockerNetworkAttachmentRequest.action:type_name -> dockwell.v1.DockerNetworkAttachmentAction
+	97,  // 102: dockwell.v1.PlanDockerNetworkAttachmentResponse.change:type_name -> dockwell.v1.Change
+	7,   // 103: dockwell.v1.DockerArtifactInfo.kind:type_name -> dockwell.v1.DockerArtifactKind
+	8,   // 104: dockwell.v1.DockerArtifactInfo.state:type_name -> dockwell.v1.DockerArtifactState
+	83,  // 105: dockwell.v1.DockerArtifactInfo.expires_at:type_name -> google.protobuf.Timestamp
+	60,  // 106: dockwell.v1.DockerArtifactInfo.images:type_name -> dockwell.v1.DockerArchiveImage
+	102, // 107: dockwell.v1.DockerArtifactInfo.failure:type_name -> dockwell.v1.DockerImageReason
+	59,  // 108: dockwell.v1.DockerArtifactInfo.failure_space:type_name -> dockwell.v1.DockerArtifactSpace
+	7,   // 109: dockwell.v1.BeginDockerArtifactUploadRequest.kind:type_name -> dockwell.v1.DockerArtifactKind
+	58,  // 110: dockwell.v1.ListDockerArtifactsResponse.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
+	103, // 111: dockwell.v1.UploadDockerArtifactRequest.content:type_name -> google.api.HttpBody
+	103, // 112: dockwell.v1.DownloadDockerArtifactResponse.body:type_name -> google.api.HttpBody
+	83,  // 113: dockwell.v1.DockerSettings.observed_at:type_name -> google.protobuf.Timestamp
+	104, // 114: dockwell.v1.DockerSettings.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
+	105, // 115: dockwell.v1.DockerSettings.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
+	82,  // 116: dockwell.v1.DockerSettings.known_features:type_name -> dockwell.v1.DockerSettings.KnownFeaturesEntry
+	71,  // 117: dockwell.v1.DockerSettings.provenance:type_name -> dockwell.v1.DockerSettingSource
+	10,  // 118: dockwell.v1.DockerSettingsFinding.reason:type_name -> dockwell.v1.DockerSettingsFindingReason
+	70,  // 119: dockwell.v1.GetDockerSettingsResponse.settings:type_name -> dockwell.v1.DockerSettings
+	106, // 120: dockwell.v1.CheckDockerSettingsRequest.draft:type_name -> dockwell.resource.v1alpha1.DockerDaemon
+	72,  // 121: dockwell.v1.CheckDockerSettingsResponse.findings:type_name -> dockwell.v1.DockerSettingsFinding
+	107, // 122: dockwell.v1.CheckDockerSettingsResponse.impact:type_name -> dockwell.v1.DockerDaemonImpact
+	11,  // 123: dockwell.v1.CheckDockerSettingsResponse.mirror_reachability:type_name -> dockwell.v1.DockerMirrorReachability
+	12,  // 124: dockwell.v1.PlanDockerContainerLoggingRequest.container:type_name -> dockwell.v1.DockerObjectKey
+	108, // 125: dockwell.v1.PlanDockerContainerLoggingRequest.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
+	97,  // 126: dockwell.v1.PlanDockerContainerLoggingResponse.change:type_name -> dockwell.v1.Change
+	12,  // 127: dockwell.v1.DockerLifecycleSelection.keys:type_name -> dockwell.v1.DockerObjectKey
+	109, // 128: dockwell.v1.DockerLifecycleSelection.action:type_name -> dockwell.v1.DockerContainerAction
+	20,  // 129: dockwell.v1.DockerService.GetDockerOverview:input_type -> dockwell.v1.GetDockerOverviewRequest
+	23,  // 130: dockwell.v1.DockerService.ListDockerObjects:input_type -> dockwell.v1.ListDockerObjectsRequest
+	25,  // 131: dockwell.v1.DockerService.GetDockerObject:input_type -> dockwell.v1.GetDockerObjectRequest
+	37,  // 132: dockwell.v1.DockerService.PreviewDockerCleanup:input_type -> dockwell.v1.PreviewDockerCleanupRequest
+	41,  // 133: dockwell.v1.DockerService.PlanDockerMaintenance:input_type -> dockwell.v1.PlanDockerMaintenanceRequest
+	79,  // 134: dockwell.v1.DockerService.WatchDockerImageBuild:input_type -> dockwell.v1.WatchDockerImageBuildRequest
+	80,  // 135: dockwell.v1.DockerService.CancelDockerImageBuild:input_type -> dockwell.v1.CancelDockerImageBuildRequest
+	53,  // 136: dockwell.v1.DockerService.CheckDockerNetwork:input_type -> dockwell.v1.CheckDockerNetworkRequest
+	56,  // 137: dockwell.v1.DockerService.PlanDockerNetworkAttachment:input_type -> dockwell.v1.PlanDockerNetworkAttachmentRequest
+	61,  // 138: dockwell.v1.DockerService.BeginDockerArtifactUpload:input_type -> dockwell.v1.BeginDockerArtifactUploadRequest
+	64,  // 139: dockwell.v1.DockerService.GetDockerArtifact:input_type -> dockwell.v1.GetDockerArtifactRequest
+	62,  // 140: dockwell.v1.DockerService.ListDockerArtifacts:input_type -> dockwell.v1.ListDockerArtifactsRequest
+	65,  // 141: dockwell.v1.DockerService.FinishDockerArtifactUpload:input_type -> dockwell.v1.FinishDockerArtifactUploadRequest
+	66,  // 142: dockwell.v1.DockerService.AbortDockerArtifact:input_type -> dockwell.v1.AbortDockerArtifactRequest
+	67,  // 143: dockwell.v1.DockerService.UploadDockerArtifact:input_type -> dockwell.v1.UploadDockerArtifactRequest
+	68,  // 144: dockwell.v1.DockerService.DownloadDockerArtifact:input_type -> dockwell.v1.DownloadDockerArtifactRequest
+	73,  // 145: dockwell.v1.DockerService.GetDockerSettings:input_type -> dockwell.v1.GetDockerSettingsRequest
+	75,  // 146: dockwell.v1.DockerService.CheckDockerSettings:input_type -> dockwell.v1.CheckDockerSettingsRequest
+	77,  // 147: dockwell.v1.DockerService.PlanDockerContainerLogging:input_type -> dockwell.v1.PlanDockerContainerLoggingRequest
+	27,  // 148: dockwell.v1.DockerService.WatchDockerObjects:input_type -> dockwell.v1.WatchDockerObjectsRequest
+	21,  // 149: dockwell.v1.DockerService.GetDockerOverview:output_type -> dockwell.v1.GetDockerOverviewResponse
+	24,  // 150: dockwell.v1.DockerService.ListDockerObjects:output_type -> dockwell.v1.ListDockerObjectsResponse
+	26,  // 151: dockwell.v1.DockerService.GetDockerObject:output_type -> dockwell.v1.GetDockerObjectResponse
+	38,  // 152: dockwell.v1.DockerService.PreviewDockerCleanup:output_type -> dockwell.v1.PreviewDockerCleanupResponse
+	44,  // 153: dockwell.v1.DockerService.PlanDockerMaintenance:output_type -> dockwell.v1.PlanDockerMaintenanceResponse
+	110, // 154: dockwell.v1.DockerService.WatchDockerImageBuild:output_type -> dockwell.v1.WatchBuildResponse
+	111, // 155: dockwell.v1.DockerService.CancelDockerImageBuild:output_type -> dockwell.v1.CancelBuildResponse
+	54,  // 156: dockwell.v1.DockerService.CheckDockerNetwork:output_type -> dockwell.v1.CheckDockerNetworkResponse
+	57,  // 157: dockwell.v1.DockerService.PlanDockerNetworkAttachment:output_type -> dockwell.v1.PlanDockerNetworkAttachmentResponse
+	58,  // 158: dockwell.v1.DockerService.BeginDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
+	58,  // 159: dockwell.v1.DockerService.GetDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
+	63,  // 160: dockwell.v1.DockerService.ListDockerArtifacts:output_type -> dockwell.v1.ListDockerArtifactsResponse
+	58,  // 161: dockwell.v1.DockerService.FinishDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
+	58,  // 162: dockwell.v1.DockerService.AbortDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
+	58,  // 163: dockwell.v1.DockerService.UploadDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
+	69,  // 164: dockwell.v1.DockerService.DownloadDockerArtifact:output_type -> dockwell.v1.DownloadDockerArtifactResponse
+	74,  // 165: dockwell.v1.DockerService.GetDockerSettings:output_type -> dockwell.v1.GetDockerSettingsResponse
+	76,  // 166: dockwell.v1.DockerService.CheckDockerSettings:output_type -> dockwell.v1.CheckDockerSettingsResponse
+	78,  // 167: dockwell.v1.DockerService.PlanDockerContainerLogging:output_type -> dockwell.v1.PlanDockerContainerLoggingResponse
+	30,  // 168: dockwell.v1.DockerService.WatchDockerObjects:output_type -> dockwell.v1.WatchDockerObjectsResponse
+	149, // [149:169] is the sub-list for method output_type
+	129, // [129:149] is the sub-list for method input_type
+	129, // [129:129] is the sub-list for extension type_name
+	129, // [129:129] is the sub-list for extension extendee
+	0,   // [0:129] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_docker_proto_init() }
@@ -7087,17 +7157,18 @@ func file_dockwell_v1_docker_proto_init() {
 		(*PlanDockerMaintenanceRequest_Export)(nil),
 		(*PlanDockerMaintenanceRequest_Pull)(nil),
 		(*PlanDockerMaintenanceRequest_Lifecycle)(nil),
+		(*PlanDockerMaintenanceRequest_NetworkMove)(nil),
 	}
-	file_dockwell_v1_docker_proto_msgTypes[34].OneofWrappers = []any{}
-	file_dockwell_v1_docker_proto_msgTypes[36].OneofWrappers = []any{}
-	file_dockwell_v1_docker_proto_msgTypes[57].OneofWrappers = []any{}
+	file_dockwell_v1_docker_proto_msgTypes[35].OneofWrappers = []any{}
+	file_dockwell_v1_docker_proto_msgTypes[37].OneofWrappers = []any{}
+	file_dockwell_v1_docker_proto_msgTypes[58].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_docker_proto_rawDesc), len(file_dockwell_v1_docker_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   70,
+			NumMessages:   71,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

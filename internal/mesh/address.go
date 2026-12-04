@@ -29,6 +29,10 @@ const (
 
 var linkPool = netip.MustParsePrefix("10.233.0.0/16")
 
+// DefaultBridgePrefix starts the name of an environment's own bridge on the
+// private network, which its apps join when they name no network of their own.
+const DefaultBridgePrefix = "dockwell-mesh-"
+
 // LocalFleetRange is used only by a server's own ingress. Link allocation
 // leaves these eight /29s available and the agent checks existing bridges.
 var LocalFleetRange = netip.MustParsePrefix("10.233.255.192/26")

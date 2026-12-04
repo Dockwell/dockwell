@@ -726,6 +726,27 @@ func message(state StepState, action resource.Action, ref resource.Ref, server s
 	return ""
 }
 
+// networkMoveWords are a network move's step's words (#1060), or none for a state
+// that has the usual ones.
+func networkMoveWords(state StepState, move *dockwellv1.DockerNetworkMove, server string) string {
+	what := "network " + move.GetName() + " on " + server
+	verbs := [3]string{"Waiting to move", "Moving", "Moved"}
+	tail := " out of the fleet range"
+	if move.GetRemove() {
+		verbs, tail = [3]string{"Waiting to remove", "Removing", "Removed"}, ""
+	}
+	switch state {
+	case StepQueued:
+		return verbs[0] + " " + what + tail
+	case StepRunning:
+		return verbs[1] + " " + what + tail
+	case StepDone:
+		return verbs[2] + " " + what + tail
+	case StepFailed, StepSkipped, StepWaiting:
+	}
+	return ""
+}
+
 // stepMessage is message for a step, in its own words where it restarts a
 // resource, rather than replacing it for a new spec.
 func stepMessage(state StepState, st *resource.Step, server string) string {
@@ -749,6 +770,12 @@ func stepMessage(state StepState, st *resource.Step, server string) string {
 		}
 		if state == StepQueued || state == StepRunning || state == StepDone {
 			return fmt.Sprintf("%s on %s", verb, server)
+		}
+		return message(state, st.Action, st.Ref, server)
+	}
+	if move := st.DockerMaintenance.GetNetworkMove(); move != nil {
+		if words := networkMoveWords(state, move, server); words != "" {
+			return words
 		}
 		return message(state, st.Action, st.Ref, server)
 	}

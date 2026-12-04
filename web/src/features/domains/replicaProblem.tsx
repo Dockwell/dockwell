@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createClient } from "@connectrpc/connect";
+import { useTransport } from "@connectrpc/connect-query";
 import {
+  DockerObjectKind,
   DockerService,
   FleetAddressReason,
   type FleetRangeConflict,
   FleetRangeConflictKind,
+  type FleetReplicaNetwork,
   type TrafficReplica,
 } from "@dockwell/api";
-import { ButtonLink, CopyButton } from "@dockwell/ui";
+import { Button, ButtonLink, CopyButton } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
 
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 
 /** Where docs/fleet.md says how to fix what keeps a replica off its fleet address. */
@@ -20,12 +25,17 @@ const FLEET_DOCS = "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md
 /** docs/fleet.md's section on moving what conflicts with a server's fleet range. */
 const RANGE_CONFLICT_DOCS = "move-what-conflicts-with-the-fleet-range";
 
+/** docs/fleet.md's section on putting an app on a bridge network, for its fleet address (#1060). */
+const NO_BRIDGE_DOCS = "put-the-app-on-a-bridge-network";
+
 /** The one action beside a replica's fleet address problem. */
 export type ReplicaAction =
   | { kind: "docs"; href: string; label: string }
   | { kind: "agent"; serverId: string }
   | { kind: "app"; serviceId: string }
-  | { kind: "network"; serverId: string; networkId: string };
+  | { kind: "network"; serverId: string; networkId: string }
+  /** The reviewed plan that moves a bridge the private network leased out of the fleet range (#1060). */
+  | { kind: "move"; serverId: string; networkId: string };
 
 /**
  * The codes that come from a server's agent as it connects, so they hold for every replica on
@@ -240,6 +250,8 @@ function useRangeConflict(): (conflict: FleetRangeConflict, serverId: string, se
   const may = useMay();
   // Docker's networks and the host's routes are the server's, not a project's: an install admin's.
   const mayFix = may(DockerService.method.getDockerObject).allowed;
+  // Moving a network is a reviewed Docker change, which only who may plan one is offered.
+  const mayMove = mayFix && may(DockerService.method.planDockerMaintenance).allowed;
   return (conflict, serverId, server) => {
     const { range, kind, name, networkId } = conflict;
     const command = mayFix ? removeCommand(conflict) : undefined;
@@ -249,6 +261,20 @@ function useRangeConflict(): (conflict: FleetRangeConflict, serverId: string, se
     const copy = command ? { text: command, label: t`Copy the command`, copied: t`Command copied` } : undefined;
     switch (kind) {
       case FleetRangeConflictKind.DOCKER_NETWORK:
+        // A bridge the private network leased there before the range was reserved: Dockwell's
+        // own, which its plan moves (#1060), not one to remove by hand.
+        if (conflict.leased)
+          return {
+            words: server ? (
+              <Trans>
+                {server}'s fleet range {range} is held by private network bridge {name}, so its replicas are reached by
+                their Docker addresses
+              </Trans>
+            ) : (
+              t`This server's fleet range ${range} is held by private network bridge ${name}, so its replicas are reached by their Docker addresses`
+            ),
+            action: networkId && mayMove ? { kind: "move", serverId, networkId } : howTo,
+          };
         return {
           words: server ? (
             <Trans>
@@ -333,7 +359,14 @@ export function useReplicaProblem(): (
   replica: TrafficReplica,
   where: { serviceId?: string },
 ) => ReplicaProblem | undefined {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
+  // The networks a replica on no bridge is on, each with its driver: "lan (macvlan)".
+  const networksWords = (networks: readonly FleetReplicaNetwork[]) =>
+    networks.length === 0
+      ? ""
+      : new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(
+          networks.map(({ name, driver }) => (driver ? `${name} (${driver})` : name)),
+        );
   return (replica, { serviceId }) => {
     if (!replica.fleetAddressProblem && !replica.agentOutdated) return undefined;
     if (serverWideReason(replica) !== undefined) return undefined;
@@ -357,6 +390,16 @@ export function useReplicaProblem(): (
         return {
           words: t`Its Docker endpoints changed during the drain. The drain goes on once the fence catches up`,
         };
+      case FleetAddressReason.NO_BRIDGE: {
+        // Opening the app is where its fix is, not the fix, so the words still say it (#1060).
+        const on = networksWords(replica.replicaNetworks);
+        return {
+          words: on
+            ? t`It's on no Docker bridge, only ${on}, so it's reached by its Docker address. Put the app on a bridge network`
+            : t`It's on no Docker bridge, so it's reached by its Docker address. Put the app on a bridge network`,
+          action: serviceId ? { kind: "app", serviceId } : docs(NO_BRIDGE_DOCS, t`How to put it on a bridge`),
+        };
+      }
       case FleetAddressReason.RANGE_CONFLICT:
         // One that came without what conflicts: the words it came with, which name it, and the docs.
         return {
@@ -398,6 +441,8 @@ export function ReplicaActionButton({ action }: { action: ReplicaAction }) {
           <Trans>Open network</Trans>
         </RouterButtonLink>
       );
+    case "move":
+      return <MoveNetworkButton serverId={action.serverId} networkId={action.networkId} />;
     case "docs":
       return (
         <ButtonLink href={action.href} target="_blank" rel="noreferrer" icon="external" variant="secondary" size="sm">
@@ -405,4 +450,30 @@ export function ReplicaActionButton({ action }: { action: ReplicaAction }) {
         </ButtonLink>
       );
   }
+}
+
+/** Opens the reviewed plan that moves a bridge the private network leased out of the fleet range (#1060). */
+function MoveNetworkButton({ serverId, networkId }: { serverId: string; networkId: string }) {
+  const transport = useTransport();
+  const sheet = useChangeSheet();
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={() =>
+        sheet.open({
+          kind: "plan",
+          make: () =>
+            createClient(DockerService, transport).planDockerMaintenance({
+              operation: {
+                case: "networkMove",
+                value: { network: { serverId, engineId: networkId, kind: DockerObjectKind.NETWORK } },
+              },
+            }),
+        })
+      }
+    >
+      <Trans>Move network</Trans>
+    </Button>
+  );
 }

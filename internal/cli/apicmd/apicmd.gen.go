@@ -2399,6 +2399,7 @@ func Methods() []*apicli.Method {
 				{Path: "export"},
 				{Path: "pull"},
 				{Path: "lifecycle"},
+				{Path: "network_move"},
 			},
 			Call: apicli.Unary[v1.PlanDockerMaintenanceRequest, v1.PlanDockerMaintenanceResponse](dockwellv1connect.DockerServicePlanDockerMaintenanceProcedure),
 		},
