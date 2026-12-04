@@ -724,9 +724,20 @@ func TestStatusSaysAHeldPathThatCantReturnOnItsOwnIsOfferedForReview(t *testing.
 	back := proto.CloneOf(live)
 	back.SwitchReason, back.SwitchedUnix = fleet.PathRestored, s.paths.now.Unix()-1
 	s.rememberRejection(back, failed, true)
-	back.SwitchedUnix = s.paths.now.Add(-time.Hour).Unix() // its previous ingress is long gone
 	s.config.Paths = []*spec.FleetMeshPath{back, shared}
 	s.paths.approved[pairOf("a", "b")] = back
+	// A second after the rollback its previous ingress is still open. That
+	// overlap settles on its own, as one anywhere in the fleet does, so it
+	// never stands in for the review the path waits on (#1049's re-check,
+	// N3). Status says nothing of the pair's candidates until its own switch
+	// settles, and never that Dockwell tries again.
+	if got := s.recoveryAfterRejection(back, candidate, s.membersInFleet(), nil); got != recoveryExclusive {
+		t.Fatalf("right after the rollback, the held path waits for %q, want %q", got, recoveryExclusive)
+	}
+	if peer := fixtureStatus(t, s); peer.GetSwitchReviewReason().GetCode() == recoveryRejected {
+		t.Fatalf("right after the rollback, status promises a try: %v", peer.GetSwitchReviewReason())
+	}
+	back.SwitchedUnix = s.paths.now.Add(-time.Hour).Unix() // its previous ingress is long gone
 	if got := s.recoveryAfterRejection(back, candidate, s.membersInFleet(), nil); got != recoveryExclusive {
 		t.Fatalf("once lifted, the held path waits for %q, want %q", got, recoveryExclusive)
 	}

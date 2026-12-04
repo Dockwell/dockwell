@@ -88,6 +88,13 @@ func (s snapshot) recoveryKeys(candidate *spec.FleetMeshPath, group []*spec.Flee
 // shadow proof may move the working path on its own. The controller checks
 // it under the queue lock; each agent checks its end again.
 func (s snapshot) recoveryProblem(live, candidate *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) string {
+	return s.recoveryCheck(live, candidate, members, relay, false)
+}
+
+// recoveryCheck is recoveryProblem. Settled judges the candidate as if every
+// switch in flight had settled: it skips the overlap gate, which lifts on its
+// own, so what keeps a candidate for review shows through it.
+func (s snapshot) recoveryCheck(live, candidate *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember, settled bool) string {
 	if live == nil || candidate == nil {
 		return recoveryNotWorking
 	}
@@ -113,7 +120,7 @@ func (s snapshot) recoveryProblem(live, candidate *spec.FleetMeshPath, members m
 			return recoveryNotWorking
 		}
 	}
-	if s.paths.now.Before(previousIngressUntil(live)) || s.hasPathOverlap(relay) || s.relayAdmissionHeld(relay, members) {
+	if !settled && (s.paths.now.Before(previousIngressUntil(live)) || s.hasPathOverlap(relay) || s.relayAdmissionHeld(relay, members)) {
 		return recoveryOverlap
 	}
 	if s.rejectedPath(live, candidate, relay) || s.paths.now.Before(s.paths.failedPathTrials[trialFailure(candidate)]) {
@@ -502,14 +509,15 @@ func faster(live, candidate *spec.FleetMeshPath) bool {
 
 // recoveryAfterRejection is why a held candidate would wait once its
 // rejection, and any trial's hold on it, lift: "" when Dockwell may prove it
-// on its own then.
+// on its own then. It looks past a switch still settling, here or anywhere in
+// the fleet, which ends well before the rejection does.
 func (s snapshot) recoveryAfterRejection(live, candidate *spec.FleetMeshPath, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) string {
 	cleared := proto.CloneOf(live)
 	cleared.Rejected, cleared.RetryAfterUnix, cleared.RejectedTrials = nil, 0, nil
 	lifted := s
 	lifted.paths.failedPathTrials = maps.Clone(s.paths.failedPathTrials)
 	delete(lifted.paths.failedPathTrials, trialFailure(candidate))
-	return lifted.recoveryProblem(cleared, candidate, members, relay)
+	return lifted.recoveryCheck(cleared, candidate, members, relay, true)
 }
 
 // heldReason is what status says of a held candidate, from why it would

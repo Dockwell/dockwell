@@ -35,7 +35,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 
 import { MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
-import { type MeshPair, meshPairs, onFallback } from "./meshPairs";
+import { type MeshPair, meshPairs, needsAttention, onFallback } from "./meshPairs";
 import { useMeshWords } from "./meshWords";
 import { serverStateKind, useServerState, useServerStateCounts } from "./serverState";
 import { useSharedFleetView } from "./useFleet";
@@ -340,7 +340,9 @@ function meshKey(server: ServerMesh): MeshKey {
     case "waiting_agent":
       return server.reason?.code === "waiting_peer" ? "waiting_peer" : "no_report";
     case "running":
-      // Running, with a pair on a slower path than it had: degraded, so it never reads as all well (#1049, C1).
+      // Running, with a pair whose problem needs a person (#1049's re-check, N4) or a pair on a slower path than it had
+      // (#1049, C1): degraded, so it never reads as all well.
+      if (server.peers.some(needsAttention)) return "needs_attention";
       return fallbackPairs(server) > 0 ? "on_fallback" : "running";
     case "no_path":
     case "needs_attention":

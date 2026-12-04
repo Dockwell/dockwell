@@ -487,22 +487,25 @@ describe("pairs", () => {
       "Needs attention",
       "dw-tone-warning",
       "Keeping this pair on the relay so its other pairs stay connected. Update or reconnect the agent on relay-1.",
+      ["2 need attention", "2 running"],
     ],
     [
       "relay_move_failed",
       "Needs attention",
       "dw-tone-warning",
       "This pair is missing WireGuard checks. The group stays on the selected address while the agents check the failure and the old address.",
+      ["2 need attention", "2 running"],
     ],
     [
       "relay_move_wait",
       "Running",
       "dw-tone-running",
       "Wait for the next path check before reviewing the relay move. Every pair needs a passing check on the installed address.",
+      ["4 running"],
     ],
   ] as const)(
-    "keeps a running pair's %s in sight, past four pairs, with its line (#1049's review, H1)",
-    async (code, word, tone, line) => {
+    "keeps a running pair's %s in sight, past four pairs, with its line, and counts its servers so (#1049's review, H1)",
+    async (code, word, tone, line, counts) => {
       const names = ["a", "b", "c", "d"];
       const trouble = {
         path: "relay",
@@ -534,6 +537,13 @@ describe("pairs", () => {
       expect(within(row).getByText(word).closest(".dw-status")).toHaveClass(tone);
       expect(row.querySelector(".mesh-pair-why")).toHaveTextContent(line);
       expect(screen.queryByText("Every pair is running.")).toBeNull();
+      // The servers and the counts line agree with the pair: never all running above a pair that needs a person (N4).
+      const line_ = screen.getByRole("list", { name: "Servers by private network state" });
+      expect(
+        within(line_)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(counts);
     },
   );
 

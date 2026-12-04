@@ -17,6 +17,17 @@ export function onFallback(peer: ServerMeshPeer): boolean {
   );
 }
 
+/**
+ * Problems a running pair can have that need a person, or that a person should see while the agents settle them. The
+ * control plane keeps such a pair running, so its word comes from the problem, not from running.
+ */
+const RUNNING_ATTENTION: ReadonlySet<string> = new Set(["relay_exit_blocked", "relay_move_failed"]);
+
+/** A pair that runs with a problem a person should see: it and both its servers read as needing attention. */
+export function needsAttention(peer: ServerMeshPeer): boolean {
+  return peer.running && peer.problem !== "" && RUNNING_ATTENTION.has(peer.reason?.code ?? "");
+}
+
 /** One end of a pair. */
 export interface PairEnd {
   id: string;

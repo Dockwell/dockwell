@@ -9,8 +9,8 @@ import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 
-import { UpgradeAgentLink } from "./AgentUpdate";
-import { type MeshPair, onFallback } from "./meshPairs";
+import { UpgradeAgentLink, useAgentBehind } from "./AgentUpdate";
+import { type MeshPair, needsAttention, onFallback } from "./meshPairs";
 import { useMeshWords } from "./meshWords";
 import { type ServerState, ServerStateFixButton, serverStateKind, useServerState } from "./serverState";
 import { useControlPlaneNow, useSharedFleetView } from "./useFleet";
@@ -56,12 +56,6 @@ export interface PairState {
   /** The relay whose agent a person has to update or reconnect, for a pair the relay keeps (relay_exit_blocked). */
   relay?: { id: string; state: ServerState | undefined } | undefined;
 }
-
-/**
- * Problems a running pair can have that need a person, or that a person should see while the agents settle them. The
- * control plane keeps such a pair running, so its word comes from the problem, not from running.
- */
-const RUNNING_ATTENTION: ReadonlySet<string> = new Set(["relay_exit_blocked", "relay_move_failed"]);
 
 /** Codes for a switch Dockwell makes on its own, now or later, so none is a switch for a person to review. */
 const AUTOMATIC: ReadonlySet<string> = new Set([
@@ -119,7 +113,7 @@ export function usePairStates(): (pair: MeshPair) => PairState {
       }
     }
     const code = peer.reason?.code ?? "";
-    if (peer.running && peer.problem && RUNNING_ATTENTION.has(code)) {
+    if (needsAttention(peer)) {
       return {
         key: "needs_attention",
         status: "degraded",
@@ -400,7 +394,8 @@ function MeshPairRow({
       <Trans>Proposed path {planned}</Trans>
     ) : null;
   const pathSwitch = peer.pathSwitch;
-  const switchable = pathSwitch !== undefined && state.key !== "proving" && state.end === undefined;
+  // Never mid-proof, whatever the row's word: a reviewed switch would end the proof (#1049's re-check, N6).
+  const switchable = pathSwitch !== undefined && !pair.proving && state.end === undefined;
   const reason = state.end === undefined ? why(pair, state, now) : null;
   const measured = useMeasured()(peer);
   return (
@@ -439,9 +434,7 @@ function MeshPairRow({
           <ServerStateFixButton state={state.relay.state} size="sm" />
         </div>
       ) : state.relay ? (
-        <div className="mesh-pair-act">
-          <UpgradeAgentLink serverIds={[state.relay.id]} />
-        </div>
+        <RelayUpgrade id={state.relay.id} />
       ) : switchable && onSwitchPath ? (
         <div className="mesh-pair-act">
           <Button variant="secondary" size="sm" onClick={() => onSwitchPath(pathSwitch)}>
@@ -453,6 +446,20 @@ function MeshPairRow({
         {open ? <PairFacts pair={pair} now={now} sinceInNote={NOTE_HISTORY.has(state.key)} /> : null}
       </div>
     </li>
+  );
+}
+
+/**
+ * Upgrade agent for the relay that keeps a pair, only when its agent is older than the control plane: a current one has
+ * nothing to upgrade, and the why line says to reconnect it (#1049's re-check, N5). Its own component, so only such a
+ * row reads the whole fleet.
+ */
+function RelayUpgrade({ id }: { id: string }) {
+  if (!useAgentBehind()(id)) return null;
+  return (
+    <div className="mesh-pair-act">
+      <UpgradeAgentLink serverIds={[id]} />
+    </div>
   );
 }
 
