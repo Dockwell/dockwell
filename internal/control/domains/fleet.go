@@ -564,7 +564,9 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 			})
 		}
 	}
-	slices.SortFunc(path.Awaiting, func(a, b *dockwellv1.TrafficAwaited) int { return strings.Compare(a.GetServerName(), b.GetServerName()) })
+	slices.SortFunc(path.Awaiting, func(a, b *dockwellv1.TrafficAwaited) int {
+		return strings.Compare(a.GetServerName(), b.GetServerName())
+	})
 	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
 }
 

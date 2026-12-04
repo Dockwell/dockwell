@@ -112,8 +112,8 @@ func (r *Returns) Once(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, s := range servers {
-			if s.RevokedAt == nil {
+		for i := range servers {
+			if s := &servers[i]; s.RevokedAt == nil {
 				fleet[s.ID] = s.Name
 			}
 		}
