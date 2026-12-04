@@ -9,6 +9,7 @@ import (
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -123,6 +124,39 @@ func promotionOrder(it *item, server string) int {
 		return 0
 	}
 	return 1
+}
+
+func failedPromotion(plan *planRead, progress Progress) *StepProgress {
+	for i := range progress.Steps {
+		step := &progress.Steps[i]
+		if step.Ref.Kind != pgreplica.Kind || step.State != StepFailed && step.State != StepSkipped {
+			continue
+		}
+		if plan.first(step.Ref, func(r *ResourcePlan) bool { return r.PromotesPostgres }) != nil {
+			return step
+		}
+	}
+	return nil
+}
+
+// Only a successful promotion leaves the remaining work safe to run on resume.
+func keepCompletedPromotion(it *item, before Progress, server string) {
+	if p, ok := it.spec.(*spec.PostgresReplica); ok && p.GetPromoted() && before.stepSucceeded(server, it.id) {
+		it.current = it.spec
+	}
+}
+
+// Older removal plans may predate the explicit no-undo reason.
+func restoresRemovedPostgresReplica(plan *planRead, edits []Edit) bool {
+	for i := range edits {
+		ed := &edits[i]
+		p, ok := ed.Spec.(*spec.PostgresReplica)
+		if ok && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !p.GetPromoted() &&
+			plan.first(ed.Ref, func(r *ResourcePlan) bool { return r.Action == resource.ActionDelete }) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // An offline promotion leaves the old container in place for its reconnect

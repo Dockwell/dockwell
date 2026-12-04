@@ -338,36 +338,49 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 }
 
 func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.PostgresReplica) (string, error) {
-	fenced := !p.GetPrimaryAway()
-	if fenced {
-		if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY {
-			if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, p, ""); err != nil {
-				return "", errors.Join(err, resource.ErrPostgresDrainAborted)
-			}
-		}
-		if _, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_FENCE, p, ""); err != nil {
-			return "", err
-		}
-	} else if h.replicaOnline(p.GetPrimaryServer()) {
-		_, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_FENCE, p, "")
-		fenced = err == nil
-	}
-	if p.GetPrimaryAway() {
-		// Write the receipt or job before making the standby writable so a control
-		// restart cannot leave an away primary with no work queued.
+	receipt := h.fenceReceipt(ctx, p)
+	if receipt == "" {
+		fenced := !p.GetPrimaryAway()
 		if fenced {
-			if err := h.db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, replicaFenceKey(p), []byte("fenced")) }); err != nil {
+			if cacheReplicaEngine(p.GetEngine()) {
+				if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, p, ""); err != nil {
+					return "", errors.Join(err, resource.ErrPostgresDrainAborted)
+				}
+			}
+			if _, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_FENCE, p, ""); err != nil {
 				return "", err
 			}
-		} else if err := h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), scope, p); err != nil {
-			return "", err
+		} else {
+			fenced = h.tryReturningPrimaryFence(ctx, scope, p)
+		}
+
+		// Record the completed fence or queue the reviewed away fence before
+		// making the standby writable. A restart can use the same decision.
+		if fenced {
+			outcome := replicaFenceOutcome{State: "fenced", ServerName: h.replicaServerName(ctx, p.GetPrimaryServer())}
+			if err := h.db.Update(ctx, func(tx *store.Tx) error { return recordReplicaFence(ctx, tx, p, outcome) }); err != nil {
+				return "", err
+			}
+			receipt = "fenced"
+		} else {
+			if err := h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), scope, p); err != nil {
+				return "", err
+			}
+			h.wakeReplicaJobs()
 		}
 	}
 	if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PROMOTE, p, ""); err != nil {
 		return "", err
 	}
-	if !fenced {
-		return "Promoted the standby. Dockwell will retry fencing the old primary when its agent reconnects", nil
+	if receipt == "" {
+		receipt = h.fenceReceipt(ctx, p)
 	}
-	return "Fenced the old primary and promoted the standby. Both volumes are kept", nil
+	switch receipt {
+	case "":
+		return "Promoted the standby. Dockwell will retry fencing the old primary when its agent reconnects", nil
+	case "revoked", "removed":
+		return "Promoted the standby. The old primary's server lost access to Dockwell. Stop the old primary on that server", nil
+	default:
+		return "Fenced the old primary and promoted the standby. Both volumes are kept", nil
+	}
 }

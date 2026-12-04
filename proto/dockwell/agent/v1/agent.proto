@@ -4339,6 +4339,7 @@ message PostgresReplicaCall {
     OPERATION_PRIMARY_STATUS = 11;
     OPERATION_FINISH_SEED = 12;
     OPERATION_REFRESH_ACL = 13;
+    OPERATION_AUTHORIZE_REVIEWED = 14;
   }
   Operation operation = 1;
   string scope = 2;
@@ -4373,6 +4374,8 @@ message PostgresReplicaResult {
   int64 binlog_size_limit = 23;
   optional bool cache_appendonly = 24;
   optional bool cache_persistent = 25;
+  // The primary supports authorizing a PostgreSQL slot against a reviewed cap.
+  bool reviews_wal_retention = 26;
 }
 
 // FleetImagePrepare runs just the build and prepares its read-only distribution.

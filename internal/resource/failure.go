@@ -48,6 +48,8 @@ const (
 	// ReasonDatabaseRelease is a database whose new image runs a release its data
 	// can't move to in place, as PostgreSQL 16's to 17 (ADR 0080).
 	ReasonDatabaseRelease = "database_release"
+	// ReasonPostgresDrainAborted confirms the write gate reopened before fencing.
+	ReasonPostgresDrainAborted = "postgres_drain_aborted"
 	// ReasonSSHRefused means an SSH operation was refused before it could act.
 	ReasonSSHRefused = "ssh_refused"
 	// ReasonHostKeyChanged means a pinned SFTP identity did not match.
@@ -79,6 +81,9 @@ func PlainlyBecause(reason, plain string, err error) error {
 
 // ReasonOf says what err comes down to, or nothing when that isn't known.
 func ReasonOf(err error) string {
+	if errors.Is(err, ErrPostgresDrainAborted) {
+		return ReasonPostgresDrainAborted
+	}
 	var f *Failure
 	if errors.As(err, &f) {
 		return f.Reason

@@ -340,20 +340,21 @@ func (LogsCall_WindowOrder) EnumDescriptor() ([]byte, []int) {
 type PostgresReplicaCall_Operation int32
 
 const (
-	PostgresReplicaCall_OPERATION_UNSPECIFIED     PostgresReplicaCall_Operation = 0
-	PostgresReplicaCall_OPERATION_INSPECT_PRIMARY PostgresReplicaCall_Operation = 1
-	PostgresReplicaCall_OPERATION_PREPARE         PostgresReplicaCall_Operation = 2
-	PostgresReplicaCall_OPERATION_AUTHORIZE       PostgresReplicaCall_Operation = 3
-	PostgresReplicaCall_OPERATION_SEED            PostgresReplicaCall_Operation = 4
-	PostgresReplicaCall_OPERATION_STATUS          PostgresReplicaCall_Operation = 5
-	PostgresReplicaCall_OPERATION_DEAUTHORIZE     PostgresReplicaCall_Operation = 6
-	PostgresReplicaCall_OPERATION_REMOVE          PostgresReplicaCall_Operation = 7
-	PostgresReplicaCall_OPERATION_FENCE           PostgresReplicaCall_Operation = 8
-	PostgresReplicaCall_OPERATION_PROMOTE         PostgresReplicaCall_Operation = 9
-	PostgresReplicaCall_OPERATION_STOP            PostgresReplicaCall_Operation = 10
-	PostgresReplicaCall_OPERATION_PRIMARY_STATUS  PostgresReplicaCall_Operation = 11
-	PostgresReplicaCall_OPERATION_FINISH_SEED     PostgresReplicaCall_Operation = 12
-	PostgresReplicaCall_OPERATION_REFRESH_ACL     PostgresReplicaCall_Operation = 13
+	PostgresReplicaCall_OPERATION_UNSPECIFIED        PostgresReplicaCall_Operation = 0
+	PostgresReplicaCall_OPERATION_INSPECT_PRIMARY    PostgresReplicaCall_Operation = 1
+	PostgresReplicaCall_OPERATION_PREPARE            PostgresReplicaCall_Operation = 2
+	PostgresReplicaCall_OPERATION_AUTHORIZE          PostgresReplicaCall_Operation = 3
+	PostgresReplicaCall_OPERATION_SEED               PostgresReplicaCall_Operation = 4
+	PostgresReplicaCall_OPERATION_STATUS             PostgresReplicaCall_Operation = 5
+	PostgresReplicaCall_OPERATION_DEAUTHORIZE        PostgresReplicaCall_Operation = 6
+	PostgresReplicaCall_OPERATION_REMOVE             PostgresReplicaCall_Operation = 7
+	PostgresReplicaCall_OPERATION_FENCE              PostgresReplicaCall_Operation = 8
+	PostgresReplicaCall_OPERATION_PROMOTE            PostgresReplicaCall_Operation = 9
+	PostgresReplicaCall_OPERATION_STOP               PostgresReplicaCall_Operation = 10
+	PostgresReplicaCall_OPERATION_PRIMARY_STATUS     PostgresReplicaCall_Operation = 11
+	PostgresReplicaCall_OPERATION_FINISH_SEED        PostgresReplicaCall_Operation = 12
+	PostgresReplicaCall_OPERATION_REFRESH_ACL        PostgresReplicaCall_Operation = 13
+	PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED PostgresReplicaCall_Operation = 14
 )
 
 // Enum value maps for PostgresReplicaCall_Operation.
@@ -373,22 +374,24 @@ var (
 		11: "OPERATION_PRIMARY_STATUS",
 		12: "OPERATION_FINISH_SEED",
 		13: "OPERATION_REFRESH_ACL",
+		14: "OPERATION_AUTHORIZE_REVIEWED",
 	}
 	PostgresReplicaCall_Operation_value = map[string]int32{
-		"OPERATION_UNSPECIFIED":     0,
-		"OPERATION_INSPECT_PRIMARY": 1,
-		"OPERATION_PREPARE":         2,
-		"OPERATION_AUTHORIZE":       3,
-		"OPERATION_SEED":            4,
-		"OPERATION_STATUS":          5,
-		"OPERATION_DEAUTHORIZE":     6,
-		"OPERATION_REMOVE":          7,
-		"OPERATION_FENCE":           8,
-		"OPERATION_PROMOTE":         9,
-		"OPERATION_STOP":            10,
-		"OPERATION_PRIMARY_STATUS":  11,
-		"OPERATION_FINISH_SEED":     12,
-		"OPERATION_REFRESH_ACL":     13,
+		"OPERATION_UNSPECIFIED":        0,
+		"OPERATION_INSPECT_PRIMARY":    1,
+		"OPERATION_PREPARE":            2,
+		"OPERATION_AUTHORIZE":          3,
+		"OPERATION_SEED":               4,
+		"OPERATION_STATUS":             5,
+		"OPERATION_DEAUTHORIZE":        6,
+		"OPERATION_REMOVE":             7,
+		"OPERATION_FENCE":              8,
+		"OPERATION_PROMOTE":            9,
+		"OPERATION_STOP":               10,
+		"OPERATION_PRIMARY_STATUS":     11,
+		"OPERATION_FINISH_SEED":        12,
+		"OPERATION_REFRESH_ACL":        13,
+		"OPERATION_AUTHORIZE_REVIEWED": 14,
 	}
 )
 
@@ -26694,8 +26697,10 @@ type PostgresReplicaResult struct {
 	BinlogSizeLimit       int64  `protobuf:"varint,23,opt,name=binlog_size_limit,json=binlogSizeLimit,proto3" json:"binlog_size_limit,omitempty"`
 	CacheAppendonly       *bool  `protobuf:"varint,24,opt,name=cache_appendonly,json=cacheAppendonly,proto3,oneof" json:"cache_appendonly,omitempty"`
 	CachePersistent       *bool  `protobuf:"varint,25,opt,name=cache_persistent,json=cachePersistent,proto3,oneof" json:"cache_persistent,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The primary supports authorizing a PostgreSQL slot against a reviewed cap.
+	ReviewsWalRetention bool `protobuf:"varint,26,opt,name=reviews_wal_retention,json=reviewsWalRetention,proto3" json:"reviews_wal_retention,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *PostgresReplicaResult) Reset() {
@@ -26899,6 +26904,13 @@ func (x *PostgresReplicaResult) GetCacheAppendonly() bool {
 func (x *PostgresReplicaResult) GetCachePersistent() bool {
 	if x != nil && x.CachePersistent != nil {
 		return *x.CachePersistent
+	}
+	return false
+}
+
+func (x *PostgresReplicaResult) GetReviewsWalRetention() bool {
+	if x != nil {
+		return x.ReviewsWalRetention
 	}
 	return false
 }
@@ -29613,12 +29625,12 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlocal_scope\x18\x02 \x01(\tR\n" +
 	"localScope\x12#\n" +
 	"\rremote_subnet\x18\x03 \x01(\tR\fremoteSubnet\x12!\n" +
-	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\xd2\x04\n" +
+	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\xf4\x04\n" +
 	"\x13PostgresReplicaCall\x12N\n" +
 	"\toperation\x18\x01 \x01(\x0e20.dockwell.agent.v1.PostgresReplicaCall.OperationR\toperation\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12E\n" +
 	"\areplica\x18\x03 \x01(\v2+.dockwell.resource.v1alpha1.PostgresReplicaR\areplica\x12'\n" +
-	"\x0freplica_address\x18\x04 \x01(\tR\x0ereplicaAddress\"\xe4\x02\n" +
+	"\x0freplica_address\x18\x04 \x01(\tR\x0ereplicaAddress\"\x86\x03\n" +
 	"\tOperation\x12\x19\n" +
 	"\x15OPERATION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19OPERATION_INSPECT_PRIMARY\x10\x01\x12\x15\n" +
@@ -29634,7 +29646,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x12\x1c\n" +
 	"\x18OPERATION_PRIMARY_STATUS\x10\v\x12\x19\n" +
 	"\x15OPERATION_FINISH_SEED\x10\f\x12\x19\n" +
-	"\x15OPERATION_REFRESH_ACL\x10\r\"\xb2\b\n" +
+	"\x15OPERATION_REFRESH_ACL\x10\r\x12 \n" +
+	"\x1cOPERATION_AUTHORIZE_REVIEWED\x10\x0e\"\xe6\b\n" +
 	"\x15PostgresReplicaResult\x12%\n" +
 	"\x0eprimary_volume\x18\n" +
 	" \x01(\tR\rprimaryVolume\x12\x1f\n" +
@@ -29665,7 +29678,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x16replication_configured\x18\x16 \x01(\bR\x15replicationConfigured\x12*\n" +
 	"\x11binlog_size_limit\x18\x17 \x01(\x03R\x0fbinlogSizeLimit\x12.\n" +
 	"\x10cache_appendonly\x18\x18 \x01(\bH\x05R\x0fcacheAppendonly\x88\x01\x01\x12.\n" +
-	"\x10cache_persistent\x18\x19 \x01(\bH\x06R\x0fcachePersistent\x88\x01\x01B\f\n" +
+	"\x10cache_persistent\x18\x19 \x01(\bH\x06R\x0fcachePersistent\x88\x01\x01\x122\n" +
+	"\x15reviews_wal_retention\x18\x1a \x01(\bR\x13reviewsWalRetentionB\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +

@@ -203,6 +203,8 @@ interface Then {
    * leaves the server's own.
    */
   fix?: (reason: string) => string | undefined;
+  /** Words and an action for a refusal that carries details from the control plane. */
+  fixRefusal?: (error: unknown, leave: () => void) => { message: string; action?: ReactNode } | undefined;
   /**
    * A choice of what the plan takes, as a switch above it, such as deleting an app's project with the
    * app (ADR 0074). Flipping it plans the other opening in this one's place, and lets go of this plan.
@@ -1588,6 +1590,7 @@ function PlanBody({
         {buildSetting === "build-registry" ? <Trans>Set build registry</Trans> : <Trans>Choose build server</Trans>}
       </RouterButtonLink>
     ) : undefined;
+  const refusalFix = failure ? opening.fixRefusal?.(failure, onLeave) : undefined;
   if (phase === "planning") {
     const planningLabel = opening.kind === "plan" ? opening.planningLabel : undefined;
     return (
@@ -1621,9 +1624,9 @@ function PlanBody({
   if (phase === "unplanned") {
     return (
       <div className="plan-body">
-        <Callout tone="critical" actions={buildFix}>
+        <Callout tone="critical" actions={refusalFix?.action ?? buildFix}>
           {/* What the form that opened this says of it, as a stale plan, which only the form can put right. */}
-          {opening.fix?.(reason) ?? <MachineWords>{sentence(failure)}</MachineWords>}
+          {refusalFix?.message ?? opening.fix?.(reason) ?? <MachineWords>{sentence(failure)}</MachineWords>}
         </Callout>
       </div>
     );
@@ -1769,9 +1772,9 @@ function PlanBody({
   return (
     <div className="plan-body">
       {failure ? (
-        <Callout tone="critical" title={t`That didn't apply`} actions={buildFix}>
+        <Callout tone="critical" title={t`That didn't apply`} actions={refusalFix?.action ?? buildFix}>
           {/* What the form that opened this says of it, as a stale plan, which only the form can put right. */}
-          {opening.fix?.(reason) ?? <MachineWords>{refusal(failure, plan)}</MachineWords>}
+          {refusalFix?.message ?? opening.fix?.(reason) ?? <MachineWords>{refusal(failure, plan)}</MachineWords>}
         </Callout>
       ) : null}
       {/* A change to who reaches a server waits for you to say you still can: that comes first. */}

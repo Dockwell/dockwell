@@ -609,7 +609,7 @@ func listQuery(filters map[string][]string) (url.Values, error) {
 // CreateContainer creates a container, and returns its ID.
 func (c *Client) CreateContainer(ctx context.Context, name string, req *CreateRequest) (string, error) {
 	if c.GuardCreate != nil {
-		release, err := c.GuardCreate(req)
+		release, err := c.GuardCreate(ctx, req)
 		if err != nil {
 			return "", err
 		}

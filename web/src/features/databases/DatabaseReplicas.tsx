@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createClient } from "@connectrpc/connect";
+import { ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type Database, type DatabaseReplica, DatabaseService } from "@dockwell/api";
 import {
@@ -19,11 +19,12 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { sentence } from "../../lib/errors";
+import { reasonOf, sentence } from "../../lib/errors";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 
@@ -70,6 +71,7 @@ export function DatabaseReplicas({
     retired: { word: t`Retired primary`, status: "stopped" },
     fence_pending: { word: t`Fencing pending`, status: "down" },
     fence_revoked: { word: t`Server revoked before fencing`, status: "down" },
+    fence_removed: { word: t`Server removed before fencing`, status: "down" },
     target_fenced: { word: t`Broken`, status: "down" },
     broken: { word: t`Broken`, status: "down" },
   };
@@ -218,8 +220,11 @@ export function DatabaseReplicas({
           <Trans>Old primary on {label(row)} not fenced yet. Reconnect its agent and check Docker.</Trans>
         ) : row.state === "fence_revoked" ? (
           <Link to="/servers/$serverId" params={{ serverId: row.serverId }} className="dw-link">
-            <Trans>Open server to stop the old primary</Trans>
+            <Trans>Open {label(row)} to stop the old primary</Trans>
           </Link>
+        ) : row.state === "fence_removed" ? (
+          // A removed server has no page to open: the fact, and where to act.
+          <Trans>The old primary may still accept writes. Stop the old primary on {label(row)}.</Trans>
         ) : stoppedState(row) ? (
           stopped(row)
         ) : primaryWrong(row) ? (
@@ -250,7 +255,8 @@ export function DatabaseReplicas({
     </div>
   );
   const actions = (row: DatabaseReplica) => {
-    if (row.state === "retired" || row.state === "fence_pending" || row.state === "fence_revoked") return null;
+    if (["retired", "fence_pending", "fence_revoked", "fence_removed", "promotion_unconfirmed"].includes(row.state))
+      return null;
     // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
@@ -419,6 +425,17 @@ export function DatabaseReplicas({
                   sheet.open({
                     kind: "plan",
                     make: () => client.addDatabaseReplica({ id: db.id, server: target.serverId }),
+                    fixRefusal: (error, leave) => {
+                      if (reasonOf(error) !== "replica_agent_outdated") return undefined;
+                      const metadata = ConnectError.from(error).metadata;
+                      const server = metadata.get("Dockwell-Server-Id");
+                      if (!server) return undefined;
+                      const name = metadata.get("Dockwell-Server-Name") || server;
+                      return {
+                        message: t`${name}'s agent needs an update to add a replica`,
+                        action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
+                      };
+                    },
                     onDone: refresh,
                   })
                 }

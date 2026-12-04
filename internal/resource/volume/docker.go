@@ -375,10 +375,15 @@ func (d *Docker) bringBack(ctx context.Context, t Target, spec *resourcev1.Volum
 		// Removed by hand since: make it anew.
 	case err != nil:
 		return false, err
-	case !resource.Equal(normal(Project(v)), normal(spec)):
-		return false, fmt.Errorf("the volume %s was deleted %s, and is kept with its data until %s, but was made another way, so it can't come back as asked for. "+
-			"Ask for it as it was, or remove the old one first with docker volume rm %s, which destroys its data",
-			t.Name, deleted.Format(time.DateOnly), deleted.Add(KeepFor).Format(time.DateOnly), t.Name)
+	default:
+		if err := d.checkKeptRestore(t.Name, deleted); err != nil {
+			return false, err
+		}
+		if !resource.Equal(normal(Project(v)), normal(spec)) {
+			return false, fmt.Errorf("the volume %s was deleted %s, and is kept with its data until %s, but was made another way, so it can't come back as asked for. "+
+				"Ask for it as it was, or remove the old one first with docker volume rm %s, which destroys its data",
+				t.Name, deleted.Format(time.DateOnly), deleted.Add(KeepFor).Format(time.DateOnly), t.Name)
+		}
 	}
 	if err := k.change(func(m map[string]kept) bool { delete(m, t.Name); return true }); err != nil {
 		return false, err
@@ -389,17 +394,28 @@ func (d *Docker) bringBack(ctx context.Context, t Target, spec *resourcev1.Volum
 // Restores reports whether creating the volume at t brings back one
 // deleted and kept, which is still on the server.
 func (d *Docker) Restores(ctx context.Context, t Target) (bool, error) {
-	if _, kept, err := d.Kept.Since(t.Name); err != nil || !kept {
+	deleted, kept, err := d.Kept.Since(t.Name)
+	if err != nil || !kept {
 		return false, err
 	}
-	_, err := d.Client.InspectVolume(ctx, t.Name)
+	_, err = d.Client.InspectVolume(ctx, t.Name)
 	switch {
 	case docker.IsNotFound(err):
 		return false, nil
 	case err != nil:
 		return false, err
 	}
+	if err := d.checkKeptRestore(t.Name, deleted); err != nil {
+		return false, err
+	}
 	return true, nil
+}
+
+func (d *Docker) checkKeptRestore(name string, deleted time.Time) error {
+	if d.Client.GuardVolumeRestore == nil {
+		return nil
+	}
+	return d.Client.GuardVolumeRestore(name, deleted.Add(KeepFor))
 }
 
 // CheckHost refuses a volume that binds a server path no container may
@@ -438,7 +454,7 @@ func normal(v *resourcev1.Volume) *resourcev1.Volume {
 // and the container would go on using it: delete what mounts it first.
 func (d *Docker) Delete(ctx context.Context, t Target) error {
 	if _, err := d.Client.InspectVolume(ctx, t.Name); docker.IsNotFound(err) {
-		return nil
+		return d.Client.ReconcileMissingVolume(ctx, t.Name)
 	} else if err != nil {
 		return err
 	}

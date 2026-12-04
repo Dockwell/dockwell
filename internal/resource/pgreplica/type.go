@@ -84,10 +84,17 @@ func ValidatePlacement(r *spec.PostgresReplica) error {
 	return nil
 }
 
-// ActsElsewhere prevents ordinary undo from creating a second writable primary.
-func (Type) ActsElsewhere(_, desired proto.Message) string {
+// RemovalNeedsNewPlan explains why an old slot and reviewed WAL cap cannot be
+// replayed safely once standby removal has started.
+const RemovalNeedsNewPlan = "Removing a PostgreSQL replica releases its WAL slot. Add the replica again to review retention and seed a fresh standby"
+
+// ActsElsewhere flags replication operations that undo cannot replay safely.
+func (Type) ActsElsewhere(current, desired proto.Message) string {
 	if p, ok := desired.(*spec.PostgresReplica); ok && p.GetPromoted() {
 		return Name(p.GetEngine()) + " promotion makes a new writable primary. Rebuild the fenced server as a standby to switch back"
+	}
+	if p, ok := current.(*spec.PostgresReplica); ok && desired == nil && !p.GetPromoted() && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return RemovalNeedsNewPlan
 	}
 	return ""
 }

@@ -681,6 +681,70 @@ describe("the databases list", () => {
 });
 
 describe("a database's page", () => {
+  it("offers an upgrade for the primary when its agent cannot enforce the reviewed WAL cap", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: SERVER, name: "web-2" })),
+      changed(aServer({ id: "srv_other", name: "web-3" })),
+      snapshotComplete,
+    );
+    const base = api([aDatabase()]);
+    const other = "srv_other";
+    renderAt("/databases/svc_db", {
+      ...base,
+      servers: { watchServers: watch.stream },
+      databases: {
+        ...base.databases,
+        listDatabaseReplicas: () => ({ meshEnabled: true, candidates: [{ serverId: other, serverName: "web-3" }] }),
+        addDatabaseReplica: () => {
+          throw new ConnectError("update the primary", Code.FailedPrecondition, {
+            "Dockwell-Error": "replica_agent_outdated",
+            "Dockwell-Server-Id": SERVER,
+            "Dockwell-Server-Name": "web-2",
+          });
+        },
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a replica on web-3" }));
+    expect(await screen.findByText("web-2's agent needs an update to add a replica")).toBeVisible();
+    const upgrade = screen.getByRole("link", { name: "Upgrade agent" });
+    const search = new URL(upgrade.getAttribute("href") ?? "", "https://example.com").searchParams;
+    expect(search.get("servers")).toBe(SERVER);
+    expect(search.get("action")).toBe("upgrade");
+  });
+
+  it("names the retired primaries and distinguishes removed servers from revoked servers", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: SERVER, name: "hz-1" })),
+      changed(aServer({ id: "srv_standby", name: "hz-2" })),
+      snapshotComplete,
+    );
+    const base = api([aDatabase()]);
+    renderAt("/databases/svc_db", {
+      ...base,
+      servers: { watchServers: watch.stream },
+      databases: {
+        ...base.databases,
+        listDatabaseReplicas: () => ({
+          meshEnabled: true,
+          replicas: [
+            { serverId: "srv_removed", serverName: "web-2", state: "fence_removed" },
+            { serverId: "srv_revoked", serverName: "web-3", state: "fence_revoked" },
+          ],
+        }),
+      },
+    });
+    expect(
+      await screen.findByText("The old primary may still accept writes. Stop the old primary on web-2."),
+    ).toBeVisible();
+    // A revoked server still has a page, so its row leads there, naming it; a removed one has none to open.
+    expect(screen.getByRole("link", { name: "Open web-3 to stop the old primary" })).toBeVisible();
+    expect(screen.getByText("Server removed before fencing")).toBeVisible();
+    expect(screen.getByText("Server revoked before fencing")).toBeVisible();
+  });
+
   it("shows its numbers, how it's backed up, and what to connect with, its password masked", async () => {
     const { container } = renderAt("/databases/svc_db", api([aDatabase()]));
     expect(await screen.findByRole("heading", { level: 1, name: "db" })).toBeVisible();

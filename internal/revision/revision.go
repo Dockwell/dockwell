@@ -6865,6 +6865,21 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		e.letGo(ctx, changeID)
 		return nil, err
 	}
+	if step := failedPromotion(planned, before); step != nil {
+		defer e.letGo(ctx, changeID)
+		e.track(changeID, before)
+		for i := range before.Steps {
+			if !before.Steps[i].State.Final() {
+				e.step(changeID, i, StepSkipped, "Skipped because promotion failed")
+			}
+		}
+		plain := cmp.Or(step.Message, "Promotion did not finish. Check both database servers before reviewing a new plan")
+		cause := errors.New(cmp.Or(step.Detail, plain))
+		if step.Reason == resource.ReasonPostgresDrainAborted {
+			cause = errors.Join(cause, resource.ErrPostgresDrainAborted)
+		}
+		return nil, e.fail(ctx, c, step.Ref, cause, plain)
+	}
 	if wavesIn(planned) != nil || move != nil {
 		ended = before.ended
 	}
@@ -6872,8 +6887,9 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	markReplicaRetired(items)
 	var offline []string
 	for i := range items {
-		for _, s := range items[i].targets() {
-			if ended != nil && ended(s, items[i].id) {
+		it := &items[i]
+		for _, s := range it.targets() {
+			if s == it.replicaDeferred || ended != nil && ended(s, it.id) {
 				continue
 			}
 			if _, online := e.agents.Agent(s); !online && !slices.Contains(offline, s) {
@@ -6944,6 +6960,8 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 					it.unfinished = map[string]*resource.Step{}
 				}
 				it.unfinished[server] = was
+			} else {
+				keepCompletedPromotion(it, before, server)
 			}
 		}
 	}
@@ -8470,6 +8488,9 @@ func (e *Engine) Undo(ctx context.Context, changeID string, by By) (*Plan, error
 	}
 	if len(edits) == 0 {
 		return nil, fault.New(ErrCantUndo, "%s made no revisions, so there's nothing to undo", changeID)
+	}
+	if restoresRemovedPostgresReplica(took, edits) {
+		return nil, fault.New(ErrCantUndo, "%s", pgreplica.RemovalNeedsNewPlan)
 	}
 	plan, err := took.whole()
 	if err != nil {

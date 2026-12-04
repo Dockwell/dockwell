@@ -98,6 +98,9 @@ func alertOf(a store.Alert, serverName string, mutes []store.AlertMute, names ac
 	}
 	facts := ReadFacts(a.Facts)
 	out.Variant, out.Where, out.Value = facts.Variant, facts.Where, facts.Value
+	if a.Ended == replicaFenceRetired {
+		out.Variant, out.Detail = a.Ended, ended(a)
+	}
 	if out.ServerName == "" {
 		out.ServerName = facts.Server
 	}

@@ -106,6 +106,10 @@ func ended(a store.Alert) string {
 		return "Its rule was removed, so Dockwell no longer watches for this, and closed it."
 	case "disabled":
 		return "Its rule was turned off, so Dockwell no longer watches for this, and closed it."
+	case replicaFenceRetired:
+		server := cmp.Or(ReadFacts(a.Facts).Server, a.ServerID)
+		return fmt.Sprintf("%s lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on %s.",
+			server, server)
 	}
 	return ""
 }
@@ -140,12 +144,17 @@ func (m Message) Lines() []string {
 	}
 	var out []string
 	for i := range m.Alerts {
-		out = append(out, "- "+m.Alerts[i].Title)
+		a := &m.Alerts[i]
+		line := "- " + a.Title
+		if m.Status == "resolved" && a.Ended == replicaFenceRetired {
+			line += ". " + ended(*a)
+		}
+		out = append(out, line)
 	}
 	if m.Status != "resolved" && len(m.Alerts) > 0 && m.Alerts[0].Detail != "" {
 		out = append(out, m.Alerts[0].Detail)
 	}
-	if why := ended(m.Alerts[0]); m.Status == "resolved" && why != "" {
+	if why := ended(m.Alerts[0]); m.Status == "resolved" && why != "" && m.Alerts[0].Ended != replicaFenceRetired {
 		out = append(out, why)
 	}
 	return out
@@ -241,15 +250,19 @@ func (m Message) payload() payload {
 	for i := range m.Alerts {
 		a := &m.Alerts[i]
 		status := "firing"
+		detail := a.Detail
 		if a.ResolvedAt != nil {
 			status = "resolved"
+			if a.Ended == replicaFenceRetired {
+				detail = ended(*a)
+			}
 		}
 		var facts *Facts
 		if f := ReadFacts(a.Facts); f != (Facts{}) {
 			facts = &f
 		}
 		p.Alerts = append(p.Alerts, payloadAlert{
-			ID: a.ID, Status: status, Title: a.Title, Detail: a.Detail, Facts: facts, Ended: a.Ended, ServerID: a.ServerID, Subject: a.SubjectID, Name: a.SubjectName,
+			ID: a.ID, Status: status, Title: a.Title, Detail: detail, Facts: facts, Ended: a.Ended, ServerID: a.ServerID, Subject: a.SubjectID, Name: a.SubjectName,
 			OpenedAt: a.OpenedAt.UTC(), ResolvedAt: a.ResolvedAt, URL: m.link(a.Path),
 		})
 	}

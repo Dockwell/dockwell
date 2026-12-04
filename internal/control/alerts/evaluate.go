@@ -309,6 +309,8 @@ type finding struct {
 	serverID, subjectID, subjectName, path string
 	// facts are what title says, apart, for the panel.
 	facts Facts
+	// ended closes an alert immediately when its condition can no longer be checked.
+	ended string
 }
 
 // rule is a rule as the store has it.
@@ -563,6 +565,9 @@ type resolution struct {
 	quiet bool
 }
 
+// The retired primary can no longer be fenced by Dockwell.
+const replicaFenceRetired = "replica_fence_retired"
+
 // judge decides, for one rule, which alerts open and which resolve, from what its
 // signal found and what's open of it, and keeps what's pending. An open alert
 // resolves once its condition has been clear for the rule's duration, so one that
@@ -602,6 +607,16 @@ func (e *Evaluator) judge(r rule, found []finding, open []store.Alert, now time.
 		case fine:
 			delete(e.pending, key)
 			if !isOpen {
+				continue
+			}
+			if f.ended != "" {
+				resolved := *a
+				facts := ReadFacts(a.Facts)
+				if f.facts.Server != f.serverID {
+					facts.Server = cmp.Or(f.facts.Server, facts.Server)
+				}
+				resolved.Facts = facts.json()
+				resolves = append(resolves, resolution{alert: resolved, ended: f.ended})
 				continue
 			}
 			cleared, ok := e.clearing[key]
@@ -700,16 +715,22 @@ func (e *Evaluator) write(ctx context.Context, opens []store.Alert, resolves []r
 		}
 		for i := range resolves {
 			res := &resolves[i]
+			if res.ended == replicaFenceRetired {
+				if err := tx.UpdateAlertDetails(ctx, res.alert); err != nil {
+					return err
+				}
+			}
 			if err := tx.ResolveAlert(ctx, res.alert.ID, now, res.ended, res.quiet); err != nil {
 				return err
 			}
-			if res.quiet || res.ended != "" {
+			if res.quiet || res.ended != "" && res.ended != replicaFenceRetired {
 				// A notice that was told, or an alert its rule took with it, didn't
 				// resolve: what's on Activity already says what happened.
 				continue
 			}
 			a := res.alert
 			a.ResolvedAt = &now
+			a.Ended = res.ended
 			if err := record(ctx, tx, ActionResolved, a, now); err != nil {
 				return err
 			}
@@ -727,6 +748,10 @@ func record(ctx context.Context, tx *store.Tx, action string, a store.Alert, now
 	}
 	if action == ActionResolved {
 		told.OpenedAt = &opened
+		if a.Ended == replicaFenceRetired {
+			told.Facts.Variant = a.Ended
+			told.Detail = ended(a)
+		}
 	} else {
 		told.Detail = a.Detail
 	}

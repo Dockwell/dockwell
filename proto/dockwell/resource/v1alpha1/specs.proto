@@ -3270,6 +3270,8 @@ message PostgresReplica {
   uint32 source_server_id = 24;
   bool configures_primary = 25;
   int64 binlog_size_limit = 26;
+  // PostgreSQL's cluster-wide cap seen at review, in MiB. -1 means unlimited.
+  optional int64 reviewed_wal_cap_mib = 27;
 }
 
 // PostgresReplicaAccount is a management record for an account already in the copied WAL.
