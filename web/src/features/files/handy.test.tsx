@@ -74,6 +74,17 @@ afterEach(() => {
 });
 
 describe("File manager UX", () => {
+  // #975: a pinned folder's place is named by the folder, which no translation touches; the others are words.
+  it("names a pinned folder's place as the folder is named", async () => {
+    const { container } = await renderFiles({
+      listFiles: () => site,
+      listPinnedFolders: () => ({ paths: ["/srv/app-data"] }),
+    });
+    const pinned = await screen.findByRole("link", { name: "app-data" });
+    expect(pinned.querySelector("[translate='no']")).toHaveTextContent("app-data");
+    expect(container.querySelectorAll(".files-places [translate='no']")).toHaveLength(1);
+  });
+
   it("selects on single click, shows details with text preview, and never double-reads on edit", async () => {
     const readFile = vi.fn(() =>
       create(ReadFileResponseSchema, {

@@ -112,6 +112,8 @@ interface Place {
   label: string;
   path: string;
   icon: IconName;
+  /** Its label is a folder's own name, which no translation touches. */
+  named?: boolean;
 }
 
 function usePlaces(): { common: Place[]; server: Place[] } {
@@ -170,7 +172,7 @@ function PlaceGroup({
             className={place.path === current ? "is-current" : undefined}
             aria-current={place.path === current ? "location" : undefined}
           >
-            {place.label}
+            {place.named ? <span translate="no">{place.label}</span> : place.label}
           </RouterButtonLink>
         );
         return onUnpin ? (
@@ -388,7 +390,7 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
   const { extract } = useExtract(serverId);
   const pins = useQuery(FileService.method.listPinnedFolders, { serverId }, { retry: false });
   const pinned = pins.data?.paths ?? [];
-  const pinnedPlaces: Place[] = pinned.map((path) => ({ path, label: nameOf(path), icon: "pin" }));
+  const pinnedPlaces: Place[] = pinned.map((path) => ({ path, label: nameOf(path), icon: "pin", named: true }));
   const [pinning, setPinning] = useState(false);
 
   const togglePin = async (path: string) => {
@@ -1688,7 +1690,7 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
                       places={pinnedPlaces}
                       current={placeOf(
                         shown,
-                        pinned.map((path) => ({ path, label: nameOf(path), icon: "pin" })),
+                        pinned.map((path) => ({ path, label: nameOf(path), icon: "pin", named: true })),
                       )}
                       serverId={serverId}
                     />
