@@ -29,7 +29,7 @@ import {
   type WatchChangeResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
-import { act, configure, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectAccessible } from "../../test/a11y";
@@ -371,7 +371,9 @@ describe("Servers", () => {
     const first = await rowOf(/^web-1/);
     // Its state says why; what it is to the fleet is a tag of its own, apart from it.
     const status = first.querySelector(".servers-table-status") as HTMLElement;
-    expect(status.querySelector(".dw-status")).toHaveTextContent(/^DegradedCan't read Docker$/);
+    // Why sits on a line of its own under the state, whole, as the address sits under the name (#1049, G1).
+    expect(status.querySelector(".dw-status")).toHaveTextContent(/^Degraded$/);
+    expect(status.querySelector(".servers-table-note")).toHaveTextContent("Can't read Docker");
     expect(within(status).getByText("Control server")).toHaveClass("dw-tag");
     expect(await rowOf(/^web-2/)).toHaveTextContent("Waiting for its agent");
     expect((await rowOf(/^web-2/)).querySelector(".dw-tag")).toBeNull();
@@ -1367,6 +1369,33 @@ describe("Servers", () => {
     expect(
       within(screen.getByRole("region", { name: "Chosen server" })).getByRole("link", { name: "Open" }),
     ).toHaveAttribute("href", "/servers/srv_1");
+  });
+
+  it("lets go of the server chosen on a phone: its close, a tap elsewhere, or a drag along the list (#1049, G2)", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    renderServers([web1, web2({ connection: Connection.UNREACHABLE })]);
+    const chosen = await screen.findByRole("region", { name: "Chosen server" });
+    await user.click(within(chosen).getByRole("button", { name: "Close web-2" }));
+    expect(screen.queryByRole("region", { name: "Chosen server" })).toBeNull();
+    // Focus goes back to the row it was opened from, not to the page (L6).
+    await waitFor(() => expect(document.activeElement).toHaveAttribute("data-server", "srv_2"));
+
+    const others = screen.getByRole("region", { name: "Every other server" });
+    await user.click(within(others).getByRole("button", { name: /web-1/ }));
+    await screen.findByRole("region", { name: "Chosen server" });
+    await user.click(screen.getByRole("heading", { name: "Every other server" }));
+    expect(screen.queryByRole("region", { name: "Chosen server" })).toBeNull();
+
+    await user.click(within(others).getByRole("button", { name: /web-1/ }));
+    await screen.findByRole("region", { name: "Chosen server" });
+    // A drag along the list lets go of it; a nudge doesn't.
+    const list = screen.getByRole("region", { name: "Every other server" });
+    fireEvent.touchStart(list, { touches: [{ clientY: 300 }] });
+    fireEvent.touchMove(list, { touches: [{ clientY: 290 }] });
+    expect(screen.getByRole("region", { name: "Chosen server" })).toBeVisible();
+    fireEvent.touchMove(list, { touches: [{ clientY: 200 }] });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Chosen server" })).toBeNull());
   });
 
   it("lists every server by name on a phone when none needs attention (#795)", async () => {

@@ -770,3 +770,26 @@ a.databases-engine:hover .databases-engine-plus {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+/* The replicas table takes the panel's width, as its neighbours do (#1049, G5). */
+.database-external-body > .database-replicas-table {
+  align-self: stretch;
+  width: 100%;
+}
+
+/* Adding one: a picker where there are several servers, and the button, side by side on one line. */
+.database-replicas-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+
+/* A stopped replica's fact, with its one way on beside it. */
+.database-replica-fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}

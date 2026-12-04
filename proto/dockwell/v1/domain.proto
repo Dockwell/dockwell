@@ -1081,6 +1081,36 @@ message TrafficPath {
   CloudTrafficEntry cloud_entry = 610;
   // A provider entry whose traffic has returned to direct records.
   CloudTrafficEntry pending_cloud_entry = 611;
+  // The servers the plan that served it from every server left out, which the
+  // control plane adds once each is back and can serve it (ADR 0120), each with
+  // why it isn't added yet. Numbered apart, as open work adds to this message.
+  repeated TrafficAwaited awaiting = 650;
+}
+
+// TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.
+message TrafficAwaited {
+  string server_id = 1;
+  string server_name = 2;
+  TrafficAwaitedReason reason = 3;
+}
+
+// TrafficAwaitedReason is why an awaited server isn't ingress yet.
+enum TrafficAwaitedReason {
+  TRAFFIC_AWAITED_REASON_UNSPECIFIED = 0;
+  // Its agent was connected and isn't now.
+  TRAFFIC_AWAITED_REASON_DOWN = 1;
+  // It joined, and its agent never connected.
+  TRAFFIC_AWAITED_REASON_WAITING_AGENT = 2;
+  // It's back, and its agent is too old to serve fleet routes: upgrading it adds it.
+  TRAFFIC_AWAITED_REASON_OLD_AGENT = 3;
+  // It's back, and its agent can't give replicas fleet addresses there, such as
+  // for want of network privileges.
+  TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS = 4;
+  // It's back, and its private network is off while it runs no replica of the
+  // domain's app, so it couldn't reach one.
+  TRAFFIC_AWAITED_REASON_MESH_OFF = 5;
+  // It can serve the domain, and is added within a minute.
+  TRAFFIC_AWAITED_REASON_READY = 6;
 }
 
 // TrafficBalancing is how a fleet domain's ingress picks a replica.

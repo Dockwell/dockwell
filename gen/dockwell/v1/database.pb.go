@@ -2886,8 +2886,12 @@ type DatabaseReplica struct {
 	PlacementId string `protobuf:"bytes,16,opt,name=placement_id,json=placementId,proto3" json:"placement_id,omitempty"`
 	// The live source retention in MiB for PostgreSQL, seconds for SQL logs, or bytes for cache backlog.
 	CurrentRetention *int64 `protobuf:"varint,17,opt,name=current_retention,json=currentRetention,proto3,oneof" json:"current_retention,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The primary's server is connected, but its database didn't answer how replication
+	// stands, so the primary isn't healthy. Removing the replica is refused while it is,
+	// as the replica may hold the only good copy of the data.
+	PrimaryUnanswered bool `protobuf:"varint,18,opt,name=primary_unanswered,json=primaryUnanswered,proto3" json:"primary_unanswered,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *DatabaseReplica) Reset() {
@@ -3037,6 +3041,13 @@ func (x *DatabaseReplica) GetCurrentRetention() int64 {
 		return *x.CurrentRetention
 	}
 	return 0
+}
+
+func (x *DatabaseReplica) GetPrimaryUnanswered() bool {
+	if x != nil {
+		return x.PrimaryUnanswered
+	}
+	return false
 }
 
 // AddDatabaseReplicaRequest selects the server to seed with the primary's data.
@@ -3773,7 +3784,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\timport_id\x18\x02 \x01(\tR\bimportId\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\"\x1e\n" +
-	"\x1cCancelDatabaseImportResponse\"\xbd\x05\n" +
+	"\x1cCancelDatabaseImportResponse\"\xec\x05\n" +
 	"\x0fDatabaseReplica\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -3797,7 +3808,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\n" +
 	"wal_status\x18\x0f \x01(\tR\twalStatus\x12!\n" +
 	"\fplacement_id\x18\x10 \x01(\tR\vplacementId\x120\n" +
-	"\x11current_retention\x18\x11 \x01(\x03H\x04R\x10currentRetention\x88\x01\x01B\f\n" +
+	"\x11current_retention\x18\x11 \x01(\x03H\x04R\x10currentRetention\x88\x01\x01\x12-\n" +
+	"\x12primary_unanswered\x18\x12 \x01(\bR\x11primaryUnansweredB\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +

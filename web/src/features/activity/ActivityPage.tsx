@@ -88,6 +88,7 @@ import "./ActivityPage.css";
 import { placesOfChange, useMay } from "../auth/may";
 import { ServerStateFixButton, useServerState } from "../servers/serverState";
 import { RefLink, refKindOf } from "../shell/RefLink";
+import { useKnownNames } from "./knownNames";
 
 /** The kinds of event Activity filters by, as its search names them. */
 export type ActivityKind = "changes" | "servers" | "fleet" | "access" | "health" | "backups" | "alerts";
@@ -162,11 +163,12 @@ export function ActivityPage({
   const events = state.status === "connecting" ? undefined : state.events;
 
   // Plan titles already visible on this timeline, for undo and passkey events.
+  const known = useKnownNames();
   const summaries = useMemo(() => {
     const out = new Map<string, string>();
-    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n));
+    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n, known));
     return out;
-  }, [events, i18n]);
+  }, [events, i18n, known]);
   // A run of the same thing done again, as reading one file over and over, is one row on a
   // wide screen, which says how many times. A phone's timeline has no room to say so.
   // A failed change's rollback and the alert it raised are one row with it, where the failure is listed (#802).
@@ -249,6 +251,14 @@ export function ActivityPage({
     { value: "backups", label: t`Backups`, count: countOf("backups"), more: counts?.capped },
     { value: "alerts", label: t`Alerts`, count: countOf("alerts"), more: counts?.capped },
   ];
+
+  const pickKind = (value: string) =>
+    onSearch({
+      ...search,
+      kind: value === "all" ? undefined : (value as ActivityKind),
+      event: undefined,
+      page: undefined,
+    });
 
   let body: ReactNode;
   if (!events) {
@@ -351,19 +361,21 @@ export function ActivityPage({
       className="activity"
     >
       <div ref={filters} className="activity-filters">
-        <SegmentedControl
-          options={kindOptions}
-          value={kind}
-          label={t`Event type`}
-          onChange={(value) =>
-            onSearch({
-              ...search,
-              kind: value === "all" ? undefined : (value as ActivityKind),
-              event: undefined,
-              page: undefined,
-            })
-          }
-        />
+        {phone ? (
+          // Eight kinds don't fit a phone's width side by side: a select, with each count, as Domains has (#1049, G4).
+          <SelectField
+            aria-label={t`Event type`}
+            className="activity-kind-select"
+            value={kind}
+            options={kindOptions.map((o) => ({
+              value: o.value,
+              label: o.count === undefined ? o.label : `${o.label} · ${o.count}${o.more ? "+" : ""}`,
+            }))}
+            onChange={(event) => pickKind(event.target.value)}
+          />
+        ) : (
+          <SegmentedControl options={kindOptions} value={kind} label={t`Event type`} onChange={pickKind} />
+        )}
         <span className="activity-fill" />
         <ActorFilter
           events={events ?? []}

@@ -718,6 +718,23 @@ describe("Activity", () => {
     expect(within(detail).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
   });
 
+  it("picks the kind of event from a select on a phone, where eight tabs don't fit (#1049, G4)", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const watch = feed<WatchEventsResponse>();
+    watch.push(snapshot([joined]));
+    renderActivity(watch);
+    const kind = await screen.findByRole("combobox", { name: "Event type" });
+    expect(screen.queryByRole("radiogroup", { name: "Event type" })).toBeNull();
+    expect(
+      within(kind)
+        .getAllByRole("option")
+        .map((o) => o.textContent?.split(" · ")[0]),
+    ).toEqual(["All", "Changes", "Servers", "Fleet", "Access", "Health", "Backups", "Alerts"]);
+    await user.selectOptions(kind, "fleet");
+    expect(kind).toHaveValue("fleet");
+  });
+
   it("opens a server's outage on a phone in a sheet, with the facts the wide screen shows (the review's H6)", async () => {
     onPhone();
     const user = userEvent.setup();
@@ -1842,8 +1859,8 @@ describe("Activity", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "动态" })).toBeVisible();
     expect(await screen.findByRole("region", { name: "今天" })).toBeVisible();
     expect(screen.getByRole("row", { name: /登录了/ })).toHaveTextContent("来自面板");
-    // A change's summary is its author's words, and stays as written.
-    expect(screen.getByRole("row", { name: /Create the project shop/ })).toHaveTextContent("2 项创建");
+    // A change's title made from a template is in the reader's words, wherever it was planned (#1049's review, M1).
+    expect(screen.getByRole("row", { name: /创建项目 shop/ })).toHaveTextContent("2 项创建");
     expect(screen.getByRole("radiogroup", { name: "事件类型" })).toBeVisible();
   });
 });
@@ -1854,7 +1871,8 @@ describe("Activity's restarts", () => {
     try {
       const restart = applied(shopPlanned(), new Date(Date.now() - 2 * 60_000));
       restart.id = "chg_restart";
-      restart.summary = "Restart web";
+      // Its plan names shop, so the panel knows the name its title has (#1049's re-check, N4).
+      restart.summary = "Restart shop";
       restart.restart = true;
       if (restart.plan?.summary) {
         restart.plan.summary.create = 0;
@@ -1863,7 +1881,7 @@ describe("Activity's restarts", () => {
       renderAt("/activity", {
         events: { watchEvents: feedOf(snapshot([changeEvent(restart)])), listEvents: () => ({}) },
       });
-      expect(await screen.findByRole("row", { name: /Restart web/ })).toHaveTextContent("1 项待重启");
+      expect(await screen.findByRole("row", { name: /重启 shop/ })).toHaveTextContent("1 项待重启");
     } finally {
       await activateLocale("en");
     }

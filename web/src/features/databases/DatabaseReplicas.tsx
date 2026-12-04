@@ -2,7 +2,7 @@
 
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { type Database, type DatabaseReplica, DatabaseService } from "@dockwell/api";
+import { ChangeService, type Database, type DatabaseReplica, DatabaseService } from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -21,8 +21,11 @@ import { useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { formatBytes, formatDateTime } from "../../lib/format";
+import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { useServerState } from "../servers/serverState";
+import { useFleetView } from "../servers/useFleet";
 
 export function DatabaseReplicas({
   db,
@@ -51,6 +54,9 @@ export function DatabaseReplicas({
   const add = may(DatabaseService.method.addDatabaseReplica, where);
   const promote = may(DatabaseService.method.promoteDatabaseReplica, where);
   const remove = may(DatabaseService.method.removeDatabaseReplica, where);
+  const mayMesh = may(ChangeService.method.planServerMesh, { install: true });
+  const { servers } = useFleetView();
+  const stateOf = useServerState();
   const [selected, select] = useState("");
   const target = candidates.find((c) => c.serverId === selected) ?? candidates[0];
   const label = (r: DatabaseReplica) => r.serverName || r.serverId;
@@ -67,6 +73,142 @@ export function DatabaseReplicas({
     target_fenced: { word: t`Broken`, status: "down" },
     broken: { word: t`Broken`, status: "down" },
   };
+  // Seeding a replica again is removing it, then adding it on the same server: two reviewed plans from one button.
+  // The first says it's the first and what comes next; only its Done opens the second, so × stops after the
+  // removal (#1049's review, M3).
+  const addAgain = (row: DatabaseReplica) => {
+    const name = label(row);
+    sheet.open({
+      kind: "plan",
+      make: () => client.removeDatabaseReplica({ id: db.id, server: row.serverId }),
+      notes: [t`Step 1 of 2: remove the replica on ${name}. Step 2 seeds it again there, as a plan of its own.`],
+      doneLabel: t`Review step 2`,
+      onDoneButton: () =>
+        sheet.open({
+          kind: "plan",
+          make: () => client.addDatabaseReplica({ id: db.id, server: row.serverId }),
+          notes: [t`Step 2 of 2: seed the replica on ${name} again.`],
+          onClose: () => refresh(),
+        }),
+      onClose: () => refresh(),
+    });
+  };
+  const promotePlan = (row: DatabaseReplica) =>
+    sheet.open({
+      kind: "plan",
+      make: () => client.promoteDatabaseReplica({ id: db.id, server: row.serverId }),
+      onDone: refresh,
+    });
+  /** The primary of a replica, as the fleet says its server is and as its database last read. */
+  const primaryOf = (row: DatabaseReplica) => {
+    const listed = servers?.find((s) => s.id === row.primaryServerId);
+    const reading = db.readings.find((r) => r.serverId === row.primaryServerId);
+    return {
+      name: listed?.name ?? reading?.serverName ?? row.primaryServerId,
+      state: listed ? stateOf(listed) : undefined,
+      // Healthy as the server judges it before it removes anything: its database answered (#1049's review, H1).
+      healthy: !row.primaryUnanswered && !reading?.unread,
+    };
+  };
+  /**
+   * Why a replica stopped streaming, with its one way on (#1049, D1 and the review's H1). The primary first: a down
+   * primary leaves Promote as the way on, and an unhealthy one leaves nothing that deletes the replica, which may
+   * hold the only good copy. Then the replica's own server. Only with both well is Add it again offered.
+   */
+  const stopped = (row: DatabaseReplica) => {
+    const primary = primaryOf(row);
+    if (primary.state && primary.state.kind !== "live") {
+      const name = primary.name;
+      return (
+        <span className="database-replica-fix">
+          <span>
+            {primary.state.kind === "down"
+              ? t`${name} is down, so streaming stopped`
+              : t`${primary.state.title}, so streaming stopped`}
+          </span>
+          {promote.allowed && row.canPromote ? (
+            <Button size="sm" variant="secondary" onClick={() => promotePlan(row)}>
+              <Trans>Promote replica</Trans>
+            </Button>
+          ) : (
+            <RouterButtonLink
+              to="/servers/$serverId"
+              params={{ serverId: row.primaryServerId }}
+              size="sm"
+              variant="secondary"
+            >
+              {t`Open ${name}`}
+            </RouterButtonLink>
+          )}
+        </span>
+      );
+    }
+    if (!primary.healthy) {
+      const name = primary.name;
+      return (
+        <span className="database-replica-fix">
+          <span>{t`The primary isn't healthy, so streaming stopped`}</span>
+          <RouterButtonLink
+            to="/servers/$serverId"
+            params={{ serverId: row.primaryServerId }}
+            size="sm"
+            variant="secondary"
+          >
+            {t`Open ${name}`}
+          </RouterButtonLink>
+        </span>
+      );
+    }
+    const listed = servers?.find((s) => s.id === row.serverId);
+    const away = listed ? stateOf(listed) : undefined;
+    if (away && away.kind !== "live") {
+      const name = label(row);
+      return (
+        <span className="database-replica-fix">
+          <span>
+            {away.kind === "down"
+              ? t`${name} is down, so its replica stopped`
+              : t`${away.title}, so its replica stopped`}
+          </span>
+          <RouterButtonLink to="/servers/$serverId" params={{ serverId: row.serverId }} size="sm" variant="secondary">
+            {t`Open ${name}`}
+          </RouterButtonLink>
+        </span>
+      );
+    }
+    return (
+      <span className="database-replica-fix">
+        <span>{row.walStatus === "lost" ? t`Its slot lost the changes it needs` : t`Streaming stopped`}</span>
+        {remove.allowed && add.allowed ? (
+          <Button size="sm" variant="secondary" onClick={() => addAgain(row)}>
+            <Trans>Add it again</Trans>
+          </Button>
+        ) : null}
+      </span>
+    );
+  };
+  /** A replica that stopped streaming, whose line says why and holds its one way on. */
+  const stoppedState = (row: DatabaseReplica) =>
+    row.walStatus === "lost" || row.state === "stopped" || row.state === "broken" || row.state === "target_fenced";
+  /** The primary's state, for a replica that still runs: the fact alone, as Promote stays in the row's actions. */
+  const primaryLine = (row: DatabaseReplica) => {
+    const primary = primaryOf(row);
+    const name = primary.name;
+    return (
+      <span>
+        {primary.state && primary.state.kind !== "live"
+          ? primary.state.kind === "down"
+            ? t`${name} is down`
+            : primary.state.title
+          : t`The primary isn't healthy`}
+      </span>
+    );
+  };
+  /** A primary down, or not healthy: nothing that deletes the replica is offered, and its line says why. */
+  const primaryWrong = (row: DatabaseReplica) => {
+    const primary = primaryOf(row);
+    return (primary.state !== undefined && primary.state.kind !== "live") || !primary.healthy;
+  };
   const status = (row: DatabaseReplica) => {
     const state = states[row.state];
     return (
@@ -78,12 +220,12 @@ export function DatabaseReplicas({
           <Link to="/servers/$serverId" params={{ serverId: row.serverId }} className="dw-link">
             <Trans>Open server to stop the old primary</Trans>
           </Link>
-        ) : row.walStatus === "lost" ? (
-          <Trans>The slot lost required WAL. Remove the replica and add it again.</Trans>
-        ) : row.state === "stopped" || row.state === "broken" || row.state === "target_fenced" ? (
-          <Trans>
-            Check the server and private network. If streaming cannot resume, remove and add the replica again.
-          </Trans>
+        ) : stoppedState(row) ? (
+          stopped(row)
+        ) : primaryWrong(row) ? (
+          // Streaming, or catching up, while the primary is away or unhealthy: why its removal isn't offered, with
+          // Promote left in its place (#1049's re-check, N1).
+          primaryLine(row)
         ) : row.state === "catching_up" && !row.canPromote ? (
           <Trans>Promotion becomes available once the standby can apply changes.</Trans>
         ) : null}
@@ -109,9 +251,12 @@ export function DatabaseReplicas({
   );
   const actions = (row: DatabaseReplica) => {
     if (row.state === "retired" || row.state === "fence_pending" || row.state === "fence_revoked") return null;
+    // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
+    // line; a replica that still runs keeps it here (the re-check's N1).
+    const wrong = primaryWrong(row);
     return (
       <div className="database-replica-actions">
-        {promote.allowed && row.canPromote ? (
+        {promote.allowed && row.canPromote && !(wrong && stoppedState(row)) ? (
           <Button
             size="sm"
             variant="ghost"
@@ -126,7 +271,7 @@ export function DatabaseReplicas({
             <Trans>Promote replica</Trans>
           </Button>
         ) : null}
-        {remove.allowed ? (
+        {remove.allowed && !wrong ? (
           <Button
             size="sm"
             variant="ghost"
@@ -173,8 +318,27 @@ export function DatabaseReplicas({
             <Trans>Replicas follow the primary. Keep backups to recover earlier data.</Trans>
           </p>
           {meshEnabled === false ? (
-            <Callout tone="warning" title={t`Private network is off`}>
-              <Trans>Turn on the private network on Servers so replicas can receive changes.</Trans>
+            <Callout
+              tone="warning"
+              title={t`Private network is off`}
+              actions={
+                mayMesh.allowed ? (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      sheet.open({
+                        kind: "plan",
+                        make: () => createClient(ChangeService, transport).planServerMesh({}),
+                        onClose: () => refresh(),
+                      })
+                    }
+                  >
+                    <Trans>Set up private network</Trans>
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Trans>Replicas can't receive changes.</Trans>
             </Callout>
           ) : null}
           {error ? (
@@ -230,6 +394,7 @@ export function DatabaseReplicas({
           ) : null}
           {replicas.length ? (
             <Table
+              className="database-replicas-table"
               caption={t`Database replicas`}
               density="compact"
               rows={replicas}
@@ -238,17 +403,16 @@ export function DatabaseReplicas({
             />
           ) : null}
           {add.allowed && target ? (
-            <div className="database-external-actions">
-              {candidates.length === 1 ? (
-                <span>{label(target)}</span>
-              ) : (
+            // One server to add it on is named in the button; several, a picker beside it (#1049, G5).
+            <div className="database-replicas-add">
+              {candidates.length > 1 ? (
                 <SelectField
                   label={t`Replica server`}
                   value={target.serverId}
                   options={candidates.map((c) => ({ value: c.serverId, label: label(c) }))}
                   onChange={(event) => select(event.target.value)}
                 />
-              )}
+              ) : null}
               <Button
                 size="sm"
                 onClick={() =>
@@ -259,7 +423,7 @@ export function DatabaseReplicas({
                   })
                 }
               >
-                <Trans>Add a replica</Trans>
+                {candidates.length > 1 ? <Trans>Add a replica</Trans> : t`Add a replica on ${label(target)}`}
               </Button>
             </div>
           ) : null}

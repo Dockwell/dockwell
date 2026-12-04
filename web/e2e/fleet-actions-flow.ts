@@ -127,6 +127,12 @@ export async function fleetActionsFlow(
 
   // A server's event that isn't a change opens its facts in a sheet, as the wide list's detail.
   await page.goto(`${origin}/activity?kind=fleet`);
+  // On a phone the eight kinds are a select, on Fleet, and nothing runs past the edge (#1049, G4).
+  const kinds = page.getByRole("combobox", { name: "Event type" });
+  if ((await kinds.inputValue({ timeout: SEEN_WITHIN })) !== "fleet")
+    fail("a phone's Activity isn't on its Fleet view");
+  const activityWide = await page.evaluate(() => document.documentElement.scrollWidth);
+  if (activityWide > 390) fail(`Activity is ${activityWide} px wide on a 390 px phone`);
   await page
     .getByRole("button", { name: new RegExp(`${second.name} joined the fleet`) })
     .first()

@@ -744,8 +744,10 @@ function ServersTable({
                       status={tile?.status ?? serverStatus(s)}
                       label={tile?.state}
                       labelIsState={tile?.state !== undefined}
-                      meta={tile?.note || undefined}
                     />
+                    {/* Why, or since when, on a line of its own under the state, as the address sits under the name,
+                        so neither is cut short (#1049, G1). */}
+                    {tile?.note ? <span className="servers-table-note">{tile.note}</span> : null}
                     {/* An older agent, on a line of its own under the state, with its fix (#1049, B1); one that only
                         differs from a development build, its version alone. */}
                     {(behind || differs) && version ? (
@@ -961,6 +963,7 @@ function PhoneList({
               <button
                 type="button"
                 className={cx("servers-phone-row", s.id === chosen && "is-chosen")}
+                data-server={s.id}
                 aria-pressed={s.id === chosen}
                 onClick={() => select(s.id)}
               >
@@ -1003,6 +1006,52 @@ function PhoneList({
 }
 
 /**
+ * Lets go of the server chosen on a phone once the person moves on: drags or wheels the list along, or taps anywhere
+ * but the bar, a row or a tile, so the bar held above the tab bar never sits over rows they're reading (#1049, G2).
+ * Scrolling that keyboard focus brings about keeps it, so Tab still reaches the bar's Open.
+ */
+function useClearOnLeave(chosen: string | undefined, select: (id: string | undefined) => void) {
+  // The page makes select anew each render; the listeners stay put for as long as one server is chosen.
+  const latest = useRef(select);
+  latest.current = select;
+  useEffect(() => {
+    if (!chosen) return;
+    const clear = () => latest.current(undefined);
+    const inBar = (target: EventTarget | null) =>
+      target instanceof Element && target.closest(".servers-phone-chosen") !== null;
+    let startY: number | undefined;
+    let wheeled = 0;
+    const onTouchStart = (event: TouchEvent) => {
+      startY = inBar(event.target) ? undefined : event.touches[0]?.clientY;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (startY !== undefined && y !== undefined && Math.abs(y - startY) > 24) clear();
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (inBar(event.target)) return;
+      wheeled += Math.abs(event.deltaY);
+      if (wheeled > 24) clear();
+    };
+    const onDown = (event: PointerEvent) => {
+      const el = event.target instanceof Element ? event.target : null;
+      if (el?.closest(".servers-phone-chosen, .servers-phone-row, .servers-map")) return;
+      clear();
+    };
+    document.addEventListener("touchstart", onTouchStart, { passive: true });
+    document.addEventListener("touchmove", onTouchMove, { passive: true });
+    document.addEventListener("wheel", onWheel, { passive: true });
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("touchstart", onTouchStart);
+      document.removeEventListener("touchmove", onTouchMove);
+      document.removeEventListener("wheel", onWheel);
+      document.removeEventListener("pointerdown", onDown);
+    };
+  }, [chosen]);
+}
+
+/**
  * On a phone: the tiles, the servers that need attention (or every server, when
  * none does), and the one chosen, above the tab bar, with the way to its page.
  */
@@ -1019,6 +1068,7 @@ function PhoneServers({ servers, chosen, select, unknown, groups, groupKey }: Li
   const row = { byId, chosen: chosen?.id, select };
   const tile = chosen ? byId.get(chosen.id) : undefined;
   const cpuWords = (cpu: number) => t`CPU ${cpu}%`;
+  useClearOnLeave(chosen?.id, select);
   return (
     <>
       {servers.length > 1 ? (
@@ -1066,6 +1116,20 @@ function PhoneServers({ servers, chosen, select, unknown, groups, groupKey }: Li
           >
             <Trans>Open</Trans>
           </RouterButtonLink>
+          <Button
+            variant="ghost"
+            icon="x"
+            className="servers-phone-chosen-close"
+            aria-label={t`Close ${chosen.name}`}
+            onClick={() => {
+              // The bar goes with its close: focus goes back to the row it was opened from (the review's L6).
+              const id = chosen.id;
+              select(undefined);
+              requestAnimationFrame(() =>
+                document.querySelector<HTMLElement>(`.servers-phone-row[data-server="${CSS.escape(id)}"]`)?.focus(),
+              );
+            }}
+          />
         </section>
       ) : null}
     </>

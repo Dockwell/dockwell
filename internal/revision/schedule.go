@@ -242,21 +242,44 @@ func (e *Engine) Stateful(ctx context.Context, ref resource.Ref, svc *resourcev1
 // transaction it takes what was read already, and says what it still needs read,
 // with the "can't tell" words that stand if it isn't.
 func (e *Engine) stateful(ctx context.Context, ref resource.Ref, svc *resourcev1.Service, servers []string, mayRead bool) (string, *volumesUnread) {
+	why, unread := e.statefulCoded(ctx, ref, svc, servers, mayRead)
+	return why.Text, unread
+}
+
+// StayWhy is why a service keeps to its server, in English and in parts: Code says
+// which reason (Stay* below), and Args fill it in, for a panel's own words (#1049).
+type StayWhy struct {
+	Text, Code string
+	Args       []string
+}
+
+// The reasons a service stays where it runs, each with the Args it takes.
+const (
+	StayVolume       = "volume"        // the service, its volume
+	StayHostPath     = "host_path"     // the service, the path it mounts
+	StayDatabase     = "database"      // the service, the database it runs
+	StayImageVolumes = "image_volumes" // the service, then each path its image declares
+	StayUnbuilt      = "unbuilt"       // the service
+	StayUnread       = "unread"        // the service, its image
+)
+
+// statefulCoded is stateful, with its reason's code and args.
+func (e *Engine) statefulCoded(ctx context.Context, ref resource.Ref, svc *resourcev1.Service, servers []string, mayRead bool) (StayWhy, *volumesUnread) {
 	name := ref.Name
 	for _, m := range svc.GetApp().GetMounts() {
 		switch {
 		case m.GetVolume() != "":
-			return fmt.Sprintf("%s keeps its data in the volume %s on its server", name, m.GetVolume()), nil
+			return StayWhy{fmt.Sprintf("%s keeps its data in the volume %s on its server", name, m.GetVolume()), StayVolume, []string{name, m.GetVolume()}}, nil
 		case m.GetHostPath() != "":
-			return fmt.Sprintf("%s mounts %s from its server", name, m.GetHostPath()), nil
+			return StayWhy{fmt.Sprintf("%s mounts %s from its server", name, m.GetHostPath()), StayHostPath, []string{name, m.GetHostPath()}}, nil
 		}
 	}
 	image := svc.GetApp().GetImage()
 	if db := database.Recognise(image); image != "" && db != nil {
-		return fmt.Sprintf("%s runs %s, which keeps its data on its server", name, db.Name), nil
+		return StayWhy{fmt.Sprintf("%s runs %s, which keeps its data on its server", name, db.Name), StayDatabase, []string{name, db.Name}}, nil
 	}
 	if image == "" && svc.GetBuild() == nil {
-		return "", nil
+		return StayWhy{}, nil
 	}
 	paths, known, read := e.volumesOf(ctx, ref, servers, image, mayRead)
 	var unread *volumesUnread
@@ -265,13 +288,13 @@ func (e *Engine) stateful(ctx context.Context, ref resource.Ref, svc *resourcev1
 	}
 	switch {
 	case known && len(paths) > 0:
-		return fmt.Sprintf("%s keeps data at %s, in a volume its image declares, on its server", name, human.List(paths)), nil
+		return StayWhy{fmt.Sprintf("%s keeps data at %s, in a volume its image declares, on its server", name, human.List(paths)), StayImageVolumes, append([]string{name}, paths...)}, nil
 	case known:
-		return "", nil
+		return StayWhy{}, nil
 	case svc.GetBuild() != nil:
-		return fmt.Sprintf("Dockwell can't tell whether %s keeps data, as it builds its image from Git and hasn't run it yet", name), unread
+		return StayWhy{fmt.Sprintf("Dockwell can't tell whether %s keeps data, as it builds its image from Git and hasn't run it yet", name), StayUnbuilt, []string{name}}, unread
 	}
-	return fmt.Sprintf("Dockwell can't tell whether %s keeps data, as %s's config couldn't be read through the servers it runs on", name, image), unread
+	return StayWhy{fmt.Sprintf("Dockwell can't tell whether %s keeps data, as %s's config couldn't be read through the servers it runs on", name, image), StayUnread, []string{name, image}}, unread
 }
 
 // unschedulable says why the scheduler can't place a service, as a whole sentence,
@@ -715,6 +738,9 @@ type PlacementServer struct {
 	ID, Name                          string
 	Replica, Chosen, Eligible, Cordon bool
 	Reason                            string
+	// Code and Args are Reason in parts, as scheduler.Choice has them.
+	Code string
+	Args []string
 }
 
 // ExplainPlacement says where a service runs and why, and where replicas under
@@ -752,32 +778,33 @@ func (e *Engine) ExplainPlacement(ctx context.Context, ref resource.Ref, replica
 		} else if err != nil {
 			return err
 		}
-		reasons := map[string]string{}
+		reasons := map[string]scheduler.Choice{}
 		chosen := map[string]bool{}
 		for _, c := range res.Keep {
-			reasons[c.Server], chosen[c.Server] = c.Reason, true
+			reasons[c.Server], chosen[c.Server] = c, true
 		}
 		for _, c := range res.Add {
-			reasons[c.Server], chosen[c.Server] = c.Reason, true
+			reasons[c.Server], chosen[c.Server] = c, true
 		}
 		for _, c := range res.Remove {
-			reasons[c.Server] = c.Reason
+			reasons[c.Server] = c
 		}
 		verdicts := scheduler.Judge(ask, fleet)
 		for i := range verdicts {
 			v := &verdicts[i]
-			s := PlacementServer{ID: v.ID, Name: v.Name, Replica: v.Runs, Chosen: chosen[v.ID], Eligible: v.Eligible, Cordon: v.Cordoned, Reason: reasons[v.ID]}
+			why := reasons[v.ID]
+			s := PlacementServer{ID: v.ID, Name: v.Name, Replica: v.Runs, Chosen: chosen[v.ID], Eligible: v.Eligible, Cordon: v.Cordoned, Reason: why.Reason, Code: why.Code, Args: why.Args}
 			if v.Eligible || v.Keeps {
 				out.Eligible++
 			}
 			if s.Reason == "" {
 				switch {
 				case v.Runs:
-					s.Reason = "runs a replica"
+					s.Reason, s.Code = "runs a replica", scheduler.CodeRuns
 				case !v.Eligible:
-					s.Reason = v.Why
+					s.Reason, s.Code, s.Args = v.Why, v.WhyCode, v.WhyArgs
 				default:
-					s.Reason = "may take one"
+					s.Reason, s.Code = "may take one", scheduler.CodeMayTake
 				}
 			}
 			out.Servers = append(out.Servers, s)

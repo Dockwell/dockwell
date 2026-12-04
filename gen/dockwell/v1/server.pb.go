@@ -7049,12 +7049,18 @@ func (x *PreviewServerLossResponse) GetRebalanceServers() []string {
 
 // ServerLossCandidate explains what can happen to one service on the source.
 type ServerLossCandidate struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ServiceId     string                 `protobuf:"bytes,1,opt,name=service_id,json=serviceId,proto3" json:"service_id,omitempty"`
-	ServiceName   string                 `protobuf:"bytes,2,opt,name=service_name,json=serviceName,proto3" json:"service_name,omitempty"`
-	StaysReason   string                 `protobuf:"bytes,3,opt,name=stays_reason,json=staysReason,proto3" json:"stays_reason,omitempty"`
-	Pinned        bool                   `protobuf:"varint,4,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	Targets       []*ServerLossTarget    `protobuf:"bytes,5,rep,name=targets,proto3" json:"targets,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ServiceId   string                 `protobuf:"bytes,1,opt,name=service_id,json=serviceId,proto3" json:"service_id,omitempty"`
+	ServiceName string                 `protobuf:"bytes,2,opt,name=service_name,json=serviceName,proto3" json:"service_name,omitempty"`
+	StaysReason string                 `protobuf:"bytes,3,opt,name=stays_reason,json=staysReason,proto3" json:"stays_reason,omitempty"`
+	Pinned      bool                   `protobuf:"varint,4,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	Targets     []*ServerLossTarget    `protobuf:"bytes,5,rep,name=targets,proto3" json:"targets,omitempty"`
+	// stays_reason in parts, for a panel to say in the reader's language: a code
+	// ("volume", "host_path", "database", "image_volumes", "unbuilt", "unread" or
+	// "no_room") and what fills it in, in the order internal/revision's Stay*
+	// constants give. Empty where only stays_reason says it.
+	StaysCode     string   `protobuf:"bytes,6,opt,name=stays_code,json=staysCode,proto3" json:"stays_code,omitempty"`
+	StaysArgs     []string `protobuf:"bytes,7,rep,name=stays_args,json=staysArgs,proto3" json:"stays_args,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7124,12 +7130,29 @@ func (x *ServerLossCandidate) GetTargets() []*ServerLossTarget {
 	return nil
 }
 
+func (x *ServerLossCandidate) GetStaysCode() string {
+	if x != nil {
+		return x.StaysCode
+	}
+	return ""
+}
+
+func (x *ServerLossCandidate) GetStaysArgs() []string {
+	if x != nil {
+		return x.StaysArgs
+	}
+	return nil
+}
+
 // ServerLossTarget names a possible destination and why it was selected.
 type ServerLossTarget struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	ServerName    string                 `protobuf:"bytes,2,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ServerId   string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ServerName string                 `protobuf:"bytes,2,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	Reason     string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The reason in parts, as PlacementServer's reason_code and reason_args.
+	ReasonCode    string   `protobuf:"bytes,4,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
+	ReasonArgs    []string `protobuf:"bytes,5,rep,name=reason_args,json=reasonArgs,proto3" json:"reason_args,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7183,6 +7206,20 @@ func (x *ServerLossTarget) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *ServerLossTarget) GetReasonCode() string {
+	if x != nil {
+		return x.ReasonCode
+	}
+	return ""
+}
+
+func (x *ServerLossTarget) GetReasonArgs() []string {
+	if x != nil {
+		return x.ReasonArgs
+	}
+	return nil
 }
 
 var File_dockwell_v1_server_proto protoreflect.FileDescriptor
@@ -7725,19 +7762,27 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x04pool\x18\x02 \x01(\tR\x04pool\x12!\n" +
 	"\fpool_enabled\x18\x03 \x01(\bR\vpoolEnabled\x12,\n" +
 	"\x12pool_bound_seconds\x18\x04 \x01(\rR\x10poolBoundSeconds\x12+\n" +
-	"\x11rebalance_servers\x18\x05 \x03(\tR\x10rebalanceServers\"\xcb\x01\n" +
+	"\x11rebalance_servers\x18\x05 \x03(\tR\x10rebalanceServers\"\x89\x02\n" +
 	"\x13ServerLossCandidate\x12\x1d\n" +
 	"\n" +
 	"service_id\x18\x01 \x01(\tR\tserviceId\x12!\n" +
 	"\fservice_name\x18\x02 \x01(\tR\vserviceName\x12!\n" +
 	"\fstays_reason\x18\x03 \x01(\tR\vstaysReason\x12\x16\n" +
 	"\x06pinned\x18\x04 \x01(\bR\x06pinned\x127\n" +
-	"\atargets\x18\x05 \x03(\v2\x1d.dockwell.v1.ServerLossTargetR\atargets\"h\n" +
+	"\atargets\x18\x05 \x03(\v2\x1d.dockwell.v1.ServerLossTargetR\atargets\x12\x1d\n" +
+	"\n" +
+	"stays_code\x18\x06 \x01(\tR\tstaysCode\x12\x1d\n" +
+	"\n" +
+	"stays_args\x18\a \x03(\tR\tstaysArgs\"\xaa\x01\n" +
 	"\x10ServerLossTarget\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
 	"serverName\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason*\xb6\x01\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x1f\n" +
+	"\vreason_code\x18\x04 \x01(\tR\n" +
+	"reasonCode\x12\x1f\n" +
+	"\vreason_args\x18\x05 \x03(\tR\n" +
+	"reasonArgs*\xb6\x01\n" +
 	"\x0fJoinTicketState\x12!\n" +
 	"\x1dJOIN_TICKET_STATE_UNSPECIFIED\x10\x00\x12*\n" +
 	"\x19JOIN_TICKET_STATE_WAITING\x10\x01\x1a\v\xa2\xbb\x18\aWaiting\x12(\n" +

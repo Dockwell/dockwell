@@ -162,6 +162,7 @@ func (h *Handler) GetServicePlacement(ctx context.Context, req *connect.Request[
 	for _, s := range p.Servers {
 		out.Servers = append(out.Servers, &dockwellv1.PlacementServer{
 			ServerId: s.ID, ServerName: s.Name, Replica: s.Replica, Chosen: s.Chosen, Reason: s.Reason, Eligible: s.Eligible, Cordoned: s.Cordon,
+			ReasonCode: s.Code, ReasonArgs: s.Args,
 		})
 	}
 	return connect.NewResponse(out), nil

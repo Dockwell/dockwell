@@ -575,7 +575,7 @@ function RunningPanel() {
           ))}
         </ul>
       ) : (
-        <RunsOnServers health={health} fleet={fleet} />
+        <RunsOnServers health={health} fleet={fleet} serviceId={service.id} environment={environmentOf(service)} />
       )}
       {phone ? (
         <p className="app-running-now">

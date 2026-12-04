@@ -1497,6 +1497,9 @@ msgstr "Sent a test to {name} ({kind}, {host}), which arrived"
 msgid "Sent a test to {name} ({kind}, {host}), which didn't arrive"
 msgstr "Sent a test to {name} ({kind}, {host}), which didn't arrive"
 
+msgid "Serve {domains} from {servers} again"
+msgstr "Serve {domains} from {servers} again"
+
 msgid "Served the panel on {value} behind a tunnel or proxy"
 msgstr "Served the panel on {value} behind a tunnel or proxy"
 
@@ -1977,6 +1980,728 @@ msgstr "{a} and {b} now connect over {after}"
 msgid "{kind} through {relay}"
 msgstr "{kind} through {relay}"
 
+msgctxt "between the labels a change's title sets"
+msgid ", "
+msgstr ", "
+
+msgid "Accept changed SSH host key for deploy key {name}"
+msgstr "Accept changed SSH host key for deploy key {name}"
+
+msgid "Add Dockwell's own catalog, following {branch}"
+msgstr "Add Dockwell's own catalog, following {branch}"
+
+msgid "Add a {engine} replica on {server}"
+msgstr "Add a {engine} replica on {server}"
+
+msgid "Add backup destination {name}"
+msgstr "Add backup destination {name}"
+
+msgid "Add each server's host"
+msgstr "Add each server's host"
+
+msgid "Add the catalog {name} from {repository}"
+msgstr "Add the catalog {name} from {repository}"
+
+msgid "Add the domain {domain}"
+msgstr "Add the domain {domain}"
+
+msgid "Add the user {user} to {name}, with the database {db}"
+msgstr "Add the user {user} to {name}, with the database {db}"
+
+msgid "Add the website {name}"
+msgstr "Add the website {name}"
+
+msgid "Add the {noun} {name}"
+msgstr "Add the {noun} {name}"
+
+msgid "Add {name}"
+msgstr "Add {name}"
+
+msgid "Add {name} to {project}"
+msgstr "Add {name} to {project}"
+
+msgid "Allow pushes with {login}"
+msgstr "Allow pushes with {login}"
+
+msgid "Back up {need}'s database daily"
+msgstr "Back up {need}'s database daily"
+
+msgid "Build Docker image"
+msgstr "Build Docker image"
+
+msgid "Build settings name {was} by its ID, for its rename to {now}"
+msgstr "Build settings name {was} by its ID, for its rename to {now}"
+
+msgid "Change the build registry for {label}"
+msgstr "Change the build registry for {label}"
+
+msgid "Change the build server for {label}"
+msgstr "Change the build server for {label}"
+
+msgid "Change the connection {name}"
+msgstr "Change the connection {name}"
+
+msgid "Change the domain {domain}"
+msgstr "Change the domain {domain}"
+
+msgid "Change the domains that redirect to {domain}"
+msgstr "Change the domains that redirect to {domain}"
+
+msgid "Change the password of {name}"
+msgstr "Change the password of {name}"
+
+msgid "Change the password of {user} in {name}"
+msgstr "Change the password of {user} in {name}"
+
+msgid "Change the {noun} {name}"
+msgstr "Change the {noun} {name}"
+
+msgid "Change what {domain} serves"
+msgstr "Change what {domain} serves"
+
+msgid "Clean up Docker artifacts"
+msgstr "Clean up Docker artifacts"
+
+msgid "Close sign-ups to {app}"
+msgstr "Close sign-ups to {app}"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "Compose template"
+msgstr "Compose template"
+
+msgid "Connect Hetzner Cloud"
+msgstr "Connect Hetzner Cloud"
+
+msgid "Connect {app} to {database}, as {user} on {db}"
+msgstr "Connect {app} to {database}, as {user} on {db}"
+
+msgid "Connect {app} to {database}, taking on {user} on {db}"
+msgstr "Connect {app} to {database}, taking on {user} on {db}"
+
+msgid "Connect {name} to {connection}"
+msgstr "Connect {name} to {connection}"
+
+msgid "Connect {project}'s {what} to {connection}"
+msgstr "Connect {project}'s {what} to {connection}"
+
+msgid "Cordon {on}"
+msgstr "Cordon {on}"
+
+msgid "Create database {db} on {name} owned by {user}"
+msgstr "Create database {db} on {name} owned by {user}"
+
+msgid "Create database {db} on {name} with new user {user}"
+msgstr "Create database {db} on {name} with new user {user}"
+
+msgid "Create the project {name}"
+msgstr "Create the project {name}"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "DNS provider"
+msgstr "DNS provider"
+
+msgid "Delete Compose workloads from {name}"
+msgstr "Delete Compose workloads from {name}"
+
+msgid "Delete database {db} and its user {user} from {name}"
+msgstr "Delete database {db} and its user {user} from {name}"
+
+msgid "Delete database {db} from {name}"
+msgstr "Delete database {db} from {name}"
+
+msgid "Delete database {db} from {name} (keeps user {user})"
+msgstr "Delete database {db} from {name} (keeps user {user})"
+
+msgid "Delete template {name}"
+msgstr "Delete template {name}"
+
+msgid "Delete the domain {domain}"
+msgstr "Delete the domain {domain}"
+
+msgid "Delete the task {name}"
+msgstr "Delete the task {name}"
+
+msgid "Delete the volume {name}"
+msgstr "Delete the volume {name}"
+
+msgid "Delete the website {name}"
+msgstr "Delete the website {name}"
+
+msgid "Delete the {noun} {name}"
+msgstr "Delete the {noun} {name}"
+
+msgid "Delete {count} websites"
+msgstr "Delete {count} websites"
+
+msgid "Delete {name}"
+msgstr "Delete {name}"
+
+msgid "Deploy {commit} to {name}, pushed to {ref}"
+msgstr "Deploy {commit} to {name}, pushed to {ref}"
+
+msgid "Deploy {image} to {name}"
+msgstr "Deploy {image} to {name}"
+
+msgid "Disable {unit} on {on}"
+msgstr "Disable {unit} on {on}"
+
+msgid "Disconnect Hetzner Cloud"
+msgstr "Disconnect Hetzner Cloud"
+
+msgid "Disconnect {app} from {connection}, keeping its values"
+msgstr "Disconnect {app} from {connection}, keeping its values"
+
+msgid "Disconnect {app} from {connection}, keeping its values but its keys: {keys} go, and the app runs without them"
+msgstr "Disconnect {app} from {connection}, keeping its values but its keys: {keys} go, and the app runs without them"
+
+msgid "Disconnect {name} from {network}"
+msgstr "Disconnect {name} from {network}"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "Docker daemon settings"
+msgstr "Docker daemon settings"
+
+msgid "Drain {on}"
+msgstr "Drain {on}"
+
+msgid "Edit Compose stack {name}"
+msgstr "Edit Compose stack {name}"
+
+msgid "Enable {unit} on {on}"
+msgstr "Enable {unit} on {on}"
+
+msgid "Export Docker image"
+msgstr "Export Docker image"
+
+msgid "Forget {app}'s owner password"
+msgstr "Forget {app}'s owner password"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "GitHub App"
+msgstr "GitHub App"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "GitLab connection"
+msgstr "GitLab connection"
+
+msgid "Hand over {what} from {from} on {server}"
+msgstr "Hand over {what} from {from} on {server}"
+
+msgid "Have the catalog {name} follow {branch}"
+msgstr "Have the catalog {name} follow {branch}"
+
+msgid "Import Docker image archive"
+msgstr "Import Docker image archive"
+
+msgid "Import {count} firewall rules on {name}"
+msgstr "Import {count} firewall rules on {name}"
+
+msgid "Import {file} into {db} on {name}"
+msgstr "Import {file} into {db} on {name}"
+
+msgid "Install security updates on {on}"
+msgstr "Install security updates on {on}"
+
+msgid "Install updates on {on}"
+msgstr "Install updates on {on}"
+
+msgid "Install {app} {version} as {project}"
+msgstr "Install {app} {version} as {project}"
+
+msgid "Keep replicas where they are for {name}"
+msgstr "Keep replicas where they are for {name}"
+
+msgid "Keep the changes made to {name} outside Dockwell"
+msgstr "Keep the changes made to {name} outside Dockwell"
+
+msgid "Keep {project}'s new owner password"
+msgstr "Keep {project}'s new owner password"
+
+msgid "Label {on} {labels}"
+msgstr "Label {on} {labels}"
+
+msgid "Let {who} reach {name} on port {port}"
+msgstr "Let {who} reach {name} on port {port}"
+
+msgid "Make {name} on {app} a secret"
+msgstr "Make {name} on {app} a secret"
+
+msgid "Make {name} on {app} a shared variable"
+msgstr "Make {name} on {app} a shared variable"
+
+msgid "Mask {unit} on {on}"
+msgstr "Mask {unit} on {on}"
+
+msgid "Move the catalog {name} from {from} to {to}"
+msgstr "Move the catalog {name} from {from} to {to}"
+
+msgid "Move the website {main} to {typed}"
+msgstr "Move the website {main} to {typed}"
+
+msgid "Move what's installed from the catalog built into Dockwell to the catalog {name}"
+msgstr "Move what's installed from the catalog built into Dockwell to the catalog {name}"
+
+msgid "Move {name} to {to}"
+msgstr "Move {name} to {to}"
+
+msgid "Pause {name}"
+msgstr "Pause {name}"
+
+msgid "Pin SSH host key for deploy key {name}"
+msgstr "Pin SSH host key for deploy key {name}"
+
+msgid "Pin the catalog {name} at {commit}"
+msgstr "Pin the catalog {name} at {commit}"
+
+msgid "Pin {name} to {servers}"
+msgstr "Pin {name} to {servers}"
+
+msgid "Point {app} at {address}"
+msgstr "Point {app} at {address}"
+
+msgid "Promote the {engine} replica on {server}"
+msgstr "Promote the {engine} replica on {server}"
+
+msgid "Publish port {port} on {name}"
+msgstr "Publish port {port} on {name}"
+
+msgid "Push Docker image"
+msgstr "Push Docker image"
+
+msgid "Put the record for {name} back at Cloudflare"
+msgstr "Put the record for {name} back at Cloudflare"
+
+msgid "Put {name} back at Cloudflare"
+msgstr "Put {name} back at Cloudflare"
+
+msgid "Rebalance {name}"
+msgstr "Rebalance {name}"
+
+msgid "Reboot {on}"
+msgstr "Reboot {on}"
+
+msgid "Reload {unit} on {on}"
+msgstr "Reload {unit} on {on}"
+
+msgid "Remove Docker build cache"
+msgstr "Remove Docker build cache"
+
+msgid "Remove the DNS provider {name}"
+msgstr "Remove the DNS provider {name}"
+
+msgid "Remove the GitLab connection {name}"
+msgstr "Remove the GitLab connection {name}"
+
+msgid "Remove the alert channel {name}"
+msgstr "Remove the alert channel {name}"
+
+msgid "Remove the connection {name}"
+msgstr "Remove the connection {name}"
+
+msgid "Remove the database user {who}"
+msgstr "Remove the database user {who}"
+
+msgid "Remove the domain {domain}"
+msgstr "Remove the domain {domain}"
+
+msgid "Remove the registry login {name}"
+msgstr "Remove the registry login {name}"
+
+msgid "Remove the rule {rule} from {name}"
+msgstr "Remove the rule {rule} from {name}"
+
+msgid "Remove the sign-in provider {name}"
+msgstr "Remove the sign-in provider {name}"
+
+msgid "Remove the {engine} replica on {server}"
+msgstr "Remove the {engine} replica on {server}"
+
+msgid "Remove the {noun} {name}"
+msgstr "Remove the {noun} {name}"
+
+msgid "Remove unused Docker images"
+msgstr "Remove unused Docker images"
+
+msgid "Remove unused Docker networks"
+msgstr "Remove unused Docker networks"
+
+msgid "Remove unused Docker volumes"
+msgstr "Remove unused Docker volumes"
+
+msgid "Remove {companion} from {project}"
+msgstr "Remove {companion} from {project}"
+
+msgid "Remove {count} firewall rules from {name}"
+msgstr "Remove {count} firewall rules from {name}"
+
+msgid "Remove {name}"
+msgstr "Remove {name}"
+
+msgid "Remove {what} from {name}"
+msgstr "Remove {what} from {name}"
+
+msgid "Replace lost replica of {name}"
+msgstr "Replace lost replica of {name}"
+
+msgid "Replace lost replicas for {name} after {after}"
+msgstr "Replace lost replicas for {name} after {after}"
+
+msgid "Restart stack {stack}"
+msgstr "Restart stack {stack}"
+
+msgid "Restart {name}"
+msgstr "Restart {name}"
+
+msgid "Restart {unit} on {on}"
+msgstr "Restart {unit} on {on}"
+
+msgid "Restore {name}"
+msgstr "Restore {name}"
+
+msgid "Restore {name} as {into}, from its backup of {when}"
+msgstr "Restore {name} as {into}, from its backup of {when}"
+
+msgid "Resume {name}"
+msgstr "Resume {name}"
+
+msgid "Revert {name} to revision {revision}"
+msgstr "Revert {name} to revision {revision}"
+
+msgid "Review the fleet private network"
+msgstr "Review the fleet private network"
+
+msgid "Roll back {inner}"
+msgstr "Roll back {inner}"
+
+msgid "Roll back {name} to r{revision}"
+msgstr "Roll back {name} to r{revision}"
+
+msgid "Roll back {name} to {target}"
+msgstr "Roll back {name} to {target}"
+
+msgid "Run a Compose file"
+msgstr "Run a Compose file"
+
+msgid "Run {app} as a Dockwell app"
+msgstr "Run {app} as a Dockwell app"
+
+msgid "Run {image} as {name}"
+msgstr "Run {image} as {name}"
+
+msgid "Run {name} from a Compose file"
+msgstr "Run {name} from a Compose file"
+
+msgid "Run {name} on a schedule"
+msgstr "Run {name} on a schedule"
+
+msgid "Run {name} on {language} {version}, from {source}"
+msgstr "Run {name} on {language} {version}, from {source}"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "SSH settings"
+msgstr "SSH settings"
+
+msgid "Scale {name} to 1 replica"
+msgstr "Scale {name} to 1 replica"
+
+msgid "Scale {name} to {count} replicas"
+msgstr "Scale {name} to {count} replicas"
+
+msgid "Select measured private network paths"
+msgstr "Select measured private network paths"
+
+msgid "Send backups to {name}"
+msgstr "Send backups to {name}"
+
+msgid "Send {domain} to {service}"
+msgstr "Send {domain} to {service}"
+
+msgid "Send {from} to {to}"
+msgstr "Send {from} to {to}"
+
+msgid "Send {project}'s mail through {connection}"
+msgstr "Send {project}'s mail through {connection}"
+
+msgid "Serve {domain} from every server"
+msgstr "Serve {domain} from every server"
+
+msgid "Serve {domain} from one server"
+msgstr "Serve {domain} from one server"
+
+msgid "Set Docker log rotation"
+msgstr "Set Docker log rotation"
+
+msgid "Set up the default alert rules"
+msgstr "Set up the default alert rules"
+
+msgid "Set up the default project and environment"
+msgstr "Set up the default project and environment"
+
+msgid "Set {zone} to Full (strict)"
+msgstr "Set {zone} to Full (strict)"
+
+msgid "Settle {project}: its owner exists"
+msgstr "Settle {project}: its owner exists"
+
+msgid "Show the values installed apps set that aren't secrets"
+msgstr "Show the values installed apps set that aren't secrets"
+
+msgid "Show {name} on {app}"
+msgstr "Show {name} on {app}"
+
+msgid "Start {unit} at boot on {on}"
+msgstr "Start {unit} at boot on {on}"
+
+msgid "Start {unit} on {on}"
+msgstr "Start {unit} on {on}"
+
+msgid "Start {what} again on {server}"
+msgstr "Start {what} again on {server}"
+
+msgid "Stop backing up {need}'s database on a schedule"
+msgstr "Stop backing up {need}'s database on a schedule"
+
+msgid "Stop backing up {volume} on a schedule"
+msgstr "Stop backing up {volume} on a schedule"
+
+msgid "Stop sending backups to {name}"
+msgstr "Stop sending backups to {name}"
+
+msgid "Stop sending {from} to {to}"
+msgstr "Stop sending {from} to {to}"
+
+msgid "Stop waiting for removed servers to serve {domains}"
+msgstr "Stop waiting for removed servers to serve {domains}"
+
+msgid "Stop watching {host}"
+msgstr "Stop watching {host}"
+
+msgid "Stop writing the {jail} jail on {name}"
+msgstr "Stop writing the {jail} jail on {name}"
+
+msgid "Stop {unit} on {on}"
+msgstr "Stop {unit} on {on}"
+
+msgid "Stop {unit} starting at boot on {on}"
+msgstr "Stop {unit} starting at boot on {on}"
+
+msgid "Stop {what} on {server}"
+msgstr "Stop {what} on {server}"
+
+msgid "Switch {count} websites to PHP {php}"
+msgstr "Switch {count} websites to PHP {php}"
+
+msgid "Turn on HTTPS for {domain}"
+msgstr "Turn on HTTPS for {domain}"
+
+msgid "Uncordon {on}"
+msgstr "Uncordon {on}"
+
+msgid "Unmask {unit} on {on}"
+msgstr "Unmask {unit} on {on}"
+
+msgid "Update SSH settings on {server}"
+msgstr "Update SSH settings on {server}"
+
+msgid "Update {name} from a Compose file"
+msgstr "Update {name} from a Compose file"
+
+msgid "Update {name} to its catalog's newer release on its own, in its window"
+msgstr "Update {name} to its catalog's newer release on its own, in its window"
+
+msgid "Update {name} to the newest build of {image}"
+msgstr "Update {name} to the newest build of {image}"
+
+msgid "Update {name} to the newest build of {image} on its own, in its window"
+msgstr "Update {name} to the newest build of {image} on its own, in its window"
+
+msgid "Update {name} to {image}"
+msgstr "Update {name} to {image}"
+
+msgid "Update {name} to {language} {release}"
+msgstr "Update {name} to {language} {release}"
+
+msgid "Update {name}'s PHP to {release}"
+msgstr "Update {name}'s PHP to {release}"
+
+msgid "Update {what} on {on}"
+msgstr "Update {what} on {on}"
+
+msgid "Upgrade the agent on {on} to {version}"
+msgstr "Upgrade the agent on {on} to {version}"
+
+msgid "Upgrade the agents on {on} to {version}"
+msgstr "Upgrade the agents on {on} to {version}"
+
+msgid "Upgrade {project} from {from} to {to}"
+msgstr "Upgrade {project} from {from} to {to}"
+
+msgid "Upgrade {project} to release {release} of {app}, the same {version}"
+msgstr "Upgrade {project} to release {release} of {app}, the same {version}"
+
+msgid "Upload custom certificate for {domain}"
+msgstr "Upload custom certificate for {domain}"
+
+msgid "Use Compose template {name}"
+msgstr "Use Compose template {name}"
+
+msgid "Use automatic certificate for {domain}"
+msgstr "Use automatic certificate for {domain}"
+
+msgid "Use the pool's policy for {name}"
+msgstr "Use the pool's policy for {name}"
+
+msgid "Use {choice} for {project}'s {need}"
+msgstr "Use {choice} for {project}'s {need}"
+
+msgid "Use {name} as a connection"
+msgstr "Use {name} as a connection"
+
+msgid "Use {name} for every project"
+msgstr "Use {name} for every project"
+
+msgid "Use {name} in this project"
+msgstr "Use {name} in this project"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "alert channel"
+msgstr "alert channel"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "alert rule"
+msgstr "alert rule"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "app"
+msgstr "app"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "app owner"
+msgstr "app owner"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "backup destination"
+msgstr "backup destination"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "backup policy"
+msgstr "backup policy"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "catalog source"
+msgstr "catalog source"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "certificate"
+msgstr "certificate"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "cloud project"
+msgstr "cloud project"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "cloud server"
+msgstr "cloud server"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "connection"
+msgstr "connection"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "container"
+msgstr "container"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "database"
+msgstr "database"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "database replica"
+msgstr "database replica"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "database user"
+msgstr "database user"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "deploy key"
+msgstr "deploy key"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "domain"
+msgstr "domain"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "environment"
+msgstr "environment"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "fail2ban jail"
+msgstr "fail2ban jail"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "firewall policy"
+msgstr "firewall policy"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "firewall rule"
+msgstr "firewall rule"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "fleet entry"
+msgstr "fleet entry"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "link"
+msgstr "link"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "network"
+msgstr "network"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "private network"
+msgstr "private network"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "project"
+msgstr "project"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "registry login"
+msgstr "registry login"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "secret"
+msgstr "secret"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "server host"
+msgstr "server host"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "sign-in provider"
+msgstr "sign-in provider"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "task"
+msgstr "task"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "uptime check"
+msgstr "uptime check"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "variable"
+msgstr "variable"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "volume"
+msgstr "volume"
+
+msgid "without {keys}"
+msgstr "without {keys}"
+
 msgid "Cleanup retry requested"
 msgstr "Cleanup retry requested"
 
@@ -2333,9 +3058,6 @@ msgstr "Region"
 
 msgid "Remove"
 msgstr "Remove"
-
-msgid "Remove the alert channel {name}"
-msgstr "Remove the alert channel {name}"
 
 msgid "Rules name a channel by it."
 msgstr "Rules name a channel by it."
@@ -3052,9 +3774,6 @@ msgstr "See every check"
 msgid "Stop watching"
 msgstr "Stop watching"
 
-msgid "Stop watching {host}"
-msgstr "Stop watching {host}"
-
 msgid "Type the address to watch, such as https://shop.example.com/."
 msgstr "Type the address to watch, such as https://shop.example.com/."
 
@@ -3489,9 +4208,6 @@ msgstr "Roll back to {name}"
 msgid "Roll back to {shown}"
 msgstr "Roll back to {shown}"
 
-msgid "Roll back {name} to {target}"
-msgstr "Roll back {name} to {target}"
-
 msgid "Rollout"
 msgstr "Rollout"
 
@@ -3684,9 +4400,6 @@ msgstr "Redeploy {name} for private names"
 
 msgid "Remove {key} from {name}"
 msgstr "Remove {key} from {name}"
-
-msgid "Remove {name}"
-msgstr "Remove {name}"
 
 msgid "Removed"
 msgstr "Removed"
@@ -3942,14 +4655,8 @@ msgstr "Opens a plan"
 msgid "Overview"
 msgstr "Overview"
 
-msgid "Pause {name}"
-msgstr "Pause {name}"
-
 msgid "Putting <0>{image}</0> back failed, {ago}"
 msgstr "Putting <0>{image}</0> back failed, {ago}"
-
-msgid "Restart {name}"
-msgstr "Restart {name}"
 
 msgid "Run again"
 msgstr "Run again"
@@ -4261,9 +4968,6 @@ msgstr "Starts with"
 
 msgid "Stop sending {from} here"
 msgstr "Stop sending {from} here"
-
-msgid "Stop sending {from} to {to}"
-msgstr "Stop sending {from} to {to}"
 
 msgid "The agent on {server} hasn't said how it runs lately. It may well be running."
 msgstr "The agent on {server} hasn't said how it runs lately. It may well be running."
@@ -5346,9 +6050,6 @@ msgstr "Delete the project"
 msgid "Delete the project {0}"
 msgstr "Delete the project {0}"
 
-msgid "Delete {name}"
-msgstr "Delete {name}"
-
 msgid "Stops it and removes its container, and its domains go with it. Its volumes stay, and you review a plan first."
 msgstr "Stops it and removes its container, and its domains go with it. Its volumes stay, and you review a plan first."
 
@@ -6068,6 +6769,9 @@ msgstr "You name what connects to this server."
 msgid "A connection to port {port} was taken."
 msgstr "A connection to port {port} was taken."
 
+msgid "Add a health check"
+msgstr "Add a health check"
+
 msgid "Checking"
 msgstr "Checking"
 
@@ -6604,9 +7308,6 @@ msgstr "Restarts on errors"
 
 msgid "Restarts unless stopped"
 msgstr "Restarts unless stopped"
-
-msgid "Run a Compose file"
-msgstr "Run a Compose file"
 
 msgid "Run {name} from {path}"
 msgstr "Run {name} from {path}"
@@ -7169,6 +7870,10 @@ msgstr "No server it may run on takes one."
 
 msgid "Open servers"
 msgstr "Open servers"
+
+#. placeholder {0}: s.serverName
+msgid "Open {0}"
+msgstr "Open {0}"
 
 msgid "Placement"
 msgstr "Placement"
@@ -9738,9 +10443,6 @@ msgstr "Schedules"
 msgid "Send copies off the server"
 msgstr "Send copies off the server"
 
-msgid "Stop backing up {volume} on a schedule"
-msgstr "Stop backing up {volume} on a schedule"
-
 msgid "Stop this schedule"
 msgstr "Stop this schedule"
 
@@ -10350,9 +11052,6 @@ msgstr "Only on the server instead"
 msgid "Only on the server, at its port"
 msgstr "Only on the server, at its port"
 
-msgid "Set {zone} to Full (strict)"
-msgstr "Set {zone} to Full (strict)"
-
 msgid "Type the app's domain, or install it on the server alone."
 msgstr "Type the app's domain, or install it on the server alone."
 
@@ -10639,9 +11338,6 @@ msgstr "· {next} is out"
 msgid "Back up daily"
 msgstr "Back up daily"
 
-msgid "Back up {need}'s database daily"
-msgstr "Back up {need}'s database daily"
-
 msgid "Backing up"
 msgstr "Backing up"
 
@@ -10659,9 +11355,6 @@ msgstr "Its database's backups"
 
 msgid "Only by hand"
 msgstr "Only by hand"
-
-msgid "Stop backing up {need}'s database on a schedule"
-msgstr "Stop backing up {need}'s database on a schedule"
 
 msgid "Stop the schedule"
 msgstr "Stop the schedule"
@@ -10798,9 +11491,6 @@ msgstr "Copy the new password"
 
 msgid "Copy the user"
 msgstr "Copy the user"
-
-msgid "Forget {app}'s owner password"
-msgstr "Forget {app}'s owner password"
 
 msgid "Held"
 msgstr "Held"
@@ -11282,9 +11972,6 @@ msgstr "Anyone who reaches it can make an account, until you close sign-ups"
 msgid "Close sign-ups"
 msgstr "Close sign-ups"
 
-msgid "Close sign-ups to {app}"
-msgstr "Close sign-ups to {app}"
-
 msgctxt "sign-ups"
 msgid "Closed"
 msgstr "Closed"
@@ -11325,9 +12012,6 @@ msgstr "Open to anyone who reaches it"
 
 msgid "Open {app} in a new tab"
 msgstr "Open {app} in a new tab"
-
-msgid "Point {app} at {address}"
-msgstr "Point {app} at {address}"
 
 msgid "Port {port}, on this server alone until it has a domain"
 msgstr "Port {port}, on this server alone until it has a domain"
@@ -13633,6 +14317,9 @@ msgstr "Add a rule for any of these ports you want to keep open: {closes}."
 msgid "Add it to what the jail never bans first, or apply this knowing it."
 msgstr "Add it to what the jail never bans first, or apply this knowing it."
 
+msgid "Addresses copied"
+msgstr "Addresses copied"
+
 msgid "Adds {names}."
 msgstr "Adds {names}."
 
@@ -13811,6 +14498,9 @@ msgstr "ClickHouse upgrades in place"
 msgid "Clients with their own settings need the new password."
 msgstr "Clients with their own settings need the new password."
 
+msgid "Connect Cloudflare"
+msgstr "Connect Cloudflare"
+
 msgid "Connections pause during the final copy and health check on {target}."
 msgstr "Connections pause during the final copy and health check on {target}."
 
@@ -13847,8 +14537,8 @@ msgstr "Dockwell didn't make that network. Whatever else is on it, other project
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 
-msgid "Dockwell doesn't keep {domain}'s DNS records, so they stay as they are"
-msgstr "Dockwell doesn't keep {domain}'s DNS records, so they stay as they are"
+msgid "Dockwell doesn't keep {domain}'s DNS"
+msgstr "Dockwell doesn't keep {domain}'s DNS"
 
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell keeps it whole, so undo puts it back."
@@ -14064,9 +14754,6 @@ msgstr "Its environment comes into Dockwell with it, sealed. No plan or log show
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "Its last reading says so. Applying this stops before it moves, with nothing changed."
 
-msgid "Its traffic path lists the addresses to point it at."
-msgstr "Its traffic path lists the addresses to point it at."
-
 msgid "Its volumes are backed up first"
 msgstr "Its volumes are backed up first"
 
@@ -14165,17 +14852,8 @@ msgstr "Nothing installed from this catalog upgrades to them."
 msgid "Only stateless, automatically placed services move"
 msgstr "Only stateless, automatically placed services move"
 
-msgid "Open {server}"
-msgstr "Open {server}"
-
 msgid "Pauses on every placed server"
 msgstr "Pauses on every placed server"
-
-msgid "Plan this again once it's back."
-msgstr "Plan this again once it's back."
-
-msgid "Plan this again once its agent connects."
-msgstr "Plan this again once its agent connects."
 
 #. placeholder {0}: server.serverName
 msgid "Ports this plan would close on {0}"
@@ -14581,6 +15259,9 @@ msgstr "{by} writes there. Code from another image asks again, as a program in a
 msgid "{count, plural, one {# person signs in to Dockwell with {name}} other {# people sign in to Dockwell with {name}}}"
 msgstr "{count, plural, one {# person signs in to Dockwell with {name}} other {# people sign in to Dockwell with {name}}}"
 
+msgid "{count, plural, one {Copy the address} other {Copy the # addresses}}"
+msgstr "{count, plural, one {Copy the address} other {Copy the # addresses}}"
+
 msgid "{count, plural, one {The catalog shows # app from this commit: {names}.} other {The catalog shows # apps from this commit: {names}.}}"
 msgstr "{count, plural, one {The catalog shows # app from this commit: {names}.} other {The catalog shows # apps from this commit: {names}.}}"
 
@@ -14862,14 +15543,14 @@ msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgstr "{server} can't serve fleet addresses, so it won't serve {domain}"
 
-msgid "{server} is down, so it won't serve {domain}"
-msgstr "{server} is down, so it won't serve {domain}"
+msgid "{server} is down · added when it's back"
+msgstr "{server} is down · added when it's back"
 
 msgid "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 msgstr "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 
-msgid "{server} is waiting for its agent, so it won't serve {domain}"
-msgstr "{server} is waiting for its agent, so it won't serve {domain}"
+msgid "{server} is waiting for its agent · added when it connects"
+msgstr "{server} is waiting for its agent · added when it connects"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
@@ -15939,9 +16620,6 @@ msgstr "A bucket of S3-compatible storage, for apps or backups"
 msgid "Account ID"
 msgstr "Account ID"
 
-msgid "Change the connection {name}"
-msgstr "Change the connection {name}"
-
 msgid "Checked from"
 msgstr "Checked from"
 
@@ -15978,9 +16656,6 @@ msgstr "Paste a key made for backups alone, and revoke the one the app had at yo
 
 msgid "Pick a project"
 msgstr "Pick a project"
-
-msgid "Remove the connection {name}"
-msgstr "Remove the connection {name}"
 
 msgid "Their apps alone may use it."
 msgstr "Their apps alone may use it."
@@ -17044,6 +17719,13 @@ msgstr "{servers}, and sealed on {destination}"
 msgid "{servers}, unencrypted"
 msgstr "{servers}, unencrypted"
 
+#. placeholder {0}: label(target)
+msgid "Add a replica on {0}"
+msgstr "Add a replica on {0}"
+
+msgid "Add it again"
+msgstr "Add it again"
+
 msgid "Adding a replica restarts the cache, which can lose recent writes."
 msgstr "Adding a replica restarts the cache, which can lose recent writes."
 
@@ -17056,14 +17738,14 @@ msgstr "Broken"
 msgid "Catching up"
 msgstr "Catching up"
 
-msgid "Check the server and private network. If streaming cannot resume, remove and add the replica again."
-msgstr "Check the server and private network. If streaming cannot resume, remove and add the replica again."
-
 msgid "Database replicas"
 msgstr "Database replicas"
 
 msgid "Fencing pending"
 msgstr "Fencing pending"
+
+msgid "Its slot lost the changes it needs"
+msgstr "Its slot lost the changes it needs"
 
 #. placeholder {0}: row.receivedLsn
 msgid "Last position received: {0}"
@@ -17095,6 +17777,9 @@ msgstr "Remove replica"
 msgid "Replica server"
 msgstr "Replica server"
 
+msgid "Replicas can't receive changes."
+msgstr "Replicas can't receive changes."
+
 msgid "Replicas could not be read"
 msgstr "Replicas could not be read"
 
@@ -17107,14 +17792,32 @@ msgstr "Replication lag"
 msgid "Retired primary"
 msgstr "Retired primary"
 
+msgid "Review step 2"
+msgstr "Review step 2"
+
 msgid "Server revoked before fencing"
 msgstr "Server revoked before fencing"
+
+msgid "Set up private network"
+msgstr "Set up private network"
+
+msgid "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
+msgstr "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
+
+msgid "Step 2 of 2: seed the replica on {name} again."
+msgstr "Step 2 of 2: seed the replica on {name} again."
 
 msgid "Streaming"
 msgstr "Streaming"
 
-msgid "The slot lost required WAL. Remove the replica and add it again."
-msgstr "The slot lost required WAL. Remove the replica and add it again."
+msgid "Streaming stopped"
+msgstr "Streaming stopped"
+
+msgid "The primary isn't healthy"
+msgstr "The primary isn't healthy"
+
+msgid "The primary isn't healthy, so streaming stopped"
+msgstr "The primary isn't healthy, so streaming stopped"
 
 msgid "Turn off primary replication settings"
 msgstr "Turn off primary replication settings"
@@ -17122,13 +17825,27 @@ msgstr "Turn off primary replication settings"
 msgid "Turn on persistence"
 msgstr "Turn on persistence"
 
-msgid "Turn on the private network on Servers so replicas can receive changes."
-msgstr "Turn on the private network on Servers so replicas can receive changes."
-
 #. placeholder {0}: String(row.lagSeconds)
 #. placeholder {0}: entry.ttl
 msgid "{0} s"
 msgstr "{0} s"
+
+#. placeholder {0}: away.title
+msgid "{0}, so its replica stopped"
+msgstr "{0}, so its replica stopped"
+
+#. placeholder {0}: primary.state.title
+msgid "{0}, so streaming stopped"
+msgstr "{0}, so streaming stopped"
+
+msgid "{name} is down"
+msgstr "{name} is down"
+
+msgid "{name} is down, so its replica stopped"
+msgstr "{name} is down, so its replica stopped"
+
+msgid "{name} is down, so streaming stopped"
+msgstr "{name} is down, so streaming stopped"
 
 msgid "Create a database to import into"
 msgstr "Create a database to import into"
@@ -17222,9 +17939,6 @@ msgstr "Password in"
 
 msgid "PostgreSQL's image trusts what runs in its container, as only a shell there reaches it that way."
 msgstr "PostgreSQL's image trusts what runs in its container, as only a shell there reaches it that way."
-
-msgid "Remove the database user {who}"
-msgstr "Remove the database user {who}"
 
 msgid "Role"
 msgstr "Role"
@@ -17600,9 +18314,6 @@ msgstr "Can't write DNS"
 msgid "Change the DNS provider {name}"
 msgstr "Change the DNS provider {name}"
 
-msgid "Connect Cloudflare"
-msgstr "Connect Cloudflare"
-
 #. placeholder {0}: editing.name
 msgid "DNS provider {0}"
 msgstr "DNS provider {0}"
@@ -17618,9 +18329,6 @@ msgstr "Pick a project, or serve every project."
 
 msgid "Prove names by DNS through Cloudflare"
 msgstr "Prove names by DNS through Cloudflare"
-
-msgid "Remove the DNS provider {name}"
-msgstr "Remove the DNS provider {name}"
 
 msgid "Scope it to these zones"
 msgstr "Scope it to these zones"
@@ -17640,9 +18348,6 @@ msgstr "Wrong token"
 
 msgid "Zones"
 msgstr "Zones"
-
-msgid "Use {name} in this project"
-msgstr "Use {name} in this project"
 
 msgid "Both versions are below."
 msgstr "Both versions are below."
@@ -20254,9 +20959,6 @@ msgstr "Published at Cloudflare, {way}"
 msgid "Put it back"
 msgstr "Put it back"
 
-msgid "Put {name} back at Cloudflare"
-msgstr "Put {name} back at Cloudflare"
-
 msgid "by *.{zone}"
 msgstr "by *.{zone}"
 
@@ -20272,11 +20974,20 @@ msgstr "through {tunnel}"
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 
-msgid "Addresses copied"
-msgstr "Addresses copied"
-
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "Back to the replica that served a visitor, else the fewest connections"
+
+msgid "Back · added within a minute"
+msgstr "Back · added within a minute"
+
+msgid "Back · its agent can't give replicas fleet addresses"
+msgstr "Back · its agent can't give replicas fleet addresses"
+
+msgid "Back · its agent is too old to serve {domain}"
+msgstr "Back · its agent is too old to serve {domain}"
+
+msgid "Back · its private network is off"
+msgstr "Back · its private network is off"
 
 msgid "Balancing"
 msgstr "Balancing"
@@ -20309,6 +21020,9 @@ msgstr "Copy addresses"
 
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
+
+msgid "Down · added when it's back"
+msgstr "Down · added when it's back"
 
 msgid "Draining"
 msgstr "Draining"
@@ -20345,6 +21059,9 @@ msgstr "Its own server alone reaches it"
 
 msgid "Method"
 msgstr "Method"
+
+msgid "Not serving {domain} yet"
+msgstr "Not serving {domain} yet"
 
 msgid "Out while {name} is down"
 msgstr "Out while {name} is down"
@@ -20391,6 +21108,9 @@ msgstr "This server's agent is outdated, so it doesn't serve this domain"
 
 msgid "Through a tunnel"
 msgstr "Through a tunnel"
+
+msgid "Waiting for its agent · added when it connects"
+msgstr "Waiting for its agent · added when it connects"
 
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
@@ -22874,9 +23594,6 @@ msgstr "{0} of this project"
 msgid "Change name in URLs"
 msgstr "Change name in URLs"
 
-msgid "Create the project {name}"
-msgstr "Create the project {name}"
-
 msgid "Name in URLs"
 msgstr "Name in URLs"
 
@@ -23048,9 +23765,6 @@ msgstr "Pull private images from {host}"
 #. placeholder {0}: editing.name
 msgid "Registry login {0}"
 msgstr "Registry login {0}"
-
-msgid "Remove the registry login {name}"
-msgstr "Remove the registry login {name}"
 
 msgid "Secret key"
 msgstr "Secret key"
@@ -23658,9 +24372,6 @@ msgstr "Stop the {jailName} jail on {name}"
 msgid "Stop writing the {0} jail"
 msgstr "Stop writing the {0} jail"
 
-msgid "Stop writing the {jail} jail on {name}"
-msgstr "Stop writing the {jail} jail on {name}"
-
 msgid "Take out"
 msgstr "Take out"
 
@@ -24125,9 +24836,6 @@ msgstr "Edit the rule {name} on {serverName}"
 msgid "Enter an address or range, or choose a port."
 msgstr "Enter an address or range, or choose a port."
 
-msgid "Import {count} firewall rules on {name}"
-msgstr "Import {count} firewall rules on {name}"
-
 msgid "It stays only once you confirm you can still reach the server"
 msgstr "It stays only once you confirm you can still reach the server"
 
@@ -24163,9 +24871,6 @@ msgstr "Remove the rule {0}"
 #. placeholder {0}: rule.name
 msgid "Remove the rule {0} from {name}"
 msgstr "Remove the rule {0} from {name}"
-
-msgid "Remove {count} firewall rules from {name}"
-msgstr "Remove {count} firewall rules from {name}"
 
 msgid "Select rules"
 msgstr "Select rules"
@@ -24447,9 +25152,6 @@ msgstr "Servers by private network state"
 
 msgid "Servers that need attention"
 msgstr "Servers that need attention"
-
-msgid "Set up private network"
-msgstr "Set up private network"
 
 msgid "Show each server"
 msgstr "Show each server"
@@ -25167,17 +25869,14 @@ msgstr "{running, plural, one {# running} other {# running}}"
 msgid "{unknown, plural, one {# unknown} other {# unknown}}"
 msgstr "{unknown, plural, one {# unknown} other {# unknown}}"
 
-msgid "Checking replacement placements"
-msgstr "Checking replacement placements"
-
 msgid "Cordon"
 msgstr "Cordon"
 
 msgid "Cordon {name}"
 msgstr "Cordon {name}"
 
-msgid "Could not check replacements"
-msgstr "Could not check replacements"
+msgid "Couldn't read what would move if {name} goes down. Replicas still follow the recovery policy."
+msgstr "Couldn't read what would move if {name} goes down. Replicas still follow the recovery policy."
 
 msgid "Drain"
 msgstr "Drain"
@@ -25191,11 +25890,8 @@ msgstr "Follow the drain"
 msgid "Follow the drain of {name}"
 msgstr "Follow the drain of {name}"
 
-msgid "Hide placements"
-msgstr "Hide placements"
-
-msgid "No services are placed here."
-msgstr "No services are placed here."
+msgid "If {name} goes down, its replicas stay"
+msgstr "If {name} goes down, its replicas stay"
 
 msgid "Opted-in stateless replicas move after the wait."
 msgstr "Opted-in stateless replicas move after the wait."
@@ -25203,20 +25899,23 @@ msgstr "Opted-in stateless replicas move after the wait."
 msgid "Pinned to this server"
 msgstr "Pinned to this server"
 
-msgid "Preview placements"
-msgstr "Preview placements"
+msgid "Preview"
+msgstr "Preview"
+
+msgid "Reading what would move if {name} goes down"
+msgstr "Reading what would move if {name} goes down"
 
 msgid "Server loss"
 msgstr "Server loss"
-
-msgid "The current placements stay in use."
-msgstr "The current placements stay in use."
 
 msgid "Uncordon"
 msgstr "Uncordon"
 
 msgid "Uncordon {name}"
 msgstr "Uncordon {name}"
+
+msgid "{moving, plural, one {If {name} goes down, # replica moves} other {If {name} goes down, # replicas move}}"
+msgstr "{moving, plural, one {If {name} goes down, # replica moves} other {If {name} goes down, # replicas move}}"
 
 msgid "{heard}; the numbers here are from then."
 msgstr "{heard}; the numbers here are from then."
@@ -25334,6 +26033,10 @@ msgstr "Not tracked (past the 128-container limit)"
 msgid "Out"
 msgstr "Out"
 
+msgctxt "disk I/O: bytes or operations read"
+msgid "Read"
+msgstr "Read"
+
 msgid "The container wasn't created yet"
 msgstr "The container wasn't created yet"
 
@@ -25348,6 +26051,10 @@ msgstr "The server was down for this time"
 
 msgid "Throughput"
 msgstr "Throughput"
+
+msgctxt "disk I/O: bytes or operations written"
+msgid "Write"
+msgstr "Write"
 
 msgid "{name} has no history until its agent connects"
 msgstr "{name} has no history until its agent connects"
@@ -25493,6 +26200,10 @@ msgstr "CPU {cpu}%"
 
 msgid "Chosen server"
 msgstr "Chosen server"
+
+#. placeholder {0}: chosen.name
+msgid "Close {0}"
+msgstr "Close {0}"
 
 msgid "Every other server"
 msgstr "Every other server"
@@ -26433,6 +27144,86 @@ msgstr "The cloud's metadata says so, {when}"
 msgid "{provider}'s metadata says so, {when}"
 msgstr "{provider}'s metadata says so, {when}"
 
+msgctxt "between the parts of why a server takes a replica"
+msgid ", "
+msgstr ", "
+
+msgid "Dockwell can't tell whether {service} keeps data, as it builds its image from Git and hasn't run it yet"
+msgstr "Dockwell can't tell whether {service} keeps data, as it builds its image from Git and hasn't run it yet"
+
+msgid "Dockwell can't tell whether {service} keeps data, as {what}'s config couldn't be read through the servers it runs on"
+msgstr "Dockwell can't tell whether {service} keeps data, as {what}'s config couldn't be read through the servers it runs on"
+
+msgid "No other server may take a replica of {service}"
+msgstr "No other server may take a replica of {service}"
+
+msgid "cordoned"
+msgstr "cordoned"
+
+msgid "cordoned, so its replica goes first"
+msgstr "cordoned, so its replica goes first"
+
+msgid "draining"
+msgstr "draining"
+
+msgid "fewer replicas asked"
+msgstr "fewer replicas asked"
+
+msgid "fewer replicas asked, and it's the busiest: {busy}"
+msgstr "fewer replicas asked, and it's the busiest: {busy}"
+
+msgid "hasn't said its architecture yet"
+msgstr "hasn't said its architecture yet"
+
+msgid "in {selector}"
+msgstr "in {selector}"
+
+msgid "its load isn't known yet"
+msgstr "its load isn't known yet"
+
+msgid "may take one"
+msgstr "may take one"
+
+msgid "no replica of {service} yet"
+msgstr "no replica of {service} yet"
+
+msgid "not connected"
+msgstr "not connected"
+
+msgid "not in {selector}"
+msgstr "not in {selector}"
+
+msgid "runs a replica"
+msgstr "runs a replica"
+
+msgid "runs a replica already"
+msgstr "runs a replica already"
+
+msgid "runs a replica already, which stays though it's cordoned"
+msgstr "runs a replica already, which stays though it's cordoned"
+
+#. placeholder {0}: formatBytes(BigInt(free), i18n.locale)
+msgid "{0} memory free ({memory}%), {cpu}% CPU free"
+msgstr "{0} memory free ({memory}%), {cpu}% CPU free"
+
+msgid "{arch}, and {service} runs on {on} alone"
+msgstr "{arch}, and {service} runs on {on} alone"
+
+msgid "{memory}% memory free, {cpu}% CPU free"
+msgstr "{memory}% memory free, {cpu}% CPU free"
+
+msgid "{service} keeps data at {paths}, in a volume its image declares, on its server"
+msgstr "{service} keeps data at {paths}, in a volume its image declares, on its server"
+
+msgid "{service} keeps its data in the volume {what} on its server"
+msgstr "{service} keeps its data in the volume {what} on its server"
+
+msgid "{service} mounts {what} from its server"
+msgstr "{service} mounts {what} from its server"
+
+msgid "{service} runs {what}, which keeps its data on its server"
+msgstr "{service} runs {what}, which keeps its data on its server"
+
 msgid "Waiting for its agent"
 msgstr "Waiting for its agent"
 
@@ -26450,9 +27241,6 @@ msgstr "Start command copied"
 
 msgid "{count, plural, one {# waiting for its agent} other {# waiting for their agents}}"
 msgstr "{count, plural, one {# waiting for its agent} other {# waiting for their agents}}"
-
-msgid "{name} is down"
-msgstr "{name} is down"
 
 msgid "{name} is waiting for its agent"
 msgstr "{name} is waiting for its agent"
@@ -27366,9 +28154,6 @@ msgstr "Update the GitLab connection {trimmedName}"
 msgid "Use https://gitlab.com or your self-managed instance base URL."
 msgstr "Use https://gitlab.com or your self-managed instance base URL."
 
-msgid "Connect Hetzner Cloud"
-msgstr "Connect Hetzner Cloud"
-
 msgid "Project API token"
 msgstr "Project API token"
 
@@ -27488,9 +28273,6 @@ msgstr "Private routes, with Authentik, Google or another"
 
 msgid "Put the record for {name} back"
 msgstr "Put the record for {name} back"
-
-msgid "Put the record for {name} back at Cloudflare"
-msgstr "Put the record for {name} back at Cloudflare"
 
 msgid "Ready for apps or backups"
 msgstr "Ready for apps or backups"
@@ -28728,9 +29510,6 @@ msgstr "People sign in to Dockwell with it"
 
 msgid "Redirect address for Dockwell at the provider"
 msgstr "Redirect address for Dockwell at the provider"
-
-msgid "Remove the sign-in provider {name}"
-msgstr "Remove the sign-in provider {name}"
 
 msgid "Shown as {shown}"
 msgstr "Shown as {shown}"
@@ -30487,12 +31266,6 @@ msgstr "It was a plain variable, so anyone who can read this environment can sti
 msgid "Loading variables and secrets"
 msgstr "Loading variables and secrets"
 
-msgid "Make {name} on {app} a secret"
-msgstr "Make {name} on {app} a secret"
-
-msgid "Make {name} on {app} a shared variable"
-msgstr "Make {name} on {app} a shared variable"
-
 msgid "Make {name} on {app} shared"
 msgstr "Make {name} on {app} shared"
 
@@ -30557,9 +31330,6 @@ msgctxt "values the environment shares"
 msgid "Shared"
 msgstr "Shared"
 
-msgid "Show {name} on {app}"
-msgstr "Show {name} on {app}"
-
 msgid "The old value stays in this variable's history"
 msgstr "The old value stays in this variable's history"
 
@@ -30590,9 +31360,6 @@ msgstr "{onlyName} sets no value of its own"
 
 msgid "{onlyName} uses nothing shared"
 msgstr "{onlyName} uses nothing shared"
-
-msgid "Delete the volume {name}"
-msgstr "Delete the volume {name}"
 
 msgid "Dockwell can't read this volume"
 msgstr "Dockwell can't read this volume"
@@ -30654,9 +31421,6 @@ msgstr "Make <0>{companion}</0> the main domain"
 
 msgid "Make {companion} the main domain of {main}"
 msgstr "Make {companion} the main domain of {main}"
-
-msgid "Move the website {main} to {typed}"
-msgstr "Move the website {main} to {typed}"
 
 msgid "Name the domain, such as example.org."
 msgstr "Name the domain, such as example.org."
@@ -30989,9 +31753,6 @@ msgstr "Runtimes"
 msgid "Update to {release}"
 msgstr "Update to {release}"
 
-msgid "Update {name} to {language} {release}"
-msgstr "Update {name} to {language} {release}"
-
 #. placeholder {0}: runtime.release
 msgid "Update {name}'s PHP to {0}"
 msgstr "Update {name}'s PHP to {0}"
@@ -31162,9 +31923,6 @@ msgstr "Upload certificate"
 
 msgid "Upload certificate for {domain}"
 msgstr "Upload certificate for {domain}"
-
-msgid "Upload custom certificate for {domain}"
-msgstr "Upload custom certificate for {domain}"
 
 msgid "Use automatic certificate"
 msgstr "Use automatic certificate"
@@ -31498,9 +32256,6 @@ msgstr "No website with this ID"
 #. placeholder {0}: site.spec?.serves.case === "php" ? site.spec.serves.value.version : ""
 msgid "PHP {0} from {root}"
 msgstr "PHP {0} from {root}"
-
-msgid "Resume {name}"
-msgstr "Resume {name}"
 
 msgid "Reverse proxy to port {port} on the server"
 msgstr "Reverse proxy to port {port} on the server"

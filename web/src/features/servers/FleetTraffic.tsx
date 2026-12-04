@@ -12,7 +12,7 @@ import {
   type TrafficPath,
   type TrafficReplica,
 } from "@dockwell/api";
-import { Button, LoadingStatus, Panel, Skeleton, type Status, StatusBadge } from "@dockwell/ui";
+import { Button, cx, LoadingStatus, Panel, Skeleton, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueries } from "@tanstack/react-query";
@@ -369,7 +369,7 @@ function ReplicaRow({ replica, onOpen }: { replica: ReplicaHere; onOpen: (domain
     <span className="fleet-traffic-name">{replica.service}</span>
   );
   return (
-    <li className="fleet-traffic-row">
+    <li className={cx("fleet-traffic-row", !serves && "is-idle")}>
       <StatusBadge status={status} label={name} meta={replica.where || undefined} />
       <span className="fleet-traffic-shares">
         {replica.domains.map(({ domain, share }) => (

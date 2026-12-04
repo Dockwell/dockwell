@@ -163,6 +163,8 @@ import { isBuildUpgrade, upgradeOf, upgradePhases } from "./upgrade";
 import { useAlsoWords, useChangeWords } from "./words";
 import "./ChangeSheet.css";
 import { localHost, useActorWords } from "../activity/actor";
+import { shownSummary } from "../activity/describe";
+import { useKnownNames } from "../activity/knownNames";
 import { placesOfChange, useMay } from "../auth/may";
 import { cleanupKindToParam } from "../docker/search";
 
@@ -179,6 +181,11 @@ interface Then {
   onApplying?: () => void;
   /** What the button at the end of a change that applied says, in place of "Done", such as "Open web". */
   doneLabel?: string;
+  /**
+   * What that button does instead of closing, once the change applied, such as opening the second of two plans.
+   * Closing with × or Escape still only closes, so the person can stop after the first (#1049's review, M3).
+   */
+  onDoneButton?: (change: Change | undefined) => void;
   /**
    * A link beside Done once the change has applied, to try what it did where a visitor
    * would, such as a private route in a new tab (ADR 0087).
@@ -551,6 +558,7 @@ function ChangeSheet({
   onClose: (change: Change | undefined) => void;
 }) {
   const { t, i18n } = useLingui();
+  const known = useKnownNames();
   const transport = useTransport();
   const client = useMemo(() => createClient(ChangeService, transport), [transport]);
   const explain = useAuthError();
@@ -811,7 +819,11 @@ function ChangeSheet({
       ? opening.summary
       : change?.elsewhere?.editsElsewhere
         ? t`A change in a project you can't see`
-        : (change?.summary ?? (opening.kind === "propose" ? opening.summary : undefined));
+        : change
+          ? shownSummary(change, i18n, known)
+          : opening.kind === "propose"
+            ? opening.summary
+            : undefined;
   const title = useTitle(phase, plan, change);
   const subject = shownName(changing(plan)[0]);
   const names = [
@@ -1096,7 +1108,9 @@ function ChangeSheet({
                   close();
                   opening.onReviewAgain?.();
                 }
-              : leave
+              : phase === "arrived" && opening.onDoneButton
+                ? () => opening.onDoneButton?.(change)
+                : leave
           }
         >
           {retry ?? done ?? <Trans>Done</Trans>}

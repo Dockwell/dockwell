@@ -3,15 +3,18 @@
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { ChangeService, Connection, type Server, ServerService } from "@dockwell/api";
-import { Button, Callout, Loading, Panel, SkeletonRows, Tag } from "@dockwell/ui";
+import { Button, Loading, Panel, SkeletonRows, Tag } from "@dockwell/ui";
+import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo, useState } from "react";
 
+import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import type { MenuAction } from "../shell/ActionMenu";
 import { RefLink } from "../shell/RefLink";
 import { LossPolicyControls, RebalanceButton } from "./LossPolicyControls";
+import { usePlacementReason, useStaysReason } from "./placementWords";
 import { useFleetView } from "./useFleet";
 import "./Scheduling.css";
 
@@ -141,96 +144,123 @@ export function SchedulingState({ server, withAction = false }: { server: Server
   );
 }
 
-/** Show where the scheduler could place replacements after a confirmed loss. */
+/**
+ * What a confirmed loss of this server would move, in one line with its state: how many replicas move, and Preview,
+ * which shows where each would go. A server that runs nothing placed has nothing to say, so it isn't shown (#1049, G3).
+ */
 export function ServerLossPreview({ server }: { server: Server }) {
   const { t } = useLingui();
   const { fleet } = useFleetView();
+  const reasonWords = usePlacementReason();
+  const staysWords = useStaysReason();
   const may = useMay()(ServerService.method.previewServerLoss, { install: true });
   const [show, setShow] = useState(false);
+  // Whether anything runs here, from the apps the page has read already: one that runs some holds the panel's place
+  // while the count reads, so it doesn't push the page down when it comes (#1049's review, M2).
+  const services = useServices();
+  const runsHere = services.data?.some((s) => s.deployments.some((d) => d.serverId === server.id)) === true;
+  // Asked of every server: one that runs nothing still has its Rebalance and its pool's recovery policy (the
+  // re-check's N2).
   const read = useQuery(
     ServerService.method.previewServerLoss,
     { serverId: server.id },
-    {
-      enabled: fleet && may.allowed && show,
-    },
+    { enabled: fleet && may.allowed },
   );
   if (!fleet || !may.allowed) return null;
+  const candidates = read.data?.candidates ?? [];
+  const rebalance = read.data?.rebalanceServers ?? [];
+  const pool = read.data?.pool ?? "";
+  // Nothing placed here, nothing to move here and no pool: nothing to say. While it reads, only a server that runs
+  // something holds the place.
+  if (read.data && candidates.length === 0 && rebalance.length === 0 && !pool) return null;
+  if (!read.data && !read.isError && !runsHere) return null;
+  const name = server.name;
+  const moving = candidates.filter((c) => !c.pinned && !c.staysReason && c.targets.length > 0).length;
+  const line = read.isError
+    ? t`Couldn't read what would move if ${name} goes down. Replicas still follow the recovery policy.`
+    : moving === 0
+      ? t`If ${name} goes down, its replicas stay`
+      : plural(moving, {
+          one: `If ${name} goes down, # replica moves`,
+          other: `If ${name} goes down, # replicas move`,
+        });
+  if (!read.data && !read.isError) {
+    return (
+      <Panel title={t`Server loss`} className="loss-preview">
+        <Loading label={t`Reading what would move if ${name} goes down`}>
+          <SkeletonRows rows={1} end="value" dense />
+        </Loading>
+      </Panel>
+    );
+  }
+  const policies = (
+    <>
+      <RebalanceButton servers={rebalance} target={{ serverId: server.id }} onApplied={() => void read.refetch()} />
+      {read.data?.pool ? (
+        <LossPolicyControls
+          key={read.data.pool}
+          target={{ pool: read.data.pool }}
+          enabled={read.data.poolEnabled}
+          boundSeconds={read.data.poolBoundSeconds}
+          onApplied={() => void read.refetch()}
+        />
+      ) : null}
+    </>
+  );
+  // Nothing runs here: no line of what would move, and its Rebalance and pool policy at once.
+  if (read.data && candidates.length === 0) {
+    return (
+      <Panel title={t`Server loss`} className="loss-preview">
+        {policies}
+      </Panel>
+    );
+  }
   return (
-    <Panel
-      title={t`Server loss`}
-      actions={
-        <Button size="sm" aria-expanded={show} onClick={() => setShow(!show)}>
-          {show ? t`Hide placements` : t`Preview placements`}
-        </Button>
-      }
-    >
+    <Panel title={t`Server loss`} className="loss-preview">
+      <div className="loss-preview-line">
+        <span>{line}</span>
+        {read.isError ? (
+          <Button size="sm" onClick={() => void read.refetch()}>
+            <Trans>Retry</Trans>
+          </Button>
+        ) : (
+          <Button size="sm" aria-expanded={show} onClick={() => setShow(!show)}>
+            {show ? t`Hide` : t`Preview`}
+          </Button>
+        )}
+      </div>
       {show ? (
         <>
           <p className="loss-preview-detail">
             <Trans>Opted-in stateless replicas move after the wait.</Trans>
           </p>
-          <RebalanceButton
-            servers={read.data?.rebalanceServers ?? []}
-            target={{ serverId: server.id }}
-            onApplied={() => void read.refetch()}
-          />
-          {read.data?.pool ? (
-            <LossPolicyControls
-              key={read.data.pool}
-              target={{ pool: read.data.pool }}
-              enabled={read.data.poolEnabled}
-              boundSeconds={read.data.poolBoundSeconds}
-              onApplied={() => void read.refetch()}
-            />
+          {policies}
+          {read.data && read.data.candidates.length > 0 ? (
+            <dl className="loss-preview-list">
+              {read.data.candidates.map((candidate) => (
+                <div key={candidate.serviceId}>
+                  <dt>
+                    <RefLink kind="app" id={candidate.serviceId}>
+                      {candidate.serviceName}
+                    </RefLink>
+                  </dt>
+                  <dd>
+                    {candidate.pinned
+                      ? t`Pinned to this server`
+                      : (candidate.staysReason && staysWords(candidate)) ||
+                        candidate.targets.map((target) => (
+                          <div key={target.serverId}>
+                            <RefLink kind="server" id={target.serverId}>
+                              {target.serverName}
+                            </RefLink>{" "}
+                            · {reasonWords(target)}
+                          </div>
+                        ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           ) : null}
-          {read.isError ? (
-            <Callout
-              tone="warning"
-              title={t`Could not check replacements`}
-              actions={
-                <Button size="sm" onClick={() => void read.refetch()}>
-                  <Trans>Retry</Trans>
-                </Button>
-              }
-            >
-              <Trans>The current placements stay in use.</Trans>
-            </Callout>
-          ) : read.data ? (
-            read.data.candidates.length > 0 ? (
-              <dl className="loss-preview-list">
-                {read.data.candidates.map((candidate) => (
-                  <div key={candidate.serviceId}>
-                    <dt>
-                      <RefLink kind="app" id={candidate.serviceId}>
-                        {candidate.serviceName}
-                      </RefLink>
-                    </dt>
-                    <dd>
-                      {candidate.pinned
-                        ? t`Pinned to this server`
-                        : candidate.staysReason ||
-                          candidate.targets.map((target) => (
-                            <div key={target.serverId}>
-                              <RefLink kind="server" id={target.serverId}>
-                                {target.serverName}
-                              </RefLink>{" "}
-                              · {target.reason}
-                            </div>
-                          ))}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            ) : (
-              <p className="loss-preview-detail">
-                <Trans>No services are placed here.</Trans>
-              </p>
-            )
-          ) : (
-            <Loading label={t`Checking replacement placements`}>
-              <SkeletonRows rows={2} lead="icon" end="value" dense />
-            </Loading>
-          )}
         </>
       ) : null}
     </Panel>

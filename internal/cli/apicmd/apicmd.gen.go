@@ -6622,6 +6622,7 @@ func Kinds() []*apicli.Kind {
 				{Path: "fleet.sign_in_key", Help: "The key every server signs the route's sign-in cookies with, 32 random bytes in base64, so a visitor who signs in on one server is signed in on the others (ADR 0087, ADR 0120). Sealed at rest and given to each server sealed; a plan makes it, and planning the domain again with rotate_sign_in_key replaces it, signing everyone out.", Sensitive: true},
 				{Path: "fleet.sign_in_key_fingerprint", Help: "The key's SHA-256 fingerprint, which a server reads back in its place."},
 				{Path: "fleet.address_slot", Help: "The reviewed stable address slot for this route's service (ADR 0129)."},
+				{Path: "fleet.awaiting", Help: "The servers, by ID, that the plan serving it from every server left out because they were down or waiting for their agent. As each one connects and can serve the route, the control plane adds it to the route's servers in a change of its own and takes it off this list (ADR 0120). The control plane's alone: no server reads it back."},
 			},
 		},
 		{

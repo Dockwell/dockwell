@@ -1497,6 +1497,9 @@ msgstr "向 {name}（{kind}，{host}）发送了测试，已送达"
 msgid "Sent a test to {name} ({kind}, {host}), which didn't arrive"
 msgstr "向 {name}（{kind}，{host}）发送了测试，未送达"
 
+msgid "Serve {domains} from {servers} again"
+msgstr "{servers} 重新提供 {domains}"
+
 msgid "Served the panel on {value} behind a tunnel or proxy"
 msgstr "改为通过隧道或代理在 {value} 上提供面板"
 
@@ -1977,6 +1980,728 @@ msgstr "{a} 与 {b} 现在通过{after}连接"
 msgid "{kind} through {relay}"
 msgstr "经 {relay} 的{kind}"
 
+msgctxt "between the labels a change's title sets"
+msgid ", "
+msgstr "，"
+
+msgid "Accept changed SSH host key for deploy key {name}"
+msgstr "接受部署密钥 {name} 已更改的 SSH 主机密钥"
+
+msgid "Add Dockwell's own catalog, following {branch}"
+msgstr "添加 Dockwell 自带的应用目录，跟随 {branch}"
+
+msgid "Add a {engine} replica on {server}"
+msgstr "在 {server} 上添加 {engine} 副本"
+
+msgid "Add backup destination {name}"
+msgstr "添加备份目的地 {name}"
+
+msgid "Add each server's host"
+msgstr "为每台服务器添加主机"
+
+msgid "Add the catalog {name} from {repository}"
+msgstr "从 {repository} 添加应用目录 {name}"
+
+msgid "Add the domain {domain}"
+msgstr "添加域名 {domain}"
+
+msgid "Add the user {user} to {name}, with the database {db}"
+msgstr "在 {name} 上添加用户 {user} 及数据库 {db}"
+
+msgid "Add the website {name}"
+msgstr "添加网站 {name}"
+
+msgid "Add the {noun} {name}"
+msgstr "添加{noun} {name}"
+
+msgid "Add {name}"
+msgstr "添加 {name}"
+
+msgid "Add {name} to {project}"
+msgstr "将 {name} 添加到 {project}"
+
+msgid "Allow pushes with {login}"
+msgstr "允许使用 {login} 推送"
+
+msgid "Back up {need}'s database daily"
+msgstr "每天备份 {need} 的数据库"
+
+msgid "Build Docker image"
+msgstr "构建 Docker 镜像"
+
+msgid "Build settings name {was} by its ID, for its rename to {now}"
+msgstr "构建设置改为按 ID 指向 {was}，以便将其重命名为 {now}"
+
+msgid "Change the build registry for {label}"
+msgstr "更改 {label} 的构建镜像仓库"
+
+msgid "Change the build server for {label}"
+msgstr "更改 {label} 的构建服务器"
+
+msgid "Change the connection {name}"
+msgstr "更改连接 {name}"
+
+msgid "Change the domain {domain}"
+msgstr "更改域名 {domain}"
+
+msgid "Change the domains that redirect to {domain}"
+msgstr "更改重定向到 {domain} 的域名"
+
+msgid "Change the password of {name}"
+msgstr "更改 {name} 的密码"
+
+msgid "Change the password of {user} in {name}"
+msgstr "更改 {name} 中 {user} 的密码"
+
+msgid "Change the {noun} {name}"
+msgstr "更改{noun} {name}"
+
+msgid "Change what {domain} serves"
+msgstr "更改 {domain} 提供的内容"
+
+msgid "Clean up Docker artifacts"
+msgstr "清理 Docker 产物"
+
+msgid "Close sign-ups to {app}"
+msgstr "关闭 {app} 的注册"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "Compose template"
+msgstr "Compose 模板"
+
+msgid "Connect Hetzner Cloud"
+msgstr "连接 Hetzner Cloud"
+
+msgid "Connect {app} to {database}, as {user} on {db}"
+msgstr "将 {app} 连接到 {database}，以 {user} 身份使用 {db}"
+
+msgid "Connect {app} to {database}, taking on {user} on {db}"
+msgstr "将 {app} 连接到 {database}，接管 {db} 上的 {user}"
+
+msgid "Connect {name} to {connection}"
+msgstr "将 {name} 连接到 {connection}"
+
+msgid "Connect {project}'s {what} to {connection}"
+msgstr "将 {project} 的{what}连接到 {connection}"
+
+msgid "Cordon {on}"
+msgstr "隔离 {on}"
+
+msgid "Create database {db} on {name} owned by {user}"
+msgstr "在 {name} 上创建归 {user} 所有的数据库 {db}"
+
+msgid "Create database {db} on {name} with new user {user}"
+msgstr "在 {name} 上创建数据库 {db} 及新用户 {user}"
+
+msgid "Create the project {name}"
+msgstr "创建项目 {name}"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "DNS provider"
+msgstr "DNS 服务商"
+
+msgid "Delete Compose workloads from {name}"
+msgstr "删除 {name} 中的 Compose 工作负载"
+
+msgid "Delete database {db} and its user {user} from {name}"
+msgstr "从 {name} 删除数据库 {db} 及其用户 {user}"
+
+msgid "Delete database {db} from {name}"
+msgstr "从 {name} 删除数据库 {db}"
+
+msgid "Delete database {db} from {name} (keeps user {user})"
+msgstr "从 {name} 删除数据库 {db}（保留用户 {user}）"
+
+msgid "Delete template {name}"
+msgstr "删除模板 {name}"
+
+msgid "Delete the domain {domain}"
+msgstr "删除域名 {domain}"
+
+msgid "Delete the task {name}"
+msgstr "删除任务 {name}"
+
+msgid "Delete the volume {name}"
+msgstr "删除卷 {name}"
+
+msgid "Delete the website {name}"
+msgstr "删除网站 {name}"
+
+msgid "Delete the {noun} {name}"
+msgstr "删除{noun} {name}"
+
+msgid "Delete {count} websites"
+msgstr "删除 {count} 个网站"
+
+msgid "Delete {name}"
+msgstr "删除 {name}"
+
+msgid "Deploy {commit} to {name}, pushed to {ref}"
+msgstr "将 {commit} 部署到 {name}，推送至 {ref}"
+
+msgid "Deploy {image} to {name}"
+msgstr "将 {image} 部署到 {name}"
+
+msgid "Disable {unit} on {on}"
+msgstr "在 {on} 上禁用 {unit}"
+
+msgid "Disconnect Hetzner Cloud"
+msgstr "断开 Hetzner Cloud"
+
+msgid "Disconnect {app} from {connection}, keeping its values"
+msgstr "断开 {app} 与 {connection} 的连接，保留其值"
+
+msgid "Disconnect {app} from {connection}, keeping its values but its keys: {keys} go, and the app runs without them"
+msgstr "断开 {app} 与 {connection} 的连接，保留其值但移除其键：{keys} 将被移除，应用在没有它们的情况下运行"
+
+msgid "Disconnect {name} from {network}"
+msgstr "断开 {name} 与 {network} 的连接"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "Docker daemon settings"
+msgstr "Docker 守护进程设置"
+
+msgid "Drain {on}"
+msgstr "排空 {on}"
+
+msgid "Edit Compose stack {name}"
+msgstr "编辑 Compose 栈 {name}"
+
+msgid "Enable {unit} on {on}"
+msgstr "在 {on} 上启用 {unit}"
+
+msgid "Export Docker image"
+msgstr "导出 Docker 镜像"
+
+msgid "Forget {app}'s owner password"
+msgstr "忘掉 {app} 的所有者密码"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "GitHub App"
+msgstr "GitHub App"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "GitLab connection"
+msgstr "GitLab 连接"
+
+msgid "Hand over {what} from {from} on {server}"
+msgstr "接管 {server} 上来自 {from} 的 {what}"
+
+msgid "Have the catalog {name} follow {branch}"
+msgstr "让应用目录 {name} 跟随 {branch}"
+
+msgid "Import Docker image archive"
+msgstr "导入 Docker 镜像归档"
+
+msgid "Import {count} firewall rules on {name}"
+msgstr "在 {name} 上导入 {count} 条防火墙规则"
+
+msgid "Import {file} into {db} on {name}"
+msgstr "将 {file} 导入 {name} 上的 {db}"
+
+msgid "Install security updates on {on}"
+msgstr "在 {on} 上安装安全更新"
+
+msgid "Install updates on {on}"
+msgstr "在 {on} 上安装更新"
+
+msgid "Install {app} {version} as {project}"
+msgstr "安装 {app} {version}，命名为 {project}"
+
+msgid "Keep replicas where they are for {name}"
+msgstr "{name} 的副本保持原位"
+
+msgid "Keep the changes made to {name} outside Dockwell"
+msgstr "保留在 Dockwell 之外对 {name} 所做的更改"
+
+msgid "Keep {project}'s new owner password"
+msgstr "保存 {project} 的新所有者密码"
+
+msgid "Label {on} {labels}"
+msgstr "为 {on} 设置标签 {labels}"
+
+msgid "Let {who} reach {name} on port {port}"
+msgstr "允许 {who} 通过端口 {port} 访问 {name}"
+
+msgid "Make {name} on {app} a secret"
+msgstr "将 {app} 上的 {name} 改为密钥"
+
+msgid "Make {name} on {app} a shared variable"
+msgstr "将 {app} 上的 {name} 改为共享变量"
+
+msgid "Mask {unit} on {on}"
+msgstr "在 {on} 上屏蔽 {unit}"
+
+msgid "Move the catalog {name} from {from} to {to}"
+msgstr "将应用目录 {name} 从 {from} 移到 {to}"
+
+msgid "Move the website {main} to {typed}"
+msgstr "将网站 {main} 移到 {typed}"
+
+msgid "Move what's installed from the catalog built into Dockwell to the catalog {name}"
+msgstr "将从 Dockwell 内置应用目录安装的内容转到应用目录 {name}"
+
+msgid "Move {name} to {to}"
+msgstr "将 {name} 迁移到 {to}"
+
+msgid "Pause {name}"
+msgstr "暂停 {name}"
+
+msgid "Pin SSH host key for deploy key {name}"
+msgstr "固定部署密钥 {name} 的 SSH 主机密钥"
+
+msgid "Pin the catalog {name} at {commit}"
+msgstr "将应用目录 {name} 固定在 {commit}"
+
+msgid "Pin {name} to {servers}"
+msgstr "将 {name} 固定到 {servers}"
+
+msgid "Point {app} at {address}"
+msgstr "将 {app} 指向 {address}"
+
+msgid "Promote the {engine} replica on {server}"
+msgstr "提升 {server} 上的 {engine} 副本"
+
+msgid "Publish port {port} on {name}"
+msgstr "在 {name} 上公开端口 {port}"
+
+msgid "Push Docker image"
+msgstr "推送 Docker 镜像"
+
+msgid "Put the record for {name} back at Cloudflare"
+msgstr "在 Cloudflare 恢复 {name} 的记录"
+
+msgid "Put {name} back at Cloudflare"
+msgstr "在 Cloudflare 恢复 {name}"
+
+msgid "Rebalance {name}"
+msgstr "重新平衡 {name}"
+
+msgid "Reboot {on}"
+msgstr "重启 {on}"
+
+msgid "Reload {unit} on {on}"
+msgstr "在 {on} 上重新加载 {unit}"
+
+msgid "Remove Docker build cache"
+msgstr "移除 Docker 构建缓存"
+
+msgid "Remove the DNS provider {name}"
+msgstr "移除 DNS 服务商 {name}"
+
+msgid "Remove the GitLab connection {name}"
+msgstr "移除 GitLab 连接 {name}"
+
+msgid "Remove the alert channel {name}"
+msgstr "删除告警渠道 {name}"
+
+msgid "Remove the connection {name}"
+msgstr "移除连接 {name}"
+
+msgid "Remove the database user {who}"
+msgstr "删除数据库用户 {who}"
+
+msgid "Remove the domain {domain}"
+msgstr "移除域名 {domain}"
+
+msgid "Remove the registry login {name}"
+msgstr "移除镜像仓库登录 {name}"
+
+msgid "Remove the rule {rule} from {name}"
+msgstr "从 {name} 移除规则 {rule}"
+
+msgid "Remove the sign-in provider {name}"
+msgstr "移除登录提供方 {name}"
+
+msgid "Remove the {engine} replica on {server}"
+msgstr "移除 {server} 上的 {engine} 副本"
+
+msgid "Remove the {noun} {name}"
+msgstr "移除{noun} {name}"
+
+msgid "Remove unused Docker images"
+msgstr "移除未使用的 Docker 镜像"
+
+msgid "Remove unused Docker networks"
+msgstr "移除未使用的 Docker 网络"
+
+msgid "Remove unused Docker volumes"
+msgstr "移除未使用的 Docker 卷"
+
+msgid "Remove {companion} from {project}"
+msgstr "从 {project} 移除 {companion}"
+
+msgid "Remove {count} firewall rules from {name}"
+msgstr "从 {name} 移除 {count} 条防火墙规则"
+
+msgid "Remove {name}"
+msgstr "移除 {name}"
+
+msgid "Remove {what} from {name}"
+msgstr "从 {name} 移除 {what}"
+
+msgid "Replace lost replica of {name}"
+msgstr "替换 {name} 丢失的副本"
+
+msgid "Replace lost replicas for {name} after {after}"
+msgstr "{name} 的副本丢失 {after}后进行替换"
+
+msgid "Restart stack {stack}"
+msgstr "重启栈 {stack}"
+
+msgid "Restart {name}"
+msgstr "重启 {name}"
+
+msgid "Restart {unit} on {on}"
+msgstr "在 {on} 上重启 {unit}"
+
+msgid "Restore {name}"
+msgstr "恢复 {name}"
+
+msgid "Restore {name} as {into}, from its backup of {when}"
+msgstr "从 {when} 的备份将 {name} 恢复为 {into}"
+
+msgid "Resume {name}"
+msgstr "恢复 {name}"
+
+msgid "Revert {name} to revision {revision}"
+msgstr "将 {name} 恢复到修订 {revision}"
+
+msgid "Review the fleet private network"
+msgstr "审查集群私有网络"
+
+msgid "Roll back {inner}"
+msgstr "回滚：{inner}"
+
+msgid "Roll back {name} to r{revision}"
+msgstr "将 {name} 回滚到 r{revision}"
+
+msgid "Roll back {name} to {target}"
+msgstr "将 {name} 回滚到 {target}"
+
+msgid "Run a Compose file"
+msgstr "运行 Compose 文件"
+
+msgid "Run {app} as a Dockwell app"
+msgstr "将 {app} 作为 Dockwell 应用运行"
+
+msgid "Run {image} as {name}"
+msgstr "以 {name} 运行 {image}"
+
+msgid "Run {name} from a Compose file"
+msgstr "从 Compose 文件运行 {name}"
+
+msgid "Run {name} on a schedule"
+msgstr "按计划运行 {name}"
+
+msgid "Run {name} on {language} {version}, from {source}"
+msgstr "在 {language} {version} 上运行 {name}，来源 {source}"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "SSH settings"
+msgstr "SSH 设置"
+
+msgid "Scale {name} to 1 replica"
+msgstr "将 {name} 缩放到 1 个副本"
+
+msgid "Scale {name} to {count} replicas"
+msgstr "将 {name} 缩放到 {count} 个副本"
+
+msgid "Select measured private network paths"
+msgstr "选用已测得的私有网络路径"
+
+msgid "Send backups to {name}"
+msgstr "将备份发送到 {name}"
+
+msgid "Send {domain} to {service}"
+msgstr "将 {domain} 发送到 {service}"
+
+msgid "Send {from} to {to}"
+msgstr "将 {from} 发送到 {to}"
+
+msgid "Send {project}'s mail through {connection}"
+msgstr "通过 {connection} 发送 {project} 的邮件"
+
+msgid "Serve {domain} from every server"
+msgstr "由每台服务器提供 {domain}"
+
+msgid "Serve {domain} from one server"
+msgstr "由一台服务器提供 {domain}"
+
+msgid "Set Docker log rotation"
+msgstr "设置 Docker 日志轮转"
+
+msgid "Set up the default alert rules"
+msgstr "设置默认告警规则"
+
+msgid "Set up the default project and environment"
+msgstr "设置默认项目和环境"
+
+msgid "Set {zone} to Full (strict)"
+msgstr "将 {zone} 设为完全（严格）"
+
+msgid "Settle {project}: its owner exists"
+msgstr "确认 {project}：其所有者已存在"
+
+msgid "Show the values installed apps set that aren't secrets"
+msgstr "显示已安装应用设置的非密钥值"
+
+msgid "Show {name} on {app}"
+msgstr "显示 {app} 上的 {name}"
+
+msgid "Start {unit} at boot on {on}"
+msgstr "在 {on} 上设置 {unit} 开机启动"
+
+msgid "Start {unit} on {on}"
+msgstr "在 {on} 上启动 {unit}"
+
+msgid "Start {what} again on {server}"
+msgstr "在 {server} 上重新启动 {what}"
+
+msgid "Stop backing up {need}'s database on a schedule"
+msgstr "停止按计划备份 {need} 的数据库"
+
+msgid "Stop backing up {volume} on a schedule"
+msgstr "停止按计划备份 {volume}"
+
+msgid "Stop sending backups to {name}"
+msgstr "停止将备份发送到 {name}"
+
+msgid "Stop sending {from} to {to}"
+msgstr "不再把 {from} 发送到 {to}"
+
+msgid "Stop waiting for removed servers to serve {domains}"
+msgstr "不再等待已移除的服务器提供 {domains}"
+
+msgid "Stop watching {host}"
+msgstr "停止监测 {host}"
+
+msgid "Stop writing the {jail} jail on {name}"
+msgstr "停止写入 {name} 上的 {jail} jail"
+
+msgid "Stop {unit} on {on}"
+msgstr "在 {on} 上停止 {unit}"
+
+msgid "Stop {unit} starting at boot on {on}"
+msgstr "在 {on} 上取消 {unit} 开机启动"
+
+msgid "Stop {what} on {server}"
+msgstr "在 {server} 上停止 {what}"
+
+msgid "Switch {count} websites to PHP {php}"
+msgstr "将 {count} 个网站切换到 PHP {php}"
+
+msgid "Turn on HTTPS for {domain}"
+msgstr "为 {domain} 开启 HTTPS"
+
+msgid "Uncordon {on}"
+msgstr "解除隔离 {on}"
+
+msgid "Unmask {unit} on {on}"
+msgstr "在 {on} 上取消屏蔽 {unit}"
+
+msgid "Update SSH settings on {server}"
+msgstr "更新 {server} 上的 SSH 设置"
+
+msgid "Update {name} from a Compose file"
+msgstr "从 Compose 文件更新 {name}"
+
+msgid "Update {name} to its catalog's newer release on its own, in its window"
+msgstr "在维护窗口内自动将 {name} 更新到其应用目录的较新版本"
+
+msgid "Update {name} to the newest build of {image}"
+msgstr "将 {name} 更新到 {image} 的最新构建"
+
+msgid "Update {name} to the newest build of {image} on its own, in its window"
+msgstr "在维护窗口内自动将 {name} 更新到 {image} 的最新构建"
+
+msgid "Update {name} to {image}"
+msgstr "将 {name} 更新到 {image}"
+
+msgid "Update {name} to {language} {release}"
+msgstr "把 {name} 更新到 {language} {release}"
+
+msgid "Update {name}'s PHP to {release}"
+msgstr "将 {name} 的 PHP 更新到 {release}"
+
+msgid "Update {what} on {on}"
+msgstr "更新 {on} 上的 {what}"
+
+msgid "Upgrade the agent on {on} to {version}"
+msgstr "将 {on} 上的代理升级到 {version}"
+
+msgid "Upgrade the agents on {on} to {version}"
+msgstr "将 {on} 上的代理升级到 {version}"
+
+msgid "Upgrade {project} from {from} to {to}"
+msgstr "将 {project} 从 {from} 升级到 {to}"
+
+msgid "Upgrade {project} to release {release} of {app}, the same {version}"
+msgstr "将 {project} 升级到 {app} 的第 {release} 版，版本仍为 {version}"
+
+msgid "Upload custom certificate for {domain}"
+msgstr "为 {domain} 上传自定义证书"
+
+msgid "Use Compose template {name}"
+msgstr "使用 Compose 模板 {name}"
+
+msgid "Use automatic certificate for {domain}"
+msgstr "为 {domain} 使用自动证书"
+
+msgid "Use the pool's policy for {name}"
+msgstr "{name} 使用资源池的策略"
+
+msgid "Use {choice} for {project}'s {need}"
+msgstr "将 {choice} 用作 {project} 的{need}"
+
+msgid "Use {name} as a connection"
+msgstr "将 {name} 用作连接"
+
+msgid "Use {name} for every project"
+msgstr "所有项目都使用 {name}"
+
+msgid "Use {name} in this project"
+msgstr "在此项目中使用 {name}"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "alert channel"
+msgstr "告警渠道"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "alert rule"
+msgstr "告警规则"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "app"
+msgstr "应用"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "app owner"
+msgstr "应用所有者"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "backup destination"
+msgstr "备份目的地"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "backup policy"
+msgstr "备份策略"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "catalog source"
+msgstr "应用目录源"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "certificate"
+msgstr "证书"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "cloud project"
+msgstr "云项目"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "cloud server"
+msgstr "云服务器"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "connection"
+msgstr "连接"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "container"
+msgstr "容器"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "database"
+msgstr "数据库"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "database replica"
+msgstr "数据库副本"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "database user"
+msgstr "数据库用户"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "deploy key"
+msgstr "部署密钥"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "domain"
+msgstr "域名"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "environment"
+msgstr "环境"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "fail2ban jail"
+msgstr "fail2ban 监禁规则"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "firewall policy"
+msgstr "防火墙策略"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "firewall rule"
+msgstr "防火墙规则"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "fleet entry"
+msgstr "集群入口"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "link"
+msgstr "关联"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "network"
+msgstr "网络"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "private network"
+msgstr "私有网络"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "project"
+msgstr "项目"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "registry login"
+msgstr "镜像仓库登录"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "secret"
+msgstr "密钥"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "server host"
+msgstr "服务器主机"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "sign-in provider"
+msgstr "登录提供方"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "task"
+msgstr "任务"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "uptime check"
+msgstr "可用性检查"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "variable"
+msgstr "变量"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "volume"
+msgstr "卷"
+
+msgid "without {keys}"
+msgstr "移除 {keys}"
+
 msgid "Cleanup retry requested"
 msgstr "已请求重试清理"
 
@@ -2333,9 +3058,6 @@ msgstr "区域"
 
 msgid "Remove"
 msgstr "移除"
-
-msgid "Remove the alert channel {name}"
-msgstr "删除告警渠道 {name}"
 
 msgid "Rules name a channel by it."
 msgstr "规则用它来指代渠道。"
@@ -3052,9 +3774,6 @@ msgstr "查看所有监测"
 msgid "Stop watching"
 msgstr "停止监测"
 
-msgid "Stop watching {host}"
-msgstr "停止监测 {host}"
-
 msgid "Type the address to watch, such as https://shop.example.com/."
 msgstr "输入要监测的地址，例如 https://shop.example.com/。"
 
@@ -3489,9 +4208,6 @@ msgstr "回滚到 {name}"
 msgid "Roll back to {shown}"
 msgstr "回滚到 {shown}"
 
-msgid "Roll back {name} to {target}"
-msgstr "将 {name} 回滚到 {target}"
-
 msgid "Rollout"
 msgstr "发布"
 
@@ -3684,9 +4400,6 @@ msgstr "重新部署 {name} 以使用私有域名"
 
 msgid "Remove {key} from {name}"
 msgstr "从 {name} 移除 {key}"
-
-msgid "Remove {name}"
-msgstr "移除 {name}"
 
 msgid "Removed"
 msgstr "已移除"
@@ -3942,14 +4655,8 @@ msgstr "会打开计划"
 msgid "Overview"
 msgstr "概览"
 
-msgid "Pause {name}"
-msgstr "暂停 {name}"
-
 msgid "Putting <0>{image}</0> back failed, {ago}"
 msgstr "恢复 <0>{image}</0> 失败，{ago}"
-
-msgid "Restart {name}"
-msgstr "重启 {name}"
 
 msgid "Run again"
 msgstr "再次运行"
@@ -4261,9 +4968,6 @@ msgstr "启动命令"
 
 msgid "Stop sending {from} here"
 msgstr "不再把 {from} 发送到这里"
-
-msgid "Stop sending {from} to {to}"
-msgstr "不再把 {from} 发送到 {to}"
 
 msgid "The agent on {server} hasn't said how it runs lately. It may well be running."
 msgstr "{server} 上的代理最近没有报告它的运行情况。它很可能仍在运行。"
@@ -5346,9 +6050,6 @@ msgstr "删除项目"
 msgid "Delete the project {0}"
 msgstr "删除项目 {0}"
 
-msgid "Delete {name}"
-msgstr "删除 {name}"
-
 msgid "Stops it and removes its container, and its domains go with it. Its volumes stay, and you review a plan first."
 msgstr "会停止它并移除它的容器，它的域名也会一并移除。它的卷会保留，并且你会先审查一个计划。"
 
@@ -6068,6 +6769,9 @@ msgstr "由你写明连接此服务器的来源。"
 msgid "A connection to port {port} was taken."
 msgstr "连接端口 {port} 成功。"
 
+msgid "Add a health check"
+msgstr "添加健康检查"
+
 msgid "Checking"
 msgstr "正在检查"
 
@@ -6604,9 +7308,6 @@ msgstr "出错时重启"
 
 msgid "Restarts unless stopped"
 msgstr "除非手动停止否则重启"
-
-msgid "Run a Compose file"
-msgstr "运行 Compose 文件"
 
 msgid "Run {name} from {path}"
 msgstr "从 {path} 运行 {name}"
@@ -7169,6 +7870,10 @@ msgstr "它可运行的服务器都无法再接收副本。"
 
 msgid "Open servers"
 msgstr "打开服务器"
+
+#. placeholder {0}: s.serverName
+msgid "Open {0}"
+msgstr "打开 {0}"
 
 msgid "Placement"
 msgstr "放置方式"
@@ -9738,9 +10443,6 @@ msgstr "备份计划"
 msgid "Send copies off the server"
 msgstr "把副本发送到服务器之外"
 
-msgid "Stop backing up {volume} on a schedule"
-msgstr "停止按计划备份 {volume}"
-
 msgid "Stop this schedule"
 msgstr "停止此计划"
 
@@ -10350,9 +11052,6 @@ msgstr "改为仅在服务器上"
 msgid "Only on the server, at its port"
 msgstr "仅在服务器上，通过它的端口访问"
 
-msgid "Set {zone} to Full (strict)"
-msgstr "将 {zone} 设为完全（严格）"
-
 msgid "Type the app's domain, or install it on the server alone."
 msgstr "请输入应用的域名，或仅在服务器上安装。"
 
@@ -10639,9 +11338,6 @@ msgstr "· {next} 已发布"
 msgid "Back up daily"
 msgstr "每天备份"
 
-msgid "Back up {need}'s database daily"
-msgstr "每天备份 {need} 的数据库"
-
 msgid "Backing up"
 msgstr "正在备份"
 
@@ -10659,9 +11355,6 @@ msgstr "它的数据库的备份"
 
 msgid "Only by hand"
 msgstr "仅手动"
-
-msgid "Stop backing up {need}'s database on a schedule"
-msgstr "停止按计划备份 {need} 的数据库"
 
 msgid "Stop the schedule"
 msgstr "停止计划"
@@ -10798,9 +11491,6 @@ msgstr "复制新密码"
 
 msgid "Copy the user"
 msgstr "复制用户名"
-
-msgid "Forget {app}'s owner password"
-msgstr "忘掉 {app} 的所有者密码"
 
 msgid "Held"
 msgstr "未开放"
@@ -11282,9 +11972,6 @@ msgstr "在你关闭注册之前，任何能访问它的人都可以创建账号
 msgid "Close sign-ups"
 msgstr "关闭注册"
 
-msgid "Close sign-ups to {app}"
-msgstr "关闭 {app} 的注册"
-
 msgctxt "sign-ups"
 msgid "Closed"
 msgstr "已关闭"
@@ -11325,9 +12012,6 @@ msgstr "对能访问到它的任何人开放"
 
 msgid "Open {app} in a new tab"
 msgstr "在新标签页中打开 {app}"
-
-msgid "Point {app} at {address}"
-msgstr "将 {app} 指向 {address}"
 
 msgid "Port {port}, on this server alone until it has a domain"
 msgstr "端口 {port}，在它有域名之前仅限这台服务器"
@@ -13633,6 +14317,9 @@ msgstr "如需保持以下端口开放，请添加允许规则：{closes}。"
 msgid "Add it to what the jail never bans first, or apply this knowing it."
 msgstr "请先把它加入这个 jail 永不封禁的地址，或在知情的情况下应用。"
 
+msgid "Addresses copied"
+msgstr "已复制地址"
+
 msgid "Adds {names}."
 msgstr "添加 {names}。"
 
@@ -13811,6 +14498,9 @@ msgstr "ClickHouse 会就地升级"
 msgid "Clients with their own settings need the new password."
 msgstr "使用独立设置的客户端需要更新密码。"
 
+msgid "Connect Cloudflare"
+msgstr "连接 Cloudflare"
+
 msgid "Connections pause during the final copy and health check on {target}."
 msgstr "最终复制及在 {target} 上进行健康检查期间，连接会暂时中断。"
 
@@ -13847,8 +14537,8 @@ msgstr "该网络不是 Dockwell 创建的。网络上的其他内容（包括�
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "该卷不是 Dockwell 创建的，Dockwell 也不会删除它。其他挂载它的容器会共享其中的内容。"
 
-msgid "Dockwell doesn't keep {domain}'s DNS records, so they stay as they are"
-msgstr "Dockwell 不管理 {domain} 的 DNS 记录，因此它们保持不变"
+msgid "Dockwell doesn't keep {domain}'s DNS"
+msgstr "Dockwell 不管理 {domain} 的 DNS"
 
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell 会完整保留它，撤销即可恢复。"
@@ -14064,9 +14754,6 @@ msgstr "它的环境变量会加密后一同进入 Dockwell。任何计划或日
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "这是它最近一次读数显示的。应用此更改会在迁移前停止，不做任何更改。"
 
-msgid "Its traffic path lists the addresses to point it at."
-msgstr "它的流量路径列出了应指向的地址。"
-
 msgid "Its volumes are backed up first"
 msgstr "它的卷会先备份"
 
@@ -14165,17 +14852,8 @@ msgstr "从此目录安装的应用不会升级到它们。"
 msgid "Only stateless, automatically placed services move"
 msgstr "只有自动放置的无状态服务会迁移"
 
-msgid "Open {server}"
-msgstr "打开 {server}"
-
 msgid "Pauses on every placed server"
 msgstr "在每台已部署的服务器上暂停"
-
-msgid "Plan this again once it's back."
-msgstr "它恢复后再规划一次。"
-
-msgid "Plan this again once its agent connects."
-msgstr "它的 agent 连接后再规划一次。"
 
 #. placeholder {0}: server.serverName
 msgid "Ports this plan would close on {0}"
@@ -14581,6 +15259,9 @@ msgstr "{by} 在那里写入。换成其他镜像的代码时需要重新确认�
 msgid "{count, plural, one {# person signs in to Dockwell with {name}} other {# people sign in to Dockwell with {name}}}"
 msgstr "{count, plural, other {# 人用 {name} 登录 Dockwell}}"
 
+msgid "{count, plural, one {Copy the address} other {Copy the # addresses}}"
+msgstr "{count, plural, other {复制这 # 个地址}}"
+
 msgid "{count, plural, one {The catalog shows # app from this commit: {names}.} other {The catalog shows # apps from this commit: {names}.}}"
 msgstr "{count, plural, other {应用目录将显示这个提交中的 # 个应用：{names}。}}"
 
@@ -14862,14 +15543,14 @@ msgstr "{serverShown} 会将 {name} 的数据保留 7 天，之后再删除"
 msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgstr "{server} 无法使用集群地址，因此不会提供 {domain}"
 
-msgid "{server} is down, so it won't serve {domain}"
-msgstr "{server} 已宕机，因此不会提供 {domain}"
+msgid "{server} is down · added when it's back"
+msgstr "{server} 已宕机 · 恢复后自动加入"
 
 msgid "{server} is offline, so what it kept of {name} stays on its disk until it's back"
 msgstr "{server} 已离线，它保留的 {name} 日志会留在磁盘上，直到它恢复连接"
 
-msgid "{server} is waiting for its agent, so it won't serve {domain}"
-msgstr "{server} 正在等待它的 agent 连接，因此不会提供 {domain}"
+msgid "{server} is waiting for its agent · added when it connects"
+msgstr "{server} 正在等待代理连接 · 连接后自动加入"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} 不会提供 {where}"
@@ -15939,9 +16620,6 @@ msgstr "S3 兼容存储的存储桶，供应用或备份使用"
 msgid "Account ID"
 msgstr "账户 ID"
 
-msgid "Change the connection {name}"
-msgstr "更改连接 {name}"
-
 msgid "Checked from"
 msgstr "检查所用服务器"
 
@@ -15978,9 +16656,6 @@ msgstr "粘贴仅用于备份的密钥，并在服务商处吊销应用曾持有
 
 msgid "Pick a project"
 msgstr "选择一个项目"
-
-msgid "Remove the connection {name}"
-msgstr "移除连接 {name}"
 
 msgid "Their apps alone may use it."
 msgstr "只有这些项目的应用可以使用它。"
@@ -17044,6 +17719,13 @@ msgstr "{servers}，并加密存放在 {destination}"
 msgid "{servers}, unencrypted"
 msgstr "{servers}，未加密"
 
+#. placeholder {0}: label(target)
+msgid "Add a replica on {0}"
+msgstr "在 {0} 上添加副本"
+
+msgid "Add it again"
+msgstr "重新添加"
+
 msgid "Adding a replica restarts the cache, which can lose recent writes."
 msgstr "添加副本会重启缓存，可能丢失最近的写入。"
 
@@ -17056,14 +17738,14 @@ msgstr "故障"
 msgid "Catching up"
 msgstr "正在追赶"
 
-msgid "Check the server and private network. If streaming cannot resume, remove and add the replica again."
-msgstr "检查服务器和私有网络。如果流式复制无法恢复，请移除副本后重新添加。"
-
 msgid "Database replicas"
 msgstr "数据库副本"
 
 msgid "Fencing pending"
 msgstr "等待隔离"
+
+msgid "Its slot lost the changes it needs"
+msgstr "它的复制槽丢失了所需的变更"
 
 #. placeholder {0}: row.receivedLsn
 msgid "Last position received: {0}"
@@ -17095,6 +17777,9 @@ msgstr "移除副本"
 msgid "Replica server"
 msgstr "副本服务器"
 
+msgid "Replicas can't receive changes."
+msgstr "副本无法接收变更。"
+
 msgid "Replicas could not be read"
 msgstr "无法读取副本状态"
 
@@ -17107,14 +17792,32 @@ msgstr "复制延迟"
 msgid "Retired primary"
 msgstr "已退役的主库"
 
+msgid "Review step 2"
+msgstr "审查第 2 步"
+
 msgid "Server revoked before fencing"
 msgstr "服务器在隔离前已被撤销"
+
+msgid "Set up private network"
+msgstr "设置私有网络"
+
+msgid "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
+msgstr "第 1 步（共 2 步）：移除 {name} 上的副本。第 2 步会作为单独的计划在那里重新同步副本数据。"
+
+msgid "Step 2 of 2: seed the replica on {name} again."
+msgstr "第 2 步（共 2 步）：在 {name} 上重新同步副本数据。"
 
 msgid "Streaming"
 msgstr "正在流式复制"
 
-msgid "The slot lost required WAL. Remove the replica and add it again."
-msgstr "复制槽缺少所需的 WAL。请移除副本后重新添加。"
+msgid "Streaming stopped"
+msgstr "流式复制已停止"
+
+msgid "The primary isn't healthy"
+msgstr "主库不健康"
+
+msgid "The primary isn't healthy, so streaming stopped"
+msgstr "主库不健康，因此流式复制已停止"
 
 msgid "Turn off primary replication settings"
 msgstr "关闭主库的复制设置"
@@ -17122,13 +17825,27 @@ msgstr "关闭主库的复制设置"
 msgid "Turn on persistence"
 msgstr "开启持久化"
 
-msgid "Turn on the private network on Servers so replicas can receive changes."
-msgstr "在“服务器”中开启私有网络，让副本能够接收变更。"
-
 #. placeholder {0}: String(row.lagSeconds)
 #. placeholder {0}: entry.ttl
 msgid "{0} s"
 msgstr "{0} 秒"
+
+#. placeholder {0}: away.title
+msgid "{0}, so its replica stopped"
+msgstr "{0}，因此它的副本已停止"
+
+#. placeholder {0}: primary.state.title
+msgid "{0}, so streaming stopped"
+msgstr "{0}，因此流式复制已停止"
+
+msgid "{name} is down"
+msgstr "{name} 已宕机"
+
+msgid "{name} is down, so its replica stopped"
+msgstr "{name} 已宕机，因此它的副本已停止"
+
+msgid "{name} is down, so streaming stopped"
+msgstr "{name} 已宕机，因此流式复制已停止"
 
 msgid "Create a database to import into"
 msgstr "请先创建一个用于导入的数据库"
@@ -17222,9 +17939,6 @@ msgstr "密码所在"
 
 msgid "PostgreSQL's image trusts what runs in its container, as only a shell there reaches it that way."
 msgstr "PostgreSQL 的镜像信任在其容器内运行的内容，因为只有那里的 shell 能以这种方式连接。"
-
-msgid "Remove the database user {who}"
-msgstr "删除数据库用户 {who}"
 
 msgid "Role"
 msgstr "角色"
@@ -17600,9 +18314,6 @@ msgstr "无法写入 DNS"
 msgid "Change the DNS provider {name}"
 msgstr "更改 DNS 服务商 {name}"
 
-msgid "Connect Cloudflare"
-msgstr "连接 Cloudflare"
-
 #. placeholder {0}: editing.name
 msgid "DNS provider {0}"
 msgstr "DNS 服务商 {0}"
@@ -17618,9 +18329,6 @@ msgstr "请选择一个项目，或允许所有项目使用。"
 
 msgid "Prove names by DNS through Cloudflare"
 msgstr "通过 Cloudflare 用 DNS 证明域名"
-
-msgid "Remove the DNS provider {name}"
-msgstr "移除 DNS 服务商 {name}"
 
 msgid "Scope it to these zones"
 msgstr "将其范围限定为这些区域"
@@ -17640,9 +18348,6 @@ msgstr "令牌错误"
 
 msgid "Zones"
 msgstr "区域"
-
-msgid "Use {name} in this project"
-msgstr "在此项目中使用 {name}"
 
 msgid "Both versions are below."
 msgstr "下方保留了两个版本。"
@@ -20254,9 +20959,6 @@ msgstr "已在 Cloudflare 发布，{way}"
 msgid "Put it back"
 msgstr "恢复"
 
-msgid "Put {name} back at Cloudflare"
-msgstr "在 Cloudflare 恢复 {name}"
-
 msgid "by *.{zone}"
 msgstr "经 *.{zone}"
 
@@ -20272,11 +20974,20 @@ msgstr "经 {tunnel}"
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
 
-msgid "Addresses copied"
-msgstr "已复制地址"
-
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "发回之前为访客提供服务的副本，否则选连接最少的副本"
+
+msgid "Back · added within a minute"
+msgstr "已恢复 · 一分钟内自动加入"
+
+msgid "Back · its agent can't give replicas fleet addresses"
+msgstr "已恢复 · 它的代理无法为副本分配集群地址"
+
+msgid "Back · its agent is too old to serve {domain}"
+msgstr "已恢复 · 它的代理过旧，无法提供 {domain}"
+
+msgid "Back · its private network is off"
+msgstr "已恢复 · 它的私有网络未启用"
 
 msgid "Balancing"
 msgstr "负载均衡"
@@ -20310,6 +21021,9 @@ msgstr "复制地址"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
 
+msgid "Down · added when it's back"
+msgstr "已宕机 · 恢复后自动加入"
+
 msgid "Draining"
 msgstr "正在排空"
 
@@ -20338,13 +21052,16 @@ msgid "It doesn't answer for the domain with its certificate"
 msgstr "它没有用该域名的证书响应"
 
 msgid "Its agent is outdated, so it doesn't serve the domain"
-msgstr "它的 agent 已过时，因此不提供这个域名"
+msgstr "它的代理已过时，因此不提供这个域名"
 
 msgid "Its own server alone reaches it"
 msgstr "只有它所在的服务器能访问它"
 
 msgid "Method"
 msgstr "方法"
+
+msgid "Not serving {domain} yet"
+msgstr "尚未提供 {domain}"
 
 msgid "Out while {name} is down"
 msgstr "{name} 宕机期间已移出"
@@ -20391,6 +21108,9 @@ msgstr "这台服务器的 agent 已过时，因此不提供这个域名"
 
 msgid "Through a tunnel"
 msgstr "通过隧道"
+
+msgid "Waiting for its agent · added when it connects"
+msgstr "正在等待代理连接 · 连接后自动加入"
 
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
@@ -22571,7 +23291,7 @@ msgid "No server is reporting"
 msgstr "没有服务器在上报数据"
 
 msgid "Servers serving"
-msgstr "在线服务器"
+msgstr "正在提供服务"
 
 msgid "View all"
 msgstr "查看全部"
@@ -22874,9 +23594,6 @@ msgstr "这个项目的{0}"
 msgid "Change name in URLs"
 msgstr "更改网址中的名称"
 
-msgid "Create the project {name}"
-msgstr "创建项目 {name}"
-
 msgid "Name in URLs"
 msgstr "网址中的名称"
 
@@ -23048,9 +23765,6 @@ msgstr "从 {host} 拉取私有镜像"
 #. placeholder {0}: editing.name
 msgid "Registry login {0}"
 msgstr "镜像仓库登录 {0}"
-
-msgid "Remove the registry login {name}"
-msgstr "移除镜像仓库登录 {name}"
 
 msgid "Secret key"
 msgstr "私密密钥"
@@ -23658,9 +24372,6 @@ msgstr "在 {name} 上停止 {jailName} jail"
 msgid "Stop writing the {0} jail"
 msgstr "停止写入 {0} jail"
 
-msgid "Stop writing the {jail} jail on {name}"
-msgstr "停止写入 {name} 上的 {jail} jail"
-
 msgid "Take out"
 msgstr "去掉"
 
@@ -24125,9 +24836,6 @@ msgstr "编辑 {serverName} 上的规则 {name}"
 msgid "Enter an address or range, or choose a port."
 msgstr "输入地址或地址范围，或选择一个端口。"
 
-msgid "Import {count} firewall rules on {name}"
-msgstr "在 {name} 上导入 {count} 条防火墙规则"
-
 msgid "It stays only once you confirm you can still reach the server"
 msgstr "只有在你确认仍能访问服务器后才会保留"
 
@@ -24163,9 +24871,6 @@ msgstr "移除规则 {0}"
 #. placeholder {0}: rule.name
 msgid "Remove the rule {0} from {name}"
 msgstr "从 {name} 移除规则 {0}"
-
-msgid "Remove {count} firewall rules from {name}"
-msgstr "从 {name} 移除 {count} 条防火墙规则"
 
 msgid "Select rules"
 msgstr "选择规则"
@@ -24448,9 +25153,6 @@ msgstr "按私有网络状态统计的服务器"
 msgid "Servers that need attention"
 msgstr "需要关注的服务器"
 
-msgid "Set up private network"
-msgstr "设置私有网络"
-
 msgid "Show each server"
 msgstr "显示每台服务器"
 
@@ -24638,10 +25340,10 @@ msgid "{measured} failed its last proof. Dockwell tries again once its checks ho
 msgstr "{measured}上次验证失败。检查稳定后，Dockwell 会再次尝试。"
 
 msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
-msgstr "{measured}已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"
+msgstr "{measured} 已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"
 
 msgid "{measured} passed its checks. Working paths change only after review."
-msgstr "{measured}已通过检测。正在使用的路径只会在审核后切换。"
+msgstr "{measured} 已通过检测。正在使用的路径只会在审核后切换。"
 
 msgid "{mtu} bytes"
 msgstr "{mtu} 字节"
@@ -25167,17 +25869,14 @@ msgstr "{running, plural, other {# 个正在运行}}"
 msgid "{unknown, plural, one {# unknown} other {# unknown}}"
 msgstr "{unknown, plural, other {# 个未知}}"
 
-msgid "Checking replacement placements"
-msgstr "正在检查替代副本可用的位置"
-
 msgid "Cordon"
 msgstr "隔离"
 
 msgid "Cordon {name}"
 msgstr "隔离 {name}"
 
-msgid "Could not check replacements"
-msgstr "无法检查替代副本的位置"
+msgid "Couldn't read what would move if {name} goes down. Replicas still follow the recovery policy."
+msgstr "无法读取 {name} 宕机时会迁移哪些副本。副本仍按恢复策略处理。"
 
 msgid "Drain"
 msgstr "排空"
@@ -25191,11 +25890,8 @@ msgstr "查看排空进度"
 msgid "Follow the drain of {name}"
 msgstr "查看 {name} 的排空进度"
 
-msgid "Hide placements"
-msgstr "隐藏位置"
-
-msgid "No services are placed here."
-msgstr "此服务器上没有部署服务。"
+msgid "If {name} goes down, its replicas stay"
+msgstr "{name} 宕机时，它的副本保持不动"
 
 msgid "Opted-in stateless replicas move after the wait."
 msgstr "等待期结束后，已启用恢复的无状态副本会迁移。"
@@ -25203,20 +25899,23 @@ msgstr "等待期结束后，已启用恢复的无状态副本会迁移。"
 msgid "Pinned to this server"
 msgstr "固定在此服务器"
 
-msgid "Preview placements"
-msgstr "预览位置"
+msgid "Preview"
+msgstr "预览"
+
+msgid "Reading what would move if {name} goes down"
+msgstr "正在读取 {name} 宕机时会迁移哪些副本"
 
 msgid "Server loss"
 msgstr "服务器失联"
-
-msgid "The current placements stay in use."
-msgstr "服务仍使用当前部署位置。"
 
 msgid "Uncordon"
 msgstr "解除隔离"
 
 msgid "Uncordon {name}"
 msgstr "解除隔离 {name}"
+
+msgid "{moving, plural, one {If {name} goes down, # replica moves} other {If {name} goes down, # replicas move}}"
+msgstr "{moving, plural, other {{name} 宕机时，# 个副本会迁移}}"
 
 msgid "{heard}; the numbers here are from then."
 msgstr "{heard}；这里的数据来自那时。"
@@ -25334,6 +26033,10 @@ msgstr "未追踪（超出 128 个容器上限）"
 msgid "Out"
 msgstr "出站"
 
+msgctxt "disk I/O: bytes or operations read"
+msgid "Read"
+msgstr "读取"
+
 msgid "The container wasn't created yet"
 msgstr "容器尚未创建"
 
@@ -25348,6 +26051,10 @@ msgstr "这段时间服务器宕机"
 
 msgid "Throughput"
 msgstr "吞吐量"
+
+msgctxt "disk I/O: bytes or operations written"
+msgid "Write"
+msgstr "写入"
 
 msgid "{name} has no history until its agent connects"
 msgstr "{name} 的代理连接之前没有历史数据"
@@ -25493,6 +26200,10 @@ msgstr "CPU {cpu}%"
 
 msgid "Chosen server"
 msgstr "选中的服务器"
+
+#. placeholder {0}: chosen.name
+msgid "Close {0}"
+msgstr "关闭 {0}"
 
 msgid "Every other server"
 msgstr "其他所有服务器"
@@ -25867,7 +26578,7 @@ msgid "It's older than the control plane, so it can't list system services."
 msgstr "它比控制平面旧，因此无法列出系统服务。"
 
 msgid "Its agent is older than the control plane, so it can't act on system services"
-msgstr "它的 agent 比控制平面旧，无法操作系统服务"
+msgstr "它的代理比控制平面旧，无法操作系统服务"
 
 msgid "Main process"
 msgstr "主进程"
@@ -26433,6 +27144,86 @@ msgstr "云服务商的元数据服务给出此地址，{when}"
 msgid "{provider}'s metadata says so, {when}"
 msgstr "{provider} 的元数据服务给出此地址，{when}"
 
+msgctxt "between the parts of why a server takes a replica"
+msgid ", "
+msgstr "，"
+
+msgid "Dockwell can't tell whether {service} keeps data, as it builds its image from Git and hasn't run it yet"
+msgstr "Dockwell 无法判断 {service} 是否保存数据，因为它从 Git 构建镜像且尚未运行过"
+
+msgid "Dockwell can't tell whether {service} keeps data, as {what}'s config couldn't be read through the servers it runs on"
+msgstr "Dockwell 无法判断 {service} 是否保存数据，因为无法通过它运行的服务器读取 {what} 的配置"
+
+msgid "No other server may take a replica of {service}"
+msgstr "没有其他服务器可以运行 {service} 的副本"
+
+msgid "cordoned"
+msgstr "已隔离"
+
+msgid "cordoned, so its replica goes first"
+msgstr "已隔离，因此它的副本先移除"
+
+msgid "draining"
+msgstr "正在排空"
+
+msgid "fewer replicas asked"
+msgstr "要求的副本数减少"
+
+msgid "fewer replicas asked, and it's the busiest: {busy}"
+msgstr "要求的副本数减少，且它最繁忙：{busy}"
+
+msgid "hasn't said its architecture yet"
+msgstr "尚未报告其架构"
+
+msgid "in {selector}"
+msgstr "属于 {selector}"
+
+msgid "its load isn't known yet"
+msgstr "负载尚不可知"
+
+msgid "may take one"
+msgstr "可以运行一个副本"
+
+msgid "no replica of {service} yet"
+msgstr "尚无 {service} 的副本"
+
+msgid "not connected"
+msgstr "未连接"
+
+msgid "not in {selector}"
+msgstr "不属于 {selector}"
+
+msgid "runs a replica"
+msgstr "运行着一个副本"
+
+msgid "runs a replica already"
+msgstr "已运行一个副本"
+
+msgid "runs a replica already, which stays though it's cordoned"
+msgstr "已运行一个副本，虽已隔离但副本保留"
+
+#. placeholder {0}: formatBytes(BigInt(free), i18n.locale)
+msgid "{0} memory free ({memory}%), {cpu}% CPU free"
+msgstr "空闲内存 {0}（{memory}%），空闲 CPU {cpu}%"
+
+msgid "{arch}, and {service} runs on {on} alone"
+msgstr "架构为 {arch}，而 {service} 只能运行在 {on} 上"
+
+msgid "{memory}% memory free, {cpu}% CPU free"
+msgstr "空闲内存 {memory}%，空闲 CPU {cpu}%"
+
+msgid "{service} keeps data at {paths}, in a volume its image declares, on its server"
+msgstr "{service} 将数据保存在 {paths}，位于其镜像声明的卷中，在它的服务器上"
+
+msgid "{service} keeps its data in the volume {what} on its server"
+msgstr "{service} 将数据保存在它服务器上的卷 {what} 中"
+
+msgid "{service} mounts {what} from its server"
+msgstr "{service} 挂载了它服务器上的 {what}"
+
+msgid "{service} runs {what}, which keeps its data on its server"
+msgstr "{service} 运行 {what}，其数据保存在它的服务器上"
+
 msgid "Waiting for its agent"
 msgstr "等待代理连接"
 
@@ -26450,9 +27241,6 @@ msgstr "已复制启动命令"
 
 msgid "{count, plural, one {# waiting for its agent} other {# waiting for their agents}}"
 msgstr "{count, plural, other {# 台等待代理连接}}"
-
-msgid "{name} is down"
-msgstr "{name} 已宕机"
 
 msgid "{name} is waiting for its agent"
 msgstr "{name} 正在等待代理连接"
@@ -27366,9 +28154,6 @@ msgstr "更新 GitLab 连接 {trimmedName}"
 msgid "Use https://gitlab.com or your self-managed instance base URL."
 msgstr "使用 https://gitlab.com 或你的自托管实例基础 URL。"
 
-msgid "Connect Hetzner Cloud"
-msgstr "连接 Hetzner Cloud"
-
 msgid "Project API token"
 msgstr "项目 API 令牌"
 
@@ -27488,9 +28273,6 @@ msgstr "私有路由，用 Authentik、Google 或其他登录"
 
 msgid "Put the record for {name} back"
 msgstr "恢复 {name} 的记录"
-
-msgid "Put the record for {name} back at Cloudflare"
-msgstr "在 Cloudflare 恢复 {name} 的记录"
 
 msgid "Ready for apps or backups"
 msgstr "可供应用或备份使用"
@@ -28728,9 +29510,6 @@ msgstr "用它登录 Dockwell"
 
 msgid "Redirect address for Dockwell at the provider"
 msgstr "在提供方登记的 Dockwell 重定向地址"
-
-msgid "Remove the sign-in provider {name}"
-msgstr "移除登录提供方 {name}"
 
 msgid "Shown as {shown}"
 msgstr "显示为 {shown}"
@@ -30487,12 +31266,6 @@ msgstr "它原是普通变量，能查看此环境的人仍能看到它。请为
 msgid "Loading variables and secrets"
 msgstr "正在加载变量和密钥"
 
-msgid "Make {name} on {app} a secret"
-msgstr "将 {app} 上的 {name} 改为密钥"
-
-msgid "Make {name} on {app} a shared variable"
-msgstr "将 {app} 上的 {name} 改为共享变量"
-
 msgid "Make {name} on {app} shared"
 msgstr "共享 {app} 上的 {name}"
 
@@ -30557,9 +31330,6 @@ msgctxt "values the environment shares"
 msgid "Shared"
 msgstr "共享"
 
-msgid "Show {name} on {app}"
-msgstr "显示 {app} 上的 {name}"
-
 msgid "The old value stays in this variable's history"
 msgstr "旧值仍保留在该变量的历史中"
 
@@ -30590,9 +31360,6 @@ msgstr "{onlyName} 没有设置自己的值"
 
 msgid "{onlyName} uses nothing shared"
 msgstr "{onlyName} 没有使用共享的值"
-
-msgid "Delete the volume {name}"
-msgstr "删除卷 {name}"
 
 msgid "Dockwell can't read this volume"
 msgstr "Dockwell 无法读取这个卷"
@@ -30654,9 +31421,6 @@ msgstr "将 <0>{companion}</0> 设为主域名"
 
 msgid "Make {companion} the main domain of {main}"
 msgstr "将 {companion} 设为 {main} 的主域名"
-
-msgid "Move the website {main} to {typed}"
-msgstr "将网站 {main} 移到 {typed}"
 
 msgid "Name the domain, such as example.org."
 msgstr "请填写域名，例如 example.org。"
@@ -30989,9 +31753,6 @@ msgstr "运行环境"
 msgid "Update to {release}"
 msgstr "更新到 {release}"
 
-msgid "Update {name} to {language} {release}"
-msgstr "把 {name} 更新到 {language} {release}"
-
 #. placeholder {0}: runtime.release
 msgid "Update {name}'s PHP to {0}"
 msgstr "将 {name} 的 PHP 更新到 {0}"
@@ -31162,9 +31923,6 @@ msgstr "上传证书"
 
 msgid "Upload certificate for {domain}"
 msgstr "为 {domain} 上传证书"
-
-msgid "Upload custom certificate for {domain}"
-msgstr "为 {domain} 上传自定义证书"
 
 msgid "Use automatic certificate"
 msgstr "改用自动证书"
@@ -31498,9 +32256,6 @@ msgstr "没有此 ID 的网站"
 #. placeholder {0}: site.spec?.serves.case === "php" ? site.spec.serves.value.version : ""
 msgid "PHP {0} from {root}"
 msgstr "来自 {root} 的 PHP {0}"
-
-msgid "Resume {name}"
-msgstr "恢复 {name}"
 
 msgid "Reverse proxy to port {port} on the server"
 msgstr "反向代理到服务器上的端口 {port}"

@@ -25,9 +25,16 @@ func (e *Engine) placeAway(ctx context.Context, tx *store.Tx, it item, leaving [
 // once the source is known to be unable to run it.
 type LossCandidate struct {
 	Name, ID, Stays string
-	Pinned          bool
-	Targets         []scheduler.Choice
+	// StaysCode and StaysArgs are Stays in parts: a Stay* code, or StayNoRoom where
+	// no other server may take it, with what fills it in.
+	StaysCode string
+	StaysArgs []string
+	Pinned    bool
+	Targets   []scheduler.Choice
 }
+
+// StayNoRoom is a service that stays as no other server may take its replica: the service.
+const StayNoRoom = "no_room"
 
 // PreviewFleetLoss reads candidate placements and changes no desired state.
 // A loss of connectivity alone does not establish a fence.
@@ -59,8 +66,8 @@ func (e *Engine) PreviewFleetLoss(ctx context.Context, server string) ([]LossCan
 				continue
 			}
 			row := LossCandidate{ID: it.id, Name: r.Name}
-			if why, _ := e.stateful(ctx, it.ref, svc, it.placed, false); why != "" {
-				row.Stays = why
+			if why, _ := e.statefulCoded(ctx, it.ref, svc, it.placed, false); why.Text != "" {
+				row.Stays, row.StaysCode, row.StaysArgs = why.Text, why.Code, why.Args
 			} else if svc.GetPlacement() == nil {
 				row.Pinned = true
 			} else {
@@ -68,7 +75,7 @@ func (e *Engine) PreviewFleetLoss(ctx context.Context, server string) ([]LossCan
 				var refusal *scheduler.Refusal
 				switch {
 				case errors.As(err, &refusal):
-					row.Stays = refusal.Message
+					row.Stays, row.StaysCode, row.StaysArgs = refusal.Message, StayNoRoom, []string{r.Name}
 				case err != nil:
 					return err
 				default:

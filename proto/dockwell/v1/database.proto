@@ -873,6 +873,10 @@ message DatabaseReplica {
   string placement_id = 16;
   // The live source retention in MiB for PostgreSQL, seconds for SQL logs, or bytes for cache backlog.
   optional int64 current_retention = 17;
+  // The primary's server is connected, but its database didn't answer how replication
+  // stands, so the primary isn't healthy. Removing the replica is refused while it is,
+  // as the replica may hold the only good copy of the data.
+  bool primary_unanswered = 18;
 }
 
 // AddDatabaseReplicaRequest selects the server to seed with the primary's data.

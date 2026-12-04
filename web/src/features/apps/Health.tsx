@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Connection, HealthCheckKind, TerminalService } from "@dockwell/api";
+import { ChangeService, Connection, HealthCheckKind, TerminalService } from "@dockwell/api";
 import { Loading, SkeletonRows, StatusBadge } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
@@ -205,8 +205,21 @@ export function useHealthTitle(health: AppHealth): string {
  * How it runs on each server: what it reads as and for how long, what its check last
  * said and when. With more than one server, each says for itself.
  */
-export function RunsOnServers({ health, fleet }: { health: AppHealth; fleet: boolean }) {
-  const mayShell = useMay()(TerminalService.method.listTerminals).allowed;
+export function RunsOnServers({
+  health,
+  fleet,
+  serviceId,
+  environment,
+}: {
+  health: AppHealth;
+  fleet: boolean;
+  /** The app, and its environment, for the way to add a health check where it has none. */
+  serviceId?: string;
+  environment?: string;
+}) {
+  const may = useMay();
+  const mayShell = may(TerminalService.method.listTerminals).allowed;
+  const mayPlan = may(ChangeService.method.proposeChange, environment ? { environment } : undefined).allowed;
   const { t } = useLingui();
   const words = useHealthWords();
   const time = useTimeWords();
@@ -228,50 +241,73 @@ export function RunsOnServers({ health, fleet }: { health: AppHealth; fleet: boo
   if (health.servers.length === 0) {
     return <p className="app-runs-unread">{t`It isn't placed on a server.`}</p>;
   }
+  // With no check, Running only means it started: said once under the rows, with the way to add one (#1049, D4),
+  // for whoever may plan a change to the app; anyone else gets the line alone (the review's L4).
+  const unchecked = health.servers.some((server) => server.kind === "running");
   return (
-    <ul className="app-runs">
-      {health.servers.map((server) => {
-        const span = server.since ? time.span(Math.max(now - server.since.getTime(), 0)) : "";
-        const checked = server.last?.at && server.check !== HealthCheckKind.NONE ? time.ago(server.last.at, now) : "";
-        const showTime = server.kind !== "not-running" && server.kind !== "paused" && server.kind !== "unknown";
-        return (
-          <li key={server.serverId} className="app-runs-row">
-            {fleet ? (
-              <code className="app-runs-server">
-                <RefLink kind="server" id={server.serverId} look="plain">
-                  {server.serverName}
-                </RefLink>
-              </code>
-            ) : null}
-            <StatusBadge
-              status={server.status}
-              label={words.kind(server.kind)}
-              labelIsState
-              {...(span ? { meta: t`for ${span}` } : {})}
-            />
-            {/* On the server's line, at its end (#797). A shell is a way to a place only an admin reads, so it's left out for anyone else (ADR 0059). */}
-            {server.container && showTime && mayShell ? (
-              <RouterButtonLink
-                to="/servers/$serverId/terminal"
-                params={{ serverId: server.serverId }}
-                search={{ container: server.container }}
-                variant="ghost"
-                size="sm"
-                icon="terminal"
-                className="app-runs-shell"
-                aria-label={t`Open a shell in ${server.container} on ${server.serverName}`}
-              >
-                <Trans context="the button that opens a terminal in an app's container">Shell</Trans>
-              </RouterButtonLink>
-            ) : null}
-            <p className="app-runs-said">
-              <MachineWords names={[server.container, server.serverName]}>{words.says(server, now)}</MachineWords>
-              {checked && showTime ? <span className="app-muted"> {checked}</span> : null}
-            </p>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul className="app-runs">
+        {health.servers.map((server) => {
+          const span = server.since ? time.span(Math.max(now - server.since.getTime(), 0)) : "";
+          const checked = server.last?.at && server.check !== HealthCheckKind.NONE ? time.ago(server.last.at, now) : "";
+          const showTime = server.kind !== "not-running" && server.kind !== "paused" && server.kind !== "unknown";
+          return (
+            <li key={server.serverId} className="app-runs-row">
+              {fleet ? (
+                <code className="app-runs-server">
+                  <RefLink kind="server" id={server.serverId} look="plain">
+                    {server.serverName}
+                  </RefLink>
+                </code>
+              ) : null}
+              <StatusBadge
+                status={server.status}
+                label={words.kind(server.kind)}
+                labelIsState
+                {...(span ? { meta: t`for ${span}` } : {})}
+              />
+              {/* On the server's line, at its end (#797). A shell is a way to a place only an admin reads, so it's left out for anyone else (ADR 0059). */}
+              {server.container && showTime && mayShell ? (
+                <RouterButtonLink
+                  to="/servers/$serverId/terminal"
+                  params={{ serverId: server.serverId }}
+                  search={{ container: server.container }}
+                  variant="ghost"
+                  size="sm"
+                  icon="terminal"
+                  className="app-runs-shell"
+                  aria-label={t`Open a shell in ${server.container} on ${server.serverName}`}
+                >
+                  <Trans context="the button that opens a terminal in an app's container">Shell</Trans>
+                </RouterButtonLink>
+              ) : null}
+              {server.kind === "running" ? null : (
+                <p className="app-runs-said">
+                  <MachineWords names={[server.container, server.serverName]}>{words.says(server, now)}</MachineWords>
+                  {checked && showTime ? <span className="app-muted"> {checked}</span> : null}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {unchecked ? (
+        <p className="app-runs-unchecked">
+          <span>{words.noCheck}</span>
+          {serviceId && mayPlan ? (
+            <RouterButtonLink
+              to="/apps/$serviceId/settings"
+              params={{ serviceId }}
+              hash="health"
+              variant="ghost"
+              size="sm"
+            >
+              <Trans>Add a health check</Trans>
+            </RouterButtonLink>
+          ) : null}
+        </p>
+      ) : null}
+    </>
   );
 }
 

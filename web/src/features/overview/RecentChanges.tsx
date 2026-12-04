@@ -13,6 +13,7 @@ import { useControlPlaneNow } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import "../apps/Apps.css";
 import "./Overview.css";
+import { useKnownNames } from "../activity/knownNames";
 
 /** How many changes the overview shows; Activity has the rest. */
 const SHOWN = 4;
@@ -45,11 +46,12 @@ export function RecentChanges({
   const { state } = useEvents(filter);
   const events = state.status === "connecting" ? undefined : state.events;
   // What reverted changes were called, so an undo can say what it undid.
+  const known = useKnownNames();
   const summaries = useMemo(() => {
     const out = new Map<string, string>();
-    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n));
+    for (const e of events ?? []) if (e.change) out.set(e.id, shownSummary(e.change, i18n, known));
     return out;
-  }, [events, i18n]);
+  }, [events, i18n, known]);
   // What happened, newest first. Plans still waiting are one line under it, and discarded ones nothing.
   // A failure's rollback is one row with it, as on Activity.
   const { shown, folded } = useMemo(() => {

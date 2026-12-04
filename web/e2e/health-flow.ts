@@ -242,10 +242,10 @@ services:
     .first()
     .click();
   await everywhere("plain", "Running", "running");
-  await page
-    .getByRole("region", { name: "What runs" })
-    .getByText("No health check, so Running only means it started.")
-    .waitFor();
+  // Said once under the rows, with the way to add one (#1049, D4).
+  const runs = page.getByRole("region", { name: "What runs" });
+  await runs.getByText("No health check, so Running only means it started.").waitFor();
+  await runs.getByRole("link", { name: "Add a health check" }).waitFor();
   await page
     .getByRole("region", { name: "Health check" })
     .getByText(/^None\./)

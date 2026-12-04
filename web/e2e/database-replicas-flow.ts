@@ -98,6 +98,16 @@ export const flow: Flow = {
     await page.route(add, (route) =>
       route.fulfill({ status: 200, contentType: "application/proto", body: bytes(1, planned) }),
     );
+    // Add it again's first step, the removal, as RemoveDatabaseReplica plans it.
+    const removal = Buffer.concat([
+      bytes(1, "chg_01JD6Z3R8M9QF2K7T4XW5BNC1V"),
+      bytes(2, "Remove the PostgreSQL replica on failover example"),
+      number(3, 1),
+      bytes(7, plan),
+    ]);
+    await page.route(/\/dockwell\.v1\.DatabaseService\/RemoveDatabaseReplica(\?|$)/, (route) =>
+      route.fulfill({ status: 200, contentType: "application/proto", body: bytes(1, removal) }),
+    );
     const deleteFixture = async () => {
       if (install) {
         const deletion = JSON.parse(
@@ -133,9 +143,34 @@ export const flow: Flow = {
         .getByRole("row", { name: /failover example/ })
         .getByRole("button", { name: "Promote replica" })
         .waitFor();
+      // A broken replica on a live server says so, with Add it again in place of a sentence of what to do (#1049, D1).
+      const failoverRow = panel.getByRole("row", { name: /failover example/ });
+      await failoverRow.getByText("Streaming stopped").waitFor();
+      // Add it again opens the removal first, which says it's the first of two and what comes next (the review's M3);
+      // closing it stops there.
+      await failoverRow.getByRole("button", { name: "Add it again" }).click();
+      const first = page.getByRole("dialog", { name: "Review plan" }).last();
+      await first
+        .getByText(
+          "Step 1 of 2: remove the replica on failover example. Step 2 seeds it again there, as a plan of its own.",
+        )
+        .waitFor({ timeout: 20_000 });
+      await first.getByRole("button", { name: "Cancel", exact: true }).click();
+      await first.waitFor({ state: "hidden" });
+      if (await page.getByRole("dialog", { name: "Review plan" }).count()) {
+        throw new Error("closing the first of Add it again's plans opened the second");
+      }
+      // The table takes the panel's width (G5).
+      const [tableWidth, bodyWidth] = await panel
+        .locator(".database-replicas-table")
+        .evaluate((el) => [el.getBoundingClientRect().width, el.parentElement?.getBoundingClientRect().width ?? 0]);
+      if (Math.abs(tableWidth - bodyWidth) > 1) {
+        throw new Error(`the replicas table is ${tableWidth} px wide in a ${bodyWidth} px panel`);
+      }
       await page.getByLabel("Connection target").selectOption("srv_standby");
       await page.getByText(/10\.112\.0\.62:5432.*target_session_attrs=read-only/).waitFor();
-      await panel.getByRole("button", { name: "Add a replica" }).click();
+      // One server to add it on is named in its button (G5).
+      await panel.getByRole("button", { name: "Add a replica on candidate example" }).click();
       const review = page.getByRole("dialog", { name: "Review plan" }).last();
       await review
         .getByText(/Add a PostgreSQL replica on candidate example/)

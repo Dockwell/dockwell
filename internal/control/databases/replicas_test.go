@@ -356,6 +356,27 @@ func TestReplicaRPCsReviewAddRemoveAndPromotion(t *testing.T) {
 		f.up[p.GetPrimaryServer()] = false
 		refused(remove(), "primary is away")
 		f.up[p.GetPrimaryServer()] = true
+		// A primary whose database doesn't answer may have left the replica the only good copy (#1049's review, H1):
+		// the listing says so, and the removal, which deletes the replica's volume, waits.
+		healthy := f.ask
+		f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if server == p.GetPrimaryServer() && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+				return nil, errors.New("PostgreSQL isn't running")
+			}
+			if healthy != nil {
+				return healthy(server, call)
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+		refused(remove(), "isn't answering")
+		listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: p.GetDatabaseId()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := listed.Msg.GetReplicas(); len(got) != 1 || !got[0].GetPrimaryUnanswered() {
+			t.Fatalf("the listing doesn't say the primary is unanswered: %+v", got)
+		}
+		f.ask = healthy
 		f.up[p.GetServer()] = false
 		if err := remove(); err != nil {
 			t.Fatal(err)
@@ -763,4 +784,44 @@ func TestUnscopedCacheReplicaLinkSetsNoPrefix(t *testing.T) {
 			t.Fatalf("the unscoped link accepted a prefix mapping: %v", err)
 		}
 	})
+}
+
+// A key-value primary is asked how it stands whatever its standby answered, as a
+// removal asks it: a stopped standby has no address, and an unhealthy primary must
+// still show (#1049's re-check, N6).
+func TestAKeyValuePrimaryIsAskedThoughItsStandbyStopped(t *testing.T) {
+	f := newReplicaFixture(t, store.SQLite)
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if server == "srv_primary" && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+			return nil, errors.New("Redis isn't running")
+		}
+		// The standby stopped: no address.
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	p := &spec.PostgresReplica{Engine: spec.ReplicaEngine_REPLICA_ENGINE_REDIS, Server: "srv_standby", PrimaryServer: "srv_primary", Service: "cache"}
+	got := f.replicaStatus(t.Context(), replicaEnv, p)
+	if !got.GetPrimaryUnanswered() {
+		t.Errorf("the listing doesn't say the primary is unanswered: %+v", got)
+	}
+	if !slices.Contains(f.calls, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS) {
+		t.Errorf("the primary wasn't asked: %v", f.calls)
+	}
+}
+
+// A primary that didn't answer within the listing's time isn't said to be
+// unhealthy: nothing is known of it (N6).
+func TestAPrimaryOutOfTimeIsNotUnhealthy(t *testing.T) {
+	f := newReplicaFixture(t, store.SQLite)
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if server == "srv_primary" && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+			return nil, context.DeadlineExceeded
+		}
+		return &agentv1.PostgresReplicaResult{Address: "10.112.0.62"}, nil
+	}
+	for _, engine := range []spec.ReplicaEngine{spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED, spec.ReplicaEngine_REPLICA_ENGINE_VALKEY} {
+		p := &spec.PostgresReplica{Engine: engine, Server: "srv_standby", PrimaryServer: "srv_primary", Service: "db"}
+		if got := f.replicaStatus(t.Context(), replicaEnv, p); got.GetPrimaryUnanswered() {
+			t.Errorf("%v: a primary out of time reads as unanswered", engine)
+		}
+	}
 }

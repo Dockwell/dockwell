@@ -440,8 +440,14 @@ func changeSummary(verb string, kind resource.Kind, name string, spec *resourcev
 	if d := spec.GetRoute().GetDomain(); d != "" {
 		return start + " the domain " + d
 	}
-	noun := cmp.Or(productNouns[kind], kindWords(kind))
-	return start + " the " + noun + " " + name
+	return start + " the " + ChangeNoun(kind) + " " + name
+}
+
+// ChangeNoun is what a change's title calls a kind, as changeSummary words it: the
+// panel's name for it where it has one, else its own in words. The panel words each
+// in the reader's language, and a test holds it to every kind there is (#1049).
+func ChangeNoun(kind resource.Kind) string {
+	return cmp.Or(productNouns[kind], kindWords(kind))
 }
 
 // kindVerbs are the commands for a kind of resource.

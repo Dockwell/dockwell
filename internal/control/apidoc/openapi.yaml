@@ -20892,6 +20892,12 @@ components:
                     type: string
                     description: The live source retention in MiB for PostgreSQL,
                         seconds for SQL logs, or bytes for cache backlog.
+                primaryUnanswered:
+                    type: boolean
+                    description: |-
+                        The primary's server is connected, but its database didn't answer how replication
+                         stands, so the primary isn't healthy. Removing the replica is refused while it is,
+                         as the replica may hold the only good copy of the data.
             description: DatabaseReplica is a PostgreSQL standby and the latest reading
                 from its agent.
         DatabaseUser:
@@ -33205,6 +33211,17 @@ components:
                     type: boolean
                     description: 'It''s cordoned: what runs there stays, and nothing
                         new goes.'
+                reasonCode:
+                    type: string
+                    description: |-
+                        The reason in parts, for a panel to say in the reader's language: a code,
+                         such as "offline", "runs_already" or "new", and what fills it in, in the
+                         order the scheduler's Code constants give (internal/scheduler). Empty where
+                         only reason says it, which a panel shows as it is.
+                reasonArgs:
+                    type: array
+                    items:
+                        type: string
             description: PlacementServer is one server, as the scheduler reads it
                 for a service.
         Plan:
@@ -37181,6 +37198,16 @@ components:
                     description: The reviewed stable address slot for this route's
                         service (ADR 0129).
                     format: uint32
+                awaiting:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The servers, by ID, that the plan serving it from every server left out
+                         because they were down or waiting for their agent. As each one connects and
+                         can serve the route, the control plane adds it to the route's servers in a
+                         change of its own and takes it off this list (ADR 0120). The control
+                         plane's alone: no server reads it back.
             description: RouteFleet is how a fleet route balances (ADR 0120).
         RouteGoes:
             type: object
@@ -38502,6 +38529,17 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/ServerLossTarget'
+                staysCode:
+                    type: string
+                    description: |-
+                        stays_reason in parts, for a panel to say in the reader's language: a code
+                         ("volume", "host_path", "database", "image_volumes", "unbuilt", "unread" or
+                         "no_room") and what fills it in, in the order internal/revision's Stay*
+                         constants give. Empty where only stays_reason says it.
+                staysArgs:
+                    type: array
+                    items:
+                        type: string
             description: ServerLossCandidate explains what can happen to one service
                 on the source.
         ServerLossTarget:
@@ -38513,6 +38551,14 @@ components:
                     type: string
                 reason:
                     type: string
+                reasonCode:
+                    type: string
+                    description: The reason in parts, as PlacementServer's reason_code
+                        and reason_args.
+                reasonArgs:
+                    type: array
+                    items:
+                        type: string
             description: ServerLossTarget names a possible destination and why it
                 was selected.
         ServerMesh:
@@ -42616,6 +42662,26 @@ components:
                          Recovery codes still work while it is locked.
                     format: date-time
             description: Totp is the state of signing in with an authenticator app.
+        TrafficAwaited:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                reason:
+                    enum:
+                        - TRAFFIC_AWAITED_REASON_UNSPECIFIED
+                        - TRAFFIC_AWAITED_REASON_DOWN
+                        - TRAFFIC_AWAITED_REASON_WAITING_AGENT
+                        - TRAFFIC_AWAITED_REASON_OLD_AGENT
+                        - TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS
+                        - TRAFFIC_AWAITED_REASON_MESH_OFF
+                        - TRAFFIC_AWAITED_REASON_READY
+                    type: string
+                    format: enum
+            description: TrafficAwaited is a server a fleet domain waits for, and
+                why it isn't ingress yet.
         TrafficEntry:
             type: object
             properties:
@@ -42746,6 +42812,14 @@ components:
                         - $ref: '#/components/schemas/CloudTrafficEntry'
                     description: A provider entry whose traffic has returned to direct
                         records.
+                awaiting:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficAwaited'
+                    description: |-
+                        The servers the plan that served it from every server left out, which the
+                         control plane adds once each is back and can serve it (ADR 0120), each with
+                         why it isn't added yet. Numbered apart, as open work adds to this message.
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

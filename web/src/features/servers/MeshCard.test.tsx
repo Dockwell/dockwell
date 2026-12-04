@@ -279,7 +279,7 @@ describe("pairs", () => {
     ],
     ["en", "recovery_holding", "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."],
     ["en", "recovery_agent_update", "Switching on its own needs an updated agent on both servers."],
-    ["zh-CN", "recovery_scheduled", "公网 IPv4已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"],
+    ["zh-CN", "recovery_scheduled", "公网 IPv4 已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"],
     ["zh-CN", "recovery_exclusive", "自动切换需要一个其他对端都不使用的地址。请审核切换来完成。"],
   ] as const)("says in %s why a measured switch is %s, beside its Switch to", async (locale, code, message) => {
     await activateLocale(locale);

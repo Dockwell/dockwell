@@ -388,6 +388,8 @@ type Server struct {
 	changes *revision.Engine
 	// hosts gives each server its host (ADR 0064), once its agent runs the kind.
 	hosts *Hosts
+	// returns adds an awaited server back to the domains served from every server (ADR 0120).
+	returns *domains.Returns
 	// outages records servers going down and coming back on the timeline (#1049).
 	outages *fleet.Outages
 	// owners makes catalog apps' owners (ADR 0105).
@@ -630,6 +632,16 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Agents != nil && cfg.Store != nil {
 		cfg.Agents.NameScopes(scopeNames{db: cfg.Store})
+	}
+	if cfg.Changes != nil && cfg.Agents != nil && cfg.Store != nil && cfg.Fleet != nil && cfg.fleetIngress != nil {
+		agents, view := cfg.Agents, cfg.fleetIngress.view
+		s.returns = &domains.Returns{
+			DB: cfg.Store, Decoder: cfg.fleetIngress.records.Decoder, Engine: cfg.Changes, Logger: cfg.Logger, OnConnect: agents.OnConnect, Mesh: view.MeshRunning,
+			Ready: func(server string) bool {
+				session, ok := agents.Session(server)
+				return ok && session.BalancesFleet() && session.FleetAddress()
+			},
+		}
 	}
 	if cfg.Fleet != nil && cfg.Store != nil {
 		s.outages = &fleet.Outages{DB: cfg.Store, Servers: cfg.Fleet.List, Streaming: cfg.Fleet.Streaming, Logger: cfg.Logger}
@@ -1550,6 +1562,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.outages != nil && !s.manualAlerts {
 		api.Go(func() { s.outages.Run(apiCtx) })
+	}
+	if s.returns != nil {
+		api.Go(func() { s.returns.Run(apiCtx) })
 	}
 	if s.hosts != nil {
 		api.Go(func() { s.hosts.Run(apiCtx) })
