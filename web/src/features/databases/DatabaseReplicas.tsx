@@ -204,7 +204,7 @@ export function DatabaseReplicas({
       </span>
     );
   };
-  /** A primary down, or not healthy: what the fix line offers takes the place of the row's own actions. */
+  /** A primary down, or not healthy: nothing that deletes the replica is offered, and its line says why. */
   const primaryWrong = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
     return (primary.state !== undefined && primary.state.kind !== "live") || !primary.healthy;
@@ -251,7 +251,6 @@ export function DatabaseReplicas({
   );
   const actions = (row: DatabaseReplica) => {
     if (row.state === "retired" || row.state === "fence_pending" || row.state === "fence_revoked") return null;
-    // With the primary wrong, its line holds the way on: Promote where it can, never what deletes the replica.
     // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
