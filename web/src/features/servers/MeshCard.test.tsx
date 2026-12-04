@@ -173,170 +173,291 @@ function renderMesh(getServerMesh: () => object, { changes = {}, fleetSize = 0, 
 
 const card = () => screen.findByRole("region", { name: /^(Private network|私有网络)$/ });
 
-it.each([false, true])("folds fallback rows and explains the pair after disclosure (phone %s)", async (phone) => {
-  if (phone) onPhone();
-  renderMesh(() =>
-    fleet(10, [
-      {
-        serverId: "srv_north",
-        name: "North",
-        state: "running",
-        peers: [
-          {
-            serverId: "srv_south",
-            name: "South",
-            path: "tailscale",
-            running: true,
-            previousPath: "public_ipv4",
-            switchReason: "active_path_failed",
-            switchedAt: { seconds: 1764662400n, nanos: 0 },
-            fallbackPaths: ["public_ipv4", "public_ipv6", "relay"],
-            pathMtu: 1220,
-          },
-        ],
-      },
-    ]),
-  );
-  const mesh = within(await card());
-  expect(await mesh.findByText("1 using a fallback")).toBeVisible();
-  expect(mesh.queryByText("North")).toBeNull();
-  const user = userEvent.setup();
-  await user.click(mesh.getByRole("button", { name: /show.*server/i }));
-  await user.click(await mesh.findByText("North"));
-  expect(await mesh.findByText(/Using Tailscale\. Public IPv4 was down at/)).toBeVisible();
-  expect(mesh.getByText(/Measured alternatives/)).toHaveTextContent("Public IPv4 · Public IPv6 · Dockwell relay");
-  expect(mesh.getByText("1220")).toBeVisible();
-});
+const ago = (minutes: number) => ({ seconds: BigInt(Math.floor(Date.now() / 1000) - minutes * 60), nanos: 0 });
+const ahead = (minutes: number) => ({ seconds: BigInt(Math.floor(Date.now() / 1000) + minutes * 60), nanos: 0 });
 
-it("opens a review for the pair and measured path named by the switch action", async () => {
-  const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
-  const planServerMesh = vi.fn((_request: { pathSwitch?: typeof pathSwitch }) => ({
-    change: create(ChangeSchema, { id: "chg_mesh", state: ChangeState.PLANNED, plan: meshPlan }),
-  }));
-  renderMesh(
-    () =>
+/** A pair's row, by its two names. */
+const pairRow = async (first: string, second: string) => {
+  const list = await screen.findByRole("list", { name: /^(Each pair|Pairs that need a look|每个节点对|需要查看的节点对)$/ });
+  const toggle = await within(list).findByRole("button", { name: new RegExp(`^${first} .+ ${second}$`) });
+  return toggle.closest("li") as HTMLElement;
+};
+
+/** North and South, each reporting the pair, as the control plane does. */
+const both = (north: object, south: object = north) =>
+  fleet(0, [
+    {
+      serverId: "srv_north",
+      name: "North",
+      state: "running",
+      address: "10.111.255.10",
+      peers: [{ serverId: "srv_south", name: "South", ...north }],
+    },
+    {
+      serverId: "srv_south",
+      name: "South",
+      state: "running",
+      address: "10.111.255.11",
+      peers: [{ serverId: "srv_north", name: "North", ...south }],
+    },
+  ]);
+
+const fallback = {
+  path: "tailscale",
+  running: true,
+  previousPath: "public_ipv4",
+  switchReason: "active_path_failed",
+  switchedAt: ago(14),
+  fallbackPaths: ["public_ipv4", "public_ipv6", "relay"],
+  pathMtu: 1220,
+  lastHandshake: ago(1),
+};
+
+describe("pairs", () => {
+  it.each([false, true])("shows a fallback at every width, on the server and its pair (phone %s)", async (phone) => {
+    if (phone) onPhone();
+    renderMesh(() => both(fallback));
+    const mesh = within(await card());
+    const counts = await mesh.findByRole("list", { name: "Servers by private network state" });
+    expect(within(counts).getByText("2 with pairs on a fallback").closest(".dw-status")).toHaveClass(
+      "dw-tone-warning",
+    );
+    const server = (await mesh.findByText("North", { selector: ".mesh-server-name" })).closest("summary") as HTMLElement;
+    expect(within(server).getByText("1 pair on a fallback").closest(".dw-status")).toHaveClass("dw-tone-warning");
+    expect(server).not.toHaveTextContent("Running");
+    const row = await pairRow("North", "South");
+    expect(within(row).getByText("On a fallback").closest(".dw-status")).toHaveClass("dw-tone-warning");
+    expect(row).toHaveTextContent("Tailscale");
+    expect(row).toHaveTextContent("Public IPv4 stopped answering 14 min ago");
+    // The absolute time is on hover.
+    expect(within(row).getByText("14 min ago")).toHaveAttribute("title", expect.stringMatching(/\d{2}:\d{2}/));
+  });
+
+  it("lists each pair once, from both ends' reports, with its facts labelled", async () => {
+    renderMesh(() => both(fallback));
+    const list = await screen.findByRole("list", { name: "Each pair" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    const row = await pairRow("North", "South");
+    await userEvent.setup().click(within(row).getByRole("button", { name: "North and South" }));
+    const facts = row.querySelector("dl") as HTMLElement;
+    const fact = (term: string) => within(facts).getByText(term).nextElementSibling;
+    expect(fact("Path")).toHaveTextContent("Tailscale");
+    expect(fact("Since")).toHaveTextContent("Public IPv4 stopped answering 14 min ago");
+    expect(fact("Packet size")).toHaveTextContent("1220 bytes");
+    expect(fact("Last handshake")).toHaveTextContent("1 min ago");
+    expect(fact("Measured alternatives")).toHaveTextContent("Public IPv4 · Public IPv6 · Dockwell relay");
+  });
+
+  it("offers one Switch to for a pair both ends report, and reviews that pair and path", async () => {
+    const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
+    const planServerMesh = vi.fn((_request: { pathSwitch?: typeof pathSwitch }) => ({
+      change: create(ChangeSchema, { id: "chg_mesh", state: ChangeState.PLANNED, plan: meshPlan }),
+    }));
+    renderMesh(() => both({ ...fallback, pathSwitch }), { changes: { planServerMesh } });
+    const mesh = within(await card());
+    const row = await pairRow("North", "South");
+    expect(within(row).getByText("Public IPv4 passed its checks. Working paths change only after review.")).toBeVisible();
+    expect(mesh.getAllByRole("button", { name: "Switch to Public IPv4" })).toHaveLength(1);
+    expect(mesh.getByRole("list", { name: "Servers by private network state" })).toHaveTextContent("1 switch to review");
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Switch to Public IPv4" }));
+    expect(await screen.findByRole("dialog", { name: /review plan/i })).toBeVisible();
+    expect(planServerMesh.mock.calls[0]?.[0]).toMatchObject({ pathSwitch });
+  });
+
+  it.each([
+    [
+      "en",
+      "recovery_scheduled",
+      "Public IPv4 passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own.",
+    ],
+    ["en", "recovery_holding", "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."],
+    ["en", "recovery_agent_update", "Switching on its own needs an updated agent on both servers."],
+    ["zh-CN", "recovery_scheduled", "公网 IPv4已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"],
+    ["zh-CN", "recovery_exclusive", "自动切换需要一个其他对端都不使用的地址。请审核切换来完成。"],
+  ] as const)("says in %s why a measured switch is %s, beside its Switch to", async (locale, code, message) => {
+    await activateLocale(locale);
+    const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
+    renderMesh(() => both({ path: "tailscale", running: true, pathSwitch, switchReviewReason: { code } }));
+    const row = await pairRow("North", "South");
+    expect(within(row).getByText(message)).toBeVisible();
+    expect(within(row).getByRole("button", { name: locale === "en" ? "Switch to Public IPv4" : /公网 IPv4/ })).toBeVisible();
+    const counts = screen.getByRole("list", { name: /Servers by private network state|按私有网络状态/ });
+    // A switch Dockwell makes on its own isn't one to review.
+    if (code === "recovery_scheduled") expect(counts.querySelector(".mesh-count-review")).toBeNull();
+    else expect(counts.querySelector(".mesh-count-review")).not.toBeNull();
+  });
+
+  it("says when a faster path that failed its proof is tried again, with the time on hover", async () => {
+    const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
+    const view = renderMesh(() =>
+      both({
+        ...fallback,
+        pathSwitch,
+        switchReviewReason: { code: "recovery_rejected" },
+        switchRetryAt: ahead(8),
+      }),
+    );
+    let row = await pairRow("North", "South");
+    expect(row).toHaveTextContent(/Public IPv4 failed its last proof\. Dockwell tries again in [78] min\./);
+    expect(row.querySelector(".mesh-pair-why time")).toHaveAttribute("title", expect.stringMatching(/\d{2}:\d{2}/));
+    expect(within(row).getByRole("button", { name: "Switch to Public IPv4" })).toBeVisible();
+    view.unmount();
+
+    renderMesh(() => both({ ...fallback, pathSwitch, switchReviewReason: { code: "recovery_rejected" } }));
+    row = await pairRow("North", "South");
+    expect(row).toHaveTextContent("Public IPv4 failed its last proof. Dockwell tries again once its checks hold.");
+  });
+
+  it("shows a pair proving a faster path as work in flight, with nothing to press", async () => {
+    const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
+    renderMesh(() =>
+      both(
+        { ...fallback, pathSwitch, switchReviewReason: { code: "recovery_scheduled" }, switchProving: true },
+        { ...fallback, pathSwitch, switchReviewReason: { code: "recovery_scheduled" } },
+      ),
+    );
+    const row = await pairRow("North", "South");
+    expect(within(row).getByText("Proving a faster path").closest(".dw-status")).toHaveClass("dw-tone-cobalt");
+    expect(row).toHaveTextContent(
+      "Proving Public IPv4 on a shadow tunnel. The pair moves to it on its own if the proof holds.",
+    );
+    expect(within(row).queryByRole("button", { name: /Switch to/ })).toBeNull();
+    expect(screen.getByRole("list", { name: "Servers by private network state" })).toHaveTextContent(
+      "1 pair proving a faster path",
+    );
+  });
+
+  it.each([
+    ["en", "preferred_path_returned", "Returning", /Back on Public IPv4 on its own \d+ min ago, checking at full packet size/],
+    ["en", "relay_endpoint_returned", "Returning", /Moved to a faster relay address on its own \d+ min ago/],
+    ["zh-CN", "preferred_path_returned", "正在切回", /公网 IPv4/],
+  ] as const)("shows in %s a pair returning on its own after %s", async (locale, switchReason, word, note) => {
+    await activateLocale(locale);
+    const relay = switchReason === "relay_endpoint_returned";
+    renderMesh(() =>
+      both({
+        path: relay ? "relay" : "public_ipv4",
+        running: true,
+        previousPath: relay ? "relay" : "tailscale",
+        switchReason,
+        switchState: "returned",
+        switchedAt: ago(2),
+      }),
+    );
+    const row = await pairRow("North", "South");
+    expect(within(row).getByText(word).closest(".dw-status")).toHaveClass("dw-tone-cobalt");
+    expect(row.querySelector(".mesh-pair-note")).toHaveTextContent(note);
+    expect(screen.getByRole("list", { name: /Servers by private network state|按私有网络状态/ })).toHaveTextContent(
+      locale === "en" ? "1 pair returning" : /1/,
+    );
+  });
+
+  it.each([
+    ["confirmed", "preferred_path_returned", /Back on Public IPv4 on its own 6 min ago, checked at full packet size/],
+    ["confirmed", "preferred_path_recovered", /On Public IPv4 since your review 6 min ago, checked at full packet size/],
+    ["reviewed", "preferred_path_recovered", /On Public IPv4 since your review 6 min ago$/],
+    ["restored", "reviewed_path_restored", /Back on Public IPv4 6 min ago, after the new path failed/],
+    ["reviewed", "relay_endpoint_changed", /On the reviewed relay address since 6 min ago$/],
+  ] as const)("says since when a pair is on its path once %s after %s", async (switchState, switchReason, since) => {
+    const relay = switchReason === "relay_endpoint_changed";
+    renderMesh(() =>
+      both({
+        path: relay ? "relay" : "public_ipv4",
+        relayServer: relay ? "Relay" : "",
+        running: true,
+        switchReason,
+        switchState,
+        switchedAt: ago(6),
+      }),
+    );
+    const row = await pairRow("North", "South");
+    // A pair that runs is calm: its history waits behind its facts.
+    expect(within(row).getByText("Running")).toBeVisible();
+    expect(row.querySelector(".mesh-pair-note")).toBeNull();
+    await userEvent.setup().click(within(row).getByRole("button", { name: "North and South" }));
+    expect(within(row).getByText("Since").nextElementSibling).toHaveTextContent(since);
+    // The path word stays in its column, relayed or restored.
+    expect(row.querySelector(".mesh-pair-path")).toHaveTextContent(relay ? "Dockwell relay via Relay" : "Public IPv4");
+  });
+
+  it("says a pair whose server is down in the server list's word, glyph and fix (#1049, C3)", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_north", name: "North" })),
+      changed(aServer({ id: "srv_south", name: "South", connection: Connection.UNREACHABLE })),
+      snapshotComplete,
+    );
+    const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
+    renderWithApi(
+      <FleetProvider>
+        <ChangeSheetProvider>
+          <MeshCard showSetup />
+        </ChangeSheetProvider>
+      </FleetProvider>,
+      {
+        servers: {
+          watchServers: watch.stream,
+          getServerMesh: () =>
+            both(
+              { path: "relay", relayServer: "web-2", running: false, problem: "x", reason: { code: "peer_offline" } },
+              { ...fallback, pathSwitch },
+            ),
+        },
+        changes: { watchChange: feed<WatchChangeResponse>().stream },
+      },
+    );
+    const row = await pairRow("North", "South");
+    expect(await within(row).findByText("Down")).toBeVisible();
+    expect(within(row).getByText("Down").closest(".dw-status")).toHaveClass("dw-tone-critical");
+    expect(row.querySelector(".mesh-pair-note")).toHaveTextContent("South");
+    expect(within(row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+    // The live end's view is the one shown, and nothing offers to move a pair whose server can't take part.
+    expect(row.querySelector(".mesh-pair-path")).toHaveTextContent("Dockwell relay via web-2");
+    expect(within(row).queryByRole("button", { name: /Switch to/ })).toBeNull();
+  });
+
+  it("shows the pairs that need a look past four, and the way to every pair", async () => {
+    const names = ["a", "b", "c", "d"];
+    renderMesh(() => ({
+      servers: names.map((name, i) => ({
+        serverId: `srv_${name}`,
+        name,
+        state: "running",
+        address: `10.111.255.${i + 1}`,
+        peers: names
+          .filter((other) => other !== name)
+          .map((other) => ({
+            serverId: `srv_${other}`,
+            name: other,
+            path: "public_ipv4",
+            running: true,
+            ...(name === "a" && other === "b" ? fallback : {}),
+          })),
+      })),
+    }));
+    const list = await screen.findByRole("list", { name: "Pairs that need a look" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    const more = screen.getByRole("button", { name: "Show all 6 pairs" });
+    await userEvent.setup().click(more);
+    expect(within(screen.getByRole("list", { name: "Each pair" })).getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getByRole("button", { name: "Show fewer pairs" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("lists no pair for a server not in the network yet", async () => {
+    renderMesh(() =>
       fleet(0, [
+        { serverId: "srv_a", name: "a", state: "running", address: "10.111.255.1", peers: [] },
         {
-          serverId: "srv_north",
-          name: "North",
-          state: "running",
-          peers: [{ serverId: "srv_south", name: "South", path: "tailscale", running: true, pathSwitch }],
+          serverId: "srv_j",
+          name: "j",
+          state: "not_joined",
+          peers: [{ serverId: "srv_a", name: "a", problem: "No tested path", reason: { code: "no_path" } }],
         },
       ]),
-    { changes: { planServerMesh } },
-  );
-  const user = userEvent.setup();
-  await user.click(await screen.findByText("North"));
-  expect(
-    await screen.findByText("Public IPv4 passed its checks. Working paths change only after review."),
-  ).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Switch to Public IPv4" }));
-  expect(await screen.findByRole("dialog", { name: /review plan/i })).toBeVisible();
-  expect(planServerMesh.mock.calls[0]?.[0]).toMatchObject({ pathSwitch });
-});
-
-it.each([
-  [
-    "en",
-    "recovery_scheduled",
-    "Public IPv4 passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own.",
-  ],
-  ["en", "recovery_holding", "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."],
-  ["zh-CN", "recovery_scheduled", "公网 IPv4已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"],
-  ["zh-CN", "recovery_exclusive", "自动切换需要一个其他对端都不使用的地址。请审核切换来完成。"],
-] as const)("says in %s why a measured switch is %s", async (locale, code, message) => {
-  await activateLocale(locale);
-  const pathSwitch = { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" };
-  renderMesh(() =>
-    fleet(0, [
-      {
-        serverId: "srv_north",
-        name: "North",
-        state: "running",
-        peers: [
-          {
-            serverId: "srv_south",
-            name: "South",
-            path: "tailscale",
-            running: true,
-            pathSwitch,
-            switchReviewReason: { code },
-          },
-        ],
-      },
-    ]),
-  );
-  const user = userEvent.setup();
-  await user.click(await screen.findByText("North"));
-  expect(await screen.findByText(message)).toBeVisible();
-});
-
-it.each([
-  ["en", "preferred_path_returned", /Returned to Public IPv4 on its own at .+\./],
-  ["en", "relay_endpoint_returned", /Moved to a faster relay address on its own at .+\./],
-  ["zh-CN", "preferred_path_returned", /已于 .+ 自动切回公网 IPv4。/],
-  ["zh-CN", "relay_endpoint_returned", /已于 .+ 自动切换到更快的中继地址。/],
-] as const)("shows in %s an automatic %s", async (locale, switchReason, message) => {
-  await activateLocale(locale);
-  renderMesh(() =>
-    fleet(0, [
-      {
-        serverId: "srv_north",
-        name: "North",
-        state: "running",
-        peers: [
-          {
-            serverId: "srv_south",
-            name: "South",
-            path: switchReason === "relay_endpoint_returned" ? "relay" : "public_ipv4",
-            running: true,
-            previousPath: switchReason === "relay_endpoint_returned" ? "relay" : "tailscale",
-            switchReason,
-            switchState: "returned",
-            switchedAt: { seconds: 1764662400n, nanos: 0 },
-          },
-        ],
-      },
-    ]),
-  );
-  const user = userEvent.setup();
-  await user.click(await screen.findByText("North"));
-  expect(await screen.findByText(message)).toBeVisible();
-});
-
-it.each([
-  ["en", "reviewed", /Switched to the reviewed relay address at .+\./],
-  ["en", "confirmed", /Confirmed .+ at full packet size after switching at .+\./],
-  ["en", "restored", /Restored .+ at .+\./],
-  ["zh-CN", "reviewed", /已于 .+ 切换到已审核的中继地址。/],
-  ["zh-CN", "confirmed", /已于 .+ 切换到 .+，并通过了完整包大小的检查。/],
-  ["zh-CN", "restored", /已于 .+ 恢复 .+。/],
-] as const)("shows the relay address move in %s when %s", async (locale, switchState, message) => {
-  await activateLocale(locale);
-  renderMesh(() =>
-    fleet(2, [
-      {
-        serverId: "srv_a",
-        name: "North",
-        state: "running",
-        peers: [
-          {
-            serverId: "srv_b",
-            name: "South",
-            path: "relay",
-            relayServer: "Relay",
-            running: true,
-            switchReason: "relay_endpoint_changed",
-            switchState,
-            switchedAt: { seconds: 1764662400n, nanos: 0 },
-          },
-        ],
-      },
-    ]),
-  );
-  const mesh = within(await card());
-  await userEvent.click(await mesh.findByText("North"));
-  expect(await mesh.findByText(message)).toBeVisible();
+    );
+    await within(await card()).findByText("j");
+    expect(screen.queryByRole("region", { name: "Pairs" })).toBeNull();
+  });
 });
 
 describe("the private network's states", () => {

@@ -38688,6 +38688,16 @@ components:
                         - $ref: '#/components/schemas/ServerMeshReason'
                     description: Why the measured switch waits for review instead
                         of happening on its own.
+                switchRetryAt:
+                    type: string
+                    description: |-
+                        When a faster path that failed its last proof may be tried again; unset
+                         while that waits on fresh checks rather than a time.
+                    format: date-time
+                switchProving:
+                    type: boolean
+                    description: A shadow tunnel is proving path_switch now, before
+                        the pair moves to it.
             description: ServerMeshPeer describes a peer handshake, transfer and observed
                 problem.
         ServerMeshReason:

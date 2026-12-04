@@ -139,9 +139,12 @@ describe("Servers", () => {
     });
     const mesh = within(await screen.findByRole("region", { name: "Private network" }));
     const user = userEvent.setup();
-    await user.click(await mesh.findByText("mesh web-1"));
-    expect(mesh.getByText("Running")).toBeVisible();
-    expect(mesh.getByText("192.0.2.20:41100")).toBeVisible();
+    // The pair is listed once, under the servers, with its facts a click away.
+    const pair = await mesh.findByRole("button", { name: "mesh web-1 and mesh web-2" });
+    const row = pair.closest("li") as HTMLElement;
+    expect(within(row).getByText("Running")).toBeVisible();
+    await user.click(pair);
+    expect(within(row).getByText("192.0.2.20:41100")).toBeVisible();
     await user.click(mesh.getByText("Explicit links"));
     expect(mesh.getByText("Store / Production (10.112.0.0/26) ↔ Orders / Preview (10.112.16.0/26)")).toBeVisible();
   });

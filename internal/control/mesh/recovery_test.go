@@ -533,3 +533,87 @@ func TestFailingReturnRestoresWithinTheRollbackBound(t *testing.T) {
 		})
 	}
 }
+
+// fixtureStatus is a's row as GetServerMesh shows it, with b its peer.
+func fixtureStatus(t *testing.T, s snapshot) *v1.ServerMeshPeer {
+	t.Helper()
+	for _, srv := range s.servers {
+		srv.Connection = v1.Connection_CONNECTION_CONNECTED
+	}
+	host, pool, err := fleet.Ranges(s.config.GetOverlay(), s.config.GetContainerPool())
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := s.serverStatus(s.servers[0], s.membersInFleet(), nil, "", nil, host, pool, "")
+	for _, peer := range row.GetPeers() {
+		if peer.GetServerId() == "b" {
+			return peer
+		}
+	}
+	t.Fatalf("a's row has no peer b: %v", row)
+	return nil
+}
+
+func TestStatusSaysWhenARejectedReturnRetries(t *testing.T) {
+	s, live, candidate := recoveryFixture(t)
+	if peer := fixtureStatus(t, s); peer.GetSwitchReviewReason().GetCode() != recoveryScheduled || peer.GetSwitchRetryAt() != nil {
+		t.Fatalf("an eligible pair shows a retry: %v", peer)
+	}
+
+	failed := s.paths.now.Add(90 * time.Second)
+	s.paths.failedPathTrials[trialFailure(candidate)] = failed
+	peer := fixtureStatus(t, s)
+	if peer.GetSwitchReviewReason().GetCode() != recoveryRejected || !peer.GetSwitchRetryAt().AsTime().Equal(failed) {
+		t.Fatalf("a held trial failure shows %v", peer)
+	}
+
+	// A recorded rejection lifts at its deadline and then after a fresh hold
+	// of checks, counted from the later of the two.
+	s, live, candidate = recoveryFixture(t)
+	deadline := s.paths.now.Add(5 * time.Minute)
+	rejected := proto.CloneOf(live)
+	rejected.Rejected, rejected.RetryAfterUnix = pathSelection(candidate), deadline.Unix()
+	s.config.Paths = []*spec.FleetMeshPath{rejected}
+	s.paths.approved[pairOf("a", "b")] = rejected
+	if got := s.rejectedUntil(rejected, candidate, nil); !got.Equal(deadline.Add(pathHold)) {
+		t.Fatalf("retry at %v, want %v", got, deadline.Add(pathHold))
+	}
+	// The trial's own hold is shorter than the rejection it recorded, so the
+	// rejection's time is the one status gives.
+	s.paths.failedPathTrials[trialFailure(candidate)] = s.paths.now.Add(pathHold)
+	if got := s.rejectedUntil(rejected, candidate, nil); !got.Equal(deadline.Add(pathHold)) {
+		t.Fatalf("retry at %v beside a trial hold, want %v", got, deadline.Add(pathHold))
+	}
+
+	// A direction with no stable checks waits on checks, not a time.
+	for key, st := range s.paths.stable {
+		st.since = time.Time{}
+		s.paths.stable[key] = st
+		break
+	}
+	if got := s.rejectedUntil(rejected, candidate, nil); !got.IsZero() {
+		t.Fatalf("unstable checks gave a retry time %v", got)
+	}
+}
+
+func TestStatusMarksAPairUnderProof(t *testing.T) {
+	s, _, _ := recoveryFixture(t)
+	m := &Manager{reports: s.reports, wake: make(chan struct{}, 1)}
+	if m.provingPairs() != nil {
+		t.Fatal("no lease, yet a pair is proving")
+	}
+	if m.prepareRecovery(s, nil) == nil {
+		t.Fatal("no lease")
+	}
+	peer := fixtureStatus(t, s)
+	row := &v1.ServerMesh{ServerId: "a", Peers: []*v1.ServerMeshPeer{peer, {ServerId: "c"}}}
+	markProving([]*v1.ServerMesh{row}, m.provingPairs())
+	if !row.GetPeers()[0].GetSwitchProving() || row.GetPeers()[1].GetSwitchProving() {
+		t.Fatalf("proving marks are wrong: %v", row.GetPeers())
+	}
+	m.pathTrial.shadow = false
+	markProving([]*v1.ServerMesh{row}, m.provingPairs())
+	if row.GetPeers()[0].GetSwitchProving() {
+		t.Fatal("a fallback trial reads as a proof of a faster path")
+	}
+}

@@ -461,6 +461,62 @@ func (s snapshot) recoveryReason(live, candidate *spec.FleetMeshPath, members ma
 	return &v1.ServerMeshReason{Code: code}
 }
 
+// rejectedUntil is when a candidate that failed its proof may be proved
+// again: its rejection's deadline, then a fresh hold of checks in every
+// direction, as rejectedPath counts them. It is zero while a direction has
+// no stable checks to count from, so the wait is on checks, not a time.
+func (s snapshot) rejectedUntil(live, candidate *spec.FleetMeshPath, relay *spec.FleetMeshMember) time.Time {
+	var until time.Time
+	deadline := rejectionFor(live, candidate).GetRetryAfterUnix()
+	if proto.Equal(live.GetRejected(), pathSelection(candidate)) {
+		deadline = max(deadline, live.GetRetryAfterUnix())
+	}
+	if deadline > 0 {
+		retry := time.Unix(deadline, 0)
+		until = retry
+		for _, key := range s.pathKeys(candidate, relay) {
+			start := s.paths.stable[key].since
+			if start.IsZero() {
+				return time.Time{}
+			}
+			if start.Before(retry) {
+				start = retry
+			}
+			if at := start.Add(pathHold); at.After(until) {
+				until = at
+			}
+		}
+	}
+	if failed := s.paths.failedPathTrials[trialFailure(candidate)]; failed.After(until) {
+		until = failed
+	}
+	return until
+}
+
+// provingPairs are the pairs a shadow tunnel is proving now.
+func (m *Manager) provingPairs() map[pathPair]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	trial := m.pathTrial
+	if trial == nil || !trial.shadow {
+		return nil
+	}
+	pairs := make(map[pathPair]bool, len(trial.paths))
+	for pair := range trial.paths {
+		pairs[pair] = true
+	}
+	return pairs
+}
+
+// markProving says which pairs' faster paths a shadow tunnel is proving.
+func markProving(rows []*v1.ServerMesh, pairs map[pathPair]bool) {
+	for _, row := range rows {
+		for _, peer := range row.GetPeers() {
+			peer.SwitchProving = peer.GetPathSwitch() != nil && pairs[pairOf(row.GetServerId(), peer.GetServerId())]
+		}
+	}
+}
+
 // restorePeers names, for each automatic return this member ends that still
 // keeps previous ingress, the peer and its previous endpoint. The agent
 // writes it back at expiry if it has no pinned full-size echo on the new

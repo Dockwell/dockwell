@@ -24345,9 +24345,6 @@ msgstr "Choose automatically"
 msgid "Configure"
 msgstr "Configure"
 
-msgid "Confirmed {active} at full packet size after switching at {switched}."
-msgstr "Confirmed {active} at full packet size after switching at {switched}."
-
 msgid "Container address range"
 msgstr "Container address range"
 
@@ -24385,18 +24382,9 @@ msgstr "Link to remove"
 msgid "Link two subnets"
 msgstr "Link two subnets"
 
-msgid "Measured alternatives"
-msgstr "Measured alternatives"
-
-msgid "Moved to a faster relay address on its own at {switched}."
-msgstr "Moved to a faster relay address on its own at {switched}."
-
 msgctxt "private network state"
 msgid "Needs attention"
 msgstr "Needs attention"
-
-msgid "New relay address"
-msgstr "New relay address"
 
 msgctxt "private network state"
 msgid "No network report yet"
@@ -24411,23 +24399,14 @@ msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "Not in the network yet"
 
-msgid "Observed endpoint"
-msgstr "Observed endpoint"
-
 msgid "Options"
 msgstr "Options"
-
-msgid "Path MTU"
-msgstr "Path MTU"
 
 msgid "Private network"
 msgstr "Private network"
 
 msgid "Private network options"
 msgstr "Private network options"
-
-msgid "Proposed path {planned}"
-msgstr "Proposed path {planned}"
 
 msgid "Reading the private network"
 msgstr "Reading the private network"
@@ -24437,12 +24416,6 @@ msgstr "Relay server"
 
 msgid "Remove a link"
 msgstr "Remove a link"
-
-msgid "Restored {active} at {switched}."
-msgstr "Restored {active} at {switched}."
-
-msgid "Returned to {active} on its own at {switched}."
-msgstr "Returned to {active} on its own at {switched}."
 
 msgid "Review Tailscale plan"
 msgstr "Review Tailscale plan"
@@ -24485,37 +24458,12 @@ msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
 
-msgid "Switch to {measured}"
-msgstr "Switch to {measured}"
-
-msgid "Switched to the reviewed relay address at {switched}."
-msgstr "Switched to the reviewed relay address at {switched}."
-
-msgid "Switched to the reviewed {active} path at {switched}."
-msgstr "Switched to the reviewed {active} path at {switched}."
-
 msgid "Use detected endpoints"
 msgstr "Use detected endpoints"
-
-msgid "Using {active}. {previous} was down at {switched}."
-msgstr "Using {active}. {previous} was down at {switched}."
 
 msgctxt "private network state"
 msgid "Waiting for {peer}"
 msgstr "Waiting for {peer}"
-
-#. placeholder {0}: peer.relayServer
-msgid "via {0}"
-msgstr "via {0}"
-
-msgid "{fallbacks} using a fallback"
-msgstr "{fallbacks} using a fallback"
-
-msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
-msgstr "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
-
-msgid "{measured} passed its checks. Working paths change only after review."
-msgstr "{measured} passed its checks. Working paths change only after review."
 
 msgctxt "private network state"
 msgid "{n, plural, one {# checking paths} other {# checking paths}}"
@@ -24534,6 +24482,10 @@ msgid "{n, plural, one {# not in the network yet} other {# not in the network ye
 msgstr "{n, plural, one {# not in the network yet} other {# not in the network yet}}"
 
 msgctxt "private network state"
+msgid "{n, plural, one {# pair on a fallback} other {# pairs on a fallback}}"
+msgstr "{n, plural, one {# pair on a fallback} other {# pairs on a fallback}}"
+
+msgctxt "private network state"
 msgid "{n, plural, one {# running} other {# running}}"
 msgstr "{n, plural, one {# running} other {# running}}"
 
@@ -24546,6 +24498,10 @@ msgid "{n, plural, one {# waiting for another server} other {# waiting for anoth
 msgstr "{n, plural, one {# waiting for another server} other {# waiting for another server}}"
 
 msgctxt "private network state"
+msgid "{n, plural, one {# with a pair on a fallback} other {# with pairs on a fallback}}"
+msgstr "{n, plural, one {# with a pair on a fallback} other {# with pairs on a fallback}}"
+
+msgctxt "private network state"
 msgid "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
 msgstr "{n, plural, one {# with no network report yet} other {# with no network report yet}}"
 
@@ -24553,11 +24509,139 @@ msgctxt "private network state"
 msgid "{n, plural, one {# with no path} other {# with no path}}"
 msgstr "{n, plural, one {# with no path} other {# with no path}}"
 
+msgctxt "private network pair state"
+msgid "{proving, plural, one {# pair proving a faster path} other {# pairs proving a faster path}}"
+msgstr "{proving, plural, one {# pair proving a faster path} other {# pairs proving a faster path}}"
+
+msgctxt "private network pair state"
+msgid "{returning, plural, one {# pair returning} other {# pairs returning}}"
+msgstr "{returning, plural, one {# pair returning} other {# pairs returning}}"
+
+msgctxt "private network pair state"
+msgid "{review, plural, one {# switch to review} other {# switches to review}}"
+msgstr "{review, plural, one {# switch to review} other {# switches to review}}"
+
+msgid "Back on {active} <0/>, after the new path failed"
+msgstr "Back on {active} <0/>, after the new path failed"
+
+msgid "Back on {active} on its own <0/>, checked at full packet size"
+msgstr "Back on {active} on its own <0/>, checked at full packet size"
+
+msgid "Back on {active} on its own <0/>, checking at full packet size"
+msgstr "Back on {active} on its own <0/>, checking at full packet size"
+
+msgid "Each pair"
+msgstr "Each pair"
+
+msgid "Every pair is running."
+msgstr "Every pair is running."
+
+msgid "Last handshake"
+msgstr "Last handshake"
+
+msgid "Measured alternatives"
+msgstr "Measured alternatives"
+
+msgid "Moved to a faster relay address on its own <0/>, checking at full packet size"
+msgstr "Moved to a faster relay address on its own <0/>, checking at full packet size"
+
+msgid "New relay address"
+msgstr "New relay address"
+
+msgctxt "private network pair state"
+msgid "Not connected yet"
+msgstr "Not connected yet"
+
+msgid "Observed endpoint"
+msgstr "Observed endpoint"
+
+msgctxt "private network pair state"
+msgid "On a fallback"
+msgstr "On a fallback"
+
+msgid "On the reviewed relay address since <0/>"
+msgstr "On the reviewed relay address since <0/>"
+
+msgid "On the reviewed relay address since <0/>, checked at full packet size"
+msgstr "On the reviewed relay address since <0/>, checked at full packet size"
+
+msgid "On {active} since your review <0/>"
+msgstr "On {active} since your review <0/>"
+
+msgid "On {active} since your review <0/>, checked at full packet size"
+msgstr "On {active} since your review <0/>, checked at full packet size"
+
+msgid "Packet size"
+msgstr "Packet size"
+
+msgid "Pairs"
+msgstr "Pairs"
+
+msgid "Pairs that need a look"
+msgstr "Pairs that need a look"
+
+msgid "Proposed path"
+msgstr "Proposed path"
+
+msgid "Proposed path {planned}"
+msgstr "Proposed path {planned}"
+
+msgctxt "private network pair state"
+msgid "Proving a faster path"
+msgstr "Proving a faster path"
+
+msgid "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
+msgstr "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
+
+msgctxt "private network pair state"
+msgid "Returning"
+msgstr "Returning"
+
+msgid "Show all {total} pairs"
+msgstr "Show all {total} pairs"
+
+msgid "Show fewer pairs"
+msgstr "Show fewer pairs"
+
+msgctxt "private network pair"
+msgid "Since"
+msgstr "Since"
+
+msgid "Switch to {measured}"
+msgstr "Switch to {measured}"
+
+msgid "Traffic"
+msgstr "Traffic"
+
+msgid "via {relay}"
+msgstr "via {relay}"
+
+msgid "{first} and {second}"
+msgstr "{first} and {second}"
+
+msgid "{measured} failed its last proof. Dockwell tries again in <0/>."
+msgstr "{measured} failed its last proof. Dockwell tries again in <0/>."
+
+msgid "{measured} failed its last proof. Dockwell tries again once its checks hold."
+msgstr "{measured} failed its last proof. Dockwell tries again once its checks hold."
+
+msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
+msgstr "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
+
+msgid "{measured} passed its checks. Working paths change only after review."
+msgstr "{measured} passed its checks. Working paths change only after review."
+
+msgid "{mtu} bytes"
+msgstr "{mtu} bytes"
+
+msgid "{previous} stopped answering <0/>"
+msgstr "{previous} stopped answering <0/>"
+
 msgid "{received} received · {sent} sent"
 msgstr "{received} received · {sent} sent"
 
-msgid "{rtt} ms"
-msgstr "{rtt} ms"
+msgid "{state} in {ms} ms"
+msgstr "{state} in {ms} ms"
 
 msgid "All activity"
 msgstr "All activity"
@@ -25363,9 +25447,6 @@ msgstr "Since boot"
 
 msgid "The agent hasn't said what this server is yet."
 msgstr "The agent hasn't said what this server is yet."
-
-msgid "Traffic"
-msgstr "Traffic"
 
 msgid "Traffic over the last few minutes, now {rx} in and {tx} out"
 msgstr "Traffic over the last few minutes, now {rx} in and {tx} out"
@@ -26264,9 +26345,6 @@ msgstr "{fromServer} to {toServer} over {kind} ({result})"
 
 msgid "{fromServer} to {toServer} over {kind} ({result}, source {source})"
 msgstr "{fromServer} to {toServer} over {kind} ({result}, source {source})"
-
-msgid "{state} in {ms} ms"
-msgstr "{state} in {ms} ms"
 
 msgid "A certificate came for {domain} on port 80 or 443, as of {when}"
 msgstr "A certificate came for {domain} on port 80 or 443, as of {when}"

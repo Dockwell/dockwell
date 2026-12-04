@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
@@ -32,10 +31,11 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { type CSSProperties, useId, useState } from "react";
 
-import { formatBytes, formatDateTime } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 
+import { calmPair, MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
+import { type MeshPair, meshPairs, onFallback } from "./meshPairs";
 import { useMeshWords } from "./meshWords";
 import { serverStateKind, useServerState, useServerStateCounts } from "./serverState";
 import { useSharedFleetView } from "./useFleet";
@@ -91,6 +91,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
   const [unfolded, setUnfoldedHere] = useState(rememberedUnfolded);
   const listId = useId();
   const states = useMeshStates();
+  const fleetServers = useSharedFleetView()?.servers;
   const mesh = read.data;
   if (!mayRead.allowed || (!showSetup && !mesh?.retirements.length)) return null;
   const setUnfolded = (next: boolean) => {
@@ -123,6 +124,12 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
       onDone: again,
     });
   const servers = mesh?.servers ?? [];
+  // A pair is seen from the end whose agent reports, as a server that's down last said what it no longer knows.
+  const live = (id: string) => {
+    const known = fleetServers?.find((s) => s.id === id);
+    return !known || serverStateKind(known.connection) === "live";
+  };
+  const pairs = meshPairs(servers, live);
   const pending = mesh?.changeId ?? "";
   // A row that asks for the plan the whole fleet shares asks for the one the card's head offers, so it has no button.
   const fleetPlan = (server: ServerMesh) =>
@@ -199,19 +206,21 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
           <SkeletonRows rows={skeletonRows} lead="icon" end="value" dense />
         </Loading>
       ) : null}
-      {folds ? (
+      {mesh && servers.length > 0 ? (
         <div className="mesh-fold">
-          <MeshCounts servers={servers} />
-          <button
-            type="button"
-            className="mesh-fold-toggle"
-            aria-expanded={unfolded}
-            aria-controls={listId}
-            onClick={() => setUnfolded(!unfolded)}
-          >
-            <Icon name="chevron-right" size={14} className="mesh-chevron" />
-            {unfolded ? <Trans>Show fewer</Trans> : <Trans>Show each server</Trans>}
-          </button>
+          <MeshCounts servers={servers} pairs={pairs} />
+          {folds ? (
+            <button
+              type="button"
+              className="mesh-fold-toggle"
+              aria-expanded={unfolded}
+              aria-controls={listId}
+              onClick={() => setUnfolded(!unfolded)}
+            >
+              <Icon name="chevron-right" size={14} className="mesh-chevron" />
+              {unfolded ? <Trans>Show fewer</Trans> : <Trans>Show each server</Trans>}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {mesh ? (
@@ -229,12 +238,12 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
               server={server}
               action={rowAction(server)}
               onAction={mayPlan.allowed ? act : undefined}
-              onSwitchPath={mayPlan.allowed ? switchPath : undefined}
               onRotate={mayPlan.allowed && server.canRotateKey ? rotate : undefined}
             />
           ))}
         </ul>
       ) : null}
+      {mesh ? <MeshPairs pairs={pairs} onSwitchPath={mayPlan.allowed ? switchPath : undefined} /> : null}
       {mesh && mesh.retirements.length > 0 ? (
         <details className="mesh-more" open>
           <summary>
@@ -292,6 +301,7 @@ type MeshKey =
   | "waiting"
   | "no_path"
   | "needs_attention"
+  | "on_fallback"
   | "other"
   | "no_report"
   | "waiting_peer"
@@ -305,6 +315,7 @@ const KEY_ORDER: readonly MeshKey[] = [
   "down",
   "no_path",
   "needs_attention",
+  "on_fallback",
   "other",
   "no_report",
   "waiting_peer",
@@ -317,17 +328,24 @@ const KEY_ORDER: readonly MeshKey[] = [
 
 /** The states folding never hides. */
 // A server that's down or waiting is the server list's to show: folded, the counts line says it, so the fold stays a line.
-const NEEDS_LOOK: ReadonlySet<MeshKey> = new Set(["no_path", "needs_attention", "other"]);
+const NEEDS_LOOK: ReadonlySet<MeshKey> = new Set(["no_path", "needs_attention", "on_fallback", "other"]);
+
+/** How many of a server's pairs run on a fallback, as its own report says. */
+function fallbackPairs(server: ServerMesh): number {
+  return server.peers.filter(onFallback).length;
+}
 
 function meshKey(server: ServerMesh): MeshKey {
   switch (server.state) {
     case "waiting_agent":
       return server.reason?.code === "waiting_peer" ? "waiting_peer" : "no_report";
+    case "running":
+      // Running, with a pair on a slower path than it had: degraded, so it never reads as all well (#1049, C1).
+      return fallbackPairs(server) > 0 ? "on_fallback" : "running";
     case "no_path":
     case "needs_attention":
     case "checking_paths":
     case "starting":
-    case "running":
       return server.state;
     case "":
     case "not_joined":
@@ -390,6 +408,13 @@ function useMeshStates() {
           return t({ context: "private network state", message: "Starting WireGuard" });
         case "needs_attention":
           return t({ context: "private network state", message: "Needs attention" });
+        case "on_fallback": {
+          const n = fallbackPairs(server);
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# pair on a fallback", other: "# pairs on a fallback" }),
+          });
+        }
         case "other":
           return t({ context: "private network state", message: "In an unknown state" });
         default:
@@ -434,6 +459,11 @@ function useMeshStates() {
             context: "private network state",
             message: plural(n, { one: "# needs attention", other: "# need attention" }),
           });
+        case "on_fallback":
+          return t({
+            context: "private network state",
+            message: plural(n, { one: "# with a pair on a fallback", other: "# with pairs on a fallback" }),
+          });
         case "other":
           return t({
             context: "private network state",
@@ -449,23 +479,25 @@ function useMeshStates() {
   };
 }
 
-function onFallback(server: ServerMesh): boolean {
-  const order = ["public_ipv4", "public_ipv6", "tailscale", "relay"];
-  return server.peers.some((peer) => {
-    const previous = order.indexOf(peer.previousPath);
-    return (
-      peer.running && peer.switchReason === "active_path_failed" && previous >= 0 && order.indexOf(peer.path) > previous
-    );
-  });
-}
-
-/** The servers counted by their private network state, on one line, each with its state's glyph. */
-function MeshCounts({ servers }: { servers: readonly ServerMesh[] }) {
+/**
+ * The servers counted by their private network state, then what the pairs are doing that a person may want to know
+ * of, on one line, each with its state's glyph. It shows at every width, so a fallback never hides (#1049, C1).
+ */
+function MeshCounts({ servers, pairs }: { servers: readonly ServerMesh[]; pairs: readonly MeshPair[] }) {
   const { t } = useLingui();
   const states = useMeshStates();
+  const pairStates = usePairStates();
   const counts = new Map<MeshKey, number>();
-  const fallbacks = servers.filter(onFallback).length;
   for (const server of servers) counts.set(states.key(server), (counts.get(states.key(server)) ?? 0) + 1);
+  let proving = 0;
+  let returning = 0;
+  let review = 0;
+  for (const pair of pairs) {
+    const state = pairStates(pair);
+    if (state.key === "proving") proving++;
+    else if (state.key === "returning") returning++;
+    if (!calmPair(pair, state) && switchToReview(pair, state)) review++;
+  }
   return (
     <ul className="mesh-counts" aria-label={t`Servers by private network state`}>
       {KEY_ORDER.filter((key) => counts.has(key)).map((key) => (
@@ -473,11 +505,39 @@ function MeshCounts({ servers }: { servers: readonly ServerMesh[] }) {
           <StatusBadge status={keyStatus(key)} label={states.count(key, counts.get(key) ?? 0)} labelIsState />
         </li>
       ))}
-      {fallbacks > 0 && (
+      {proving > 0 ? (
         <li>
-          <StatusBadge status="degraded" label={t`${fallbacks} using a fallback`} labelIsState />
+          <StatusBadge
+            status="deploying"
+            label={t({
+              context: "private network pair state",
+              message: plural(proving, { one: "# pair proving a faster path", other: "# pairs proving a faster path" }),
+            })}
+            labelIsState
+          />
         </li>
-      )}
+      ) : null}
+      {returning > 0 ? (
+        <li>
+          <StatusBadge
+            status="deploying"
+            label={t({
+              context: "private network pair state",
+              message: plural(returning, { one: "# pair returning", other: "# pairs returning" }),
+            })}
+            labelIsState
+          />
+        </li>
+      ) : null}
+      {review > 0 ? (
+        <li className="mesh-count-review">
+          <Icon name="arrow-right" size={12} />
+          {t({
+            context: "private network pair state",
+            message: plural(review, { one: "# switch to review", other: "# switches to review" }),
+          })}
+        </li>
+      ) : null}
     </ul>
   );
 }
@@ -487,15 +547,14 @@ function MeshServerRow({
   action,
   onAction,
   onRotate,
-  onSwitchPath,
 }: {
   server: ServerMesh;
   /** Its own fix, where it has one; the plan the fleet shares is at the card's head. */
   action: ServerMeshAction | undefined;
   onAction?: ((action: ServerMeshAction) => void) | undefined;
   onRotate?: ((id: string) => void) | undefined;
-  onSwitchPath?: ((path: NonNullable<ServerMeshPeer["pathSwitch"]>) => void) | undefined;
 }) {
+  const { t } = useLingui();
   const [expanded, setExpanded] = useState(false);
   const { problem } = useMeshWords();
   const states = useMeshStates();
@@ -512,16 +571,26 @@ function MeshServerRow({
         </summary>
         {expanded ? (
           <div className="mesh-details">
-            {server.problem ? <div>{problem(server.reason, server.problem)}</div> : null}
-            {server.endpoint ? (
-              <div>
-                <Trans>Endpoint</Trans> <code>{server.endpoint}</code>
-              </div>
-            ) : null}
-            {server.containerBlock ? (
-              <div>
-                <Trans>Container subnet</Trans> <code>{server.containerBlock}</code>
-              </div>
+            {server.problem ? <p className="mesh-server-problem">{problem(server.reason, server.problem)}</p> : null}
+            {server.endpoint || server.containerBlock ? (
+              <dl className="facts">
+                {server.endpoint ? (
+                  <>
+                    <dt>{t`Endpoint`}</dt>
+                    <dd>
+                      <code>{server.endpoint}</code>
+                    </dd>
+                  </>
+                ) : null}
+                {server.containerBlock ? (
+                  <>
+                    <dt>{t`Container subnet`}</dt>
+                    <dd>
+                      <code>{server.containerBlock}</code>
+                    </dd>
+                  </>
+                ) : null}
+              </dl>
             ) : null}
             {onRotate ? (
               <div>
@@ -529,13 +598,6 @@ function MeshServerRow({
                   <Trans>Rotate WireGuard key</Trans>
                 </Button>
               </div>
-            ) : null}
-            {server.peers.length ? (
-              <ul className="mesh-peers">
-                {server.peers.map((peer) => (
-                  <MeshPeer key={peer.serverId} peer={peer} onSwitchPath={onSwitchPath} />
-                ))}
-              </ul>
             ) : null}
           </div>
         ) : null}
@@ -554,157 +616,6 @@ function MeshServerRow({
             <Trans>Review network plan</Trans>
           )}
         </Button>
-      ) : null}
-    </li>
-  );
-}
-
-function MeshPeer({
-  peer,
-  onSwitchPath,
-}: {
-  peer: ServerMeshPeer;
-  onSwitchPath?: ((path: NonNullable<ServerMeshPeer["pathSwitch"]>) => void) | undefined;
-}) {
-  const { t, i18n } = useLingui();
-  const { path, outcome, problem } = useMeshWords();
-  const received = formatBytes(peer.receivedBytes, i18n.locale);
-  const sent = formatBytes(peer.sentBytes, i18n.locale);
-  const milliseconds = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
-  const planned = path(peer.plannedPath);
-  const active = path(peer.path);
-  const previous = path(peer.previousPath);
-  const switched = peer.switchedAt ? formatDateTime(timestampDate(peer.switchedAt), i18n.locale) : "";
-  const fallbacks = peer.fallbackPaths.map(path).join(" · ");
-  const fallback = peer.switchReason === "active_path_failed" && switched !== "";
-  const pathSwitch = peer.pathSwitch;
-  const measured =
-    pathSwitch?.kind === "relay" && peer.path === "relay" ? t`New relay address` : path(pathSwitch?.kind ?? "");
-  return (
-    <li>
-      <div className="mesh-peer-heading">
-        <strong>{peer.name}</strong>
-        {peer.path && !fallback ? <span>{active}</span> : null}
-        {peer.relayServer ? (
-          <span>
-            <Trans>via {peer.relayServer}</Trans>
-          </span>
-        ) : null}
-        {peer.plannedPath ? (
-          <span>
-            <Trans>Proposed path {planned}</Trans>
-          </span>
-        ) : null}
-        {peer.running ? <StatusBadge status="running" label={t`Running`} /> : null}
-      </div>
-      {switched && peer.switchState === "restored" ? (
-        <span>
-          <Trans>
-            Restored {active} at {switched}.
-          </Trans>
-        </span>
-      ) : switched && peer.switchState === "confirmed" ? (
-        <span>
-          <Trans>
-            Confirmed {active} at full packet size after switching at {switched}.
-          </Trans>
-        </span>
-      ) : switched && peer.switchState === "returned" && peer.switchReason === "relay_endpoint_returned" ? (
-        <span>
-          <Trans>Moved to a faster relay address on its own at {switched}.</Trans>
-        </span>
-      ) : switched && peer.switchState === "returned" ? (
-        <span>
-          <Trans>
-            Returned to {active} on its own at {switched}.
-          </Trans>
-        </span>
-      ) : switched && peer.switchReason === "relay_endpoint_changed" ? (
-        <span>
-          <Trans>Switched to the reviewed relay address at {switched}.</Trans>
-        </span>
-      ) : switched && (peer.switchState === "reviewed" || peer.switchReason === "preferred_path_recovered") ? (
-        <span>
-          <Trans>
-            Switched to the reviewed {active} path at {switched}.
-          </Trans>
-        </span>
-      ) : fallback ? (
-        <span>
-          <Trans>
-            Using {active}. {previous} was down at {switched}.
-          </Trans>
-        </span>
-      ) : null}
-      {fallbacks ? (
-        <span>
-          <Trans>Measured alternatives</Trans> · {fallbacks}
-        </span>
-      ) : null}
-      {pathSwitch ? (
-        <div>
-          {peer.running && peer.switchReviewReason?.code === "recovery_scheduled" ? (
-            <Trans>
-              {measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own.
-            </Trans>
-          ) : peer.running ? (
-            <Trans>{measured} passed its checks. Working paths change only after review.</Trans>
-          ) : null}
-          {peer.running && peer.switchReviewReason && peer.switchReviewReason.code !== "recovery_scheduled" ? (
-            <span>{problem(peer.switchReviewReason, "")}</span>
-          ) : null}
-          {onSwitchPath ? (
-            <Button variant="secondary" size="sm" onClick={() => onSwitchPath(pathSwitch)}>
-              <Trans>Switch to {measured}</Trans>
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {peer.pathMtu ? (
-        <span>
-          <Trans>Path MTU</Trans> <code>{peer.pathMtu}</code>
-        </span>
-      ) : null}
-      {peer.lastHandshake ? <span>{formatDateTime(timestampDate(peer.lastHandshake), i18n.locale)}</span> : null}
-      {peer.observedEndpoint ? (
-        <span>
-          <Trans>Observed endpoint</Trans> <code>{peer.observedEndpoint}</code>
-        </span>
-      ) : null}
-      {peer.lastHandshake || peer.receivedBytes || peer.sentBytes ? (
-        <span>
-          <Trans>
-            {received} received · {sent} sent
-          </Trans>
-        </span>
-      ) : null}
-      {peer.problem ? <span>{problem(peer.reason, peer.problem)}</span> : null}
-      {peer.tests.length ? (
-        <ul className="mesh-tests">
-          {peer.tests.map((test) => {
-            const rtt = milliseconds.format(test.rttMicros / 1000);
-            return (
-              <li key={JSON.stringify([test.fromServer, test.toServer, test.kind, test.endpoint])}>
-                <span>
-                  {test.fromServer} → {test.toServer}
-                </span>
-                <span>{path(test.kind)}</span>
-                {test.endpoint ? <code>{test.endpoint}</code> : null}
-                {test.observedSource ? (
-                  <span>
-                    <Trans>Source</Trans> <code>{test.observedSource}</code>
-                  </span>
-                ) : null}
-                <span>{outcome(test.outcome)}</span>
-                {test.rttMicros ? (
-                  <span>
-                    <Trans>{rtt} ms</Trans>
-                  </span>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
       ) : null}
     </li>
   );

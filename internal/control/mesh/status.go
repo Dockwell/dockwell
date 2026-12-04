@@ -121,6 +121,11 @@ func (s snapshot) serverStatus(srv *v1.Server, members map[string]*spec.FleetMes
 			if peer.PathSwitch == nil {
 				peer.PathSwitch = &v1.ServerMeshPathSwitch{FirstServerId: id, SecondServerId: to, Kind: candidate.GetKind()}
 				peer.SwitchReviewReason = s.recoveryReason(live, candidate, members, relay)
+				if peer.GetSwitchReviewReason().GetCode() == recoveryRejected {
+					if at := s.rejectedUntil(live, candidate, relay); !at.IsZero() {
+						peer.SwitchRetryAt = timestamppb.New(at)
+					}
+				}
 			}
 		}
 		needsReview = needsReview || slices.ContainsFunc(peer.Tests, func(test *v1.ServerMeshPathTest) bool {
