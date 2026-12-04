@@ -84,6 +84,11 @@ type live struct {
 	// held counts a stream that ended as its agent moved to a new one, until the
 	// next opens or it runs out.
 	held *time.Timer
+	// real counts the agent's open streams, without one held for it, and realSince
+	// is when the first of them opened: what an outage's end waits on, as a held
+	// stream that's never replaced isn't the agent back (ADR 0130).
+	real      int
+	realSince time.Time
 	// dockerUnreadableSince is since when its agent hasn't been able to read
 	// Docker, as it last said, on the server's clock. Each stream says it anew.
 	dockerUnreadableSince *timestamppb.Timestamp
@@ -326,6 +331,10 @@ func (h *Hub) Attach(ctx context.Context, srv store.Server, inventory *dockwellv
 		l.strainedSince, l.strain = nil, dockwellv1.ServerStrain_SERVER_STRAIN_UNSPECIFIED
 	}
 	l.streams++
+	l.real++
+	if l.real == 1 {
+		l.realSince = now
+	}
 	if l.held != nil {
 		// The stream it held for has come, so it holds no more.
 		l.held.Stop()
@@ -370,6 +379,10 @@ func (h *Hub) detach(id string) {
 	l, ok := h.servers[id]
 	if !ok {
 		return
+	}
+	l.real--
+	if l.real <= 0 {
+		l.real, l.realSince = 0, time.Time{}
 	}
 	h.detachLocked(id, l)
 }
@@ -448,6 +461,21 @@ func (h *Hub) Record(id string, stats *dockwellv1.ServerStats) {
 	}
 	l.strainedSince, l.strain = strainOf(l.history, l.strainedSince, l.strain)
 	h.notifyLocked(id, false)
+}
+
+// Streaming says, for each server whose agent has a stream open now, when the first
+// of its open streams opened. A stream held for an agent moving to a new one isn't
+// open, though Servers reads it as connected until the hold ends (ADR 0130).
+func (h *Hub) Streaming() map[string]time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string]time.Time{}
+	for id, l := range h.servers {
+		if l.real > 0 {
+			out[id] = l.realSince
+		}
+	}
+	return out
 }
 
 // List returns every server, oldest first, without history.

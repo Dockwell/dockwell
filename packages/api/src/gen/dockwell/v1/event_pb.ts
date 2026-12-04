@@ -34,7 +34,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/event.proto.
  */
 export const file_dockwell_v1_event: GenFile = /*@__PURE__*/
-  fileDesc("Chdkb2Nrd2VsbC92MS9ldmVudC5wcm90bxILZG9ja3dlbGwudjEixwEKEUxpc3RFdmVudHNSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoBRISCgpwYWdlX3Rva2VuGAIgASgJEiUKBWtpbmRzGAMgAygOMhYuZG9ja3dlbGwudjEuRXZlbnRLaW5kEhEKCXNlcnZlcl9pZBgEIAEoCRITCgtyZXNvdXJjZV9pZBgFIAEoCRIQCghhY3Rvcl9pZBgGIAEoCRIqCgphY3Rvcl9raW5kGAcgASgOMhYuZG9ja3dlbGwudjEuQWN0b3JLaW5kIlEKEkxpc3RFdmVudHNSZXNwb25zZRIiCgZldmVudHMYASADKAsyEi5kb2Nrd2VsbC52MS5FdmVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiegoSQ291bnRFdmVudHNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRITCgtyZXNvdXJjZV9pZBgCIAEoCRIQCghhY3Rvcl9pZBgDIAEoCRIqCgphY3Rvcl9raW5kGAQgASgOMhYuZG9ja3dlbGwudjEuQWN0b3JLaW5kImEKE0NvdW50RXZlbnRzUmVzcG9uc2USKwoGY291bnRzGAEgAygLMhsuZG9ja3dlbGwudjEuRXZlbnRLaW5kQ291bnQSDQoFdG90YWwYAiABKAUSDgoGY2FwcGVkGAMgASgIIkUKDkV2ZW50S2luZENvdW50EiQKBGtpbmQYASABKA4yFi5kb2Nrd2VsbC52MS5FdmVudEtpbmQSDQoFY291bnQYAiABKAUitAEKEldhdGNoRXZlbnRzUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSJQoFa2luZHMYAiADKA4yFi5kb2Nrd2VsbC52MS5FdmVudEtpbmQSEQoJc2VydmVyX2lkGAMgASgJEhMKC3Jlc291cmNlX2lkGAQgASgJEhAKCGFjdG9yX2lkGAUgASgJEioKCmFjdG9yX2tpbmQYBiABKA4yFi5kb2Nrd2VsbC52MS5BY3RvcktpbmQidQoTV2F0Y2hFdmVudHNSZXNwb25zZRIiCgZldmVudHMYASADKAsyEi5kb2Nrd2VsbC52MS5FdmVudBIPCgdyZW1vdmVkGAIgAygJEhAKCHNuYXBzaG90GAMgASgIEhcKD25leHRfcGFnZV90b2tlbhgEIAEoCSL8BwoFRXZlbnQSCgoCaWQYASABKAkSJAoEa2luZBgCIAEoDjIWLmRvY2t3ZWxsLnYxLkV2ZW50S2luZBIOCgZhY3Rpb24YAyABKAkSKAoEdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASIQoFYWN0b3IYBSABKAsyEi5kb2Nrd2VsbC52MS5BY3RvchIlCgdzdXJmYWNlGAYgASgOMhQuZG9ja3dlbGwudjEuU3VyZmFjZRIjCgZjaGFuZ2UYByABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2USKgoHc3ViamVjdBgIIAEoCzIZLmRvY2t3ZWxsLnYxLkV2ZW50U3ViamVjdBIoCgZoZWFsdGgYCSABKAsyGC5kb2Nrd2VsbC52MS5FdmVudEhlYWx0aBIoCgZiYWNrdXAYCiABKAsyGC5kb2Nrd2VsbC52MS5FdmVudEJhY2t1cBI3Cg5wdWJsaWNfYWRkcmVzcxgLIAEoCzIfLmRvY2t3ZWxsLnYxLkV2ZW50UHVibGljQWRkcmVzcxIqCgdwcm9jZXNzGB4gASgLMhkuZG9ja3dlbGwudjEuRXZlbnRQcm9jZXNzEiwKCHRlcm1pbmFsGBQgASgLMhouZG9ja3dlbGwudjEuRXZlbnRUZXJtaW5hbBIqCgdzZXR0aW5nGB8gASgLMhkuZG9ja3dlbGwudjEuRXZlbnRTZXR0aW5nEiQKBHB1c2gYbiABKAsyFi5kb2Nrd2VsbC52MS5FdmVudFB1c2gSJgoFYWxlcnQYWiABKAsyFy5kb2Nrd2VsbC52MS5FdmVudEFsZXJ0EiwKCHRhc2tfcnVuGIIBIAEoCzIZLmRvY2t3ZWxsLnYxLkV2ZW50VGFza1J1bhIoCgZtZW1iZXIYeCABKAsyGC5kb2Nrd2VsbC52MS5FdmVudE1lbWJlchI0CgxkZXNpcmVkX3NlbnQYjAEgASgLMh0uZG9ja3dlbGwudjEuRXZlbnREZXNpcmVkU2VudBIxCgpyZWNvbmNpbGVkGI0BIAEoCzIcLmRvY2t3ZWxsLnYxLkV2ZW50UmVjb25jaWxlZBIxCgpjbG91ZGZsYXJlGNQCIAEoCzIcLmRvY2t3ZWxsLnYxLkV2ZW50Q2xvdWRmbGFyZRIuCglhcHBfb3duZXIYlgEgASgLMhouZG9ja3dlbGwudjEuRXZlbnRBcHBPd25lchItCghmYWlsMmJhbhigASABKAsyGi5kb2Nrd2VsbC52MS5FdmVudEZhaWwyYmFuEjgKDmNvbnRyb2xfYmFja3VwGL4BIAEoCzIfLmRvY2t3ZWxsLnYxLkV2ZW50Q29udHJvbEJhY2t1cCJBCg1FdmVudEZhaWwyYmFuEhEKCW9wZXJhdGlvbhgBIAEoCRIMCgRqYWlsGAIgASgJEg8KB2FkZHJlc3MYAyABKAkihgEKDUV2ZW50QXBwT3duZXISCwoDYXBwGAEgASgJEg0KBWVtYWlsGAIgASgJEgwKBHVzZXIYAyABKAkSLQoFc3RhdGUYBCABKA4yHi5kb2Nrd2VsbC52MS5DYXRhbG9nT3duZXJTdGF0ZRINCgVlcnJvchgFIAEoCRINCgV0cmllcxgGIAEoBSK3AQoPRXZlbnRDbG91ZGZsYXJlEhAKCHByb3ZpZGVyGAEgASgJEg4KBnRhcmdldBgCIAEoCRIMCgRuYW1lGAMgASgJEisKBmFjdGlvbhgEIAEoDjIbLmRvY2t3ZWxsLnYxLlByb3ZpZGVyQWN0aW9uEg0KBWRyaWZ0GAUgASgIEg8KB3ZlcnNpb24YBiABKAUSFAoMcmVhZF92ZXJzaW9uGAcgASgFEhEKCWNoYW5nZV9pZBgIIAEoCSJjCg9FdmVudFJlY29uY2lsZWQSEwoLc2VydmVyX25hbWUYASABKAkSDAoEa2luZBgCIAEoCRIMCgRuYW1lGAMgASgJEg4KBnJlYXNvbhgEIAEoCRIPCgdkcm9wcGVkGAUgASgNIuABCgxFdmVudFRhc2tSdW4SCgoCaWQYASABKAkSDAoEdGFzaxgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSEwoLc2VydmVyX25hbWUYBCABKAkSKAoFc3RhdGUYBSABKA4yGS5kb2Nrd2VsbC52MS5UYXNrUnVuU3RhdGUSKgoGcmVhc29uGAYgASgOMhouZG9ja3dlbGwudjEuVGFza1J1blJlYXNvbhIRCglleGl0X2NvZGUYByABKAUSEwoLaHR0cF9zdGF0dXMYCCABKAUSDQoFZXJyb3IYCSABKAkiiAEKEEV2ZW50RGVzaXJlZFNlbnQSEQoJcmVzb3VyY2VzGAEgASgNEhMKC3dpdGhfdmFsdWVzGAIgASgNEhEKCW5ld19jYWNoZRgDIAEoCBITCgtzZXJ2ZXJfbmFtZRgEIAEoCRIPCgd1bmtub3duGAUgASgNEhMKC2ZpcnN0X2NhY2hlGAYgASgIIngKDEV2ZW50UHJvY2VzcxILCgNwaWQYASABKA0SDAoEbmFtZRgCIAEoCRIMCgR1c2VyGAQgASgJEhEKCWNvbnRhaW5lchgFIAEoCRIOCgZraWxsZWQYBiABKAgSDQoFZXJyb3IYByABKAlKBAgDEARSB2NvbW1hbmQidQoMRXZlbnRTZXR0aW5nEg8KB3NldHRpbmcYASABKAkSDQoFdmFsdWUYAiABKAkSEAoIcHJldmlvdXMYAyABKAkSFAoMYmVoaW5kX3Byb3h5GAQgASgIEh0KFXByZXZpb3VzX2JlaGluZF9wcm94eRgFIAEoCCLYAwoKRXZlbnRBbGVydBIKCgJpZBgBIAEoCRIMCgRydWxlGAIgASgJEkAKCHNldmVyaXR5GAMgASgOMi4uZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQWxlcnRSdWxlLlNldmVyaXR5Eg0KBXRpdGxlGAQgASgJEhEKCXNlcnZlcl9pZBgFIAEoCRITCgtzZXJ2ZXJfbmFtZRgGIAEoCRIMCgRwYXRoGAcgASgJEi0KCW9wZW5fdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKQoFdW50aWwYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnJlYXNvbhgKIAEoCRIOCgZkZXRhaWwYCyABKAkSQgoJY29uZGl0aW9uGAwgASgOMi8uZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQWxlcnRSdWxlLkNvbmRpdGlvbhIUCgxzdWJqZWN0X25hbWUYDSABKAkSDwoHdmFyaWFudBgOIAEoCRINCgV3aGVyZRgPIAEoCRINCgV2YWx1ZRgQIAEoBRImCgp0YWtlbl9mcm9tGBEgASgLMhIuZG9ja3dlbGwudjEuQWN0b3IiqwIKDUV2ZW50VGVybWluYWwSCgoCaWQYASABKAkSDQoFdGl0bGUYAiABKAkSLQoJb3Blbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIlCgNlbmQYBCABKAsyGC5kb2Nrd2VsbC52MS5UZXJtaW5hbEVuZBINCgVlcnJvchgFIAEoCRIRCgljb250YWluZXIYBiABKAkSFAoMY29udGFpbmVyX2lkGAcgASgJEicKC3BhcnRpY2lwYW50GAggASgLMhIuZG9ja3dlbGwudjEuQWN0b3ISMgoKc2hhcmVfbW9kZRgJIAEoDjIeLmRvY2t3ZWxsLnYxLlRlcm1pbmFsU2hhcmVNb2RlEhQKDHNoYXJlX3JlYXNvbhgKIAEoCSLtAQoLRXZlbnRCYWNrdXASCgoCaWQYASABKAkSDgoGdm9sdW1lGAIgASgJEhMKC3NlcnZlcl9uYW1lGAMgASgJEikKBm1ldGhvZBgEIAEoDjIZLmRvY2t3ZWxsLnYxLkJhY2t1cE1ldGhvZBISCgpzaXplX2J5dGVzGAUgASgDEg0KBWVycm9yGAYgASgJEhMKC2Rlc3RpbmF0aW9uGAcgASgJEicKBWRyaWxsGAggASgOMhguZG9ja3dlbGwudjEuRHJpbGxSZXN1bHQSDgoGcmVhc29uGAkgASgJEhEKCXNlcnZlcl9pZBg8IAEoCSJMCglFdmVudFB1c2gSDwoHaG9va19pZBgBIAEoCRIuCghkZWxpdmVyeRgCIAEoCzIcLmRvY2t3ZWxsLnYxLkdpdEhvb2tEZWxpdmVyeSI3ChJFdmVudFB1YmxpY0FkZHJlc3MSDwoHYWRkcmVzcxgBIAEoCRIQCghwcmV2aW91cxgCIAEoCSLUAQoLRXZlbnRIZWFsdGgSEQoJc2VydmVyX2lkGAEgASgJEhMKC3NlcnZlcl9uYW1lGAIgASgJEicKBXN0YXRlGAMgASgOMhguZG9ja3dlbGwudjEuSGVhbHRoU3RhdGUSKgoIcHJldmlvdXMYBCABKA4yGC5kb2Nrd2VsbC52MS5IZWFsdGhTdGF0ZRIOCgZvdXRwdXQYBSABKAkSDQoFZmxpcHMYBiABKAUSKQoFc2luY2UYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqICCgxFdmVudFN1YmplY3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRINCgVzY29wZRgDIAEoCRIMCgRwYXRoGAQgASgJEg8KB3RvX3BhdGgYZCABKAkSEwoLd2F5X2JhY2tfaW4YZSABKAgSEAoIZm9yX2dvb2QYZiABKAgSEgoKc2l6ZV9ieXRlcxhnIAEoBBINCgVwYXRocxhoIAMoCRISCgpwYXRoX2NvdW50GGkgASgNEhcKD2VudHJpZXNfY2hhbmdlZBhqIAEoBBIXCg9lbnRyaWVzX3NraXBwZWQYayABKAQSDwoHc3RvcHBlZBhsIAEoCRIVCg1zb3VyY2Vfb3JpZ2luGG0gASgJEhIKCnZhbHVlX25hbWUYPCABKAkigwIKC0V2ZW50TWVtYmVyEg0KBWVtYWlsGAEgASgJEgwKBG5hbWUYAiABKAkSHwoEcm9sZRgDIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSEgoKcHJvamVjdF9pZBgEIAEoCRIUCgxwcm9qZWN0X25hbWUYBSABKAkSDwoHYWRkcmVzcxgGIAEoCRIoCg1wcmV2aW91c19yb2xlGAcgASgOMhEuZG9ja3dlbGwudjEuUm9sZRIQCghzZXNzaW9ucxgIIAEoBRIOCgZ0b2tlbnMYCSABKAUSDwoHaW52aXRlcxgKIAEoBRIPCgdjaGFuZ2VzGAsgASgFEg0KBWxpbmtzGAwgASgFIkQKEkV2ZW50Q29udHJvbEJhY2t1cBIOCgZidW5kbGUYASABKAkSDQoFcGxhY2UYAiABKAkSDwoHcHJvYmxlbRgDIAEoCSqPAgoJRXZlbnRLaW5kEhoKFkVWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABIVChFFVkVOVF9LSU5EX0NIQU5HRRABEhUKEUVWRU5UX0tJTkRfU0VSVkVSEAISFQoRRVZFTlRfS0lORF9BQ0NFU1MQAxIVChFFVkVOVF9LSU5EX0hFQUxUSBAEEhUKEUVWRU5UX0tJTkRfQkFDS1VQEAUSFwoTRVZFTlRfS0lORF9TRVRUSU5HUxAKEhMKD0VWRU5UX0tJTkRfUFVTSBBuEhQKEEVWRU5UX0tJTkRfQUxFUlQQWhIUCg9FVkVOVF9LSU5EX1RBU0sQggESGQoURVZFTlRfS0lORF9BUFBfT1dORVIQlgEy6QIKDEV2ZW50U2VydmljZRJ0CgpMaXN0RXZlbnRzEh4uZG9ja3dlbGwudjEuTGlzdEV2ZW50c1JlcXVlc3QaHy5kb2Nrd2VsbC52MS5MaXN0RXZlbnRzUmVzcG9uc2UiJZACAaC7GAHAuxgCyLsYAtC7GASC0+STAgwSCi92MS9ldmVudHMSfQoLQ291bnRFdmVudHMSHy5kb2Nrd2VsbC52MS5Db3VudEV2ZW50c1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5Db3VudEV2ZW50c1Jlc3BvbnNlIiuQAgGguxgBwLsYAsi7GALQuxgEgtPkkwISEhAvdjEvZXZlbnRzOmNvdW50EmQKC1dhdGNoRXZlbnRzEh8uZG9ja3dlbGwudjEuV2F0Y2hFdmVudHNSZXF1ZXN0GiAuZG9ja3dlbGwudjEuV2F0Y2hFdmVudHNSZXNwb25zZSIQoLsYAcC7GALIuxgC0LsYBDABQqMBCg9jb20uZG9ja3dlbGwudjFCCkV2ZW50UHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_auth, file_dockwell_v1_backup, file_dockwell_v1_catalog, file_dockwell_v1_change, file_dockwell_v1_githook, file_dockwell_v1_health, file_dockwell_v1_options, file_dockwell_v1_task, file_dockwell_v1_terminal, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chdkb2Nrd2VsbC92MS9ldmVudC5wcm90bxILZG9ja3dlbGwudjEixwEKEUxpc3RFdmVudHNSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoBRISCgpwYWdlX3Rva2VuGAIgASgJEiUKBWtpbmRzGAMgAygOMhYuZG9ja3dlbGwudjEuRXZlbnRLaW5kEhEKCXNlcnZlcl9pZBgEIAEoCRITCgtyZXNvdXJjZV9pZBgFIAEoCRIQCghhY3Rvcl9pZBgGIAEoCRIqCgphY3Rvcl9raW5kGAcgASgOMhYuZG9ja3dlbGwudjEuQWN0b3JLaW5kIlEKEkxpc3RFdmVudHNSZXNwb25zZRIiCgZldmVudHMYASADKAsyEi5kb2Nrd2VsbC52MS5FdmVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiegoSQ291bnRFdmVudHNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRITCgtyZXNvdXJjZV9pZBgCIAEoCRIQCghhY3Rvcl9pZBgDIAEoCRIqCgphY3Rvcl9raW5kGAQgASgOMhYuZG9ja3dlbGwudjEuQWN0b3JLaW5kImEKE0NvdW50RXZlbnRzUmVzcG9uc2USKwoGY291bnRzGAEgAygLMhsuZG9ja3dlbGwudjEuRXZlbnRLaW5kQ291bnQSDQoFdG90YWwYAiABKAUSDgoGY2FwcGVkGAMgASgIIkUKDkV2ZW50S2luZENvdW50EiQKBGtpbmQYASABKA4yFi5kb2Nrd2VsbC52MS5FdmVudEtpbmQSDQoFY291bnQYAiABKAUitAEKEldhdGNoRXZlbnRzUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSJQoFa2luZHMYAiADKA4yFi5kb2Nrd2VsbC52MS5FdmVudEtpbmQSEQoJc2VydmVyX2lkGAMgASgJEhMKC3Jlc291cmNlX2lkGAQgASgJEhAKCGFjdG9yX2lkGAUgASgJEioKCmFjdG9yX2tpbmQYBiABKA4yFi5kb2Nrd2VsbC52MS5BY3RvcktpbmQidQoTV2F0Y2hFdmVudHNSZXNwb25zZRIiCgZldmVudHMYASADKAsyEi5kb2Nrd2VsbC52MS5FdmVudBIPCgdyZW1vdmVkGAIgAygJEhAKCHNuYXBzaG90GAMgASgIEhcKD25leHRfcGFnZV90b2tlbhgEIAEoCSKtCAoFRXZlbnQSCgoCaWQYASABKAkSJAoEa2luZBgCIAEoDjIWLmRvY2t3ZWxsLnYxLkV2ZW50S2luZBIOCgZhY3Rpb24YAyABKAkSKAoEdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASIQoFYWN0b3IYBSABKAsyEi5kb2Nrd2VsbC52MS5BY3RvchIlCgdzdXJmYWNlGAYgASgOMhQuZG9ja3dlbGwudjEuU3VyZmFjZRIjCgZjaGFuZ2UYByABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2USKgoHc3ViamVjdBgIIAEoCzIZLmRvY2t3ZWxsLnYxLkV2ZW50U3ViamVjdBIoCgZoZWFsdGgYCSABKAsyGC5kb2Nrd2VsbC52MS5FdmVudEhlYWx0aBIoCgZiYWNrdXAYCiABKAsyGC5kb2Nrd2VsbC52MS5FdmVudEJhY2t1cBI3Cg5wdWJsaWNfYWRkcmVzcxgLIAEoCzIfLmRvY2t3ZWxsLnYxLkV2ZW50UHVibGljQWRkcmVzcxIqCgdwcm9jZXNzGB4gASgLMhkuZG9ja3dlbGwudjEuRXZlbnRQcm9jZXNzEiwKCHRlcm1pbmFsGBQgASgLMhouZG9ja3dlbGwudjEuRXZlbnRUZXJtaW5hbBIqCgdzZXR0aW5nGB8gASgLMhkuZG9ja3dlbGwudjEuRXZlbnRTZXR0aW5nEiQKBHB1c2gYbiABKAsyFi5kb2Nrd2VsbC52MS5FdmVudFB1c2gSJgoFYWxlcnQYWiABKAsyFy5kb2Nrd2VsbC52MS5FdmVudEFsZXJ0EiwKCHRhc2tfcnVuGIIBIAEoCzIZLmRvY2t3ZWxsLnYxLkV2ZW50VGFza1J1bhIoCgZtZW1iZXIYeCABKAsyGC5kb2Nrd2VsbC52MS5FdmVudE1lbWJlchI0CgxkZXNpcmVkX3NlbnQYjAEgASgLMh0uZG9ja3dlbGwudjEuRXZlbnREZXNpcmVkU2VudBIxCgpyZWNvbmNpbGVkGI0BIAEoCzIcLmRvY2t3ZWxsLnYxLkV2ZW50UmVjb25jaWxlZBIxCgpjbG91ZGZsYXJlGNQCIAEoCzIcLmRvY2t3ZWxsLnYxLkV2ZW50Q2xvdWRmbGFyZRIuCglhcHBfb3duZXIYlgEgASgLMhouZG9ja3dlbGwudjEuRXZlbnRBcHBPd25lchItCghmYWlsMmJhbhigASABKAsyGi5kb2Nrd2VsbC52MS5FdmVudEZhaWwyYmFuEjgKDmNvbnRyb2xfYmFja3VwGL4BIAEoCzIfLmRvY2t3ZWxsLnYxLkV2ZW50Q29udHJvbEJhY2t1cBIvCgZvdXRhZ2UYqgEgASgLMh4uZG9ja3dlbGwudjEuRXZlbnRTZXJ2ZXJPdXRhZ2UihgEKEUV2ZW50U2VydmVyT3V0YWdlEhMKC3NlcnZlcl9uYW1lGAEgASgJEi0KCWRvd25fdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJYmFja190aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJBCg1FdmVudEZhaWwyYmFuEhEKCW9wZXJhdGlvbhgBIAEoCRIMCgRqYWlsGAIgASgJEg8KB2FkZHJlc3MYAyABKAkihgEKDUV2ZW50QXBwT3duZXISCwoDYXBwGAEgASgJEg0KBWVtYWlsGAIgASgJEgwKBHVzZXIYAyABKAkSLQoFc3RhdGUYBCABKA4yHi5kb2Nrd2VsbC52MS5DYXRhbG9nT3duZXJTdGF0ZRINCgVlcnJvchgFIAEoCRINCgV0cmllcxgGIAEoBSK3AQoPRXZlbnRDbG91ZGZsYXJlEhAKCHByb3ZpZGVyGAEgASgJEg4KBnRhcmdldBgCIAEoCRIMCgRuYW1lGAMgASgJEisKBmFjdGlvbhgEIAEoDjIbLmRvY2t3ZWxsLnYxLlByb3ZpZGVyQWN0aW9uEg0KBWRyaWZ0GAUgASgIEg8KB3ZlcnNpb24YBiABKAUSFAoMcmVhZF92ZXJzaW9uGAcgASgFEhEKCWNoYW5nZV9pZBgIIAEoCSJjCg9FdmVudFJlY29uY2lsZWQSEwoLc2VydmVyX25hbWUYASABKAkSDAoEa2luZBgCIAEoCRIMCgRuYW1lGAMgASgJEg4KBnJlYXNvbhgEIAEoCRIPCgdkcm9wcGVkGAUgASgNIuABCgxFdmVudFRhc2tSdW4SCgoCaWQYASABKAkSDAoEdGFzaxgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSEwoLc2VydmVyX25hbWUYBCABKAkSKAoFc3RhdGUYBSABKA4yGS5kb2Nrd2VsbC52MS5UYXNrUnVuU3RhdGUSKgoGcmVhc29uGAYgASgOMhouZG9ja3dlbGwudjEuVGFza1J1blJlYXNvbhIRCglleGl0X2NvZGUYByABKAUSEwoLaHR0cF9zdGF0dXMYCCABKAUSDQoFZXJyb3IYCSABKAkiiAEKEEV2ZW50RGVzaXJlZFNlbnQSEQoJcmVzb3VyY2VzGAEgASgNEhMKC3dpdGhfdmFsdWVzGAIgASgNEhEKCW5ld19jYWNoZRgDIAEoCBITCgtzZXJ2ZXJfbmFtZRgEIAEoCRIPCgd1bmtub3duGAUgASgNEhMKC2ZpcnN0X2NhY2hlGAYgASgIIngKDEV2ZW50UHJvY2VzcxILCgNwaWQYASABKA0SDAoEbmFtZRgCIAEoCRIMCgR1c2VyGAQgASgJEhEKCWNvbnRhaW5lchgFIAEoCRIOCgZraWxsZWQYBiABKAgSDQoFZXJyb3IYByABKAlKBAgDEARSB2NvbW1hbmQidQoMRXZlbnRTZXR0aW5nEg8KB3NldHRpbmcYASABKAkSDQoFdmFsdWUYAiABKAkSEAoIcHJldmlvdXMYAyABKAkSFAoMYmVoaW5kX3Byb3h5GAQgASgIEh0KFXByZXZpb3VzX2JlaGluZF9wcm94eRgFIAEoCCLYAwoKRXZlbnRBbGVydBIKCgJpZBgBIAEoCRIMCgRydWxlGAIgASgJEkAKCHNldmVyaXR5GAMgASgOMi4uZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQWxlcnRSdWxlLlNldmVyaXR5Eg0KBXRpdGxlGAQgASgJEhEKCXNlcnZlcl9pZBgFIAEoCRITCgtzZXJ2ZXJfbmFtZRgGIAEoCRIMCgRwYXRoGAcgASgJEi0KCW9wZW5fdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKQoFdW50aWwYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnJlYXNvbhgKIAEoCRIOCgZkZXRhaWwYCyABKAkSQgoJY29uZGl0aW9uGAwgASgOMi8uZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuQWxlcnRSdWxlLkNvbmRpdGlvbhIUCgxzdWJqZWN0X25hbWUYDSABKAkSDwoHdmFyaWFudBgOIAEoCRINCgV3aGVyZRgPIAEoCRINCgV2YWx1ZRgQIAEoBRImCgp0YWtlbl9mcm9tGBEgASgLMhIuZG9ja3dlbGwudjEuQWN0b3IiqwIKDUV2ZW50VGVybWluYWwSCgoCaWQYASABKAkSDQoFdGl0bGUYAiABKAkSLQoJb3Blbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIlCgNlbmQYBCABKAsyGC5kb2Nrd2VsbC52MS5UZXJtaW5hbEVuZBINCgVlcnJvchgFIAEoCRIRCgljb250YWluZXIYBiABKAkSFAoMY29udGFpbmVyX2lkGAcgASgJEicKC3BhcnRpY2lwYW50GAggASgLMhIuZG9ja3dlbGwudjEuQWN0b3ISMgoKc2hhcmVfbW9kZRgJIAEoDjIeLmRvY2t3ZWxsLnYxLlRlcm1pbmFsU2hhcmVNb2RlEhQKDHNoYXJlX3JlYXNvbhgKIAEoCSLtAQoLRXZlbnRCYWNrdXASCgoCaWQYASABKAkSDgoGdm9sdW1lGAIgASgJEhMKC3NlcnZlcl9uYW1lGAMgASgJEikKBm1ldGhvZBgEIAEoDjIZLmRvY2t3ZWxsLnYxLkJhY2t1cE1ldGhvZBISCgpzaXplX2J5dGVzGAUgASgDEg0KBWVycm9yGAYgASgJEhMKC2Rlc3RpbmF0aW9uGAcgASgJEicKBWRyaWxsGAggASgOMhguZG9ja3dlbGwudjEuRHJpbGxSZXN1bHQSDgoGcmVhc29uGAkgASgJEhEKCXNlcnZlcl9pZBg8IAEoCSJMCglFdmVudFB1c2gSDwoHaG9va19pZBgBIAEoCRIuCghkZWxpdmVyeRgCIAEoCzIcLmRvY2t3ZWxsLnYxLkdpdEhvb2tEZWxpdmVyeSI3ChJFdmVudFB1YmxpY0FkZHJlc3MSDwoHYWRkcmVzcxgBIAEoCRIQCghwcmV2aW91cxgCIAEoCSLUAQoLRXZlbnRIZWFsdGgSEQoJc2VydmVyX2lkGAEgASgJEhMKC3NlcnZlcl9uYW1lGAIgASgJEicKBXN0YXRlGAMgASgOMhguZG9ja3dlbGwudjEuSGVhbHRoU3RhdGUSKgoIcHJldmlvdXMYBCABKA4yGC5kb2Nrd2VsbC52MS5IZWFsdGhTdGF0ZRIOCgZvdXRwdXQYBSABKAkSDQoFZmxpcHMYBiABKAUSKQoFc2luY2UYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqICCgxFdmVudFN1YmplY3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRINCgVzY29wZRgDIAEoCRIMCgRwYXRoGAQgASgJEg8KB3RvX3BhdGgYZCABKAkSEwoLd2F5X2JhY2tfaW4YZSABKAgSEAoIZm9yX2dvb2QYZiABKAgSEgoKc2l6ZV9ieXRlcxhnIAEoBBINCgVwYXRocxhoIAMoCRISCgpwYXRoX2NvdW50GGkgASgNEhcKD2VudHJpZXNfY2hhbmdlZBhqIAEoBBIXCg9lbnRyaWVzX3NraXBwZWQYayABKAQSDwoHc3RvcHBlZBhsIAEoCRIVCg1zb3VyY2Vfb3JpZ2luGG0gASgJEhIKCnZhbHVlX25hbWUYPCABKAkigwIKC0V2ZW50TWVtYmVyEg0KBWVtYWlsGAEgASgJEgwKBG5hbWUYAiABKAkSHwoEcm9sZRgDIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSEgoKcHJvamVjdF9pZBgEIAEoCRIUCgxwcm9qZWN0X25hbWUYBSABKAkSDwoHYWRkcmVzcxgGIAEoCRIoCg1wcmV2aW91c19yb2xlGAcgASgOMhEuZG9ja3dlbGwudjEuUm9sZRIQCghzZXNzaW9ucxgIIAEoBRIOCgZ0b2tlbnMYCSABKAUSDwoHaW52aXRlcxgKIAEoBRIPCgdjaGFuZ2VzGAsgASgFEg0KBWxpbmtzGAwgASgFIkQKEkV2ZW50Q29udHJvbEJhY2t1cBIOCgZidW5kbGUYASABKAkSDQoFcGxhY2UYAiABKAkSDwoHcHJvYmxlbRgDIAEoCSqmAgoJRXZlbnRLaW5kEhoKFkVWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABIVChFFVkVOVF9LSU5EX0NIQU5HRRABEhUKEUVWRU5UX0tJTkRfU0VSVkVSEAISFQoRRVZFTlRfS0lORF9BQ0NFU1MQAxIVChFFVkVOVF9LSU5EX0hFQUxUSBAEEhUKEUVWRU5UX0tJTkRfQkFDS1VQEAUSFwoTRVZFTlRfS0lORF9TRVRUSU5HUxAKEhMKD0VWRU5UX0tJTkRfUFVTSBBuEhQKEEVWRU5UX0tJTkRfQUxFUlQQWhIUCg9FVkVOVF9LSU5EX1RBU0sQggESGQoURVZFTlRfS0lORF9BUFBfT1dORVIQlgESFQoQRVZFTlRfS0lORF9GTEVFVBCqATLpAgoMRXZlbnRTZXJ2aWNlEnQKCkxpc3RFdmVudHMSHi5kb2Nrd2VsbC52MS5MaXN0RXZlbnRzUmVxdWVzdBofLmRvY2t3ZWxsLnYxLkxpc3RFdmVudHNSZXNwb25zZSIlkAIBoLsYAcC7GALIuxgC0LsYBILT5JMCDBIKL3YxL2V2ZW50cxJ9CgtDb3VudEV2ZW50cxIfLmRvY2t3ZWxsLnYxLkNvdW50RXZlbnRzUmVxdWVzdBogLmRvY2t3ZWxsLnYxLkNvdW50RXZlbnRzUmVzcG9uc2UiK5ACAaC7GAHAuxgCyLsYAtC7GASC0+STAhISEC92MS9ldmVudHM6Y291bnQSZAoLV2F0Y2hFdmVudHMSHy5kb2Nrd2VsbC52MS5XYXRjaEV2ZW50c1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5XYXRjaEV2ZW50c1Jlc3BvbnNlIhCguxgBwLsYAsi7GALQuxgEMAFCowEKD2NvbS5kb2Nrd2VsbC52MUIKRXZlbnRQcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_auth, file_dockwell_v1_backup, file_dockwell_v1_catalog, file_dockwell_v1_change, file_dockwell_v1_githook, file_dockwell_v1_health, file_dockwell_v1_options, file_dockwell_v1_task, file_dockwell_v1_terminal, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListEventsRequest asks for a page of events. The filters narrow it, and
@@ -195,7 +195,8 @@ export type CountEventsResponse = Message<"dockwell.v1.CountEventsResponse"> & {
   counts: EventKindCount[];
 
   /**
-   * How many events of every kind together the caller may list.
+   * How many events of every kind together the caller may list, each once:
+   * EVENT_KIND_FLEET, whose events are of another kind too, is left out.
    *
    * @generated from field: int32 total = 2;
    */
@@ -548,6 +549,15 @@ export type Event = Message<"dockwell.v1.Event"> & {
    * @generated from field: dockwell.v1.EventControlBackup control_backup = 190;
    */
   controlBackup?: EventControlBackup | undefined;
+
+  /**
+   * When a server went down and how long it was, for "server.down" and
+   * "server.back". Its subject is the server. Numbered in the block the fleet
+   * screens hold, 170 to 179.
+   *
+   * @generated from field: dockwell.v1.EventServerOutage outage = 170;
+   */
+  outage?: EventServerOutage | undefined;
 };
 
 /**
@@ -556,6 +566,45 @@ export type Event = Message<"dockwell.v1.Event"> & {
  */
 export const EventSchema: GenMessage<Event> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_event, 7);
+
+/**
+ * EventServerOutage is a server's agent going quiet for long enough to call the
+ * server down, or coming back after that. One that's back within a minute isn't
+ * told, and one that comes back only for a moment stays down, so an agent that
+ * flaps makes one pair.
+ *
+ * @generated from message dockwell.v1.EventServerOutage
+ */
+export type EventServerOutage = Message<"dockwell.v1.EventServerOutage"> & {
+  /**
+   * The server, by name, as it is now.
+   *
+   * @generated from field: string server_name = 1;
+   */
+  serverName: string;
+
+  /**
+   * When its agent was last heard before it went quiet, or when the control plane
+   * started, if that's later.
+   *
+   * @generated from field: google.protobuf.Timestamp down_time = 2;
+   */
+  downTime?: Timestamp | undefined;
+
+  /**
+   * When its agent connected again, for "server.back".
+   *
+   * @generated from field: google.protobuf.Timestamp back_time = 3;
+   */
+  backTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.EventServerOutage.
+ * Use `create(EventServerOutageSchema)` to create a new message.
+ */
+export const EventServerOutageSchema: GenMessage<EventServerOutage> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_event, 8);
 
 /**
  * EventFail2ban identifies a manual ban or unban whose outcome is unknown.
@@ -590,7 +639,7 @@ export type EventFail2ban = Message<"dockwell.v1.EventFail2ban"> & {
  * Use `create(EventFail2banSchema)` to create a new message.
  */
 export const EventFail2banSchema: GenMessage<EventFail2ban> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 8);
+  messageDesc(file_dockwell_v1_event, 9);
 
 /**
  * EventAppOwner says what became of making a catalog app's owner: made, failed with
@@ -645,7 +694,7 @@ export type EventAppOwner = Message<"dockwell.v1.EventAppOwner"> & {
  * Use `create(EventAppOwnerSchema)` to create a new message.
  */
 export const EventAppOwnerSchema: GenMessage<EventAppOwner> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 9);
+  messageDesc(file_dockwell_v1_event, 10);
 
 /**
  * EventCloudflare is one thing Dockwell wrote at Cloudflare, or found gone there.
@@ -716,7 +765,7 @@ export type EventCloudflare = Message<"dockwell.v1.EventCloudflare"> & {
  * Use `create(EventCloudflareSchema)` to create a new message.
  */
 export const EventCloudflareSchema: GenMessage<EventCloudflare> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 10);
+  messageDesc(file_dockwell_v1_event, 11);
 
 /**
  * EventReconciled is what a server's agent did, or couldn't do, on its own while
@@ -765,7 +814,7 @@ export type EventReconciled = Message<"dockwell.v1.EventReconciled"> & {
  * Use `create(EventReconciledSchema)` to create a new message.
  */
 export const EventReconciledSchema: GenMessage<EventReconciled> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 11);
+  messageDesc(file_dockwell_v1_event, 12);
 
 /**
  * EventTaskRun is a scheduled task's run that failed, or the one that succeeded
@@ -841,7 +890,7 @@ export type EventTaskRun = Message<"dockwell.v1.EventTaskRun"> & {
  * Use `create(EventTaskRunSchema)` to create a new message.
  */
 export const EventTaskRunSchema: GenMessage<EventTaskRun> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 12);
+  messageDesc(file_dockwell_v1_event, 13);
 
 /**
  * EventDesiredSent says what the control plane sent a server's agent to keep, as
@@ -906,7 +955,7 @@ export type EventDesiredSent = Message<"dockwell.v1.EventDesiredSent"> & {
  * Use `create(EventDesiredSentSchema)` to create a new message.
  */
 export const EventDesiredSentSchema: GenMessage<EventDesiredSent> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 13);
+  messageDesc(file_dockwell_v1_event, 14);
 
 /**
  * EventProcess is a process someone ended on a server.
@@ -964,7 +1013,7 @@ export type EventProcess = Message<"dockwell.v1.EventProcess"> & {
  * Use `create(EventProcessSchema)` to create a new message.
  */
 export const EventProcessSchema: GenMessage<EventProcess> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 14);
+  messageDesc(file_dockwell_v1_event, 15);
 
 /**
  * EventSetting is a setting of the install as someone changed it.
@@ -1015,7 +1064,7 @@ export type EventSetting = Message<"dockwell.v1.EventSetting"> & {
  * Use `create(EventSettingSchema)` to create a new message.
  */
 export const EventSettingSchema: GenMessage<EventSetting> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 15);
+  messageDesc(file_dockwell_v1_event, 16);
 
 /**
  * EventAlert is an alert that fired or resolved, or a mute of a rule or a
@@ -1145,7 +1194,7 @@ export type EventAlert = Message<"dockwell.v1.EventAlert"> & {
  * Use `create(EventAlertSchema)` to create a new message.
  */
 export const EventAlertSchema: GenMessage<EventAlert> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 16);
+  messageDesc(file_dockwell_v1_event, 17);
 
 /**
  * EventTerminal is a terminal on a server, as its opening or closing tells of it.
@@ -1230,7 +1279,7 @@ export type EventTerminal = Message<"dockwell.v1.EventTerminal"> & {
  * Use `create(EventTerminalSchema)` to create a new message.
  */
 export const EventTerminalSchema: GenMessage<EventTerminal> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 17);
+  messageDesc(file_dockwell_v1_event, 18);
 
 /**
  * EventBackup is what became of one backup.
@@ -1316,7 +1365,7 @@ export type EventBackup = Message<"dockwell.v1.EventBackup"> & {
  * Use `create(EventBackupSchema)` to create a new message.
  */
 export const EventBackupSchema: GenMessage<EventBackup> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 18);
+  messageDesc(file_dockwell_v1_event, 19);
 
 /**
  * EventPush is what a push through a service's hook came to.
@@ -1344,7 +1393,7 @@ export type EventPush = Message<"dockwell.v1.EventPush"> & {
  * Use `create(EventPushSchema)` to create a new message.
  */
 export const EventPushSchema: GenMessage<EventPush> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 19);
+  messageDesc(file_dockwell_v1_event, 20);
 
 /**
  * EventPublicAddress is a server's public address as a person changed it.
@@ -1372,7 +1421,7 @@ export type EventPublicAddress = Message<"dockwell.v1.EventPublicAddress"> & {
  * Use `create(EventPublicAddressSchema)` to create a new message.
  */
 export const EventPublicAddressSchema: GenMessage<EventPublicAddress> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 20);
+  messageDesc(file_dockwell_v1_event, 21);
 
 /**
  * EventHealth is how a service's health changed on a server, as far as the
@@ -1444,7 +1493,7 @@ export type EventHealth = Message<"dockwell.v1.EventHealth"> & {
  * Use `create(EventHealthSchema)` to create a new message.
  */
 export const EventHealthSchema: GenMessage<EventHealth> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 21);
+  messageDesc(file_dockwell_v1_event, 22);
 
 /**
  * EventSubject names what an event is about.
@@ -1569,7 +1618,7 @@ export type EventSubject = Message<"dockwell.v1.EventSubject"> & {
  * Use `create(EventSubjectSchema)` to create a new message.
  */
 export const EventSubjectSchema: GenMessage<EventSubject> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 22);
+  messageDesc(file_dockwell_v1_event, 23);
 
 /**
  * EventMember is who a member's event is about, with what role, where.
@@ -1659,7 +1708,7 @@ export type EventMember = Message<"dockwell.v1.EventMember"> & {
  * Use `create(EventMemberSchema)` to create a new message.
  */
 export const EventMemberSchema: GenMessage<EventMember> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 23);
+  messageDesc(file_dockwell_v1_event, 24);
 
 /**
  * EventControlBackup identifies a control plane backup or its destination.
@@ -1688,7 +1737,7 @@ export type EventControlBackup = Message<"dockwell.v1.EventControlBackup"> & {
  * Use `create(EventControlBackupSchema)` to create a new message.
  */
 export const EventControlBackupSchema: GenMessage<EventControlBackup> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_event, 24);
+  messageDesc(file_dockwell_v1_event, 25);
 
 /**
  * EventKind sorts events, for filtering.
@@ -1710,8 +1759,8 @@ export enum EventKind {
   CHANGE = 1,
 
   /**
-   * A server joined the fleet, renewed its certificate, or was removed, or
-   * someone saved a file on it or ended a process on it.
+   * A server joined the fleet, renewed its certificate, was removed, went down
+   * or came back, or someone saved a file on it or ended a process on it.
    *
    * @generated from enum value: EVENT_KIND_SERVER = 2;
    */
@@ -1784,6 +1833,17 @@ export enum EventKind {
    * @generated from enum value: EVENT_KIND_APP_OWNER = 150;
    */
   APP_OWNER = 150,
+
+  /**
+   * The fleet as a whole: a server joining, being renamed, going down or coming
+   * back; private network paths; fleet ingress; and fleet actions, moves and
+   * removals of servers. Its events are of another kind too, which each says, so
+   * CountEvents' total leaves it out. Numbered in the block the fleet screens
+   * hold, 170 to 179.
+   *
+   * @generated from enum value: EVENT_KIND_FLEET = 170;
+   */
+  FLEET = 170,
 }
 
 /**

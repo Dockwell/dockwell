@@ -11,7 +11,7 @@ import {
 
 import { readListSearch } from "../../features/shell/list";
 
-const KINDS: readonly ActivityKind[] = ["changes", "servers", "access", "health", "backups", "alerts"];
+const KINDS: readonly ActivityKind[] = ["changes", "servers", "fleet", "access", "health", "backups", "alerts"];
 
 /** Reads Activity's filters from its URL, leaving out what isn't one. */
 function readSearch(search: Record<string, unknown>): ActivitySearch {

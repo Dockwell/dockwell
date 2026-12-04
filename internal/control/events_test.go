@@ -412,7 +412,9 @@ func testEventsAreCountedByKind(t *testing.T, backend store.Backend) {
 			if int(k.GetCount()) != len(listed) {
 				t.Errorf("server %q, %v: counted %d, ListEvents lists %d", server, k.GetKind(), k.GetCount(), len(listed))
 			}
-			sum += int(k.GetCount())
+			if k.GetKind() != dockwellv1.EventKind_EVENT_KIND_FLEET { // a view across the others
+				sum += int(k.GetCount())
+			}
 		}
 		all := listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200, ServerId: server})
 		if int(res.Msg.GetTotal()) != len(all) || sum != len(all) {
@@ -480,7 +482,9 @@ func testEventCountsKeepToWhatTheCallerMayList(t *testing.T, backend store.Backe
 			if int(k.GetCount()) != len(listed) {
 				t.Errorf("%s, %v: counted %d, ListEvents lists %d", who, k.GetKind(), k.GetCount(), len(listed))
 			}
-			sum += int(k.GetCount())
+			if k.GetKind() != dockwellv1.EventKind_EVENT_KIND_FLEET { // a view across the others
+				sum += int(k.GetCount())
+			}
 		}
 		all := listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200})
 		if int(res.Msg.GetTotal()) != len(all) || sum != len(all) {

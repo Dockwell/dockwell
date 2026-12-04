@@ -13,6 +13,7 @@ import {
   type EventBackup,
   type EventDesiredSent,
   EventKind,
+  type EventServerOutage,
   EventService,
   type EventTerminal,
   ResourceService,
@@ -28,6 +29,7 @@ import {
   PHONE_QUERY,
   SegmentedControl,
   SelectField,
+  Sheet,
   Skeleton,
   SkeletonRows,
   StatusBadge,
@@ -87,7 +89,7 @@ import { placesOfChange, useMay } from "../auth/may";
 import { RefLink, refKindOf } from "../shell/RefLink";
 
 /** The kinds of event Activity filters by, as its search names them. */
-export type ActivityKind = "changes" | "servers" | "access" | "health" | "backups" | "alerts";
+export type ActivityKind = "changes" | "servers" | "fleet" | "access" | "health" | "backups" | "alerts";
 
 /** Activity's place, in its URL: the filters and the event open beside the list. */
 export interface ActivitySearch extends ListSearch {
@@ -102,6 +104,7 @@ export interface ActivitySearch extends ListSearch {
 const KINDS: Readonly<Record<ActivityKind, EventKind>> = {
   changes: EventKind.CHANGE,
   servers: EventKind.SERVER,
+  fleet: EventKind.FLEET,
   access: EventKind.ACCESS,
   health: EventKind.HEALTH,
   backups: EventKind.BACKUP,
@@ -239,6 +242,7 @@ export function ActivityPage({
     { value: "all", label: t`All`, count: countOf("all"), more: counts?.capped },
     { value: "changes", label: t`Changes`, count: countOf("changes"), more: counts?.capped },
     { value: "servers", label: t`Servers`, count: countOf("servers"), more: counts?.capped },
+    { value: "fleet", label: t`Fleet`, count: countOf("fleet"), more: counts?.capped },
     { value: "access", label: t`Access`, count: countOf("access"), more: counts?.capped },
     { value: "health", label: t`Health`, count: countOf("health"), more: counts?.capped },
     { value: "backups", label: t`Backups`, count: countOf("backups"), more: counts?.capped },
@@ -296,7 +300,13 @@ export function ActivityPage({
                 <span className="activity-day-meta">{meta}</span>
               </div>
               {phone ? (
-                <EventTimeline events={day.events} summaries={summaries} now={now} folded={folded} />
+                <EventTimeline
+                  events={day.events}
+                  summaries={summaries}
+                  now={now}
+                  folded={folded}
+                  onOpenEvent={(e) => select(e.id)}
+                />
               ) : (
                 <DayTable
                   events={day.events}
@@ -377,6 +387,34 @@ export function ActivityPage({
             onOpen={(id) => sheet.open({ kind: "change", id })}
             onUndo={(id) => sheet.open({ kind: "undo", id })}
           />
+        ) : null}
+        {/* On a phone, an event that isn't a change opens its facts in a sheet, as the
+            list's detail says them beside it on a wide screen; a change opens its plan. */}
+        {selected && phone && !selected.change ? (
+          <Sheet
+            open
+            title={
+              <span className="activity-detail-title">
+                <Mark icon={describe(selected, summaries).icon} tone={describe(selected, summaries).tone} />
+                <span>{describe(selected, summaries).title}</span>
+              </span>
+            }
+            onClose={() => select(undefined)}
+          >
+            <Detail
+              event={selected}
+              repeats={repeats.get(selected.id)}
+              folded={folded.get(selected.id)}
+              described={describe(selected, summaries)}
+              now={now}
+              time={time}
+              onClose={() => select(undefined)}
+              onSelect={(id) => select(id)}
+              onOpen={(id) => sheet.open({ kind: "change", id })}
+              onUndo={(id) => sheet.open({ kind: "undo", id })}
+              inSheet
+            />
+          </Sheet>
         ) : null}
       </div>
     </Page>
@@ -684,11 +722,14 @@ export function EventTimeline({
   now,
   framed = true,
   folded,
+  onOpenEvent,
 }: DayProps & {
   /** Drawn in a frame of its own, as a day on a phone is; the overview's sits in its panel. */
   framed?: boolean;
   /** What foldFailures put under each failure's row. */
   folded?: ReadonlyMap<string, Event[]>;
+  /** Opens an event that isn't a change, as Activity's sheet of its facts; it reads as a title alone without. */
+  onOpenEvent?: (event: Event) => void;
 }) {
   const { t } = useLingui();
   const describe = useDescribe();
@@ -715,6 +756,10 @@ export function EventTimeline({
             <DeploySource origin={change.deployOrigin} status={change.deployStatus} changeId={change.id} />
           ) : null}
         </>
+      ) : onOpenEvent ? (
+        <button type="button" className="activity-open" onClick={() => onOpenEvent(event)}>
+          {d.title}
+        </button>
       ) : (
         d.title
       ),
@@ -880,6 +925,8 @@ interface DetailProps {
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
   onUndo: (id: string) => void;
+  /** Drawn inside a sheet, as on a phone, without a frame and title of its own. */
+  inSheet?: boolean;
 }
 
 /** The selected event beside the list: who, when, from where, and for a change what it changed. */
@@ -887,7 +934,19 @@ function unconfirmedPlanId(event: Event): string {
   return event.action === "change.apply_unconfirmed" ? (event.subject?.id ?? "") : "";
 }
 
-function Detail({ event, repeats, folded, described, now, time, onClose, onSelect, onOpen, onUndo }: DetailProps) {
+function Detail({
+  event,
+  repeats,
+  folded,
+  described,
+  now,
+  time,
+  onClose,
+  onSelect,
+  onOpen,
+  onUndo,
+  inSheet = false,
+}: DetailProps) {
   // Undoing plans a change, which a viewer can't: off, with why (ADR 0059).
   const mayUndo = useMay()(ChangeService.method.undoChange, placesOfChange(event.change));
   const { t, i18n } = useLingui();
@@ -953,6 +1012,219 @@ function Detail({ event, repeats, folded, described, now, time, onClose, onSelec
         <Trans>Open the folder</Trans>
       </RouterButtonLink>
     ) : null;
+  const body = (
+    <div className="activity-detail-body">
+      <dl className="activity-facts">
+        <dt>{t`Who`}</dt>
+        <dd>
+          <ActorView actor={event.actor} />
+          {kindWord ? <span className="activity-muted">{kindWord}</span> : null}
+        </dd>
+        <dt>{t`When`}</dt>
+        <dd>
+          {formatDateTime(date, i18n.locale)} <span className="activity-muted">· {ago}</span>
+        </dd>
+        {repeats && repeats.length > 1 ? <RepeatFacts run={repeats} /> : null}
+        <dt>{t`From`}</dt>
+        <dd>
+          {change?.deployOrigin ? (
+            <DeploySource origin={change.deployOrigin} status={change.deployStatus} changeId={change.id} />
+          ) : (
+            words.surface(event.surface)
+          )}
+        </dd>
+        {change && proposedApart(change) ? (
+          <>
+            <dt>{t`Proposed by`}</dt>
+            <dd>
+              <ActorView actor={change.proposedBy} />
+              <span className="activity-muted">
+                {[change.proposedBy ? words.actorKind(change.proposedBy.kind) : "", words.via(change.proposedVia)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </dd>
+          </>
+        ) : null}
+        {change ? (
+          <>
+            <dt>{t`State`}</dt>
+            <dd>{look ? <StatusBadge status={look.status} label={look.word} /> : t`Applied`}</dd>
+            <dt>{t`Plan`}</dt>
+            <dd>
+              <code className="activity-code">{shortFingerprint(change.plan)}</code>
+            </dd>
+            {change.reverts ? (
+              <>
+                <dt>{change.rollback ? t`Rolls back` : t`Undoes`}</dt>
+                <dd>
+                  <button type="button" className="activity-link" onClick={() => onSelect(change.reverts)}>
+                    <code className="activity-code">{change.reverts}</code>
+                  </button>
+                </dd>
+              </>
+            ) : null}
+            {change.undoneBy || change.rolledBackBy ? (
+              <>
+                <dt>{change.undoneBy ? t`Undone by` : t`Rollback`}</dt>
+                <dd>
+                  <button
+                    type="button"
+                    className="activity-link"
+                    onClick={() => onSelect(change.undoneBy || change.rolledBackBy)}
+                  >
+                    <code className="activity-code">{change.undoneBy || change.rolledBackBy}</code>
+                  </button>
+                </dd>
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {/* The alert a failure raised, which its row folds in (#802). */}
+        {(folded ?? [])
+          .filter((e) => e.kind === EventKind.ALERT && e.alert?.id)
+          .slice(0, 1)
+          .map((e) => (
+            <Fragment key={e.id}>
+              <dt>{t`Alert`}</dt>
+              <dd>
+                <Link to="/alerts/$alertId" params={{ alertId: e.alert?.id ?? "" }} className="activity-link">
+                  {e.alert?.title || t`A change failed`}
+                </Link>
+              </dd>
+            </Fragment>
+          ))}
+        {/* A mute's subject is its rule, which the Rule row names. */}
+        {!change && event.subject && (event.subject.name || !event.alert) ? (
+          <>
+            <dt>{t`About`}</dt>
+            <dd>
+              <Subject id={event.subject.id} name={event.subject.name} />
+            </dd>
+          </>
+        ) : null}
+        {event.action === "file.access" && event.subject && event.subject.entriesChanged > 0n ? (
+          <>
+            <dt>{t`Entries changed`}</dt>
+            <dd>{event.subject.entriesChanged.toLocaleString(i18n.locale)}</dd>
+            {event.subject.entriesSkipped > 0n ? (
+              <>
+                <dt>{t`Entries skipped`}</dt>
+                <dd>{event.subject.entriesSkipped.toLocaleString(i18n.locale)}</dd>
+              </>
+            ) : null}
+            {event.subject.stopped ? (
+              <>
+                <dt>{t`Where it stopped`}</dt>
+                <dd>{event.subject.stopped}</dd>
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {event.subject?.sourceOrigin ? (
+          <>
+            <dt>{t`Download source`}</dt>
+            <dd>
+              <code className="activity-code">{event.subject.sourceOrigin}</code>
+            </dd>
+          </>
+        ) : null}
+        {event.health ? <HealthFacts event={event} /> : null}
+        {event.outage ? <OutageFacts outage={event.outage} /> : null}
+        {event.controlBackup?.problem ? <Callout tone="warning" title={event.controlBackup.problem} /> : null}
+        {event.backup ? <BackupFacts backup={event.backup} volumeId={event.subject?.id ?? ""} /> : null}
+        {event.alert ? <AlertFacts alert={event.alert} /> : null}
+        {event.terminal ? <TerminalFacts terminal={event.terminal} /> : null}
+        {event.desiredSent ? <DesiredSentFacts sent={event.desiredSent} /> : null}
+        {event.reconciled?.reason ? (
+          <>
+            <dt>{t`Why`}</dt>
+            <dd>{event.reconciled.reason}</dd>
+          </>
+        ) : null}
+      </dl>
+      {change?.because ? <BecauseNotice because={change.because} /> : null}
+      {change ? (
+        <MeshPathChanges plan={full.data?.change?.plan ?? change.plan} applied={change.state === ChangeState.APPLIED} />
+      ) : null}
+      {change?.state === ChangeState.FAILED ? (
+        <RollbackLine change={change} subject={rollbackSubject(full.data?.change?.plan ?? change.plan)} />
+      ) : null}
+      {change?.state === ChangeState.FAILED && change.error && !wentOffline(change) ? (
+        <FailureNotice message={change.error} detail={failedStep(change)?.detail} />
+      ) : null}
+      {change &&
+      ((change.state === ChangeState.FAILED && !wentOffline(change)) ||
+        change.state === ChangeState.APPLIED ||
+        change.state === ChangeState.APPLYING) ? (
+        <FailedDeployLogs key={`${change.id}:${change.state}`} change={full.data?.change ?? change} />
+      ) : null}
+      {change ? (
+        <div className="activity-detail-section">
+          <h3 className="dw-text-label">
+            <Trans>What changed</Trans>
+          </h3>
+          {full.data?.change ? (
+            cleansDocker(full.data.change.plan) ? (
+              <PlanSteps plan={full.data.change.plan} progress={full.data.change.steps} />
+            ) : (
+              <RecordedPlan plan={full.data.change.plan} applied={change.state === ChangeState.APPLIED} rows={rows} />
+            )
+          ) : full.error ? (
+            <p className="activity-note" role="alert">
+              {sentence(full.error)}
+            </p>
+          ) : (
+            <Loading label={t`Loading the plan`}>
+              <SkeletonRows rows={Math.max(1, Math.min(rows.length || 2, 4))} lead="icon" lines={1} dense />
+            </Loading>
+          )}
+        </div>
+      ) : null}
+      {change ? (
+        <div className="activity-detail-actions">
+          {toVariables}
+          {canUndo(change, now) ? (
+            <Button icon="undo" onClick={() => onUndo(change.id)} {...mayUndo.off}>
+              <Trans>Undo this change</Trans>
+            </Button>
+          ) : null}
+          <Button
+            variant={change.state === ChangeState.PLANNED ? "primary" : "ghost"}
+            icon="commit"
+            onClick={() => onOpen(change.id)}
+          >
+            {change.state === ChangeState.PLANNED ? <Trans>Review plan</Trans> : <Trans>Open plan</Trans>}
+          </Button>
+        </div>
+      ) : unconfirmed ? (
+        <div className="activity-detail-actions">
+          <Button variant="ghost" icon="commit" onClick={() => onOpen(unconfirmed)}>
+            <Trans>Open plan</Trans>
+          </Button>
+        </div>
+      ) : toVariables || toFile || toFolder ? (
+        <div className="activity-detail-actions">
+          {toVariables}
+          {toFile}
+          {toFolder}
+        </div>
+      ) : event.health && event.subject?.id ? (
+        <div className="activity-detail-actions">
+          <RouterButtonLink
+            to="/apps/$serviceId"
+            params={{ serviceId: event.subject.id }}
+            variant="ghost"
+            icon="service"
+          >
+            <Trans>Open the app</Trans>
+          </RouterButtonLink>
+        </div>
+      ) : null}
+    </div>
+  );
+  // On a phone, the sheet it opens in has its title and its close.
+  if (inSheet) return body;
   return (
     <div className="activity-detail">
       <Panel
@@ -964,221 +1236,7 @@ function Detail({ event, repeats, folded, described, now, time, onClose, onSelec
         }
         actions={<Button variant="ghost" size="sm" icon="x" aria-label={t`Close details`} onClick={onClose} />}
       >
-        <div className="activity-detail-body">
-          <dl className="activity-facts">
-            <dt>{t`Who`}</dt>
-            <dd>
-              <ActorView actor={event.actor} />
-              {kindWord ? <span className="activity-muted">{kindWord}</span> : null}
-            </dd>
-            <dt>{t`When`}</dt>
-            <dd>
-              {formatDateTime(date, i18n.locale)} <span className="activity-muted">· {ago}</span>
-            </dd>
-            {repeats && repeats.length > 1 ? <RepeatFacts run={repeats} /> : null}
-            <dt>{t`From`}</dt>
-            <dd>
-              {change?.deployOrigin ? (
-                <DeploySource origin={change.deployOrigin} status={change.deployStatus} changeId={change.id} />
-              ) : (
-                words.surface(event.surface)
-              )}
-            </dd>
-            {change && proposedApart(change) ? (
-              <>
-                <dt>{t`Proposed by`}</dt>
-                <dd>
-                  <ActorView actor={change.proposedBy} />
-                  <span className="activity-muted">
-                    {[change.proposedBy ? words.actorKind(change.proposedBy.kind) : "", words.via(change.proposedVia)]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </dd>
-              </>
-            ) : null}
-            {change ? (
-              <>
-                <dt>{t`State`}</dt>
-                <dd>{look ? <StatusBadge status={look.status} label={look.word} /> : t`Applied`}</dd>
-                <dt>{t`Plan`}</dt>
-                <dd>
-                  <code className="activity-code">{shortFingerprint(change.plan)}</code>
-                </dd>
-                {change.reverts ? (
-                  <>
-                    <dt>{change.rollback ? t`Rolls back` : t`Undoes`}</dt>
-                    <dd>
-                      <button type="button" className="activity-link" onClick={() => onSelect(change.reverts)}>
-                        <code className="activity-code">{change.reverts}</code>
-                      </button>
-                    </dd>
-                  </>
-                ) : null}
-                {change.undoneBy || change.rolledBackBy ? (
-                  <>
-                    <dt>{change.undoneBy ? t`Undone by` : t`Rollback`}</dt>
-                    <dd>
-                      <button
-                        type="button"
-                        className="activity-link"
-                        onClick={() => onSelect(change.undoneBy || change.rolledBackBy)}
-                      >
-                        <code className="activity-code">{change.undoneBy || change.rolledBackBy}</code>
-                      </button>
-                    </dd>
-                  </>
-                ) : null}
-              </>
-            ) : null}
-            {/* The alert a failure raised, which its row folds in (#802). */}
-            {(folded ?? [])
-              .filter((e) => e.kind === EventKind.ALERT && e.alert?.id)
-              .slice(0, 1)
-              .map((e) => (
-                <Fragment key={e.id}>
-                  <dt>{t`Alert`}</dt>
-                  <dd>
-                    <Link to="/alerts/$alertId" params={{ alertId: e.alert?.id ?? "" }} className="activity-link">
-                      {e.alert?.title || t`A change failed`}
-                    </Link>
-                  </dd>
-                </Fragment>
-              ))}
-            {/* A mute's subject is its rule, which the Rule row names. */}
-            {!change && event.subject && (event.subject.name || !event.alert) ? (
-              <>
-                <dt>{t`About`}</dt>
-                <dd>
-                  <Subject id={event.subject.id} name={event.subject.name} />
-                </dd>
-              </>
-            ) : null}
-            {event.action === "file.access" && event.subject && event.subject.entriesChanged > 0n ? (
-              <>
-                <dt>{t`Entries changed`}</dt>
-                <dd>{event.subject.entriesChanged.toLocaleString(i18n.locale)}</dd>
-                {event.subject.entriesSkipped > 0n ? (
-                  <>
-                    <dt>{t`Entries skipped`}</dt>
-                    <dd>{event.subject.entriesSkipped.toLocaleString(i18n.locale)}</dd>
-                  </>
-                ) : null}
-                {event.subject.stopped ? (
-                  <>
-                    <dt>{t`Where it stopped`}</dt>
-                    <dd>{event.subject.stopped}</dd>
-                  </>
-                ) : null}
-              </>
-            ) : null}
-            {event.subject?.sourceOrigin ? (
-              <>
-                <dt>{t`Download source`}</dt>
-                <dd>
-                  <code className="activity-code">{event.subject.sourceOrigin}</code>
-                </dd>
-              </>
-            ) : null}
-            {event.health ? <HealthFacts event={event} /> : null}
-            {event.controlBackup?.problem ? <Callout tone="warning" title={event.controlBackup.problem} /> : null}
-            {event.backup ? <BackupFacts backup={event.backup} volumeId={event.subject?.id ?? ""} /> : null}
-            {event.alert ? <AlertFacts alert={event.alert} /> : null}
-            {event.terminal ? <TerminalFacts terminal={event.terminal} /> : null}
-            {event.desiredSent ? <DesiredSentFacts sent={event.desiredSent} /> : null}
-            {event.reconciled?.reason ? (
-              <>
-                <dt>{t`Why`}</dt>
-                <dd>{event.reconciled.reason}</dd>
-              </>
-            ) : null}
-          </dl>
-          {change?.because ? <BecauseNotice because={change.because} /> : null}
-          {change ? (
-            <MeshPathChanges
-              plan={full.data?.change?.plan ?? change.plan}
-              applied={change.state === ChangeState.APPLIED}
-            />
-          ) : null}
-          {change?.state === ChangeState.FAILED ? (
-            <RollbackLine change={change} subject={rollbackSubject(full.data?.change?.plan ?? change.plan)} />
-          ) : null}
-          {change?.state === ChangeState.FAILED && change.error && !wentOffline(change) ? (
-            <FailureNotice message={change.error} detail={failedStep(change)?.detail} />
-          ) : null}
-          {change &&
-          ((change.state === ChangeState.FAILED && !wentOffline(change)) ||
-            change.state === ChangeState.APPLIED ||
-            change.state === ChangeState.APPLYING) ? (
-            <FailedDeployLogs key={`${change.id}:${change.state}`} change={full.data?.change ?? change} />
-          ) : null}
-          {change ? (
-            <div className="activity-detail-section">
-              <h3 className="dw-text-label">
-                <Trans>What changed</Trans>
-              </h3>
-              {full.data?.change ? (
-                cleansDocker(full.data.change.plan) ? (
-                  <PlanSteps plan={full.data.change.plan} progress={full.data.change.steps} />
-                ) : (
-                  <RecordedPlan
-                    plan={full.data.change.plan}
-                    applied={change.state === ChangeState.APPLIED}
-                    rows={rows}
-                  />
-                )
-              ) : full.error ? (
-                <p className="activity-note" role="alert">
-                  {sentence(full.error)}
-                </p>
-              ) : (
-                <Loading label={t`Loading the plan`}>
-                  <SkeletonRows rows={Math.max(1, Math.min(rows.length || 2, 4))} lead="icon" lines={1} dense />
-                </Loading>
-              )}
-            </div>
-          ) : null}
-          {change ? (
-            <div className="activity-detail-actions">
-              {toVariables}
-              {canUndo(change, now) ? (
-                <Button icon="undo" onClick={() => onUndo(change.id)} {...mayUndo.off}>
-                  <Trans>Undo this change</Trans>
-                </Button>
-              ) : null}
-              <Button
-                variant={change.state === ChangeState.PLANNED ? "primary" : "ghost"}
-                icon="commit"
-                onClick={() => onOpen(change.id)}
-              >
-                {change.state === ChangeState.PLANNED ? <Trans>Review plan</Trans> : <Trans>Open plan</Trans>}
-              </Button>
-            </div>
-          ) : unconfirmed ? (
-            <div className="activity-detail-actions">
-              <Button variant="ghost" icon="commit" onClick={() => onOpen(unconfirmed)}>
-                <Trans>Open plan</Trans>
-              </Button>
-            </div>
-          ) : toVariables || toFile || toFolder ? (
-            <div className="activity-detail-actions">
-              {toVariables}
-              {toFile}
-              {toFolder}
-            </div>
-          ) : event.health && event.subject?.id ? (
-            <div className="activity-detail-actions">
-              <RouterButtonLink
-                to="/apps/$serviceId"
-                params={{ serviceId: event.subject.id }}
-                variant="ghost"
-                icon="service"
-              >
-                <Trans>Open the app</Trans>
-              </RouterButtonLink>
-            </div>
-          ) : null}
-        </div>
+        {body}
       </Panel>
     </div>
   );
@@ -1223,6 +1281,36 @@ function AlertFacts({ alert }: { alert: EventAlert }) {
         <>
           <dt>{t`What it said`}</dt>
           <dd>{fleetAlertDetail(alert, i18n) || alert.detail}</dd>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** A server's outage, in the facts of its going down or coming back: when it went quiet, came back, and for how long. */
+function OutageFacts({ outage }: { outage: EventServerOutage }) {
+  const { t, i18n } = useLingui();
+  const time = useTimeWords();
+  const down = outage.downTime ? timestampDate(outage.downTime) : undefined;
+  const back = outage.backTime ? timestampDate(outage.backTime) : undefined;
+  return (
+    <>
+      {down ? (
+        <>
+          <dt>{t`Last heard`}</dt>
+          <dd>{formatDateTime(down, i18n.locale)}</dd>
+        </>
+      ) : null}
+      {back ? (
+        <>
+          <dt>{t`Came back`}</dt>
+          <dd>{formatDateTime(back, i18n.locale)}</dd>
+        </>
+      ) : null}
+      {down && back ? (
+        <>
+          <dt>{t`Down for`}</dt>
+          <dd>{time.span(back.getTime() - down.getTime())}</dd>
         </>
       ) : null}
     </>

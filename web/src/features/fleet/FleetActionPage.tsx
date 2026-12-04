@@ -5,7 +5,6 @@ import { durationFromMs, timestampDate } from "@bufbuild/protobuf/wkt";
 import { type Client, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
-  type Change,
   ChangeService,
   ChangeState,
   type FleetRollout,
@@ -1004,17 +1003,9 @@ async function firstServices(
   }
 }
 
-/** How many fleet actions the panel lists, and how many pages of changes it reads at most to find them. */
+/** How many fleet actions the panel lists. */
 const RECENT = 5;
-const RECENT_PAGES = 25;
 const RECENT_STALE_MS = 5 * 60_000;
-
-/** A change that ran over a fleet in waves: applied, failed or running, not a plan nobody applied. */
-function fleetAction(c: Change): boolean {
-  return (
-    (c.plan?.rollout?.waves.length ?? 0) > 0 && c.state !== ChangeState.PLANNED && c.state !== ChangeState.DISCARDED
-  );
-}
 
 /**
  * The fleet actions run lately, newest first, each a link to its change (#800): what
@@ -1023,29 +1014,21 @@ function fleetAction(c: Change): boolean {
 function RecentFleetActions() {
   const { t, i18n } = useLingui();
   const transport = useTransport();
-  // Page by page, newest first, until five are found or the changes run out, as ListChanges has no filter for
-  // a plan with waves. PAGES bounds what one look reads: past it, an install with that much else since its last
-  // fleet action shows none, and a filter on the server is the way past that (#800's review, L3).
+  // The fleet actions that started, the newest five, as the control plane picks them before its limit: one
+  // server is a set of one (ADR 0094), and a plan nobody applied isn't an action (ADR 0130).
   const changes = useAnyQuery({
     // Under ChangeService's own key, so sign-out drops it with the rest and a change applied reads it again
     // (#800's re-check, N1).
     queryKey: ["connect-query", { serviceName: ChangeService.typeName, methodName: "RecentFleetActions" }],
     retry: false,
-    // A look can read 25 pages, so a remount or the window's focus keeps what it read for a few minutes; a
-    // change applied still reads it again, as its key is ChangeService's (#858's N3).
+    // A remount or the window's focus keeps what it read for a few minutes; a change applied still reads it
+    // again, as its key is ChangeService's (#858's N3).
     staleTime: RECENT_STALE_MS,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       const client = createClient(ChangeService, transport);
-      const found: Change[] = [];
-      let pageToken = "";
-      for (let page = 0; page < RECENT_PAGES && found.length < RECENT; page++) {
-        const res = await client.listChanges({ pageSize: 200, pageToken }, { signal });
-        found.push(...res.changes.filter(fleetAction));
-        pageToken = res.nextPageToken;
-        if (pageToken === "") break;
-      }
-      return found.slice(0, RECENT);
+      const res = await client.listChanges({ fleetActions: true, started: true, pageSize: RECENT }, { signal });
+      return res.changes;
     },
   });
   const recent = changes.data ?? [];
@@ -1056,13 +1039,16 @@ function RecentFleetActions() {
         <h2 className="dw-panel-title" id="fleet-recent-title">
           {t`Recent fleet actions`}
         </h2>
-        <Link to="/activity" className="fleet-recent-all">
-          <Trans>Activity</Trans>
+        <Link to="/fleet-actions" className="fleet-recent-all">
+          <Trans>All fleet actions</Trans>
         </Link>
       </div>
       <ul className="fleet-recent-list">
         {recent.map((c) => {
-          const servers = c.plan?.servers.length ?? 0;
+          // A list's row names its servers by wave, or by server with no waves (ADR 0130).
+          const waves = c.plan?.rollout?.waves ?? [];
+          const servers =
+            waves.length > 0 ? waves.reduce((n, w) => n + w.serverIds.length, 0) : (c.plan?.servers.length ?? 0);
           const when = c.applyTime ?? c.createTime;
           const by = c.appliedBy?.name || c.proposedBy?.name || "";
           return (

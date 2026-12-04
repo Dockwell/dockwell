@@ -742,7 +742,12 @@ const (
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
 	// MeshPathsOnly identifies path changes covered by existing endpoint approval.
-	MeshPathsOnly          bool                          `json:",omitempty"`
+	MeshPathsOnly bool `json:",omitempty"`
+	// FleetIngress is "on" for a route that serves from every server and didn't, new
+	// ones included, and "off" for one that did and doesn't, from the route's fleet
+	// mode itself: a fleet route needs no field set, so its fields can't say it
+	// (ADR 0130). It isn't in the fingerprint: the specs say it already.
+	FleetIngress           string                        `json:",omitempty"`
 	StalePostgresPromotion bool                          `json:",omitempty"`
 	PromotesPostgres       bool                          `json:",omitempty"`
 	Toolbox                *resource.ToolboxPlan         `json:",omitempty"`
@@ -1618,7 +1623,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	c := store.Change{
 		ID: plan.Change, Summary: p.Summary, Actor: p.Actor, State: store.ChangePlanned, Reverts: reverts,
 		Fingerprint: plan.Fingerprint, Plan: record, CreatedAt: e.now(), ProposedVia: p.Via, Servers: serversOf(plan),
-		ActsFor: actsFor(ctx, p.Actor),
+		ActsFor: actsFor(ctx, p.Actor), Fleet: FleetOf(plan),
 	}
 	raced := errors.New("another request planned this CI deploy")
 	var existing string
@@ -3957,6 +3962,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	for i := range items {
 		rp := items[i].resourcePlan(actions[items[i].id])
 		rp.MeshPathsOnly = meshPathsOnly(items[i].current, items[i].spec) && !meshReviewedSwitch(items[i].current, items[i].spec)
+		rp.FleetIngress = fleetIngressOf(items[i].ref, items[i].current, items[i].spec)
 		w := storage[items[i].id]
 		rp.Storage, rp.StorageBefore, rp.Reads, rp.ReadsBefore = w.storage[1], w.storage[0], w.reads[1], w.reads[0]
 		rp.Sets, rp.SetsBefore = w.sets[1], w.sets[0]
@@ -5087,7 +5093,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		if c.Plan, err = json.Marshal(plan); err != nil {
 			return nil, err
 		}
-		c.Fingerprint, c.FingerprintScheme, c.Servers = plan.Fingerprint, fingerprintKeyed, serversOf(plan)
+		// What it does to the fleet, as Propose records it, such as a measured
+		// private network path change (ADR 0130).
+		c.Fingerprint, c.FingerprintScheme, c.Servers, c.Fleet = plan.Fingerprint, fingerprintKeyed, serversOf(plan), FleetOf(plan)
 		// It runs on the plan it is stored with, read as a resumed run reads it, so
 		// the two never read different plans (#706).
 		asked = readPlan(c)
@@ -8781,4 +8789,72 @@ func plural(n int, unit string) string {
 		return "1 " + unit
 	}
 	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+// FleetOf is what a plan does to the fleet as a whole, as store.Change.Fleet says
+// it: a fleet action, by its host step (ADR 0094); taking a server out; moving or
+// rebalancing replicas between servers (ADR 0118); a domain's fleet ingress turned
+// on or off (ADR 0120); or the private network. Empty for any other
+// plan. Migration 0072 says the same of the changes before it, from their plans
+// (ADR 0130).
+func FleetOf(plan *Plan) string {
+	has := func(f func(*ResourcePlan) bool) bool {
+		return slices.ContainsFunc(plan.Resources, func(r ResourcePlan) bool { return f(&r) })
+	}
+	switch {
+	case has(func(r *ResourcePlan) bool { return r.AgentUpgrade != nil }):
+		return store.FleetAgentUpgrade
+	case has(func(r *ResourcePlan) bool { return r.Reboot != nil }):
+		return store.FleetReboot
+	case has(func(r *ResourcePlan) bool { return r.Install != nil }):
+		return store.FleetInstallUpdates
+	case has(func(r *ResourcePlan) bool { return r.Unit != nil }):
+		return store.FleetSystemService
+	case plan.Removes != nil:
+		return store.FleetRemoveServer
+	case plan.FleetMove != nil, plan.LossMove != nil, len(plan.Drains) > 0,
+		slices.ContainsFunc(plan.Notes, func(n Note) bool { return n.Reason == "loss_rebalance" }):
+		// A replica rebalanced is a move too: PlanRebalance notes it so (ADR 0118).
+		return store.FleetMove
+	case has(fleetIngressSwitched):
+		return store.FleetDomain
+	case has(func(r *ResourcePlan) bool { return r.Ref.Kind == fleetmesh.Kind }):
+		return store.FleetPrivateNetwork
+	}
+	return ""
+}
+
+// fleetIngressSwitched reports a route's fleet ingress turned on or off, as its plan
+// records it from the route's fleet mode (FleetIngress), or, for a plan from before
+// that, as a field only a fleet route has, its sign-in key's fingerprint or its
+// fleet address slot, added or removed (ADR 0120). Any other edit of a route, a
+// fleet route's included, isn't the fleet's.
+func fleetIngressSwitched(r *ResourcePlan) bool {
+	if r.Ref.Kind != "route" {
+		return false
+	}
+	return r.FleetIngress != "" || slices.ContainsFunc(r.Changes, func(c resource.Change) bool {
+		return (c.Path == "fleet.sign_in_key_fingerprint" || c.Path == "fleet.address_slot") && (c.Op == resource.OpAdded || c.Op == resource.OpRemoved)
+	})
+}
+
+// fleetIngressOf is what a route's edit does to its fleet ingress, from its fleet
+// mode before and after: "on", "off", or empty for neither, or for a route
+// deleted, which takes its domain away rather than serving it otherwise.
+func fleetIngressOf(ref resource.Ref, before, after proto.Message) string {
+	if ref.Kind != "route" {
+		return ""
+	}
+	was, _ := before.(*resourcev1.Route)
+	is, _ := after.(*resourcev1.Route)
+	if is == nil {
+		return ""
+	}
+	switch on, wasOn := is.GetFleet() != nil, was.GetFleet() != nil; {
+	case on && !wasOn:
+		return "on"
+	case wasOn && !on:
+		return "off"
+	}
+	return ""
 }

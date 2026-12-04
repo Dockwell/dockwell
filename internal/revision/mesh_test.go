@@ -124,7 +124,33 @@ func TestMeasuredMeshPathsRecordAndCommitTogether(t *testing.T) {
 		if err := restarted.ApplyMeasuredMeshPaths(ctx, ref, 2, fallback, notes); err != nil {
 			t.Fatal(err)
 		}
-		read(3)
+		// The fallback is the fleet's: Activity lists and counts it under Fleet, and
+		// with every change, though Dockwell made it (ADR 0130).
+		fell := read(3)[0]
+		if fell.Fleet != store.FleetPrivateNetwork {
+			t.Errorf("the automatic fallback's fleet scope is %q, want %q", fell.Fleet, store.FleetPrivateNetwork)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			for _, f := range []store.TimelineFilter{{Fleet: true}, {Changes: true}} {
+				places, err := tx.TimelinePlaces(ctx, store.TimelineQuery{Filter: f})
+				if err != nil {
+					return err
+				}
+				if !slices.ContainsFunc(places, func(p store.TimelinePlace) bool { return p.ID == fell.ID }) {
+					t.Errorf("the timeline under %+v leaves out the automatic fallback", f)
+				}
+				tally, err := tx.TimelineCounts(ctx, f)
+				if err != nil {
+					return err
+				}
+				if tally.Changes < 3 {
+					t.Errorf("the timeline under %+v counts %d changes, want the three path changes at least", f, tally.Changes)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 		again := New(db, e.kinds, e.agents, e.sealer, e.logger)
 		recovery := proto.CloneOf(next)
 		recovery.Paths[0].Previous = &spec.FleetMeshPath{FirstServer: "srv_A", SecondServer: "srv_B", Kind: mesh.PathTailscale, FirstEndpoint: "100.64.0.1:51820"}

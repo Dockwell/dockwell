@@ -125,7 +125,8 @@ message CountEventsResponse {
   // Each kind there is, with how many events of it, none included, in the
   // order EventKind has them.
   repeated EventKindCount counts = 1;
-  // How many events of every kind together the caller may list.
+  // How many events of every kind together the caller may list, each once:
+  // EVENT_KIND_FLEET, whose events are of another kind too, is left out.
   int32 total = 2;
   // The counts stopped at the newest 10,000 events, so each is at least what it
   // says. Counting what someone below an admin may list places each event, so it
@@ -253,6 +254,24 @@ message Event {
   // The attempted operation for an unconfirmed manual Fail2ban change.
   EventFail2ban fail2ban = 160;
   EventControlBackup control_backup = 190;
+  // When a server went down and how long it was, for "server.down" and
+  // "server.back". Its subject is the server. Numbered in the block the fleet
+  // screens hold, 170 to 179.
+  EventServerOutage outage = 170;
+}
+
+// EventServerOutage is a server's agent going quiet for long enough to call the
+// server down, or coming back after that. One that's back within a minute isn't
+// told, and one that comes back only for a moment stays down, so an agent that
+// flaps makes one pair.
+message EventServerOutage {
+  // The server, by name, as it is now.
+  string server_name = 1;
+  // When its agent was last heard before it went quiet, or when the control plane
+  // started, if that's later.
+  google.protobuf.Timestamp down_time = 2;
+  // When its agent connected again, for "server.back".
+  google.protobuf.Timestamp back_time = 3;
 }
 
 // EventFail2ban identifies a manual ban or unban whose outcome is unknown.
@@ -583,8 +602,8 @@ enum EventKind {
   // A change to managed state: a plan waiting to be applied, or a change
   // applying, applied or failed, rollbacks and undos included.
   EVENT_KIND_CHANGE = 1;
-  // A server joined the fleet, renewed its certificate, or was removed, or
-  // someone saved a file on it or ended a process on it.
+  // A server joined the fleet, renewed its certificate, was removed, went down
+  // or came back, or someone saved a file on it or ended a process on it.
   EVENT_KIND_SERVER = 2;
   // Someone gained or gave up a way in: claiming the install, signing in,
   // signing other sessions out, passkeys, authenticator codes, API tokens,
@@ -614,6 +633,12 @@ enum EventKind {
   // A catalog app's owner was made, couldn't be made, or a person opened its
   // install before it was (ADR 0105).
   EVENT_KIND_APP_OWNER = 150;
+  // The fleet as a whole: a server joining, being renamed, going down or coming
+  // back; private network paths; fleet ingress; and fleet actions, moves and
+  // removals of servers. Its events are of another kind too, which each says, so
+  // CountEvents' total leaves it out. Numbered in the block the fleet screens
+  // hold, 170 to 179.
+  EVENT_KIND_FLEET = 170;
 }
 
 // EventMember is who a member's event is about, with what role, where.

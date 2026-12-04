@@ -19,8 +19,22 @@ type ControlSnapshot struct {
 	Backup  ControlBackup
 }
 
-// SnapshotControl fills an empty private file with a consistent SQLite copy.
+// SnapshotControl fills an empty private file with a consistent SQLite copy, for
+// a backup. It leaves out which servers are down now: a backup restored later would
+// read an outage that ended since as one still going, and the recorder finds a
+// server that's still down again. The audit log keeps each server.down (ADR 0130).
 func (db *DB) SnapshotControl(ctx context.Context, path string) (ControlSnapshot, error) {
+	return db.snapshotControl(ctx, path, false)
+}
+
+// SnapshotControlForMove is SnapshotControl for a move to another machine, which
+// opens the copy at once: it keeps which servers are down, so the control plane
+// there ends their outages rather than recording each again (ADR 0126, ADR 0130).
+func (db *DB) SnapshotControlForMove(ctx context.Context, path string) (ControlSnapshot, error) {
+	return db.snapshotControl(ctx, path, true)
+}
+
+func (db *DB) snapshotControl(ctx context.Context, path string, keepOutages bool) (ControlSnapshot, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // private backup staging directory
 	if err != nil {
 		return ControlSnapshot{}, err
@@ -29,7 +43,7 @@ func (db *DB) SnapshotControl(ctx context.Context, path string) (ControlSnapshot
 		return ControlSnapshot{}, err
 	}
 	if db.Backend() == Postgres {
-		if err := db.copyControlToSQLite(ctx, path); err != nil {
+		if err := db.copyControlToSQLite(ctx, path, keepOutages); err != nil {
 			return ControlSnapshot{}, err
 		}
 	} else {
@@ -41,8 +55,12 @@ func (db *DB) SnapshotControl(ctx context.Context, path string) (ControlSnapshot
 			return ControlSnapshot{}, err
 		}
 		defer copyDB.Close()
+		live := ""
+		if !keepOutages {
+			live = "DELETE FROM server_outages;"
+		}
 		if _, err := copyDB.ExecContext(ctx, `PRAGMA secure_delete = ON;
-			DELETE FROM history_chunks; DELETE FROM history_series; DELETE FROM server_history; VACUUM`); err != nil {
+			DELETE FROM history_chunks; DELETE FROM history_series; DELETE FROM server_history; `+live+` VACUUM`); err != nil {
 			return ControlSnapshot{}, fmt.Errorf("remove history from the snapshot: %w", err)
 		}
 	}
@@ -119,7 +137,7 @@ func ClearPendingCIStatusesInSnapshot(ctx context.Context, path string) error {
 	return nil
 }
 
-func (db *DB) copyControlToSQLite(ctx context.Context, path string) error {
+func (db *DB) copyControlToSQLite(ctx context.Context, path string, keepOutages bool) error {
 	dst, err := openControlSnapshot(path, false)
 	if err != nil {
 		return err
@@ -173,6 +191,10 @@ func (db *DB) copyControlToSQLite(ctx context.Context, path string) error {
 			switch table {
 			case "history_chunks", "history_series", "server_history":
 				continue
+			case "server_outages":
+				if !keepOutages {
+					continue
+				}
 			}
 			if table == "control_backup" {
 				if _, err := tx.ExecContext(ctx, "DELETE FROM control_backup"); err != nil {

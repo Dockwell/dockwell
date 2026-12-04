@@ -196,17 +196,18 @@ describe("New fleet action", () => {
         appliedBy: { name: "Mira Chen" },
         applyTime: { seconds: 1_763_000_000n },
       });
-    renderFleetAction([control, alpha, bravo], "/fleet-actions", {
+    renderFleetAction([control, alpha, bravo], "/fleet-actions?new=true", {
       changes: {
-        listChanges: () => ({
-          changes: [
-            fleet("chg_1", "Reboot alpha and bravo", ChangeState.APPLIED),
-            // A plan nobody applied isn't an action, and a change on one server without waves isn't the fleet's.
-            fleet("chg_2", "Apply OS updates on alpha and bravo", ChangeState.PLANNED),
-            create(ChangeSchema, { id: "chg_3", summary: "Deploy web", state: ChangeState.APPLIED, plan: {} }),
-            fleet("chg_4", "Upgrade the agents", ChangeState.FAILED),
-          ],
-        }),
+        // The control plane picks the fleet actions that started, as the box asks it to (ADR 0130).
+        listChanges: (req: { fleetActions: boolean; started: boolean; pageSize: number }) =>
+          req.fleetActions && req.started && req.pageSize === 5
+            ? {
+                changes: [
+                  fleet("chg_1", "Reboot alpha and bravo", ChangeState.APPLIED),
+                  fleet("chg_4", "Upgrade the agents", ChangeState.FAILED),
+                ],
+              }
+            : { changes: [] },
       },
     });
     const card = (await screen.findByRole("radio", { name: /Apply OS updates/ })).closest(".fleet-action-card");
@@ -232,40 +233,39 @@ describe("New fleet action", () => {
     );
   });
 
-  it("pages through the changes for fleet actions, past the first 200 (#800's review, L3)", async () => {
-    const pages: string[] = [];
-    const other = (i: number) =>
-      create(ChangeSchema, { id: `chg_x${i}`, summary: `Deploy web ${i}`, state: ChangeState.APPLIED, plan: {} });
-    renderFleetAction([control, alpha, bravo], "/fleet-actions", {
+  it("asks the control plane for the fleet actions alone, in one read (#1049)", async () => {
+    const asked: { fleetActions: boolean; pageToken: string }[] = [];
+    renderFleetAction([control, alpha, bravo], "/fleet-actions?new=true", {
       changes: {
-        listChanges: (req: { pageToken: string }) => {
-          pages.push(req.pageToken);
-          return req.pageToken === ""
-            ? { changes: Array.from({ length: 200 }, (_, i) => other(i)), nextPageToken: "p2" }
-            : {
-                changes: [
-                  create(ChangeSchema, {
-                    id: "chg_old",
-                    summary: "Reboot alpha and bravo",
-                    plan: planned("Reboot alpha and bravo").plan,
-                    state: ChangeState.APPLIED,
-                  }),
-                ],
-              };
+        listChanges: (req: { fleetActions: boolean; pageToken: string }) => {
+          asked.push(req);
+          return {
+            changes: [
+              create(ChangeSchema, {
+                id: "chg_old",
+                summary: "Reboot alpha and bravo",
+                plan: planned("Reboot alpha and bravo").plan,
+                state: ChangeState.APPLIED,
+              }),
+            ],
+            nextPageToken: "p2",
+          };
         },
       },
     });
     const recent = await screen.findByRole("region", { name: "Recent fleet actions" });
     expect(within(recent).getByRole("link", { name: "Reboot alpha and bravo" })).toBeVisible();
-    expect(pages).toContain("p2");
+    expect(within(recent).getByRole("link", { name: "All fleet actions" })).toHaveAttribute("href", "/fleet-actions");
+    // The command bar's reads are its own.
+    expect(asked.filter((r) => r.fleetActions)).toHaveLength(1);
   });
 
   it("reads its recent actions once for a few minutes, not again on a remount (#858's N3)", async () => {
-    const asked: number[] = [];
-    const { router } = renderFleetAction([control, alpha, bravo], "/fleet-actions", {
+    const asked: boolean[] = [];
+    const { router } = renderFleetAction([control, alpha, bravo], "/fleet-actions?new=true", {
       changes: {
-        listChanges: (req: { pageSize: number }) => {
-          asked.push(req.pageSize);
+        listChanges: (req: { fleetActions: boolean }) => {
+          asked.push(req.fleetActions);
           return {
             changes: [
               create(ChangeSchema, {
@@ -281,10 +281,10 @@ describe("New fleet action", () => {
     });
     await screen.findByRole("region", { name: "Recent fleet actions" });
     await router.navigate({ to: "/servers" });
-    await router.navigate({ to: "/fleet-actions" });
+    await router.navigate({ to: "/fleet-actions", search: { new: true } });
     await screen.findByRole("region", { name: "Recent fleet actions" });
-    // The panel's own reads ask 200 a page; the command bar's are its own.
-    expect(asked.filter((n) => n === 200)).toHaveLength(1);
+    // The command bar's reads are its own.
+    expect(asked.filter(Boolean)).toHaveLength(1);
   });
 
   it("matches nothing while the selector has a term it can't read", async () => {
@@ -326,7 +326,7 @@ describe("New fleet action", () => {
 
   it("offers no agent upgrade from a development build", async () => {
     const dev = aServer({ ...control, agentBuild: build("v0.9.5-0.20261114083000-abcdef123456") });
-    renderFleetAction([dev, alpha, bravo], "/fleet-actions");
+    renderFleetAction([dev, alpha, bravo], "/fleet-actions?new=true");
     const upgrade = await screen.findByRole("radio", { name: /Upgrade the agent/ });
     expect(upgrade).toBeDisabled();
     expect(

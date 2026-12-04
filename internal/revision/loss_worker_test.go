@@ -183,6 +183,16 @@ func TestLossPolicyAndReplacement(t *testing.T) {
 		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A"}) {
 			t.Fatalf("rebalance placement: %v", got)
 		}
+		// A rebalance moves a replica between servers, so it's the fleet's (ADR 0130).
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			c, err := tx.GetChange(ctx, rebalance.Change)
+			if err == nil && c.Fleet != store.FleetMove {
+				t.Errorf("the rebalance's fleet scope is %q, want %q", c.Fleet, store.FleetMove)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }
 

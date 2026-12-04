@@ -388,6 +388,8 @@ type Server struct {
 	changes *revision.Engine
 	// hosts gives each server its host (ADR 0064), once its agent runs the kind.
 	hosts *Hosts
+	// outages records servers going down and coming back on the timeline (#1049).
+	outages *fleet.Outages
 	// owners makes catalog apps' owners (ADR 0105).
 	owners *owners.Runner
 	// follower moves the catalog sources that follow a branch along it (ADR 0077),
@@ -628,6 +630,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Agents != nil && cfg.Store != nil {
 		cfg.Agents.NameScopes(scopeNames{db: cfg.Store})
+	}
+	if cfg.Fleet != nil && cfg.Store != nil {
+		s.outages = &fleet.Outages{DB: cfg.Store, Servers: cfg.Fleet.List, Streaming: cfg.Fleet.Streaming, Logger: cfg.Logger}
 	}
 	if cfg.Identity != nil {
 		opts := []agentapi.Option{agentapi.WithAgents(cfg.Agents)}
@@ -1542,6 +1547,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 		if f.records.Recorder != nil && !s.manualAlerts {
 			api.Go(func() { f.records.Run(apiCtx) })
 		}
+	}
+	if s.outages != nil && !s.manualAlerts {
+		api.Go(func() { s.outages.Run(apiCtx) })
 	}
 	if s.hosts != nil {
 		api.Go(func() { s.hosts.Run(apiCtx) })
