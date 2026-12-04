@@ -322,14 +322,17 @@
   display: none;
 }
 
+/* It runs to the screen's edge, and starts a ring's width early, so the first chip's ring isn't cut off (#975). */
 .logs-chips {
   order: 2;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: calc(100% + var(--space-4));
+  width: calc(100% + var(--space-4) + var(--space-1));
   margin-right: calc(-1 * var(--space-4));
+  margin-left: calc(-1 * var(--space-1));
   padding-right: var(--space-4);
+  padding-left: var(--space-1);
   overflow-x: auto;
   scrollbar-width: none;
 }

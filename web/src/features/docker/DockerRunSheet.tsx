@@ -201,6 +201,7 @@ export function DockerRunSheet({ servers, imageId, imageLabel, onClose }: Props)
               <SelectField
                 label={t`Environment`}
                 value={scope}
+                names
                 options={places.environments.map(({ id, label }) => ({ value: id, label }))}
                 onChange={(event) => setEnvironment(event.target.value)}
               />

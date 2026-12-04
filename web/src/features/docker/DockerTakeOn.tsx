@@ -68,6 +68,7 @@ export function DockerTakeOn({
           <SelectField
             label={places.showsEnvironment ? t`Environment` : t`Project`}
             value={chosen}
+            names
             options={places.environments.map((place) => ({ value: place.id, label: place.label }))}
             onChange={(event) => setEnvironment(event.target.value)}
           />

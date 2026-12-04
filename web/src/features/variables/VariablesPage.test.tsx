@@ -528,6 +528,8 @@ describe("the variables and secrets page", () => {
       "Reveal",
     );
     expect(screen.getByRole("heading", { level: 1, name: "Variables" })).toBeVisible();
+    // The environment under the title is a name, which no translation touches (#975).
+    expect(container.querySelector(".mobile-header-sub [translate='no']")).toHaveTextContent("production");
     await expectAccessible(container);
   });
 
@@ -803,6 +805,8 @@ describe("the variables page, once there are several projects", () => {
     const user = userEvent.setup();
     const { router, unmount } = renderAt("/variables", several());
     const picker = await screen.findByRole("button", { name: /Project default/ });
+    // The choice is a name, which no translation touches (#975).
+    expect(picker.querySelector(".variables-pick-label")).toHaveAttribute("translate", "no");
     expect(screen.queryByRole("radiogroup", { name: "Environment" })).toBeNull();
     await user.click(picker);
     const list = await screen.findByRole("dialog", { name: "Choose a project" });

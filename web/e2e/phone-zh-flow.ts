@@ -86,6 +86,11 @@ const DEFERRED_402: readonly { text: string; screens: readonly string[] }[] = [
     text: "Turn off registration in its settings once your account is made.",
     screens: ["1b-catalog-plan", "1b-catalog-arrived"],
   },
+  // The two notes together, as one callout shows them.
+  {
+    text: "Its first account is its owner, so make yours before it has a domain. Turn off registration in its settings once your account is made.",
+    screens: ["1b-catalog-plan", "1b-catalog-arrived"],
+  },
   // A catalog install's change summary (internal/catalog), on its plan, on the alert it
   // set off and on that alert's timeline, and the note internal/catalog/presentation.go adds.
   {
@@ -98,11 +103,14 @@ const DEFERRED_402: readonly { text: string; screens: readonly string[] }[] = [
   },
   // A Git deploy's change summary, and the build failure internal/build/build.go writes.
   { text: "Deploy {commit} to", screens: ["1c-git-partial-failure", "5-alerts-list"] },
-  { text: "The build failed at step {n} of {n},", screens: ["1c-git-partial-failure"] },
-  { text: "its log marks what it printed last", screens: ["1c-git-partial-failure"] },
-  { text: "Fix it in the repository, then deploy again", screens: ["1c-git-partial-failure"] },
-  // A restart's change summary.
-  { text: "Restart", screens: ["5-incident-restart-plan", "5-incident-restarted", "5-alert-page-resolved"] },
+  // The panel shows its fact as the callout's title and its fix under it.
+  ...[
+    "The build failed at step {n} of {n}, {text}: its log marks what it printed last",
+    "The build failed at step {n} of {n}, {text}: its log marks what it printed last.",
+    "Fix it in the repository, then deploy again",
+  ].map((text) => ({ text, screens: ["1c-git-partial-failure"] })),
+  // A restart's change summary, with the app it restarts: a bare "Restart" is a button the panel words.
+  { text: "Restart {name}", screens: ["5-incident-restart-plan", "5-incident-restarted", "5-alert-page-resolved"] },
   // A step's progress while it waits, as internal/resource/container/docker.go stages it.
   {
     text: "Waiting for {name} to pass its health check",
@@ -381,7 +389,8 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
   allow.push(filesRoot, basename(filesRoot), "tmp");
 
   const baseOpts: CheckPhoneOptions = {
-    allow: [...allow, ...(await namesHeld(page))],
+    allow,
+    names: await namesHeld(page),
     shoot,
     ...(audit ? { collect: findings } : {}),
   };
@@ -404,7 +413,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         const check = async (screen: string, opts: CheckPhoneOptions = {}) =>
           checkOn(screen, {
             ...opts,
-            allow: [...(opts.allow ?? []), ...(await namesHeld(page))],
+            names: [...(opts.names ?? []), ...(await namesHeld(page))],
             deferred: deferred(screen),
           });
         // =========================================================================
@@ -479,7 +488,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         const installedCatalogName = (
           (await page.locator("h1.mobile-header-title, h1").first().textContent()) ?? "memos"
         ).trim();
-        await check("1b-app-overview", { allow: installedCatalogName ? [installedCatalogName] : [] });
+        await check("1b-app-overview", { names: installedCatalogName ? [installedCatalogName] : [] });
 
         // New app from Git + partial failure (build fails while old app keeps running) + recovery
         let gitAppUrl = "";
@@ -511,12 +520,12 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
           // Remove auto-detected port 8080 if shown so it doesn't collide with any other flow
           const removePort = gitSheet.getByRole("button", { name: /移除此端口|Remove this port/ });
           if ((await removePort.count()) > 0) await removePort.first().click();
-          await check("1c-new-app-git", { allow: gitAllow });
+          await check("1c-new-app-git", { names: gitAllow });
 
           await gitSheet.getByRole("button", { name: /审查计划/ }).click();
           const gitPlan = onTop(page.getByRole("dialog", { name: "审查计划" }));
           await gitPlan.waitFor({ timeout: 30_000 });
-          await check("1c-git-plan", { allow: gitAllow });
+          await check("1c-git-plan", { names: gitAllow });
 
           await gitPlan.getByRole("button", { name: /应用计划/ }).click();
           const openGitApp = page.getByRole("button", { name: "打开 zh-git-app" });
@@ -524,7 +533,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
           await openGitApp.click();
           await page.waitForURL(/\/apps\/[^/]+/, { timeout: 20_000 });
           gitAppUrl = page.url().replace(/\/deployments.*$/, "");
-          await check("1c-git-app-overview", { allow: gitAllow });
+          await check("1c-git-app-overview", { names: gitAllow });
 
           // Partial failure: build breaks, running app stays up (and fires change-failed alert!)
           await moveGit(git.url, "broken");
@@ -537,7 +546,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
           await deployPlan.getByRole("button", { name: /应用计划/ }).click();
           const failDone = page.getByRole("dialog").getByRole("button", { name: "完成" });
           await failDone.waitFor({ timeout: 60_000 });
-          await check("1c-git-partial-failure", { allow: gitAllow });
+          await check("1c-git-partial-failure", { names: gitAllow });
           await failDone.click();
 
           // Recovery: move back to stable and redeploy
@@ -678,7 +687,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
             if (!varAllow.includes(tok)) varAllow.push(tok);
           }
         }
-        await check("3-variables-list", { allow: varAllow });
+        await check("3-variables-list", { names: varAllow });
 
         const newVarBtn = page.getByRole("button", { name: "新建变量或密钥" }).first();
         const varForm = page.locator(".variables-form");
@@ -691,7 +700,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
 
         const varPlan = onTop(page.getByRole("dialog", { name: "审查计划" }));
         await varPlan.waitFor({ timeout: 20_000 });
-        await check("3-plan-review", { allow: varAllow });
+        await check("3-plan-review", { names: varAllow });
 
         // Role refusal on Apply
         const applyRoute = /\/dockwell\.v1\.ChangeService\/ApplyChange/;
@@ -705,14 +714,14 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         );
         await varPlan.getByRole("button", { name: /应用计划/ }).click();
         await varPlan.locator(".dw-callout.dw-tone-critical").waitFor({ timeout: 15_000 });
-        await check("3-plan-refusal", { allow: varAllow });
+        await check("3-plan-refusal", { names: varAllow });
         await page.unroute(applyRoute);
 
         // Apply for real
         await varPlan.getByRole("button", { name: /应用计划/ }).click();
         const varDone = page.getByRole("dialog").getByRole("button", { name: "完成" });
         await varDone.waitFor({ timeout: 30_000 });
-        await check("3-plan-applied", { allow: varAllow });
+        await check("3-plan-applied", { names: varAllow });
         await varDone.click();
 
         // Undo from Activity on phone
@@ -732,7 +741,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
           .getByRole("button", { name: /PHONE_ZH_VAR/ })
           .first()
           .waitFor({ timeout: 15_000 });
-        await check("3-activity-list", { allow: varAllow });
+        await check("3-activity-list", { names: varAllow });
 
         // Tap the newest change button (our PHONE_ZH_VAR change)
         const varEventRow = page.getByRole("button", { name: /PHONE_ZH_VAR/ }).first();
@@ -740,18 +749,18 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         await varEventRow.click();
         const recordedSheet = onTop(page.getByRole("dialog"));
         await recordedSheet.waitFor({ timeout: 15_000 });
-        await check("3-activity-change-sheet", { allow: varAllow });
+        await check("3-activity-change-sheet", { names: varAllow });
 
         const undoBtn = recordedSheet.getByRole("button", { name: /撤销/ }).first();
         await undoBtn.click();
         const undoPlan = onTop(page.getByRole("dialog", { name: "审查计划" }));
         await undoPlan.waitFor({ timeout: 20_000 });
-        await check("3-plan-undo-review", { allow: varAllow });
+        await check("3-plan-undo-review", { names: varAllow });
 
         await undoPlan.locator(".plan-apply").click();
         const undoDone = page.getByRole("dialog").getByRole("button", { name: "完成" });
         await undoDone.waitFor({ timeout: 30_000 });
-        await check("3-plan-undo-done", { allow: varAllow });
+        await check("3-plan-undo-done", { names: varAllow });
         await undoDone.click();
 
         // =========================================================================
@@ -787,7 +796,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
             if (!pinnedAllow.includes(tok)) pinnedAllow.push(tok);
           }
         }
-        await check("4-files-list", { allow: pinnedAllow });
+        await check("4-files-list", { names: pinnedAllow });
 
         // Open app.conf directly and edit + save
         await page.goto(filesAt(filesRoot, confFile));
@@ -977,14 +986,14 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
           );
         }
         const alertAllow = [targetService, installedCatalogName, ...gitAllow].filter(Boolean);
-        await check("5-alerts-list", { allow: alertAllow });
+        await check("5-alerts-list", { names: alertAllow });
 
         // Open the alert's dedicated page
         const alertLink = alertCard.locator("a[href^='/alerts/']").first();
         await alertLink.click();
         await page.waitForURL(/\/alerts\/[^/]+$/, { timeout: 15_000 });
         await page.locator(".alert-facts").waitFor({ timeout: 15_000 });
-        await check("5-alert-page-open", { allow: alertAllow });
+        await check("5-alert-page-open", { names: alertAllow });
 
         // Refusal on Acknowledge
         const ackRoute = /\/dockwell\.v1\.AlertService\/AcknowledgeAlert/;
@@ -999,14 +1008,14 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         const ackBtn = page.locator(".alert-phone-acknowledge").getByRole("button").first();
         await ackBtn.click();
         await page.locator(".alerts-page-failed").waitFor({ timeout: 15_000 });
-        await check("5-alert-ack-refusal", { allow: alertAllow });
+        await check("5-alert-ack-refusal", { names: alertAllow });
         await page.unroute(ackRoute);
 
         // Acknowledge for real
         await ackBtn.click();
         await page.locator(".alerts-page-failed").waitFor({ state: "detached", timeout: 15_000 });
         await settled(page);
-        await check("5-alert-page-ack", { allow: alertAllow });
+        await check("5-alert-page-ack", { names: alertAllow });
 
         const alertPageUrl = page.url();
 
@@ -1029,7 +1038,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
             `the alert's Its logs opened "${downTitle}" at ${page.url()}, not ${targetService} (${downId}), the app that's down`,
           );
         }
-        await check("5-incident-logs", { allow: alertAllow });
+        await check("5-incident-logs", { names: alertAllow });
         // A phone's logs are a view of their own, with no menu: the app's page has its restart.
         await page.goto(page.url().replace(/\/logs(?:[?#].*)?$/, ""));
         await onePage(page, { timeout: 15_000 });
@@ -1043,14 +1052,14 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         const restartPlan = onTop(page.getByRole("dialog", { name: "审查计划" }));
         await restartPlan.waitFor({ timeout: 20_000 });
         await restartPlan.getByText(targetService).first().waitFor({ timeout: 10_000 });
-        await check("5-incident-restart-plan", { allow: alertAllow });
+        await check("5-incident-restart-plan", { names: alertAllow });
         await restartPlan.locator(".plan-apply").click();
         const restartDone = page
           .getByRole("dialog")
           .getByRole("button", { name: /^(完成|关闭)$/ })
           .first();
         await restartDone.waitFor({ timeout: 60_000 });
-        await check("5-incident-restarted", { allow: alertAllow });
+        await check("5-incident-restarted", { names: alertAllow });
         await restartDone.click();
 
         // Resolve the unhealthy container and verify alert resolution on its page
@@ -1073,7 +1082,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
           await page.goto(alertPageUrl);
           await page.locator(".alert-facts").waitFor({ timeout: 15_000 });
           await page.locator(".alert-main .dw-callout").waitFor({ timeout: 15_000 });
-          await check("5-alert-page-resolved", { allow: alertAllow });
+          await check("5-alert-page-resolved", { names: alertAllow });
         }
       },
       baseOpts,

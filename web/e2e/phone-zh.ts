@@ -11,10 +11,14 @@
 //      reaches over a neighbour doesn't count, and one that covers a neighbour's
 //      edge fails.
 //   4. A focus ring on every Tab stop of the screen's main content (or its top
-//      sheet): the focused style has to differ from the unfocused one.
+//      sheet): focus has to draw something in a colour that shows, which no box
+//      round it cuts off.
 //   5. No English in visible text other than names, addresses, code and the exact
 //      control-plane strings a flow lists as deferred to #402.
-//   6. Screenshots of each state when SHOTS / --shots / PHONE_ZH_SHOTS is set.
+//   6. Screenshots of each state when SHOTS / --shots / PHONE_ZH_SHOTS is set,
+//      taken before the Tab probe, so they show no keyboard rings.
+//
+// phone-zh-rules.ts holds what each check decides by, tested on its own.
 //
 // phone-zh-selftest.ts plants each kind of bug on a page and shows every check fails
 // on it, and passes on a clean page; the flow runs it first.
@@ -24,6 +28,7 @@ import { join, resolve } from "node:path";
 
 import type { Page } from "playwright-core";
 
+import { type FocusPart, focusVerdict, strayEnglish, type TextClipper, type TextRow, textCut } from "./phone-zh-rules.ts";
 import { atWidth, LONG_HOSTNAME, pastTheEdge, shellFits } from "./sheets.ts";
 
 /** Phone widths covered by the launch checks, with standard portrait heights. */
@@ -49,10 +54,20 @@ export interface CheckPhoneOptions {
    */
   allow?: readonly string[];
   /**
+   * Names the control plane holds, which earlier flows gave: apps, servers, volumes
+   * and the rest. One of several words is taken out anywhere; a one-word one only
+   * inside an element that shows a name (NAME_TEXT), so a volume named "data"
+   * doesn't let an untranslated "data" label through.
+   */
+  names?: readonly string[];
+  /**
    * Exact control-plane strings this screen shows in English until #402 translates
    * them, as the flow's itemised list gives them for this screen. A part that changes
    * from run to run is a typed placeholder: {commit} a short commit hash, {version} a
-   * version, {n} a number, {name} a name with no spaces.
+   * version, {n} a number, {name} a name with no spaces, {text} any text, such as a
+   * quoted build step. Each is taken out anywhere inside an element that shows the
+   * control plane's own text (SERVER_TEXT), and elsewhere only as a text's whole, or
+   * its start for one with a placeholder.
    */
   deferred?: readonly string[];
   /** Widths to inspect; defaults to both 360 and 390 px. */
@@ -232,7 +247,22 @@ export const DEFAULT_LATIN_ALLOWLIST: readonly string[] = [
 
 /** Elements whose text is code, a path or a machine name, which the English check skips whole. */
 const MACHINE_TEXT =
-  'code, pre, kbd, samp, [translate="no"], .is-machine, .files-entry-name, .files-viewer-name, .files-tree-name, .files-crumb-here, .dw-digest-hash, .build-log-text, .apps-phone-name, .apps-phone-image, .apps-name, .apps-image, .servers-phone-name, .servers-phone-chosen-name, .new-app-entry-name, .catalog-icon, .dw-diff-from, .dw-diff-to';
+  'code, pre, kbd, samp, [translate="no"], .is-machine, .files-entry-name, .files-viewer-name, .files-tree-name, .files-crumb-here, .dw-digest-hash, .build-log-text, .apps-phone-name, .apps-phone-image, .apps-name, .apps-image, .servers-phone-name, .servers-phone-chosen-name, .new-app-entry-name, .catalog-icon';
+
+/**
+ * Elements that show the control plane's own words as it wrote them, read whole, where
+ * a deferred string may sit anywhere: a plan's summary under its title, a change an
+ * incident lists, and how long a resolved alert lasted beside its rule's title.
+ */
+export const SERVER_TEXT = ".plan-sheet .dw-sheet-sub, .incident-changes a, .alerts-resolved-meta";
+
+/**
+ * Elements whose text is a name, where a one-word name the control plane holds may
+ * show: headings, a plan's resource, and the control plane's own words, which name
+ * what they're about. A name elsewhere is marked translate="no", as no translation
+ * should touch it.
+ */
+export const NAME_TEXT = `h1, h2, h3, h4, .dw-plan-name, ${SERVER_TEXT}`;
 
 /** Waits for fonts, sheet transitions, and two animation frames so layout measurements have settled. */
 export async function settled(page: Page): Promise<void> {
@@ -305,6 +335,7 @@ export async function withPhoneZh<T>(
           ...defaults,
           ...opts,
           allow: [...(defaults.allow ?? []), ...(opts.allow ?? [])],
+          names: [...(defaults.names ?? []), ...(opts.names ?? [])],
           deferred: [...(defaults.deferred ?? []), ...(opts.deferred ?? [])],
         }),
     });
@@ -346,17 +377,7 @@ export async function checkPhoneZh(
       const targets = await checkTouchTargets(page);
       for (const item of targets) issues.push({ screen, width, kind: item.kind, detail: item.detail });
 
-      // 4. A focus ring on every Tab stop
-      if (!options.skipFocus) {
-        const focusProblems = await checkKeyboardFocus(page, options.focusSteps ?? 30);
-        for (const detail of focusProblems) issues.push({ screen, width, kind: "focus", detail });
-      }
-
-      // 5. Stray English in visible text
-      const english = await checkChineseText(page, options.allow ?? [], options.deferred ?? []);
-      for (const detail of english) issues.push({ screen, width, kind: "english", detail });
-
-      // 6. Direct screenshots if PHONE_ZH_SHOTS / shotsDir is set
+      // 6. Screenshots, before the Tab probe leaves a keyboard ring on the page
       if (shotsDir) {
         const dir = resolve(shotsDir);
         await mkdir(dir, { recursive: true });
@@ -369,10 +390,17 @@ export async function checkPhoneZh(
         });
         await page.screenshot({ path: join(dir, `${screen}-${width}.png`), fullPage: !hasModal });
       }
-    }
+      if (options.shoot && width === widths.at(-1)) await options.shoot(page, `phone-zh-${screen}`);
 
-    if (options.shoot) {
-      await options.shoot(page, `phone-zh-${screen}`);
+      // 4. A focus ring on every Tab stop
+      if (!options.skipFocus) {
+        const focusProblems = await checkKeyboardFocus(page, options.focusSteps ?? 30);
+        for (const detail of focusProblems) issues.push({ screen, width, kind: "focus", detail });
+      }
+
+      // 5. Stray English in visible text
+      const english = await checkChineseText(page, options.allow ?? [], options.deferred ?? [], options.names ?? []);
+      for (const detail of english) issues.push({ screen, width, kind: "english", detail });
     }
   } finally {
     if (startViewport) {
@@ -392,17 +420,31 @@ export async function checkPhoneZh(
   return issues;
 }
 
-/** 1. No element wider than the viewport and no active dialog past the screen edge. */
+/**
+ * 1. No element wider than the viewport, and nothing the page's scroll doesn't count
+ * past the screen's edge: a dialog, the command bar, a toast, or anything else fixed
+ * to the viewport, such as a bar along its bottom.
+ */
 export async function checkNoOverflow(page: Page): Promise<string | undefined> {
   const edge = await pastTheEdge(page);
   if (edge.wider > 0) return `page scrolls sideways by ${edge.wider} px: ${edge.what}`;
   const dialogEdge = await page.evaluate(() => {
     const vw = document.documentElement.clientWidth;
-    for (const d of document.querySelectorAll('[role="dialog"], .dw-cmd, .dw-toast')) {
-      const style = getComputedStyle(d);
-      if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) === 0) continue;
+    const shown = (el: Element) => {
+      for (let cur: Element | null = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
+        const st = getComputedStyle(cur);
+        if (st.display === "none" || st.visibility === "hidden" || Number.parseFloat(st.opacity) === 0) return false;
+      }
+      return true;
+    };
+    const fixed = [...document.querySelectorAll("body *")].filter((el) => getComputedStyle(el).position === "fixed");
+    const layers = new Set([...document.querySelectorAll('[role="dialog"], .dw-cmd, .dw-toast'), ...fixed]);
+    for (const d of layers) {
+      if (!shown(d)) continue;
       const r = d.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
+      // Wholly off the screen, as a drawer waits, it shows nothing to cut.
+      if (r.right <= 0 || r.left >= vw) continue;
       if (r.left < -1 || r.right > vw + 1) {
         return `${d.tagName.toLowerCase()}.${String(d.className).trim().split(/\s+/).join(".")} spans ${Math.round(r.left)}..${Math.round(r.right)} px (viewport ${vw} px)`;
       }
@@ -420,7 +462,7 @@ export async function checkNoOverflow(page: Page): Promise<string | undefined> {
  * drawn over other text.
  */
 export async function checkTextLayout(page: Page): Promise<{ kind: "clipped" | "overlap"; detail: string }[]> {
-  return page.evaluate((machineText) => {
+  const { texts, overlaps } = await page.evaluate((machineText) => {
     const out: { kind: "clipped" | "overlap"; detail: string }[] = [];
 
     const isHidden = (el: Element | null): boolean => {
@@ -456,11 +498,27 @@ export async function checkTextLayout(page: Page): Promise<{ kind: "clipped" | "
     const root: Element = layers.at(-1) ?? document.body;
 
     const clips = (v: string) => v === "hidden" || v === "clip";
+    const scrolls = (v: string) => v === "auto" || v === "scroll";
     const machineName = (el: Element, text: string) =>
       Boolean(el.closest(machineText)) || (!/[㐀-鿿]/.test(text) && /^[\w.@:/+~=-]+$/.test(text));
 
-    // A. Clipped text, line by line, against every clipping ancestor.
-    const seenClipped = new Set<string>();
+    // A. Each text's lines, and every box round it that clips or scrolls, out to the page,
+    // whose own overflow is the viewport's, as while a sheet holds its scroll.
+    const texts: {
+      text: string;
+      where: string;
+      machine: boolean;
+      lines: { left: number; top: number; right: number; bottom: number }[];
+      chain: {
+        name: string;
+        box: { left: number; top: number; right: number; bottom: number };
+        clipX: boolean;
+        clipY: boolean;
+        scrollX: boolean;
+        scrollY: boolean;
+        truncated: boolean;
+      }[];
+    }[] = [];
     const textWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) {
       const text = (node.textContent ?? "").trim();
@@ -472,7 +530,7 @@ export async function checkTextLayout(page: Page): Promise<{ kind: "clipped" | "
       range.selectNodeContents(node);
       // Each line's glyphs: its width, and an em around its middle, as a line box can be taller than what it draws.
       const em = Number.parseFloat(getComputedStyle(el).fontSize) || 14;
-      let lines = [...range.getClientRects()]
+      const lines = [...range.getClientRects()]
         .filter((r) => r.width >= 1 && r.height >= 1)
         .map((r) => {
           const middle = r.top + r.height / 2;
@@ -480,59 +538,28 @@ export async function checkTextLayout(page: Page): Promise<{ kind: "clipped" | "
           return { left: r.left, right: r.right, top: middle - half, bottom: middle + half };
         });
       if (lines.length === 0) continue;
-      // The page's own overflow is the viewport's, as while a sheet holds its scroll; a box
-      // that scrolls shows what's past its edge by scrolling, so what's beyond it isn't cut.
+      const chain: (typeof texts)[number]["chain"] = [];
       for (
         let c: Element | null = el;
         c && c !== document.body && c !== document.documentElement;
         c = c.parentElement
       ) {
         const st = getComputedStyle(c);
-        const scrolls = (v: string) => v === "auto" || v === "scroll";
-        const clipX = clips(st.overflowX);
-        const clipY = clips(st.overflowY);
-        const scroller = scrolls(st.overflowX) || scrolls(st.overflowY);
-        if (!clipX && !clipY) {
-          if (scroller) break;
-          continue;
-        }
+        if (st.overflowX === "visible" && st.overflowY === "visible") continue;
         const box = c.getBoundingClientRect();
         const left = box.left + c.clientLeft;
         const top = box.top + c.clientTop;
-        const right = left + c.clientWidth;
-        const bottom = top + c.clientHeight;
-        let cut = "";
-        for (const line of lines) {
-          if (clipX && (line.left < left - 1 || line.right > right + 1)) cut = "horizontal";
-          if (clipY && (line.top < top - 1 || line.bottom > bottom + 1)) cut = cut || "vertical";
-          if (cut) break;
-        }
-        if (!cut) {
-          if (scroller) break;
-          continue;
-        }
-        const truncated = st.textOverflow === "ellipsis" || (st.webkitLineClamp && st.webkitLineClamp !== "none");
-        if (truncated && machineName(el, text)) {
-          // What shows of it is what's inside this box, which the boxes round it check in turn.
-          lines = lines.map((line) => ({
-            left: clipX ? Math.max(line.left, left) : line.left,
-            right: clipX ? Math.min(line.right, right) : line.right,
-            top: clipY ? Math.max(line.top, top) : line.top,
-            bottom: clipY ? Math.min(line.bottom, bottom) : line.bottom,
-          }));
-          if (scroller) break;
-          continue;
-        }
-        const key = `${named(c)}:${text.slice(0, 24)}`;
-        if (!seenClipped.has(key)) {
-          seenClipped.add(key);
-          out.push({
-            kind: "clipped",
-            detail: `${cut} clip of "${text.slice(0, 40)}" (${named(el)}) by ${named(c)}${truncated ? " (truncated prose)" : ""}`,
-          });
-        }
-        break;
+        chain.push({
+          name: named(c),
+          box: { left, top, right: left + c.clientWidth, bottom: top + c.clientHeight },
+          clipX: clips(st.overflowX),
+          clipY: clips(st.overflowY),
+          scrollX: scrolls(st.overflowX),
+          scrollY: scrolls(st.overflowY),
+          truncated: st.textOverflow === "ellipsis" || Boolean(st.webkitLineClamp && st.webkitLineClamp !== "none"),
+        });
       }
+      if (chain.length > 0) texts.push({ text, where: named(el), machine: machineName(el, text), lines, chain });
     }
 
     // B. Overlapping text between non-ancestor visible text nodes in the same layer
@@ -643,8 +670,25 @@ export async function checkTextLayout(page: Page): Promise<{ kind: "clipped" | "
       }
     }
 
-    return out.slice(0, 15);
+    return { texts, overlaps: out };
   }, MACHINE_TEXT);
+
+  // A box that clips cuts what's past it; one that scrolls shows only what's inside it,
+  // and the boxes round it go on to clip that.
+  const out: { kind: "clipped" | "overlap"; detail: string }[] = [];
+  const seenClipped = new Set<string>();
+  for (const { text, where, machine, lines, chain } of texts) {
+    const cut = textCut(lines, chain satisfies readonly TextClipper[], machine);
+    if (!cut) continue;
+    const key = `${cut.by}:${text.slice(0, 24)}`;
+    if (seenClipped.has(key)) continue;
+    seenClipped.add(key);
+    out.push({
+      kind: "clipped",
+      detail: `${cut.cut} clip of "${text.slice(0, 40)}" (${where}) by ${cut.by}${cut.truncated ? " (truncated prose)" : ""}`,
+    });
+  }
+  return [...out, ...overlaps].slice(0, 15);
 }
 
 /**
@@ -926,10 +970,11 @@ export async function checkTouchTargets(page: Page): Promise<{ kind: "touch-targ
 
 /**
  * 4. Tab through the screen's main content (or its top sheet), up to a cap, and at
- * each stop compare the focused style with the unfocused one: an outline or a
- * box-shadow has to change on the control, an ancestor that holds it, its cells or
- * its pseudo-elements. A resting shadow alone isn't a ring. Focus, and where the page
- * was scrolled, are put back after.
+ * each stop compare the focused style with the unfocused one: focus has to add an
+ * outline or a box-shadow in a colour that shows, on the control, an ancestor that
+ * holds it, its cells or its pseudo-elements, and no box round that part that clips
+ * or scrolls may cut the ring off. A resting shadow alone isn't a ring, nor is a
+ * transparent outline. Focus, and where the page was scrolled, are put back after.
  */
 export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string[]> {
   const issues: string[] = [];
@@ -988,33 +1033,79 @@ export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string
           parts.push([a, null]);
         }
         for (const child of [...el.children].slice(0, 8)) parts.push([child, null]);
-        const look = () =>
-          parts
-            .map(([p, pseudo]) => {
-              const s = getComputedStyle(p, pseudo);
-              const outline =
-                s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) > 0
-                  ? `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor} ${s.outlineOffset}`
-                  : "none";
-              return `${outline}|${s.boxShadow}`;
-            })
-            .join(";");
+        const named = (p: Element, pseudo: string | null) => {
+          const c = typeof p.className === "string" ? p.className.trim().split(/\s+/).filter(Boolean).slice(0, 3) : [];
+          return `${p.tagName.toLowerCase()}${c.map((x) => `.${x}`).join("")}${pseudo ?? ""}`;
+        };
+        const ringStyle = (p: Element, pseudo: string | null) => {
+          const s = getComputedStyle(p, pseudo);
+          return {
+            outlineStyle: s.outlineStyle,
+            outlineWidth: s.outlineWidth,
+            outlineColor: s.outlineColor,
+            outlineOffset: s.outlineOffset,
+            boxShadow: s.boxShadow,
+          };
+        };
+        const px = (v: string) => Number.parseFloat(v) || 0;
+        /** A part's border box: a pseudo-element placed absolutely in its element by lengths, where it is; else its element's. */
+        const boxOf = (p: Element, pseudo: string | null) => {
+          const b = p.getBoundingClientRect();
+          const own = { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+          if (!pseudo) return own;
+          const s = getComputedStyle(p, pseudo);
+          if (s.position !== "absolute" || s.transform !== "none" || getComputedStyle(p).position === "static") return own;
+          const left = b.left + p.clientLeft + px(s.left);
+          const top = b.top + p.clientTop + px(s.top);
+          const edges = (a: string, z: string) =>
+            s.boxSizing === "border-box" ? 0 : px(s[`padding${a}` as "paddingLeft"]) + px(s[`padding${z}` as "paddingRight"]) +
+              px(s[`border${a}Width` as "borderLeftWidth"]) + px(s[`border${z}Width` as "borderRightWidth"]);
+          return {
+            left,
+            top,
+            right: left + px(s.width) + edges("Left", "Right"),
+            bottom: top + px(s.height) + edges("Top", "Bottom"),
+          };
+        };
+        /** The boxes round a part that clip or scroll, along the axes they do, out to the page's. */
+        const clippersOf = (p: Element) => {
+          const out: { name: string; box: { left: number; top: number; right: number; bottom: number }; x: boolean; y: boolean }[] = [];
+          for (let c = p.parentElement; c && c !== document.body && c !== document.documentElement; c = c.parentElement) {
+            const s = getComputedStyle(c);
+            if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+            const b = c.getBoundingClientRect();
+            const left = b.left + c.clientLeft;
+            const top = b.top + c.clientTop;
+            out.push({
+              name: named(c, null),
+              box: { left, top, right: left + c.clientWidth, bottom: top + c.clientHeight },
+              x: s.overflowX !== "visible",
+              y: s.overflowY !== "visible",
+            });
+          }
+          return out;
+        };
         // A ring's transition would read where it starts; each is finished first, to read where it ends.
         const finish = () => {
           for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
         };
         finish();
-        const focused = look();
+        const focused = parts.map(([p, pseudo]) => ({
+          name: named(p, pseudo),
+          focused: ringStyle(p, pseudo),
+          box: boxOf(p, pseudo),
+          clippers: clippersOf(p),
+        }));
         el.blur();
         finish();
-        const resting = look();
+        const resting = parts.map(([p, pseudo]) => ringStyle(p, pseudo));
         el.focus({ preventScroll: true });
         finish();
         const editor = Boolean(el.closest(".cm-editor, .xterm, [contenteditable]"));
         return {
           kind: "element" as const,
           id,
-          ring: focused !== resting,
+          parts: focused.map((part, at) => ({ ...part, resting: resting[at] ?? part.focused })),
           zeroSize: r.width === 0 || r.height === 0,
           editor,
         };
@@ -1033,7 +1124,10 @@ export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string
       if (!visited.has(state.id)) {
         visited.add(state.id);
         if (state.zeroSize) issues.push(`Tab focused zero-size element ${state.id}`);
-        else if (!state.ring) issues.push(`Tab focused ${state.id}, which shows no focus ring`);
+        else {
+          const verdict = focusVerdict(state.parts satisfies readonly FocusPart[]);
+          if (!verdict.ring) issues.push(`Tab focused ${state.id}, which ${verdict.why}`);
+        }
       }
       // An editor or a terminal takes Tab as a key of its own.
       if (state.editor) break;
@@ -1064,131 +1158,104 @@ export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string
 /**
  * 5. No English in visible text, a select's chosen option and an empty field's
  * placeholder included, other than names, addresses, code and the exact strings a
- * flow allows for the screen.
+ * flow allows for the screen, by the rules strayEnglish keeps.
  */
 export async function checkChineseText(
   page: Page,
   extraAllow: readonly string[] = [],
   deferred: readonly string[] = [],
+  names: readonly string[] = [],
 ): Promise<string[]> {
-  const rawNodes = await page.evaluate((machineText) => {
-    const isHidden = (el: Element | null): boolean => {
-      for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
-        if (cur.tagName === "NOSCRIPT") return true;
-        if (cur.hasAttribute("hidden")) return true;
-        if (
-          cur.parentElement?.tagName === "DETAILS" &&
-          !cur.parentElement.hasAttribute("open") &&
-          cur.tagName !== "SUMMARY"
-        )
-          return true;
-        if (
-          cur.classList.contains("dw-sr") ||
-          cur.classList.contains("is-away") ||
-          cur.classList.contains("plan-room-held")
-        )
-          return true;
-        const st = getComputedStyle(cur);
-        if (st.display === "none" || st.visibility === "hidden" || Number.parseFloat(st.opacity) === 0) return true;
+  const rows = await page.evaluate(
+    ({ machineText, serverText, nameText }) => {
+      const isHidden = (el: Element | null): boolean => {
+        for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
+          if (cur.tagName === "NOSCRIPT") return true;
+          if (cur.hasAttribute("hidden")) return true;
+          if (
+            cur.parentElement?.tagName === "DETAILS" &&
+            !cur.parentElement.hasAttribute("open") &&
+            cur.tagName !== "SUMMARY"
+          )
+            return true;
+          if (
+            cur.classList.contains("dw-sr") ||
+            cur.classList.contains("is-away") ||
+            cur.classList.contains("plan-room-held")
+          )
+            return true;
+          const st = getComputedStyle(cur);
+          if (st.display === "none" || st.visibility === "hidden" || Number.parseFloat(st.opacity) === 0) return true;
+        }
+        return false;
+      };
+
+      const named = (el: Element) => {
+        const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3) : [];
+        return `${el.tagName.toLowerCase()}${cls.map((c) => `.${c}`).join("")}`;
+      };
+
+      const layers = [
+        ...document.querySelectorAll('.dw-cmd-layer, .dw-sheet-layer:not(.is-leaving), [role="dialog"]'),
+      ].filter((el) => !isHidden(el));
+      const root: Element = layers.at(-1) ?? document.body;
+      const skip = `script, style, noscript, svg, option, .cm-editor, .xterm, ${machineText}`;
+      const where = (el: Element) => ({
+        inServerText: Boolean(el.closest(serverText)),
+        inName: Boolean(el.closest(nameText)),
+      });
+
+      const out: { text: string; where: string; inServerText: boolean; inName: boolean }[] = [];
+      // The control plane's own words are read whole, names and code in them included,
+      // as a summary such as "Restart memos" sets its name apart in code.
+      const server = new Map<Element, string[]>();
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const el = node.parentElement;
+        if (!el || isHidden(el)) continue;
+        const said = el.closest(serverText);
+        if (said && !el.closest("script, style, noscript, svg")) {
+          server.set(said, [...(server.get(said) ?? []), node.textContent ?? ""]);
+          continue;
+        }
+        const text = (node.textContent ?? "").trim();
+        if (!text || !/[A-Za-z]{2,}/.test(text)) continue;
+        if (el.closest(skip)) continue;
+        out.push({ text, where: named(el), ...where(el) });
       }
-      return false;
-    };
+      for (const [el, parts] of server) {
+        const text = parts.join("").replace(/\s+/g, " ").trim();
+        if (/[A-Za-z]{2,}/.test(text)) out.push({ text, where: named(el), inServerText: true, inName: true });
+      }
+      // What a closed select shows is its chosen option.
+      for (const select of root.querySelectorAll("select")) {
+        if (isHidden(select) || select.closest(machineText)) continue;
+        const text = (select as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() ?? "";
+        if (/[A-Za-z]{2,}/.test(text)) out.push({ text, where: `${named(select)} (chosen option)`, ...where(select) });
+      }
+      // An empty field shows its placeholder.
+      for (const field of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input[placeholder], textarea[placeholder]",
+      )) {
+        if (isHidden(field) || field.value || field.closest(machineText)) continue;
+        const text = field.placeholder.trim();
+        if (/[A-Za-z]{2,}/.test(text)) out.push({ text, where: `${named(field)} (placeholder)`, inServerText: false, inName: false });
+      }
+      return out;
+    },
+    { machineText: MACHINE_TEXT, serverText: SERVER_TEXT, nameText: NAME_TEXT },
+  );
 
-    const named = (el: Element) => {
-      const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3) : [];
-      return `${el.tagName.toLowerCase()}${cls.map((c) => `.${c}`).join("")}`;
-    };
-
-    const layers = [
-      ...document.querySelectorAll('.dw-cmd-layer, .dw-sheet-layer:not(.is-leaving), [role="dialog"]'),
-    ].filter((el) => !isHidden(el));
-    const root: Element = layers.at(-1) ?? document.body;
-    const skip = `script, style, noscript, svg, option, .cm-editor, .xterm, ${machineText}`;
-
-    const rows: { text: string; where: string }[] = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const text = (node.textContent ?? "").trim();
-      if (!text || !/[A-Za-z]{2,}/.test(text)) continue;
-      const el = node.parentElement;
-      if (!el || isHidden(el) || el.closest(skip)) continue;
-      rows.push({ text, where: named(el) });
-    }
-    // What a closed select shows is its chosen option.
-    for (const select of root.querySelectorAll("select")) {
-      if (isHidden(select) || select.closest(machineText)) continue;
-      const text = (select as HTMLSelectElement).selectedOptions[0]?.textContent?.trim() ?? "";
-      if (/[A-Za-z]{2,}/.test(text)) rows.push({ text, where: `${named(select)} (chosen option)` });
-    }
-    // An empty field shows its placeholder.
-    for (const field of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-      "input[placeholder], textarea[placeholder]",
-    )) {
-      if (isHidden(field) || field.value || field.closest(machineText)) continue;
-      const text = field.placeholder.trim();
-      if (/[A-Za-z]{2,}/.test(text)) rows.push({ text, where: `${named(field)} (placeholder)` });
-    }
-    return rows;
-  }, MACHINE_TEXT);
-
-  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Whole words only: an allowed "IP" leaves "SHIP" alone.
-  const edge = (c: string) => (/\w/.test(c) ? "\\b" : "");
-  const exactly = (s: string) => new RegExp(`${edge(s[0] ?? "")}${escapeRegExp(s)}${edge(s.at(-1) ?? "")}`, "g");
-  const PLACEHOLDERS: Record<string, string> = {
-    "\\{commit\\}": "[0-9a-f]{7,40}",
-    "\\{version\\}": "v?\\d+(?:\\.\\d+){1,3}(?:-[\\w.]+)?",
-    "\\{n\\}": "\\d+",
-    "\\{name\\}": "[\\w.@-]+",
-  };
-  const template = (s: string) => {
-    let source = escapeRegExp(s);
-    for (const [from, to] of Object.entries(PLACEHOLDERS)) source = source.replaceAll(from, to);
-    return new RegExp(`${edge(s[0] ?? "")}${source}${edge(s.at(-1) ?? "")}`, "g");
-  };
-  // Names, longest first, so "Docker Compose" goes before "Docker". One of several words
-  // ("Debian GNU/Linux 13 (trixie)") goes before addresses and code, which would take
-  // part of it; a one-word name after them, so a name inside a path leaves no half of it.
-  const allNames = [...new Set([...DEFAULT_LATIN_ALLOWLIST, ...extraAllow])]
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-  const phrases = allNames.filter((n) => /\s/.test(n)).map(exactly);
-  const names = allNames.filter((n) => !/\s/.test(n)).map(exactly);
+  const rules = { allow: [...DEFAULT_LATIN_ALLOWLIST, ...extraAllow], names, deferred };
   const issues: string[] = [];
   const seen = new Set<string>();
-  for (const { text, where } of rawNodes) {
-    // The deferred strings first, whole, as they hold versions and hashes of their own.
-    let stripped = text;
-    for (const pattern of deferred.filter(Boolean).map(template)) stripped = stripped.replace(pattern, " ");
-    for (const pattern of phrases) stripped = stripped.replace(pattern, " ");
-    // Then addresses and code: URLs, email addresses, image references, domains, paths,
-    // dotfiles, commit hashes, versions, environment keys, ids, revisions and numbers
-    // with units. They go before names, so a name inside a path leaves no half of it.
-    stripped = stripped
-      .replace(/https?:\/\/\S*/gi, " ")
-      .replace(/\blocalhost(?::\d+)?\b/g, " ")
-      .replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, " ")
-      .replace(/\b[a-z0-9][a-z0-9._/-]*:[0-9a-z][0-9a-z._-]*\b/gi, " ")
-      .replace(/(?:^|\s)~?\/[\w.\-/]+/g, " ")
-      .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/\S*)?\b/gi, " ")
-      .replace(/\b[a-z0-9_-]+\/[a-z0-9._-]+\b/gi, " ")
-      .replace(/(?:^|\s)\.\w[\w.-]*/g, " ")
-      .replace(/\b[0-9a-f]{7,64}\b/gi, " ")
-      .replace(/\bv?\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.-]+)?\b/gi, " ")
-      .replace(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g, " ")
-      .replace(/\b(?:chg|srv|svc|env|prj|usr|tok|alt|rul|bak|vol|dom)_[a-z0-9]+\b/gi, " ")
-      .replace(/\br\d+\b/g, " ")
-      .replace(/\b\d+(?:\.\d+)?(?:ms|s|min|h|d|k|M|G|KB|MB|GB|TB|KiB|MiB|GiB|TiB|B|px|%)(?![A-Za-z0-9])/g, " ");
-    for (const pattern of names) stripped = stripped.replace(pattern, " ");
-
-    const words = stripped.match(/[A-Za-z][A-Za-z0-9_'’-]*[A-Za-z0-9]/g) ?? [];
-    if (words.length > 0) {
-      const key = `${where}:${words.join(",")}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        issues.push(`English [${words.slice(0, 5).join(", ")}] in ${where}: "${text.slice(0, 80)}"`);
-      }
-    }
+  for (const row of rows satisfies readonly TextRow[]) {
+    const words = strayEnglish(row, rules);
+    if (words.length === 0) continue;
+    const key = `${row.where}:${words.join(",")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    issues.push(`English [${words.slice(0, 5).join(", ")}] in ${row.where}: "${row.text.slice(0, 80)}"`);
   }
   return issues.slice(0, 25);
 }

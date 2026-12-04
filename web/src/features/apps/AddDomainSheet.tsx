@@ -806,6 +806,7 @@ export function AddDomainSheet({
           <SelectField
             label={t`Environment`}
             value={environment}
+            names
             options={places.environments.map((e) => ({ value: e.id, label: e.label }))}
             onChange={(event) => setPlaceChosen(event.target.value)}
           />

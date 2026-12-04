@@ -1106,12 +1106,17 @@
 
 @media (pointer: coarse), (max-width: 639.98px) {
   .catalog-change {
+    min-height: 44px;
+    padding: 0 var(--space-2);
+  }
+}
+/* On a phone it's a finger's width too, its word in the middle; a touch screen as wide as a tablet keeps the line it had (#975). */
+@media (max-width: 639.98px) {
+  .catalog-change {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: var(--touch-target);
-    min-height: 44px;
-    padding: 0 var(--space-2);
   }
 }
 

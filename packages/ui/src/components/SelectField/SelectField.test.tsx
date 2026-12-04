@@ -26,6 +26,16 @@ describe("SelectField", () => {
     await expectAccessible(container);
   });
 
+  // #975: a project's name is a name, in any language the page is shown in.
+  it("leaves names and machine values to no translation, and words to it", () => {
+    const { rerender } = render(<SelectField label="Environment" names options={options} />);
+    expect(screen.getByRole("combobox", { name: "Environment" })).toHaveAttribute("translate", "no");
+    rerender(<SelectField label="Server" mono options={options} />);
+    expect(screen.getByRole("combobox", { name: "Server" })).toHaveAttribute("translate", "no");
+    rerender(<SelectField label="Restart policy" options={options} />);
+    expect(screen.getByRole("combobox", { name: "Restart policy" })).not.toHaveAttribute("translate");
+  });
+
   it("says what is wrong in place of its hint", () => {
     render(<SelectField label="Environment" hint="Where it runs" error="Choose one" options={options} />);
     const select = screen.getByLabelText("Environment");

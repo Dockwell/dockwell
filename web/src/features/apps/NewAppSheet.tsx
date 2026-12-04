@@ -835,6 +835,7 @@ export function NewAppSheet({
             {choosesEnvironment ? (
               <SelectField
                 label={places.showsEnvironment ? t`Environment` : t`Project`}
+                names
                 value={scope}
                 options={places.environments.map((e) => ({ value: e.id, label: e.label }))}
                 onChange={(event) => setEnvironment(event.target.value)}
@@ -884,6 +885,7 @@ export function NewAppSheet({
               choosesEnvironment ? (
                 <SelectField
                   label={places.showsEnvironment ? t`Environment` : t`Project`}
+                  names
                   value={scope}
                   options={places.environments.map((e) => ({ value: e.id, label: e.label }))}
                   onChange={(event) => setEnvironment(event.target.value)}
@@ -896,6 +898,7 @@ export function NewAppSheet({
             {choosesEnvironment ? (
               <SelectField
                 label={places.showsEnvironment ? t`Environment` : t`Project`}
+                names
                 value={scope}
                 options={places.environments.map((e) => ({ value: e.id, label: e.label }))}
                 onChange={(event) => setEnvironment(event.target.value)}

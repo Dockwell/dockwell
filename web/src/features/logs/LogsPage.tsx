@@ -563,8 +563,8 @@ export function LogsPage({
     reading && chosen ? (
       <DeployLabel deploy={chosen} />
     ) : (
-      // A name, as it's written: the wide title shows it so too.
-      environment
+      // A name, as it's written, which no translation touches: the wide title shows it so too.
+      <span translate="no">{environment}</span>
     )
   ) : (
     <>

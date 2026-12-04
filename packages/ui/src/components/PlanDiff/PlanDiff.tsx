@@ -34,8 +34,9 @@ export type PlanKind =
 
 /**
  * A value before or after the change. Secrets are never shown, only marked as
- * hidden. Text is a machine value, in mono; an element holds words too, with
- * its machine values in code, such as "web-data at /data".
+ * hidden. Text is a machine value, in mono, which no translation touches; an
+ * element holds words too, with its machine values in code, such as "web-data at
+ * /data", and words alone are an element as well, such as <>{t`yes`}</>.
  */
 export type PlanValue = string | number | ReactNode | { secret: true };
 
@@ -325,7 +326,11 @@ function PlanValueView({
   if (isSecret(value)) return <Hidden label={hiddenLabel} />;
   if (isValidElement(value)) return <span className={cx(className, "is-words")}>{value}</span>;
   if (typeof value === "string" && DIGEST.test(value)) return <DigestValue value={value} className={className} />;
-  return <span className={className}>{value as ReactNode}</span>;
+  return (
+    <span className={className} translate="no">
+      {value as ReactNode}
+    </span>
+  );
 }
 
 /** A value that ends in a content digest, such as an image pinned by one: "wordpress:7.1@sha256:8901…". */
@@ -352,12 +357,18 @@ function shortDigest(value: string): string {
 export function DigestValue({ value, className }: { value: string; className?: string | undefined }) {
   const strings = useUIStrings();
   const part = DIGEST.exec(value);
-  if (!part) return <span className={className}>{value}</span>;
+  if (!part) {
+    return (
+      <span className={className} translate="no">
+        {value}
+      </span>
+    );
+  }
   const [, name = "", at = "", algorithm = "", digits = ""] = part;
   const shown = shortDigest(value);
   return (
     <span className="dw-digest">
-      <span className={cx(className, "dw-digest-value")} title={value}>
+      <span className={cx(className, "dw-digest-value")} title={value} translate="no">
         {name}
         {name ? <wbr /> : null}
         <span className="dw-digest-hash">

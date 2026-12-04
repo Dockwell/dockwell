@@ -194,6 +194,11 @@ h1[tabindex="-1"]:focus {
   outline: none;
 }
 
+/* What takes focus scrolls into view with room for its ring, which the edge of a box that scrolls would cut off (#975). */
+:where(a[href], button, input, select, textarea, summary, [tabindex]) {
+  scroll-margin: var(--space-2);
+}
+
 /* Inline links: cobalt, underline on hover; focus uses the shared focus ring. */
 :where(a:not([class]), .dw-link) {
   color: var(--link);
@@ -262,7 +267,8 @@ h1[tabindex="-1"]:focus {
   opacity: 0.45;
   cursor: not-allowed;
 }
-/* On a phone the box is a finger's size and its square is drawn in its middle, so it takes no tap meant for a neighbour. */
+/* On a phone the box is a finger's size and its square is drawn in its middle, so it takes no tap meant for a neighbour.
+   The box has no border of its own, so the square is inset from all 44 px of it and draws at 16 px, as it does elsewhere. */
 @media (max-width: 639.98px) {
   .dw-checkbox,
   .dw-checkbox:hover:not(:disabled),
@@ -272,7 +278,7 @@ h1[tabindex="-1"]:focus {
     isolation: isolate;
     width: var(--touch-target);
     height: var(--touch-target);
-    border-color: transparent;
+    border-width: 0;
     background: transparent;
   }
   .dw-checkbox::after {

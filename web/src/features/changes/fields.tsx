@@ -92,6 +92,9 @@ function pairSets(before: readonly LinkSet[], after: readonly LinkSet[]): SetPai
 
 const SECRET: PlanValue = { secret: true };
 
+/** Words as a plan's value, which PlanDiff shows as words; a plain string is a machine value, which it leaves untranslated. */
+const said = (words: string): PlanValue => <>{words}</>;
+
 /** One port or one mount of a container: a list item's fields, by name, from "ports[0].host_port". */
 const ITEM = /^(ports|mounts|tmpfs)\[(\d+)\]\.(.+)$/;
 const KEYED = /^(env|labels|options)\[(.+)\]$/;
@@ -178,7 +181,7 @@ export function useFieldRows(): FieldRows {
       "access.sign_in.generation": t`sign-in generation`,
     };
     // What a person reads a value as, where the value itself is long: a commit in 7 digits, a branch by its own name, and an image Dockwell built as its commit.
-    const readers: Readonly<Record<string, (value: string) => string>> = {
+    const readers: Readonly<Record<string, (value: string) => PlanValue>> = {
       // A duration as the panel writes one, "10 s", not Go's "10s" (#797).
       "healthcheck.interval": spacedDuration,
       "healthcheck.timeout": spacedDuration,
@@ -189,7 +192,7 @@ export function useFieldRows(): FieldRows {
       // A DNS provider's projects by count, not their IDs: the plan's note names the one it gains (the review's B-M5).
       projects: (value) => {
         const count = value === "" ? 0 : value.split(",").length;
-        return plural(count, { one: "# project", other: "# projects" });
+        return said(plural(count, { one: "# project", other: "# projects" }));
       },
     };
     const kinds: Readonly<Record<string, string>> = {
@@ -199,7 +202,8 @@ export function useFieldRows(): FieldRows {
       // How one of an app's needs is met, such as its database (ADR 0084).
       link: t({ message: "link", context: "an app's need, met" }),
     };
-    const yesNo = (value: string) => (value === "true" ? t`yes` : value === "false" ? t`no` : value);
+    const yesNo = (value: string): PlanValue =>
+      value === "true" ? said(t`yes`) : value === "false" ? said(t`no`) : value;
     const protocol = (value: string) => value.toUpperCase();
 
     /** A field on its own: its value before and after, in words if it can be. */
@@ -207,7 +211,7 @@ export function useFieldRows(): FieldRows {
       path: string,
       change: FieldChange,
       label: ReactNode,
-      read: (value: string, side: "from" | "to") => string = yesNo,
+      read: (value: string, side: "from" | "to") => PlanValue = yesNo,
     ): PlanChange => {
       const row: PlanChange = { path, label };
       if (change.sensitive) {
@@ -240,9 +244,15 @@ export function useFieldRows(): FieldRows {
         const ip = side("host_ip", at);
         const host = side("host_port", at);
         const out = `${ip ? `${ip.includes(":") ? `[${ip}]` : ip}:` : ""}${host} → ${side("container_port", at)}`;
+        const port = `${out}, ${protocol(side("protocol", at) || "tcp")}`;
         // A database's external port says so, as its rules are what hold it to a list (ADR 0038).
-        const external = side("external", at) === "true" ? t`, external access` : "";
-        return `${out}, ${protocol(side("protocol", at) || "tcp")}${external}`;
+        if (side("external", at) !== "true") return port;
+        return (
+          <>
+            <code>{port}</code>
+            {t`, external access`}
+          </>
+        );
       });
       if (row) return [row];
       const words: Readonly<Record<string, string>> = {
@@ -311,7 +321,7 @@ export function useFieldRows(): FieldRows {
       const read = (at: "from" | "to"): PlanValue => {
         const target = fields.get("target")?.[at] ?? "";
         const size = fields.get("size")?.[at];
-        return size ? t`${target}, up to ${size}` : target;
+        return size ? said(t`${target}, up to ${size}`) : target;
       };
       const row = whole(path, [...fields.values()], t`tmpfs`, read);
       if (row) return [row];
@@ -434,7 +444,7 @@ export function useFieldRows(): FieldRows {
     const keeps = (at: LinkStorage, other?: LinkStorage): PlanValue => {
       const label = nameOf(at, other);
       const prefix = at.prefix;
-      return prefix === "" ? t`${label}, at the bucket's root` : t`${label}, under ${prefix}`;
+      return said(prefix === "" ? t`${label}, at the bucket's root` : t`${label}, under ${prefix}`);
     };
     // A part of what a link meets, in words: by its word in a field, such as
     // "access-key-id", or by the LinkPart a value reads.
@@ -506,8 +516,8 @@ export function useFieldRows(): FieldRows {
           now?.name ||
           was?.name ||
           "";
-        if (now && !was) out.push({ path, label: name, to: reads(now, after) });
-        else if (was && !now) out.push({ path, label: name, from: reads(was, before) });
+        if (now && !was) out.push({ path, label: name, to: said(reads(now, after)) });
+        else if (was && !now) out.push({ path, label: name, from: said(reads(was, before)) });
         else if (
           now &&
           was &&
@@ -524,7 +534,7 @@ export function useFieldRows(): FieldRows {
           // A part change reads as one (the slice 3 review, L1).
           const to =
             now.name === was.name ? t`${reading}, in place of ${wasPart}` : t`${reading}, in place of ${wasName}`;
-          out.push({ path, label: name, to, tone: "change" });
+          out.push({ path, label: name, to: said(to), tone: "change" });
         }
         // A URL's template, and its words for TLS, say whose they are.
         for (const [key, label] of [
@@ -579,17 +589,17 @@ export function useFieldRows(): FieldRows {
                 after.customTemplate === before.customTemplate
               ? nameOf(before, after)
               : words(before, after);
-        return { ...row, to: t`${now}, in place of ${was}`, tone: "change" };
+        return { ...row, to: said(t`${now}, in place of ${was}`), tone: "change" };
       }
-      if (after) row.to = words(after);
-      if (before) row.from = words(before);
+      if (after) row.to = said(words(after));
+      if (before) row.from = said(words(before));
       return row;
     };
 
     /** Where each need of a catalog install that changes comes from: "storage comes from Ghost files, under site/". */
     const needsRows = (after: readonly NeedStorage[] = [], before: readonly NeedStorage[] = []): PlanChange[] => {
       const words = (n: NeedStorage, other?: NeedStorage): PlanValue =>
-        n.own || !n.storage ? t`its own values` : keeps(n.storage, other?.storage);
+        n.own || !n.storage ? said(t`its own values`) : keeps(n.storage, other?.storage);
       const names = [...new Set([...before, ...after].map((n) => n.need))];
       const out: PlanChange[] = [];
       for (const need of names) {
@@ -686,8 +696,8 @@ export function useFieldRows(): FieldRows {
           rows.push({
             path,
             label,
-            ...(from ? { from } : {}),
-            ...(to ? { to } : {}),
+            ...(from ? { from: said(from) } : {}),
+            ...(to ? { to: said(to) } : {}),
             ...(from && to ? { tone: "change" as const } : {}),
           });
         };
@@ -720,14 +730,14 @@ export function useFieldRows(): FieldRows {
           rows.push({
             path: "fleet",
             label: t`served from`,
-            from: was ? t`every server` : t`one server`,
-            to: now ? t`every server` : t`one server`,
+            from: said(was ? t`every server` : t`one server`),
+            to: said(now ? t`every server` : t`one server`),
             tone: "change",
           });
         }
         const sticky = fields.find((f) => f.path === "fleet.sticky")?.change;
         if (sticky) {
-          const word = (v: string | undefined) => (v === "true" ? t`yes` : t`no`);
+          const word = (v: string | undefined) => said(v === "true" ? t`yes` : t`no`);
           rows.push({
             path: "fleet.sticky",
             label: t`sends a visitor back to their replica`,
@@ -748,7 +758,7 @@ export function useFieldRows(): FieldRows {
         rows.push({
           path: "access.sign_in.filled",
           label: t`its provider's settings`,
-          to: t`as the provider has them now`,
+          to: said(t`as the provider has them now`),
           tone: "change",
         });
       }
@@ -793,7 +803,7 @@ export function useFieldRows(): FieldRows {
         const name = routeName?.(id, side);
         if (name) return name;
         const address = checkAddress?.[side];
-        return address && URL.canParse(address) ? new URL(address).hostname : t`Unknown domain`;
+        return address && URL.canParse(address) ? new URL(address).hostname : said(t`Unknown domain`);
       };
       for (const { path, change } of fields) {
         const item = ITEM.exec(path);
@@ -813,7 +823,7 @@ export function useFieldRows(): FieldRows {
         const pin = PIN.exec(path);
         if (pin) {
           if (change.op === FieldOp.MODIFIED) {
-            rows.push({ path, label: pin[1] ?? "", to: t`uses its newer value`, tone: "change" });
+            rows.push({ path, label: pin[1] ?? "", to: said(t`uses its newer value`), tone: "change" });
           }
           continue;
         }

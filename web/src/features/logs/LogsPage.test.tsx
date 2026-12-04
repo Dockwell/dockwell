@@ -655,6 +655,8 @@ describe("LogsPage", () => {
       expect(screen.getByRole("button", { name: "All levels" })).toHaveAttribute("aria-pressed", "false");
       expect(screen.getByRole("button", { name: "hz-2" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Download" })).toBeVisible();
+      // The log's title is its environment's name, which no translation touches (#975).
+      expect(container.querySelector(".dw-log-name [translate='no']")).not.toBeNull();
       await expectAccessible(container);
     } finally {
       vi.unstubAllGlobals();

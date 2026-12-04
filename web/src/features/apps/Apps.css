@@ -1842,6 +1842,11 @@
 @media (pointer: coarse), (max-width: 639.98px) {
   .app-reveal {
     width: 44px;
+  }
+}
+/* On a phone it's a finger's height too; a touch screen as wide as a tablet keeps the field's own height (#975). */
+@media (max-width: 639.98px) {
+  .app-reveal {
     min-height: var(--touch-target);
   }
 }

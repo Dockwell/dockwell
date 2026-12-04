@@ -15,6 +15,7 @@ import {
   NeedStorageSchema,
 } from "@dockwell/api";
 import type { PlanChange, PlanValue } from "@dockwell/ui";
+import { isValidElement } from "react";
 import { describe, expect, it } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
@@ -55,6 +56,22 @@ function reads(rows: readonly PlanChange[]): string[] {
 }
 
 describe("a plan's fields, in words", () => {
+  // PlanDiff marks a plain string translate="no" as a machine value, so words go as elements (#975).
+  it("gives words as elements, and machine values as plain text", () => {
+    const rows = rowsOf({
+      kind: "service",
+      changes: [added("image", "ghcr.io/acme/web:r64"), modified("internal", "false", "true")],
+    });
+    const image = rows.find((r) => r.path === "image");
+    const internal = rows.find((r) => r.path === "internal");
+    expect(image?.to).toBe("ghcr.io/acme/web:r64");
+    expect(isValidElement(internal?.to)).toBe(true);
+    expect(isValidElement(internal?.from)).toBe(true);
+    expect(read(internal?.to ?? "")).toBe("yes");
+    const needs = rowsOf({ kind: "project", changes: [], needs: [create(NeedStorageSchema, { need: "storage", own: true })] });
+    expect(isValidElement(needs[0]?.to)).toBe(true);
+  });
+
   // The slice 3 review, M1: a set's row says its name and part though only one changed.
   it("says a set's name and what it reads though only one changed, and whose a URL's template is", () => {
     const uploads = create(LinkStorageSchema, { connection: "uploads", connectionLabel: "Uploads", prefix: "ghost/" });
@@ -671,7 +688,7 @@ describe("a route published at Cloudflare (ADR 0104)", () => {
         added("publish.provider", "cloudflare"),
       ],
     });
-    const said = rows.map((r) => `${String(r.label)}: ${String(r.to ?? "")}`);
+    const said = rows.map((r) => `${String(r.label)}: ${r.to === undefined ? "" : read(r.to)}`);
     expect(said).toContain("HTTPS: Ends at Cloudflare");
     expect(said).toContain("through: the tunnel web-1");
     expect(said.join(" ")).not.toMatch(/3f2d1c0b|publish|127\.0\.0\.1|tls/);

@@ -24,8 +24,10 @@ export interface SelectFieldProps extends Omit<SelectHTMLAttributes<HTMLSelectEl
   /** Replaces the hint. Say what is wrong and how to fix it. */
   error?: ReactNode;
   options: readonly SelectOption[];
-  /** Mono font for options a machine parses, such as server names. */
+  /** Mono font for options a machine parses, such as server names. No translation touches them. */
   mono?: boolean;
+  /** Its options are names, such as projects or environments, which no translation touches. */
+  names?: boolean;
   size?: "sm" | "md" | "lg";
   ref?: Ref<HTMLSelectElement>;
 }
@@ -41,6 +43,7 @@ export function SelectField({
   error,
   options,
   mono = false,
+  names = false,
   size = "md",
   className,
   id,
@@ -65,6 +68,7 @@ export function SelectField({
           {...rest}
           id={inputId}
           className={cx("dw-input-el", "dw-select-el", mono && "is-mono")}
+          translate={mono || names ? "no" : undefined}
           aria-invalid={invalid || undefined}
           aria-describedby={cx(hasMessage && messageId, describedBy) || undefined}
         >
