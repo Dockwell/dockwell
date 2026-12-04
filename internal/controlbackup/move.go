@@ -40,7 +40,7 @@ type MoveBundle struct {
 // the move is confirmed.
 func SealForMove(ctx context.Context, db *store.DB, key *seal.Key, keyFile, install string, build buildinfo.Info, dir string, now time.Time) (MoveBundle, error) {
 	snapshotPath := filepath.Join(dir, "state.db")
-	snapshot, err := db.SnapshotControl(ctx, snapshotPath)
+	snapshot, err := db.SnapshotControlForMove(ctx, snapshotPath)
 	if err != nil {
 		return MoveBundle{}, err
 	}

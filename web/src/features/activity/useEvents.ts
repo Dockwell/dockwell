@@ -3,7 +3,7 @@
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { ActorKind, type Event, type EventKind, EventService, type WatchEventsResponse } from "@dockwell/api";
+import { ActorKind, type Event, EventKind, EventService, type WatchEventsResponse } from "@dockwell/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isSessionEnded } from "../../lib/errors";
@@ -155,7 +155,8 @@ export function useEvents(filter: EventFilter): Events {
     const filtered =
       kinds.length > 0 || serverId !== "" || resourceId !== "" || actorId !== "" || actorKind !== ActorKind.UNSPECIFIED;
     // What only the control plane can match, it matches: such a timeline reads its page again as events come.
-    const matchedHere = serverId === "" && resourceId === "";
+    // The Fleet kind is a view across the others, which only the control plane knows a change's place in.
+    const matchedHere = serverId === "" && resourceId === "" && !kinds.includes(EventKind.FLEET);
     const matches = (event: Event) =>
       (kinds.length === 0 || kinds.includes(event.kind)) &&
       (actorId === "" || event.actor?.id === actorId) &&

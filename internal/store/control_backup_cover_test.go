@@ -23,6 +23,7 @@ var noBackupTrigger = map[string]string{
 	"builds":                "build execution and runtime status",
 	"build_lines":           "build logs",
 	"alerts":                "live alert state from the evaluator",
+	"server_outages":        "live outage state, which the audit log records as history (ADR 0130)",
 	"alert_deliveries":      "notification outbox",
 	"alert_sends":           "notification attempts",
 	"ci_status_outbox":      "CI deploy status delivery outbox",

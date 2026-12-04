@@ -1,0 +1,113 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Fleet actions: what the fleet has run, newest first (#1049, E2). */
+.fleet-history-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.fleet-history-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-muted);
+}
+
+/* Names wrap, a long one anywhere, so State and its button keep their place at any width. */
+.fleet-history-servers {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A state's word, then how it ended, on one line while there's room. */
+.fleet-history-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.fleet-history-result {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.fleet-history-more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-4);
+}
+
+/* On a phone, each is a row that opens it: its mark, what it did, where and who, and its state. */
+.fleet-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fleet-history-item + .fleet-history-item {
+  border-top: 1px solid var(--line);
+}
+
+.fleet-history-open {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fleet-history-open:focus-visible {
+  box-shadow: var(--focus-ring-inset);
+  outline: none;
+}
+
+.fleet-history-open .fleet-history-state {
+  grid-column: 2;
+  width: 100%;
+}
+
+.fleet-history-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fleet-history-title {
+  font-weight: 600;
+}
+
+.fleet-history-sub {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The phone row's action, at its end: what a press opens, as the table's button says. */
+.fleet-history-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}

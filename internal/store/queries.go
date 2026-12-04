@@ -265,9 +265,16 @@ func (t *Tx) TouchServer(ctx context.Context, id string, at time.Time) error {
 	return t.updateServer(ctx, id, `UPDATE servers SET last_seen_at = ? WHERE id = ?`, millis(at), id)
 }
 
-// RevokeServer stops a server from connecting again.
+// RevokeServer stops a server from connecting again. An outage it was in ends
+// with it, unrecorded, as it comes back to nothing.
 func (t *Tx) RevokeServer(ctx context.Context, id string, at time.Time) error {
-	return t.updateServer(ctx, id, `UPDATE servers SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, millis(at), id)
+	if err := t.updateServer(ctx, id, `UPDATE servers SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, millis(at), id); err != nil {
+		return err
+	}
+	if _, err := t.exec(ctx, `DELETE FROM server_outages WHERE server_id = ?`, id); err != nil {
+		return fmt.Errorf("can't end server %s's outage: %w", id, err)
+	}
+	return nil
 }
 
 // RenameServer gives an active server another name. ErrConflict says another

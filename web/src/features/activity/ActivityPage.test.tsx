@@ -9,6 +9,7 @@ import {
   AlertRule_Condition,
   AlertRule_Severity,
   ChangeState,
+  Connection,
   type CountEventsRequest,
   EventKind,
   FieldOp,
@@ -29,6 +30,7 @@ import {
   type WatchChangeResponse,
   type WatchEventsRequest,
   type WatchEventsResponse,
+  type WatchServersResponse,
 } from "@dockwell/api";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -50,6 +52,7 @@ import {
 } from "../../test/changes";
 import { expectNamesLinked } from "../../test/links";
 import { type Api, feed, onPhone, quietWatch, renderAt, untilAborted } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { foldFailures } from "./ActivityPage";
 
 const HOUR = 3_600_000;
@@ -633,6 +636,113 @@ describe("Activity", () => {
       name: /Set the public address of hz-1 to 198\.51\.100\.8, which was 198\.51\.100\.7/,
     });
     await screen.findByRole("row", { name: /Set the public address of hz-1 to 198\.51\.100\.7(?!,)/ });
+  });
+
+  it("lists the fleet under Fleet: a server going down and coming back, read from the control plane (#1049)", async () => {
+    const web3 = { id: "srv_3", name: "web-3" };
+    const went = new Date(Date.now() - 30 * 60_000);
+    const came = new Date(went.getTime() + 12 * 60_000);
+    const down = auditEvent({
+      id: "evt_down",
+      kind: EventKind.SERVER,
+      action: "server.down",
+      time: timestampFromDate(new Date(went.getTime() + 60_000)),
+      actor: { kind: ActorKind.DOCKWELL, name: "Dockwell" },
+      surface: Surface.AUTOMATIC,
+      subject: web3,
+      outage: { serverName: "web-3", downTime: timestampFromDate(went) },
+    });
+    const back = auditEvent({
+      id: "evt_back",
+      kind: EventKind.SERVER,
+      action: "server.back",
+      time: timestampFromDate(new Date(came.getTime() + 30_000)),
+      actor: { kind: ActorKind.DOCKWELL, name: "Dockwell" },
+      surface: Surface.AUTOMATIC,
+      subject: web3,
+      outage: { serverName: "web-3", downTime: timestampFromDate(went), backTime: timestampFromDate(came) },
+    });
+    const watch = feed<WatchEventsResponse>();
+    watch.push(snapshot([back, down, shopEvent, joined]));
+    const listed: { kinds: EventKind[] }[] = [];
+    const user = userEvent.setup();
+    // web-3 has gone down again since, as the fleet the shell watches says.
+    const fleetWatch = feed<WatchServersResponse>();
+    fleetWatch.push(
+      changed(
+        aServer({
+          id: "srv_3",
+          name: "web-3",
+          connection: Connection.UNREACHABLE,
+          lastSeenTime: timestampFromDate(new Date(Date.now() - 3 * 60_000)),
+        }),
+      ),
+      snapshotComplete,
+    );
+    renderActivity(
+      watch,
+      {
+        servers: { watchServers: fleetWatch.stream },
+        events: {
+          listEvents: (req: { kinds: EventKind[] }) => {
+            listed.push(req);
+            return { events: [back, down, joined] };
+          },
+          countEvents: () => ({
+            total: 4,
+            counts: [
+              { kind: EventKind.CHANGE, count: 1 },
+              { kind: EventKind.SERVER, count: 3 },
+              { kind: EventKind.FLEET, count: 3 },
+            ],
+          }),
+        },
+      },
+      "/activity?kind=fleet",
+    );
+    const view = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}`) });
+    await waitFor(() => expect(view("Fleet")).toHaveTextContent("Fleet, 3"));
+    expect(view("Fleet")).toBeChecked();
+    // The control plane says what's the fleet's, as only it knows a change's place in it.
+    await waitFor(() => expect(listed.some((r) => r.kinds.includes(EventKind.FLEET))).toBe(true));
+    await screen.findByRole("row", { name: /web-3 went down/ });
+    expect(screen.queryByRole("row", { name: new RegExp(shop.summary) })).toBeNull();
+    await user.click(await screen.findByRole("row", { name: /web-3 is back, after 12 min down/ }));
+    const detail = await screen.findByRole("region", { name: /web-3 is back/ });
+    expect(within(detail).getByText("Down for")).toBeVisible();
+    expect(within(detail).getByRole("link", { name: "web-3" })).toHaveAttribute("href", "/servers/srv_3");
+    // How it is now, in the word every fleet screen has for it, with the command that starts it again.
+    expect(within(detail).getByText("Now")).toBeVisible();
+    expect(await within(detail).findByText("Down")).toBeVisible();
+    expect(within(detail).getByText("Last heard 3 min ago")).toBeVisible();
+    expect(within(detail).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+  });
+
+  it("opens a server's outage on a phone in a sheet, with the facts the wide screen shows (the review's H6)", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const went = new Date(Date.now() - 30 * 60_000);
+    const came = new Date(went.getTime() + 12 * 60_000);
+    const back = auditEvent({
+      id: "evt_back",
+      kind: EventKind.SERVER,
+      action: "server.back",
+      time: timestampFromDate(new Date(came.getTime() + 30_000)),
+      actor: { kind: ActorKind.DOCKWELL, name: "Dockwell" },
+      surface: Surface.AUTOMATIC,
+      subject: { id: "srv_3", name: "web-3" },
+      outage: { serverName: "web-3", downTime: timestampFromDate(went), backTime: timestampFromDate(came) },
+    });
+    const watch = feed<WatchEventsResponse>();
+    watch.push(snapshot([back, joined]));
+    renderActivity(watch);
+    await user.click(await screen.findByRole("button", { name: "web-3 is back, after 12 min down" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByText("Last heard")).toBeVisible();
+    expect(within(sheet).getByText("Came back")).toBeVisible();
+    expect(within(sheet).getByText("Down for")).toBeVisible();
+    expect(within(sheet).getByText("12 min")).toBeVisible();
+    expect(within(sheet).getByRole("link", { name: "web-3" })).toHaveAttribute("href", "/servers/srv_3");
   });
 
   it("says what a server was renamed from and to, as the names were then", async () => {

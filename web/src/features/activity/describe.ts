@@ -234,6 +234,15 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           return event.actor?.kind === ActorKind.DOCKWELL
             ? { title: t`${server} joined as the control server`, icon: "server" }
             : { title: t`${server} joined the fleet`, icon: "server" };
+        case "server.down":
+          // Its agent was away for a minute; the event says when it went quiet (#1049).
+          return { title: t`${server} went down`, icon: "server", tone: "critical" };
+        case "server.back": {
+          const down = event.outage?.downTime;
+          const back = event.outage?.backTime;
+          const span = down && back ? time.span(timestampDate(back).getTime() - timestampDate(down).getTime()) : "";
+          return { title: span ? t`${server} is back, after ${span} down` : t`${server} is back`, icon: "server" };
+        }
         case "server.renew":
           return { title: t`${server} renewed its certificate`, icon: "server" };
         case "server.certificate_taken":

@@ -20,6 +20,11 @@ type TimelineFilter struct {
 	// these actions. With neither, the timeline is empty.
 	Changes bool
 	Actions []string
+	// Fleet includes the changes that do something to the fleet as a whole, those
+	// with a Fleet, when Changes doesn't include every change.
+	Fleet bool
+	// FleetScopes keeps, of those, the ones whose Fleet is one of these, when set.
+	FleetScopes []string
 	// ServerID keeps the changes whose plans touch the server, and the
 	// audit events whose subject it is.
 	ServerID string
@@ -246,8 +251,10 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 	// but for a rollback, and a change to a catalog source: what a person can install
 	// moving as its branch moves is theirs to see, and to undo (ADR 0077).
 	changes := func(state string) []string {
-		w := []string{state, "NOT (c.actor = ? AND c.reverts IS NULL AND NOT EXISTS (SELECT 1 FROM change_items i WHERE i.change_id = c.id AND i.kind = ?))"}
-		args = append(args, ChangeDiscarded, systemActor, catalogSourceKind)
+		// So is a measured private network path change, the one fleet.mesh change Dockwell
+		// makes on its own: the fleet moving a pair of servers to another path (ADR 0130).
+		w := []string{state, "NOT (c.actor = ? AND c.reverts IS NULL AND c.fleet <> ? AND NOT EXISTS (SELECT 1 FROM change_items i WHERE i.change_id = c.id AND i.kind = ?))"}
+		args = append(args, ChangeDiscarded, systemActor, FleetPrivateNetwork, catalogSourceKind)
 		if q.Started {
 			w = append(w, "c.applied_at IS NOT NULL")
 		}
@@ -275,7 +282,20 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 		return append(w, actors("c.actor", "c.applied_by")...)
 	}
 
-	if f.Changes {
+	if f.Changes || f.Fleet {
+		every := changes
+		if !f.Changes {
+			changes = func(state string) []string {
+				w := every(state)
+				if len(f.FleetScopes) == 0 {
+					return append(w, "c.fleet <> ''")
+				}
+				for _, scope := range f.FleetScopes {
+					args = append(args, scope)
+				}
+				return append(w, "c.fleet IN ("+marks(len(f.FleetScopes))+")")
+			}
+		}
 		w := place(changeTime, "c.id", changes("c.state <> ?"))
 		parts = append(parts, `SELECT `+changeTime+` AS at, c.id AS id, 'change' AS source, '' AS action FROM changes c WHERE `+where(w))
 		if q.Discarded {

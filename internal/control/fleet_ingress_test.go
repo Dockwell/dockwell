@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
@@ -89,6 +92,33 @@ func TestAFleetRouteKeepsARecordOfEachServer(t *testing.T) {
 		}
 		if got := waitWatch(t, w).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("the change ended %v: %s", got.GetState(), got.GetError())
+		}
+		// Serving from every server is the fleet's, though this route has no sign-in
+		// key, and so is serving from one again (ADR 0130).
+		fleetOf := func(id string) string {
+			t.Helper()
+			var scope string
+			if err := s.f.store.View(t.Context(), func(tx *store.Tx) error {
+				c, err := tx.GetChange(t.Context(), id)
+				scope = c.Fleet
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return scope
+		}
+		if got := fleetOf(ch.GetId()); got != store.FleetDomain {
+			t.Errorf("serving from every server is recorded as %q, want %q", got, store.FleetDomain)
+		}
+		one := proto.CloneOf(edit)
+		one.GetSpec().GetRoute().Fleet = nil
+		one.Servers = []string{s.server}
+		back := propose(t, s.person, "Serve app.example.com from one server", one)
+		if got := fleetOf(back.GetId()); got != store.FleetDomain {
+			t.Errorf("serving from one server again is recorded as %q, want %q", got, store.FleetDomain)
+		}
+		if _, err := s.person.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: back.GetId()})); err != nil {
+			t.Fatal(err)
 		}
 		// Nothing points at a server before it serves the domain with its certificate
 		// (the review's M9): the change keeps both records held.

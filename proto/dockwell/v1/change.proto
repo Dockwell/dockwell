@@ -165,7 +165,8 @@ service ChangeService {
 
   // ListChanges returns changes, newest first, a page at a time. Each
   // change's plan is in brief: its fingerprint, summary, undo window and
-  // whether it is destructive. GetChange has the plan in full.
+  // whether it is destructive, and for fleet_actions what a list of them shows.
+  // GetChange has the plan in full.
   rpc ListChanges(ListChangesRequest) returns (ListChangesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (dockwell.v1.effect) = EFFECT_READ;
@@ -729,6 +730,16 @@ message ListChangesRequest {
   // Where to start: the next_page_token of the page before. Empty starts
   // with the newest.
   string page_token = 2;
+  // Keeps only fleet actions: installing updates, rebooting, acting on a system
+  // service and upgrading agents, over one server or many (ADR 0094), and leaves
+  // out plans discarded unapplied, which never ran. Each carries what a list of
+  // them shows: its waves by server name (or its servers, with no waves), one of
+  // its resources with the host step it takes, and fleet_action for how it went,
+  // without its steps; GetChange has the plan and steps in full. Someone below an
+  // admin gets none, as each server's host is the install's.
+  bool fleet_actions = 150;
+  // With fleet_actions, keeps only those that started applying.
+  bool started = 151;
 }
 
 // ListChangesResponse is a page of changes.
@@ -1499,6 +1510,19 @@ message Change {
   // can touch places a reader below an admin can't see, so it's empty
   // everywhere else. Numbered apart, as open work adds to this message.
   repeated ResourceRef touches = 290;
+  // How a fleet action went, in brief, for ListChanges with fleet_actions, which
+  // sends this instead of each step: GetChange has the steps (ADR 0130). Numbered
+  // in the block fleet actions hold, 150 to 159.
+  ChangeFleetAction fleet_action = 150;
+}
+
+// ChangeFleetAction is how a fleet action went, as a list of them says it.
+message ChangeFleetAction {
+  // How many steps it has, and how many of those are done.
+  int32 steps = 1;
+  int32 steps_done = 2;
+  // The servers whose step failed, by name.
+  repeated string failed_servers = 3;
 }
 
 // DeployOrigin identifies the external CI run that supplied an image.

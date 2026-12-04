@@ -88,7 +88,10 @@ type Change struct {
 	// when it planned, so the change stays theirs once the hook is gone. Empty
 	// for every other change.
 	ActsFor string
-	Items   []ChangeItem
+	// Fleet is what it does to the fleet, one of the Fleet values, or empty for a
+	// change that does nothing to the fleet as a whole.
+	Fleet string
+	Items []ChangeItem
 	// Servers are the servers its plan touches, removed ones included, by
 	// ID. CreateChange records them; reads leave them out, and
 	// ChangeServers has them.
@@ -176,9 +179,9 @@ func (t *RevisionTx) CreateChange(ctx context.Context, c Change) error {
 	if scheme == 0 {
 		scheme = 1
 	}
-	_, err := t.exec(ctx, `INSERT INTO changes (id, summary, actor, state, reverts, fingerprint, fingerprint_scheme, plan, created_at, proposed_via, acts_for)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Summary, c.Actor, c.State, nullString(c.Reverts), c.Fingerprint, scheme, c.Plan, millis(c.CreatedAt), c.ProposedVia, c.ActsFor)
+	_, err := t.exec(ctx, `INSERT INTO changes (id, summary, actor, state, reverts, fingerprint, fingerprint_scheme, plan, created_at, proposed_via, acts_for, fleet)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Summary, c.Actor, c.State, nullString(c.Reverts), c.Fingerprint, scheme, c.Plan, millis(c.CreatedAt), c.ProposedVia, c.ActsFor, c.Fleet)
 	if err != nil {
 		return fmt.Errorf("can't record change %s: %w", c.ID, err)
 	}
@@ -199,7 +202,7 @@ func (t *RevisionTx) CreateChange(ctx context.Context, c Change) error {
 }
 
 const changeColumns = `id, summary, actor, state, reverts, fingerprint, fingerprint_scheme, plan, error, created_at, applied_at,
-	proposed_via, applied_by, applied_via, progress, acts_for`
+	proposed_via, applied_by, applied_via, progress, acts_for, fleet`
 
 func scanChange(row interface{ Scan(...any) error }) (Change, error) {
 	var c Change
@@ -207,7 +210,7 @@ func scanChange(row interface{ Scan(...any) error }) (Change, error) {
 	var created int64
 	var applied sql.NullInt64
 	err := row.Scan(&c.ID, &c.Summary, &c.Actor, &c.State, &reverts, &c.Fingerprint, &c.FingerprintScheme, &c.Plan, &errText, &created, &applied,
-		&c.ProposedVia, &appliedBy, &appliedVia, &c.Progress, &c.ActsFor)
+		&c.ProposedVia, &appliedBy, &appliedVia, &c.Progress, &c.ActsFor, &c.Fleet)
 	c.Reverts, c.Error, c.CreatedAt = reverts.String, errText.String, fromMillis(created)
 	c.AppliedBy, c.AppliedVia = appliedBy.String, appliedVia.String
 	if applied.Valid {
@@ -314,7 +317,27 @@ func (t *Tx) GetChangeProgress(ctx context.Context, changeIDs []string) (map[str
 type ChangePage struct {
 	CreatedAt time.Time
 	ID        string
+	// Fleet keeps only the changes whose Fleet is one of these, when set, and
+	// leaves out plans discarded unapplied, which never ran.
+	Fleet []string
+	// Started keeps only the changes that started applying.
+	Started bool
 }
+
+// What a change does to the fleet, as Change.Fleet says it.
+const (
+	FleetInstallUpdates = "install_updates"
+	FleetReboot         = "reboot"
+	FleetSystemService  = "system_service"
+	FleetAgentUpgrade   = "agent_upgrade"
+	FleetRemoveServer   = "remove_server"
+	FleetMove           = "move"
+	FleetDomain         = "fleet_domain"
+	FleetPrivateNetwork = "private_network"
+)
+
+// FleetActions are the fleet actions, of what a change does to the fleet (ADR 0094).
+var FleetActions = []string{FleetInstallUpdates, FleetReboot, FleetSystemService, FleetAgentUpgrade}
 
 // AnyApplying reports whether a change is applying, as one a restart would stop
 // partway.
@@ -331,11 +354,26 @@ func (t *Tx) AnyApplying(ctx context.Context) (bool, error) {
 // items, from where page says.
 func (t *Tx) ListChanges(ctx context.Context, page ChangePage, limit int) ([]Change, error) {
 	query := `SELECT ` + changeColumns + ` FROM changes`
+	var where []string
 	args := []any{}
 	if page.ID != "" {
-		query += ` WHERE created_at < ? OR created_at = ? AND id < ?`
+		where = append(where, `(created_at < ? OR created_at = ? AND id < ?)`)
 		at := millis(page.CreatedAt)
 		args = append(args, at, at, page.ID)
+	}
+	if len(page.Fleet) > 0 {
+		where = append(where, `fleet IN (`+marks(len(page.Fleet))+`)`)
+		for _, f := range page.Fleet {
+			args = append(args, f)
+		}
+		where = append(where, `state <> ?`)
+		args = append(args, ChangeDiscarded)
+	}
+	if page.Started {
+		where = append(where, `applied_at IS NOT NULL`)
+	}
+	if len(where) > 0 {
+		query += ` WHERE ` + strings.Join(where, ` AND `)
 	}
 	rows, err := t.query(ctx, query+` ORDER BY created_at DESC, id DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {

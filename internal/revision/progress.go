@@ -1084,6 +1084,42 @@ func touchedRefs(rs []ResourcePlan) []resource.Ref {
 	return out
 }
 
+// FleetBrief reads of a stored plan what a list of fleet actions shows: its waves,
+// its servers by name, and the host step each resource takes, without the steps,
+// notes or fields a plan in full has, which opening the change reads (ADR 0130).
+func FleetBrief(b []byte) (*Plan, error) {
+	var stored struct {
+		Fingerprint string
+		Waves       *Waves
+		Resources   []struct {
+			ID           string
+			Ref          resource.Ref
+			Action       resource.Action
+			Servers      []string
+			Install      *resource.Install
+			Reboot       *resource.Reboot
+			AgentUpgrade *resource.AgentUpgrade
+			Unit         *resource.Unit
+		}
+		Servers []struct {
+			Server, Name     string
+			Offline, Removed bool
+		}
+	}
+	if err := json.Unmarshal(b, &stored); err != nil {
+		return nil, fmt.Errorf("can't read a stored plan: %w", err)
+	}
+	p := &Plan{Fingerprint: stored.Fingerprint, Waves: stored.Waves, Resources: make([]ResourcePlan, len(stored.Resources)), Servers: make([]ServerPlan, len(stored.Servers))}
+	for i := range stored.Resources {
+		r := &stored.Resources[i]
+		p.Resources[i] = ResourcePlan{ID: r.ID, Ref: r.Ref, Action: r.Action, Servers: r.Servers, Install: r.Install, Reboot: r.Reboot, AgentUpgrade: r.AgentUpgrade, Unit: r.Unit}
+	}
+	for i, sv := range stored.Servers {
+		p.Servers[i] = ServerPlan{Server: sv.Server, Name: sv.Name, Offline: sv.Offline, Removed: sv.Removed}
+	}
+	return p, nil
+}
+
 // brief reads a stored plan in brief, leaving out the rest: its field
 // changes, which are most of it.
 func brief(b []byte) (Brief, error) {

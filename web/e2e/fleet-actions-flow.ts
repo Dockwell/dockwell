@@ -5,7 +5,8 @@
 // second server's agent, which the health flow left stopped, is left out of the
 // change, as the page and the plan both say; with it connected, the plan has its
 // steps wave by wave. Upgrade agent's link opens it with the upgrade picked and its
-// server as the target (#1049). Then New fleet action on a phone, Review plan in reach.
+// server as the target (#1049). Fleet actions then lists what ran, and Activity's Fleet
+// view shows it beside servers joining (#1049). Then both on a phone, Review plan in reach.
 
 import type { Page } from "playwright-core";
 
@@ -81,9 +82,62 @@ export async function fleetActionsFlow(
     fail("Upgrade agent's link opened New fleet action without the upgrade picked");
   }
 
-  step("on a phone, New fleet action fits its width, with Review plan in reach");
+  step("fleet actions: the list says what ran and opens it, and Activity's Fleet view shows it beside servers joining");
+  await page.goto(`${origin}/fleet-actions`);
+  const history = page.getByRole("table", { name: "Fleet actions" });
+  const ran = history.getByRole("row", { name: /Restart nginx\.service/ }).first();
+  await ran.waitFor({ timeout: SEEN_WITHIN });
+  await page.getByRole("link", { name: "New fleet action" }).first().waitFor();
+  await shoot(page, "fleet-actions-history");
+  await ran.getByRole("button").click();
+  const opened = page.getByRole("dialog");
+  await opened.waitFor({ timeout: SEEN_WITHIN });
+  await page.keyboard.press("Escape");
+  await opened.waitFor({ state: "hidden" });
+
+  await page.goto(`${origin}/activity?kind=fleet`);
+  const fleetView = page.getByRole("radio", { name: /^Fleet/ });
+  await fleetView.waitFor({ timeout: SEEN_WITHIN });
+  if (!(await fleetView.isChecked())) fail("Activity opened on ?kind=fleet without the Fleet view chosen");
+  await page
+    .getByRole("row", { name: /nginx\.service/ })
+    .first()
+    .waitFor({ timeout: SEEN_WITHIN });
+  await page
+    .getByRole("row", { name: new RegExp(`${second.name} joined the fleet`) })
+    .first()
+    .waitFor();
+  await shoot(page, "activity-fleet");
+
+  step(
+    "on a phone, Fleet actions and New fleet action fit their width, a row says its waves and what a press does, a server's event opens its facts, and Review plan is in reach",
+  );
   await atWidth(page, { width: 390, height: 844 });
   await page.goto(`${origin}/fleet-actions`);
+  const phoneList = page.getByRole("list", { name: "Fleet actions" });
+  await phoneList.waitFor({ timeout: SEEN_WITHIN });
+  const phoneRow = phoneList.getByRole("button", { name: /Restart nginx\.service/ }).first();
+  const rowText = (await phoneRow.textContent()) ?? "";
+  if (!/\d+ (waves?|servers?)/.test(rowText) || !/(Review plan|Follow|See why|Open)$/.test(rowText.trim())) {
+    fail(`a phone's fleet action row reads "${rowText}", without its waves or what a press does`);
+  }
+  const listWide = await page.evaluate(() => document.documentElement.scrollWidth);
+  if (listWide > 390) fail(`Fleet actions is ${listWide} px wide on a 390 px phone`);
+  await shoot(page, "fleet-actions-history-phone");
+
+  // A server's event that isn't a change opens its facts in a sheet, as the wide list's detail.
+  await page.goto(`${origin}/activity?kind=fleet`);
+  await page
+    .getByRole("button", { name: new RegExp(`${second.name} joined the fleet`) })
+    .first()
+    .click({ timeout: SEEN_WITHIN });
+  const facts = page.getByRole("dialog");
+  await facts.getByText("About", { exact: true }).waitFor({ timeout: SEEN_WITHIN });
+  await facts.getByRole("link", { name: second.name }).first().waitFor();
+  await shoot(page, "activity-fleet-event-phone");
+  await page.keyboard.press("Escape");
+  await facts.waitFor({ state: "hidden" });
+  await page.goto(`${origin}/fleet-actions?new=true`);
   await page.getByRole("heading", { name: "New fleet action" }).first().waitFor({ timeout: SEEN_WITHIN });
   await page.getByRole("radio", { name: /Apply OS updates/ }).waitFor();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);

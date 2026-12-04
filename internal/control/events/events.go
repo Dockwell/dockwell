@@ -117,7 +117,7 @@ const fileDownload = "file.download"
 var (
 	jailActions   = []string{firewall.EventFail2banBanned, firewall.EventFail2banUnbanned, firewall.EventFail2banUnconfirmed}
 	serverActions = slices.Concat([]string{
-		"server.join", "server.renew", "server.revoke", fileSave, fileSaveWayBackIn, fileSaveFailed, fileSaveUnknown, fileSaveUnconfirmed, fleet.ActionPublicAddress, fleet.ActionPublicAddressClear, fleet.ActionRename,
+		"server.join", "server.renew", "server.revoke", fleet.ActionServerDown, fleet.ActionServerBack, fileSave, fileSaveWayBackIn, fileSaveFailed, fileSaveUnknown, fileSaveUnconfirmed, fleet.ActionPublicAddress, fleet.ActionPublicAddressClear, fleet.ActionRename,
 		firewall.EventSSHKeyAdded, firewall.EventSSHKeyRemoved, firewall.EventSSHDisconnected, firewall.EventSSHAddressBanned, firewall.EventSSHUnconfirmed, processes.EventEnd, processes.EventEndFailed, processes.EventEndUnconfirmed, revision.ActionDesiredSent, revision.ActionDesiredUnknown,
 		reconciled.ActionMade, reconciled.ActionStarted, reconciled.ActionPaused, reconciled.ActionWaiting, reconciled.ActionDropped,
 	},
@@ -183,6 +183,11 @@ var (
 	}
 	// adminActions are on the timeline for admins and the owner alone: what each
 	// person was called, the emails they signed in with, and their chosen time zone.
+	// fleetActions are the audit log's part of the Fleet kind: servers joining, being
+	// renamed or removed, going down and coming back, and fleet ingress (ADR 0130).
+	// Its changes are those that do something to the fleet as a whole, as each
+	// change's record says (store.Change.Fleet). Each is of another kind too.
+	fleetActions = []string{"server.join", "server.revoke", fleet.ActionRename, fleet.ActionServerDown, fleet.ActionServerBack, fleetingress.ActionAddressOnlyRetired}
 	adminActions = slices.Concat([]string{auth.ActionAccountName, auth.ActionAccountEmail, auth.ActionAccountTimeZone}, controlbackup.Actions, controlmove.Actions)
 )
 
@@ -263,11 +268,17 @@ func (h *Handler) CountEvents(ctx context.Context, req *connect.Request[dockwell
 	}
 	every = forReader(ctx, every)
 	grants, narrowed := authapi.Narrowed(ctx)
+	// The Fleet kind is a view across the others, counted on its own.
+	fleetOnly, err := filter([]dockwellv1.EventKind{dockwellv1.EventKind_EVENT_KIND_FLEET}, m.GetServerId(), m.GetResourceId(), m.GetActorId(), m.GetActorKind())
+	if err != nil {
+		return nil, err
+	}
+	fleetOnly = forReader(ctx, fleetOnly)
 	counts := map[dockwellv1.EventKind]int{}
 	capped := false
 	err = h.db.View(ctx, func(tx *store.Tx) error {
 		if !narrowed {
-			// Everything listed is the caller's: one grouped query.
+			// Everything listed is the caller's: one grouped query, and one for the fleet.
 			tally, err := tx.TimelineCounts(ctx, every)
 			if err != nil {
 				return err
@@ -275,6 +286,14 @@ func (h *Handler) CountEvents(ctx context.Context, req *connect.Request[dockwell
 			counts[dockwellv1.EventKind_EVENT_KIND_CHANGE] = tally.Changes
 			for action, n := range tally.Actions {
 				counts[kindOfAction(action)] += n
+			}
+			fleetTally, err := tx.TimelineCounts(ctx, fleetOnly)
+			if err != nil {
+				return err
+			}
+			counts[dockwellv1.EventKind_EVENT_KIND_FLEET] = fleetTally.Changes
+			for _, n := range fleetTally.Actions {
+				counts[dockwellv1.EventKind_EVENT_KIND_FLEET] += n
 			}
 			return nil
 		}
@@ -302,11 +321,14 @@ func (h *Handler) CountEvents(ctx context.Context, req *connect.Request[dockwell
 			for _, e := range entries {
 				var ev *dockwellv1.Event
 				kind := dockwellv1.EventKind_EVENT_KIND_CHANGE
+				var inFleet bool
 				if e.Change != nil {
 					ev = &dockwellv1.Event{Kind: kind, Change: &dockwellv1.Change{Id: e.Change.ID}}
+					inFleet = e.Change.Fleet != ""
 				} else {
 					ev = FromAudit(e.Event, look)
 					kind = kindOfAction(e.Event.Action)
+					inFleet = slices.Contains(fleetOnly.Actions, e.Event.Action)
 				}
 				ok, err := visible(ev.ProtoReflect())
 				if err != nil {
@@ -314,6 +336,9 @@ func (h *Handler) CountEvents(ctx context.Context, req *connect.Request[dockwell
 				}
 				if ok {
 					counts[kind]++
+					if inFleet {
+						counts[dockwellv1.EventKind_EVENT_KIND_FLEET]++
+					}
 				}
 			}
 			if len(places) < page {
@@ -330,7 +355,9 @@ func (h *Handler) CountEvents(ctx context.Context, req *connect.Request[dockwell
 	total := 0
 	for _, k := range eventKinds() {
 		n := counts[k]
-		total += n
+		if k != dockwellv1.EventKind_EVENT_KIND_FLEET {
+			total += n
+		}
 		res.Counts = append(res.Counts, &dockwellv1.EventKindCount{Kind: k, Count: int32(n)}) //nolint:gosec // a timeline holds far fewer than 2^31 entries
 	}
 	res.Total = int32(total)
@@ -387,8 +414,17 @@ func eventKinds() []dockwellv1.EventKind {
 func (h *Handler) page(ctx context.Context, tx *store.Tx, names *actors.Names, f store.TimelineFilter, before *store.TimelineCursor, size int) (
 	[]*dockwellv1.Event, string, []time.Time, error,
 ) {
-	// One more than asked for says whether there is a next page.
-	entries, err := tx.Timeline(ctx, store.TimelineQuery{Filter: f, Before: before, Limit: size + 1})
+	var entries []store.TimelineEntry
+	var err error
+	if grants, narrowed := authapi.Narrowed(ctx); narrowed && f.Fleet {
+		// The fleet's events are mostly the install's: for someone below an admin,
+		// the page and whether there's a next are read from what they may see, so
+		// neither says what they may not (ADR 0130).
+		entries, err = h.visibleEntries(ctx, tx, grants, names, beyondTheInstall(f), before, size+1)
+	} else {
+		// One more than asked for says whether there is a next page.
+		entries, err = tx.Timeline(ctx, store.TimelineQuery{Filter: f, Before: before, Limit: size + 1})
+	}
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -407,6 +443,69 @@ func (h *Handler) page(ctx context.Context, tx *store.Tx, names *actors.Names, f
 		at[i] = e.At
 	}
 	return events, next, at, nil
+}
+
+// installFleetActions are the Fleet kind's audit actions about a server, which is the
+// install's alone, so someone below an admin never sees them.
+var installFleetActions = []string{"server.join", "server.revoke", fleet.ActionRename, fleet.ActionServerDown, fleet.ActionServerBack}
+
+// projectFleetScopes are what a change does to the fleet that can reach a project: a
+// replica moved and a domain served otherwise. Every other is the install's, as a
+// server's host and the private network are.
+var projectFleetScopes = []string{store.FleetMove, store.FleetDomain}
+
+// beyondTheInstall is f without what's the install's alone of the Fleet kind, which
+// someone below an admin never sees: what's left, they may, so a scan of it for what
+// they may see reads no more than it must.
+func beyondTheInstall(f store.TimelineFilter) store.TimelineFilter {
+	f.Actions = slices.DeleteFunc(slices.Clone(f.Actions), func(a string) bool { return slices.Contains(installFleetActions, a) })
+	if !f.Changes {
+		f.FleetScopes = projectFleetScopes
+	}
+	return f
+}
+
+// visibleEntries reads at most limit of the entries f keeps, older than before,
+// that the caller may see, placed as the interceptor places ListEvents' (as
+// CountEvents does). It reads on until it has them or the timeline ends, so what
+// it can't see never stands for the end of what it can.
+func (h *Handler) visibleEntries(ctx context.Context, tx *store.Tx, grants []store.Grant, names *actors.Names, f store.TimelineFilter, before *store.TimelineCursor, limit int) ([]store.TimelineEntry, error) {
+	visible := authapi.Visible(ctx, tx, grants)
+	look := names.In(ctx, tx)
+	var out []store.TimelineEntry
+	for len(out) < limit {
+		places, err := tx.TimelinePlaces(ctx, store.TimelineQuery{Filter: f, Before: before, Limit: countPage})
+		if err != nil {
+			return nil, err
+		}
+		entries, err := tx.TimelineEntries(ctx, places)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			var ev *dockwellv1.Event
+			if e.Change != nil {
+				ev = &dockwellv1.Event{Kind: dockwellv1.EventKind_EVENT_KIND_CHANGE, Change: &dockwellv1.Change{Id: e.Change.ID}}
+			} else {
+				ev = FromAudit(e.Event, look)
+			}
+			ok, err := visible(ev.ProtoReflect())
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				if out = append(out, e); len(out) == limit {
+					break
+				}
+			}
+		}
+		if len(places) < countPage {
+			break
+		}
+		last := places[len(places)-1]
+		before = &store.TimelineCursor{At: last.At, ID: last.ID}
+	}
+	return out, nil
 }
 
 // WatchEvents sends the newest page of events, then what happens.
@@ -477,7 +576,7 @@ func (h *Handler) WatchEvents(ctx context.Context, req *connect.Request[dockwell
 					}
 				}
 				again = true
-			} else if f.Changes {
+			} else if f.Changes || f.Fleet {
 				moved[u.Change] = true
 			}
 		case <-recorded:
@@ -948,6 +1047,15 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 			e.Setting = &dockwellv1.EventSetting{Setting: "server.name", Value: r.Name, Previous: r.Previous}
 		}
 	}
+	if a.Action == fleet.ActionServerDown || a.Action == fleet.ActionServerBack {
+		// Its detail leaves the store too: when the server went quiet, and came back.
+		if o, ok := fleet.ReadOutage(a.Detail); ok {
+			e.Outage = &dockwellv1.EventServerOutage{ServerName: look.Name(a.Target), DownTime: timestamppb.New(o.Down)}
+			if o.Back != nil {
+				e.Outage.BackTime = timestamppb.New(*o.Back)
+			}
+		}
+	}
 	if a.Action == fleet.ActionPublicAddress || a.Action == fleet.ActionPublicAddressClear {
 		// Its detail leaves the store too: it's what the address was, to put it back.
 		var change fleet.AddressChange
@@ -1047,6 +1155,12 @@ func filter(kinds []dockwellv1.EventKind, serverID, resourceID, actorID string, 
 	if every || want[dockwellv1.EventKind_EVENT_KIND_PUSH] {
 		f.Actions = append(f.Actions, pushActions...)
 	}
+	if want[dockwellv1.EventKind_EVENT_KIND_FLEET] {
+		// Every kind holds the fleet's events already.
+		f.Fleet = true
+		f.Actions = append(f.Actions, fleetActions...)
+	}
+	f.Actions = slices.Compact(slices.Sorted(slices.Values(f.Actions)))
 	f.ResourceActions = slices.Concat(healthActions, backupActions, alertActions, taskActions, ownerActions, pushActions, changeActions)
 	if actorID != "" {
 		a, ok := actors.Store(actorID)

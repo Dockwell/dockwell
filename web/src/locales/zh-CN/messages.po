@@ -483,6 +483,9 @@ msgstr "备份"
 msgid "By"
 msgstr "执行者"
 
+msgid "Came back"
+msgstr "恢复时间"
+
 msgid "Can't load the activity yet"
 msgstr "暂时无法加载动态"
 
@@ -500,6 +503,9 @@ msgstr "关闭详情"
 
 msgid "Dockwell keeps trying."
 msgstr "Dockwell 会继续尝试。"
+
+msgid "Down for"
+msgstr "宕机时长"
 
 msgid "Download source"
 msgstr "下载来源"
@@ -525,6 +531,9 @@ msgstr "所有变更、服务器事件、访问授权、健康变化、备份和
 msgid "Filter loaded events"
 msgstr "筛选已加载的事件"
 
+msgid "Fleet"
+msgstr "集群"
+
 msgid "From"
 msgstr "来源"
 
@@ -536,6 +545,9 @@ msgstr "结束方式"
 
 msgid "Its check said"
 msgstr "检查结果"
+
+msgid "Last heard"
+msgstr "最后联系"
 
 msgid "Loading activity"
 msgstr "正在加载动态"
@@ -554,6 +566,9 @@ msgstr "这里还没有内容"
 
 msgid "Nothing matches these filters."
 msgstr "没有符合这些筛选条件的内容。"
+
+msgid "Now"
+msgstr "现在"
 
 msgid "Open"
 msgstr "打开"
@@ -1836,6 +1851,12 @@ msgstr "无法连接到 {server}"
 msgid "{server} couldn't see or put back what it should run"
 msgstr "{server} 无法查看或恢复其应运行的内容"
 
+msgid "{server} is back"
+msgstr "{server} 已恢复"
+
+msgid "{server} is back, after {span} down"
+msgstr "{server} 已恢复，此前宕机 {span}"
+
 msgid "{server} joined as the control server"
 msgstr "{server} 作为控制服务器加入"
 
@@ -1859,6 +1880,9 @@ msgstr "{server} 自行重新启动了 {resourceName}"
 
 msgid "{server} uses {value}% of its memory"
 msgstr "{server} 的内存已用 {value}%"
+
+msgid "{server} went down"
+msgstr "{server} 宕机了"
 
 msgid "{server}'s disk {where} is {value}% full"
 msgstr "{server} 的磁盘 {where} 已用 {value}%"
@@ -11919,7 +11943,7 @@ msgstr "{0, plural, other {已删除 # 项资源}}"
 
 #. placeholder {0}: group.servers.length
 #. placeholder {0}: names.length
-#. placeholder {0}: servers.length
+#. placeholder {0}: row.servers.length
 msgid "{0, plural, one {# server} other {# servers}}"
 msgstr "{0, plural, other {# 台服务器}}"
 
@@ -21530,6 +21554,9 @@ msgstr "操作系统服务"
 msgid "Add a label to the selector"
 msgstr "向筛选条件添加标签"
 
+msgid "All fleet actions"
+msgstr "全部集群操作"
+
 msgid "Apply OS security updates"
 msgstr "应用系统安全更新"
 
@@ -21767,6 +21794,65 @@ msgstr "{serverWords}，分 {waveCount}"
 
 msgid "{servers, plural, one {# server} other {# servers}}"
 msgstr "{servers, plural, other {# 台服务器}}"
+
+msgid "Can't load the fleet actions"
+msgstr "无法加载集群操作"
+
+msgid "Failed on {failedOn}"
+msgstr "在 {failedOn} 上失败"
+
+msgid "Fleet actions"
+msgstr "集群操作"
+
+msgctxt "Opens a running fleet action's progress"
+msgid "Follow"
+msgstr "查看进度"
+
+msgid "Loading fleet actions"
+msgstr "正在加载集群操作"
+
+msgid "Mask {name}"
+msgstr "屏蔽 {name}"
+
+msgid "No fleet actions yet"
+msgstr "还没有集群操作"
+
+msgid "No servers"
+msgstr "没有服务器"
+
+msgid "Reload {name}"
+msgstr "重新加载 {name}"
+
+msgid "Show older"
+msgstr "显示更早的"
+
+msgid "Start {name} at boot"
+msgstr "让 {name} 开机启动"
+
+msgid "Stop {name} starting at boot"
+msgstr "取消 {name} 的开机启动"
+
+msgid "Unmask {name}"
+msgstr "取消屏蔽 {name}"
+
+msgid "Updates, reboots, agent upgrades and system services across your servers show up here."
+msgstr "在各服务器上安装更新、重启、升级代理和操作系统服务，都会显示在这里。"
+
+msgid "Upgrade agents"
+msgstr "升级代理"
+
+msgid "Upgrade agents to {version}"
+msgstr "将代理升级到 {version}"
+
+#. placeholder {0}: row.waves
+msgid "{0, plural, one {# wave} other {# waves}}"
+msgstr "{0, plural, other {# 批}}"
+
+msgid "{more, plural, one {{named} and # more} other {{named} and # more}}"
+msgstr "{more, plural, other {{named} 等另外 # 台}}"
+
+msgid "{who} · {ago}"
+msgstr "{who} · {ago}"
 
 msgid "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
 msgstr "从 {askedFrom} 发出请求：放行本服务器或私有网络的地址限制无法从这里看出。"
@@ -22481,9 +22567,6 @@ msgstr "每台服务器"
 msgid "Every server is reporting"
 msgstr "每台服务器都在上报数据"
 
-msgid "Fleet"
-msgstr "集群"
-
 msgid "No server is reporting"
 msgstr "没有服务器在上报数据"
 
@@ -23109,9 +23192,6 @@ msgid "{0}'s agent is outdated"
 msgstr "{0} 的代理已过时"
 
 msgid "Upgrade agent"
-msgstr "升级代理"
-
-msgid "Upgrade agents"
 msgstr "升级代理"
 
 msgid "All protocols"
@@ -27662,9 +27742,6 @@ msgstr "未邀请任何人"
 msgid "Not accepted yet"
 msgstr "尚未接受"
 
-msgid "Now"
-msgstr "现在"
-
 msgctxt "an environment that isn't protected"
 msgid "Open"
 msgstr "开放"
@@ -28507,9 +28584,6 @@ msgstr "{docker} 台无法读取 Docker"
 
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} 台状态未知"
-
-msgid "Fleet actions"
-msgstr "集群操作"
 
 msgid "A route may then let in anyone who signs in."
 msgstr "这样路由就可以放行任何登录的人。"

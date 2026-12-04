@@ -556,9 +556,28 @@ func (h *Handler) ListChanges(ctx context.Context, req *connect.Request[dockwell
 		return nil, err
 	}
 	// One more than asked for says whether there is a next page.
-	records, err := h.engine.Changes(ctx, store.ChangePage{CreatedAt: after.At, ID: after.ID}, size+1)
+	page := store.ChangePage{CreatedAt: after.At, ID: after.ID}
+	if req.Msg.GetFleetActions() {
+		// A fleet action is the install's, as each server's host is: someone below an
+		// admin may see none, so neither the page nor whether there's a next says
+		// what there is (ADR 0130).
+		if _, narrowed := authapi.Narrowed(ctx); narrowed {
+			return connect.NewResponse(&dockwellv1.ListChangesResponse{}), nil
+		}
+		page.Fleet, page.Started = store.FleetActions, req.Msg.GetStarted()
+	}
+	records, err := h.engine.Changes(ctx, page, size+1)
 	if err != nil {
 		return nil, h.rpcError(ctx, err)
+	}
+	if page.Fleet != nil {
+		// A list of fleet actions says which servers each ran on, in which waves and
+		// doing what: that much of each plan, which opening it reads in full.
+		for _, r := range records {
+			if r.Plan, err = revision.FleetBrief(r.Change.Plan); err != nil {
+				return nil, h.rpcError(ctx, err)
+			}
+		}
 	}
 	res := &dockwellv1.ListChangesResponse{}
 	if len(records) > size {
@@ -569,7 +588,58 @@ func (h *Handler) ListChanges(ctx context.Context, req *connect.Request[dockwell
 	if res.Changes, err = h.protos(ctx, records...); err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
+	if page.Fleet != nil {
+		for _, c := range res.Changes {
+			FleetActionRow(c)
+		}
+	}
 	return connect.NewResponse(res), nil
+}
+
+// FleetActionRow trims c to what a list of fleet actions shows of it (ADR 0130):
+// its waves by server name, or its servers with no waves; one of its resources,
+// with the host step it takes; and how it went, in brief, instead of each step.
+// Opening it reads the rest with GetChange.
+func FleetActionRow(c *dockwellv1.Change) {
+	names := map[string]string{}
+	for _, sv := range c.GetPlan().GetServers() {
+		names[sv.GetServerId()] = sv.GetServerName()
+	}
+	went := &dockwellv1.ChangeFleetAction{Steps: int32(len(c.GetSteps()))} //nolint:gosec // a step a server at most
+	for _, st := range c.GetSteps() {
+		switch st.GetState() {
+		case dockwellv1.StepState_STEP_STATE_DONE:
+			went.StepsDone++
+		case dockwellv1.StepState_STEP_STATE_FAILED:
+			if n := cmp.Or(names[st.GetServerId()], st.GetServerId()); !slices.Contains(went.FailedServers, n) {
+				went.FailedServers = append(went.FailedServers, n)
+			}
+		case dockwellv1.StepState_STEP_STATE_UNSPECIFIED, dockwellv1.StepState_STEP_STATE_QUEUED,
+			dockwellv1.StepState_STEP_STATE_RUNNING, dockwellv1.StepState_STEP_STATE_SKIPPED, dockwellv1.StepState_STEP_STATE_WAITING:
+		}
+	}
+	c.FleetAction, c.Steps = went, nil
+	p := c.GetPlan()
+	if p == nil {
+		return
+	}
+	if len(p.GetRollout().GetWaves()) > 0 {
+		p.Servers = nil
+	} else {
+		for _, sv := range p.GetServers() {
+			sv.Steps = nil
+		}
+	}
+	for _, r := range p.GetResources() {
+		if r.GetInstall() != nil || r.GetReboot() != nil || r.GetUnit() != nil || r.GetAgentUpgrade() != nil {
+			p.Resources = []*dockwellv1.PlannedResource{{
+				Id: r.GetId(), Resource: r.GetResource(), Action: r.GetAction(),
+				Install: r.GetInstall(), Reboot: r.GetReboot(), Unit: r.GetUnit(), AgentUpgrade: r.GetAgentUpgrade(),
+			}}
+			return
+		}
+	}
+	p.Resources = nil
 }
 
 // RetryFleetMoveCleanup asks the engine to finish the steps after a healthy cutover.
