@@ -63,7 +63,7 @@ import { type StepLook, useChangeWords } from "../changes/words";
 import { parentOf } from "../files/paths";
 import { FailedDeployLogs } from "../logs/DeployLogLinks";
 import { Reconnecting } from "../servers/FleetNotes";
-import { useControlPlaneNow, useFleetView } from "../servers/useFleet";
+import { useControlPlaneNow, useFleetView, useSharedFleetView } from "../servers/useFleet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { EmptyState } from "../shell/EmptyState";
 import { ListNoMatch, ListPager, ListToolbar, useListPlace, useRowMenu } from "../shell/ListTools";
@@ -86,6 +86,7 @@ import { RecordedPlan } from "./RecordedPlan";
 import { type EventFilter, useEvents } from "./useEvents";
 import "./ActivityPage.css";
 import { placesOfChange, useMay } from "../auth/may";
+import { ServerStateFixButton, useServerState } from "../servers/serverState";
 import { RefLink, refKindOf } from "../shell/RefLink";
 
 /** The kinds of event Activity filters by, as its search names them. */
@@ -1130,7 +1131,7 @@ function Detail({
           </>
         ) : null}
         {event.health ? <HealthFacts event={event} /> : null}
-        {event.outage ? <OutageFacts outage={event.outage} /> : null}
+        {event.outage ? <OutageFacts outage={event.outage} serverId={event.subject?.id ?? ""} /> : null}
         {event.controlBackup?.problem ? <Callout tone="warning" title={event.controlBackup.problem} /> : null}
         {event.backup ? <BackupFacts backup={event.backup} volumeId={event.subject?.id ?? ""} /> : null}
         {event.alert ? <AlertFacts alert={event.alert} /> : null}
@@ -1288,9 +1289,14 @@ function AlertFacts({ alert }: { alert: EventAlert }) {
 }
 
 /** A server's outage, in the facts of its going down or coming back: when it went quiet, came back, and for how long. */
-function OutageFacts({ outage }: { outage: EventServerOutage }) {
+function OutageFacts({ outage, serverId }: { outage: EventServerOutage; serverId: string }) {
   const { t, i18n } = useLingui();
   const time = useTimeWords();
+  // How the server is now, in the word every fleet screen has for it, from the fleet the shell
+  // already watches, with the command that starts its agent again where it's down (#1049).
+  const server = useSharedFleetView()?.servers?.find((s) => s.id === serverId);
+  const stateOf = useServerState();
+  const now = server ? stateOf(server) : undefined;
   const down = outage.downTime ? timestampDate(outage.downTime) : undefined;
   const back = outage.backTime ? timestampDate(outage.backTime) : undefined;
   return (
@@ -1311,6 +1317,16 @@ function OutageFacts({ outage }: { outage: EventServerOutage }) {
         <>
           <dt>{t`Down for`}</dt>
           <dd>{time.span(back.getTime() - down.getTime())}</dd>
+        </>
+      ) : null}
+      {now ? (
+        <>
+          <dt>{t`Now`}</dt>
+          <dd className="activity-now">
+            <StatusBadge status={now.status} label={now.word} labelIsState />
+            {now.heard ? <span className="activity-muted">{now.heard}</span> : null}
+            <ServerStateFixButton state={now} size="sm" variant="ghost" />
+          </dd>
         </>
       ) : null}
     </>

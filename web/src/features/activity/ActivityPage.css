@@ -335,3 +335,11 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* An outage's server as it is now: its state's word, when it was last heard, and its fix. */
+.activity-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}

@@ -483,6 +483,9 @@ msgstr "Backups"
 msgid "By"
 msgstr "By"
 
+msgid "Came back"
+msgstr "Came back"
+
 msgid "Can't load the activity yet"
 msgstr "Can't load the activity yet"
 
@@ -500,6 +503,9 @@ msgstr "Close details"
 
 msgid "Dockwell keeps trying."
 msgstr "Dockwell keeps trying."
+
+msgid "Down for"
+msgstr "Down for"
 
 msgid "Download source"
 msgstr "Download source"
@@ -525,6 +531,9 @@ msgstr "Every change, server event, access grant, change of health, backup and a
 msgid "Filter loaded events"
 msgstr "Filter loaded events"
 
+msgid "Fleet"
+msgstr "Fleet"
+
 msgid "From"
 msgstr "From"
 
@@ -536,6 +545,9 @@ msgstr "How it ended"
 
 msgid "Its check said"
 msgstr "Its check said"
+
+msgid "Last heard"
+msgstr "Last heard"
 
 msgid "Loading activity"
 msgstr "Loading activity"
@@ -554,6 +566,9 @@ msgstr "Nothing here yet"
 
 msgid "Nothing matches these filters."
 msgstr "Nothing matches these filters."
+
+msgid "Now"
+msgstr "Now"
 
 msgid "Open"
 msgstr "Open"
@@ -1836,6 +1851,12 @@ msgstr "{server} can't be reached"
 msgid "{server} couldn't see or put back what it should run"
 msgstr "{server} couldn't see or put back what it should run"
 
+msgid "{server} is back"
+msgstr "{server} is back"
+
+msgid "{server} is back, after {span} down"
+msgstr "{server} is back, after {span} down"
+
 msgid "{server} joined as the control server"
 msgstr "{server} joined as the control server"
 
@@ -1859,6 +1880,9 @@ msgstr "{server} started {resourceName} again on its own"
 
 msgid "{server} uses {value}% of its memory"
 msgstr "{server} uses {value}% of its memory"
+
+msgid "{server} went down"
+msgstr "{server} went down"
 
 msgid "{server}'s disk {where} is {value}% full"
 msgstr "{server}'s disk {where} is {value}% full"
@@ -11919,7 +11943,7 @@ msgstr "{0, plural, one {# resource is deleted} other {# resources are deleted}}
 
 #. placeholder {0}: group.servers.length
 #. placeholder {0}: names.length
-#. placeholder {0}: servers.length
+#. placeholder {0}: row.servers.length
 msgid "{0, plural, one {# server} other {# servers}}"
 msgstr "{0, plural, one {# server} other {# servers}}"
 
@@ -21530,6 +21554,9 @@ msgstr "Act on a system service"
 msgid "Add a label to the selector"
 msgstr "Add a label to the selector"
 
+msgid "All fleet actions"
+msgstr "All fleet actions"
+
 msgid "Apply OS security updates"
 msgstr "Apply OS security updates"
 
@@ -21767,6 +21794,65 @@ msgstr "{serverWords} in {waveCount}"
 
 msgid "{servers, plural, one {# server} other {# servers}}"
 msgstr "{servers, plural, one {# server} other {# servers}}"
+
+msgid "Can't load the fleet actions"
+msgstr "Can't load the fleet actions"
+
+msgid "Failed on {failedOn}"
+msgstr "Failed on {failedOn}"
+
+msgid "Fleet actions"
+msgstr "Fleet actions"
+
+msgctxt "Opens a running fleet action's progress"
+msgid "Follow"
+msgstr "Follow"
+
+msgid "Loading fleet actions"
+msgstr "Loading fleet actions"
+
+msgid "Mask {name}"
+msgstr "Mask {name}"
+
+msgid "No fleet actions yet"
+msgstr "No fleet actions yet"
+
+msgid "No servers"
+msgstr "No servers"
+
+msgid "Reload {name}"
+msgstr "Reload {name}"
+
+msgid "Show older"
+msgstr "Show older"
+
+msgid "Start {name} at boot"
+msgstr "Start {name} at boot"
+
+msgid "Stop {name} starting at boot"
+msgstr "Stop {name} starting at boot"
+
+msgid "Unmask {name}"
+msgstr "Unmask {name}"
+
+msgid "Updates, reboots, agent upgrades and system services across your servers show up here."
+msgstr "Updates, reboots, agent upgrades and system services across your servers show up here."
+
+msgid "Upgrade agents"
+msgstr "Upgrade agents"
+
+msgid "Upgrade agents to {version}"
+msgstr "Upgrade agents to {version}"
+
+#. placeholder {0}: row.waves
+msgid "{0, plural, one {# wave} other {# waves}}"
+msgstr "{0, plural, one {# wave} other {# waves}}"
+
+msgid "{more, plural, one {{named} and # more} other {{named} and # more}}"
+msgstr "{more, plural, one {{named} and # more} other {{named} and # more}}"
+
+msgid "{who} · {ago}"
+msgstr "{who} · {ago}"
 
 msgid "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
 msgstr "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
@@ -22481,9 +22567,6 @@ msgstr "Each server"
 msgid "Every server is reporting"
 msgstr "Every server is reporting"
 
-msgid "Fleet"
-msgstr "Fleet"
-
 msgid "No server is reporting"
 msgstr "No server is reporting"
 
@@ -23110,9 +23193,6 @@ msgstr "{0}'s agent is outdated"
 
 msgid "Upgrade agent"
 msgstr "Upgrade agent"
-
-msgid "Upgrade agents"
-msgstr "Upgrade agents"
 
 msgid "All protocols"
 msgstr "All protocols"
@@ -27662,9 +27742,6 @@ msgstr "Nobody was invited"
 msgid "Not accepted yet"
 msgstr "Not accepted yet"
 
-msgid "Now"
-msgstr "Now"
-
 msgctxt "an environment that isn't protected"
 msgid "Open"
 msgstr "Open"
@@ -28507,9 +28584,6 @@ msgstr "{docker} can't read Docker"
 
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} in an unknown state"
-
-msgid "Fleet actions"
-msgstr "Fleet actions"
 
 msgid "A route may then let in anyone who signs in."
 msgstr "A route may then let in anyone who signs in."

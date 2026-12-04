@@ -9,6 +9,7 @@ import {
   AlertRule_Condition,
   AlertRule_Severity,
   ChangeState,
+  Connection,
   type CountEventsRequest,
   EventKind,
   FieldOp,
@@ -29,6 +30,7 @@ import {
   type WatchChangeResponse,
   type WatchEventsRequest,
   type WatchEventsResponse,
+  type WatchServersResponse,
 } from "@dockwell/api";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -50,6 +52,7 @@ import {
 } from "../../test/changes";
 import { expectNamesLinked } from "../../test/links";
 import { type Api, feed, onPhone, quietWatch, renderAt, untilAborted } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { foldFailures } from "./ActivityPage";
 
 const HOUR = 3_600_000;
@@ -663,9 +666,23 @@ describe("Activity", () => {
     watch.push(snapshot([back, down, shopEvent, joined]));
     const listed: { kinds: EventKind[] }[] = [];
     const user = userEvent.setup();
+    // web-3 has gone down again since, as the fleet the shell watches says.
+    const fleetWatch = feed<WatchServersResponse>();
+    fleetWatch.push(
+      changed(
+        aServer({
+          id: "srv_3",
+          name: "web-3",
+          connection: Connection.UNREACHABLE,
+          lastSeenTime: timestampFromDate(new Date(Date.now() - 3 * 60_000)),
+        }),
+      ),
+      snapshotComplete,
+    );
     renderActivity(
       watch,
       {
+        servers: { watchServers: fleetWatch.stream },
         events: {
           listEvents: (req: { kinds: EventKind[] }) => {
             listed.push(req);
@@ -694,6 +711,11 @@ describe("Activity", () => {
     const detail = await screen.findByRole("region", { name: /web-3 is back/ });
     expect(within(detail).getByText("Down for")).toBeVisible();
     expect(within(detail).getByRole("link", { name: "web-3" })).toHaveAttribute("href", "/servers/srv_3");
+    // How it is now, in the word every fleet screen has for it, with the command that starts it again.
+    expect(within(detail).getByText("Now")).toBeVisible();
+    expect(await within(detail).findByText("Down")).toBeVisible();
+    expect(within(detail).getByText("Last heard 3 min ago")).toBeVisible();
+    expect(within(detail).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
   });
 
   it("opens a server's outage on a phone in a sheet, with the facts the wide screen shows (the review's H6)", async () => {
