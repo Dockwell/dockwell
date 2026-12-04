@@ -143,8 +143,10 @@ func (m *Manager) Maintain(ctx context.Context) {
 			m.repair(ctx)
 			if now.Sub(probed) >= probeInterval-repairInterval/2 {
 				probed = now
-				m.probeDNS()
-				m.probeDNSBridges(ctx)
+				m.probeDNS(ctx)
+				if ctx.Err() == nil {
+					m.probeDNSBridges(ctx)
+				}
 			}
 		}
 	}

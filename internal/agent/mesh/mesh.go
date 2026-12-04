@@ -65,8 +65,8 @@ type Manager struct {
 	loaded         atomic.Pointer[ingressSockets]
 	inspected      atomic.Bool
 	lastLocal      []network
-	mu             sync.Mutex
-	desired        *agentv1.MeshDesired
+	mu             sync.Mutex           // Acquire after defaultMu and before the shadow tunnel's mutex.
+	desired        *agentv1.MeshDesired // Replace the policy under mu. Probes read it after unlocking, so never edit it in place.
 	key            wgtypes.Key
 	probeProblem   string
 	probed         bool
@@ -89,6 +89,7 @@ type Manager struct {
 	dnsRetry       bool
 	dnsRules       string
 	dnsFailures    map[string]uint8
+	dnsProbeCancel context.CancelFunc
 	dnsLoopback    map[network]bool
 	dnsProblem     string
 	dnsBlocked     bool
@@ -415,6 +416,7 @@ func (m *Manager) applyPolicy(ctx context.Context, desired *agentv1.MeshDesired)
 		if unlinkErr := os.Remove(m.file("desired.pb")); unlinkErr != nil && !errors.Is(unlinkErr, os.ErrNotExist) {
 			err = errors.Join(err, unlinkErr)
 		}
+		m.cancelDNSProbe()
 		m.desired, m.running, m.applied = nil, false, nil
 		m.dns.install(nil)
 		m.resetRetry()
@@ -426,6 +428,7 @@ func (m *Manager) applyPolicy(ctx context.Context, desired *agentv1.MeshDesired)
 		return err
 	}
 	if m.running && sameExceptDNS(m.desired, desired) {
+		m.cancelDNSProbe()
 		m.desired = desired
 		m.dns.install(desired.GetDnsRecords())
 		m.applied = fleet.PolicyDigest(desired)
@@ -471,6 +474,7 @@ func (m *Manager) updateTransport(ctx context.Context, desired *agentv1.MeshDesi
 		return err
 	}
 	defer func() { _ = os.Remove(stage) }()
+	m.cancelDNSProbe()
 	m.desired = desired
 	err = install(ctx)
 	if err == nil {
@@ -597,6 +601,7 @@ func (m *Manager) checkDocker(ctx context.Context) error {
 }
 
 func (m *Manager) apply(ctx context.Context, desired, previous *agentv1.MeshDesired, release bool) error {
+	m.cancelDNSProbe()
 	previousBlock := m.desired.GetContainerBlock()
 	if !proto.Equal(m.desired, desired) {
 		m.transportRetry = nil
@@ -903,6 +908,8 @@ func (m *Manager) sampleReportLocked(ctx context.Context, echo bool,
 	} else if desired != nil {
 		probe(ctx, desired, report.GetPeers(), true)
 		if ctx.Err() == nil {
+			// A completed stream sample supersedes an overlapping DNS sample.
+			m.cancelDNSProbe()
 			m.rememberPeerProbes(desired, report.GetPeers())
 		} else {
 			report.Peers = nil

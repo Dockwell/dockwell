@@ -50,6 +50,7 @@ func (m *Manager) applyPathTrial(ctx context.Context, desired *agentv1.MeshDesir
 		m.trialID, m.trialPassed = lease.GetId(), false
 		return m.applyPolicy(ctx, lease.GetSettled())
 	}
+	m.cancelDNSProbe()
 	m.trialID, m.trialPassed = lease.GetId(), false
 	ctx = context.WithoutCancel(ctx)
 	settled := lease.GetSettled()

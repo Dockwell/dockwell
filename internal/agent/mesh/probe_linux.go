@@ -33,6 +33,9 @@ func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake
 }
 
 func probePeerEchoesContext(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
+	if ctx.Err() != nil {
+		return
+	}
 	local, err := netip.ParsePrefix(desired.GetAddress())
 	if err != nil || !local.Addr().Is4() {
 		return
@@ -194,22 +197,79 @@ func exchangeEchoes(ctx context.Context, sock net.PacketConn, deadline time.Time
 }
 
 // probeDNS follows data-plane reachability even when there is no control stream.
-func (m *Manager) probeDNS() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.running || m.dns.records.Load() == nil {
-		return
-	}
-	desired := m.desired
-	rows, err := readKernel(desired)
-	if err == nil {
-		probePeerEchoes(desired, rows, false)
-		m.rememberPeerProbes(desired, rows)
+func (m *Manager) probeDNS(ctx context.Context) {
+	m.sampleDNS(ctx, readKernelPath, probePeerEchoesContext)
+}
+
+// cancelDNSProbe requires m.mu. The sampler clears its slot when it returns.
+func (m *Manager) cancelDNSProbe() {
+	if m.dnsProbeCancel != nil {
+		m.dnsProbeCancel()
 	}
 }
 
-// Record under the same lock used for trial activation, so an in-flight
-// settled echo cannot finish with its result still waiting to be recorded.
+func (m *Manager) sampleDNS(ctx context.Context,
+	read func(*agentv1.MeshDesired, bool) ([]*agentv1.MeshHandshake, string, error),
+	probe func(context.Context, *agentv1.MeshDesired, []*agentv1.MeshHandshake, bool),
+) {
+	m.mu.Lock()
+	if !m.running || m.dns.records.Load() == nil || m.dnsProbeCancel != nil || ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	// Re-pin under the lock because it can write endpoints, then release the
+	// lock for the read-only echo exchange.
+	desired := m.desired
+	if err := repinOverlap(desired); err != nil {
+		m.mu.Unlock()
+		return
+	}
+	rows, relay, err := read(desired, true)
+	if err != nil {
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	m.dnsProbeCancel = cancel
+	m.mu.Unlock()
+
+	probe(ctx, desired, rows, false)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dnsProbeCancel = nil
+	if ctx.Err() != nil || !m.running || m.desired != desired {
+		return
+	}
+	if slices.ContainsFunc(rows, func(row *agentv1.MeshHandshake) bool { return row.GetProbeEndpoint() != "" }) {
+		// WireGuard can roam after the echo's last endpoint read. Keep the
+		// reachability verdict and withhold attribution to a path that changed.
+		current, currentRelay, err := read(desired, true)
+		for i, row := range rows {
+			if row.GetProbeEndpoint() == "" {
+				continue
+			}
+			echoRelay := row.GetProbeRelayEndpoint()
+			if err != nil || i >= len(current) || !sameProbePath(row, current[i]) ||
+				echoRelay != "" && (echoRelay != relay || echoRelay != currentRelay) {
+				row.ProbeEndpoint, row.ProbeRelayEndpoint, row.ProbeGeneration = "", "", 0
+			}
+		}
+	}
+	if ctx.Err() != nil || settledPolicy(desired, time.Now()) != desired {
+		return
+	}
+	m.rememberPeerProbes(desired, rows)
+}
+
+func sameProbePath(before, after *agentv1.MeshHandshake) bool {
+	return before.GetServerId() == after.GetServerId() && before.GetProblem() == after.GetProblem() &&
+		before.GetObservedEndpoint() == after.GetObservedEndpoint()
+}
+
+// Record under the same lock used for trial activation. Activation can run its
+// own settled-path check when a maintenance echo is still in flight.
 func (m *Manager) rememberPeerProbes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake) {
 	settled := desired.GetPathLease().GetSettled()
 	if settled == nil {
