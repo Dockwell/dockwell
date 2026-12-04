@@ -328,6 +328,7 @@ func sameInnerPolicy(a, b *agentv1.MeshDesired) bool {
 		d.PathMtu, d.Generation, d.Transit, d.DnsRecords, d.PathLease = 0, 0, nil, nil, nil
 		for _, peer := range d.GetPeers() {
 			peer.Endpoint, peer.OuterAddress, peer.KeepAlive, peer.Roaming = "", "", false, false
+			peer.PinEndpoint = false
 			peer.AlternateOuterAddresses, peer.RouteMtu = nil, 0
 		}
 		return d
@@ -860,24 +861,69 @@ func (m *Manager) Reload(ctx context.Context) error {
 func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	report, desired := m.readReportLocked(ctx)
-	if desired != nil {
-		probePeers(desired, report.GetPeers())
-		m.rememberPeerProbes(desired, report.GetPeers())
+	report := m.sampleReportLocked(ctx, true, m.readReportLocked, probePeerEchoesContext)
+	m.attachPathReportsLocked(report)
+	return report
+}
+
+func (m *Manager) sampleReport(ctx context.Context, echo bool) *agentv1.MeshReport {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sampleReportLocked(ctx, echo, m.readReportLocked, probePeerEchoesContext)
+}
+
+func (m *Manager) sampleReportLocked(ctx context.Context, echo bool,
+	read func(context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired),
+	probe func(context.Context, *agentv1.MeshDesired, []*agentv1.MeshHandshake, bool),
+) *agentv1.MeshReport {
+	if ctx.Err() != nil {
+		return nil
+	}
+	report, desired := read(ctx)
+	if report == nil {
+		return nil
+	}
+	if !echo {
+		// Omitting peers from a progress report leaves liveness evidence intact.
+		report.Peers = nil
+	} else if desired != nil {
+		probe(ctx, desired, report.GetPeers(), true)
+		if ctx.Err() == nil {
+			m.rememberPeerProbes(desired, report.GetPeers())
+		} else {
+			report.Peers = nil
+		}
 	}
 	return report
 }
 
-// Acknowledge prepare without spending another echo timeout on the failed
-// path. Omitting peers leaves liveness evidence intact.
-func (m *Manager) reportPreparedPath(ctx context.Context) *agentv1.MeshReport {
+func (m *Manager) attachPathReports(report *agentv1.MeshReport) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	report, _ := m.readReportLocked(ctx)
-	if report != nil {
-		report.Peers = nil
+	m.attachPathReportsLocked(report)
+}
+
+func (m *Manager) attachPathReportsLocked(report *agentv1.MeshReport) {
+	if report == nil {
+		return
 	}
-	return report
+	report.PathResultsDelta = true
+	if n := min(len(m.pathResults), fleet.ProbeBatchSize); n > 0 {
+		report.PathResults = slices.Clone(m.pathResults[:n])
+		clear(m.pathResults[:n])
+		m.pathResults = m.pathResults[n:]
+		if len(m.pathResults) != 0 {
+			m.signalChange()
+		}
+	}
+	if n := min(len(m.pathReceipts), fleet.ProbeBatchSize); n > 0 {
+		report.PathReceipts = slices.Clone(m.pathReceipts[:n])
+		clear(m.pathReceipts[:n])
+		m.pathReceipts = m.pathReceipts[n:]
+		if len(m.pathReceipts) != 0 {
+			m.signalChange()
+		}
+	}
 }
 
 func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *agentv1.MeshDesired) {
@@ -903,23 +949,6 @@ func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *a
 	}
 	out.SupportsMeshTransitPairs = true
 	out.SupportsMeshRestrictedPeers = true
-	out.PathResultsDelta = true
-	if n := min(len(m.pathResults), fleet.ProbeBatchSize); n > 0 {
-		out.PathResults = slices.Clone(m.pathResults[:n])
-		clear(m.pathResults[:n])
-		m.pathResults = m.pathResults[n:]
-		if len(m.pathResults) != 0 {
-			m.signalChange()
-		}
-	}
-	if n := min(len(m.pathReceipts), fleet.ProbeBatchSize); n > 0 {
-		out.PathReceipts = slices.Clone(m.pathReceipts[:n])
-		clear(m.pathReceipts[:n])
-		m.pathReceipts = m.pathReceipts[n:]
-		if len(m.pathReceipts) != 0 {
-			m.signalChange()
-		}
-	}
 	if m.key != (wgtypes.Key{}) {
 		key, relayPublic := m.keys.derive(&m.key)
 		out.PublicKey = key[:]

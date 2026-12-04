@@ -95,8 +95,11 @@ func (m *Manager) applyPathTrial(ctx context.Context, desired *agentv1.MeshDesir
 }
 
 func pinnedSettledEcho(settled *agentv1.MeshDesired, row *agentv1.MeshHandshake) bool {
-	passed := row.GetProbePassed() || row.GetFullProbePassed()
-	if !passed || row.GetProbeEndpoint() == "" || row.GetProbeGeneration() != settled.GetGeneration() {
+	return (row.GetProbePassed() || row.GetFullProbePassed()) && measuredSettledPath(settled, row)
+}
+
+func measuredSettledPath(settled *agentv1.MeshDesired, row *agentv1.MeshHandshake) bool {
+	if row.GetProbeEndpoint() == "" || row.GetProbeGeneration() != settled.GetGeneration() {
 		return false
 	}
 	for _, peer := range settled.GetPeers() {

@@ -3,6 +3,7 @@
 package mesh
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/rand"
 	"maps"
@@ -188,6 +189,37 @@ func (s snapshot) hasPathOverlap(relay *spec.FleetMeshMember) bool {
 	})
 }
 
+// The caller holds m.mu. A fallback advances only on the exact prepared
+// digests, then on the restored digests and live verdicts for that lease.
+func (m *Manager) fallbackAcknowledged(trial *pathTrial, now time.Time) bool {
+	if trial.shadow || len(trial.agents) == 0 || !now.Before(trial.deadline) {
+		return false
+	}
+	for id, participant := range trial.agents {
+		stream := m.streams[id]
+		if stream == nil || m.removed[id] || stream.probeIdentity != trial.streams[id] {
+			return false
+		}
+		policy := stream.last
+		lease := policy.GetPathLease()
+		activated := trial.started && len(participant.GetTrialPeers()) != 0
+		if lease.GetId() != trial.id || lease.GetTrialStart() != activated {
+			return false
+		}
+		if activated {
+			report := m.reports[id]
+			if report.GetTrialPassedLease() != trial.id || report.GetTrialFailedLease() == trial.id {
+				return false
+			}
+			policy = lease.GetSettled()
+		}
+		if !bytes.Equal(stream.reported, fleet.PolicyDigest(policy)) {
+			return false
+		}
+	}
+	return true
+}
+
 // The caller holds the distribution lock through the ensuing queue writes.
 func (m *Manager) trialStillFailed(s snapshot, members map[string]*spec.FleetMeshMember, relay *spec.FleetMeshMember) bool {
 	trial := m.pathTrial
@@ -361,7 +393,7 @@ func (m *Manager) verifiedSelection(path *spec.FleetMeshPath, now time.Time) boo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := m.pathTrial
-	if t == nil || !t.ready || !now.Before(t.deadline) {
+	if t == nil || !t.ready || !now.Before(t.deadline) || !t.shadow && !m.fallbackAcknowledged(t, now) {
 		return false
 	}
 	selection := proto.CloneOf(t.paths[pairOf(path.GetFirstServer(), path.GetSecondServer())])

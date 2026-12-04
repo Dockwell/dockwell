@@ -5,6 +5,7 @@ package mesh
 import (
 	"bytes"
 	"crypto/sha256"
+	"log/slog"
 	"maps"
 	"slices"
 	"testing"
@@ -203,6 +204,64 @@ func TestHandoffEvidenceOrderingAndBackoff(t *testing.T) {
 	if next := s.nextHandoffs()[pair]; next != nil {
 		t.Fatalf("a disconnected agent allowed a switch: %v", next)
 	}
+}
+
+func TestFallbackReportsWakeCommitOnlyWithMatchingProofs(t *testing.T) {
+	m := New(nil, nil, nil, slog.New(slog.DiscardHandler))
+	settled := &agentv1.MeshDesired{Generation: 3, ListenPort: fleet.Port}
+	active := proto.CloneOf(settled)
+	active.PathLease = &agentv1.MeshPathLease{
+		Id: "trial", TrialStart: true, Settled: settled, TrialPeers: []*agentv1.MeshPathTrialPeer{{ServerId: "peer"}},
+	}
+	trial := &pathTrial{
+		id: "trial", started: true, deadline: time.Now().Add(time.Minute),
+		agents: make(map[string]*agentv1.MeshPathLease), streams: make(map[string]string),
+	}
+	publish := map[string]func(*agentv1.MeshReport){}
+	reports := map[string]*agentv1.MeshReport{}
+	for i, id := range []string{"a", "b"} {
+		publish[id] = m.Connect(t.Context(), id, func(*agentv1.MeshDesired) error { return nil })
+		report := &agentv1.MeshReport{Generation: settled.GetGeneration(), PublicKey: bytes.Repeat([]byte{byte(i + 1)}, 32), Running: true}
+		publish[id](report)
+		reports[id] = proto.CloneOf(report)
+		m.mu.Lock()
+		stream := m.streams[id]
+		stream.last = active
+		trial.agents[id], trial.streams[id] = active.GetPathLease(), stream.probeIdentity
+		m.mu.Unlock()
+	}
+	m.mu.Lock()
+	m.pathTrial = trial
+	m.mu.Unlock()
+	assertNoWake := func() {
+		t.Helper()
+		select {
+		case <-m.pathWake:
+			t.Fatal("fallback woke before both streams proved and restored the same trial")
+		default:
+		}
+	}
+	reports["a"].Applied, reports["a"].TrialPassedLease = fleet.PolicyDigest(settled), "trial"
+	publish["a"](reports["a"])
+	assertNoWake()
+	report := reports["b"]
+	report.Applied, report.TrialPassedLease = fleet.PolicyDigest(active), "trial"
+	publish["b"](report)
+	assertNoWake()
+	report = proto.CloneOf(report)
+	report.Applied, report.TrialPassedLease = fleet.PolicyDigest(settled), "old-trial"
+	publish["b"](report)
+	assertNoWake()
+	report = proto.CloneOf(report)
+	report.TrialPassedLease = "trial"
+	publish["b"](report)
+	select {
+	case <-m.pathWake:
+	default:
+		t.Fatal("the second matching proof did not wake the controller immediately")
+	}
+	publish["b"](report)
+	assertNoWake()
 }
 
 func TestHandoffPreparesBothAgentsBeforeChangingTheSelection(t *testing.T) {
@@ -547,6 +606,46 @@ func TestConfirmationRequiresEchoOnTheSettledSelectionAndGeneration(t *testing.T
 	s.observePaths(report, now)
 	if h := s.echoes["b"]; !h.verified.Equal(now) {
 		t.Fatalf("the settled pinned echo did not confirm the path: %+v", h)
+	}
+}
+
+func TestRoamingDuringReviewedMoveDoesNotCountTowardRollback(t *testing.T) {
+	now := time.Now()
+	const selected, previous = "198.51.100.2:51820", "100.64.0.2:51820"
+	move := &spec.FleetMeshPath{
+		Kind: fleet.PathIPv4, FirstServer: "a", SecondServer: "b", FirstEndpoint: "198.51.100.1:51820", SecondEndpoint: selected,
+		SwitchReason: fleet.PathRecovered, SwitchedUnix: now.Unix(),
+	}
+	prior := &spec.FleetMeshPath{
+		Kind: fleet.PathTailscale, FirstServer: "a", SecondServer: "b", FirstEndpoint: "100.64.0.1:51820", SecondEndpoint: previous,
+	}
+	settled := &agentv1.MeshDesired{Generation: 4, Peers: []*agentv1.MeshPeer{{
+		ServerId: "b", Endpoint: selected, RouteMtu: fleet.PathMTUIPv4,
+	}}}
+	policy := proto.CloneOf(settled)
+	policy.PathLease = &agentv1.MeshPathLease{Settled: settled, ExpiresUnix: now.Add(90 * time.Second).Unix()}
+	snap := snapshot{paths: pathInventory{now: now}}
+	snap.pinMovedPeer(policy.Peers[0], nil, move, prior, &spec.FleetMeshMember{ServerId: "a"}, &spec.FleetMeshMember{ServerId: "b"}, nil)
+	if !policy.Peers[0].GetPinEndpoint() || settled.Peers[0].GetPinEndpoint() {
+		t.Fatal("the reviewed move did not limit endpoint pinning to the overlap")
+	}
+	s := &stream{applied: policy}
+	row := &agentv1.MeshHandshake{ServerId: "b", ObservedEndpoint: previous, ProbeEndpoint: previous, ProbeGeneration: 4, ProbeMtu: fleet.PathMTUIPv4}
+	report := &agentv1.MeshReport{Running: true, Generation: 4, Peers: []*agentv1.MeshHandshake{row}}
+	for range pathMisses {
+		snap.paths.now = snap.paths.now.Add(4 * time.Second)
+		s.observePaths(report, snap.paths.now)
+	}
+	if snap.reviewMiss(move, s.echoes["b"]) {
+		t.Fatal("off-path echoes triggered rollback")
+	}
+	row.ObservedEndpoint, row.ProbeEndpoint, row.ProbePassed = selected, selected, true
+	for range pathMisses {
+		snap.paths.now = snap.paths.now.Add(4 * time.Second)
+		s.observePaths(report, snap.paths.now)
+	}
+	if !snap.reviewMiss(move, s.echoes["b"]) {
+		t.Fatal("full-size misses on the selected endpoint did not trigger rollback")
 	}
 }
 

@@ -4177,6 +4177,8 @@ message MeshPeer {
   // Slice 2. Alternate approved ingress addresses during a handoff.
   repeated string alternate_outer_addresses = 630;
   uint32 route_mtu = 631;
+  // Reapply the selected endpoint if WireGuard roams during an ingress overlap.
+  bool pin_endpoint = 632;
 }
 
 // MeshNetwork identifies an environment's routed subnet on one server.

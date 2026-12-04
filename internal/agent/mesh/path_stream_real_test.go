@@ -111,7 +111,7 @@ func runPathNamespaceStream(t *testing.T, manager *Manager, fixture pathNamespac
 		}
 	}()
 	agent := &pathStreamAgent{Manager: manager, emit: emit}
-	if err := RunStream(ctx, agent, slog.New(slog.NewTextHandler(os.Stderr, nil)), desired, func(report *agentv1.MeshReport) error {
+	if err := RunStream(ctx, agent, manager.Log, desired, func(report *agentv1.MeshReport) error {
 		return emit(pathStreamEvent{Report: report})
 	}); err != nil {
 		t.Fatal(err)
@@ -725,6 +725,7 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	var proofs [2]pathStreamEvent
 	var arrivals, applied, thirdMiss [2]bool
 	var prepare, activation, preparedReports, passReports [2]string
+	var prepareReceived, activationReceived [2]time.Time
 	var prepared [2]*agentv1.MeshDesired
 	var chosen string
 	var commitSent bool
@@ -757,19 +758,24 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 		if lease := event.Arrived.GetPathLease(); event.Arrived.GetGeneration() == 2 && lease.GetId() != "" {
 			if lease.GetTrialStart() && activation[i] != lease.GetId() {
 				activation[i] = lease.GetId()
+				activationReceived[i] = event.At
 				t.Logf("production fallback +%s: peer %d received trial activation", event.At.Sub(broken).Round(time.Millisecond), i+1)
 			} else if !lease.GetTrialStart() && prepare[i] != lease.GetId() {
 				prepare[i] = lease.GetId()
+				prepareReceived[i] = event.At
 				t.Logf("production fallback +%s: peer %d received prepare", event.At.Sub(broken).Round(time.Millisecond), i+1)
 			}
 		}
 		if lease := event.Applied.GetPathLease(); lease.GetId() != "" && lease.GetId() != prepared[i].GetPathLease().GetId() {
 			prepared[i] = event.Applied
-			t.Logf("production fallback +%s: peer %d installed prepare in %s", event.At.Sub(broken).Round(time.Millisecond), i+1, event.At.Sub(event.Started).Round(time.Millisecond))
+			t.Logf("production fallback +%s: peer %d installed prepare in %s after %s waiting to apply", event.At.Sub(broken).Round(time.Millisecond), i+1,
+				event.At.Sub(event.Started).Round(time.Millisecond), event.Started.Sub(prepareReceived[i]).Round(time.Millisecond))
 		}
 		if event.Proof != "" && event.Proof != proofs[i].Proof {
 			proofs[i] = event
-			t.Logf("production fallback +%s: peer %d finished live activation and restored its settled path in %s", event.At.Sub(broken).Round(time.Millisecond), i+1, event.At.Sub(event.Started).Round(time.Millisecond))
+			t.Logf("production fallback +%s: peer %d finished live activation and restored its settled path in %s after %s waiting to apply",
+				event.At.Sub(broken).Round(time.Millisecond), i+1, event.At.Sub(event.Started).Round(time.Millisecond),
+				event.Started.Sub(activationReceived[i]).Round(time.Millisecond))
 		}
 		if r := event.Report; r != nil {
 			if leaseID := prepared[i].GetPathLease().GetId(); leaseID != "" && preparedReports[i] != leaseID && slices.Equal(r.GetApplied(), paths.PolicyDigest(prepared[i])) {
@@ -778,7 +784,8 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 			}
 			if leaseID := r.GetTrialPassedLease(); leaseID != "" && passReports[i] != leaseID {
 				passReports[i] = leaseID
-				t.Logf("production fallback +%s: controller received peer %d's live proof", event.Accepted.Sub(broken).Round(time.Millisecond), i+1)
+				t.Logf("production fallback +%s: controller received peer %d's live proof (%s after restoration)",
+					event.Accepted.Sub(broken).Round(time.Millisecond), i+1, event.Accepted.Sub(proofs[i].At).Round(time.Millisecond))
 			}
 		}
 		if event.Arrived.GetGeneration() == 3 && !arrivals[i] {
