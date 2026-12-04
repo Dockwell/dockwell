@@ -187,6 +187,23 @@ export function DatabaseReplicas({
       </span>
     );
   };
+  /** A replica that stopped streaming, whose line says why and holds its one way on. */
+  const stoppedState = (row: DatabaseReplica) =>
+    row.walStatus === "lost" || row.state === "stopped" || row.state === "broken" || row.state === "target_fenced";
+  /** The primary's state, for a replica that still runs: the fact alone, as Promote stays in the row's actions. */
+  const primaryLine = (row: DatabaseReplica) => {
+    const primary = primaryOf(row);
+    const name = primary.name;
+    return (
+      <span>
+        {primary.state && primary.state.kind !== "live"
+          ? primary.state.kind === "down"
+            ? t`${name} is down`
+            : primary.state.title
+          : t`The primary isn't healthy`}
+      </span>
+    );
+  };
   /** A primary down, or not healthy: what the fix line offers takes the place of the row's own actions. */
   const primaryWrong = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
@@ -203,11 +220,12 @@ export function DatabaseReplicas({
           <Link to="/servers/$serverId" params={{ serverId: row.serverId }} className="dw-link">
             <Trans>Open server to stop the old primary</Trans>
           </Link>
-        ) : row.walStatus === "lost" ||
-          row.state === "stopped" ||
-          row.state === "broken" ||
-          row.state === "target_fenced" ? (
+        ) : stoppedState(row) ? (
           stopped(row)
+        ) : primaryWrong(row) ? (
+          // Streaming, or catching up, while the primary is away or unhealthy: why its removal isn't offered, with
+          // Promote left in its place (#1049's re-check, N1).
+          primaryLine(row)
         ) : row.state === "catching_up" && !row.canPromote ? (
           <Trans>Promotion becomes available once the standby can apply changes.</Trans>
         ) : null}
@@ -234,10 +252,12 @@ export function DatabaseReplicas({
   const actions = (row: DatabaseReplica) => {
     if (row.state === "retired" || row.state === "fence_pending" || row.state === "fence_revoked") return null;
     // With the primary wrong, its line holds the way on: Promote where it can, never what deletes the replica.
+    // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
+    // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
     return (
       <div className="database-replica-actions">
-        {promote.allowed && row.canPromote && !wrong ? (
+        {promote.allowed && row.canPromote && !(wrong && stoppedState(row)) ? (
           <Button
             size="sm"
             variant="ghost"

@@ -17661,10 +17661,10 @@ msgid "Set up private network"
 msgstr "设置私有网络"
 
 msgid "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
-msgstr "第 1 步（共 2 步）：移除 {name} 上的副本。第 2 步会作为单独的计划在那里重新填充它。"
+msgstr "第 1 步（共 2 步）：移除 {name} 上的副本。第 2 步会作为单独的计划在那里重新同步副本数据。"
 
 msgid "Step 2 of 2: seed the replica on {name} again."
-msgstr "第 2 步（共 2 步）：在 {name} 上重新填充副本。"
+msgstr "第 2 步（共 2 步）：在 {name} 上重新同步副本数据。"
 
 msgid "Streaming"
 msgstr "正在流式复制"

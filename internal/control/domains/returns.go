@@ -121,6 +121,18 @@ func (r *Returns) Once(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// A route that's gone is forgotten here too, so seen holds no more than the routes there are (the re-check's N7).
+		listed := make(map[string]bool, len(rows))
+		for i := range rows {
+			listed[rows[i].ID] = rows[i].Spec != nil
+		}
+		r.mu.Lock()
+		for id := range r.seen {
+			if !listed[id] {
+				delete(r.seen, id)
+			}
+		}
+		r.mu.Unlock()
 		for i := range rows {
 			row := &rows[i]
 			if row.Spec == nil {

@@ -74,15 +74,10 @@ describe("Server loss, in one line with its state (#1049, G3)", () => {
     expect(within(panel).getByRole("button", { name: "Hide" })).toBeVisible();
   });
 
-  it("isn't shown, and isn't asked, on a server that runs nothing (M2)", async () => {
-    let asked = false;
-    renderLoss(aServer({ id: "srv_9", name: "cache-1" }), () => {
-      asked = true;
-      return new Promise<never>(() => {});
-    });
-    await new Promise((r) => setTimeout(r, 100));
+  it("isn't shown on a server that runs nothing, with nothing to rebalance and no pool (M2, N2)", async () => {
+    renderLoss(aServer({ id: "srv_9", name: "cache-1" }), { candidates: [] });
+    await new Promise((r) => setTimeout(r, 150));
     expect(screen.queryByRole("region", { name: "Server loss" })).toBeNull();
-    expect(asked).toBe(false);
   });
 
   it("holds its place while the count reads, then says it (M2)", async () => {
@@ -98,9 +93,17 @@ describe("Server loss, in one line with its state (#1049, G3)", () => {
     const panel = await screen.findByRole("region", { name: "Server loss" });
     expect(
       await within(panel).findByText(
-        "Couldn't read what would move if web-2 goes down. Nothing moves until it's read.",
+        "Couldn't read what would move if web-2 goes down. Replicas still follow the recovery policy.",
       ),
     ).toBeVisible();
     expect(within(panel).getByRole("button", { name: "Retry" })).toBeVisible();
+  });
+
+  it("keeps Rebalance on a server that runs nothing, where a replica could move to it (the re-check's N2)", async () => {
+    renderLoss(aServer({ id: "srv_4", name: "web-4" }), { candidates: [], rebalanceServers: ["web-1", "web-4"] });
+    const panel = await screen.findByRole("region", { name: "Server loss" });
+    expect(await within(panel).findByRole("button", { name: "Rebalance" })).toBeVisible();
+    // It runs nothing, so it says nothing of what would move.
+    expect(panel).not.toHaveTextContent(/goes down/);
   });
 });

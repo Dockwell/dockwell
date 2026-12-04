@@ -155,26 +155,29 @@ export function ServerLossPreview({ server }: { server: Server }) {
   const staysWords = useStaysReason();
   const may = useMay()(ServerService.method.previewServerLoss, { install: true });
   const [show, setShow] = useState(false);
-  // Whether anything runs here, from the apps the page has read already: a server running none has no Server loss,
-  // so the panel never shows and then goes, and one that runs some holds its place while the count reads (#1049's
-  // review, M2).
+  // Whether anything runs here, from the apps the page has read already: one that runs some holds the panel's place
+  // while the count reads, so it doesn't push the page down when it comes (#1049's review, M2).
   const services = useServices();
-  const runsHere = services.data?.some((s) => s.deployments.some((d) => d.serverId === server.id));
+  const runsHere = services.data?.some((s) => s.deployments.some((d) => d.serverId === server.id)) === true;
+  // Asked of every server: one that runs nothing still has its Rebalance and its pool's recovery policy (the
+  // re-check's N2).
   const read = useQuery(
     ServerService.method.previewServerLoss,
     { serverId: server.id },
-    {
-      enabled: fleet && may.allowed && runsHere === true,
-    },
+    { enabled: fleet && may.allowed },
   );
-  if (!fleet || !may.allowed || !runsHere) return null;
+  if (!fleet || !may.allowed) return null;
   const candidates = read.data?.candidates ?? [];
-  // No replica here after all: nothing to say.
-  if (read.data && candidates.length === 0) return null;
+  const rebalance = read.data?.rebalanceServers ?? [];
+  const pool = read.data?.pool ?? "";
+  // Nothing placed here, nothing to move here and no pool: nothing to say. While it reads, only a server that runs
+  // something holds the place.
+  if (read.data && candidates.length === 0 && rebalance.length === 0 && !pool) return null;
+  if (!read.data && !read.isError && !runsHere) return null;
   const name = server.name;
   const moving = candidates.filter((c) => !c.pinned && !c.staysReason && c.targets.length > 0).length;
   const line = read.isError
-    ? t`Couldn't read what would move if ${name} goes down. Nothing moves until it's read.`
+    ? t`Couldn't read what would move if ${name} goes down. Replicas still follow the recovery policy.`
     : moving === 0
       ? t`If ${name} goes down, its replicas stay`
       : plural(moving, {
@@ -187,6 +190,28 @@ export function ServerLossPreview({ server }: { server: Server }) {
         <Loading label={t`Reading what would move if ${name} goes down`}>
           <SkeletonRows rows={1} end="value" dense />
         </Loading>
+      </Panel>
+    );
+  }
+  const policies = (
+    <>
+      <RebalanceButton servers={rebalance} target={{ serverId: server.id }} onApplied={() => void read.refetch()} />
+      {read.data?.pool ? (
+        <LossPolicyControls
+          key={read.data.pool}
+          target={{ pool: read.data.pool }}
+          enabled={read.data.poolEnabled}
+          boundSeconds={read.data.poolBoundSeconds}
+          onApplied={() => void read.refetch()}
+        />
+      ) : null}
+    </>
+  );
+  // Nothing runs here: no line of what would move, and its Rebalance and pool policy at once.
+  if (read.data && candidates.length === 0) {
+    return (
+      <Panel title={t`Server loss`} className="loss-preview">
+        {policies}
       </Panel>
     );
   }
@@ -209,20 +234,7 @@ export function ServerLossPreview({ server }: { server: Server }) {
           <p className="loss-preview-detail">
             <Trans>Opted-in stateless replicas move after the wait.</Trans>
           </p>
-          <RebalanceButton
-            servers={read.data?.rebalanceServers ?? []}
-            target={{ serverId: server.id }}
-            onApplied={() => void read.refetch()}
-          />
-          {read.data?.pool ? (
-            <LossPolicyControls
-              key={read.data.pool}
-              target={{ pool: read.data.pool }}
-              enabled={read.data.poolEnabled}
-              boundSeconds={read.data.poolBoundSeconds}
-              onApplied={() => void read.refetch()}
-            />
-          ) : null}
+          {policies}
           {read.data && read.data.candidates.length > 0 ? (
             <dl className="loss-preview-list">
               {read.data.candidates.map((candidate) => (

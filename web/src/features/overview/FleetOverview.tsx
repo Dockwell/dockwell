@@ -252,7 +252,7 @@ function FleetMap({ servers, compact, byRegion }: { servers: readonly Server[]; 
   const tiles = useServerTiles(servers, unknown);
   const legendWords = useServerLegendWords();
   // A few servers each get the line the readout would give one, so the panel says how every
-  // server is without a hover. The lines say what the tiles would, so Overview.css hides them.
+  // server is without a hover. The lines say what the tiles would, so they take the tiles' place.
   const few = !compact && tiles.length <= FEW_SERVERS;
   // Otherwise the server to look at first, named under the tiles until another is hovered,
   // as Overview-Fleet draws it, by the same ranking as the lines: any that isn't running.

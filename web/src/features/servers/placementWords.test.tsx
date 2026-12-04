@@ -51,7 +51,7 @@ describe("a scheduler's reason, in the reader's language (#1049, H1)", () => {
     const watch = feed<WatchServersResponse>();
     watch.push(changed(aServer({ id: "srv_3", name: "web-3", connection: Connection.UNREACHABLE })), snapshotComplete);
     const say = wordsFor({ servers: { watchServers: watch.stream } });
-    await waitFor(() => expect(say("offline", [], "offline", "srv_3")).toBe("Down"));
+    await waitFor(() => expect(say("offline", [], "offline", "srv_3")).toBe("down"));
     expect(say("offline", [], "offline", "srv_9")).toBe("not connected");
   });
 });

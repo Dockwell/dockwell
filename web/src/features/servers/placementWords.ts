@@ -51,7 +51,10 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
           // Down, or waiting for its agent, in the word every fleet screen has for it (the review's L7).
           const listed = r.serverId ? servers?.find((s) => s.id === r.serverId) : undefined;
           const state = listed ? stateOf(listed) : undefined;
-          return state && state.kind !== "live" ? state.word : t`not connected`;
+          // In lower case, as the scheduler's other reasons are (the re-check's N7).
+          return state && state.kind !== "live"
+            ? state.word.charAt(0).toLocaleLowerCase(i18n.locale) + state.word.slice(1)
+            : t`not connected`;
         }
         case "fewer":
           return t`fewer replicas asked`;

@@ -134,6 +134,17 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
   });
 
+  it("with the primary's server down and the replica still streaming, keeps Promote and says why (N1)", async () => {
+    renderReplicas({ replicas: [replica({ state: "streaming", canPromote: true })] }, {}, [
+      aServer({ id: "srv_1", name: "db-1", connection: Connection.UNREACHABLE }),
+      aServer({ id: "srv_2", name: "web-2" }),
+    ]);
+    expect(await screen.findByText("db-1 is down")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+  });
+
   it("with the primary's database not answering, offers nothing that deletes the replica (H1)", async () => {
     renderReplicas({ replicas: [replica({ state: "broken", primaryUnanswered: true })] });
     expect(await screen.findByText("The primary isn't healthy, so streaming stopped")).toBeVisible();

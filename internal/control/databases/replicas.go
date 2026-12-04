@@ -483,15 +483,19 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		asked = true
 	} else {
 		status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
-		if online && status.GetAddress() != "" {
+		if online {
+			// A key-value primary is asked whatever its standby answered, as a removal asks it: a stopped standby
+			// has no address, and its primary's health matters most then (#1049's re-check, N6). The address, where
+			// there is one, is what the primary's lag is read against.
 			probe := proto.CloneOf(p)
 			probe.ReplicaAddress = status.GetAddress()
 			primary, primaryErr = h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
 			asked = true
 		}
 	}
-	// The same call RemoveDatabaseReplica asks before it removes anything (#1049's review, H1).
-	out.PrimaryUnanswered = asked && primaryErr != nil
+	// The same call RemoveDatabaseReplica asks before it removes anything (#1049's review, H1). A call that ran out
+	// of the listing's time says nothing of the primary, so it stays unknown rather than unhealthy (N6).
+	out.PrimaryUnanswered = asked && primaryErr != nil && !errors.Is(primaryErr, context.DeadlineExceeded)
 	if status != nil {
 		out.State, out.Host = status.GetState(), status.GetAddress()
 		out.ReceivedLsn, out.ReplayUnix = status.GetReceivedLsn(), status.GetReplayUnix()
