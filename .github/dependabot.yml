@@ -18,6 +18,9 @@ updates:
       # Newer versions break the Compose parser's tests (#516).
       - dependency-name: github.com/mattn/go-shellwords
         versions: ["> 1.0.12"]
+      # 0.22 links its test helpers into the agent build, and renames the netfilter link fields (#1067).
+      - dependency-name: github.com/cilium/ebpf
+        versions: [">= 0.18.0"]
 
   - package-ecosystem: npm
     directory: "/"
