@@ -4,11 +4,13 @@ package mesh
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"log/slog"
 	"maps"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -16,6 +18,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	agentmesh "github.com/dockwell/dockwell/internal/agent/mesh"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 )
 
@@ -1046,6 +1049,74 @@ func TestRelayReplacementDoesNotInheritUnreviewedPreviousAddress(t *testing.T) {
 	if s.rollbackProbe("a", "s", candidate) || relayTrialApproved(s.config, live, prev, selected) || prunePathHistory(live, s.config, selected).GetPrevious() != nil {
 		t.Fatal("a new relay inherited the old relay's rollback authority")
 	}
+}
+
+type fullSizeMissReporter struct {
+	policy *agentv1.MeshDesired
+}
+
+func (r *fullSizeMissReporter) Apply(_ context.Context, policy *agentv1.MeshDesired) error {
+	r.policy = policy
+	return nil
+}
+
+func (r *fullSizeMissReporter) Report(context.Context) *agentv1.MeshReport {
+	if r.policy == nil {
+		return nil
+	}
+	peer := r.policy.GetPeers()[0]
+	return &agentv1.MeshReport{
+		Generation: r.policy.GetGeneration(), Running: true,
+		Peers: []*agentv1.MeshHandshake{{
+			ServerId: peer.GetServerId(), ProbeEndpoint: peer.GetEndpoint(),
+			ProbeGeneration: r.policy.GetGeneration(), ProbeMtu: peer.GetRouteMtu(), ProbePassed: true,
+		}},
+	}
+}
+
+func TestStreamFullSizeMissesWakeRollbackOnThirdEcho(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		policy := &agentv1.MeshDesired{
+			Generation: 4, Peers: []*agentv1.MeshPeer{{
+				ServerId: "b", Endpoint: "198.51.100.2:51820", RouteMtu: fleet.PathMTUIPv4, PinEndpoint: true,
+			}},
+		}
+		desired := make(chan *agentv1.MeshDesired, 1)
+		desired <- policy
+		st := &stream{applied: policy}
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		var first time.Time
+		reports := 0
+		// With discovery idle, RunStream sends the policy's first report and
+		// the next two at its 4 s echo ticks. Supply only the kernel verdict
+		// here so the production report loop owns the cadence.
+		err := agentmesh.RunStream(ctx, &fullSizeMissReporter{}, slog.New(slog.DiscardHandler), desired, func(report *agentv1.MeshReport) error {
+			at := time.Now()
+			if first.IsZero() {
+				first = at
+			}
+			reports++
+			if elapsed, want := at.Sub(first), time.Duration(reports-1)*4*time.Second; elapsed != want {
+				t.Errorf("full-size miss report %d arrived at %s, want %s after the first", reports, elapsed, want)
+			}
+			wake := st.observePaths(report, at)
+			if h := st.echoes["b"]; h.fullMisses != reports || h.misses != 0 {
+				t.Errorf("after report %d, controller counted %d full-size and %d liveness misses, want %d full-size and zero liveness misses",
+					reports, h.fullMisses, h.misses, reports)
+			}
+			if want := reports == 3; wake != want {
+				t.Errorf("report %d woke controller=%t, want %t", reports, wake, want)
+			}
+			if reports == 3 {
+				cancel()
+			}
+			return nil
+		})
+		if err != nil || reports != 3 {
+			t.Fatalf("got %d full-size miss reports, want 3: %v", reports, err)
+		}
+	})
 }
 
 // Issue #1046: a reviewed move must keep its rollback target through one

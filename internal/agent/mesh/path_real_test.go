@@ -66,32 +66,6 @@ type pathNamespaceCase struct {
 
 type pathKernelHealth struct {
 	Peers []*agentv1.MeshHandshake
-	// CheckedAt is when the agent's echoes finished, taken in the namespace.
-	CheckedAt time.Time
-}
-
-// policyArrivals records when the controller handed each peer a generation,
-// before the test loop drains the channel.
-type policyArrivals struct {
-	mu sync.Mutex
-	at [2]map[uint64]time.Time
-}
-
-func (p *policyArrivals) record(i int, generation uint64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.at[i] == nil {
-		p.at[i] = make(map[uint64]time.Time)
-	}
-	if _, ok := p.at[i][generation]; !ok {
-		p.at[i][generation] = time.Now()
-	}
-}
-
-func (p *policyArrivals) get(i int, generation uint64) time.Time {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.at[i][generation]
 }
 
 func TestMeshPathNamespaceHelper(t *testing.T) {
@@ -173,7 +147,7 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		probePeers(c.Desired, rows)
-		health := pathKernelHealth{Peers: rows, CheckedAt: time.Now()}
+		health := pathKernelHealth{Peers: rows}
 		if err := json.NewEncoder(os.Stdout).Encode(health); err != nil {
 			t.Fatal(err)
 		}
@@ -369,15 +343,15 @@ func TestMeshChoosesTailnetWhenPublicUDPIsDropped(t *testing.T) {
 }
 
 func TestMeshHandoffKeepsTCPOnRealKernel(t *testing.T) {
-	t.Run("production_streams", func(t *testing.T) { checkPathNamespaces(t, false, true, false, true) })
+	t.Run("production_streams", func(t *testing.T) { checkPathNamespaces(t, false, true, true, false) })
 	t.Run("reviewed_recovery", func(t *testing.T) { checkPathNamespaces(t, false, true, false, false) })
 }
 
 func TestMeshFullSizeMissesRollBackOnRealKernel(t *testing.T) {
-	checkPathNamespaces(t, false, true, true, false)
+	t.Run("production_streams", func(t *testing.T) { checkPathNamespaces(t, false, true, true, true) })
 }
 
-func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool) {
+func checkPathNamespaces(t *testing.T, snat, handoff, production, rollback bool) {
 	t.Helper()
 
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
@@ -440,13 +414,12 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 	ids := []string{"a", "b"}
 	db, rev, control := startPathFixtureControl(ctx, t, ids, wan)
 	if production {
-		verifyProductionHandoff(ctx, t, []string{a, b}, ids, db, rev, control)
+		verifyProductionHandoff(ctx, t, []string{a, b}, ids, db, rev, control, rollback)
 		return
 	}
 	grants := make([]chan *agentv1.MeshPathProbeConfig, 2)
 	reports := make([]*agentv1.MeshReport, 2)
 	policies := make([]chan *agentv1.MeshDesired, 2)
-	arrivals := &policyArrivals{}
 	var keys [2]wgtypes.Key
 	publish := make([]func(*agentv1.MeshReport), 2)
 	for i, id := range ids {
@@ -454,7 +427,6 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 		policies[i] = make(chan *agentv1.MeshDesired, 1)
 		publish[i] = control.Connect(ctx, id, func(d *agentv1.MeshDesired) error {
 			if d.GetListenPort() != 0 {
-				arrivals.record(i, d.GetGeneration())
 				select {
 				case <-policies[i]:
 				default:
@@ -617,7 +589,7 @@ func checkPathNamespaces(t *testing.T, snat, handoff, blackhole, production bool
 		t.Fatalf("the measured private network did not reach Running: %v, %v", status, err)
 	}
 	if handoff {
-		verifyLiveHandoff(ctx, t, control, rev, exe, ns, keys, applied, policies, arrivals, grants, activeGrants, reports, publish, blackhole)
+		verifyLiveHandoff(ctx, t, control, rev, exe, ns, keys, applied, policies, grants, activeGrants, reports, publish)
 	}
 }
 
@@ -867,8 +839,8 @@ func scheduledProbeRound(schedule *probeSchedule, grant *agentv1.MeshPathProbeCo
 }
 
 func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.Manager, rev *revision.Engine, exe string, ns []string, keys [2]wgtypes.Key, applied [2]*agentv1.MeshDesired,
-	policies []chan *agentv1.MeshDesired, arrivals *policyArrivals, grants []chan *agentv1.MeshPathProbeConfig, activeGrants []*agentv1.MeshPathProbeConfig,
-	reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport), blackhole bool,
+	policies []chan *agentv1.MeshDesired, grants []chan *agentv1.MeshPathProbeConfig, activeGrants []*agentv1.MeshPathProbeConfig,
+	reports []*agentv1.MeshReport, publish []func(*agentv1.MeshReport),
 ) {
 	t.Helper()
 	tcpCtx, stop := context.WithCancel(ctx)
@@ -923,18 +895,8 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 	delivered := applied
 	schedules := make([]probeSchedule, len(ns))
 	reviewRecovery := false
-	tailnetBlocked := false
-	// Issue #1046: time the full-size rollback from the first missed
-	// full-size echo on the reviewed path to the restore reaching each agent.
-	const rollbackLimit = 20 * time.Second
-	var reviewedGeneration uint64
-	var firstFullMiss time.Time
-	var fullMisses [2]int
-	var lastFullMiss [2]time.Time
-	var restoreSeen bool
 	check := func(kind string, generation uint64, waitUntil time.Time, timeout time.Duration) {
 		timingFallback := generation == 3 && waitUntil.IsZero()
-		timingRollback := blackhole && reviewedGeneration != 0 && generation > reviewedGeneration
 		var previous string
 		var lastStatus *v1.GetServerMeshResponse
 		var sizeEvidence bool
@@ -980,18 +942,6 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 								}
 							}
 						}
-						if timingRollback && policy.GetGeneration() == generation {
-							if firstFullMiss.IsZero() {
-								t.Fatal("the reviewed path rolled back before any full-size echo missed")
-							}
-							// Time the controller's handoff, not when this loop drains it.
-							elapsed := arrivals.get(i, generation).Sub(firstFullMiss).Round(time.Millisecond)
-							t.Logf("rollback +%s: peer %d received the restored revision %d (test loop read it at +%s)",
-								elapsed, i+1, generation, time.Since(firstFullMiss).Round(time.Millisecond))
-							if elapsed >= rollbackLimit {
-								t.Fatalf("the full-size rollback took %s to reach peer %d (limit %s)", elapsed, i+1, rollbackLimit)
-							}
-						}
 						pending[i] = policy
 						commands[i] = pathNamespaceHelper(ctx, t, name, exe, pathNamespaceCase{
 							Desired: policy, Previous: applied[i], Key: keys[i], EchoPort: handoffEchoPort,
@@ -1012,9 +962,6 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					t.Fatalf("apply handoff in %s: %v: %s", ns[i], err, &output[i])
 				}
 				delivered[i], applied[i] = pending[i], pending[i]
-				if timingRollback && pending[i].GetGeneration() == generation {
-					t.Logf("rollback +%s: peer %d installed revision %d", time.Since(firstFullMiss).Round(time.Millisecond), i+1, generation)
-				}
 				if lease := pending[i].GetPathLease(); lease.GetTrialStart() {
 					var result kernelTrialResult
 					if err := json.NewDecoder(&output[i]).Decode(&result); err != nil {
@@ -1052,30 +999,6 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					innerMisses[i]++
 					lastInnerMiss[i] = time.Now()
 					t.Logf("fallback +%s: peer %d inner echo miss %d", time.Since(broken).Round(time.Millisecond), i+1, innerMisses[i])
-				}
-				// Count full-size misses on the reviewed path with the controller's
-				// 3 s spacing. Small echoes keep passing there.
-				if peer := health.Peers[0]; tailnetBlocked && reviewedGeneration != 0 && applied[i].GetGeneration() == reviewedGeneration &&
-					peer.GetProbeGeneration() == reviewedGeneration && peer.GetProbeMtu() != 0 {
-					switch {
-					case peer.GetFullProbePassed():
-						if fullMisses[i] != 0 {
-							t.Logf("rollback: peer %d full-size echo passed after %d misses", i+1, fullMisses[i])
-						}
-						fullMisses[i] = 0
-					case fullMisses[i] == 0 || health.CheckedAt.Sub(lastFullMiss[i]) >= 3*time.Second:
-						// Time each miss when the agent's echo finished. Both
-						// namespaces share the host clock, and the reads run in
-						// parallel, so a later decode can't delay an earlier miss.
-						if firstFullMiss.IsZero() || health.CheckedAt.Before(firstFullMiss) {
-							firstFullMiss = health.CheckedAt
-						}
-						fullMisses[i]++
-						lastFullMiss[i] = health.CheckedAt
-						t.Logf("rollback +%s: peer %d full-size echo miss %d (small echo passed=%t, test read it at +%s)",
-							health.CheckedAt.Sub(firstFullMiss).Round(time.Millisecond), i+1, fullMisses[i], peer.GetProbePassed(),
-							time.Since(firstFullMiss).Round(time.Millisecond))
-					}
 				}
 			}
 			sampled := probeAndReport(ctx, t, exe, ns, activeGrants, reports, publish, schedules)
@@ -1117,15 +1040,6 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 				t.Fatal(err)
 			}
 			lastStatus = status
-			if !restoreSeen && blackhole && reviewedGeneration != 0 && len(status.GetServers()) != 0 && len(status.GetServers()[0].GetPeers()) != 0 &&
-				status.GetServers()[0].GetPeers()[0].GetSwitchState() == "restored" {
-				restoreSeen = true
-				if firstFullMiss.IsZero() {
-					t.Fatal("the controller restored the reviewed path before any full-size echo missed")
-				}
-				t.Logf("rollback +%s: the controller committed the restore to %s", time.Since(firstFullMiss).Round(time.Millisecond),
-					status.GetServers()[0].GetPeers()[0].GetPath())
-			}
 			if applied[0].GetGeneration() > generation || applied[1].GetGeneration() > generation {
 				t.Fatalf("passed revision %d without observing %s: %s, controller status %v", generation, kind, state, status)
 			}
@@ -1147,33 +1061,9 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 					t.Fatal(err)
 				}
 				reviewRecovery = false
-				reviewedGeneration = generation
 				t.Logf("applied the reviewed switch to public IPv4; the previous path's last echoes before review: %s", state)
-				if blackhole {
-					// Keep the old path working until review commits. Then isolate
-					// the selected path so old ingress can't roam WireGuard back
-					// before we measure the installed IPv4 ceiling.
-					for _, name := range ns {
-						pathNamespaceNFT(ctx, t, name, `table inet reviewed_path_fixture {
-							chain inbound { type filter hook prerouting priority -150; policy accept;
-								iifname "tailscale0" udp dport 51820 @th,64,32 != 0x44575032 drop
-							}
-						}`)
-					}
-					tailnetBlocked = true
-				}
 			}
-			if tailnetBlocked && kind == paths.PathTailscale && len(status.GetServers()) == 2 &&
-				!slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
-					return len(server.GetPeers()) != 1 || server.GetPeers()[0].GetPath() != kind ||
-						server.GetPeers()[0].GetSwitchState() != "restored"
-				}) {
-				for _, name := range ns {
-					pathNamespaceNFT(ctx, t, name, "delete table inet reviewed_path_fixture")
-				}
-				tailnetBlocked = false
-			}
-			if !reviewRecovery && (kind != paths.PathTailscale || !tailnetBlocked) && time.Now().After(waitUntil) &&
+			if !reviewRecovery && time.Now().After(waitUntil) &&
 				applied[0].GetGeneration() == generation && applied[1].GetGeneration() == generation &&
 				len(status.GetServers()) == 2 && !slices.ContainsFunc(status.GetServers(), func(server *v1.ServerMesh) bool {
 				if len(server.GetPeers()) != 1 || server.GetPeers()[0].GetPath() != kind || !server.GetPeers()[0].GetRunning() {
@@ -1192,8 +1082,8 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
-		t.Fatalf("did not reach %s at revision %d within %s: %s, waiting for review %t, tailnet ingress blocked %t, controller status %v",
-			kind, generation, timeout, previous, reviewRecovery, tailnetBlocked, lastStatus)
+		t.Fatalf("did not reach %s at revision %d within %s: %s, waiting for review %t, controller status %v",
+			kind, generation, timeout, previous, reviewRecovery, lastStatus)
 	}
 	check(paths.PathTailscale, 3, time.Time{}, 24*time.Second)
 	// New traffic can use the tunnel as soon as both inner echoes pass.
@@ -1212,36 +1102,6 @@ func verifyLiveHandoff(ctx context.Context, t *testing.T, control *controlmesh.M
 		if row.Phase != name || row.PhaseMaxStall >= limit {
 			t.Fatalf("%s stalled the established TCP socket: %+v", name, row)
 		}
-	}
-	if blackhole {
-		maxStall = 120 * time.Second
-		for _, name := range ns {
-			pathNamespaceNFT(ctx, t, name, `flush chain inet upstream inbound
-add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @th,64,32 != 0x44575032 drop
-`)
-		}
-		reviewRecovery = true
-		check(paths.PathIPv4, 4, time.Time{}, 65*time.Second)
-		for i, report := range reports {
-			peer := report.GetPeers()[0]
-			if !peer.GetProbePassed() || peer.GetProbeEndpoint() != applied[i].GetPeers()[0].GetEndpoint() ||
-				peer.GetProbeGeneration() != applied[i].GetGeneration() || peer.GetProbeMtu() != paths.PathMTUIPv4 || peer.GetFullProbePassed() {
-				t.Fatalf("the fixture did not separate small health from the installed ceiling: %v", peer)
-			}
-		}
-		// The rollback needs three full-size misses spaced 3 s apart, one
-		// reconcile and the commit: well inside 20 s of the first miss.
-		check(paths.PathTailscale, 5, time.Time{}, 30*time.Second)
-		t.Logf("rollback +%s: both agents run the restored Tailscale path", time.Since(firstFullMiss).Round(time.Millisecond))
-		readCount("traffic recovered over the previous route while large public WireGuard remains blocked", progress().Sent, 55*time.Second)
-		if err := os.WriteFile(done, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := commands[0].Wait(); err != nil {
-			t.Fatalf("the original TCP client failed: %v", err)
-		}
-		commands = commands[1:]
-		return
 	}
 	beginPhase("size limit")
 	// Discovery and WireGuard handshakes cross WAN in both directions. Only
