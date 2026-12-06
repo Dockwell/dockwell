@@ -4867,9 +4867,6 @@ msgstr "The agent on {serverName} can't find its containers' cgroups, so app CPU
 msgid "The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured."
 msgstr "The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured."
 
-msgid "Usage isn't shown to your role"
-msgstr "Usage isn't shown to your role"
-
 msgid "of {limit}"
 msgstr "of {limit}"
 

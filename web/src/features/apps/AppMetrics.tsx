@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { ContainerUsageUnread, type ServiceInfo } from "@dockwell/api";
+import { ContainerUsageUnread, ServerService, type ServiceInfo, UpdateService } from "@dockwell/api";
 import { cx, Loading, Metric, Panel, Skeleton } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 
 import { formatBytes } from "../../lib/format";
+import { useMay } from "../auth/may";
 import { appOf } from "./app";
 import {
   type AppUsageAbsence,
@@ -116,12 +117,6 @@ function UsageAbsent({ absence }: { absence: AppUsageAbsence }) {
       );
     case "problem":
       return <UsageProblem problem={absence.problem} />;
-    case "role":
-      return (
-        <p className="app-muted app-metrics-empty">
-          <Trans>Usage isn't shown to your role</Trans>
-        </p>
-      );
     case "empty":
       return (
         <p className="app-muted app-metrics-empty">
@@ -137,7 +132,7 @@ function MetricSkeleton({ label }: { label: string }) {
     <div className="dw-metric app-metric-skeleton" aria-hidden="true">
       <div className="dw-metric-label">{label}</div>
       <div className="dw-metric-row">
-        <Skeleton width={76} height={28} />
+        <Skeleton width={76} height={32} />
       </div>
       <Skeleton width="100%" height={36} />
     </div>
@@ -145,6 +140,10 @@ function MetricSkeleton({ label }: { label: string }) {
 }
 
 function UsageProblem({ problem }: { problem: AppUsageProblem }) {
+  const may = useMay();
+  // Only admins can act on host-level fixes; non-admins see the fact and consequence alone (#1073 N1).
+  const showFix =
+    may(UpdateService.method.getServerUpdates).allowed || may(ServerService.method.getHostToolbox).allowed;
   const { serverName, reason } = problem;
   switch (reason) {
     case ContainerUsageUnread.NO_CGROUP_V2:
@@ -153,12 +152,14 @@ function UsageProblem({ problem }: { problem: AppUsageProblem }) {
           <p className="app-metrics-problem-fact">
             <Trans>{serverName} doesn't run cgroup v2, so app CPU and memory aren't measured.</Trans>
           </p>
-          <p className="app-muted">
-            <Trans>
-              Add <code>systemd.unified_cgroup_hierarchy=1</code> to its kernel command line, or set{" "}
-              <code>rc_cgroup_mode="unified"</code> on OpenRC, then reboot it.
-            </Trans>
-          </p>
+          {showFix ? (
+            <p className="app-muted">
+              <Trans>
+                Add <code>systemd.unified_cgroup_hierarchy=1</code> to its kernel command line, or set{" "}
+                <code>rc_cgroup_mode="unified"</code> on OpenRC, then reboot it.
+              </Trans>
+            </p>
+          ) : null}
         </div>
       );
     case ContainerUsageUnread.CONTROLLERS_MISSING:
@@ -167,11 +168,13 @@ function UsageProblem({ problem }: { problem: AppUsageProblem }) {
           <p className="app-metrics-problem-fact">
             <Trans>{serverName}'s kernel has the memory controller off, so app CPU and memory aren't measured.</Trans>
           </p>
-          <p className="app-muted">
-            <Trans>
-              Add <code>cgroup_enable=memory</code> to its kernel command line, then reboot it.
-            </Trans>
-          </p>
+          {showFix ? (
+            <p className="app-muted">
+              <Trans>
+                Add <code>cgroup_enable=memory</code> to its kernel command line, then reboot it.
+              </Trans>
+            </p>
+          ) : null}
         </div>
       );
     case ContainerUsageUnread.PERMISSION_DENIED:
@@ -182,12 +185,14 @@ function UsageProblem({ problem }: { problem: AppUsageProblem }) {
               The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured.
             </Trans>
           </p>
-          <p className="app-muted">
-            <Trans>
-              Allow it to read <code>/sys/fs/cgroup</code> and <code>/proc</code> in AppArmor or SELinux, then restart
-              the agent.
-            </Trans>
-          </p>
+          {showFix ? (
+            <p className="app-muted">
+              <Trans>
+                Allow it to read <code>/sys/fs/cgroup</code> and <code>/proc</code> in AppArmor or SELinux, then restart
+                the agent.
+              </Trans>
+            </p>
+          ) : null}
         </div>
       );
     case ContainerUsageUnread.CGROUP_NOT_FOUND:
@@ -198,9 +203,11 @@ function UsageProblem({ problem }: { problem: AppUsageProblem }) {
               The agent on {serverName} can't find its containers' cgroups, so app CPU and memory aren't measured.
             </Trans>
           </p>
-          <p className="app-muted">
-            <Trans>Run Docker with its default cgroup parent, as rootful Docker does.</Trans>
-          </p>
+          {showFix ? (
+            <p className="app-muted">
+              <Trans>Run Docker with its default cgroup parent, as rootful Docker does.</Trans>
+            </p>
+          ) : null}
         </div>
       );
     default:

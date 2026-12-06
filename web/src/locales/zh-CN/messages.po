@@ -4867,9 +4867,6 @@ msgstr "{serverName} 上的代理找不到容器的 cgroup，因此无法采集�
 msgid "The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured."
 msgstr "{serverName} 上的代理无权读取容器 cgroup，因此无法采集应用的 CPU 和内存用量。"
 
-msgid "Usage isn't shown to your role"
-msgstr "当前角色不显示资源用量"
-
 msgid "of {limit}"
 msgstr "/ {limit}"
 

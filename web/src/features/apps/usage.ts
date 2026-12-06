@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {
-  Connection,
-  ContainerUsageUnread,
-  DesiredRunState,
-  ServerService,
-  type ServiceInfo,
-  UpdateService,
-} from "@dockwell/api";
+import { Connection, ContainerUsageUnread, DesiredRunState, type ServiceInfo } from "@dockwell/api";
 
-import { useMay } from "../auth/may";
 import { useFleet, useFleetUnread } from "../servers/useFleet";
 import { appOf } from "./app";
 import { useHealth } from "./health";
@@ -132,13 +124,12 @@ export function useAppUsageProblem(service: ServiceInfo): AppUsageProblem | unde
   return undefined;
 }
 
-/** Why an app currently has no CPU/memory series to plot (#1073 M2, M3). */
+/** Why an app currently has no CPU/memory series to plot (#1073 M2, M3, N1). */
 export type AppUsageAbsence =
   | { kind: "loading" }
   | { kind: "stopped" }
   | { kind: "disconnected"; serverName?: string }
   | { kind: "problem"; problem: AppUsageProblem }
-  | { kind: "role" }
   | { kind: "empty" };
 
 /**
@@ -147,7 +138,6 @@ export type AppUsageAbsence =
  */
 export function useAppUsageAbsence(service: ServiceInfo): AppUsageAbsence {
   const fleet = useFleet();
-  const may = useMay();
   const health = useHealth().of(service);
   const problem = useAppUsageProblem(service);
 
@@ -195,12 +185,6 @@ export function useAppUsageAbsence(service: ServiceInfo): AppUsageAbsence {
 
   if (problem) {
     return { kind: "problem", problem };
-  }
-
-  const mayHostDiagnostics =
-    may(UpdateService.method.getServerUpdates).allowed || may(ServerService.method.getHostToolbox).allowed;
-  if (!mayHostDiagnostics) {
-    return { kind: "role" };
   }
 
   return { kind: "empty" };

@@ -296,14 +296,14 @@ describe("Server Settings tab (#1073, I2)", () => {
       return { change: applied };
     });
 
+    const getServerUpdates = vi.fn(() => ({
+      updates: { automatic: { serverTimeZone: "Europe/Amsterdam", serverUtcOffsetSeconds: 3600 } },
+    }));
+
     renderAt("/servers/srv_2/settings", {
       servers: { watchServers: servers.stream, getHostToolbox },
-      // Updates snapshot stays stale for 10 minutes with the old zone.
-      updates: {
-        getServerUpdates: () => ({
-          updates: { automatic: { serverTimeZone: "Europe/Amsterdam", serverUtcOffsetSeconds: 3600 } },
-        }),
-      },
+      // Updates snapshot stays stale here to also prove live toolbox wins over an outdated updates read.
+      updates: { getServerUpdates },
       changes: {
         planHostToolbox,
         applyChange,
@@ -316,6 +316,7 @@ describe("Server Settings tab (#1073, I2)", () => {
 
     const settingsPanel = await screen.findByRole("region", { name: "Server settings" });
     await within(settingsPanel).findByText("Europe/Amsterdam");
+    const readsBefore = getServerUpdates.mock.calls.length;
 
     await user.click(within(settingsPanel).getByRole("button", { name: "Change time zone" }));
     const tzDialog = await screen.findByRole("dialog", { name: "Time zone" });
@@ -327,9 +328,11 @@ describe("Server Settings tab (#1073, I2)", () => {
     const doneBtn = await screen.findByRole("button", { name: "Done" });
     await user.click(doneBtn);
 
-    // The row must immediately switch to Asia/Shanghai even though GetServerUpdates still returns Europe/Amsterdam.
+    // The row must immediately switch to Asia/Shanghai even though GetServerUpdates still returns Europe/Amsterdam,
+    // and GetServerUpdates is invalidated so the Updates tab refetches the fresh zone (#1073 N2).
     await within(settingsPanel).findByText("Asia/Shanghai");
     expect(settingsPanel).not.toHaveTextContent("Europe/Amsterdam");
+    await waitFor(() => expect(getServerUpdates.mock.calls.length).toBeGreaterThan(readsBefore));
 
     // Reopening the sheet uses Asia/Shanghai as currentZone, so switching back to Europe/Amsterdam is enabled.
     await user.click(within(settingsPanel).getByRole("button", { name: "Change time zone" }));

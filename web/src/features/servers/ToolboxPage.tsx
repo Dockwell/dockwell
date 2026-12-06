@@ -26,6 +26,7 @@ import {
   TextField,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
@@ -34,6 +35,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useReadAgainOnceOver } from "../changes/follow";
 import { ReadFailed } from "../shell/ReadFailed";
+import { invalidateServerUpdates } from "../updates/updates";
 import { useAllVariables } from "../variables/VariablesPage";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { scrollToAnchorPanel } from "./anchor";
@@ -80,8 +82,12 @@ function Toolbox({ server, status, refresh }: { server: Server; status: HostTool
   const serverId = server.id;
   const { t, i18n } = useLingui();
   const transport = useTransport();
+  const queryClient = useQueryClient();
   const changeSheet = useChangeSheet();
-  const readAgain = useReadAgainOnceOver(refresh);
+  const readAgain = useReadAgainOnceOver(() => {
+    refresh();
+    invalidateServerUpdates(queryClient, transport, serverId);
+  });
   const [editor, setEditor] = useState<Editor>();
   const scrolledRef = useRef(false);
   useEffect(() => {

@@ -147,9 +147,38 @@ describe("an app's Metrics card (#797)", () => {
     expect(metrics).not.toHaveTextContent("No usage reported yet");
   });
 
-  it("says usage isn't shown to your role for a non-admin with no reported usage (#1073 M2)", async () => {
+  it("shows No usage reported yet for a developer until their app's first sample arrives, then shows live tiles (#1073 N1)", async () => {
     const watch = feed<WatchServersResponse>();
     watch.push(changed(aServer({ id: SERVER, name: "hz-1" })), snapshotComplete);
+    const web = anApp("web", "nginx:1.27", { resources: { cpus: "0.5" } });
+    renderAt("/apps/svc_web", {
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.DEVELOPER } }) },
+      resources: places(),
+      services: { listServices: () => ({ services: [web] }), listServiceRevisions: () => ({ revisions: [] }) },
+      servers: { watchServers: watch.stream },
+    });
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics).toHaveTextContent("No usage reported yet");
+
+    const arriving = [theirs(25, 200)];
+    act(() => {
+      watch.push(changed(aServer({ id: SERVER, name: "hz-1", history: arriving, stats: arriving[0] })));
+    });
+    await waitFor(() => expect(metrics).toHaveTextContent("CPU50% of limit"));
+    expect(metrics).toHaveTextContent("Memory200 MB");
+  });
+
+  it("shows a developer the cgroup unread fact without the host fix (#1073 N1)", async () => {
+    const unreadSample = create(ServerStatsSchema, {
+      time: sample(0).time,
+      interval: sample(0).interval,
+      containersUnread: ContainerUsageUnread.NO_CGROUP_V2,
+    });
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: SERVER, name: "hz-1", history: [unreadSample], stats: unreadSample })),
+      snapshotComplete,
+    );
     const web = anApp("web", "nginx:1.27");
     renderAt("/apps/svc_web", {
       auth: { getAuthState: () => authState({ user: { ...mira, role: Role.DEVELOPER } }) },
@@ -158,8 +187,9 @@ describe("an app's Metrics card (#797)", () => {
       servers: { watchServers: watch.stream },
     });
     const metrics = await screen.findByRole("region", { name: "Metrics" });
-    expect(metrics).toHaveTextContent("Usage isn't shown to your role");
-    expect(metrics).not.toHaveTextContent("No usage reported yet");
+    expect(metrics).toHaveTextContent("hz-1 doesn't run cgroup v2, so app CPU and memory aren't measured.");
+    expect(metrics).not.toHaveTextContent("systemd.unified_cgroup_hierarchy=1");
+    expect(metrics).not.toHaveTextContent("rc_cgroup_mode");
   });
 
   it("leaves an unreachable server's use out of Settings' Resources (#852)", async () => {

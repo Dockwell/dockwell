@@ -80,6 +80,23 @@ func TestAStreamsSamplesAskTheStoreOnlyOfAServiceNotPlacedYet(t *testing.T) {
 	if got := other.GetServer(); got.GetStats() != nil || len(got.GetHistory()) != 0 {
 		t.Errorf("a server where none of theirs runs reads %v", got)
 	}
+
+	// A server whose agent cannot read container cgroups passes containers_unread
+	// through with all host metrics and other apps stripped, so non-admins see why
+	// usage isn't measured (#1073 N1).
+	noCgroups := &dockwellv1.WatchServersResponse{Server: &dockwellv1.Server{
+		Id: "srv_3", Name: "hz-3",
+		Stats: &dockwellv1.ServerStats{
+			Time: at, CpuPercent: 55, MemoryTotalBytes: 16 << 30,
+			ContainersUnread: dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2,
+		},
+	}}
+	i.trimKeepingApps(ctx, noCgroups, seen)
+	if got := noCgroups.GetServer().GetStats(); got == nil ||
+		got.GetContainersUnread() != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2 ||
+		got.GetCpuPercent() != 0 || got.GetMemoryTotalBytes() != 0 || len(got.GetContainers()) != 0 {
+		t.Errorf("a viewer on a cgroup-less server reads %v, want NO_CGROUP_V2 alone with host metrics stripped", got)
+	}
 }
 
 // A send reads the stream's grants, and what's known of its caller's apps by

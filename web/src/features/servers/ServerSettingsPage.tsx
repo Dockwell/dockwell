@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQuery } from "@connectrpc/connect-query";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
   Connection,
@@ -12,12 +12,13 @@ import {
 } from "@dockwell/api";
 import { Button, Icon, type IconName, Panel, Skeleton, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 
 import { dateLocale } from "../../lib/format";
 import { useMay } from "../auth/may";
-import { useServerUpdates } from "../updates/updates";
+import { invalidateServerUpdates, useServerUpdates } from "../updates/updates";
 import { CopyButton } from "./CopyButton";
 import { EditLabelsSheet } from "./EditLabelsSheet";
 import { publicAddressesOf, useNetworkWords } from "./network";
@@ -83,6 +84,8 @@ export function ServerSettingsPage({ serverId }: { serverId: string }) {
 
 function ServerSettings({ server }: { server: Server }) {
   const { t, i18n } = useLingui();
+  const transport = useTransport();
+  const queryClient = useQueryClient();
   const may = useMay();
   const words = useNetworkWords();
   const serverState = useServerState()(server);
@@ -375,7 +378,7 @@ function ServerSettings({ server }: { server: Server }) {
           onClose={() => setOpen(undefined)}
           onChanged={() => {
             void toolbox.refetch();
-            void updates.refetch();
+            invalidateServerUpdates(queryClient, transport, server.id);
           }}
         />
       ) : null}
