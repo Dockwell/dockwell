@@ -119,7 +119,13 @@ export function useBackupDownload() {
     setReason("");
     let form: HTMLFormElement | undefined;
     try {
-      const proof = await stepUp(transport, StepUpAction.DOWNLOAD_BACKUP, selection.backup.id);
+      // The proof names the copy too, as the server checks it (DownloadProofTarget in backups/download.go).
+      const sealed = selection.copy === "sealed";
+      const proof = await stepUp(
+        transport,
+        StepUpAction.DOWNLOAD_BACKUP,
+        sealed ? `${selection.backup.id}#sealed` : selection.backup.id,
+      );
       const attempt = crypto.randomUUID().replaceAll("-", "");
       // Native attachment handling streams straight to the browser's download manager.
       form = document.createElement("form");
@@ -129,7 +135,7 @@ export function useBackupDownload() {
       form.target = target;
       for (const [name, value] of Object.entries({
         proof,
-        sealed: String(selection.copy === "sealed"),
+        sealed: String(sealed),
         download_id: attempt,
       })) {
         const input = document.createElement("input");

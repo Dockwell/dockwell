@@ -87,7 +87,8 @@ func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockw
 	if m.GetProof() == "" {
 		return authapi.StepUpRefused(auth.ErrNeedsStepUp)
 	}
-	giveBack, err := h.Auth.HoldStepUp(ctx, client, p, m.GetProof(), auth.StepUpDownloadBackup, b.ID)
+	// The proof names the copy too, so one confirmed for the sealed copy can't fetch the open one.
+	giveBack, err := h.Auth.HoldStepUp(ctx, client, p, m.GetProof(), auth.StepUpDownloadBackup, DownloadProofTarget(b.ID, m.GetSealed()))
 	if err != nil {
 		return authapi.StepUpRefused(err)
 	}
@@ -418,4 +419,13 @@ func filePart(s string) string {
 	})
 	out := strings.Join(parts, "-")
 	return strings.Trim(out[:min(63, len(out))], "-._")
+}
+
+// DownloadProofTarget is what a download's passkey proof is for: the backup, and
+// which copy, as the panel asks for it.
+func DownloadProofTarget(backupID string, sealed bool) string {
+	if sealed {
+		return backupID + "#sealed"
+	}
+	return backupID
 }

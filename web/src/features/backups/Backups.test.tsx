@@ -2377,7 +2377,12 @@ describe("downloading a backup", () => {
       }
       await user.click(within(sheet).getByRole("button", { name: "Confirm with passkey" }));
       await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
-      expect(stepUp).toHaveBeenCalledWith(expect.anything(), StepUpAction.DOWNLOAD_BACKUP, backup.id);
+      // The proof names the copy, as the server checks it.
+      expect(stepUp).toHaveBeenCalledWith(
+        expect.anything(),
+        StepUpAction.DOWNLOAD_BACKUP,
+        sealed ? `${backup.id}#sealed` : backup.id,
+      );
       expect(submitted.mock.calls[0]?.[0].get("sealed")).toBe(String(sealed));
       expect(submitted.mock.calls[0]?.[0].get("proof")).toBe("proof");
     } finally {

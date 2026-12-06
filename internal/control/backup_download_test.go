@@ -137,6 +137,16 @@ func TestBackupDownloadNeedsAOneUsePasskeyAndRecordsTheCopy(t *testing.T) {
 	})
 	refused(b, proof, http.StatusForbidden, "needs_step_up")
 
+	t.Run("a-proof-for-the-sealed-copy-doesnt-fetch-the-open-one", func(t *testing.T) {
+		proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_DOWNLOAD_BACKUP, backups.DownloadProofTarget(backup.GetId(), true))
+		res := submitBackupDownload(t, b, b.origin, backup.GetId(), url.Values{
+			"proof": {proof}, "sealed": {"false"}, "download_id": {"0b1e9c7d52a34f6e8a0c4d2b6f1e3a57"},
+		})
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusForbidden || res.Header.Get(authapi.ReasonKey) != "needs_step_up" {
+			t.Fatalf("a sealed-copy proof fetched the open copy: %s (%s)", res.Status, res.Header.Get(authapi.ReasonKey))
+		}
+	})
 	file := filepath.Join(server.backups.Root, backup.GetEnvironmentId(), backup.GetVolume(), backup.GetId()+".tar.gz")
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
@@ -216,11 +226,21 @@ func TestBackupDownloadVerifiesTheStreamAndKeepsTheSelectedCopy(t *testing.T) {
 
 	open := func(t *testing.T, sealed, attempt string) *http.Response {
 		t.Helper()
-		proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_DOWNLOAD_BACKUP, backup.GetId())
+		proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_DOWNLOAD_BACKUP, backups.DownloadProofTarget(backup.GetId(), sealed == "true"))
 		return submitBackupDownload(t, b, b.origin, backup.GetId(), url.Values{
 			"proof": {proof}, "sealed": {sealed}, "download_id": {attempt},
 		})
 	}
+	t.Run("a-proof-for-the-sealed-copy-doesnt-fetch-the-open-one", func(t *testing.T) {
+		proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_DOWNLOAD_BACKUP, backups.DownloadProofTarget(backup.GetId(), true))
+		res := submitBackupDownload(t, b, b.origin, backup.GetId(), url.Values{
+			"proof": {proof}, "sealed": {"false"}, "download_id": {"0b1e9c7d52a34f6e8a0c4d2b6f1e3a57"},
+		})
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusForbidden || res.Header.Get(authapi.ReasonKey) != "needs_step_up" {
+			t.Fatalf("a sealed-copy proof fetched the open copy: %s (%s)", res.Status, res.Header.Get(authapi.ReasonKey))
+		}
+	})
 	file := filepath.Join(server.backups.Root, backup.GetEnvironmentId(), backup.GetVolume(), backup.GetId()+".tar.gz")
 	original, err := os.ReadFile(file)
 	if err != nil {
