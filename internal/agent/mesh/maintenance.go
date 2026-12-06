@@ -147,6 +147,10 @@ func (m *Manager) Maintain(ctx context.Context) {
 			return
 		case now := <-tick.C:
 			m.resumeMoveIfDue(ctx, &resumed)
+			if m.upkeep != nil {
+				m.upkeep(ctx)
+				continue
+			}
 			m.repair(ctx)
 			if now.Sub(probed) >= probeInterval-repairInterval/2 {
 				probed = now
@@ -159,7 +163,10 @@ func (m *Manager) Maintain(ctx context.Context) {
 	}
 }
 
-// resumeMoveIfDue finishes a journaled network move, at most every moveRetry.
+// resumeMoveIfDue finishes a journaled network move, at most every moveRetry, on a
+// goroutine of its own, and never waits: while a move or a resume holds the lock,
+// it finishes the move itself, and repair, DNS upkeep and lease expiry go on
+// meanwhile (#1060's re-check, N1).
 func (m *Manager) resumeMoveIfDue(ctx context.Context, last *time.Time) {
 	if time.Since(*last) < moveRetry {
 		return
@@ -167,10 +174,16 @@ func (m *Manager) resumeMoveIfDue(ctx context.Context, last *time.Time) {
 	if _, err := os.Stat(m.file(moveJournalFile)); err != nil {
 		return
 	}
-	*last = time.Now()
-	if err := m.ResumeFleetRangeMove(ctx); err != nil && m.Log != nil {
-		m.Log.WarnContext(ctx, "can't finish moving a network out of the fleet range yet; the agent tries again", "error", err)
+	if !m.defaultMu.TryLock() {
+		return
 	}
+	*last = time.Now()
+	go func() {
+		defer m.defaultMu.Unlock()
+		if err := m.resumeLocked(ctx); err != nil && m.Log != nil {
+			m.Log.WarnContext(ctx, "can't finish moving a network out of the fleet range yet; the agent tries again", "error", err)
+		}
+	}()
 }
 
 func (m *Manager) repair(ctx context.Context) {

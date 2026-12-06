@@ -551,6 +551,59 @@ describe("a server's fleet traffic", () => {
       expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
     });
 
+    // A replica on no Docker bridge keeps its way forward on the card: its environment's Compose
+    // file for who may change it, else the docs (#1060's re-check, N5).
+    describe("a replica on no Docker bridge", () => {
+      const onNoBridge = {
+        ...shopPath,
+        replicas: [
+          {
+            ...shopPath.replicas[1],
+            fleetAddressProblem: "the fleet replica has no suitable Docker bridge",
+            fleetAddressReason: FleetAddressReason.NO_BRIDGE,
+            replicaNetworks: [{ name: "lan", driver: "macvlan" }],
+            environmentId: "env_01SHOP",
+          },
+        ],
+      };
+      const renderNoBridge = (auth = authState()) =>
+        open(
+          {
+            getTrafficPath: (req) => ({
+              path: (req.domain === "shop.example.com" ? onNoBridge : blogPath) as typeof shopPath,
+            }),
+          },
+          auth,
+        );
+
+      it("opens the Compose file for an admin", async () => {
+        renderNoBridge();
+        const row = await notesOf();
+        expect(
+          await within(row).findByText(
+            "It's on no Docker bridge, only lan (macvlan), so it's reached by its Docker address",
+          ),
+        ).toBeInTheDocument();
+        expect(within(row).getByRole("link", { name: "Open Compose file" })).toHaveAttribute(
+          "href",
+          "/servers/srv_2/docker/composes/env_01SHOP?view=file",
+        );
+      });
+
+      it("leaves the app's name as the way to it for someone who can't change the file", async () => {
+        renderNoBridge(authState({ user: { ...mira, role: Role.DEVELOPER } }));
+        const row = await notesOf();
+        expect(await within(row).findByText(/It's on no Docker bridge/)).toBeInTheDocument();
+        expect(within(row).queryByRole("link", { name: "Open Compose file" })).not.toBeInTheDocument();
+        // The row's name opens the app, as Open app does on Traffic path.
+        expect(
+          within(row)
+            .getAllByRole("link")
+            .map((a) => a.textContent),
+        ).toEqual(["shop"]);
+      });
+    });
+
     // A fleet range conflict holds for every replica here: the card says it once, naming the
     // range and what conflicts, with what fixes it (#1041).
     describe("a fleet range conflict", () => {

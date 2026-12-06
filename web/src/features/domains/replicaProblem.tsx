@@ -2,6 +2,7 @@
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
+  ComposeService,
   DockerObjectKind,
   DockerService,
   FleetAddressReason,
@@ -366,8 +367,7 @@ export function useReplicaProblem(): (
   where: { serviceId?: string },
 ) => ReplicaProblem | undefined {
   const { t, i18n } = useLingui();
-  // A stack's page reads it as Docker does, which is an install admin's.
-  const mayOpenStacks = useMay()(DockerService.method.getDockerObject).allowed;
+  const may = useMay();
   // The networks a replica on no bridge is on, each with its driver: "lan (macvlan)".
   const networksWords = (networks: readonly FleetReplicaNetwork[]) =>
     networks.length === 0
@@ -406,8 +406,10 @@ export function useReplicaProblem(): (
           words: on
             ? t`It's on no Docker bridge, only ${on}, so it's reached by its Docker address`
             : t`It's on no Docker bridge, so it's reached by its Docker address`,
+          // Offered to who may change the file: plan its environment's Compose workspace.
           action:
-            replica.environmentId && mayOpenStacks
+            replica.environmentId &&
+            may(ComposeService.method.planComposeWorkspace, { environment: replica.environmentId }).allowed
               ? { kind: "compose", serverId: replica.serverId, environmentId: replica.environmentId }
               : serviceId
                 ? { kind: "app", serviceId }

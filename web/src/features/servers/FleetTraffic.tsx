@@ -273,12 +273,26 @@ function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, p
 }
 
 /** Each docs section a row's problems link to, once. */
-function docsActions(problems: ReplicaProblem[]) {
-  const out: Extract<ReplicaAction, { kind: "docs" }>[] = [];
+/**
+ * The actions a replica's problems keep on the card: the docs, and an environment's Compose
+ * file, where its networks are set (#1060's re-check, N5), each once.
+ */
+function cardActions(problems: ReplicaProblem[]) {
+  const out: Extract<ReplicaAction, { kind: "docs" | "compose" }>[] = [];
   for (const { action } of problems) {
-    if (action?.kind === "docs" && !out.some((a) => a.href === action.href)) out.push(action);
+    if (action?.kind === "docs" && !out.some((a) => a.kind === "docs" && a.href === action.href)) out.push(action);
+    if (
+      action?.kind === "compose" &&
+      !out.some((a) => a.kind === "compose" && a.environmentId === action.environmentId)
+    )
+      out.push(action);
   }
   return out;
+}
+
+/** A key for a card action, unique among a replica's. */
+function actionKey(action: Extract<ReplicaAction, { kind: "docs" | "compose" }>) {
+  return action.kind === "docs" ? action.href : `compose:${action.environmentId}`;
 }
 
 /** Two apps here by one name, in different environments, each say where they are; otherwise nothing does. */
@@ -412,9 +426,10 @@ function ReplicaRow({ replica, onOpen }: { replica: ReplicaHere; onOpen: (domain
           {replica.problems.map((p) => (
             <Problem key={p.words}>{p.words}</Problem>
           ))}
-          {/* Updating the agent is the panel's own action, and the app is the row's name: what's left is the docs. */}
-          {docsActions(replica.problems).map((action) => (
-            <span key={action.href} className="traffic-actions">
+          {/* Updating the agent is the panel's own action, and the app is the row's name: what's left is the docs, and
+              the Compose file that sets a replica's networks. */}
+          {cardActions(replica.problems).map((action) => (
+            <span key={actionKey(action)} className="traffic-actions">
               <ReplicaActionButton action={action} />
             </span>
           ))}

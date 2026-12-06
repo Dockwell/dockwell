@@ -72,7 +72,9 @@ func (s *leasedStand) move(remove bool, containers ...*docker.Container) *dockwe
 	n := s.engine.Network(s.name)
 	out := &dockwellv1.DockerNetworkMove{EngineId: n.ID, Name: s.name, Subnet: s.held.String(), Remove: remove}
 	for _, c := range containers {
-		out.Containers = append(out.Containers, &dockwellv1.DockerNetworkMoveContainer{ContainerId: c.ID, Name: strings.TrimPrefix(c.Name, "/")})
+		out.Containers = append(out.Containers, &dockwellv1.DockerNetworkMoveContainer{
+			ContainerId: c.ID, Name: strings.TrimPrefix(c.Name, "/"), Restarts: c.State.Running && !c.State.Paused,
+		})
 	}
 	return out
 }

@@ -40,12 +40,12 @@ type faults struct {
 func (f *faults) check(r *http.Request) error {
 	body, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if r.URL.Path == "/_ping" || strings.HasSuffix(r.URL.Path, "/version") {
 		return nil
 	}
+	f.mu.Lock()
 	if f.down {
+		f.mu.Unlock()
 		return errors.New("the engine went away")
 	}
 	for _, x := range f.list {
@@ -58,11 +58,15 @@ func (f *faults) check(r *http.Request) error {
 		}
 		if x.times == 0 || x.failed < x.times {
 			x.failed++
+			f.mu.Unlock()
 			return errors.New("refused by the test")
 		}
 	}
-	if f.after != nil {
-		f.after(r, string(body))
+	after := f.after
+	f.mu.Unlock()
+	// Outside the lock, so a hook can ask the engine for something itself.
+	if after != nil {
+		after(r, string(body))
 	}
 	return nil
 }
@@ -100,8 +104,14 @@ func settled(t *testing.T, s *leasedStand, containers []*docker.Container) strin
 	if s.lease(t) != subnet {
 		t.Errorf("the lease is %s, with the bridge on %s", s.lease(t), subnet)
 	}
-	if probe := s.engine.Network(s.name + "-dwmove"); probe != nil {
-		t.Errorf("the trial network stayed: %+v", probe)
+	trials, err := s.m.Docker.ListNetworks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range trials {
+		if trials[i].Labels[labelTrial] != "" {
+			t.Errorf("the trial network stayed: %s", trials[i].Name)
+		}
 	}
 	for _, c := range containers {
 		got, err := s.m.Docker.InspectContainer(t.Context(), c.ID)
@@ -187,6 +197,8 @@ func TestAMoveRetriesWhatItCouldntPutBack(t *testing.T) {
 	f.mu.Unlock()
 	var last time.Time
 	s.m.resumeMoveIfDue(t.Context(), &last)
+	// It resumes on a goroutine of its own, holding the move lock until it's done.
+	waitForResume(t, s.m)
 	if moved := settled(t, s, containers); moved != next.String() {
 		t.Errorf("it finished on %s, want %v", moved, next)
 	}
@@ -320,5 +332,21 @@ func TestAMoveRestartsWhatRuns(t *testing.T) {
 	slices.Sort(restarted)
 	if !slices.Equal(restarted, want) {
 		t.Errorf("restarted %v, want the two running ones %v", restarted, want)
+	}
+}
+
+// waitForResume waits for a resume Maintain started on its own goroutine to end
+// the move: its journal goes once it has.
+func waitForResume(t *testing.T, m *Manager) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(m.file(moveJournalFile)); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the resume didn't end the move")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -710,6 +710,19 @@ func (c *Client) UnpauseContainer(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/containers/"+esc(id)+"/unpause", nil, nil, nil)
 }
 
+// RestartContainerInItsTime restarts a container, giving it the time to stop it
+// was made with, or the engine's own.
+func (c *Client) RestartContainerInItsTime(ctx context.Context, id string) error {
+	if c.GuardStart != nil {
+		release, err := c.GuardStart(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	return c.do(ctx, http.MethodPost, "/containers/"+esc(id)+"/restart", nil, nil, nil)
+}
+
 // RestartContainer restarts an existing container, keeping its identity and files.
 func (c *Client) RestartContainer(ctx context.Context, id string, timeout time.Duration) error {
 	if c.GuardStart != nil {

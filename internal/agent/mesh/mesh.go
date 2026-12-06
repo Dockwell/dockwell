@@ -103,6 +103,9 @@ type Manager struct {
 	// that went or was put back: nil refreshes the firewall, routes and DNS, which
 	// a test leaves as they are.
 	bridgesChanged func(context.Context, *docker.NetworkCreate) error
+	// upkeep stands in for Maintain's repair and DNS probes on each tick, which a
+	// test leaves out; nil runs them.
+	upkeep         func(context.Context)
 	pathResults    []*agentv1.MeshPathProbeResult
 	pathReceipts   []*agentv1.MeshPathReceipt
 	transportRetry *agentv1.MeshDesired

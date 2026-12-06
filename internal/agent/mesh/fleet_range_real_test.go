@@ -147,7 +147,10 @@ func TestABridgeMovesOutOfTheFleetRangeOnRealDocker(t *testing.T) {
 	move := func() *dockwellv1.DockerNetworkMove {
 		out := &dockwellv1.DockerNetworkMove{EngineId: netID, Name: name, Subnet: held.String()}
 		for _, id := range slices.Sorted(maps.Keys(all)) {
-			out.Containers = append(out.Containers, &dockwellv1.DockerNetworkMoveContainer{ContainerId: id, Name: project + "-" + all[id]})
+			c := mustInspect(t, d, id)
+			out.Containers = append(out.Containers, &dockwellv1.DockerNetworkMoveContainer{
+				ContainerId: id, Name: project + "-" + all[id], Restarts: c.State.Running && !c.State.Paused,
+			})
 		}
 		return out
 	}
@@ -184,9 +187,16 @@ func TestABridgeMovesOutOfTheFleetRangeOnRealDocker(t *testing.T) {
 		if err := d.StartContainer(ctx, loop); err != nil {
 			t.Fatal(err)
 		}
-		waitState(t, d, loop, func(c *docker.Container) bool { return c.State.Restarting })
 		all[loop] = "loop"
-		err := m.CheckFleetRangeMove(ctx, move())
+		// Docker counts it as restarting between its tries, so the check is retried
+		// until it lands in one (#1060's re-check, N13).
+		var err error
+		for range 100 {
+			waitState(t, d, loop, func(c *docker.Container) bool { return c.State.Restarting })
+			if err = m.CheckFleetRangeMove(ctx, move()); err != nil && strings.Contains(err.Error(), "keeps restarting") {
+				break
+			}
+		}
 		delete(all, loop)
 		if err == nil || !strings.Contains(err.Error(), "keeps restarting") {
 			t.Fatalf("a crash-looping container on the bridge said %v", err)
@@ -203,6 +213,12 @@ func TestABridgeMovesOutOfTheFleetRangeOnRealDocker(t *testing.T) {
 			t.Fatalf("a move Docker refused gave %v, %v", next, err)
 		}
 		same(t, netID)
+		if _, err := os.Stat(failing.file(moveJournalFile)); !os.IsNotExist(err) {
+			t.Errorf("the rolled-back move left its journal: %v", err)
+		}
+		if leases, err := failing.allocations(); err != nil || leases[name] != held.String() {
+			t.Errorf("the rolled-back move left the lease at %v, %v, want %s", leases, err, held)
+		}
 	})
 
 	t.Run("it moves", func(t *testing.T) {
@@ -218,8 +234,10 @@ func TestABridgeMovesOutOfTheFleetRangeOnRealDocker(t *testing.T) {
 			t.Fatalf("the bridge is %+v, %v", moved, err)
 		}
 		same(t, moved.ID)
+		// With its dot, BusyBox asks for the name as it is, not with the runner's
+		// search domains (#1060's re-check, N6).
 		var out strings.Builder
-		if code, err := d.Exec(ctx, api, []string{"nslookup", "web"}, docker.Streams{Stdout: &out, Stderr: &out}); err != nil || code != 0 {
+		if code, err := d.Exec(ctx, api, []string{"nslookup", "web."}, docker.Streams{Stdout: &out, Stderr: &out}); err != nil || code != 0 {
 			t.Errorf("api didn't find web on the moved bridge: %d, %v\n%s", code, err, out.String())
 		}
 		if err := d.StartContainer(ctx, exited); err != nil {
