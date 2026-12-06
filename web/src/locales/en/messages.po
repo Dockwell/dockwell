@@ -4831,11 +4831,38 @@ msgstr "% of a CPU"
 msgid "% of limit"
 msgstr "% of limit"
 
+msgid "Enable cgroup v2 (<0>systemd.unified_cgroup_hierarchy=1</0>) on {serverName} and reboot."
+msgstr "Enable cgroup v2 (<0>systemd.unified_cgroup_hierarchy=1</0>) on {serverName} and reboot."
+
+msgid "Enable the memory controller (<0>cgroup_enable=memory</0>) on {serverName} and reboot."
+msgstr "Enable the memory controller (<0>cgroup_enable=memory</0>) on {serverName} and reboot."
+
+msgid "Give the agent read access to <0>/sys/fs/cgroup</0> and <1>/proc</1>, then restart it."
+msgstr "Give the agent read access to <0>/sys/fs/cgroup</0> and <1>/proc</1>, then restart it."
+
 msgid "Last 5 minutes, all replicas"
 msgstr "Last 5 minutes, all replicas"
 
 msgid "Metrics"
 msgstr "Metrics"
+
+msgid "No usage reported yet"
+msgstr "No usage reported yet"
+
+msgid "Run the agent in the host's cgroup namespace with <0>/sys/fs/cgroup</0> mounted."
+msgstr "Run the agent in the host's cgroup namespace with <0>/sys/fs/cgroup</0> mounted."
+
+msgid "The agent on {serverName} can't find this container's cgroup under <0>/sys/fs/cgroup</0>."
+msgstr "The agent on {serverName} can't find this container's cgroup under <0>/sys/fs/cgroup</0>."
+
+msgid "The agent on {serverName} can't read cgroup v2, so app CPU and memory aren't measured."
+msgstr "The agent on {serverName} can't read cgroup v2, so app CPU and memory aren't measured."
+
+msgid "The agent on {serverName} can't read container cgroups because permission was denied."
+msgstr "The agent on {serverName} can't read container cgroups because permission was denied."
+
+msgid "The cgroup v2 memory controller isn't enabled on {serverName}, so app usage isn't measured."
+msgstr "The cgroup v2 memory controller isn't enabled on {serverName}, so app usage isn't measured."
 
 msgid "of {limit}"
 msgstr "of {limit}"
@@ -7038,6 +7065,22 @@ msgstr "Versions"
 
 msgid "latest"
 msgstr "latest"
+
+#. placeholder {0}: name || branch || commit
+msgid "Built from <0>{0}</0>"
+msgstr "Built from <0>{0}</0>"
+
+msgid "Built from <0>{branch}</0> · <1>{commit}</1>"
+msgstr "Built from <0>{branch}</0> · <1>{commit}</1>"
+
+msgid "Built from <0>{name}</0> · <1>{branch}</1>"
+msgstr "Built from <0>{name}</0> · <1>{branch}</1>"
+
+msgid "Built from <0>{name}</0> · <1>{branch}</1> · <2>{commit}</2>"
+msgstr "Built from <0>{name}</0> · <1>{branch}</1> · <2>{commit}</2>"
+
+msgid "Built from <0>{name}</0> · <1>{commit}</1>"
+msgstr "Built from <0>{name}</0> · <1>{commit}</1>"
 
 msgid "A new project"
 msgstr "A new project"
@@ -26361,6 +26404,9 @@ msgstr "Open Docker on {name}"
 msgid "Open a terminal on {name}"
 msgstr "Open a terminal on {name}"
 
+msgid "Open settings for {name}"
+msgstr "Open settings for {name}"
+
 msgid "Reboot {name}"
 msgstr "Reboot {name}"
 
@@ -26598,6 +26644,77 @@ msgstr "{size} · none in use"
 
 msgid "{size} · {inUse} in use"
 msgstr "{size} · {inUse} in use"
+
+msgid "Background services"
+msgstr "Background services"
+
+msgid "Change time zone"
+msgstr "Change time zone"
+
+msgid "Changes this server's clock."
+msgstr "Changes this server's clock."
+
+msgid "Checking the server"
+msgstr "Checking the server"
+
+#. placeholder {0}: address.address
+msgid "Copy {0}"
+msgstr "Copy {0}"
+
+msgid "DNS and hosts"
+msgstr "DNS and hosts"
+
+msgid "DNS resolvers and /etc/hosts entries"
+msgstr "DNS resolvers and /etc/hosts entries"
+
+#. placeholder {0}: server.name
+msgid "Dockwell can't read {0}'s time zones"
+msgstr "Dockwell can't read {0}'s time zones"
+
+msgid "Host cleanup"
+msgstr "Host cleanup"
+
+msgid "Host tools"
+msgstr "Host tools"
+
+msgid "Hostname <0>{hostname}</0>"
+msgstr "Hostname <0>{hostname}</0>"
+
+msgid "Hostname and time sync"
+msgstr "Hostname and time sync"
+
+msgid "Package cache, archived journals and rotated logs"
+msgstr "Package cache, archived journals and rotated logs"
+
+msgid "Reading time zones"
+msgstr "Reading time zones"
+
+msgid "SSH settings, authorized keys and sessions"
+msgstr "SSH settings, authorized keys and sessions"
+
+msgid "Server settings"
+msgstr "Server settings"
+
+msgid "Swap files and swappiness"
+msgstr "Swap files and swappiness"
+
+msgid "System hostname and NTP synchronization"
+msgstr "System hostname and NTP synchronization"
+
+msgid "Systemd services created in Dockwell"
+msgstr "Systemd services created in Dockwell"
+
+msgid "This agent needs an update to change the time zone."
+msgstr "This agent needs an update to change the time zone."
+
+msgid "This server didn't list any installed time zones."
+msgstr "This server didn't list any installed time zones."
+
+msgid "This server's clock"
+msgstr "This server's clock"
+
+msgid "{clockTime} on this server"
+msgstr "{clockTime} on this server"
 
 msgid "Agent {version}"
 msgstr "Agent {version}"
@@ -27148,9 +27265,6 @@ msgstr "Archived journals"
 msgid "Arguments"
 msgstr "Arguments"
 
-msgid "Background services"
-msgstr "Background services"
-
 msgid "Change DNS"
 msgstr "Change DNS"
 
@@ -27160,12 +27274,6 @@ msgstr "Change hostname"
 msgid "Change swappiness"
 msgstr "Change swappiness"
 
-msgid "Change time zone"
-msgstr "Change time zone"
-
-msgid "Checking the server"
-msgstr "Checking the server"
-
 msgid "Choose a variable or secret"
 msgstr "Choose a variable or secret"
 
@@ -27174,9 +27282,6 @@ msgstr "Common swap sizes"
 
 msgid "Creating background services requires systemd."
 msgstr "Creating background services requires systemd."
-
-msgid "DNS and hosts"
-msgstr "DNS and hosts"
 
 msgid "DNS servers"
 msgstr "DNS servers"
@@ -27214,9 +27319,6 @@ msgstr "Files to scan"
 
 msgid "Global DNS servers"
 msgstr "Global DNS servers"
-
-msgid "Host cleanup"
-msgstr "Host cleanup"
 
 msgid "Identity and time"
 msgstr "Identity and time"

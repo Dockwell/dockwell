@@ -512,6 +512,69 @@ func (CloudProvider) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{7}
 }
 
+// ContainerUsageUnread says why a server's agent couldn't read container usage
+// from cgroups, so the panel can state the real cause and how to fix it.
+type ContainerUsageUnread int32
+
+const (
+	// Usage was read, or no cgroup read problem was observed.
+	ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED ContainerUsageUnread = 0
+	// cgroup v2 isn't mounted at /sys/fs/cgroup (for example, the host runs cgroup v1).
+	ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2 ContainerUsageUnread = 1
+	// The agent lacked permission to read /sys/fs/cgroup or /proc/<pid>/cgroup.
+	ContainerUsageUnread_CONTAINER_USAGE_UNREAD_PERMISSION_DENIED ContainerUsageUnread = 2
+	// cgroup v2 is mounted, but its memory controller isn't enabled.
+	ContainerUsageUnread_CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING ContainerUsageUnread = 3
+	// cgroup v2 is mounted and readable, but no running container's cgroup was
+	// found under it (for example, nested containers or another cgroup namespace).
+	ContainerUsageUnread_CONTAINER_USAGE_UNREAD_CGROUP_NOT_FOUND ContainerUsageUnread = 4
+)
+
+// Enum value maps for ContainerUsageUnread.
+var (
+	ContainerUsageUnread_name = map[int32]string{
+		0: "CONTAINER_USAGE_UNREAD_UNSPECIFIED",
+		1: "CONTAINER_USAGE_UNREAD_NO_CGROUP_V2",
+		2: "CONTAINER_USAGE_UNREAD_PERMISSION_DENIED",
+		3: "CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING",
+		4: "CONTAINER_USAGE_UNREAD_CGROUP_NOT_FOUND",
+	}
+	ContainerUsageUnread_value = map[string]int32{
+		"CONTAINER_USAGE_UNREAD_UNSPECIFIED":         0,
+		"CONTAINER_USAGE_UNREAD_NO_CGROUP_V2":        1,
+		"CONTAINER_USAGE_UNREAD_PERMISSION_DENIED":   2,
+		"CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING": 3,
+		"CONTAINER_USAGE_UNREAD_CGROUP_NOT_FOUND":    4,
+	}
+)
+
+func (x ContainerUsageUnread) Enum() *ContainerUsageUnread {
+	p := new(ContainerUsageUnread)
+	*p = x
+	return p
+}
+
+func (x ContainerUsageUnread) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ContainerUsageUnread) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_server_proto_enumTypes[8].Descriptor()
+}
+
+func (ContainerUsageUnread) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_server_proto_enumTypes[8]
+}
+
+func (x ContainerUsageUnread) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ContainerUsageUnread.Descriptor instead.
+func (ContainerUsageUnread) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{8}
+}
+
 // HistoryRange picks how far back a history query looks.
 type HistoryRange int32
 
@@ -560,11 +623,11 @@ func (x HistoryRange) String() string {
 }
 
 func (HistoryRange) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_server_proto_enumTypes[8].Descriptor()
+	return file_dockwell_v1_server_proto_enumTypes[9].Descriptor()
 }
 
 func (HistoryRange) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_server_proto_enumTypes[8]
+	return &file_dockwell_v1_server_proto_enumTypes[9]
 }
 
 func (x HistoryRange) Number() protoreflect.EnumNumber {
@@ -573,7 +636,7 @@ func (x HistoryRange) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HistoryRange.Descriptor instead.
 func (HistoryRange) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{9}
 }
 
 // HistoryPointState says whether a bucket has measurements or why it is a gap.
@@ -633,11 +696,11 @@ func (x HistoryPointState) String() string {
 }
 
 func (HistoryPointState) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_server_proto_enumTypes[9].Descriptor()
+	return file_dockwell_v1_server_proto_enumTypes[10].Descriptor()
 }
 
 func (HistoryPointState) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_server_proto_enumTypes[9]
+	return &file_dockwell_v1_server_proto_enumTypes[10]
 }
 
 func (x HistoryPointState) Number() protoreflect.EnumNumber {
@@ -646,7 +709,7 @@ func (x HistoryPointState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HistoryPointState.Descriptor instead.
 func (HistoryPointState) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{10}
 }
 
 // SystemInit is what starts a server's services.
@@ -691,11 +754,11 @@ func (x SystemInit) String() string {
 }
 
 func (SystemInit) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_server_proto_enumTypes[10].Descriptor()
+	return file_dockwell_v1_server_proto_enumTypes[11].Descriptor()
 }
 
 func (SystemInit) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_server_proto_enumTypes[10]
+	return &file_dockwell_v1_server_proto_enumTypes[11]
 }
 
 func (x SystemInit) Number() protoreflect.EnumNumber {
@@ -704,7 +767,7 @@ func (x SystemInit) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SystemInit.Descriptor instead.
 func (SystemInit) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{11}
 }
 
 // SystemServiceState is how a system service stands.
@@ -759,11 +822,11 @@ func (x SystemServiceState) String() string {
 }
 
 func (SystemServiceState) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_server_proto_enumTypes[11].Descriptor()
+	return file_dockwell_v1_server_proto_enumTypes[12].Descriptor()
 }
 
 func (SystemServiceState) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_server_proto_enumTypes[11]
+	return &file_dockwell_v1_server_proto_enumTypes[12]
 }
 
 func (x SystemServiceState) Number() protoreflect.EnumNumber {
@@ -772,7 +835,7 @@ func (x SystemServiceState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SystemServiceState.Descriptor instead.
 func (SystemServiceState) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{12}
 }
 
 // SystemLogSource is where a server keeps its system log.
@@ -815,11 +878,11 @@ func (x SystemLogSource) String() string {
 }
 
 func (SystemLogSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_server_proto_enumTypes[12].Descriptor()
+	return file_dockwell_v1_server_proto_enumTypes[13].Descriptor()
 }
 
 func (SystemLogSource) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_server_proto_enumTypes[12]
+	return &file_dockwell_v1_server_proto_enumTypes[13]
 }
 
 func (x SystemLogSource) Number() protoreflect.EnumNumber {
@@ -828,7 +891,7 @@ func (x SystemLogSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SystemLogSource.Descriptor instead.
 func (SystemLogSource) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{13}
 }
 
 // CreateJoinTicketRequest says how long the ticket works.
@@ -3379,8 +3442,12 @@ type ServerStats struct {
 	// How many running containers on this server were left out of containers by
 	// the 128-container history cap. 0 when every running container fit.
 	ContainersOmitted uint32 `protobuf:"varint,23,opt,name=containers_omitted,json=containersOmitted,proto3" json:"containers_omitted,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Why the agent couldn't read container usage from cgroups for this sample.
+	// Unspecified when usage was read, when no running container was missing its
+	// cgroup, or from an older agent.
+	ContainersUnread ContainerUsageUnread `protobuf:"varint,24,opt,name=containers_unread,json=containersUnread,proto3,enum=dockwell.v1.ContainerUsageUnread" json:"containers_unread,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ServerStats) Reset() {
@@ -3572,6 +3639,13 @@ func (x *ServerStats) GetContainersOmitted() uint32 {
 		return x.ContainersOmitted
 	}
 	return 0
+}
+
+func (x *ServerStats) GetContainersUnread() ContainerUsageUnread {
+	if x != nil {
+		return x.ContainersUnread
+	}
+	return ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED
 }
 
 // DiskIOStats carries cumulative read and write counters for one whole block
@@ -7435,7 +7509,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"filesystem\x18\x03 \x01(\tR\n" +
 	"filesystem\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x04 \x01(\x04R\tsizeBytes\"\x95\b\n" +
+	"size_bytes\x18\x04 \x01(\x04R\tsizeBytes\"\xe5\b\n" +
 	"\vServerStats\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1f\n" +
 	"\vcpu_percent\x18\x02 \x01(\x01R\n" +
@@ -7464,7 +7538,8 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\adisk_io\x18\x15 \x03(\v2\x18.dockwell.v1.DiskIOStatsR\x06diskIo\x12:\n" +
 	"\n" +
 	"network_io\x18\x16 \x03(\v2\x1b.dockwell.v1.NetworkIOStatsR\tnetworkIo\x12-\n" +
-	"\x12containers_omitted\x18\x17 \x01(\rR\x11containersOmitted\"\xa1\x01\n" +
+	"\x12containers_omitted\x18\x17 \x01(\rR\x11containersOmitted\x12N\n" +
+	"\x11containers_unread\x18\x18 \x01(\x0e2!.dockwell.v1.ContainerUsageUnreadR\x10containersUnread\"\xa1\x01\n" +
 	"\vDiskIOStats\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12\x1d\n" +
 	"\n" +
@@ -7840,7 +7915,13 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x14CLOUD_PROVIDER_AZURE\x10\x03\x12\x1f\n" +
 	"\x1bCLOUD_PROVIDER_DIGITALOCEAN\x10\x04\x12\x1a\n" +
 	"\x16CLOUD_PROVIDER_HETZNER\x10\x05\x12\x19\n" +
-	"\x15CLOUD_PROVIDER_ORACLE\x10\x06*\xcc\x01\n" +
+	"\x15CLOUD_PROVIDER_ORACLE\x10\x06*\xf2\x01\n" +
+	"\x14ContainerUsageUnread\x12&\n" +
+	"\"CONTAINER_USAGE_UNREAD_UNSPECIFIED\x10\x00\x12'\n" +
+	"#CONTAINER_USAGE_UNREAD_NO_CGROUP_V2\x10\x01\x12,\n" +
+	"(CONTAINER_USAGE_UNREAD_PERMISSION_DENIED\x10\x02\x12.\n" +
+	"*CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING\x10\x03\x12+\n" +
+	"'CONTAINER_USAGE_UNREAD_CGROUP_NOT_FOUND\x10\x04*\xcc\x01\n" +
 	"\fHistoryRange\x12\x1d\n" +
 	"\x19HISTORY_RANGE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x10HISTORY_RANGE_1H\x10\x01\x1a\a\xa2\xbb\x18\x031 h\x12\x1d\n" +
@@ -7927,7 +8008,7 @@ func file_dockwell_v1_server_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_server_proto_rawDescData
 }
 
-var file_dockwell_v1_server_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
+var file_dockwell_v1_server_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
 var file_dockwell_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 78)
 var file_dockwell_v1_server_proto_goTypes = []any{
 	(JoinTicketState)(0),                   // 0: dockwell.v1.JoinTicketState
@@ -7938,265 +8019,267 @@ var file_dockwell_v1_server_proto_goTypes = []any{
 	(PublicAddressSource)(0),               // 5: dockwell.v1.PublicAddressSource
 	(Reachable)(0),                         // 6: dockwell.v1.Reachable
 	(CloudProvider)(0),                     // 7: dockwell.v1.CloudProvider
-	(HistoryRange)(0),                      // 8: dockwell.v1.HistoryRange
-	(HistoryPointState)(0),                 // 9: dockwell.v1.HistoryPointState
-	(SystemInit)(0),                        // 10: dockwell.v1.SystemInit
-	(SystemServiceState)(0),                // 11: dockwell.v1.SystemServiceState
-	(SystemLogSource)(0),                   // 12: dockwell.v1.SystemLogSource
-	(*CreateJoinTicketRequest)(nil),        // 13: dockwell.v1.CreateJoinTicketRequest
-	(*CreateJoinTicketResponse)(nil),       // 14: dockwell.v1.CreateJoinTicketResponse
-	(*GetJoinTicketRequest)(nil),           // 15: dockwell.v1.GetJoinTicketRequest
-	(*GetJoinTicketResponse)(nil),          // 16: dockwell.v1.GetJoinTicketResponse
-	(*ListJoinTicketsRequest)(nil),         // 17: dockwell.v1.ListJoinTicketsRequest
-	(*ListJoinTicketsResponse)(nil),        // 18: dockwell.v1.ListJoinTicketsResponse
-	(*RevokeJoinTicketRequest)(nil),        // 19: dockwell.v1.RevokeJoinTicketRequest
-	(*RevokeJoinTicketResponse)(nil),       // 20: dockwell.v1.RevokeJoinTicketResponse
-	(*JoinTicket)(nil),                     // 21: dockwell.v1.JoinTicket
-	(*JoinAddress)(nil),                    // 22: dockwell.v1.JoinAddress
-	(*ListServersRequest)(nil),             // 23: dockwell.v1.ListServersRequest
-	(*ListServersResponse)(nil),            // 24: dockwell.v1.ListServersResponse
-	(*GetServerRequest)(nil),               // 25: dockwell.v1.GetServerRequest
-	(*GetServerResponse)(nil),              // 26: dockwell.v1.GetServerResponse
-	(*CheckServerPortsRequest)(nil),        // 27: dockwell.v1.CheckServerPortsRequest
-	(*ServerPortAsk)(nil),                  // 28: dockwell.v1.ServerPortAsk
-	(*CheckServerPortsResponse)(nil),       // 29: dockwell.v1.CheckServerPortsResponse
-	(*ServerPortHeld)(nil),                 // 30: dockwell.v1.ServerPortHeld
-	(*GetServerDiskUseRequest)(nil),        // 31: dockwell.v1.GetServerDiskUseRequest
-	(*GetServerDiskUseResponse)(nil),       // 32: dockwell.v1.GetServerDiskUseResponse
-	(*ServerDiskUse)(nil),                  // 33: dockwell.v1.ServerDiskUse
-	(*VolumeDiskUse)(nil),                  // 34: dockwell.v1.VolumeDiskUse
-	(*SetServerPublicAddressRequest)(nil),  // 35: dockwell.v1.SetServerPublicAddressRequest
-	(*SetServerPublicAddressResponse)(nil), // 36: dockwell.v1.SetServerPublicAddressResponse
-	(*RenameServerRequest)(nil),            // 37: dockwell.v1.RenameServerRequest
-	(*RenameServerResponse)(nil),           // 38: dockwell.v1.RenameServerResponse
-	(*WatchServersRequest)(nil),            // 39: dockwell.v1.WatchServersRequest
-	(*WatchServersResponse)(nil),           // 40: dockwell.v1.WatchServersResponse
-	(*Server)(nil),                         // 41: dockwell.v1.Server
-	(*ServerNetwork)(nil),                  // 42: dockwell.v1.ServerNetwork
-	(*PublicAddress)(nil),                  // 43: dockwell.v1.PublicAddress
-	(*ServerInventory)(nil),                // 44: dockwell.v1.ServerInventory
-	(*CloudflaredTunnel)(nil),              // 45: dockwell.v1.CloudflaredTunnel
-	(*Disk)(nil),                           // 46: dockwell.v1.Disk
-	(*ServerStats)(nil),                    // 47: dockwell.v1.ServerStats
-	(*DiskIOStats)(nil),                    // 48: dockwell.v1.DiskIOStats
-	(*NetworkIOStats)(nil),                 // 49: dockwell.v1.NetworkIOStats
-	(*GetServerHistoryRequest)(nil),        // 50: dockwell.v1.GetServerHistoryRequest
-	(*GetServerHistoryResponse)(nil),       // 51: dockwell.v1.GetServerHistoryResponse
-	(*ServerHistoryPoint)(nil),             // 52: dockwell.v1.ServerHistoryPoint
-	(*GetContainerHistoryRequest)(nil),     // 53: dockwell.v1.GetContainerHistoryRequest
-	(*GetContainerHistoryResponse)(nil),    // 54: dockwell.v1.GetContainerHistoryResponse
-	(*ContainerHistoryPoint)(nil),          // 55: dockwell.v1.ContainerHistoryPoint
-	(*ContainerUsage)(nil),                 // 56: dockwell.v1.ContainerUsage
-	(*DiskUsage)(nil),                      // 57: dockwell.v1.DiskUsage
-	(*WatchSystemServicesRequest)(nil),     // 58: dockwell.v1.WatchSystemServicesRequest
-	(*WatchSystemServicesResponse)(nil),    // 59: dockwell.v1.WatchSystemServicesResponse
-	(*SystemServiceList)(nil),              // 60: dockwell.v1.SystemServiceList
-	(*SystemServiceInfo)(nil),              // 61: dockwell.v1.SystemServiceInfo
-	(*ReadSystemLogRequest)(nil),           // 62: dockwell.v1.ReadSystemLogRequest
-	(*ReadSystemLogResponse)(nil),          // 63: dockwell.v1.ReadSystemLogResponse
-	(*WatchSystemLogRequest)(nil),          // 64: dockwell.v1.WatchSystemLogRequest
-	(*WatchSystemLogResponse)(nil),         // 65: dockwell.v1.WatchSystemLogResponse
-	(*SystemLogLine)(nil),                  // 66: dockwell.v1.SystemLogLine
-	(*DockerDiskCategory)(nil),             // 67: dockwell.v1.DockerDiskCategory
-	(*GetHostToolboxRequest)(nil),          // 68: dockwell.v1.GetHostToolboxRequest
-	(*GetHostToolboxResponse)(nil),         // 69: dockwell.v1.GetHostToolboxResponse
-	(*GetServerMeshRequest)(nil),           // 70: dockwell.v1.GetServerMeshRequest
-	(*GetServerMeshResponse)(nil),          // 71: dockwell.v1.GetServerMeshResponse
-	(*ServerMesh)(nil),                     // 72: dockwell.v1.ServerMesh
-	(*ServerMeshPeer)(nil),                 // 73: dockwell.v1.ServerMeshPeer
-	(*ServerMeshReason)(nil),               // 74: dockwell.v1.ServerMeshReason
-	(*ServerMeshAction)(nil),               // 75: dockwell.v1.ServerMeshAction
-	(*ServerMeshPathTest)(nil),             // 76: dockwell.v1.ServerMeshPathTest
-	(*ServerMeshNetwork)(nil),              // 77: dockwell.v1.ServerMeshNetwork
-	(*ServerMeshLink)(nil),                 // 78: dockwell.v1.ServerMeshLink
-	(*ServerMeshRetirement)(nil),           // 79: dockwell.v1.ServerMeshRetirement
-	(*ListHetznerOptionsRequest)(nil),      // 80: dockwell.v1.ListHetznerOptionsRequest
-	(*ListHetznerOptionsResponse)(nil),     // 81: dockwell.v1.ListHetznerOptionsResponse
-	(*CloudChoice)(nil),                    // 82: dockwell.v1.CloudChoice
-	(*CloudPrice)(nil),                     // 83: dockwell.v1.CloudPrice
-	(*CloudServer)(nil),                    // 84: dockwell.v1.CloudServer
-	(*PreviewServerLossRequest)(nil),       // 85: dockwell.v1.PreviewServerLossRequest
-	(*PreviewServerLossResponse)(nil),      // 86: dockwell.v1.PreviewServerLossResponse
-	(*ServerLossCandidate)(nil),            // 87: dockwell.v1.ServerLossCandidate
-	(*ServerLossTarget)(nil),               // 88: dockwell.v1.ServerLossTarget
-	nil,                                    // 89: dockwell.v1.JoinTicket.LabelsEntry
-	nil,                                    // 90: dockwell.v1.Server.LabelsEntry
-	(*timestamppb.Timestamp)(nil),          // 91: google.protobuf.Timestamp
-	(*BuildInfo)(nil),                      // 92: dockwell.v1.BuildInfo
-	(*IngressStatus)(nil),                  // 93: dockwell.v1.IngressStatus
-	(*Actor)(nil),                          // 94: dockwell.v1.Actor
-	(*durationpb.Duration)(nil),            // 95: google.protobuf.Duration
-	(SystemServiceGuard)(0),                // 96: dockwell.v1.SystemServiceGuard
-	(LogLevel)(0),                          // 97: dockwell.v1.LogLevel
-	(DockerCleanupKind)(0),                 // 98: dockwell.v1.DockerCleanupKind
-	(DockerCleanupReason)(0),               // 99: dockwell.v1.DockerCleanupReason
-	(*HostToolboxStatus)(nil),              // 100: dockwell.v1.HostToolboxStatus
-	(*ServerMeshPathSwitch)(nil),           // 101: dockwell.v1.ServerMeshPathSwitch
+	(ContainerUsageUnread)(0),              // 8: dockwell.v1.ContainerUsageUnread
+	(HistoryRange)(0),                      // 9: dockwell.v1.HistoryRange
+	(HistoryPointState)(0),                 // 10: dockwell.v1.HistoryPointState
+	(SystemInit)(0),                        // 11: dockwell.v1.SystemInit
+	(SystemServiceState)(0),                // 12: dockwell.v1.SystemServiceState
+	(SystemLogSource)(0),                   // 13: dockwell.v1.SystemLogSource
+	(*CreateJoinTicketRequest)(nil),        // 14: dockwell.v1.CreateJoinTicketRequest
+	(*CreateJoinTicketResponse)(nil),       // 15: dockwell.v1.CreateJoinTicketResponse
+	(*GetJoinTicketRequest)(nil),           // 16: dockwell.v1.GetJoinTicketRequest
+	(*GetJoinTicketResponse)(nil),          // 17: dockwell.v1.GetJoinTicketResponse
+	(*ListJoinTicketsRequest)(nil),         // 18: dockwell.v1.ListJoinTicketsRequest
+	(*ListJoinTicketsResponse)(nil),        // 19: dockwell.v1.ListJoinTicketsResponse
+	(*RevokeJoinTicketRequest)(nil),        // 20: dockwell.v1.RevokeJoinTicketRequest
+	(*RevokeJoinTicketResponse)(nil),       // 21: dockwell.v1.RevokeJoinTicketResponse
+	(*JoinTicket)(nil),                     // 22: dockwell.v1.JoinTicket
+	(*JoinAddress)(nil),                    // 23: dockwell.v1.JoinAddress
+	(*ListServersRequest)(nil),             // 24: dockwell.v1.ListServersRequest
+	(*ListServersResponse)(nil),            // 25: dockwell.v1.ListServersResponse
+	(*GetServerRequest)(nil),               // 26: dockwell.v1.GetServerRequest
+	(*GetServerResponse)(nil),              // 27: dockwell.v1.GetServerResponse
+	(*CheckServerPortsRequest)(nil),        // 28: dockwell.v1.CheckServerPortsRequest
+	(*ServerPortAsk)(nil),                  // 29: dockwell.v1.ServerPortAsk
+	(*CheckServerPortsResponse)(nil),       // 30: dockwell.v1.CheckServerPortsResponse
+	(*ServerPortHeld)(nil),                 // 31: dockwell.v1.ServerPortHeld
+	(*GetServerDiskUseRequest)(nil),        // 32: dockwell.v1.GetServerDiskUseRequest
+	(*GetServerDiskUseResponse)(nil),       // 33: dockwell.v1.GetServerDiskUseResponse
+	(*ServerDiskUse)(nil),                  // 34: dockwell.v1.ServerDiskUse
+	(*VolumeDiskUse)(nil),                  // 35: dockwell.v1.VolumeDiskUse
+	(*SetServerPublicAddressRequest)(nil),  // 36: dockwell.v1.SetServerPublicAddressRequest
+	(*SetServerPublicAddressResponse)(nil), // 37: dockwell.v1.SetServerPublicAddressResponse
+	(*RenameServerRequest)(nil),            // 38: dockwell.v1.RenameServerRequest
+	(*RenameServerResponse)(nil),           // 39: dockwell.v1.RenameServerResponse
+	(*WatchServersRequest)(nil),            // 40: dockwell.v1.WatchServersRequest
+	(*WatchServersResponse)(nil),           // 41: dockwell.v1.WatchServersResponse
+	(*Server)(nil),                         // 42: dockwell.v1.Server
+	(*ServerNetwork)(nil),                  // 43: dockwell.v1.ServerNetwork
+	(*PublicAddress)(nil),                  // 44: dockwell.v1.PublicAddress
+	(*ServerInventory)(nil),                // 45: dockwell.v1.ServerInventory
+	(*CloudflaredTunnel)(nil),              // 46: dockwell.v1.CloudflaredTunnel
+	(*Disk)(nil),                           // 47: dockwell.v1.Disk
+	(*ServerStats)(nil),                    // 48: dockwell.v1.ServerStats
+	(*DiskIOStats)(nil),                    // 49: dockwell.v1.DiskIOStats
+	(*NetworkIOStats)(nil),                 // 50: dockwell.v1.NetworkIOStats
+	(*GetServerHistoryRequest)(nil),        // 51: dockwell.v1.GetServerHistoryRequest
+	(*GetServerHistoryResponse)(nil),       // 52: dockwell.v1.GetServerHistoryResponse
+	(*ServerHistoryPoint)(nil),             // 53: dockwell.v1.ServerHistoryPoint
+	(*GetContainerHistoryRequest)(nil),     // 54: dockwell.v1.GetContainerHistoryRequest
+	(*GetContainerHistoryResponse)(nil),    // 55: dockwell.v1.GetContainerHistoryResponse
+	(*ContainerHistoryPoint)(nil),          // 56: dockwell.v1.ContainerHistoryPoint
+	(*ContainerUsage)(nil),                 // 57: dockwell.v1.ContainerUsage
+	(*DiskUsage)(nil),                      // 58: dockwell.v1.DiskUsage
+	(*WatchSystemServicesRequest)(nil),     // 59: dockwell.v1.WatchSystemServicesRequest
+	(*WatchSystemServicesResponse)(nil),    // 60: dockwell.v1.WatchSystemServicesResponse
+	(*SystemServiceList)(nil),              // 61: dockwell.v1.SystemServiceList
+	(*SystemServiceInfo)(nil),              // 62: dockwell.v1.SystemServiceInfo
+	(*ReadSystemLogRequest)(nil),           // 63: dockwell.v1.ReadSystemLogRequest
+	(*ReadSystemLogResponse)(nil),          // 64: dockwell.v1.ReadSystemLogResponse
+	(*WatchSystemLogRequest)(nil),          // 65: dockwell.v1.WatchSystemLogRequest
+	(*WatchSystemLogResponse)(nil),         // 66: dockwell.v1.WatchSystemLogResponse
+	(*SystemLogLine)(nil),                  // 67: dockwell.v1.SystemLogLine
+	(*DockerDiskCategory)(nil),             // 68: dockwell.v1.DockerDiskCategory
+	(*GetHostToolboxRequest)(nil),          // 69: dockwell.v1.GetHostToolboxRequest
+	(*GetHostToolboxResponse)(nil),         // 70: dockwell.v1.GetHostToolboxResponse
+	(*GetServerMeshRequest)(nil),           // 71: dockwell.v1.GetServerMeshRequest
+	(*GetServerMeshResponse)(nil),          // 72: dockwell.v1.GetServerMeshResponse
+	(*ServerMesh)(nil),                     // 73: dockwell.v1.ServerMesh
+	(*ServerMeshPeer)(nil),                 // 74: dockwell.v1.ServerMeshPeer
+	(*ServerMeshReason)(nil),               // 75: dockwell.v1.ServerMeshReason
+	(*ServerMeshAction)(nil),               // 76: dockwell.v1.ServerMeshAction
+	(*ServerMeshPathTest)(nil),             // 77: dockwell.v1.ServerMeshPathTest
+	(*ServerMeshNetwork)(nil),              // 78: dockwell.v1.ServerMeshNetwork
+	(*ServerMeshLink)(nil),                 // 79: dockwell.v1.ServerMeshLink
+	(*ServerMeshRetirement)(nil),           // 80: dockwell.v1.ServerMeshRetirement
+	(*ListHetznerOptionsRequest)(nil),      // 81: dockwell.v1.ListHetznerOptionsRequest
+	(*ListHetznerOptionsResponse)(nil),     // 82: dockwell.v1.ListHetznerOptionsResponse
+	(*CloudChoice)(nil),                    // 83: dockwell.v1.CloudChoice
+	(*CloudPrice)(nil),                     // 84: dockwell.v1.CloudPrice
+	(*CloudServer)(nil),                    // 85: dockwell.v1.CloudServer
+	(*PreviewServerLossRequest)(nil),       // 86: dockwell.v1.PreviewServerLossRequest
+	(*PreviewServerLossResponse)(nil),      // 87: dockwell.v1.PreviewServerLossResponse
+	(*ServerLossCandidate)(nil),            // 88: dockwell.v1.ServerLossCandidate
+	(*ServerLossTarget)(nil),               // 89: dockwell.v1.ServerLossTarget
+	nil,                                    // 90: dockwell.v1.JoinTicket.LabelsEntry
+	nil,                                    // 91: dockwell.v1.Server.LabelsEntry
+	(*timestamppb.Timestamp)(nil),          // 92: google.protobuf.Timestamp
+	(*BuildInfo)(nil),                      // 93: dockwell.v1.BuildInfo
+	(*IngressStatus)(nil),                  // 94: dockwell.v1.IngressStatus
+	(*Actor)(nil),                          // 95: dockwell.v1.Actor
+	(*durationpb.Duration)(nil),            // 96: google.protobuf.Duration
+	(SystemServiceGuard)(0),                // 97: dockwell.v1.SystemServiceGuard
+	(LogLevel)(0),                          // 98: dockwell.v1.LogLevel
+	(DockerCleanupKind)(0),                 // 99: dockwell.v1.DockerCleanupKind
+	(DockerCleanupReason)(0),               // 100: dockwell.v1.DockerCleanupReason
+	(*HostToolboxStatus)(nil),              // 101: dockwell.v1.HostToolboxStatus
+	(*ServerMeshPathSwitch)(nil),           // 102: dockwell.v1.ServerMeshPathSwitch
 }
 var file_dockwell_v1_server_proto_depIdxs = []int32{
-	21,  // 0: dockwell.v1.CreateJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
-	21,  // 1: dockwell.v1.GetJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
-	21,  // 2: dockwell.v1.ListJoinTicketsResponse.tickets:type_name -> dockwell.v1.JoinTicket
-	21,  // 3: dockwell.v1.RevokeJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
+	22,  // 0: dockwell.v1.CreateJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
+	22,  // 1: dockwell.v1.GetJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
+	22,  // 2: dockwell.v1.ListJoinTicketsResponse.tickets:type_name -> dockwell.v1.JoinTicket
+	22,  // 3: dockwell.v1.RevokeJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
 	0,   // 4: dockwell.v1.JoinTicket.state:type_name -> dockwell.v1.JoinTicketState
-	91,  // 5: dockwell.v1.JoinTicket.expire_time:type_name -> google.protobuf.Timestamp
-	22,  // 6: dockwell.v1.JoinTicket.addresses:type_name -> dockwell.v1.JoinAddress
-	89,  // 7: dockwell.v1.JoinTicket.labels:type_name -> dockwell.v1.JoinTicket.LabelsEntry
+	92,  // 5: dockwell.v1.JoinTicket.expire_time:type_name -> google.protobuf.Timestamp
+	23,  // 6: dockwell.v1.JoinTicket.addresses:type_name -> dockwell.v1.JoinAddress
+	90,  // 7: dockwell.v1.JoinTicket.labels:type_name -> dockwell.v1.JoinTicket.LabelsEntry
 	1,   // 8: dockwell.v1.JoinAddress.reach:type_name -> dockwell.v1.JoinReach
-	41,  // 9: dockwell.v1.ListServersResponse.servers:type_name -> dockwell.v1.Server
-	41,  // 10: dockwell.v1.GetServerResponse.server:type_name -> dockwell.v1.Server
-	28,  // 11: dockwell.v1.CheckServerPortsRequest.ports:type_name -> dockwell.v1.ServerPortAsk
-	30,  // 12: dockwell.v1.CheckServerPortsResponse.ports:type_name -> dockwell.v1.ServerPortHeld
-	33,  // 13: dockwell.v1.GetServerDiskUseResponse.disk_use:type_name -> dockwell.v1.ServerDiskUse
-	67,  // 14: dockwell.v1.ServerDiskUse.docker_breakdown:type_name -> dockwell.v1.DockerDiskCategory
-	91,  // 15: dockwell.v1.ServerDiskUse.time:type_name -> google.protobuf.Timestamp
-	34,  // 16: dockwell.v1.ServerDiskUse.volume_use:type_name -> dockwell.v1.VolumeDiskUse
-	41,  // 17: dockwell.v1.SetServerPublicAddressResponse.server:type_name -> dockwell.v1.Server
-	41,  // 18: dockwell.v1.RenameServerResponse.server:type_name -> dockwell.v1.Server
-	41,  // 19: dockwell.v1.WatchServersResponse.server:type_name -> dockwell.v1.Server
-	91,  // 20: dockwell.v1.Server.create_time:type_name -> google.protobuf.Timestamp
+	42,  // 9: dockwell.v1.ListServersResponse.servers:type_name -> dockwell.v1.Server
+	42,  // 10: dockwell.v1.GetServerResponse.server:type_name -> dockwell.v1.Server
+	29,  // 11: dockwell.v1.CheckServerPortsRequest.ports:type_name -> dockwell.v1.ServerPortAsk
+	31,  // 12: dockwell.v1.CheckServerPortsResponse.ports:type_name -> dockwell.v1.ServerPortHeld
+	34,  // 13: dockwell.v1.GetServerDiskUseResponse.disk_use:type_name -> dockwell.v1.ServerDiskUse
+	68,  // 14: dockwell.v1.ServerDiskUse.docker_breakdown:type_name -> dockwell.v1.DockerDiskCategory
+	92,  // 15: dockwell.v1.ServerDiskUse.time:type_name -> google.protobuf.Timestamp
+	35,  // 16: dockwell.v1.ServerDiskUse.volume_use:type_name -> dockwell.v1.VolumeDiskUse
+	42,  // 17: dockwell.v1.SetServerPublicAddressResponse.server:type_name -> dockwell.v1.Server
+	42,  // 18: dockwell.v1.RenameServerResponse.server:type_name -> dockwell.v1.Server
+	42,  // 19: dockwell.v1.WatchServersResponse.server:type_name -> dockwell.v1.Server
+	92,  // 20: dockwell.v1.Server.create_time:type_name -> google.protobuf.Timestamp
 	2,   // 21: dockwell.v1.Server.connection:type_name -> dockwell.v1.Connection
-	91,  // 22: dockwell.v1.Server.last_seen_time:type_name -> google.protobuf.Timestamp
-	44,  // 23: dockwell.v1.Server.inventory:type_name -> dockwell.v1.ServerInventory
-	47,  // 24: dockwell.v1.Server.stats:type_name -> dockwell.v1.ServerStats
-	47,  // 25: dockwell.v1.Server.history:type_name -> dockwell.v1.ServerStats
-	92,  // 26: dockwell.v1.Server.agent_build:type_name -> dockwell.v1.BuildInfo
-	91,  // 27: dockwell.v1.Server.connect_time:type_name -> google.protobuf.Timestamp
-	93,  // 28: dockwell.v1.Server.ingress:type_name -> dockwell.v1.IngressStatus
-	91,  // 29: dockwell.v1.Server.docker_unreadable_since:type_name -> google.protobuf.Timestamp
-	42,  // 30: dockwell.v1.Server.network:type_name -> dockwell.v1.ServerNetwork
-	91,  // 31: dockwell.v1.Server.strained_since:type_name -> google.protobuf.Timestamp
+	92,  // 22: dockwell.v1.Server.last_seen_time:type_name -> google.protobuf.Timestamp
+	45,  // 23: dockwell.v1.Server.inventory:type_name -> dockwell.v1.ServerInventory
+	48,  // 24: dockwell.v1.Server.stats:type_name -> dockwell.v1.ServerStats
+	48,  // 25: dockwell.v1.Server.history:type_name -> dockwell.v1.ServerStats
+	93,  // 26: dockwell.v1.Server.agent_build:type_name -> dockwell.v1.BuildInfo
+	92,  // 27: dockwell.v1.Server.connect_time:type_name -> google.protobuf.Timestamp
+	94,  // 28: dockwell.v1.Server.ingress:type_name -> dockwell.v1.IngressStatus
+	92,  // 29: dockwell.v1.Server.docker_unreadable_since:type_name -> google.protobuf.Timestamp
+	43,  // 30: dockwell.v1.Server.network:type_name -> dockwell.v1.ServerNetwork
+	92,  // 31: dockwell.v1.Server.strained_since:type_name -> google.protobuf.Timestamp
 	3,   // 32: dockwell.v1.Server.strain:type_name -> dockwell.v1.ServerStrain
-	90,  // 33: dockwell.v1.Server.labels:type_name -> dockwell.v1.Server.LabelsEntry
-	84,  // 34: dockwell.v1.Server.cloud:type_name -> dockwell.v1.CloudServer
-	43,  // 35: dockwell.v1.ServerNetwork.ipv4:type_name -> dockwell.v1.PublicAddress
-	43,  // 36: dockwell.v1.ServerNetwork.ipv6:type_name -> dockwell.v1.PublicAddress
+	91,  // 33: dockwell.v1.Server.labels:type_name -> dockwell.v1.Server.LabelsEntry
+	85,  // 34: dockwell.v1.Server.cloud:type_name -> dockwell.v1.CloudServer
+	44,  // 35: dockwell.v1.ServerNetwork.ipv4:type_name -> dockwell.v1.PublicAddress
+	44,  // 36: dockwell.v1.ServerNetwork.ipv6:type_name -> dockwell.v1.PublicAddress
 	6,   // 37: dockwell.v1.ServerNetwork.reachable:type_name -> dockwell.v1.Reachable
-	91,  // 38: dockwell.v1.ServerNetwork.reachable_time:type_name -> google.protobuf.Timestamp
+	92,  // 38: dockwell.v1.ServerNetwork.reachable_time:type_name -> google.protobuf.Timestamp
 	7,   // 39: dockwell.v1.ServerNetwork.provider:type_name -> dockwell.v1.CloudProvider
 	4,   // 40: dockwell.v1.ServerNetwork.shape:type_name -> dockwell.v1.NetworkShape
 	5,   // 41: dockwell.v1.PublicAddress.source:type_name -> dockwell.v1.PublicAddressSource
-	91,  // 42: dockwell.v1.PublicAddress.known_time:type_name -> google.protobuf.Timestamp
-	94,  // 43: dockwell.v1.PublicAddress.set_by:type_name -> dockwell.v1.Actor
-	46,  // 44: dockwell.v1.ServerInventory.disks:type_name -> dockwell.v1.Disk
-	45,  // 45: dockwell.v1.ServerInventory.tunnels:type_name -> dockwell.v1.CloudflaredTunnel
-	91,  // 46: dockwell.v1.ServerStats.time:type_name -> google.protobuf.Timestamp
-	57,  // 47: dockwell.v1.ServerStats.disks:type_name -> dockwell.v1.DiskUsage
-	95,  // 48: dockwell.v1.ServerStats.uptime:type_name -> google.protobuf.Duration
-	95,  // 49: dockwell.v1.ServerStats.interval:type_name -> google.protobuf.Duration
-	56,  // 50: dockwell.v1.ServerStats.containers:type_name -> dockwell.v1.ContainerUsage
-	48,  // 51: dockwell.v1.ServerStats.disk_io:type_name -> dockwell.v1.DiskIOStats
-	49,  // 52: dockwell.v1.ServerStats.network_io:type_name -> dockwell.v1.NetworkIOStats
-	8,   // 53: dockwell.v1.GetServerHistoryRequest.range:type_name -> dockwell.v1.HistoryRange
-	91,  // 54: dockwell.v1.GetServerHistoryResponse.since:type_name -> google.protobuf.Timestamp
-	91,  // 55: dockwell.v1.GetServerHistoryResponse.until:type_name -> google.protobuf.Timestamp
-	95,  // 56: dockwell.v1.GetServerHistoryResponse.bucket:type_name -> google.protobuf.Duration
-	91,  // 57: dockwell.v1.GetServerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
-	52,  // 58: dockwell.v1.GetServerHistoryResponse.points:type_name -> dockwell.v1.ServerHistoryPoint
-	91,  // 59: dockwell.v1.ServerHistoryPoint.time:type_name -> google.protobuf.Timestamp
-	9,   // 60: dockwell.v1.ServerHistoryPoint.state:type_name -> dockwell.v1.HistoryPointState
-	8,   // 61: dockwell.v1.GetContainerHistoryRequest.range:type_name -> dockwell.v1.HistoryRange
-	91,  // 62: dockwell.v1.GetContainerHistoryRequest.created_at:type_name -> google.protobuf.Timestamp
-	91,  // 63: dockwell.v1.GetContainerHistoryResponse.since:type_name -> google.protobuf.Timestamp
-	91,  // 64: dockwell.v1.GetContainerHistoryResponse.until:type_name -> google.protobuf.Timestamp
-	95,  // 65: dockwell.v1.GetContainerHistoryResponse.bucket:type_name -> google.protobuf.Duration
-	91,  // 66: dockwell.v1.GetContainerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
-	55,  // 67: dockwell.v1.GetContainerHistoryResponse.points:type_name -> dockwell.v1.ContainerHistoryPoint
-	91,  // 68: dockwell.v1.ContainerHistoryPoint.time:type_name -> google.protobuf.Timestamp
-	9,   // 69: dockwell.v1.ContainerHistoryPoint.state:type_name -> dockwell.v1.HistoryPointState
-	60,  // 70: dockwell.v1.WatchSystemServicesResponse.list:type_name -> dockwell.v1.SystemServiceList
-	91,  // 71: dockwell.v1.SystemServiceList.time:type_name -> google.protobuf.Timestamp
-	10,  // 72: dockwell.v1.SystemServiceList.init:type_name -> dockwell.v1.SystemInit
-	61,  // 73: dockwell.v1.SystemServiceList.services:type_name -> dockwell.v1.SystemServiceInfo
-	11,  // 74: dockwell.v1.SystemServiceInfo.state:type_name -> dockwell.v1.SystemServiceState
-	91,  // 75: dockwell.v1.SystemServiceInfo.since:type_name -> google.protobuf.Timestamp
-	96,  // 76: dockwell.v1.SystemServiceInfo.guard:type_name -> dockwell.v1.SystemServiceGuard
-	97,  // 77: dockwell.v1.ReadSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
-	91,  // 78: dockwell.v1.ReadSystemLogRequest.since:type_name -> google.protobuf.Timestamp
-	91,  // 79: dockwell.v1.ReadSystemLogRequest.until:type_name -> google.protobuf.Timestamp
-	66,  // 80: dockwell.v1.ReadSystemLogResponse.lines:type_name -> dockwell.v1.SystemLogLine
-	12,  // 81: dockwell.v1.ReadSystemLogResponse.source:type_name -> dockwell.v1.SystemLogSource
-	91,  // 82: dockwell.v1.ReadSystemLogResponse.searched_to:type_name -> google.protobuf.Timestamp
-	97,  // 83: dockwell.v1.WatchSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
-	66,  // 84: dockwell.v1.WatchSystemLogResponse.lines:type_name -> dockwell.v1.SystemLogLine
-	91,  // 85: dockwell.v1.SystemLogLine.time:type_name -> google.protobuf.Timestamp
-	97,  // 86: dockwell.v1.SystemLogLine.level:type_name -> dockwell.v1.LogLevel
-	98,  // 87: dockwell.v1.DockerDiskCategory.kind:type_name -> dockwell.v1.DockerCleanupKind
-	91,  // 88: dockwell.v1.DockerDiskCategory.observed_at:type_name -> google.protobuf.Timestamp
-	99,  // 89: dockwell.v1.DockerDiskCategory.blockers:type_name -> dockwell.v1.DockerCleanupReason
-	100, // 90: dockwell.v1.GetHostToolboxResponse.status:type_name -> dockwell.v1.HostToolboxStatus
-	72,  // 91: dockwell.v1.GetServerMeshResponse.servers:type_name -> dockwell.v1.ServerMesh
-	78,  // 92: dockwell.v1.GetServerMeshResponse.links:type_name -> dockwell.v1.ServerMeshLink
-	79,  // 93: dockwell.v1.GetServerMeshResponse.retirements:type_name -> dockwell.v1.ServerMeshRetirement
-	73,  // 94: dockwell.v1.ServerMesh.peers:type_name -> dockwell.v1.ServerMeshPeer
-	77,  // 95: dockwell.v1.ServerMesh.networks:type_name -> dockwell.v1.ServerMeshNetwork
-	75,  // 96: dockwell.v1.ServerMesh.action:type_name -> dockwell.v1.ServerMeshAction
-	74,  // 97: dockwell.v1.ServerMesh.reason:type_name -> dockwell.v1.ServerMeshReason
-	91,  // 98: dockwell.v1.ServerMeshPeer.last_handshake:type_name -> google.protobuf.Timestamp
-	76,  // 99: dockwell.v1.ServerMeshPeer.tests:type_name -> dockwell.v1.ServerMeshPathTest
-	74,  // 100: dockwell.v1.ServerMeshPeer.reason:type_name -> dockwell.v1.ServerMeshReason
-	91,  // 101: dockwell.v1.ServerMeshPeer.switched_at:type_name -> google.protobuf.Timestamp
-	101, // 102: dockwell.v1.ServerMeshPeer.path_switch:type_name -> dockwell.v1.ServerMeshPathSwitch
-	74,  // 103: dockwell.v1.ServerMeshPeer.switch_review_reason:type_name -> dockwell.v1.ServerMeshReason
-	91,  // 104: dockwell.v1.ServerMeshPeer.switch_retry_at:type_name -> google.protobuf.Timestamp
-	91,  // 105: dockwell.v1.ServerMeshPathTest.checked_at:type_name -> google.protobuf.Timestamp
-	77,  // 106: dockwell.v1.ServerMeshLink.from:type_name -> dockwell.v1.ServerMeshNetwork
-	77,  // 107: dockwell.v1.ServerMeshLink.to:type_name -> dockwell.v1.ServerMeshNetwork
-	82,  // 108: dockwell.v1.ListHetznerOptionsResponse.locations:type_name -> dockwell.v1.CloudChoice
-	82,  // 109: dockwell.v1.ListHetznerOptionsResponse.server_types:type_name -> dockwell.v1.CloudChoice
-	82,  // 110: dockwell.v1.ListHetznerOptionsResponse.images:type_name -> dockwell.v1.CloudChoice
-	82,  // 111: dockwell.v1.ListHetznerOptionsResponse.ssh_keys:type_name -> dockwell.v1.CloudChoice
-	84,  // 112: dockwell.v1.ListHetznerOptionsResponse.servers:type_name -> dockwell.v1.CloudServer
-	82,  // 113: dockwell.v1.ListHetznerOptionsResponse.load_balancer_types:type_name -> dockwell.v1.CloudChoice
-	83,  // 114: dockwell.v1.ListHetznerOptionsResponse.floating_ip_prices:type_name -> dockwell.v1.CloudPrice
-	83,  // 115: dockwell.v1.CloudChoice.prices:type_name -> dockwell.v1.CloudPrice
-	87,  // 116: dockwell.v1.PreviewServerLossResponse.candidates:type_name -> dockwell.v1.ServerLossCandidate
-	88,  // 117: dockwell.v1.ServerLossCandidate.targets:type_name -> dockwell.v1.ServerLossTarget
-	80,  // 118: dockwell.v1.ServerService.ListHetznerOptions:input_type -> dockwell.v1.ListHetznerOptionsRequest
-	68,  // 119: dockwell.v1.ServerService.GetHostToolbox:input_type -> dockwell.v1.GetHostToolboxRequest
-	70,  // 120: dockwell.v1.ServerService.GetServerMesh:input_type -> dockwell.v1.GetServerMeshRequest
-	85,  // 121: dockwell.v1.ServerService.PreviewServerLoss:input_type -> dockwell.v1.PreviewServerLossRequest
-	23,  // 122: dockwell.v1.ServerService.ListServers:input_type -> dockwell.v1.ListServersRequest
-	25,  // 123: dockwell.v1.ServerService.GetServer:input_type -> dockwell.v1.GetServerRequest
-	39,  // 124: dockwell.v1.ServerService.WatchServers:input_type -> dockwell.v1.WatchServersRequest
-	31,  // 125: dockwell.v1.ServerService.GetServerDiskUse:input_type -> dockwell.v1.GetServerDiskUseRequest
-	27,  // 126: dockwell.v1.ServerService.CheckServerPorts:input_type -> dockwell.v1.CheckServerPortsRequest
-	35,  // 127: dockwell.v1.ServerService.SetServerPublicAddress:input_type -> dockwell.v1.SetServerPublicAddressRequest
-	37,  // 128: dockwell.v1.ServerService.RenameServer:input_type -> dockwell.v1.RenameServerRequest
-	13,  // 129: dockwell.v1.ServerService.CreateJoinTicket:input_type -> dockwell.v1.CreateJoinTicketRequest
-	15,  // 130: dockwell.v1.ServerService.GetJoinTicket:input_type -> dockwell.v1.GetJoinTicketRequest
-	17,  // 131: dockwell.v1.ServerService.ListJoinTickets:input_type -> dockwell.v1.ListJoinTicketsRequest
-	19,  // 132: dockwell.v1.ServerService.RevokeJoinTicket:input_type -> dockwell.v1.RevokeJoinTicketRequest
-	58,  // 133: dockwell.v1.ServerService.WatchSystemServices:input_type -> dockwell.v1.WatchSystemServicesRequest
-	62,  // 134: dockwell.v1.ServerService.ReadSystemLog:input_type -> dockwell.v1.ReadSystemLogRequest
-	64,  // 135: dockwell.v1.ServerService.WatchSystemLog:input_type -> dockwell.v1.WatchSystemLogRequest
-	50,  // 136: dockwell.v1.ServerService.GetServerHistory:input_type -> dockwell.v1.GetServerHistoryRequest
-	53,  // 137: dockwell.v1.ServerService.GetContainerHistory:input_type -> dockwell.v1.GetContainerHistoryRequest
-	81,  // 138: dockwell.v1.ServerService.ListHetznerOptions:output_type -> dockwell.v1.ListHetznerOptionsResponse
-	69,  // 139: dockwell.v1.ServerService.GetHostToolbox:output_type -> dockwell.v1.GetHostToolboxResponse
-	71,  // 140: dockwell.v1.ServerService.GetServerMesh:output_type -> dockwell.v1.GetServerMeshResponse
-	86,  // 141: dockwell.v1.ServerService.PreviewServerLoss:output_type -> dockwell.v1.PreviewServerLossResponse
-	24,  // 142: dockwell.v1.ServerService.ListServers:output_type -> dockwell.v1.ListServersResponse
-	26,  // 143: dockwell.v1.ServerService.GetServer:output_type -> dockwell.v1.GetServerResponse
-	40,  // 144: dockwell.v1.ServerService.WatchServers:output_type -> dockwell.v1.WatchServersResponse
-	32,  // 145: dockwell.v1.ServerService.GetServerDiskUse:output_type -> dockwell.v1.GetServerDiskUseResponse
-	29,  // 146: dockwell.v1.ServerService.CheckServerPorts:output_type -> dockwell.v1.CheckServerPortsResponse
-	36,  // 147: dockwell.v1.ServerService.SetServerPublicAddress:output_type -> dockwell.v1.SetServerPublicAddressResponse
-	38,  // 148: dockwell.v1.ServerService.RenameServer:output_type -> dockwell.v1.RenameServerResponse
-	14,  // 149: dockwell.v1.ServerService.CreateJoinTicket:output_type -> dockwell.v1.CreateJoinTicketResponse
-	16,  // 150: dockwell.v1.ServerService.GetJoinTicket:output_type -> dockwell.v1.GetJoinTicketResponse
-	18,  // 151: dockwell.v1.ServerService.ListJoinTickets:output_type -> dockwell.v1.ListJoinTicketsResponse
-	20,  // 152: dockwell.v1.ServerService.RevokeJoinTicket:output_type -> dockwell.v1.RevokeJoinTicketResponse
-	59,  // 153: dockwell.v1.ServerService.WatchSystemServices:output_type -> dockwell.v1.WatchSystemServicesResponse
-	63,  // 154: dockwell.v1.ServerService.ReadSystemLog:output_type -> dockwell.v1.ReadSystemLogResponse
-	65,  // 155: dockwell.v1.ServerService.WatchSystemLog:output_type -> dockwell.v1.WatchSystemLogResponse
-	51,  // 156: dockwell.v1.ServerService.GetServerHistory:output_type -> dockwell.v1.GetServerHistoryResponse
-	54,  // 157: dockwell.v1.ServerService.GetContainerHistory:output_type -> dockwell.v1.GetContainerHistoryResponse
-	138, // [138:158] is the sub-list for method output_type
-	118, // [118:138] is the sub-list for method input_type
-	118, // [118:118] is the sub-list for extension type_name
-	118, // [118:118] is the sub-list for extension extendee
-	0,   // [0:118] is the sub-list for field type_name
+	92,  // 42: dockwell.v1.PublicAddress.known_time:type_name -> google.protobuf.Timestamp
+	95,  // 43: dockwell.v1.PublicAddress.set_by:type_name -> dockwell.v1.Actor
+	47,  // 44: dockwell.v1.ServerInventory.disks:type_name -> dockwell.v1.Disk
+	46,  // 45: dockwell.v1.ServerInventory.tunnels:type_name -> dockwell.v1.CloudflaredTunnel
+	92,  // 46: dockwell.v1.ServerStats.time:type_name -> google.protobuf.Timestamp
+	58,  // 47: dockwell.v1.ServerStats.disks:type_name -> dockwell.v1.DiskUsage
+	96,  // 48: dockwell.v1.ServerStats.uptime:type_name -> google.protobuf.Duration
+	96,  // 49: dockwell.v1.ServerStats.interval:type_name -> google.protobuf.Duration
+	57,  // 50: dockwell.v1.ServerStats.containers:type_name -> dockwell.v1.ContainerUsage
+	49,  // 51: dockwell.v1.ServerStats.disk_io:type_name -> dockwell.v1.DiskIOStats
+	50,  // 52: dockwell.v1.ServerStats.network_io:type_name -> dockwell.v1.NetworkIOStats
+	8,   // 53: dockwell.v1.ServerStats.containers_unread:type_name -> dockwell.v1.ContainerUsageUnread
+	9,   // 54: dockwell.v1.GetServerHistoryRequest.range:type_name -> dockwell.v1.HistoryRange
+	92,  // 55: dockwell.v1.GetServerHistoryResponse.since:type_name -> google.protobuf.Timestamp
+	92,  // 56: dockwell.v1.GetServerHistoryResponse.until:type_name -> google.protobuf.Timestamp
+	96,  // 57: dockwell.v1.GetServerHistoryResponse.bucket:type_name -> google.protobuf.Duration
+	92,  // 58: dockwell.v1.GetServerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
+	53,  // 59: dockwell.v1.GetServerHistoryResponse.points:type_name -> dockwell.v1.ServerHistoryPoint
+	92,  // 60: dockwell.v1.ServerHistoryPoint.time:type_name -> google.protobuf.Timestamp
+	10,  // 61: dockwell.v1.ServerHistoryPoint.state:type_name -> dockwell.v1.HistoryPointState
+	9,   // 62: dockwell.v1.GetContainerHistoryRequest.range:type_name -> dockwell.v1.HistoryRange
+	92,  // 63: dockwell.v1.GetContainerHistoryRequest.created_at:type_name -> google.protobuf.Timestamp
+	92,  // 64: dockwell.v1.GetContainerHistoryResponse.since:type_name -> google.protobuf.Timestamp
+	92,  // 65: dockwell.v1.GetContainerHistoryResponse.until:type_name -> google.protobuf.Timestamp
+	96,  // 66: dockwell.v1.GetContainerHistoryResponse.bucket:type_name -> google.protobuf.Duration
+	92,  // 67: dockwell.v1.GetContainerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
+	56,  // 68: dockwell.v1.GetContainerHistoryResponse.points:type_name -> dockwell.v1.ContainerHistoryPoint
+	92,  // 69: dockwell.v1.ContainerHistoryPoint.time:type_name -> google.protobuf.Timestamp
+	10,  // 70: dockwell.v1.ContainerHistoryPoint.state:type_name -> dockwell.v1.HistoryPointState
+	61,  // 71: dockwell.v1.WatchSystemServicesResponse.list:type_name -> dockwell.v1.SystemServiceList
+	92,  // 72: dockwell.v1.SystemServiceList.time:type_name -> google.protobuf.Timestamp
+	11,  // 73: dockwell.v1.SystemServiceList.init:type_name -> dockwell.v1.SystemInit
+	62,  // 74: dockwell.v1.SystemServiceList.services:type_name -> dockwell.v1.SystemServiceInfo
+	12,  // 75: dockwell.v1.SystemServiceInfo.state:type_name -> dockwell.v1.SystemServiceState
+	92,  // 76: dockwell.v1.SystemServiceInfo.since:type_name -> google.protobuf.Timestamp
+	97,  // 77: dockwell.v1.SystemServiceInfo.guard:type_name -> dockwell.v1.SystemServiceGuard
+	98,  // 78: dockwell.v1.ReadSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
+	92,  // 79: dockwell.v1.ReadSystemLogRequest.since:type_name -> google.protobuf.Timestamp
+	92,  // 80: dockwell.v1.ReadSystemLogRequest.until:type_name -> google.protobuf.Timestamp
+	67,  // 81: dockwell.v1.ReadSystemLogResponse.lines:type_name -> dockwell.v1.SystemLogLine
+	13,  // 82: dockwell.v1.ReadSystemLogResponse.source:type_name -> dockwell.v1.SystemLogSource
+	92,  // 83: dockwell.v1.ReadSystemLogResponse.searched_to:type_name -> google.protobuf.Timestamp
+	98,  // 84: dockwell.v1.WatchSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
+	67,  // 85: dockwell.v1.WatchSystemLogResponse.lines:type_name -> dockwell.v1.SystemLogLine
+	92,  // 86: dockwell.v1.SystemLogLine.time:type_name -> google.protobuf.Timestamp
+	98,  // 87: dockwell.v1.SystemLogLine.level:type_name -> dockwell.v1.LogLevel
+	99,  // 88: dockwell.v1.DockerDiskCategory.kind:type_name -> dockwell.v1.DockerCleanupKind
+	92,  // 89: dockwell.v1.DockerDiskCategory.observed_at:type_name -> google.protobuf.Timestamp
+	100, // 90: dockwell.v1.DockerDiskCategory.blockers:type_name -> dockwell.v1.DockerCleanupReason
+	101, // 91: dockwell.v1.GetHostToolboxResponse.status:type_name -> dockwell.v1.HostToolboxStatus
+	73,  // 92: dockwell.v1.GetServerMeshResponse.servers:type_name -> dockwell.v1.ServerMesh
+	79,  // 93: dockwell.v1.GetServerMeshResponse.links:type_name -> dockwell.v1.ServerMeshLink
+	80,  // 94: dockwell.v1.GetServerMeshResponse.retirements:type_name -> dockwell.v1.ServerMeshRetirement
+	74,  // 95: dockwell.v1.ServerMesh.peers:type_name -> dockwell.v1.ServerMeshPeer
+	78,  // 96: dockwell.v1.ServerMesh.networks:type_name -> dockwell.v1.ServerMeshNetwork
+	76,  // 97: dockwell.v1.ServerMesh.action:type_name -> dockwell.v1.ServerMeshAction
+	75,  // 98: dockwell.v1.ServerMesh.reason:type_name -> dockwell.v1.ServerMeshReason
+	92,  // 99: dockwell.v1.ServerMeshPeer.last_handshake:type_name -> google.protobuf.Timestamp
+	77,  // 100: dockwell.v1.ServerMeshPeer.tests:type_name -> dockwell.v1.ServerMeshPathTest
+	75,  // 101: dockwell.v1.ServerMeshPeer.reason:type_name -> dockwell.v1.ServerMeshReason
+	92,  // 102: dockwell.v1.ServerMeshPeer.switched_at:type_name -> google.protobuf.Timestamp
+	102, // 103: dockwell.v1.ServerMeshPeer.path_switch:type_name -> dockwell.v1.ServerMeshPathSwitch
+	75,  // 104: dockwell.v1.ServerMeshPeer.switch_review_reason:type_name -> dockwell.v1.ServerMeshReason
+	92,  // 105: dockwell.v1.ServerMeshPeer.switch_retry_at:type_name -> google.protobuf.Timestamp
+	92,  // 106: dockwell.v1.ServerMeshPathTest.checked_at:type_name -> google.protobuf.Timestamp
+	78,  // 107: dockwell.v1.ServerMeshLink.from:type_name -> dockwell.v1.ServerMeshNetwork
+	78,  // 108: dockwell.v1.ServerMeshLink.to:type_name -> dockwell.v1.ServerMeshNetwork
+	83,  // 109: dockwell.v1.ListHetznerOptionsResponse.locations:type_name -> dockwell.v1.CloudChoice
+	83,  // 110: dockwell.v1.ListHetznerOptionsResponse.server_types:type_name -> dockwell.v1.CloudChoice
+	83,  // 111: dockwell.v1.ListHetznerOptionsResponse.images:type_name -> dockwell.v1.CloudChoice
+	83,  // 112: dockwell.v1.ListHetznerOptionsResponse.ssh_keys:type_name -> dockwell.v1.CloudChoice
+	85,  // 113: dockwell.v1.ListHetznerOptionsResponse.servers:type_name -> dockwell.v1.CloudServer
+	83,  // 114: dockwell.v1.ListHetznerOptionsResponse.load_balancer_types:type_name -> dockwell.v1.CloudChoice
+	84,  // 115: dockwell.v1.ListHetznerOptionsResponse.floating_ip_prices:type_name -> dockwell.v1.CloudPrice
+	84,  // 116: dockwell.v1.CloudChoice.prices:type_name -> dockwell.v1.CloudPrice
+	88,  // 117: dockwell.v1.PreviewServerLossResponse.candidates:type_name -> dockwell.v1.ServerLossCandidate
+	89,  // 118: dockwell.v1.ServerLossCandidate.targets:type_name -> dockwell.v1.ServerLossTarget
+	81,  // 119: dockwell.v1.ServerService.ListHetznerOptions:input_type -> dockwell.v1.ListHetznerOptionsRequest
+	69,  // 120: dockwell.v1.ServerService.GetHostToolbox:input_type -> dockwell.v1.GetHostToolboxRequest
+	71,  // 121: dockwell.v1.ServerService.GetServerMesh:input_type -> dockwell.v1.GetServerMeshRequest
+	86,  // 122: dockwell.v1.ServerService.PreviewServerLoss:input_type -> dockwell.v1.PreviewServerLossRequest
+	24,  // 123: dockwell.v1.ServerService.ListServers:input_type -> dockwell.v1.ListServersRequest
+	26,  // 124: dockwell.v1.ServerService.GetServer:input_type -> dockwell.v1.GetServerRequest
+	40,  // 125: dockwell.v1.ServerService.WatchServers:input_type -> dockwell.v1.WatchServersRequest
+	32,  // 126: dockwell.v1.ServerService.GetServerDiskUse:input_type -> dockwell.v1.GetServerDiskUseRequest
+	28,  // 127: dockwell.v1.ServerService.CheckServerPorts:input_type -> dockwell.v1.CheckServerPortsRequest
+	36,  // 128: dockwell.v1.ServerService.SetServerPublicAddress:input_type -> dockwell.v1.SetServerPublicAddressRequest
+	38,  // 129: dockwell.v1.ServerService.RenameServer:input_type -> dockwell.v1.RenameServerRequest
+	14,  // 130: dockwell.v1.ServerService.CreateJoinTicket:input_type -> dockwell.v1.CreateJoinTicketRequest
+	16,  // 131: dockwell.v1.ServerService.GetJoinTicket:input_type -> dockwell.v1.GetJoinTicketRequest
+	18,  // 132: dockwell.v1.ServerService.ListJoinTickets:input_type -> dockwell.v1.ListJoinTicketsRequest
+	20,  // 133: dockwell.v1.ServerService.RevokeJoinTicket:input_type -> dockwell.v1.RevokeJoinTicketRequest
+	59,  // 134: dockwell.v1.ServerService.WatchSystemServices:input_type -> dockwell.v1.WatchSystemServicesRequest
+	63,  // 135: dockwell.v1.ServerService.ReadSystemLog:input_type -> dockwell.v1.ReadSystemLogRequest
+	65,  // 136: dockwell.v1.ServerService.WatchSystemLog:input_type -> dockwell.v1.WatchSystemLogRequest
+	51,  // 137: dockwell.v1.ServerService.GetServerHistory:input_type -> dockwell.v1.GetServerHistoryRequest
+	54,  // 138: dockwell.v1.ServerService.GetContainerHistory:input_type -> dockwell.v1.GetContainerHistoryRequest
+	82,  // 139: dockwell.v1.ServerService.ListHetznerOptions:output_type -> dockwell.v1.ListHetznerOptionsResponse
+	70,  // 140: dockwell.v1.ServerService.GetHostToolbox:output_type -> dockwell.v1.GetHostToolboxResponse
+	72,  // 141: dockwell.v1.ServerService.GetServerMesh:output_type -> dockwell.v1.GetServerMeshResponse
+	87,  // 142: dockwell.v1.ServerService.PreviewServerLoss:output_type -> dockwell.v1.PreviewServerLossResponse
+	25,  // 143: dockwell.v1.ServerService.ListServers:output_type -> dockwell.v1.ListServersResponse
+	27,  // 144: dockwell.v1.ServerService.GetServer:output_type -> dockwell.v1.GetServerResponse
+	41,  // 145: dockwell.v1.ServerService.WatchServers:output_type -> dockwell.v1.WatchServersResponse
+	33,  // 146: dockwell.v1.ServerService.GetServerDiskUse:output_type -> dockwell.v1.GetServerDiskUseResponse
+	30,  // 147: dockwell.v1.ServerService.CheckServerPorts:output_type -> dockwell.v1.CheckServerPortsResponse
+	37,  // 148: dockwell.v1.ServerService.SetServerPublicAddress:output_type -> dockwell.v1.SetServerPublicAddressResponse
+	39,  // 149: dockwell.v1.ServerService.RenameServer:output_type -> dockwell.v1.RenameServerResponse
+	15,  // 150: dockwell.v1.ServerService.CreateJoinTicket:output_type -> dockwell.v1.CreateJoinTicketResponse
+	17,  // 151: dockwell.v1.ServerService.GetJoinTicket:output_type -> dockwell.v1.GetJoinTicketResponse
+	19,  // 152: dockwell.v1.ServerService.ListJoinTickets:output_type -> dockwell.v1.ListJoinTicketsResponse
+	21,  // 153: dockwell.v1.ServerService.RevokeJoinTicket:output_type -> dockwell.v1.RevokeJoinTicketResponse
+	60,  // 154: dockwell.v1.ServerService.WatchSystemServices:output_type -> dockwell.v1.WatchSystemServicesResponse
+	64,  // 155: dockwell.v1.ServerService.ReadSystemLog:output_type -> dockwell.v1.ReadSystemLogResponse
+	66,  // 156: dockwell.v1.ServerService.WatchSystemLog:output_type -> dockwell.v1.WatchSystemLogResponse
+	52,  // 157: dockwell.v1.ServerService.GetServerHistory:output_type -> dockwell.v1.GetServerHistoryResponse
+	55,  // 158: dockwell.v1.ServerService.GetContainerHistory:output_type -> dockwell.v1.GetContainerHistoryResponse
+	139, // [139:159] is the sub-list for method output_type
+	119, // [119:139] is the sub-list for method input_type
+	119, // [119:119] is the sub-list for extension type_name
+	119, // [119:119] is the sub-list for extension extendee
+	0,   // [0:119] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_server_proto_init() }
@@ -8216,7 +8299,7 @@ func file_dockwell_v1_server_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_server_proto_rawDesc), len(file_dockwell_v1_server_proto_rawDesc)),
-			NumEnums:      13,
+			NumEnums:      14,
 			NumMessages:   78,
 			NumExtensions: 0,
 			NumServices:   1,

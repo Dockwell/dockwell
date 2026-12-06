@@ -12,7 +12,7 @@ const hz1 = aServer({ id: "srv_1", name: "hz-1", controlServer: true });
 const hz2 = aServer({ id: "srv_2", name: "hz-1-2" });
 
 describe("Renaming a server from its page", () => {
-  it("renames it from the header menu, and the page reads the new name as the fleet's stream says it", async () => {
+  it("renames it from the Settings tab, and the page reads the new name as the fleet's stream says it", async () => {
     const user = userEvent.setup();
     const servers = feed<WatchServersResponse>();
     servers.push(changed(hz1), changed(hz2), snapshotComplete);
@@ -22,10 +22,10 @@ describe("Renaming a server from its page", () => {
       servers.push(changed(renamed));
       return { server: renamed };
     });
-    renderAt("/servers/srv_2", { servers: { watchServers: servers.stream, renameServer } });
+    renderAt("/servers/srv_2/settings", { servers: { watchServers: servers.stream, renameServer } });
     await screen.findByRole("heading", { level: 1, name: "hz-1-2" });
-    await user.click(await screen.findByRole("button", { name: "Actions for hz-1-2" }));
-    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const settingsPanel = await screen.findByRole("region", { name: "Server settings" });
+    await user.click(within(settingsPanel).getByRole("button", { name: "Rename" }));
     const sheet = await screen.findByRole("dialog", { name: "Rename server" });
     // Which server, under the title, whole to a screen reader.
     expect(within(sheet).getByText("hz-1-2", { selector: ".dw-sr, .middle-name-head" })).toBeInTheDocument();
@@ -46,7 +46,7 @@ describe("Renaming a server from its page", () => {
 });
 
 describe("The server page's header menu", () => {
-  it("holds what names and finds the server, then where the scheduler places, then what ends a run", async () => {
+  it("keeps scheduling, Reboot and removal while server settings live on the Settings tab", async () => {
     const user = userEvent.setup();
     const servers = feed<WatchServersResponse>();
     servers.push(changed(hz1), changed(aServer({ ...hz2, cordoned: true })), snapshotComplete);
@@ -59,26 +59,16 @@ describe("The server page's header menu", () => {
     expect(within(header).getByRole("button", { name: "Uncordon hz-1-2" })).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Actions for hz-1-2" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Rename",
-      "Set public address",
-      "Edit labels",
       "Drain",
       "Uncordon",
       "Reboot",
       "Remove from fleet",
     ]);
-    await user.click(screen.getByRole("menuitem", { name: "Set public address" }));
-    expect(await screen.findByRole("dialog", { name: "Set public address" })).toBeVisible();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Actions for hz-1-2" }));
-    await user.click(screen.getByRole("menuitem", { name: "Edit labels" }));
-    expect(await screen.findByRole("dialog", { name: "Server labels" })).toBeVisible();
   });
 });
 
-describe("The header menu's public address and scheduling", () => {
-  it("says Change public address once one is known, and opens on the one someone set", async () => {
+describe("The Settings tab's public address and header menu scheduling", () => {
+  it("opens SetPublicAddressSheet on the address someone set from the Settings tab", async () => {
     const user = userEvent.setup();
     const servers = feed<WatchServersResponse>();
     const known = aServer({
@@ -90,10 +80,10 @@ describe("The header menu's public address and scheduling", () => {
       },
     });
     servers.push(changed(hz1), changed(known), snapshotComplete);
-    renderAt("/servers/srv_2", { servers: { watchServers: servers.stream } });
-    await screen.findByRole("heading", { level: 1, name: "hz-1-2" });
-    await user.click(await screen.findByRole("button", { name: "Actions for hz-1-2" }));
-    await user.click(screen.getByRole("menuitem", { name: "Change public address" }));
+    renderAt("/servers/srv_2/settings", { servers: { watchServers: servers.stream } });
+    const settingsPanel = await screen.findByRole("region", { name: "Server settings" });
+    const addressRow = within(settingsPanel).getByText("Public address").closest(".server-settings-row") as HTMLElement;
+    await user.click(within(addressRow).getByRole("button", { name: "Change" }));
     const sheet = await screen.findByRole("dialog", { name: "Set public address" });
     expect(within(sheet).getByRole("textbox")).toHaveValue("2001:db8::7");
   });

@@ -239,7 +239,7 @@ func (c *Collector) Stats(ctx context.Context, now time.Time) *dockwellv1.Server
 		st.Disks = append(st.Disks, &dockwellv1.DiskUsage{MountPoint: m.point, UsedBytes: used, SizeBytes: size})
 	}
 	st.DiskReadBytes, st.DiskWrittenBytes, st.DiskIo = c.diskStats()
-	st.Containers, st.ContainersOmitted = c.containerUsage(ctx, now)
+	st.Containers, st.ContainersOmitted, st.ContainersUnread = c.containerUsage(ctx, now)
 
 	c.prev = cur
 	return st

@@ -517,6 +517,10 @@ message ServiceRevision {
   // the image an earlier revision built. Numbered apart, as open work adds to
   // this message.
   Build build = 130;
+  // The Git build source recorded in this revision's spec (repository, branch
+  // or tag, and pinned commit), set even on rollbacks or config-only revisions
+  // where build is unset.
+  dockwell.resource.v1alpha1.GitSource git_source = 131;
 }
 
 // DeployServiceRequest names a service and the image to run.

@@ -984,6 +984,26 @@ message ServerStats {
   // How many running containers on this server were left out of containers by
   // the 128-container history cap. 0 when every running container fit.
   uint32 containers_omitted = 23;
+  // Why the agent couldn't read container usage from cgroups for this sample.
+  // Unspecified when usage was read, when no running container was missing its
+  // cgroup, or from an older agent.
+  ContainerUsageUnread containers_unread = 24;
+}
+
+// ContainerUsageUnread says why a server's agent couldn't read container usage
+// from cgroups, so the panel can state the real cause and how to fix it.
+enum ContainerUsageUnread {
+  // Usage was read, or no cgroup read problem was observed.
+  CONTAINER_USAGE_UNREAD_UNSPECIFIED = 0;
+  // cgroup v2 isn't mounted at /sys/fs/cgroup (for example, the host runs cgroup v1).
+  CONTAINER_USAGE_UNREAD_NO_CGROUP_V2 = 1;
+  // The agent lacked permission to read /sys/fs/cgroup or /proc/<pid>/cgroup.
+  CONTAINER_USAGE_UNREAD_PERMISSION_DENIED = 2;
+  // cgroup v2 is mounted, but its memory controller isn't enabled.
+  CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING = 3;
+  // cgroup v2 is mounted and readable, but no running container's cgroup was
+  // found under it (for example, nested containers or another cgroup namespace).
+  CONTAINER_USAGE_UNREAD_CGROUP_NOT_FOUND = 4;
 }
 
 // DiskIOStats carries cumulative read and write counters for one whole block

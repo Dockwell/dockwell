@@ -80,6 +80,7 @@ import { Route as ShellServersServerIdImportRouteImport } from './routes/_shell/
 import { Route as ShellServersServerIdLogRouteImport } from './routes/_shell/servers.$serverId.log'
 import { Route as ShellServersServerIdProcessesRouteImport } from './routes/_shell/servers.$serverId.processes'
 import { Route as ShellServersServerIdServicesRouteImport } from './routes/_shell/servers.$serverId.services'
+import { Route as ShellServersServerIdSettingsRouteImport } from './routes/_shell/servers.$serverId.settings'
 import { Route as ShellServersServerIdTerminalRouteImport } from './routes/_shell/servers.$serverId.terminal'
 import { Route as ShellServersServerIdToolboxRouteImport } from './routes/_shell/servers.$serverId.toolbox'
 import { Route as ShellServersServerIdUpdatesRouteImport } from './routes/_shell/servers.$serverId.updates'
@@ -478,6 +479,12 @@ const ShellServersServerIdServicesRoute =
     path: '/servers/$serverId/services',
     getParentRoute: () => ShellRoute,
   } as any)
+const ShellServersServerIdSettingsRoute =
+  ShellServersServerIdSettingsRouteImport.update({
+    id: '/servers/$serverId/settings',
+    path: '/servers/$serverId/settings',
+    getParentRoute: () => ShellRoute,
+  } as any)
 const ShellServersServerIdTerminalRoute =
   ShellServersServerIdTerminalRouteImport.update({
     id: '/servers/$serverId/terminal',
@@ -721,6 +728,7 @@ export interface FileRoutesByFullPath {
   '/servers/$serverId/log': typeof ShellServersServerIdLogRoute
   '/servers/$serverId/processes': typeof ShellServersServerIdProcessesRoute
   '/servers/$serverId/services': typeof ShellServersServerIdServicesRoute
+  '/servers/$serverId/settings': typeof ShellServersServerIdSettingsRoute
   '/servers/$serverId/terminal': typeof ShellServersServerIdTerminalRoute
   '/servers/$serverId/toolbox': typeof ShellServersServerIdToolboxRoute
   '/servers/$serverId/updates': typeof ShellServersServerIdUpdatesRoute
@@ -812,6 +820,7 @@ export interface FileRoutesByTo {
   '/servers/$serverId/log': typeof ShellServersServerIdLogRoute
   '/servers/$serverId/processes': typeof ShellServersServerIdProcessesRoute
   '/servers/$serverId/services': typeof ShellServersServerIdServicesRoute
+  '/servers/$serverId/settings': typeof ShellServersServerIdSettingsRoute
   '/servers/$serverId/terminal': typeof ShellServersServerIdTerminalRoute
   '/servers/$serverId/toolbox': typeof ShellServersServerIdToolboxRoute
   '/servers/$serverId/updates': typeof ShellServersServerIdUpdatesRoute
@@ -909,6 +918,7 @@ export interface FileRoutesById {
   '/_shell/servers/$serverId/log': typeof ShellServersServerIdLogRoute
   '/_shell/servers/$serverId/processes': typeof ShellServersServerIdProcessesRoute
   '/_shell/servers/$serverId/services': typeof ShellServersServerIdServicesRoute
+  '/_shell/servers/$serverId/settings': typeof ShellServersServerIdSettingsRoute
   '/_shell/servers/$serverId/terminal': typeof ShellServersServerIdTerminalRoute
   '/_shell/servers/$serverId/toolbox': typeof ShellServersServerIdToolboxRoute
   '/_shell/servers/$serverId/updates': typeof ShellServersServerIdUpdatesRoute
@@ -1005,6 +1015,7 @@ export interface FileRouteTypes {
     | '/servers/$serverId/log'
     | '/servers/$serverId/processes'
     | '/servers/$serverId/services'
+    | '/servers/$serverId/settings'
     | '/servers/$serverId/terminal'
     | '/servers/$serverId/toolbox'
     | '/servers/$serverId/updates'
@@ -1096,6 +1107,7 @@ export interface FileRouteTypes {
     | '/servers/$serverId/log'
     | '/servers/$serverId/processes'
     | '/servers/$serverId/services'
+    | '/servers/$serverId/settings'
     | '/servers/$serverId/terminal'
     | '/servers/$serverId/toolbox'
     | '/servers/$serverId/updates'
@@ -1192,6 +1204,7 @@ export interface FileRouteTypes {
     | '/_shell/servers/$serverId/log'
     | '/_shell/servers/$serverId/processes'
     | '/_shell/servers/$serverId/services'
+    | '/_shell/servers/$serverId/settings'
     | '/_shell/servers/$serverId/terminal'
     | '/_shell/servers/$serverId/toolbox'
     | '/_shell/servers/$serverId/updates'
@@ -1717,6 +1730,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellServersServerIdServicesRouteImport
       parentRoute: typeof ShellRoute
     }
+    '/_shell/servers/$serverId/settings': {
+      id: '/_shell/servers/$serverId/settings'
+      path: '/servers/$serverId/settings'
+      fullPath: '/servers/$serverId/settings'
+      preLoaderRoute: typeof ShellServersServerIdSettingsRouteImport
+      parentRoute: typeof ShellRoute
+    }
     '/_shell/servers/$serverId/terminal': {
       id: '/_shell/servers/$serverId/terminal'
       path: '/servers/$serverId/terminal'
@@ -2052,6 +2072,7 @@ interface ShellRouteChildren {
   ShellServersServerIdLogRoute: typeof ShellServersServerIdLogRoute
   ShellServersServerIdProcessesRoute: typeof ShellServersServerIdProcessesRoute
   ShellServersServerIdServicesRoute: typeof ShellServersServerIdServicesRoute
+  ShellServersServerIdSettingsRoute: typeof ShellServersServerIdSettingsRoute
   ShellServersServerIdTerminalRoute: typeof ShellServersServerIdTerminalRoute
   ShellServersServerIdToolboxRoute: typeof ShellServersServerIdToolboxRoute
   ShellServersServerIdUpdatesRoute: typeof ShellServersServerIdUpdatesRoute
@@ -2116,6 +2137,7 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellServersServerIdLogRoute: ShellServersServerIdLogRoute,
   ShellServersServerIdProcessesRoute: ShellServersServerIdProcessesRoute,
   ShellServersServerIdServicesRoute: ShellServersServerIdServicesRoute,
+  ShellServersServerIdSettingsRoute: ShellServersServerIdSettingsRoute,
   ShellServersServerIdTerminalRoute: ShellServersServerIdTerminalRoute,
   ShellServersServerIdToolboxRoute: ShellServersServerIdToolboxRoute,
   ShellServersServerIdUpdatesRoute: ShellServersServerIdUpdatesRoute,
