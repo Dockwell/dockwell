@@ -315,6 +315,68 @@ describe("the backups page", () => {
     expect(await within(destinations).findByText(/^Only on web-1's disk, unencrypted/)).toBeVisible();
   });
 
+  it("falls back to each server's when the fleet watch fails before it hears anything (#1073, C3)", async () => {
+    async function* broken(): AsyncGenerator<WatchServersResponse> {
+      yield* [];
+      throw new ConnectError("no fleet", Code.Unavailable);
+    }
+    renderAt("/backups", api([aBackup()], { servers: { watchServers: broken } }));
+    const destinations = await screen.findByRole("region", { name: "Destinations" });
+    expect(await within(destinations).findByText(/^Only on each server's disk, unencrypted/)).toBeVisible();
+  });
+
+  it("keeps each schedule's own line on a phone, where Destinations comes after the runs (#1073, C3)", async () => {
+    onPhone();
+    renderAt(
+      "/backups",
+      api([aBackup()], {
+        servers: { watchServers: oneServer },
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          listBackupDestinations: () => ({}),
+          listBackupPolicies: () => ({
+            policies: [
+              {
+                id: "bpl_1",
+                name: "orders-daily",
+                environmentId: "env_1",
+                spec: { volume: "orders", at: "03:00", keep: 7 },
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    const panel = await screen.findByRole("region", { name: "Schedules" });
+    expect(await within(panel).findByText(/^Kept only on the server, unencrypted/)).toBeVisible();
+  });
+
+  it("doesn't show a schedule's line while storage is still loading, then drop it (#1073, C3)", async () => {
+    renderAt(
+      "/backups",
+      api([aBackup()], {
+        connections: { listConnections: () => new Promise(() => {}) },
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          listBackupDestinations: () => ({}),
+          listBackupPolicies: () => ({
+            policies: [
+              {
+                id: "bpl_1",
+                name: "orders-daily",
+                environmentId: "env_1",
+                spec: { volume: "orders", at: "03:00", keep: 7 },
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    const panel = await screen.findByRole("region", { name: "Schedules" });
+    expect(await within(panel).findByText("orders-daily")).toBeVisible();
+    expect(within(panel).queryByText(/Kept only on the server/)).toBeNull();
+  });
+
   it("counts only storage a backup can use, so an app's bucket doesn't hide the line twice over (#1073, C3)", async () => {
     const appBucket = create(ConnectionInfoSchema, {
       id: "cnx_app",

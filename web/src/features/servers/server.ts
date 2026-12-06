@@ -136,6 +136,8 @@ export interface FleetView {
   status: FleetState["status"];
   /** Every server, or undefined until the first snapshot arrives. */
   servers: readonly ServerSummary[] | undefined;
+  /** The watch failed before its first snapshot, so the servers aren't known and won't be until it reconnects. */
+  failed: boolean;
   /** True from the second server on. A single-server user never sees fleet concepts before then. */
   fleet: boolean;
   /** The one server, while there is exactly one. */
@@ -166,6 +168,7 @@ export function fleetView(state: FleetState, prev?: FleetView): FleetView {
   const next: FleetView = {
     status: state.status,
     servers,
+    failed: state.status === "connecting" && state.error !== undefined,
     fleet: (servers?.length ?? 0) > 1,
     only: servers?.length === 1 ? servers[0] : undefined,
     counts,
@@ -225,6 +228,7 @@ function sameView(a: FleetView, b: FleetView): boolean {
   return (
     a.status === b.status &&
     a.servers === b.servers &&
+    a.failed === b.failed &&
     a.counts.connected === b.counts.connected &&
     a.counts.strained === b.counts.strained &&
     a.counts.down === b.counts.down &&

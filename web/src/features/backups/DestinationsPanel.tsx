@@ -54,8 +54,8 @@ export function DestinationsPanel({
   // Until the fleet's first snapshot, it isn't known whether there's one server to name, so the line holds
   // its place rather than say "each server's" and then change; outside the shell, "each server's" is all
   // there is (#1073, C3).
-  // A watch that failed before it heard anything falls back to "each server's" rather than load for ever.
-  const fleetKnown = !view || view.servers !== undefined || view.status !== "connecting";
+  // A watch that failed before it heard anything falls back to "each server's" rather than wait for ever.
+  const fleetKnown = !view || view.servers !== undefined || view.failed;
   const [adding, setAdding] = useState<"choose" | "s3" | "sftp">();
   const [editing, setEditing] = useState<BackupDestinationInfo>();
   const add = () => setAdding(offerSFTP ? "choose" : "s3");
@@ -111,7 +111,7 @@ export function DestinationsPanel({
             }
           >
             {!fleetKnown ? (
-              <Skeleton width={200} height={14} />
+              <Skeleton inline text="label" width={200} />
             ) : only ? (
               t`Only on ${only}'s disk, unencrypted`
             ) : (
