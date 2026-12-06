@@ -9,12 +9,13 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
 import { sentence } from "../../lib/errors";
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { usePolicies } from "../backups/PoliciesPanel";
 import { policyName, useScheduleWords } from "../backups/words";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import "../backups/Backups.css";
+import { useWhenWords } from "../shell/When";
 
 /** How many of a database's backups the line shows, newest first. */
 const shown = 5;
@@ -26,6 +27,7 @@ const shown = 5;
  */
 export function NeedBackups({ install, need }: { install: CatalogInstall; need: string }) {
   const { t, i18n } = useLingui();
+  const whenWords = useWhenWords();
   const transport = useTransport();
   const sheet = useChangeSheet();
   const may = useMay();
@@ -116,7 +118,7 @@ export function NeedBackups({ install, need }: { install: CatalogInstall; need: 
             </span>
             <span className="app-backup-latest">
               {[
-                b.startedAt ? formatDateTime(timestampDate(b.startedAt), i18n.locale) : "",
+                b.startedAt ? whenWords(timestampDate(b.startedAt)) : "",
                 b.state === BackupState.DONE ? formatBytes(b.sizeBytes, i18n.locale) : state(b.state),
               ]
                 .filter(Boolean)
@@ -165,7 +167,8 @@ export function NeedBackups({ install, need }: { install: CatalogInstall; need: 
  * app's volumes are backed up apart from it.
  */
 export function NeedBackupsSaid({ install, need }: { install: CatalogInstall; need: string }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
+  const whenWords = useWhenWords();
   const listed = useQuery(CatalogService.method.listCatalogNeedBackups, {
     id: install.projectId,
     need,
@@ -178,13 +181,11 @@ export function NeedBackupsSaid({ install, need }: { install: CatalogInstall; ne
   const how = schedule?.spec ? words(schedule.spec) : t`By hand`;
   if (listed.isPending) return <>{how}</>;
   const last = listed.data?.backups.find((b) => b.state === BackupState.DONE)?.startedAt;
+  const lastWords = last ? whenWords(timestampDate(last)) : "";
   return (
     <>
       {how}
-      <span className="card-row-quiet">
-        {" "}
-        · {last ? t`last ${formatDateTime(timestampDate(last), i18n.locale)}` : t`none yet`}
-      </span>
+      <span className="card-row-quiet"> · {lastWords ? t`last ${lastWords}` : t`none yet`}</span>
     </>
   );
 }

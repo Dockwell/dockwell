@@ -365,17 +365,16 @@ func (e *Engine) goingBack(ctx context.Context, items []item) ([]Note, error) {
 			continue
 		}
 		m := moves[k]
-		when := m.At.UTC().Format("2006-01-02 15:04 UTC")
 		to := database.Series(now.Engine, desired.GetApp().GetImage())
 		if backRefused(now.Engine, to, m.FromSeries) {
 			if to == "" {
-				return nil, fault.New(ErrInvalid, "%s's data moved from %s to %s when it moved to %s %s on %s, so %s holds %s %s's data from before then. "+
+				return nil, fault.New(ErrInvalid, "%s's data moved from %s to %s when it moved to %s %s, so %s holds %s %s's data from before then. "+
 					"%s doesn't name the release it runs, and %s upgrades older data in place, so its mount stays as it is. "+
-					"Keep %s mounted, or name %s %s to go back to that data", it.ref.Name, m.From, m.To, now.Engine.Name, m.ToSeries, when, m.From, now.Engine.Name, m.FromSeries,
+					"Keep %s mounted, or name %s %s to go back to that data", it.ref.Name, m.From, m.To, now.Engine.Name, m.ToSeries, m.From, now.Engine.Name, m.FromSeries,
 					desired.GetApp().GetImage(), now.Engine.Name, was.Volume, now.Engine.Name, m.FromSeries)
 			}
-			return nil, fault.New(ErrInvalid, "%s's data moved from %s to %s when it moved to %s %s on %s, so %s holds %s %s's data from before then, which %s %s would take as it is, and its mount stays as it is. "+
-				"Keep %s mounted, or undo that move to go back to %s %s", it.ref.Name, m.From, m.To, now.Engine.Name, m.ToSeries, when, m.From, now.Engine.Name, m.FromSeries,
+			return nil, fault.New(ErrInvalid, "%s's data moved from %s to %s when it moved to %s %s, so %s holds %s %s's data from before then, which %s %s would take as it is, and its mount stays as it is. "+
+				"Keep %s mounted, or undo that move to go back to %s %s", it.ref.Name, m.From, m.To, now.Engine.Name, m.ToSeries, m.From, now.Engine.Name, m.FromSeries,
 				now.Engine.Name, to, was.Volume, now.Engine.Name, m.FromSeries)
 		}
 		stays := "stays there"
@@ -386,8 +385,8 @@ func (e *Engine) goingBack(ctx context.Context, items []item) ([]Note, error) {
 		}
 		notes = append(notes, Note{
 			Reason: "database_back", Ref: it.ref, Names: []string{m.From, was.Volume}, Named: true,
-			Message: fmt.Sprintf("%s goes back to %s, which holds its data from before it moved to %s %s on %s. What was written since is in %s, %s",
-				it.ref.Name, m.From, now.Engine.Name, m.ToSeries, when, was.Volume, stays),
+			Message: fmt.Sprintf("%s goes back to %s, which holds its data from before it moved to %s %s. What was written since is in %s, %s",
+				it.ref.Name, m.From, now.Engine.Name, m.ToSeries, was.Volume, stays),
 		})
 	}
 	return notes, nil

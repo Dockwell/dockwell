@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -43,6 +44,14 @@ interface TableColumnBase {
    * one a machine value, and the rest text.
    */
   skeleton?: TableSkeleton;
+  /**
+   * The column a row is for, as its name: it keeps a floor at every width, and stays
+   * in sight while the rest scrolls past it. Every table names one: under test, a table
+   * that doesn't is an error, as a guess picks the wrong one (#1206 audit's review, M5).
+   */
+  primary?: boolean;
+  /** A class for the column's header and cells, as a page that folds a column away at a width needs. */
+  className?: string;
 }
 
 /**
@@ -129,14 +138,84 @@ function fromControl(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>
 }
 
 /** The shape a column's cells take while loading, where the column doesn't say. */
-function skeletonOf(column: TableColumnBase & { key: string }, index: number): TableSkeleton {
+function skeletonOf(column: TableColumnBase & { key: string }, index: number, primary: number): TableSkeleton {
   if (column.skeleton) return column.skeleton;
-  if (index === 0) return "name";
+  if (index === primary) return "name";
   if (unseen(column.header)) return "action";
   if (/^(status|state|health)$/i.test(column.key)) return "pill";
   if (column.align === "right") return "number";
   if (column.mono) return "mono";
   return "text";
+}
+
+/** Whether this runs under the panel's or the kit's tests, where a table must name its primary column. */
+const UNDER_TEST =
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.["NODE_ENV"] === "test";
+
+/**
+ * The column a row is for: the one that says so. A table that names none is an error
+ * under test; elsewhere it falls back on the first column someone sees a header for,
+ * past a column of boxes, rather than draw no floor at all.
+ */
+export function primaryIndex(columns: readonly (TableColumnBase & { key: string })[], caption = ""): number {
+  const said = columns.findIndex((column) => column.primary);
+  if (said >= 0) return said;
+  if (UNDER_TEST && columns.length > 1) {
+    throw new Error(
+      `Table${caption ? ` "${caption}"` : ""} names no primary column: mark the column its rows are named by with primary: true`,
+    );
+  }
+  const first = columns.findIndex((column) => column.skeleton !== "none" && !unseen(column.header));
+  return Math.max(0, first);
+}
+
+/** The narrowest a column of no width of its own, past the primary, may get before the table scrolls. */
+const OTHER_FLOOR = "var(--dw-table-other-min)";
+
+/**
+ * The narrowest the table gets before it scrolls: every column's own width, the
+ * primary's floor, and a little for each other column of no width, so a table laid
+ * out by its first row still never squeezes the column a row is for. Percentages
+ * are of the table, so the rest is divided by what they leave.
+ */
+export function tableFloor(columns: readonly (TableColumnBase & { key: string })[], primary: number): string {
+  const terms: string[] = [];
+  let percent = 0;
+  columns.forEach((column, index) => {
+    // A width that isn't a length or a share, such as auto or max-content, sets no floor:
+    // in a calc it would void the table's whole min-width (#1206 audit's review, M4).
+    const width = isLength(column.width) ? column.width : undefined;
+    if (index === primary) {
+      terms.push(
+        width === undefined ? "var(--dw-table-primary-min)" : `max(var(--dw-table-primary-min), ${cssWidth(width)})`,
+      );
+      return;
+    }
+    if (width === undefined) {
+      terms.push(OTHER_FLOOR);
+      return;
+    }
+    if (typeof width === "string" && /^\d+(\.\d+)?%$/.test(width.trim())) {
+      percent += Number.parseFloat(width);
+      return;
+    }
+    terms.push(cssWidth(width));
+  });
+  const sum = terms.join(" + ");
+  const left = Math.max(0.2, 1 - percent / 100);
+  return left === 1 ? `calc(${sum})` : `calc((${sum}) / ${Number(left.toFixed(4))})`;
+}
+
+/** A width a calc can add up: a number of pixels, a length, a percentage, or a calc of its own. */
+function isLength(width: number | string | undefined): width is number | string {
+  if (typeof width === "number") return Number.isFinite(width);
+  if (typeof width !== "string") return false;
+  const w = width.trim();
+  return /^(\d+(\.\d+)?|\.\d+)(px|rem|em|ch|ex|vw|vh|%)$/.test(w) || /^(calc|min|max|clamp)\(/.test(w);
+}
+
+function cssWidth(width: number | string): string {
+  return typeof width === "number" ? `${width}px` : width;
 }
 
 /** A header no one sees, as a column of row actions has: none, or words only for assistive technology. */
@@ -217,6 +296,28 @@ export function Table<Row extends object = Record<string, unknown>>({
   const clickable = onRowClick !== undefined;
   const scrolls = maxHeight !== undefined;
   const wrapStyle: CSSProperties | undefined = scrolls ? { maxHeight } : undefined;
+  const primary = primaryIndex(columns, caption);
+  const lastColumn = columns[columns.length - 1];
+  // A row's actions sit in a last column no one sees a header for, and stay in reach while the rest scrolls.
+  const actions = columns.length > 1 && lastColumn && unseen(lastColumn.header) ? columns.length - 1 : -1;
+  // The start stays in sight only where every column before the primary has a width of its own to stand beside.
+  const pinStart = columns.slice(0, primary).every((column) => typeof column.width === "number");
+  const startOffsets = columns.map((_, index) =>
+    columns.slice(0, index).reduce((sum, column) => sum + (typeof column.width === "number" ? column.width : 0), 0),
+  );
+  const floor = tableFloor(columns, primary);
+  const placeOf = (index: number) =>
+    cx(
+      index === primary && "is-primary",
+      pinStart && index <= primary && "is-pinned-start",
+      index === primary && pinStart && "is-pinned-start-edge",
+      index === actions && "is-actions",
+    );
+  const pinStyle = (index: number): CSSProperties | undefined =>
+    pinStart && index <= primary && index > 0
+      ? ({ "--dw-pin-left": `${startOffsets[index]}px` } as CSSProperties)
+      : undefined;
+  useTableOverflow(wrapRef);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Keeps focus on a refreshed or reordered row, and returns focus to the list when a focused row disappears.
   useLayoutEffect(() => {
     const focused = focusedRef.current;
@@ -263,17 +364,25 @@ export function Table<Row extends object = Record<string, unknown>>({
         {...(scrolls && !clickable ? { tabIndex: 0, role: "region", "aria-label": caption } : {})}
       >
         {/* Its shapes are for the eye: assistive technology hears the label, then the rows once they land. */}
-        <table className={cx("dw-table", `dw-table-${density}`)} aria-hidden={waiting || undefined}>
+        <table
+          className={cx("dw-table", `dw-table-${density}`)}
+          style={{ minWidth: floor }}
+          aria-hidden={waiting || undefined}
+        >
           {/* Named once its rows are there: the region's label says what is on its way until then. */}
           {caption && !waiting ? <caption className="dw-sr">{caption}</caption> : null}
           <thead>
             <tr>
-              {columns.map((column) => (
+              {columns.map((column, index) => (
                 <th
                   key={column.key}
                   scope="col"
-                  className={cx(column.align === "right" && "is-num")}
-                  style={column.width !== undefined ? { width: column.width } : undefined}
+                  className={cx(column.align === "right" && "is-num", placeOf(index), column.className)}
+                  style={
+                    column.width !== undefined || pinStyle(index)
+                      ? { ...pinStyle(index), ...(column.width !== undefined ? { width: column.width } : {}) }
+                      : undefined
+                  }
                   aria-sort={column.sort}
                 >
                   {column.header}
@@ -300,7 +409,7 @@ export function Table<Row extends object = Record<string, unknown>>({
             }}
           >
             {waiting ? (
-              <SkeletonBody columns={columns} rows={loadingRows} slow={slow} />
+              <SkeletonBody columns={columns} primary={primary} rows={loadingRows} slow={slow} />
             ) : rows.length === 0 ? (
               <tr>
                 <td colSpan={columns.length} className="dw-table-empty">
@@ -355,14 +464,17 @@ export function Table<Row extends object = Record<string, unknown>>({
                         : undefined
                     }
                   >
-                    {columns.map((column) => (
+                    {columns.map((column, index) => (
                       <td
                         key={column.key}
                         className={cx(
                           column.mono && "is-mono",
                           column.align === "right" && "is-num",
                           column.muted && "is-muted",
+                          placeOf(index),
+                          column.className,
                         )}
+                        style={pinStyle(index)}
                       >
                         {column.render ? column.render(row) : (row[column.key] as ReactNode)}
                       </td>
@@ -378,13 +490,47 @@ export function Table<Row extends object = Record<string, unknown>>({
   );
 }
 
+/**
+ * Marks a table that's wider than its place, so it scrolls and shows it does: is-overflowing
+ * while it is, is-scrolled once its start is out of sight, and is-clipped while more waits
+ * past its end. A table that fits carries none of them, and lays out as it always did. Table
+ * uses it on its own wrap; a page that draws a table of its own puts it on the element that
+ * scrolls, with dw-table-wrap, or dw-table-scroll where it has no border of its own.
+ */
+export function useTableOverflow(wrapRef: { current: HTMLElement | null }) {
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const table = wrap?.querySelector(":scope > table");
+    if (!wrap || !(table instanceof HTMLElement)) return;
+    const mark = () => {
+      const over = table.getBoundingClientRect().width > wrap.clientWidth + 1;
+      const end = wrap.scrollWidth - wrap.clientWidth - Math.abs(wrap.scrollLeft);
+      wrap.classList.toggle("is-overflowing", over);
+      wrap.classList.toggle("is-scrolled", over && Math.abs(wrap.scrollLeft) > 1);
+      wrap.classList.toggle("is-clipped", over && end > 1);
+    };
+    mark();
+    wrap.addEventListener("scroll", mark, { passive: true });
+    if (typeof ResizeObserver === "undefined") return () => wrap.removeEventListener("scroll", mark);
+    const watch = new ResizeObserver(mark);
+    watch.observe(wrap);
+    watch.observe(table);
+    return () => {
+      watch.disconnect();
+      wrap.removeEventListener("scroll", mark);
+    };
+  }, [wrapRef]);
+}
+
 /** The rows on their way: the line a long wait gets, then each column's shape, row by row. */
 function SkeletonBody<Row>({
   columns,
+  primary,
   rows,
   slow,
 }: {
   columns: readonly TableColumn<Row>[];
+  primary: number;
   rows: number;
   slow: ReactNode;
 }) {
@@ -397,8 +543,8 @@ function SkeletonBody<Row>({
       {keys.map((key, row) => (
         <tr key={key} className="dw-table-skeleton-row">
           {columns.map((column, index) => (
-            <td key={column.key} className={cx(column.align === "right" && "is-num")}>
-              <SkeletonCell kind={skeletonOf(column, index)} row={row} column={index} />
+            <td key={column.key} className={cx(column.align === "right" && "is-num", column.className)}>
+              <SkeletonCell kind={skeletonOf(column, index, primary)} row={row} column={index} />
             </td>
           ))}
         </tr>

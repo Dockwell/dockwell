@@ -20,13 +20,14 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
+import { When } from "../shell/When";
 
 export function DatabaseReplicas({
   db,
@@ -250,7 +251,7 @@ export function DatabaseReplicas({
       )}
       {row.receivedLsn ? <Trans>Last position received: {row.receivedLsn}</Trans> : null}
       {row.replayUnix > 0n ? (
-        <Trans>Last replayed write: {formatDateTime(new Date(Number(row.replayUnix) * 1000), i18n.locale)}</Trans>
+        <When at={new Date(Number(row.replayUnix) * 1000)}>{(when) => t`Last replayed write: ${when}`}</When>
       ) : null}
     </div>
   );
@@ -299,6 +300,7 @@ export function DatabaseReplicas({
     ? [
         {
           key: "replica",
+          primary: true,
           header: t`Server`,
           render: (row) => (
             <div className="database-replica-details">
@@ -311,7 +313,7 @@ export function DatabaseReplicas({
         },
       ]
     : [
-        { key: "server", header: t`Server`, render: label },
+        { key: "server", primary: true, header: t`Server`, render: label },
         { key: "state", header: t`State`, render: status },
         { key: "lag", header: t`Replication lag`, render: lag },
         { key: "actions", header: t`Actions`, render: actions },

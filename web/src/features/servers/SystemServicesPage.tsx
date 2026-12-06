@@ -568,7 +568,7 @@ function ServiceTable({
     { id: "open", label: t`Open`, onSelect: () => onOpen(service.name) },
   ];
   const columns: TableColumn<SystemServiceInfo>[] = [
-    { key: "name", header: t`Service`, render: (s) => <Name service={s} acts={acts} server={server} /> },
+    { key: "name", primary: true, header: t`Service`, render: (s) => <Name service={s} acts={acts} server={server} /> },
     { key: "state", header: t`State`, width: 220, render: (s) => <State service={s} acts={acts} /> },
     { key: "atBoot", header: t`At boot`, width: 112, muted: true, render: (s) => atBoot(s.atBoot) },
     {

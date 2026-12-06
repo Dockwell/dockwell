@@ -410,3 +410,41 @@ func projectNames(projects []Project) []string {
 	}
 	return out
 }
+
+// Owner is what an environment's things, such as its volumes' backups, belong to,
+// in a person's words: its project's name, and the environment's too where the
+// project has more than one. For the default project, whose apps name their volumes
+// themselves, it's the environment's name where there are several, so production's
+// and staging's web-data still read apart, and empty where there's one. It's empty
+// for an environment the tree doesn't have. The panel's useBackupName says the same
+// (#1206 audit, C1, its review's M2 and its re-check's N2).
+func (t Tree) Owner(environment string) string {
+	for _, p := range t.Projects {
+		for _, e := range p.Environments {
+			if e.ID != environment {
+				continue
+			}
+			if p.Name == DefaultProject {
+				if len(p.Environments) > 1 {
+					return e.Name
+				}
+				return ""
+			}
+			if len(p.Environments) > 1 {
+				return p.Name + " / " + e.Name
+			}
+			return p.Name
+		}
+	}
+	return ""
+}
+
+// Owned names a thing by what it belongs to first, then by its own name, as
+// "shop-data · data": every catalog app keeps its files in a volume called data,
+// so the volume's name alone tells nothing apart.
+func Owned(owner, name string) string {
+	if owner == "" || owner == name {
+		return name
+	}
+	return owner + " · " + name
+}

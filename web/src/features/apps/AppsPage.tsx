@@ -1014,9 +1014,14 @@ export function useLaterTrouble(needing: number, trouble: string, settled: boole
 function useColumnHeads(fleet: boolean, wide: boolean) {
   const { t } = useLingui();
   return useMemo(() => {
-    const heads: { key: string; header: ReactNode; width?: number | string; align?: "right"; muted?: boolean }[] = [
-      { key: "app", header: t`App` },
-    ];
+    const heads: {
+      key: string;
+      header: ReactNode;
+      width?: number | string;
+      align?: "right";
+      muted?: boolean;
+      primary?: boolean;
+    }[] = [{ key: "app", primary: true, header: t`App` }];
     heads.push(
       { key: "status", header: t`Status`, width: 128 },
       { key: "revision", header: t`Revision`, width: fleet ? 140 : REVISION_WIDTH },
@@ -1464,8 +1469,9 @@ function PhoneList({
                 <Glyph shape={STATUS[runs.status].shape} size={10} />
               </span>
               <span className="apps-phone-text">
-                <span className="apps-phone-name">
-                  {row.group.name} <NameLabels app={row.group.app} />
+                <span className="apps-phone-name-line">
+                  <span className="apps-phone-name">{row.group.name}</span>
+                  <NameLabels app={row.group.app} />
                 </span>
                 <span className="apps-phone-sub">
                   <span className={phoneWordClass(STATUS[runs.status].tone)}>{healthWords.word(runs)}</span>
@@ -1509,8 +1515,10 @@ function PhoneList({
               <Glyph shape={STATUS[runs.status].shape} size={10} />
             </span>
             <span className="apps-phone-text">
-              <span className="apps-phone-name">
-                {row.kind === "app" && row.group.name ? row.group.name : nameOf(service)}{" "}
+              <span className="apps-phone-name-line">
+                <span className="apps-phone-name">
+                  {row.kind === "app" && row.group.name ? row.group.name : nameOf(service)}
+                </span>
                 <NameLabels app={row.kind === "app" ? row.group.app : ""} database={databases.has(service.id)} />
               </span>
               <span className="apps-phone-sub">

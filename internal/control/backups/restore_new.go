@@ -143,8 +143,11 @@ func (h *Handler) restoreInto(ctx context.Context, b *store.Backup, into, summar
 	}
 	maps.Copy(variables, stands)
 	pin := proto.CloneOf(o.pin)
+	// The title says what comes back and as what, as a restore in place says what comes
+	// back. When the backup was taken is the plan's to say (RestorePlan.taken_at), as an
+	// instant each reader sees in their own time zone, never a time written here in one.
 	if summary == "" {
-		summary = fmt.Sprintf("Restore %s as %s, from its backup of %s", o.project, into, b.StartedAt.UTC().Format("2 Jan 2006, 15:04"))
+		summary = fmt.Sprintf("Restore %s as %s", o.project, into)
 	}
 	from := resource.Ref{Kind: volume.Kind, Scope: b.EnvironmentID, Name: b.Volume}
 	return h.install(ctx, composeapi.Install{

@@ -6,8 +6,9 @@ import { Button, Icon } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { useMay } from "../auth/may";
+import { When } from "../shell/When";
 import { useDockerArtifactWords } from "./artifactWords";
 import { DockerPruneSheet } from "./DockerPruneSheet";
 import "./DockerArtifacts.css";
@@ -82,7 +83,7 @@ export function DockerDiskTable({
       </table>
       {used.time ? (
         <p className="docker-disk-measured">
-          <Trans>Measured {formatDateTime(timestampDate(used.time), i18n.locale)}</Trans>
+          <When at={timestampDate(used.time)}>{(when) => t`Measured ${when}`}</When>
         </p>
       ) : null}
       {pruningCache ? (

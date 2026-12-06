@@ -139,7 +139,8 @@ func TestPostgresReplicaFencesReturningPrimaryByVolume(t *testing.T) {
 		t.Fatalf("a retained volume did not explain its fence and how to proceed: %v", err)
 	}
 	target := volumes.Target{Name: volume}
-	date := now.Add(volumes.KeepFor).UTC().Format("2006-01-02 15:04")
+	// How long until it goes, which reads the same in every time zone, as a UTC date wouldn't.
+	date := "remove the volume, in about "
 	if _, err := managed.Restores(ctx, target); !errors.Is(err, errPrimaryFenced) || !strings.Contains(err.Error(), date) {
 		t.Fatalf("restoring the kept volume at review did not explain its fence and date: %v", err)
 	}

@@ -30,6 +30,7 @@ import {
   type TableColumn,
   TextField,
   useMediaQuery,
+  useTableOverflow,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
@@ -39,6 +40,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { PasskeyError } from "../../lib/webauthn";
+import { useWidth } from "../../lib/width";
 import { useMay } from "../auth/may";
 import { useAuthError } from "../auth/messages";
 import { withStepUpIfAsked } from "../auth/stepUp";
@@ -122,7 +124,7 @@ export function MembersPage({ search, onSearch }: { search: MembersSearch; onSea
     ) : (
       <Table
         columns={[
-          { key: "who", header: t`Member`, render: () => null, skeleton: "titled" },
+          { key: "who", primary: true, header: t`Member`, render: () => null, skeleton: "titled" },
           { key: "role", header: t`Role`, render: () => null, skeleton: "pill" },
           { key: "signin", header: t`Sign-in`, render: () => null, skeleton: "short" },
           { key: "active", header: t`Last active`, render: () => null, skeleton: "short" },
@@ -611,7 +613,7 @@ function ProtectionCheck({
 }
 
 /** A person's avatar, name and email, with "You" beside the person asking. */
-function Person({ member }: { member: Member }) {
+function Person({ member, folded }: { member: Member; folded?: ReactNode }) {
   const { t } = useLingui();
   const name = member.user?.name ?? "";
   return (
@@ -633,6 +635,7 @@ function Person({ member }: { member: Member }) {
               : t`Invited by ${member.invitedBy}`}
           </span>
         ) : null}
+        {folded}
       </span>
     </span>
   );
@@ -668,6 +671,19 @@ function useLastActive(): (member: Member) => string {
     if (m.you) return t`Now`;
     if (!m.lastActiveTime) return t`Not signed in`;
     return words.ago(timestampDate(m.lastActiveTime), now);
+  };
+}
+
+/** When a person was last active, said with what it is, for a line under their name: "Active 42 min ago". */
+function useLastActiveNamed(): (member: Member) => string {
+  const { t } = useLingui();
+  const words = useTimeWords();
+  const now = useControlPlaneNow(60_000);
+  return (m) => {
+    if (m.you) return t`Active now`;
+    if (!m.lastActiveTime) return t`Not signed in`;
+    const ago = words.ago(timestampDate(m.lastActiveTime), now);
+    return t`Active ${ago}`;
   };
 }
 
@@ -725,7 +741,7 @@ function roleOf(m: Member): Role {
 }
 
 /** An open invite, as a person-to-be: the email, and who invited them, when. */
-function InvitedPerson({ invite }: { invite: Invite }) {
+function InvitedPerson({ invite, folded }: { invite: Invite; folded?: ReactNode }) {
   const { t } = useLingui();
   const words = useTimeWords();
   const now = useControlPlaneNow(60_000);
@@ -738,6 +754,7 @@ function InvitedPerson({ invite }: { invite: Invite }) {
       <span className="dw-cell">
         <span className="dw-cell-title">{invite.email}</span>
         <span className="dw-cell-sub members-invited">{t`Invited by ${invite.invitedBy} ${when}`}</span>
+        {folded}
       </span>
     </span>
   );
@@ -837,19 +854,57 @@ function MembersTable({
   const expires = useExpires();
   const { menuFor, sheet } = useMemberActions();
   const menu = useRowMenu<Row>();
+  const [place_, width] = useWidth<HTMLDivElement>();
+  // Beside Settings' own menu the list can be too narrow for every column: how each signs
+  // in and when they were last active go under their name, as a phone's cards have them.
+  const narrow = width !== undefined && width < NARROW_MEMBERS;
+  const signInCell = (r: Row) =>
+    r.member ? (
+      <span className="audit-source">
+        <Icon name="key" size={14} />
+        {signIn(r.member)}
+      </span>
+    ) : (
+      <span className="members-muted">{t`Not accepted yet`}</span>
+    );
+  const activeWords = (r: Row) => (r.member ? lastActive(r.member) : expires(r.invite));
+  const activeNamed = useLastActiveNamed();
+  const folded = (r: Row) =>
+    narrow ? (
+      <span className="dw-cell-sub members-folded">
+        {signInCell(r)}
+        {/* Named, as the column's head named it: "Active 42 min ago" (the review's L3). An invite says when it ends. */}
+        <span className="members-folded-active">{r.member ? activeNamed(r.member) : activeWords(r)}</span>
+      </span>
+    ) : null;
   const columns: TableColumn<Row>[] = [
     {
       key: "who",
+      primary: true,
       header: t`Member`,
-      render: (r) => (r.member ? <Person member={r.member} /> : <InvitedPerson invite={r.invite} />),
+      render: (r) =>
+        r.member ? (
+          <Person member={r.member} folded={folded(r)} />
+        ) : (
+          <InvitedPerson invite={r.invite} folded={folded(r)} />
+        ),
     },
     {
       key: "role",
-      header: t`Role`,
-      width: 112,
-      render: (r) => <RoleTag role={r.member ? roleOf(r.member) : r.invite.role} />,
+      header: narrow && places ? t`Role and projects` : t`Role`,
+      width: narrow && places ? 132 : 112,
+      // Where the list is narrow, where each holds it goes under the role, so nothing need scroll.
+      render: (r) =>
+        narrow && places ? (
+          <span className="members-role-where">
+            <RoleTag role={r.member ? roleOf(r.member) : r.invite.role} />
+            <span className="dw-cell-sub">{r.member ? placesOf(r.member) : invitePlace(r.invite)}</span>
+          </span>
+        ) : (
+          <RoleTag role={r.member ? roleOf(r.member) : r.invite.role} />
+        ),
     },
-    ...(places
+    ...(places && !narrow
       ? [
           {
             key: "projects",
@@ -859,31 +914,16 @@ function MembersTable({
           },
         ]
       : []),
-    {
-      key: "signin",
-      header: t`Sign-in`,
-      width: 220,
-      render: (r) =>
-        r.member ? (
-          <span className="audit-source">
-            <Icon name="key" size={14} />
-            {signIn(r.member)}
-          </span>
-        ) : (
-          <span className="members-muted">{t`Not accepted yet`}</span>
-        ),
-    },
-    {
-      key: "active",
-      header: t`Last active`,
-      width: 140,
-      align: "right",
-      render: (r) => (r.member ? lastActive(r.member) : expires(r.invite)),
-    },
+    ...(narrow
+      ? []
+      : [
+          { key: "signin", header: t`Sign-in`, width: 220, className: "members-signin", render: signInCell },
+          { key: "active", header: t`Last active`, width: 140, align: "right" as const, render: activeWords },
+        ]),
     {
       key: "act",
       header: <span className="dw-sr">{t`Actions`}</span>,
-      width: 180,
+      width: 168,
       align: "right",
       render: (r) =>
         r.invite ? (
@@ -900,8 +940,9 @@ function MembersTable({
     },
   ];
   return (
-    <>
+    <div ref={place_}>
       <Table
+        className="members-table"
         columns={sortableColumns(columns, place, MEMBER_SORT_KEYS)}
         rows={rows}
         rowHasContextMenu={(row) => !!row.member && menuFor(row.member).actions.length > 0}
@@ -912,9 +953,12 @@ function MembersTable({
       />
       {menu.element}
       {sheet}
-    </>
+    </div>
   );
 }
+
+/** Narrower than this, the members list puts how each signs in and when they were last active under their name, and where each holds their role under it. */
+const NARROW_MEMBERS = 900;
 
 /** A person as a phone shows them: a stacked row. */
 function MemberFacts({ member }: { member: Member }) {
@@ -971,6 +1015,9 @@ const ROLE_COLUMNS = ["owner", "admin", "developer", "viewer"] as const;
 
 function RolesCan() {
   const { t } = useLingui();
+  // On a narrow panel it scrolls, the permission staying in sight and an edge saying there's more.
+  const scroll = useRef<HTMLDivElement>(null);
+  useTableOverflow(scroll);
   const owner = useRoleName(Role.OWNER);
   const admin = useRoleName(Role.ADMIN);
   const developer = useRoleName(Role.DEVELOPER);
@@ -996,12 +1043,14 @@ function RolesCan() {
   const theirs = t`their projects`;
   return (
     <Panel title={t`What each role can do`} flush className="settings-panel">
-      <div className="members-can-scroll">
+      <div className="members-can-scroll dw-table-scroll" ref={scroll}>
         <table className="dw-table dw-table-compact members-can">
           <caption className="dw-sr">{t`What each role can do`}</caption>
           <thead>
             <tr>
-              <th scope="col">{t`Permission`}</th>
+              <th scope="col" className="is-primary is-pinned-start is-pinned-start-edge">
+                {t`Permission`}
+              </th>
               {[owner, admin, developer, viewer].map((name, i) => (
                 <th key={name} scope="col" className="members-col">
                   {name}
@@ -1013,7 +1062,9 @@ function RolesCan() {
           <tbody>
             {rows.map(([row, ...cells]) => (
               <tr key={row}>
-                <th scope="row">{row}</th>
+                <th scope="row" className="is-primary is-pinned-start is-pinned-start-edge">
+                  {row}
+                </th>
                 {cells.map((cell, i) => (
                   <td key={ROLE_COLUMNS[i]} className="members-col">
                     {cell}

@@ -101,6 +101,7 @@ export {
   type TableColumn,
   type TableProps,
   type TableSkeleton,
+  useTableOverflow,
 } from "./components/Table/Table";
 export {
   type TabItem,

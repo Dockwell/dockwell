@@ -227,8 +227,56 @@ export async function layoutFlow(page: Page, { origin, step }: LayoutFlowOptions
   }
   if (callout.out > 0) fail(`${callout.out} of a callout's actions run past its edge at 390 px`);
   step("  at 390 px a callout with two long actions keeps to the screen");
+
+  // Every table keeps the column its rows are named by at a floor at a tablet's widths,
+  // however the other columns ask for room: the Domains column of #1206's audit was
+  // 12 px wide, which no page overflow showed (the review's M9).
+  step("layout: at 1024 and 800 px every table keeps its primary column at least 140 px wide");
+  let tables = 0;
+  for (const width of [1024, 800]) {
+    await atWidth(page, { width, height: 900 });
+    for (const path of TABLE_PAGES) {
+      await page.goto(`${origin}${path}`);
+      await page.locator("#main h1").first().waitFor();
+      await page.waitForTimeout(1_200);
+      const narrow = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(".dw-table-wrap")]
+          .filter((wrap) => wrap.getClientRects().length > 0)
+          .map((wrap) => {
+            const head = wrap.querySelector<HTMLElement>("thead th.is-primary");
+            const caption = wrap.querySelector("caption")?.textContent ?? "";
+            return { caption, width: head ? head.getBoundingClientRect().width : -1 };
+          }),
+      );
+      for (const t of narrow) {
+        tables++;
+        if (t.width < 0) fail(`${path} at ${width} px: the table "${t.caption}" names no primary column`);
+        if (t.width < 140)
+          fail(`${path} at ${width} px: the table "${t.caption}" keeps its primary column ${px(t.width)} wide`);
+      }
+    }
+  }
+  if (tables === 0) fail("layout: no table on any page to measure at 1024 or 800 px");
+  step(`  ${tables} tables, each with its primary column at its floor`);
   await atWidth(page, { width: 1440, height: 900 });
 }
+
+/** Pages that list things in a table, as the flows before this one leave them. */
+const TABLE_PAGES = [
+  "/apps",
+  "/databases",
+  "/websites",
+  "/domains",
+  "/backups",
+  "/alerts/checks",
+  "/alerts/rules",
+  "/variables",
+  "/servers",
+  "/projects",
+  "/activity",
+  "/settings/members",
+  "/settings/api-tokens",
+];
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
 export const flow: Flow = { order: 85, run: (page, run) => layoutFlow(page, run) };

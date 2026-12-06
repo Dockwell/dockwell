@@ -167,3 +167,24 @@
     display: none;
   }
 }
+
+/* The control plane's backups in brief, on Settings › Control plane: a fact a row, then where to go. */
+.control-backup-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.control-backup-summary > .control-backup-overview {
+  min-height: 28px;
+}
+
+.control-backup-links {
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.control-backup-links > p {
+  margin: 0;
+}

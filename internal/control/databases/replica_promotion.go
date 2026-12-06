@@ -19,6 +19,7 @@ import (
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
@@ -111,7 +112,7 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 		notes = append(notes, revision.Note{
 			Reason: "postgres_replica_primary_away", Ref: ref,
 			Message: old.Name + " is unreachable and may still accept writes. Promotion may lose writes that did not reach the standby. Dockwell fences the old data and restarts linked apps there when the server reconnects",
-		}, revision.Note{Reason: "postgres_replica_freshness", Ref: ref, Message: h.standbyFreshness(next, state)})
+		}, revision.Note{Reason: "postgres_replica_freshness", Ref: ref, Message: h.standbyFreshness(next, state), Names: freshnessNames(next, state)})
 	} else {
 		notes = append(notes, revision.Note{
 			Reason: "postgres_replica_drain", Ref: ref,
@@ -165,6 +166,17 @@ func replicaDrainMessage(p *spec.PostgresReplica, primary, standby *agentv1.Post
 	}
 }
 
+// freshnessNames is when the standby last replayed a write, as an instant, then the
+// position it last received, for a surface with words of its own: the panel words the
+// instant when the plan is read, so a plan reviewed later still says the real age, as
+// Message, written once, can't (#1206 audit's re-check, N3). Empty where it's unknown.
+func freshnessNames(p *spec.PostgresReplica, state *agentv1.PostgresReplicaResult) []string {
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || state.GetReplayUnix() == 0 {
+		return nil
+	}
+	return []string{time.Unix(state.GetReplayUnix(), 0).UTC().Format(time.RFC3339), state.GetReceivedLsn()}
+}
+
 func (h *Handler) standbyFreshness(p *spec.PostgresReplica, state *agentv1.PostgresReplicaResult) string {
 	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 		return "Last replication position received is " + cmp.Or(state.GetReceivedLsn(), "unknown") + ". The age of its last applied write is unknown"
@@ -173,8 +185,8 @@ func (h *Handler) standbyFreshness(p *spec.PostgresReplica, state *agentv1.Postg
 	message := "Last WAL position received: " + position + ". Last replayed write: unknown"
 	if state.GetReplayUnix() != 0 {
 		at := time.Unix(state.GetReplayUnix(), 0)
-		age := max(h.now().Sub(at).Round(time.Second), 0)
-		message = fmt.Sprintf("Last WAL position received: %s. Last replayed write: %s ago (%s)", position, age, at.UTC().Format(time.RFC3339))
+		// How long ago, which reads the same in every time zone: an instant in one would be wrong in the rest.
+		message = fmt.Sprintf("Last WAL position received: %s. Last replayed write: %s ago", position, human.Span(h.now().Sub(at)))
 	}
 	return message
 }

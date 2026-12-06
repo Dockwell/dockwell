@@ -171,8 +171,8 @@ func certMessage(domain string, st CertState, check *resource.DomainCheck) strin
 	case st.Phase == CertIssued && st.Problem == ProblemNone:
 		return ""
 	case st.Phase == CertIssued:
-		return fmt.Sprintf("Renewing the certificate for %s failed, though the one it has still serves until %s. %s %s",
-			domain, st.NotAfter.UTC().Format("2 January 2006"), upperFirst(problemWords(domain, st, check)), retry)
+		return fmt.Sprintf("Renewing the certificate for %s failed, though the one it has still serves for %s. %s %s",
+			domain, daysLeft(time.Until(st.NotAfter)), upperFirst(problemWords(domain, st, check)), retry)
 	case st.Phase == CertPending:
 		if check != nil && check.Proxied {
 			return fmt.Sprintf("DNS for %s points at Cloudflare's proxy, which can block the certificate authority's check, so its certificate may not come and it may not answer over HTTPS here. Set the record to DNS only, and Dockwell tries as soon as it sees it.", domain)

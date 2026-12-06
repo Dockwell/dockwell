@@ -46,6 +46,7 @@ export function WebsiteFiles() {
     () => [
       {
         key: "name",
+        primary: true,
         header: t`Name`,
         render: (e) => {
           const folder =

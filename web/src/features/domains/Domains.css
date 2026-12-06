@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
-/* A domain is the thing you came for, so it's kept whole, however long. */
+/* A domain is the thing you came for, so it's kept whole, however long: it wraps after a dot,
+   and breaks inside a label only where one is longer than the column. Never anywhere, which
+   would let the table set its column one letter wide. */
 .domains-at {
   min-width: 0;
   font-family: var(--font-mono);
@@ -9,7 +11,21 @@
   line-height: 20px;
   color: var(--ink);
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+/* The name's floor, wide enough for a domain of a few labels on two lines at most. */
+.domains-table.dw-table-wrap {
+  --dw-table-primary-min: 11rem;
+}
+
+/* Status, then DNS under it, where the list is too narrow for a column of each. */
+.domains-status-dns {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .domains-name {
@@ -264,7 +280,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .domains-at-cloudflare-act {
@@ -278,11 +294,11 @@
   overflow-wrap: anywhere;
 }
 
-/* Long names and states wrap in their cells, never past them. */
+/* Long names and states wrap in their cells, never past them, and between words before inside one. */
 .domains-sources code,
 .domains-at-cloudflare-state .dw-status {
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .domains-certificates-meta {
@@ -400,13 +416,16 @@
   min-width: 0;
 }
 
-/* Reserve room for the name where the table can still give each other column its width. */
-@container domains-list (min-width: 780px) {
-  .domains-table .dw-table th:first-child {
-    width: 240px;
-  }
-}
-
 .domains-table .domains-name {
   flex-wrap: wrap;
+}
+
+/* "Published" keeps its word whole: how it was published goes under it where the column is narrow.
+   A state with no such line wraps its own words beside its glyph, as before. */
+.domains-at-cloudflare-state .dw-status:has(.dw-status-meta) {
+  flex-wrap: wrap;
+}
+
+.domains-at-cloudflare-state .dw-status:has(.dw-status-meta) .dw-status-label {
+  flex: none;
 }

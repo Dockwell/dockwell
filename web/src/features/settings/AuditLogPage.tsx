@@ -33,10 +33,11 @@ import {
   Table,
   TextField,
   useMediaQuery,
+  useTableOverflow,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import { Fragment, useEffect, useId, useMemo, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { dayKey, fileDay, formatClock, formatMoment, formatWeekday, sameDay } from "../../lib/format";
@@ -222,12 +223,14 @@ export function AuditLogPage() {
               density="compact"
               caption={t`The audit log, newest first`}
               columns={[
+                // The real log's widths, with Detail the column that takes the rest and keeps its
+                // floor, so nothing moves when the rows land (#1206 audit's re-check, N5).
                 { key: "time", header: t`Time`, width: 80, render: () => null, skeleton: "short" },
-                { key: "who", header: t`Actor`, width: 156, render: () => null, skeleton: "text" },
-                { key: "action", header: t`Action`, width: 172, render: () => null, skeleton: "mono" },
-                { key: "what", header: t`Target`, width: 164, render: () => null, skeleton: "mono" },
+                { key: "who", header: t`Actor`, width: 172, render: () => null, skeleton: "text" },
+                { key: "action", header: t`Action`, width: 164, render: () => null, skeleton: "mono" },
+                { key: "what", header: t`Target`, width: 156, render: () => null, skeleton: "mono" },
                 { key: "from", header: t`Source`, width: 124, render: () => null, skeleton: "short" },
-                { key: "detail", header: t`Detail`, render: () => null, skeleton: "text" },
+                { key: "detail", primary: true, header: t`Detail`, render: () => null, skeleton: "text" },
                 { key: "toggle", header: <span className="dw-sr">{t`Details`}</span>, width: 44, render: () => null },
               ]}
               rows={[]}
@@ -640,8 +643,11 @@ function LogTable({ events }: { events: readonly AuditEvent[] }) {
   const heading = useDayHeading();
   const [open, setOpen] = useState<string>();
   const detailId = useId();
+  // Too wide for its place, it scrolls and shows it does, with each row's Details in reach (#1206 audit, A).
+  const wrap = useRef<HTMLDivElement>(null);
+  useTableOverflow(wrap);
   return (
-    <div className="dw-table-wrap">
+    <div className="dw-table-wrap" ref={wrap}>
       <table className="dw-table dw-table-compact audit-table">
         <caption className="dw-sr">{t`The audit log, newest first`}</caption>
         <thead>
@@ -662,7 +668,7 @@ function LogTable({ events }: { events: readonly AuditEvent[] }) {
               {t`Source`}
             </th>
             <th scope="col">{t`Detail`}</th>
-            <th scope="col" className="audit-toggle">
+            <th scope="col" className="audit-toggle is-actions">
               <span className="dw-sr">{t`Details`}</span>
             </th>
           </tr>
@@ -697,7 +703,7 @@ function LogTable({ events }: { events: readonly AuditEvent[] }) {
                           <Said event={event} />
                         </span>
                       </td>
-                      <td className="audit-toggle">
+                      <td className="audit-toggle is-actions">
                         <Button
                           size="sm"
                           variant="ghost"

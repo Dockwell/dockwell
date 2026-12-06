@@ -15,7 +15,7 @@ import {
 import { type InfiniteData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
-import { usePlaces } from "../apps/useServices";
+import { DEFAULT_PROJECT, usePlaces } from "../apps/useServices";
 import { useSignedIn } from "../auth/useAuthState";
 import { LIST_PAGE_SIZE } from "../shell/list";
 import { kindOf, targetOf, useWebsites } from "../websites/website";
@@ -303,16 +303,64 @@ export function useVolumes(): VolumeChoice[] {
   return useVolumesRead().volumes;
 }
 
-/** What a list of volumes and website folders offers: each by its name, and where that's not enough, its app too. */
-export function useVolumeOptions(volumes: readonly VolumeChoice[]): { value: string; label: string }[] {
+/** What a backup is of: the app or database it belongs to, and its volume. */
+export interface BackupName {
+  /** The app or database, by the name its project goes by; empty where that isn't known. */
+  owner: string;
+  volume: string;
+}
+
+/**
+ * What a backup or a volume is of, as a person names it (#1206 audit, C1): the app or
+ * database it belongs to first, then the volume, as "shop-data · data". Every catalog
+ * app keeps its files in a volume called data, so a volume's name alone tells nothing
+ * apart. What it belongs to is its project, by the name the person gave it, with the
+ * environment where the project has more than one. In the default project, whose apps
+ * name their volumes themselves, it's the environment where there are several, and
+ * nothing where there's one. The control plane's scope.Owner says the
+ * same, for alerts and what they send (the review's M2).
+ */
+export function useBackupName(): {
+  of: (environment: string, volume: string) => BackupName;
+  label: (name: BackupName) => string;
+} {
   const places = usePlaces();
+  return useMemo(() => {
+    const envsOf = new Map<string, number>();
+    for (const e of places.environments) envsOf.set(e.scope, (envsOf.get(e.scope) ?? 0) + 1);
+    const ownerOf = (environment: string) => {
+      const place = places.place(environment);
+      if (!place?.project) return "";
+      const several = (envsOf.get(place.scope) ?? 0) > 1;
+      // The default project's apps name their volumes themselves: its environment, once
+      // it has more than one, so production's and staging's web-data read apart (the re-check's N2).
+      if (place.project === DEFAULT_PROJECT) return several ? place.name : "";
+      return several ? `${place.project} / ${place.name}` : place.project;
+    };
+    return {
+      of: (environment, volume) => ({ owner: ownerOf(environment), volume }),
+      label: ({ owner, volume }) => (owner && owner !== volume ? `${owner} · ${volume}` : volume),
+    };
+  }, [places]);
+}
+
+/** A backup by what it's of, in a few words: "shop-data · data", or a website's domain. */
+export function useBackupLabel(): (backup: Backup) => string {
+  const named = useBackupName();
+  return useCallback(
+    (b) => (b.websiteId ? b.websiteDomain || b.volume : named.label(named.of(b.environmentId, b.volume))),
+    [named],
+  );
+}
+
+/** What a list of volumes and website folders offers: each by the app or database it's of, then its name. */
+export function useVolumeOptions(volumes: readonly VolumeChoice[]): { value: string; label: string }[] {
+  const named = useBackupName();
   return volumes.map((v) => {
     if (v.websiteId) {
       return { value: v.id, label: v.websitePath ? `${v.name} (${v.websitePath})` : v.name };
     }
-    const shared = volumes.some((other) => other.id !== v.id && other.name === v.name);
-    const place = places.label(v.environment);
-    return { value: v.id, label: shared && place ? `${v.name} (${place})` : v.name };
+    return { value: v.id, label: named.label(named.of(v.environment, v.name)) };
   });
 }
 

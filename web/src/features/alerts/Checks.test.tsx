@@ -105,7 +105,9 @@ describe("Checks of a URL", () => {
     expect(up).toHaveTextContent("Every minute from the control server");
     const down = within(table).getByRole("row", { name: /blog\.example\.com/ });
     expect(down).toHaveTextContent("Down");
-    expect(down).toHaveTextContent(/since/);
+    // How long it has been down, as the audit of 2026-12-06 asks (B2), with when it began on hover.
+    expect(down).toHaveTextContent("Downfor 2 min");
+    expect(within(down).getByText("for 2 min").closest("time")).toHaveAttribute("title");
     expect(down).toHaveTextContent("502, outside 200 to 399");
     expect(within(down).getByRole("img", { name: "Last 2 runs" })).toBeVisible();
     expect(screen.getByRole("link", { name: /Uptime checks/ })).toHaveAttribute("aria-current", "page");

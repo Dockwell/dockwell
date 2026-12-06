@@ -579,7 +579,6 @@ func (p *Publisher) addRule(ctx context.Context, changeID, routeID, server strin
 	if err := CheckSplice(read.Config, need.After.Raw(), need.Edit.At, true); err != nil {
 		return "", err
 	}
-	start := p.now()
 	defer p.cache.forget("doc:" + s.Tunnel)
 	wrote, err := t.tunnels.WriteTunnelConfig(ctx, s.Account, s.Tunnel, need.After.Raw())
 	if err != nil {
@@ -603,8 +602,7 @@ func (p *Publisher) addRule(ctx context.Context, changeID, routeID, server strin
 	// says another write landed between Dockwell's read and its own.
 	if wrote.Version > read.Version+1 {
 		p.note(ctx, ActionReplaced, routeID, told{Provider: s.Provider, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: wrote.Version, ReadVersion: read.Version, ChangeID: changeID})
-		return fmt.Sprintf("An edit made in Cloudflare between %s and %s was replaced. Dockwell kept what it read, and that's what's there now",
-			start.Format("15:04:05"), p.now().Format("15:04:05")), nil
+		return replacedWords(), nil
 	}
 	return "", nil
 }
@@ -697,7 +695,6 @@ func (p *Publisher) removeRule(ctx context.Context, changeID, routeID string, s 
 			return "", err
 		}
 	}
-	start := p.now()
 	defer p.cache.forget("doc:" + s.Tunnel)
 	wrote, err := t.tunnels.WriteTunnelConfig(ctx, s.Account, s.Tunnel, after.Raw())
 	if err != nil {
@@ -736,8 +733,13 @@ func (p *Publisher) removeRule(ctx context.Context, changeID, routeID string, s 
 	// made it isn't watching this change, so it's an alert too (the re-check's M5a).
 	if wrote.Version > read.Version+1 {
 		p.note(ctx, ActionReplaced, routeID, told{Provider: s.Provider, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: wrote.Version, ReadVersion: read.Version, ChangeID: changeID})
-		return fmt.Sprintf("An edit made in Cloudflare between %s and %s was replaced. Dockwell kept what it read, and that's what's there now",
-			start.Format("15:04:05"), p.now().Format("15:04:05")), nil
+		return replacedWords(), nil
 	}
 	return "", nil
+}
+
+// replacedWords says an edit made in Cloudflare while Dockwell wrote was replaced. It
+// names no clock time, which would be the control plane's zone and not the reader's.
+func replacedWords() string {
+	return "An edit made in Cloudflare between Dockwell's read and its write was replaced. Dockwell kept what it read, and that's what's there now"
 }

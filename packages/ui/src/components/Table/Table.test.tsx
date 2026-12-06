@@ -8,7 +8,7 @@ import { englishStrings, UIStringsProvider } from "../../lib/strings";
 import { expectAccessible } from "../../test/a11y";
 import { Button } from "../Button/Button";
 import { StatusBadge } from "../StatusBadge/StatusBadge";
-import { Table, type TableColumn } from "./Table";
+import { primaryIndex, Table, type TableColumn, tableFloor } from "./Table";
 
 interface App {
   id: string;
@@ -48,6 +48,7 @@ const columns: TableColumn<App>[] = [
   {
     key: "name",
     header: "App",
+    primary: true,
     render: (row) => (
       <div className="dw-cell">
         <span className="dw-cell-title">{row.name}</span>
@@ -333,5 +334,95 @@ describe("Table", () => {
     expect(wrap).not.toHaveAttribute("tabindex");
     expect(wrap).not.toHaveAttribute("role");
     expect(wrap).not.toHaveAttribute("aria-label");
+  });
+
+  it("keeps the column a row is for at a floor, and the table no narrower than its columns ask", () => {
+    const withAction: TableColumn<App>[] = [
+      ...columns,
+      { key: "actions", header: <span className="dw-sr">Actions</span>, width: 48, render: () => null },
+    ];
+    const { container } = render(<Table caption="Apps" columns={withAction} rows={rows} />);
+    const [app, , , , actions] = screen.getAllByRole("columnheader");
+    expect(app).toHaveClass("is-primary", "is-pinned-start", "is-pinned-start-edge");
+    expect(actions).toHaveClass("is-actions");
+    expect(screen.getByRole("cell", { name: /api-gateway/ })).toHaveClass("is-primary");
+    expect(screen.getByRole("cell", { name: "3/3" })).not.toHaveClass("is-primary", "is-actions");
+    expect(container.querySelector("table")?.getAttribute("style")).toContain("min-width");
+  });
+
+  it("takes the primary column a table names, and under test refuses one that names none (the review's M5)", () => {
+    const select = {
+      key: "select",
+      header: <input type="checkbox" aria-label="All" />,
+      width: 36,
+      skeleton: "none",
+    } as const;
+    expect(primaryIndex([select, ...columns])).toBe(1);
+    expect(primaryIndex(columns)).toBe(0);
+    const plain = columns.map(({ primary: _, ...rest }) => rest) as TableColumn<App>[];
+    expect(primaryIndex([...plain.slice(0, 3), { ...plain[3], primary: true } as TableColumn<App>])).toBe(3);
+    expect(() => primaryIndex(plain, "Apps")).toThrow(/Table "Apps" names no primary column/);
+    // A table of one column is its own primary.
+    expect(primaryIndex([{ key: "name", header: "Name" }])).toBe(0);
+  });
+  it("works out the narrowest the table gets: widths, the primary's floor, and a share for the rest", () => {
+    expect(tableFloor(columns, 0)).toBe(
+      "calc(var(--dw-table-primary-min) + 140px + var(--dw-table-other-min) + var(--dw-table-other-min))",
+    );
+    // A percentage is of the table, so the rest is divided by what it leaves.
+    expect(
+      tableFloor(
+        [
+          { key: "a", header: "A" },
+          { key: "b", header: "B", width: "20%" },
+          { key: "c", header: "C", width: "8rem" },
+        ],
+        0,
+      ),
+    ).toBe("calc((var(--dw-table-primary-min) + 8rem) / 0.8)");
+    // A width that isn't a length sets no floor, rather than void the table's (the review's M4).
+    expect(tableFloor([{ key: "a", header: "A", width: "auto" }], 0)).toBe("calc(var(--dw-table-primary-min))");
+    expect(
+      tableFloor(
+        [
+          { key: "a", header: "A" },
+          { key: "b", header: "B", width: "max-content" },
+        ],
+        0,
+      ),
+    ).toBe("calc(var(--dw-table-primary-min) + var(--dw-table-other-min))");
+    // A primary column with a width of its own keeps the larger of the two.
+    expect(tableFloor([{ key: "a", header: "A", width: 240 }], 0)).toBe(
+      "calc(max(var(--dw-table-primary-min), 240px))",
+    );
+  });
+
+  it("gives a column's class to its header and cells", () => {
+    render(
+      <Table
+        caption="Apps"
+        columns={[columns[0] as TableColumn<App>, { key: "replicas", header: "Replicas", className: "is-folding" }]}
+        rows={rows}
+      />,
+    );
+    expect(screen.getByRole("columnheader", { name: "Replicas" })).toHaveClass("is-folding");
+    expect(screen.getByRole("cell", { name: "3/3" })).toHaveClass("is-folding");
+  });
+
+  it("says when it's wider than its place, and which sides have more past them", () => {
+    const { container } = render(<Table caption="Apps" columns={columns} rows={rows} />);
+    const wrap = container.querySelector(".dw-table-wrap") as HTMLElement;
+    const table = container.querySelector("table") as HTMLElement;
+    expect(wrap).not.toHaveClass("is-overflowing");
+    Object.defineProperty(wrap, "clientWidth", { configurable: true, value: 400 });
+    Object.defineProperty(wrap, "scrollWidth", { configurable: true, value: 700 });
+    table.getBoundingClientRect = () => ({ width: 700 }) as DOMRect;
+    wrap.dispatchEvent(new Event("scroll"));
+    expect(wrap).toHaveClass("is-overflowing", "is-clipped");
+    expect(wrap).not.toHaveClass("is-scrolled");
+    wrap.scrollLeft = 300;
+    wrap.dispatchEvent(new Event("scroll"));
+    expect(wrap).toHaveClass("is-overflowing", "is-scrolled");
+    expect(wrap).not.toHaveClass("is-clipped");
   });
 });

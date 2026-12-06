@@ -26,8 +26,10 @@ import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
+import { When } from "../shell/When";
 import { DrillLine, useBackupActions } from "./BackupsPage";
 import { usePolicies } from "./PoliciesPanel";
+import { useBackupName, useVolumes } from "./useBackups";
 import { backupStatus, useMethodWord, useStateWord } from "./words";
 import "./Backups.css";
 
@@ -40,6 +42,8 @@ export function BackupPage({ backupId }: { backupId: string }) {
   const { t, i18n } = useLingui();
   const query = useQuery(BackupService.method.getBackup, { id: backupId });
   const backup = query.data?.backup;
+  const named = useBackupName();
+  const volumes = useVolumes();
   const phone = useMediaQuery(PHONE_QUERY);
   if (query.error) {
     return (
@@ -61,11 +65,20 @@ export function BackupPage({ backupId }: { backupId: string }) {
       </Page>
     );
   }
-  const volume = backup.volume;
+  // Called by what it's of (#1206 audit, C1): the app or database, and the volume too where it keeps more than one.
+  const { owner, volume } = named.of(backup.environmentId, backup.volume);
+  const several = volumes.filter((v) => !v.websiteId && v.environment === backup.environmentId).length > 1;
+  const what = backup.websiteId
+    ? backup.websiteDomain || volume
+    : !owner || owner === volume
+      ? volume
+      : several
+        ? named.label({ owner, volume })
+        : owner;
   const when = backup.startedAt ? formatDateTime(timestampDate(backup.startedAt), i18n.locale) : "";
   return (
     <Page
-      title={t`Backup of ${volume}`}
+      title={t`Backup of ${what}`}
       back="/more"
       breadcrumb={
         <nav className="backup-crumbs" aria-label={t`Breadcrumb`}>
@@ -192,7 +205,7 @@ function Facts({ backup }: { backup: Backup }) {
     [t`How`, method(backup.method, backup.database)],
   ];
   if (backup.sizeBytes > 0n) facts.push([t`Size`, formatBytes(backup.sizeBytes, i18n.locale)]);
-  if (backup.startedAt) facts.push([t`Started`, formatDateTime(timestampDate(backup.startedAt), i18n.locale)]);
+  if (backup.startedAt) facts.push([t`Started`, <When key="started" at={timestampDate(backup.startedAt)} precise />]);
   if (backup.startedAt && backup.finishedAt) {
     facts.push([t`Took`, time.span(timestampMs(backup.finishedAt) - timestampMs(backup.startedAt))]);
   }

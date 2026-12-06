@@ -40,4 +40,14 @@ describe("the foundations", () => {
     // The foundations' own rule caps every dw- animation at one instant run.
     expect(read("styles/base.css")).toMatch(/animation-iteration-count: 1 !important/);
   });
+
+  // #1206 audit's review, M9: the column a row is for keeps a floor a name fits in, the
+  // cells say so in auto layout, and a table's own min-width counts it in fixed layout.
+  it("keep a table's primary column at a floor a name fits in", () => {
+    const css = read("components/Table/Table.css");
+    const floor = /--dw-table-primary-min:\s*([\d.]+)rem;/.exec(css);
+    expect(Number(floor?.[1] ?? 0)).toBeGreaterThanOrEqual(8);
+    expect(css).toMatch(/\.dw-table \.is-primary \{\s*min-width: var\(--dw-table-primary-min\);/);
+    expect(read("components/Table/Table.tsx")).toContain("style={{ minWidth: floor }}");
+  });
 });

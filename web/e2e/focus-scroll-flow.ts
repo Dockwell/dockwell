@@ -60,6 +60,40 @@ async function tabThrough(page: Page, bar: string, inside: string, what: string,
   }
 }
 
+/**
+ * Tabs through every control of the first table on a page that scrolls sideways, and
+ * fails on one focused under a pinned name or a row's actions: what the point at its
+ * middle shows must be the control itself (#1206 audit's review, M3). Says how many
+ * it checked, none where no table on the page scrolls at this width.
+ */
+async function tabUnderPins(page: Page, what: string): Promise<number> {
+  const count = await page.evaluate(() => {
+    const wrap = document.querySelector<HTMLElement>(".dw-table-wrap.is-overflowing");
+    if (!wrap) return 0;
+    const controls = [...wrap.querySelectorAll<HTMLElement>("tbody :is(a[href], button, select, input)")].filter(
+      (el) => el.getClientRects().length > 0 && !el.hasAttribute("disabled") && el.tabIndex >= 0,
+    );
+    wrap.scrollLeft = 0;
+    controls[0]?.focus();
+    return Math.min(controls.length, 40);
+  });
+  for (let i = 1; i < count; i++) {
+    await page.keyboard.press("Tab");
+    const seen = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      const wrap = el?.closest(".dw-table-wrap.is-overflowing");
+      if (!el || !wrap) return { inside: false, ok: true, name: "" };
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40);
+      return { inside: true, ok: at === el || el.contains(at), name };
+    });
+    if (!seen.inside) return i;
+    if (!seen.ok) fail(`${what}: Tab focused "${seen.name}" under a pinned column, where no one can see it`);
+  }
+  return count;
+}
+
 export const flow: Flow = {
   order: 1245,
   async run(page, { origin, step }) {
@@ -95,6 +129,20 @@ export const flow: Flow = {
         fail("focus-scroll: Files' table doesn't scroll on its own at 1440 by 720, so its header can't stick");
       await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
       await tabThrough(page, `${table} thead`, table, "Files' sticky table header");
+
+      step("focus-scroll: Tab through a table that scrolls sideways never focuses a control under its pinned columns");
+      let checked = 0;
+      for (const width of [1024, 800]) {
+        await atWidth(page, { width, height: 900 });
+        for (const path of ["/domains", "/databases", "/variables", "/settings/api-tokens"]) {
+          await page.goto(`${origin}${path}`);
+          await page.locator("h1").first().waitFor();
+          await page.waitForTimeout(1_500);
+          checked += await tabUnderPins(page, `${path} at ${width} px`);
+        }
+      }
+      if (checked === 0) fail("focus-scroll: no table scrolled sideways at 1024 or 800 px to Tab through");
+      step(`  ${checked} controls focused in tables that scroll, each in sight`);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }

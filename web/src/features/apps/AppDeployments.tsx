@@ -52,6 +52,7 @@ import { DeployLogLink } from "../logs/DeployLogLinks";
 import { useAgoNow, useFleetView } from "../servers/useFleet";
 import { ReadFailed } from "../shell/ReadFailed";
 import { RefLink } from "../shell/RefLink";
+import { When } from "../shell/When";
 import { useApp, useRevisions } from "./AppContext";
 import {
   appOf,
@@ -198,6 +199,8 @@ export function AppDeployments() {
       },
       {
         key: "what",
+        // What a deployment is, as its row reads: the number beside it is a short ID (the review's M5).
+        primary: true,
         header: builds ? t`Commit` : t`What changed`,
         render: (rev) => {
           const title = revisionTitle(rev, revisions);
@@ -758,7 +761,7 @@ function CreatedWith({ rev }: { rev: ServiceRevision }) {
 
 /** What a revision did and how it went. */
 function RevisionBody({ rev, onBuildEnded }: { rev: ServiceRevision; onBuildEnded: () => void }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const { service } = useApp();
   const appName = nameOf(service);
   const appWords = useAppWords();
@@ -867,7 +870,9 @@ function RevisionBody({ rev, onBuildEnded }: { rev: ServiceRevision; onBuildEnde
           </>
         ) : null}
         <dt>{t`When`}</dt>
-        <dd>{formatDateTime(when, i18n.locale)}</dd>
+        <dd>
+          <When at={when} />
+        </dd>
         {duration !== undefined ? (
           <>
             <dt>{t`Took`}</dt>

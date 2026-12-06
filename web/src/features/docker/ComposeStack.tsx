@@ -760,6 +760,7 @@ function StackServices({
   const columns: TableColumn<StackServiceRow>[] = [
     {
       key: "service",
+      primary: true,
       header: t`Service`,
       width: "21%",
       render: (row) => (

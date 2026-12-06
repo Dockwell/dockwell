@@ -67,7 +67,7 @@ function ClickHouseDatabases({ db, read }: { db: Database; read: DatabaseReading
       density="compact"
       rows={read.databases.map((d) => ({ ...d, id: d.name }))}
       columns={[
-        { key: "name", header: t`Database`, render: (d) => <code>{d.name}</code> },
+        { key: "name", primary: true, header: t`Database`, render: (d) => <code>{d.name}</code> },
         { key: "engine", header: t`Engine`, render: (d) => <code>{d.engine}</code> },
         {
           key: "size",
@@ -170,6 +170,7 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
   const columns: TableColumn<InnerDatabase & { id: string }>[] = [
     {
       key: "name",
+      primary: true,
       header: t`Database`,
       render: (d) => (
         <span className="databases-schema">

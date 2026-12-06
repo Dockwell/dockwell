@@ -9,13 +9,14 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { SERVICE_NAME } from "../apps/app";
 import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { nextFree } from "../catalog/freeName";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import "../apps/Apps.css";
+import { When } from "../shell/When";
 import "./Backups.css";
 
 /** What a whole restore of a shared server asks to be typed: the server's name, from what it says. */
@@ -187,7 +188,6 @@ function RestoreSheet({
   const [to, setTo] = useState<"new" | "replace">("new");
   const [name, setName] = useState(() => restoredName(project, taken));
   const typed = name.trim();
-  const when = backup.startedAt ? formatDateTime(timestampDate(backup.startedAt), i18n.locale) : "";
   const size = formatBytes(backup.sizeBytes, i18n.locale);
   // A name is checked as it's typed: against the projects there are at once, then by
   // the control plane, which knows the names used before, whose data may come back.
@@ -268,7 +268,13 @@ function RestoreSheet({
     >
       <p className="restore-point">
         <Icon name="clock" size={16} />
-        <span>{t`The backup from ${when}, ${size}`}</span>
+        {backup.startedAt ? (
+          <When at={timestampDate(backup.startedAt)} precise>
+            {(when) => t`The backup from ${when} · ${size}`}
+          </When>
+        ) : (
+          <span>{size}</span>
+        )}
       </p>
       <fieldset className="app-front">
         <legend className="dw-field-label">

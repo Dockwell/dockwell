@@ -145,6 +145,7 @@ export function ConnectionsView({
     },
     {
       key: "local",
+      primary: true,
       header: t`Local address`,
       mono: true,
       render: (c) => formatEndpoint(c.localAddress, c.localPort),

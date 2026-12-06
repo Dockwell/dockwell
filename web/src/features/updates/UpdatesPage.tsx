@@ -929,6 +929,7 @@ function UpdatesTable({ rows, packages, caption }: { rows: RowProps; packages: P
     ...(picks ? [{ key: "pick", header: head, width: 40, render: (r: Row) => pick(r.p) }] : []),
     {
       key: "pkg",
+      primary: true,
       header: t`Package`,
       render: (r) => (
         <Name p={r.p} state={states.get(r.p.name) ?? { kind: "idle" }} rows={rows} failedAlone={failedRows <= 3} />

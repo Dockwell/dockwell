@@ -38,6 +38,7 @@ import { useControlPlaneNow } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
 import { ReadFailed } from "../shell/ReadFailed";
+import { When } from "../shell/When";
 import { AlertActions } from "./AlertActions";
 import { AlertAcknowledge, Sending } from "./AlertCards";
 import { useAlertKind } from "./alertKind";
@@ -189,6 +190,8 @@ function Body({
   const open = alert.state === AlertState.FIRING;
   const lasted = words.span(Math.max(0, (resolved ?? now) - opened));
   const when = (time: Timestamp | undefined) => (time ? formatDateTime(timestampDate(time), i18n.locale) : "");
+  // A time a person reads at a glance: how long ago, under a day, with the exact time on hover.
+  const ago = (time: Timestamp | undefined, key: string) => (time ? <When key={key} at={timestampDate(time)} /> : "");
 
   const summaries = new Map(
     [...incident.changes, ...incident.changesWhileOpen].map((change) => [change.changeId, change.summary]),
@@ -201,10 +204,10 @@ function Body({
   const by = alert.acknowledgeTime ? actorWords(alert.acknowledgedBy) : undefined;
 
   const facts: [string, ReactNode][] = [
-    [t`Fired`, when(alert.openTime)],
+    [t`Fired`, ago(alert.openTime, "fired")],
     [open ? t`Open for` : t`Lasted`, lasted],
   ];
-  if (!open) facts.push([t`Resolved`, when(alert.resolveTime)]);
+  if (!open) facts.push([t`Resolved`, ago(alert.resolveTime, "resolved")]);
   if (alert.condition === Condition.DISK_FULL && alert.where) {
     facts.push([t`Mount point`, <code key="mount">{alert.where}</code>]);
   }
@@ -228,7 +231,7 @@ function Body({
     t`Acknowledged`,
     by ? (
       <span key="by" title={by.full === by.name ? undefined : by.full}>
-        {by.name} · {when(alert.acknowledgeTime)}
+        {by.name} · {ago(alert.acknowledgeTime, "acknowledged")}
       </span>
     ) : open ? (
       t`Nobody yet`

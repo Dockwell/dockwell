@@ -9,8 +9,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/human"
 )
 
 // What an import waits for where Dockwell can't take a thing yet. Each goes once
@@ -363,8 +365,12 @@ func certificateStep(c *dockwellv1.OnePanelCertificate) *dockwellv1.ImportStep {
 		s.Summary = "a certificate from " + certificateSource(c)
 	}
 	if end := c.GetExpires(); end != nil {
-		// A date in UTC, said so, as a certificate's end is a moment, not a day.
-		s.Summary += ", until " + end.AsTime().UTC().Format("2006-01-02 15:04") + " UTC"
+		// How long it has left, which reads the same in every time zone, as a date in one wouldn't.
+		if left := time.Until(end.AsTime()); left > 0 {
+			s.Summary += ", valid for " + human.Span(left) + " more"
+		} else {
+			s.Summary += ", which ran out " + human.Span(-left) + " ago"
+		}
 	}
 	switch c.GetKind() {
 	case "manual", "selfSigned", "dnsManual", "fromMaster":

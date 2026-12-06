@@ -19,7 +19,7 @@ import {
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
-import { formatDateTime, formatMoment } from "../../lib/format";
+import { formatMoment } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
@@ -35,6 +35,7 @@ import {
 } from "../shell/ListTools";
 import { pagedRows, sortedRows } from "../shell/list";
 import { ReadFailed } from "../shell/ReadFailed";
+import { Lasting } from "../shell/When";
 import { AlertsPage } from "./AlertsPage";
 import { CheckNow } from "./CheckNow";
 import { checkStatus, hostOf, tookMs, useChecks } from "./checks";
@@ -166,17 +167,24 @@ export function ChecksTab({ search, onSearch }: ListRouteProps) {
   };
   const state = (c: AlertCheckInfo) => {
     const s = checkStatus(c.state);
+    // How long it has been down, as a person acts on that, with when it began on hover.
     const since =
       c.since && (c.state === AlertCheckState.DOWN || c.state === AlertCheckState.FAILING)
-        ? formatDateTime(timestampDate(c.since), i18n.locale)
+        ? timestampDate(c.since)
         : undefined;
     return (
-      <StatusBadge status={s.status} label={i18n._(s.word)} labelIsState meta={since ? t`since ${since}` : undefined} />
+      <StatusBadge
+        status={s.status}
+        label={i18n._(s.word)}
+        labelIsState
+        meta={since ? <Lasting since={since}>{(span) => t`for ${span}`}</Lasting> : undefined}
+      />
     );
   };
   const columns: TableColumn<AlertCheckInfo>[] = [
     {
       key: "check",
+      primary: true,
       header: t`Address`,
       render: (c) => (
         <div className="dw-cell">

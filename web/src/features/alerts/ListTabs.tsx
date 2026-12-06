@@ -197,6 +197,7 @@ export function RulesTab({ search, onSearch }: ListRouteProps) {
   const columns: TableColumn<AlertRuleInfo>[] = [
     {
       key: "title",
+      primary: true,
       header: t`Rule`,
       render: (r) => (
         <div className="dw-cell">

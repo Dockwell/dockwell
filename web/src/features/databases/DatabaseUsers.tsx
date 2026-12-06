@@ -115,7 +115,7 @@ export function UsersSection({ db, read }: { db: Database; read: DatabaseReading
       <span className="databases-muted">{t`None of their own`}</span>
     );
   const columns: TableColumn<DatabaseAccount & { id: string }>[] = [
-    { key: "name", header: t`User`, render: (u) => <span className="databases-name">{u.name}</span> },
+    { key: "name", primary: true, header: t`User`, render: (u) => <span className="databases-name">{u.name}</span> },
     ...(mysql
       ? [
           {
@@ -364,6 +364,7 @@ export function SchemasSection({ db, read }: { db: Database; read: DatabaseReadi
   const columns: TableColumn<InnerDatabase & { id: string }>[] = [
     {
       key: "name",
+      primary: true,
       header: t`Database`,
       render: (d) => (
         <span className="databases-schema">

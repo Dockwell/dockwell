@@ -102,6 +102,30 @@ describe("Members", () => {
     expect(screen.getByText("all sign in with a passkey")).toBeVisible();
   });
 
+  it("folds how each signs in and when they were last active under their name where the list is narrow (#1206 audit, A2)", async () => {
+    const narrow = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 640, height: 400, top: 0, left: 0, right: 640, bottom: 400, x: 0, y: 0 } as DOMRect);
+    try {
+      renderAt("/settings/members", { members: { listMembers: () => ({ members: [owner, other] }) } });
+      const table = await screen.findByRole("table", { name: "Who signs in to this install" });
+      await waitFor(() => expect(within(table).queryByRole("columnheader", { name: "Sign-in" })).toBeNull());
+      expect(within(table).queryByRole("columnheader", { name: "Last active" })).toBeNull();
+      const [, , row] = within(table).getAllByRole("row");
+      const who = within(row as HTMLElement).getAllByRole("cell")[0] as HTMLElement;
+      expect(who).toHaveTextContent("Ada Park");
+      expect(who).toHaveTextContent("Passkey");
+      // Named, as its column was: "Active 3 h ago" (the review's L3).
+      expect(who).toHaveTextContent("Active 3 h ago");
+      // The row's own actions stay its last column.
+      expect(within(table).getAllByRole("columnheader").at(-1)).toHaveClass("is-actions");
+      // The comparison of roles gives its permissions the room, and each role's column its name's width.
+      expect(document.querySelector(".members-can th")).toHaveTextContent("Permission");
+    } finally {
+      narrow.mockRestore();
+    }
+  });
+
   it("says when someone's code sign-in is locked", async () => {
     const locked = create(MemberSchema, {
       ...owner,

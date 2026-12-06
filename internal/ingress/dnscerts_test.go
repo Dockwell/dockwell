@@ -190,7 +190,7 @@ func TestACertificateByDNSNearItsEndFallsBack(t *testing.T) {
 func TestWhatAnExpiredCertificateByDNSSays(t *testing.T) {
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	st := dnsState(DNSCert{Name: "wild", NotAfter: now.Add(-time.Hour)}, now)
-	if st.Phase != CertFailed || !strings.HasPrefix(certMessage("app.example.com", st, nil), "Expired on 1 November 2026, and the control plane hasn't renewed it") {
+	if st.Phase != CertFailed || !strings.HasPrefix(certMessage("app.example.com", st, nil), "Expired 1 h ago, and the control plane hasn't renewed it") {
 		t.Errorf("expired: %+v, %q", st, certMessage("app.example.com", st, nil))
 	}
 	if got := dnsState(DNSCert{NotAfter: now.Add(20 * time.Hour)}, now).Warning; !strings.HasPrefix(got, "Expires in 1 day,") {

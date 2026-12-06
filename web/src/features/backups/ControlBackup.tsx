@@ -92,16 +92,150 @@ export function ControlBackupPanel() {
 
 type View = "destination" | "servers" | "show" | "set" | "recovery";
 
+/** Asks the control plane for a backup now, with whether it's asking and what went wrong. */
+function useTakeControlBackup(refresh: () => Promise<unknown>) {
+  const transport = useTransport();
+  const [failure, setFailure] = useState<string>();
+  const [taking, setTaking] = useState(false);
+  const take = async () => {
+    setTaking(true);
+    setFailure(undefined);
+    try {
+      await createClient(ControlBackupService, transport).takeControlBackup({});
+      await refresh();
+    } catch (err) {
+      setFailure(sentence(err));
+    } finally {
+      setTaking(false);
+    }
+  };
+  return { take, taking, failure };
+}
+
+/**
+ * The control plane's own backups in brief, where Settings › Control plane says what
+ * keeps it (#1206 audit, D1): the newest off-site copy, with Take one now and where
+ * copies go, both acting here. The rest is on Settings › Backups, a link away.
+ */
+export function ControlBackupSummary({ links }: { links?: ReactNode }) {
+  const { t } = useLingui();
+  const query = useControlBackup();
+  const status = query.data;
+  const now = useControlPlaneNow(30_000);
+  const words = useTimeWords();
+  const may = useMay();
+  const [choosing, setChoosing] = useState(false);
+  const { take, taking, failure } = useTakeControlBackup(query.refetch);
+  const offsite = status?.offsite;
+  const captured = offsite?.bundleAt ?? offsite?.sentAt;
+  const age = captured ? words.ago(timestampDate(captured), now) : offsite ? t`None yet` : t`No destination`;
+  const bad = !offsite || offsite.behind || !!offsite.problem || offsite.previousPassphrase;
+  const mayTake = may(ControlBackupService.method.takeControlBackup).allowed;
+  const mayChoose = may(ControlBackupService.method.setControlBackupDestination).allowed;
+  return (
+    <Panel
+      title={t`Backups`}
+      actions={
+        query.enabled ? (
+          <Button
+            size="sm"
+            variant="primary"
+            icon="archive"
+            loading={taking || status?.running}
+            disabled={!status || status.requested || !mayTake}
+            onClick={() => void take()}
+          >
+            <Trans>Take one now</Trans>
+          </Button>
+        ) : null
+      }
+    >
+      {!query.enabled ? (
+        <p className="control-backup-caption">
+          <Trans>Only an admin sees the control plane's backups.</Trans>
+        </p>
+      ) : query.error && !status ? (
+        <ReadFailed
+          error={query.error}
+          title={t`Can't read control plane backups`}
+          actions={
+            <Button size="sm" onClick={() => void query.refetch()}>
+              <Trans>Try again</Trans>
+            </Button>
+          }
+        />
+      ) : !status ? (
+        <Loading label={t`Loading control plane backups`}>
+          <SkeletonRows rows={2} end="value" />
+        </Loading>
+      ) : (
+        <div className="control-backup-summary">
+          <div className="control-backup-overview">
+            <span>
+              <Trans>Newest off-site copy</Trans>
+            </span>
+            <span className="control-backup-tools">
+              <StatusBadge
+                status={bad ? "degraded" : offsite?.sentAt ? "healthy" : "unknown"}
+                label={age}
+                labelIsState
+              />
+              {mayChoose ? (
+                <Button size="sm" onClick={() => setChoosing(true)}>
+                  {offsite ? t`Change destination` : t`Pick a destination`}
+                </Button>
+              ) : null}
+            </span>
+            {offsite?.problem ? <span className="control-backup-caption">{offsite.problem}</span> : null}
+          </div>
+          <div className="control-backup-overview">
+            <span>
+              <Trans>Copies on other servers</Trans>
+            </span>
+            <span>{status.servers.length > 0 ? status.servers.length : t`None`}</span>
+          </div>
+          <div className="control-backup-overview">
+            <span>
+              <Trans>Recovery passphrase</Trans>
+            </span>
+            {status.passphraseKept ? (
+              <StatusBadge status="healthy" label={t`Confirmed kept`} labelIsState />
+            ) : (
+              <StatusBadge status="degraded" label={t`Keep it outside this install`} labelIsState />
+            )}
+          </div>
+          {status.running || status.requested ? (
+            <span className="control-backup-caption" role="status">
+              {status.running ? t`Taking a backup` : t`Backup queued`}
+            </span>
+          ) : null}
+          {status.problem ? (
+            <Callout tone="critical" title={t`The last backup failed`}>
+              {status.problem}
+            </Callout>
+          ) : null}
+          {failure ? (
+            <Callout tone="critical" title={t`Couldn't request a backup`}>
+              {failure}
+            </Callout>
+          ) : null}
+        </div>
+      )}
+      {links ? <div className="control-backup-links">{links}</div> : null}
+      {choosing && status ? (
+        <DestinationSheet status={status} close={() => setChoosing(false)} refresh={query.refetch} />
+      ) : null}
+    </Panel>
+  );
+}
+
 function BackupStatus({ status, refresh }: { status: GetControlBackupResponse; refresh: () => Promise<unknown> }) {
   const { t } = useLingui();
   const now = useControlPlaneNow(15_000);
   const words = useTimeWords();
-  const transport = useTransport();
-  const client = createClient(ControlBackupService, transport);
   const may = useMay();
   const [view, setView] = useState<View>();
-  const [failure, setFailure] = useState<string>();
-  const [taking, setTaking] = useState(false);
+  const { take, taking, failure } = useTakeControlBackup(refresh);
   const offsite = status.offsite;
   const captured = offsite?.bundleAt ?? offsite?.sentAt;
   const age = captured ? words.ago(timestampDate(captured), now) : "";
@@ -110,18 +244,6 @@ function BackupStatus({ status, refresh }: { status: GetControlBackupResponse; r
       ? words.ago(timestampDate(offsite.sentAt), now)
       : "";
   const next = status.nextAt ? timestampMs(status.nextAt) - now : 0;
-  const take = async () => {
-    setTaking(true);
-    setFailure(undefined);
-    try {
-      await client.takeControlBackup({});
-      await refresh();
-    } catch (err) {
-      setFailure(sentence(err));
-    } finally {
-      setTaking(false);
-    }
-  };
   return (
     <Panel
       title={t`Control plane`}

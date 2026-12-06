@@ -442,6 +442,34 @@ describe("the databases list", () => {
     expect(asked).toEqual(expect.arrayContaining(["svc_db", "vol_data"]));
   });
 
+  it("names a backup in its activity by what it's of, so two databases' volumes called data read apart (#1206 audit's review, M2)", async () => {
+    renderAt(
+      "/databases",
+      api([aDatabase()], {
+        resources: projectPlaces("shop-data", "blog"),
+        events: {
+          listEvents: (req) =>
+            req.resourceId === "vol_data"
+              ? {
+                  events: [
+                    {
+                      id: "evt_1",
+                      kind: EventKind.BACKUP,
+                      action: "backup.failed",
+                      time: timestampFromDate(new Date(now - 60_000)),
+                      subject: { id: "vol_data", name: "data", scope: "env_shop-data" },
+                      backup: { id: "bkp_1", volume: "data", serverName: "hz-1", error: "disk full" },
+                    },
+                  ],
+                }
+              : {},
+        },
+      }),
+    );
+    const panel = await screen.findByRole("region", { name: "Recent activity" });
+    expect(await within(panel).findByText("The backup of shop-data · data failed")).toBeVisible();
+  });
+
   it("offers one tile for each engine, however many catalogs have it, and leaves out the tools and the apps that bring one", async () => {
     const { container } = renderAt(
       "/databases",

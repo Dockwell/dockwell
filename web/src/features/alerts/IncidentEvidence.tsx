@@ -24,6 +24,8 @@ import { useState } from "react";
 import { formatBytes, formatClock, formatClockSeconds, formatPercent } from "../../lib/format";
 import { type ActivitySearch, EventTimeline } from "../activity/ActivityPage";
 import { useActorWords } from "../activity/actor";
+import { useKnownNames } from "../activity/knownNames";
+import { summaryInWords } from "../activity/summaries";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
@@ -325,6 +327,8 @@ export function IncidentEvidence({
 function ChangeList({ changes }: { changes: IncidentChange[] }) {
   const { i18n } = useLingui();
   const actor = useActorWords();
+  // A change's title in the reader's language and time zone, as Activity words it (the review's L4).
+  const known = useKnownNames();
   return (
     <ol className="incident-changes">
       {changes.map((change) => (
@@ -334,7 +338,7 @@ function ChangeList({ changes }: { changes: IncidentChange[] }) {
           </time>
           <div>
             <Link to="/changes/$changeId" params={{ changeId: change.changeId }}>
-              {change.summary || change.changeId}
+              {(change.summary && summaryInWords(change.summary, i18n, known)) || change.summary || change.changeId}
             </Link>
             <span className="incident-meta">
               {change.revision > 0n ? (

@@ -3,6 +3,8 @@
 import type { I18n, MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 
+import { formatDateTime } from "../../lib/format";
+
 /*
  * A change's title in the reader's language (#1049, H1, and its review's M1). The control plane, the CLI and the
  * panel each title a change in English when they plan it, from a fixed template; this words each template again
@@ -43,6 +45,24 @@ function fits(m: RegExpExecArray, slots: Slots, known: KnownNames): boolean {
     }
     return true;
   });
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A time an older title wrote in UTC, "6 Dec 2026, 07:22", in the reader's own time zone, as every other
+ * time on the page is; anything else as it was written.
+ */
+export function inReadersZone(written: string, locale: string): string {
+  const m = /^(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}), (\d{2}):(\d{2})$/.exec(written);
+  const month = m ? MONTHS.indexOf(m[2] ?? "") : -1;
+  if (!m || month < 0) return written;
+  const [day, year, hour, minute] = [m[1], m[3], m[4], m[5]].map(Number) as [number, number, number, number];
+  const at = new Date(Date.UTC(year, month, day, hour, minute));
+  // Only a real moment: Date.UTC would roll "31 Feb" or "99:99" over into another (the review's L4).
+  const real =
+    hour <= 23 && minute <= 59 && at.getUTCFullYear() === year && at.getUTCMonth() === month && at.getUTCDate() === day;
+  return real ? formatDateTime(at, locale) : written;
 }
 
 /** Most specific first: the first that matches and fits words it. */
@@ -166,9 +186,19 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
       i18n._(msg`Upgrade ${project} to release ${release} of ${app}, the same ${version}`),
   ],
   [
+    /^Restore (\S+) as ([A-Za-z0-9][\w.-]*)$/,
+    "kw",
+    ([, name = "", into = ""], i18n) => i18n._(msg`Restore ${name} as ${into}`),
+  ],
+  // As titled before the backup's time was left to the plan: a time in UTC, said again in the reader's zone.
+  [
     /^Restore (\S+) as ([A-Za-z0-9][\w.-]*), from its backup of (.+?)$/,
     "kwt",
-    ([, name = "", into = "", when = ""], i18n) => i18n._(msg`Restore ${name} as ${into}, from its backup of ${when}`),
+    ([, name = "", into = "", written = ""], i18n) => {
+      // Bound first, so translators see {when}, not a placeholder by number (the review's L2).
+      const when = inReadersZone(written, i18n.locale);
+      return i18n._(msg`Restore ${name} as ${into}, from its backup of ${when}`);
+    },
   ],
   [
     /^Replace lost replicas for (\S+) after (.+?)$/,
@@ -786,6 +816,19 @@ export function summaryInWords(summary: string, i18n: I18n, known: KnownNames = 
     fromTable(TEMPLATES, summary, i18n, known) ??
     labelTitle(summary, i18n, known) ??
     nounTitle(summary, i18n) ??
-    fromTable(LAST, summary, i18n, known)
+    fromTable(LAST, summary, i18n, known) ??
+    olderRestoreTime(summary, i18n)
   );
+}
+
+/**
+ * An older restore title whose names the panel no longer knows, as of a project since
+ * deleted: it stays in its own words, with its UTC time said in the reader's zone all
+ * the same (the review's L4). Undefined for anything else.
+ */
+function olderRestoreTime(summary: string, i18n: I18n): string | undefined {
+  const m = /^(Restore \S+ as \S+, from its backup of )(.+)$/.exec(summary);
+  if (!m) return undefined;
+  const when = inReadersZone(m[2] ?? "", i18n.locale);
+  return when === m[2] ? undefined : `${m[1]}${when}`;
 }

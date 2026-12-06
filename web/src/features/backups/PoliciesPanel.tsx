@@ -21,6 +21,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { useControlPlaneNow } from "../servers/useFleet";
 import { useStorage } from "./storage";
+import { useBackupName } from "./useBackups";
 import { useScheduleWords, useWhen } from "./words";
 import "./Backups.css";
 import { useMay } from "../auth/may";
@@ -124,9 +125,13 @@ function PolicyRow({
   const websiteOf = useWebsiteOfEnvironment(Boolean(policy.spec?.websiteFolder));
   const website = policy.spec?.websiteFolder ? websiteOf?.(policy.environmentId) : undefined;
   // An app's database alone goes by its need's link (ADR 0084); a website folder shows its domain.
-  const volume = policy.spec?.websiteFolder
+  const named = useBackupName();
+  const owner = policy.spec?.websiteFolder ? "" : named.of(policy.environmentId, policy.spec?.volume ?? "").owner;
+  // What it's of, then its volume, as the Backups page names a backup (#1206 audit's review, M2).
+  const own = policy.spec?.websiteFolder
     ? website?.domain || website?.name || t`Website folder`
     : policy.spec?.volume || policy.spec?.link || "";
+  const volume = policy.spec?.websiteFolder ? own : named.label({ owner, volume: own });
   const failed = policy.last?.state === BackupState.FAILED;
   const copyFailed = policy.last?.copy === BackupCopy.FAILED;
   // In the schedule's own zone, as its time is, and named, as that may not be yours.
@@ -142,7 +147,7 @@ function PolicyRow({
   const remove = () =>
     sheet.open({
       kind: "propose",
-      summary: t`Stop backing up ${volume} on a schedule`,
+      summary: t`Stop backing up ${own} on a schedule`,
       edits: [{ resource: { kind: "backup.policy", scope: policy.environmentId, name: policy.name }, delete: true }],
     });
   return (
@@ -156,7 +161,7 @@ function PolicyRow({
               · <code>{volume}</code>
             </span>
           ) : null}
-          {place ? <span className="backup-why backup-place"> · {place}</span> : null}
+          {place && !owner ? <span className="backup-why backup-place"> · {place}</span> : null}
         </span>
         <span className="backup-why">{policy.spec ? t`${words(policy.spec)}, ${zone}` : ""}</span>
         {policy.spec?.link ? <span className="backup-why">{t`Its app's database alone`}</span> : null}

@@ -321,6 +321,7 @@ export function DockwellRules({
     ? [
         {
           key: "rule",
+          primary: true,
           header: t`Rule`,
           render: ({ rule: r }) => (
             <span className="firewall-stack firewall-sub-lines">
@@ -336,8 +337,8 @@ export function DockwellRules({
       ]
     : [
         { key: "action", header: t`Action`, width: 96, render: ({ rule: r }) => <strong>{action(r)}</strong> },
-        { key: "port", header: t`Port`, width: 112, mono: true, render: ({ rule: r }) => portOf(r) },
-        { key: "from", header: t`From`, render: ({ rule: r }) => from(r) },
+        { key: "port", primary: true, header: t`Port`, width: 112, mono: true, render: ({ rule: r }) => portOf(r) },
+        { key: "from", header: t`From`, className: "firewall-from", render: ({ rule: r }) => from(r) },
         { key: "used", header: t`Used by`, muted: true, render: ({ rule: r }) => usedBy(r.rule) },
         { key: "note", header: t`Note`, muted: true, render: ({ rule: r }) => r.rule?.comment ?? "" },
         {

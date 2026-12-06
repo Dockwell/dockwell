@@ -213,7 +213,7 @@ export function DockerComposes({
     );
   };
   const columns: TableColumn<DockerObject & { tableId: string }>[] = [
-    { key: "name", header: t`Compose project`, width: "20%", render: link },
+    { key: "name", primary: true, header: t`Compose project`, width: "20%", render: link },
     ...(serverId
       ? []
       : [

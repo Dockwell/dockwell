@@ -69,3 +69,31 @@ func TestNamesFitURLs(t *testing.T) {
 		}
 	}
 }
+
+// A backup is named by what it belongs to, as the panel names it (#1206 audit, C1).
+func TestAnEnvironmentsOwnerIsItsProject(t *testing.T) {
+	tree := Tree{Projects: []Project{
+		{ID: "prj_d", Name: DefaultProject, Environments: []Environment{{ID: "env_d", Name: "production"}}},
+		{ID: "prj_s", Name: "shop-data", Environments: []Environment{{ID: "env_s", Name: "production"}}},
+		{ID: "prj_w", Name: "web", Environments: []Environment{{ID: "env_wp", Name: "production"}, {ID: "env_ws", Name: "staging"}}},
+	}}
+	for env, want := range map[string]string{"env_d": "", "env_s": "shop-data", "env_ws": "web / staging", "env_gone": ""} {
+		if got := tree.Owner(env); got != want {
+			t.Errorf("Owner(%s) = %q, want %q", env, got, want)
+		}
+	}
+	// The default project's environments are named once it has more than one, so two
+	// volumes called web-data never read the same (the re-check's N2).
+	tree.Projects[0].Environments = append(tree.Projects[0].Environments, Environment{ID: "env_dst", Name: "staging"})
+	for env, want := range map[string]string{"env_d": "production", "env_dst": "staging"} {
+		if got := Owned(tree.Owner(env), "web-data"); got != want+" · web-data" {
+			t.Errorf("with two environments in the default project, %s's web-data is %q", env, got)
+		}
+	}
+	if got := Owned("shop-data", "data"); got != "shop-data · data" {
+		t.Errorf("Owned = %q", got)
+	}
+	if got := Owned("", "data"); got != "data" {
+		t.Errorf("with no owner, Owned = %q", got)
+	}
+}

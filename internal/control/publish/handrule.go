@@ -302,7 +302,7 @@ func (p *Publisher) planHandRuleRemoval(ctx context.Context, r revision.PublishR
 		base.Routing = "Dockwell lets go of it, and it stays in " + tunnelName + " as it is"
 		return []resource.Step{step(r, resource.ActionNone, base)}, nil
 	default:
-		base.Action, base.Was = resource.ProviderRemoveRule, held.Service+", made in Cloudflare and taken on "+held.TakenOnAt.Format("2 January")
+		base.Action, base.Was = resource.ProviderRemoveRule, held.Service+", made in Cloudflare, and Dockwell's since"
 		base.Routing = "Dockwell keeps it, so undo puts it back"
 	}
 	return []resource.Step{step(r, resource.ActionDelete, base, access)}, nil
@@ -351,7 +351,6 @@ func (p *Publisher) writeHandRule(ctx context.Context, changeID, routeID string,
 	if err := check(); err != nil {
 		return 0, "", err
 	}
-	start := p.now()
 	defer p.cache.forget("doc:" + s.Tunnel)
 	wrote, err := t.tunnels.WriteTunnelConfig(ctx, s.Account, s.Tunnel, after.Raw())
 	if err != nil {
@@ -367,7 +366,7 @@ func (p *Publisher) writeHandRule(ctx context.Context, changeID, routeID string,
 	said := ""
 	if wrote.Version > readVersion+1 {
 		p.note(ctx, ActionReplaced, routeID, told{Provider: s.Provider, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: wrote.Version, ReadVersion: readVersion, ChangeID: changeID})
-		said = fmt.Sprintf("An edit made in Cloudflare between %s and %s was replaced. Dockwell kept what it read, and that's what's there now", start.Format("15:04:05"), p.now().Format("15:04:05"))
+		said = replacedWords()
 	}
 	return wrote.Version, said, nil
 }

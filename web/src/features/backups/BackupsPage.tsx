@@ -52,7 +52,7 @@ import { DestinationsPanel, useDestinations } from "./DestinationsPanel";
 import { PoliciesPanel, usePolicies } from "./PoliciesPanel";
 import { PolicySheet } from "./PolicySheet";
 import { useRestoreWhole } from "./RestoreWhole";
-import { useBackupPages, useRefreshOlderBackup, useVolumes } from "./useBackups";
+import { useBackupLabel, useBackupName, useBackupPages, useRefreshOlderBackup, useVolumes } from "./useBackups";
 import { backupStatus, useMethodWord, useStateWord, useWhen } from "./words";
 import "./Backups.css";
 import { useMay } from "../auth/may";
@@ -97,6 +97,7 @@ export function BackupsPage({
   const phone = useMediaQuery(PHONE_QUERY);
   const controlBackups = useMay()(ControlBackupService.method.getControlBackup).allowed;
   const volumes = useVolumes();
+  const label = useBackupLabel();
   const [searchingAll, setSearchingAll] = useState(false);
   const query = useBackupPages(searchingAll);
   const [taking, setTaking] = useState(false);
@@ -112,7 +113,7 @@ export function BackupsPage({
       (b) =>
         (!search.state || stateKey(b.state) === search.state) &&
         (q === "" ||
-          b.volume.toLowerCase().includes(q) ||
+          label(b).toLowerCase().includes(q) ||
           b.websiteDomain.toLowerCase().includes(q) ||
           b.websitePath.toLowerCase().includes(q) ||
           b.destination.toLowerCase().includes(q) ||
@@ -127,9 +128,9 @@ export function BackupsPage({
           ? b.sizeBytes > 0n
             ? Number(b.sizeBytes)
             : null
-          : b.volume,
+          : label(b),
     );
-  }, [backups, search.state, place.query, place.sort]);
+  }, [backups, search.state, place.query, place.sort, label]);
   const requested = nextPage ?? place.page;
   const needsMore =
     hasNextPage &&
@@ -205,7 +206,7 @@ export function BackupsPage({
             }}
           />
           {phone ? (
-            <ListSortField place={place} columns={{ started: t`Started`, volume: t`Volume`, size: t`Size` }} />
+            <ListSortField place={place} columns={{ started: t`Started`, volume: t`What`, size: t`Size` }} />
           ) : null}
           {states.length > 1 || search.state ? (
             <SelectField
@@ -537,18 +538,41 @@ function BackupsList({
   const { t, i18n } = useLingui();
   const phone = useMediaQuery(PHONE_QUERY);
   const view = useFleetView();
-  const places = usePlaces();
+  const named = useBackupName();
+  const label = useBackupLabel();
   const method = useMethodWord();
   const stateWord = useStateWord();
   const time = useTimeWords();
   const whenWords = useWhen();
   const now = useControlPlaneNow(30_000);
   const fleet = view.fleet;
-  const several = new Set(backups.map((b) => b.environmentId)).size > 1;
-  const where = (b: Backup) => {
-    const place = several ? places.label(b.environmentId) : undefined;
-    const server = fleet ? b.serverName : undefined;
-    return [place, server].filter(Boolean).join(" · ");
+  // Where it is, in a fleet: the app or database it's of leads its row, so the project needn't be said again.
+  const where = (b: Backup) => (fleet ? b.serverName : "");
+  // What it's of, first: the app or database, then the volume under it (#1206 audit, C1).
+  const ownerOf = (b: Backup) => (b.websiteId ? "" : named.of(b.environmentId, b.volume).owner);
+  const whatItIs = (b: Backup, under: string) => {
+    const owner = ownerOf(b);
+    if (!owner || owner === b.volume) {
+      return (
+        <>
+          <code className="backup-owner">
+            <VolumeName backup={b} />
+          </code>
+          {under ? <span className="backup-why">{under}</span> : null}
+        </>
+      );
+    }
+    return (
+      <>
+        <span className="backup-owner">{owner}</span>
+        <span className="backup-why">
+          <code>
+            <VolumeName backup={b} />
+          </code>
+          {under ? ` · ${under}` : null}
+        </span>
+      </>
+    );
   };
   // When it started, which opens the backup's own page.
   const when = (b: Backup) =>
@@ -680,7 +704,7 @@ function BackupsList({
           onClick={() => onDelete(b)}
           {...may(BackupService.method.deleteBackup, { environment: b.environmentId }).off}
         />
-        <ActionMenu label={t`Actions for this backup of ${b.volume}`} actions={menuFor(b)} />
+        <ActionMenu label={t`Actions for this backup of ${label(b)}`} actions={menuFor(b)} />
       </span>
     );
   const columns: TableColumn<Backup>[] = [
@@ -692,20 +716,15 @@ function BackupsList({
       render: when,
     },
     {
-      // How it was taken under its volume, with where, as a phone's line has them, so the status has the room.
+      // What it's of, then its volume, how it was taken and where under it, as a phone's line has them,
+      // so the status has the room.
       key: "volume",
-      header: place ? <SortHeader label={t`Volume`} sortKey="volume" place={place} /> : t`Volume`,
+      primary: true,
+      header: place ? <SortHeader label={t`What`} sortKey="volume" place={place} /> : t`What`,
       sort: place?.sortOf("volume"),
       render: (b) => {
         const under = [b.websitePath, method(b.method, b.database), where(b)].filter(Boolean).join(" · ");
-        return (
-          <div className="backup-state">
-            <code>
-              <VolumeName backup={b} />
-            </code>
-            {under ? <span className="backup-why">{under}</span> : null}
-          </div>
-        );
+        return <div className="backup-state">{whatItIs(b, under)}</div>;
       },
     },
     { key: "state", header: t`Status`, render: state },
@@ -737,9 +756,7 @@ function BackupsList({
         {backups.map((b) => (
           <li key={b.id}>
             <div className="backup-phone-head">
-              <code>
-                <VolumeName backup={b} />
-              </code>
+              <span className="backup-state">{whatItIs(b, "")}</span>
               {actions(b)}
             </div>
             {state(b)}
@@ -762,7 +779,7 @@ function BackupsList({
         caption={caption}
         onRowClick={(b) => void navigate({ to: "/backups/$backupId", params: { backupId: b.id } })}
         onRowContextMenu={(b, at, el) =>
-          rowMenu.open(b, at, el, { label: t`Actions for this backup of ${b.volume}`, actions: menuFor(b) })
+          rowMenu.open(b, at, el, { label: t`Actions for this backup of ${label(b)}`, actions: menuFor(b) })
         }
       />
       {rowMenu.element}
@@ -799,12 +816,13 @@ function FetchSheet({
   onClose: () => void;
 }) {
   const { t } = useLingui();
+  const label = useBackupLabel();
   const [server, setServer] = useState(backup.fetchOnto[0] ?? "");
   return (
     <Sheet
       open
       onClose={onClose}
-      title={t`Fetch this backup of ${backup.volume}`}
+      title={t`Fetch this backup of ${label(backup)}`}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -839,6 +857,7 @@ function DeleteSheet({
   onClose: () => void;
 }) {
   const { t } = useLingui();
+  const label = useBackupLabel();
   const queries = useQueryClient();
   const refreshOlder = useRefreshOlderBackup();
   const [busy, setBusy] = useState(false);
@@ -867,7 +886,7 @@ function DeleteSheet({
     <Sheet
       open
       onClose={onClose}
-      title={t`Delete this backup of ${backup.volume}`}
+      title={t`Delete this backup of ${label(backup)}`}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -1018,12 +1037,15 @@ function RestoreTests({ policies, backups }: { policies: readonly BackupPolicyIn
   const time = useTimeWords();
   const now = useControlPlaneNow(30_000);
   const places = usePlaces();
+  const named = useBackupName();
   const several = new Set(policies.map((p) => p.environmentId)).size > 1;
   if (policies.length === 0) return null;
   return (
     <Panel title={t`Restore tests`} flush>
       <ul className="backup-policies">
         {policies.map((p) => {
+          // What it's of first, then its volume, as every backup is named (the review's M2).
+          const owner = named.of(p.environmentId, p.spec?.volume ?? "").owner;
           const volume = p.spec?.volume || p.spec?.link || "";
           const tested = backups.find(
             (b) => b.drill?.finishedAt && b.environmentId === p.environmentId && b.volume === p.spec?.volume,
@@ -1040,8 +1062,12 @@ function RestoreTests({ policies, backups }: { policies: readonly BackupPolicyIn
             <li key={p.id} className="backup-policy">
               <div className="backup-state">
                 <span>
+                  {owner ? <span className="backup-owner">{owner}</span> : null}
+                  {owner ? <span className="backup-why"> · </span> : null}
                   <code>{volume}</code>
-                  {several ? <span className="backup-why backup-place"> · {places.label(p.environmentId)}</span> : null}
+                  {several && !owner ? (
+                    <span className="backup-why backup-place"> · {places.label(p.environmentId)}</span>
+                  ) : null}
                 </span>
                 <span className="backup-why">{cadence}</span>
               </div>

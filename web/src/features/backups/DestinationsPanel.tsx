@@ -8,7 +8,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { StateLine } from "../apps/DomainStep";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
@@ -16,6 +16,7 @@ import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { ConnectionMark, DestinationMark } from "../connections/ProviderMark";
 import { ListPager } from "../shell/ListTools";
 import { pagedRows } from "../shell/list";
+import { When } from "../shell/When";
 import { CopyButton } from "../system/CopyCommand";
 import { SftpDestinationSheet } from "./SftpDestinationSheet";
 import { pickerStatus, useStorage } from "./storage";
@@ -183,9 +184,9 @@ export function DestinationsPanel({
                           <>
                             <span className="backup-why">{t`${d.backups} backups, ${formatBytes(d.usedBytes, i18n.locale)}`}</span>
                             {d.lastUpload ? (
-                              <span className="backup-why">
-                                {t`Last upload ${formatDateTime(timestampDate(d.lastUpload), i18n.locale)}`}
-                              </span>
+                              <When at={timestampDate(d.lastUpload)} className="backup-why">
+                                {(when) => t`Last upload ${when}`}
+                              </When>
                             ) : null}
                             <span className="backup-why">{t`Encrypted on each server before upload`}</span>
                             {d.sftp?.hostKeyFingerprint ? (

@@ -152,7 +152,7 @@ export function TokensPage({ search, onSearch }: { search: TokensSearch; onSearc
       <Table
         className="tokens-table"
         columns={[
-          { key: "name", header: t`Token`, render: () => null, skeleton: "titled" },
+          { key: "name", primary: true, header: t`Token`, render: () => null, skeleton: "titled" },
           { key: "scopes", header: t`Scopes`, width: 200, render: () => null, skeleton: "pill" },
           { key: "created", header: t`Created`, width: 96, render: () => null, skeleton: "short" },
           { key: "used", header: t`Last used`, width: 112, render: () => null, skeleton: "short" },
@@ -461,7 +461,12 @@ function TokensTable({
 }) {
   const { t } = useLingui();
   const columns: TableColumn<Token>[] = [
-    { key: "name", header: t`Token`, render: (token) => <TokenName token={token} isNew={token.id === newId} /> },
+    {
+      key: "name",
+      primary: true,
+      header: t`Token`,
+      render: (token) => <TokenName token={token} isNew={token.id === newId} />,
+    },
     // Scopes wrap, so the name takes what's left over (#801's review, L5).
     { key: "scopes", header: t`Scopes`, width: 200, render: (token) => <Scopes token={token} /> },
     { key: "created", header: t`Created`, width: 96, render: (token) => <Created token={token} /> },

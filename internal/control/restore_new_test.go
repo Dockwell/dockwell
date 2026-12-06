@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -249,6 +250,11 @@ func testABackupRestoresIntoANewDatabase(t *testing.T, backend store.Backend) {
 	if ch.GetPlan().GetDestructive() {
 		t.Error("a restore into a new database says it destroys data")
 	}
+	// The title writes no time, which would be the control plane's time zone, not the reader's:
+	// the restore's step carries when the backup was taken, for each to see in their own.
+	if got := ch.GetSummary(); got != "Restore warehouse as warehouse-restored" {
+		t.Errorf("the restore's title = %q", got)
+	}
 	var restores int
 	for _, s := range ch.GetPlan().GetServers() {
 		for _, step := range s.GetSteps() {
@@ -257,7 +263,7 @@ func testABackupRestoresIntoANewDatabase(t *testing.T, backend store.Backend) {
 			}
 			if r := step.GetRestore(); r != nil {
 				restores++
-				if !r.GetIntoNew() || r.GetBackupId() != backup.GetId() || len(r.GetStops()) != 0 || step.GetResource().GetKind() != "service" || step.GetDestroysData() {
+				if !r.GetIntoNew() || r.GetBackupId() != backup.GetId() || len(r.GetStops()) != 0 || step.GetResource().GetKind() != "service" || step.GetDestroysData() || r.GetTakenAt() == nil || r.GetTakenAt().AsTime().Sub(backup.GetStartedAt().AsTime()).Abs() > time.Second {
 					t.Errorf("the restore's step = %v", step)
 				}
 			}

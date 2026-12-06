@@ -9,7 +9,7 @@
 }
 
 /* Columns keep their widths whatever a row says, so a state that changes moves nothing. */
-.websites-table.dw-table-wrap {
+.websites-table.dw-table-wrap:not(.is-overflowing) {
   overflow: clip;
 }
 

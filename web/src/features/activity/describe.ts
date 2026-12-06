@@ -27,6 +27,7 @@ import { useMemo } from "react";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useRolePhrase } from "../auth/user";
+import { useBackupName } from "../backups/useBackups";
 import { useKnownNames } from "./knownNames";
 import { type KnownNames, NO_NAMES, summaryInWords } from "./summaries";
 
@@ -48,6 +49,7 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
   const known = useKnownNames();
   const time = useTimeWords();
   const rolePhrase = useRolePhrase();
+  const named = useBackupName();
   return useMemo(
     () => (event: Event, summaries: ReadonlyMap<string, string>) => {
       const change = event.change;
@@ -121,7 +123,8 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             tone: "warning",
           };
       }
-      const volume = event.backup?.volume ?? name;
+      // A backup by what it's of, then its volume, as the Backups page names it (#1206 audit's review, M2).
+      const volume = named.label(named.of(event.subject?.scope ?? "", event.backup?.volume ?? name));
       if (event.action === "backup.taken") return { title: t`Backed up ${volume}`, icon: "archive" };
       if (event.action === "backup.failed") {
         return { title: t`The backup of ${volume} failed`, icon: "archive", tone: "critical" };
@@ -1291,7 +1294,7 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
       }
       return { title: event.action, icon: event.kind === EventKind.SERVER ? "server" : "users" };
     },
-    [t, i18n, time, rolePhrase, known],
+    [t, i18n, time, rolePhrase, known, named],
   );
 }
 

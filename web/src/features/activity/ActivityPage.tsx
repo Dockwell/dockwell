@@ -685,6 +685,7 @@ function DayTable({
   const columns: TableColumn<Event>[] = [
     {
       key: "title",
+      primary: true,
       header: t`Event`,
       render: (event) => {
         const d = describe(event, summaries);
@@ -1616,7 +1617,7 @@ function HealthFacts({ event }: { event: Event }) {
 function ActivitySkeleton({ phone }: { phone: boolean }) {
   const { t } = useLingui();
   const columns: TableColumn<{ id: string }>[] = [
-    { key: "title", header: t`Event`, render: () => null, skeleton: "titled" },
+    { key: "title", primary: true, header: t`Event`, render: () => null, skeleton: "titled" },
     { key: "actor", header: t`By`, width: 172, render: () => null, skeleton: "short" },
     { key: "time", header: t`When`, width: 104, align: "right", render: () => null },
   ];

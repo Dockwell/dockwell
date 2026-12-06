@@ -690,7 +690,7 @@ func TestAPauseSurvivesARestart(t *testing.T) {
 	}
 	waitChange(t, c, change.GetId(), "the pause", func(ch *dockwellv1.Change) bool {
 		return slices.ContainsFunc(ch.GetSteps(), func(st *dockwellv1.StepProgress) bool {
-			return st.GetServerId() == bravo.id.ServerID && strings.Contains(st.GetMessage(), "after the pause")
+			return st.GetServerId() == bravo.id.ServerID && strings.Contains(st.GetMessage(), "after wave 1 ends") && !strings.Contains(st.GetMessage(), ":")
 		})
 	})
 	_, letIn := f.restart(t, func(*Server) {})

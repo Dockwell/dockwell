@@ -48,3 +48,22 @@ func TestList(t *testing.T) {
 		}
 	}
 }
+
+func TestSpan(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-time.Second:                    "0 s",
+		400 * time.Millisecond:          "0 s",
+		59 * time.Second:                "59 s",
+		time.Minute:                     "1 min",
+		59*time.Minute + 59*time.Second: "59 min",
+		time.Hour + 2*time.Minute:       "1 h",
+		23*time.Hour + 59*time.Minute:   "23 h",
+		24 * time.Hour:                  "1 day",
+		47 * time.Hour:                  "1 day",
+		41*24*time.Hour + time.Hour:     "41 days",
+	} {
+		if got := Span(d); got != want {
+			t.Errorf("Span(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

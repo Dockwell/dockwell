@@ -375,7 +375,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		rec := &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment}
 		words := recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied})
 		if w.TakenOnAt != nil {
-			words += ", made in Cloudflare and taken on " + w.TakenOnAt.Format("2 January")
+			words += ", made in Cloudflare, and Dockwell's since"
 		}
 		// A domain moved to another route of the change goes on with it, as it is (the
 		// review's M1).

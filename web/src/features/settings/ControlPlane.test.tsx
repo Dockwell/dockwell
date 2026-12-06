@@ -20,7 +20,7 @@ import { expectAccessible } from "../../test/a11y";
 import { authState } from "../../test/auth";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
-import { copyCommand, INSTALL_COMMAND } from "./ControlPlanePage";
+import { INSTALL_COMMAND } from "./ControlPlanePage";
 
 const MiB = 1024 * 1024;
 
@@ -120,30 +120,70 @@ describe("Control plane", () => {
     expect(await screen.findByText("Panel, API and scheduler for Acme servers · one replica, on hz-1")).toBeVisible();
   });
 
-  it("shows how to back it up by hand, with this install's paths, and the key apart, as a command with Copy (#801)", async () => {
-    renderPlane();
-    const backups = await panel("Backups");
-    expect(within(backups).getByText("By hand, for now")).toBeVisible();
-    expect(backups).toHaveTextContent("ScheduleNone: Dockwell doesn't back itself up yet");
-    expect(backups).toHaveTextContent("What to keepThe store and the key, apart");
-    expect(within(backups).getByRole("link", { name: "Apps' backups" })).toHaveAttribute("href", "/backups");
-    // The command, with Copy, and one line: no disclosure, no paragraphs.
-    const command = copyCommand("/var/lib/dockwell", "/var/lib/dockwell/control/key", ServiceManager.SYSTEMD);
-    expect(within(backups).getByText((_, el) => el?.tagName === "CODE" && el.textContent === command)).toBeVisible();
-    expect(within(backups).getByRole("button", { name: /Copy/ })).toBeVisible();
-    // Dockwell's own terminal ends when Dockwell stops, so nothing after the stop runs.
-    expect(backups).toHaveTextContent("Over SSH, with sudo: Dockwell stops while it copies");
-    // And a copy left on the server is no backup (#801's review, L6).
-    expect(backups).toHaveTextContent("Then move both files off this server, each to a place of its own");
-    expect(within(backups).queryByRole("button", { name: /^Back it up by hand/ })).toBeNull();
-    expect(within(backups).getByRole("link", { name: "How to restore it" })).toHaveAttribute(
-      "href",
-      "https://github.com/Dockwell/dockwell/blob/main/docs/install.md#back-up-the-control-plane",
+  it("says how the control plane's own backup stands, with its actions, never a command to copy by hand (#1206 audit, D1)", async () => {
+    const user = userEvent.setup();
+    let taken = 0;
+    renderPlane(
+      {},
+      {
+        controlBackup: {
+          getControlBackup: () => ({ install: "ins_1" }),
+          takeControlBackup: () => {
+            taken++;
+            return {};
+          },
+        },
+      },
     );
-    expect(within(backups).queryByText(/pg_dump/)).toBeNull();
+    const backups = await panel("Backups");
+    await waitFor(() => expect(backups).toHaveTextContent("Newest off-site copyNo destination"));
+    expect(backups).not.toHaveTextContent("doesn't back itself up");
+    expect(backups).not.toHaveTextContent(/tar |systemctl|By hand/);
+    expect(within(backups).queryByRole("button", { name: /Copy/ })).toBeNull();
+    expect(within(backups).getByRole("link", { name: "Control plane backups" })).toHaveAttribute(
+      "href",
+      "/settings/backups",
+    );
+    expect(within(backups).getByRole("link", { name: "Apps' backups" })).toHaveAttribute("href", "/backups");
+    await user.click(within(backups).getByRole("button", { name: "Take one now" }));
+    await waitFor(() => expect(taken).toBe(1));
+    await user.click(within(backups).getByRole("button", { name: "Pick a destination" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
   });
 
-  it("says to dump a Postgres store as any Postgres database", async () => {
+  it("says each state of the control plane's own backup with its action: none yet, failed, taking one (the review's L8)", async () => {
+    const answers = [
+      { install: "ins_1", offsite: { name: "Offsite" } },
+      { install: "ins_1", offsite: { name: "Offsite" }, problem: "The destination refused the upload." },
+      { install: "ins_1", offsite: { name: "Offsite" }, running: true },
+      { install: "ins_1", offsite: { name: "Offsite" }, requested: true },
+    ];
+    for (const [i, answer] of answers.entries()) {
+      const { unmount } = renderPlane({}, { controlBackup: { getControlBackup: () => answer } });
+      // Not panel(), which waits for nothing busy: a backup under way keeps its button busy.
+      const backups = await screen.findByRole("region", { name: "Backups" });
+      await waitFor(() => expect(backups).toHaveTextContent("Newest off-site copy"));
+      const take = within(backups).getByRole("button", { name: "Take one now" });
+      // A destination: it says Change, not Pick.
+      expect(within(backups).getByRole("button", { name: "Change destination" })).toBeVisible();
+      if (i === 0) {
+        expect(backups).toHaveTextContent("None yet");
+        expect(take).toBeEnabled();
+      }
+      if (i === 1) expect(within(backups).getByText("The last backup failed")).toBeVisible();
+      if (i === 2) {
+        expect(within(backups).getByRole("status")).toHaveTextContent("Taking a backup");
+        expect(take).toHaveAttribute("aria-busy", "true");
+      }
+      if (i === 3) {
+        expect(within(backups).getByRole("status")).toHaveTextContent("Backup queued");
+        expect(take).toBeDisabled();
+      }
+      unmount();
+    }
+  });
+
+  it("names a Postgres store, which the control plane's backups take as they take SQLite", async () => {
     renderPlane({
       store: {
         engine: StateStoreEngine.POSTGRES,
@@ -157,9 +197,7 @@ describe("Control plane", () => {
     expect(within(store).getByText("PostgreSQL 17.2")).toBeVisible();
     expect(within(store).getByText("under 0.1 ms")).toBeVisible();
     expect(within(store).getByText("Ready for more than one control plane")).toBeVisible();
-    const backups = await panel("Backups");
-    expect(backups).toHaveTextContent("The database and the key, apart");
-    expect(within(backups).getByText("pg_dump")).toBeVisible();
+    expect(screen.queryByText(/pg_dump/)).toBeNull();
     expect(within(screen.getByRole("article", { name: "hz-1" })).getByText("PostgreSQL")).toBeVisible();
   });
 
@@ -238,59 +276,5 @@ describe("Control plane", () => {
     // Settings is above this page, not this page.
     expect(back).not.toHaveAttribute("aria-current");
     expect(screen.queryByRole("navigation", { name: "Settings" })).toBeNull();
-  });
-});
-
-describe("copyCommand", () => {
-  // A stop that fails copies nothing, as SQLite writes beside a store that still runs.
-  it("under systemd, copies only once Dockwell has stopped, with the key apart, and starts it whatever the copy did", () => {
-    expect(copyCommand("/var/lib/dockwell", "/var/lib/dockwell/control/key", ServiceManager.SYSTEMD)).toBe(
-      "sudo systemctl stop dockwell &&\n" +
-        "  sudo tar -C /var/lib/dockwell --exclude 'control/key*' -czf /root/dockwell-control.tgz control agent &&\n" +
-        "  sudo cp -p /var/lib/dockwell/control/key /root/dockwell-key\n" +
-        "sudo systemctl start dockwell",
-    );
-  });
-
-  it("under OpenRC, stops it with rc-service, as root, where sudo may not be", () => {
-    expect(copyCommand("/var/lib/dockwell", "/var/lib/dockwell/control/key", ServiceManager.OPENRC)).toBe(
-      "rc-service dockwell stop &&\n" +
-        "  tar -C /var/lib/dockwell --exclude 'control/key*' -czf /root/dockwell-control.tgz control agent &&\n" +
-        "  cp -p /var/lib/dockwell/control/key /root/dockwell-key\n" +
-        "rc-service dockwell start",
-    );
-  });
-
-  it("started by hand, only copies, as nothing it could name would stop it", () => {
-    for (const manager of [ServiceManager.NONE, ServiceManager.UNSPECIFIED]) {
-      expect(copyCommand("/srv/dw", "/srv/dw/control/key", manager)).toBe(
-        "tar -C /srv/dw --exclude 'control/key*' -czf /root/dockwell-control.tgz control agent &&\n" +
-          "  cp -p /srv/dw/control/key /root/dockwell-key",
-      );
-    }
-  });
-
-  it("excludes nothing when the key is kept elsewhere", () => {
-    expect(copyCommand("/var/lib/dockwell", "/etc/dockwell/key", ServiceManager.SYSTEMD)).toContain(
-      "sudo tar -C /var/lib/dockwell -czf",
-    );
-  });
-});
-
-describe("the backup's words", () => {
-  it("say to run it as root under OpenRC, and to stop a hand-started Dockwell first", async () => {
-    renderPlane({ serviceManager: ServiceManager.OPENRC });
-    const backups = await panel("Backups");
-    expect(backups).toHaveTextContent("As root over SSH: Dockwell stops while it copies");
-    expect(within(backups).getByText(/rc-service dockwell stop &&/)).toBeVisible();
-  });
-
-  it("say to stop dockwell run first when nothing runs it as a service", async () => {
-    renderPlane({ serviceManager: ServiceManager.NONE });
-    const backups = await panel("Backups");
-    expect(backups).toHaveTextContent("As root, with dockwell run stopped");
-    expect(backups).not.toHaveTextContent("systemctl");
-    // Started by hand, nothing here stops it, so where the command runs doesn't matter.
-    expect(backups).not.toHaveTextContent("SSH");
   });
 });

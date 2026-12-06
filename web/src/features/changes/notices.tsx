@@ -35,6 +35,7 @@ import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../se
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
+import { When } from "../shell/When";
 import { useScheduleWords } from "../updates/scheduleWords";
 import {
   asGoodAsRoot,
@@ -1174,6 +1175,18 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         if (!time) break;
         const when = scheduleWords(time, zone);
         return { key, title: t`When updates need a reboot, the server goes offline at ${when}` };
+      }
+      // When the standby last replayed a write, as an instant, worded when the plan is read,
+      // so a plan reviewed hours later still says the real age (#1206 audit's re-check, N3).
+      case "postgres_replica_freshness": {
+        const [replayed = "", position = ""] = note.names;
+        const at = replayed ? new Date(replayed) : undefined;
+        if (!at || Number.isNaN(at.getTime())) break;
+        return {
+          key,
+          title: <When at={at}>{(when) => t`The standby last replayed a write ${when}`}</When>,
+          detail: position ? t`Last WAL position received: ${position}.` : undefined,
+        };
       }
       case "postgres_replica_wal_limit_lowered": {
         const [primary, current, limit] = note.names;

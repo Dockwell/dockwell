@@ -107,7 +107,7 @@ func TestAPlanOnlyImportOf1Panel(t *testing.T) {
 	check("IMPORT_KIND_WEBSITE app.example.com", again, "a website sending to http://10.0.0.7:8080", "stopped in 1Panel")
 	check("IMPORT_KIND_WEBSITE wp.example.com", again, "a route to the app wordpress")
 	check("IMPORT_KIND_WEBSITE docs.blog.example.com", leave, "no subsites")
-	check("IMPORT_KIND_CERTIFICATE blog.example.com", leave, "a certificate from Let's Encrypt, until 2027-01-01 19:04 UTC", "gets its own")
+	check("IMPORT_KIND_CERTIFICATE blog.example.com", leave, "a certificate from Let's Encrypt, ", "gets its own")
 	check("IMPORT_KIND_CERTIFICATE internal.example.com", leave, "a self-signed certificate", "a tunnel or a proxy that ends TLS")
 	check("IMPORT_KIND_COMPOSE_PROJECT stack", take, "made on 1Panel's Containers page", "a Compose project, stack")
 	check("IMPORT_KIND_CONTAINERS Other containers", leave, "Containers page lists every container Dockwell didn't make")
