@@ -190,6 +190,11 @@ export function downloadDockerArtifactURL(p: { serverId: string; artifactId: str
   );
 }
 
+/** POST a fresh passkey proof to this URL to save a backup as a browser attachment. */
+export function downloadBackupURL(p: { id: string; baseUrl?: string }): string {
+  return routeURL(streamRoutes.BackupService_DownloadBackup, { id: p.id }, {}, p.baseUrl);
+}
+
 /** Where a file, a folder, or several selected paths as a .zip download from, for a link a browser saves. */
 export function downloadFileURL(
   p:

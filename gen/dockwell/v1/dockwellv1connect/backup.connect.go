@@ -40,6 +40,12 @@ const (
 	BackupServiceListBackupsProcedure = "/dockwell.v1.BackupService/ListBackups"
 	// BackupServiceGetBackupProcedure is the fully-qualified name of the BackupService's GetBackup RPC.
 	BackupServiceGetBackupProcedure = "/dockwell.v1.BackupService/GetBackup"
+	// BackupServiceDownloadBackupProcedure is the fully-qualified name of the BackupService's
+	// DownloadBackup RPC.
+	BackupServiceDownloadBackupProcedure = "/dockwell.v1.BackupService/DownloadBackup"
+	// BackupServiceGetBackupDownloadProcedure is the fully-qualified name of the BackupService's
+	// GetBackupDownload RPC.
+	BackupServiceGetBackupDownloadProcedure = "/dockwell.v1.BackupService/GetBackupDownload"
 	// BackupServicePreviewBackupProcedure is the fully-qualified name of the BackupService's
 	// PreviewBackup RPC.
 	BackupServicePreviewBackupProcedure = "/dockwell.v1.BackupService/PreviewBackup"
@@ -79,6 +85,11 @@ type BackupServiceClient interface {
 	ListBackups(context.Context, *connect.Request[v1.ListBackupsRequest]) (*connect.Response[v1.ListBackupsResponse], error)
 	// GetBackup returns one backup, with how far one under way has got.
 	GetBackup(context.Context, *connect.Request[v1.GetBackupRequest]) (*connect.Response[v1.GetBackupResponse], error)
+	// DownloadBackup streams the local copy, or the sealed copy from storage, after
+	// recording who downloaded it. No API token can download a backup.
+	DownloadBackup(context.Context, *connect.Request[v1.DownloadBackupRequest]) (*connect.ServerStreamForClient[v1.DownloadBackupResponse], error)
+	// GetBackupDownload returns the outcome of a browser download in this session.
+	GetBackupDownload(context.Context, *connect.Request[v1.GetBackupDownloadRequest]) (*connect.Response[v1.GetBackupDownloadResponse], error)
 	// PreviewBackup says what backing up a volume would do, asking its server, and
 	// changes nothing: the database's own dump, or a copy of its files, and what
 	// runs on it now. A copy of a running app's files can hold half a write, so
@@ -167,6 +178,19 @@ func NewBackupServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		downloadBackup: connect.NewClient[v1.DownloadBackupRequest, v1.DownloadBackupResponse](
+			httpClient,
+			baseURL+BackupServiceDownloadBackupProcedure,
+			connect.WithSchema(backupServiceMethods.ByName("DownloadBackup")),
+			connect.WithClientOptions(opts...),
+		),
+		getBackupDownload: connect.NewClient[v1.GetBackupDownloadRequest, v1.GetBackupDownloadResponse](
+			httpClient,
+			baseURL+BackupServiceGetBackupDownloadProcedure,
+			connect.WithSchema(backupServiceMethods.ByName("GetBackupDownload")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		previewBackup: connect.NewClient[v1.PreviewBackupRequest, v1.PreviewBackupResponse](
 			httpClient,
 			baseURL+BackupServicePreviewBackupProcedure,
@@ -237,6 +261,8 @@ func NewBackupServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 type backupServiceClient struct {
 	listBackups                *connect.Client[v1.ListBackupsRequest, v1.ListBackupsResponse]
 	getBackup                  *connect.Client[v1.GetBackupRequest, v1.GetBackupResponse]
+	downloadBackup             *connect.Client[v1.DownloadBackupRequest, v1.DownloadBackupResponse]
+	getBackupDownload          *connect.Client[v1.GetBackupDownloadRequest, v1.GetBackupDownloadResponse]
 	previewBackup              *connect.Client[v1.PreviewBackupRequest, v1.PreviewBackupResponse]
 	createBackup               *connect.Client[v1.CreateBackupRequest, v1.CreateBackupResponse]
 	deleteBackup               *connect.Client[v1.DeleteBackupRequest, v1.DeleteBackupResponse]
@@ -257,6 +283,16 @@ func (c *backupServiceClient) ListBackups(ctx context.Context, req *connect.Requ
 // GetBackup calls dockwell.v1.BackupService.GetBackup.
 func (c *backupServiceClient) GetBackup(ctx context.Context, req *connect.Request[v1.GetBackupRequest]) (*connect.Response[v1.GetBackupResponse], error) {
 	return c.getBackup.CallUnary(ctx, req)
+}
+
+// DownloadBackup calls dockwell.v1.BackupService.DownloadBackup.
+func (c *backupServiceClient) DownloadBackup(ctx context.Context, req *connect.Request[v1.DownloadBackupRequest]) (*connect.ServerStreamForClient[v1.DownloadBackupResponse], error) {
+	return c.downloadBackup.CallServerStream(ctx, req)
+}
+
+// GetBackupDownload calls dockwell.v1.BackupService.GetBackupDownload.
+func (c *backupServiceClient) GetBackupDownload(ctx context.Context, req *connect.Request[v1.GetBackupDownloadRequest]) (*connect.Response[v1.GetBackupDownloadResponse], error) {
+	return c.getBackupDownload.CallUnary(ctx, req)
 }
 
 // PreviewBackup calls dockwell.v1.BackupService.PreviewBackup.
@@ -316,6 +352,11 @@ type BackupServiceHandler interface {
 	ListBackups(context.Context, *connect.Request[v1.ListBackupsRequest]) (*connect.Response[v1.ListBackupsResponse], error)
 	// GetBackup returns one backup, with how far one under way has got.
 	GetBackup(context.Context, *connect.Request[v1.GetBackupRequest]) (*connect.Response[v1.GetBackupResponse], error)
+	// DownloadBackup streams the local copy, or the sealed copy from storage, after
+	// recording who downloaded it. No API token can download a backup.
+	DownloadBackup(context.Context, *connect.Request[v1.DownloadBackupRequest], *connect.ServerStream[v1.DownloadBackupResponse]) error
+	// GetBackupDownload returns the outcome of a browser download in this session.
+	GetBackupDownload(context.Context, *connect.Request[v1.GetBackupDownloadRequest]) (*connect.Response[v1.GetBackupDownloadResponse], error)
 	// PreviewBackup says what backing up a volume would do, asking its server, and
 	// changes nothing: the database's own dump, or a copy of its files, and what
 	// runs on it now. A copy of a running app's files can hold half a write, so
@@ -400,6 +441,19 @@ func NewBackupServiceHandler(svc BackupServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	backupServiceDownloadBackupHandler := connect.NewServerStreamHandler(
+		BackupServiceDownloadBackupProcedure,
+		svc.DownloadBackup,
+		connect.WithSchema(backupServiceMethods.ByName("DownloadBackup")),
+		connect.WithHandlerOptions(opts...),
+	)
+	backupServiceGetBackupDownloadHandler := connect.NewUnaryHandler(
+		BackupServiceGetBackupDownloadProcedure,
+		svc.GetBackupDownload,
+		connect.WithSchema(backupServiceMethods.ByName("GetBackupDownload")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	backupServicePreviewBackupHandler := connect.NewUnaryHandler(
 		BackupServicePreviewBackupProcedure,
 		svc.PreviewBackup,
@@ -469,6 +523,10 @@ func NewBackupServiceHandler(svc BackupServiceHandler, opts ...connect.HandlerOp
 			backupServiceListBackupsHandler.ServeHTTP(w, r)
 		case BackupServiceGetBackupProcedure:
 			backupServiceGetBackupHandler.ServeHTTP(w, r)
+		case BackupServiceDownloadBackupProcedure:
+			backupServiceDownloadBackupHandler.ServeHTTP(w, r)
+		case BackupServiceGetBackupDownloadProcedure:
+			backupServiceGetBackupDownloadHandler.ServeHTTP(w, r)
 		case BackupServicePreviewBackupProcedure:
 			backupServicePreviewBackupHandler.ServeHTTP(w, r)
 		case BackupServiceCreateBackupProcedure:
@@ -504,6 +562,14 @@ func (UnimplementedBackupServiceHandler) ListBackups(context.Context, *connect.R
 
 func (UnimplementedBackupServiceHandler) GetBackup(context.Context, *connect.Request[v1.GetBackupRequest]) (*connect.Response[v1.GetBackupResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.BackupService.GetBackup is not implemented"))
+}
+
+func (UnimplementedBackupServiceHandler) DownloadBackup(context.Context, *connect.Request[v1.DownloadBackupRequest], *connect.ServerStream[v1.DownloadBackupResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.BackupService.DownloadBackup is not implemented"))
+}
+
+func (UnimplementedBackupServiceHandler) GetBackupDownload(context.Context, *connect.Request[v1.GetBackupDownloadRequest]) (*connect.Response[v1.GetBackupDownloadResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.BackupService.GetBackupDownload is not implemented"))
 }
 
 func (UnimplementedBackupServiceHandler) PreviewBackup(context.Context, *connect.Request[v1.PreviewBackupRequest]) (*connect.Response[v1.PreviewBackupResponse], error) {

@@ -531,6 +531,9 @@ func (c *Client) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 		return nil, ErrRead
 	}
 	f, err := c.files.Open(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errors.Join(os.ErrNotExist, c.failure(ErrRead))
+	}
 	if err != nil {
 		return nil, c.failure(ErrRead)
 	}

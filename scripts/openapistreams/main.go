@@ -160,6 +160,11 @@ func mark(doc *yaml.Node, streams map[string]stream) ([]route, error) {
 					appendHeader(op, "Dockwell-Artifact-Prefix-SHA256", "SHA-256 of the committed bytes before this segment, required when offset is nonzero.")
 				}
 			case "response":
+				if s.operationID == "BackupService_DownloadBackup" {
+					markBackupDownload(op)
+					r.responses = []string{"application/octet-stream"}
+					break
+				}
 				if s.operationID == "DockerService_DownloadDockerArtifact" {
 					markArtifactDownload(op)
 					r.query = nil
@@ -228,6 +233,24 @@ func markArtifactDownload(op *yaml.Node) {
 	set(responses, "200", reply("The complete sealed Docker image archive."))
 	set(responses, "206", partial)
 	set(responses, "416", mapping("description", scalar("The range is outside this archive.")))
+}
+
+func markBackupDownload(op *yaml.Node) {
+	content := get(get(op, "requestBody"), "content")
+	set(content, "application/x-www-form-urlencoded", mapping("schema", mapping("type", scalar("object"),
+		"properties", mapping(
+			"proof", mapping("type", scalar("string")),
+			"sealed", mapping("type", scalar("boolean")),
+			"download_id", mapping("type", scalar("string")),
+		))))
+	set(get(op, "responses"), "200", mapping(
+		"description", scalar("The local archive or sealed off-site copy, streamed as an attachment."),
+		"headers", mapping(
+			"Content-Disposition", mapping("schema", mapping("type", scalar("string"))),
+			"Content-Length", mapping("schema", mapping("type", scalar("integer"))),
+		),
+		"content", mapping("application/octet-stream", mapping("schema", binary())),
+	))
 }
 
 // get is a mapping's value for key, or an empty node. With key "", it's n itself.

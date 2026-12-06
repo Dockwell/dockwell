@@ -351,6 +351,8 @@ type TaskKeeper interface {
 // BackupTaker takes and removes backups on this server (ADR 0033). What restores
 // one is the volume's driver, as a restore is a step of a change.
 type BackupTaker interface {
+	// Download streams a completed backup from the agent's backup store.
+	Download(context.Context, *agentv1.DownloadBackupFile, func(*agentv1.SendFileRequest) error) (*agentv1.DownloadFileResult, error)
 	// Preview says what backing up a volume would do.
 	Preview(ctx context.Context, call *agentv1.BackupPreviewCall) (*agentv1.BackupPreviewResult, error)
 	// Take takes a backup, and says what it took once it's whole on the disk.
@@ -912,6 +914,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.DatabaseReplicaEngines = hello.PostgresReplicas
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.KeepsControlBackups = cfg.Dir != ""
+	hello.DownloadsBackups = cfg.Backups != nil && cfg.Files != nil
 	hello.SeenGeneration = cfg.generations.Seen()
 	hello.FollowsControlMoves = cfg.Dir != ""
 	if cfg.Desired != nil {

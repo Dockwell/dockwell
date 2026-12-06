@@ -75,9 +75,11 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
 
   "BackupService.createBackup": "may",
   "BackupService.deleteBackup": "may",
+  "BackupService.downloadBackup": "may",
   "BackupService.drillBackup": "may",
   "BackupService.fetchBackup": "may",
   "BackupService.getBackup": "read",
+  "BackupService.getBackupDownload": { within: "BackupService.downloadBackup" },
   "BackupService.listBackupDestinations": "read",
   "BackupService.listBackupPolicies": "read",
   "BackupService.listBackups": "read",
@@ -238,6 +240,8 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DomainService.listDomains": "read",
   "DomainService.getTrafficPath": "read",
   "DomainService.planFleetDomain": "may",
+  "DomainService.planTestAddress": "may",
+  "DomainService.previewTestAddress": "may",
   "DomainService.listSigninProviders": "read",
 
   "EventService.countEvents": "read",

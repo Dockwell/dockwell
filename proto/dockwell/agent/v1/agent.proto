@@ -568,6 +568,8 @@ message Hello {
   // True when the agent uploads and downloads files, in bounded chunks over
   // ReceiveFile and SendFile, as ADR 0045 says.
   bool transfers_files = 121;
+  // True when this agent can send its own backups over SendFile.
+  bool downloads_backups = 650;
   // True when a listing goes in name order a page at a time, and takes a name to
   // match (ListFilesCall's match and page). The control plane sends neither to one
   // that doesn't. The servers area takes 230 to 239 in agent messages.
@@ -2567,6 +2569,15 @@ message DownloadFileCall {
   // Several absolute paths to download together as one zip archive. When set,
   // path is left out. Files handy uses 420 to 429.
   repeated string paths = 420;
+  // A backup in the agent's backup store, instead of a filesystem path.
+  DownloadBackupFile backup = 650;
+}
+
+// DownloadBackupFile identifies a local backup by its recorded manifest.
+message DownloadBackupFile {
+  dockwell.v1.ResourceRef volume = 1;
+  string id = 2;
+  string sha256 = 3;
 }
 
 // CompressFilesCall starts a background job that packs paths into a new .zip

@@ -213,6 +213,8 @@ const (
 	// StepUpDownloadCertificateKey downloads the private key of a domain's active
 	// TLS certificate. Its target is the domain name.
 	StepUpDownloadCertificateKey StepUpAction = "certificate.key_download"
+	// StepUpDownloadBackup confirms access to one backup's contents.
+	StepUpDownloadBackup StepUpAction = "backup.download"
 )
 
 // ServiceValueTarget is what a step-up for revealing a service's own value
@@ -287,6 +289,7 @@ var stepUpActions = map[StepUpAction]struct {
 	StepUpLinkProvider:           {"linking an account at", true},
 	StepUpChangeEmail:            {"changing your email to", true},
 	StepUpDownloadCertificateKey: {"downloading the private key of", true},
+	StepUpDownloadBackup:         {"downloading backup", true},
 }
 
 // doing says what a step-up confirms, such as "revealing sec_…".

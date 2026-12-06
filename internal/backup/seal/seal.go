@@ -53,6 +53,11 @@ const (
 	archiveChunkSize = 64 << 10
 )
 
+// IsArchive reports whether a prefix names either sealed backup format.
+func IsArchive(prefix []byte) bool {
+	return bytes.HasPrefix(prefix, []byte(magic)) || bytes.HasPrefix(prefix, []byte(legacyMagic))
+}
+
 // Iterations is the work factor of a file sealed now. It costs a guess at a passphrase
 // about what opening a file does, which is what a chosen phrase needs. Each file says
 // its own, so this can grow.

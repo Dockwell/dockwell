@@ -1131,6 +1131,12 @@ msgstr "Disconnected an SSH session on {server}"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "Dismissed an earlier control plane backup destination"
 
+msgid "Download stopped for a backup of {volume}"
+msgstr "Download stopped for a backup of {volume}"
+
+msgid "Downloaded a backup of {volume}"
+msgstr "Downloaded a backup of {volume}"
+
 msgid "Downloaded a certificate's private key"
 msgstr "Downloaded a certificate's private key"
 
@@ -1614,6 +1620,9 @@ msgstr "Started compressing {path} on {server}"
 msgid "Started compressing {path} on {server}, which can let someone back in"
 msgstr "Started compressing {path} on {server}, which can let someone back in"
 
+msgid "Started downloading a backup of {volume}"
+msgstr "Started downloading a backup of {volume}"
+
 msgid "Started downloading {path} to {server}"
 msgstr "Started downloading {path} to {server}"
 
@@ -2031,6 +2040,9 @@ msgstr "Accept changed SSH host key for deploy key {name}"
 
 msgid "Add Dockwell's own catalog, following {branch}"
 msgstr "Add Dockwell's own catalog, following {branch}"
+
+msgid "Add a free test address to {name}"
+msgstr "Add a free test address to {name}"
 
 msgid "Add a {engine} replica on {server}"
 msgstr "Add a {engine} replica on {server}"
@@ -4019,6 +4031,9 @@ msgstr "Add a domain"
 msgid "Add a domain to {name}"
 msgstr "Add a domain to {name}"
 
+msgid "Add a free test address"
+msgstr "Add a free test address"
+
 msgid "An app"
 msgstr "An app"
 
@@ -4031,6 +4046,9 @@ msgstr "Another proxy"
 
 msgid "App"
 msgstr "App"
+
+msgid "Automatic DNS and HTTPS"
+msgstr "Automatic DNS and HTTPS"
 
 msgid "Believes"
 msgstr "Believes"
@@ -4073,6 +4091,9 @@ msgstr "For a while, keeping the path"
 
 msgid "For a while, to the address as it is"
 msgstr "For a while, to the address as it is"
+
+msgid "Free test address"
+msgstr "Free test address"
 
 msgid "Give the address it sends to, such as https://example.org."
 msgstr "Give the address it sends to, such as https://example.org."
@@ -4164,6 +4185,9 @@ msgstr "Port on the server"
 msgid "Port {port} is {portElsewhere}'s, which serves no web page"
 msgstr "Port {port} is {portElsewhere}'s, which serves no web page"
 
+msgid "Public address unknown"
+msgstr "Public address unknown"
+
 msgid "Reaches"
 msgstr "Reaches"
 
@@ -4185,11 +4209,17 @@ msgstr "Send {wanted} to {name}"
 msgid "Send {wanted} to {name}, and point {followsApp} at it"
 msgstr "Send {wanted} to {name}, and point {followsApp} at it"
 
+msgid "Set public address"
+msgstr "Set public address"
+
 msgid "Set {checkedZone} to Full (strict)"
 msgstr "Set {checkedZone} to Full (strict)"
 
 msgid "The tunnel on <0>127.0.0.1</0>, for who a visitor is"
 msgstr "The tunnel on <0>127.0.0.1</0>, for who a visitor is"
+
+msgid "Use your own domain"
+msgstr "Use your own domain"
 
 msgid "Use {webPort}"
 msgstr "Use {webPort}"
@@ -4901,6 +4931,9 @@ msgstr "Add a port"
 
 msgid "Add one"
 msgstr "Add one"
+
+msgid "Add your own domain"
+msgstr "Add your own domain"
 
 msgid "All deployments"
 msgstr "All deployments"
@@ -10586,6 +10619,66 @@ msgstr "Store backups in an object storage bucket."
 #. placeholder {1}: formatBytes(d.usedBytes, i18n.locale)
 msgid "{0} backups, {1}"
 msgstr "{0} backups, {1}"
+
+msgid "Backup download"
+msgstr "Backup download"
+
+msgid "Confirm with passkey"
+msgstr "Confirm with passkey"
+
+msgid "Download an unencrypted copy"
+msgstr "Download an unencrypted copy"
+
+msgid "Download sealed copy"
+msgstr "Download sealed copy"
+
+msgid "Downloading"
+msgstr "Downloading"
+
+msgid "Open a sealed copy"
+msgstr "Open a sealed copy"
+
+msgid "Save the original passphrase in <0>passphrase.txt</0> beside the download."
+msgstr "Save the original passphrase in <0>passphrase.txt</0> beside the download."
+
+msgid "The backup download stopped before it finished. Try downloading it again."
+msgstr "The backup download stopped before it finished. Try downloading it again."
+
+msgid "The destination couldn't send this backup. Check the connection in Backup settings, then try again."
+msgstr "The destination couldn't send this backup. Check the connection in Backup settings, then try again."
+
+msgid "The destination no longer holds this backup. Choose another backup."
+msgstr "The destination no longer holds this backup. Choose another backup."
+
+msgid "The destination no longer holds this backup. Download the server copy instead."
+msgstr "The destination no longer holds this backup. Download the server copy instead."
+
+msgid "The download couldn't start. Try again."
+msgstr "The download couldn't start. Try again."
+
+msgid "The server copy doesn't match its fingerprint. Download the sealed copy or take a new backup."
+msgstr "The server copy doesn't match its fingerprint. Download the sealed copy or take a new backup."
+
+msgid "The server copy doesn't match its fingerprint. Take a new backup."
+msgstr "The server copy doesn't match its fingerprint. Take a new backup."
+
+msgid "The server is disconnected. Download the sealed copy or try again when the server reconnects."
+msgstr "The server is disconnected. Download the sealed copy or try again when the server reconnects."
+
+msgid "The server is disconnected. Try again when it reconnects."
+msgstr "The server is disconnected. Try again when it reconnects."
+
+msgid "The server is transferring other files. Try again when one finishes."
+msgstr "The server is transferring other files. Try again when one finishes."
+
+msgid "This backup has no copy left to download. Choose another backup."
+msgstr "This backup has no copy left to download. Choose another backup."
+
+msgid "This backup's server copy is gone. Download the sealed copy instead."
+msgstr "This backup's server copy is gone. Download the sealed copy instead."
+
+msgid "This file contains the app's data."
+msgstr "This file contains the app's data."
 
 msgid "A backup you take by hand stays until you delete it."
 msgstr "A backup you take by hand stays until you delete it."
@@ -24330,9 +24423,6 @@ msgstr "Run these on the new server, as root"
 msgid "Run this on the new server"
 msgstr "Run this on the new server"
 
-msgid "Set public address"
-msgstr "Set public address"
-
 msgid "Show the command"
 msgstr "Show the command"
 
@@ -31473,9 +31563,6 @@ msgstr "Dockwell’s saved reboot setting"
 
 msgid "Dockwell’s saved update time"
 msgstr "Dockwell’s saved update time"
-
-msgid "Downloading"
-msgstr "Downloading"
 
 msgid "Downloading the packages"
 msgstr "Downloading the packages"

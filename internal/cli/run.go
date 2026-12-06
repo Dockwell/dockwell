@@ -411,6 +411,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// saved policy and the fleet loop has had a chance to probe its paths.
 	var meshOf atomic.Pointer[mesh.Manager]
 	routes := &ingress.Manager{
+		DNS:            &ingress.DNS{Lookup: resolverFor(stdio.Getenv)},
 		PathsReady:     func() bool { return meshOf.Load().IngressReady() },
 		PathsInspected: func() bool { return meshOf.Load().IngressInspected() },
 		ProxyRestarted: func(ctx context.Context) error {

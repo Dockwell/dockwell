@@ -347,8 +347,12 @@ func plain(w http.ResponseWriter, code int, reason, msg string) {
 // one, under ReasonKey. status is the HTTP status, which is usually the one
 // for code.
 func RESTError(w http.ResponseWriter, status int, code connect.Code, reason, msg string) {
+	details := []any{}
 	if reason != "" {
 		w.Header().Set(ReasonKey, reason)
+		details = append(details, map[string]string{
+			"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason,
+		})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -358,7 +362,7 @@ func RESTError(w http.ResponseWriter, status int, code connect.Code, reason, msg
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 		Details []any  `json:"details"`
-	}{int(code), msg, []any{}})
+	}{int(code), msg, details})
 }
 
 // sentence capitalizes the first letter of an error message for people.

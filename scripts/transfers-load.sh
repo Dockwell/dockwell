@@ -4,8 +4,8 @@
 # Measures an agent of the agent build while files upload and download through the
 # REST paths, as the panel sends them (docs/adr/0045-a-file-manager-on-a-server.md):
 # four uploads at once, in 64 MiB parts, each a PUT, which is every transfer place
-# a server has and one waiting, then four downloads at once, and sealed SFTP
-# copies alongside panel transfers. The agent holds a frame
+# a server has and one waiting, then four downloads at once, sealed SFTP
+# copies alongside panel transfers, and downloads of both backup copies. The agent holds a frame
 # or two of each, never the file, so it fails past the agent's budget of 40 MB,
 # which budgets.sh holds an idle agent to. Every byte is checked both ways.
 #
@@ -58,6 +58,7 @@ GOMEMLIMIT=$(sed -n 's/^MEMORY_LIMIT=//p' "$root/scripts/install.sh")
 export GOMEMLIMIT
 
 (cd "$root" && go build -o "$work/claim" ./scripts/claim)
+(cd "$root" && go build -o "$work/stepup" ./scripts/stepup)
 # Each from its own copy, as on a server of its own.
 cp "$full" "$work/control"
 cp "$agent" "$work/agent"
@@ -90,7 +91,7 @@ fi
 claim=$("$work/control" claim 2>>"$work/control.log") || fail "dockwell claim failed"
 link=$(grep -o 'http://localhost:[0-9]*/claim#[A-Za-z0-9_-]*' <<<"$claim" | sed -n '1p') || true
 [[ -n "$link" ]] || fail "dockwell claim printed no claim link"
-"$work/claim" "$link" "$work/cookie" >/dev/null || fail "can't claim the install"
+"$work/claim" "$link" "$work/cookie" "$work/passkey" >/dev/null || fail "can't claim the install"
 cookie=$(<"$work/cookie")
 origin=${link%%/claim#*}
 
@@ -267,6 +268,60 @@ most=$(peak "$agent_pid")
 echo "SFTP fetch with two panel downloads (panel requests retry during fetch), $((SECONDS - went)) s, CPU $(awk -v v="$(cpu)" -v b="$cpu_before" 'BEGIN { printf "%.2f", v-b }') s, agent at most $most MB, budget $max_mb MB"
 awk -v v="$most" -v l="$max_mb" 'BEGIN { exit !(v < l) }' || fail "the agent's memory after SFTP came to $most MB, past its budget of $max_mb"
 rm -f "$work/dest"/up-sftp-{1,2}.bin
+
+# Measure RSS during each backup scenario. VmHWM includes all earlier loads.
+sample_backup_rss() {
+  local scenario=$1
+  while [[ ! -e "$work/$scenario.done" ]]; do
+    awk '/^VmRSS:/ { printf "%.0f\n", $2 }' "/proc/$agent_pid/status" "/proc/$control_pid/status" | paste -sd ' '
+    sleep 0.05
+  done
+}
+
+backup_downloads() {
+  local scenario=$1 sealed=$2 expected=$3 limit=$4
+  local -a proofs=() jobs=()
+  local i proof job sampler agent_peak control_peak budget_peak target=$backup_id
+  # A proof is for the backup and the copy: the sealed copy's target ends in #sealed.
+  [ "$sealed" = true ] && target="$backup_id#sealed"
+  for i in 1 2 3 4; do
+    proof=$("$work/stepup" "$origin" "$work/cookie" "$work/passkey" STEP_UP_ACTION_DOWNLOAD_BACKUP "$target") ||
+      fail "can't confirm the backup download"
+    proofs+=("$proof")
+  done
+
+  local went=$SECONDS
+  sample_backup_rss "$scenario" >"$work/$scenario.rss" &
+  sampler=$!
+  for i in 0 1 2 3; do
+    (
+      api POST "/v1/backups/$backup_id/download" --fail --data-urlencode "proof=${proofs[$i]}" \
+        --data-urlencode "sealed=$sealed" | sha256sum | cut -d' ' -f1 >"$work/$scenario-$i.sum"
+    ) &
+    jobs+=($!)
+  done
+  for job in "${jobs[@]}"; do wait "$job" || fail "$scenario did not finish"; done
+  touch "$work/$scenario.done"
+  wait "$sampler"
+  for i in 0 1 2 3; do
+    [[ $(<"$work/$scenario-$i.sum") == "$expected" ]] || fail "$scenario $i had the wrong fingerprint"
+  done
+  read -r agent_peak control_peak < <(
+    awk '{ a=$1>a?$1:a; c=$2>c?$2:c } END { if (NR) printf "%.1f %.1f\n", a*1024/1e6, c*1024/1e6 }' "$work/$scenario.rss"
+  ) || fail "$scenario had no RSS sample"
+  echo "four $scenario of about $mib MiB, $((SECONDS - went)) s: sampled peak $agent_peak MB agent, $control_peak MB control"
+  budget_peak=$agent_peak
+  if [[ $sealed == true ]]; then budget_peak=$control_peak; fi
+  awk -v v="$budget_peak" -v l="$limit" 'BEGIN { exit !(v < l) }' || fail "$scenario used $budget_peak MB, past its budget of $limit MB"
+}
+
+backup_sum=$(api GET "/v1/backups/$backup_id" | jq -er '.backup.sha256 | select(length == 64)') ||
+  fail "the server backup has no recorded fingerprint"
+sealed_file=$(find "$work/offsite" -name '*.tar.gz.sealed' -print -quit)
+[[ -n $sealed_file ]] || fail "the SFTP fixture has no sealed archive"
+sealed_sum=$(sha256sum "$sealed_file" | cut -d' ' -f1)
+backup_downloads "server backup downloads" false "$backup_sum" "$max_mb"
+backup_downloads "sealed SFTP backup downloads" true "$sealed_sum" 250
 
 # Measure four concurrent max-size (1 MiB) binary image preview reads (N1).
 preview_file="$work/dest/preview-1m.png"

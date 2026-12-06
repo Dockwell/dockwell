@@ -50,9 +50,11 @@ AuthService.UnlockCodeSignIn                         apply        viewer     vie
 AuthService.UpdateProfile                            apply        viewer     viewer     self     session
 BackupService.CreateBackup                           apply        developer  admin      project
 BackupService.DeleteBackup                           destructive  developer  admin      project  session
+BackupService.DownloadBackup                         read         admin      admin      install  session
 BackupService.DrillBackup                            apply        developer  admin      project
 BackupService.FetchBackup                            apply        developer  admin      project
 BackupService.GetBackup                              read         viewer     viewer     project
+BackupService.GetBackupDownload                      read         admin      admin      install  session
 BackupService.ListBackupDestinations                 read         viewer     viewer     named
 BackupService.ListBackupPolicies                     read         viewer     viewer     project
 BackupService.ListBackups                            read         viewer     viewer     project
@@ -200,6 +202,8 @@ DomainService.ListDnsProviders                       read         viewer     vie
 DomainService.ListDomains                            read         viewer     viewer     project
 DomainService.ListSigninProviders                    read         viewer     viewer     named
 DomainService.PlanFleetDomain                        plan         developer  developer  project
+DomainService.PlanTestAddress                        plan         developer  developer  project
+DomainService.PreviewTestAddress                     read         developer  developer  project
 DomainService.RenewCertificate                       apply        developer  admin      project
 DomainService.SetCustomCertificate                   plan         admin      admin      project
 DomainService.SyncDnsProvider                        read         admin      admin      install

@@ -29,10 +29,11 @@ import {
   type ProposeChangeRequest,
   type RestorePlanSchema,
   Role,
+  StepUpAction,
   type WatchChangeResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { activateLocale } from "../../app/i18n";
@@ -42,6 +43,7 @@ import { authState, mira } from "../../test/auth";
 import { openHowItWorks } from "../../test/changes";
 import { type Api, feed, onPhone, renderAt, untilAborted } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
+import * as passkeys from "../auth/stepUp";
 
 function aBackup(init: MessageInitShape<typeof BackupSchema> = {}): Backup {
   return create(BackupSchema, {
@@ -2336,4 +2338,118 @@ describe("the backups page, laid out as its mock (#793)", () => {
     expect(await within(section).findByText("dest-03")).toBeVisible();
     expect(within(section).queryByText("dest-09")).toBeNull();
   });
+});
+
+describe("downloading a backup", () => {
+  const downloadName = "orders_2026-11-06_files.tar.gz";
+
+  it.each([
+    { label: "Download", sealed: false },
+    { label: "Download sealed copy", sealed: true },
+  ])("confirms and posts the specific copy for $label", async ({ label, sealed }) => {
+    const backup = aBackup({ downloadableOnServer: true, downloadableOffSite: true, downloadName });
+    const stepUp = vi.spyOn(passkeys, "stepUp").mockResolvedValue("proof");
+    const submitted = vi.fn<(form: FormData) => void>();
+    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(function (this: HTMLFormElement) {
+      submitted(new FormData(this));
+    });
+    try {
+      renderAt(
+        "/backups/bkp_1",
+        copies([backup], {
+          getBackup: () => ({ backup }),
+          getBackupDownload: () => ({}),
+        }),
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: label }));
+      const sheet = await screen.findByRole("dialog", { name: label });
+      if (sealed) {
+        expect(within(sheet).getByText("Open a sealed copy")).toBeVisible();
+        expect(
+          within(sheet).getByText(
+            `dockwell open-backup ${downloadName}.sealed --passphrase-file passphrase.txt --output ${downloadName}`,
+          ),
+        ).toBeVisible();
+      } else {
+        expect(within(sheet).getByText("Download an unencrypted copy")).toBeVisible();
+        expect(within(sheet).queryByText(/dockwell open-backup/)).toBeNull();
+      }
+      await user.click(within(sheet).getByRole("button", { name: "Confirm with passkey" }));
+      await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+      // The proof names the copy, as the server checks it.
+      expect(stepUp).toHaveBeenCalledWith(
+        expect.anything(),
+        StepUpAction.DOWNLOAD_BACKUP,
+        sealed ? `${backup.id}#sealed` : backup.id,
+      );
+      expect(submitted.mock.calls[0]?.[0].get("sealed")).toBe(String(sealed));
+      expect(submitted.mock.calls[0]?.[0].get("proof")).toBe("proof");
+    } finally {
+      submit.mockRestore();
+      stepUp.mockRestore();
+    }
+  });
+
+  it("offers the sealed copy from the row menu when the server copy is unavailable", async () => {
+    const backup = aBackup({
+      onServer: false,
+      copy: BackupCopy.STORED,
+      destination: "offsite",
+      downloadableOffSite: true,
+      sealedEarlier: true,
+      downloadName,
+    });
+    renderAt("/backups", copies([backup]));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Actions for this backup of orders/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Download sealed copy" }));
+    const sheet = await screen.findByRole("dialog", { name: "Download sealed copy" });
+    expect(within(sheet).getByText("Open a sealed copy")).toBeVisible();
+    expect(within(sheet).getByText("passphrase.txt")).toBeVisible();
+  });
+
+  it("shows the server's refusal and offers the other copy in the same sheet", async () => {
+    const backup = aBackup({ downloadableOnServer: true, downloadableOffSite: true, downloadName });
+    const stepUp = vi.spyOn(passkeys, "stepUp").mockResolvedValue("proof");
+    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+    try {
+      renderAt(
+        "/backups/bkp_1",
+        copies([backup], {
+          getBackup: () => ({ backup }),
+          getBackupDownload: () => ({}),
+        }),
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Download" }));
+      const sheet = await screen.findByRole("dialog", { name: "Download" });
+      await user.click(within(sheet).getByRole("button", { name: "Confirm with passkey" }));
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      const frame = screen.getByTitle<HTMLIFrameElement>("Backup download");
+      if (!frame.contentDocument) throw new Error("The download frame has no document");
+      frame.contentDocument.body.textContent = JSON.stringify({
+        message: "this backup's server copy is gone. Download the sealed copy instead",
+        details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "backup_copy_changed" }],
+      });
+      fireEvent.load(frame);
+      expect(
+        await within(sheet).findByText("This backup's server copy is gone. Download the sealed copy instead."),
+      ).toBeVisible();
+      await user.click(within(sheet).getByRole("button", { name: "Download sealed copy" }));
+      expect(await screen.findByRole("dialog", { name: "Download sealed copy" })).toBeVisible();
+    } finally {
+      submit.mockRestore();
+      stepUp.mockRestore();
+    }
+  });
+
+  for (const state of [BackupState.DONE, BackupState.RUNNING, BackupState.FAILED]) {
+    it(`offers no download for a backup in state ${state} with no available copy`, async () => {
+      const backup = aBackup({ state, onServer: false });
+      renderAt("/backups/bkp_1", copies([backup], { getBackup: () => ({ backup }) }));
+      await screen.findByRole("heading", { name: "Backup of orders" });
+      expect(screen.queryByRole("button", { name: /^Download/ })).toBeNull();
+    });
+  }
 });

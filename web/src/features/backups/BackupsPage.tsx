@@ -49,6 +49,7 @@ import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
 import { BackUpSheet } from "./BackUpSheet";
 import { DestinationsPanel, useDestinations } from "./DestinationsPanel";
+import { backupDownloadCopies, useBackupDownload } from "./DownloadBackup";
 import { PoliciesPanel, usePolicies } from "./PoliciesPanel";
 import { PolicySheet } from "./PolicySheet";
 import { useRestoreWhole } from "./RestoreWhole";
@@ -643,6 +644,7 @@ function BackupsList({
   const may = useMay();
   const navigate = useNavigate();
   const rowMenu = useRowMenu<Backup>();
+  const download = useBackupDownload();
   // A backup's menu: the same steps its row's buttons take, in one place, each as the reader may.
   const menuFor = (b: Backup): MenuAction[] => {
     if (b.state === BackupState.RUNNING) return [];
@@ -661,6 +663,13 @@ function BackupsList({
       ...(b.onServer
         ? [{ id: "restore", icon: "undo" as const, label: t`Restore`, ...off(restore), onSelect: () => onRestore(b) }]
         : []),
+      ...backupDownloadCopies(b).map((copy) => ({
+        id: `download-${copy}`,
+        icon: "download" as const,
+        label: download.label(copy),
+        ...off(download.may),
+        onSelect: () => download.choose(b, copy),
+      })),
       ...(b.copy === BackupCopy.STORED && !b.onServer && b.fetchOnto.length > 0
         ? [{ id: "fetch", icon: "download" as const, label: t`Fetch`, ...off(fetch), onSelect: () => onFetch(b) }]
         : []),
@@ -757,22 +766,25 @@ function BackupsList({
       .join(" · ");
   if (phone) {
     return (
-      <ul className="backup-phone">
-        {backups.map((b) => (
-          <li key={b.id}>
-            <div className="backup-phone-head">
-              <span className="backup-state">{whatItIs(b, "")}</span>
-              {actions(b)}
-            </div>
-            {state(b)}
-            <span className="backup-why">
-              {when(b)}
-              {b.startedAt && details(b) ? " · " : null}
-              {details(b)}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <>
+        <ul className="backup-phone">
+          {backups.map((b) => (
+            <li key={b.id}>
+              <div className="backup-phone-head">
+                <span className="backup-state">{whatItIs(b, "")}</span>
+                {actions(b)}
+              </div>
+              {state(b)}
+              <span className="backup-why">
+                {when(b)}
+                {b.startedAt && details(b) ? " · " : null}
+                {details(b)}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {download.dialog}
+      </>
     );
   }
   return (
@@ -788,6 +800,7 @@ function BackupsList({
         }
       />
       {rowMenu.element}
+      {download.dialog}
     </>
   );
 }

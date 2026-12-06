@@ -14,6 +14,7 @@ import {
   PortAnswer,
   RouteWay,
   type Server,
+  ServerService,
   type ServiceInfo,
 } from "@dockwell/api";
 import {
@@ -38,6 +39,8 @@ import { onApple } from "../../lib/platform";
 import { useMay } from "../auth/may";
 import { type Opening, PlanView } from "../changes/ChangeSheet";
 import { dnsProviderEdit, useDnsProviders, useProviderAccessPlan } from "../dns/dns";
+import { publicAddressOf as serverPublicAddress } from "../servers/network";
+import { SetPublicAddressSheet } from "../servers/SetPublicAddressSheet";
 import { type FleetState, useFleet } from "../servers/useFleet";
 import { CompanionChoice, useCompanion, useCompanionChoice } from "../websites/Companion";
 import { useWebsiteOfEnvironment } from "../websites/website";
@@ -162,6 +165,7 @@ export function AddDomainSheet({
   const transport = useTransport();
   const phone = useMediaQuery(PHONE_QUERY);
   const client = useMemo(() => createClient(ChangeService, transport), [transport]);
+  const domains = useMemo(() => createClient(DomainService, transport), [transport]);
   const places = usePlaces();
   // From Domains, a domain that belongs to no app, such as a vanity one, can redirect
   // to a URL instead (ADR 0070).
@@ -192,7 +196,11 @@ export function AddDomainSheet({
   // Cloudflare is done for you; Another domain is typed whole and behaves as before (ADR 0104).
   const project = places.place(environment)?.scope ?? "";
   const { zones, providers } = useZones(start ? "" : project);
-  const allProviders = useDnsProviders(!start && project !== "").data?.providers ?? [];
+  const providersRead = useDnsProviders(!start && project !== "");
+  const allProviders = providersRead.data?.providers ?? [];
+  const [testAddress, setTestAddress] = useState(false);
+  const [settingAddress, setSettingAddress] = useState(false);
+  const [updatedServer, setUpdatedServer] = useState<Server>();
   const connectedZones = allProviders.flatMap((p) => p.zones.map((zone) => ({ zone, provider: p.name })));
   const [domain, setDomain] = useState(start?.domain ?? named ?? "");
   const [zonePicked, setZonePicked] = useState<string>();
@@ -282,7 +290,7 @@ export function AddDomainSheet({
   const picksPort = listens.length > 0 && !typingPort && (port === "" || listens.includes(Number(port)));
   // A domain's root may be with another app already, whatever its route is called.
   // Going on moves it, the same either way, so this says that before it does.
-  const typed = nameIn(domain, zone);
+  const typed = testAddress ? "" : nameIn(domain, zone);
   // What the zone and the server's tunnels say of the name, and the way in it picks,
   // unless the person picked another that can still be taken.
   const connected = !start && (zone !== "" || zoneOfName(connectedZones, typed) !== "");
@@ -309,7 +317,10 @@ export function AddDomainSheet({
   // as it was, with what's in front said under Advanced.
   const publishes = publishing && cf.check !== undefined && wayTakeable && way.way !== RouteWay.FRONT;
   const behind = publishing ? way.way === RouteWay.FRONT : noCertificate;
-  const serverName = serverOf(fleetServers, server)?.name ?? "";
+  const targetServer = serverOf(fleetServers, server);
+  const serverName = targetServer?.name ?? "";
+  const testServer = updatedServer?.id === targetServer?.id ? updatedServer : targetServer;
+  const addressKnown = Boolean(testServer && serverPublicAddress(testServer));
   const heldDomain = allList.find((d) => d.name === typed);
   const sameEnv = !heldDomain?.environmentId || heldDomain.environmentId === environment;
   const held = heldDomain?.routes.find((route) => route.path === "") ?? (!sameEnv ? heldDomain?.routes[0] : undefined);
@@ -318,6 +329,27 @@ export function AddDomainSheet({
   const leavesOtherEnv = Boolean(leavesDomain && !sameEnv);
   const leavesWebsite = leavesDomain?.environmentId ? websiteOf?.(leavesDomain.environmentId) : undefined;
   const may = useMay();
+  const mayPreview = may(DomainService.method.previewTestAddress, { environment });
+  const addressPreview = useQuery(
+    DomainService.method.previewTestAddress,
+    { id: service?.id ?? "", serverId: server },
+    {
+      enabled: Boolean(mayPreview.allowed && testAddress && addressKnown && service && server),
+      retry: false,
+      staleTime: 0,
+    },
+  );
+  const previewAddress = addressPreview.data?.address;
+  const maySetAddress = may(ServerService.method.setServerPublicAddress);
+  const offerTest = Boolean(
+    service &&
+      server &&
+      !start &&
+      !named &&
+      providersRead.data &&
+      allProviders.length === 0 &&
+      may(DomainService.method.planTestAddress, { environment }).allowed,
+  );
   const mayMoveFrom = may(
     ChangeService.method.proposeChange,
     leavesOtherEnv && leavesDomain?.environmentId ? { environment: leavesDomain.environmentId } : undefined,
@@ -366,6 +398,8 @@ export function AddDomainSheet({
   const choose = (id: string) => {
     const next = apps?.find((a) => a.service.id === id)?.service;
     setChosen(id);
+    setTestAddress(false);
+    setFailure(undefined);
     setAppError(undefined);
     setServer(next?.deployments[0]?.serverId ?? "");
     if (!portTyped.current) setPort(portOf(next));
@@ -444,6 +478,45 @@ export function AddDomainSheet({
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (busy) return;
+    if (testAddress && service && server) {
+      if (!addressKnown || !previewAddress) return;
+      if (!validPort(port)) {
+        setPortError(t`Use a port from 1 to 65535.`);
+        revealError();
+        return;
+      }
+      setBusy(true);
+      setFailure(undefined);
+      try {
+        const { change } = await domains.planTestAddress({
+          id: service.id,
+          serverId: server,
+          port: Number(port),
+          unwatched: !watchIt,
+          expectedAddress: previewAddress,
+          summary: t`Add a free test address to ${name}`,
+        });
+        setPlan({
+          kind: "plan",
+          make: () => Promise.resolve({ change }),
+          onDone: () => {
+            onClose();
+            landOnApp();
+          },
+          onClose: (after) => {
+            if (after?.state === ChangeState.FAILED) setFailure(after.error);
+            setPlan(undefined);
+          },
+        });
+      } catch (err) {
+        if (reasonOf(err) === "public_address_unknown") setUpdatedServer(undefined);
+        if (reasonOf(err) === "test_address_changed") void addressPreview.refetch();
+        setFailure(sentence(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     // A name in a connected zone waits for the check, which picks the way in.
     if (cf.checking && typed !== "") {
       setWaiting(true);
@@ -657,6 +730,11 @@ export function AddDomainSheet({
     });
   };
 
+  if (settingAddress && testServer) {
+    return (
+      <SetPublicAddressSheet server={testServer} onSaved={setUpdatedServer} onClose={() => setSettingAddress(false)} />
+    );
+  }
   return (
     <Sheet
       open
@@ -674,7 +752,7 @@ export function AddDomainSheet({
           ? t`Visitors to this name are sent on to the address you give`
           : publishing
             ? t`People reach the app at this name`
-            : !noCertificate
+            : testAddress || !noCertificate
               ? t`People reach the app at this name, over HTTPS`
               : inFront === "anyone"
                 ? t`People reach the app at this name, over plain HTTP`
@@ -695,7 +773,11 @@ export function AddDomainSheet({
             variant="primary"
             size={phone ? "lg" : "md"}
             loading={busy || waiting}
-            disabled={outsideProject || blockedByHolder}
+            disabled={
+              testAddress
+                ? !addressKnown || !previewAddress || addressPreview.isFetching
+                : outsideProject || blockedByHolder
+            }
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void submit()}
           >
@@ -715,7 +797,49 @@ export function AddDomainSheet({
         {/* Lets Enter in a field do what the button in the sheet's footer does. */}
         <button type="submit" hidden />
         {failure ? <Callout tone="critical">{failure}</Callout> : null}
-        {zones.length > 0 && !start ? (
+        {offerTest || testAddress ? (
+          <dl className="domain-step-facts">
+            <dt>
+              <Trans>Free test address</Trans>
+            </dt>
+            <dd className="domain-test-address">
+              {testAddress && previewAddress ? <code>{previewAddress}</code> : null}
+              {addressKnown ? <Trans>Automatic DNS and HTTPS</Trans> : <Trans>Public address unknown</Trans>}
+              {testAddress && addressPreview.error ? <span>{sentence(addressPreview.error)}</span> : null}
+            </dd>
+            <dd>
+              {testAddress ? (
+                <button
+                  type="button"
+                  className="domain-step-change"
+                  onClick={() => {
+                    setTestAddress(false);
+                    setFailure(undefined);
+                  }}
+                >
+                  <Trans>Use your own domain</Trans>
+                </button>
+              ) : addressKnown ? (
+                <button
+                  type="button"
+                  className="domain-step-change"
+                  onClick={() => {
+                    setTestAddress(true);
+                    setFailure(undefined);
+                  }}
+                >
+                  <Trans>Add a free test address</Trans>
+                </button>
+              ) : null}
+              {!addressKnown && testServer ? (
+                <Button size="sm" variant="secondary" onClick={() => setSettingAddress(true)} {...maySetAddress.off}>
+                  <Trans>Set public address</Trans>
+                </Button>
+              ) : null}
+            </dd>
+          </dl>
+        ) : null}
+        {testAddress ? null : zones.length > 0 && !start ? (
           <DomainName
             field={field}
             sub={subdomainOf(domain, zone)}
@@ -767,28 +891,29 @@ export function AddDomainSheet({
             }}
           />
         )}
-        {outsideProject ? (
-          <ProviderReach admin={admin} provider={providerInfo?.name} onUse={useHere} />
-        ) : publishing || cf.checking || cf.failed ? (
-          <NameState
-            check={cf.check}
-            checking={cf.checking}
-            domain={typed}
-            sub={subdomainOf(typed, cf.check?.zone || zone)}
-            zone={cf.check?.zone || zone}
-            companion={cf.companion}
-            companionOn={alsoCompanion}
-            onCompanion={() => setCompanionOpen(true)}
-            failed={cf.failed}
-            onAgain={cf.again}
-            takesOver={takesOver}
-            onTakesOver={(items) => setConsent({ domain: typed, items })}
-            onSub={(value) => {
-              setDomain(zone || !cf.check?.zone ? value : nameIn(value, cf.check.zone));
-              setDomainError(undefined);
-            }}
-          />
-        ) : null}
+        {!testAddress &&
+          (outsideProject ? (
+            <ProviderReach admin={admin} provider={providerInfo?.name} onUse={useHere} />
+          ) : publishing || cf.checking || cf.failed ? (
+            <NameState
+              check={cf.check}
+              checking={cf.checking}
+              domain={typed}
+              sub={subdomainOf(typed, cf.check?.zone || zone)}
+              zone={cf.check?.zone || zone}
+              companion={cf.companion}
+              companionOn={alsoCompanion}
+              onCompanion={() => setCompanionOpen(true)}
+              failed={cf.failed}
+              onAgain={cf.again}
+              takesOver={takesOver}
+              onTakesOver={(items) => setConsent({ domain: typed, items })}
+              onSub={(value) => {
+                setDomain(zone || !cf.check?.zone ? value : nameIn(value, cf.check.zone));
+                setDomainError(undefined);
+              }}
+            />
+          ) : null)}
         {offersRedirect ? (
           <fieldset className="app-front">
             <legend className="dw-field-label">
@@ -808,6 +933,7 @@ export function AddDomainSheet({
                   checked={redirecting === choice.value}
                   onChange={() => {
                     setRedirecting(choice.value);
+                    setTestAddress(false);
                     setAppError(undefined);
                     setToError(undefined);
                     setPortError(undefined);
@@ -864,7 +990,7 @@ export function AddDomainSheet({
             <span>{t`Points ${followsApp} at it too: ${followsNames}`}</span>
           </p>
         ) : null}
-        {publishing ? (
+        {testAddress ? null : publishing ? (
           <WayIn
             check={cf.check}
             way={way.way}
@@ -888,7 +1014,7 @@ export function AddDomainSheet({
           />
         ) : null}
         {/* In a connected zone, the name's line says its other half, with Change one step away. */}
-        {manual || companionOpen ? (
+        {!testAddress && (manual || companionOpen) ? (
           <CompanionChoice
             server={serverOf(fleet, server)}
             read={companion}
@@ -901,7 +1027,7 @@ export function AddDomainSheet({
             onLeave={onClose}
           />
         ) : null}
-        {leaves ? (
+        {!testAddress && leaves ? (
           <Callout
             tone="warning"
             actions={
@@ -1079,7 +1205,7 @@ export function AddDomainSheet({
         ) : null}
         {/* Something else in front: what it is, one step away, as the way says there's no certificate. */}
         {/* What the way sets, one step away: the path and who the route trusts (the review's B-L5). */}
-        {publishes ? (
+        {!testAddress && publishes ? (
           <Advanced
             label={t`Advanced`}
             summary={
@@ -1116,7 +1242,7 @@ export function AddDomainSheet({
             </dl>
           </Advanced>
         ) : null}
-        {publishing && behind ? (
+        {!testAddress && publishing && behind ? (
           <Advanced
             label={t`What's in front`}
             summary={

@@ -63,6 +63,33 @@ service DomainService {
     };
   }
 
+  // PlanTestAddress generates a public test hostname for an app and plans a
+  // normal HTTPS route from it to the app on the chosen server.
+  rpc PlanTestAddress(PlanTestAddressRequest) returns (PlanTestAddressResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (google.api.http) = {
+      post: "/v1/domains:testAddress"
+      body: "*"
+    };
+  }
+
+  // PreviewTestAddress returns the hostname before the route is planned.
+  rpc PreviewTestAddress(PreviewTestAddressRequest) returns (PreviewTestAddressResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {
+      noun: "domains"
+      verb: "preview-test-address"
+    };
+    option (google.api.http) = {get: "/v1/apps/{id}/testAddress"};
+  }
+
   // ListCertificates returns the certificates the control plane proves by DNS-01,
   // sorted by name, with where each stands: issued and until when, on its way, or
   // failed in the provider's or the authority's own words, and when it's tried
@@ -1020,6 +1047,38 @@ message RenewCertificateRequest {
   string server_id = 2;
   // Force renewal even when the certificate is not yet within its renewal window.
   bool force = 3;
+}
+
+// PlanTestAddressRequest selects an app and the server that will serve its test address.
+message PlanTestAddressRequest {
+  // The app's ID.
+  string id = 1;
+  // The server that already runs the app, by ID.
+  string server_id = 2;
+  // The port the app listens on.
+  uint32 port = 3;
+  // Leave out the automatic uptime check.
+  bool unwatched = 4;
+  // What the plan is for, in the caller's language.
+  string summary = 5;
+  // The hostname from PreviewTestAddress. A changed public address requires a new review.
+  string expected_address = 6;
+}
+
+// PlanTestAddressResponse holds the proposed route change and its plan.
+message PlanTestAddressResponse {
+  Change change = 1;
+}
+
+// PreviewTestAddressRequest selects the app and its server.
+message PreviewTestAddressRequest {
+  string id = 1;
+  string server_id = 2;
+}
+
+// PreviewTestAddressResponse gives the proposed HTTPS hostname.
+message PreviewTestAddressResponse {
+  string address = 1;
 }
 
 // PlanFleetDomainRequest names a domain and whether to serve it from every server.

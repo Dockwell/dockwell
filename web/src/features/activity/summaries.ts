@@ -599,6 +599,7 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, name = "", revision = ""], i18n) => i18n._(msg`Roll back ${name} to r${revision}`),
   ],
   [/^Add the domain (\S+)$/, "d", ([, domain = ""], i18n) => i18n._(msg`Add the domain ${domain}`)],
+  [/^Add a free test address to (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Add a free test address to ${name}`)],
   [/^Restart stack (\S+)$/, "k", ([, stack = ""], i18n) => i18n._(msg`Restart stack ${stack}`)],
   [
     /^Roll back (\S+) to (\S+)$/,

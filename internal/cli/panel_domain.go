@@ -29,10 +29,6 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-// envTestDNS names what a test resolves, as "panel.example.com=192.0.2.10,...":
-// a test asks no DNS server beyond the machine it runs on.
-const envTestDNS = "DOCKWELL_TEST_DNS"
-
 // envBehindProxy says a tunnel or a proxy that ends TLS serves the panel's domain
 // (ADR 0063's amendment).
 const envBehindProxy = "DOCKWELL_BEHIND_PROXY"
@@ -140,29 +136,6 @@ func keepObtaining(ctx context.Context, logger *slog.Logger, acme *https.ACME) {
 		case <-time.After(wait):
 		}
 		wait = min(wait*2, 10*time.Minute)
-	}
-}
-
-// resolverFor looks names up as the control plane does: the system's resolver,
-// and in a test only the stand-ins DOCKWELL_TEST_DNS names.
-func resolverFor(getenv func(string) string) func(context.Context, string) ([]netip.Addr, error) {
-	if !isSet(getenv(envTest)) {
-		return func(ctx context.Context, host string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		}
-	}
-	names := map[string][]netip.Addr{}
-	for _, pair := range strings.Split(getenv(envTestDNS), ",") {
-		name, addr, ok := strings.Cut(strings.TrimSpace(pair), "=")
-		if a, err := netip.ParseAddr(addr); ok && err == nil {
-			names[name] = append(names[name], a)
-		}
-	}
-	return func(_ context.Context, host string) ([]netip.Addr, error) {
-		if a, ok := names[host]; ok {
-			return a, nil
-		}
-		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
 }
 

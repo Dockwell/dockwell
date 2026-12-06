@@ -1196,6 +1196,8 @@ enum StepUpAction {
   STEP_UP_ACTION_INVITE_TERMINAL_JOIN = 274;
   // Confirms accepting a join invitation, bound to "terminal_id:invitation_id".
   STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN = 275;
+  // Downloading a backup with BackupService.DownloadBackup. The target is the backup ID.
+  STEP_UP_ACTION_DOWNLOAD_BACKUP = 325;
 }
 
 // StepUpPolicy is how often someone is asked for their passkey again, for

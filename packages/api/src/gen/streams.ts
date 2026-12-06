@@ -23,6 +23,14 @@ export interface StreamRoute {
 
 /** The routes, by operation. */
 export const streamRoutes = {
+  BackupService_DownloadBackup: {
+    operationId: "BackupService_DownloadBackup",
+    stream: "response",
+    method: "POST",
+    path: "/v1/backups/{id}/download",
+    query: [],
+    responseTypes: ["application/octet-stream"],
+  },
   DatabaseService_UploadDatabaseImport: {
     operationId: "DatabaseService_UploadDatabaseImport",
     stream: "request",
