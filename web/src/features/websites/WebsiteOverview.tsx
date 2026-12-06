@@ -155,6 +155,8 @@ function WebsiteBackupsCard() {
     id: site.id,
     name: site.domain || site.name,
     environment: site.environmentId,
+    serverId: site.serverId,
+    serverName: site.serverName,
     websiteId: site.id,
     websitePath: targetOf(site.spec),
   };
@@ -205,7 +207,7 @@ function WebsiteBackupsCard() {
           <Button size="sm" variant="secondary" icon="archive" onClick={() => setOpening("backup")} {...mayBackUp.off}>
             <Trans>Back up now</Trans>
           </Button>
-          {schedules?.length === 0 ? (
+          {schedules?.length === 0 || policies.isError ? (
             <Button size="sm" variant="ghost" icon="plus" onClick={() => setOpening("schedule")} {...maySchedule.off}>
               <Trans>Add a schedule</Trans>
             </Button>

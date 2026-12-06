@@ -874,7 +874,7 @@ describe("A website that serves a folder", () => {
     ).toBeVisible();
   });
 
-  it.each(["configuration", "files"])("makes a missing PHP folder from %s with its saved owner", async (tab) => {
+  it.each(["configuration", "files"])("makes the saved root of a PHP website from %s", async (tab) => {
     onWideScreen();
     const user = userEvent.setup();
     const folders: Parameters<typeof disk>[0] = { "/var/www": { mode: "drwxr-xr-x", entries: [] } };
@@ -891,7 +891,7 @@ describe("A website that serves a folder", () => {
           serverId: SERVER,
           path: "/var/www/shop",
           type: FileType.DIRECTORY,
-          folderOwner: "1000:1000",
+          websiteId: shop.id,
         }),
         expect.anything(),
       ),
@@ -913,6 +913,23 @@ describe("A website that serves a folder", () => {
     await waitFor(() =>
       expect(previewBackup).toHaveBeenCalledWith(expect.objectContaining({ websiteId: docs.id }), expect.anything()),
     );
+  });
+
+  it("offers a schedule when existing backup policies couldn't be read", async () => {
+    const user = userEvent.setup();
+    renderAt(
+      "/websites/prj_docs",
+      api([docs], {
+        backups: {
+          listBackupPolicies: () => {
+            throw new ConnectError("couldn't read the schedules", Code.PermissionDenied);
+          },
+        },
+      }),
+    );
+    const panel = await screen.findByRole("region", { name: "Backups" });
+    await user.click(await within(panel).findByRole("button", { name: "Add a schedule" }));
+    expect(await screen.findByRole("dialog", { name: "Back up on a schedule" })).toBeVisible();
   });
 
   it("summarizes the newest completed backup and this website's own schedule", async () => {

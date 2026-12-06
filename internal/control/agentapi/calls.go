@@ -1430,7 +1430,7 @@ func (s *Session) lost(c *agentv1.Call) error {
 		return fault.New(ErrLost, "%s's agent disconnected before it answered, so the file may or may not have saved. "+
 			"Open it again once the agent reconnects, to see what's there", s.name)
 	}
-	if c.GetMakeFile() != nil || c.GetMoveFile() != nil || c.GetDeleteFile() != nil || c.GetRestoreFile() != nil || c.GetPurgeDeleted() != nil ||
+	if c.GetMakeFile() != nil || c.GetMakeOwnedFolder() != nil || c.GetMoveFile() != nil || c.GetDeleteFile() != nil || c.GetRestoreFile() != nil || c.GetPurgeDeleted() != nil ||
 		c.GetBeginUpload() != nil || c.GetFinishUpload() != nil || c.GetCompressFiles() != nil || c.GetExtractArchive() != nil {
 		return fault.New(ErrLost, "%s's agent disconnected before it answered, so this may or may not have happened. "+
 			"Look at the folder again once the agent reconnects", s.name)

@@ -12,9 +12,12 @@ import (
 	"connectrpc.com/connect"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	agentfiles "github.com/dockwell/dockwell/internal/agent/files"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -121,22 +124,76 @@ func TestMakeOwnedWebsiteFolderUsesFilesStepUp(t *testing.T) {
 	t.Parallel()
 	f := startFull(t, store.SQLite, nil)
 	b := signedIn(t, f)
-	id := f.addServer(t, false).id.ServerID
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	f.probe = connects
+	e := f.addServerWith(t, func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} })
+	pullsAnything(e)
+	s := f.lastDocker
+	s.stop()
+	s.disk = agentfiles.New(t.TempDir(), nil, nil)
+	s.connect(t, f)
+	id := s.id.ServerID
 	c := fileClient(b, b.origin)
 	parent := filepath.Join(t.TempDir(), ".ssh")
 	if err := os.Mkdir(parent, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(parent, "new")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
 	if uid == 0 {
 		uid, gid = 82, 82
+	} else {
+		groups, err := os.Getgroups()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, group := range groups {
+			if group != 0 && group != os.Getegid() {
+				gid = uint32(group)
+				break
+			}
+		}
+	}
+	sites := websiteClient(b, b.origin)
+	owner := resource.FormatOwner(uid, gid)
+	planned, err := sites.CreateWebsite(t.Context(), connect.NewRequest(&dockwellv1.CreateWebsiteRequest{
+		Domain: "docs.example.com",
+		Website: &resourcev1.Website{Serves: &resourcev1.Website_Folder{Folder: &resourcev1.WebsiteFolder{
+			Root: path, Owner: owner,
+		}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyAsRoot(t, b, planned.Msg.GetChange())
+	site := listWebsites(t, sites)[0]
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	// Plain Files creation preserves the parent's setgid bit. The website's
+	// explicit mode clears it, even on a runner without a second group.
+	if err := os.Chmod(parent, 0o700|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	makeOn := func(server, at, proof string) (*connect.Response[dockwellv1.MakeFileResponse], error) {
+		return c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
+			ServerId: server, Path: at, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
+			WebsiteId: site.GetId(), Proof: proof,
+		}))
+	}
+	for _, target := range []struct{ server, path string }{
+		{id, path + "-other"},
+		{f.addNamedServer(t, "elsewhere", false).id.ServerID, path},
+	} {
+		if _, err := makeOn(target.server, target.path, ""); reasonOf(err) != "website_folder_changed" {
+			t.Fatalf("make with mismatched server or path = %v", err)
+		}
 	}
 	makeDir := func(proof string) (*connect.Response[dockwellv1.MakeFileResponse], error) {
-		return c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
-			ServerId: id, Path: path, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
-			FolderOwner: resource.FormatOwner(uid, gid), Proof: proof,
-		}))
+		return makeOn(id, path, proof)
 	}
 	if _, err := makeDir(""); reasonOf(err) != "needs_step_up" {
 		t.Fatalf("making an owned folder in .ssh without proof = %v", err)
@@ -155,7 +212,9 @@ func TestMakeOwnedWebsiteFolderUsesFilesStepUp(t *testing.T) {
 	if _, err := makeDir(""); reasonOf(err) != "file_exists" {
 		t.Errorf("retry over an existing folder = %v", err)
 	}
-	waitForFileEvent(t, b, id, "file.make", path)
+	if got := waitForFileEvent(t, b, id, "file.make", path).GetSubject().GetFileOwner(); got != owner {
+		t.Errorf("timeline folder owner = %q, want %q", got, owner)
+	}
 }
 
 // No token makes, moves or deletes anything on a server, whatever its scope.

@@ -454,7 +454,7 @@ func TestEachCertificateStateSaysWhatToDo(t *testing.T) {
 		{"a rate limit", CertState{Phase: CertFailed, Problem: ProblemRateLimited, Detail: "retry after 2026-11-05"}, nil, []string{"rate limit", "retry after 2026-11-05", "Wait"}},
 		{"CAA", CertState{Phase: CertFailed, Problem: ProblemCAA}, nil, []string{"CAA record", "letsencrypt.org"}},
 		{"refused", CertState{Phase: CertFailed, Problem: ProblemRefused, Detail: "policy forbids it"}, nil, []string{"policy forbids it", "another name"}},
-		{"anything else", CertState{Phase: CertFailed, Problem: ProblemOther, Detail: "bad day"}, nil, []string{"bad day", "docker logs dockwell-ingress"}},
+		{"anything else", CertState{Phase: CertFailed, Problem: ProblemOther, Detail: "bad day"}, nil, []string{"bad day", LogCommand}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msg := certMessage("app.example.com", tc.st, tc.check)

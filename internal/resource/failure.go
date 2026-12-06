@@ -57,6 +57,7 @@ const (
 	// The ingress's startup and port failures have actions in change progress.
 	ReasonIngressTimeout = "ingress_admin_timeout"
 	ReasonIngressStart   = "ingress_start"
+	ReasonIngressRefused = "ingress_admin_refused"
 	ReasonIngressStopped = "ingress_stopped"
 	ReasonIngressPorts   = "ingress_ports"
 	ReasonIngressBusy    = "ingress_busy"

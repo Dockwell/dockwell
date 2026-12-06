@@ -9,11 +9,13 @@ import { useState } from "react";
 import { sentence } from "../../lib/errors";
 import { useMay } from "../auth/may";
 import { formatEndpoint } from "../servers/ProcessDetailSheet";
+import { IngressLog, ReadFailure } from "./CaddyLog";
 import { MachineWords } from "./FailureNotice";
 
 const ingressReasons = [
   "ingress_admin_timeout",
   "ingress_start",
+  "ingress_admin_refused",
   "ingress_stopped",
   "ingress_ports",
   "ingress_busy",
@@ -26,7 +28,15 @@ export function isIngressFailure(step: StepProgress | undefined): step is Ingres
   return Boolean(step?.serverId && reasons.has(step.reason));
 }
 
-export function IngressFailure({ change, step }: { change: Change; step: IngressStep }) {
+export function IngressFailure({
+  change,
+  step,
+  onRetry,
+}: {
+  change: Change;
+  step: IngressStep;
+  onRetry?: (() => void) | undefined;
+}) {
   const { t } = useLingui();
   const may = useMay();
   const mayRead = may(LogService.method.readLogs, { install: true });
@@ -38,13 +48,23 @@ export function IngressFailure({ change, step }: { change: Change; step: Ingress
       t`Caddy didn't start on ${server}`,
       t`Its admin API didn't answer within 30 s, so nothing changed.`,
     ],
-    ingress_start: [t`Caddy didn't start on ${server}`, t`Caddy couldn't apply the route change.`],
-    ingress_stopped: [t`Caddy isn't running on ${server}`, t`Caddy couldn't apply the route change.`],
-    ingress_ports: [t`Caddy couldn't use its ports on ${server}`, t`Another process is using a port Caddy needs.`],
-    ingress_busy: [t`The ingress is busy on ${server}`, t`The change stopped waiting for it.`],
+    ingress_start: [t`Caddy didn't start on ${server}`, t`So the route change wasn't made.`],
+    ingress_admin_refused: [t`Caddy's admin API refused the agent on ${server}`, t`So the route change wasn't made.`],
+    ingress_stopped: [
+      t`Caddy isn't running on ${server}`,
+      t`Its routes don't answer. The agent starts it again within a minute.`,
+    ],
+    ingress_ports: [
+      t`Caddy couldn't use its ports on ${server}`,
+      step.message || t`Another process is using a port Caddy needs.`,
+    ],
+    ingress_busy: [
+      t`The ingress is busy on ${server}`,
+      t`Another change held it, so this one stopped waiting and nothing changed.`,
+    ],
     ingress_config: [
       t`Caddy couldn't load Dockwell's configuration on ${server}`,
-      t`The route change stopped to preserve the saved configuration.`,
+      t`Caddy is running without Dockwell's routes, so this change wasn't made. The agent loads them again within a minute.`,
     ],
   };
   const [title, detail] = messages[step.reason];
@@ -53,26 +73,35 @@ export function IngressFailure({ change, step }: { change: Change; step: Ingress
       <Callout
         tone="critical"
         title={<MachineWords names={[server]}>{title}</MachineWords>}
-        className="plan-failure"
+        className="plan-failure plan-ingress-failure"
+        stacked
         actions={
-          <>
-            <Button
-              size="sm"
-              aria-expanded={show === "logs"}
-              onClick={() => setShow(show === "logs" ? undefined : "logs")}
-              {...mayRead.off}
-            >
-              <Trans>Show Caddy's log</Trans>
-            </Button>
-            <Button
-              size="sm"
-              aria-expanded={show === "ports"}
-              onClick={() => setShow(show === "ports" ? undefined : "ports")}
-              {...mayCheck.off}
-            >
-              <Trans>Check ports 80 and 443</Trans>
-            </Button>
-          </>
+          step.reason === "ingress_busy" ? (
+            onRetry && (
+              <Button size="sm" onClick={onRetry}>
+                <Trans>Try again</Trans>
+              </Button>
+            )
+          ) : (
+            <>
+              <Button
+                size="sm"
+                aria-expanded={show === "logs"}
+                onClick={() => setShow(show === "logs" ? undefined : "logs")}
+                {...mayRead.off}
+              >
+                <Trans>Show Caddy's log</Trans>
+              </Button>
+              <Button
+                size="sm"
+                aria-expanded={show === "ports"}
+                onClick={() => setShow(show === "ports" ? undefined : "ports")}
+                {...mayCheck.off}
+              >
+                <Trans>Check ports 80 and 443</Trans>
+              </Button>
+            </>
+          )
         }
       >
         {detail}
@@ -88,35 +117,6 @@ export function IngressFailure({ change, step }: { change: Change; step: Ingress
       {show === "logs" ? <IngressLog serverId={step.serverId} /> : null}
       {show === "ports" ? <IngressPorts serverId={step.serverId} /> : null}
     </>
-  );
-}
-
-function IngressLog({ serverId }: { serverId: string }) {
-  const { t } = useLingui();
-  const read = useQuery(
-    LogService.method.readLogs,
-    { server: serverId, id: "dockwell-ingress", pageSize: 100 },
-    { retry: false, refetchOnWindowFocus: false },
-  );
-  const lines = read.data?.chunks.flatMap((chunk) => chunk.lines.map((line) => line.text)).join("\n");
-  const failure = read.error ? sentence(read.error) : read.data?.servers.find((server) => server.message)?.message;
-  return (
-    <Panel title={<Trans>Caddy's log</Trans>} className="plan-ingress-diagnostic">
-      {read.isPending ? (
-        <Loading label={t`Reading Caddy's log`}>
-          <SkeletonRows rows={3} />
-        </Loading>
-      ) : failure ? (
-        <ReadFailure message={failure} retry={() => void read.refetch()} loading={read.isFetching} />
-      ) : lines ? (
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the capped log must be keyboard-scrollable.
-        <pre tabIndex={0} className="plan-ingress-log">
-          {lines}
-        </pre>
-      ) : (
-        <Trans>Caddy hasn't written any log lines.</Trans>
-      )}
-    </Panel>
   );
 }
 
@@ -177,20 +177,5 @@ function IngressPorts({ serverId }: { serverId: string }) {
         </dl>
       )}
     </Panel>
-  );
-}
-
-function ReadFailure({ message, retry, loading }: { message: string; retry: () => void; loading: boolean }) {
-  return (
-    <Callout
-      tone="warning"
-      actions={
-        <Button size="sm" loading={loading} onClick={retry}>
-          <Trans>Retry</Trans>
-        </Button>
-      }
-    >
-      {message}
-    </Callout>
   );
 }

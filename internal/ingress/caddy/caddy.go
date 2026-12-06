@@ -1545,7 +1545,8 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 		return err
 	}
 	if err := c.Runtime.Run(ctx, filepath.Join(c.Runtime.Paths().Boot, bootstrapName)); err != nil {
-		return resource.PlainlyBecause(resource.ReasonIngressStart, "Caddy couldn't start on this server", err)
+		said := "Caddy couldn't start on this server, so the route change wasn't made. Read its log with " + ingress.LogCommand
+		return resource.PlainlyBecause(resource.ReasonIngressStart, said, fmt.Errorf("%s: %w", said, err))
 	}
 	limit := startWait
 	if c.startWaitForTest != 0 {
@@ -1580,8 +1581,8 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 				return ctx.Err()
 			}
 			if refused != nil {
-				return resource.PlainlyBecause(resource.ReasonIngressStart, "Caddy's admin API refused the agent",
-					fmt.Errorf("caddy started, but its admin API refused the agent for %s: %w", limit, refused))
+				said := "Caddy's admin API refused the agent, so the route change wasn't made. Read Caddy's log with " + ingress.LogCommand
+				return resource.PlainlyBecause(resource.ReasonIngressRefused, said, fmt.Errorf("%s: %w", said, refused))
 			}
 			return c.failedToStart(ctx, resource.ReasonIngressTimeout, "its admin API didn't answer within "+startWait.String())
 		case <-time.After(100 * time.Millisecond):
@@ -1591,7 +1592,7 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 
 func (c *Caddy) failedToStart(ctx context.Context, reason, what string) error {
 	_ = c.Runtime.Abandon(context.WithoutCancel(ctx))
-	err := fmt.Errorf("caddy didn't start: %s", what)
+	err := fmt.Errorf("caddy didn't start: %s, so the route change wasn't made. Read its log with %s. Check what holds ports 80 and 443 with dockwell processes sockets --server-id <id>", what, ingress.LogCommand)
 	return resource.PlainlyBecause(reason, err.Error(), err)
 }
 
@@ -2415,9 +2416,9 @@ func (c *Caddy) keepOnlyGeneration(name string) {
 }
 
 // errNoServer is a config that lacks the server Dockwell's routes go on.
-var errNoServer = resource.PlainlyBecause(resource.ReasonIngressConfig,
-	"caddy isn't running Dockwell's config, so its routes can't change. The agent puts back its own copy of a config left empty within a minute",
-	errors.New("caddy's config is missing the HTTP server for Dockwell's routes"))
+const noServer = "caddy's configuration is missing the HTTP server for Dockwell's routes, so the change wasn't made. The agent loads its saved configuration again within a minute. If it doesn't, read Caddy's log with " + ingress.LogCommand
+
+var errNoServer = resource.PlainlyBecause(resource.ReasonIngressConfig, noServer, errors.New(noServer))
 
 // editServers applies an edit to the routes of Dockwell's servers, and puts each
 // route on the one it belongs on: what takes no certificate on the plain HTTP

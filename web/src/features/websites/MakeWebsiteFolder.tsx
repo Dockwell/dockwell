@@ -17,7 +17,15 @@ export function useMissingWebsiteFolder(serverName: string, serverId: string) {
   return t`The folder isn't on ${server} yet`;
 }
 
-export function MakeWebsiteFolder({ serverId, path, owner }: { serverId: string; path: string; owner?: string }) {
+export function MakeWebsiteFolder({
+  serverId,
+  path,
+  websiteId,
+}: {
+  serverId: string;
+  path: string;
+  websiteId: string;
+}) {
   const { transport, client, changed, problem } = useFiles(serverId);
   const may = useMay()(FileService.method.makeFile);
   const [busy, setBusy] = useState(false);
@@ -46,10 +54,10 @@ export function MakeWebsiteFolder({ serverId, path, owner }: { serverId: string;
           (proof) =>
             client.makeFile({
               serverId,
-              path: where,
+              path: top ? path : where,
               type: FileType.DIRECTORY,
               proof,
-              folderOwner: top ? owner : undefined,
+              websiteId: top ? websiteId : undefined,
             }),
         );
         return made.path;

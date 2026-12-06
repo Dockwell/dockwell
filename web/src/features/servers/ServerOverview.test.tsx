@@ -12,6 +12,8 @@ import {
   DiskSchema,
   DiskUsageSchema,
   HealthState,
+  IngressProblem,
+  IngressStatusSchema,
   NetworkShape,
   PublicAddressSchema,
   PublicAddressSource,
@@ -116,6 +118,28 @@ describe("ServerOverview", () => {
     expect(screen.getByText("up 3 days", { exact: false })).toHaveTextContent("49.12.33.7 · up 3 days");
     expect(document.title).toBe("hz-1 · Dockwell");
     expect(screen.getByRole("link", { name: "Server hz-1" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens Caddy's log from its stopped status", async () => {
+    const user = userEvent.setup();
+    const readLogs = vi.fn(() => ({ chunks: [{ lines: [{ text: "Caddy shut down" }] }] }));
+    await renderServerWith(
+      { logs: { readLogs } },
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, { problem: IngressProblem.NOT_RUNNING }),
+      }),
+    );
+    expect(await screen.findByText("Caddy isn't running on this server")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Show Caddy's log" }));
+    const log = await screen.findByRole("dialog", { name: "Caddy's log" });
+    expect(await within(log).findByText("Caddy shut down")).toBeVisible();
+    expect(readLogs).toHaveBeenCalledWith(
+      expect.objectContaining({ server: "srv_1", id: "dockwell-ingress" }),
+      expect.anything(),
+    );
   });
 
   it("names a hostname that is the address once", async () => {

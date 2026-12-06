@@ -83,6 +83,15 @@
   overflow-wrap: anywhere;
 }
 
+.plan-ingress-failure :where(.dw-callout-title) code {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
 .plan-risk-more {
   margin: var(--space-2) 0 0;
 }

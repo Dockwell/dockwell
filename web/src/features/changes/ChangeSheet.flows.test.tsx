@@ -1299,6 +1299,7 @@ describe("a change that failed", () => {
       `Caddy didn't start on ${server.serverName}`,
     );
     expect(scope.getByText("Its admin API didn't answer within 30 s, so nothing changed.")).toBeVisible();
+    expect(scope.getByRole("alert")).toHaveClass("dw-callout-stacked");
     await user.click(scope.getByRole("button", { name: "Show Caddy's log" }));
     expect(await scope.findByText("admin endpoint failed")).toBeVisible();
     expect(readLogs).toHaveBeenCalledWith(
@@ -1310,6 +1311,53 @@ describe("a change that failed", () => {
     expect(scope.getByText("No listener")).toBeVisible();
     expect(listSockets).toHaveBeenCalledWith(expect.objectContaining({ serverId: server.serverId }), expect.anything());
     expect(scope.queryByText("curl")).not.toBeInTheDocument();
+  });
+
+  it("keeps the port holder and the fix the server gave", async () => {
+    const base = aDeploy();
+    const message = "Port 443 is held by nginx. Stop that proxy or change it to use a different port.";
+    show(
+      moved(base, {
+        state: ChangeState.FAILED,
+        steps: [
+          create(StepProgressSchema, {
+            serverId: base.plan?.servers[0]?.serverId,
+            state: StepState.FAILED,
+            reason: "ingress_ports",
+            message,
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+
+  it("retries a busy ingress by showing a fresh plan for review", async () => {
+    const user = userEvent.setup();
+    const base = aDeploy();
+    const failed = moved(base, {
+      state: ChangeState.FAILED,
+      steps: [
+        create(StepProgressSchema, {
+          serverId: base.plan?.servers[0]?.serverId,
+          state: StepState.FAILED,
+          reason: "ingress_busy",
+        }),
+      ],
+    });
+    const make = vi
+      .fn()
+      .mockResolvedValueOnce({ change: failed })
+      .mockResolvedValueOnce({ change: moved(base, { id: "chg_fresh" }) });
+    const { applies } = show(failed, { kind: "plan", make });
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Another change held it, so this one stopped waiting and nothing changed.");
+    const actions = within(notice).getAllByRole("button");
+    expect(actions).toHaveLength(1);
+    await user.click(within(notice).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Apply plan" })).toBeVisible();
+    expect(make).toHaveBeenCalledTimes(2);
+    expect(applies).toHaveLength(0);
   });
 
   it("leaves the server's words when the form has nothing better", async () => {

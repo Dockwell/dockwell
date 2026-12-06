@@ -35,6 +35,10 @@
   min-width: 0;
 }
 
+.fact-copy-with-set {
+  align-items: baseline;
+}
+
 .fact-copy code {
   min-width: 0;
   overflow: hidden;
@@ -56,6 +60,10 @@
 
 .fact-copy .dw-btn {
   flex: none;
+}
+
+.fact-copy-with-set .dw-btn {
+  margin-block: calc((20px - var(--h)) / 2);
 }
 
 /* What a fact rests on, under it. */

@@ -9,6 +9,7 @@ import {
   ChangeState,
   Connection,
   DomainCheckState,
+  IngressProblem,
   type ProposeChangeRequest,
   PublishedState,
   Role,
@@ -666,6 +667,33 @@ describe("the list of domains", () => {
     const row = await rowOf(/app\.example\.com/);
     expect(row).toHaveTextContent("Failed");
     expect(row).toHaveTextContent(held);
+  });
+
+  it("opens the log on the domain's server when Caddy stops", async () => {
+    const user = userEvent.setup();
+    const readLogs = vi.fn(() => ({ chunks: [{ lines: [{ text: "Caddy shut down" }] }] }));
+    renderAt(
+      "/domains",
+      api(
+        [
+          aDomain({
+            name: "app.example.com",
+            certificate: issued,
+            server: { ingress: { problem: IngressProblem.NOT_RUNNING } },
+          }),
+        ],
+        { more: { logs: { readLogs } } },
+      ),
+    );
+    const row = await rowOf(/app\.example\.com/);
+    expect(row).toHaveTextContent("Caddy isn't running on hz-1, so its routes don't answer.");
+    await user.click(within(row).getByRole("button", { name: "Show Caddy's log" }));
+    const log = await screen.findByRole("dialog", { name: "Caddy's log" });
+    expect(await within(log).findByText("Caddy shut down")).toBeVisible();
+    expect(readLogs).toHaveBeenCalledWith(
+      expect.objectContaining({ server: SERVER, id: "dockwell-ingress" }),
+      expect.anything(),
+    );
   });
 
   it("offers the form's switch where the server's words name it", async () => {

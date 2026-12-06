@@ -376,6 +376,31 @@ func findSite(all []site, name string) *site {
 	return found
 }
 
+// FolderOwner resolves the owner for an audited Files operation on a saved website root.
+func (h *Handler) FolderOwner(ctx context.Context, websiteID, serverID, path string) (string, error) {
+	s, err := h.find(ctx, websiteID)
+	if err != nil {
+		return "", err
+	}
+	root, php := folderOf(s.spec.GetWebsite())
+	if s.project.ID != websiteID || root == "" || root != path || len(s.placed) == 0 || s.placed[0] != serverID {
+		return "", authapi.ReasonError(connect.CodeFailedPrecondition,
+			errors.New("the path or server doesn't match this website's saved folder. Reopen the website and try again"), "website_folder_changed")
+	}
+	spec := s.spec.GetWebsite()
+	owner := spec.GetFolder().GetOwner()
+	if php {
+		owner = cmp.Or(spec.GetPhp().GetUser(), website.DefaultPHPUser)
+	}
+	if owner != "" {
+		uid, gid, err := resource.ParseOwner(owner)
+		if err != nil || uid == 0 || gid == 0 {
+			return "", authapi.Invalid(errors.New("the website's configured folder owner must have a non-root user and group. Change the folder owner in Configuration, then try again"))
+		}
+	}
+	return owner, nil
+}
+
 func siteNotFound(name string) error {
 	return authapi.ReasonError(connect.CodeNotFound, fmt.Errorf("there's no website %s. Run dockwell websites list to see them", name), "not_found")
 }

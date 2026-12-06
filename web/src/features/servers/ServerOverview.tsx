@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Connection } from "@dockwell/api";
-import { PHONE_QUERY, useMediaQuery } from "@dockwell/ui";
+import { Connection, IngressProblem } from "@dockwell/api";
+import { Callout, PHONE_QUERY, useMediaQuery } from "@dockwell/ui";
+import { Trans } from "@lingui/react/macro";
 
+import { CaddyLogButton } from "../changes/CaddyLog";
 import { OnePanelCallout } from "../import/OnePanelImport";
 import { StopPanelCallout } from "../import/StopPanel";
 import type { ListRouteProps } from "../shell/ListTools";
@@ -41,6 +43,18 @@ export function ServerOverview({ id, search, onSearch }: { id: string } & ListRo
           ) : phone ? null : (
             <ServerCallout server={server} />
           )}
+          {!unread &&
+          server.connection === Connection.CONNECTED &&
+          server.ingress?.problem === IngressProblem.NOT_RUNNING ? (
+            <Callout
+              tone="warning"
+              stacked
+              title={<Trans>Caddy isn't running on this server</Trans>}
+              actions={<CaddyLogButton serverId={server.id} />}
+            >
+              <Trans>Its routes don't answer. The agent starts it again within a minute.</Trans>
+            </Callout>
+          ) : null}
           <OnePanelCallout server={server} />
           <StopPanelCallout server={server} />
           <RebootCallout server={server} />

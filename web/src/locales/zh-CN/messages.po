@@ -534,6 +534,9 @@ msgstr "筛选已加载的事件"
 msgid "Fleet"
 msgstr "集群"
 
+msgid "Folder owner"
+msgstr "文件夹所有者"
+
 msgid "From"
 msgstr "来源"
 
@@ -6385,6 +6388,9 @@ msgstr "<0>{server}</0> 已宕机，以下是它最后的上报：{last}。<1>�
 msgid "A tunnel or a proxy in front handles HTTPS"
 msgstr "前面的隧道或代理负责 HTTPS"
 
+msgid "Caddy isn't running on <0>{name}</0>, so its routes don't answer. The agent starts it again within a minute."
+msgstr "<0>{name}</0> 上的 Caddy 未运行，相关路由无法响应。代理会在一分钟内重新启动 Caddy。"
+
 msgid "Expired"
 msgstr "已过期"
 
@@ -12217,6 +12223,18 @@ msgstr "其他"
 msgid "Storage"
 msgstr "存储"
 
+msgid "Caddy hasn't written any log lines."
+msgstr "Caddy 暂无日志。"
+
+msgid "Caddy's log"
+msgstr "Caddy 日志"
+
+msgid "Reading Caddy's log"
+msgstr "正在读取 Caddy 日志"
+
+msgid "Show Caddy's log"
+msgstr "查看 Caddy 日志"
+
 msgid "<0>{name}</0> has stopped on <1>{names}</1>"
 msgstr "<0>{name}</0> 已在 <1>{names}</1> 上停止"
 
@@ -13279,11 +13297,11 @@ msgstr "详细信息"
 msgid "Dockwell made this change because of what failed"
 msgstr "Dockwell 因为失败的内容做了这次变更"
 
+msgid "Another change held it, so this one stopped waiting and nothing changed."
+msgstr "另一项变更占用了入口代理，本次变更已停止等待，未作任何更改。"
+
 msgid "Another process is using a port Caddy needs."
 msgstr "其他进程占用了 Caddy 需要的端口。"
-
-msgid "Caddy couldn't apply the route change."
-msgstr "Caddy 未能应用路由变更。"
 
 msgid "Caddy couldn't load Dockwell's configuration on {server}"
 msgstr "{server} 上的 Caddy 未能加载 Dockwell 配置"
@@ -13294,14 +13312,14 @@ msgstr "{server} 上的 Caddy 无法使用所需端口"
 msgid "Caddy didn't start on {server}"
 msgstr "{server} 上的 Caddy 未能启动"
 
-msgid "Caddy hasn't written any log lines."
-msgstr "Caddy 暂无日志。"
+msgid "Caddy is running without Dockwell's routes, so this change wasn't made. The agent loads them again within a minute."
+msgstr "Caddy 正在运行，但未加载 Dockwell 的路由，因此本次变更未执行。代理会在一分钟内重新加载这些路由。"
 
 msgid "Caddy isn't running on {server}"
 msgstr "{server} 上的 Caddy 未运行"
 
-msgid "Caddy's log"
-msgstr "Caddy 日志"
+msgid "Caddy's admin API refused the agent on {server}"
+msgstr "{server} 上的 Caddy 管理 API 拒绝了代理的请求"
 
 msgid "Check ports 80 and 443"
 msgstr "检查 80 和 443 端口"
@@ -13312,33 +13330,27 @@ msgstr "正在检查 80 和 443 端口"
 msgid "Its admin API didn't answer within 30 s, so nothing changed."
 msgstr "管理 API 在 30 秒内没有响应，因此未应用变更。"
 
+msgid "Its routes don't answer. The agent starts it again within a minute."
+msgstr "相关路由无法响应。代理会在一分钟内重新启动 Caddy。"
+
 msgid "No listener"
 msgstr "无进程监听"
 
 msgid "No listener in the sockets the agent could read."
-msgstr "代理已读取的套接字中没有监听记录。"
+msgstr "代理读到的套接字里没有进程在监听。"
 
 #. placeholder {0}: socket.pid
 msgid "PID {0}"
-msgstr "进程 ID {0}"
+msgstr "PID {0}"
 
 msgid "Ports 80 and 443"
 msgstr "80 和 443 端口"
 
-msgid "Reading Caddy's log"
-msgstr "正在读取 Caddy 日志"
-
-msgid "Show Caddy's log"
-msgstr "查看 Caddy 日志"
-
-msgid "The change stopped waiting for it."
-msgstr "本次变更已停止等待入口代理。"
+msgid "So the route change wasn't made."
+msgstr "因此，本次路由变更未执行。"
 
 msgid "The ingress is busy on {server}"
 msgstr "{server} 上的入口代理正忙"
-
-msgid "The route change stopped to preserve the saved configuration."
-msgstr "为保留已保存的配置，路由变更已停止。"
 
 msgid "Unknown process"
 msgstr "未知进程"
@@ -26481,6 +26493,9 @@ msgstr "已使用 {memShare}"
 
 msgid "{rx} in · {tx} out"
 msgstr "接收 {rx} · 发送 {tx}"
+
+msgid "Caddy isn't running on this server"
+msgstr "此服务器上的 Caddy 未运行"
 
 msgid "Can't read Docker"
 msgstr "无法读取 Docker"

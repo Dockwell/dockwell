@@ -108,7 +108,7 @@ func TestAStartSaysWhoAnsweredTheAdminSocket(t *testing.T) {
 	stranger := os.Geteuid() + 1
 	c := &Caddy{Dir: dir, Runtime: rt, adminUIDForTest: &stranger, startWaitForTest: 300 * time.Millisecond}
 	err := c.Start(t.Context(), nil, false)
-	if err == nil || !strings.Contains(err.Error(), "answers as uid") {
+	if resource.ReasonOf(err) != resource.ReasonIngressRefused || !strings.Contains(err.Error(), "answers as uid") || !strings.Contains(err.Error(), ingress.LogCommand) {
 		t.Errorf("Start = %v, want it to say who answered", err)
 	}
 }

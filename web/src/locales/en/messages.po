@@ -534,6 +534,9 @@ msgstr "Filter loaded events"
 msgid "Fleet"
 msgstr "Fleet"
 
+msgid "Folder owner"
+msgstr "Folder owner"
+
 msgid "From"
 msgstr "From"
 
@@ -6385,6 +6388,9 @@ msgstr "<0>{server}</0> is down, so this is what it last said: {last}. <1>Check 
 msgid "A tunnel or a proxy in front handles HTTPS"
 msgstr "A tunnel or a proxy in front handles HTTPS"
 
+msgid "Caddy isn't running on <0>{name}</0>, so its routes don't answer. The agent starts it again within a minute."
+msgstr "Caddy isn't running on <0>{name}</0>, so its routes don't answer. The agent starts it again within a minute."
+
 msgid "Expired"
 msgstr "Expired"
 
@@ -12217,6 +12223,18 @@ msgstr "Other"
 msgid "Storage"
 msgstr "Storage"
 
+msgid "Caddy hasn't written any log lines."
+msgstr "Caddy hasn't written any log lines."
+
+msgid "Caddy's log"
+msgstr "Caddy's log"
+
+msgid "Reading Caddy's log"
+msgstr "Reading Caddy's log"
+
+msgid "Show Caddy's log"
+msgstr "Show Caddy's log"
+
 msgid "<0>{name}</0> has stopped on <1>{names}</1>"
 msgstr "<0>{name}</0> has stopped on <1>{names}</1>"
 
@@ -13279,11 +13297,11 @@ msgstr "Details"
 msgid "Dockwell made this change because of what failed"
 msgstr "Dockwell made this change because of what failed"
 
+msgid "Another change held it, so this one stopped waiting and nothing changed."
+msgstr "Another change held it, so this one stopped waiting and nothing changed."
+
 msgid "Another process is using a port Caddy needs."
 msgstr "Another process is using a port Caddy needs."
-
-msgid "Caddy couldn't apply the route change."
-msgstr "Caddy couldn't apply the route change."
 
 msgid "Caddy couldn't load Dockwell's configuration on {server}"
 msgstr "Caddy couldn't load Dockwell's configuration on {server}"
@@ -13294,14 +13312,14 @@ msgstr "Caddy couldn't use its ports on {server}"
 msgid "Caddy didn't start on {server}"
 msgstr "Caddy didn't start on {server}"
 
-msgid "Caddy hasn't written any log lines."
-msgstr "Caddy hasn't written any log lines."
+msgid "Caddy is running without Dockwell's routes, so this change wasn't made. The agent loads them again within a minute."
+msgstr "Caddy is running without Dockwell's routes, so this change wasn't made. The agent loads them again within a minute."
 
 msgid "Caddy isn't running on {server}"
 msgstr "Caddy isn't running on {server}"
 
-msgid "Caddy's log"
-msgstr "Caddy's log"
+msgid "Caddy's admin API refused the agent on {server}"
+msgstr "Caddy's admin API refused the agent on {server}"
 
 msgid "Check ports 80 and 443"
 msgstr "Check ports 80 and 443"
@@ -13311,6 +13329,9 @@ msgstr "Checking ports 80 and 443"
 
 msgid "Its admin API didn't answer within 30 s, so nothing changed."
 msgstr "Its admin API didn't answer within 30 s, so nothing changed."
+
+msgid "Its routes don't answer. The agent starts it again within a minute."
+msgstr "Its routes don't answer. The agent starts it again within a minute."
 
 msgid "No listener"
 msgstr "No listener"
@@ -13325,20 +13346,11 @@ msgstr "PID {0}"
 msgid "Ports 80 and 443"
 msgstr "Ports 80 and 443"
 
-msgid "Reading Caddy's log"
-msgstr "Reading Caddy's log"
-
-msgid "Show Caddy's log"
-msgstr "Show Caddy's log"
-
-msgid "The change stopped waiting for it."
-msgstr "The change stopped waiting for it."
+msgid "So the route change wasn't made."
+msgstr "So the route change wasn't made."
 
 msgid "The ingress is busy on {server}"
 msgstr "The ingress is busy on {server}"
-
-msgid "The route change stopped to preserve the saved configuration."
-msgstr "The route change stopped to preserve the saved configuration."
 
 msgid "Unknown process"
 msgstr "Unknown process"
@@ -26481,6 +26493,9 @@ msgstr "{memShare} in use"
 
 msgid "{rx} in · {tx} out"
 msgstr "{rx} in · {tx} out"
+
+msgid "Caddy isn't running on this server"
+msgstr "Caddy isn't running on this server"
 
 msgid "Can't read Docker"
 msgstr "Can't read Docker"

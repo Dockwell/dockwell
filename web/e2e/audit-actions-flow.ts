@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { BinaryReader } from "@bufbuild/protobuf/wire";
 import type { Page } from "playwright-core";
 
 import type { Flow } from "./flows.ts";
@@ -31,6 +32,26 @@ async function stub(page: Page, service: string, method: string, body: () => Buf
   );
 }
 
+async function checkIngressLayout(page: Page) {
+  const callout = page.locator(".plan-ingress-failure");
+  const layout = await callout.evaluate((box) => {
+    const body = box.querySelector(".dw-callout-body");
+    const actions = box.querySelector(".dw-callout-actions");
+    const server = box.querySelector(".dw-callout-title code");
+    if (!body || !actions || !server) throw new Error("the ingress callout is missing its text or actions");
+    const text = body.getBoundingClientRect();
+    return {
+      textWidth: text.width,
+      calloutWidth: box.getBoundingClientRect().width,
+      stacked: actions.getBoundingClientRect().top >= text.bottom,
+      serverWrap: getComputedStyle(server).whiteSpace,
+    };
+  });
+  if (!layout.stacked || layout.calloutWidth - layout.textWidth > 80 || layout.serverWrap !== "nowrap") {
+    throw new Error(`the ingress callout squeezes its text: ${JSON.stringify(layout)}`);
+  }
+}
+
 export const flow: Flow = {
   order: 67,
   async run(page, { origin, step }) {
@@ -45,6 +66,7 @@ export const flow: Flow = {
       theme: localStorage.getItem("dockwell.theme"),
       locale: localStorage.getItem("dockwell.locale"),
     }));
+    let sentWebsiteId = false;
     let hasBackup = false;
     let hasSchedule = false;
     const activityPath = `/changes/${changeId}`;
@@ -66,6 +88,32 @@ export const flow: Flow = {
           ),
         ),
       );
+      if (!before) {
+        // This fixture supplies a website the fake engine can't serve. Verify
+        // the panel asks for that saved site, then make the folder on the stand.
+        // The control-plane Files test exercises the real saved-site lookup.
+        await probe.route("**/dockwell.v1.FileService/MakeFile", async (route) => {
+          const request = route.request().postDataBuffer();
+          if (!request) throw new Error("MakeFile sent no request");
+          const reader = new BinaryReader(request);
+          let path = "";
+          let site = "";
+          while (reader.pos < reader.len) {
+            const [field, wire] = reader.tag();
+            if (field === 2 && wire === 2) path = reader.string();
+            else if (field === 5 && wire === 2) site = reader.string();
+            else reader.skip(wire);
+          }
+          if (path !== root) {
+            if (site) throw new Error("MakeFile sent a website ID while creating an ancestor");
+            await route.continue();
+            return;
+          }
+          if (site !== siteId) throw new Error(`MakeFile sent website ${site}, wanted ${siteId}`);
+          sentWebsiteId = true;
+          await route.continue({ postData: concat(bytes(1, serverId), bytes(2, root), number(3, 2)) });
+        });
+      }
       await stub(probe, "BackupService", "ListBackups", () =>
         hasBackup
           ? bytes(
@@ -170,12 +218,18 @@ export const flow: Flow = {
         if (!shots) {
           await probe.getByRole("button", { name: "Make the folder" }).click();
           await probe.getByRole("heading", { name: "The folder is empty" }).waitFor();
-          if (!statSync(root).isDirectory()) throw new Error("the website's folder was not made on disk");
+          if (!sentWebsiteId || !statSync(root).isDirectory()) {
+            throw new Error("the website's folder was not made on disk with a request for its saved website ID");
+          }
         }
 
         step("audit actions: bring Caddy's log and listener check into the failed change");
         await probe.goto(`${origin}${activityPath}`);
-        await probe.getByText(title, { exact: true }).waitFor();
+        for (const width of [1440, 390]) {
+          await atWidth(probe, { width, height: 900 });
+          await probe.getByText(title, { exact: true }).waitFor();
+          await checkIngressLayout(probe);
+        }
         await probe.getByRole("button", { name: "Show Caddy's log" }).click();
         await probe.getByText("admin endpoint stopped responding").waitFor();
         await probe.getByRole("button", { name: "Check ports 80 and 443" }).click();
@@ -191,6 +245,11 @@ export const flow: Flow = {
         await atWidth(probe, { width: 390, height: 844 });
         await probe.goto(`${origin}${at}`);
         const status = probe.getByRole("region", { name: "Status" });
+        const publicLabel = await status.getByText("Public IP", { exact: true }).boundingBox();
+        const privateLabel = await status.getByText("Private IP", { exact: true }).boundingBox();
+        if (!publicLabel || !privateLabel || Math.abs(publicLabel.y - privateLabel.y) > 2) {
+          throw new Error("the phone's public and private address labels don't line up");
+        }
         await status.getByRole("button", { name: "Set public address" }).click();
         await probe.getByRole("dialog", { name: "Set public address" }).waitFor();
 
@@ -262,6 +321,7 @@ export const flow: Flow = {
             .getByText(lang === "zh" ? chinese : english, { exact: !before && name !== "website-configuration" })
             .first()
             .waitFor();
+          if (!before && name === "activity-plan-sheet") await checkIngressLayout(probe);
           await shot(name);
           if (!before && name === "activity-plan-sheet") {
             await probe.getByRole("button", { name: lang === "zh" ? "查看 Caddy 日志" : "Show Caddy's log" }).click();

@@ -155,6 +155,7 @@ export function SplitWebsiteFields(props: {
   errors: Partial<Record<Missing["field"], string | undefined>>;
   server: string;
   serverName?: string;
+  websiteId?: string;
 }) {
   const summary = useAdvancedSummary();
   const [open, setOpen] = useState(false);
@@ -200,6 +201,7 @@ export function WebsiteFields({
   errors,
   server,
   serverName = "",
+  websiteId,
   part = "all",
 }: {
   settings: Settings;
@@ -209,6 +211,7 @@ export function WebsiteFields({
   /** The server it runs on, whose folders the folder field reads. */
   server: string;
   serverName?: string;
+  websiteId?: string;
   part?: FieldsPart;
 }) {
   const { t } = useLingui();
@@ -223,6 +226,7 @@ export function WebsiteFields({
       error={errors.root}
       server={server}
       serverName={serverName}
+      websiteId={websiteId}
       onChange={onChange}
     />
   );
@@ -483,6 +487,7 @@ function FolderField({
   error,
   server,
   serverName,
+  websiteId,
   onChange,
 }: {
   settings: Settings;
@@ -490,6 +495,7 @@ function FolderField({
   error: string | undefined;
   server: string;
   serverName: string;
+  websiteId?: string;
   onChange: (next: Settings) => void;
 }) {
   const { t } = useLingui();
@@ -527,8 +533,7 @@ function FolderField({
               server={server}
               root={s.root}
               serverName={serverName}
-              existing={atSavedPath}
-              savedOwner={was?.serves === "php" ? phpUser(was.user) : was?.owner}
+              websiteId={atSavedPath ? websiteId : undefined}
               serves={s.serves}
               index={index.length > 0 ? index : s.serves === "php" ? ["index.php", "index.html"] : []}
               onOwner={
@@ -592,7 +597,7 @@ function useSettled<T>(value: T, ms: number): T {
 export function FolderNote({
   server,
   serverName = "",
-  savedOwner,
+  websiteId,
   root,
   serves = "folder",
   index,
@@ -600,14 +605,12 @@ export function FolderNote({
   user,
   onFolderOwner,
   onRunAs,
-  existing = false,
 }: {
   server: string;
   root: string;
   serverName?: string;
-  savedOwner?: string;
-  /** This is the folder currently configured for the website. */
-  existing?: boolean;
+  /** Set only for the root currently configured for the website. */
+  websiteId?: string;
   /** What the website does with the folder: serves its files, or runs its PHP too. */
   serves?: Serves;
   index: readonly string[];
@@ -666,11 +669,11 @@ export function FolderNote({
     <span className={`website-folder-state is-${tone}`}>{words}</span>
   );
   if (missing) {
-    if (existing && path === requested) {
+    if (websiteId && path === requested) {
       return say(
         "warning",
         <>
-          {missingFolder} <MakeWebsiteFolder key={path} serverId={server} path={path} owner={savedOwner} />
+          {missingFolder} <MakeWebsiteFolder key={path} serverId={server} path={path} websiteId={websiteId} />
         </>,
       );
     }

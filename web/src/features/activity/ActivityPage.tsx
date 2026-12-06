@@ -1175,6 +1175,14 @@ function Detail({
             </dd>
           </>
         ) : null}
+        {event.subject?.fileOwner ? (
+          <>
+            <dt>{t`Folder owner`}</dt>
+            <dd>
+              <code>{event.subject.fileOwner}</code>
+            </dd>
+          </>
+        ) : null}
         {event.action === "file.access" && event.subject && event.subject.entriesChanged > 0n ? (
           <>
             <dt>{t`Entries changed`}</dt>

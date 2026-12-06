@@ -211,7 +211,7 @@ func problemWords(domain string, st CertState, check *resource.DomainCheck) stri
 		return fmt.Sprintf("the certificate authority won't issue for %s: %s Choose another name.", domain, sentence(st.Detail))
 	case ProblemNone, ProblemOther:
 	}
-	return fmt.Sprintf("the certificate authority couldn't issue it: %s If this goes on, see docker logs %s.", sentence(st.Detail), ContainerName)
+	return fmt.Sprintf("the certificate authority couldn't issue it: %s Clients can't use this certificate for HTTPS. If this goes on, read Caddy's log with %s.", sentence(st.Detail), LogCommand)
 }
 
 // connectionWords say what's likely in the way of the certificate authority reaching
@@ -368,7 +368,7 @@ func (m *Manager) publishIngress(ctx context.Context) {
 			out.Problem, out.Message, out.Holders = p.kind, p.message, p.holders
 		case !st.Running:
 			out.Problem = dockwellv1.IngressProblem_INGRESS_PROBLEM_NOT_RUNNING
-			out.Message = fmt.Sprintf("%s isn't running on this server, so its routes don't answer. The agent starts it within a minute. If it doesn't, see why with docker logs %s", m.Proxy.Name(), ContainerName)
+			out.Message = StoppedMessage(m.Proxy.Name())
 		}
 	}
 	b := &m.status

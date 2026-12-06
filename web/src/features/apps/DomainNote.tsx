@@ -8,6 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
 
 import { useTimeWords } from "../../lib/time";
+import { CaddyLogButton } from "../changes/CaddyLog";
 import { useControlPlaneNow, useFleetView } from "../servers/useFleet";
 
 import {
@@ -265,6 +266,18 @@ export function DomainNote({
   const switchName = useTunnelSwitchName();
   if (look.stale && look.said) {
     return <StaleNote domain={domain} stale={look.stale} said={look.said} onLeave={onLeave} />;
+  }
+  if (look.ingressStopped) {
+    const { id, name } = look.ingressStopped;
+    return (
+      <>
+        <Trans>
+          Caddy isn't running on <code>{name}</code>, so its routes don't answer. The agent starts it again within a
+          minute.
+        </Trans>{" "}
+        <CaddyLogButton serverId={id} />
+      </>
+    );
   }
   if (look.expired) {
     return (

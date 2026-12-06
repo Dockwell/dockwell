@@ -875,7 +875,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		}
 		// A person's, so it needs sign-in; the agent decides what it reads.
 		if cfg.Fleet != nil && cfg.Auth != nil {
-			path, h := dockwellv1connect.NewFileServiceHandler(files.New(cfg.Fleet, cfg.Agents, cfg.Auth, cfg.Store, cfg.Logger), opts...)
+			fileAPI := files.New(cfg.Fleet, cfg.Agents, cfg.Auth, cfg.Store, cfg.Logger)
+			fileAPI.WebsiteFolderOwner = sites.FolderOwner
+			path, h := dockwellv1connect.NewFileServiceHandler(fileAPI, opts...)
 			handle(path, h)
 			filesHandler = h
 			// A person's too, as a command line can hold a password, and ending a process is root.
