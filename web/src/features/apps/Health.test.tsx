@@ -33,6 +33,7 @@ import { aHealth, anApp, aRevision, type HealthOn, places, running, SERVER } fro
 import { changeEvent, moved, since, snapshot, webPlanned } from "../../test/changes";
 import { type Api, feed, onPhone, renderAt, untilAborted } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
+import { resolveHealthCheck } from "./Health";
 
 const hz1 = aServer({ id: SERVER, name: "hz-1", inventory: { addresses: ["49.12.33.7"] } });
 const hz2 = aServer({ id: "srv_2", name: "hz-2", inventory: { addresses: ["49.12.33.8"] } });
@@ -81,7 +82,7 @@ const STATES: readonly {
     on: { state: HealthState.NO_CHECK },
     word: "Running",
     tone: "dw-tone-running",
-    says: /No health check, so Running only means it started/,
+    says: /^No health check$/,
   },
   {
     on: { state: HealthState.STARTING },
@@ -1242,7 +1243,7 @@ describe("a health check on the overview", () => {
     expect(said).toHaveTextContent("The image's own");
   });
 
-  it("is honest where there's none, with where to add one, and agrees with Settings (E3)", async () => {
+  it("is honest where there's none, with where to add one, and agrees with Settings (E3, M2)", async () => {
     const app = anApp("web", "nginx:1.27-alpine");
     const over = renderAt("/apps/svc_web", api([app], running(app)));
     const panel = await screen.findByRole("region", { name: "Health check" });
@@ -1252,12 +1253,28 @@ describe("a health check on the overview", () => {
       expect.stringMatching(/\/settings#health$/),
     );
     expect(within(screen.getByRole("region", { name: "What runs" })).queryByText(/No health check/)).toBeNull();
+    // M2: the header status badge tooltip says "Running: No health check", not the dropped explanatory clause.
+    const headBadge = over.container.querySelector(".page-title-row .dw-status");
+    expect(headBadge).toHaveAttribute("title", "Running: No health check");
     over.unmount();
 
     // Settings reads the same live health check state even when registry image inspection is unavailable.
     renderAt("/apps/svc_web/settings", api([app], running(app)));
     const settingsHealth = await screen.findByRole("region", { name: "Health check" });
     await waitFor(() => expect(settingsHealth).toHaveTextContent("None: nginx:1.27-alpine has none"));
+  });
+
+  it("lets the live agent reading override a stale registry image healthcheck (L4)", () => {
+    const registryImage = { healthcheck: ["CMD", "curl", "-f", "http://localhost"] } as never;
+    expect(resolveHealthCheck(undefined, { check: HealthCheckKind.NONE }, registryImage)).toEqual({ kind: "none" });
+    expect(resolveHealthCheck(undefined, { check: HealthCheckKind.COMMAND }, registryImage)).toEqual({
+      kind: "image",
+      test: "curl -f http://localhost",
+    });
+    expect(resolveHealthCheck(undefined, { check: HealthCheckKind.UNSPECIFIED }, registryImage)).toEqual({
+      kind: "image",
+      test: "curl -f http://localhost",
+    });
   });
 
   it("says one turned off is off", async () => {

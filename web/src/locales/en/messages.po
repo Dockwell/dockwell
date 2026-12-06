@@ -4104,6 +4104,9 @@ msgstr "Off: plain HTTP to anyone"
 msgid "On, with a certificate that comes by itself"
 msgstr "On, with a certificate that comes by itself"
 
+msgid "Open the website"
+msgstr "Open the website"
+
 msgid "Path / · Answers anyone"
 msgstr "Path / · Answers anyone"
 
@@ -4203,11 +4206,17 @@ msgstr "What's in front"
 msgid "{name} on port {port}"
 msgstr "{name} on port {port}"
 
+msgid "{typed} goes to {leavesApp} in another project. Remove it there first."
+msgstr "{typed} goes to {leavesApp} in another project. Remove it there first."
+
 msgid "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
 msgstr "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
 
 msgid "{typed} is the website's address now. Going on moves it to this app."
 msgstr "{typed} is the website's address now. Going on moves it to this app."
+
+msgid "{typed} is the website's address. Remove it there first."
+msgstr "{typed} is the website's address. Remove it there first."
 
 msgid "Add a port to {name}"
 msgstr "Add a port to {name}"
@@ -6894,9 +6903,6 @@ msgstr "Its check keeps failing."
 
 msgid "Its check passed."
 msgstr "Its check passed."
-
-msgid "No health check, so Running only means it started."
-msgstr "No health check, so Running only means it started."
 
 msgid "Nobody can say how {name} runs now."
 msgstr "Nobody can say how {name} runs now."
@@ -9812,10 +9818,8 @@ msgstr "A MyISAM table written to during the dump may not come out consistent."
 msgid "A copy of a running app's files can hold half a write, and the app may not start from it."
 msgstr "A copy of a running app's files can hold half a write, and the app may not start from it."
 
-#. placeholder {0}: formatBytes(said.estimateBytes, i18n.locale)
-#. placeholder {1}: formatBytes(said.freeBytes, i18n.locale)
-msgid "About {0}, {1} free"
-msgstr "About {0}, {1} free"
+msgid "About {estFormatted}"
+msgstr "About {estFormatted}"
 
 msgid "Add storage"
 msgstr "Add storage"
@@ -9872,14 +9876,24 @@ msgstr "What runs keeps running, and the backup says it was copied running."
 msgid "What stops starts again once the copy ends, however that goes. The copy is exact."
 msgstr "What stops starts again once the copy ends, however that goes. The copy is exact."
 
-#. placeholder {0}: formatBytes(said.estimateBytes, i18n.locale)
-#. placeholder {1}: formatBytes(said.freeBytes, i18n.locale)
-msgid "about {0}, {1} free"
-msgstr "about {0}, {1} free"
+msgid "about {estFormatted}"
+msgstr "about {estFormatted}"
+
+msgid "about {estFormatted}, {freeFormatted} free"
+msgstr "about {estFormatted}, {freeFormatted} free"
 
 #. placeholder {0}: running.length
 msgid "{0, plural, one {{list} runs on this volume} other {{list} run on this volume}}"
 msgstr "{0, plural, one {{list} runs on this volume} other {{list} run on this volume}}"
+
+msgid "{freeFormatted} free"
+msgstr "{freeFormatted} free"
+
+msgid "{freeFormatted} free on the server"
+msgstr "{freeFormatted} free on the server"
+
+msgid "{serverName} has {freeFormatted} free"
+msgstr "{serverName} has {freeFormatted} free"
 
 msgid "Backup of {volume}"
 msgstr "Backup of {volume}"
@@ -21133,9 +21147,6 @@ msgstr "Traffic path"
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "Until then, a domain doesn't lead to its app, and you can't add one here."
 
-msgid "Website · {site}"
-msgstr "Website · {site}"
-
 msgid "What your domains serve isn't affected."
 msgstr "What your domains serve isn't affected."
 
@@ -21339,6 +21350,10 @@ msgstr "Through a tunnel"
 
 msgid "Waiting for its agent · added when it connects"
 msgstr "Waiting for its agent · added when it connects"
+
+#. placeholder {0}: site.domain
+msgid "Website · {0}"
+msgstr "Website · {0}"
 
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
@@ -32211,8 +32226,11 @@ msgstr "Forced renewals count against certificate authority duplicate-certificat
 msgid "From Let's Encrypt once DNS points here, and renewed by itself."
 msgstr "From Let's Encrypt once DNS points here, and renewed by itself."
 
-msgid "From Let's Encrypt · renews by itself 30 days before"
-msgstr "From Let's Encrypt · renews by itself 30 days before"
+msgid "From {issuer} · renewal is failing"
+msgstr "From {issuer} · renewal is failing"
+
+msgid "From {issuer} · renews by itself"
+msgstr "From {issuer} · renews by itself"
 
 msgid "Issued"
 msgstr "Issued"

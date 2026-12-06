@@ -210,7 +210,15 @@ function Backups({ volume }: { volume: VolumeInfo }) {
   const [taking, setTaking] = useState(false);
   const [scheduling, setScheduling] = useState<{ editing?: BackupPolicyInfo }>();
   const may = useMay();
-  const choice = [{ id: volume.id, name, environment: env }];
+  const onlyServer = volume.servers.length === 1 ? volume.servers[0] : undefined;
+  const choice = [
+    {
+      id: volume.id,
+      name,
+      environment: env,
+      ...(onlyServer ? { serverId: onlyServer.serverId, serverName: onlyServer.serverName } : {}),
+    },
+  ];
   const backUp = (
     <Button
       size="sm"

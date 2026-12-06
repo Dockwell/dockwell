@@ -85,7 +85,11 @@ function api(
     resources: places(),
     services: { listServices: () => ({ services }) },
     servers: { watchServers: watch.stream },
-    domains: { listDomains: () => ({ domains }) },
+    domains: {
+      listDomains: (req) => ({
+        domains: req.environment ? domains.filter((d) => d.environmentId === req.environment) : domains,
+      }),
+    },
     ...more,
   };
 }
@@ -785,12 +789,17 @@ describe("the list of domains", () => {
       });
     });
 
-    it("names the website rather than its internal web service, and warns the same way in Add a domain (E2)", async () => {
+    it("names the website rather than its internal web service, and moves or blocks a website domain cleanly (E2, L1, H1)", async () => {
       const user = userEvent.setup();
       const siteDomain = aDomain({
         name: "blog.example.com",
         environment: "env_site",
         route: { name: "blog", service: "web", port: 8080 },
+      });
+      const aliasDomain = aDomain({
+        name: "alias.example.com",
+        environment: "env_site",
+        route: { name: "alias", service: "web", port: 8080 },
       });
       const blogSite = {
         ...site(),
@@ -800,18 +809,36 @@ describe("the list of domains", () => {
         environmentId: "env_site",
       };
       const otherApp = anApp("storefront", "nginx:1.27", {}, { id: "svc_store" });
-      renderAt(
+      const edits: ProposeChangeRequest["edits"] = [];
+      const first = renderAt(
         "/domains",
-        api([siteDomain], {
+        api([siteDomain, aliasDomain], {
           services: [otherApp],
-          more: { websites: { listWebsites: () => ({ websites: [blogSite] }) } },
+          more: {
+            websites: { listWebsites: () => ({ websites: [blogSite] }) },
+            changes: {
+              watchChange: feed<WatchChangeResponse>().stream,
+              discardChange: () => ({}),
+              proposeChange: (req) => {
+                edits.push(...req.edits);
+                return { change: webPlanned() };
+              },
+            },
+          },
         }),
       );
+      // L1: primary domain row shows "Website" without repeating the domain name; secondary domain shows primary domain as subline.
       const row = await rowOf(/^blog\.example\.com/);
-      const link = within(row).getByRole("link", { name: "Website · blog.example.com" });
+      const link = within(row).getByRole("link", { name: "Website" });
       expect(link).toHaveAttribute("href", "/websites/prj_blog");
+      expect(within(row).getAllByText("blog.example.com")).toHaveLength(1);
       expect(within(row).queryByText(/^web$/)).toBeNull();
 
+      const aliasRow = await rowOf(/^alias\.example\.com/);
+      expect(within(aliasRow).getByRole("link", { name: "Website" })).toHaveAttribute("href", "/websites/prj_blog");
+      expect(within(aliasRow).getByText("blog.example.com")).toBeVisible();
+
+      // H1 (permitted): Add a domain sees the domain across environments and deletes the website's route in the same proposal.
       const add = await screen.findByRole("button", { name: "Add a domain" });
       await waitFor(() => expect(add).not.toHaveAttribute("aria-disabled", "true"));
       await user.click(add);
@@ -821,6 +848,90 @@ describe("the list of domains", () => {
         await within(sheet).findByText("blog.example.com is the website's address now. Going on moves it to this app."),
       ).toBeVisible();
       expect(sheet).not.toHaveTextContent(/goes to web now/);
+      await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+      await screen.findByRole("dialog", { name: "Review plan" });
+      expect(edits).toEqual([
+        expect.objectContaining({
+          delete: true,
+          resource: expect.objectContaining({ kind: "route", scope: "env_site", name: "blog" }),
+        }),
+        expect.objectContaining({
+          resource: expect.objectContaining({ kind: "route", scope: ENV }),
+          spec: expect.objectContaining({
+            kind: expect.objectContaining({
+              case: "route",
+              value: expect.objectContaining({ domain: "blog.example.com", service: "storefront" }),
+            }),
+          }),
+        }),
+      ]);
+      first.unmount();
+
+      // H1 (blocked): a developer without permission on the website's environment is stopped in place with a link to the website.
+      const blockedEdits: ProposeChangeRequest["edits"] = [];
+      renderAt(
+        "/domains",
+        api([siteDomain], {
+          services: [otherApp],
+          more: {
+            auth: {
+              getAuthState: () =>
+                authState({
+                  user: { ...mira, role: Role.UNSPECIFIED },
+                  grants: [
+                    { projectId: "prj_1", role: Role.DEVELOPER },
+                    { projectId: "prj_blog", role: Role.VIEWER },
+                  ],
+                }),
+            },
+            resources: {
+              listResources: (req) => {
+                const base = places().listResources(req);
+                if (req.kind === "environment") {
+                  return {
+                    resources: [
+                      ...base.resources,
+                      { id: "env_site", resource: { kind: "environment", scope: "prj_blog", name: "production" } },
+                    ],
+                  };
+                }
+                if (req.kind === "project") {
+                  return {
+                    resources: [
+                      ...base.resources,
+                      { id: "prj_blog", resource: { kind: "project", scope: "org_1", name: "blog-example-com" } },
+                    ],
+                  };
+                }
+                return base;
+              },
+            },
+            websites: { listWebsites: () => ({ websites: [blogSite] }) },
+            changes: {
+              watchChange: feed<WatchChangeResponse>().stream,
+              discardChange: () => ({}),
+              proposeChange: (req) => {
+                blockedEdits.push(...req.edits);
+                return { change: webPlanned() };
+              },
+            },
+          },
+        }),
+      );
+      const addBlocked = await screen.findByRole("button", { name: "Add a domain" });
+      await waitFor(() => expect(addBlocked).not.toHaveAttribute("aria-disabled", "true"));
+      await user.click(addBlocked);
+      const blockedSheet = await screen.findByRole("dialog", { name: /^Add a domain/ });
+      await user.type(within(blockedSheet).getByLabelText("Domain"), "blog.example.com");
+      expect(
+        await within(blockedSheet).findByText("blog.example.com is the website's address. Remove it there first."),
+      ).toBeVisible();
+      expect(within(blockedSheet).getByRole("link", { name: "Open the website" })).toHaveAttribute(
+        "href",
+        "/websites/prj_blog/configuration",
+      );
+      expect(within(blockedSheet).getByRole("button", { name: /Review plan/ })).toBeDisabled();
+      expect(blockedEdits).toHaveLength(0);
     });
   });
 

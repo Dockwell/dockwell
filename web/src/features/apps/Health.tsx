@@ -36,7 +36,7 @@ export type ResolvedHealthCheck =
   | { kind: "none" }
   | { kind: "unknown" };
 
-/** One source for what checks an app, shared by Overview and Settings so they never drift. */
+/** One source for what checks an app, shared by Overview, Settings and tooltips so they never drift. */
 export function resolveHealthCheck(
   check: Healthcheck | undefined,
   health: Pick<AppHealth, "check">,
@@ -48,9 +48,11 @@ export function resolveHealthCheck(
   if (test[0] === "NONE") return { kind: "off" };
   if (test.length > 0) return { kind: "command", command: checkCommand(check) };
   const imageTest = image ? imageCheckWords(image.healthcheck) : "";
+  // Trust the running container's live reading over the registry's current tag (L4).
+  if (health.check === HealthCheckKind.NONE) return { kind: "none" };
+  if (health.check === HealthCheckKind.COMMAND) return { kind: "image", test: imageTest };
   if (imageTest) return { kind: "image", test: imageTest };
-  if (health.check === HealthCheckKind.COMMAND) return { kind: "image", test: "" };
-  if ((image !== undefined && !imageTest) || health.check === HealthCheckKind.NONE) return { kind: "none" };
+  if (image !== undefined) return { kind: "none" };
   return { kind: "unknown" };
 }
 
@@ -71,8 +73,6 @@ export interface HealthWords {
   unread(health: Pick<AppHealth, "why" | "heard">, now: number): string;
   /** The same, of every app at once, for a list to say once above it. */
   unreadAll(why: Unread, heard: Date | undefined, now: number): string;
-  /** What nothing checking it comes to. */
-  noCheck: string;
 }
 
 export function useHealthWords(): HealthWords {
@@ -106,10 +106,8 @@ export function useHealthWords(): HealthWords {
           return t`Finished`;
       }
     };
-    const noCheck = t`No health check, so Running only means it started.`;
     return {
       kind,
-      noCheck,
       unread(health, now) {
         const ago = health.heard ? time.ago(health.heard, now) : "";
         if (health.why === "offline") {
@@ -142,8 +140,10 @@ export function useHealthWords(): HealthWords {
             if (port) return t`A connection to port ${port} was taken.`;
             return said ? asSentence(said) : t`Its check passed.`;
           }
-          case "running":
-            return noCheck;
+          case "running": {
+            const resolved = resolveHealthCheck(undefined, { check: server.check }, undefined);
+            return resolved.kind === "none" || resolved.kind === "unknown" ? t`No health check` : t`No health check`;
+          }
           case "starting":
             return said ? t`Its check hasn't passed yet: ${said}.` : t`Its check hasn't finished yet.`;
           case "unhealthy":

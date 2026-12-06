@@ -5,6 +5,7 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   AlertCheckState,
+  CertificateProblem,
   CertificateState,
   ChangeSchema,
   type ChangeServiceRuntimeRequest,
@@ -1672,12 +1673,88 @@ describe("A PHP website", () => {
     );
   });
 
-  it("says where its certificate stands, and that an issued one renews automatically (F3)", async () => {
-    renderAt("/websites/prj_blog/certificate", api([blog]));
+  it("says where its certificate stands, its real issuer, and whether renewal is healthy or failing (F3, H2)", async () => {
+    const certDomains = (certificate: object) => ({
+      domains: [
+        {
+          name: "blog.example.com",
+          environmentId: SITE_ENV,
+          url: "https://blog.example.com",
+          routes: [{ id: "rte_blog", name: "site", service: "web", port: 8080 }],
+          servers: [{ serverId: SERVER, serverName: "hz-1", status: { domain: "blog.example.com", certificate } }],
+        },
+      ],
+    });
+
+    // Empty issuer or Let's Encrypt intermediate CN ("R11") reads as Let's Encrypt without a hardcoded 30-day window.
+    const first = renderAt("/websites/prj_blog/certificate", api([blog]));
     expect(await screen.findByText("Issued")).toBeVisible();
     expect(screen.getByText("Expires")).toBeVisible();
-    expect(screen.getByText("From Let's Encrypt · renews by itself 30 days before")).toBeVisible();
+    expect(screen.getByText("From Let's Encrypt · renews by itself")).toBeVisible();
+    expect(screen.queryByText(/30 days before/)).toBeNull();
     expect(screen.queryByText(/once DNS points here/)).toBeNull();
+    first.unmount();
+
+    const leCn = renderAt(
+      "/websites/prj_blog/certificate",
+      api([blog], {
+        domains: {
+          listDomains: () => certDomains({ state: CertificateState.ISSUED, expireTime: days(61), issuer: "R11" }),
+        },
+      }),
+    );
+    expect(await screen.findByText("From Let's Encrypt · renews by itself")).toBeVisible();
+    leCn.unmount();
+
+    // Non-LE issuer is shown verbatim rather than hardcoded as Let's Encrypt.
+    const otherCa = renderAt(
+      "/websites/prj_blog/certificate",
+      api([blog], {
+        domains: {
+          listDomains: () =>
+            certDomains({
+              state: CertificateState.ISSUED,
+              expireTime: days(61),
+              issuer: "ZeroSSL RSA Domain Secure Site CA",
+            }),
+        },
+      }),
+    );
+    expect(await screen.findByText("From ZeroSSL RSA Domain Secure Site CA · renews by itself")).toBeVisible();
+    otherCa.unmount();
+
+    // An issued certificate with a renewal problem says renewal is failing instead of claiming it renews by itself.
+    const failing = renderAt(
+      "/websites/prj_blog/certificate",
+      api([blog], {
+        domains: {
+          listDomains: () =>
+            certDomains({
+              state: CertificateState.ISSUED,
+              expireTime: days(12),
+              issuer: "R11",
+              problem: CertificateProblem.DNS,
+              message: "No DNS record answers for blog.example.com.",
+            }),
+        },
+      }),
+    );
+    expect(await screen.findByText("From Let's Encrypt · renewal is failing")).toBeVisible();
+    expect(screen.queryByText(/renews by itself/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Renew now" })).toBeVisible();
+    failing.unmount();
+
+    // Uploaded custom certificate keeps its own note without claiming automatic renewal.
+    renderAt(
+      "/websites/prj_blog/certificate",
+      api([blog], {
+        domains: {
+          listDomains: () => certDomains({ state: CertificateState.ISSUED, expireTime: days(90), custom: true }),
+        },
+      }),
+    );
+    expect(await screen.findByText(/Served with your uploaded certificate/)).toBeVisible();
+    expect(screen.queryByText(/renews by itself/)).toBeNull();
   });
 
   it("says how a pending certificate will be issued once DNS points here (F3)", async () => {

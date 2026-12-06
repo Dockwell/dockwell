@@ -33,7 +33,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
+import { RouterButtonLink } from "../../lib/links";
 import { onApple } from "../../lib/platform";
+import { useMay } from "../auth/may";
 import { type Opening, PlanView } from "../changes/ChangeSheet";
 import { dnsProviderEdit, useDnsProviders, useProviderAccessPlan } from "../dns/dns";
 import { type FleetState, useFleet } from "../servers/useFleet";
@@ -181,7 +183,11 @@ export function AddDomainSheet({
     : service
       ? environmentOf(service)
       : "";
-  const known = useQuery(DomainService.method.listDomains, { environment }, { enabled: environment !== "" });
+  // Read domains across every environment the caller can see so a domain held by a website
+  // or another project's app is caught before planning (H1).
+  const known = useQuery(DomainService.method.listDomains, {});
+  const allList = known.data?.domains ?? [];
+  const envDomains = allList.filter((d) => !d.environmentId || d.environmentId === environment);
   // A name is picked from a zone a connected DNS provider writes in for the project, and
   // Cloudflare is done for you; Another domain is typed whole and behaves as before (ADR 0104).
   const project = places.place(environment)?.scope ?? "";
@@ -206,7 +212,7 @@ export function AddDomainSheet({
   const site = start && environment ? websiteOf?.(environment) : undefined;
   const followers =
     site && site.domain === start?.domain
-      ? (known.data?.domains ?? []).flatMap((d) =>
+      ? envDomains.flatMap((d) =>
           site.spec?.redirectFrom.includes(d.name)
             ? d.routes
                 .filter((r) => r.path === "" && sendsTo(r.redirect?.to, site.domain))
@@ -304,16 +310,19 @@ export function AddDomainSheet({
   const publishes = publishing && cf.check !== undefined && wayTakeable && way.way !== RouteWay.FRONT;
   const behind = publishing ? way.way === RouteWay.FRONT : noCertificate;
   const serverName = serverOf(fleetServers, server)?.name ?? "";
-  const heldDomain = known.data?.domains.find((d) => d.name === typed);
-  const held = heldDomain?.routes.find((route) => route.path === "");
-  const leaves =
-    !start &&
-    !redirecting &&
-    held &&
-    (held.service !== name || (heldDomain?.environmentId !== "" && heldDomain?.environmentId !== environment))
-      ? held
-      : undefined;
-  const leavesWebsite = leaves && heldDomain?.environmentId ? websiteOf?.(heldDomain.environmentId) : undefined;
+  const heldDomain = allList.find((d) => d.name === typed);
+  const sameEnv = !heldDomain?.environmentId || heldDomain.environmentId === environment;
+  const held = heldDomain?.routes.find((route) => route.path === "") ?? (!sameEnv ? heldDomain?.routes[0] : undefined);
+  const leaves = !start && !redirecting && held && (sameEnv ? held.service !== name : true) ? held : undefined;
+  const leavesDomain = leaves ? heldDomain : undefined;
+  const leavesOtherEnv = Boolean(leavesDomain && !sameEnv);
+  const leavesWebsite = leavesDomain?.environmentId ? websiteOf?.(leavesDomain.environmentId) : undefined;
+  const may = useMay();
+  const mayMoveFrom = may(
+    ChangeService.method.proposeChange,
+    leavesOtherEnv && leavesDomain?.environmentId ? { environment: leavesDomain.environmentId } : undefined,
+  );
+  const blockedByHolder = leavesOtherEnv && !mayMoveFrom.allowed;
   // www for a bare domain, or the bare domain for www, redirecting to it, on by what DNS
   // says (ADR 0070). Not for a domain that redirects, or one moving behind what's in front.
   const companion = useCompanion(
@@ -323,7 +332,7 @@ export function AddDomainSheet({
   );
   const [chosenCompanion, setAlsoCompanion] = useCompanionChoice(companion, environment, true, publishing);
   // www that redirects to this domain already needs nothing added.
-  const companionAlready = (known.data?.domains ?? []).some(
+  const companionAlready = envDomains.some(
     (d) => d.name === companion.companion && d.routes.some((r) => r.path === "" && sendsTo(r.redirect?.to, typed)),
   );
   const alsoCompanion = chosenCompanion && !companionAlready;
@@ -340,8 +349,7 @@ export function AddDomainSheet({
   const entryId = (service && installs.data?.installs.find((i) => i.webServiceId === service.id)?.pin?.entry) || "";
   const entry = useQuery(CatalogService.method.getCatalogEntry, { id: entryId }, { enabled: entryId !== "" }).data
     ?.entry;
-  const firstDomain =
-    known.data !== undefined && !known.data.domains.some((d) => d.routes.some((r) => r.service === name));
+  const firstDomain = known.data !== undefined && !envDomains.some((d) => d.routes.some((r) => r.service === name));
   const follows = !start && firstDomain && entry && entry.addressVariables.length > 0 ? entry : undefined;
   const followsApp = follows?.name ?? "";
   const followsNames = follows?.addressVariables.map((a) => a.variable).join(", ") ?? "";
@@ -458,7 +466,7 @@ export function AddDomainSheet({
     // A way in that can't be taken says why, with what fixes it, under the name; so
     // does a check Cloudflare couldn't answer, with Check again. Neither plans a plain
     // route in a connected zone: Another domain is a person's own choice (the review's B-M1).
-    if (outsideProject || cf.failed || (publishing && !wayTakeable)) {
+    if (outsideProject || blockedByHolder || cf.failed || (publishing && !wayTakeable)) {
       setWaysOpen(false);
       return;
     }
@@ -540,11 +548,28 @@ export function AddDomainSheet({
                 }),
               ]
             : [
+                // Moving a domain from a website or another environment deletes its routes there in the same change.
+                ...(leavesOtherEnv && leavesDomain
+                  ? leavesDomain.routes.map((r) => ({
+                      resource: { kind: "route", scope: leavesDomain.environmentId, name: r.name },
+                      delete: true,
+                    }))
+                  : []),
+                ...(leavesOtherEnv && leavesDomain && alsoCompanion && !redirecting && companion.companion !== ""
+                  ? (
+                      allList.find(
+                        (d) => d.name === companion.companion && d.environmentId === leavesDomain.environmentId,
+                      )?.routes ?? []
+                    ).map((r) => ({
+                      resource: { kind: "route", scope: leavesDomain.environmentId, name: r.name },
+                      delete: true,
+                    }))
+                  : []),
                 {
                   resource: {
                     kind: "route",
                     scope: environment,
-                    name: held?.name ?? routeName(wanted, known.data?.domains),
+                    name: sameEnv && held ? held.name : routeName(wanted, envDomains),
                   },
                   spec: {
                     kind: {
@@ -575,7 +600,7 @@ export function AddDomainSheet({
                           kind: "route",
                           scope: environment,
                           // A name no route has, so a claim the engine refuses is never an update of another's route.
-                          name: freshRouteName(companion.companion, known.data?.domains),
+                          name: freshRouteName(companion.companion, envDomains),
                         },
                         spec: {
                           kind: {
@@ -669,7 +694,7 @@ export function AddDomainSheet({
             variant="primary"
             size={phone ? "lg" : "md"}
             loading={busy || waiting}
-            disabled={outsideProject}
+            disabled={outsideProject || blockedByHolder}
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void submit()}
           >
@@ -876,9 +901,32 @@ export function AddDomainSheet({
           />
         ) : null}
         {leaves ? (
-          <Callout tone="warning">
+          <Callout
+            tone="warning"
+            actions={
+              blockedByHolder && leavesWebsite ? (
+                <RouterButtonLink
+                  to="/websites/$websiteId/configuration"
+                  params={{ websiteId: leavesWebsite.id }}
+                  size="sm"
+                  variant="secondary"
+                  onClick={onClose}
+                >
+                  <Trans>Open the website</Trans>
+                </RouterButtonLink>
+              ) : undefined
+            }
+          >
             {leavesWebsite ? (
-              <Trans>{typed} is the website's address now. Going on moves it to this app.</Trans>
+              blockedByHolder ? (
+                <Trans>{typed} is the website's address. Remove it there first.</Trans>
+              ) : (
+                <Trans>{typed} is the website's address now. Going on moves it to this app.</Trans>
+              )
+            ) : blockedByHolder ? (
+              <Trans>
+                {typed} goes to {leavesApp} in another project. Remove it there first.
+              </Trans>
             ) : (
               <Trans>
                 {typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}.

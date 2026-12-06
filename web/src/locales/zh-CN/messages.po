@@ -4104,6 +4104,9 @@ msgstr "关闭：对任何人使用普通 HTTP"
 msgid "On, with a certificate that comes by itself"
 msgstr "开启，证书自动签发"
 
+msgid "Open the website"
+msgstr "打开网站"
+
 msgid "Path / · Answers anyone"
 msgstr "路径 / · 响应任何人"
 
@@ -4203,11 +4206,17 @@ msgstr "前面是什么"
 msgid "{name} on port {port}"
 msgstr "{name} 的端口 {port}"
 
+msgid "{typed} goes to {leavesApp} in another project. Remove it there first."
+msgstr "{typed} 目前指向另一个项目中的 {leavesApp}。请先在那里移除它。"
+
 msgid "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
 msgstr "{typed} 目前指向 {leavesApp}。继续操作会将它移到这里，并离开 {leavesApp}。"
 
 msgid "{typed} is the website's address now. Going on moves it to this app."
 msgstr "{typed} 当前是该网站的地址。继续操作会将其移至此应用。"
+
+msgid "{typed} is the website's address. Remove it there first."
+msgstr "{typed} 是该网站的地址。请先在那里移除它。"
 
 msgid "Add a port to {name}"
 msgstr "为 {name} 添加端口"
@@ -6894,9 +6903,6 @@ msgstr "它的检查一直失败。"
 
 msgid "Its check passed."
 msgstr "它的检查已通过。"
-
-msgid "No health check, so Running only means it started."
-msgstr "没有健康检查，因此“运行中”只表示它已启动。"
 
 msgid "Nobody can say how {name} runs now."
 msgstr "现在无法确定 {name} 的运行情况。"
@@ -9812,10 +9818,8 @@ msgstr "转储期间写入的 MyISAM 表可能不一致。"
 msgid "A copy of a running app's files can hold half a write, and the app may not start from it."
 msgstr "运行中应用的文件副本可能包含写到一半的内容，应用可能无法从中启动。"
 
-#. placeholder {0}: formatBytes(said.estimateBytes, i18n.locale)
-#. placeholder {1}: formatBytes(said.freeBytes, i18n.locale)
-msgid "About {0}, {1} free"
-msgstr "约 {0}，可用 {1}"
+msgid "About {estFormatted}"
+msgstr "约 {estFormatted}"
 
 msgid "Add storage"
 msgstr "添加存储"
@@ -9872,14 +9876,24 @@ msgstr "正在运行的内容会继续运行，备份会注明是在运行时复
 msgid "What stops starts again once the copy ends, however that goes. The copy is exact."
 msgstr "无论结果如何，复制结束后被停止的内容都会重新启动。副本是精确的。"
 
-#. placeholder {0}: formatBytes(said.estimateBytes, i18n.locale)
-#. placeholder {1}: formatBytes(said.freeBytes, i18n.locale)
-msgid "about {0}, {1} free"
-msgstr "约 {0}，可用 {1}"
+msgid "about {estFormatted}"
+msgstr "约 {estFormatted}"
+
+msgid "about {estFormatted}, {freeFormatted} free"
+msgstr "约 {estFormatted}，可用 {freeFormatted}"
 
 #. placeholder {0}: running.length
 msgid "{0, plural, one {{list} runs on this volume} other {{list} run on this volume}}"
 msgstr "{0, plural, other {{list} 正在此卷上运行}}"
+
+msgid "{freeFormatted} free"
+msgstr "可用 {freeFormatted}"
+
+msgid "{freeFormatted} free on the server"
+msgstr "服务器可用 {freeFormatted}"
+
+msgid "{serverName} has {freeFormatted} free"
+msgstr "{serverName} 可用 {freeFormatted}"
 
 msgid "Backup of {volume}"
 msgstr "{volume} 的备份"
@@ -21133,9 +21147,6 @@ msgstr "流量路径"
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "在此之前，域名无法跳转到它的应用，你也无法在这里添加域名。"
 
-msgid "Website · {site}"
-msgstr "网站 · {site}"
-
 msgid "What your domains serve isn't affected."
 msgstr "你的域名所提供的服务不受影响。"
 
@@ -21339,6 +21350,10 @@ msgstr "通过隧道"
 
 msgid "Waiting for its agent · added when it connects"
 msgstr "正在等待代理连接 · 连接后自动加入"
+
+#. placeholder {0}: site.domain
+msgid "Website · {0}"
+msgstr "网站 · {0}"
 
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
@@ -32211,8 +32226,11 @@ msgstr "强制续期会计入证书颁发机构的重复证书速率限制。仅
 msgid "From Let's Encrypt once DNS points here, and renewed by itself."
 msgstr "DNS 指向这里后由 Let's Encrypt 签发，并自动续期。"
 
-msgid "From Let's Encrypt · renews by itself 30 days before"
-msgstr "由 Let's Encrypt 签发 · 到期前 30 天自动续期"
+msgid "From {issuer} · renewal is failing"
+msgstr "由 {issuer} 签发 · 续期失败"
+
+msgid "From {issuer} · renews by itself"
+msgstr "由 {issuer} 签发 · 自动续期"
 
 msgid "Issued"
 msgstr "已签发"

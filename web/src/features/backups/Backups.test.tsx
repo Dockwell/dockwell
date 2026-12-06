@@ -37,7 +37,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
-import { places, SERVER } from "../../test/apps";
+import { anApp, places, SERVER } from "../../test/apps";
 import { authState, mira } from "../../test/auth";
 import { openHowItWorks } from "../../test/changes";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
@@ -300,11 +300,11 @@ describe("the backups page", () => {
     expect(made.mock.calls[0]?.[0]).toMatchObject({ stop: false });
   });
 
-  it("summarizes disk placement, size and Add storage in one line without the owners paragraph (F2)", async () => {
+  it("summarizes disk placement, size and Add storage in one line without the owners paragraph (F2, M3, L2, L3)", async () => {
     const user = userEvent.setup();
     const watch = feed<WatchServersResponse>();
     watch.push(changed(aServer({ id: SERVER, name: "web-1" })), snapshotComplete);
-    renderAt(
+    const first = renderAt(
       "/backups",
       api([aBackup()], {
         servers: { watchServers: watch.stream },
@@ -326,9 +326,98 @@ describe("the backups page", () => {
     await waitFor(() =>
       expect(sheet).toHaveTextContent("Stays on web-1's disk · about 71 B, 248 GB free · Add storage"),
     );
+    // L2: separators stay glued to their following item inside nowrap spans.
+    expect(sheet.querySelectorAll(".backup-sheet-part")).toHaveLength(2);
     expect(sheet).not.toHaveTextContent(/owners and permissions/);
     await user.click(within(sheet).getByRole("button", { name: "Add storage" }));
     expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeVisible();
+    first.unmount();
+
+    // M3: when off-server storage is selected, free space is explicitly attributed to the server, not the bucket.
+    const watchDest = feed<WatchServersResponse>();
+    watchDest.push(changed(aServer({ id: SERVER, name: "web-1" })), snapshotComplete);
+    const withDest = renderAt(
+      "/backups",
+      api([aBackup()], {
+        servers: { watchServers: watchDest.stream },
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          listBackupDestinations: () => ({
+            destinations: [create(BackupDestinationInfoSchema, { id: "dst_1", name: "archive", bucket: "bkp" })],
+          }),
+          previewBackup: () =>
+            create(PreviewBackupResponseSchema, {
+              method: BackupMethod.DUMP,
+              database: "PostgreSQL",
+              running: ["db"],
+              estimateBytes: 71n,
+              freeBytes: 248n * 1024n * 1024n * 1024n,
+            }),
+        },
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Back up now" }));
+    const destSheet = await screen.findByRole("dialog", { name: /^Back up/ });
+    await user.click(within(destSheet).getByRole("radio", { name: /Use archive/ }));
+    await waitFor(() => expect(destSheet).toHaveTextContent("About 71 B · web-1 has 248 GB free"));
+    withDest.unmount();
+
+    // L3 (a): loading skeleton while previewBackup is pending.
+    const watchPending = feed<WatchServersResponse>();
+    watchPending.push(changed(aServer({ id: SERVER, name: "web-1" })), snapshotComplete);
+    const pending = renderAt(
+      "/backups",
+      api([aBackup()], {
+        servers: { watchServers: watchPending.stream },
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          previewBackup: () => new Promise(() => {}),
+        },
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Back up now" }));
+    const pendingSheet = await screen.findByRole("dialog", { name: /^Back up/ });
+    expect(pendingSheet.querySelector(".backup-sheet-note .dw-skeleton")).not.toBeNull();
+    pending.unmount();
+
+    // L3 (b): empty volume (estimateBytes === 0n) still shows free space; multi-server fleet resolves server from the service mounting the volume.
+    const watchTwo = feed<WatchServersResponse>();
+    watchTwo.push(
+      changed(aServer({ id: SERVER, name: "web-1" })),
+      changed(aServer({ id: "srv_2", name: "web-2" })),
+      snapshotComplete,
+    );
+    const appOnTwo = anApp(
+      "db",
+      "postgres:17",
+      { mounts: [{ source: { case: "volume", value: "orders" }, target: "/var/lib/postgresql/data" }] },
+      {
+        id: "svc_db",
+        resource: { kind: "service", scope: "env_1", name: "db" },
+        deployments: [{ serverId: "srv_2", serverName: "web-2", state: 3 }],
+      },
+    );
+    renderAt(
+      "/backups",
+      api([aBackup()], {
+        servers: { watchServers: watchTwo.stream },
+        services: { listServices: () => ({ services: [appOnTwo] }) },
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          previewBackup: () =>
+            create(PreviewBackupResponseSchema, {
+              method: BackupMethod.DUMP,
+              database: "PostgreSQL",
+              running: ["db"],
+              estimateBytes: 0n,
+              freeBytes: 248n * 1024n * 1024n * 1024n,
+            }),
+        },
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Back up now" }));
+    const twoSheet = await screen.findByRole("dialog", { name: /^Back up/ });
+    await waitFor(() => expect(twoSheet).toHaveTextContent("Stays on web-2's disk · 248 GB free · Add storage"));
   });
 
   it("says MyISAM tables may not come out consistent in MySQL's dump", async () => {

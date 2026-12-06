@@ -3,7 +3,14 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { CertificateState, type Domain, type DomainServer, DomainService, StepUpAction } from "@dockwell/api";
+import {
+  CertificateProblem,
+  CertificateState,
+  type Domain,
+  type DomainServer,
+  DomainService,
+  StepUpAction,
+} from "@dockwell/api";
 import { Button, Callout, Panel, Sheet, StatusBadge, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
@@ -55,6 +62,17 @@ export function WebsiteCertificate() {
   return <Certificates domain={row.domain} look={row.look} />;
 }
 
+/** Let's Encrypt's intermediate CNs (e.g. R3, R10..R14, E5..E9, YR1, YE1) and org name map to "Let's Encrypt". */
+const LETS_ENCRYPT_INTERMEDIATE = /^([ER]\d{1,2}|Y[ER]\d{1,2})$/;
+
+function issuerName(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || LETS_ENCRYPT_INTERMEDIATE.test(trimmed) || /let's encrypt/i.test(trimmed)) {
+    return "Let's Encrypt";
+  }
+  return trimmed;
+}
+
 function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
   const { t } = useLingui();
   const { read, row } = useWebsiteValue();
@@ -71,6 +89,13 @@ function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
   const isIssued = primaryCert?.state === CertificateState.ISSUED;
   const allIssued =
     domain.servers.length > 0 && domain.servers.every((s) => s.status?.certificate?.state === CertificateState.ISSUED);
+  const renewalFailing =
+    Boolean(look.warning || look.said?.warning) ||
+    domain.servers.some(
+      (s) =>
+        s.status?.certificate?.problem !== undefined && s.status.certificate.problem !== CertificateProblem.UNSPECIFIED,
+    );
+  const issuer = issuerName(domain.servers.find((s) => s.status?.certificate?.issuer)?.status?.certificate?.issuer);
   const coveredNames = primaryCert?.sans?.length ? primaryCert.sans : [domain.name];
   const isSharedOrMultiName =
     Boolean(primaryCert?.byDns) ||
@@ -263,7 +288,9 @@ function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
               : isCustom
                 ? t`Served with your uploaded certificate. Private keys stay sealed at rest and require a passkey to download.`
                 : allIssued
-                  ? t`From Let's Encrypt · renews by itself 30 days before`
+                  ? renewalFailing
+                    ? t`From ${issuer} · renewal is failing`
+                    : t`From ${issuer} · renews by itself`
                   : t`From Let's Encrypt once DNS points here, and renewed by itself.`}
           </p>
         </div>

@@ -78,7 +78,11 @@ export const flow: Flow = {
         .getByRole("dialog", { name: /^(Applied|cloudflare is changed)$/ })
         .getByRole("button", { name: "Done" })
         .click();
-      await add.getByText(/^Through (the tunnel web-1 on |web-1's Cloudflare tunnel)/).waitFor();
+      const tunnelWay =
+        server.name.toLowerCase() === "web-1"
+          ? "Through web-1's Cloudflare tunnel"
+          : `Through the tunnel web-1 on ${server.name}`;
+      await add.getByText(tunnelWay, { exact: true }).waitFor();
       if ((await providers())[0]?.projects?.length !== 1) throw new Error("the repair should add only this project");
       await shoot(page, "domains-reach-app-after");
       await add.getByRole("button", { name: "Review plan" }).click();
@@ -101,7 +105,7 @@ export const flow: Flow = {
       if (await port.evaluate((el) => el.tagName === "SELECT")) await port.selectOption("80");
       else await port.fill("80");
       await domains.getByRole("textbox", { name: "Subdomain", exact: true }).fill("edge.example.com");
-      await domains.getByText(/^Through (the tunnel web-1 on |web-1's Cloudflare tunnel)/).waitFor();
+      await domains.getByText(tunnelWay, { exact: true }).waitFor();
       await shoot(page, "domains-reach-domains-after");
       await domains.getByRole("button", { name: "Change the way in" }).click();
       await domains.getByRole("radio", { name: /server's own HTTPS/i }).click();

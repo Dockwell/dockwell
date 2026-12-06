@@ -722,19 +722,16 @@ function redirectWhere(to: string): string {
   return to.replace(/^https?:\/\//i, "").replace(/\/$/, "");
 }
 
-/** What a route reaches, as a row says it: where it redirects, its website, or the app or port on the server it sends to (ADR 0070). */
-function useTargetWords(): (route: DomainRoute, website?: WebsiteInfo, domain?: string) => string {
+/** What a route reaches, as a row says it: where it redirects, a website, or the app or port on the server it sends to (ADR 0070). */
+function useTargetWords(): (route: DomainRoute, website?: WebsiteInfo) => string {
   const { t } = useLingui();
   const target = useRouteTarget();
-  return (route, website, domain) => {
+  return (route, website) => {
     if (route.redirect) {
       const where = redirectWhere(route.redirect.to);
       return t`Redirects to ${where}`;
     }
-    if (website) {
-      const site = website.domain || domain || website.name;
-      return site ? t`Website · ${site}` : t`Website`;
-    }
+    if (website) return t`Website`;
     return target(route);
   };
 }
@@ -886,9 +883,11 @@ function Reaches({
   fleet: boolean;
   environment: ((id: string) => string) | undefined;
 }) {
-  const target = useTargetWords()(row.route, row.website, row.domain.name);
+  const target = useTargetWords()(row.route, row.website);
   const says = fleet || environment?.(row.domain.environmentId);
   const redirects = row.route.redirect !== undefined;
+  // Repeat the site's primary domain as a muted subline only when this row is for another domain (L1).
+  const siteSub = !redirects && row.website?.domain && row.website.domain !== row.domain.name ? row.website.domain : "";
   return (
     <span className="domains-reaches">
       {/* What it reaches, as Domains-List marks it: a redirect, a website, an app, or a port on the server itself. */}
@@ -923,9 +922,11 @@ function Reaches({
         ) : (
           <span className="dw-cell-title domains-target">{target}</span>
         )}
-        {says ? (
+        {siteSub || says ? (
           <span className="dw-cell-sub domains-where">
-            <Where row={row} fleet={fleet} environment={environment} />
+            {siteSub ? <code>{siteSub}</code> : null}
+            {siteSub && says ? " · " : null}
+            {says ? <Where row={row} fleet={fleet} environment={environment} /> : null}
           </span>
         ) : null}
       </span>
@@ -1241,7 +1242,9 @@ function PhoneRow({
 }) {
   const { t } = useLingui();
   const [status, word] = useDomainState(row.domain, row.look, row.silent, read);
-  const target = useTargetWords()(row.route, row.website, row.domain.name);
+  const target = useTargetWords()(row.route, row.website);
+  const siteSub =
+    !row.route.redirect && row.website?.domain && row.website.domain !== row.domain.name ? row.website.domain : "";
   // Where its DNS leads, as the wide list's column says it, once a server has read it and the list can be believed.
   const check = useDnsOf()(row.domain);
   const dns = useDnsWord()(check);
@@ -1256,7 +1259,15 @@ function PhoneRow({
         <code className="apps-phone-name domains-at">{routeWhere(row.domain, row.route)}</code>
         <span className={`${phoneWordClass(tone)} domains-phone-word`}>{word}</span>
         {/* Lines of their own, as what it reaches is half of what a row is for, and a clipped name says neither. */}
-        <span className="domains-phone-target">{target}</span>
+        <span className="domains-phone-target">
+          {target}
+          {siteSub ? (
+            <>
+              {" · "}
+              <code>{siteSub}</code>
+            </>
+          ) : null}
+        </span>
         {check && read === "read" && row.first ? (
           <span className="domains-phone-dns">
             {dns.word}
