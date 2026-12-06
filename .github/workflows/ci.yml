@@ -337,6 +337,7 @@ jobs:
           go test -timeout 25m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestReviewedImagePushOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestABridgeMovesOutOfTheFleetRangeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for test in TestSQLReplicasStreamAndFenceOnRealDocker TestKeyValueReplicasStreamAndFenceOnRealDocker; do
             grep -q "^--- PASS: ${test} " "$RUNNER_TEMP/docker.out"
           done

@@ -86,6 +86,13 @@ func (g *gate) Put(ctx context.Context, name string, rule *resourcev1.FirewallRu
 // firewall in memory.
 type testServer struct {
 	logger *slog.Logger
+	// mesh stands in for its private network, when set.
+	mesh interface {
+		Restore(context.Context) error
+		Apply(context.Context, *agentv1.MeshDesired) error
+		Report(context.Context) *agentv1.MeshReport
+		Forget(context.Context) error
+	}
 	// system reads its system services, when set.
 	system  *system.Reader
 	id      *enroll.Identity
@@ -244,6 +251,9 @@ func (s *testServer) run(t *testing.T) {
 	}
 	if s.standalone {
 		cfg.Build.Edition = buildinfo.Agent
+	}
+	if s.mesh != nil {
+		cfg.Mesh = s.mesh
 	}
 	if cfg.Probe == nil {
 		cfg.Probe = answersEverything

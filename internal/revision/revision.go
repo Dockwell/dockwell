@@ -4021,6 +4021,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			if rp.DockerMaintenance.GetLifecycle() != nil {
 				rp.NoUndo = "External container actions do not make a revision."
 			}
+			if rp.DockerMaintenance.GetNetworkMove() != nil {
+				rp.NoUndo = "Moving a network out of the fleet range makes no revision."
+			}
 			if rp.DockerMaintenance.GetImageAction() != nil {
 				rp.NoUndo = "This image action does not make a revision."
 			}

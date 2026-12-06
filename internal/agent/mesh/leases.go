@@ -20,7 +20,7 @@ import (
 
 const (
 	allocationFile      = "network-allocations.json"
-	defaultBridgePrefix = "dockwell-mesh-"
+	defaultBridgePrefix = fleet.DefaultBridgePrefix
 )
 
 func (m *Manager) allocations() (map[string]string, error) {

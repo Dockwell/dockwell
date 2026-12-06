@@ -457,14 +457,15 @@ function ServerName({ id, name }: { id: string; name: string }) {
 
 /**
  * What stands in a replica's way while its badge says it's healthy, as a fact with
- * the warning's mark, never in grey alone.
+ * the warning's mark, never in grey alone. It's a sentence, so a server's name in it
+ * is a word of it: a link in running text, as WCAG 2.5.8 lets one be (#1060's review, L1).
  */
 export function Problem({ children }: { children: ReactNode }) {
   return (
-    <span className="traffic-problem dw-tone-warning">
+    <p className="traffic-problem dw-tone-warning">
       <Glyph shape="triangle" size={8} />
       <span>{children}</span>
-    </span>
+    </p>
   );
 }
 

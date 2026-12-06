@@ -3382,6 +3382,40 @@ message DockerMaintenance {
   string resume_cleanup_token = 3;
   DockerImageAction image_action = 4;
   DockerContainerLifecycle lifecycle = 5;
+  // Moves a network Dockwell's private network addressed out of its server's
+  // fleet range (#1060).
+  DockerNetworkMove network_move = 6;
+}
+
+// DockerNetworkMove moves a bridge that Dockwell's private network gave a subnet
+// in its server's fleet range, from before the range was reserved, to a free
+// subnet outside it (#1060). The agent takes the reviewed containers off it, makes
+// it again with the same name, labels and options, puts them back with the names
+// they answer to there, and restarts the running ones, which have new addresses.
+// It journals each step, so a move cut short finishes or goes back as the agent
+// starts. An environment's own bridge that nothing uses goes instead, and Dockwell
+// makes it again outside the range when an app needs it.
+message DockerNetworkMove {
+  // The network as reviewed: its Engine ID and name.
+  string engine_id = 1;
+  string name = 2;
+  // The subnet it holds now, inside the fleet range, such as "10.112.15.192/26".
+  string subnet = 3;
+  // The containers on it as reviewed. The move stops if others joined since.
+  repeated DockerNetworkMoveContainer containers = 4;
+  // Nothing uses it and Dockwell makes it again on demand, so it goes rather than
+  // moves.
+  bool remove = 5;
+}
+
+// DockerNetworkMoveContainer is a container a network move takes off the network
+// and puts back.
+message DockerNetworkMoveContainer {
+  string container_id = 1;
+  string name = 2;
+  // It runs, so it restarts once it's back on the network, as it gets a new
+  // address there and what reaches it looks it up again.
+  bool restarts = 3;
 }
 
 // DockerReceipt reports one approved target's outcome.

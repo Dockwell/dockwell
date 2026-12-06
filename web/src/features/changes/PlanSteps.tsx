@@ -443,6 +443,9 @@ function StepRow({
   if (step.dockerMaintenance?.lifecycle) {
     return <DockerLifecycleStep action={step.dockerMaintenance.lifecycle} server={server} live={live} />;
   }
+  if (step.dockerMaintenance?.networkMove) {
+    return <NetworkMoveStep move={step.dockerMaintenance.networkMove} server={server} live={live} />;
+  }
   if (step.dockerMaintenance) {
     const status = live ? words.step(live.state) : undefined;
     return (
@@ -795,6 +798,76 @@ function Counting({ start }: { start: number }) {
 function Took({ ms }: { ms: number }) {
   const time = useTimeWords();
   return <span className="plan-step-time">{time.bound(Math.max(ms, 0))}</span>;
+}
+
+/**
+ * A network move out of its server's fleet range (#1060): what moves, from where, and the
+ * containers that come off it and go back on, which keep running. An environment's own bridge
+ * that nothing uses goes instead.
+ */
+function NetworkMoveStep({
+  move,
+  server,
+  live,
+}: {
+  move: NonNullable<NonNullable<PlanStep["dockerMaintenance"]>["networkMove"]>;
+  server: string;
+  live: StepProgress | undefined;
+}) {
+  const words = useChangeWords();
+  const status = live ? words.step(live.state) : undefined;
+  const { name, subnet } = move;
+  return (
+    <li className="plan-step">
+      <span className="plan-step-what">
+        {status ? <StatusBadge label={status.word} status={status.status} /> : null}
+        <span className="plan-step-line">
+          {move.remove ? (
+            <Trans>
+              Remove network <code>{name}</code> on <code>{server}</code>
+            </Trans>
+          ) : (
+            <Trans>
+              Move network <code>{name}</code> on <code>{server}</code> out of the fleet range
+            </Trans>
+          )}
+        </span>
+      </span>
+      <span>
+        {move.remove ? (
+          <Trans>Nothing uses it. Dockwell makes it again outside the fleet range when an app needs it</Trans>
+        ) : move.containers.some((c) => c.restarts) ? (
+          <Trans>
+            From <code>{subnet}</code> to a free subnet. Connections over it drop while its containers come off and go
+            back on, and the running ones restart with new addresses
+          </Trans>
+        ) : (
+          <Trans>
+            From <code>{subnet}</code> to a free subnet. Its containers come off it and go back on, with new addresses
+          </Trans>
+        )}
+      </span>
+      {move.containers.length > 0 ? (
+        <dl className="plan-image-evidence">
+          {move.containers.map((container) => (
+            <div key={container.containerId}>
+              <dt>
+                <code>{container.name}</code>
+              </dt>
+              <dd className="plan-docker-target">
+                <code title={container.containerId}>{container.containerId.slice(0, 12)}</code>
+                {container.restarts ? (
+                  <Tag icon="refresh">
+                    <Trans context="a container a network move restarts">Restarts</Trans>
+                  </Tag>
+                ) : null}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </li>
+  );
 }
 
 function DockerLifecycleStep({

@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { create } from "@bufbuild/protobuf";
 import type { HandlerContext } from "@connectrpc/connect";
 import {
+  ChangeSchema,
+  ChangeState,
   Connection,
+  DockerObjectKind,
   FleetAddressReason,
   type FleetRangeConflict,
   FleetRangeConflictKind,
   HealthState,
+  PlanAction,
+  type PlanDockerMaintenanceRequest,
   Role,
   TrafficAwaitedReason,
   TrafficBalancing,
   TrafficProblem,
 } from "@dockwell/api";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -66,6 +72,7 @@ import { activateLocale } from "../../app/i18n";
 import { authState, mira } from "../../test/auth";
 import { quietWatch, renderWithApi, version } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
+import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { removeCommand } from "./replicaProblem";
 import { TrafficPathSheet } from "./TrafficPath";
 
@@ -474,6 +481,71 @@ describe("a fleet domain's traffic path", () => {
       expect(within(replicas).getByText("3 of 3 healthy · 2 need attention")).toBeInTheDocument();
     });
 
+    // A replica on no Docker bridge says what it's on and what that costs, and opens where its
+    // networks are set: its environment's Compose file for an admin, its app for anyone else
+    // (#1060, and its review's M3).
+    describe("on no Docker bridge", () => {
+      const compose = "/servers/srv_2/docker/composes/env_01SHOP?view=file";
+      const renderOn = (replicaNetworks: { name: string; driver: string }[], auth = authState()) => {
+        const replica = {
+          ...kept.replicas[1],
+          fleetAddressProblem: "the fleet replica has no suitable Docker bridge",
+          fleetAddressReason: FleetAddressReason.NO_BRIDGE,
+          replicaNetworks,
+          environmentId: "env_01SHOP",
+        };
+        const path = { ...kept, replicas: [kept.replicas[0], replica] } as typeof kept;
+        renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+          domains: { getTrafficPath: () => ({ path }) },
+          auth: { getAuthState: () => auth },
+          system: { getVersion: version },
+        });
+      };
+      const rowOf = async (label = "Replicas") => {
+        const replicas = await screen.findByRole("listitem", { name: label });
+        return within(replicas).getByRole("link", { name: "web-2" }).closest("li") as HTMLElement;
+      };
+
+      it("names the networks it's on, with its Compose file", async () => {
+        renderOn([
+          { name: "lan", driver: "macvlan" },
+          { name: "swarm", driver: "overlay" },
+        ]);
+        const row = await rowOf();
+        expect(
+          within(row).getByText(
+            "It's on no Docker bridge, only lan (macvlan) and swarm (overlay), so it's reached by its Docker address",
+          ),
+        ).toBeInTheDocument();
+        expect(within(row).getByRole("link", { name: "Open Compose file" })).toHaveAttribute("href", compose);
+        expect(within(row).queryByText(/no suitable Docker bridge/)).not.toBeInTheDocument();
+      });
+
+      it("opens its app for someone who can't open the server's stacks", async () => {
+        renderOn([], authState({ user: { ...mira, role: Role.DEVELOPER } }));
+        const row = await rowOf();
+        expect(
+          within(row).getByText("It's on no Docker bridge, so it's reached by its Docker address"),
+        ).toBeInTheDocument();
+        expect(await within(row).findByRole("link", { name: "Open app" })).toHaveAttribute("href", "/apps/svc_1");
+        expect(within(row).queryByRole("link", { name: "Open Compose file" })).not.toBeInTheDocument();
+      });
+
+      it("says it in zh-CN", async () => {
+        await activateLocale("zh-CN");
+        try {
+          renderOn([{ name: "lan", driver: "macvlan" }]);
+          const row = await rowOf("副本");
+          expect(
+            within(row).getByText("它不在任何 Docker 网桥上，只在 lan (macvlan) 上，因此通过 Docker 地址访问它"),
+          ).toBeInTheDocument();
+          expect(within(row).getByRole("link", { name: "打开 Compose 文件" })).toHaveAttribute("href", compose);
+        } finally {
+          await activateLocale("en");
+        }
+      });
+    });
+
     it.each(cases)("code $reason: $words", async ({ reason, problem, words, action }) => {
       render(reason, problem);
       const replicas = await screen.findByRole("listitem", { name: "Replicas" });
@@ -634,6 +706,132 @@ describe("a fleet domain's traffic path", () => {
       } finally {
         await activateLocale("en");
       }
+    });
+
+    // A bridge the private network leased in the range before it was reserved is Dockwell's own,
+    // so the conflict offers the reviewed plan that moves it, not a page that can't (#1060).
+    describe("held by a bridge the private network leased", () => {
+      const bridge = "dockwell-mesh-env_01jshop";
+      const leased = { kind: FleetRangeConflictKind.DOCKER_NETWORK, name: bridge, networkId: network, leased: true };
+      const move = {
+        engineId: network,
+        name: bridge,
+        subnet: "10.233.255.192/26",
+        containers: [
+          { containerId: "c".repeat(64), name: "env_01jshop-shop-1", restarts: true },
+          { containerId: "d".repeat(64), name: "env_01jshop-jobs-1" },
+        ],
+      };
+      const planned = () =>
+        create(ChangeSchema, {
+          id: "chg_move",
+          summary: `Move network ${bridge} out of the fleet range on web-2`,
+          state: ChangeState.PLANNED,
+          plan: {
+            fingerprint: "f1e2d3c4b5a69788",
+            resources: [
+              {
+                id: "res_host",
+                resource: { kind: "host", scope: "srv_2", name: "host" },
+                action: PlanAction.UPDATE,
+                dockerMaintenance: { networkMove: move },
+                servers: ["srv_2"],
+              },
+            ],
+            servers: [
+              {
+                serverId: "srv_2",
+                serverName: "web-2",
+                steps: [
+                  {
+                    resourceId: "res_host",
+                    resource: { kind: "host", scope: "srv_2", name: "host" },
+                    action: PlanAction.UPDATE,
+                    dockerMaintenance: { networkMove: move },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      const renderLeased = (auth = authState()) => {
+        const plan = vi.fn((_request: PlanDockerMaintenanceRequest) => ({ change: planned() }));
+        const one = {
+          ...kept.replicas[1],
+          fleetAddressProblem: said,
+          fleetAddressReason: FleetAddressReason.RANGE_CONFLICT,
+          rangeConflict: { range: "10.233.255.192/26", ...leased },
+        };
+        const path = { ...kept, replicas: [kept.replicas[0], one] } as typeof kept;
+        renderWithApi(
+          <ChangeSheetProvider>
+            <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+          </ChangeSheetProvider>,
+          {
+            domains: { getTrafficPath: () => ({ path }) },
+            docker: { planDockerMaintenance: plan },
+            changes: { discardChange: () => ({}) },
+            auth: { getAuthState: () => auth },
+            system: { getVersion: version },
+          },
+        );
+        return plan;
+      };
+
+      it("says so, and its Move network opens the plan that moves it", async () => {
+        const plan = renderLeased();
+        const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+        expect(problems(replicas)).toEqual([
+          `web-2's fleet range 10.233.255.192/26 is held by private network bridge ${bridge}${then}`,
+        ]);
+        // In code, where an x between digits stays an x (#1060's review, L2).
+        expect(within(replicas).getByText(bridge, { selector: "code" })).toBeVisible();
+        expect(within(replicas).queryByRole("link", { name: "Open network" })).not.toBeInTheDocument();
+        await userEvent.click(within(replicas).getByRole("button", { name: "Move network" }));
+        await waitFor(() => expect(plan).toHaveBeenCalledOnce());
+        expect(plan.mock.calls[0]?.[0].operation).toMatchObject({
+          case: "networkMove",
+          value: { network: { serverId: "srv_2", engineId: network, kind: DockerObjectKind.NETWORK } },
+        });
+        const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+        expect(sheet).toHaveTextContent(`Move network ${bridge} on web-2 out of the fleet range`);
+        expect(sheet).toHaveTextContent(
+          "From 10.233.255.192/26 to a free subnet. Connections over it drop while its containers come off and go back on, and the running ones restart with new addresses",
+        );
+        // What the interruption is, never "no downtime" (#1060's review, H2).
+        expect(sheet).toHaveTextContent("connections over it drop, and 1 container restarts");
+        expect(sheet).not.toHaveTextContent(/no downtime/i);
+        const shop = within(sheet).getByText("env_01jshop-shop-1").closest("div") as HTMLElement;
+        expect(within(shop).getByText("Restarts")).toBeVisible();
+        const jobs = within(sheet).getByText("env_01jshop-jobs-1").closest("div") as HTMLElement;
+        expect(within(jobs).queryByText("Restarts")).not.toBeInTheDocument();
+        expect(within(sheet).getByText("env_01jshop-shop-1")).toBeVisible();
+        expect(sheet).toHaveTextContent("No undo");
+      });
+
+      it("gives someone who can't change the server the docs an admin follows", async () => {
+        renderLeased(authState({ user: { ...mira, role: Role.DEVELOPER } }));
+        const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+        expect(await within(replicas).findByRole("link", { name: "How an admin clears it" })).toHaveAttribute(
+          "href",
+          docs,
+        );
+        expect(within(replicas).queryByRole("button", { name: "Move network" })).not.toBeInTheDocument();
+      });
+
+      it("says it in zh-CN", async () => {
+        await activateLocale("zh-CN");
+        try {
+          renderLeased();
+          const replicas = await screen.findByRole("listitem", { name: "副本" });
+          expect(problems(replicas)).toEqual([
+            `web-2 的集群地址段 10.233.255.192/26 被私有网络网桥 ${bridge} 占用，因此通过 Docker 地址访问它的副本`,
+          ]);
+          expect(within(replicas).getByRole("button", { name: "移动网络" })).toBeVisible();
+        } finally {
+          await activateLocale("en");
+        }
+      });
     });
 
     it("gives the command and the docs in zh-CN for a policy rule", async () => {

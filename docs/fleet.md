@@ -174,12 +174,17 @@ An app that listens only on its Docker address doesn't answer on its fleet addre
 
 Each server gives its fleet addresses from a range of its own: the last `/26` of its container addresses on the private network, or `10.233.255.192/26` on a server without one. That range stays as long as the server is on the private network, so when a Docker network, a route or a policy rule on the server overlaps it, move what overlaps. Until then, the server's replicas are reached by their Docker addresses. **Traffic path** and the **Fleet traffic** card name the range and what conflicts with it, and for an admin they offer the fix:
 
+- **A network Dockwell's private network addressed.** A bridge the private network gave a subnet before the range was reserved, such as an environment's `dockwell-mesh-…` bridge, can hold it. An admin's **Move network** opens the plan that moves it to a free subnet outside the range. It takes the containers on it off, makes it again with the same name, puts them back with the names they answer to, and restarts the running ones, which have new addresses there. Connections over the network drop while it moves, and the plan names the containers that restart. Applying it takes a passkey. The agent writes each step down first, so a move cut short, by a lost connection or a restart, is finished or put back as the agent carries on. An environment's own bridge that nothing uses goes instead, and Dockwell makes it again outside the range when an app needs it. A container that keeps restarting, or that keeps a fixed address, driver options, a gateway priority or links on the network, keeps the plan from being made, with its name and the fix.
 - **A Docker network.** An admin's **Open network** shows what uses it, as `docker network inspect <name>` does on the server. Remove it if nothing does, or create it again with a subnet outside the range. For a Compose network, take its `ipam` subnet out of the file, or change it, and redeploy the stack.
 - **A route.** `ip route show table all` lists it by its destination. Delete it with `ip route del <destination> table <table>`, which an admin's **Copy the command** gives, and take it out of what adds it, such as netplan, a VPN client or a startup script, so it doesn't come back.
 - **A policy rule.** `ip rule show` lists it by its priority. Delete it with `ip rule del priority <priority>`, which an admin's **Copy the command** gives, and take it out of what adds it.
 - **A route in the fleet routing table that Dockwell didn't add.** Dockwell's fleet routes are in table 24629. `ip route show table 24629` lists them; delete any other with `ip route del <destination> table 24629`, which an admin's **Copy the command** gives.
 
 The agent checks again every few seconds, and once nothing conflicts, the server's replicas move to their fleet addresses.
+
+#### Put the app on a bridge network
+
+A replica's fleet address goes on a Docker bridge network it's on. One on no bridge, such as an app on a `macvlan`, `ipvlan` or overlay network alone, has nowhere for it, so it's reached by its Docker address. **Traffic path** names the networks it's on. An admin's **Open Compose file** opens its environment's Compose file, where its networks are set: give the service a bridge network, or take out its custom ones so it joins its environment's own bridge, and review the plan. Anyone else gets **Open app**.
 
 ## Call another app by name
 

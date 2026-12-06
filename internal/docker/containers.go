@@ -200,6 +200,15 @@ type EndpointSettings struct {
 	IPAddress         string `json:"IPAddress,omitempty"`
 	MACAddress        string `json:"MacAddress,omitempty"`
 	GlobalIPv6Address string `json:"GlobalIPv6Address,omitempty"`
+	// DriverOpts, Links and GwPriority are what a container asks of a network
+	// beyond its place there, which Dockwell's specs never set.
+	DriverOpts map[string]string `json:"DriverOpts,omitempty"`
+	Links      []string          `json:"Links,omitempty"`
+	GwPriority int               `json:"GwPriority,omitempty"`
+	// DNSNames are every name the container answers to on the network, as the
+	// engine reports them from API 1.44: its name, its aliases and its short ID.
+	// The engine takes no such thing in a request.
+	DNSNames []string `json:"DNSNames,omitempty"`
 }
 
 // EndpointIPAM is the address a container asks for on a network.
@@ -703,6 +712,19 @@ func (c *Client) RemoveExternalContainer(ctx context.Context, id string, volumes
 // UnpauseContainer allows Docker to send the stop signal to a paused instance.
 func (c *Client) UnpauseContainer(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/containers/"+esc(id)+"/unpause", nil, nil, nil)
+}
+
+// RestartContainerInItsTime restarts a container, giving it the time to stop it
+// was made with, or the engine's own.
+func (c *Client) RestartContainerInItsTime(ctx context.Context, id string) error {
+	if c.GuardStart != nil {
+		release, err := c.GuardStart(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	return c.do(ctx, http.MethodPost, "/containers/"+esc(id)+"/restart", nil, nil, nil)
 }
 
 // RestartContainer restarts an existing container, keeping its identity and files.

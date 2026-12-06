@@ -47,6 +47,17 @@ function fits(m: RegExpExecArray, slots: Slots, known: KnownNames): boolean {
 
 /** Most specific first: the first that matches and fits words it. */
 const TEMPLATES: readonly [RegExp, Slots, Say][] = [
+  // A network moved out of a server's fleet range, or removed there (#1060).
+  [
+    /^Move network (\S+) out of the fleet range on (\S+)$/,
+    "wk",
+    ([, network = "", server = ""], i18n) => i18n._(msg`Move network ${network} out of the fleet range on ${server}`),
+  ],
+  [
+    /^Remove network (\S+) on (\S+)$/,
+    "wk",
+    ([, network = "", server = ""], i18n) => i18n._(msg`Remove network ${network} on ${server}`),
+  ],
   [
     /^Disconnect (\S+) from (.+?), keeping its values but its keys: (.+?) go, and the app runs without them$/,
     "ktt",

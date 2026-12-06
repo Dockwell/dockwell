@@ -274,6 +274,9 @@ func (h *Handler) PlanDockerMaintenance(ctx context.Context, req *connect.Reques
 	if m.GetLifecycle() != nil {
 		return h.planDockerLifecycle(ctx, m.GetLifecycle())
 	}
+	if m.GetNetworkMove() != nil {
+		return h.planDockerNetworkMove(ctx, m)
+	}
 	if _, ok := m.GetOperation().(*v1.PlanDockerMaintenanceRequest_ResumeCleanupToken); ok {
 		return h.planResumeDockerCleanup(ctx, m)
 	}

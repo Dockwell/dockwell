@@ -39,6 +39,13 @@ const LabelMeshDefault = OwnPrefix + "mesh.default"
 // LabelMeshDNS records the comma-separated resolvers the mesh added to HostConfig.
 const LabelMeshDNS = OwnPrefix + "mesh.dns"
 
+// LabelMeshScope and LabelMeshSubnet mark a bridge the private network gave a
+// subnet of its server's block: the environment it's for, and that subnet.
+const (
+	LabelMeshScope  = OwnPrefix + "mesh.scope"
+	LabelMeshSubnet = OwnPrefix + "mesh.subnet"
+)
+
 // LabelIngress marks what runs a server's ingress: the proxy, and what keeps its
 // network. They are Dockwell's own, and belong to no project.
 const LabelIngress = OwnPrefix + "ingress"

@@ -670,7 +670,16 @@ message PlanDockerMaintenanceRequest {
     DockerImageExport export = 17;
     DockerImagePull pull = 18;
     DockerLifecycleSelection lifecycle = 19;
+    DockerNetworkMoveSelection network_move = 20;
   }
+}
+
+// DockerNetworkMoveSelection asks for the plan that moves a network Dockwell's
+// private network addressed out of its server's fleet range, as a range conflict
+// offers it (#1060).
+message DockerNetworkMoveSelection {
+  // The network, by its server and Engine ID.
+  DockerObjectKey network = 1;
 }
 
 // DockerCleanupSelection is the user's selection from a cleanup preview.

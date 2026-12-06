@@ -219,6 +219,17 @@ func (s *Session) checkDockerLifecycleSupport() error {
 	return nil
 }
 
+// MovesFleetRangeNetworks says whether the agent moves a bridge its private
+// network leased out of the fleet range (#1060).
+func (s *Session) MovesFleetRangeNetworks() bool { return s.movesFleetRangeNetworks }
+
+func (s *Session) checkNetworkMoveSupport() error {
+	if !s.movesFleetRangeNetworks {
+		return fault.New(ErrOlderAgent, "update the agent to move a network out of the fleet range")
+	}
+	return nil
+}
+
 // DockerLifecyclePreview resolves exact container identities and their review evidence.
 func (s *Session) DockerLifecyclePreview(ctx context.Context, ask *agentv1.DockerLifecyclePreviewCall) (*agentv1.DockerLifecyclePreviewResult, error) {
 	if err := s.checkDockerLifecycleSupport(); err != nil {
@@ -244,6 +255,9 @@ func (s *Session) checkDockerMaintenanceSupport(m *dockwellv1.DockerMaintenance)
 	}
 	if m.GetLifecycle() != nil {
 		return s.checkDockerLifecycleSupport()
+	}
+	if m.GetNetworkMove() != nil {
+		return s.checkNetworkMoveSupport()
 	}
 	if !s.DockerCleanup() {
 		return fault.New(ErrOlderAgent, "update the agent to review Docker cleanup")
