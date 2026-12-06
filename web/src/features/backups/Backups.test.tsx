@@ -37,7 +37,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
-import { anApp, places, SERVER } from "../../test/apps";
+import { anApp, ENV, places, resource, SERVER } from "../../test/apps";
 import { authState, mira } from "../../test/auth";
 import { openHowItWorks } from "../../test/changes";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
@@ -1895,6 +1895,88 @@ describe("the backups page", () => {
     expect(await screen.findByRole("dialog", { name: "按计划备份" })).toBeVisible();
     expect(screen.getByRole("button", { name: "复制密码短语" })).toBeVisible();
     await activateLocale("en");
+  });
+});
+
+describe("what a backup is of (#1206 audit, C1)", () => {
+  // Two databases from the catalog, each with its files in a volume called data, as every catalog app has.
+  const twoDatabases: Api["resources"] = {
+    listResources: (req: { kind: string }) => ({
+      resources:
+        req.kind === "volume"
+          ? [
+              resource("vol_a", "volume", "env_shop-data", "data"),
+              resource("vol_b", "volume", "env_shop-data-restored", "data"),
+            ]
+          : req.kind === "project"
+            ? [
+                resource("prj_shop-data", "project", "org_1", "shop-data"),
+                resource("prj_shop-data-restored", "project", "org_1", "shop-data-restored"),
+              ]
+            : req.kind === "environment"
+              ? [
+                  resource("env_shop-data", "environment", "prj_shop-data", "production"),
+                  resource("env_shop-data-restored", "environment", "prj_shop-data-restored", "production"),
+                ]
+              : [],
+    }),
+  } as Api["resources"];
+  const first = aBackup({ id: "bkp_a", environmentId: "env_shop-data", volume: "data", volumeId: "vol_a" });
+  const second = aBackup({ id: "bkp_b", environmentId: "env_shop-data-restored", volume: "data", volumeId: "vol_b" });
+
+  it("names each by its database first, then its volume, in the list and the picker", async () => {
+    const user = userEvent.setup();
+    const all = copies([first, second]);
+    renderAt("/backups", { ...all, resources: twoDatabases });
+    const table = await screen.findByRole("table", { name: "Backups, newest first" });
+    await waitFor(() => expect(within(table).getByText("shop-data-restored")).toBeVisible());
+    expect(within(table).getByRole("columnheader", { name: /^What/ })).toBeVisible();
+    const [, a, b] = within(table).getAllByRole("row");
+    expect(a).toHaveTextContent(/\dshop-datadata · Exact copy/);
+    expect(b).toHaveTextContent(/\dshop-data-restoreddata · Exact copy/);
+    expect(
+      within(a as HTMLElement).getByRole("button", { name: "Actions for this backup of shop-data · data" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Back up now" }));
+    const picker = within(await screen.findByRole("dialog", { name: /^Back up/ })).getByLabelText("Volume");
+    expect([...picker.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "shop-data · data",
+      "shop-data-restored · data",
+    ]);
+  });
+
+  // The re-check's N2: two environments of the default project each keep a web-data,
+  // and the picker never offers two that read the same, as scope.Owner never names them so.
+  it("names the default project's environment once it has more than one", async () => {
+    const user = userEvent.setup();
+    const staged: Api["resources"] = {
+      listResources: (req: { kind: string }) =>
+        req.kind === "volume"
+          ? {
+              resources: [
+                resource("vol_p", "volume", ENV, "web-data"),
+                resource("vol_s", "volume", "env_staging", "web-data"),
+              ],
+            }
+          : places("staging").listResources(req),
+    } as Api["resources"];
+    renderAt("/backups", { ...copies([]), resources: staged });
+    await user.click(await screen.findByRole("button", { name: "Back up now" }));
+    const picker = within(await screen.findByRole("dialog", { name: /^Back up/ })).getByLabelText("Volume");
+    expect([...picker.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "production · web-data",
+      "staging · web-data",
+    ]);
+  });
+
+  it("titles a backup's page by its database", async () => {
+    renderAt("/backups/bkp_a", {
+      ...copies([first], { getBackup: () => ({ backup: first }) }),
+      resources: twoDatabases,
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Backup of shop-data" }, { timeout: 5000 }),
+    ).toBeVisible();
   });
 });
 

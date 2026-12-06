@@ -107,6 +107,17 @@
   min-width: 0;
 }
 
+/* What a backup is of, leading its row: the app or database, over its volume (#1206 audit, C1). */
+.backup-owner {
+  color: var(--ink);
+  font-weight: 550;
+  overflow-wrap: break-word;
+}
+
+code.backup-owner {
+  font-weight: 500;
+}
+
 .backup-why {
   color: var(--ink-muted);
   font-size: 12px;

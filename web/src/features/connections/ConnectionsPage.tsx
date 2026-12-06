@@ -503,6 +503,7 @@ function ConnectionsTable({
   const columns: TableColumn<ListRow>[] = [
     {
       key: "name",
+      primary: true,
       header: <SortHeader label={t`Connection`} sortKey="name" place={place} />,
       sort: place.sortOf("name"),
       render: (row) =>

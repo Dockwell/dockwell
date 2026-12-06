@@ -23,6 +23,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -375,8 +376,9 @@ func (s *signals) checksDown() []finding {
 					break
 				}
 			}
-			f.detail = fmt.Sprintf("Checked from %s: %s, %d runs in a row since %s. People reaching %s may get the same. Check what serves it, then its logs.",
-				checks.From, said, max(c.Spec.GetDownAfter(), 1), c.Since.UTC().Format("15:04 UTC, 2 Jan"), host)
+			// When it went down is the alert's since, which each reader sees in their own zone.
+			f.detail = fmt.Sprintf("Checked from %s: %s, %d runs in a row. People reaching %s may get the same. Check what serves it, then its logs.",
+				checks.From, said, max(c.Spec.GetDownAfter(), 1), host)
 		case dockwellv1.AlertCheckState_ALERT_CHECK_STATE_UP:
 			f.verdict = fine
 		case dockwellv1.AlertCheckState_ALERT_CHECK_STATE_FAILING:
@@ -480,14 +482,15 @@ func (s *signals) unreachable() []finding {
 			// After a restart every agent has to dial in again, so its clock starts
 			// then, not when it was last heard before.
 			f.since = s.e.started
-			last := "the control plane started"
+			// Since when is the alert's since, said in each reader's zone; only a restart is said here.
+			last := " since the control plane started"
 			if seen := srv.GetLastSeenTime(); seen != nil {
 				if seen.AsTime().After(f.since) {
 					f.since = seen.AsTime()
 				}
-				last = seen.AsTime().UTC().Format("15:04 UTC, 2 Jan")
+				last = ""
 			}
-			f.detail = fmt.Sprintf("Dockwell hasn't heard from its agent since %s. What runs there may still run, but nothing there can be changed or checked. Check the server is up and reaches the control plane, then run systemctl restart dockwell on it.", last)
+			f.detail = fmt.Sprintf("Dockwell hasn't heard from its agent%s. What runs there may still run, but nothing there can be changed or checked. Check the server is up and reaches the control plane, then run systemctl restart dockwell on it.", last)
 		default:
 			continue // it hasn't joined yet
 		}
@@ -670,6 +673,12 @@ func (s *signals) backupsFailed(ctx context.Context) ([]finding, error) {
 		if err != nil {
 			return err
 		}
+		// Each is named by what it's of, as the Backups page names it, so two
+		// databases' volumes, each called data, are told apart (#1206 audit's review, M2).
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
 		volumes, err := tx.ListKind(ctx, "volume")
 		if err != nil {
 			return err
@@ -683,7 +692,10 @@ func (s *signals) backupsFailed(ctx context.Context) ([]finding, error) {
 			if !there[b.VolumeID] {
 				continue
 			}
-			f := finding{thing: "vol:" + b.VolumeID, serverID: b.ServerID, subjectID: b.VolumeID, subjectName: b.Volume, path: "/backups", verdict: fine}
+			// Its subject is what the backup is of, as the panel's titles and the mail both say it
+			// (#1206 audit's re-check, N1).
+			name := scope.Owned(tree.Owner(b.EnvironmentID), b.Volume)
+			f := finding{thing: "vol:" + b.VolumeID, serverID: b.ServerID, subjectID: b.VolumeID, subjectName: name, path: "/backups", verdict: fine}
 			at := b.StartedAt
 			if b.FinishedAt != nil {
 				at = *b.FinishedAt
@@ -693,11 +705,11 @@ func (s *signals) backupsFailed(ctx context.Context) ([]finding, error) {
 				f.verdict = unknown
 			case b.State == store.BackupFailed:
 				f.verdict, f.since, f.facts.Variant = holds, at, "failed"
-				f.title = "The backup of " + b.Volume + " failed"
+				f.title = "The backup of " + name + " failed"
 				f.detail = sentence(b.Error) + ". Until one works, there's no newer copy to restore. Backups says more: fix it, then back it up again."
 			case b.CopyError != "":
 				f.verdict, f.since, f.facts.Variant, f.facts.Where = holds, at, "copy", b.Destination
-				f.title = fmt.Sprintf("The backup of %s didn't reach %s", b.Volume, b.Destination)
+				f.title = fmt.Sprintf("The backup of %s didn't reach %s", name, b.Destination)
 				f.detail = sentence(b.CopyError) + ". It's on its server alone, so it goes if the server does. Backups says more."
 			}
 			out = append(out, f)
@@ -842,6 +854,16 @@ func (s *signals) drillsLate(ctx context.Context) ([]finding, error) {
 	return out, err
 }
 
+// lateName is what a late schedule's backups are of, as the panel and the mail name
+// them: its volume, by what that belongs to (#1206 audit's re-check, N1). A schedule
+// of an app's database alone, or of a website's folder, goes by its own name.
+func lateName(tree scope.Tree, environment, policy string, spec *resourcev1.BackupPolicy) string {
+	if spec.GetVolume() == "" {
+		return policy
+	}
+	return scope.Owned(tree.Owner(environment), spec.GetVolume())
+}
+
 // max2 is the later of two times.
 func max2(a, b time.Time) time.Time {
 	if b.After(a) {
@@ -854,6 +876,10 @@ func (s *signals) backupsLate(ctx context.Context) ([]finding, error) {
 	var out []finding
 	err := s.e.DB.View(ctx, func(tx *store.Tx) error {
 		policies, err := tx.ListKind(ctx, string(backuppolicy.Kind))
+		if err != nil {
+			return err
+		}
+		tree, err := scope.Load(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -873,7 +899,8 @@ func (s *signals) backupsLate(ctx context.Context) ([]finding, error) {
 			if err != nil {
 				return err
 			}
-			f := finding{thing: "bpl:" + p.ID, subjectID: p.ID, subjectName: p.Name, path: "/backups", verdict: fine}
+			name := lateName(tree, p.Scope, p.Name, spec)
+			f := finding{thing: "bpl:" + p.ID, subjectID: p.ID, subjectName: name, path: "/backups", verdict: fine}
 			if len(list) > 0 {
 				f.serverID = list[0].ServerID
 				if list[0].State == store.BackupRunning {
@@ -887,12 +914,9 @@ func (s *signals) backupsLate(ctx context.Context) ([]finding, error) {
 			due := backuppolicy.Next(spec, since)
 			if s.now.After(due) {
 				f.verdict, f.since = holds, due
-				f.title = fmt.Sprintf("The backup of %s is late", spec.GetVolume())
-				zone, err := time.LoadLocation(spec.GetTimeZone())
-				if err != nil {
-					zone = time.UTC
-				}
-				f.detail = fmt.Sprintf("It was due at %s, and hasn't started. Its server may be away, or a run stuck. Backups says more.", due.In(zone).Format("15:04 MST, 2 Jan"))
+				f.title = fmt.Sprintf("The backup of %s is late", name)
+				// When it was due is the alert's since, which each reader sees in their own zone.
+				f.detail = "It hasn't started since it was due. Its server may be away, or a run stuck. Backups says more."
 			}
 			out = append(out, f)
 		}

@@ -240,8 +240,8 @@ func (h *Handler) RenewCertificate(ctx context.Context, req *connect.Request[doc
 			if remaining > renewDueWindow && remaining > lifetime/3 {
 				days := int(math.Floor(remaining.Hours() / 24))
 				return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-					fmt.Errorf("the certificate for %s isn't due for renewal yet: it stays valid for %d more days (expires %s). Renewing early counts against certificate authority rate limits; pass force to renew anyway",
-						domain, days, notAfter.UTC().Format("2 January 2006")),
+					fmt.Errorf("the certificate for %s isn't due for renewal yet: it stays valid for %d more days. Renewing early counts against certificate authority rate limits; pass force to renew anyway",
+						domain, days),
 					"renewal_not_due")
 			}
 		}

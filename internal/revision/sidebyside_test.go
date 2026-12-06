@@ -507,8 +507,14 @@ func TestAResumedRunNamesTheServerThatFailed(t *testing.T) {
 	// The control plane stops in the pause before srv_C's wave.
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if pr := e.progress(p.Change); pr != nil && slices.ContainsFunc(pr.Steps, func(st StepProgress) bool {
-			return st.Server == "srv_C" && strings.Contains(st.Message, "after the pause")
+			return st.Server == "srv_C" && strings.Contains(st.Message, "after wave 1 ends")
 		}) {
+			// It names a length of time, never a clock time in the control plane's zone.
+			for _, st := range pr.Steps {
+				if st.Server == "srv_C" && strings.Contains(st.Message, "after wave") && (st.Message != "Wave 2 starts 2 s after wave 1 ends" || strings.Contains(st.Message, ":")) {
+					t.Errorf("the pause says %q", st.Message)
+				}
+			}
 			break
 		}
 		if time.Now().After(deadline) {

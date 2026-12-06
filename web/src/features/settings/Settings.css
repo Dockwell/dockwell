@@ -891,8 +891,20 @@
 }
 
 /* The log on its way, about eight rows high. Nothing shimmers: only three things in the system loop. */
-.audit-table {
+/* The fixed columns, and room for Detail's sentence: narrower than that, it scrolls rather than squeeze it away.
+   On the table itself, never the wrap the loading skeleton puts the class on, whose table takes the same
+   floor as its primary, Detail (#1206 audit's re-check, N5). */
+table.audit-table {
+  min-width: calc(740px + 12rem);
+}
+
+table.audit-table,
+.audit-table.dw-table-wrap > table {
   table-layout: fixed;
+}
+
+.audit-table.dw-table-wrap {
+  --dw-table-primary-min: 12rem;
 }
 
 .audit-table .audit-time {
@@ -1168,6 +1180,43 @@
   font-weight: 500;
 }
 
+/* A person's name keeps 10rem, and how they sign in wraps, so the list fits beside Settings' menu. */
+.members-table.dw-table-wrap {
+  --dw-table-primary-min: 10rem;
+}
+
+.dw-table td.members-signin,
+.members-signin .audit-source {
+  white-space: normal;
+}
+
+/* A role, and where it's held under it, where the list is narrow. */
+.members-role-where {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  white-space: normal;
+}
+
+/* How someone signs in and when they were last active, under their name where the list is narrow. */
+.members-folded {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-3);
+  font-family: var(--font-sans);
+}
+
+.members-folded .audit-source {
+  white-space: normal;
+}
+
+/* The permission keeps its room, and each role's column is as wide as its name (#1206 audit, A4). */
+.members-can th:first-child {
+  min-width: 14rem;
+}
+
 /* A permission wraps on a phone, rather than running past its panel. */
 .members-can th[scope="row"] {
   height: 36px;
@@ -1178,9 +1227,11 @@
   white-space: normal;
 }
 
-/* Each role's name and what it holds on one line, as the full width has room for them (#801's review, L4). */
+/* Each role's name and what it holds on one line, as the full width has room for them (#801's review, L4),
+   in a column no wider than that, so the permission beside them never wraps for want of room. */
 .members-can .members-col {
-  width: 140px;
+  width: 1%;
+  min-width: 6.5rem;
   text-align: center;
   white-space: nowrap;
 }
@@ -1586,12 +1637,28 @@
   color: var(--ink-muted);
 }
 
+/* Beside Settings' menu, below the full width, a role's words wrap under its name, so the comparison fits its
+   panel rather than scroll. */
+@media (max-width: 1279.98px) {
+  .members-can .members-col {
+    min-width: 5.5rem;
+    white-space: normal;
+  }
+  .members-can th:first-child {
+    min-width: 11rem;
+  }
+}
+
 /* On a phone the comparison's four columns narrow, so it fits without scrolling. */
 @media (max-width: 639.98px) {
   .members-can .members-col {
     width: 58px;
+    min-width: 0;
     padding-inline: 4px;
     white-space: normal;
+  }
+  .members-can th:first-child {
+    min-width: 0;
   }
   .members-can th[scope="row"] {
     padding-right: 4px;

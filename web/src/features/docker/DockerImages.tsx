@@ -39,6 +39,7 @@ import { reasonOf, sentence } from "../../lib/errors";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useHeldRows } from "../../lib/loading";
+import { useWidth } from "../../lib/width";
 import { useMay } from "../auth/may";
 import { CopyButton } from "../servers/CopyButton";
 import { ServerFrame } from "../servers/ServerFrame";
@@ -143,6 +144,7 @@ function useImageRowVerbs(refresh: () => void, selected: readonly ImageRow[] = [
 
 export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server, "id" | "name">[]; fleet: boolean }) {
   const { t, i18n } = useLingui();
+  const [place_, width] = useWidth<HTMLDivElement>();
   const navigate = useNavigate();
   const searchInput = useListSearchShortcut();
   const compact = useMediaQuery(fleet ? "(max-width: 1120px)" : "(max-width: 1000px)");
@@ -290,6 +292,9 @@ export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server
         {plural(row.image.tags.length - 1, { one: "and # more tag", other: "and # more tags" })}
       </span>
     ) : null;
+  // On a narrow list the server and the platform go under the image's name, so the
+  // name keeps its room and the table its panel (#1206 audit's review, M4).
+  const narrow = width !== undefined && width < NARROW_IMAGES;
   const columns: TableColumn<ImageRow>[] = [
     ...(chosenRows.enabled
       ? [
@@ -304,6 +309,7 @@ export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server
       : []),
     {
       key: "image",
+      primary: true,
       header: t`Image`,
       width: "auto",
       skeleton: "titled",
@@ -311,11 +317,16 @@ export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server
         <div className="docker-image-name">
           {link(row)}
           {moreTags(row)}
+          {narrow ? (
+            <span className="docker-muted docker-cell-text docker-image-folded">
+              {[fleet ? serverName(row.serverId) : "", row.image.platform || t`Unknown`].filter(Boolean).join(" · ")}
+            </span>
+          ) : null}
           {actions.rowResult(selection(row))}
         </div>
       ),
     },
-    ...(fleet
+    ...(fleet && !narrow
       ? [
           {
             key: "server",
@@ -335,13 +346,19 @@ export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server
         ]
       : []),
     { key: "state", header: t`State`, width: 108, render: (row) => <ImageState row={row} /> },
-    {
-      key: "platform",
-      header: t`Platform`,
-      width: 112,
-      mono: true,
-      render: (row) => <span className="docker-image-platform">{row.image.platform || t`Unknown`}</span>,
-    },
+    ...(narrow
+      ? []
+      : [
+          {
+            key: "platform",
+            header: t`Platform`,
+            width: 112,
+            mono: true,
+            render: (row: ImageRow) => (
+              <span className="docker-image-platform">{row.image.platform || t`Unknown`}</span>
+            ),
+          },
+        ]),
     {
       key: "total",
       header: t`Total`,
@@ -480,16 +497,18 @@ export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server
           </Loading>
         ) : (
           <Panel flush>
-            <Table
-              className="docker-table docker-image-table"
-              columns={columns}
-              rows={[]}
-              caption={t`Local images`}
-              loading
-              loadingRows={held}
-              loadingLabel={t`Loading local images`}
-              slow={slow}
-            />
+            <div ref={place_}>
+              <Table
+                className="docker-table docker-image-table"
+                columns={columns}
+                rows={[]}
+                caption={t`Local images`}
+                loading
+                loadingRows={held}
+                loadingLabel={t`Loading local images`}
+                slow={slow}
+              />
+            </div>
           </Panel>
         )
       ) : null}
@@ -569,16 +588,18 @@ export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server
             </ul>
           ) : (
             <Panel flush>
-              <Table
-                className="docker-table docker-image-table"
-                columns={columns}
-                rows={rows}
-                rowKey="id"
-                rowClassName={(row) => (chosenRows.has(row.id) ? "is-checked" : "")}
-                onRowClick={open}
-                onRowContextMenu={(row, at, el) => openContext(row, at, el)}
-                caption={t`Local images`}
-              />
+              <div ref={place_}>
+                <Table
+                  className="docker-table docker-image-table"
+                  columns={columns}
+                  rows={rows}
+                  rowKey="id"
+                  rowClassName={(row) => (chosenRows.has(row.id) ? "is-checked" : "")}
+                  onRowClick={open}
+                  onRowContextMenu={(row, at, el) => openContext(row, at, el)}
+                  caption={t`Local images`}
+                />
+              </div>
             </Panel>
           )}
           {context.element}
@@ -620,6 +641,9 @@ function ImageBytes({ bytes, pending }: { bytes: bigint | undefined; pending: bo
   if (!pending) return t`Unknown`;
   return <MeasuringSize />;
 }
+
+/** Narrower than this, the images list puts each image's server and platform under its name. */
+const NARROW_IMAGES = 900;
 
 export function DockerImageDetail({ serverId, imageId }: { serverId: string; imageId: string }) {
   const { t, i18n } = useLingui();

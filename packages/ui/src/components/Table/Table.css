@@ -17,6 +17,30 @@
   border-color: var(--line-strong);
   box-shadow: var(--focus-ring-inset);
 }
+/* A page's own scrolling table contains what's positioned in it, as the wrap does, so
+   screen-reader words in its cells never reach past it and widen the page. */
+.dw-table-scroll {
+  position: relative;
+  overflow-x: auto;
+}
+.dw-table-wrap,
+.dw-table-scroll {
+  /* The narrowest the column a row is for gets, and each other column with no width of its own. */
+  --dw-table-primary-min: 9rem;
+  --dw-table-other-min: 5rem;
+  /* The edge's shadow, as dark as what a sheet lays over the page, and the line a pinned cell draws. */
+  --dw-table-edge: var(--scrim);
+  --dw-table-edge-line: var(--line);
+}
+/* On a dark surface the scrim's shadow barely shows, so a pinned cell's edge draws the strong line (the review's L6). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(.dw-table-wrap, .dw-table-scroll) {
+    --dw-table-edge-line: var(--line-strong);
+  }
+}
+[data-theme="dark"] :is(.dw-table-wrap, .dw-table-scroll) {
+  --dw-table-edge-line: var(--line-strong);
+}
 .dw-table {
   width: 100%;
   border-collapse: separate;
@@ -130,6 +154,15 @@
   white-space: normal;
 }
 
+/* The column a row is for keeps its floor however the others ask for room, and its words
+   wrap between words before they break, so a long name never sets it one letter wide. */
+.dw-table .is-primary {
+  min-width: var(--dw-table-primary-min);
+}
+.dw-table td.is-primary {
+  overflow-wrap: break-word;
+}
+
 /* A two-line first cell: a title over a mono subtitle. */
 .dw-cell {
   display: flex;
@@ -149,4 +182,80 @@
 /* A two-line first cell on its way: its two lines, as tight as the words they stand for. */
 .dw-table-skeleton-row td .dw-cell {
   gap: 0;
+}
+
+/* A table wider than its place scrolls, and says so: the column a row is for stays in
+   sight at the start, its actions at the end, and an edge shadow marks each side with
+   more past it. One that fits lays out as it always did. */
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing {
+  overflow-x: auto;
+}
+/* Its head sticks within it then, where a page may have stuck it under its own bars. */
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing .dw-table th {
+  top: 0;
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing.is-clipped:not(:has(.is-actions)) {
+  box-shadow:
+    inset -1px 0 0 var(--dw-table-edge-line),
+    inset -14px 0 12px -12px var(--dw-table-edge);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing .dw-table :is(th, td):is(.is-pinned-start, .is-actions) {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing
+  .dw-table
+  tr.is-clickable:hover
+  td:is(.is-pinned-start, .is-actions) {
+  background: var(--canvas);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing
+  .dw-table
+  tr:is(.is-selected, .is-clickable:focus-visible)
+  td:is(.is-pinned-start, .is-actions) {
+  background: var(--selection);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing .dw-table th:is(.is-pinned-start, .is-actions) {
+  z-index: calc(var(--z-sticky) + 1);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing .dw-table .is-pinned-start {
+  left: var(--dw-pin-left, 0);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing .dw-table .is-actions {
+  right: 0;
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing.is-scrolled .dw-table .is-pinned-start-edge {
+  box-shadow:
+    inset -1px 0 0 var(--dw-table-edge-line),
+    10px 0 10px -10px var(--dw-table-edge);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing.is-clipped .dw-table .is-actions {
+  box-shadow:
+    inset 1px 0 0 var(--dw-table-edge-line),
+    -10px 0 10px -10px var(--dw-table-edge);
+}
+/* A focused row keeps its ring across the cells that stay in place. */
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing
+  .dw-table
+  tr.is-clickable:focus-visible
+  td:is(.is-pinned-start-edge, .is-actions) {
+  box-shadow:
+    inset 0 2px 0 var(--cobalt),
+    inset 0 -2px 0 var(--cobalt);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing
+  .dw-table
+  tr.is-clickable:focus-visible
+  td.is-pinned-start-edge:first-child {
+  box-shadow:
+    inset 2px 0 0 var(--cobalt),
+    inset 0 2px 0 var(--cobalt),
+    inset 0 -2px 0 var(--cobalt);
+}
+:is(.dw-table-wrap, .dw-table-scroll).is-overflowing .dw-table tr.is-clickable:focus-visible td.is-actions:last-child {
+  box-shadow:
+    inset -2px 0 0 var(--cobalt),
+    inset 0 2px 0 var(--cobalt),
+    inset 0 -2px 0 var(--cobalt);
 }

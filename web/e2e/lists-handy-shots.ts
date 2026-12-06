@@ -163,7 +163,7 @@ export async function listScreenshots(page: Page, { data, origin, step }: FlowRu
       for (const [path, query, filter, sort, phoneSort] of [
         ["projects", "sample", "Filter projects", "Project", "name"],
         ["apps", "sample", "Filter apps", "App", "app"],
-        ["backups", "sample", "Filter backups", "Volume", "volume"],
+        ["backups", "sample", "Filter backups", "What", "volume"],
         ["variables", "SAMPLE", "Filter by name", "Key", "name"],
         ["websites", "sample", "Filter websites", "Website", "website"],
         ["databases", "sample", "Filter databases", "Database", "name"],

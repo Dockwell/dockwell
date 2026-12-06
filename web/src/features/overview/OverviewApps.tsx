@@ -173,6 +173,7 @@ function AppsRows({ rows, health, fleet }: { rows: readonly Row[]; health: Healt
       columns={[
         {
           key: "app",
+          primary: true,
           header: t`App`,
           render: (row) => {
             const [first] = row.group.services;

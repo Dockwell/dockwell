@@ -277,6 +277,7 @@ export function TasksPage({ search, onSearch }: { search: TasksSearch; onSearch:
   const columns: TableColumn<TaskInfo>[] = [
     {
       key: "name",
+      primary: true,
       header: t`Task`,
       render: (task) => (
         <span className="dw-cell">

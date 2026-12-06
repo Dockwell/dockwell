@@ -16,6 +16,25 @@ function pinned(el: Element, scroller: Element, view: Window): boolean {
   return false;
 }
 
+/**
+ * The part of a scrolling table's box a cell can be seen in: past the cells pinned at
+ * its row's start, and before the one pinned at its end, as a sticky cell covers what
+ * scrolls under it (#1206 audit's review, M3). The box itself for anything else.
+ */
+function seenAlong(el: Element, scroller: Element, left: number, right: number): [number, number] {
+  if (!scroller.matches(".is-overflowing")) return [left, right];
+  const row = el.closest("tr");
+  if (!row || !scroller.contains(row) || el.closest(".is-pinned-start, .is-actions")) return [left, right];
+  let from = left;
+  let to = right;
+  for (const cell of row.querySelectorAll(":scope > .is-pinned-start")) {
+    from = Math.max(from, cell.getBoundingClientRect().right);
+  }
+  const end = row.querySelector(":scope > .is-actions");
+  if (end) to = Math.min(to, end.getBoundingClientRect().left);
+  return from < to ? [from, to] : [left, right];
+}
+
 /** How far a box must scroll along one axis to show from..to whole inside start..end, or 0 when it shows already or can't. */
 function shortBy(from: number, to: number, start: number, end: number): number {
   if (to - from > end - start) return 0;
@@ -30,7 +49,8 @@ function shortBy(from: number, to: number, start: number, end: number): number {
  * it is, as along a row that scrolls sideways, and leaves one flush with a box's edge,
  * its ring cut off (#975). A control wholly in view with its ring is left alone, as is
  * one pinned in a sticky or fixed bar, which scrolling can't move, so the page never
- * creeps under it; the page itself is the browser's to scroll. Only the browser's own
+ * creeps under it. In a table that scrolls sideways, a cell's pinned neighbours count
+ * as the box's edges, so nothing is focused under them; the page itself is the browser's to scroll. Only the browser's own
  * Tab counts: a handler that took the key, and moves focus itself, keeps its own
  * choice, preventScroll included. Returns what stops it.
  */
@@ -64,7 +84,8 @@ export function keepFocusInView(doc: Document = document): () => void {
       const box = c.getBoundingClientRect();
       const left = box.left + c.clientLeft;
       const top = box.top + c.clientTop;
-      const dx = shortBy(r.left - RING, r.right + RING, left, left + c.clientWidth);
+      const [from, to] = seenAlong(el, c, left, left + c.clientWidth);
+      const dx = shortBy(r.left - RING, r.right + RING, from, to);
       const dy = shortBy(r.top - RING, r.bottom + RING, top, top + c.clientHeight);
       if (dx !== 0 || dy !== 0) c.scrollBy({ left: dx, top: dy, behavior: "instant" });
     }

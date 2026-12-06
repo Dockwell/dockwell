@@ -125,7 +125,7 @@ export function ProjectsPage({ search, onSearch }: { search: ProjectsSearch; onS
       <Table
         className="projects-table"
         columns={[
-          { key: "project", header: t`Project`, render: () => null, skeleton: "titled" },
+          { key: "project", primary: true, header: t`Project`, render: () => null, skeleton: "titled" },
           { key: "contents", header: t`What's in it`, render: () => null },
           { key: "actions", header: <span className="dw-sr">{t`Actions`}</span>, width: 160, render: () => null },
         ]}
@@ -359,6 +359,7 @@ function ProjectsTable({
     () => [
       {
         key: "project",
+        primary: true,
         header: <SortHeader label={t`Project`} sortKey="name" place={place} />,
         sort: place.sortOf("name"),
         width: "34%",

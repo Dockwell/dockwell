@@ -130,6 +130,26 @@ afterEach(() => {
 });
 
 describe("the list of domains", () => {
+  it("keeps the name its room at any width: DNS goes under the status where the list is narrow (#1206 audit, A1)", async () => {
+    const narrow = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 600, height: 400, top: 0, left: 0, right: 600, bottom: 400, x: 0, y: 0 } as DOMRect);
+    try {
+      renderAt("/domains", api([aDomain({ name: "shop.example.com", certificate: issued })]));
+      const row = await rowOf(/shop\.example\.com/);
+      const table = screen.getByRole("table", { name: "Domains" });
+      await waitFor(() => expect(within(table).getByRole("columnheader", { name: "Status and DNS" })).toBeVisible());
+      expect(within(table).queryByRole("columnheader", { name: "DNS" })).toBeNull();
+      expect(within(table).getAllByRole("columnheader")[0]).toHaveClass("is-primary");
+      // The name breaks after its dots, never a letter at a time.
+      const name = row.querySelector(".domains-at");
+      expect(name?.textContent).toBe("shop.example.com");
+      expect(name?.querySelectorAll("wbr")).toHaveLength(2);
+    } finally {
+      narrow.mockRestore();
+    }
+  });
+
   it("says where each stands in the words an app's page has for it", async () => {
     const { container } = renderAt(
       "/domains",

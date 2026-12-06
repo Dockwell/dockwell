@@ -702,6 +702,7 @@ function ServersTable({
               // address is shortened in the middle, so the name needn't take it all (#1008's review, M4). A fixed
               // table reads percentages; it takes clamp() as no width at all.
               key: "name",
+              primary: true,
               header: t`Server`,
               width: "28%",
               render: (s) => {

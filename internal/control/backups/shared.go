@@ -91,7 +91,7 @@ func (h *Handler) linkedApps(ctx context.Context, tx *store.Tx, ref resource.Ref
 // wholeServer checks a whole restore of a server other projects' apps share: the
 // caller holds a role in each of those projects, or is an admin, and typed the
 // server's service's name in confirm. It returns what the plan says of each app.
-func (h *Handler) wholeServer(ctx context.Context, ref resource.Ref, b *store.Backup, confirm string) ([]revision.Note, error) {
+func (h *Handler) wholeServer(ctx context.Context, ref resource.Ref, confirm string) ([]revision.Note, error) {
 	var apps []linkedApp
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -119,8 +119,8 @@ func (h *Handler) wholeServer(ctx context.Context, ref resource.Ref, b *store.Ba
 		}
 	}
 	slices.Sort(projects)
-	taken := b.StartedAt.UTC().Format("2006-01-02 15:04 UTC")
-	loses := fmt.Sprintf("Restoring %s whole takes back what %s wrote to it since %s", service, human.List(projects), taken)
+	// When it was taken is the restore step's to say (taken_at), in each reader's own zone.
+	loses := fmt.Sprintf("Restoring %s whole takes back what %s wrote to it since this backup was taken", service, human.List(projects))
 	if confirm != service {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s. Type %s to confirm, or restore each app's database alone from its page", loses, service), "confirm_name")
 	}

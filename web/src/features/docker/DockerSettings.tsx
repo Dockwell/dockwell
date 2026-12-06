@@ -692,6 +692,7 @@ function UnboundedLogs({
           columns={[
             {
               key: "container",
+              primary: true,
               header: t`Container`,
               render: (row) => (
                 <Link

@@ -17,7 +17,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { WatchAddress } from "../alerts/WatchAddress";
 import { useDomainState, useSilent } from "../apps/DomainNote";
@@ -28,6 +28,7 @@ import { BackUpSheet } from "../backups/BackUpSheet";
 import { useWebsiteBackups } from "../backups/useBackups";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { RefLink } from "../shell/RefLink";
+import { useWhenWords, When } from "../shell/When";
 import { DomainPanel } from "./WebsiteConfiguration";
 import { useServesWords } from "./WebsiteFields";
 import { useWebsiteValue } from "./WebsiteLayout";
@@ -134,6 +135,10 @@ function WebsiteBackupsCard() {
   const backups = useWebsiteBackups(site.id);
   const latest = backups.data?.backups[0];
   const root = targetOf(site.spec);
+  // When it was taken, as every time a person reads is said (#1206 audit's re-check, N7).
+  const whenWords = useWhenWords();
+  const when = latest?.startedAt ? whenWords(timestampDate(latest.startedAt)) : "";
+  const size = latest ? formatBytes(latest.sizeBytes, i18n.locale) : "";
   return (
     <Panel
       title={<Trans>Backups</Trans>}
@@ -147,7 +152,7 @@ function WebsiteBackupsCard() {
         {latest ? (
           <p className="websites-muted">
             {latest.state === BackupState.DONE && latest.startedAt
-              ? t`Latest folder backup: ${formatDateTime(timestampDate(latest.startedAt), i18n.locale)} (${formatBytes(latest.sizeBytes, i18n.locale)}).`
+              ? t`Latest folder backup: ${when} (${size}).`
               : latest.state === BackupState.RUNNING
                 ? t`A folder backup is running now.`
                 : t`Latest folder backup failed.`}
@@ -312,7 +317,7 @@ function WhatItServes({ kind }: { kind: ReturnType<typeof kindOf> }) {
         </RefLink>
       </code>,
     ]);
-  if (site.updateTime) facts.push([t`Changed`, formatDateTime(timestampDate(site.updateTime), i18n.locale)]);
+  if (site.updateTime) facts.push([t`Changed`, <When key="changed" at={timestampDate(site.updateTime)} />]);
   return (
     <Panel
       title={<Trans>What it serves</Trans>}

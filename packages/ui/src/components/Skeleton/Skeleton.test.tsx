@@ -93,7 +93,7 @@ interface Image {
 }
 
 const columns: TableColumn<Image>[] = [
-  { key: "tag", header: "Image", mono: true },
+  { key: "tag", header: "Image", mono: true, primary: true },
   { key: "status", header: "Status", skeleton: "pill" },
   { key: "size", header: "Size", align: "right" },
   { key: "menu", header: <span className="dw-sr">Actions</span>, align: "right", render: () => null },

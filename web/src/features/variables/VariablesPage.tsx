@@ -595,7 +595,7 @@ export function VariablesPage({ environment, query, app, from, sort, page, onEnv
             <Table
               className="variables-table"
               columns={[
-                { key: "name", header: t`Key`, width: 240, render: () => null, skeleton: "mono" },
+                { key: "name", primary: true, header: t`Key`, width: 240, render: () => null, skeleton: "mono" },
                 { key: "value", header: t`Value`, render: () => null, skeleton: "mono" },
                 { key: "source", header: t`Source`, width: 120, render: () => null, skeleton: "short" },
                 { key: "usedBy", header: t`Used by`, width: 200, render: () => null },
@@ -758,6 +758,7 @@ function VariablesTable({ rows, scope, store, caption, onEdit, place }: TablePro
     () => [
       {
         key: "name",
+        primary: true,
         header: <SortHeader label={t`Key`} sortKey="name" place={place} />,
         sort: place.sortOf("name"),
         width: 240,

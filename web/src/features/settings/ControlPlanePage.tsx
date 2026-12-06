@@ -8,7 +8,6 @@ import {
   type ControlPlane,
   type Server,
   ServerService,
-  ServiceManager,
   SettingsService,
   StateStoreEngine,
 } from "@dockwell/api";
@@ -21,6 +20,7 @@ import { formatBytes, formatDay, formatFixed } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { useMay } from "../auth/may";
+import { ControlBackupSummary } from "../backups/ControlBackup";
 import { AddServerSheet, useJoinStart } from "../servers/AddServerSheet";
 import { serverStatus, useServerStateWord } from "../servers/server";
 import { useControlPlaneNow, useFleet } from "../servers/useFleet";
@@ -96,7 +96,7 @@ export function ControlPlanePage() {
           <div className="cp-panels">
             {/* Paired as Settings-ControlPlane pairs them: the store beside its backups, then updates beside agents. */}
             <StorePanel cp={cp} />
-            <BackupPanel cp={cp} />
+            <BackupPanel />
             <UpdatesPanel cp={cp} />
             <AgentsPanel cp={cp} servers={servers} />
             <AddressesPanel cp={cp} />
@@ -229,51 +229,12 @@ function StorePanel({ cp }: { cp: ControlPlane | undefined }) {
 }
 
 /** How to back the state up, which Dockwell doesn't do itself yet. */
-function BackupPanel({ cp }: { cp: ControlPlane | undefined }) {
-  const { t } = useLingui();
-  const store = cp?.store;
-  const postgres = store?.engine === StateStoreEngine.POSTGRES;
-  const manager = cp?.serviceManager ?? ServiceManager.UNSPECIFIED;
-  const copy = cp?.dataDir && cp.keyFile ? copyCommand(cp.dataDir, cp.keyFile, manager) : "";
+function BackupPanel() {
+  // The control plane backs itself up (Settings › Backups): this says how the newest copy
+  // stands, with its actions, rather than a command to copy by hand (#1206 audit, D1).
   return (
-    <Panel title={t`Backups`} actions={<span className="settings-meta">{t`By hand, for now`}</span>}>
-      <div className="cp-body" aria-busy={cp === undefined}>
-        {/* What stands first, as the mock's facts do; how to copy it by hand is a step away. */}
-        <dl className="settings-facts">
-          <dt>{t({ message: "Schedule", context: "when backups run" })}</dt>
-          <dd>
-            {t`None: Dockwell doesn't back itself up yet`}
-            <span className="settings-sub">{t`Apps' volumes and databases have backups of their own`}</span>
-          </dd>
-          <dt>{t`What to keep`}</dt>
-          <dd>
-            {postgres ? t`The database and the key, apart` : t`The store and the key, apart`}
-            <span className="settings-sub">{t`The key opens every secret in a copy`}</span>
-          </dd>
-        </dl>
-        {/* The command, with Copy, until Dockwell backs itself up (#34, #801): over SSH, as
-            Dockwell stops while it copies, and its own terminal stops with it. */}
-        {copy ? (
-          <div className="cp-how">
-            <span className="settings-meta">
-              {manager === ServiceManager.NONE
-                ? t`As root, with dockwell run stopped`
-                : manager === ServiceManager.SYSTEMD
-                  ? t`Over SSH, with sudo: Dockwell stops while it copies`
-                  : t`As root over SSH: Dockwell stops while it copies`}
-            </span>
-            <CopyCommand command={copy} className="cp-commands" />
-            {/* A copy left on the server it's for is no backup (#801's review, L6). */}
-            <span className="settings-meta">{t`Then move both files off this server, each to a place of its own`}</span>
-          </div>
-        ) : null}
-        {postgres ? (
-          <p className="cp-note">
-            <Trans>
-              The database isn't in it: back it up with <code>pg_dump</code>.
-            </Trans>
-          </p>
-        ) : null}
+    <ControlBackupSummary
+      links={
         <p className="cp-note cp-links">
           <a href={`${DOCS}#back-up-the-control-plane`} target="_blank" rel="noreferrer" className="cp-link">
             <Trans>How to restore it</Trans>
@@ -285,33 +246,9 @@ function BackupPanel({ cp }: { cp: ControlPlane | undefined }) {
             <Trans>Apps' backups</Trans>
           </Link>
         </p>
-      </div>
-    </Panel>
+      }
+    />
   );
-}
-
-/**
- * Packs the control plane's folder and its own agent's in root's home, with
- * the key apart from them, as docs/install.md says. Under a service manager it
- * stops Dockwell first and copies only once that worked, so a store still
- * being written is never copied, then starts it again whatever the copy did.
- * Started by hand, Dockwell is stopped by hand, and the command only copies.
- */
-export function copyCommand(dataDir: string, keyFile: string, manager: ServiceManager): string {
-  const key = keyFile.startsWith(`${dataDir}/`) ? keyFile.slice(dataDir.length + 1) : "";
-  // With what a first start can leave beside the key, such as key.new.
-  const exclude = key ? ` --exclude '${key}*'` : "";
-  const sudo = manager === ServiceManager.SYSTEMD ? "sudo " : "";
-  const tar = `${sudo}tar -C ${dataDir}${exclude} -czf /root/dockwell-control.tgz control agent`;
-  const cp = `${sudo}cp -p ${keyFile} /root/dockwell-key`;
-  switch (manager) {
-    case ServiceManager.SYSTEMD:
-      return ["sudo systemctl stop dockwell &&", `  ${tar} &&`, `  ${cp}`, "sudo systemctl start dockwell"].join("\n");
-    case ServiceManager.OPENRC:
-      return ["rc-service dockwell stop &&", `  ${tar} &&`, `  ${cp}`, "rc-service dockwell start"].join("\n");
-    default:
-      return [`${tar} &&`, `  ${cp}`].join("\n");
-  }
 }
 
 /** What it runs, and how to upgrade it. */

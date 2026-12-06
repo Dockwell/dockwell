@@ -540,8 +540,9 @@ func TestAFailedDNSLookupIsntNoRecord(t *testing.T) {
 
 // A failing renewal says what's wrong in a sentence of its own.
 func TestARenewalThatFailsStartsItsSentence(t *testing.T) {
-	msg := certMessage("app.example.com", CertState{Phase: CertIssued, Problem: ProblemConnection, NotAfter: time.Date(2027, 2, 3, 0, 0, 0, 0, time.UTC)}, nil)
-	if !strings.Contains(msg, "until 3 February 2027. The certificate authority couldn't reach") {
+	msg := certMessage("app.example.com", CertState{Phase: CertIssued, Problem: ProblemConnection, NotAfter: time.Now().Add(59*24*time.Hour - time.Minute)}, nil)
+	// How long it still serves, which reads the same in every time zone, as a date wouldn't.
+	if !strings.Contains(msg, "still serves for 59 days. The certificate authority couldn't reach") {
 		t.Errorf("it reads %q", msg)
 	}
 }

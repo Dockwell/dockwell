@@ -756,8 +756,8 @@ function useColumnHeads(fleet: boolean) {
   const typed = useMediaQuery(TYPE_COLUMN_QUERY);
   const placed = useMediaQuery(SERVER_COLUMN_QUERY) && fleet;
   return useMemo(() => {
-    const heads: { key: string; header: string; width?: number | string; align?: "right" }[] = [
-      { key: "website", header: t`Website` },
+    const heads: { key: string; header: string; width?: number | string; align?: "right"; primary?: boolean }[] = [
+      { key: "website", primary: true, header: t`Website` },
     ];
     if (typed) heads.push({ key: "type", header: t`Type`, width: 200 });
     heads.push(

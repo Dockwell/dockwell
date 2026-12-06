@@ -18,6 +18,7 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 )
@@ -91,11 +92,21 @@ func (r *ReplicaRuntime) checkFenced(container string, volumes []string) error {
 	return nil
 }
 
+// removedIn says when Dockwell removes a fenced volume: in about how long, or shortly
+// once that's under a minute, as its removal may run a little after it's due
+// (#1206 audit's re-check, N8).
+func removedIn(left time.Duration) string {
+	if left < time.Minute {
+		return ", which it does shortly"
+	}
+	return ", in about " + human.Span(left)
+}
+
 func (r *ReplicaRuntime) guardVolumeRestore(name string, eligible time.Time) error {
 	r.fences.Lock()
 	defer r.fences.Unlock()
 	if fenced, err := marked(r.marker("volume", name, "")); fenced || err != nil {
-		return fault.New(errors.Join(errPrimaryFenced, err), "volume %s still holds data from a primary fenced during promotion. Dockwell will not restore it. Install under a different database name, or wait for Dockwell to remove the volume after %s UTC", name, eligible.UTC().Format("2006-01-02 15:04"))
+		return fault.New(errors.Join(errPrimaryFenced, err), "volume %s still holds data from a primary fenced during promotion. Dockwell will not restore it. Install under a different database name, or wait for Dockwell to remove the volume%s", name, removedIn(time.Until(eligible)))
 	}
 	return nil
 }

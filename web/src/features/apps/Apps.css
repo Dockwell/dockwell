@@ -846,7 +846,7 @@
 }
 
 /* Columns keep their widths whatever a row says, so a state that changes moves nothing. */
-.apps-table.dw-table-wrap {
+.apps-table.dw-table-wrap:not(.is-overflowing) {
   overflow: clip;
 }
 
@@ -3301,16 +3301,26 @@
 }
 
 /* An app's name, and beside it the catalog app it was installed as, or Database (#796). */
-.apps-name-line {
+/* A name and what it was installed as: the labels go to the next line before the name is cut,
+   so a name is clipped only where it's longer than its column alone (#1206 audit, A3). */
+.apps-name-line,
+.apps-phone-name-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
   min-width: 0;
+}
+
+.apps-phone-name-line .apps-phone-name {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .apps-name-labels {
   display: inline-flex;
-  flex: none;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: var(--space-1);
 }
 

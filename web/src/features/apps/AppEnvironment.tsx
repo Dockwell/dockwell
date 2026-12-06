@@ -656,6 +656,7 @@ function useColumns(
     return [
       {
         key: "who",
+        primary: true,
         header: t`Key`,
         render: (row) => (
           <>
@@ -671,7 +672,7 @@ function useColumns(
     ];
   }
   return [
-    { key: "name", header: t`Key`, width: "28%", render: key },
+    { key: "name", primary: true, header: t`Key`, width: "28%", render: key },
     { key: "value", header: t`Value`, render: value },
     { key: "source", header: t`Source`, width: 200, muted: true, render: source },
     { key: "updated", header: t`Updated`, width: 160, render: (row) => <Updated row={row} /> },

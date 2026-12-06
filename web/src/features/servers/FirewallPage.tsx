@@ -319,10 +319,11 @@ function ToolPanel({
       width: 96,
       render: ({ rule }) => <strong>{words[rule.verdict] ?? "–"}</strong>,
     },
-    { key: "port", header: t`Port`, mono: true, render: ({ rule }) => ruleTo(rule) },
+    { key: "port", primary: true, header: t`Port`, mono: true, render: ({ rule }) => ruleTo(rule) },
     {
       key: "source",
       header: t`From`,
+      className: "firewall-from",
       // Its note names where it lets in from, as the mock's "Office" under an address.
       render: ({ rule }) => {
         const from = rule.source ? <code>{rule.source}</code> : rule.ipv6 ? t`Anywhere, IPv6` : t`Anywhere`;
@@ -531,6 +532,7 @@ function ListeningPanel({
     ? [
         {
           key: "port",
+          primary: true,
           header: t`Port`,
           render: ({ listener: l }) => (
             <span className="firewall-stack">
@@ -544,6 +546,7 @@ function ListeningPanel({
     : [
         {
           key: "port",
+          primary: true,
           header: t`Port`,
           width: 120,
           mono: true,
@@ -675,6 +678,7 @@ function PublishedPanel({
     ? [
         {
           key: "port",
+          primary: true,
           header: t`Port`,
           render: ({ port: p }) => (
             <span className="firewall-stack firewall-sub-lines">
@@ -692,6 +696,7 @@ function PublishedPanel({
     : [
         {
           key: "port",
+          primary: true,
           header: t`Port`,
           width: 120,
           mono: true,
@@ -815,6 +820,7 @@ function OtherRulesPanel({ tools, query }: { tools: readonly FirewallTool[]; que
   const columns: TableColumn<OtherRow>[] = [
     {
       key: "name",
+      primary: true,
       header: t({ message: "Rules", context: "firewall rule sets" }),
       render: ({ tool }) => <code>{name(tool)}</code>,
     },

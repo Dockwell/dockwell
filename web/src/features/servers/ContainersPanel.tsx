@@ -197,6 +197,7 @@ function Rows({
   const columns: TableColumn<ServerContainer>[] = [
     {
       key: "name",
+      primary: true,
       header: t`Name`,
       render: (c) => (
         <Link to="/servers/$serverId/containers/$name" params={{ serverId: server, name: c.name }}>

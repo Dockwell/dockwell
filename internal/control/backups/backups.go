@@ -852,7 +852,7 @@ func (h *Handler) RestoreBackup(ctx context.Context, req *connect.Request[dockwe
 	ref := backupRef(b)
 	var notes []revision.Note
 	if b.WebsiteID == "" {
-		notes, err = h.wholeServer(ctx, ref, &b, req.Msg.GetConfirm())
+		notes, err = h.wholeServer(ctx, ref, req.Msg.GetConfirm())
 		if err != nil {
 			return nil, err
 		}

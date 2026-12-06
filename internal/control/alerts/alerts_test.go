@@ -158,6 +158,11 @@ func TestWhatServersSay(t *testing.T) {
 	if f := got["srv:srv_c"]; f.verdict != holds || !f.since.Equal(e.started) || !strings.Contains(f.detail, "systemctl restart dockwell") {
 		t.Errorf("an unreachable server reads %+v, counted from the start, %v", f, e.started)
 	}
+	// Since when is the alert's since, which each reader sees in their own zone: the
+	// words name no clock time (#1206 audit's review, M1).
+	if f := got["srv:srv_c"]; strings.Contains(f.detail, "UTC") || strings.Contains(f.detail, ":") {
+		t.Errorf("an unreachable server's detail names a clock time: %q", f.detail)
+	}
 	if got["srv:srv_a"].verdict != fine || len(got) != 3 {
 		t.Errorf("servers read %v: want a connected one clear, and one that hasn't joined left out", got)
 	}

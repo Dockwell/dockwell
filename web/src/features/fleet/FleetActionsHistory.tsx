@@ -288,6 +288,7 @@ export function FleetActionsHistory() {
   const columns: TableColumn<FleetActionRow>[] = [
     {
       key: "action",
+      primary: true,
       header: t`Action`,
       width: "34%",
       skeleton: "titled",

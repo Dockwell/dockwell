@@ -598,6 +598,7 @@ function UsedBy({
     const backupColumns: TableColumn<BackupDestinationInfo>[] = [
       {
         key: "dest",
+        primary: true,
         header: t`Backups`,
         render: (d) => (
           <div className="dw-cell">
@@ -671,6 +672,7 @@ function UsedBy({
     const alertColumns: TableColumn<AlertChannelInfo>[] = [
       {
         key: "channel",
+        primary: true,
         header: t`Alerts`,
         render: (ch) => (
           <div className="dw-cell">
@@ -781,6 +783,7 @@ function UsedBy({
   const columns: TableColumn<ConnectionUse>[] = [
     {
       key: "app",
+      primary: true,
       header: t`App`,
       render: (u) => (
         <div className="dw-cell">

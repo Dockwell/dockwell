@@ -2409,6 +2409,9 @@ msgstr "Restart {unit} on {on}"
 msgid "Restore {name}"
 msgstr "Restore {name}"
 
+msgid "Restore {name} as {into}"
+msgstr "Restore {name} as {into}"
+
 msgid "Restore {name} as {into}, from its backup of {when}"
 msgstr "Restore {name} as {into}, from its backup of {when}"
 
@@ -3385,6 +3388,9 @@ msgstr "Stop watching {0}"
 
 msgid "Watch one from its app's or website's domain, and Dockwell alerts when it stops answering."
 msgstr "Watch one from its app's or website's domain, and Dockwell alerts when it stops answering."
+
+msgid "for {span}"
+msgstr "for {span}"
 
 msgid "the control server"
 msgstr "the control server"
@@ -6961,9 +6967,6 @@ msgstr "This browser is offline, so the panel can't say how your apps run, and t
 msgid "This browser is offline, so the panel can't say how your apps run, and they read Unknown. It last heard {ago}. Check your connection."
 msgstr "This browser is offline, so the panel can't say how your apps run, and they read Unknown. It last heard {ago}. Check your connection."
 
-msgid "for {span}"
-msgstr "for {span}"
-
 msgid "{name} is down, so nobody can say how this runs now."
 msgstr "{name} is down, so nobody can say how this runs now."
 
@@ -9895,8 +9898,8 @@ msgstr "{freeFormatted} free on the server"
 msgid "{serverName} has {freeFormatted} free"
 msgstr "{serverName} has {freeFormatted} free"
 
-msgid "Backup of {volume}"
-msgstr "Backup of {volume}"
+msgid "Backup of {what}"
+msgstr "Backup of {what}"
 
 #. placeholder {0}: actions.refused.get(backup.id)
 #. placeholder {0}: refused.get(b.id)
@@ -9996,7 +9999,7 @@ msgstr "your passphrase"
 msgid "A backup is of a volume, and no app keeps one yet."
 msgstr "A backup is of a volume, and no app keeps one yet."
 
-#. placeholder {0}: b.volume
+#. placeholder {0}: label(b)
 msgid "Actions for this backup of {0}"
 msgstr "Actions for this backup of {0}"
 
@@ -10022,7 +10025,7 @@ msgstr "Delete from both"
 msgid "Delete it"
 msgstr "Delete it"
 
-#. placeholder {0}: backup.volume
+#. placeholder {0}: label(backup)
 msgid "Delete this backup of {0}"
 msgstr "Delete this backup of {0}"
 
@@ -10032,7 +10035,7 @@ msgstr "Dockwell can't read its backups"
 msgid "Failed {ago}"
 msgstr "Failed {ago}"
 
-#. placeholder {0}: backup.volume
+#. placeholder {0}: label(backup)
 msgid "Fetch this backup of {0}"
 msgstr "Fetch this backup of {0}"
 
@@ -10155,6 +10158,9 @@ msgstr "To fetch it, put {0} on a connected server first"
 msgid "Unpacked whole {ago}"
 msgstr "Unpacked whole {ago}"
 
+msgid "What"
+msgstr "What"
+
 #. placeholder {0}: Number(b.filesChanged)
 msgid "{0, plural, one {# file changed while it copied} other {# files changed while it copied}}"
 msgstr "{0, plural, one {# file changed while it copied} other {# files changed while it copied}}"
@@ -10232,6 +10238,9 @@ msgstr "Control plane backup recovery and retention require S3-compatible storag
 
 msgid "Control plane recovery sheet"
 msgstr "Control plane recovery sheet"
+
+msgid "Copies on other servers"
+msgstr "Copies on other servers"
 
 msgid "Copy from {name}"
 msgstr "Copy from {name}"
@@ -10341,6 +10350,9 @@ msgstr "Older copies may still open with the old passphrase"
 
 msgid "Older copies still open with the previous passphrase."
 msgstr "Older copies still open with the previous passphrase."
+
+msgid "Only an admin sees the control plane's backups."
+msgstr "Only an admin sees the control plane's backups."
 
 msgid "Open on the machine with the full Dockwell build"
 msgstr "Open on the machine with the full Dockwell build"
@@ -10467,9 +10479,8 @@ msgstr "Filter by name or bucket"
 msgid "Filter destinations"
 msgstr "Filter destinations"
 
-#. placeholder {0}: formatDateTime(timestampDate(d.lastUpload), i18n.locale)
-msgid "Last upload {0}"
-msgstr "Last upload {0}"
+msgid "Last upload {when}"
+msgstr "Last upload {when}"
 
 msgid "Loading destinations"
 msgstr "Loading destinations"
@@ -10557,6 +10568,9 @@ msgstr "Schedules"
 
 msgid "Send copies off the server"
 msgstr "Send copies off the server"
+
+msgid "Stop backing up {own} on a schedule"
+msgstr "Stop backing up {own} on a schedule"
 
 msgid "Stop this schedule"
 msgstr "Stop this schedule"
@@ -10681,8 +10695,8 @@ msgstr "Restore {project}"
 msgid "Restore {server} whole"
 msgstr "Restore {server} whole"
 
-msgid "The backup from {when}, {size}"
-msgstr "The backup from {when}, {size}"
+msgid "The backup from {when} · {size}"
+msgstr "The backup from {when} · {size}"
 
 msgid "To a new database"
 msgstr "To a new database"
@@ -11474,9 +11488,8 @@ msgstr "Only by hand"
 msgid "Stop the schedule"
 msgstr "Stop the schedule"
 
-#. placeholder {0}: formatDateTime(timestampDate(last), i18n.locale)
-msgid "last {0}"
-msgstr "last {0}"
+msgid "last {lastWords}"
+msgstr "last {lastWords}"
 
 msgid "none yet"
 msgstr "none yet"
@@ -14964,6 +14977,9 @@ msgstr "Kept logs for {names} become unreadable and expire in 7 days. Undoing th
 msgid "Labels alone: no step runs on {on}, online or offline."
 msgstr "Labels alone: no step runs on {on}, online or offline."
 
+msgid "Last WAL position received: {position}."
+msgstr "Last WAL position received: {position}."
+
 msgid "Leave it alone in 1Panel from now on, and never uninstall it there."
 msgstr "Leave it alone in 1Panel from now on, and never uninstall it there."
 
@@ -15232,6 +15248,9 @@ msgstr "The server's security rests on what is there, so reaching it is as good 
 
 msgid "The server's security rests on what that reaches, so it is as good as root."
 msgstr "The server's security rests on what that reaches, so it is as good as root."
+
+msgid "The standby last replayed a write {when}"
+msgstr "The standby last replayed a write {when}"
 
 msgid "The timer keeps its delay of up to {delay}"
 msgstr "The timer keeps its delay of up to {delay}"
@@ -17979,9 +17998,8 @@ msgstr "Its slot lost the changes it needs"
 msgid "Last position received: {0}"
 msgstr "Last position received: {0}"
 
-#. placeholder {0}: formatDateTime(new Date(Number(row.replayUnix) * 1000), i18n.locale)
-msgid "Last replayed write: {0}"
-msgstr "Last replayed write: {0}"
+msgid "Last replayed write: {when}"
+msgstr "Last replayed write: {when}"
 
 #. placeholder {0}: label(row)
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
@@ -19820,9 +19838,8 @@ msgstr "{n, plural, one {Unpause # workload} other {Unpause # workloads}}"
 msgid "Docker disk usage"
 msgstr "Docker disk usage"
 
-#. placeholder {0}: formatDateTime(timestampDate(used.time), i18n.locale)
-msgid "Measured {0}"
-msgstr "Measured {0}"
+msgid "Measured {when}"
+msgstr "Measured {when}"
 
 msgid "Partial count"
 msgstr "Partial count"
@@ -21134,6 +21151,9 @@ msgstr "Serve from one server"
 
 msgid "Serving"
 msgstr "Serving"
+
+msgid "Status and DNS"
+msgstr "Status and DNS"
 
 msgid "This browser is offline, so your domains read Unknown."
 msgstr "This browser is offline, so your domains read Unknown."
@@ -23684,7 +23704,7 @@ msgid "On the server, and on {kept}"
 msgstr "On the server, and on {kept}"
 
 #. placeholder {0}: formatDateTime(timestampDate(next.nextRun), i18n.locale, zone)
-#. placeholder {1}: next.spec?.volume ?? ""
+#. placeholder {1}: named.label(named.of(next.environmentId, next.spec?.volume ?? ""))
 msgid "{0}, {zone} · {1}"
 msgstr "{0}, {zone} · {1}"
 
@@ -27874,23 +27894,11 @@ msgstr "Answers in"
 msgid "Apps' backups"
 msgstr "Apps' backups"
 
-msgid "Apps' volumes and databases have backups of their own"
-msgstr "Apps' volumes and databases have backups of their own"
-
-msgid "As root over SSH: Dockwell stops while it copies"
-msgstr "As root over SSH: Dockwell stops while it copies"
-
-msgid "As root, with dockwell run stopped"
-msgstr "As root, with dockwell run stopped"
-
 msgid "Built from {commit}"
 msgstr "Built from {commit}"
 
 msgid "Built {built} from {commit}"
 msgstr "Built {built} from {commit}"
-
-msgid "By hand, for now"
-msgstr "By hand, for now"
 
 msgid "Dockwell can't say how its control plane is"
 msgstr "Dockwell can't say how its control plane is"
@@ -27911,9 +27919,6 @@ msgstr "Key"
 msgid "Loading the control plane"
 msgstr "Loading the control plane"
 
-msgid "None: Dockwell doesn't back itself up yet"
-msgstr "None: Dockwell doesn't back itself up yet"
-
 msgid "One · if it stops, the panel and API stop with it, and servers keep running what they run"
 msgstr "One · if it stops, the panel and API stop with it, and servers keep running what they run"
 
@@ -27922,9 +27927,6 @@ msgstr "Opens every secret the store keeps"
 
 msgid "Over SSH, to update to the newest release"
 msgstr "Over SSH, to update to the newest release"
-
-msgid "Over SSH, with sudo: Dockwell stops while it copies"
-msgstr "Over SSH, with sudo: Dockwell stops while it copies"
 
 msgid "Panel and API"
 msgstr "Panel and API"
@@ -27955,10 +27957,6 @@ msgstr "Releases"
 msgid "SQLite, on this server"
 msgstr "SQLite, on this server"
 
-msgctxt "when backups run"
-msgid "Schedule"
-msgstr "Schedule"
-
 msgctxt "on disk"
 msgid "Size"
 msgstr "Size"
@@ -27966,23 +27964,8 @@ msgstr "Size"
 msgid "State store"
 msgstr "State store"
 
-msgid "The database and the key, apart"
-msgstr "The database and the key, apart"
-
-msgid "The database isn't in it: back it up with <0>pg_dump</0>."
-msgstr "The database isn't in it: back it up with <0>pg_dump</0>."
-
-msgid "The key opens every secret in a copy"
-msgstr "The key opens every secret in a copy"
-
-msgid "The store and the key, apart"
-msgstr "The store and the key, apart"
-
 msgid "The version that runs here is unknown"
 msgstr "The version that runs here is unknown"
-
-msgid "Then move both files off this server, each to a place of its own"
-msgstr "Then move both files off this server, each to a place of its own"
 
 msgid "This control plane"
 msgstr "This control plane"
@@ -27990,9 +27973,6 @@ msgstr "This control plane"
 #. placeholder {0}: s.name
 msgid "Update the agent on {0}"
 msgstr "Update the agent on {0}"
-
-msgid "What to keep"
-msgstr "What to keep"
 
 msgid "agent"
 msgstr "agent"
@@ -28824,6 +28804,12 @@ msgstr "1 person signs in to this install, its owner"
 msgid "A project that's gone"
 msgstr "A project that's gone"
 
+msgid "Active now"
+msgstr "Active now"
+
+msgid "Active {ago}"
+msgstr "Active {ago}"
+
 msgid "All projects"
 msgstr "All projects"
 
@@ -28964,6 +28950,9 @@ msgstr "Revoke the invite for {0}"
 #. placeholder {0}: invite.email
 msgid "Revoke the invite for {0}: its link stops working"
 msgstr "Revoke the invite for {0}: its link stops working"
+
+msgid "Role and projects"
+msgstr "Role and projects"
 
 #. placeholder {0}: sent.email
 msgid "Send this link to {0}"
@@ -32694,10 +32683,8 @@ msgstr "Kept current by Dockwell"
 msgid "Latest folder backup failed."
 msgstr "Latest folder backup failed."
 
-#. placeholder {0}: formatDateTime(timestampDate(latest.startedAt), i18n.locale)
-#. placeholder {1}: formatBytes(latest.sizeBytes, i18n.locale)
-msgid "Latest folder backup: {0} ({1})."
-msgstr "Latest folder backup: {0} ({1})."
+msgid "Latest folder backup: {when} ({size})."
+msgstr "Latest folder backup: {when} ({size})."
 
 msgid "Open backups"
 msgstr "Open backups"

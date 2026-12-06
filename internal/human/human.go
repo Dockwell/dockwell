@@ -58,3 +58,23 @@ func Size(bytes int64) string {
 	}
 	return strconv.FormatFloat(f, 'f', 0, 64) + " " + units[i]
 }
+
+// Span writes a length of time rounded down to the unit a person acts on, as
+// the panel does: "40 s", "12 min", "5 h", "1 day", "41 days". It's for words
+// that would otherwise name a clock time in one time zone, such as how long ago
+// something was or how long is left. Under a second reads "0 s".
+func Span(d time.Duration) string {
+	d = max(d, 0)
+	switch {
+	case d < time.Minute:
+		return strconv.FormatInt(int64(d/time.Second), 10) + " s"
+	case d < time.Hour:
+		return strconv.FormatInt(int64(d/time.Minute), 10) + " min"
+	case d < 24*time.Hour:
+		return strconv.FormatInt(int64(d/time.Hour), 10) + " h"
+	case d < 48*time.Hour:
+		return "1 day"
+	default:
+		return strconv.FormatInt(int64(d/(24*time.Hour)), 10) + " days"
+	}
+}

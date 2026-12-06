@@ -2409,6 +2409,9 @@ msgstr "在 {on} 上重启 {unit}"
 msgid "Restore {name}"
 msgstr "恢复 {name}"
 
+msgid "Restore {name} as {into}"
+msgstr "将 {name} 恢复为 {into}"
+
 msgid "Restore {name} as {into}, from its backup of {when}"
 msgstr "从 {when} 的备份将 {name} 恢复为 {into}"
 
@@ -3385,6 +3388,9 @@ msgstr "停止监控 {0}"
 
 msgid "Watch one from its app's or website's domain, and Dockwell alerts when it stops answering."
 msgstr "从应用或网站的域名处监测它，地址无响应时 Dockwell 会发出告警。"
+
+msgid "for {span}"
+msgstr "已持续 {span}"
 
 msgid "the control server"
 msgstr "控制服务器"
@@ -6961,9 +6967,6 @@ msgstr "此浏览器已离线，因此面板无法确定你的应用的运行情
 msgid "This browser is offline, so the panel can't say how your apps run, and they read Unknown. It last heard {ago}. Check your connection."
 msgstr "此浏览器已离线，因此面板无法确定你的应用的运行情况，它们显示为未知。上次收到消息是在{ago}。请检查你的网络连接。"
 
-msgid "for {span}"
-msgstr "已持续 {span}"
-
 msgid "{name} is down, so nobody can say how this runs now."
 msgstr "{name} 已宕机，所以现在无法得知它的运行情况。"
 
@@ -9895,8 +9898,8 @@ msgstr "服务器可用 {freeFormatted}"
 msgid "{serverName} has {freeFormatted} free"
 msgstr "{serverName} 可用 {freeFormatted}"
 
-msgid "Backup of {volume}"
-msgstr "{volume} 的备份"
+msgid "Backup of {what}"
+msgstr "{what} 的备份"
 
 #. placeholder {0}: actions.refused.get(backup.id)
 #. placeholder {0}: refused.get(b.id)
@@ -9996,7 +9999,7 @@ msgstr "你的密码短语"
 msgid "A backup is of a volume, and no app keeps one yet."
 msgstr "备份针对的是卷，目前还没有应用使用卷。"
 
-#. placeholder {0}: b.volume
+#. placeholder {0}: label(b)
 msgid "Actions for this backup of {0}"
 msgstr "{0} 备份的操作"
 
@@ -10022,7 +10025,7 @@ msgstr "从两处都删除"
 msgid "Delete it"
 msgstr "删除"
 
-#. placeholder {0}: backup.volume
+#. placeholder {0}: label(backup)
 msgid "Delete this backup of {0}"
 msgstr "删除 {0} 的这份备份"
 
@@ -10032,7 +10035,7 @@ msgstr "Dockwell 无法读取备份"
 msgid "Failed {ago}"
 msgstr "{ago}失败"
 
-#. placeholder {0}: backup.volume
+#. placeholder {0}: label(backup)
 msgid "Fetch this backup of {0}"
 msgstr "取回 {0} 的这个备份"
 
@@ -10155,6 +10158,9 @@ msgstr "要取回它，请先将 {0} 部署到已连接的服务器上"
 msgid "Unpacked whole {ago}"
 msgstr "已完整解包（{ago}）"
 
+msgid "What"
+msgstr "备份对象"
+
 #. placeholder {0}: Number(b.filesChanged)
 msgid "{0, plural, one {# file changed while it copied} other {# files changed while it copied}}"
 msgstr "{0, plural, other {# 个文件在复制时发生了变化}}"
@@ -10232,6 +10238,9 @@ msgstr "控制平面备份的恢复和保留需要兼容 S3 的存储。"
 
 msgid "Control plane recovery sheet"
 msgstr "控制平面恢复清单"
+
+msgid "Copies on other servers"
+msgstr "其他服务器上的副本"
 
 msgid "Copy from {name}"
 msgstr "从 {name} 复制"
@@ -10341,6 +10350,9 @@ msgstr "旧口令可能仍能打开旧副本"
 
 msgid "Older copies still open with the previous passphrase."
 msgstr "旧副本仍可用之前的密码短语打开。"
+
+msgid "Only an admin sees the control plane's backups."
+msgstr "只有管理员能查看控制平面的备份。"
 
 msgid "Open on the machine with the full Dockwell build"
 msgstr "在装有完整 Dockwell 的机器上打开"
@@ -10467,9 +10479,8 @@ msgstr "按名称或存储桶筛选"
 msgid "Filter destinations"
 msgstr "筛选目的地"
 
-#. placeholder {0}: formatDateTime(timestampDate(d.lastUpload), i18n.locale)
-msgid "Last upload {0}"
-msgstr "上次上传 {0}"
+msgid "Last upload {when}"
+msgstr "上次上传：{when}"
 
 msgid "Loading destinations"
 msgstr "正在加载备份去向"
@@ -10557,6 +10568,9 @@ msgstr "备份计划"
 
 msgid "Send copies off the server"
 msgstr "把副本发送到服务器之外"
+
+msgid "Stop backing up {own} on a schedule"
+msgstr "停止按计划备份 {own}"
 
 msgid "Stop this schedule"
 msgstr "停止此计划"
@@ -10681,8 +10695,8 @@ msgstr "恢复 {project}"
 msgid "Restore {server} whole"
 msgstr "整体恢复 {server}"
 
-msgid "The backup from {when}, {size}"
-msgstr "{when} 的备份，{size}"
+msgid "The backup from {when} · {size}"
+msgstr "{when}的备份 · {size}"
 
 msgid "To a new database"
 msgstr "恢复为新数据库"
@@ -11474,9 +11488,8 @@ msgstr "仅手动"
 msgid "Stop the schedule"
 msgstr "停止计划"
 
-#. placeholder {0}: formatDateTime(timestampDate(last), i18n.locale)
-msgid "last {0}"
-msgstr "最近一次 {0}"
+msgid "last {lastWords}"
+msgstr "最近一次：{lastWords}"
 
 msgid "none yet"
 msgstr "尚无"
@@ -14964,6 +14977,9 @@ msgstr "{names} 的保留日志将无法读取，并在 7 天后删除。撤销�
 msgid "Labels alone: no step runs on {on}, online or offline."
 msgstr "仅改标签：{on} 上不会运行任何步骤，无论在线与否。"
 
+msgid "Last WAL position received: {position}."
+msgstr "最近接收的 WAL 位置：{position}。"
+
 msgid "Leave it alone in 1Panel from now on, and never uninstall it there."
 msgstr "从现在起不要在 1Panel 中操作它，也绝不要在那里卸载它。"
 
@@ -15232,6 +15248,9 @@ msgstr "服务器的安全取决于那里的内容，所以能访问它就相当
 
 msgid "The server's security rests on what that reaches, so it is as good as root."
 msgstr "服务器的安全取决于它能访问的内容，所以这相当于拥有 root。"
+
+msgid "The standby last replayed a write {when}"
+msgstr "备用库最后一次重放写入：{when}"
 
 msgid "The timer keeps its delay of up to {delay}"
 msgstr "保留定时器最长 {delay} 的延迟"
@@ -17979,9 +17998,8 @@ msgstr "它的复制槽丢失了所需的变更"
 msgid "Last position received: {0}"
 msgstr "最近接收的位置：{0}"
 
-#. placeholder {0}: formatDateTime(new Date(Number(row.replayUnix) * 1000), i18n.locale)
-msgid "Last replayed write: {0}"
-msgstr "最后重放的写入：{0}"
+msgid "Last replayed write: {when}"
+msgstr "最后重放的写入：{when}"
 
 #. placeholder {0}: label(row)
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
@@ -19820,9 +19838,8 @@ msgstr "{n, plural, other {取消暂停 # 个工作负载}}"
 msgid "Docker disk usage"
 msgstr "Docker 磁盘用量"
 
-#. placeholder {0}: formatDateTime(timestampDate(used.time), i18n.locale)
-msgid "Measured {0}"
-msgstr "测量时间 {0}"
+msgid "Measured {when}"
+msgstr "{when}测量"
 
 msgid "Partial count"
 msgstr "部分数据"
@@ -21134,6 +21151,9 @@ msgstr "从一台服务器提供"
 
 msgid "Serving"
 msgstr "正在提供服务"
+
+msgid "Status and DNS"
+msgstr "状态和 DNS"
 
 msgid "This browser is offline, so your domains read Unknown."
 msgstr "此浏览器已离线，因此你的域名显示为未知。"
@@ -23684,7 +23704,7 @@ msgid "On the server, and on {kept}"
 msgstr "在服务器上，以及 {kept}"
 
 #. placeholder {0}: formatDateTime(timestampDate(next.nextRun), i18n.locale, zone)
-#. placeholder {1}: next.spec?.volume ?? ""
+#. placeholder {1}: named.label(named.of(next.environmentId, next.spec?.volume ?? ""))
 msgid "{0}, {zone} · {1}"
 msgstr "{0}，{zone} · {1}"
 
@@ -27874,23 +27894,11 @@ msgstr "响应时间"
 msgid "Apps' backups"
 msgstr "应用备份"
 
-msgid "Apps' volumes and databases have backups of their own"
-msgstr "应用的卷和数据库有各自的备份"
-
-msgid "As root over SSH: Dockwell stops while it copies"
-msgstr "通过 SSH 以 root 运行：复制期间 Dockwell 会停止"
-
-msgid "As root, with dockwell run stopped"
-msgstr "以 root 运行，并先停止 dockwell run"
-
 msgid "Built from {commit}"
 msgstr "由 {commit} 构建"
 
 msgid "Built {built} from {commit}"
 msgstr "{built} 由 {commit} 构建"
-
-msgid "By hand, for now"
-msgstr "目前需手动"
 
 msgid "Dockwell can't say how its control plane is"
 msgstr "Dockwell 无法获知其控制平面的状态"
@@ -27911,9 +27919,6 @@ msgstr "密钥"
 msgid "Loading the control plane"
 msgstr "正在加载控制平面"
 
-msgid "None: Dockwell doesn't back itself up yet"
-msgstr "无：Dockwell 还不会备份自身"
-
 msgid "One · if it stops, the panel and API stop with it, and servers keep running what they run"
 msgstr "一个 · 它停止时，面板和 API 随之停止，服务器上运行的内容照常运行"
 
@@ -27922,9 +27927,6 @@ msgstr "能打开存储中的所有机密"
 
 msgid "Over SSH, to update to the newest release"
 msgstr "通过 SSH 运行，更新到最新版本"
-
-msgid "Over SSH, with sudo: Dockwell stops while it copies"
-msgstr "通过 SSH 用 sudo 运行：复制期间 Dockwell 会停止"
 
 msgid "Panel and API"
 msgstr "面板和 API"
@@ -27955,10 +27957,6 @@ msgstr "版本发布"
 msgid "SQLite, on this server"
 msgstr "SQLite，在这台服务器上"
 
-msgctxt "when backups run"
-msgid "Schedule"
-msgstr "时间表"
-
 msgctxt "on disk"
 msgid "Size"
 msgstr "磁盘占用"
@@ -27966,23 +27964,8 @@ msgstr "磁盘占用"
 msgid "State store"
 msgstr "状态存储"
 
-msgid "The database and the key, apart"
-msgstr "数据库和密钥，分开保存"
-
-msgid "The database isn't in it: back it up with <0>pg_dump</0>."
-msgstr "其中不含数据库：请用 <0>pg_dump</0> 备份它。"
-
-msgid "The key opens every secret in a copy"
-msgstr "密钥能打开副本中的每个机密"
-
-msgid "The store and the key, apart"
-msgstr "存储和密钥，分开保存"
-
 msgid "The version that runs here is unknown"
 msgstr "无法得知这里运行的版本"
-
-msgid "Then move both files off this server, each to a place of its own"
-msgstr "然后把这两个文件移出这台服务器，分别存放在不同的地方"
 
 msgid "This control plane"
 msgstr "当前控制平面"
@@ -27990,9 +27973,6 @@ msgstr "当前控制平面"
 #. placeholder {0}: s.name
 msgid "Update the agent on {0}"
 msgstr "更新 {0} 上的代理"
-
-msgid "What to keep"
-msgstr "要保存的内容"
 
 msgid "agent"
 msgstr "个代理"
@@ -28824,6 +28804,12 @@ msgstr "1 人可以登录这个安装，即其所有者"
 msgid "A project that's gone"
 msgstr "已不存在的项目"
 
+msgid "Active now"
+msgstr "当前活跃"
+
+msgid "Active {ago}"
+msgstr "上次活动 {ago}"
+
 msgid "All projects"
 msgstr "所有项目"
 
@@ -28964,6 +28950,9 @@ msgstr "撤销给 {0} 的邀请"
 #. placeholder {0}: invite.email
 msgid "Revoke the invite for {0}: its link stops working"
 msgstr "撤销给 {0} 的邀请：其链接将失效"
+
+msgid "Role and projects"
+msgstr "角色和项目"
 
 #. placeholder {0}: sent.email
 msgid "Send this link to {0}"
@@ -32694,10 +32683,8 @@ msgstr "由 Dockwell 保持最新"
 msgid "Latest folder backup failed."
 msgstr "最近一次文件夹备份失败。"
 
-#. placeholder {0}: formatDateTime(timestampDate(latest.startedAt), i18n.locale)
-#. placeholder {1}: formatBytes(latest.sizeBytes, i18n.locale)
-msgid "Latest folder backup: {0} ({1})."
-msgstr "最近一次文件夹备份：{0}（{1}）。"
+msgid "Latest folder backup: {when} ({size})."
+msgstr "最近一次文件夹备份：{when}（{size}）。"
 
 msgid "Open backups"
 msgstr "查看备份"

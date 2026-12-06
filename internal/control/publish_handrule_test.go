@@ -68,7 +68,7 @@ func TestARuleMadeByHandIsTakenOnAndPutBack(t *testing.T) {
 		}
 
 		gone := propose(t, s.person, "Remove wiki", s.removed("wiki"))
-		if steps := stepsOf(gone, dockwellv1.ProviderAction_PROVIDER_ACTION_REMOVE_RULE); len(steps) != 1 || !strings.Contains(steps[0].GetWas(), "made in Cloudflare and taken on") {
+		if steps := stepsOf(gone, dockwellv1.ProviderAction_PROVIDER_ACTION_REMOVE_RULE); len(steps) != 1 || !strings.Contains(steps[0].GetWas(), "made in Cloudflare, and Dockwell's since") {
 			t.Fatalf("removing it: %v", providerSteps(gone))
 		}
 		removed := s.applied(t, gone)

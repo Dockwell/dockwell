@@ -3640,6 +3640,30 @@ describe("the plan sheet, once it runs", () => {
       expect(said).toHaveTextContent("2026");
     });
 
+    // #1206 audit's re-check, N3: a promotion plan read later says the standby's real age,
+    // from the instant the note carries, never what it said when the plan was made.
+    it("says when a standby last replayed a write from the instant, as the plan is read", async () => {
+      const promoting = webPlanned();
+      const replayed = new Date(Date.now() - 3 * 3_600_000).toISOString();
+      if (promoting.plan) {
+        promoting.plan.notes = [
+          create(PlanNoteSchema, {
+            reason: "postgres_replica_freshness",
+            message: "Last WAL position received: 0/1200. Last replayed write: 30 min ago",
+            names: [replayed, "0/1200"],
+            resource: { kind: "database.replica", name: "orders" },
+          }),
+        ];
+      }
+      renderSheet(proposeWeb, {
+        changes: { proposeChange: () => ({ change: promoting }), watchChange: feed<WatchChangeResponse>().stream },
+      });
+      const sheet = await screen.findByRole("dialog", { name: /plan/i });
+      expect(await within(sheet).findByText("The standby last replayed a write 3 h ago")).toBeVisible();
+      expect(sheet).toHaveTextContent("Last WAL position received: 0/1200.");
+      expect(sheet).not.toHaveTextContent("30 min ago");
+    });
+
     it("says when the backup an undo would point at is gone", async () => {
       const undoing = webPlanned();
       if (undoing.plan) {

@@ -462,7 +462,8 @@ func TestReplicaRPCsReviewAddRemoveAndPromotion(t *testing.T) {
 		}
 		if !f.plans.Edits[0].Spec.(*spec.PostgresReplica).GetStaleConfirm() ||
 			!slices.ContainsFunc(f.plans.Notes, func(n revision.Note) bool {
-				return strings.Contains(n.Message, "0/1200") && strings.Contains(n.Message, "30m0s")
+				return strings.Contains(n.Message, "0/1200") && strings.Contains(n.Message, "Last replayed write: 30 min ago") &&
+					len(n.Names) == 2 && n.Names[1] == "0/1200" && freshnessAt(n.Names[0]) // the instant, for the panel to word (the re-check's N3)
 			}) {
 			t.Fatalf("offline plan omitted freshness or confirmation: %+v", f.plans.Notes)
 		}
@@ -1065,4 +1066,10 @@ func TestAPrimaryOutOfTimeIsNotUnhealthy(t *testing.T) {
 			t.Errorf("%v: a primary out of time reads as unanswered", engine)
 		}
 	}
+}
+
+// freshnessAt says whether a freshness note's first name is an instant, as the panel reads it.
+func freshnessAt(name string) bool {
+	_, err := time.Parse(time.RFC3339, name)
+	return err == nil
 }

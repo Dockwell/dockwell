@@ -385,6 +385,7 @@ function ProcessTable({
   const columns: TableColumn<Process>[] = [
     {
       key: "name",
+      primary: true,
       header: header("name", t`Process`),
       sort: sorted("name"),
       render: (p) => {
@@ -575,6 +576,7 @@ function GroupTable({
   const columns: TableColumn<(typeof rows)[number]>[] = [
     {
       key: "name",
+      primary: true,
       header: view === "services" ? t`Service` : t`Container`,
       render: (g) => (
         <div className="dw-cell procs-cell">

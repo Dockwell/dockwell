@@ -254,6 +254,28 @@ export async function domainsFlow(page: Page, { origin, step, shoot }: DomainsFl
   if (narrow.page > 0) fail(`at 800 px the page is ${narrow.page} px too wide`);
   if (narrow.clipped.length > 0) fail(`at 800 px these are clipped: ${narrow.clipped.join(", ")}`);
 
+  // The domain is what each row is for: at a tablet's widths its column keeps its floor, and a name wraps
+  // after its dots rather than a letter a line (#1206 audit, A1: 12 px wide, rows 367 px tall).
+  step("domains: at 1024 and 800 px the domain column keeps its room, and no row stands tall");
+  for (const width of [1024, 800]) {
+    await atWidth(page, { width, height: 844 });
+    await row("shop.example.com").waitFor();
+    const held = await page.evaluate(() => {
+      const head = document.querySelector<HTMLElement>(".domains-table th.is-primary");
+      const names = [...document.querySelectorAll<HTMLElement>(".domains-table .domains-at")];
+      const rows = [...document.querySelectorAll<HTMLElement>(".domains-table tbody tr")];
+      return {
+        head: head?.getBoundingClientRect().width ?? 0,
+        narrowest: Math.min(...names.map((n) => n.getBoundingClientRect().width)),
+        tallest: Math.max(...rows.map((r) => r.getBoundingClientRect().height)),
+      };
+    });
+    if (held.head < 168) fail(`at ${width} px the domain column is ${held.head} px wide, under its floor`);
+    if (held.narrowest < 80) fail(`at ${width} px a domain is ${held.narrowest} px wide`);
+    if (held.tallest > 200) fail(`at ${width} px a row is ${held.tallest} px tall`);
+  }
+  await atWidth(page, { width: 800, height: 844 });
+
   step("domains: the narrowest phone fits it all, and reaches it from More");
   await atWidth(page, { width: 360, height: 780 });
   await page.goto(`${origin}/more`);

@@ -47,7 +47,7 @@ import { useQueries } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from "react";
 
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { happenedAt, useDescribe } from "../activity/describe";
@@ -107,6 +107,7 @@ import {
   useUnreadWord,
 } from "./useDatabases";
 import "../catalog/Catalog.css";
+import { When } from "../shell/When";
 import "./Databases.css";
 
 /** How many events the recent activity shows. */
@@ -380,8 +381,8 @@ function useBackupWords() {
 function useColumnHeads(fleet: boolean) {
   const { t } = useLingui();
   return useMemo(() => {
-    const heads: { key: string; header: string; width?: number; align?: "right" }[] = [
-      { key: "name", header: t`Database` },
+    const heads: { key: string; header: string; width?: number; align?: "right"; primary?: boolean }[] = [
+      { key: "name", primary: true, header: t`Database` },
       { key: "status", header: t`Status`, width: 120 },
       { key: "size", header: t({ message: "Size", context: "how much data" }), width: 96, align: "right" },
       { key: "connections", header: t`Connections`, width: 176 },
@@ -1126,7 +1127,6 @@ function BackupsPanel({ databases }: { databases: readonly Database[] }) {
     .filter((b): b is Backup => b !== undefined && b.state !== BackupState.RUNNING)
     .sort((a, b) => startedMs(b) - startedMs(a))[0];
   const newestFailed = newest?.state === BackupState.FAILED;
-  const failedAt = newest?.startedAt ? formatDateTime(timestampDate(newest.startedAt), i18n.locale) : "";
   const failedWhy = newest?.error ?? "";
   const destinations = [
     ...new Set(
@@ -1211,17 +1211,18 @@ function BackupsPanel({ databases }: { databases: readonly Database[] }) {
         <div className="databases-fact">
           <dt>{t`Last run`}</dt>
           <dd>
-            {newest?.startedAt && newestFailed
-              ? t`${failedAt}, which failed: ${failedWhy}`
-              : newest?.startedAt
-                ? [
-                    formatDateTime(timestampDate(newest.startedAt), i18n.locale),
-                    formatBytes(newest.sizeBytes, i18n.locale),
-                    took(newest),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
-                : t`None yet`}
+            {newest?.startedAt && newestFailed ? (
+              <When at={timestampDate(newest.startedAt)}>
+                {(failedAt) => t`${failedAt}, which failed: ${failedWhy}`}
+              </When>
+            ) : newest?.startedAt ? (
+              <>
+                <When at={timestampDate(newest.startedAt)} />
+                {[" ", formatBytes(newest.sizeBytes, i18n.locale), took(newest)].filter(Boolean).join(" · ")}
+              </>
+            ) : (
+              t`None yet`
+            )}
           </dd>
         </div>
         <div className="databases-fact">

@@ -6299,7 +6299,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			// starts again, keeps the time: the plan numbers the waves, not the run.
 			if ended := waves.endedBefore(w, e.progress(c.ID)); waves.Pause > 0 && !ended.IsZero() {
 				if until := ended.Add(waves.Pause); until.After(e.now()) {
-					_, u := e.step(c.ID, q.index, StepWaiting, fmt.Sprintf("Wave %d starts at %s, after the pause", w, until.Local().Format("15:04")))
+					// A length of time from when the wave before ended, which reads the same in every
+					// time zone and stays true however late it's read: a clock time would be the
+					// control plane's zone, not the reader's (#1206 audit's review, H1).
+					_, u := e.step(c.ID, q.index, StepWaiting, fmt.Sprintf("Wave %d starts %s after wave %d ends", w, human.Duration(waves.Pause), w-1))
 					if e.recordProgress(ctx, c.ID) {
 						e.announce(c.ID, u)
 					}

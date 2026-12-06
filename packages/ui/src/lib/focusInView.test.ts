@@ -127,4 +127,37 @@ describe("keepFocusInView", () => {
     hidden.focus();
     expect(scrolled).not.toHaveBeenCalled();
   });
+
+  // #1206 audit's review, M3: a cell that scrolls under a pinned name or a row's actions
+  // is hidden though it's inside the box, so those cells count as the box's edges.
+  it("brings a control out from under a scrolling table's pinned columns, at either end", () => {
+    document.body.innerHTML = `<div class="dw-table-wrap is-overflowing" style="overflow-x: auto"><table><tbody><tr><td class="is-primary is-pinned-start"><a href="#n">name</a></td><td><a href="#m">middle</a></td><td><a href="#e">early</a></td><td class="is-actions"><button>More</button></td></tr></tbody></table></div>`;
+    const wrap = document.querySelector(".dw-table-wrap") as HTMLElement;
+    const scroll = vi.fn();
+    wrap.scrollBy = scroll;
+    const [name, middle, early] = [...document.querySelectorAll<HTMLElement>("td")];
+    // A 600 px table that holds 900, its name pinned to 160 px and its actions from 540.
+    place(wrap, 0, 0, 600, 48, { width: 900, height: 48 });
+    place(name as HTMLElement, 0, 0, 160, 48);
+    place(document.querySelector(".is-actions") as HTMLElement, 540, 0, 60, 48);
+    // A link at 505 to 569 is inside the box, and under the actions cell from 540.
+    const link = middle?.querySelector("a") as HTMLElement;
+    place(link, 505, 12, 64, 24);
+    tab();
+    link.focus();
+    expect(scroll).toHaveBeenLastCalledWith({ left: 33, top: 0, behavior: "instant" });
+    // One that has scrolled under the pinned name, at 120 to 180, comes back past it.
+    const back = early?.querySelector("a") as HTMLElement;
+    place(back, 120, 12, 60, 24);
+    tab();
+    back.focus();
+    expect(scroll).toHaveBeenLastCalledWith({ left: -44, top: 0, behavior: "instant" });
+    // A pinned cell's own control, in view, is left where it is: its neighbours aren't its edges.
+    scroll.mockReset();
+    const own = name?.querySelector("a") as HTMLElement;
+    place(own, 16, 12, 100, 24);
+    tab();
+    own.focus();
+    expect(scroll).not.toHaveBeenCalled();
+  });
 });

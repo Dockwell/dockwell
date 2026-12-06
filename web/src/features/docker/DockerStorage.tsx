@@ -402,7 +402,14 @@ export function DockerStorage({
           }),
         ]
       : []),
-    { key: "name", header: volumes ? t`Volume` : t`Network`, width: "25%", skeleton: "titled", render: nameOf },
+    {
+      key: "name",
+      primary: true,
+      header: volumes ? t`Volume` : t`Network`,
+      width: "25%",
+      skeleton: "titled",
+      render: nameOf,
+    },
     { key: "driver", header: t`Driver`, width: 88, render: (row) => <code>{driverOf(row)}</code> },
     { key: "location", header: mountOrPools, render: locationOf },
     { key: "metric", header: sizeOrIPv6, width: volumes ? 112 : 72, render: metricOf },

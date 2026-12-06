@@ -12,7 +12,7 @@ import { useTimeWords } from "../../lib/time";
 import { BackUpSheet } from "../backups/BackUpSheet";
 import { useDestinations } from "../backups/DestinationsPanel";
 import { usePolicies } from "../backups/PoliciesPanel";
-import { useBackups, useVolumesRead } from "../backups/useBackups";
+import { useBackupName, useBackups, useVolumesRead } from "../backups/useBackups";
 import { useControlPlaneNow } from "../servers/useFleet";
 import "../apps/Apps.css";
 import "./Overview.css";
@@ -48,6 +48,8 @@ export function OverviewBackups() {
   const backups = backupsRead.data?.backups;
   const policies = policiesRead.data?.policies ?? [];
   const state = useScheduleState(policies);
+  // Each by what it's of, then its volume, as the Backups page names them (#1206 audit's review, M2).
+  const named = useBackupName();
 
   const last = useMemo(() => (backups ?? []).find((b) => b.state === BackupState.DONE), [backups]);
   const next = useMemo(() => {
@@ -137,7 +139,7 @@ export function OverviewBackups() {
   const lastWords = last?.startedAt
     ? [
         time.ago(timestampDate(last.startedAt), now),
-        last.volume,
+        named.label(named.of(last.environmentId, last.volume)),
         last.sizeBytes > 0n ? formatBytes(last.sizeBytes, i18n.locale) : "",
         last.finishedAt ? time.span(timestampMs(last.finishedAt) - timestampMs(last.startedAt)) : "",
       ]
@@ -147,7 +149,7 @@ export function OverviewBackups() {
   // In the schedule's own zone, as its time is, and named, as that may not be yours.
   const zone = next?.spec?.timeZone || "UTC";
   const nextWords = next?.nextRun
-    ? t`${formatDateTime(timestampDate(next.nextRun), i18n.locale, zone)}, ${zone} · ${next.spec?.volume ?? ""}`
+    ? t`${formatDateTime(timestampDate(next.nextRun), i18n.locale, zone)}, ${zone} · ${named.label(named.of(next.environmentId, next.spec?.volume ?? ""))}`
     : "";
 
   return (

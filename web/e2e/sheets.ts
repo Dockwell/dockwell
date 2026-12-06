@@ -48,10 +48,18 @@ export async function shellFits(page: Page): Promise<void> {
   );
 }
 
-/** Resizes the page, as setViewportSize does, and waits for the shell to take the new width's layout. */
+/**
+ * Resizes the page, as setViewportSize does, and waits for the shell to take the new width's
+ * layout, then two frames more: a list that lays out its columns by the width it has, which
+ * a ResizeObserver tells it after the next frame's layout, draws them by the frame after
+ * (#1206 audit's review, M4).
+ */
 export async function atWidth(page: Page, size: { width: number; height: number }): Promise<void> {
   await page.setViewportSize(size);
   await shellFits(page);
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
 }
 
 /**

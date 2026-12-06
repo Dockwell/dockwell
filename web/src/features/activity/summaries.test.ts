@@ -7,7 +7,8 @@ import { i18n } from "@lingui/core";
 import { describe, expect, it } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { type KnownNames, summaryInWords } from "./summaries";
+import { setDisplayTimeZone } from "../../lib/format";
+import { inReadersZone, type KnownNames, summaryInWords } from "./summaries";
 
 // Vitest runs in the panel's package, web/.
 const repo = resolve("..");
@@ -210,6 +211,31 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
       expect(english.map((t) => t.template)).toEqual([]);
     } finally {
       await activateLocale("en");
+    }
+  });
+
+  it("says a restore's backup time an older title wrote in UTC in the reader's own zone (#1206 audit, B1)", () => {
+    setDisplayTimeZone("America/Los_Angeles");
+    try {
+      expect(inReadersZone("6 Dec 2026, 07:22", "en")).toBe("5 Dec 2026, 23:22");
+      expect(inReadersZone("whenever", "en")).toBe("whenever");
+      // Nothing that only looks like a time: Date.UTC would roll these over into another.
+      expect(inReadersZone("31 Feb 2026, 07:22", "en")).toBe("31 Feb 2026, 07:22");
+      expect(inReadersZone("6 Dec 2026, 24:00", "en")).toBe("6 Dec 2026, 24:00");
+      expect(inReadersZone("6 Dec 2026, 07:60", "en")).toBe("6 Dec 2026, 07:60");
+      expect(
+        summaryInWords("Restore shop-data as shop-data-restored, from its backup of 6 Dec 2026, 07:22", i18n, ANY),
+      ).toBe("Restore shop-data as shop-data-restored, from its backup of 5 Dec 2026, 23:22");
+      // A project since deleted isn't a name the panel knows: the title keeps its words, and its time moves all the same.
+      expect(summaryInWords("Restore gone as gone-restored, from its backup of 6 Dec 2026, 07:22", i18n)).toBe(
+        "Restore gone as gone-restored, from its backup of 5 Dec 2026, 23:22",
+      );
+      // A new title leaves the time to the plan, which says it in the reader's zone too.
+      expect(summaryInWords("Restore shop-data as shop-data-restored", i18n, ANY)).toBe(
+        "Restore shop-data as shop-data-restored",
+      );
+    } finally {
+      setDisplayTimeZone("");
     }
   });
 

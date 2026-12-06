@@ -36,6 +36,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { useHeldRows } from "../../lib/loading";
 import type { Unread } from "../../lib/online";
 import { useTimeWords } from "../../lib/time";
+import { useWidth } from "../../lib/width";
 import { AddDomainSheet, type AppChoice, moveBehindOf } from "../apps/AddDomainSheet";
 import { useLaterTrouble } from "../apps/AppsPage";
 import { environmentOf, keepOrder, nameOf } from "../apps/app";
@@ -1041,13 +1042,29 @@ function Certificates({ standings }: { standings: readonly Standing[] }) {
   );
 }
 
+/** Narrower than this, a list puts DNS under each domain's status, so the name keeps its room. */
+const NARROW_LIST = 780;
+
+/**
+ * A domain or an address, with a place to break after each dot and slash, so a long
+ * one wraps between its labels rather than a letter at a time.
+ */
+export function atDots(name: string): ReactNode {
+  const parts = name.split(/(?<=[./])/);
+  if (parts.length < 2) return name;
+  // Each break is keyed by the name up to it, which no other break in the name shares.
+  return parts.flatMap((part, i) =>
+    i < parts.length - 1 ? [part, <wbr key={parts.slice(0, i + 1).join("")} />] : [part],
+  );
+}
+
 /** The list on its way: the table's own columns under its head, or a phone's rows. */
 function DomainsSkeleton({ phone }: { phone: boolean }) {
   const { t } = useLingui();
   const rows = useHeldRows("domains", undefined);
   const columns = useMemo<TableColumn<{ id: string }>[]>(
     () => [
-      { key: "domain", header: t`Domain`, render: () => null, skeleton: "mono" },
+      { key: "domain", primary: true, header: t`Domain`, render: () => null, skeleton: "mono" },
       { key: "reaches", header: t`Routes to`, width: "22%", render: () => null },
       { key: "dns", header: t`DNS`, width: 184, render: () => null, skeleton: "pill" },
       { key: "status", header: t`Status`, width: 168, render: () => null },
@@ -1099,17 +1116,21 @@ function DomainsTable({
 }) {
   const { t } = useLingui();
   const menu = useRowMenu<Row>();
+  const [place_, width] = useWidth<HTMLDivElement>();
+  // Where the list is too narrow to give the name its room beside every column, DNS goes under the status.
+  const narrow = width !== undefined && width < NARROW_LIST;
   const redirects = rows.some((row) => row.sources.length > 0);
   const atCloudflare = rows.some((row) => row.domain.published.length > 0);
   const columns: TableColumn<Row>[] = [
     {
       key: "domain",
+      primary: true,
       header: <SortHeader label={t`Domain`} sortKey="domain" place={place} />,
       sort: place.sortOf("domain"),
       render: (row) => (
         <div className="dw-cell">
           <span className="domains-name">
-            <code className="domains-at">{routeWhere(row.domain, row.route)}</code>
+            <code className="domains-at">{atDots(routeWhere(row.domain, row.route))}</code>
             <Visit row={row} read={read} />
             <Private row={row} onPrivate={onPrivate} />
           </span>
@@ -1127,17 +1148,29 @@ function DomainsTable({
       width: atCloudflare ? "17%" : "22%",
       render: (row) => <Reaches row={row} fleet={fleet} environment={environment} />,
     },
-    {
-      key: "dns",
-      header: t`DNS`,
-      width: atCloudflare ? 140 : 184,
-      render: (row) => <DnsCell domain={row.domain} read={read} />,
-    },
+    ...(narrow
+      ? []
+      : [
+          {
+            key: "dns",
+            header: t`DNS`,
+            width: atCloudflare ? 140 : 184,
+            render: (row: Row) => <DnsCell domain={row.domain} read={read} />,
+          },
+        ]),
     {
       key: "status",
-      header: t`Status`,
-      width: 168,
-      render: (row) => <RowBadge row={row} read={read} />,
+      header: narrow ? t`Status and DNS` : t`Status`,
+      width: narrow ? 184 : 168,
+      render: (row) =>
+        narrow ? (
+          <div className="domains-status-dns">
+            <RowBadge row={row} read={read} />
+            <DnsCell domain={row.domain} read={read} />
+          </div>
+        ) : (
+          <RowBadge row={row} read={read} />
+        ),
     },
     // Each only where a row has something for it, so a list with none draws no empty column (#820).
     ...(redirects
@@ -1148,7 +1181,8 @@ function DomainsTable({
           {
             key: "cloudflare",
             header: t`At Cloudflare`,
-            width: 248,
+            // Narrower beside a narrow list, where its words wrap, so the domain keeps its room.
+            width: narrow ? 200 : 248,
             render: (row: Row) => (row.first ? <PublishedCell domain={row.domain} /> : null),
           },
         ]
@@ -1164,7 +1198,7 @@ function DomainsTable({
     },
   ];
   return (
-    <>
+    <div ref={place_}>
       <Table<Row>
         className="apps-table domains-table"
         columns={columns}
@@ -1183,7 +1217,7 @@ function DomainsTable({
         }
       />
       {menu.element}
-    </>
+    </div>
   );
 }
 
@@ -1256,7 +1290,7 @@ function PhoneRow({
         <Glyph shape={shape} size={10} />
       </span>
       <span className="apps-phone-text">
-        <code className="apps-phone-name domains-at">{routeWhere(row.domain, row.route)}</code>
+        <code className="apps-phone-name domains-at">{atDots(routeWhere(row.domain, row.route))}</code>
         <span className={`${phoneWordClass(tone)} domains-phone-word`}>{word}</span>
         {/* Lines of their own, as what it reaches is half of what a row is for, and a clipped name says neither. */}
         <span className="domains-phone-target">

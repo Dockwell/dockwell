@@ -65,20 +65,22 @@ export async function settingsFlow(page: Page, { origin, step, shoot }: Settings
   await page.getByRole("heading", { level: 1, name: "General" }).waitFor();
 
   step(
-    "settings: Control plane says what runs it, where its state is, and the commands that back it up and upgrade it",
+    "settings: Control plane says what runs it, where its state is, how its own backups stand, and how to upgrade it",
   );
   await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Control plane" }).click();
   await page.getByRole("heading", { level: 1, name: "Control plane" }).waitFor();
   const store = page.getByRole("region", { name: "State store" });
   await store.getByText(/^SQLite \d/).waitFor();
   await store.getByText(/\/control\/state\.db$/).waitFor();
-  // Started by hand, as here, nothing it could name would stop it, so it says to, and only copies.
+  // The control plane backs itself up: the page says how its newest copy stands, with its actions there,
+  // never a command to copy it by hand (#1206 audit, D1).
   const backups = page.getByRole("region", { name: "Backups" });
-  await backups.getByText(/^None: Dockwell doesn't back itself up yet/).waitFor();
-  // The command, with Copy, and one line: no disclosure, no prose (#801).
-  await backups.getByText(/--exclude 'control\/key\*' -czf \/root\/dockwell-control\.tgz control agent &&/).waitFor();
-  await backups.getByText("As root, with dockwell run stopped").waitFor();
-  await backups.getByText("Then move both files off this server, each to a place of its own").waitFor();
+  await backups.getByText("Newest off-site copy").waitFor();
+  await backups.getByRole("button", { name: "Take one now" }).waitFor();
+  await backups.getByRole("button", { name: /^(Pick|Change) a destination$|^Change destination$/ }).waitFor();
+  if ((await backups.getByText(/doesn't back itself up|dockwell-control\.tgz/).count()) !== 0) {
+    fail("Control plane still says Dockwell doesn't back itself up, or gives a command to copy it by hand");
+  }
   await page.getByRole("region", { name: "Updates" }).getByText("Over SSH, to update to the newest release").waitFor();
   await page
     .getByRole("region", { name: "Updates" })

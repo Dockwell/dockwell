@@ -25,11 +25,11 @@ function fail(message: string): never {
 /**
  * Chooses PostgreSQL's volume in a sheet that opens on the first by name, which a
  * run with other apps makes one with nothing in it. The catalog's flow leaves two
- * called data, so each says whose it is.
+ * called data, so each says whose it is first, as "postgres · data" (#1206 audit, C1).
  */
 async function pickTheDatabase(sheet: Locator) {
   const volume = sheet.getByLabel("Volume");
-  const database = volume.locator("option", { hasText: /^data \(.*postgres/i });
+  const database = volume.locator("option", { hasText: /^[^·]*postgres[^·]* · data$/i });
   await volume.selectOption((await database.getAttribute("value")) ?? fail("PostgreSQL's data isn't on offer"));
 }
 

@@ -148,8 +148,13 @@ export function ComposeTemplates({
   const projectName = projects.options.find((p) => p.value === activeProject)?.label;
   const linkSearch = (id?: string) => ({ project: activeProject || undefined, template: id });
   const columns: TableColumn<ComposeTemplateSummary>[] = [
-    { key: "name", header: t`Name`, render: (row) => <TemplateLink row={row} /> },
-    { key: "revision", header: t`Revision`, render: (row) => <Tag words>r{row.revision.toString()}</Tag> },
+    { key: "name", primary: true, header: t`Name`, render: (row) => <TemplateLink row={row} /> },
+    {
+      key: "revision",
+      primary: true,
+      header: t`Revision`,
+      render: (row) => <Tag words>r{row.revision.toString()}</Tag>,
+    },
     { key: "inputs", header: t`Inputs`, render: (row) => row.inputCount },
     {
       key: "updated",
@@ -221,6 +226,7 @@ export function ComposeTemplates({
   const historyColumns: TableColumn<ComposeTemplateRevision>[] = [
     {
       key: "revision",
+      primary: true,
       header: t`Revision`,
       render: (row) => (
         <Button

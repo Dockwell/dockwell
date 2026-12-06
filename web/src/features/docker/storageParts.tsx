@@ -180,7 +180,7 @@ export function StorageAttachments({
     );
   const mode = (row: Attachment) => (row.readOnly ? <Tag words>{t`Read only`}</Tag> : null);
   const columns: TableColumn<Attachment>[] = [
-    { key: "name", header: t`Container`, width: "33%", render: link },
+    { key: "name", primary: true, header: t`Container`, width: "33%", render: link },
     ...(volumes
       ? [
           { key: "target", header: t`Mount target`, render: (row: Attachment) => <code>{row.mountTarget}</code> },

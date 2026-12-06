@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -272,21 +273,24 @@ func dnsState(c DNSCert, now time.Time) CertState {
 	switch {
 	case left <= 0 && c.Custom:
 		st.Phase, st.Problem = CertFailed, ProblemOther
-		st.Warning = fmt.Sprintf("Custom certificate expired on %s. Upload a new certificate or switch back to automatic HTTPS.", st.NotAfter.UTC().Format("2 January 2006"))
+		st.Warning = fmt.Sprintf("Custom certificate expired %s ago. Upload a new certificate or switch back to automatic HTTPS.", human.Span(-left))
 	case left <= WarnBefore && c.Custom:
 		st.Warning = fmt.Sprintf("Custom certificate expires in %s. Upload a new certificate before it expires.", daysLeft(left))
 	case left <= 0:
 		st.Phase, st.Problem = CertFailed, ProblemOther
-		st.Warning = fmt.Sprintf("Expired on %s, and the control plane hasn't renewed it, so it doesn't answer over HTTPS. Check that the control plane runs and reaches this server.", st.NotAfter.UTC().Format("2 January 2006"))
+		st.Warning = fmt.Sprintf("Expired %s ago, and the control plane hasn't renewed it, so it doesn't answer over HTTPS. Check that the control plane runs and reaches this server.", human.Span(-left))
 	case left <= WarnBefore:
 		st.Warning = fmt.Sprintf("Expires in %s, and the control plane hasn't renewed it. Check that the control plane runs and reaches this server.", daysLeft(left))
 	}
 	return st
 }
 
-// daysLeft says how long is left, in days.
+// daysLeft says how long is left, in whole days, rounded up, so a day and an hour
+// left is 2 days. A certificate's end is said as a length of time, never a date,
+// which would be one time zone's: the date is the status's NotAfter, for each reader
+// to see in theirs. How long ago one ran out is human.Span, rounded down.
 func daysLeft(d time.Duration) string {
-	days := int(math.Ceil(d.Hours() / 24))
+	days := max(1, int(math.Ceil(d.Hours()/24)))
 	if days == 1 {
 		return "1 day"
 	}

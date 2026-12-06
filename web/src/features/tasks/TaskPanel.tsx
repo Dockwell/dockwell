@@ -11,10 +11,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { sentence } from "../../lib/errors";
-import { dayDiff, formatClockSeconds, formatDateTime, formatDay } from "../../lib/format";
+import { dayDiff, formatClockSeconds, formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useNow, useTimeWords } from "../../lib/time";
 import { useMay } from "../auth/may";
+import { useWhenWords } from "../shell/When";
 import { TaskSheet } from "./TaskSheet";
 import { commandOf, nameOf, offline, runStatus, tookOf, useTaskRuns, useTaskWords } from "./useTasks";
 
@@ -68,7 +69,8 @@ export function TaskPanel({
     task.kind === TaskKind.APP && spec?.runs.case === "app"
       ? t`App ${spec.runs.value.service}`
       : task.servers.map((s) => s.serverName).join(", ");
-  const day = (r: TaskRun) => (r.startTime ? formatDateTime(timestampDate(r.startTime), i18n.locale) : "");
+  const whenWords = useWhenWords();
+  const day = (r: TaskRun) => (r.startTime ? whenWords(timestampDate(r.startTime)) : "");
   /** A run's day at an end of the strip, as Scheduled-Tasks labels it: "Today", "Yesterday", "13 Nov". */
   const end = (r: TaskRun | undefined) => {
     if (!r?.startTime) return "";

@@ -37,6 +37,7 @@ function List({ onOpen }: { onOpen: (row: Row) => void }) {
   const columns: TableColumn<Row>[] = [
     {
       key: "name",
+      primary: true,
       header: <SortHeader label="Name" sortKey="name" place={place} />,
       sort: place.sortOf("name"),
     },
@@ -246,7 +247,7 @@ describe("row menus across a list refresh (#956)", () => {
       keyOf: (row) => row.id,
     });
     const columns: TableColumn<LiveRow>[] = [
-      { key: "name", header: "Name" },
+      { key: "name", primary: true, header: "Name" },
       {
         key: "actions",
         header: "Actions",
@@ -419,7 +420,7 @@ describe("row menus across a list refresh (#956)", () => {
       return (
         <section tabIndex={-1} aria-label="Items list">
           <Table
-            columns={[{ key: "name", header: "Name" }]}
+            columns={[{ key: "name", primary: true, header: "Name" }]}
             rows={rows}
             caption="Items"
             onRowContextMenu={(row, at, el) => menu.open(row, at, el)}

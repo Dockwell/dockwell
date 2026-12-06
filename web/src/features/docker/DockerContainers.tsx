@@ -748,7 +748,7 @@ export function DockerContainers({
     return <ValuePreview values={values} />;
   };
   const columns: TableColumn<Row>[] = [
-    { key: "name", header: t`Name`, width: fleet ? "18%" : "19%", render: name },
+    { key: "name", primary: true, header: t`Name`, width: fleet ? "18%" : "19%", render: name },
     { key: "state", header: t`State`, width: 120, render: (row) => <ContainerStatus row={row.object} /> },
     ...(fleet
       ? [

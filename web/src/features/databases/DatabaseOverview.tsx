@@ -60,6 +60,7 @@ import "../servers/ServerMetrics.css";
 import { MayEdit } from "../auth/MayEdit";
 import { useMay } from "../auth/may";
 import { useRestoreWhole } from "../backups/RestoreWhole";
+import { When } from "../shell/When";
 import {
   connectionURL,
   engineName,
@@ -163,7 +164,7 @@ function WhoIsIn({ db, read }: { db: Database; read: DatabaseReading }) {
           }))}
           rowKey="id"
           columns={[
-            { key: "name", header: t`User`, render: (user) => <code>{user.name}</code> },
+            { key: "name", primary: true, header: t`User`, render: (user) => <code>{user.name}</code> },
             {
               key: "role",
               header: t`Access`,
@@ -615,16 +616,16 @@ function BackupsPanel({ db }: { db: Database }) {
         <div className="databases-fact">
           <dt>{t`Newest`}</dt>
           <dd>
-            {newest?.startedAt
-              ? [
-                  formatDateTime(timestampDate(newest.startedAt), i18n.locale),
-                  method(newest.method, newest.database),
-                  formatBytes(newest.sizeBytes, i18n.locale),
-                  took,
-                ]
+            {newest?.startedAt ? (
+              <>
+                <When at={timestampDate(newest.startedAt)} />
+                {[" ", method(newest.method, newest.database), formatBytes(newest.sizeBytes, i18n.locale), took]
                   .filter(Boolean)
-                  .join(" · ")
-              : t`None yet`}
+                  .join(" · ")}
+              </>
+            ) : (
+              t`None yet`
+            )}
           </dd>
         </div>
         {latest ? (

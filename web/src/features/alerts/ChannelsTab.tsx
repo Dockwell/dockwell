@@ -26,7 +26,6 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { sentence } from "../../lib/errors";
-import { formatClock, formatDateTime, sameDay } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
@@ -42,6 +41,7 @@ import {
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
 import { ReadFailed } from "../shell/ReadFailed";
+import { useWhenWords } from "../shell/When";
 import { AlertsPage } from "./AlertsPage";
 import { ChannelSheet } from "./ChannelSheet";
 import { channelConnection } from "./mail";
@@ -57,13 +57,10 @@ import {
   useSendTest,
 } from "./useAlerts";
 
-/** When something was sent: the time today, or the date and time before. */
+/** When something was sent, as every time a person reads is said: how long ago under a day, then the date. */
 function useWhen() {
-  const { i18n } = useLingui();
-  return (at: Date | undefined) => {
-    if (!at) return "";
-    return sameDay(at, new Date()) ? formatClock(at, i18n.locale) : formatDateTime(at, i18n.locale);
-  };
+  const words = useWhenWords();
+  return (at: Date | undefined) => (at ? words(at) : "");
 }
 
 /** A channel's mark and name, with where it sends under them. */
@@ -189,7 +186,7 @@ export function ChannelsTab({ search, onSearch }: ListRouteProps<ChannelsSearch>
   );
 
   const columns: TableColumn<AlertChannelInfo>[] = [
-    { key: "name", header: t`Channel`, render: (c) => <ChannelName channel={c} /> },
+    { key: "name", primary: true, header: t`Channel`, render: (c) => <ChannelName channel={c} /> },
     {
       key: "state",
       header: t`Status`,
@@ -451,7 +448,8 @@ function Deliveries({ deliveries }: { deliveries: readonly AlertDelivery[] }) {
   const failed = rows.filter((r) => r.failed.length > 0).length;
   const columns: TableColumn<Sent>[] = [
     { key: "at", header: t`Time`, width: 96, muted: true, render: (r) => when(r.at) },
-    { key: "about", header: t`Alert` },
+    // What a delivery is about names its row, as Backups' What does (#1206 audit's re-check, N5).
+    { key: "about", primary: true, header: t`Alert` },
     { key: "to", header: t`Sent to`, width: 240, muted: true, render: (r) => list(r.to) },
     {
       key: "ok",
