@@ -5393,6 +5393,18 @@ paths:
                         - ACTOR_KIND_HOOK
                     type: string
                     format: enum
+                - name: since
+                  in: query
+                  description: Only what happened at or after this time.
+                  schema:
+                    type: string
+                    format: date-time
+                - name: until
+                  in: query
+                  description: Only what happened at or before this time.
+                  schema:
+                    type: string
+                    format: date-time
             responses:
                 "200":
                     description: OK
@@ -5447,6 +5459,18 @@ paths:
                         - ACTOR_KIND_HOOK
                     type: string
                     format: enum
+                - name: since
+                  in: query
+                  description: Only what happened at or after this time.
+                  schema:
+                    type: string
+                    format: date-time
+                - name: until
+                  in: query
+                  description: Only what happened at or before this time.
+                  schema:
+                    type: string
+                    format: date-time
             responses:
                 "200":
                     description: OK
@@ -26116,8 +26140,9 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/IncidentChange'
-                    description: Changes in the 30 minutes before firing, newest first,
-                        at most 30.
+                    description: |-
+                        Changes in the 30 minutes before firing, newest first, at most 30: those
+                         nearest firing, with changes_cut set when there were more.
                 suspect:
                     $ref: '#/components/schemas/IncidentSuspect'
                 metrics:
@@ -26145,14 +26170,17 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Event'
-                    description: Relevant health transitions and this alert's own
-                        history.
+                    description: |-
+                        Relevant health transitions and this alert's own history, newest first.
+                         Health transitions are at most 30, those nearest firing, with events_cut
+                         set when there were more.
                 changesWhileOpen:
                     type: array
                     items:
                         $ref: '#/components/schemas/IncidentChange'
-                    description: Changes while the alert was open, newest first, at
-                        most 30.
+                    description: |-
+                        Changes while the alert was open, newest first, at most 30: those nearest
+                         firing, with changes_while_open_cut set when there were more.
                 changesApplicable:
                     type: boolean
                     description: An app, a server, or a failed change could be identified
@@ -26164,6 +26192,49 @@ components:
                     type: boolean
                     description: Some metrics couldn't be read. Other evidence is
                         still included.
+                logsAfterNeedAgentUpdate:
+                    type: boolean
+                    description: |-
+                        The server's agent is too old to read the lines after firing, so logs holds
+                         only those before it. Upgrading the agent on server_id adds the rest.
+                changesCut:
+                    type: boolean
+                    description: |-
+                        More changes started in the 30 minutes before firing than changes holds.
+                         It keeps the 30 nearest firing; ListEvents with since and until has them all.
+                changesWhileOpenCut:
+                    type: boolean
+                    description: |-
+                        More changes started while the alert was open than changes_while_open
+                         holds. It keeps the 30 nearest firing.
+                eventsCut:
+                    type: boolean
+                    description: |-
+                        The app's health changed more often in the 10 minutes after firing than
+                         events holds. It keeps the 30 transitions nearest firing.
+                checkAppUnavailable:
+                    type: boolean
+                    description: |-
+                        The routes couldn't be read to match an uptime check to its app, so the
+                         changes, logs and app metrics that need the app are left out. Reading the
+                         incident again tries once more, unless unreadable_route names why.
+                serverId:
+                    type: string
+                    description: |-
+                        The server the evidence is read from, by ID and name: the alert's own, or
+                         the one a failed change or an uptime check's routes name. Empty when there
+                         is none, or it was removed.
+                serverName:
+                    type: string
+                unreadableRoute:
+                    type: string
+                    description: |-
+                        With check_app_unavailable, a route whose spec can't be read, by name and
+                         environment ID. It may be the one for the checked host, and reading again
+                         won't change it: saving the route again, or removing it, does. Empty when
+                         what failed may pass on another read.
+                unreadableRouteEnvironmentId:
+                    type: string
             description: GetAlertIncidentResponse is the evidence held around when
                 the alert fired.
         GetArchiveJobResponse:

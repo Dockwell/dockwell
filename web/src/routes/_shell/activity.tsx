@@ -26,6 +26,17 @@ function readSearch(search: Record<string, unknown>): ActivitySearch {
     const value = text(key);
     if (value) out[key] = value;
   }
+  // A time range, in milliseconds, as an incident's page links to what happened while it was open.
+  const ms = (key: string) => {
+    const value = Number(search[key]);
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  };
+  const from = ms("from");
+  const to = ms("to");
+  // A range that ends before it starts holds nothing, so it's left out, both ends: the router
+  // keeps a key this leaves unset as the address had it, so it's set to undefined.
+  const ordered = from === undefined || to === undefined || from <= to;
+  Object.assign(out, { from: ordered ? from : undefined, to: ordered ? to : undefined });
   return out;
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
@@ -94,6 +95,30 @@ func TestAlertIncidentPermissionsAndLogs(t *testing.T) {
 		if _, err := read(&http.Client{Transport: rt}); connect.CodeOf(err) != connect.CodeUnauthenticated {
 			t.Errorf("unsigned request = %v, want unauthenticated", err)
 		}
+		// An older agent serves the lines before firing alone, and the incident says
+		// the rest needs it upgraded rather than that logs can't be read (#979).
+		agent := f.lastDocker
+		agent.stop()
+		waitConnected(t, f, agent.id.ServerID, false)
+		agent.hello = func(h *agentv1.Hello) { h.ReadsLogWindows = false }
+		agent.connect(t, f)
+		older, err := read(b)
+		if err != nil || older.GetLogState() != dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_AVAILABLE ||
+			!older.GetLogsAfterNeedAgentUpdate() || older.GetServerId() != agent.id.ServerID || older.GetServerName() != "hz-1" {
+			t.Fatalf("older agent's incident = state %v, after needs update %t, server %q %q, %v",
+				older.GetLogState(), older.GetLogsAfterNeedAgentUpdate(), older.GetServerId(), older.GetServerName(), err)
+		}
+		if got := older.GetLogs(); len(got) != 20 || got[19].GetLine().GetText() != "line +0" {
+			t.Fatalf("older agent's lines = %v", got)
+		}
+		agent.stop()
+		waitConnected(t, f, agent.id.ServerID, false)
+		agent.hello = nil
+		agent.connect(t, f)
+		if current, err := read(b); err != nil || current.GetLogsAfterNeedAgentUpdate() || len(current.GetLogs()) != 40 {
+			t.Fatalf("upgraded agent's incident = after needs update %t, %d lines, %v", current.GetLogsAfterNeedAgentUpdate(), len(current.GetLogs()), err)
+		}
+
 		hold := aMember(t, f)
 		for _, role := range []string{store.RoleDeveloper, store.RoleViewer} {
 			hold(in(project, role))

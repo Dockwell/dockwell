@@ -83,7 +83,7 @@ import {
 } from "./describe";
 import { MeshPathChanges } from "./MeshPathChanges";
 import { RecordedPlan } from "./RecordedPlan";
-import { type EventFilter, useEvents } from "./useEvents";
+import { type EventFilter, eventTimes, useEvents } from "./useEvents";
 import "./ActivityPage.css";
 import { placesOfChange, useMay } from "../auth/may";
 import { ServerStateFixButton, useServerState } from "../servers/serverState";
@@ -101,6 +101,10 @@ export interface ActivitySearch extends ListSearch {
   server?: string;
   resource?: string;
   event?: string;
+  /** What happened from this time, in milliseconds, as an incident links to what happened while it was open. */
+  from?: number;
+  /** And until this time, in milliseconds. */
+  to?: number;
 }
 
 const KINDS: Readonly<Record<ActivityKind, EventKind>> = {
@@ -147,14 +151,22 @@ export function ActivityPage({
       resourceId: search.resource ?? "",
       actorId: search.actor && search.actor !== DOCKWELL_ACTOR ? search.actor : "",
       actorKind: search.actor === DOCKWELL_ACTOR ? ActorKind.DOCKWELL : ActorKind.UNSPECIFIED,
+      since: search.from,
+      until: search.to,
     }),
-    [search.kind, search.server, search.resource, search.actor],
+    [search.kind, search.server, search.resource, search.actor, search.from, search.to],
   );
   const { state, older, loadingOlder, olderError, loadOlder } = useEvents(filter);
   // How many each view holds, under every filter but the view's own, as Activity draws them on the views (#639).
   const counted = useQuery(
     EventService.method.countEvents,
-    { serverId: filter.serverId, resourceId: filter.resourceId, actorId: filter.actorId, actorKind: filter.actorKind },
+    {
+      serverId: filter.serverId,
+      resourceId: filter.resourceId,
+      actorId: filter.actorId,
+      actorKind: filter.actorKind,
+      ...eventTimes(filter),
+    },
     // Every half minute too, as the list watches only its own view, so other views' events reach the counts.
     { placeholderData: keepPreviousData, refetchInterval: COUNTS_EVERY_MS },
   );
@@ -440,7 +452,7 @@ export function searchWithout(search: ActivitySearch): ActivitySearch {
 }
 
 function filtered(search: ActivitySearch): boolean {
-  return Boolean(search.kind || search.actor || search.server || search.resource);
+  return Boolean(search.kind || search.actor || search.server || search.resource || search.from || search.to);
 }
 
 interface Day {
@@ -869,10 +881,11 @@ function Scopes({
   const { t } = useLingui();
   const strings = useUIStrings();
   const { servers } = useFleetView();
+  const timeRange = useTimeRangeWords();
   // Only the kind of resource the ID names: its prefix says which.
   const kind = search.resource ? kindOf(search.resource) : "";
   const resources = useQuery(ResourceService.method.listResources, { kind }, { enabled: kind !== "" });
-  if (!search.server && !search.resource) return null;
+  if (!search.server && !search.resource && !search.from && !search.to) return null;
   // A removed server is in no fleet, but its events still name it.
   const server =
     servers?.find((s) => s.id === search.server)?.name ||
@@ -904,8 +917,37 @@ function Scopes({
           onRemove={() => onSearch({ ...search, resource: undefined, event: undefined })}
         />
       ) : null}
+      {search.from || search.to ? (
+        <Tag
+          icon="clock"
+          label={t`time`}
+          value={timeRange(search.from, search.to)}
+          removeLabel={t`the time filter`}
+          onRemove={() => onSearch({ ...search, from: undefined, to: undefined, event: undefined })}
+        />
+      ) : null}
     </div>
   );
+}
+
+/** A time filter in words: "3 Dec 2026, 12:01 to 12:44", from a time, or until one. */
+export function useTimeRangeWords(): (from: number | undefined, to: number | undefined) => string {
+  const { t, i18n } = useLingui();
+  return (from, to) => {
+    const when = (at: number) => formatDateTime(new Date(at), i18n.locale);
+    if (from !== undefined && to !== undefined) {
+      const start = when(from);
+      // The same day says its date once.
+      const end = sameDay(new Date(from), new Date(to)) ? formatClock(new Date(to), i18n.locale) : when(to);
+      return t`${start} to ${end}`;
+    }
+    if (from !== undefined) {
+      const start = when(from);
+      return t`from ${start}`;
+    }
+    const end = when(to ?? 0);
+    return t`until ${end}`;
+  };
 }
 
 /** The kinds whose IDs say what they are, by their prefix. */

@@ -694,11 +694,23 @@ msgstr "With variables and secrets"
 msgid "Yesterday"
 msgstr "Yesterday"
 
+msgid "from {start}"
+msgstr "from {start}"
+
 msgid "the resource filter"
 msgstr "the resource filter"
 
 msgid "the server filter"
 msgstr "the server filter"
+
+msgid "the time filter"
+msgstr "the time filter"
+
+msgid "time"
+msgstr "time"
+
+msgid "until {end}"
+msgstr "until {end}"
 
 msgid "{count, plural, one {{long} · # event} other {{long} · # events}}"
 msgstr "{count, plural, one {{long} · # event} other {{long} · # events}}"
@@ -711,6 +723,9 @@ msgstr "{count}, from {first} to {last}"
 
 msgid "{server}'s agent keeps its cache under a key it made since the control plane last sent it anything, as after a reinstall, or a data folder that was lost. If neither happened, something else may hold this server's identity: remove {server} from the fleet and join it again, which gives it a new one."
 msgstr "{server}'s agent keeps its cache under a key it made since the control plane last sent it anything, as after a reinstall, or a data folder that was lost. If neither happened, something else may hold this server's identity: remove {server} from the fleet and join it again, which gives it a new one."
+
+msgid "{start} to {end}"
+msgstr "{start} to {end}"
 
 msgid "{times, plural, one {# time} other {# times}}"
 msgstr "{times, plural, one {# time} other {# times}}"
@@ -3383,6 +3398,9 @@ msgstr "No app logs were kept for this window"
 msgid "No changes while the alert was open"
 msgstr "No changes while the alert was open"
 
+msgid "No lines were kept from the 5 minutes before it fired"
+msgstr "No lines were kept from the 5 minutes before it fired"
+
 msgid "No metrics were recorded in this window"
 msgstr "No metrics were recorded in this window"
 
@@ -3404,6 +3422,12 @@ msgstr "Reading app logs requires the logs grant"
 msgid "Reading app logs timed out"
 msgstr "Reading app logs timed out"
 
+msgid "Remove route"
+msgstr "Remove route"
+
+msgid "Remove the domain {unreadableRoute}"
+msgstr "Remove the domain {unreadableRoute}"
+
 msgid "Reporting"
 msgstr "Reporting"
 
@@ -3413,14 +3437,26 @@ msgstr "Retry"
 msgid "Roll back to {target}"
 msgstr "Roll back to {target}"
 
+msgid "Route {unreadableRoute} can't be read, so this check couldn't be matched to its app"
+msgstr "Route {unreadableRoute} can't be read, so this check couldn't be matched to its app"
+
+msgid "See all in Activity"
+msgstr "See all in Activity"
+
 msgid "Server reporting"
 msgstr "Server reporting"
 
 msgid "Some metrics couldn't be loaded"
 msgstr "Some metrics couldn't be loaded"
 
-msgid "The server is away"
-msgstr "The server is away"
+msgid "The rest are spread over the apps this check leads to"
+msgstr "The rest are spread over the apps this check leads to"
+
+msgid "The server is away, so its logs can't be read now"
+msgstr "The server is away, so its logs can't be read now"
+
+msgid "This check couldn't be matched to its app, so its changes and logs aren't shown"
+msgstr "This check couldn't be matched to its app, so its changes and logs aren't shown"
 
 msgid "This is the change the alert reported as failed."
 msgstr "This is the change the alert reported as failed."
@@ -3430,6 +3466,9 @@ msgstr "This was the latest change to the affected app before the alert fired."
 
 msgid "This was the latest change to the affected server before the alert fired."
 msgstr "This was the latest change to the affected server before the alert fired."
+
+msgid "Upgrade the agent on {serverName} to see the lines after it fired"
+msgstr "Upgrade the agent on {serverName} to see the lines after it fired"
 
 msgid "Uptime check"
 msgstr "Uptime check"
@@ -3445,6 +3484,18 @@ msgstr "What changed while it was open"
 
 msgid "What has changed since it fired"
 msgstr "What has changed since it fired"
+
+msgid "{count, plural, one {Showing the # nearest firing} other {Showing the # nearest firing}}"
+msgstr "{count, plural, one {Showing the # nearest firing} other {Showing the # nearest firing}}"
+
+msgid "{count, plural, one {Showing the first # since it fired} other {Showing the first # since it fired}}"
+msgstr "{count, plural, one {Showing the first # since it fired} other {Showing the first # since it fired}}"
+
+msgid "{serverName} is away, so its logs can't be read now"
+msgstr "{serverName} is away, so its logs can't be read now"
+
+msgid "{title}, so its logs can't be read now"
+msgstr "{title}, so its logs can't be read now"
 
 msgid "Alert rules"
 msgstr "Alert rules"

@@ -97,6 +97,10 @@ message ListEventsRequest {
   // Only what actors of one kind did, such as Dockwell on its own, or
   // someone in a shell on the control server.
   ActorKind actor_kind = 7;
+  // Only what happened at or after this time.
+  google.protobuf.Timestamp since = 8;
+  // Only what happened at or before this time.
+  google.protobuf.Timestamp until = 9;
 }
 
 // ListEventsResponse is a page of events.
@@ -118,6 +122,10 @@ message CountEventsRequest {
   string actor_id = 3;
   // Only what actors of one kind did.
   ActorKind actor_kind = 4;
+  // Only what happened at or after this time.
+  google.protobuf.Timestamp since = 5;
+  // Only what happened at or before this time.
+  google.protobuf.Timestamp until = 6;
 }
 
 // CountEventsResponse is how many events of each kind the caller may list.

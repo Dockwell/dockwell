@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { timestampMs } from "@bufbuild/protobuf/wkt";
+import { timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { ActorKind, type Event, EventKind, EventService, type WatchEventsResponse } from "@dockwell/api";
@@ -17,6 +17,18 @@ export interface EventFilter {
   resourceId: string;
   actorId: string;
   actorKind: ActorKind;
+  /** What happened at or after this time, in milliseconds, when set. */
+  since?: number | undefined;
+  /** What happened at or before this time, in milliseconds, when set. */
+  until?: number | undefined;
+}
+
+/** A filter's time range as ListEvents and CountEvents take it. */
+export function eventTimes(filter: Pick<EventFilter, "since" | "until">) {
+  return {
+    ...(filter.since !== undefined ? { since: timestampFromMs(filter.since) } : {}),
+    ...(filter.until !== undefined ? { until: timestampFromMs(filter.until) } : {}),
+  };
 }
 
 export type EventsState =
@@ -102,7 +114,7 @@ export function useEvents(filter: EventFilter): Events {
   const loaded = useRef<Loaded>({ events: new Map(), older: "" });
   // The older page being read, if one is.
   const listing = useRef<AbortController | undefined>(undefined);
-  const { serverId, resourceId, actorId, actorKind } = filter;
+  const { serverId, resourceId, actorId, actorKind, since, until } = filter;
   // The kinds as one value, so a new array of the same kinds doesn't watch again.
   const kindList = filter.kinds.join(",");
 
@@ -152,11 +164,18 @@ export function useEvents(filter: EventFilter): Events {
     // The tab's one stream carries every event. A timeline of all of them takes it
     // as it comes; one that's filtered reads its own newest page, as the stream's
     // holds every kind, and takes from the stream what matches it from then on.
+    const timed = since !== undefined || until !== undefined;
     const filtered =
-      kinds.length > 0 || serverId !== "" || resourceId !== "" || actorId !== "" || actorKind !== ActorKind.UNSPECIFIED;
+      kinds.length > 0 ||
+      serverId !== "" ||
+      resourceId !== "" ||
+      actorId !== "" ||
+      actorKind !== ActorKind.UNSPECIFIED ||
+      timed;
     // What only the control plane can match, it matches: such a timeline reads its page again as events come.
     // The Fleet kind is a view across the others, which only the control plane knows a change's place in.
-    const matchedHere = serverId === "" && resourceId === "" && !kinds.includes(EventKind.FLEET);
+    // So is a time range, as a change's place on the timeline is when it started applying.
+    const matchedHere = serverId === "" && resourceId === "" && !kinds.includes(EventKind.FLEET) && !timed;
     const matches = (event: Event) =>
       (kinds.length === 0 || kinds.includes(event.kind)) &&
       (actorId === "" || event.actor?.id === actorId) &&
@@ -169,7 +188,7 @@ export function useEvents(filter: EventFilter): Events {
         BACKOFF,
         async (connected, attempt) => {
           const page = await client.listEvents(
-            { kinds, serverId, resourceId, actorId, actorKind, pageSize: PAGE_SIZE },
+            { kinds, serverId, resourceId, actorId, actorKind, pageSize: PAGE_SIZE, ...eventTimes({ since, until }) },
             { signal: attempt },
           );
           connected();
@@ -219,7 +238,7 @@ export function useEvents(filter: EventFilter): Events {
       unwatch();
       stopListing();
     };
-  }, [hub, transport, kindList, serverId, resourceId, actorId, actorKind, stopListing]);
+  }, [hub, transport, kindList, serverId, resourceId, actorId, actorKind, since, until, stopListing]);
 
   const loadOlder = useCallback(() => {
     const into = loaded.current;
@@ -238,6 +257,7 @@ export function useEvents(filter: EventFilter): Events {
           actorKind,
           pageSize: PAGE_SIZE,
           pageToken: into.older,
+          ...eventTimes({ since, until }),
         },
         { signal: abort.signal },
       )
@@ -262,7 +282,7 @@ export function useEvents(filter: EventFilter): Events {
           setLoadingOlder(false);
         }
       });
-  }, [transport, kindList, serverId, resourceId, actorId, actorKind]);
+  }, [transport, kindList, serverId, resourceId, actorId, actorKind, since, until]);
 
   return {
     state: shown.state,

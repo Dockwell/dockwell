@@ -933,16 +933,20 @@ type GetAlertIncidentResponse struct {
 	// The time axis for the changes and metrics. Logs use a shorter window.
 	WindowStart *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=window_start,json=windowStart,proto3" json:"window_start,omitempty"`
 	WindowEnd   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=window_end,json=windowEnd,proto3" json:"window_end,omitempty"`
-	// Changes in the 30 minutes before firing, newest first, at most 30.
+	// Changes in the 30 minutes before firing, newest first, at most 30: those
+	// nearest firing, with changes_cut set when there were more.
 	Changes []*IncidentChange `protobuf:"bytes,5,rep,name=changes,proto3" json:"changes,omitempty"`
 	Suspect *IncidentSuspect  `protobuf:"bytes,6,opt,name=suspect,proto3" json:"suspect,omitempty"`
 	Metrics []*IncidentMetric `protobuf:"bytes,7,rep,name=metrics,proto3" json:"metrics,omitempty"`
 	// Up to 40 lines near firing, in time order.
 	Logs     []*IncidentLog   `protobuf:"bytes,8,rep,name=logs,proto3" json:"logs,omitempty"`
 	LogState IncidentLogState `protobuf:"varint,9,opt,name=log_state,json=logState,proto3,enum=dockwell.v1.IncidentLogState" json:"log_state,omitempty"`
-	// Relevant health transitions and this alert's own history.
+	// Relevant health transitions and this alert's own history, newest first.
+	// Health transitions are at most 30, those nearest firing, with events_cut
+	// set when there were more.
 	Events []*Event `protobuf:"bytes,10,rep,name=events,proto3" json:"events,omitempty"`
-	// Changes while the alert was open, newest first, at most 30.
+	// Changes while the alert was open, newest first, at most 30: those nearest
+	// firing, with changes_while_open_cut set when there were more.
 	ChangesWhileOpen []*IncidentChange `protobuf:"bytes,11,rep,name=changes_while_open,json=changesWhileOpen,proto3" json:"changes_while_open,omitempty"`
 	// An app, a server, or a failed change could be identified for the change read.
 	ChangesApplicable bool `protobuf:"varint,12,opt,name=changes_applicable,json=changesApplicable,proto3" json:"changes_applicable,omitempty"`
@@ -950,8 +954,35 @@ type GetAlertIncidentResponse struct {
 	ServiceEnvironmentId string `protobuf:"bytes,13,opt,name=service_environment_id,json=serviceEnvironmentId,proto3" json:"service_environment_id,omitempty"`
 	// Some metrics couldn't be read. Other evidence is still included.
 	MetricsUnavailable bool `protobuf:"varint,14,opt,name=metrics_unavailable,json=metricsUnavailable,proto3" json:"metrics_unavailable,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The server's agent is too old to read the lines after firing, so logs holds
+	// only those before it. Upgrading the agent on server_id adds the rest.
+	LogsAfterNeedAgentUpdate bool `protobuf:"varint,15,opt,name=logs_after_need_agent_update,json=logsAfterNeedAgentUpdate,proto3" json:"logs_after_need_agent_update,omitempty"`
+	// More changes started in the 30 minutes before firing than changes holds.
+	// It keeps the 30 nearest firing; ListEvents with since and until has them all.
+	ChangesCut bool `protobuf:"varint,16,opt,name=changes_cut,json=changesCut,proto3" json:"changes_cut,omitempty"`
+	// More changes started while the alert was open than changes_while_open
+	// holds. It keeps the 30 nearest firing.
+	ChangesWhileOpenCut bool `protobuf:"varint,17,opt,name=changes_while_open_cut,json=changesWhileOpenCut,proto3" json:"changes_while_open_cut,omitempty"`
+	// The app's health changed more often in the 10 minutes after firing than
+	// events holds. It keeps the 30 transitions nearest firing.
+	EventsCut bool `protobuf:"varint,18,opt,name=events_cut,json=eventsCut,proto3" json:"events_cut,omitempty"`
+	// The routes couldn't be read to match an uptime check to its app, so the
+	// changes, logs and app metrics that need the app are left out. Reading the
+	// incident again tries once more, unless unreadable_route names why.
+	CheckAppUnavailable bool `protobuf:"varint,19,opt,name=check_app_unavailable,json=checkAppUnavailable,proto3" json:"check_app_unavailable,omitempty"`
+	// The server the evidence is read from, by ID and name: the alert's own, or
+	// the one a failed change or an uptime check's routes name. Empty when there
+	// is none, or it was removed.
+	ServerId   string `protobuf:"bytes,20,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ServerName string `protobuf:"bytes,21,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	// With check_app_unavailable, a route whose spec can't be read, by name and
+	// environment ID. It may be the one for the checked host, and reading again
+	// won't change it: saving the route again, or removing it, does. Empty when
+	// what failed may pass on another read.
+	UnreadableRoute              string `protobuf:"bytes,22,opt,name=unreadable_route,json=unreadableRoute,proto3" json:"unreadable_route,omitempty"`
+	UnreadableRouteEnvironmentId string `protobuf:"bytes,23,opt,name=unreadable_route_environment_id,json=unreadableRouteEnvironmentId,proto3" json:"unreadable_route_environment_id,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *GetAlertIncidentResponse) Reset() {
@@ -1080,6 +1111,69 @@ func (x *GetAlertIncidentResponse) GetMetricsUnavailable() bool {
 		return x.MetricsUnavailable
 	}
 	return false
+}
+
+func (x *GetAlertIncidentResponse) GetLogsAfterNeedAgentUpdate() bool {
+	if x != nil {
+		return x.LogsAfterNeedAgentUpdate
+	}
+	return false
+}
+
+func (x *GetAlertIncidentResponse) GetChangesCut() bool {
+	if x != nil {
+		return x.ChangesCut
+	}
+	return false
+}
+
+func (x *GetAlertIncidentResponse) GetChangesWhileOpenCut() bool {
+	if x != nil {
+		return x.ChangesWhileOpenCut
+	}
+	return false
+}
+
+func (x *GetAlertIncidentResponse) GetEventsCut() bool {
+	if x != nil {
+		return x.EventsCut
+	}
+	return false
+}
+
+func (x *GetAlertIncidentResponse) GetCheckAppUnavailable() bool {
+	if x != nil {
+		return x.CheckAppUnavailable
+	}
+	return false
+}
+
+func (x *GetAlertIncidentResponse) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *GetAlertIncidentResponse) GetServerName() string {
+	if x != nil {
+		return x.ServerName
+	}
+	return ""
+}
+
+func (x *GetAlertIncidentResponse) GetUnreadableRoute() string {
+	if x != nil {
+		return x.UnreadableRoute
+	}
+	return ""
+}
+
+func (x *GetAlertIncidentResponse) GetUnreadableRouteEnvironmentId() string {
+	if x != nil {
+		return x.UnreadableRouteEnvironmentId
+	}
+	return ""
 }
 
 // IncidentChange is a change that affected the alert's app or server.
@@ -2895,7 +2989,7 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x16\n" +
 	"\x06firing\x18\x03 \x01(\x05R\x06firing\")\n" +
 	"\x17GetAlertIncidentRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xfa\x05\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x93\t\n" +
 	"\x18GetAlertIncidentResponse\x12(\n" +
 	"\x05alert\x18\x01 \x01(\v2\x12.dockwell.v1.AlertR\x05alert\x12\x1d\n" +
 	"\n" +
@@ -2913,7 +3007,19 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x12changes_while_open\x18\v \x03(\v2\x1b.dockwell.v1.IncidentChangeR\x10changesWhileOpen\x12-\n" +
 	"\x12changes_applicable\x18\f \x01(\bR\x11changesApplicable\x124\n" +
 	"\x16service_environment_id\x18\r \x01(\tR\x14serviceEnvironmentId\x12/\n" +
-	"\x13metrics_unavailable\x18\x0e \x01(\bR\x12metricsUnavailable\"\xe2\x01\n" +
+	"\x13metrics_unavailable\x18\x0e \x01(\bR\x12metricsUnavailable\x12>\n" +
+	"\x1clogs_after_need_agent_update\x18\x0f \x01(\bR\x18logsAfterNeedAgentUpdate\x12\x1f\n" +
+	"\vchanges_cut\x18\x10 \x01(\bR\n" +
+	"changesCut\x123\n" +
+	"\x16changes_while_open_cut\x18\x11 \x01(\bR\x13changesWhileOpenCut\x12\x1d\n" +
+	"\n" +
+	"events_cut\x18\x12 \x01(\bR\teventsCut\x122\n" +
+	"\x15check_app_unavailable\x18\x13 \x01(\bR\x13checkAppUnavailable\x12\x1b\n" +
+	"\tserver_id\x18\x14 \x01(\tR\bserverId\x12\x1f\n" +
+	"\vserver_name\x18\x15 \x01(\tR\n" +
+	"serverName\x12)\n" +
+	"\x10unreadable_route\x18\x16 \x01(\tR\x0funreadableRoute\x12E\n" +
+	"\x1funreadable_route_environment_id\x18\x17 \x01(\tR\x1cunreadableRouteEnvironmentId\"\xe2\x01\n" +
 	"\x0eIncidentChange\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12.\n" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12(\n" +

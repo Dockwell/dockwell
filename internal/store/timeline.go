@@ -45,6 +45,9 @@ type TimelineFilter struct {
 	// did, such as "user:"; a prefix without a colon is a whole name, such
 	// as "dockwell".
 	ActorPrefixes []string
+	// From and Until keep what happened in a closed interval of time, each when
+	// set, as Activity narrowed to an incident has it.
+	From, Until time.Time
 }
 
 // TimelineCursor is a place in the timeline: an entry's time and ID.
@@ -206,6 +209,14 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 		if !q.Since.IsZero() {
 			w = append(w, at+" >= ?")
 			args = append(args, millis(q.Since))
+		}
+		if !f.From.IsZero() {
+			w = append(w, at+" >= ?")
+			args = append(args, millis(f.From))
+		}
+		if !f.Until.IsZero() {
+			w = append(w, at+" <= ?")
+			args = append(args, millis(f.Until))
 		}
 		switch {
 		case q.Before != nil:

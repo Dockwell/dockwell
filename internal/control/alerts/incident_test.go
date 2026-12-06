@@ -6,7 +6,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,10 +31,12 @@ const incidentTestContainer = "aaaaaaaaaaaa" + "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 type testIncidentLogs struct {
 	page *dockwellv1.ReadLogsResponse
 	err  error
+	// older is an agent too old to read the lines after firing.
+	older bool
 }
 
-func (f testIncidentLogs) ReadIncident(_ context.Context, _, _ string, _, _, _ time.Time) (*dockwellv1.ReadLogsResponse, error) {
-	return f.page, f.err
+func (f testIncidentLogs) ReadIncident(_ context.Context, _, _ string, _, _, _ time.Time) (*dockwellv1.ReadLogsResponse, bool, error) {
+	return f.page, f.older, f.err
 }
 
 func seedIncident(t testing.TB, backend store.Backend, noise int) (*store.DB, *Handler, time.Time, string) {
@@ -191,7 +196,7 @@ func TestIncidentEvidence(t *testing.T) {
 			}{
 				{"chg_fix", 25 * time.Minute}, {"chg_later", 26 * time.Minute},
 			} {
-				if err := incidentTestChange(t.Context(), tx, c.id, "svc_app", "srv_example", store.ChangeApplied, at.Add(c.offset)); err != nil {
+				if err := incidentTestChange(t.Context(), tx, c.id, store.ChangeApplied, at.Add(c.offset)); err != nil {
 					return err
 				}
 			}
@@ -265,11 +270,11 @@ func TestServerIncidentUsesServerEvidence(t *testing.T) {
 	})
 }
 
-func incidentTestChange(ctx context.Context, tx *store.RevisionTx, changeID, app, server, state string, at time.Time) error {
+func incidentTestChange(ctx context.Context, tx *store.RevisionTx, changeID, state string, at time.Time) error {
 	c := store.Change{
 		ID: changeID, State: store.ChangePlanned, Summary: changeID, Actor: "cli:planner", CreatedAt: at, Plan: []byte("{}"),
-		Items:   []store.ChangeItem{{ResourceID: app, Kind: "service", Scope: "env_demo", Name: "app"}},
-		Servers: []string{server},
+		Items:   []store.ChangeItem{{ResourceID: "svc_app", Kind: "service", Scope: "env_demo", Name: "app"}},
+		Servers: []string{"srv_example"},
 	}
 	if err := tx.CreateChange(ctx, c); err != nil {
 		return err
@@ -285,7 +290,7 @@ func TestIncidentUptimeAndFailedChangeTargets(t *testing.T) {
 		db, h, at, _ := seedIncident(t, backend, 0)
 		ctx := t.Context()
 		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
-			if err := incidentTestChange(ctx, tx, "chg_slow", "svc_app", "srv_example", store.ChangeFailed, at.Add(-45*time.Minute)); err != nil {
+			if err := incidentTestChange(ctx, tx, "chg_slow", store.ChangeFailed, at.Add(-45*time.Minute)); err != nil {
 				return err
 			}
 			spec, err := proto.Marshal(&resourcev1.Route{Domain: "app.example.com", Path: "/", Service: "app"})
@@ -331,6 +336,10 @@ func TestIncidentUptimeAndFailedChangeTargets(t *testing.T) {
 				got.GetChangesApplicable() != tt.applicable {
 				t.Errorf("%s: app %q, changes applicable %t, suspect %v", tt.id, got.GetServiceId(), got.GetChangesApplicable(), got.GetSuspect())
 			}
+			// The server a failed change or a check's routes name, which the alert itself doesn't.
+			if want := map[bool]string{true: "srv_example"}[tt.applicable]; got.GetServerId() != want || got.GetAlert().GetServerId() != "" {
+				t.Errorf("%s: evidence server %q, alert server %q", tt.id, got.GetServerId(), got.GetAlert().GetServerId())
+			}
 			if tt.id == "alt_slow" && (got.GetSuspect().GetReason() != dockwellv1.IncidentSuspectReason_INCIDENT_SUSPECT_REASON_FAILED_CHANGE ||
 				!got.GetSuspect().GetChange().GetTime().AsTime().Equal(at.Add(-45*time.Minute))) {
 				t.Errorf("failed change = %v", got.GetSuspect())
@@ -338,6 +347,114 @@ func TestIncidentUptimeAndFailedChangeTargets(t *testing.T) {
 		}
 	})
 }
+
+// A route that can't be read costs the uptime check's app match alone, never the
+// alert, and each read opens only the routes that changed (#979).
+func TestIncidentUptimeMatchDegradesAndCaches(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, h, at, _ := seedIncident(t, backend, 0)
+		ctx := t.Context()
+		addRoute := func(id, name, change string, spec []byte) {
+			t.Helper()
+			if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+				_, err := tx.AddRevision(ctx, store.NewRevision{
+					ID: id, Kind: string(route.Kind), Scope: "env_demo", Name: name, Change: change, At: at, Spec: spec,
+				})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		spec, err := proto.Marshal(&resourcev1.Route{Domain: "app.example.com", Path: "/", Service: "app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		addRoute("rt_app", "app", "chg_suspect", spec)
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.OpenAlert(ctx, store.Alert{
+				ID: "alt_check", RuleID: "alr_example", Thing: "check:match", SubjectID: "chk_match", OpenedAt: at,
+				Condition: int32(resourcev1.AlertRule_CONDITION_CHECK_DOWN), Facts: Facts{Where: "app.example.com"}.json(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		get := func() *dockwellv1.GetAlertIncidentResponse {
+			t.Helper()
+			res, err := h.GetAlertIncident(ctx, connect.NewRequest(&dockwellv1.GetAlertIncidentRequest{Id: "alt_check"}))
+			if err != nil {
+				t.Fatalf("one route's trouble failed the incident: %v", err)
+			}
+			return res.Msg
+		}
+		var opened atomic.Int32
+		openRoute = func(ctx context.Context, tx *store.Tx, r *store.Resource) (routeTarget, error) {
+			opened.Add(1)
+			return openRouteTarget(ctx, tx, r)
+		}
+		t.Cleanup(func() { openRoute = openRouteTarget })
+		if got := get(); got.GetServiceId() != "svc_app" || got.GetCheckAppUnavailable() || opened.Load() != 1 {
+			t.Fatalf("matched check = %q, unavailable %t, %d routes opened", got.GetServiceId(), got.GetCheckAppUnavailable(), opened.Load())
+		}
+		// A page read again every 15 seconds opens no route that hasn't changed.
+		if got := get(); got.GetServiceId() != "svc_app" || opened.Load() != 1 {
+			t.Errorf("read again = app %q, %d routes opened", got.GetServiceId(), opened.Load())
+		}
+
+		// A route that can't be read is said once, and named, however often the page reads.
+		warned := &countingHandler{}
+		h.logger = slog.New(warned)
+		addRoute("rt_broken", "broken", "chg_suspect", []byte{0xff, 0xff})
+		got := get()
+		if !got.GetCheckAppUnavailable() || got.GetServiceId() != "" || got.GetChangesApplicable() ||
+			got.GetAlert().GetId() != "alt_check" || got.GetLogState() != dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_NOT_APPLICABLE {
+			t.Errorf("unreadable route = unavailable %t, app %q, changes %t, alert %v", got.GetCheckAppUnavailable(), got.GetServiceId(), got.GetChangesApplicable(), got.GetAlert())
+		}
+		if got.GetUnreadableRoute() != "broken" || got.GetUnreadableRouteEnvironmentId() != "env_demo" {
+			t.Errorf("unreadable route named %q in %q", got.GetUnreadableRoute(), got.GetUnreadableRouteEnvironmentId())
+		}
+		// A revision never changes, so reading again neither opens it nor says it again.
+		was := opened.Load()
+		for range 3 {
+			if got := get(); !got.GetCheckAppUnavailable() || got.GetUnreadableRoute() != "broken" {
+				t.Errorf("unreadable route read again = unavailable %t, route %q", got.GetCheckAppUnavailable(), got.GetUnreadableRoute())
+			}
+		}
+		if opened.Load() != was || warned.count.Load() != 1 {
+			t.Errorf("read again 3 times: %d more opened, %d warnings", opened.Load()-was, warned.count.Load())
+		}
+		// Its next revision reads, the match comes back, and what the cache held
+		// of the revision before goes.
+		fixed, err := proto.Marshal(&resourcev1.Route{Domain: "other.example.com", Service: "other"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		addRoute("rt_broken", "broken", "chg_suspect", fixed)
+		if got := get(); got.GetCheckAppUnavailable() || got.GetUnreadableRoute() != "" || got.GetServiceId() != "svc_app" {
+			t.Errorf("after the route reads = unavailable %t, route %q, app %q", got.GetCheckAppUnavailable(), got.GetUnreadableRoute(), got.GetServiceId())
+		}
+		h.checkRoutes.mu.Lock()
+		cached := slices.Collect(maps.Keys(h.checkRoutes.read))
+		_, old := h.checkRoutes.read[routeKey{"rt_broken", 1}]
+		_, current := h.checkRoutes.read[routeKey{"rt_broken", 2}]
+		h.checkRoutes.mu.Unlock()
+		if len(cached) != 2 || old || !current {
+			t.Errorf("cached %v, want rt_app and rt_broken's second revision alone", cached)
+		}
+	})
+}
+
+// countingHandler counts the warnings a handler logs.
+type countingHandler struct{ count atomic.Int32 }
+
+func (c *countingHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (c *countingHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Level == slog.LevelWarn {
+		c.count.Add(1)
+	}
+	return nil
+}
+func (c *countingHandler) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *countingHandler) WithGroup(string) slog.Handler      { return c }
 
 func TestIncidentMetricsErrorKeepsEvidence(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
@@ -352,16 +469,27 @@ func TestIncidentMetricsErrorKeepsEvidence(t *testing.T) {
 }
 
 func TestIncidentLogStates(t *testing.T) {
+	before := &dockwellv1.ReadLogsResponse{
+		Sources: []*dockwellv1.LogSource{{Id: "c1", ServerId: "srv_example", ContainerName: "app-1"}},
+		Chunks: []*dockwellv1.LogChunk{{SourceId: "c1", Lines: []*dockwellv1.LogLine{{
+			Time: timestamppb.New(t0.Add(-time.Second)), Text: "ERROR can't reach the database",
+		}}}},
+	}
 	for _, tt := range []struct {
-		name string
-		logs testIncidentLogs
-		want dockwellv1.IncidentLogState
+		name  string
+		logs  testIncidentLogs
+		want  dockwellv1.IncidentLogState
+		lines int
 	}{
-		{"empty", testIncidentLogs{page: &dockwellv1.ReadLogsResponse{}}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_NOT_KEPT},
+		{"empty", testIncidentLogs{page: &dockwellv1.ReadLogsResponse{}}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_NOT_KEPT, 0},
 		{"away", testIncidentLogs{page: &dockwellv1.ReadLogsResponse{Servers: []*dockwellv1.ServerLogStatus{{
 			State: dockwellv1.ServerLogState_SERVER_LOG_STATE_OFFLINE,
-		}}}}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_SERVER_AWAY},
-		{"timeout", testIncidentLogs{err: context.DeadlineExceeded}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_TIMED_OUT},
+		}}}}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_SERVER_AWAY, 0},
+		{"timeout", testIncidentLogs{err: context.DeadlineExceeded}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_TIMED_OUT, 0},
+		// An older agent serves the half before firing: what it has is available.
+		{"older agent", testIncidentLogs{page: before, older: true}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_AVAILABLE, 1},
+		// With nothing before firing, the half it read held nothing: not that logs can't be read.
+		{"older agent, nothing before", testIncidentLogs{page: &dockwellv1.ReadLogsResponse{}, older: true}, dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_NOT_KEPT, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := &Handler{incidentLogs: tt.logs}
@@ -369,11 +497,127 @@ func TestIncidentLogStates(t *testing.T) {
 				ServiceId: "svc_app", Alert: &dockwellv1.Alert{OpenTime: timestamppb.New(t0)},
 			}
 			h.incidentLogPage(t.Context(), res, "srv_example", true)
-			if got := res.GetLogState(); got != tt.want {
-				t.Errorf("log state = %v, want %v", got, tt.want)
+			if got := res.GetLogState(); got != tt.want || len(res.GetLogs()) != tt.lines {
+				t.Errorf("log state = %v with %d lines, want %v with %d", got, len(res.GetLogs()), tt.want, tt.lines)
+			}
+			if res.GetLogsAfterNeedAgentUpdate() != tt.logs.older {
+				t.Errorf("logs after need an agent update = %t, want %t", res.GetLogsAfterNeedAgentUpdate(), tt.logs.older)
 			}
 		})
 	}
+}
+
+// A crash loop or a long-open alert has more rows than an incident keeps: it
+// keeps those nearest firing and says the list is cut (#979).
+func TestIncidentListsKeepWhatsNearestFiring(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, h, at, _ := seedIncident(t, backend, 0)
+		ctx := t.Context()
+		get := func() *dockwellv1.GetAlertIncidentResponse {
+			t.Helper()
+			res, err := h.GetAlertIncident(ctx, connect.NewRequest(&dockwellv1.GetAlertIncidentRequest{Id: "alt_app"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Msg
+		}
+		if got := get(); got.GetChangesCut() || got.GetChangesWhileOpenCut() || got.GetEventsCut() {
+			t.Fatalf("a short incident reads as cut: %t, %t, %t", got.GetChangesCut(), got.GetChangesWhileOpenCut(), got.GetEventsCut())
+		}
+		// Rows i from..to: changes before firing, older for each i; changes while
+		// open, and health transitions after firing, newer for each.
+		seed := func(from, to int) {
+			t.Helper()
+			if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+				for i := from; i < to; i++ {
+					if err := incidentTestChange(ctx, tx, fmt.Sprintf("chg_before_%02d", i), store.ChangeApplied, at.Add(-5*time.Minute-time.Duration(i)*10*time.Second)); err != nil {
+						return err
+					}
+					if err := incidentTestChange(ctx, tx, fmt.Sprintf("chg_open_%02d", i), store.ChangeApplied, at.Add(time.Duration(i+1)*time.Minute)); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Update(ctx, func(tx *store.Tx) error {
+				for i := from; i < to; i++ {
+					if err := tx.RecordEvent(ctx, store.Event{
+						ID: fmt.Sprintf("evt_flap_%02d", i), At: at.Add(time.Duration(i+1) * time.Second),
+						Actor: "dockwell", Action: health.Action, Subject: "svc_app", Target: "srv_example",
+					}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		flapsOf := func(got *dockwellv1.GetAlertIncidentResponse) []*dockwellv1.Event {
+			var out []*dockwellv1.Event
+			for _, e := range got.GetEvents() {
+				if e.GetAction() == health.Action {
+					out = append(out, e)
+				}
+			}
+			return out
+		}
+		// Exactly as many as a list keeps isn't cut: chg_suspect and 29 more before.
+		seed(0, incidentRows-1)
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			return incidentTestChange(ctx, tx, fmt.Sprintf("chg_open_%02d", incidentRows-1), store.ChangeApplied, at.Add(incidentRows*time.Minute))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.RecordEvent(ctx, store.Event{
+				ID: fmt.Sprintf("evt_flap_%02d", incidentRows-1), At: at.Add(incidentRows * time.Second),
+				Actor: "dockwell", Action: health.Action, Subject: "svc_app", Target: "srv_example",
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := get(); got.GetChangesCut() || got.GetChangesWhileOpenCut() || got.GetEventsCut() ||
+			len(got.GetChanges()) != incidentRows || len(got.GetChangesWhileOpen()) != incidentRows || len(flapsOf(got)) != incidentRows {
+			t.Fatalf("exactly %d rows = cut %t, %t, %t with %d, %d, %d", incidentRows, got.GetChangesCut(), got.GetChangesWhileOpenCut(), got.GetEventsCut(),
+				len(got.GetChanges()), len(got.GetChangesWhileOpen()), len(flapsOf(got)))
+		}
+		// One more each, farthest from firing, cuts each, and keeps what was there.
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := incidentTestChange(ctx, tx, "chg_before_far", store.ChangeApplied, at.Add(-29*time.Minute)); err != nil {
+				return err
+			}
+			return incidentTestChange(ctx, tx, "chg_open_far", store.ChangeApplied, at.Add(50*time.Minute))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.RecordEvent(ctx, store.Event{
+				ID: "evt_flap_far", At: at.Add(5 * time.Minute), Actor: "dockwell", Action: health.Action, Subject: "svc_app", Target: "srv_example",
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := get()
+		if before := got.GetChanges(); !got.GetChangesCut() || len(before) != incidentRows || before[0].GetChangeId() != "chg_suspect" ||
+			before[len(before)-1].GetChangeId() != "chg_before_28" {
+			t.Errorf("changes before = cut %t, %d, from %v to %v", got.GetChangesCut(), len(before), before[0], before[len(before)-1])
+		}
+		open := got.GetChangesWhileOpen()
+		if !got.GetChangesWhileOpenCut() || len(open) != incidentRows ||
+			open[len(open)-1].GetChangeId() != "chg_open_00" || open[0].GetChangeId() != "chg_open_29" {
+			t.Errorf("changes while open = cut %t, %d, from %v to %v", got.GetChangesWhileOpenCut(), len(open), open[len(open)-1], open[0])
+		}
+		flaps := flapsOf(got)
+		if !got.GetEventsCut() || len(flaps) != incidentRows || flaps[len(flaps)-1].GetId() != "evt_flap_00" || flaps[0].GetId() != "evt_flap_29" {
+			t.Errorf("health after firing = cut %t, %d transitions: %v", got.GetEventsCut(), len(flaps), flaps)
+		}
+		if got.GetServerId() != "srv_example" || got.GetServerName() != "example" {
+			t.Errorf("evidence server = %q, %q", got.GetServerId(), got.GetServerName())
+		}
+	})
 }
 
 func BenchmarkAlertIncident(b *testing.B) {

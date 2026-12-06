@@ -317,6 +317,36 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
         fail("opening the rollback plan changed the app");
     }
     await atWidth(page, { width: 1440, height: 900 });
+
+    step("alerts: Activity narrowed to the incident's app and time, where a cut list leads, and cleared");
+    // A cut list links here with the list's own time (#979): the deploy before firing is in it.
+    const { windowStart, alert } = await page.evaluate(async (id) => {
+      const res = await fetch("/dockwell.v1.AlertService/GetAlertIncident", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1" },
+        body: JSON.stringify({ id }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return (await res.json()) as { windowStart: string; alert: { openTime: string } };
+    }, alertId);
+    const from = Date.parse(windowStart);
+    const to = Date.parse(alert.openTime);
+    await page.goto(`${origin}/activity?resource=${serviceId}&kind=changes&from=${from}&to=${to}`);
+    await page.getByRole("row", { name: new RegExp(summary) }).waitFor();
+    const remove = page.getByRole("button", { name: "Remove the time filter" });
+    await remove.waitFor();
+    await shoot(page, "activity-incident-time");
+    // Narrowed to the minutes after firing, the deploy before it is gone.
+    await page.goto(`${origin}/activity?resource=${serviceId}&kind=changes&from=${to + 1}`);
+    await remove.waitFor();
+    // Once the narrowed list has loaded, whether or not anything changed after firing.
+    await page.getByText("Nothing matches these filters.").or(page.getByRole("table")).first().waitFor();
+    if (await page.getByRole("row", { name: new RegExp(summary) }).count()) {
+      fail("Activity from after firing lists the deploy from before it");
+    }
+    await remove.click();
+    await page.waitForURL((url) => !url.searchParams.has("from"));
+    await page.getByRole("row", { name: new RegExp(summary) }).waitFor();
   } finally {
     clearInterval(cpu);
     // The app is well again for the flows after this one, and its alert resolves.

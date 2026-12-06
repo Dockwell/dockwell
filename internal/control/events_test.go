@@ -381,6 +381,138 @@ func testTheTimelineThroughTheAPI(t *testing.T, backend store.Backend) {
 	}
 }
 
+// Activity narrowed to an incident's time lists and counts what happened then,
+// and nothing either side (#979).
+func TestEventsWithinATime(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := startFull(t, backend, nil)
+		b := signedIn(t, f)
+		ev := eventClient(b, b.origin)
+		c := changeClient(b, b.origin)
+		f.addServer(t, true)
+		for _, image := range []string{"nginx:1.25", "nginx:1.26", "nginx:1.27", "nginx:1.28"} {
+			apply(t, c, propose(t, c, "Run web "+image, webEdit(image, nil)))
+			time.Sleep(5 * time.Millisecond) // each at a time of its own
+		}
+		// A server joining is of the Fleet kind: one before the window, and one after.
+		time.Sleep(5 * time.Millisecond)
+		f.addNamedServer(t, "hz-2", false)
+		all := listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200})
+		if len(all) < 4 {
+			t.Fatalf("timeline = %d events, want at least 4", len(all))
+		}
+		// Newest first: from the third newest to the second.
+		since, until := all[2].GetTime(), all[1].GetTime()
+		var want []string
+		for _, e := range all {
+			if at := e.GetTime().AsTime(); !at.Before(since.AsTime()) && !at.After(until.AsTime()) {
+				want = append(want, e.GetId())
+			}
+		}
+		var got []string
+		for _, e := range listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 1, Since: since, Until: until}) {
+			got = append(got, e.GetId())
+		}
+		if !slices.Equal(got, want) || len(got) == 0 || len(got) == len(all) {
+			t.Errorf("events from %v to %v = %v, want %v of %d", since.AsTime(), until.AsTime(), got, want, len(all))
+		}
+		counted, err := ev.CountEvents(t.Context(), connect.NewRequest(&dockwellv1.CountEventsRequest{Since: since, Until: until}))
+		if err != nil || int(counted.Msg.GetTotal()) != len(want) {
+			t.Fatalf("counted %v, %v; want %d", counted.Msg.GetTotal(), err, len(want))
+		}
+		// Each kind's count, the Fleet's among them, is what its list holds within the time.
+		fleet := len(listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200, Kinds: []dockwellv1.EventKind{dockwellv1.EventKind_EVENT_KIND_FLEET}}))
+		for _, k := range counted.Msg.GetCounts() {
+			listed := listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200, Kinds: []dockwellv1.EventKind{k.GetKind()}, Since: since, Until: until})
+			if int(k.GetCount()) != len(listed) {
+				t.Errorf("%v within the time: counted %d, listed %d", k.GetKind(), k.GetCount(), len(listed))
+			}
+			if k.GetKind() == dockwellv1.EventKind_EVENT_KIND_FLEET && (fleet < 2 || len(listed) >= fleet) {
+				t.Errorf("the Fleet kind lists %d within the time of %d in all, want fewer, and at least 2 in all", len(listed), fleet)
+			}
+		}
+		if _, err := ev.ListEvents(t.Context(), connect.NewRequest(&dockwellv1.ListEventsRequest{Since: until, Until: since})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("until before since: %v, want invalid argument", err)
+		}
+	})
+}
+
+// Someone below an admin counts, within a time, only what their ListEvents
+// lists within it, kind by kind and in total (#979's review, M1).
+func TestEventsWithinATimeForMembers(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := startFull(t, backend, nil)
+		b := signedIn(t, f)
+		f.addDockerServer(t)
+		c := changeClient(b, b.origin)
+		ev := eventClient(b, b.origin)
+		apply(t, c, propose(t, c, "Run web", runImage("ghcr.io/acme/shop:1.4")))
+		apply(t, c, propose(t, c, "Run web 1.5", runImage("ghcr.io/acme/shop:1.5")))
+		project := func(name string) *dockwellv1.Change {
+			return apply(t, c, propose(t, c, "Make "+name, &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: "project", Name: name},
+				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: &resourcev1.Project{}}},
+			}))
+		}
+		project("tools")
+		blog := project("blog")
+		var blogID, defaultID string
+		for _, r := range blog.GetPlan().GetResources() {
+			if r.GetResource().GetKind() == "project" {
+				blogID = r.GetId()
+			}
+		}
+		if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+			tree, err := scope.Load(t.Context(), tx)
+			if err != nil {
+				return err
+			}
+			for _, p := range tree.Projects {
+				if p.Name == "default" {
+					defaultID = p.ID
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		all := listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200})
+		since, until := all[len(all)/2].GetTime(), all[1].GetTime()
+		counted := func(who string) int {
+			t.Helper()
+			res, err := ev.CountEvents(t.Context(), connect.NewRequest(&dockwellv1.CountEventsRequest{Since: since, Until: until}))
+			if err != nil {
+				t.Fatalf("%s: %v", who, err)
+			}
+			for _, k := range res.Msg.GetCounts() {
+				listed := listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200, Kinds: []dockwellv1.EventKind{k.GetKind()}, Since: since, Until: until})
+				if int(k.GetCount()) != len(listed) {
+					t.Errorf("%s, %v within the time: counted %d, listed %d", who, k.GetKind(), k.GetCount(), len(listed))
+				}
+			}
+			listed := listEvents(t, ev, &dockwellv1.ListEventsRequest{PageSize: 200, Since: since, Until: until})
+			if int(res.Msg.GetTotal()) != len(listed) {
+				t.Errorf("%s within the time: total %d, listed %d", who, res.Msg.GetTotal(), len(listed))
+			}
+			return len(listed)
+		}
+		owner := counted("the owner")
+		if owner == 0 || owner >= len(all) {
+			t.Fatalf("owner lists %d of %d within the time", owner, len(all))
+		}
+		hold := aMember(t, f)
+		hold(store.Grant{ProjectID: blogID, Role: store.RoleDeveloper})
+		developer := counted("a developer in blog")
+		hold(store.Grant{ProjectID: defaultID, Role: store.RoleViewer})
+		viewer := counted("a viewer of default")
+		if developer >= owner || viewer >= owner {
+			t.Errorf("within the time: owner %d, developer %d, viewer %d", owner, developer, viewer)
+		}
+	})
+}
+
 // A project's events include its environments', and resources list by
 // name with their display names, never their specs.
 func TestEventsAreCountedByKind(t *testing.T) {

@@ -52,6 +52,8 @@ type Handler struct {
 	logger        *slog.Logger
 	incidentLogs  incidentLogReader
 	incidentEvent func(*store.Event, actors.Lookup) *dockwellv1.Event
+	// checkRoutes keeps what each route leads to, for matching uptime checks to apps.
+	checkRoutes routeTargets
 	// tests counts each person's and token's tests in the last minute.
 	tests *testers
 	// runs counts each person's checks run now in the last minute, a token counting

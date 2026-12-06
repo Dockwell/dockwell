@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -702,27 +703,31 @@ func (h *Handler) ReadLogs(ctx context.Context, req *connect.Request[dockwellv1.
 }
 
 // ReadIncident reads bounded pages on either side of firing. Admission and
-// audit are shared with ReadLogs. The transport gets its own deadline.
-func (h *Handler) ReadIncident(ctx context.Context, serviceID, serverID string, since, fired, until time.Time) (*dockwellv1.ReadLogsResponse, error) {
+// audit are shared with ReadLogs. The transport gets its own deadline. An
+// agent too old to read the start of a window serves the page before firing
+// alone, and the second result says so, rather than the server reading as
+// unable to serve logs.
+func (h *Handler) ReadIncident(ctx context.Context, serviceID, serverID string, since, fired, until time.Time) (*dockwellv1.ReadLogsResponse, bool, error) {
 	p, ok := authapi.PrincipalFrom(ctx)
 	if ok && !p.ReadsLogs() {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("this token needs the logs grant"))
+		return nil, false, connect.NewError(connect.CodePermissionDenied, errors.New("this token needs the logs grant"))
 	}
 	if serverID == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	t, err := h.resolveOn(ctx, serviceID, "", "", serverID)
 	if err != nil || len(t.servers) != 1 {
-		return nil, err
+		return nil, false, err
 	}
 	release, err := h.holdPage(reader(ctx))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := h.record(ctx, t, "read"); err != nil {
 		release()
-		return nil, err
+		return nil, false, err
 	}
+	var older atomic.Bool
 	read, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	done := make(chan *dockwellv1.ReadLogsResponse, 2)
@@ -737,7 +742,13 @@ func (h *Handler) ReadIncident(ctx context.Context, serviceID, serverID string, 
 			{since, fired, agentv1.LogsCall_WINDOW_ORDER_LATEST_FIRST},
 			{fired.Add(time.Nanosecond), until, agentv1.LogsCall_WINDOW_ORDER_EARLIEST_FIRST},
 		}
-		for _, w := range windows {
+		for i, w := range windows {
+			if i > 0 {
+				if session, ok := h.agents.SessionPastMove(read, serverID, 0); ok && !session.ReadsLogWindows() {
+					older.Store(true)
+					break
+				}
+			}
 			page := h.readAgentPage(read, t, &dockwellv1.ReadLogsRequest{
 				Since: timestamppb.New(w.since), Until: timestamppb.New(w.until),
 			}, pageToken{}, 20, 32<<10, w.order)
@@ -753,17 +764,17 @@ func (h *Handler) ReadIncident(ctx context.Context, serviceID, serverID string, 
 		select {
 		case page, ok := <-done:
 			if !ok {
-				return out, read.Err()
+				return out, older.Load(), read.Err()
 			}
 			out.Sources = append(out.Sources, page.GetSources()...)
 			out.Chunks = append(out.Chunks, page.GetChunks()...)
 			out.Servers = append(out.Servers, page.GetServers()...)
 			out.SearchTimedOut = out.SearchTimedOut || page.GetSearchTimedOut()
 		case <-read.Done():
-			return out, read.Err()
+			return out, older.Load(), read.Err()
 		}
 	}
-	return out, read.Err()
+	return out, older.Load(), read.Err()
 }
 
 func (h *Handler) readAgentPage(ctx context.Context, t *target, m *dockwellv1.ReadLogsRequest, before pageToken, size, byteLimit int, order agentv1.LogsCall_WindowOrder) *dockwellv1.ReadLogsResponse {
