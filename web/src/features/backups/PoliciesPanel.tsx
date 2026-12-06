@@ -41,11 +41,17 @@ export function PoliciesPanel({
   policies,
   onAdd,
   onEdit,
+  diskSaidBeside = false,
 }: {
   policies: readonly BackupPolicyInfo[];
   onAdd: () => void;
   /** Opens a schedule to change it (#793). */
   onEdit: (policy: BackupPolicyInfo) => void;
+  /**
+   * Destinations sits beside it and already says, once, that with no storage every backup stays on the
+   * server's disk; so no schedule says it again (#1073, C3).
+   */
+  diskSaidBeside?: boolean;
 }) {
   const { t } = useLingui();
   // A schedule is a plan, which is a developer's: off, with why, for a viewer (ADR 0059).
@@ -92,6 +98,7 @@ export function PoliciesPanel({
               onEdit={() => onEdit(policy)}
               onAddStorage={storage.ready && storage.items.length === 0 ? () => setAddingStorage(true) : undefined}
               storageKnown={storage.ready}
+              diskSaidBeside={diskSaidBeside}
             />
           ))}
         </ul>
@@ -109,6 +116,7 @@ function PolicyRow({
   onEdit,
   onAddStorage,
   storageKnown,
+  diskSaidBeside,
 }: {
   policy: BackupPolicyInfo;
   place: string;
@@ -116,6 +124,7 @@ function PolicyRow({
   onAddStorage: (() => void) | undefined;
   /** Whether storage has loaded, so the action knows where it leads. */
   storageKnown: boolean;
+  diskSaidBeside: boolean;
 }) {
   const { t, i18n } = useLingui();
   const sheet = useChangeSheet();
@@ -140,7 +149,12 @@ function PolicyRow({
   const next = nextAt ? when(nextAt, now, zone) : "";
   const nextWhole = nextAt ? formatDateTime(nextAt, i18n.locale, zone) : "";
   const sentTo = policy.spec?.destination ?? "";
-  const keeps = t`Keeps ${policy.spec?.keep ?? 0}, holding ${policy.kept} now (${formatBytes(policy.keptBytes, i18n.locale)})`;
+  // What it holds is only what it took: backups taken by hand beside it aren't its to keep (#1073, C2).
+  const keep = policy.spec?.keep ?? 0;
+  const keeps =
+    policy.kept > 0
+      ? t`Keeps the newest ${keep} · holding ${policy.kept} (${formatBytes(policy.keptBytes, i18n.locale)})`
+      : t`Keeps the newest ${keep} · none from this schedule yet`;
   const may = useMay();
   const mayRemove = may(ChangeService.method.proposeChange, { environment: policy.environmentId });
   const mayCopy = onAddStorage ? may(ChangeService.method.proposeChange, { install: true }) : mayRemove;
@@ -176,7 +190,7 @@ function PolicyRow({
         </span>
         {sentTo ? (
           <span className="backup-why">{t`Copies sent to ${sentTo}, encrypted`}</span>
-        ) : (
+        ) : diskSaidBeside && onAddStorage ? null : (
           <StateLine
             status="degraded"
             action={
