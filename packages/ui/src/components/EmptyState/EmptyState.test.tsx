@@ -37,7 +37,7 @@ describe("EmptyState", () => {
     );
     const root = container.querySelector(".dw-empty-state");
     expect(root).toHaveClass("empty-state", "has-choices");
-    expect(container.querySelector(".empty-state-choices")).toBeVisible();
+    expect(container.querySelector(".dw-empty-state-choices")).toBeVisible();
     // Choices must not strip the panel's border or background.
     const css = readFileSync(resolve(__dirname, "EmptyState.css"), "utf8");
     expect(css).not.toMatch(/\.has-choices\s*\{[^}]*border:\s*0/);

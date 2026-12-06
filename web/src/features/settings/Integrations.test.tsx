@@ -263,6 +263,7 @@ describe("Integrations", () => {
   it("sizes each integrations section to its own cards instead of stretching to taller neighbours (#1073, G4)", () => {
     const css = readFileSync(resolve(import.meta.dirname, "Settings.css"), "utf8");
     expect(css).toMatch(/\.integrations-board\s*\{[^}]*align-items:\s*start;/);
+    expect(css).toMatch(/\.integrations-card-text\s*\{[^}]*min-height:\s*60px;/);
   });
 
   it("speaks Simplified Chinese", async () => {

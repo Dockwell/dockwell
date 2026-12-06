@@ -9016,9 +9016,6 @@ msgstr "此浏览器无法使用通行密钥"
 msgid "Reading the invite"
 msgstr "正在读取邀请"
 
-msgid "Sign in"
-msgstr "登录"
-
 msgid "Sign out"
 msgstr "退出登录"
 
@@ -9217,6 +9214,9 @@ msgstr "公网 IP"
 
 msgid "Run this on the server over SSH. It prints a sign-in link that works once."
 msgstr "请通过 SSH 在服务器上运行这条命令。它会打印一个只能用一次的登录链接。"
+
+msgid "Sign in"
+msgstr "登录"
 
 msgctxt "server"
 msgid "Size"
@@ -10271,10 +10271,6 @@ msgstr "已完整解包（{ago}）"
 msgid "What"
 msgstr "备份对象"
 
-#. placeholder {0}: 0
-msgid "{0, plural, one {# backup} other {# backups}}"
-msgstr "{0, plural, other {# 个备份}}"
-
 #. placeholder {0}: Number(b.filesChanged)
 msgid "{0, plural, one {# file changed while it copied} other {# files changed while it copied}}"
 msgstr "{0, plural, other {# 个文件在复制时发生了变化}}"
@@ -10290,9 +10286,6 @@ msgstr "{0, plural, other {# 个备份计划}}"
 #. placeholder {0}: unchecked.length
 msgid "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
 msgstr "{0, plural, other {每周测试 # 个计划的备份能否恢复}}"
-
-msgid "{shown, plural, one {# backup} other {# backups}}"
-msgstr "{shown, plural, other {# 个备份}}"
 
 msgid "{shown, plural, one {Matches from the newest # backup.} other {Matches from the newest # backups.}}"
 msgstr "{shown, plural, other {仅匹配最新的 # 个备份。}}"
@@ -17292,12 +17285,6 @@ msgstr "被{usageList}使用"
 msgid "{0, plural, one {# backup destination with its own keys} other {# backup destinations with their own keys}}"
 msgstr "{0, plural, other {# 个自带密钥的备份目的地}}"
 
-#. placeholder {0}: 0
-#. placeholder {0}: Number(d.connections)
-#. placeholder {0}: connections.length
-msgid "{0, plural, one {# connection} other {# connections}}"
-msgstr "{0, plural, other {# 个连接}}"
-
 #. placeholder {0}: alertChannels.length
 msgid "{0, plural, one {Alerts} other {# alert channels}}"
 msgstr "{0, plural, =1 {告警} other {# 个告警渠道}}"
@@ -18398,6 +18385,10 @@ msgstr "还没有服务器报告"
 msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "正被 {linked} 使用，请先断开或停止使用"
 
+#. placeholder {0}: Number(d.connections)
+msgid "{0, plural, one {# connection} other {# connections}}"
+msgstr "{0, plural, other {# 个连接}}"
+
 #. placeholder {0}: read.unlisted
 msgid "{0, plural, one {# more database or user isn't listed here} other {# more databases and users aren't listed here}}"
 msgstr "{0, plural, other {还有 # 个数据库或用户未在此列出}}"
@@ -18607,9 +18598,6 @@ msgstr "最近一次失败，{ago}"
 
 msgid "{count, plural, one {# database runs in a container Dockwell didn't make} other {# databases run in containers Dockwell didn't make}}"
 msgstr "{count, plural, other {# 个数据库运行在非 Dockwell 创建的容器中}}"
-
-msgid "{count, plural, one {# on {where}} other {# on {where}}}"
-msgstr "{count, plural, other {{where} 上有 # 个}}"
 
 msgid "{engine} on {server}"
 msgstr "{server} 上的 {engine}"
@@ -21428,9 +21416,6 @@ msgstr "在此之前，域名无法跳转到它的应用，你也无法在这里
 
 msgid "What your domains serve isn't affected."
 msgstr "你的域名所提供的服务不受影响。"
-
-msgid "{count, plural, one {# domain} other {# domains}}"
-msgstr "{count, plural, other {# 个域名}}"
 
 msgid "{days, plural, one {in # day} other {in # days}}"
 msgstr "{days, plural, other {# 天后}}"
@@ -30077,6 +30062,48 @@ msgstr "{docker} 台无法读取 Docker"
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} 台状态未知"
 
+msgid "{count, plural, one {# app on {where}} other {# apps on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个应用}}"
+
+msgid "{count, plural, one {# backup on {where}} other {# backups on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个备份}}"
+
+msgid "{count, plural, one {# backup} other {# backups}}"
+msgstr "{count, plural, other {# 个备份}}"
+
+msgid "{count, plural, one {# connection on {where}} other {# connections on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个连接}}"
+
+msgid "{count, plural, one {# connection} other {# connections}}"
+msgstr "{count, plural, other {# 个连接}}"
+
+msgid "{count, plural, one {# database on {where}} other {# databases on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个数据库}}"
+
+msgid "{count, plural, one {# database} other {# databases}}"
+msgstr "{count, plural, other {# 个数据库}}"
+
+msgid "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个域名}}"
+
+msgid "{count, plural, one {# domain} other {# domains}}"
+msgstr "{count, plural, other {# 个域名}}"
+
+msgid "{count, plural, one {# project on {where}} other {# projects on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个项目}}"
+
+msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个任务}}"
+
+msgid "{count, plural, one {# task} other {# tasks}}"
+msgstr "{count, plural, other {# 个任务}}"
+
+msgid "{count, plural, one {# website on {where}} other {# websites on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个网站}}"
+
+msgid "{count, plural, one {# website} other {# websites}}"
+msgstr "{count, plural, other {# 个网站}}"
+
 msgid "A route may then let in anyone who signs in."
 msgstr "这样路由就可以放行任何登录的人。"
 
@@ -30548,20 +30575,9 @@ msgstr "过去 24 小时没有失败"
 msgid "{0, plural, one {# server isn't connected} other {# servers aren't connected}}"
 msgstr "{0, plural, other {# 台服务器未连接}}"
 
-#. placeholder {0}: 0
-msgid "{0, plural, one {# task on {where}} other {# tasks on {where}}}"
-msgstr "{0, plural, other {{where} 上有 # 个任务}}"
-
-#. placeholder {0}: 0
-msgid "{0, plural, one {# task} other {# tasks}}"
-msgstr "{0, plural, other {# 个任务}}"
-
 #. placeholder {0}: away.join(", ")
 msgid "{0} runs its tasks all the same, on its own clock. Its runs show here once it's back."
 msgstr "{0} 仍会按自己的时钟照常运行任务。它重新连接后，运行记录会显示在这里。"
-
-msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
-msgstr "{count, plural, other {{where} 上有 # 个任务}}"
 
 msgid "{failedLately, plural, one {# failed in the last 24 h} other {# failed in the last 24 h}}"
 msgstr "{failedLately, plural, other {过去 24 小时有 # 次失败}}"
@@ -33140,14 +33156,6 @@ msgstr "{0, plural, other {恢复 # 个网站}}"
 #. placeholder {0}: phpModal.sites.length
 msgid "{0, plural, one {Switch PHP version for # website} other {Switch PHP version for # websites}}"
 msgstr "{0, plural, other {切换 # 个网站的 PHP 版本}}"
-
-#. placeholder {0}: only.name
-#. placeholder {1}: only.name
-msgid "{count, plural, one {# site on {0}} other {# sites on {1}}}"
-msgstr "{count, plural, other {{1} 上有 # 个网站}}"
-
-msgid "{count, plural, one {# site} other {# sites}}"
-msgstr "{count, plural, other {# 个网站}}"
 
 msgid "Can't reach the control plane. Check your connection and try again."
 msgstr "无法连接到控制平面。请检查网络后重试。"

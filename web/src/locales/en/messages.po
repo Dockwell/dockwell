@@ -9016,9 +9016,6 @@ msgstr "Passkeys don't work in this browser"
 msgid "Reading the invite"
 msgstr "Reading the invite"
 
-msgid "Sign in"
-msgstr "Sign in"
-
 msgid "Sign out"
 msgstr "Sign out"
 
@@ -9217,6 +9214,9 @@ msgstr "Public IP"
 
 msgid "Run this on the server over SSH. It prints a sign-in link that works once."
 msgstr "Run this on the server over SSH. It prints a sign-in link that works once."
+
+msgid "Sign in"
+msgstr "Sign in"
 
 msgctxt "server"
 msgid "Size"
@@ -10271,10 +10271,6 @@ msgstr "Unpacked whole {ago}"
 msgid "What"
 msgstr "What"
 
-#. placeholder {0}: 0
-msgid "{0, plural, one {# backup} other {# backups}}"
-msgstr "{0, plural, one {# backup} other {# backups}}"
-
 #. placeholder {0}: Number(b.filesChanged)
 msgid "{0, plural, one {# file changed while it copied} other {# files changed while it copied}}"
 msgstr "{0, plural, one {# file changed while it copied} other {# files changed while it copied}}"
@@ -10290,9 +10286,6 @@ msgstr "{0, plural, one {# schedule} other {# schedules}}"
 #. placeholder {0}: unchecked.length
 msgid "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
 msgstr "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
-
-msgid "{shown, plural, one {# backup} other {# backups}}"
-msgstr "{shown, plural, one {# backup} other {# backups}}"
 
 msgid "{shown, plural, one {Matches from the newest # backup.} other {Matches from the newest # backups.}}"
 msgstr "{shown, plural, one {Matches from the newest # backup.} other {Matches from the newest # backups.}}"
@@ -17292,12 +17285,6 @@ msgstr "used by {usageList}"
 msgid "{0, plural, one {# backup destination with its own keys} other {# backup destinations with their own keys}}"
 msgstr "{0, plural, one {# backup destination with its own keys} other {# backup destinations with their own keys}}"
 
-#. placeholder {0}: 0
-#. placeholder {0}: Number(d.connections)
-#. placeholder {0}: connections.length
-msgid "{0, plural, one {# connection} other {# connections}}"
-msgstr "{0, plural, one {# connection} other {# connections}}"
-
 #. placeholder {0}: alertChannels.length
 msgid "{0, plural, one {Alerts} other {# alert channels}}"
 msgstr "{0, plural, one {Alerts} other {# alert channels}}"
@@ -18398,6 +18385,10 @@ msgstr "No server has said yet"
 msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "Used by {linked}. Disconnect or stop using it first"
 
+#. placeholder {0}: Number(d.connections)
+msgid "{0, plural, one {# connection} other {# connections}}"
+msgstr "{0, plural, one {# connection} other {# connections}}"
+
 #. placeholder {0}: read.unlisted
 msgid "{0, plural, one {# more database or user isn't listed here} other {# more databases and users aren't listed here}}"
 msgstr "{0, plural, one {# more database or user isn't listed here} other {# more databases and users aren't listed here}}"
@@ -18607,9 +18598,6 @@ msgstr "the last failed, {ago}"
 
 msgid "{count, plural, one {# database runs in a container Dockwell didn't make} other {# databases run in containers Dockwell didn't make}}"
 msgstr "{count, plural, one {# database runs in a container Dockwell didn't make} other {# databases run in containers Dockwell didn't make}}"
-
-msgid "{count, plural, one {# on {where}} other {# on {where}}}"
-msgstr "{count, plural, one {# on {where}} other {# on {where}}}"
 
 msgid "{engine} on {server}"
 msgstr "{engine} on {server}"
@@ -21428,9 +21416,6 @@ msgstr "Until then, a domain doesn't lead to its app, and you can't add one here
 
 msgid "What your domains serve isn't affected."
 msgstr "What your domains serve isn't affected."
-
-msgid "{count, plural, one {# domain} other {# domains}}"
-msgstr "{count, plural, one {# domain} other {# domains}}"
 
 msgid "{days, plural, one {in # day} other {in # days}}"
 msgstr "{days, plural, one {in # day} other {in # days}}"
@@ -30077,6 +30062,48 @@ msgstr "{docker} can't read Docker"
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} in an unknown state"
 
+msgid "{count, plural, one {# app on {where}} other {# apps on {where}}}"
+msgstr "{count, plural, one {# app on {where}} other {# apps on {where}}}"
+
+msgid "{count, plural, one {# backup on {where}} other {# backups on {where}}}"
+msgstr "{count, plural, one {# backup on {where}} other {# backups on {where}}}"
+
+msgid "{count, plural, one {# backup} other {# backups}}"
+msgstr "{count, plural, one {# backup} other {# backups}}"
+
+msgid "{count, plural, one {# connection on {where}} other {# connections on {where}}}"
+msgstr "{count, plural, one {# connection on {where}} other {# connections on {where}}}"
+
+msgid "{count, plural, one {# connection} other {# connections}}"
+msgstr "{count, plural, one {# connection} other {# connections}}"
+
+msgid "{count, plural, one {# database on {where}} other {# databases on {where}}}"
+msgstr "{count, plural, one {# database on {where}} other {# databases on {where}}}"
+
+msgid "{count, plural, one {# database} other {# databases}}"
+msgstr "{count, plural, one {# database} other {# databases}}"
+
+msgid "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
+msgstr "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
+
+msgid "{count, plural, one {# domain} other {# domains}}"
+msgstr "{count, plural, one {# domain} other {# domains}}"
+
+msgid "{count, plural, one {# project on {where}} other {# projects on {where}}}"
+msgstr "{count, plural, one {# project on {where}} other {# projects on {where}}}"
+
+msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
+msgstr "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
+
+msgid "{count, plural, one {# task} other {# tasks}}"
+msgstr "{count, plural, one {# task} other {# tasks}}"
+
+msgid "{count, plural, one {# website on {where}} other {# websites on {where}}}"
+msgstr "{count, plural, one {# website on {where}} other {# websites on {where}}}"
+
+msgid "{count, plural, one {# website} other {# websites}}"
+msgstr "{count, plural, one {# website} other {# websites}}"
+
 msgid "A route may then let in anyone who signs in."
 msgstr "A route may then let in anyone who signs in."
 
@@ -30548,20 +30575,9 @@ msgstr "no failures in the last 24 h"
 msgid "{0, plural, one {# server isn't connected} other {# servers aren't connected}}"
 msgstr "{0, plural, one {# server isn't connected} other {# servers aren't connected}}"
 
-#. placeholder {0}: 0
-msgid "{0, plural, one {# task on {where}} other {# tasks on {where}}}"
-msgstr "{0, plural, one {# task on {where}} other {# tasks on {where}}}"
-
-#. placeholder {0}: 0
-msgid "{0, plural, one {# task} other {# tasks}}"
-msgstr "{0, plural, one {# task} other {# tasks}}"
-
 #. placeholder {0}: away.join(", ")
 msgid "{0} runs its tasks all the same, on its own clock. Its runs show here once it's back."
 msgstr "{0} runs its tasks all the same, on its own clock. Its runs show here once it's back."
-
-msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
-msgstr "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
 
 msgid "{failedLately, plural, one {# failed in the last 24 h} other {# failed in the last 24 h}}"
 msgstr "{failedLately, plural, one {# failed in the last 24 h} other {# failed in the last 24 h}}"
@@ -33140,14 +33156,6 @@ msgstr "{0, plural, one {Resume # website} other {Resume # websites}}"
 #. placeholder {0}: phpModal.sites.length
 msgid "{0, plural, one {Switch PHP version for # website} other {Switch PHP version for # websites}}"
 msgstr "{0, plural, one {Switch PHP version for # website} other {Switch PHP version for # websites}}"
-
-#. placeholder {0}: only.name
-#. placeholder {1}: only.name
-msgid "{count, plural, one {# site on {0}} other {# sites on {1}}}"
-msgstr "{count, plural, one {# site on {0}} other {# sites on {1}}}"
-
-msgid "{count, plural, one {# site} other {# sites}}"
-msgstr "{count, plural, one {# site} other {# sites}}"
 
 msgid "Can't reach the control plane. Check your connection and try again."
 msgstr "Can't reach the control plane. Check your connection and try again."

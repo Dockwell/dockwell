@@ -296,7 +296,7 @@ export async function websitesFlow(page: Page, { origin, step, shoot }: Websites
   await row("tools.example.net").getByText("Port 3000 on the server").waitFor();
   await row("tools.example.net").getByText("HTTPS ends in front").waitFor();
   await page
-    .getByText(/^5 sites( on |$)/)
+    .getByText(/^5 websites( on |$)/)
     .first()
     .waitFor();
   await shoot(page, "websites");

@@ -23,23 +23,38 @@
   min-width: 0;
 }
 
-/* Control plane backup, Backups and Updates share one balanced row under Apps and Recent changes (#1073, G1). */
+/* Control plane backup, Backups and Updates share a balanced lower band under Apps and Recent changes (#1073, G1). */
+.overview-lower-wrap {
+  container: overview-lower / inline-size;
+  min-width: 0;
+}
+
 .overview-lower {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-  align-items: stretch;
+  align-items: start;
 }
 
-.overview-lower > .dw-panel {
-  display: flex;
-  flex-direction: column;
+@container overview-lower (min-width: 580px) {
+  .overview-lower {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* When three cards sit in a two-column container, let the odd third span full width instead of leaving a half-empty row. */
+  .overview-lower > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
 }
 
-.overview-lower > .dw-panel > .dw-panel-body {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
+@container overview-lower (min-width: 900px) {
+  .overview-lower {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .overview-lower > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
 }
 
 .overview-section {

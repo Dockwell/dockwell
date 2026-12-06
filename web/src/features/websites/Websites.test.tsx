@@ -331,7 +331,7 @@ describe("The websites", () => {
     const second = await rowOf(/tools\.example\.com/);
     expect(second).toHaveTextContent("Port 3000 on the server");
     await waitFor(() => expect(second).toHaveTextContent("HTTPS ends in front"));
-    expect(container.querySelector(".page-lead")).toHaveTextContent("2 sites on hz-1");
+    expect(container.querySelector(".page-lead")).toHaveTextContent("2 websites on hz-1");
     expect(screen.getByRole("link", { name: "Files" })).toHaveAttribute("href", `/servers/${SERVER}/files`);
     expect(screen.getByRole("link", { name: "New website" })).toHaveAttribute("href", "/websites/new");
     await expectAccessible(container);
@@ -379,7 +379,7 @@ describe("The websites", () => {
   it("shows a count subtitle under the title even when there are no websites yet (#1073, G5)", async () => {
     const { container } = renderAt("/websites", api([]));
     await screen.findByRole("heading", { name: "No websites yet" });
-    expect(container.querySelector(".page-lead")).toHaveTextContent("0 sites on hz-1");
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 websites on hz-1");
   });
 
   it("says when it can't read them, and tries again", async () => {

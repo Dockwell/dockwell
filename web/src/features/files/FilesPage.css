@@ -33,12 +33,33 @@
 .files-crumb {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   color: var(--line-strong);
+}
+
+.files-crumb > span[aria-hidden="true"] {
+  flex: none;
 }
 
 .files-crumb .dw-btn {
   padding: 0 6px;
   font: 400 13px / 1 var(--font-mono);
+}
+
+.files-crumb .dw-btn-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-crumb-label {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .files-crumb-here {
@@ -1194,25 +1215,53 @@ button.files-tree-toggle:hover {
     height: 48px;
   }
 
+  .files-where {
+    max-width: 100%;
+  }
+
   .files-crumbs {
+    flex: 1 1 100%;
     flex-wrap: nowrap;
     max-width: 100%;
+    min-width: 0;
+  }
+
+  .files-crumb {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .files-crumb.is-menu {
+    flex: 0 0 auto;
+  }
+
+  .files-crumb.is-parent {
+    max-width: 42%;
+  }
+
+  .files-places .dw-btn {
+    min-height: var(--touch-target);
   }
 
   .files-crumb .dw-btn,
   .files-crumb-menu-btn {
     min-width: var(--touch-target);
     min-height: var(--touch-target);
+    max-width: 100%;
+  }
+
+  .files-crumb.is-parent .dw-btn {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    overflow: hidden;
   }
 
   .files-crumb-here {
+    flex: 1 1 55%;
+    min-width: min(110px, 50%);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .files-places .dw-btn {
-    min-height: var(--touch-target);
   }
 
   .files-table th.files-col-select:first-child,

@@ -1189,8 +1189,17 @@ describe("FilesPage on a phone", () => {
     await screen.findByText("README.md");
     const menuTrigger = screen.getByRole("button", { name: "Parent folders and path" });
     expect(menuTrigger).toBeVisible();
-    // Copy path lives inside the breadcrumb menu on phone, not beside the breadcrumb.
+    // Parent crumb and current folder use dedicated classes so long names truncate inside 390 px.
+    expect(container.querySelector(".files-crumb.is-parent .files-crumb-label")).toHaveTextContent("srv");
+    expect(container.querySelector(".files-crumb-here")).toHaveTextContent("shop");
+    // Copy path lives inside the breadcrumb menu on deep phone paths, not beside the breadcrumb or duplicated in More.
     expect(container.querySelector(".files-where button[aria-label^='Copy path']")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Folder actions" }));
+    expect(
+      within(screen.getByRole("menu", { name: "Folder actions" })).queryByRole("menuitem", { name: "Copy path" }),
+    ).toBeNull();
+    await user.keyboard("{Escape}");
+
     await user.click(menuTrigger);
     const menu = screen.getByRole("menu", { name: "Parent folders and path" });
     expect(within(menu).getByRole("menuitem", { name: "/" })).toBeVisible();
@@ -1211,5 +1220,22 @@ describe("FilesPage on a phone", () => {
     const css = readFileSync(resolve(import.meta.dirname, "FilesPage.css"), "utf8");
     expect(css).toMatch(/\.files-places\s+nav\s*\{[^}]*flex-wrap:\s*wrap;/);
     expect(css).toMatch(/\.files-select-hit\s*\{[^}]*min-width:\s*var\(--touch-target\)/);
+  });
+
+  it("keeps Copy path in the phone More menu on shallow paths where no breadcrumb ellipsis menu is shown", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const shallow = create(ListFilesResponseSchema, {
+      path: "/var",
+      directory: folderEntry("var"),
+      entries: [entry("README.md")],
+    });
+    await renderFiles("/servers/srv_1/files?path=%2Fvar", { listFiles: () => shallow });
+    await screen.findByText("README.md");
+    expect(screen.queryByRole("button", { name: "Parent folders and path" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Folder actions" }));
+    expect(
+      within(screen.getByRole("menu", { name: "Folder actions" })).getByRole("menuitem", { name: "Copy path" }),
+    ).toBeVisible();
   });
 });

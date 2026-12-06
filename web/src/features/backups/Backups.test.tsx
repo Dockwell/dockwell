@@ -2354,10 +2354,30 @@ describe("the backups page, laid out as its mock (#793)", () => {
     expect(within(section).queryByText("dest-09")).toBeNull();
   });
 
+  it("holds the subtitle line while backups load (#1073, L1)", async () => {
+    const { container } = renderAt("/backups", {
+      ...api([]),
+      backups: {
+        listBackups: () => new Promise(() => {}),
+        listBackupDestinations: () => ({}),
+        listBackupPolicies: () => ({}),
+      },
+    });
+    await screen.findByRole("heading", { level: 1, name: "Backups" });
+    expect(container.querySelector(".page-lead")).toBeInTheDocument();
+  });
+
   it("keeps restore test and sheet action buttons at 44 px tap targets on phones (#1073, G9)", () => {
     const css = readFileSync(resolve(import.meta.dirname, "Backups.css"), "utf8");
-    expect(css).toMatch(/\.backup-drill\s+\.backup-drill-action[\s\S]*?min-height:\s*var\(--touch-target\)/);
-    expect(css).toMatch(/\.backup-sheet-action[\s\S]*?min-height:\s*var\(--touch-target\)/);
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*639\.98px\)\s*\{\s*\.backup-drill\s+\.backup-drill-action\s*\{[^}]*min-height:\s*var\(--touch-target\)/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*639\.98px\)\s*\{\s*\.backup-sheet-action\s*\{[^}]*min-height:\s*var\(--touch-target\)/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*639\.98px\)\s*\{\s*\.backup-dest-link\s*\{[^}]*min-height:\s*var\(--touch-target\)/,
+    );
   });
 });
 

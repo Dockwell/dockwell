@@ -1002,9 +1002,13 @@ describe("ProfilePage", () => {
     expect(getDisplayTimeZone()).toBe("");
   });
 
-  it("keeps theme segmented control options at the 44 px phone tap target height (#1073, G9)", () => {
+  it("keeps theme segmented control options and section head links at 44 px phone tap targets (#1073, G9)", () => {
     const css = readFileSync(resolve(import.meta.dirname, "ProfilePage.css"), "utf8");
     expect(css).not.toMatch(/\.profile-pref\s+\.dw-seg-item\s*\{[^}]*height:\s*var\(--control-sm\)/);
+    const settingsCss = readFileSync(resolve(import.meta.dirname, "../settings/Settings.css"), "utf8");
+    expect(settingsCss).toMatch(
+      /@media\s*\(max-width:\s*639\.98px\)\s*\{\s*\.cp-head-link\s*\{[^}]*min-height:\s*var\(--touch-target\)/,
+    );
   });
 
   it("speaks Simplified Chinese", async () => {

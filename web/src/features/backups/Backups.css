@@ -672,6 +672,15 @@ code.backup-owner {
   box-shadow: var(--focus-ring);
 }
 
+@media (max-width: 639.98px) {
+  .backup-dest-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
 .sftp-fields {
   border: 0;
   margin: 0;

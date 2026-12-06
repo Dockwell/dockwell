@@ -76,6 +76,7 @@ import {
   useRowMenu,
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { ReadFailed } from "../shell/ReadFailed";
 import { useWebsiteOfEnvironment } from "../websites/website";
@@ -430,7 +431,7 @@ export function DomainsPage({
   const pending = all === undefined && read === "reading";
   const count = all?.length ?? 0;
   const needing = read === "read" ? standings.filter((one) => groupNeedsALook(one.group)).length : 0;
-  const total = plural(count, { one: "# domain", other: "# domains" });
+  const total = useListCount("domains", count);
   const trouble = needing > 0 ? plural(needing, { one: "# needs a look", other: "# need a look" }) : "";
   const later = useLaterTrouble(needing, trouble, read === "read");
   const states: Record<DomainGroup, string> = {
@@ -578,7 +579,7 @@ export function DomainsPage({
             // The line is held while they load, and counts the list even when empty (#1073, G5).
             lead={
               pending ? (
-                <span aria-hidden="true">&nbsp;</span>
+                PENDING_LEAD
               ) : all === undefined ? undefined : (
                 <>
                   {[total, trouble].filter(Boolean).join(" · ")}

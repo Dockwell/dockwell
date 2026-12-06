@@ -1374,12 +1374,16 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
   ];
 
   const phoneFolderActions: MenuAction[] = [
-    {
-      id: "copy-path",
-      label: t`Copy path`,
-      icon: "copy",
-      onSelect: () => copyToClipboard(shown),
-    },
+    ...(collapseCrumbs
+      ? []
+      : [
+          {
+            id: "copy-path",
+            label: t`Copy path`,
+            icon: "copy" as const,
+            onSelect: () => copyToClipboard(shown),
+          },
+        ]),
     {
       id: "upload",
       label: t`Upload`,
@@ -1438,7 +1442,7 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
           <div className="files-where">
             <nav aria-label={t`Path`} className="files-crumbs">
               {collapseCrumbs ? (
-                <span className="files-crumb">
+                <span className="files-crumb is-menu">
                   <ActionMenu
                     label={t`Parent folders and path`}
                     actions={crumbMenuActions}
@@ -1457,7 +1461,7 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
                     {crumb.name}
                   </span>
                 ) : (
-                  <span key={crumb.path} className="files-crumb">
+                  <span key={crumb.path} className="files-crumb is-parent">
                     <RouterButtonLink
                       variant="ghost"
                       size="sm"
@@ -1465,7 +1469,7 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
                       params={{ serverId }}
                       search={{ path: crumb.path }}
                     >
-                      {crumb.name}
+                      <span className="files-crumb-label">{crumb.name}</span>
                     </RouterButtonLink>
                     {collapseCrumbs || i > 0 ? <span aria-hidden="true">/</span> : null}
                   </span>

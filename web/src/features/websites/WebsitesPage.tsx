@@ -67,6 +67,7 @@ import {
   useRowSelection,
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
 import { PauseSheet } from "./PauseSheet";
@@ -222,9 +223,7 @@ export function WebsitesPage({
       },
     ),
   );
-  const lead = only
-    ? plural(count, { one: `# site on ${only.name}`, other: `# sites on ${only.name}` })
-    : plural(count, { one: "# site", other: "# sites" });
+  const lead = useListCount("websites", count, { onServer: true });
   const pending = websites.isPending;
   const newWebsite = (size?: "lg") => (
     <RouterButtonLink to="/websites/new" variant="primary" icon="plus" {...(size ? { size } : {})}>

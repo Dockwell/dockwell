@@ -33,13 +33,13 @@ export interface EmptyStateProps {
 export function EmptyState({ icon, title, children, action, choices, className }: EmptyStateProps) {
   return (
     <div className={cx("dw-empty-state", "empty-state", choices ? "has-choices" : null, className)}>
-      <span className="empty-state-icon">
+      <span className="dw-empty-state-icon">
         <Icon name={icon} size={20} />
       </span>
-      <h2 className="dw-text-heading empty-state-title">{title}</h2>
-      {children ? <div className="empty-state-text">{children}</div> : null}
-      {action ? <div className="empty-state-action">{action}</div> : null}
-      {choices ? <div className="empty-state-choices">{choices}</div> : null}
+      <h2 className="dw-text-heading dw-empty-state-title">{title}</h2>
+      {children ? <div className="dw-empty-state-text">{children}</div> : null}
+      {action ? <div className="dw-empty-state-action">{action}</div> : null}
+      {choices ? <div className="dw-empty-state-choices">{choices}</div> : null}
     </div>
   );
 }

@@ -64,7 +64,6 @@ export function AcceptInvitePage() {
 
 function Problem({ title, children }: { title: string; children: React.ReactNode }) {
   const { t } = useLingui();
-  const navigate = useNavigate();
   return (
     <AuthLayout title={t`Accept an invite`}>
       <section className="dw-panel signin-panel" aria-labelledby="invite-problem-title">
@@ -73,11 +72,6 @@ function Problem({ title, children }: { title: string; children: React.ReactNode
             {title}
           </h1>
           <p>{children}</p>
-        </div>
-        <div className="signin-buttons">
-          <Button size="lg" icon="key" onClick={() => void navigate({ to: "/sign-in" })}>
-            <Trans>Sign in</Trans>
-          </Button>
         </div>
       </section>
     </AuthLayout>

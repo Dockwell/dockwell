@@ -326,9 +326,9 @@
 
 /* ---------- Tab bar ---------- */
 
-/* How tall the tab bar is, for what sits right above it. */
+/* How tall the tab bar is (1 px border + 6 px top padding + 50 px items + bottom safe area), for what sits right above it. */
 :root {
-  --tabbar-height: 62px;
+  --tabbar-height: calc(57px + max(var(--space-2), env(safe-area-inset-bottom, 0px)));
 }
 
 @media (max-width: 639.98px) {

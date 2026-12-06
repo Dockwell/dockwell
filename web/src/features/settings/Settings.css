@@ -502,6 +502,16 @@
   box-shadow: var(--focus-ring);
 }
 
+@media (max-width: 639.98px) {
+  .cp-head-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
 /* Commands a line each, as a shell runs them one after another. */
 .cp-commands code {
   white-space: pre-wrap;
@@ -1539,7 +1549,7 @@ table.audit-table,
   flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-1);
-  min-height: 58px;
+  min-height: 60px;
 }
 
 .integrations-name {
