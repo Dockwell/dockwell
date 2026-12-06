@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { create } from "@bufbuild/protobuf";
-import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { type Timestamp, timestampFromDate, timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   ActorKind,
@@ -1461,6 +1461,59 @@ describe("Activity", () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     // Without a filter, the timeline is the tab's own stream again, every event of it.
     expect(await screen.findByRole("row", { name: /Signed in/ })).toBeVisible();
+  });
+
+  // An incident's cut list links here, narrowed to its app and its time (#979).
+  it("narrows to a time from its address, says it, and clears it", async () => {
+    const user = userEvent.setup();
+    const pages: ListEventsRequest[] = [];
+    const counts: CountEventsRequest[] = [];
+    const from = new Date(2026, 11, 3, 12, 1).getTime();
+    const to = new Date(2026, 11, 3, 12, 44).getTime();
+    const { router } = renderAt(`/activity?server=srv_1&from=${from}&to=${to}`, {
+      events: {
+        async *watchEvents(_req, ctx) {
+          yield snapshot([joined, signIn]);
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+        },
+        listEvents: (req) => {
+          pages.push(req);
+          return { events: [joined] };
+        },
+        countEvents: (req) => {
+          counts.push(req);
+          return {};
+        },
+      },
+    });
+    await screen.findByRole("row", { name: /hz-1 joined/ });
+    expect(pages[0]?.since && timestampMs(pages[0].since)).toBe(from);
+    expect(pages[0]?.until && timestampMs(pages[0].until)).toBe(to);
+    await waitFor(() => expect(counts.at(-1)?.since && timestampMs(counts.at(-1)?.since as Timestamp)).toBe(from));
+    expect(screen.getByText(/^3 Dec 2026, 12:01 to 12:44$/, { selector: ".dw-tag-value" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Remove the time filter" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ server: "srv_1" }));
+    await waitFor(() => expect(pages.at(-1)?.since).toBeUndefined());
+  });
+
+  it("leaves out a time range that ends before it starts", async () => {
+    const pages: ListEventsRequest[] = [];
+    renderAt("/activity?server=srv_1&from=2000&to=1000", {
+      events: {
+        async *watchEvents(_req, ctx) {
+          yield snapshot([joined]);
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+        },
+        listEvents: (req) => {
+          pages.push(req);
+          return { events: [joined] };
+        },
+      },
+    });
+    await screen.findByRole("row", { name: /hz-1 joined/ });
+    expect(pages[0]?.since).toBeUndefined();
+    expect(pages[0]?.until).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "Remove the time filter" })).toBeNull();
   });
 
   it("clears filters that leave nothing in a press, from where it says so", async () => {

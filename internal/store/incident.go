@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -24,9 +25,31 @@ type IncidentChangeScope struct {
 	ServerID, ChangeID string
 }
 
+// IncidentRows says how many rows an incident read keeps, and from which end
+// of its window.
+type IncidentRows struct {
+	Limit int
+	// Earliest keeps the oldest rows, those nearest a firing at the start of the
+	// window, rather than the newest.
+	Earliest bool
+}
+
+// cutRows trims rows, newest first, to the limit from the end it keeps, and says
+// whether there were more.
+func cutRows[T any](rows []T, keep IncidentRows) ([]T, bool) {
+	if len(rows) <= keep.Limit {
+		return rows, false
+	}
+	if keep.Earliest {
+		return rows[len(rows)-keep.Limit:], true
+	}
+	return rows[:keep.Limit], true
+}
+
 // IncidentChanges reads changes that started applying in the given window, or
-// the named change independently of when it started.
-func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, since, before time.Time, limit int) ([]IncidentChange, error) {
+// the named change independently of when it started, newest first. It keeps
+// keep.Limit of them, and says whether there were more.
+func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, since, before time.Time, keep IncidentRows) ([]IncidentChange, bool, error) {
 	filter := TimelineFilter{Changes: true, ResourceIDs: scope.Apps}
 	if len(scope.Apps) == 0 {
 		filter.ServerID = scope.ServerID
@@ -54,8 +77,13 @@ func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, sin
 			Filter: filter, Since: since, Before: &TimelineCursor{At: before}, Started: true,
 		})
 	}
-	args = append(append(args, limit), revisionArgs...)
-	rows, err := t.query(ctx, `WITH recent AS (`+union+` ORDER BY at DESC, id DESC LIMIT ?)
+	order := "DESC"
+	if keep.Earliest {
+		order = "ASC"
+	}
+	// One more than kept says whether the list is cut.
+	args = append(append(args, keep.Limit+1), revisionArgs...)
+	rows, err := t.query(ctx, `WITH recent AS (`+union+` ORDER BY at `+order+`, id `+order+` LIMIT ?)
 		SELECT c.id, c.summary, COALESCE(NULLIF(c.applied_by, ''), c.actor), recent.at,
 			COALESCE(v.number, 0), COALESCE(resource.name, '')
 		FROM recent JOIN changes c ON c.id = recent.id
@@ -65,7 +93,7 @@ func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, sin
 		LEFT JOIN resources resource ON resource.id = v.resource_id
 		ORDER BY recent.at DESC, recent.id DESC`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("can't read incident changes: %w", err)
+		return nil, false, fmt.Errorf("can't read incident changes: %w", err)
 	}
 	defer rows.Close()
 	var out []IncidentChange
@@ -73,12 +101,16 @@ func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, sin
 		var c IncidentChange
 		var at int64
 		if err := rows.Scan(&c.ID, &c.Summary, &c.Actor, &at, &c.Revision, &c.ResourceName); err != nil {
-			return nil, fmt.Errorf("can't read an incident change: %w", err)
+			return nil, false, fmt.Errorf("can't read an incident change: %w", err)
 		}
 		c.At = fromMillis(at)
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("can't read incident changes: %w", err)
+	}
+	out, more := cutRows(out, keep)
+	return out, more, nil
 }
 
 // IncidentChangeTarget names the app and server of a change when each is
@@ -146,26 +178,38 @@ func (t *Tx) ContainerHistoryID(ctx context.Context, server, prefix string) (str
 }
 
 // IncidentAudit reads one action for a subject in a closed interval, newest
-// first. The incident index serves the filter and time ordering together.
-func (t *Tx) IncidentAudit(ctx context.Context, subject, action, server string, from, to time.Time, limit int) ([]Event, error) {
+// first. It keeps keep.Limit of them, and says whether there were more. The
+// incident index serves the filter and time ordering together, either way.
+func (t *Tx) IncidentAudit(ctx context.Context, subject, action, server string, from, to time.Time, keep IncidentRows) ([]Event, bool, error) {
 	where := "subject = ? AND action = ? AND at >= ? AND at <= ?"
 	args := []any{subject, action, millis(from), millis(to)}
 	if server != "" {
 		where += " AND target = ?"
 		args = append(args, server)
 	}
-	rows, err := t.query(ctx, "SELECT "+eventColumns+" FROM audit_events WHERE "+where+" ORDER BY at DESC, id DESC LIMIT ?", append(args, limit)...)
+	order := "DESC"
+	if keep.Earliest {
+		order = "ASC"
+	}
+	rows, err := t.query(ctx, "SELECT "+eventColumns+" FROM audit_events WHERE "+where+" ORDER BY at "+order+", id "+order+" LIMIT ?", append(args, keep.Limit+1)...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	var out []Event
 	for rows.Next() {
 		e, err := scanEvent(rows)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if keep.Earliest {
+		slices.Reverse(out)
+	}
+	out, more := cutRows(out, keep)
+	return out, more, nil
 }

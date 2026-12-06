@@ -694,11 +694,23 @@ msgstr "含变量和密钥"
 msgid "Yesterday"
 msgstr "昨天"
 
+msgid "from {start}"
+msgstr "从 {start} 起"
+
 msgid "the resource filter"
 msgstr "资源筛选"
 
 msgid "the server filter"
 msgstr "服务器筛选"
+
+msgid "the time filter"
+msgstr "时间筛选"
+
+msgid "time"
+msgstr "时间"
+
+msgid "until {end}"
+msgstr "截至 {end}"
 
 msgid "{count, plural, one {{long} · # event} other {{long} · # events}}"
 msgstr "{count, plural, other {{long} · # 个事件}}"
@@ -711,6 +723,9 @@ msgstr "{count} 次，{first} 至 {last}"
 
 msgid "{server}'s agent keeps its cache under a key it made since the control plane last sent it anything, as after a reinstall, or a data folder that was lost. If neither happened, something else may hold this server's identity: remove {server} from the fleet and join it again, which gives it a new one."
 msgstr "{server} 的 agent 用一把新密钥保存缓存，这把密钥是在控制平面上次向它发送内容之后生成的，比如重新安装之后，或数据目录丢失之后。如果两者都没有发生，可能有别的程序持有这台服务器的身份：请将 {server} 从集群中移除，再重新加入，以获得新的身份。"
+
+msgid "{start} to {end}"
+msgstr "{start} 至 {end}"
 
 msgid "{times, plural, one {# time} other {# times}}"
 msgstr "{times, plural, other {# 次}}"
@@ -3383,6 +3398,9 @@ msgstr "未保留这个时间段的应用日志"
 msgid "No changes while the alert was open"
 msgstr "告警持续期间没有变更"
 
+msgid "No lines were kept from the 5 minutes before it fired"
+msgstr "未保留触发前 5 分钟的日志"
+
 msgid "No metrics were recorded in this window"
 msgstr "这个时间段没有指标记录"
 
@@ -3404,6 +3422,12 @@ msgstr "读取应用日志需要日志权限"
 msgid "Reading app logs timed out"
 msgstr "读取应用日志超时"
 
+msgid "Remove route"
+msgstr "移除路由"
+
+msgid "Remove the domain {unreadableRoute}"
+msgstr "移除域名 {unreadableRoute}"
+
 msgid "Reporting"
 msgstr "正在上报"
 
@@ -3413,14 +3437,26 @@ msgstr "重试"
 msgid "Roll back to {target}"
 msgstr "回滚到 {target}"
 
+msgid "Route {unreadableRoute} can't be read, so this check couldn't be matched to its app"
+msgstr "无法读取路由 {unreadableRoute}，因此无法将这项监测对应到应用"
+
+msgid "See all in Activity"
+msgstr "在动态中查看全部"
+
 msgid "Server reporting"
 msgstr "服务器上报状态"
 
 msgid "Some metrics couldn't be loaded"
 msgstr "部分指标无法加载"
 
-msgid "The server is away"
-msgstr "服务器未连接"
+msgid "The rest are spread over the apps this check leads to"
+msgstr "其余条目分布在这项监测对应的多个应用中"
+
+msgid "The server is away, so its logs can't be read now"
+msgstr "服务器未连接，暂时无法读取日志"
+
+msgid "This check couldn't be matched to its app, so its changes and logs aren't shown"
+msgstr "无法将这项监测对应到应用，因此不显示相关变更和日志"
 
 msgid "This is the change the alert reported as failed."
 msgstr "此告警报告了这项变更失败。"
@@ -3430,6 +3466,9 @@ msgstr "这是告警触发前对受影响应用的最后一项变更。"
 
 msgid "This was the latest change to the affected server before the alert fired."
 msgstr "这是告警触发前对受影响服务器的最后一项变更。"
+
+msgid "Upgrade the agent on {serverName} to see the lines after it fired"
+msgstr "升级 {serverName} 上的代理，即可查看触发后的日志"
 
 msgid "Uptime check"
 msgstr "可用性监测"
@@ -3445,6 +3484,18 @@ msgstr "告警持续期间的变更"
 
 msgid "What has changed since it fired"
 msgstr "告警触发后的变更"
+
+msgid "{count, plural, one {Showing the # nearest firing} other {Showing the # nearest firing}}"
+msgstr "{count, plural, other {显示最接近触发时间的 # 条}}"
+
+msgid "{count, plural, one {Showing the first # since it fired} other {Showing the first # since it fired}}"
+msgstr "{count, plural, other {显示触发后的前 # 条}}"
+
+msgid "{serverName} is away, so its logs can't be read now"
+msgstr "{serverName} 未连接，暂时无法读取日志"
+
+msgid "{title}, so its logs can't be read now"
+msgstr "{title}，暂时无法读取日志"
 
 msgid "Alert rules"
 msgstr "告警规则"

@@ -67,7 +67,7 @@ func Render(w io.Writer, msg proto.Message, now time.Time) {
 	case *dockwellv1.ListDriftResponse:
 		driftTable(w, m)
 	case *dockwellv1.GetAlertIncidentResponse:
-		incidentText(w, m)
+		incidentText(w, m, "")
 	case *dockwellv1.ListAlertsResponse:
 		alertsTable(w, m, now)
 	case *dockwellv1.ListCatalogEntriesResponse:

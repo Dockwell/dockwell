@@ -9,13 +9,16 @@ import {
   AlertSchema,
   AlertState,
   AlertRule_Condition as Condition,
+  Connection,
   EventKind,
   EventSchema,
+  HealthState,
   IncidentLogState,
   IncidentMetricKind,
   IncidentSuspectReason,
   LogLevel,
   AlertRule_Severity as Severity,
+  type WatchServersResponse,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,7 +26,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { expectAccessible } from "../../test/a11y";
 import { webPlanned } from "../../test/changes";
-import { type Api, onPhone, renderAt } from "../../test/render";
+import { type Api, feed, onPhone, renderAt } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 
 const NOW = Date.now();
 const ago = (minutes: number) => timestampFromDate(new Date(NOW - minutes * 60_000));
@@ -363,7 +367,8 @@ describe("an alert's page", () => {
   });
 
   it.each([
-    [IncidentLogState.SERVER_AWAY, "The server is away"],
+    // The fleet doesn't list it here, so it reads by the name the incident has.
+    [IncidentLogState.SERVER_AWAY, "hz-1 is away, so its logs can't be read now"],
     [IncidentLogState.TIMED_OUT, "Reading app logs timed out"],
   ] as const)("offers an action for unavailable logs (%s)", async (logState, message) => {
     const getAlertIncident = vi.fn(() => ({ alert: down(), serviceId: "svc_web", changesApplicable: true, logState }));
@@ -376,6 +381,237 @@ describe("an alert's page", () => {
       await waitFor(() => expect(getAlertIncident).toHaveBeenCalledTimes(2));
     }
     expect(screen.getByRole("link", { name: "Logs at firing time" })).toBeVisible();
+  });
+
+  // An older agent serves the lines before firing alone (#979).
+  it("says what an older agent can't read, and offers to upgrade it", async () => {
+    renderAt(
+      "/alerts/alt_1",
+      api([down()], {
+        alerts: {
+          getAlertIncident: () => ({
+            alert: down(),
+            serviceId: "svc_web",
+            serverId: "srv_1",
+            serverName: "hz-1",
+            changesApplicable: true,
+            logs: [{ container: "web-1", line: { time: ago(21), text: "ERROR can't reach the database" } }],
+            logState: IncidentLogState.AVAILABLE,
+            logsAfterNeedAgentUpdate: true,
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("Upgrade the agent on hz-1 to see the lines after it fired")).toBeVisible();
+    expect(screen.getByText("ERROR can't reach the database")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_1&action=upgrade",
+    );
+  });
+
+  it("never says logs aren't available when an older agent had nothing before firing", async () => {
+    renderAt(
+      "/alerts/alt_1",
+      api([down()], {
+        alerts: {
+          getAlertIncident: () => ({
+            alert: down(),
+            serviceId: "svc_web",
+            serverId: "srv_1",
+            serverName: "hz-1",
+            changesApplicable: true,
+            logState: IncidentLogState.NOT_KEPT,
+            logsAfterNeedAgentUpdate: true,
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("No lines were kept from the 5 minutes before it fired")).toBeVisible();
+    expect(screen.getByText("Upgrade the agent on hz-1 to see the lines after it fired")).toBeVisible();
+    expect(screen.queryByText("App logs aren't available for this window")).toBeNull();
+    expect(screen.queryByText("No app logs were kept for this window")).toBeNull();
+    expect(screen.getByRole("link", { name: "Upgrade agent" })).toBeVisible();
+  });
+
+  // A crash loop or a long-open alert keeps the rows nearest firing, and says so (#979).
+  it("says when a list is cut, with the full history in Activity", async () => {
+    const resolved = down({ state: AlertState.RESOLVED, resolveTime: ago(2) });
+    const health = Array.from({ length: 30 }, (_, i) =>
+      create(EventSchema, {
+        id: `evt_h${i}`,
+        action: "service.health",
+        kind: EventKind.HEALTH,
+        time: ago(20 - i / 10),
+        health: { serverName: "hz-1", state: i % 2 ? HealthState.HEALTHY : HealthState.UNHEALTHY },
+      }),
+    );
+    renderAt(
+      "/alerts/alt_1",
+      api([resolved], {
+        alerts: {
+          getAlertIncident: () => ({
+            alert: resolved,
+            serviceId: "svc_web",
+            windowStart: ago(50),
+            windowEnd: ago(10),
+            changesApplicable: true,
+            changes: [suspect],
+            changesCut: true,
+            changesWhileOpen: [{ changeId: "chg_fix", summary: "Restore web", time: ago(10) }],
+            changesWhileOpenCut: true,
+            events: health,
+            eventsCut: true,
+            logState: IncidentLogState.AVAILABLE,
+          }),
+        },
+      }),
+    );
+    await screen.findByText("Restore web");
+    const notes = screen.getAllByRole("link", { name: "See all in Activity" });
+    expect(notes).toHaveLength(3);
+    expect(screen.getByText("Showing the 1 nearest firing")).toBeVisible();
+    // Since firing, the first rows were kept: the note says so, above the list, where the rest were cut.
+    const since = screen.getByText("Showing the first 1 since it fired");
+    expect(
+      since.compareDocumentPosition(screen.getByText("Restore web")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("Showing the first 30 since it fired")).toBeVisible();
+    const fired = NOW - 20 * 60_000;
+    const hrefs = notes.map((a) => new URL(a.getAttribute("href") ?? "", "http://x").searchParams);
+    expect(Object.fromEntries(hrefs[0] as URLSearchParams)).toEqual({
+      resource: "svc_web",
+      kind: "changes",
+      from: String(NOW - 50 * 60_000),
+      to: String(fired),
+    });
+    expect(Object.fromEntries(hrefs[1] as URLSearchParams)).toEqual({
+      resource: "svc_web",
+      kind: "changes",
+      from: String(fired),
+      to: String(NOW - 2 * 60_000),
+    });
+    // Health is narrowed to the app on its server, as the list was read.
+    expect(Object.fromEntries(hrefs[2] as URLSearchParams)).toEqual({
+      resource: "svc_web",
+      server: "srv_1",
+      kind: "health",
+      from: String(fired),
+      to: String(fired + 10 * 60_000),
+    });
+  });
+
+  // A check that leads to several apps has no app or server to narrow Activity to (#979's review, L2).
+  it("says why a cut list without an app or a server links nowhere", async () => {
+    const check = down({ condition: Condition.CHECK_DOWN, serverId: "", subjectId: "chk_web" });
+    renderAt(
+      "/alerts/alt_1",
+      api([check], {
+        alerts: {
+          getAlertIncident: () => ({
+            alert: check,
+            windowStart: ago(50),
+            changesApplicable: true,
+            changes: [suspect],
+            changesCut: true,
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("Showing the 1 nearest firing")).toBeVisible();
+    expect(screen.getByText("The rest are spread over the apps this check leads to")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "See all in Activity" })).toBeNull();
+  });
+
+  // A route that can't be read stays so until it's removed: the page offers that, not a retry (#979's review, L3).
+  it("offers to remove a route that can't be read, in place of a retry that can't help", async () => {
+    const check = down({ condition: Condition.CHECK_DOWN, serverId: "", subjectId: "chk_web" });
+    const proposed: unknown[] = [];
+    renderAt(
+      "/alerts/alt_1",
+      api([check], {
+        changes: {
+          proposeChange: (req) => {
+            proposed.push(req.edits);
+            return { change: webPlanned() };
+          },
+        },
+        alerts: {
+          getAlertIncident: () => ({
+            alert: check,
+            checkAppUnavailable: true,
+            unreadableRoute: "shop",
+            unreadableRouteEnvironmentId: "env_prod",
+          }),
+        },
+      }),
+    );
+    const failed = await screen.findByRole("alert");
+    expect(failed).toHaveTextContent("Route shop can't be read, so this check couldn't be matched to its app");
+    expect(within(failed).queryByRole("button", { name: "Retry" })).toBeNull();
+    await userEvent.setup().click(within(failed).getByRole("button", { name: "Remove route" }));
+    await waitFor(() =>
+      expect(proposed).toEqual([
+        [
+          expect.objectContaining({
+            resource: expect.objectContaining({ kind: "route", scope: "env_prod", name: "shop" }),
+            delete: true,
+          }),
+        ],
+      ]),
+    );
+  });
+
+  it("checks an away server that a failed change named, with the command that starts its agent", async () => {
+    const failed = down({ condition: Condition.CHANGE_FAILED, serverId: "", serverName: "", subjectId: "chg_bad" });
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_2", name: "hz-2", connection: Connection.UNREACHABLE, lastSeenTime: ago(4) })),
+      snapshotComplete,
+    );
+    renderAt(
+      "/alerts/alt_1",
+      api([failed], {
+        servers: { watchServers: watch.stream },
+        alerts: {
+          getAlertIncident: () => ({
+            alert: failed,
+            serviceId: "svc_web",
+            serverId: "srv_2",
+            serverName: "hz-2",
+            changesApplicable: true,
+            logState: IncidentLogState.SERVER_AWAY,
+          }),
+        },
+      }),
+    );
+    expect(
+      await screen.findByText(/^hz-2 is down, so its logs can't be read now · Last heard 4 min ago$/),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Check server" })).toHaveAttribute("href", "/servers/srv_2");
+    expect(screen.getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+  });
+
+  // A route that can't be read costs the check's app match alone: Acknowledge stays (#979).
+  it("keeps the page when a check can't be matched to its app, with a retry for that alone", async () => {
+    const check = down({
+      condition: Condition.CHECK_DOWN,
+      serverId: "",
+      subjectId: "chk_web",
+      acknowledgeTime: undefined,
+      acknowledgedBy: undefined,
+    });
+    const getAlertIncident = vi.fn(() => ({ alert: check, checkAppUnavailable: true }));
+    const acknowledgeAlert = vi.fn(() => ({}));
+    renderAt("/alerts/alt_1", api([check], { alerts: { getAlertIncident, acknowledgeAlert } }));
+    const failed = await screen.findByRole("alert");
+    expect(failed).toHaveTextContent("This check couldn't be matched to its app, so its changes and logs aren't shown");
+    expect(screen.queryByRole("link", { name: "Open Activity" })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(within(failed).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(getAlertIncident).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole("button", { name: "Acknowledge" }));
+    await waitFor(() => expect(acknowledgeAlert).toHaveBeenCalledTimes(1));
   });
 
   it("preserves acknowledgement when metrics fail", async () => {

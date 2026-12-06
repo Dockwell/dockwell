@@ -7,13 +7,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -22,7 +20,6 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/health"
 	"github.com/dockwell/dockwell/internal/id"
-	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -35,8 +32,10 @@ const (
 	incidentContainers = 6
 )
 
+// incidentLogReader reads the lines on either side of firing. Its bool says the
+// server's agent is too old to read those after.
 type incidentLogReader interface {
-	ReadIncident(context.Context, string, string, time.Time, time.Time, time.Time) (*dockwellv1.ReadLogsResponse, error)
+	ReadIncident(context.Context, string, string, time.Time, time.Time, time.Time) (*dockwellv1.ReadLogsResponse, bool, error)
 }
 
 // WithIncident connects the ordinary log reader and Activity event formatter.
@@ -59,15 +58,29 @@ func (h *Handler) GetAlertIncident(ctx context.Context, req *connect.Request[doc
 	}
 	now := h.eval.now()
 	res := &dockwellv1.GetAlertIncidentResponse{}
-	var serverID string
+	// An uptime check's app is matched by its routes first, on its own, so a route
+	// that can't be read costs that match alone and not the page (#979).
+	var first store.Alert
 	err := h.db.View(ctx, func(tx *store.Tx) error {
-		a, err := tx.GetAlert(ctx, alertID)
-		if err != nil {
-			return err
-		}
-		serverID, err = h.incidentAt(ctx, tx, res, a, now)
+		var err error
+		first, err = tx.GetAlert(ctx, alertID)
 		return err
 	})
+	var check checkMatch
+	if err == nil && resourcev1.AlertRule_Condition(first.Condition) == resourcev1.AlertRule_CONDITION_CHECK_DOWN {
+		check = h.matchCheck(ctx, ReadFacts(first.Facts).Where)
+	}
+	var serverID string
+	if err == nil {
+		err = h.db.View(ctx, func(tx *store.Tx) error {
+			a, err := tx.GetAlert(ctx, alertID)
+			if err != nil {
+				return err
+			}
+			serverID, err = h.incidentAt(ctx, tx, res, a, now, check)
+			return err
+		})
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, authapi.ReasonError(connect.CodeNotFound, errors.New("there's no alert with that ID. See what's kept with ListAlerts"), "not_found")
 	}
@@ -92,7 +105,7 @@ func (h *Handler) GetAlertIncident(ctx context.Context, req *connect.Request[doc
 	return connect.NewResponse(res), nil
 }
 
-func (h *Handler) incidentAt(ctx context.Context, tx *store.Tx, res *dockwellv1.GetAlertIncidentResponse, a store.Alert, now time.Time) (string, error) {
+func (h *Handler) incidentAt(ctx context.Context, tx *store.Tx, res *dockwellv1.GetAlertIncidentResponse, a store.Alert, now time.Time, check checkMatch) (string, error) {
 	names := actors.New().In(ctx, tx)
 	serverID := a.ServerID
 	scope := store.IncidentChangeScope{ServerID: serverID}
@@ -113,11 +126,9 @@ func (h *Handler) incidentAt(ctx context.Context, tx *store.Tx, res *dockwellv1.
 		serverID = cmp.Or(serverID, server)
 		scope.ServerID = serverID
 	case resourcev1.AlertRule_CONDITION_CHECK_DOWN:
-		apps, server, err := incidentCheckTargets(ctx, tx, ReadFacts(a.Facts).Where)
-		if err != nil {
-			return "", err
-		}
-		scope.Apps, serverID = apps, server
+		scope.Apps, serverID = check.apps, check.server
+		res.CheckAppUnavailable = check.unread
+		res.UnreadableRoute, res.UnreadableRouteEnvironmentId = check.route, check.env
 	default:
 		// Other conditions have the target recorded directly on the alert.
 	}
@@ -140,6 +151,9 @@ func (h *Handler) incidentAt(ctx context.Context, tx *store.Tx, res *dockwellv1.
 		}
 		if s.ID == "" || s.RevokedAt != nil {
 			serverID = ""
+		}
+		if serverID != "" {
+			res.ServerId, res.ServerName = s.ID, s.Name
 		}
 	}
 	mutes, err := tx.AlertMutes(ctx)
@@ -169,11 +183,12 @@ func (h *Handler) incidentAt(ctx context.Context, tx *store.Tx, res *dockwellv1.
 }
 
 func incidentChanges(ctx context.Context, tx *store.Tx, res *dockwellv1.GetAlertIncidentResponse, names actors.Lookup, scope store.IncidentChangeScope, serverID string, from, fired, end time.Time) error {
-	list, err := tx.IncidentChanges(ctx, scope, from, fired, incidentRows)
+	// Before firing, the newest are nearest it; while open, the oldest are.
+	list, more, err := tx.IncidentChanges(ctx, scope, from, fired, store.IncidentRows{Limit: incidentRows})
 	if err != nil {
 		return err
 	}
-	res.Changes = incidentChangeProtos(list, names)
+	res.Changes, res.ChangesCut = incidentChangeProtos(list, names), more
 	reason := dockwellv1.IncidentSuspectReason_INCIDENT_SUSPECT_REASON_LATEST_SERVER_CHANGE
 	if scope.ChangeID != "" {
 		reason = dockwellv1.IncidentSuspectReason_INCIDENT_SUSPECT_REASON_FAILED_CHANGE
@@ -182,11 +197,11 @@ func incidentChanges(ctx context.Context, tx *store.Tx, res *dockwellv1.GetAlert
 		reason = dockwellv1.IncidentSuspectReason_INCIDENT_SUSPECT_REASON_LATEST_APP_CHANGE
 	}
 	if end.After(fired) && (len(scope.Apps) > 0 || scope.ServerID != "") {
-		during, err := tx.IncidentChanges(ctx, scope, fired, end.Add(time.Millisecond), incidentRows)
+		during, more, err := tx.IncidentChanges(ctx, scope, fired, end.Add(time.Millisecond), store.IncidentRows{Limit: incidentRows, Earliest: true})
 		if err != nil {
 			return err
 		}
-		res.ChangesWhileOpen = incidentChangeProtos(during, names)
+		res.ChangesWhileOpen, res.ChangesWhileOpenCut = incidentChangeProtos(during, names), more
 	}
 	if len(list) == 0 {
 		return nil
@@ -224,57 +239,6 @@ func incidentChangeProtos(changes []store.IncidentChange, names actors.Lookup) [
 	return out
 }
 
-// An uptime rule remembers the checked host. Match its managed root routes
-// the same way the alert page resolves an address to its app.
-func incidentCheckTargets(ctx context.Context, tx *store.Tx, address string) ([]string, string, error) {
-	u, _ := url.Parse("//" + address)
-	if u == nil || u.Host == "" {
-		return nil, "", nil
-	}
-	routes, err := tx.ListKind(ctx, string(route.Kind))
-	if err != nil {
-		return nil, "", err
-	}
-	var apps, servers []string
-	for i := range routes {
-		r := &routes[i]
-		plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
-		if err != nil {
-			return nil, "", err
-		}
-		spec := &resourcev1.Route{}
-		if err := proto.Unmarshal(plain, spec); err != nil {
-			return nil, "", err
-		}
-		if !strings.EqualFold(spec.GetDomain(), u.Host) || (spec.GetPath() != "" && spec.GetPath() != "/") || spec.GetService() == "" {
-			continue
-		}
-		app, err := tx.GetResource(ctx, string(service.Kind), r.Scope, spec.GetService())
-		if errors.Is(err, store.ErrNotFound) || err == nil && app.Spec == nil {
-			continue
-		}
-		if err != nil {
-			return nil, "", err
-		}
-		if !slices.Contains(apps, app.ID) {
-			apps = append(apps, app.ID)
-		}
-		placed, err := tx.Placement(ctx, app.ID, app.Revision)
-		if err != nil {
-			return nil, "", err
-		}
-		for _, server := range placed {
-			if !slices.Contains(servers, server) {
-				servers = append(servers, server)
-			}
-		}
-	}
-	if len(apps) == 1 && len(servers) == 1 {
-		return apps, servers[0], nil
-	}
-	return apps, "", nil
-}
-
 func minIncidentTime(a, b time.Time) time.Time {
 	if a.Before(b) {
 		return a
@@ -287,10 +251,12 @@ func (h *Handler) incidentEvents(ctx context.Context, tx *store.Tx, res *dockwel
 		return nil
 	}
 	if res.ServiceId != "" {
-		rows, err := tx.IncidentAudit(ctx, res.ServiceId, health.Action, serverID, a.OpenedAt, to, incidentRows)
+		// A crash loop changes health often: keep the transitions nearest firing.
+		rows, more, err := tx.IncidentAudit(ctx, res.ServiceId, health.Action, serverID, a.OpenedAt, to, store.IncidentRows{Limit: incidentRows, Earliest: true})
 		if err != nil {
 			return err
 		}
+		res.EventsCut = more
 		for i := range rows {
 			res.Events = append(res.Events, h.incidentEvent(&rows[i], names))
 		}
@@ -302,7 +268,7 @@ func (h *Handler) incidentEvents(ctx context.Context, tx *store.Tx, res *dockwel
 		if at.Before(a.OpenedAt) || at.After(end) {
 			return nil
 		}
-		rows, err := tx.IncidentAudit(ctx, subject, action, a.ServerID, at, at, incidentRows)
+		rows, _, err := tx.IncidentAudit(ctx, subject, action, a.ServerID, at, at, store.IncidentRows{Limit: incidentRows})
 		if err != nil {
 			return err
 		}
@@ -346,7 +312,8 @@ func (h *Handler) incidentLogPage(ctx context.Context, res *dockwellv1.GetAlertI
 	}
 	fired := res.Alert.GetOpenTime().AsTime()
 	from, to := fired.Add(-incidentLogWindow), fired.Add(incidentLogWindow)
-	page, err := h.incidentLogs.ReadIncident(ctx, res.ServiceId, serverID, from, fired, to)
+	page, older, err := h.incidentLogs.ReadIncident(ctx, res.ServiceId, serverID, from, fired, to)
+	res.LogsAfterNeedAgentUpdate = older
 	sources := map[string]string{}
 	for _, source := range page.GetSources() {
 		if source.GetServerId() == serverID {

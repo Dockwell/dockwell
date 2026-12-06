@@ -231,6 +231,9 @@ func (h *Handler) ListEvents(ctx context.Context, req *connect.Request[dockwellv
 	if err != nil {
 		return nil, err
 	}
+	if f, err = within(f, m.GetSince(), m.GetUntil()); err != nil {
+		return nil, err
+	}
 	f = forReader(ctx, f)
 	size, err := paging.Size(m.GetPageSize(), DefaultPageSize, MaxPageSize)
 	if err != nil {
@@ -266,6 +269,9 @@ func (h *Handler) CountEvents(ctx context.Context, req *connect.Request[dockwell
 	if err != nil {
 		return nil, err
 	}
+	if every, err = within(every, m.GetSince(), m.GetUntil()); err != nil {
+		return nil, err
+	}
 	every = forReader(ctx, every)
 	grants, narrowed := authapi.Narrowed(ctx)
 	// The Fleet kind is a view across the others, counted on its own.
@@ -273,6 +279,7 @@ func (h *Handler) CountEvents(ctx context.Context, req *connect.Request[dockwell
 	if err != nil {
 		return nil, err
 	}
+	fleetOnly.From, fleetOnly.Until = every.From, every.Until
 	fleetOnly = forReader(ctx, fleetOnly)
 	counts := map[dockwellv1.EventKind]int{}
 	capped := false
@@ -1111,6 +1118,25 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		}
 	}
 	return e
+}
+
+// within narrows f to what happened between since and until, each when set.
+func within(f store.TimelineFilter, since, until *timestamppb.Timestamp) (store.TimelineFilter, error) {
+	for _, ts := range []*timestamppb.Timestamp{since, until} {
+		if ts != nil && !ts.IsValid() {
+			return f, authapi.Invalid(errors.New("since and until have to be valid times, such as 2026-12-01T09:00:00Z"))
+		}
+	}
+	if since != nil {
+		f.From = since.AsTime()
+	}
+	if until != nil {
+		f.Until = until.AsTime()
+	}
+	if !f.From.IsZero() && !f.Until.IsZero() && f.Until.Before(f.From) {
+		return f, authapi.Invalid(errors.New("until is before since, so no event could match. Swap them, or leave one out"))
+	}
+	return f, nil
 }
 
 // filter reads a request's filters.

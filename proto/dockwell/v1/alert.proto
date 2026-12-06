@@ -356,16 +356,20 @@ message GetAlertIncidentResponse {
   // The time axis for the changes and metrics. Logs use a shorter window.
   google.protobuf.Timestamp window_start = 3;
   google.protobuf.Timestamp window_end = 4;
-  // Changes in the 30 minutes before firing, newest first, at most 30.
+  // Changes in the 30 minutes before firing, newest first, at most 30: those
+  // nearest firing, with changes_cut set when there were more.
   repeated IncidentChange changes = 5;
   IncidentSuspect suspect = 6;
   repeated IncidentMetric metrics = 7;
   // Up to 40 lines near firing, in time order.
   repeated IncidentLog logs = 8;
   IncidentLogState log_state = 9;
-  // Relevant health transitions and this alert's own history.
+  // Relevant health transitions and this alert's own history, newest first.
+  // Health transitions are at most 30, those nearest firing, with events_cut
+  // set when there were more.
   repeated Event events = 10;
-  // Changes while the alert was open, newest first, at most 30.
+  // Changes while the alert was open, newest first, at most 30: those nearest
+  // firing, with changes_while_open_cut set when there were more.
   repeated IncidentChange changes_while_open = 11;
   // An app, a server, or a failed change could be identified for the change read.
   bool changes_applicable = 12;
@@ -373,6 +377,33 @@ message GetAlertIncidentResponse {
   string service_environment_id = 13;
   // Some metrics couldn't be read. Other evidence is still included.
   bool metrics_unavailable = 14;
+  // The server's agent is too old to read the lines after firing, so logs holds
+  // only those before it. Upgrading the agent on server_id adds the rest.
+  bool logs_after_need_agent_update = 15;
+  // More changes started in the 30 minutes before firing than changes holds.
+  // It keeps the 30 nearest firing; ListEvents with since and until has them all.
+  bool changes_cut = 16;
+  // More changes started while the alert was open than changes_while_open
+  // holds. It keeps the 30 nearest firing.
+  bool changes_while_open_cut = 17;
+  // The app's health changed more often in the 10 minutes after firing than
+  // events holds. It keeps the 30 transitions nearest firing.
+  bool events_cut = 18;
+  // The routes couldn't be read to match an uptime check to its app, so the
+  // changes, logs and app metrics that need the app are left out. Reading the
+  // incident again tries once more, unless unreadable_route names why.
+  bool check_app_unavailable = 19;
+  // The server the evidence is read from, by ID and name: the alert's own, or
+  // the one a failed change or an uptime check's routes name. Empty when there
+  // is none, or it was removed.
+  string server_id = 20;
+  string server_name = 21;
+  // With check_app_unavailable, a route whose spec can't be read, by name and
+  // environment ID. It may be the one for the checked host, and reading again
+  // won't change it: saving the route again, or removing it, does. Empty when
+  // what failed may pass on another read.
+  string unreadable_route = 22;
+  string unreadable_route_environment_id = 23;
 }
 
 // IncidentChange is a change that affected the alert's app or server.
