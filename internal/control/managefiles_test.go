@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -214,6 +215,119 @@ func TestMakeOwnedWebsiteFolderUsesFilesStepUp(t *testing.T) {
 	}
 	if got := waitForFileEvent(t, b, id, "file.make", path).GetSubject().GetFileOwner(); got != owner {
 		t.Errorf("timeline folder owner = %q, want %q", got, owner)
+	}
+}
+
+func TestStaticWebsiteWithRootOwnerMakesAnInheritedFolder(t *testing.T) {
+	t.Parallel()
+	// /tmp is writable by the test runner even when it cannot set uid 0.
+	parent, err := os.Stat("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := parent.Sys().(*syscall.Stat_t); st.Uid != 0 || st.Gid != 0 {
+		t.Skip("this test needs a writable, root-owned /tmp")
+	}
+	path, err := os.MkdirTemp("/tmp", "dockwell-test-website-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	f.probe = connects
+	e := f.addServerWith(t, func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} })
+	pullsAnything(e)
+	s := f.lastDocker
+	s.stop()
+	s.disk = agentfiles.New(t.TempDir(), nil, nil)
+	s.connect(t, f)
+
+	sites := websiteClient(b, b.origin)
+	planned, err := sites.CreateWebsite(t.Context(), connect.NewRequest(&dockwellv1.CreateWebsiteRequest{
+		Domain: "root-docs.example.com",
+		Website: &resourcev1.Website{Serves: &resourcev1.Website_Folder{Folder: &resourcev1.WebsiteFolder{
+			Root: path, Owner: "0:0",
+		}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyAsRoot(t, b, planned.Msg.GetChange())
+	site := listWebsites(t, sites)[0]
+	if site.GetSpec().GetFolder().GetOwner() != "0:0" {
+		t.Fatalf("saved website owner = %q, want 0:0", site.GetSpec().GetFolder().GetOwner())
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	c := fileClient(b, b.origin)
+	made, err := c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
+		ServerId: s.id.ServerID, WebsiteId: site.GetId(), Path: path, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
+	}))
+	if err != nil {
+		t.Errorf("making a saved 0:0 root = %v", err)
+	}
+	got, statErr := os.Stat(path)
+	if statErr != nil {
+		t.Fatalf("the agent didn't make the saved root on disk: %v", statErr)
+	}
+	if err != nil {
+		return
+	}
+	st := got.Sys().(*syscall.Stat_t)
+	if !got.IsDir() || got.Mode().Perm() != 0o755 || st.Uid != uint32(os.Geteuid()) || st.Gid != uint32(os.Getegid()) {
+		t.Errorf("folder mode and owner = %v, %d:%d, want plain Make", got.Mode(), st.Uid, st.Gid)
+	}
+	if file := made.Msg.GetFile(); file.GetUid() != st.Uid || file.GetGid() != st.Gid {
+		t.Errorf("agent reported %v for a folder owned by %d:%d", file, st.Uid, st.Gid)
+	}
+	if got := waitForFileEvent(t, b, s.id.ServerID, "file.make", path).GetSubject().GetFileOwner(); got != resource.FormatOwner(st.Uid, st.Gid) {
+		t.Errorf("timeline folder owner = %q, want %d:%d", got, st.Uid, st.Gid)
+	}
+}
+
+func TestMakeThroughAParentLinkSettlesThePasskeyAsk(t *testing.T) {
+	t.Parallel()
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	id := f.addServer(t, false).id.ServerID
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(dir, ".ssh")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(parent, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	c := fileClient(b, b.origin)
+	makeAt := func(path, proof string) error {
+		_, err := c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
+			ServerId: id, Path: path, Proof: proof, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
+		}))
+		return err
+	}
+	requested := filepath.Join(alias, "new")
+	resolved := filepath.Join(parent, "new")
+	if err := makeAt(requested, ""); reasonOf(err) != "needs_step_up" {
+		t.Fatalf("make through a link without proof = %v", err)
+	}
+	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_MAKE_WAY_BACK_IN, id+":"+resolved)
+	if err := makeAt(resolved, proof); err != nil {
+		t.Fatal(err)
+	}
+	f.asks.miss()
+	for _, event := range fileEvents(t, f) {
+		if event.Action == "file.make_unconfirmed" {
+			t.Errorf("the resolved proof left an unconfirmed passkey prompt: %s", event.Detail)
+		}
 	}
 }
 

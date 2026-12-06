@@ -1510,7 +1510,7 @@ func (m *Manager) Verify(ctx context.Context, ref resource.Ref) error {
 const ContainerName = "dockwell-ingress"
 
 // LogCommand reads Caddy's log on the named server.
-const LogCommand = "dockwell logs read " + ContainerName + " --server <server>"
+const LogCommand = "dockwell logs read " + ContainerName + " --server <server-id>"
 
 // StoppedMessage says what happens while the ingress is stopped and how to look.
 func StoppedMessage(proxy string) string {

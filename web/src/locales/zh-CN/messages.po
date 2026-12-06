@@ -32758,10 +32758,7 @@ msgstr "由 Dockwell 保持最新"
 msgid "Latest folder backup failed."
 msgstr "最近一次文件夹备份失败。"
 
-msgid "Latest folder backup: {when} ({size})."
-msgstr "最近一次文件夹备份：{when}（{size}）。"
-
-#. placeholder {0}: time.ago(timestampDate(completed.startedAt), now)
+#. placeholder {0}: whenWords(timestampDate(completed.startedAt))
 msgid "Newest {0}"
 msgstr "最近一次备份：{0}"
 

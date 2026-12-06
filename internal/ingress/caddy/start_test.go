@@ -4,6 +4,7 @@ package caddy
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -133,5 +134,23 @@ func TestStartReportsAnAdminTimeoutAsItsOwnReason(t *testing.T) {
 	c := &Caddy{Dir: dir, Runtime: &quietAdmin{earlyRefuser{dir: dir}}, startWaitForTest: 25 * time.Millisecond}
 	if err := c.Start(t.Context(), nil, false); resource.ReasonOf(err) != resource.ReasonIngressTimeout {
 		t.Fatalf("start = %v, reason %q", err, resource.ReasonOf(err))
+	}
+}
+
+type failedRuntimeStart struct {
+	earlyRefuser
+	cause error
+}
+
+func (r *failedRuntimeStart) Run(context.Context, string) error { return r.cause }
+
+func TestAStartFailureNamesItsCauseBeforeTheLogCommand(t *testing.T) {
+	dir := shortDir(t)
+	cause := errors.New("the container wouldn't run")
+	c := &Caddy{Dir: dir, Runtime: &failedRuntimeStart{earlyRefuser{dir: dir}, cause}}
+	err := c.Start(t.Context(), nil, false)
+	if !errors.Is(err, cause) || resource.ReasonOf(err) != resource.ReasonIngressStart ||
+		!strings.Contains(err.Error(), cause.Error()+". So the route change wasn't made. Read its log with "+ingress.LogCommand) {
+		t.Errorf("start = %v, want the cause before the consequence and log command", err)
 	}
 }

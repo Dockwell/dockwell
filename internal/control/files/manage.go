@@ -310,10 +310,7 @@ func (h *Handler) MakeFile(ctx context.Context, req *connect.Request[dockwellv1.
 	}
 	ctx = context.WithoutCancel(ctx)
 	out, err := w.session.MakeFile(ctx, path, kind, confirmed, owner)
-	confirmed = path
-	if site != "" {
-		confirmed = cmp.Or(out.GetRefusal().GetPath(), path)
-	}
+	confirmed = cmp.Or(out.GetRefusal().GetPath(), path)
 	if err == nil && w.covered(ctx, proof, confirmed, out.GetRefusal()) {
 		out, err = w.session.MakeFile(ctx, path, kind, confirmed, owner)
 	}
@@ -321,7 +318,7 @@ func (h *Handler) MakeFile(ctx context.Context, req *connect.Request[dockwellv1.
 		return nil, w.called(ctx, path, err)
 	}
 	if r := out.GetRefusal(); r != nil {
-		return nil, w.refused(ctx, path, confirmed, r)
+		return nil, w.refused(ctx, path, cmp.Or(r.GetPath(), path), r)
 	}
 	made := out.GetMade()
 	told := Told{WayBackIn: made.GetWayBackIn()}

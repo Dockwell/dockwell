@@ -72,7 +72,11 @@ export function IngressFailure({
     <>
       <Callout
         tone="critical"
-        title={<MachineWords names={[server]}>{title}</MachineWords>}
+        title={
+          <MachineWords names={[server]} titleNames>
+            {title}
+          </MachineWords>
+        }
         className="plan-failure plan-ingress-failure"
         stacked
         actions={

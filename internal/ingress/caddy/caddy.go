@@ -1546,7 +1546,8 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 	}
 	if err := c.Runtime.Run(ctx, filepath.Join(c.Runtime.Paths().Boot, bootstrapName)); err != nil {
 		said := "Caddy couldn't start on this server, so the route change wasn't made. Read its log with " + ingress.LogCommand
-		return resource.PlainlyBecause(resource.ReasonIngressStart, said, fmt.Errorf("%s: %w", said, err))
+		return resource.PlainlyBecause(resource.ReasonIngressStart, said,
+			fmt.Errorf("caddy couldn't start: %w. So the route change wasn't made. Read its log with %s", err, ingress.LogCommand))
 	}
 	limit := startWait
 	if c.startWaitForTest != 0 {
@@ -1582,7 +1583,8 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 			}
 			if refused != nil {
 				said := "Caddy's admin API refused the agent, so the route change wasn't made. Read Caddy's log with " + ingress.LogCommand
-				return resource.PlainlyBecause(resource.ReasonIngressRefused, said, fmt.Errorf("%s: %w", said, refused))
+				return resource.PlainlyBecause(resource.ReasonIngressRefused, said,
+					fmt.Errorf("caddy's admin API refused the agent: %w. So the route change wasn't made. Read its log with %s", refused, ingress.LogCommand))
 			}
 			return c.failedToStart(ctx, resource.ReasonIngressTimeout, "its admin API didn't answer within "+startWait.String())
 		case <-time.After(100 * time.Millisecond):
@@ -1592,7 +1594,7 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 
 func (c *Caddy) failedToStart(ctx context.Context, reason, what string) error {
 	_ = c.Runtime.Abandon(context.WithoutCancel(ctx))
-	err := fmt.Errorf("caddy didn't start: %s, so the route change wasn't made. Read its log with %s. Check what holds ports 80 and 443 with dockwell processes sockets --server-id <id>", what, ingress.LogCommand)
+	err := fmt.Errorf("caddy didn't start: %s, so the route change wasn't made. Read its log with %s. Check what holds ports 80 and 443 with dockwell processes sockets --server-id <server-id>", what, ingress.LogCommand)
 	return resource.PlainlyBecause(reason, err.Error(), err)
 }
 

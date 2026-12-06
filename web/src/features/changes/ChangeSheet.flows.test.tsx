@@ -1300,6 +1300,7 @@ describe("a change that failed", () => {
     );
     expect(scope.getByText("Its admin API didn't answer within 30 s, so nothing changed.")).toBeVisible();
     expect(scope.getByRole("alert")).toHaveClass("dw-callout-stacked");
+    expect(scope.getByText(server.serverName, { selector: "code" })).toHaveAttribute("title", server.serverName);
     await user.click(scope.getByRole("button", { name: "Show Caddy's log" }));
     expect(await scope.findByText("admin endpoint failed")).toBeVisible();
     expect(readLogs).toHaveBeenCalledWith(
@@ -1672,6 +1673,11 @@ describe("the sheet holds still", () => {
   it("keeps its title to one line, as a title that wraps moves the plan under it", () => {
     const css = readFileSync(resolve(__dirname, "ChangeSheet.css"), "utf8");
     expect(css).toMatch(/\.plan-view \.dw-sheet-title,\s*\.plan-title-words \{[^}]*white-space: nowrap;/);
+  });
+
+  it("keeps the server name in the ingress failure title on one line", () => {
+    const css = readFileSync(resolve(__dirname, "ChangeSheet.css"), "utf8");
+    expect(css).toMatch(/\.plan-ingress-failure :where\(\.dw-callout-title\) code \{[^}]*white-space: nowrap;/);
   });
 
   it("doesn't hold what its subtitle names to one line, which would clip it", () => {

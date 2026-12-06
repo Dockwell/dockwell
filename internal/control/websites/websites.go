@@ -392,11 +392,20 @@ func (h *Handler) FolderOwner(ctx context.Context, websiteID, serverID, path str
 	if php {
 		owner = cmp.Or(spec.GetPhp().GetUser(), website.DefaultPHPUser)
 	}
-	if owner != "" {
-		uid, gid, err := resource.ParseOwner(owner)
-		if err != nil || uid == 0 || gid == 0 {
-			return "", authapi.Invalid(errors.New("the website's configured folder owner must have a non-root user and group. Change the folder owner in Configuration, then try again"))
+	if owner == "" {
+		return "", nil
+	}
+	uid, gid, err := resource.ParseOwner(owner)
+	if err != nil {
+		return "", authapi.Invalid(fmt.Errorf("the website's saved folder owner is invalid, so the folder wasn't made: %w", err))
+	}
+	if uid == 0 || gid == 0 {
+		if php {
+			return "", authapi.Invalid(errors.New("the website's saved PHP user or group is root, so the folder wasn't made. Set a non-root user and group with dockwell websites update, then try again"))
 		}
+		// A static site's saved owner can come from its parent. Let the
+		// ordinary Files operation inherit the parent as it is now.
+		return "", nil
 	}
 	return owner, nil
 }

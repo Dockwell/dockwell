@@ -661,3 +661,42 @@ func noOwnedStages(t *testing.T, dir string) {
 		t.Errorf("staged folders left behind: %v, %v", names, err)
 	}
 }
+
+// A static website with a saved root owner reaches the agent through ordinary
+// Make. Only that call can inherit root from the parent when the agent is root.
+func TestPlainMakeUnderRootOwnedParent(t *testing.T) {
+	t.Parallel()
+	var parent unix.Stat_t
+	if err := unix.Stat("/tmp", &parent); err != nil {
+		t.Fatal(err)
+	}
+	if parent.Uid != 0 || parent.Gid != 0 {
+		t.Skip("this test needs a writable, root-owned /tmp")
+	}
+	path, err := os.MkdirTemp("/tmp", "dockwell-test-make-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	d := newDisk(t)
+	if _, err := d.server.MakeOwnedFolder(t.Context(), path, "0:0", ""); err == nil {
+		t.Fatal("the explicit owner call accepted 0:0")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the explicit owner call left a folder: %v", err)
+	}
+	made := d.make(t, path, dockwellv1.FileType_FILE_TYPE_DIRECTORY, "")
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		t.Fatalf("plain Make = %v, stat = %v", made, err)
+	}
+	// A non-root test runner can make the directory, but cannot chown it
+	// to its parent. On an agent running as root this also checks inheritance.
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	if st.Uid != uid || st.Gid != gid || st.Mode&0o7777 != 0o755 || made.GetMade().GetFile().GetMode() != "drwxr-xr-x" {
+		t.Errorf("plain Make = %v, disk owner = %d:%d, mode = %o", made, st.Uid, st.Gid, st.Mode)
+	}
+}
