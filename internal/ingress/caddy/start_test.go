@@ -4,6 +4,7 @@ package caddy
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dockwell/dockwell/internal/ingress"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // earlyRefuser is a Caddy that answers on its admin socket before it has its
@@ -82,7 +84,7 @@ func TestACaddyThatExitsAsItStartsIsntSaidToRefuse(t *testing.T) {
 	t.Cleanup(func() { _ = rt.Remove(context.Background()) })
 	c := &Caddy{Dir: dir, Runtime: rt}
 	err := c.Start(t.Context(), nil, false)
-	if err == nil || !strings.Contains(err.Error(), "didn't start") || !strings.Contains(err.Error(), "it exited") || strings.Contains(err.Error(), "refused") {
+	if resource.ReasonOf(err) != resource.ReasonIngressStart || !strings.Contains(err.Error(), "didn't start") || !strings.Contains(err.Error(), "it exited") || strings.Contains(err.Error(), "refused") {
 		t.Errorf("Start = %v, want Caddy not starting, as it exited", err)
 	}
 	rt.mu.Lock()
@@ -107,7 +109,48 @@ func TestAStartSaysWhoAnsweredTheAdminSocket(t *testing.T) {
 	stranger := os.Geteuid() + 1
 	c := &Caddy{Dir: dir, Runtime: rt, adminUIDForTest: &stranger, startWaitForTest: 300 * time.Millisecond}
 	err := c.Start(t.Context(), nil, false)
-	if err == nil || !strings.Contains(err.Error(), "answers as uid") {
+	if resource.ReasonOf(err) != resource.ReasonIngressRefused || !strings.Contains(err.Error(), "answers as uid") || !strings.Contains(err.Error(), ingress.LogCommand) {
 		t.Errorf("Start = %v, want it to say who answered", err)
+	}
+}
+
+func TestEditingWithoutDockwellsHTTPServerReportsItsReason(t *testing.T) {
+	var c Caddy
+	if err := c.editServers(nil, nil, ""); resource.ReasonOf(err) != resource.ReasonIngressConfig {
+		t.Fatalf("editing the routes = %v, reason %q", err, resource.ReasonOf(err))
+	}
+}
+
+// quietAdmin stays running without opening its admin socket.
+type quietAdmin struct{ earlyRefuser }
+
+func (*quietAdmin) Run(context.Context, string) error { return nil }
+func (*quietAdmin) Status(context.Context) (ingress.Status, error) {
+	return ingress.Status{Exists: true, Running: true}, nil
+}
+
+func TestStartReportsAnAdminTimeoutAsItsOwnReason(t *testing.T) {
+	dir := shortDir(t)
+	c := &Caddy{Dir: dir, Runtime: &quietAdmin{earlyRefuser{dir: dir}}, startWaitForTest: 25 * time.Millisecond}
+	if err := c.Start(t.Context(), nil, false); resource.ReasonOf(err) != resource.ReasonIngressTimeout {
+		t.Fatalf("start = %v, reason %q", err, resource.ReasonOf(err))
+	}
+}
+
+type failedRuntimeStart struct {
+	earlyRefuser
+	cause error
+}
+
+func (r *failedRuntimeStart) Run(context.Context, string) error { return r.cause }
+
+func TestAStartFailureNamesItsCauseBeforeTheLogCommand(t *testing.T) {
+	dir := shortDir(t)
+	cause := errors.New("the container wouldn't run")
+	c := &Caddy{Dir: dir, Runtime: &failedRuntimeStart{earlyRefuser{dir: dir}, cause}}
+	err := c.Start(t.Context(), nil, false)
+	if !errors.Is(err, cause) || resource.ReasonOf(err) != resource.ReasonIngressStart ||
+		!strings.Contains(err.Error(), cause.Error()+". So the route change wasn't made. Read its log with "+ingress.LogCommand) {
+		t.Errorf("start = %v, want the cause before the consequence and log command", err)
 	}
 }

@@ -14,6 +14,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { join } from "../files/paths";
 import { UploadSheet } from "../files/upload";
 import { EmptyState } from "../shell/EmptyState";
+import { MakeWebsiteFolder, useMissingWebsiteFolder } from "./MakeWebsiteFolder";
 import { useWebsiteValue } from "./WebsiteLayout";
 import { kindOf, targetOf } from "./website";
 
@@ -36,6 +37,7 @@ export function WebsiteFiles() {
   const kind = kindOf(site.spec);
   const root = targetOf(site.spec);
   const has = kind === "folder" || kind === "php";
+  const missingFolder = useMissingWebsiteFolder(site.serverName, site.serverId);
   const [uploading, setUploading] = useState(false);
   const listed = useQuery(
     FileService.method.listFiles,
@@ -150,12 +152,8 @@ export function WebsiteFiles() {
             <div className="website-files-note">
               <Callout
                 tone="warning"
-                title={t`The folder isn't on the server`}
-                actions={
-                  <RouterButtonLink to="/websites/$websiteId/configuration" params={{ websiteId: site.id }} size="sm">
-                    <Trans>Change the folder</Trans>
-                  </RouterButtonLink>
-                }
+                title={missingFolder}
+                actions={<MakeWebsiteFolder serverId={site.serverId} path={root} websiteId={site.id} />}
               />
             </div>
           ) : (

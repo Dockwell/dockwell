@@ -21,7 +21,15 @@ const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * as the brand book asks. A name reads like any word, so one only counts when
  * it is among names, such as the resources of the plan it is about.
  */
-export function MachineWords({ children, names = [] }: { children?: ReactNode; names?: readonly string[] }) {
+export function MachineWords({
+  children,
+  names = [],
+  titleNames = false,
+}: {
+  children?: ReactNode;
+  names?: readonly string[];
+  titleNames?: boolean;
+}) {
   if (typeof children !== "string") return <>{children}</>;
   const known = names
     .filter((name) => name !== "")
@@ -32,7 +40,12 @@ export function MachineWords({ children, names = [] }: { children?: ReactNode; n
   let at = 0;
   for (const match of children.matchAll(pattern)) {
     if (match.index > at) out.push(children.slice(at, match.index));
-    out.push(<code key={match.index}>{match[0]}</code>);
+    const word = match[0];
+    out.push(
+      <code key={match.index} title={titleNames && names.includes(word) ? word : undefined}>
+        {word}
+      </code>,
+    );
     at = match.index + match[0].length;
   }
   if (at < children.length) out.push(children.slice(at));

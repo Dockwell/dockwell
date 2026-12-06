@@ -1112,6 +1112,9 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 			e.Subject.ToPath, e.Subject.WayBackIn, e.Subject.ForGood, e.Subject.SizeBytes = told.To, told.WayBackIn, told.ForGood, told.Size
 			e.Subject.EntriesChanged, e.Subject.EntriesSkipped, e.Subject.Stopped = told.Changed, told.Skipped, told.Stopped
 			e.Subject.SourceOrigin = told.SourceOrigin
+			if a.Action == "file.make" && told.Access != nil {
+				e.Subject.FileOwner = fmt.Sprintf("%d:%d", told.Access.GetUid(), told.Access.GetGid())
+			}
 			if len(told.Paths) > 0 {
 				e.Subject.Paths = told.Paths
 				e.Subject.PathCount = uint32(max(told.PathCount, len(told.Paths))) //nolint:gosec // bounded count of paths

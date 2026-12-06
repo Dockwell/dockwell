@@ -120,9 +120,17 @@
 }
 
 .phone-copy-none {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
   color: var(--ink-muted);
   font-size: 13px;
   line-height: 18px;
+}
+
+.phone-copy-none .dw-btn {
+  /* The text controls the row height while Set keeps its full touch target. */
+  margin-block: calc((18px - var(--h)) / 2);
 }
 
 /* ---------- Sections ---------- */

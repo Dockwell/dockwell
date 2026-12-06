@@ -1827,7 +1827,7 @@ func busy(call *agentv1.Call, err error) *agentv1.CallResult {
 // long archive jobs never occupy the 4 listing and read slots.
 func isFileCall(call *agentv1.Call) bool {
 	return call.GetListFiles() != nil || call.GetReadFile() != nil || call.GetSaveFile() != nil || call.GetMakeFile() != nil ||
-		call.GetMoveFile() != nil || call.GetDeleteFile() != nil || call.GetListDeleted() != nil || call.GetRestoreFile() != nil ||
+		call.GetMakeOwnedFolder() != nil || call.GetMoveFile() != nil || call.GetDeleteFile() != nil || call.GetListDeleted() != nil || call.GetRestoreFile() != nil ||
 		call.GetPurgeDeleted() != nil || call.GetBeginUpload() != nil || call.GetFinishUpload() != nil ||
 		call.GetListFileAccounts() != nil || call.GetChangeFileAccess() != nil ||
 		call.GetCalculateFolderSize() != nil || call.GetSearchFiles() != nil || call.GetDownloadFileFromUrl() != nil
@@ -1847,6 +1847,10 @@ func manageFiles(ctx context.Context, f *files.Server, call *agentv1.Call) (*age
 	case call.GetMakeFile() != nil:
 		m := call.GetMakeFile()
 		out, err := f.Make(ctx, m.GetPath(), m.GetType(), m.GetConfirmedPath())
+		return &agentv1.CallResult{Result: &agentv1.CallResult_MakeFile{MakeFile: out}}, err
+	case call.GetMakeOwnedFolder() != nil:
+		m := call.GetMakeOwnedFolder()
+		out, err := f.MakeOwnedFolder(ctx, m.GetPath(), m.GetOwner(), m.GetConfirmedPath())
 		return &agentv1.CallResult{Result: &agentv1.CallResult_MakeFile{MakeFile: out}}, err
 	case call.GetMoveFile() != nil:
 		m := call.GetMoveFile()

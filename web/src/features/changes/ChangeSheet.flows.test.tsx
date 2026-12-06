@@ -1265,6 +1265,102 @@ describe("a change that failed", () => {
     expect(sheet.querySelector(".plan-because")).toBeNull();
   });
 
+  it("opens Caddy's log and names the port holder on the failed step's server", async () => {
+    const user = userEvent.setup();
+    const base = aDeploy();
+    const server = base.plan?.servers[0];
+    if (!server) throw new Error("missing server in fixture");
+    const readLogs = vi.fn(() => ({ chunks: [{ sourceId: "caddy", lines: [{ text: "admin endpoint failed" }] }] }));
+    const listSockets = vi.fn(() => ({
+      connections: [
+        { localPort: 443, localAddress: "0.0.0.0", protocol: "tcp", state: "LISTEN", processName: "nginx", pid: 42 },
+        { localPort: 80, localAddress: "0.0.0.0", protocol: "tcp", state: "TIME_WAIT", processName: "curl" },
+      ],
+    }));
+    show(
+      moved(base, {
+        state: ChangeState.FAILED,
+        error: "opaque agent failure",
+        steps: [
+          create(StepProgressSchema, {
+            serverId: server.serverId,
+            state: StepState.FAILED,
+            reason: "ingress_admin_timeout",
+          }),
+        ],
+      }),
+      {},
+      feed<WatchChangeResponse>(),
+      { logs: { readLogs }, processes: { listSockets } },
+    );
+    const sheet = await screen.findByRole("dialog");
+    const scope = within(sheet);
+    expect(await scope.findByText("Caddy didn't start on")).toHaveTextContent(
+      `Caddy didn't start on ${server.serverName}`,
+    );
+    expect(scope.getByText("Its admin API didn't answer within 30 s, so nothing changed.")).toBeVisible();
+    expect(scope.getByRole("alert")).toHaveClass("dw-callout-stacked");
+    expect(scope.getByText(server.serverName, { selector: "code" })).toHaveAttribute("title", server.serverName);
+    await user.click(scope.getByRole("button", { name: "Show Caddy's log" }));
+    expect(await scope.findByText("admin endpoint failed")).toBeVisible();
+    expect(readLogs).toHaveBeenCalledWith(
+      expect.objectContaining({ server: server.serverId, id: "dockwell-ingress" }),
+      expect.anything(),
+    );
+    await user.click(scope.getByRole("button", { name: "Check ports 80 and 443" }));
+    expect(await scope.findByText("nginx")).toBeVisible();
+    expect(scope.getByText("No listener")).toBeVisible();
+    expect(listSockets).toHaveBeenCalledWith(expect.objectContaining({ serverId: server.serverId }), expect.anything());
+    expect(scope.queryByText("curl")).not.toBeInTheDocument();
+  });
+
+  it("keeps the port holder and the fix the server gave", async () => {
+    const base = aDeploy();
+    const message = "Port 443 is held by nginx. Stop that proxy or change it to use a different port.";
+    show(
+      moved(base, {
+        state: ChangeState.FAILED,
+        steps: [
+          create(StepProgressSchema, {
+            serverId: base.plan?.servers[0]?.serverId,
+            state: StepState.FAILED,
+            reason: "ingress_ports",
+            message,
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+
+  it("retries a busy ingress by showing a fresh plan for review", async () => {
+    const user = userEvent.setup();
+    const base = aDeploy();
+    const failed = moved(base, {
+      state: ChangeState.FAILED,
+      steps: [
+        create(StepProgressSchema, {
+          serverId: base.plan?.servers[0]?.serverId,
+          state: StepState.FAILED,
+          reason: "ingress_busy",
+        }),
+      ],
+    });
+    const make = vi
+      .fn()
+      .mockResolvedValueOnce({ change: failed })
+      .mockResolvedValueOnce({ change: moved(base, { id: "chg_fresh" }) });
+    const { applies } = show(failed, { kind: "plan", make });
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Another change held it, so this one stopped waiting and nothing changed.");
+    const actions = within(notice).getAllByRole("button");
+    expect(actions).toHaveLength(1);
+    await user.click(within(notice).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Apply plan" })).toBeVisible();
+    expect(make).toHaveBeenCalledTimes(2);
+    expect(applies).toHaveLength(0);
+  });
+
   it("leaves the server's words when the form has nothing better", async () => {
     show(failing(), { fix: () => undefined });
     const sheet = await screen.findByRole("dialog", { name: "Couldn't deploy nginx:1.28" });
@@ -1577,6 +1673,11 @@ describe("the sheet holds still", () => {
   it("keeps its title to one line, as a title that wraps moves the plan under it", () => {
     const css = readFileSync(resolve(__dirname, "ChangeSheet.css"), "utf8");
     expect(css).toMatch(/\.plan-view \.dw-sheet-title,\s*\.plan-title-words \{[^}]*white-space: nowrap;/);
+  });
+
+  it("keeps the server name in the ingress failure title on one line", () => {
+    const css = readFileSync(resolve(__dirname, "ChangeSheet.css"), "utf8");
+    expect(css).toMatch(/\.plan-ingress-failure :where\(\.dw-callout-title\) code \{[^}]*white-space: nowrap;/);
   });
 
   it("doesn't hold what its subtitle names to one line, which would clip it", () => {

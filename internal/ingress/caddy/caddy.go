@@ -35,6 +35,7 @@ import (
 
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/netguard"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // Name is the proxy's name, for people.
@@ -1544,7 +1545,9 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 		return err
 	}
 	if err := c.Runtime.Run(ctx, filepath.Join(c.Runtime.Paths().Boot, bootstrapName)); err != nil {
-		return err
+		said := "Caddy couldn't start on this server, so the route change wasn't made. Read its log with " + ingress.LogCommand
+		return resource.PlainlyBecause(resource.ReasonIngressStart, said,
+			fmt.Errorf("caddy couldn't start: %w. So the route change wasn't made. Read its log with %s", err, ingress.LogCommand))
 	}
 	limit := startWait
 	if c.startWaitForTest != 0 {
@@ -1571,7 +1574,7 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 		}
 		st, serr := c.Runtime.Status(wait)
 		if serr == nil && !st.Running {
-			return c.failedToStart(ctx, "it exited")
+			return c.failedToStart(ctx, resource.ReasonIngressStart, "it exited")
 		}
 		select {
 		case <-wait.Done():
@@ -1579,17 +1582,20 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 				return ctx.Err()
 			}
 			if refused != nil {
-				return fmt.Errorf("caddy started, but its admin API refused the agent for %s: %w", limit, refused)
+				said := "Caddy's admin API refused the agent, so the route change wasn't made. Read Caddy's log with " + ingress.LogCommand
+				return resource.PlainlyBecause(resource.ReasonIngressRefused, said,
+					fmt.Errorf("caddy's admin API refused the agent: %w. So the route change wasn't made. Read its log with %s", refused, ingress.LogCommand))
 			}
-			return c.failedToStart(ctx, "its admin API didn't answer within "+startWait.String())
+			return c.failedToStart(ctx, resource.ReasonIngressTimeout, "its admin API didn't answer within "+startWait.String())
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }
 
-func (c *Caddy) failedToStart(ctx context.Context, what string) error {
+func (c *Caddy) failedToStart(ctx context.Context, reason, what string) error {
 	_ = c.Runtime.Abandon(context.WithoutCancel(ctx))
-	return fmt.Errorf("caddy didn't start: %s. See why with docker logs %s; another process on port 80 or 443 is the usual reason", what, ingress.ContainerName)
+	err := fmt.Errorf("caddy didn't start: %s, so the route change wasn't made. Read its log with %s. Check what holds ports 80 and 443 with dockwell processes sockets --server-id <server-id>", what, ingress.LogCommand)
+	return resource.PlainlyBecause(reason, err.Error(), err)
 }
 
 // bootstrapName is the config Caddy starts with when it has no last one.
@@ -2412,7 +2418,9 @@ func (c *Caddy) keepOnlyGeneration(name string) {
 }
 
 // errNoServer is a config that lacks the server Dockwell's routes go on.
-var errNoServer = errors.New("caddy isn't running Dockwell's config, so its routes can't change. The agent puts back its own copy of a config left empty within a minute. If this goes on, see what it runs with docker logs " + ingress.ContainerName)
+const noServer = "caddy's configuration is missing the HTTP server for Dockwell's routes, so the change wasn't made. The agent loads its saved configuration again within a minute. If it doesn't, read Caddy's log with " + ingress.LogCommand
+
+var errNoServer = resource.PlainlyBecause(resource.ReasonIngressConfig, noServer, errors.New(noServer))
 
 // editServers applies an edit to the routes of Dockwell's servers, and puts each
 // route on the one it belongs on: what takes no certificate on the plain HTTP

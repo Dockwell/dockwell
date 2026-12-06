@@ -112,8 +112,11 @@ export function NetworkPanel({ server, stale = false }: { server: Server; stale?
         })}
         {known.length === 0 ? (
           <Fact term={t`Public address`}>
-            <span className="fact-copy">
+            <span className="fact-copy fact-copy-with-set">
               <Muted>{t`Not known`}</Muted>
+              <span aria-hidden="true" className="fact-note">
+                ·
+              </span>
               <Button variant="ghost" size="sm" onClick={() => setSetting(null)} {...maySet.off}>
                 <Trans>Set</Trans>
               </Button>

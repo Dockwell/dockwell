@@ -267,26 +267,52 @@ func checkWrite(path string) error {
 // MakeFile makes an empty file or a folder on a server.
 func (h *Handler) MakeFile(ctx context.Context, req *connect.Request[dockwellv1.MakeFileRequest]) (*connect.Response[dockwellv1.MakeFileResponse], error) {
 	path, kind, proof := req.Msg.GetPath(), req.Msg.GetType(), req.Msg.GetProof()
+	site := req.Msg.GetWebsiteId()
 	w, err := h.start(ctx, req.Msg.GetServerId(), opMake, path, func() error {
 		if kind != dockwellv1.FileType_FILE_TYPE_FILE && kind != dockwellv1.FileType_FILE_TYPE_DIRECTORY {
 			return errors.New("say what to make: FILE_TYPE_FILE or FILE_TYPE_DIRECTORY")
+		}
+		if site != "" && kind != dockwellv1.FileType_FILE_TYPE_DIRECTORY {
+			return errors.New("a website needs a folder")
 		}
 		return checkWrite(path)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := w.hold(ctx, path, proof, path); err != nil {
+	var owner, confirmed string
+	if site != "" {
+		if h.WebsiteFolderOwner == nil {
+			return nil, w.failedAt(ctx, path, authapi.Invalid(errors.New("this control plane can't read websites")))
+		}
+		owner, err = h.WebsiteFolderOwner(ctx, site, w.srv.GetId(), path)
+		if err != nil {
+			return nil, w.failedAt(ctx, path, err)
+		}
+	}
+	if proof != "" {
+		confirmed = path
+		if site != "" {
+			// A website names its saved path. The passkey names the real path
+			// the agent saw, which the write's own walk must still find.
+			inside, err := w.session.ListFiles(ctx, posixpath.Dir(path), "", "")
+			if err != nil {
+				return nil, w.called(ctx, path, err)
+			}
+			if r := inside.GetRefusal(); r != nil {
+				return nil, w.failedAt(ctx, path, refusal(r))
+			}
+			confirmed = posixpath.Join(inside.GetListing().GetPath(), posixpath.Base(path))
+		}
+	}
+	if err := w.hold(ctx, path, proof, confirmed); err != nil {
 		return nil, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	confirmed := ""
-	if proof != "" {
-		confirmed = path
-	}
-	out, err := w.session.MakeFile(ctx, path, kind, confirmed)
-	if err == nil && w.covered(ctx, proof, path, out.GetRefusal()) {
-		out, err = w.session.MakeFile(ctx, path, kind, path)
+	out, err := w.session.MakeFile(ctx, path, kind, confirmed, owner)
+	confirmed = cmp.Or(out.GetRefusal().GetPath(), path)
+	if err == nil && w.covered(ctx, proof, confirmed, out.GetRefusal()) {
+		out, err = w.session.MakeFile(ctx, path, kind, confirmed, owner)
 	}
 	if err != nil {
 		return nil, w.called(ctx, path, err)
@@ -295,7 +321,12 @@ func (h *Handler) MakeFile(ctx context.Context, req *connect.Request[dockwellv1.
 		return nil, w.refused(ctx, path, cmp.Or(r.GetPath(), path), r)
 	}
 	made := out.GetMade()
-	w.done(ctx, made.GetPath(), Told{WayBackIn: made.GetWayBackIn()})
+	told := Told{WayBackIn: made.GetWayBackIn()}
+	if site != "" {
+		uid, gid := made.GetFile().GetUid(), made.GetFile().GetGid()
+		told.Access = &dockwellv1.FileAccessChange{Uid: &uid, Gid: &gid}
+	}
+	w.done(ctx, made.GetPath(), told)
 	return connect.NewResponse(made), nil
 }
 

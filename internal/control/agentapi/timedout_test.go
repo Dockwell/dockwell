@@ -124,3 +124,14 @@ func TestACancelledCallerIsCancelledWhateverTheAgentSaysAfter(t *testing.T) {
 		t.Errorf("a caller that gave up reads %q, as time running out", err)
 	}
 }
+
+func TestLostOwnedFolderCallSaysToCheckTheFolder(t *testing.T) {
+	s := &Session{name: newSessionName("hz-1")}
+	err := s.lost(&agentv1.Call{Call: &agentv1.Call_MakeOwnedFolder{
+		MakeOwnedFolder: &agentv1.MakeOwnedFolderCall{Path: "/srv/site", Owner: "82:82"},
+	}})
+	if !errors.Is(err, ErrLost) || !strings.Contains(err.Error(), "may or may not have happened") ||
+		!strings.Contains(err.Error(), "Look at the folder again") {
+		t.Errorf("a lost owned-folder call = %v, want uncertainty and a folder check", err)
+	}
+}

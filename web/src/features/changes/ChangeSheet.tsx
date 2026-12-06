@@ -100,6 +100,7 @@ import { ConfirmAccess } from "./ConfirmAccess";
 import { BecauseNotice, FailureNotice, MachineWords } from "./FailureNotice";
 import { useFieldRows } from "./fields";
 import { followChange } from "./follow";
+import { IngressFailure, isIngressFailure } from "./IngressFailure";
 import { MiddleName, NamedLine } from "./MiddleName";
 import {
   type Notice,
@@ -358,6 +359,7 @@ function PlanViews({
 }) {
   const [shown, setShown] = useState<Shown>({ opening, key: 0 });
   const [from, setFrom] = useState(opening);
+  const [attempt, setAttempt] = useState(0);
   if (from !== opening) {
     setFrom(opening);
     setShown({ opening, key: shown.key + 1 });
@@ -386,10 +388,14 @@ function PlanViews({
     }
     onClose(change, shown.key > 0);
   };
+  const retry = () => {
+    setShown((current) => ({ ...current }));
+    setAttempt((current) => current + 1);
+  };
   return (
     <SheetContext value={api}>
-      <SheetSwap viewKey={shown.key}>
-        <ChangeSheet showing={shown} opening={shown.opening} onClose={close} />
+      <SheetSwap viewKey={`${shown.key}:${attempt}`}>
+        <ChangeSheet showing={shown} opening={shown.opening} onClose={close} onRetry={retry} />
       </SheetSwap>
     </SheetContext>
   );
@@ -554,11 +560,13 @@ function ChangeSheet({
   showing,
   opening,
   onClose,
+  onRetry,
 }: {
   /** This time the sheet opened, which its plan, if it makes one, is kept by. */
   showing: object;
   opening: Opening;
   onClose: (change: Change | undefined) => void;
+  onRetry: () => void;
 }) {
   const { t, i18n } = useLingui();
   const known = useKnownNames();
@@ -1181,6 +1189,9 @@ function ChangeSheet({
         offline={offline}
         rows={rows}
         onRollbackSettled={readAgain}
+        onRetryIngress={
+          opening.kind === "plan" || opening.kind === "propose" || opening.kind === "undo" ? onRetry : undefined
+        }
         witnessed={witnessed}
         onLeave={leave}
       />
@@ -1541,6 +1552,7 @@ function PlanBody({
   offline,
   rows,
   onRollbackSettled,
+  onRetryIngress,
   witnessed,
   onLeave,
 }: {
@@ -1553,6 +1565,7 @@ function PlanBody({
   offline: readonly string[];
   rows: ReturnType<typeof useFieldRows>;
   onRollbackSettled: () => void;
+  onRetryIngress: (() => void) | undefined;
   /** This sheet watched it happen, so what it says of what runs now is so. */
   witnessed: boolean;
   /** Closes the sheet, when something in it goes elsewhere. */
@@ -1840,6 +1853,8 @@ function PlanBody({
             <>
               {failed && isBuildMemoryFailure(failed.reason) ? (
                 <ChangeBuildMemoryNotice step={failed} changeId={change.id} onLeave={onLeave} />
+              ) : isIngressFailure(failed) ? (
+                <IngressFailure key={change.id} change={change} step={failed} onRetry={onRetryIngress} />
               ) : (
                 <FailureNotice
                   message={change.error || t`A step failed, so the change stopped there.`}
@@ -2228,12 +2243,11 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   // containers restart with new addresses (#1060's review, H2).
   const networkMove = dockerNetworkMove(plan);
   const restarting = networkMove?.containers.filter((c) => c.restarts).length ?? 0;
+  const restartSummary = plural(restarting, { one: "# container restarts", other: "# containers restart" });
   const running = networkMove?.remove ? (
     <Trans>nothing uses it, so nothing stops</Trans>
   ) : networkMove && restarting > 0 ? (
-    <Trans>
-      connections over it drop, and {plural(restarting, { one: "# container restarts", other: "# containers restart" })}
-    </Trans>
+    <Trans>connections over it drop, and {restartSummary}</Trans>
   ) : networkMove ? (
     <Trans>connections over it drop while its containers move</Trans>
   ) : stopsWorkload ? (

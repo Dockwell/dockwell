@@ -262,7 +262,7 @@ func (c *Container) request(ref, config string) *docker.CreateRequest {
 }
 
 // Abandon stops a Caddy that failed to start from trying again, and leaves it
-// for docker logs to say why.
+// so its log can say why.
 func (c *Container) Abandon(ctx context.Context) error {
 	got, err := c.found(ctx)
 	if err != nil || got == nil {

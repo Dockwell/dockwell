@@ -5,6 +5,8 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   AlertCheckState,
+  BackupPolicy_Every,
+  BackupState,
   CertificateProblem,
   CertificateState,
   ChangeSchema,
@@ -16,6 +18,7 @@ import {
   DomainCheckState,
   FileType,
   HealthState,
+  type MakeFileRequest,
   PlanAction,
   type ProposeChangeRequest,
   Role,
@@ -871,19 +874,88 @@ describe("A website that serves a folder", () => {
     ).toBeVisible();
   });
 
-  it("says a site's folder isn't there, with where to make it, and promises no plan", async () => {
+  it.each(["configuration", "files"])("makes the saved root of a PHP website from %s", async (tab) => {
     onWideScreen();
+    const user = userEvent.setup();
+    const folders: Parameters<typeof disk>[0] = { "/var/www": { mode: "drwxr-xr-x", entries: [] } };
+    const makeFile = vi.fn((req: MakeFileRequest) => {
+      folders[req.path] = { mode: "drwxr-xr-x", entries: [] };
+      return { path: req.path };
+    });
+    renderAt(`/websites/prj_shop/${tab}`, api([shop], { files: { listFiles: disk(folders), makeFile } }));
+    expect(await screen.findByText("The folder isn't on hz-1 yet")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Make the folder" }));
+    await waitFor(() =>
+      expect(makeFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          serverId: SERVER,
+          path: "/var/www/shop",
+          type: FileType.DIRECTORY,
+          websiteId: shop.id,
+        }),
+        expect.anything(),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText("The folder isn't on hz-1 yet")).not.toBeInTheDocument());
+  });
+
+  it("opens backup and schedule sheets in place for the website's folder", async () => {
+    const user = userEvent.setup();
+    const previewBackup = vi.fn(() => ({}));
+    renderAt("/websites/prj_docs", api([docs], { backups: { previewBackup } }));
+    const panel = await screen.findByRole("region", { name: "Backups" });
+    expect(await within(panel).findByText("Not backed up yet")).toBeVisible();
+    await user.click(within(panel).getByRole("button", { name: "Back up now" }));
+    const backup = await screen.findByRole("dialog", { name: "Back up docs.example.com" });
+    await user.click(within(backup).getByRole("button", { name: "Cancel" }));
+    await user.click(within(panel).getByRole("button", { name: "Add a schedule" }));
+    expect(await screen.findByRole("dialog", { name: "Back up on a schedule" })).toBeVisible();
+    await waitFor(() =>
+      expect(previewBackup).toHaveBeenCalledWith(expect.objectContaining({ websiteId: docs.id }), expect.anything()),
+    );
+  });
+
+  it("offers a schedule when existing backup policies couldn't be read", async () => {
+    const user = userEvent.setup();
     renderAt(
-      "/websites/prj_docs/configuration",
-      api([docs], { files: { listFiles: disk({ "/srv/x": { mode: "drwxr-xr-x", entries: [] } }) } }),
+      "/websites/prj_docs",
+      api([docs], {
+        backups: {
+          listBackupPolicies: () => {
+            throw new ConnectError("couldn't read the schedules", Code.PermissionDenied);
+          },
+        },
+      }),
     );
-    expect(await screen.findByText(/Not on the server yet\./, {}, { timeout: 3_000 })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Make it in Files" })).toHaveAttribute(
-      "href",
-      `/servers/${SERVER}/files?path=%2Fvar%2Fwww`,
+    const panel = await screen.findByRole("region", { name: "Backups" });
+    await user.click(await within(panel).findByRole("button", { name: "Add a schedule" }));
+    expect(await screen.findByRole("dialog", { name: "Back up on a schedule" })).toBeVisible();
+  });
+
+  it("summarizes the newest completed backup and this website's own schedule", async () => {
+    const startedAt = timestampFromDate(new Date(Date.now() - 2.1 * 3_600_000));
+    renderAt(
+      "/websites/prj_docs",
+      api([docs], {
+        backups: {
+          listBackups: () => ({ backups: [{ id: "bkp_docs", state: BackupState.DONE, startedAt }] }),
+          listBackupPolicies: () => ({
+            policies: [
+              { name: "other", environmentId: "env_other", spec: { websiteFolder: true, at: "02:00" } },
+              { name: "volume", environmentId: docs.environmentId, spec: { at: "04:00" } },
+              {
+                name: "docs",
+                environmentId: docs.environmentId,
+                spec: { websiteFolder: true, every: BackupPolicy_Every.DAY, at: "03:00" },
+              },
+            ],
+          }),
+        },
+      }),
     );
-    expect(screen.queryByText(/^New\./)).not.toBeInTheDocument();
-    expect(screen.queryByText(/the plan applies/)).not.toBeInTheDocument();
+    const panel = await screen.findByRole("region", { name: "Backups" });
+    expect(await within(panel).findByText("Newest 2 h ago · Daily at 03:00")).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: "Add a schedule" })).not.toBeInTheDocument();
   });
 
   it("sends a site's stored upload limit when 64 is typed over its default, so the plan lists no change", async () => {
@@ -1571,7 +1643,7 @@ describe("A PHP website", () => {
       }),
     );
     const fields = await screen.findByRole("region", { name: "What it serves" });
-    await within(fields).findByRole("link", { name: "Make it in Files" });
+    await within(fields).findByRole("button", { name: "Make the folder" });
     expect(screen.getByRole("button", { name: "Review plan" })).toBeDisabled();
     await pickFolder(user, fields, "/srv/other");
     await waitFor(() => expect(inspectedOwners).toContain("1000:1000"));

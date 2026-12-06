@@ -79,7 +79,7 @@ service FileService {
 
   // MakeFile makes an empty file, or a folder with nothing in it, never over
   // what's there, which fails with the reason "file_exists". It takes its
-  // folder's owner and group. No API token can call it. Each one is on the
+  // folder's owner and group, or the website's configured owner. No API token can call it. Each one is on the
   // timeline. See docs/adr/0045-a-file-manager-on-a-server.md.
   rpc MakeFile(MakeFileRequest) returns (MakeFileResponse) {
     option (dockwell.v1.effect) = EFFECT_APPLY;
@@ -651,8 +651,11 @@ message MakeFileRequest {
   // it's a way back onto the server. Call without it first: it checks
   // everything else, then refuses with the reason needs_step_up. With it,
   // path has to be where the server resolves it, as ListFiles gives a
-  // folder.
+  // folder. For a website, send its saved path and confirm the resolved path.
   string proof = 4;
+  // Optional website ID. The path and server must match its saved folder.
+  // The server takes the owner from the website.
+  string website_id = 5;
 }
 
 // MakeFileResponse is what was made.

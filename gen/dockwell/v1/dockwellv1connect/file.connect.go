@@ -123,7 +123,7 @@ type FileServiceClient interface {
 	SaveFile(context.Context, *connect.Request[v1.SaveFileRequest]) (*connect.Response[v1.SaveFileResponse], error)
 	// MakeFile makes an empty file, or a folder with nothing in it, never over
 	// what's there, which fails with the reason "file_exists". It takes its
-	// folder's owner and group. No API token can call it. Each one is on the
+	// folder's owner and group, or the website's configured owner. No API token can call it. Each one is on the
 	// timeline. See docs/adr/0045-a-file-manager-on-a-server.md.
 	MakeFile(context.Context, *connect.Request[v1.MakeFileRequest]) (*connect.Response[v1.MakeFileResponse], error)
 	// MoveFile moves or renames a file or a folder, within one filesystem,
@@ -594,7 +594,7 @@ type FileServiceHandler interface {
 	SaveFile(context.Context, *connect.Request[v1.SaveFileRequest]) (*connect.Response[v1.SaveFileResponse], error)
 	// MakeFile makes an empty file, or a folder with nothing in it, never over
 	// what's there, which fails with the reason "file_exists". It takes its
-	// folder's owner and group. No API token can call it. Each one is on the
+	// folder's owner and group, or the website's configured owner. No API token can call it. Each one is on the
 	// timeline. See docs/adr/0045-a-file-manager-on-a-server.md.
 	MakeFile(context.Context, *connect.Request[v1.MakeFileRequest]) (*connect.Response[v1.MakeFileResponse], error)
 	// MoveFile moves or renames a file or a folder, within one filesystem,

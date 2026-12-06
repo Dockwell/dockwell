@@ -7,13 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"connectrpc.com/connect"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	agentfiles "github.com/dockwell/dockwell/internal/agent/files"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -112,6 +117,216 @@ func testAPersonManagesAServersFiles(t *testing.T, backend store.Backend) {
 	for i := range events {
 		if strings.Contains(events[i].Detail, "s3cret") {
 			t.Errorf("what a file holds is on record: %v", events[i])
+		}
+	}
+}
+
+func TestMakeOwnedWebsiteFolderUsesFilesStepUp(t *testing.T) {
+	t.Parallel()
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	f.probe = connects
+	e := f.addServerWith(t, func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} })
+	pullsAnything(e)
+	s := f.lastDocker
+	s.stop()
+	s.disk = agentfiles.New(t.TempDir(), nil, nil)
+	s.connect(t, f)
+	id := s.id.ServerID
+	c := fileClient(b, b.origin)
+	parent := filepath.Join(t.TempDir(), ".ssh")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(parent, "new")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	if uid == 0 {
+		uid, gid = 82, 82
+	} else {
+		groups, err := os.Getgroups()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, group := range groups {
+			if group != 0 && group != os.Getegid() {
+				gid = uint32(group)
+				break
+			}
+		}
+	}
+	sites := websiteClient(b, b.origin)
+	owner := resource.FormatOwner(uid, gid)
+	planned, err := sites.CreateWebsite(t.Context(), connect.NewRequest(&dockwellv1.CreateWebsiteRequest{
+		Domain: "docs.example.com",
+		Website: &resourcev1.Website{Serves: &resourcev1.Website_Folder{Folder: &resourcev1.WebsiteFolder{
+			Root: path, Owner: owner,
+		}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyAsRoot(t, b, planned.Msg.GetChange())
+	site := listWebsites(t, sites)[0]
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	// Plain Files creation preserves the parent's setgid bit. The website's
+	// explicit mode clears it, even on a runner without a second group.
+	if err := os.Chmod(parent, 0o700|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	makeOn := func(server, at, proof string) (*connect.Response[dockwellv1.MakeFileResponse], error) {
+		return c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
+			ServerId: server, Path: at, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
+			WebsiteId: site.GetId(), Proof: proof,
+		}))
+	}
+	for _, target := range []struct{ server, path string }{
+		{id, path + "-other"},
+		{f.addNamedServer(t, "elsewhere", false).id.ServerID, path},
+	} {
+		if _, err := makeOn(target.server, target.path, ""); reasonOf(err) != "website_folder_changed" {
+			t.Fatalf("make with mismatched server or path = %v", err)
+		}
+	}
+	makeDir := func(proof string) (*connect.Response[dockwellv1.MakeFileResponse], error) {
+		return makeOn(id, path, proof)
+	}
+	if _, err := makeDir(""); reasonOf(err) != "needs_step_up" {
+		t.Fatalf("making an owned folder in .ssh without proof = %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the agent changed the path before approval: %v", err)
+	}
+	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_MAKE_WAY_BACK_IN, id+":"+path)
+	out, err := makeDir(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := out.Msg.GetFile(); e.GetUid() != uid || e.GetGid() != gid || e.GetMode() != "drwxr-xr-x" || !out.Msg.GetWayBackIn() {
+		t.Errorf("made folder = %v, want owner %d:%d, mode 0755 and step-up", e, uid, gid)
+	}
+	if _, err := makeDir(""); reasonOf(err) != "file_exists" {
+		t.Errorf("retry over an existing folder = %v", err)
+	}
+	if got := waitForFileEvent(t, b, id, "file.make", path).GetSubject().GetFileOwner(); got != owner {
+		t.Errorf("timeline folder owner = %q, want %q", got, owner)
+	}
+}
+
+func TestStaticWebsiteWithRootOwnerMakesAnInheritedFolder(t *testing.T) {
+	t.Parallel()
+	// /tmp is writable by the test runner even when it cannot set uid 0.
+	parent, err := os.Stat("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := parent.Sys().(*syscall.Stat_t); st.Uid != 0 || st.Gid != 0 {
+		t.Skip("this test needs a writable, root-owned /tmp")
+	}
+	path, err := os.MkdirTemp("/tmp", "dockwell-test-website-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	f.probe = connects
+	e := f.addServerWith(t, func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} })
+	pullsAnything(e)
+	s := f.lastDocker
+	s.stop()
+	s.disk = agentfiles.New(t.TempDir(), nil, nil)
+	s.connect(t, f)
+
+	sites := websiteClient(b, b.origin)
+	planned, err := sites.CreateWebsite(t.Context(), connect.NewRequest(&dockwellv1.CreateWebsiteRequest{
+		Domain: "root-docs.example.com",
+		Website: &resourcev1.Website{Serves: &resourcev1.Website_Folder{Folder: &resourcev1.WebsiteFolder{
+			Root: path, Owner: "0:0",
+		}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyAsRoot(t, b, planned.Msg.GetChange())
+	site := listWebsites(t, sites)[0]
+	if site.GetSpec().GetFolder().GetOwner() != "0:0" {
+		t.Fatalf("saved website owner = %q, want 0:0", site.GetSpec().GetFolder().GetOwner())
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	c := fileClient(b, b.origin)
+	made, err := c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
+		ServerId: s.id.ServerID, WebsiteId: site.GetId(), Path: path, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
+	}))
+	if err != nil {
+		t.Errorf("making a saved 0:0 root = %v", err)
+	}
+	got, statErr := os.Stat(path)
+	if statErr != nil {
+		t.Fatalf("the agent didn't make the saved root on disk: %v", statErr)
+	}
+	if err != nil {
+		return
+	}
+	st := got.Sys().(*syscall.Stat_t)
+	if !got.IsDir() || got.Mode().Perm() != 0o755 || st.Uid != uint32(os.Geteuid()) || st.Gid != uint32(os.Getegid()) {
+		t.Errorf("folder mode and owner = %v, %d:%d, want plain Make", got.Mode(), st.Uid, st.Gid)
+	}
+	if file := made.Msg.GetFile(); file.GetUid() != st.Uid || file.GetGid() != st.Gid {
+		t.Errorf("agent reported %v for a folder owned by %d:%d", file, st.Uid, st.Gid)
+	}
+	if got := waitForFileEvent(t, b, s.id.ServerID, "file.make", path).GetSubject().GetFileOwner(); got != resource.FormatOwner(st.Uid, st.Gid) {
+		t.Errorf("timeline folder owner = %q, want %d:%d", got, st.Uid, st.Gid)
+	}
+}
+
+func TestMakeThroughAParentLinkSettlesThePasskeyAsk(t *testing.T) {
+	t.Parallel()
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	id := f.addServer(t, false).id.ServerID
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(dir, ".ssh")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(parent, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	c := fileClient(b, b.origin)
+	makeAt := func(path, proof string) error {
+		_, err := c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
+			ServerId: id, Path: path, Proof: proof, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
+		}))
+		return err
+	}
+	requested := filepath.Join(alias, "new")
+	resolved := filepath.Join(parent, "new")
+	if err := makeAt(requested, ""); reasonOf(err) != "needs_step_up" {
+		t.Fatalf("make through a link without proof = %v", err)
+	}
+	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_MAKE_WAY_BACK_IN, id+":"+resolved)
+	if err := makeAt(resolved, proof); err != nil {
+		t.Fatal(err)
+	}
+	f.asks.miss()
+	for _, event := range fileEvents(t, f) {
+		if event.Action == "file.make_unconfirmed" {
+			t.Errorf("the resolved proof left an unconfirmed passkey prompt: %s", event.Detail)
 		}
 	}
 }

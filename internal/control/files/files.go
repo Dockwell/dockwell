@@ -56,16 +56,18 @@ const (
 
 // Handler implements FileService.
 type Handler struct {
-	fleet           *fleet.Hub
-	agents          *agentapi.Agents
-	auth            *auth.Service
-	db              *store.DB
-	logger          *slog.Logger
-	now             func() time.Time
-	archiveMu       sync.Mutex
-	pendingArchives map[string]*pendingArchive
-	endedEarly      map[string]*agentv1.ArchiveJobEnded
-	settledArchives map[string]time.Time
+	// WebsiteFolderOwner resolves a website's saved root, server and owner.
+	WebsiteFolderOwner func(ctx context.Context, websiteID, serverID, path string) (string, error)
+	fleet              *fleet.Hub
+	agents             *agentapi.Agents
+	auth               *auth.Service
+	db                 *store.DB
+	logger             *slog.Logger
+	now                func() time.Time
+	archiveMu          sync.Mutex
+	pendingArchives    map[string]*pendingArchive
+	endedEarly         map[string]*agentv1.ArchiveJobEnded
+	settledArchives    map[string]time.Time
 }
 
 var _ dockwellv1connect.FileServiceHandler = (*Handler)(nil)
@@ -491,6 +493,8 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		return cerr
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, err)
+	case errors.Is(err, agentapi.ErrAgentOutdated):
+		return authapi.ReasonError(connect.CodeFailedPrecondition, err, "agent_outdated")
 	case errors.Is(err, resource.ErrLost), errors.Is(err, resource.ErrNotConnected):
 		return authapi.ReasonError(connect.CodeUnavailable, err, "server_offline")
 	case errors.Is(err, context.DeadlineExceeded):

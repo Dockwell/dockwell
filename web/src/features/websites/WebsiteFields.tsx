@@ -4,14 +4,13 @@ import { type FileEntry, FileService, FileType } from "@dockwell/api";
 import { Advanced, FolderPicker, SelectField, Switch, Tag, TextField } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
-import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { useMay } from "../auth/may";
 import { useFolderList } from "../files/folders";
 import { useFolderLookup } from "../files/lookup";
-import { parentOf } from "../files/paths";
+import { MakeWebsiteFolder, useMissingWebsiteFolder } from "./MakeWebsiteFolder";
 import { changed, indexOf, type Missing, type Serves, type Settings } from "./settings";
 import { useRuntimes } from "./website";
 
@@ -155,6 +154,8 @@ export function SplitWebsiteFields(props: {
   was?: Settings;
   errors: Partial<Record<Missing["field"], string | undefined>>;
   server: string;
+  serverName?: string;
+  websiteId?: string;
 }) {
   const summary = useAdvancedSummary();
   const [open, setOpen] = useState(false);
@@ -199,6 +200,8 @@ export function WebsiteFields({
   was,
   errors,
   server,
+  serverName = "",
+  websiteId,
   part = "all",
 }: {
   settings: Settings;
@@ -207,6 +210,8 @@ export function WebsiteFields({
   errors: Partial<Record<Missing["field"], string | undefined>>;
   /** The server it runs on, whose folders the folder field reads. */
   server: string;
+  serverName?: string;
+  websiteId?: string;
   part?: FieldsPart;
 }) {
   const { t } = useLingui();
@@ -218,9 +223,10 @@ export function WebsiteFields({
     <FolderField
       settings={s}
       was={same ? was : undefined}
-      existing={was !== undefined}
       error={errors.root}
       server={server}
+      serverName={serverName}
+      websiteId={websiteId}
       onChange={onChange}
     />
   );
@@ -478,17 +484,18 @@ function folderPath(root: string): string {
 function FolderField({
   settings: s,
   was,
-  existing,
   error,
   server,
+  serverName,
+  websiteId,
   onChange,
 }: {
   settings: Settings;
   was: Settings | undefined;
-  /** A website that's there already, whose missing folder its next plan makes, not a new one. */
-  existing: boolean;
   error: string | undefined;
   server: string;
+  serverName: string;
+  websiteId?: string;
   onChange: (next: Settings) => void;
 }) {
   const { t } = useLingui();
@@ -525,7 +532,8 @@ function FolderField({
             <FolderNote
               server={server}
               root={s.root}
-              existing={existing}
+              serverName={serverName}
+              websiteId={atSavedPath ? websiteId : undefined}
               serves={s.serves}
               index={index.length > 0 ? index : s.serves === "php" ? ["index.php", "index.html"] : []}
               onOwner={
@@ -588,6 +596,8 @@ function useSettled<T>(value: T, ms: number): T {
  */
 export function FolderNote({
   server,
+  serverName = "",
+  websiteId,
   root,
   serves = "folder",
   index,
@@ -595,12 +605,12 @@ export function FolderNote({
   user,
   onFolderOwner,
   onRunAs,
-  existing = false,
 }: {
   server: string;
   root: string;
-  /** A website that's there already: a folder that isn't is made by its next plan. */
-  existing?: boolean;
+  serverName?: string;
+  /** Set only for the root currently configured for the website. */
+  websiteId?: string;
   /** What the website does with the folder: serves its files, or runs its PHP too. */
   serves?: Serves;
   index: readonly string[];
@@ -619,6 +629,7 @@ export function FolderNote({
   // The folder by its own path, so one under a folder of any size is found (#588). The
   // folder above not being there either means the same, as Docker makes both.
   const lookup = useFolderLookup(server, path);
+  const missingFolder = useMissingWebsiteFolder(serverName, server);
   // A folder that isn't there is made as the one above it is owned, so whoever puts
   // files there now can put the site's there too.
   const parent = lookup.parent;
@@ -658,21 +669,11 @@ export function FolderNote({
     <span className={`website-folder-state is-${tone}`}>{words}</span>
   );
   if (missing) {
-    // A site that's there already says what's missing, and where to make it now, as no plan
-    // may be on its way.
-    if (existing) {
+    if (websiteId && path === requested) {
       return say(
         "warning",
         <>
-          {t`Not on the server yet.`}{" "}
-          <Link
-            className="website-folder-action"
-            to="/servers/$serverId/files"
-            params={{ serverId: server }}
-            search={{ path: parentOf(path) }}
-          >
-            {t`Make it in Files`}
-          </Link>
+          {missingFolder} <MakeWebsiteFolder key={path} serverId={server} path={path} websiteId={websiteId} />
         </>,
       );
     }

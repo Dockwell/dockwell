@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -555,5 +556,147 @@ func TestADeleteThatWaitsOnAPathSaysNothingChanged(t *testing.T) {
 	}
 	if r := got.GetRefusal(); r.GetKind() != agentv1.FileRefusal_KIND_NOT_ANSWERING || !strings.HasSuffix(r.GetMessage(), "Nothing changed") {
 		t.Errorf("= %v", r)
+	}
+}
+
+func TestMakeOwnedFolder(t *testing.T) {
+	t.Parallel()
+	d := newDisk(t)
+	dir := filepath.Join(d.root, "site")
+	const uid, gid = 82, 83
+	var called bool
+	d.server.chownOwnedFolder = func(fd, wantUID, wantGID int) error {
+		called = wantUID == uid && wantGID == gid
+		if os.Geteuid() == 0 {
+			return unix.Fchown(fd, wantUID, wantGID)
+		}
+		return nil
+	}
+	out, err := d.server.MakeOwnedFolder(t.Context(), dir, "82:83", "")
+	if err != nil || out.GetMade() == nil {
+		t.Fatalf("MakeOwnedFolder = %v, %v", out, err)
+	}
+	if !called {
+		t.Error("the staged folder was not given the requested owner")
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(dir, &st); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 && (st.Uid != uid || st.Gid != gid) {
+		t.Errorf("folder owner = %d:%d, want %d:%d", st.Uid, st.Gid, uid, gid)
+	}
+	if st.Mode&0o7777 != 0o755 {
+		t.Errorf("folder mode = %o, want 0755", st.Mode&0o7777)
+	}
+	noOwnedStages(t, d.root)
+}
+
+func TestMakeOwnedFolderCleansUp(t *testing.T) {
+	t.Parallel()
+	t.Run("chown failed", func(t *testing.T) {
+		d := newDisk(t)
+		dir := filepath.Join(d.root, "site")
+		d.server.chownOwnedFolder = func(int, int, int) error { return unix.EPERM }
+		out, err := d.server.MakeOwnedFolder(t.Context(), dir, "82:83", "")
+		if err != nil || out.GetRefusal().GetKind() != agentv1.FileRefusal_KIND_DENIED {
+			t.Fatalf("MakeOwnedFolder = %v, %v, want denied", out, err)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("failed folder appeared: %v", err)
+		}
+		noOwnedStages(t, d.root)
+	})
+	t.Run("target appeared", func(t *testing.T) {
+		d := newDisk(t)
+		dir := filepath.Join(d.root, "site")
+		var winner os.FileInfo
+		d.server.chownOwnedFolder = func(int, int, int) error {
+			// The initial existence check already ran. Leave an empty folder,
+			// which a plain rename would replace.
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				return err
+			}
+			var err error
+			winner, err = os.Stat(dir)
+			return err
+		}
+		out, err := d.server.MakeOwnedFolder(t.Context(), dir, "82:83", "")
+		if err != nil || out.GetRefusal().GetKind() != agentv1.FileRefusal_KIND_EXISTS {
+			t.Fatalf("MakeOwnedFolder = %v, %v, want exists", out, err)
+		}
+		if got, err := os.Stat(dir); err != nil || !os.SameFile(got, winner) || got.Mode().Perm() != 0o700 {
+			t.Errorf("the other folder was replaced: %v, %v", got, err)
+		}
+		noOwnedStages(t, d.root)
+	})
+}
+
+func TestMakeOwnedFolderChecksPathAndOwner(t *testing.T) {
+	t.Parallel()
+	d := newDisk(t)
+	alias := filepath.Join(d.root, "alias")
+	link(t, filepath.Join(d.docker, "containers"), alias)
+	path := filepath.Join(alias, "site")
+	plain := d.make(t, path, dockwellv1.FileType_FILE_TYPE_DIRECTORY, "")
+	out, err := d.server.MakeOwnedFolder(t.Context(), path, "82:83", "")
+	if err != nil || plain.GetRefusal() == nil || !proto.Equal(out.GetRefusal(), plain.GetRefusal()) {
+		t.Fatalf("owned make through a link into Docker data = %v, %v; plain make = %v", out, err, plain)
+	}
+	plainPath := filepath.Join(d.root, "site")
+	for _, owner := range []string{"0:83", "82:0"} {
+		if _, err := d.server.MakeOwnedFolder(t.Context(), plainPath, owner, ""); err == nil {
+			t.Errorf("MakeOwnedFolder accepted %s", owner)
+		}
+	}
+	if _, err := os.Stat(plainPath); !os.IsNotExist(err) {
+		t.Errorf("a folder appeared with a root owner: %v", err)
+	}
+}
+
+func noOwnedStages(t *testing.T, dir string) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, ".dockwell-mkdir*"))
+	if err != nil || len(names) != 0 {
+		t.Errorf("staged folders left behind: %v, %v", names, err)
+	}
+}
+
+// A static website with a saved root owner reaches the agent through ordinary
+// Make. Only that call can inherit root from the parent when the agent is root.
+func TestPlainMakeUnderRootOwnedParent(t *testing.T) {
+	t.Parallel()
+	var parent unix.Stat_t
+	if err := unix.Stat("/tmp", &parent); err != nil {
+		t.Fatal(err)
+	}
+	if parent.Uid != 0 || parent.Gid != 0 {
+		t.Skip("this test needs a writable, root-owned /tmp")
+	}
+	path, err := os.MkdirTemp("/tmp", "dockwell-test-make-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	d := newDisk(t)
+	if _, err := d.server.MakeOwnedFolder(t.Context(), path, "0:0", ""); err == nil {
+		t.Fatal("the explicit owner call accepted 0:0")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the explicit owner call left a folder: %v", err)
+	}
+	made := d.make(t, path, dockwellv1.FileType_FILE_TYPE_DIRECTORY, "")
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		t.Fatalf("plain Make = %v, stat = %v", made, err)
+	}
+	// A non-root test runner can make the directory, but cannot chown it
+	// to its parent. On an agent running as root this also checks inheritance.
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	if st.Uid != uid || st.Gid != gid || st.Mode&0o7777 != 0o755 || made.GetMade().GetFile().GetMode() != "drwxr-xr-x" {
+		t.Errorf("plain Make = %v, disk owner = %d:%d, mode = %o", made, st.Uid, st.Gid, st.Mode)
 	}
 }

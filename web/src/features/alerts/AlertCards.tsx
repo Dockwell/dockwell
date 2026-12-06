@@ -9,6 +9,7 @@ import {
   type AlertRuleInfo,
   AlertService,
   AlertState,
+  ChangeService,
   AlertRule_Condition as Condition,
   Connection,
   type Server,
@@ -25,11 +26,14 @@ import { formatClock, formatDateTime, formatDay, sameDay } from "../../lib/forma
 import { useTimeWords } from "../../lib/time";
 import { useActorWords } from "../activity/actor";
 import { alertTitle, fleetAlertDetail } from "../activity/describe";
+import { useMay } from "../auth/may";
 import { useSignedInUser } from "../auth/useAuthState";
 import { trend } from "../servers/history";
 import { useControlPlaneNow, useFleet } from "../servers/useFleet";
 import { AlertActions } from "./AlertActions";
 import { useAlertKind } from "./alertKind";
+import { ChannelSheet } from "./ChannelSheet";
+import { useChannels } from "./useAlerts";
 
 const MARK: Partial<Record<Condition, IconName>> = {
   [Condition.SERVICE_DOWN]: "service",
@@ -125,6 +129,8 @@ export function OpenAlerts({
   const servers = fleet.status === "connecting" ? [] : fleet.servers;
   const now = useControlPlaneNow(30_000);
   const acknowledge = useAcknowledge();
+  const channels = useChannels().data?.channels;
+  const [addingChannel, setAddingChannel] = useState(false);
   return (
     <section className="alerts-main" aria-labelledby="alerts-open">
       <div className="alerts-heading">
@@ -151,11 +157,13 @@ export function OpenAlerts({
                 server={servers.find((s) => s.id === alert.serverId)}
                 now={now}
                 acknowledge={acknowledge}
+                addChannel={channels?.length === 0 ? () => setAddingChannel(true) : undefined}
               />
             </li>
           ))}
         </ul>
       )}
+      {addingChannel ? <ChannelSheet onClose={() => setAddingChannel(false)} /> : null}
     </section>
   );
 }
@@ -166,17 +174,20 @@ function AlertCard({
   server,
   now,
   acknowledge,
+  addChannel,
 }: {
   alert: Alert;
   rule: string | undefined;
   server: Server | undefined;
   now: number;
   acknowledge: Acknowledge;
+  addChannel?: () => void;
 }) {
   const { t, i18n } = useLingui();
   const words = useTimeWords();
   const me = useSignedInUser();
   const actorWords = useActorWords();
+  const mayAddChannel = useMay()(ChangeService.method.proposeChange, { install: true });
   // Who's on it, if anyone: you, or someone else, named and marked as Activity does, so a
   // token reads as a token whatever its maker called it. Your own token isn't you.
   const by = alert.acknowledgeTime ? alert.acknowledgedBy : undefined;
@@ -261,7 +272,19 @@ function AlertCard({
         <span className="alerts-muted">
           {rule || kind}
           {" · "}
-          <Sending alert={alert} sent={sent} />
+          {addChannel && !alert.muted && !alert.undelivered && !sent ? (
+            <>
+              <span>
+                <Trans>Nothing sent: no channel yet</Trans>
+              </span>
+              {" · "}
+              <Button variant="ghost" size="sm" onClick={addChannel} {...mayAddChannel.off}>
+                <Trans>Add a channel</Trans>
+              </Button>
+            </>
+          ) : (
+            <Sending alert={alert} sent={sent} />
+          )}
         </span>
         {mine ? (
           <Button

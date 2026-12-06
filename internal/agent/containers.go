@@ -19,6 +19,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/ingress"
 	kernelmounts "github.com/dockwell/dockwell/internal/mounts"
 	"github.com/dockwell/dockwell/internal/resource"
 	containerdriver "github.com/dockwell/dockwell/internal/resource/container"
@@ -48,7 +49,10 @@ func containers(ctx context.Context, client *docker.Client, call *agentv1.Contai
 	out := &agentv1.ContainersResult{}
 	size := 0
 	err := client.EachContainer(ctx, containerFilter(call.GetContainer()), func(s *docker.ContainerSummary) error {
-		if _, ok := s.Labels[docker.LabelIngress]; ok {
+		if kind, ok := s.Labels[docker.LabelIngress]; ok {
+			if kind == "caddy" && call.GetContainer() == ingress.ContainerName && slices.Contains(s.Names, "/"+ingress.ContainerName) {
+				out.IngressId = s.ID
+			}
 			out.Ingress++
 			return nil
 		}

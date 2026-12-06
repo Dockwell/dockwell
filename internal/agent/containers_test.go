@@ -154,7 +154,7 @@ func TestAContainerIsFoundExactly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all.GetContainers()) != 1 || all.GetContainers()[0].GetName() != "web" || all.GetIngress() != 1 {
+	if len(all.GetContainers()) != 1 || all.GetContainers()[0].GetName() != "web" || all.GetIngress() != 1 || all.GetIngressId() != "" {
 		t.Errorf("all of them: %v", all)
 	}
 	named, err := containers(t.Context(), e.Client(), &agentv1.ContainersCall{Container: "cafe"})
@@ -168,8 +168,12 @@ func TestAContainerIsFoundExactly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if byID.GetIngress() != 1 {
+	if byID.GetIngress() != 1 || byID.GetIngressId() != "" {
 		t.Errorf("by its ID, the proxy read %v", byID)
+	}
+	byName, err := containers(t.Context(), e.Client(), &agentv1.ContainersCall{Container: "dockwell-ingress"})
+	if err != nil || byName.GetIngressId() != proxy.ID || len(byName.GetContainers()) != 0 {
+		t.Fatalf("the exact ingress name identified %v, %v", byName, err)
 	}
 }
 
