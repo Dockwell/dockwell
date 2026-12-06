@@ -109,6 +109,14 @@ export function combineStorage(
   return items;
 }
 
+/** The storage a backup can be sent to now: ready or available, not an app's, shared or key-held (#1073, C3). */
+export function usableStorage(items: readonly StorageItem[]): StorageItem[] {
+  return items.filter((item) => {
+    const state = pickerStatus(item).state;
+    return state === "ready" || state === "available";
+  });
+}
+
 /** Whether a storage item can take backups right now, or why it can't. */
 export function pickerStatus(item: StorageItem): PickerStatus {
   if (item.destination) return { state: "ready", destinationName: item.destination.name };

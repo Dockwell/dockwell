@@ -2,6 +2,7 @@
 
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import type { HandlerContext } from "@connectrpc/connect";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   type Backup,
@@ -34,13 +35,12 @@ import {
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
 import { anApp, ENV, places, resource, SERVER } from "../../test/apps";
 import { authState, mira } from "../../test/auth";
 import { openHowItWorks } from "../../test/changes";
-import { type Api, feed, onPhone, renderAt } from "../../test/render";
+import { type Api, feed, onPhone, renderAt, untilAborted } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 
 function aBackup(init: MessageInitShape<typeof BackupSchema> = {}): Backup {
@@ -59,6 +59,13 @@ function aBackup(init: MessageInitShape<typeof BackupSchema> = {}): Backup {
     finishedAt: timestampFromDate(new Date("2026-11-06T03:00:40Z")),
     ...init,
   });
+}
+
+/** One server, as most installs are, so Destinations can name where a backup stays. */
+async function* oneServer(_req: unknown, ctx: HandlerContext) {
+  yield changed(aServer({ id: SERVER, name: "web-1" }));
+  yield snapshotComplete;
+  await untilAborted(ctx.signal);
 }
 
 function api(backups: Backup[], more: Api = {}): Api {
@@ -226,6 +233,8 @@ describe("the backups page", () => {
     );
     renderAt("/backups", api([], { backups: { listBackups } }));
     const runs = await screen.findByRole("region", { name: "Recent runs" });
+    // A paged list is counted as at least what's loaded (#1073, C3).
+    await waitFor(() => expect(document.querySelector(".page-lead")).toHaveTextContent("50+ backups"));
     await user.click(within(runs).getByRole("button", { name: "Next" }));
     expect(await within(runs).findByText("older-orders")).toBeVisible();
     const newestCalls = () => listBackups.mock.calls.filter(([req]) => !req.pageToken).length;
@@ -233,11 +242,13 @@ describe("the backups page", () => {
     await waitFor(() => expect(newestCalls()).toBeGreaterThan(before), { timeout: 4000 });
     expect(listBackups.mock.calls.filter(([req]) => req.pageToken)).toHaveLength(1);
     expect(within(runs).getByText("older-orders")).toBeVisible();
+    // Once every page is in, it's the count.
+    expect(document.querySelector(".page-lead")).toHaveTextContent("51 backups");
   });
 
   it("stacks on a phone", async () => {
     onPhone();
-    renderAt("/backups", api([aBackup()]));
+    renderAt("/backups", api([aBackup()], { servers: { watchServers: oneServer } }));
     expect(await screen.findByText("orders")).toBeVisible();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByRole("button", { name: "Restore" })).toBeVisible();
@@ -245,15 +256,15 @@ describe("the backups page", () => {
     // With the count of what it took, as New app sits with the count on Apps.
     const runs = screen.getByRole("region", { name: "Recent runs" });
     expect(within(runs).getByRole("button", { name: "Back up now" })).toBeVisible();
-    expect(await screen.findByText(/^Only on each server's disk, unencrypted/)).toBeVisible();
+    expect(await screen.findByText(/^Only on web-1's disk, unencrypted/)).toBeVisible();
   });
 
   it("says once, in Destinations, that a backup on a server's disk isn't encrypted (#1073, C3)", async () => {
-    renderAt("/backups", api([aBackup()]));
+    renderAt("/backups", api([aBackup()], { servers: { watchServers: oneServer } }));
     const destinations = await screen.findByRole("region", { name: "Destinations" });
-    expect(await within(destinations).findByText(/^Only on each server's disk, unencrypted/)).toBeVisible();
+    expect(await within(destinations).findByText(/^Only on web-1's disk, unencrypted/)).toBeVisible();
     expect(screen.getAllByText(/unencrypted/)).toHaveLength(1);
-    expect(screen.queryByText(/On each server's disk/)).toBeNull();
+    expect(screen.queryByText(/each server's disk/)).toBeNull();
   });
 
   it("names the one server as where backups stay, and counts what's here in the lead (#1073, C3)", async () => {
@@ -263,6 +274,90 @@ describe("the backups page", () => {
     const destinations = await screen.findByRole("region", { name: "Destinations" });
     expect(await within(destinations).findByText(/^Only on web-1's disk, unencrypted/)).toBeVisible();
     expect(screen.queryByText(/each server's disk/)).toBeNull();
+  });
+
+  it("says a schedule that has run but holds nothing on the server so, not that it hasn't made any (#1073, C2)", async () => {
+    renderAt(
+      "/backups",
+      api([aBackup()], {
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          listBackupDestinations: () => ({ destinations: [{ id: "dst_r2", name: "r2" }] }),
+          listBackupPolicies: () => ({
+            policies: [
+              {
+                id: "bpl_1",
+                name: "orders-daily",
+                environmentId: "env_1",
+                spec: { volume: "orders", every: BackupPolicy_Every.DAY, at: "03:00", keep: 7, destination: "r2" },
+                last: aBackup(),
+                kept: 0,
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    const panel = await screen.findByRole("region", { name: "Schedules" });
+    expect(await within(panel).findByText("Keeps the newest 7 · none on the server now")).toBeVisible();
+    expect(within(panel).queryByText(/none from this schedule yet/)).toBeNull();
+    // The page's lead counts what's here (#1073, C3).
+    await waitFor(() => expect(document.querySelector(".page-lead")).toHaveTextContent("1 schedule · 1 backup"));
+  });
+
+  it("waits for the fleet before naming where backups stay, rather than say each server's first (#1073, C3)", async () => {
+    const watch = feed<WatchServersResponse>();
+    renderAt("/backups", api([aBackup()], { servers: { watchServers: watch.stream } }));
+    const destinations = await screen.findByRole("region", { name: "Destinations" });
+    await screen.findByRole("region", { name: "Recent runs" });
+    expect(within(destinations).queryByText(/disk, unencrypted/)).toBeNull();
+    watch.push(changed(aServer({ id: SERVER, name: "web-1" })), snapshotComplete);
+    expect(await within(destinations).findByText(/^Only on web-1's disk, unencrypted/)).toBeVisible();
+  });
+
+  it("counts only storage a backup can use, so an app's bucket doesn't hide the line twice over (#1073, C3)", async () => {
+    const appBucket = create(ConnectionInfoSchema, {
+      id: "cnx_app",
+      name: "uploads",
+      kind: LinkKind.S3,
+      bucket: "site-uploads",
+      uses: [
+        {
+          linkId: "lnk_1",
+          link: "storage",
+          environment: "env_1",
+          project: "prj_1",
+          appIds: ["svc_site"],
+          apps: ["site"],
+        },
+      ],
+    });
+    renderAt(
+      "/backups",
+      api([aBackup()], {
+        servers: { watchServers: oneServer },
+        connections: { listConnections: () => ({ connections: [appBucket] }) },
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          listBackupDestinations: () => ({}),
+          listBackupPolicies: () => ({
+            policies: [
+              {
+                id: "bpl_1",
+                name: "orders-daily",
+                environmentId: "env_1",
+                spec: { volume: "orders", at: "03:00", keep: 7 },
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    const destinations = await screen.findByRole("region", { name: "Destinations" });
+    expect(await within(destinations).findByText(/disk, unencrypted/)).toBeVisible();
+    const panel = screen.getByRole("region", { name: "Schedules" });
+    expect(await within(panel).findByText("orders-daily")).toBeVisible();
+    expect(within(panel).queryByText(/Kept only on the server/)).toBeNull();
   });
 
   it("says a word before a copy of a running app, and stops it unless told not to", async () => {
@@ -1265,9 +1360,7 @@ describe("the backups page", () => {
       expect(local).toBeVisible();
       expect(within(panel).getByText("Copies sent to offsite, encrypted")).toBeVisible();
       await user.click(within(panel).getByRole("button", { name: "Send copies off the server" }));
-      expect(
-        await screen.findByRole("dialog", { name: hasStorage ? "Change the schedule" : "Add a connection" }),
-      ).toBeVisible();
+      expect(await screen.findByRole("dialog", { name: "Change the schedule" })).toBeVisible();
     },
   );
 

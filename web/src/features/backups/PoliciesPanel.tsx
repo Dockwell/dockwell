@@ -20,7 +20,7 @@ import { usePlaces } from "../apps/useServices";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { useControlPlaneNow } from "../servers/useFleet";
-import { useStorage } from "./storage";
+import { usableStorage, useStorage } from "./storage";
 import { useBackupName } from "./useBackups";
 import { useScheduleWords, useWhen } from "./words";
 import "./Backups.css";
@@ -96,7 +96,9 @@ export function PoliciesPanel({
               policy={policy}
               place={several ? places.label(policy.environmentId) : ""}
               onEdit={() => onEdit(policy)}
-              onAddStorage={storage.ready && storage.items.length === 0 ? () => setAddingStorage(true) : undefined}
+              onAddStorage={
+                storage.ready && usableStorage(storage.items).length === 0 ? () => setAddingStorage(true) : undefined
+              }
               storageKnown={storage.ready}
               diskSaidBeside={diskSaidBeside}
             />
@@ -154,7 +156,10 @@ function PolicyRow({
   const keeps =
     policy.kept > 0
       ? t`Keeps the newest ${keep} · holding ${policy.kept} (${formatBytes(policy.keptBytes, i18n.locale)})`
-      : t`Keeps the newest ${keep} · none from this schedule yet`;
+      : policy.last
+        ? // It has run, but holds nothing on the server now: every run failed, or its copies live only off it.
+          t`Keeps the newest ${keep} · none on the server now`
+        : t`Keeps the newest ${keep} · none from this schedule yet`;
   const may = useMay();
   const mayRemove = may(ChangeService.method.proposeChange, { environment: policy.environmentId });
   const mayCopy = onAddStorage ? may(ChangeService.method.proposeChange, { install: true }) : mayRemove;
@@ -190,7 +195,7 @@ function PolicyRow({
         </span>
         {sentTo ? (
           <span className="backup-why">{t`Copies sent to ${sentTo}, encrypted`}</span>
-        ) : diskSaidBeside && onAddStorage ? null : (
+        ) : diskSaidBeside && (onAddStorage || !storageKnown) ? null : (
           <StateLine
             status="degraded"
             action={

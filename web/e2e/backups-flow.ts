@@ -111,13 +111,17 @@ export async function backupsFlow(page: Page, { origin, step, shoot }: BackupsFl
   // Where backups stay is said once, in Destinations, naming the one server; no schedule repeats it (#1073, C3).
   await page
     .getByRole("region", { name: "Destinations" })
-    .getByText(/^Only on .+'s disk, unencrypted/)
+    .getByText(/^Only on (?!each server's).+'s disk, unencrypted/)
     .waitFor();
   if ((await schedules.getByText(/Kept only on the server/).count()) > 0) {
     fail("a schedule repeats Destinations' one-disk line");
   }
-  // What a schedule holds is only what it took (#1073, C2).
-  await daily.getByText(/^Keeps the newest \d+ · (none from this schedule yet|holding \d+)/).waitFor();
+  // What a schedule holds is only what it took (#1073, C2): the flow's backups so far were taken by hand, so it
+  // holds none of them. Its first run is at 03:00 in its zone, which a long run can cross, so either state passes;
+  // the unit tests pin each one.
+  await daily
+    .getByText(/^Keeps the newest \d+ · (none from this schedule yet|holding \d+ |none on the server now)/)
+    .waitFor();
   await daily.getByRole("button", { name: "Edit this schedule" }).click();
   const schedule = page.getByRole("dialog", { name: "Change the schedule" });
   await schedule.getByText(/takes about/).waitFor({ timeout: 20_000 });

@@ -3,7 +3,7 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useQuery } from "@connectrpc/connect-query";
 import { type BackupDestinationInfo, BackupService, ChangeService } from "@dockwell/api";
-import { Button, Loading, Panel, Sheet, SkeletonRows, TextField } from "@dockwell/ui";
+import { Button, Loading, Panel, Sheet, Skeleton, SkeletonRows, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -20,7 +20,7 @@ import { pagedRows } from "../shell/list";
 import { When } from "../shell/When";
 import { CopyButton } from "../system/CopyCommand";
 import { SftpDestinationSheet } from "./SftpDestinationSheet";
-import { pickerStatus, useStorage } from "./storage";
+import { usableStorage, useStorage } from "./storage";
 import "./Backups.css";
 
 /** Destinations per page in the side panel, keeping Recent runs close to the top. */
@@ -49,7 +49,13 @@ export function DestinationsPanel({
   const sheet = useChangeSheet();
   const storage = useStorage(destinations);
   // One server is named, as it's the only place a backup can be; a fleet's are each server's (#1073, C3).
-  const only = useSharedFleetView()?.only?.name ?? "";
+  const view = useSharedFleetView();
+  const only = view?.only?.name ?? "";
+  // Until the fleet's first snapshot, it isn't known whether there's one server to name, so the line holds
+  // its place rather than say "each server's" and then change; outside the shell, "each server's" is all
+  // there is (#1073, C3).
+  // A watch that failed before it heard anything falls back to "each server's" rather than load for ever.
+  const fleetKnown = !view || view.servers !== undefined || view.status !== "connecting";
   const [adding, setAdding] = useState<"choose" | "s3" | "sftp">();
   const [editing, setEditing] = useState<BackupDestinationInfo>();
   const add = () => setAdding(offerSFTP ? "choose" : "s3");
@@ -58,14 +64,7 @@ export function DestinationsPanel({
   // Storage belongs to no project, so adding or removing it is an admin's: off, with why, otherwise (ADR 0059).
   const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true });
   // Leave out connections that can't take backups (app-serving, shared, or key-held); the picker shows them disabled with the way out.
-  const usable = useMemo(
-    () =>
-      storage.items.filter((item) => {
-        const state = pickerStatus(item).state;
-        return state === "ready" || state === "available";
-      }),
-    [storage.items],
-  );
+  const usable = useMemo(() => usableStorage(storage.items), [storage.items]);
   const query = typed.trim().toLowerCase();
   const matched = useMemo(
     () =>
@@ -111,7 +110,13 @@ export function DestinationsPanel({
               </button>
             }
           >
-            {only ? t`Only on ${only}'s disk, unencrypted` : t`Only on each server's disk, unencrypted`}
+            {!fleetKnown ? (
+              <Skeleton width={200} height={14} />
+            ) : only ? (
+              t`Only on ${only}'s disk, unencrypted`
+            ) : (
+              t`Only on each server's disk, unencrypted`
+            )}
           </StateLine>
         </div>
       ) : (

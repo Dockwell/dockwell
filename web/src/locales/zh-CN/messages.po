@@ -10183,8 +10183,8 @@ msgstr "{shown, plural, other {仅在最新的 # 个备份内排序。}}"
 msgid "{shown} newest"
 msgstr "最新的 {shown} 个"
 
-msgid "{shown} newest backups"
-msgstr "最新的 {shown} 个备份"
+msgid "{shown}+ backups"
+msgstr "{shown}+ 个备份"
 
 msgid "Access key ID"
 msgstr "访问密钥 ID"
@@ -10543,10 +10543,13 @@ msgstr "只有它的应用的数据库"
 #. placeholder {0}: policy.kept
 #. placeholder {1}: formatBytes(policy.keptBytes, i18n.locale)
 msgid "Keeps the newest {keep} · holding {0} ({1})"
-msgstr "保留最新 {keep} 个 · 现有 {0} 个（{1}）"
+msgstr "保留最新 {keep} 份 · 现有 {0} 份（{1}）"
 
 msgid "Keeps the newest {keep} · none from this schedule yet"
-msgstr "保留最新 {keep} 个 · 此备份计划尚未生成备份"
+msgstr "保留最新 {keep} 份 · 此计划尚无备份"
+
+msgid "Keeps the newest {keep} · none on the server now"
+msgstr "保留最新 {keep} 份 · 服务器上暂无备份"
 
 msgid "Kept only on the server, unencrypted"
 msgstr "仅保存在服务器上，未加密"

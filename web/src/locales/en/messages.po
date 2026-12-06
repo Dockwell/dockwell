@@ -10183,8 +10183,8 @@ msgstr "{shown, plural, one {Sorted within the newest # backup.} other {Sorted w
 msgid "{shown} newest"
 msgstr "{shown} newest"
 
-msgid "{shown} newest backups"
-msgstr "{shown} newest backups"
+msgid "{shown}+ backups"
+msgstr "{shown}+ backups"
 
 msgid "Access key ID"
 msgstr "Access key ID"
@@ -10547,6 +10547,9 @@ msgstr "Keeps the newest {keep} · holding {0} ({1})"
 
 msgid "Keeps the newest {keep} · none from this schedule yet"
 msgstr "Keeps the newest {keep} · none from this schedule yet"
+
+msgid "Keeps the newest {keep} · none on the server now"
+msgstr "Keeps the newest {keep} · none on the server now"
 
 msgid "Kept only on the server, unencrypted"
 msgstr "Kept only on the server, unencrypted"

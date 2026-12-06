@@ -183,11 +183,7 @@ export function BackupsPage({
   // What's here, counted; where backups are kept is said once, in Destinations (#1073, C3).
   const where = [
     policies.length > 0 ? plural(policies.length, { one: "# schedule", other: "# schedules" }) : "",
-    shown > 0
-      ? hasNextPage
-        ? t`${shown} newest backups`
-        : plural(shown, { one: "# backup", other: "# backups" })
-      : "",
+    shown > 0 ? (hasNextPage ? t`${shown}+ backups` : plural(shown, { one: "# backup", other: "# backups" })) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -335,11 +331,12 @@ export function BackupsPage({
         <div className="backups-main">
           <UncheckedSchedules policies={policies} />
           {volumes.length > 0 ? (
+            // On a phone, Destinations comes after the whole list of runs, so each schedule still says it (#1073, C3).
             <PoliciesPanel
               policies={policies}
               onAdd={() => setScheduling({})}
               onEdit={(policy) => setScheduling({ editing: policy })}
-              diskSaidBeside
+              diskSaidBeside={!phone}
             />
           ) : null}
           {loadingList ? (
