@@ -283,6 +283,8 @@ func streamBackupDownloads(mux *http.ServeMux, h http.Handler, guard func(http.H
 		if media == "application/x-www-form-urlencoded" {
 			err = r.ParseForm()
 			m.Proof = r.PostForm.Get("proof")
+			m.Sealed = r.PostForm.Get("sealed") == "true"
+			m.DownloadId = r.PostForm.Get("download_id")
 		} else {
 			var raw []byte
 			raw, err = io.ReadAll(r.Body)
@@ -322,8 +324,7 @@ func downloadResponse(rw http.ResponseWriter, r *http.Request, h http.Handler, p
 		if _, err := w.Write(part.GetData()); err != nil {
 			return err
 		}
-		w.Flush()
-		return nil
+		return w.flush()
 	}
 	h.ServeHTTP(out, connectCall(r, procedure, bytes.NewReader(append(envelope, req...))))
 	switch {
@@ -360,10 +361,14 @@ func (w *stallWriter) Write(p []byte) (int, error) {
 }
 
 // Flush sends what's buffered, within the same limit.
-func (w *stallWriter) Flush() {
+func (w *stallWriter) flush() error {
 	_ = w.control.SetWriteDeadline(time.Now().Add(transferStall))
-	_ = w.control.Flush()
+	err := w.control.Flush()
 	_ = w.control.SetWriteDeadline(time.Time{})
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+	return err
 }
 
 // Unwrap lets a ResponseController reach what is underneath.

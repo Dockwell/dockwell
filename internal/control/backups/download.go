@@ -5,11 +5,16 @@ package backups
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +33,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	filesapi "github.com/dockwell/dockwell/internal/control/files"
+	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/resourcepb"
@@ -38,14 +44,15 @@ import (
 // Downloads use the same destination rules as connection tests: no loopback or
 // redirects. A valid object can take much longer to stream than a probe.
 var (
-	privateDownloadHTTP = newStorageDownloadHTTP(true)
-	publicDownloadHTTP  = newStorageDownloadHTTP(false)
+	privateDownloadHTTP = newStorageDownloadHTTP(netguard.Options{Private: true})
+	publicDownloadHTTP  = newStorageDownloadHTTP(netguard.Options{})
+	localDownloadHTTP   = newStorageDownloadHTTP(netguard.Options{Private: true, Loopback: true})
 )
 
-func newStorageDownloadHTTP(private bool) *http.Client {
+func newStorageDownloadHTTP(network netguard.Options) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			DialContext:            netguard.Dialer(netguard.Options{Private: private}),
+			DialContext:            netguard.Dialer(network),
 			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 			TLSHandshakeTimeout:    netguard.DialTimeout,
 			ResponseHeaderTimeout:  30 * time.Second,
@@ -57,38 +64,33 @@ func newStorageDownloadHTTP(private bool) *http.Client {
 	}
 }
 
-// DownloadBackup records access and streams a completed backup to an administrator.
-func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockwellv1.DownloadBackupRequest], stream *connect.ServerStream[dockwellv1.DownloadBackupResponse]) error {
+// DownloadBackup records access and streams the selected copy to an administrator.
+func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockwellv1.DownloadBackupRequest], stream *connect.ServerStream[dockwellv1.DownloadBackupResponse]) (result error) {
 	p, ok := authapi.PrincipalFrom(ctx)
 	if !ok || p.Token != nil || h.Auth == nil {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("sign in as an admin to download a backup"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, agentapi.TransferTimeout)
 	defer cancel()
-	b, err := h.backup(ctx, req.Msg.GetId())
+	m := req.Msg
+	if m.GetDownloadId() != "" && !validDownloadID(m.GetDownloadId()) {
+		return authapi.Invalid(errors.New("the download ID must contain 32 hexadecimal characters"))
+	}
+	b, err := h.backup(ctx, m.GetId())
 	if err != nil {
 		return h.fail(ctx, err)
 	}
 	if b.State != store.BackupDone {
 		return authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("this backup hasn't finished. Download a completed backup"), "backup_unavailable")
 	}
-	if b.SizeBytes < 0 {
-		return connect.NewError(connect.CodeDataLoss, errors.New("the backup has an invalid recorded size. Choose another backup"))
-	}
 	client, _ := authapi.ClientFrom(ctx)
-	if req.Msg.GetProof() == "" {
+	if m.GetProof() == "" {
 		return authapi.StepUpRefused(auth.ErrNeedsStepUp)
 	}
-	giveBack, err := h.Auth.HoldStepUp(ctx, client, p, req.Msg.GetProof(), auth.StepUpDownloadBackup, b.ID)
+	giveBack, err := h.Auth.HoldStepUp(ctx, client, p, m.GetProof(), auth.StepUpDownloadBackup, b.ID)
 	if err != nil {
 		return authapi.StepUpRefused(err)
 	}
-	started := false
-	defer func() {
-		if !started {
-			giveBack()
-		}
-	}()
 	var owner string
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		tree, err := scope.Load(ctx, tx)
@@ -97,70 +99,207 @@ func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockw
 		}
 		return err
 	}); err != nil {
+		giveBack()
 		return h.fail(ctx, err)
 	}
-	start := func(size int64, destination string) error {
-		told := Told{ID: b.ID, Volume: b.Volume, Method: b.Method, Size: size, Destination: destination}
-		if err := h.say(ctx, &b, ActionDownloaded, told, p.Actor(), client.Surface(p), func(*store.Tx) error { return nil }); err != nil {
-			return h.fail(ctx, err)
+
+	told := Told{ID: b.ID, Volume: b.Volume, Method: b.Method, Size: b.SizeBytes}
+	if m.GetSealed() {
+		told.Destination, told.Size = b.Destination, b.CopyBytes
+	}
+	record := func(ctx context.Context, event, action string, detail Told) error {
+		return h.sayWithID(ctx, &b, event, action, detail, p.Actor(), client.Surface(p), nil)
+	}
+	eventID := downloadEventID(p.Session.ID, b.ID, m.GetDownloadId())
+	if err := record(ctx, eventID+"_start", ActionDownloadStarted, told); err != nil {
+		giveBack()
+		return h.fail(ctx, err)
+	}
+
+	var sent int64
+	defer func() {
+		action := ActionDownloaded
+		told.Size = sent
+		if result != nil {
+			action = ActionDownloadStopped
+			told.Error = "the backup download stopped before it finished. Try downloading it again"
+			var refused *connect.Error
+			if errors.As(result, &refused) && refused.Code() != connect.CodeCanceled {
+				told.Error, told.Reason = refused.Message(), refused.Meta().Get(authapi.ReasonKey)
+			}
 		}
-		started = true
+		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		if err := record(finish, eventID, action, told); err != nil {
+			h.logger.ErrorContext(finish, "can't record how a backup download ended", slog.String("backup", b.ID), slog.Any("error", err))
+		}
+	}()
+
+	start := func() error {
 		headers := stream.ResponseHeader()
 		headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
-			"filename": downloadName(b, owner, destination != ""),
+			"filename": downloadName(b, owner, m.GetSealed()),
 		}))
 		headers.Set("Cache-Control", "no-store")
 		headers.Set("X-Content-Type-Options", "nosniff")
-		headers.Set(filesapi.SizeHeader, strconv.FormatInt(size, 10))
+		headers.Set(filesapi.SizeHeader, strconv.FormatInt(told.Size, 10))
 		return nil
 	}
 	send := func(data []byte) error {
-		return stream.Send(&dockwellv1.DownloadBackupResponse{Body: &httpbody.HttpBody{
+		if err := stream.Send(&dockwellv1.DownloadBackupResponse{Body: &httpbody.HttpBody{
 			ContentType: "application/octet-stream", Data: data,
-		}})
+		}}); err != nil {
+			return err
+		}
+		sent += int64(len(data))
+		return nil
 	}
 
-	if s, ok := h.agents.Session(b.ServerID); ok && s.DownloadsBackups() && !b.OffServer {
-		ask := &agentv1.DownloadBackupFile{Id: b.ID, Volume: resourcepb.Ref(backupRef(b)), Sha256: b.SHA256}
-		expected := uint64(b.SizeBytes)
-		var sent uint64
-		out, err := s.DownloadBackup(ctx, ask, func(part *agentv1.SendFileRequest) error {
-			if !started {
-				if part.GetName() == "" || part.GetSizeBytes() != expected {
-					return connect.NewError(connect.CodeDataLoss, errors.New("the local copy doesn't match the backup record"))
-				}
-				return start(b.SizeBytes, "")
-			}
-			sent += uint64(len(part.GetData()))
-			if sent > expected {
-				return connect.NewError(connect.CodeDataLoss, errors.New("the local copy exceeds its recorded size"))
-			}
-			return send(part.GetData())
-		})
-		if err != nil && (started || b.CopyKey == "" || !errors.Is(err, resource.ErrLost) && !errors.Is(err, resource.ErrNotConnected)) {
-			return h.fail(ctx, err)
-		}
-		if err == nil && out.GetRefusal() == nil {
-			if !started || sent != expected {
-				return connect.NewError(connect.CodeDataLoss, errors.New("the local copy ended before its recorded size"))
-			}
-			if sent == 0 {
-				return send(nil)
-			}
+	if m.GetSealed() {
+		return h.downloadSealed(ctx, &b, start, send)
+	}
+	return h.downloadLocal(ctx, &b, start, send)
+}
+
+func validDownloadID(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 32 && err == nil
+}
+
+func downloadEventID(session, backupID, attempt string) string {
+	if attempt == "" {
+		return id.New(id.Event)
+	}
+	key := sha256.Sum256([]byte(session + "/" + backupID + "/" + attempt))
+	return "evt_" + hex.EncodeToString(key[:16])
+}
+
+// GetBackupDownload reads the terminal audit record for this session's transfer.
+// A response with Done unset means the native browser attachment hasn't ended.
+func (h *Handler) GetBackupDownload(ctx context.Context, req *connect.Request[dockwellv1.GetBackupDownloadRequest]) (*connect.Response[dockwellv1.GetBackupDownloadResponse], error) {
+	p, ok := authapi.PrincipalFrom(ctx)
+	if !ok || p.Token != nil || p.Session.ID == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("sign in as an admin to check a backup download"))
+	}
+	m := req.Msg
+	if !validDownloadID(m.GetDownloadId()) {
+		return nil, authapi.Invalid(errors.New("the download ID must contain 32 hexadecimal characters"))
+	}
+	result := &dockwellv1.GetBackupDownloadResponse{}
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		event, err := tx.GetEvent(ctx, downloadEventID(p.Session.ID, m.GetId(), m.GetDownloadId()))
+		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
-		if started {
-			return connect.NewError(connect.CodeDataLoss, errors.New("the local copy stopped partway through the download"))
+		if err != nil {
+			return err
 		}
-		if out.GetRefusal().GetKind() == agentv1.FileRefusal_KIND_BUSY {
+		if event.Actor != p.Actor() || (event.Action != ActionDownloaded && event.Action != ActionDownloadStopped) {
+			return nil
+		}
+		if told, ok := ReadTold(event.Detail); ok && told.ID == m.GetId() {
+			result.Done, result.Error, result.Reason = true, told.Error, told.Reason
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, h.fail(ctx, err)
+	}
+	return connect.NewResponse(result), nil
+}
+
+func (h *Handler) downloadLocal(ctx context.Context, b *store.Backup, start func() error, send func([]byte) error) error {
+	missing := func() error {
+		if b.CopyKey != "" && b.CopyBytes > 0 {
+			return authapi.ReasonError(connect.CodeNotFound, errors.New("this backup's server copy is gone. Download the sealed copy instead"), "backup_copy_changed")
+		}
+		return authapi.ReasonError(connect.CodeNotFound, errors.New("this backup has no copy left to download. Choose another backup"), "backup_unavailable")
+	}
+	offline := func() error {
+		if b.CopyKey != "" && b.CopyBytes > 0 {
+			return authapi.ReasonError(connect.CodeUnavailable, errors.New("the server is disconnected. Download the sealed copy or try again when the server reconnects"), "backup_copy_changed")
+		}
+		return authapi.ReasonError(connect.CodeUnavailable, errors.New("the server is disconnected. Try again when it reconnects"), "backup_unavailable")
+	}
+	if b.OffServer {
+		return missing()
+	}
+	s, ok := h.agents.Session(b.ServerID)
+	if !ok {
+		return offline()
+	}
+	if !s.DownloadsBackups() {
+		return authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("this server's agent can't download backups. Update it and try again"), "agent_outdated")
+	}
+	if b.SizeBytes < 0 {
+		return connect.NewError(connect.CodeDataLoss, errors.New("the backup has an invalid recorded size. Choose another backup"))
+	}
+	ask := &agentv1.DownloadBackupFile{Id: b.ID, Volume: resourcepb.Ref(backupRef(*b)), Sha256: b.SHA256}
+	hash := sha256.New()
+	expected := uint64(b.SizeBytes)
+	var received uint64
+	var final []byte
+	haveHeader := false
+	out, err := s.DownloadBackup(ctx, ask, func(part *agentv1.SendFileRequest) error {
+		if !haveHeader {
+			if part.GetName() == "" || part.GetSizeBytes() != expected {
+				return connect.NewError(connect.CodeDataLoss, errors.New("the server copy's size doesn't match the backup record. Take a new backup"))
+			}
+			haveHeader = true
+			return start()
+		}
+		data := part.GetData()
+		received += uint64(len(data))
+		if received > expected {
+			return connect.NewError(connect.CodeDataLoss, errors.New("the server copy exceeds its recorded size. Take a new backup"))
+		}
+		_, _ = hash.Write(data)
+		if received == expected {
+			// The browser must never see the advertised byte count for a
+			// corrupt copy, even if it closes the instant the last byte arrives.
+			final = slices.Clone(data)
+			return nil
+		}
+		return send(data)
+	})
+	if err != nil {
+		if !haveHeader && (errors.Is(err, resource.ErrLost) || errors.Is(err, resource.ErrNotConnected)) {
+			return offline()
+		}
+		return h.fail(ctx, err)
+	}
+	if refusal := out.GetRefusal(); refusal != nil {
+		switch refusal.GetKind() {
+		case agentv1.FileRefusal_KIND_NOT_FOUND:
+			return missing()
+		case agentv1.FileRefusal_KIND_BUSY:
 			return connect.NewError(connect.CodeResourceExhausted, errors.New("the server is transferring other files. Try again when one finishes"))
-		}
-		if err == nil && out.GetRefusal().GetKind() != agentv1.FileRefusal_KIND_NOT_FOUND {
+		default:
 			return connect.NewError(connect.CodeUnavailable, errors.New("the server couldn't open its backup. Check the server and try again"))
 		}
 	}
+	if !haveHeader || received != expected {
+		return connect.NewError(connect.CodeDataLoss, errors.New("the server copy ended before its recorded size. Take a new backup"))
+	}
+	if !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), b.SHA256) {
+		message := "the server copy doesn't match its fingerprint. Take a new backup"
+		if b.CopyKey != "" && b.CopyBytes > 0 {
+			message = "the server copy doesn't match its fingerprint. Download the sealed copy or take a new backup"
+		}
+		return authapi.ReasonError(connect.CodeDataLoss, errors.New(message), "backup_fingerprint_mismatch")
+	}
+	return send(final)
+}
+
+func (h *Handler) downloadSealed(ctx context.Context, b *store.Backup, start func() error, send func([]byte) error) error {
+	gone := func() error {
+		if session, ok := h.agents.Session(b.ServerID); ok && session.DownloadsBackups() && !b.OffServer {
+			return authapi.ReasonError(connect.CodeNotFound, errors.New("the destination no longer holds this backup. Download the server copy instead"), "backup_copy_changed")
+		}
+		return authapi.ReasonError(connect.CodeNotFound, errors.New("the destination no longer holds this backup. Choose another backup"), "backup_unavailable")
+	}
 	if b.CopyKey == "" || b.CopyBytes <= 0 {
-		return authapi.ReasonError(connect.CodeNotFound, errors.New("no copy is available to download. Reconnect its server or choose another backup"), "backup_unavailable")
+		return gone()
 	}
 	select {
 	case h.downloads <- struct{}{}:
@@ -170,6 +309,9 @@ func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockw
 	}
 	values, err := h.destination(ctx, b.Destination)
 	if err != nil {
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			return gone()
+		}
 		return h.fail(ctx, err)
 	}
 	defer clear(values)
@@ -177,18 +319,19 @@ func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockw
 	if values["public_only"] == "true" {
 		httpClient = publicDownloadHTTP
 	}
-	body, closeStore, err := openStoredBackup(ctx, b.CopyKey, values, httpClient)
+	if h.LocalDownloads {
+		httpClient = localDownloadHTTP
+	}
+	body, closeStore, err := openStoredBackup(ctx, b.CopyKey, values, httpClient, h.LocalDownloads)
 	if err != nil {
-		if s3.IsNotFound(err) {
-			return authapi.ReasonError(connect.CodeNotFound, errors.New("the destination no longer holds this backup. Choose another backup"), "backup_unavailable")
+		if s3.IsNotFound(err) || errors.Is(err, os.ErrNotExist) {
+			return gone()
 		}
 		return connect.NewError(connect.CodeUnavailable, errors.New("the destination couldn't send this backup. Check the connection in Backup settings, then try again"))
 	}
-	defer body.Close()
 	defer closeStore()
-	return streamStoredBackup(ctx, body, b.CopyBytes, func() error {
-		return start(b.CopyBytes, b.Destination)
-	}, send)
+	defer body.Close()
+	return streamStoredBackup(ctx, body, b.CopyBytes, start, send)
 }
 
 func streamStoredBackup(ctx context.Context, body io.Reader, size int64, start func() error, send func([]byte) error) error {
@@ -217,13 +360,13 @@ func streamStoredBackup(ctx context.Context, body io.Reader, size int64, start f
 	return nil
 }
 
-func openStoredBackup(ctx context.Context, key string, values map[string]string, httpClient s3.Doer) (io.ReadCloser, func(), error) {
+func openStoredBackup(ctx context.Context, key string, values map[string]string, httpClient s3.Doer, loopback bool) (io.ReadCloser, func(), error) {
 	d := backup.DestinationFrom(values)
 	if d == nil {
 		return nil, nil, errors.New("the backup destination is missing")
 	}
 	if d.SFTP != nil {
-		client, _, err := sftpstore.Open(ctx, *d.SFTP, netguard.Dialer(netguard.Options{Private: true}))
+		client, _, err := sftpstore.Open(ctx, *d.SFTP, netguard.Dialer(netguard.Options{Private: true, Loopback: loopback}))
 		if err != nil {
 			return nil, nil, err
 		}

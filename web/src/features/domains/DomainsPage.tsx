@@ -49,6 +49,7 @@ import {
   groupConcern,
   groupNeedsALook,
   groupOf,
+  isRateLimitedTestAddress,
   lookOf,
   mayBeBehind,
   readOf,
@@ -208,6 +209,11 @@ export function DomainsPage({
     if (!open && search.add) onSearch?.({ ...search, add: undefined });
   };
   const [moving, setMoving] = useState<Row>();
+  const [customDomainFor, setCustomDomainFor] = useState<ServiceInfo>();
+  const fixDomain = (row: Row) => {
+    if (isRateLimitedTestAddress(row.domain) && row.service) setCustomDomainFor(row.service);
+    else setMoving(row);
+  };
   // A fleet domain's traffic path, by its name (ADR 0120).
   const [traffic, setTraffic] = useState<string>();
   const transport = useTransport();
@@ -526,7 +532,7 @@ export function DomainsPage({
           read={read}
           fleet={fleet}
           environment={sayWhere ? places.label : undefined}
-          onMoveBehind={setMoving}
+          onMoveBehind={fixDomain}
           onPrivate={onPrivate}
           actionsFor={actionsFor}
         />
@@ -541,7 +547,7 @@ export function DomainsPage({
           read={read}
           fleet={fleet}
           environment={sayWhere ? places.label : undefined}
-          onMoveBehind={setMoving}
+          onMoveBehind={fixDomain}
           onPrivate={onPrivate}
           onOpen={open}
           place={place}
@@ -689,6 +695,9 @@ export function DomainsPage({
               )}
             </section>
             {/* ?add opens it only for someone who may plan a change (ADR 0059). */}
+            {customDomainFor ? (
+              <AddDomainSheet service={customDomainFor} onClose={() => setCustomDomainFor(undefined)} />
+            ) : null}
             {adding && mayAdd.allowed ? <AddDomainSheet apps={apps} onClose={() => setAdding(false)} /> : null}
             {privateAt ? (
               <PrivateSheet
@@ -761,6 +770,8 @@ function UnreadWords({ why, heard }: { why: Unread; heard: Date | undefined }) {
 function RowNote({ row, read, onMoveBehind }: { row: Row; read: DomainRead; onMoveBehind: (row: Row) => void }) {
   const { t } = useLingui();
   const { domain, look, service, first, silent } = row;
+  const mayPlan = useMay()(ChangeService.method.proposeChange, { environment: domain.environmentId });
+  const rateLimited = isRateLimitedTestAddress(domain);
   const text = useRef<HTMLSpanElement>(null);
   const textId = useId();
   const [long, setLong] = useState(false);
@@ -814,9 +825,9 @@ function RowNote({ row, read, onMoveBehind }: { row: Row; read: DomainRead; onMo
         </button>
       ) : null}
       {/* The server's words name a switch on the form, so the way to it is here too. */}
-      {service && mayBeBehind(look) ? (
+      {service && (mayBeBehind(look) || (rateLimited && mayPlan.allowed)) ? (
         <button type="button" className="app-panel-link" onClick={() => onMoveBehind(row)}>
-          <Trans>It's behind a tunnel or a proxy</Trans>
+          {rateLimited ? <Trans>Add your own domain</Trans> : <Trans>It's behind a tunnel or a proxy</Trans>}
         </button>
       ) : null}
     </div>

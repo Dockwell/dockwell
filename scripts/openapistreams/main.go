@@ -238,7 +238,11 @@ func markArtifactDownload(op *yaml.Node) {
 func markBackupDownload(op *yaml.Node) {
 	content := get(get(op, "requestBody"), "content")
 	set(content, "application/x-www-form-urlencoded", mapping("schema", mapping("type", scalar("object"),
-		"properties", mapping("proof", mapping("type", scalar("string"))))))
+		"properties", mapping(
+			"proof", mapping("type", scalar("string")),
+			"sealed", mapping("type", scalar("boolean")),
+			"download_id", mapping("type", scalar("string")),
+		))))
 	set(get(op, "responses"), "200", mapping(
 		"description", scalar("The local archive or sealed off-site copy, streamed as an attachment."),
 		"headers", mapping(

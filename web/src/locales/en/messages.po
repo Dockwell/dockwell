@@ -1131,6 +1131,9 @@ msgstr "Disconnected an SSH session on {server}"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "Dismissed an earlier control plane backup destination"
 
+msgid "Download stopped for a backup of {volume}"
+msgstr "Download stopped for a backup of {volume}"
+
 msgid "Downloaded a backup of {volume}"
 msgstr "Downloaded a backup of {volume}"
 
@@ -1616,6 +1619,9 @@ msgstr "Started compressing {path} on {server}"
 
 msgid "Started compressing {path} on {server}, which can let someone back in"
 msgstr "Started compressing {path} on {server}, which can let someone back in"
+
+msgid "Started downloading a backup of {volume}"
+msgstr "Started downloading a backup of {volume}"
 
 msgid "Started downloading {path} to {server}"
 msgstr "Started downloading {path} to {server}"
@@ -4925,6 +4931,9 @@ msgstr "Add a port"
 
 msgid "Add one"
 msgstr "Add one"
+
+msgid "Add your own domain"
+msgstr "Add your own domain"
 
 msgid "All deployments"
 msgstr "All deployments"
@@ -10614,44 +10623,62 @@ msgstr "{0} backups, {1}"
 msgid "Backup download"
 msgstr "Backup download"
 
-msgid "Command copied"
-msgstr "Command copied"
-
 msgid "Confirm with passkey"
 msgstr "Confirm with passkey"
-
-msgid "Copy command"
-msgstr "Copy command"
-
-msgid "Download (open)"
-msgstr "Download (open)"
-
-msgid "Download (sealed)"
-msgstr "Download (sealed)"
 
 msgid "Download an unencrypted copy"
 msgstr "Download an unencrypted copy"
 
+msgid "Download sealed copy"
+msgstr "Download sealed copy"
+
+msgid "Downloading"
+msgstr "Downloading"
+
 msgid "Open a sealed copy"
 msgstr "Open a sealed copy"
 
-msgid "Passkey confirmation didn't finish. Try downloading the backup again."
-msgstr "Passkey confirmation didn't finish. Try downloading the backup again."
+msgid "Save the original passphrase in <0>passphrase.txt</0> beside the download."
+msgstr "Save the original passphrase in <0>passphrase.txt</0> beside the download."
 
-msgid "The download couldn't start. Check the server or backup destination, then try again."
-msgstr "The download couldn't start. Check the server or backup destination, then try again."
+msgid "The backup download stopped before it finished. Try downloading it again."
+msgstr "The backup download stopped before it finished. Try downloading it again."
+
+msgid "The destination couldn't send this backup. Check the connection in Backup settings, then try again."
+msgstr "The destination couldn't send this backup. Check the connection in Backup settings, then try again."
+
+msgid "The destination no longer holds this backup. Choose another backup."
+msgstr "The destination no longer holds this backup. Choose another backup."
+
+msgid "The destination no longer holds this backup. Download the server copy instead."
+msgstr "The destination no longer holds this backup. Download the server copy instead."
 
 msgid "The download couldn't start. Try again."
 msgstr "The download couldn't start. Try again."
 
-msgid "This backup has no copy available. Reconnect its server or choose another backup."
-msgstr "This backup has no copy available. Reconnect its server or choose another backup."
+msgid "The server copy doesn't match its fingerprint. Download the sealed copy or take a new backup."
+msgstr "The server copy doesn't match its fingerprint. Download the sealed copy or take a new backup."
+
+msgid "The server copy doesn't match its fingerprint. Take a new backup."
+msgstr "The server copy doesn't match its fingerprint. Take a new backup."
+
+msgid "The server is disconnected. Download the sealed copy or try again when the server reconnects."
+msgstr "The server is disconnected. Download the sealed copy or try again when the server reconnects."
+
+msgid "The server is disconnected. Try again when it reconnects."
+msgstr "The server is disconnected. Try again when it reconnects."
+
+msgid "The server is transferring other files. Try again when one finishes."
+msgstr "The server is transferring other files. Try again when one finishes."
+
+msgid "This backup has no copy left to download. Choose another backup."
+msgstr "This backup has no copy left to download. Choose another backup."
+
+msgid "This backup's server copy is gone. Download the sealed copy instead."
+msgstr "This backup's server copy is gone. Download the sealed copy instead."
 
 msgid "This file contains the app's data."
 msgstr "This file contains the app's data."
-
-msgid "Use <0>{openCommand}</0> with the passphrase that sealed it."
-msgstr "Use <0>{openCommand}</0> with the passphrase that sealed it."
 
 msgid "A backup you take by hand stays until you delete it."
 msgstr "A backup you take by hand stays until you delete it."
@@ -10864,6 +10891,9 @@ msgstr "Choose new sign-in details after changing the SSH account."
 
 msgid "Choose your own SSH private key to continue."
 msgstr "Choose your own SSH private key to continue."
+
+msgid "Command copied"
+msgstr "Command copied"
 
 msgid "Compare this fingerprint with the one from your SFTP server."
 msgstr "Compare this fingerprint with the one from your SFTP server."
@@ -30099,6 +30129,9 @@ msgstr "Copied the command"
 msgid "Copy as CLI command"
 msgstr "Copy as CLI command"
 
+msgid "Copy command"
+msgstr "Copy command"
+
 msgid "Hide it"
 msgstr "Hide it"
 
@@ -31530,9 +31563,6 @@ msgstr "Dockwell’s saved reboot setting"
 
 msgid "Dockwell’s saved update time"
 msgstr "Dockwell’s saved update time"
-
-msgid "Downloading"
-msgstr "Downloading"
 
 msgid "Downloading the packages"
 msgstr "Downloading the packages"

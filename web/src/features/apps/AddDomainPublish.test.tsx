@@ -499,6 +499,7 @@ describe("adding a domain in a connected zone (ADR 0104)", () => {
 
 describe("adding a free test address", () => {
   const publicAddress = { address: "203.0.113.10", source: PublicAddressSource.SET_BY_PERSON };
+  const hostname = "wordpress.203-0-113-10.sslip.io";
 
   function testAddressApi(known: boolean, planned: PlanTestAddressRequest[]): Api {
     const fixture = publishApi(() => undefined, []);
@@ -524,6 +525,7 @@ describe("adding a free test address", () => {
       domains: {
         ...fixture.domains,
         listDnsProviders: () => ({ providers: [] }),
+        previewTestAddress: () => ({ address: hostname }),
         planTestAddress: (req) => {
           planned.push(req);
           return { change: webPlanned() };
@@ -538,9 +540,10 @@ describe("adding a free test address", () => {
     const { user, sheet } = await openSheet();
     await user.click(await within(sheet).findByRole("button", { name: "Add a free test address" }));
     expect(within(sheet).queryByRole("textbox", { name: "Domain" })).toBeNull();
+    expect(await within(sheet).findByText(hostname)).toBeVisible();
     await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
     expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
-    expect(planned[0]).toMatchObject({ id: wordpress.id, serverId: SERVER, port: 80 });
+    expect(planned[0]).toMatchObject({ id: wordpress.id, serverId: SERVER, port: 80, expectedAddress: hostname });
   });
 
   it("sets the public address in place and returns to the same domain sheet", async () => {

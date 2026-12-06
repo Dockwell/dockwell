@@ -1131,6 +1131,9 @@ msgstr "已断开 {server} 上的 SSH 会话"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "已隐藏先前的控制平面备份目标"
 
+msgid "Download stopped for a backup of {volume}"
+msgstr "{volume} 的备份下载已中止"
+
 msgid "Downloaded a backup of {volume}"
 msgstr "已下载 {volume} 的备份"
 
@@ -1616,6 +1619,9 @@ msgstr "开始在 {server} 上压缩 {path}"
 
 msgid "Started compressing {path} on {server}, which can let someone back in"
 msgstr "开始在 {server} 上压缩 {path}（可能让人重新进入服务器）"
+
+msgid "Started downloading a backup of {volume}"
+msgstr "开始下载 {volume} 的备份"
 
 msgid "Started downloading {path} to {server}"
 msgstr "已开始将 {path} 下载到 {server}"
@@ -4925,6 +4931,9 @@ msgstr "添加端口"
 
 msgid "Add one"
 msgstr "添加"
+
+msgid "Add your own domain"
+msgstr "添加你自己的域名"
 
 msgid "All deployments"
 msgstr "全部部署"
@@ -10614,44 +10623,62 @@ msgstr "{0} 份备份，{1}"
 msgid "Backup download"
 msgstr "备份下载"
 
-msgid "Command copied"
-msgstr "命令已复制"
-
 msgid "Confirm with passkey"
 msgstr "用通行密钥确认"
-
-msgid "Copy command"
-msgstr "复制命令"
-
-msgid "Download (open)"
-msgstr "下载（未加密）"
-
-msgid "Download (sealed)"
-msgstr "下载（已加密）"
 
 msgid "Download an unencrypted copy"
 msgstr "下载未加密的备份"
 
+msgid "Download sealed copy"
+msgstr "下载加密副本"
+
+msgid "Downloading"
+msgstr "下载中"
+
 msgid "Open a sealed copy"
 msgstr "解密备份"
 
-msgid "Passkey confirmation didn't finish. Try downloading the backup again."
-msgstr "通行密钥验证未完成。请重新下载备份。"
+msgid "Save the original passphrase in <0>passphrase.txt</0> beside the download."
+msgstr "将原始口令保存在与下载文件同一目录下的 <0>passphrase.txt</0> 中。"
 
-msgid "The download couldn't start. Check the server or backup destination, then try again."
-msgstr "无法开始下载。请检查服务器或备份存储位置，然后重试。"
+msgid "The backup download stopped before it finished. Try downloading it again."
+msgstr "备份下载已中止。请重新下载。"
+
+msgid "The destination couldn't send this backup. Check the connection in Backup settings, then try again."
+msgstr "存储位置未能发送此备份。请在备份设置中检查连接，然后重试。"
+
+msgid "The destination no longer holds this backup. Choose another backup."
+msgstr "存储位置已没有此备份。请选择其他备份。"
+
+msgid "The destination no longer holds this backup. Download the server copy instead."
+msgstr "存储位置已没有此备份。请下载服务器上的副本。"
 
 msgid "The download couldn't start. Try again."
 msgstr "无法开始下载。请重试。"
 
-msgid "This backup has no copy available. Reconnect its server or choose another backup."
-msgstr "没有可下载的备份副本。请重新连接服务器，或选择其他备份。"
+msgid "The server copy doesn't match its fingerprint. Download the sealed copy or take a new backup."
+msgstr "服务器副本的指纹校验失败。请下载加密副本或重新备份。"
+
+msgid "The server copy doesn't match its fingerprint. Take a new backup."
+msgstr "服务器副本的指纹校验失败。请重新备份。"
+
+msgid "The server is disconnected. Download the sealed copy or try again when the server reconnects."
+msgstr "服务器已断开连接。请下载加密副本，或等待服务器重新连接后重试。"
+
+msgid "The server is disconnected. Try again when it reconnects."
+msgstr "服务器已断开连接。请等待服务器重新连接后重试。"
+
+msgid "The server is transferring other files. Try again when one finishes."
+msgstr "服务器正在传输其他文件。请在其中一项完成后重试。"
+
+msgid "This backup has no copy left to download. Choose another backup."
+msgstr "此备份已没有可下载的副本。请选择其他备份。"
+
+msgid "This backup's server copy is gone. Download the sealed copy instead."
+msgstr "服务器上的备份副本已不存在。请下载加密副本。"
 
 msgid "This file contains the app's data."
 msgstr "此文件包含应用的数据。"
-
-msgid "Use <0>{openCommand}</0> with the passphrase that sealed it."
-msgstr "运行 <0>{openCommand}</0> 并输入备份的加密口令。"
 
 msgid "A backup you take by hand stays until you delete it."
 msgstr "手动备份会一直保留，直到你删除它。"
@@ -10864,6 +10891,9 @@ msgstr "更改 SSH 账号后，请填写新的登录信息。"
 
 msgid "Choose your own SSH private key to continue."
 msgstr "请选择自己的 SSH 私钥以继续。"
+
+msgid "Command copied"
+msgstr "命令已复制"
 
 msgid "Compare this fingerprint with the one from your SFTP server."
 msgstr "请将此指纹与 SFTP 服务器提供的指纹核对。"
@@ -30099,6 +30129,9 @@ msgstr "已复制命令"
 msgid "Copy as CLI command"
 msgstr "复制为 CLI 命令"
 
+msgid "Copy command"
+msgstr "复制命令"
+
 msgid "Hide it"
 msgstr "隐藏"
 
@@ -31530,9 +31563,6 @@ msgstr "Dockwell 保存的重启设置"
 
 msgid "Dockwell’s saved update time"
 msgstr "Dockwell 保存的更新时间"
-
-msgid "Downloading"
-msgstr "下载中"
 
 msgid "Downloading the packages"
 msgstr "正在下载软件包"

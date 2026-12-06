@@ -228,3 +228,10 @@
     min-height: var(--touch-target);
   }
 }
+
+.domain-test-address {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

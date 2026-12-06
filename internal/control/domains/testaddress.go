@@ -21,6 +21,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -58,63 +59,19 @@ func (h *Handler) PlanTestAddress(ctx context.Context, req *connect.Request[dock
 	if m.GetId() == "" || m.GetServerId() == "" || m.GetPort() < 1 || m.GetPort() > 65535 {
 		return nil, authapi.Invalid(errors.New("choose an app, its server, and a port from 1 to 65535"))
 	}
-	var app store.Resource
-	var hostNetwork bool
-	err := h.db.View(ctx, func(tx *store.Tx) error {
-		var err error
-		app, err = tx.GetResourceByID(ctx, m.GetId())
-		if err != nil {
-			return err
-		}
-		if app.Kind != string(service.Kind) || app.Spec == nil {
-			return store.ErrNotFound
-		}
-		placed, err := tx.Placement(ctx, app.ID, app.Revision)
-		if err != nil {
-			return err
-		}
-		if !slices.Contains(placed, m.GetServerId()) {
-			return authapi.Invalid(errors.New("this app isn't on the chosen server. Choose a server that runs it"))
-		}
-		plain, err := tx.Open(ctx, store.InRevision(app.ID, app.Kind, app.Revision), app.Spec)
-		if err != nil {
-			return err
-		}
-		spec, err := h.kinds.Decode(service.Kind, plain)
-		if err != nil {
-			return err
-		}
-		config := spec.(*resourcev1.Service).GetApp()
-		if config == nil {
-			return authapi.Invalid(errors.New("a test address needs a web app. Choose an app with a web port"))
-		}
-		hostNetwork = config.GetHostNetwork()
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("the app couldn't be found. Choose an app that still exists"))
-	}
-	if err != nil {
-		var refused *connect.Error
-		if errors.As(err, &refused) {
-			return nil, refused
-		}
-		h.logger.ErrorContext(ctx, "can't read the app for its test address", "error", err)
-		return nil, connect.NewError(connect.CodeInternal, errors.New("the control plane couldn't read this app. Try again"))
-	}
-	server, err := h.servers.Get(m.GetServerId())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("the server couldn't be found. Choose a server that runs this app"))
-	}
-	domain, err := testAddress(app.Name, server.GetNetwork())
+	target, err := h.testAddressTarget(ctx, m.GetId(), m.GetServerId())
 	if err != nil {
 		return nil, err
+	}
+	app, server, domain := target.app, target.server, target.address
+	if want := m.GetExpectedAddress(); want != "" && want != domain {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("the test address changed. Review the new address before you continue"), "test_address_changed")
 	}
 	digest := sha256.Sum256([]byte(domain))
 	name := fmt.Sprintf("test-%s-%x", strings.TrimRight(app.Name[:min(44, len(app.Name))], "-"), digest[:6])
 	ref := resource.Ref{Kind: route.Kind, Scope: app.Scope, Name: name}
 	spec := &resourcev1.Route{Domain: domain, Service: app.Name, Unwatched: m.GetUnwatched()}
-	if hostNetwork {
+	if target.hostNetwork {
 		spec.HostPort = m.GetPort()
 	} else {
 		spec.Port = m.GetPort()
@@ -132,4 +89,103 @@ func (h *Handler) PlanTestAddress(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.PlanTestAddressResponse{Change: change}), nil
+}
+
+// PreviewTestAddress computes the hostname without reserving it or looking up DNS.
+func (h *Handler) PreviewTestAddress(ctx context.Context, req *connect.Request[dockwellv1.PreviewTestAddressRequest]) (*connect.Response[dockwellv1.PreviewTestAddressResponse], error) {
+	target, err := h.testAddressTarget(ctx, req.Msg.GetId(), req.Msg.GetServerId())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&dockwellv1.PreviewTestAddressResponse{Address: target.address}), nil
+}
+
+type testAddressTarget struct {
+	app         store.Resource
+	server      *dockwellv1.Server
+	address     string
+	hostNetwork bool
+}
+
+func (h *Handler) testAddressTarget(ctx context.Context, appID, serverID string) (testAddressTarget, error) {
+	if h.servers == nil {
+		return testAddressTarget{}, connect.NewError(connect.CodeUnavailable, errors.New("test addresses are unavailable on this control plane"))
+	}
+	if appID == "" || serverID == "" {
+		return testAddressTarget{}, authapi.Invalid(errors.New("choose an app and its server"))
+	}
+	var app store.Resource
+	var hostNetwork bool
+	var label string
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		app, err = tx.GetResourceByID(ctx, appID)
+		if err != nil {
+			return err
+		}
+		if app.Kind != string(service.Kind) || app.Spec == nil {
+			return store.ErrNotFound
+		}
+		placed, err := tx.Placement(ctx, app.ID, app.Revision)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(placed, serverID) {
+			return authapi.Invalid(errors.New("this app isn't on the chosen server. Choose a server that runs it"))
+		}
+		plain, err := tx.Open(ctx, store.InRevision(app.ID, app.Kind, app.Revision), app.Spec)
+		if err != nil {
+			return err
+		}
+		spec, err := h.kinds.Decode(service.Kind, plain)
+		if err != nil {
+			return err
+		}
+		config := spec.(*resourcev1.Service).GetApp()
+		if config == nil {
+			return authapi.Invalid(errors.New("a test address needs a web app. Choose an app with a web port"))
+		}
+		hostNetwork = config.GetHostNetwork()
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		label = testAddressAppLabel(app, tree)
+		return nil
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return testAddressTarget{}, connect.NewError(connect.CodeNotFound, errors.New("the app couldn't be found. Choose an app that still exists"))
+	}
+	if err != nil {
+		var refused *connect.Error
+		if errors.As(err, &refused) {
+			return testAddressTarget{}, refused
+		}
+		h.logger.ErrorContext(ctx, "can't read the app for its test address", "error", err)
+		return testAddressTarget{}, connect.NewError(connect.CodeInternal, errors.New("the control plane couldn't read this app. Try again"))
+	}
+	server, err := h.servers.Get(serverID)
+	if err != nil {
+		return testAddressTarget{}, connect.NewError(connect.CodeNotFound, errors.New("the server couldn't be found. Choose a server that runs this app"))
+	}
+	domain, err := testAddress(label, server.GetNetwork())
+	if err != nil {
+		return testAddressTarget{}, err
+	}
+	return testAddressTarget{app: app, server: server, address: domain, hostNetwork: hostNetwork}, nil
+}
+
+func testAddressAppLabel(app store.Resource, tree scope.Tree) string {
+	for _, project := range tree.Projects {
+		if project.Name != scope.DefaultProject {
+			continue
+		}
+		for _, env := range project.Environments {
+			if env.ID == app.Scope && env.Name == scope.DefaultEnvironment {
+				return app.Name
+			}
+		}
+	}
+	digest := sha256.Sum256([]byte(app.ID))
+	return fmt.Sprintf("%s-%x", strings.TrimRight(app.Name[:min(50, len(app.Name))], "-"), digest[:6])
 }

@@ -44,6 +44,9 @@ const (
 	// DomainServicePlanTestAddressProcedure is the fully-qualified name of the DomainService's
 	// PlanTestAddress RPC.
 	DomainServicePlanTestAddressProcedure = "/dockwell.v1.DomainService/PlanTestAddress"
+	// DomainServicePreviewTestAddressProcedure is the fully-qualified name of the DomainService's
+	// PreviewTestAddress RPC.
+	DomainServicePreviewTestAddressProcedure = "/dockwell.v1.DomainService/PreviewTestAddress"
 	// DomainServiceListCertificatesProcedure is the fully-qualified name of the DomainService's
 	// ListCertificates RPC.
 	DomainServiceListCertificatesProcedure = "/dockwell.v1.DomainService/ListCertificates"
@@ -96,6 +99,8 @@ type DomainServiceClient interface {
 	// PlanTestAddress generates a public test hostname for an app and plans a
 	// normal HTTPS route from it to the app on the chosen server.
 	PlanTestAddress(context.Context, *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error)
+	// PreviewTestAddress returns the hostname before the route is planned.
+	PreviewTestAddress(context.Context, *connect.Request[v1.PreviewTestAddressRequest]) (*connect.Response[v1.PreviewTestAddressResponse], error)
 	// ListCertificates returns the certificates the control plane proves by DNS-01,
 	// sorted by name, with where each stands: issued and until when, on its way, or
 	// failed in the provider's or the authority's own words, and when it's tried
@@ -188,6 +193,13 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(domainServiceMethods.ByName("PlanTestAddress")),
 			connect.WithClientOptions(opts...),
 		),
+		previewTestAddress: connect.NewClient[v1.PreviewTestAddressRequest, v1.PreviewTestAddressResponse](
+			httpClient,
+			baseURL+DomainServicePreviewTestAddressProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("PreviewTestAddress")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		listCertificates: connect.NewClient[v1.ListCertificatesRequest, v1.ListCertificatesResponse](
 			httpClient,
 			baseURL+DomainServiceListCertificatesProcedure,
@@ -267,6 +279,7 @@ type domainServiceClient struct {
 	listDomains          *connect.Client[v1.ListDomainsRequest, v1.ListDomainsResponse]
 	checkDomain          *connect.Client[v1.CheckDomainRequest, v1.CheckDomainResponse]
 	planTestAddress      *connect.Client[v1.PlanTestAddressRequest, v1.PlanTestAddressResponse]
+	previewTestAddress   *connect.Client[v1.PreviewTestAddressRequest, v1.PreviewTestAddressResponse]
 	listCertificates     *connect.Client[v1.ListCertificatesRequest, v1.ListCertificatesResponse]
 	listDnsProviders     *connect.Client[v1.ListDnsProvidersRequest, v1.ListDnsProvidersResponse]
 	syncDnsProvider      *connect.Client[v1.SyncDnsProviderRequest, v1.SyncDnsProviderResponse]
@@ -293,6 +306,11 @@ func (c *domainServiceClient) CheckDomain(ctx context.Context, req *connect.Requ
 // PlanTestAddress calls dockwell.v1.DomainService.PlanTestAddress.
 func (c *domainServiceClient) PlanTestAddress(ctx context.Context, req *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error) {
 	return c.planTestAddress.CallUnary(ctx, req)
+}
+
+// PreviewTestAddress calls dockwell.v1.DomainService.PreviewTestAddress.
+func (c *domainServiceClient) PreviewTestAddress(ctx context.Context, req *connect.Request[v1.PreviewTestAddressRequest]) (*connect.Response[v1.PreviewTestAddressResponse], error) {
+	return c.previewTestAddress.CallUnary(ctx, req)
 }
 
 // ListCertificates calls dockwell.v1.DomainService.ListCertificates.
@@ -367,6 +385,8 @@ type DomainServiceHandler interface {
 	// PlanTestAddress generates a public test hostname for an app and plans a
 	// normal HTTPS route from it to the app on the chosen server.
 	PlanTestAddress(context.Context, *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error)
+	// PreviewTestAddress returns the hostname before the route is planned.
+	PreviewTestAddress(context.Context, *connect.Request[v1.PreviewTestAddressRequest]) (*connect.Response[v1.PreviewTestAddressResponse], error)
 	// ListCertificates returns the certificates the control plane proves by DNS-01,
 	// sorted by name, with where each stands: issued and until when, on its way, or
 	// failed in the provider's or the authority's own words, and when it's tried
@@ -455,6 +475,13 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(domainServiceMethods.ByName("PlanTestAddress")),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServicePreviewTestAddressHandler := connect.NewUnaryHandler(
+		DomainServicePreviewTestAddressProcedure,
+		svc.PreviewTestAddress,
+		connect.WithSchema(domainServiceMethods.ByName("PreviewTestAddress")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceListCertificatesHandler := connect.NewUnaryHandler(
 		DomainServiceListCertificatesProcedure,
 		svc.ListCertificates,
@@ -534,6 +561,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceCheckDomainHandler.ServeHTTP(w, r)
 		case DomainServicePlanTestAddressProcedure:
 			domainServicePlanTestAddressHandler.ServeHTTP(w, r)
+		case DomainServicePreviewTestAddressProcedure:
+			domainServicePreviewTestAddressHandler.ServeHTTP(w, r)
 		case DomainServiceListCertificatesProcedure:
 			domainServiceListCertificatesHandler.ServeHTTP(w, r)
 		case DomainServiceListDnsProvidersProcedure:
@@ -575,6 +604,10 @@ func (UnimplementedDomainServiceHandler) CheckDomain(context.Context, *connect.R
 
 func (UnimplementedDomainServiceHandler) PlanTestAddress(context.Context, *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.PlanTestAddress is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) PreviewTestAddress(context.Context, *connect.Request[v1.PreviewTestAddressRequest]) (*connect.Response[v1.PreviewTestAddressResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.PreviewTestAddress is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) ListCertificates(context.Context, *connect.Request[v1.ListCertificatesRequest]) (*connect.Response[v1.ListCertificatesResponse], error) {

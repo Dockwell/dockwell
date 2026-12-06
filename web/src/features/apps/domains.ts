@@ -3,6 +3,7 @@
 import { createClient } from "@connectrpc/connect";
 import { createConnectQueryKey, createQueryOptions, useQuery, useTransport } from "@connectrpc/connect-query";
 import {
+  CertificateProblem,
   CertificateState,
   type Domain,
   type DomainRoute,
@@ -266,6 +267,19 @@ export function lookOf(domain: Domain, now = Date.now()): DomainLook {
   const said = heardFrom(domain, now);
   const away = domain.servers.find((server) => server.stale);
   return away ? { state: "stale", message: "", stale: { id: away.serverId, name: away.serverName }, said } : said;
+}
+
+/** A shared test-address quota can be avoided by routing a name you own. */
+export function isRateLimitedTestAddress(domain: Domain): boolean {
+  return (
+    domain.name.endsWith(".sslip.io") &&
+    domain.servers.some(
+      (server) =>
+        !server.stale &&
+        server.status?.certificate?.state === CertificateState.FAILED &&
+        server.status.certificate.problem === CertificateProblem.RATE_LIMITED,
+    )
+  );
 }
 
 /** The worst of what a domain's servers say, as it needs them all. */

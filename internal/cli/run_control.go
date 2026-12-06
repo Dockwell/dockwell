@@ -569,6 +569,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		ControlBackupKey:     key,
 		ControlBackupAddress: addr.url(),
 		ControlBackupLocalS3: isSet(stdio.Getenv(envTest)),
+		LocalBackupDownloads: isSet(stdio.Getenv(envTest)),
 		ServiceManager:       serviceManager(os.Getenv, os.ReadFile),
 		PanelDomain: control.PanelDomain{
 			From: domainFrom, Problem: domainProblem, Certified: certified,

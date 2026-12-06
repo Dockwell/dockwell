@@ -54,6 +54,7 @@ BackupService.DownloadBackup                         read         admin      adm
 BackupService.DrillBackup                            apply        developer  admin      project
 BackupService.FetchBackup                            apply        developer  admin      project
 BackupService.GetBackup                              read         viewer     viewer     project
+BackupService.GetBackupDownload                      read         admin      admin      install  session
 BackupService.ListBackupDestinations                 read         viewer     viewer     named
 BackupService.ListBackupPolicies                     read         viewer     viewer     project
 BackupService.ListBackups                            read         viewer     viewer     project
@@ -202,6 +203,7 @@ DomainService.ListDomains                            read         viewer     vie
 DomainService.ListSigninProviders                    read         viewer     viewer     named
 DomainService.PlanFleetDomain                        plan         developer  developer  project
 DomainService.PlanTestAddress                        plan         developer  developer  project
+DomainService.PreviewTestAddress                     read         developer  developer  project
 DomainService.RenewCertificate                       apply        developer  admin      project
 DomainService.SetCustomCertificate                   plan         admin      admin      project
 DomainService.SyncDnsProvider                        read         admin      admin      install

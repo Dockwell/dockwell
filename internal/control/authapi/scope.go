@@ -42,6 +42,7 @@ var notObjects = map[string]bool{"actor_id": true, "ceremony_id": true, "session
 // install's link (ADR 0084).
 var boundToID = map[string]map[string]bool{
 	dockwellv1connect.DomainServicePlanTestAddressProcedure:     {"server_id": true},
+	dockwellv1connect.DomainServicePreviewTestAddressProcedure:  {"server_id": true},
 	dockwellv1connect.ChangeServiceRestartServiceProcedure:      {"server_id": true, "container_id": true},
 	dockwellv1connect.CatalogServiceRestoreCatalogNeedProcedure: {"backup_id": true},
 }
@@ -156,6 +157,7 @@ var aboutTheRequest = map[protoreflect.FullName]bool{
 // another project too. The filter leaves them whole.
 var requestBound = map[string]bool{
 	dockwellv1connect.DomainServicePlanTestAddressProcedure:          true,
+	dockwellv1connect.DomainServicePreviewTestAddressProcedure:       true,
 	dockwellv1connect.ComposeServiceListComposeTemplatesProcedure:    true,
 	dockwellv1connect.ComposeServiceGetComposeTemplateProcedure:      true,
 	dockwellv1connect.ComposeServicePrepareComposeTemplateProcedure:  true,

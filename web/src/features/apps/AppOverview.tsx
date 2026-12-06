@@ -83,7 +83,15 @@ import {
   valuesOf,
 } from "./app";
 import { DomainFacts, DomainNote, useSilent } from "./DomainNote";
-import { type DomainRead, lookOf, mayBeBehind, routeWhere, useAppDomains, visitorUrl } from "./domains";
+import {
+  type DomainRead,
+  isRateLimitedTestAddress,
+  lookOf,
+  mayBeBehind,
+  routeWhere,
+  useAppDomains,
+  visitorUrl,
+} from "./domains";
 import { ExportSheet } from "./ExportSheet";
 import { envCountWords } from "./envCounts";
 import { HealthBadge, RunsOnServers, resolveHealthCheck, useHealthWords, useRunsNow } from "./Health";
@@ -684,6 +692,7 @@ function DomainRow({
   offer,
   onRemove,
   onMoveBehind,
+  onAddDomain,
   onPrivate,
   open,
   redirectsHere = [],
@@ -699,6 +708,7 @@ function DomainRow({
   offer: Offer;
   onRemove: () => void;
   onMoveBehind: () => void;
+  onAddDomain: () => void;
   onPrivate: () => void;
   /** The ways into the app around this route, when it keeps strangers out. */
   open: readonly OpenWay[];
@@ -808,7 +818,14 @@ function DomainRow({
       {said ? (
         <p className="app-domain-note">
           <DomainNote domain={domain} look={look} silent={silent} />
-          {mayBeBehind(look) ? (
+          {offer.allowed && isRateLimitedTestAddress(domain) ? (
+            <>
+              {" "}
+              <button type="button" className="app-panel-link" onClick={onAddDomain}>
+                <Trans>Add your own domain</Trans>
+              </button>
+            </>
+          ) : mayBeBehind(look) ? (
             <>
               {" "}
               <button type="button" className="app-panel-link" onClick={onMoveBehind}>
@@ -952,6 +969,7 @@ function ReachedAt({
             read={read}
             offer={mayPlan}
             onRemove={() => remove(routeWhere(domain, route), route.name)}
+            onAddDomain={onAddDomain}
             onMoveBehind={() => onMoveBehind(moveBehindOf(domain, route))}
             onPrivate={() => setPrivateId(route.id)}
             open={openWaysOf(domain, route, service, domains)}

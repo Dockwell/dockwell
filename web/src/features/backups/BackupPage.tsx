@@ -28,7 +28,7 @@ import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
 import { When } from "../shell/When";
 import { DrillLine, useBackupActions } from "./BackupsPage";
-import { backupDownloadCopy, useBackupDownload } from "./DownloadBackup";
+import { backupDownloadCopies, useBackupDownload } from "./DownloadBackup";
 import { usePolicies } from "./PoliciesPanel";
 import { useBackupName, useVolumes } from "./useBackups";
 import { backupStatus, useMethodWord, useStateWord } from "./words";
@@ -158,17 +158,18 @@ function Actions({
           <Trans>Test restore</Trans>
         </Button>
       ) : null}
-      {backupDownloadCopy(backup) ? (
+      {backupDownloadCopies(backup).map((copy) => (
         <Button
+          key={copy}
           {...sized}
           icon="download"
           variant="secondary"
-          onClick={() => download.choose(backup)}
+          onClick={() => download.choose(backup, copy)}
           {...download.may.off}
         >
-          {download.label(backup)}
+          {download.label(copy)}
         </Button>
-      ) : null}
+      ))}
       {backup.copy === BackupCopy.STORED && !backup.onServer && backup.fetchOnto.length > 0 ? (
         <Button
           {...sized}

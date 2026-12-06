@@ -33,7 +33,7 @@ func TestStoredBackupDownloadsTheOriginalSealedBytes(t *testing.T) {
 	remote.Set("/bucket/path/copy", sealed.Bytes())
 	body, closeStore, err := openStoredBackup(t.Context(), "path/copy", map[string]string{
 		"endpoint": remote.URL(), "bucket": "bucket", "region": "us-east-1", "passphrase": "new passphrase",
-	}, remote.Client())
+	}, remote.Client(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

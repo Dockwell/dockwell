@@ -231,6 +231,8 @@ type Config struct {
 	ControlBackupKey              *seal.Key
 	ControlBackupAddress          string
 	ControlBackupLocalS3          bool
+	// LocalBackupDownloads permits test fixtures on loopback to serve backups.
+	LocalBackupDownloads bool
 	// ControlMove serves the public API of moves, Mover hands the control plane
 	// over on the agent listener, and Generations welcomes agents with the
 	// generation it leads under (ADR 0126). Each may be nil.
@@ -1157,6 +1159,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		artifactHandler = own
 		*backupsOut = backups.New(ch, cfg.Changes, cfg.Agents, cfg.Store, cfg.Secrets, cfg.Logger)
 		(*backupsOut).Auth = cfg.Auth
+		(*backupsOut).LocalDownloads = cfg.LocalBackupDownloads
 		// A backup restores into a new database the catalog way (ADR 0106).
 		(*backupsOut).InstallWith(imports.PlanInstall)
 		backupPath, backupHandler := dockwellv1connect.NewBackupServiceHandler(*backupsOut, opts...)

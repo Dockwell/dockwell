@@ -130,6 +130,10 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
         return { title: t`The backup of ${volume} failed`, icon: "archive", tone: "critical" };
       }
       if (event.action === "backup.deleted") return { title: t`Deleted a backup of ${volume}`, icon: "archive" };
+      if (event.action === "backup.download_started")
+        return { title: t`Started downloading a backup of ${volume}`, icon: "download" };
+      if (event.action === "backup.download_stopped")
+        return { title: t`Download stopped for a backup of ${volume}`, icon: "download", tone: "warning" };
       if (event.action === "backup.downloaded") return { title: t`Downloaded a backup of ${volume}`, icon: "download" };
       // An app taken on as it is, its database password one of its own names, by the
       // person who chose that (ADR 0096). It names the app, and never the password.

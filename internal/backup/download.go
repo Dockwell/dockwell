@@ -19,7 +19,7 @@ import (
 
 // Download sends a completed local backup, addressing it by its manifest. A
 // missing copy is distinguished from a read failure so the control plane can
-// fall back to storage before it has sent any bytes.
+// give the person the right next action before sending any bytes.
 func (c Calls) Download(ctx context.Context, in *agentv1.DownloadBackupFile, send func(*agentv1.SendFileRequest) error) (*agentv1.DownloadFileResult, error) {
 	ref, id := resourcepb.FromRef(in.GetVolume()), in.GetId()
 	missing := func() (*agentv1.DownloadFileResult, error) {

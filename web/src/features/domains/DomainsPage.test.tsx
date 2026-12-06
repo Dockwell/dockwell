@@ -5,6 +5,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import {
   Capability,
   CapabilityState,
+  CertificateProblem,
   CertificateState,
   ChangeState,
   Connection,
@@ -46,7 +47,7 @@ interface DomainInit {
   service?: string;
   environment?: string;
   /** What its one server says of it, or leave out for a server that hasn't. */
-  certificate?: ReturnType<typeof certificate>;
+  certificate?: ReturnType<typeof certificate> & { problem?: CertificateProblem };
   route?: object;
   routes?: object[];
   server?: object;
@@ -388,6 +389,26 @@ describe("the list of domains", () => {
     const row = await rowOf(/old\.example\.com/);
     expect(row).toHaveTextContent("Expired");
     expect(row).toHaveTextContent(said);
+  });
+
+  it("opens the same app's domain form when a free test address is rate limited", async () => {
+    const name = "web.203-0-113-10.sslip.io";
+    const user = userEvent.setup();
+    renderAt(
+      "/domains",
+      api([
+        aDomain({
+          name,
+          certificate: {
+            ...certificate(CertificateState.FAILED, "The certificate authority's rate limit was hit."),
+            problem: CertificateProblem.RATE_LIMITED,
+          },
+        }),
+      ]),
+    );
+    const row = await rowOf(new RegExp(name.replaceAll(".", "\\.")));
+    await user.click(within(row).getByRole("button", { name: "Add your own domain" }));
+    expect(await screen.findByRole("dialog", { name: "Add a domain to web" })).toBeVisible();
   });
 
   it("measures again whether the line holds the note when the row draws again, not only when its width changes", async () => {

@@ -76,6 +76,20 @@ service DomainService {
     };
   }
 
+  // PreviewTestAddress returns the hostname before the route is planned.
+  rpc PreviewTestAddress(PreviewTestAddressRequest) returns (PreviewTestAddressResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {
+      noun: "domains"
+      verb: "preview-test-address"
+    };
+    option (google.api.http) = {get: "/v1/apps/{id}/testAddress"};
+  }
+
   // ListCertificates returns the certificates the control plane proves by DNS-01,
   // sorted by name, with where each stands: issued and until when, on its way, or
   // failed in the provider's or the authority's own words, and when it's tried
@@ -1047,11 +1061,24 @@ message PlanTestAddressRequest {
   bool unwatched = 4;
   // What the plan is for, in the caller's language.
   string summary = 5;
+  // The hostname from PreviewTestAddress. A changed public address requires a new review.
+  string expected_address = 6;
 }
 
 // PlanTestAddressResponse holds the proposed route change and its plan.
 message PlanTestAddressResponse {
   Change change = 1;
+}
+
+// PreviewTestAddressRequest selects the app and its server.
+message PreviewTestAddressRequest {
+  string id = 1;
+  string server_id = 2;
+}
+
+// PreviewTestAddressResponse gives the proposed HTTPS hostname.
+message PreviewTestAddressResponse {
+  string address = 1;
 }
 
 // PlanFleetDomainRequest names a domain and whether to serve it from every server.

@@ -329,6 +329,17 @@ export function AddDomainSheet({
   const leavesOtherEnv = Boolean(leavesDomain && !sameEnv);
   const leavesWebsite = leavesDomain?.environmentId ? websiteOf?.(leavesDomain.environmentId) : undefined;
   const may = useMay();
+  const mayPreview = may(DomainService.method.previewTestAddress, { environment });
+  const addressPreview = useQuery(
+    DomainService.method.previewTestAddress,
+    { id: service?.id ?? "", serverId: server },
+    {
+      enabled: Boolean(mayPreview.allowed && testAddress && addressKnown && service && server),
+      retry: false,
+      staleTime: 0,
+    },
+  );
+  const previewAddress = addressPreview.data?.address;
   const maySetAddress = may(ServerService.method.setServerPublicAddress);
   const offerTest = Boolean(
     service &&
@@ -468,7 +479,7 @@ export function AddDomainSheet({
     event?.preventDefault();
     if (busy) return;
     if (testAddress && service && server) {
-      if (!addressKnown) return;
+      if (!addressKnown || !previewAddress) return;
       if (!validPort(port)) {
         setPortError(t`Use a port from 1 to 65535.`);
         revealError();
@@ -482,6 +493,7 @@ export function AddDomainSheet({
           serverId: server,
           port: Number(port),
           unwatched: !watchIt,
+          expectedAddress: previewAddress,
           summary: t`Add a free test address to ${name}`,
         });
         setPlan({
@@ -498,6 +510,7 @@ export function AddDomainSheet({
         });
       } catch (err) {
         if (reasonOf(err) === "public_address_unknown") setUpdatedServer(undefined);
+        if (reasonOf(err) === "test_address_changed") void addressPreview.refetch();
         setFailure(sentence(err));
       } finally {
         setBusy(false);
@@ -760,7 +773,11 @@ export function AddDomainSheet({
             variant="primary"
             size={phone ? "lg" : "md"}
             loading={busy || waiting}
-            disabled={testAddress ? !addressKnown : outsideProject || blockedByHolder}
+            disabled={
+              testAddress
+                ? !addressKnown || !previewAddress || addressPreview.isFetching
+                : outsideProject || blockedByHolder
+            }
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void submit()}
           >
@@ -785,7 +802,11 @@ export function AddDomainSheet({
             <dt>
               <Trans>Free test address</Trans>
             </dt>
-            <dd>{addressKnown ? <Trans>Automatic DNS and HTTPS</Trans> : <Trans>Public address unknown</Trans>}</dd>
+            <dd className="domain-test-address">
+              {testAddress && previewAddress ? <code>{previewAddress}</code> : null}
+              {addressKnown ? <Trans>Automatic DNS and HTTPS</Trans> : <Trans>Public address unknown</Trans>}
+              {testAddress && addressPreview.error ? <span>{sentence(addressPreview.error)}</span> : null}
+            </dd>
             <dd>
               {testAddress ? (
                 <button

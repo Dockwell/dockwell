@@ -49,7 +49,7 @@ import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
 import { BackUpSheet } from "./BackUpSheet";
 import { DestinationsPanel, useDestinations } from "./DestinationsPanel";
-import { backupDownloadCopy, useBackupDownload } from "./DownloadBackup";
+import { backupDownloadCopies, useBackupDownload } from "./DownloadBackup";
 import { PoliciesPanel, usePolicies } from "./PoliciesPanel";
 import { PolicySheet } from "./PolicySheet";
 import { useRestoreWhole } from "./RestoreWhole";
@@ -663,17 +663,13 @@ function BackupsList({
       ...(b.onServer
         ? [{ id: "restore", icon: "undo" as const, label: t`Restore`, ...off(restore), onSelect: () => onRestore(b) }]
         : []),
-      ...(backupDownloadCopy(b)
-        ? [
-            {
-              id: "download",
-              icon: "download" as const,
-              label: download.label(b),
-              ...off(download.may),
-              onSelect: () => download.choose(b),
-            },
-          ]
-        : []),
+      ...backupDownloadCopies(b).map((copy) => ({
+        id: `download-${copy}`,
+        icon: "download" as const,
+        label: download.label(copy),
+        ...off(download.may),
+        onSelect: () => download.choose(b, copy),
+      })),
       ...(b.copy === BackupCopy.STORED && !b.onServer && b.fetchOnto.length > 0
         ? [{ id: "fetch", icon: "download" as const, label: t`Fetch`, ...off(fetch), onSelect: () => onFetch(b) }]
         : []),
