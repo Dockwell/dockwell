@@ -85,6 +85,11 @@ func (s *Session) applyHostToolbox(ctx context.Context, step resource.Step) erro
 		call.Values = sealed
 		return nil
 	})
+	if err == nil && step.Toolbox.Proto().GetOperation().GetTimeZone() != "" {
+		// Changing a server's time zone changes the server_time_zone reported by
+		// automatic updates (#1073 N2), so expire the control plane's cached updates read.
+		s.agents.updateScheduleChanged(s.server)
+	}
 	return err
 }
 

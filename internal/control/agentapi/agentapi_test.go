@@ -1016,3 +1016,70 @@ func TestNoPaceLeavesAStreamCloseToSilent(t *testing.T) {
 		t.Errorf("a stream closed after %v of silence is welcomed at a pace of %v, want %v at most", silence, got, silence/3)
 	}
 }
+
+// An unknown ContainerUsageUnread value from a newer agent is clamped to
+// UNSPECIFIED before it enters history or fleet state (#1073 L6).
+func TestUnknownContainerUsageUnreadClampedBeforeHistory(t *testing.T) {
+	s := startStack(t, time.Minute)
+	id := s.enrollLocal(t)
+	client, release, err := id.Client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	stream := client.Connect(t.Context())
+	defer func() { _ = stream.CloseRequest(); _ = stream.CloseResponse() }()
+	if err := stream.Send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Hello{Hello: &agentv1.Hello{FollowsPace: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s.hub, id.ServerID, "connected", func(srv *dockwellv1.Server) bool {
+		return srv.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED
+	})
+
+	// Send an unknown enum value (99) and verify both history and fleet state clamp it.
+	t1 := timestamppb.New(time.Unix(1_800_000_001, 0))
+	if err := stream.Send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Stats{Stats: &dockwellv1.ServerStats{
+		Time:             t1,
+		ContainersUnread: dockwellv1.ContainerUsageUnread(99),
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s.hub, id.ServerID, "unknown unread sample recorded", func(srv *dockwellv1.Server) bool {
+		return srv.GetStats().GetTime().AsTime().Equal(t1.AsTime())
+	})
+	srv, err := s.hub.Get(id.ServerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.GetStats().GetContainersUnread(); got != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED {
+		t.Errorf("fleet ContainersUnread = %v, want UNSPECIFIED", got)
+	}
+	if got := s.history.of(id.ServerID).GetContainersUnread(); got != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED {
+		t.Errorf("history ContainersUnread = %v, want UNSPECIFIED", got)
+	}
+
+	// Known enum values pass through unchanged.
+	t2 := timestamppb.New(time.Unix(1_800_000_002, 0))
+	if err := stream.Send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Stats{Stats: &dockwellv1.ServerStats{
+		Time:             t2,
+		ContainersUnread: dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s.hub, id.ServerID, "known unread sample recorded", func(srv *dockwellv1.Server) bool {
+		return srv.GetStats().GetTime().AsTime().Equal(t2.AsTime())
+	})
+	srv, err = s.hub.Get(id.ServerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.GetStats().GetContainersUnread(); got != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2 {
+		t.Errorf("fleet ContainersUnread = %v, want NO_CGROUP_V2", got)
+	}
+	if got := s.history.of(id.ServerID).GetContainersUnread(); got != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2 {
+		t.Errorf("history ContainersUnread = %v, want NO_CGROUP_V2", got)
+	}
+}

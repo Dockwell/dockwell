@@ -4831,17 +4831,57 @@ msgstr "% 单核 CPU"
 msgid "% of limit"
 msgstr "% 的上限"
 
+msgid "Add <0>cgroup_enable=memory</0> to its kernel command line, then reboot it."
+msgstr "请在内核启动参数中加入 <0>cgroup_enable=memory</0>，然后重启。"
+
+msgid "Add <0>systemd.unified_cgroup_hierarchy=1</0> to its kernel command line, or set <1>rc_cgroup_mode=\"unified\"</1> on OpenRC, then reboot it."
+msgstr "请在内核启动参数中加入 <0>systemd.unified_cgroup_hierarchy=1</0>（OpenRC 则设置 <1>rc_cgroup_mode=\"unified\"</1>），然后重启。"
+
+msgid "Allow it to read <0>/sys/fs/cgroup</0> and <1>/proc</1> in AppArmor or SELinux, then restart the agent."
+msgstr "请在 AppArmor 或 SELinux 中允许代理读取 <0>/sys/fs/cgroup</0> 和 <1>/proc</1>，然后重启代理。"
+
 msgid "Last 5 minutes, all replicas"
 msgstr "最近 5 分钟，所有副本"
 
 msgid "Metrics"
 msgstr "指标"
 
+msgid "No usage reported yet"
+msgstr "尚无资源用量数据"
+
+msgid "No usage while it's stopped"
+msgstr "已停止，没有资源用量"
+
+msgid "None of its servers are connected, so its usage isn't read"
+msgstr "应用所在的服务器均未连接，暂时无法读取用量"
+
+msgid "Reading app usage"
+msgstr "正在读取应用资源用量"
+
+msgid "Run Docker with its default cgroup parent, as rootful Docker does."
+msgstr "请使用 Docker 默认的 cgroup 父目录运行（与 rootful Docker 一致）。"
+
+msgid "The agent on {serverName} can't find its containers' cgroups, so app CPU and memory aren't measured."
+msgstr "{serverName} 上的代理找不到容器的 cgroup，因此无法采集应用的 CPU 和内存用量。"
+
+msgid "The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured."
+msgstr "{serverName} 上的代理无权读取容器 cgroup，因此无法采集应用的 CPU 和内存用量。"
+
 msgid "of {limit}"
 msgstr "/ {limit}"
 
+#. placeholder {0}: absence.serverName
+msgid "{0} isn't connected, so its usage isn't read"
+msgstr "{0} 未连接，暂时无法读取用量"
+
 msgid "{missing, plural, one {# server not reporting} other {# servers not reporting}}"
 msgstr "{missing, plural, other {# 台服务器没有上报数据}}"
+
+msgid "{serverName} doesn't run cgroup v2, so app CPU and memory aren't measured."
+msgstr "{serverName} 未启用 cgroup v2，因此无法采集应用的 CPU 和内存用量。"
+
+msgid "{serverName}'s kernel has the memory controller off, so app CPU and memory aren't measured."
+msgstr "{serverName} 的内核未启用内存控制器，因此无法采集应用的 CPU 和内存用量。"
 
 msgid "<0>{from}</0> redirects here"
 msgstr "<0>{from}</0> 重定向到这里"
@@ -7038,6 +7078,22 @@ msgstr "版本"
 
 msgid "latest"
 msgstr "latest"
+
+#. placeholder {0}: name || branch || commit
+msgid "Built from <0>{0}</0>"
+msgstr "构建自 <0>{0}</0>"
+
+msgid "Built from <0>{branch}</0> · <1>{commit}</1>"
+msgstr "构建自 <0>{branch}</0> · <1>{commit}</1>"
+
+msgid "Built from <0>{name}</0> · <1>{branch}</1>"
+msgstr "构建自 <0>{name}</0> · <1>{branch}</1>"
+
+msgid "Built from <0>{name}</0> · <1>{branch}</1> · <2>{commit}</2>"
+msgstr "构建自 <0>{name}</0> · <1>{branch}</1> · <2>{commit}</2>"
+
+msgid "Built from <0>{name}</0> · <1>{commit}</1>"
+msgstr "构建自 <0>{name}</0> · <1>{commit}</1>"
 
 msgid "A new project"
 msgstr "新项目"
@@ -26370,6 +26426,9 @@ msgstr "打开 {name} 的 Docker"
 msgid "Open a terminal on {name}"
 msgstr "在 {name} 上打开终端"
 
+msgid "Open settings for {name}"
+msgstr "打开 {name} 的设置"
+
 msgid "Reboot {name}"
 msgstr "重启 {name}"
 
@@ -26607,6 +26666,84 @@ msgstr "{size} · 未使用"
 
 msgid "{size} · {inUse} in use"
 msgstr "{size} · 已用 {inUse}"
+
+msgid "Background services"
+msgstr "后台服务"
+
+msgid "Change time zone"
+msgstr "更改时区"
+
+#. placeholder {0}: address.address
+msgid "Copy {0}"
+msgstr "复制 {0}"
+
+msgid "DNS and hosts"
+msgstr "DNS 和 hosts"
+
+msgid "DNS resolvers and /etc/hosts entries"
+msgstr "DNS 服务器与 /etc/hosts 条目"
+
+msgid "Dockwell can't read it now"
+msgstr "Dockwell 暂时无法读取"
+
+msgid "Host cleanup"
+msgstr "主机清理"
+
+msgid "Host tools"
+msgstr "主机工具"
+
+msgid "Hostname <0>{hostname}</0>"
+msgstr "主机名 <0>{hostname}</0>"
+
+msgid "Hostname and time sync"
+msgstr "主机名与时间同步"
+
+#. placeholder {0}: serverState.title
+msgid "Last known · {0}"
+msgstr "上次已知 · {0}"
+
+msgid "Package cache, archived journals and rotated logs"
+msgstr "软件包缓存、归档日志与轮转日志"
+
+msgid "SSH settings, authorized keys and sessions"
+msgstr "SSH 设置、授权密钥与会话"
+
+msgid "Server settings"
+msgstr "服务器设置"
+
+msgid "Swap files and swappiness"
+msgstr "交换文件与 swappiness 参数"
+
+msgid "System hostname and NTP synchronization"
+msgstr "系统主机名与 NTP 时间同步"
+
+msgid "Systemd services created in Dockwell"
+msgstr "在 Dockwell 中创建的 systemd 服务"
+
+msgid "This server's clock"
+msgstr "此服务器的系统时钟"
+
+msgid "{clockTime} on this server"
+msgstr "服务器当地时间 {clockTime}"
+
+msgid "Checking the server"
+msgstr "正在检查服务器"
+
+#. placeholder {0}: server.name
+msgid "Dockwell can't read {0}'s time zones"
+msgstr "Dockwell 无法读取 {0} 的时区列表"
+
+msgid "Reading time zones"
+msgstr "正在读取时区列表"
+
+msgid "This agent needs an update to change the time zone."
+msgstr "更新此代理后即可更改时区。"
+
+msgid "This server didn't list any installed time zones."
+msgstr "此服务器未列出任何已安装的时区。"
+
+msgid "Times on this server, its logs and its schedules use it."
+msgstr "此服务器的时间、日志和计划任务都按此时区。"
 
 msgid "Agent {version}"
 msgstr "代理 {version}"
@@ -27157,9 +27294,6 @@ msgstr "已归档的系统日志"
 msgid "Arguments"
 msgstr "参数"
 
-msgid "Background services"
-msgstr "后台服务"
-
 msgid "Change DNS"
 msgstr "更改 DNS"
 
@@ -27169,12 +27303,6 @@ msgstr "更改主机名"
 msgid "Change swappiness"
 msgstr "更改交换倾向"
 
-msgid "Change time zone"
-msgstr "更改时区"
-
-msgid "Checking the server"
-msgstr "正在检查服务器"
-
 msgid "Choose a variable or secret"
 msgstr "选择变量或密钥"
 
@@ -27183,9 +27311,6 @@ msgstr "常用交换空间大小"
 
 msgid "Creating background services requires systemd."
 msgstr "创建后台服务需要 systemd。"
-
-msgid "DNS and hosts"
-msgstr "DNS 和 hosts"
 
 msgid "DNS servers"
 msgstr "DNS 服务器"
@@ -27223,9 +27348,6 @@ msgstr "扫描范围"
 
 msgid "Global DNS servers"
 msgstr "全局 DNS 服务器"
-
-msgid "Host cleanup"
-msgstr "主机清理"
 
 msgid "Identity and time"
 msgstr "主机名和时间"

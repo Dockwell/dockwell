@@ -866,12 +866,11 @@ describe("an app's overview", () => {
     expect(await within(panel).findByText("r2")).toBeVisible();
   });
 
-  it("shows no metric it has no API for", async () => {
+  it("holds Metrics' place with No usage reported yet and shows no Replicas when single-server", async () => {
     renderAt("/apps/svc_web", api());
     await screen.findByRole("region", { name: "What runs" });
-    for (const name of ["Metrics", "Replicas"]) {
-      expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
-    }
+    expect(screen.getByRole("region", { name: "Metrics" })).toHaveTextContent("No usage reported yet");
+    expect(screen.queryByRole("region", { name: "Replicas" })).not.toBeInTheDocument();
   });
 
   it("says when nothing outside reaches it, and how to change that, as a plan", async () => {

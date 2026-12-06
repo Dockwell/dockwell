@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Connection, type ServiceInfo } from "@dockwell/api";
+import { Connection, ContainerUsageUnread, DesiredRunState, type ServiceInfo } from "@dockwell/api";
 
 import { useFleet, useFleetUnread } from "../servers/useFleet";
+import { appOf } from "./app";
+import { useHealth } from "./health";
 
 /** What an app used over its servers' recent samples, every replica together (#797). */
 export interface AppUsageSeries {
@@ -93,4 +95,97 @@ export function useAppUsage(service: ServiceInfo): AppUsageSeries | undefined {
     missing: on.length - servers.length,
     current: fleet.status === "live" && unread === undefined,
   };
+}
+
+/** Why a connected server the app is placed on can't read container cgroups, as its agent reported it. */
+export interface AppUsageProblem {
+  serverName: string;
+  reason: Exclude<ContainerUsageUnread, ContainerUsageUnread.UNSPECIFIED>;
+}
+
+/**
+ * Reads the agent's own cgroup-read problem from the newest sample of each
+ * connected server the app is placed on, so the Metrics panel can state the
+ * real cause and fix instead of guessing.
+ */
+export function useAppUsageProblem(service: ServiceInfo): AppUsageProblem | undefined {
+  const fleet = useFleet();
+  if (fleet.status === "connecting" || !fleet.usage) return undefined;
+  const byId = new Map(fleet.servers.map((s) => [s.id, s]));
+  for (const id of new Set(service.deployments.map((d) => d.serverId))) {
+    const server = byId.get(id);
+    if (!server || server.connection !== Connection.CONNECTED) continue;
+    const newest = fleet.usage.get(id)?.at(-1);
+    const reason = newest?.containersUnread;
+    if (reason !== undefined && reason !== ContainerUsageUnread.UNSPECIFIED) {
+      return { serverName: server.name, reason };
+    }
+  }
+  return undefined;
+}
+
+/** Why an app currently has no CPU/memory series to plot (#1073 M2, M3, N1). */
+export type AppUsageAbsence =
+  | { kind: "loading" }
+  | { kind: "stopped" }
+  | { kind: "disconnected"; serverName?: string }
+  | { kind: "problem"; problem: AppUsageProblem }
+  | { kind: "empty" };
+
+/**
+ * Classifies why an app has no current usage figures so each state gets its own
+ * honest wording instead of promising figures that won't arrive (#1073 M2).
+ */
+export function useAppUsageAbsence(service: ServiceInfo): AppUsageAbsence {
+  const fleet = useFleet();
+  const health = useHealth().of(service);
+  const problem = useAppUsageProblem(service);
+
+  if (fleet.status === "connecting") {
+    return { kind: "loading" };
+  }
+
+  const desiredStopped = appOf(service)?.desiredRunState === DesiredRunState.STOPPED;
+  const healthStopped = health?.read === "read" && (health.kind === "not-running" || health.kind === "finished");
+
+  const byId = new Map(fleet.servers.map((s) => [s.id, s]));
+  const placedIds = [...new Set(service.deployments.map((d) => d.serverId))];
+  const connectedIds = placedIds.filter((id) => byId.get(id)?.connection === Connection.CONNECTED);
+
+  // An earlier sample on a connected server had usage for this app, and the newest has none: it stopped.
+  let hadUsageBefore = false;
+  if (fleet.usage) {
+    for (const id of connectedIds) {
+      const samples = fleet.usage.get(id) ?? [];
+      if (samples.length > 1) {
+        const newestHas = samples.at(-1)?.containers.some((c) => c.serviceId === service.id) ?? false;
+        const earlierHad = samples.slice(0, -1).some((s) => s.containers.some((c) => c.serviceId === service.id));
+        if (earlierHad && !newestHas) {
+          hadUsageBefore = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (desiredStopped || healthStopped || hadUsageBefore) {
+    return { kind: "stopped" };
+  }
+
+  if (placedIds.length > 0 && connectedIds.length === 0) {
+    const names = [
+      ...new Set(
+        service.deployments
+          .map((d) => byId.get(d.serverId)?.name || d.serverName)
+          .filter((name): name is string => Boolean(name)),
+      ),
+    ];
+    return names.length === 1 ? { kind: "disconnected", serverName: names[0] } : { kind: "disconnected" };
+  }
+
+  if (problem) {
+    return { kind: "problem", problem };
+  }
+
+  return { kind: "empty" };
 }

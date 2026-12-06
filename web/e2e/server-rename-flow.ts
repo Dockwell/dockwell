@@ -202,9 +202,13 @@ export async function serverRenameFlow(
     const renamed = list().find((s) => s.id === control.id)?.name;
     if (renamed !== RENAMED) fail(`the API reads it as ${renamed}`);
 
-    step("server rename: the server's page renames it back from its header menu, and Activity has both");
-    await page.getByRole("button", { name: `Actions for ${RENAMED}` }).click();
-    await page.getByRole("menuitem", { name: "Rename" }).click();
+    step("server rename: the server's page renames it back from its Settings tab, and Activity has both");
+    await page
+      .getByRole("navigation", { name: /^Server / })
+      .getByRole("link", { name: "Settings", exact: true })
+      .click();
+    const settingsPanel = page.getByRole("region", { name: "Server settings" });
+    await settingsPanel.getByRole("button", { name: "Rename", exact: true }).click();
     const back = page.getByRole("dialog", { name: "Rename server" });
     await back.getByRole("textbox", { name: "Name" }).fill(original);
     if (shots) {

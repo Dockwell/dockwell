@@ -222,14 +222,15 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
   const reboot = useRebootAction(server);
   const scheduling = useSchedulingActions(server, fleet);
   const schedulingWords = useSchedulingWords();
-  // What acts on the server as a whole, in one menu at its header (#800), so no card ends with it.
-  // What it's called and how it's found first, then where the scheduler places, then what ends a run.
-  const actions = [rename.action, setAddress.action, labels.action, ...scheduling, reboot, removal.action].filter(
+  // The overflow menu keeps fleet lifecycle and Reboot; Rename, public address and labels
+  // live on the Settings tab, while all of them stay reachable from search (#1073, I2).
+  const menuActions = [...scheduling, reboot, removal.action].filter((a) => a !== undefined);
+  const commandActions = [rename.action, setAddress.action, labels.action, ...menuActions].filter(
     (a) => a !== undefined,
   );
   usePageCommands([
-    // The header menu's steps, which a phone reaches from its search, as it has no header menu (#795).
-    ...actions
+    // The server's settings and lifecycle steps stay reachable from search on desktop and phone (#795).
+    ...commandActions
       .filter((a) => a.onSelect !== undefined && !a.off && !a.disabled)
       .map((a) => ({
         id: a.id,
@@ -247,6 +248,12 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
                   : t`Reboot ${name}`),
         run: () => a.onSelect?.(),
       })),
+    {
+      id: "settings",
+      icon: "settings" as const,
+      label: t`Open settings for ${name}`,
+      run: () => void navigate({ to: "/servers/$serverId/settings", params: { serverId } }),
+    },
     ...(may(DockerService.method.getDockerOverview).allowed
       ? [
           {
@@ -293,7 +300,7 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
       title={server.name}
       machineTitle
       width={width}
-      actions={actions.length > 0 ? <ActionMenu label={t`Actions for ${name}`} actions={actions} /> : undefined}
+      actions={menuActions.length > 0 ? <ActionMenu label={t`Actions for ${name}`} actions={menuActions} /> : undefined}
       badge={
         <>
           {server.controlServer ? <Tag words>{t`Control server`}</Tag> : null}
@@ -378,6 +385,9 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
                     <Trans>System log</Trans>
                   </RouterTabLink>
                 ) : null}
+                <RouterTabLink to="/servers/$serverId/settings" params={{ serverId: server.id }}>
+                  <Trans>Settings</Trans>
+                </RouterTabLink>
               </>
             )}
             {may(ImportService.method.importOnePanel).allowed ? <MoveInTab server={server} /> : null}
@@ -454,7 +464,8 @@ type SystemTabTarget =
   | "/servers/$serverId/processes"
   | "/servers/$serverId/toolbox"
   | "/servers/$serverId/services"
-  | "/servers/$serverId/log";
+  | "/servers/$serverId/log"
+  | "/servers/$serverId/settings";
 
 /**
  * On phones, folds Docker sub-views into the Docker tab trigger so Docker pages keep one tab bar.
@@ -624,6 +635,7 @@ function SystemTabsMenu({ server }: { server: Server }) {
           { id: "log", label: t`System log`, to: "/servers/$serverId/log" as const, suffix: "/log" },
         ]
       : []),
+    { id: "settings", label: t`Settings`, to: "/servers/$serverId/settings" as const, suffix: "/settings" },
   ];
   if (items.length === 0) return null;
   const active = items.find((item) => pathname.endsWith(item.suffix));

@@ -93,7 +93,7 @@ import { useDomainNames, visitorUrl } from "./domains";
 import { ExportSheet } from "./ExportSheet";
 import { HealthBadge, phoneWordClass, useHealthWords } from "./Health";
 import { type AppHealth, type HealthView, healthNeedsALook, type Unread, useHealth, worstHealth } from "./health";
-import { WhatRuns } from "./ImageName";
+import { builtSourceOf, WhatRuns } from "./ImageName";
 import { MoveSheet } from "./MoveSheet";
 import { runtimeOf, runtimeWords } from "./runtime";
 import { PrepareServiceDelete, PrepareServiceUpdate, useServiceRowActions } from "./ServiceRowActions";
@@ -1502,7 +1502,12 @@ function PhoneList({
         const state = appState(service, servers);
         const runs = health.of(service);
         const runtime = runtimeOf(service);
-        const image = runtime ? `${runtimeWords(runtime, runtimes)} · ${runtime.folder}` : imageOf(service);
+        const built = builtSourceOf(service);
+        const image = runtime
+          ? `${runtimeWords(runtime, runtimes)} · ${runtime.folder}`
+          : built
+            ? built.list
+            : imageOf(service);
         const where = service.deployments.map((d) => d.serverName).join(", ");
         const link = (
           <Link
@@ -1531,11 +1536,10 @@ function PhoneList({
                 ) : null}
                 <span aria-hidden="true">·</span>
                 <code className="apps-phone-rev">{revisionName(service.revision)}</code>
-                <span aria-hidden="true">·</span>
-                <span className="apps-phone-image" title={fleet ? where : image}>
-                  {fleet ? where : runtime ? image : shortImage(image)}
-                </span>
                 {marksItsUpdate(row, service) ? <UpdateMark service={service} now={now} /> : null}
+              </span>
+              <span className="apps-phone-image" title={fleet ? where : built ? imageOf(service) || image : image}>
+                {fleet ? where : runtime || built ? image : shortImage(image)}
               </span>
             </span>
             <Icon name="chevron-right" size={16} className="apps-phone-chevron" />

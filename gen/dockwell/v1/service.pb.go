@@ -1149,7 +1149,11 @@ type ServiceRevision struct {
 	// Git whose change built one. Unset for any other: an undo or a rollback runs
 	// the image an earlier revision built. Numbered apart, as open work adds to
 	// this message.
-	Build         *Build `protobuf:"bytes,130,opt,name=build,proto3" json:"build,omitempty"`
+	Build *Build `protobuf:"bytes,130,opt,name=build,proto3" json:"build,omitempty"`
+	// The Git build source recorded in this revision's spec (repository, branch
+	// or tag, and pinned commit), set even on rollbacks or config-only revisions
+	// where build is unset.
+	GitSource     *v1alpha1.GitSource `protobuf:"bytes,131,opt,name=git_source,json=gitSource,proto3" json:"git_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1264,6 +1268,13 @@ func (x *ServiceRevision) GetServersLeft() []string {
 func (x *ServiceRevision) GetBuild() *Build {
 	if x != nil {
 		return x.Build
+	}
+	return nil
+}
+
+func (x *ServiceRevision) GetGitSource() *v1alpha1.GitSource {
+	if x != nil {
+		return x.GitSource
 	}
 	return nil
 }
@@ -2967,7 +2978,7 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\venvironment\x18\x05 \x01(\tR\venvironment\"\x82\x01\n" +
 	"\x1cListServiceRevisionsResponse\x12:\n" +
 	"\trevisions\x18\x01 \x03(\v2\x1c.dockwell.v1.ServiceRevisionR\trevisions\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xf9\x03\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xc0\x04\n" +
 	"\x0fServiceRevision\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x03R\x06number\x12;\n" +
 	"\vcreate_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
@@ -2982,7 +2993,9 @@ const file_dockwell_v1_service_proto_rawDesc = "" +
 	"\rservers_added\x18\n" +
 	" \x03(\tR\fserversAdded\x12!\n" +
 	"\fservers_left\x18\v \x03(\tR\vserversLeft\x12)\n" +
-	"\x05build\x18\x82\x01 \x01(\v2\x12.dockwell.v1.BuildR\x05build\"\xd2\x01\n" +
+	"\x05build\x18\x82\x01 \x01(\v2\x12.dockwell.v1.BuildR\x05build\x12E\n" +
+	"\n" +
+	"git_source\x18\x83\x01 \x01(\v2%.dockwell.resource.v1alpha1.GitSourceR\tgitSource\"\xd2\x01\n" +
 	"\x14DeployServiceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12\x18\n" +
@@ -3196,8 +3209,9 @@ var file_dockwell_v1_service_proto_goTypes = []any{
 	(*Change)(nil),                       // 43: dockwell.v1.Change
 	(*FieldChange)(nil),                  // 44: dockwell.v1.FieldChange
 	(*Build)(nil),                        // 45: dockwell.v1.Build
-	(v1alpha1.Protocol)(0),               // 46: dockwell.resource.v1alpha1.Protocol
-	(*v1alpha1.Placement)(nil),           // 47: dockwell.resource.v1alpha1.Placement
+	(*v1alpha1.GitSource)(nil),           // 46: dockwell.resource.v1alpha1.GitSource
+	(v1alpha1.Protocol)(0),               // 47: dockwell.resource.v1alpha1.Protocol
+	(*v1alpha1.Placement)(nil),           // 48: dockwell.resource.v1alpha1.Placement
 }
 var file_dockwell_v1_service_proto_depIdxs = []int32{
 	34, // 0: dockwell.v1.OpenServiceResponse.expire_time:type_name -> google.protobuf.Timestamp
@@ -3222,56 +3236,57 @@ var file_dockwell_v1_service_proto_depIdxs = []int32{
 	44, // 19: dockwell.v1.ServiceRevision.changes:type_name -> dockwell.v1.FieldChange
 	10, // 20: dockwell.v1.ServiceRevision.deployments:type_name -> dockwell.v1.ServiceDeployment
 	45, // 21: dockwell.v1.ServiceRevision.build:type_name -> dockwell.v1.Build
-	41, // 22: dockwell.v1.DeployServiceRequest.deploy_origin:type_name -> dockwell.v1.DeployOrigin
-	43, // 23: dockwell.v1.DeployServiceResponse.change:type_name -> dockwell.v1.Change
-	43, // 24: dockwell.v1.MoveServiceResponse.change:type_name -> dockwell.v1.Change
-	35, // 25: dockwell.v1.MoveServiceResponse.moves:type_name -> dockwell.v1.ResourceRef
-	35, // 26: dockwell.v1.MoveServiceResponse.copies:type_name -> dockwell.v1.ResourceRef
-	35, // 27: dockwell.v1.MoveServiceResponse.follows:type_name -> dockwell.v1.ResourceRef
-	18, // 28: dockwell.v1.MoveServiceResponse.blocks:type_name -> dockwell.v1.MoveBlock
-	35, // 29: dockwell.v1.MoveServiceResponse.crosses:type_name -> dockwell.v1.ResourceRef
-	35, // 30: dockwell.v1.MoveBlock.resource:type_name -> dockwell.v1.ResourceRef
-	43, // 31: dockwell.v1.UpgradeServiceResponse.change:type_name -> dockwell.v1.Change
-	43, // 32: dockwell.v1.RollBackServiceResponse.change:type_name -> dockwell.v1.Change
-	46, // 33: dockwell.v1.AddServicePortRequest.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
-	43, // 34: dockwell.v1.AddServicePortResponse.change:type_name -> dockwell.v1.Change
-	43, // 35: dockwell.v1.ChangeServiceRuntimeResponse.change:type_name -> dockwell.v1.Change
-	43, // 36: dockwell.v1.ScaleServiceResponse.change:type_name -> dockwell.v1.Change
-	43, // 37: dockwell.v1.RelocateServiceResponse.change:type_name -> dockwell.v1.Change
-	47, // 38: dockwell.v1.GetServicePlacementResponse.placement:type_name -> dockwell.resource.v1alpha1.Placement
-	33, // 39: dockwell.v1.GetServicePlacementResponse.servers:type_name -> dockwell.v1.PlacementServer
-	34, // 40: dockwell.v1.GetServicePlacementResponse.move_back_until:type_name -> google.protobuf.Timestamp
-	7,  // 41: dockwell.v1.ServiceService.ListServices:input_type -> dockwell.v1.ListServicesRequest
-	11, // 42: dockwell.v1.ServiceService.ListServiceRevisions:input_type -> dockwell.v1.ListServiceRevisionsRequest
-	14, // 43: dockwell.v1.ServiceService.DeployService:input_type -> dockwell.v1.DeployServiceRequest
-	21, // 44: dockwell.v1.ServiceService.RollBackService:input_type -> dockwell.v1.RollBackServiceRequest
-	19, // 45: dockwell.v1.ServiceService.UpgradeService:input_type -> dockwell.v1.UpgradeServiceRequest
-	23, // 46: dockwell.v1.ServiceService.AddServicePort:input_type -> dockwell.v1.AddServicePortRequest
-	25, // 47: dockwell.v1.ServiceService.ChangeServiceRuntime:input_type -> dockwell.v1.ChangeServiceRuntimeRequest
-	16, // 48: dockwell.v1.ServiceService.MoveService:input_type -> dockwell.v1.MoveServiceRequest
-	2,  // 49: dockwell.v1.ServiceService.OpenService:input_type -> dockwell.v1.OpenServiceRequest
-	27, // 50: dockwell.v1.ServiceService.ScaleService:input_type -> dockwell.v1.ScaleServiceRequest
-	29, // 51: dockwell.v1.ServiceService.RelocateService:input_type -> dockwell.v1.RelocateServiceRequest
-	31, // 52: dockwell.v1.ServiceService.GetServicePlacement:input_type -> dockwell.v1.GetServicePlacementRequest
-	4,  // 53: dockwell.v1.ServiceService.CheckServicePorts:input_type -> dockwell.v1.CheckServicePortsRequest
-	8,  // 54: dockwell.v1.ServiceService.ListServices:output_type -> dockwell.v1.ListServicesResponse
-	12, // 55: dockwell.v1.ServiceService.ListServiceRevisions:output_type -> dockwell.v1.ListServiceRevisionsResponse
-	15, // 56: dockwell.v1.ServiceService.DeployService:output_type -> dockwell.v1.DeployServiceResponse
-	22, // 57: dockwell.v1.ServiceService.RollBackService:output_type -> dockwell.v1.RollBackServiceResponse
-	20, // 58: dockwell.v1.ServiceService.UpgradeService:output_type -> dockwell.v1.UpgradeServiceResponse
-	24, // 59: dockwell.v1.ServiceService.AddServicePort:output_type -> dockwell.v1.AddServicePortResponse
-	26, // 60: dockwell.v1.ServiceService.ChangeServiceRuntime:output_type -> dockwell.v1.ChangeServiceRuntimeResponse
-	17, // 61: dockwell.v1.ServiceService.MoveService:output_type -> dockwell.v1.MoveServiceResponse
-	3,  // 62: dockwell.v1.ServiceService.OpenService:output_type -> dockwell.v1.OpenServiceResponse
-	28, // 63: dockwell.v1.ServiceService.ScaleService:output_type -> dockwell.v1.ScaleServiceResponse
-	30, // 64: dockwell.v1.ServiceService.RelocateService:output_type -> dockwell.v1.RelocateServiceResponse
-	32, // 65: dockwell.v1.ServiceService.GetServicePlacement:output_type -> dockwell.v1.GetServicePlacementResponse
-	5,  // 66: dockwell.v1.ServiceService.CheckServicePorts:output_type -> dockwell.v1.CheckServicePortsResponse
-	54, // [54:67] is the sub-list for method output_type
-	41, // [41:54] is the sub-list for method input_type
-	41, // [41:41] is the sub-list for extension type_name
-	41, // [41:41] is the sub-list for extension extendee
-	0,  // [0:41] is the sub-list for field type_name
+	46, // 22: dockwell.v1.ServiceRevision.git_source:type_name -> dockwell.resource.v1alpha1.GitSource
+	41, // 23: dockwell.v1.DeployServiceRequest.deploy_origin:type_name -> dockwell.v1.DeployOrigin
+	43, // 24: dockwell.v1.DeployServiceResponse.change:type_name -> dockwell.v1.Change
+	43, // 25: dockwell.v1.MoveServiceResponse.change:type_name -> dockwell.v1.Change
+	35, // 26: dockwell.v1.MoveServiceResponse.moves:type_name -> dockwell.v1.ResourceRef
+	35, // 27: dockwell.v1.MoveServiceResponse.copies:type_name -> dockwell.v1.ResourceRef
+	35, // 28: dockwell.v1.MoveServiceResponse.follows:type_name -> dockwell.v1.ResourceRef
+	18, // 29: dockwell.v1.MoveServiceResponse.blocks:type_name -> dockwell.v1.MoveBlock
+	35, // 30: dockwell.v1.MoveServiceResponse.crosses:type_name -> dockwell.v1.ResourceRef
+	35, // 31: dockwell.v1.MoveBlock.resource:type_name -> dockwell.v1.ResourceRef
+	43, // 32: dockwell.v1.UpgradeServiceResponse.change:type_name -> dockwell.v1.Change
+	43, // 33: dockwell.v1.RollBackServiceResponse.change:type_name -> dockwell.v1.Change
+	47, // 34: dockwell.v1.AddServicePortRequest.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
+	43, // 35: dockwell.v1.AddServicePortResponse.change:type_name -> dockwell.v1.Change
+	43, // 36: dockwell.v1.ChangeServiceRuntimeResponse.change:type_name -> dockwell.v1.Change
+	43, // 37: dockwell.v1.ScaleServiceResponse.change:type_name -> dockwell.v1.Change
+	43, // 38: dockwell.v1.RelocateServiceResponse.change:type_name -> dockwell.v1.Change
+	48, // 39: dockwell.v1.GetServicePlacementResponse.placement:type_name -> dockwell.resource.v1alpha1.Placement
+	33, // 40: dockwell.v1.GetServicePlacementResponse.servers:type_name -> dockwell.v1.PlacementServer
+	34, // 41: dockwell.v1.GetServicePlacementResponse.move_back_until:type_name -> google.protobuf.Timestamp
+	7,  // 42: dockwell.v1.ServiceService.ListServices:input_type -> dockwell.v1.ListServicesRequest
+	11, // 43: dockwell.v1.ServiceService.ListServiceRevisions:input_type -> dockwell.v1.ListServiceRevisionsRequest
+	14, // 44: dockwell.v1.ServiceService.DeployService:input_type -> dockwell.v1.DeployServiceRequest
+	21, // 45: dockwell.v1.ServiceService.RollBackService:input_type -> dockwell.v1.RollBackServiceRequest
+	19, // 46: dockwell.v1.ServiceService.UpgradeService:input_type -> dockwell.v1.UpgradeServiceRequest
+	23, // 47: dockwell.v1.ServiceService.AddServicePort:input_type -> dockwell.v1.AddServicePortRequest
+	25, // 48: dockwell.v1.ServiceService.ChangeServiceRuntime:input_type -> dockwell.v1.ChangeServiceRuntimeRequest
+	16, // 49: dockwell.v1.ServiceService.MoveService:input_type -> dockwell.v1.MoveServiceRequest
+	2,  // 50: dockwell.v1.ServiceService.OpenService:input_type -> dockwell.v1.OpenServiceRequest
+	27, // 51: dockwell.v1.ServiceService.ScaleService:input_type -> dockwell.v1.ScaleServiceRequest
+	29, // 52: dockwell.v1.ServiceService.RelocateService:input_type -> dockwell.v1.RelocateServiceRequest
+	31, // 53: dockwell.v1.ServiceService.GetServicePlacement:input_type -> dockwell.v1.GetServicePlacementRequest
+	4,  // 54: dockwell.v1.ServiceService.CheckServicePorts:input_type -> dockwell.v1.CheckServicePortsRequest
+	8,  // 55: dockwell.v1.ServiceService.ListServices:output_type -> dockwell.v1.ListServicesResponse
+	12, // 56: dockwell.v1.ServiceService.ListServiceRevisions:output_type -> dockwell.v1.ListServiceRevisionsResponse
+	15, // 57: dockwell.v1.ServiceService.DeployService:output_type -> dockwell.v1.DeployServiceResponse
+	22, // 58: dockwell.v1.ServiceService.RollBackService:output_type -> dockwell.v1.RollBackServiceResponse
+	20, // 59: dockwell.v1.ServiceService.UpgradeService:output_type -> dockwell.v1.UpgradeServiceResponse
+	24, // 60: dockwell.v1.ServiceService.AddServicePort:output_type -> dockwell.v1.AddServicePortResponse
+	26, // 61: dockwell.v1.ServiceService.ChangeServiceRuntime:output_type -> dockwell.v1.ChangeServiceRuntimeResponse
+	17, // 62: dockwell.v1.ServiceService.MoveService:output_type -> dockwell.v1.MoveServiceResponse
+	3,  // 63: dockwell.v1.ServiceService.OpenService:output_type -> dockwell.v1.OpenServiceResponse
+	28, // 64: dockwell.v1.ServiceService.ScaleService:output_type -> dockwell.v1.ScaleServiceResponse
+	30, // 65: dockwell.v1.ServiceService.RelocateService:output_type -> dockwell.v1.RelocateServiceResponse
+	32, // 66: dockwell.v1.ServiceService.GetServicePlacement:output_type -> dockwell.v1.GetServicePlacementResponse
+	5,  // 67: dockwell.v1.ServiceService.CheckServicePorts:output_type -> dockwell.v1.CheckServicePortsResponse
+	55, // [55:68] is the sub-list for method output_type
+	42, // [42:55] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_service_proto_init() }

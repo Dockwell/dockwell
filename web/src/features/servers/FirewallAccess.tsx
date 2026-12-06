@@ -174,6 +174,7 @@ export function SshPanel({
   }
   return (
     <Panel
+      id="ssh"
       title={t`SSH`}
       actions={ssh?.version ? <span className="firewall-version">{ssh.version}</span> : undefined}
       className="firewall-ssh"

@@ -127,6 +127,9 @@ func TestAnAppBuildsFromGitAndRunsWhatItBuilt(t *testing.T) {
 			b.GetServerName() != "hz-1" || b.GetSteps() != 4 || b.GetCommit() != commit || b.GetRevision() != 1 {
 			t.Errorf("the revision's build is %v", b)
 		}
+		if gs := revs[0].GetGitSource(); gs.GetUrl() != g.repo.URL || gs.GetRef() != "refs/heads/main" || gs.GetCommit() != commit {
+			t.Errorf("the revision's git_source is %v, want %s @ refs/heads/main (%s)", gs, g.repo.URL, commit)
+		}
 		if !slices.Contains(g.log(t, b.GetId()), "installed for production") {
 			t.Errorf("the build's log doesn't have what its step printed: %q", g.log(t, b.GetId()))
 		}

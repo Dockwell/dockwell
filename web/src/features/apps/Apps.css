@@ -1080,9 +1080,12 @@
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
+  color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: 12px;
+  line-height: 16px;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .apps-phone-sub > .update-mark {
@@ -1183,6 +1186,20 @@
   min-width: 0;
   font: 400 12px / 16px var(--font-mono);
   overflow-wrap: anywhere;
+}
+
+.app-running-built {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: break-word;
+}
+
+.app-running-built code {
+  flex: initial;
+  overflow-wrap: break-word;
 }
 
 /* On a phone the line above the address needs a rule under it; on wide screens the address leads. */
@@ -3349,6 +3366,33 @@
 /* Figures the panel can't say are current, as the overview's are while it can't hear the fleet. */
 .app-metrics.is-stale {
   opacity: 0.45;
+}
+
+.app-metrics-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.app-metrics-problem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.app-metrics-problem p {
+  margin: 0;
+}
+
+.app-metrics-problem-fact {
+  color: var(--ink);
+}
+
+.app-metrics-problem code {
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .ci-deploy-trigger {

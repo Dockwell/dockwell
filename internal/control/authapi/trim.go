@@ -227,21 +227,28 @@ func (i *interceptor) trimKeepingApps(ctx context.Context, msg any, seen *appsSe
 				theirs = append(theirs, u)
 			}
 		}
-		return &dockwellv1.ServerStats{Time: st.GetTime(), Interval: st.GetInterval(), Containers: theirs}
+		return &dockwellv1.ServerStats{
+			Time:             st.GetTime(),
+			Interval:         st.GetInterval(),
+			Containers:       theirs,
+			ContainersUnread: st.GetContainersUnread(),
+		}
 	}
 	for s, was := range before {
 		stats := keep(was.stats)
 		history := make([]*dockwellv1.ServerStats, 0, len(was.history))
 		theirs := len(stats.GetContainers()) > 0
+		unread := stats.GetContainersUnread() != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED
 		for _, h := range was.history {
 			kept := keep(h)
 			theirs = theirs || len(kept.GetContainers()) > 0
+			unread = unread || kept.GetContainersUnread() != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED
 			history = append(history, kept)
 		}
 		if theirs {
 			seen.shown[s.GetId()] = true
 		}
-		if !seen.shown[s.GetId()] {
+		if !seen.shown[s.GetId()] && !unread {
 			continue
 		}
 		s.Stats, s.History = stats, history

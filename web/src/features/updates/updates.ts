@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQuery } from "@connectrpc/connect-query";
+import type { Transport } from "@connectrpc/connect";
+import { createConnectQueryKey, useQuery } from "@connectrpc/connect-query";
 import {
   type DockwellRelease,
   PackageEffect,
@@ -9,6 +10,7 @@ import {
   type ServerUpdates,
   UpdateService,
 } from "@dockwell/api";
+import type { QueryClient } from "@tanstack/react-query";
 
 /**
  * How often an open page asks again while the server's agent reads its updates, and
@@ -36,6 +38,22 @@ export function useServerUpdates(serverId: string, { ask = true }: { ask?: boole
       refetchInterval: (query) => (query.state.data?.updates?.checking ? CHECKING_EVERY_MS : ASK_EVERY_MS),
     },
   );
+}
+
+/**
+ * Invalidates the panel's cached GetServerUpdates query for one server so the
+ * Updates tab and automatic update schedule pick up changes such as a new time zone
+ * immediately (#1073 N2).
+ */
+export function invalidateServerUpdates(queryClient: QueryClient, transport: Transport, serverId: string): void {
+  void queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: UpdateService.method.getServerUpdates,
+      input: { id: serverId },
+      transport,
+      cardinality: "finite",
+    }),
+  });
 }
 
 /** What waits on a server, sorted into what each screen shows. */
