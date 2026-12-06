@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -41,6 +42,7 @@ const (
 	uploadPath         = "PUT /v1/servers/{server_id}/uploads/{upload_id}"
 	downloadPath       = "GET /v1/servers/{server_id}/files:download"
 	databaseImportPath = "PUT /v1/databases/{id}/imports/{import_id}"
+	backupDownloadPath = "POST /v1/backups/{id}/download"
 	// stallStep is how much of a download goes out at a time, each with
 	// transferStall to go.
 	stallStep = 64 << 10
@@ -254,42 +256,84 @@ func downloadREST(h http.Handler) http.Handler {
 				"A download is a GET. Its size comes in its answer's Content-Length.")
 			return
 		}
-		w := &stallWriter{ResponseWriter: rw, control: http.NewResponseController(rw)}
-		req, _ := proto.Marshal(&dockwellv1.DownloadFileRequest{
+		downloadResponse(rw, r, h, dockwellv1connect.FileServiceDownloadFileProcedure, &dockwellv1.DownloadFileRequest{
 			ServerId: r.PathValue("server_id"),
 			Path:     r.URL.Query().Get("path"),
 			Paths:    r.URL.Query()["paths"],
-		})
-		envelope := binary.BigEndian.AppendUint32([]byte{0}, uint32(len(req))) //nolint:gosec // a request's length
-		started := false
-		var each dockwellv1.DownloadFileResponse
-		out := &connectStream{header: http.Header{}}
-		out.each = func(msg []byte) error {
-			if err := proto.Unmarshal(msg, &each); err != nil {
-				return err
-			}
-			part := each.GetBody()
-			if !started {
-				started = true
-				startDownload(w, out.header, cmp.Or(part.GetContentType(), "application/octet-stream"))
-			}
-			if _, err := w.Write(part.GetData()); err != nil {
-				return err
-			}
-			w.Flush()
-			return nil
-		}
-		h.ServeHTTP(out, connectCall(r, dockwellv1connect.FileServiceDownloadFileProcedure, bytes.NewReader(append(envelope, req...))))
-		switch {
-		case started && (out.failed() || out.end == nil):
-			panic(http.ErrAbortHandler)
-		case started:
-		case out.answeredREST(w):
-		default:
-			// It ended with nothing in it: an empty file.
-			startDownload(w, out.header, "application/octet-stream")
-		}
+		}, &dockwellv1.DownloadFileResponse{})
 	})
+}
+
+// streamBackupDownloads admits a browser form (whose attachment the browser
+// saves directly) and the JSON request documented by the public API.
+func streamBackupDownloads(mux *http.ServeMux, h http.Handler, guard func(http.Handler) http.Handler, authorize func(context.Context, string) error) {
+	const procedure = dockwellv1connect.BackupServiceDownloadBackupProcedure
+	mux.Handle(backupDownloadPath, guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if authorize != nil {
+			if err := authorize(r.Context(), procedure); err != nil {
+				restRefuse(w, err)
+				return
+			}
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		m := &dockwellv1.DownloadBackupRequest{}
+		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		var err error
+		if media == "application/x-www-form-urlencoded" {
+			err = r.ParseForm()
+			m.Proof = r.PostForm.Get("proof")
+		} else {
+			var raw []byte
+			raw, err = io.ReadAll(r.Body)
+			if err == nil && len(raw) != 0 {
+				err = protojson.Unmarshal(raw, m)
+			}
+		}
+		if err != nil {
+			authapi.RESTError(w, http.StatusBadRequest, connect.CodeInvalidArgument, "invalid", "The download confirmation couldn't be read. Try downloading the backup again.")
+			return
+		}
+		m.Id = r.PathValue("id")
+		downloadResponse(w, r, h, procedure, m, &dockwellv1.DownloadBackupResponse{})
+	})))
+}
+
+type downloadPart interface {
+	proto.Message
+	GetBody() *httpbody.HttpBody
+}
+
+func downloadResponse(rw http.ResponseWriter, r *http.Request, h http.Handler, procedure string, request proto.Message, each downloadPart) {
+	w := &stallWriter{ResponseWriter: rw, control: http.NewResponseController(rw)}
+	req, _ := proto.Marshal(request)
+	envelope := binary.BigEndian.AppendUint32([]byte{0}, uint32(len(req))) //nolint:gosec // a request's length
+	started := false
+	out := &connectStream{header: http.Header{}}
+	out.each = func(msg []byte) error {
+		if err := proto.Unmarshal(msg, each); err != nil {
+			return err
+		}
+		part := each.GetBody()
+		if !started {
+			started = true
+			startDownload(w, out.header, cmp.Or(part.GetContentType(), "application/octet-stream"))
+		}
+		if _, err := w.Write(part.GetData()); err != nil {
+			return err
+		}
+		w.Flush()
+		return nil
+	}
+	h.ServeHTTP(out, connectCall(r, procedure, bytes.NewReader(append(envelope, req...))))
+	switch {
+	case started && (out.failed() || out.end == nil):
+		panic(http.ErrAbortHandler)
+	case started:
+	case out.answeredREST(w):
+	default:
+		startDownload(w, out.header, "application/octet-stream")
+	}
 }
 
 // stallWriter gives up on a download whose reader stopped reading: each write has

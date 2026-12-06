@@ -688,7 +688,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 	// The tokens a check of the panel's domain behind a tunnel asks for.
 	reach := settings.NewReach()
 	guardREST := func(h http.Handler) http.Handler { return h }
-	var filesHandler http.Handler
+	var filesHandler, backupDownloadsHandler http.Handler
 	var databasesHandler http.Handler
 	var artifactHandler *containers.Handler
 	var appOpener *opener.Opener
@@ -1156,9 +1156,12 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		handle(dockwellv1connect.NewDockerServiceHandler(own, opts...))
 		artifactHandler = own
 		*backupsOut = backups.New(ch, cfg.Changes, cfg.Agents, cfg.Store, cfg.Secrets, cfg.Logger)
+		(*backupsOut).Auth = cfg.Auth
 		// A backup restores into a new database the catalog way (ADR 0106).
 		(*backupsOut).InstallWith(imports.PlanInstall)
-		handle(dockwellv1connect.NewBackupServiceHandler(*backupsOut, opts...))
+		backupPath, backupHandler := dockwellv1connect.NewBackupServiceHandler(*backupsOut, opts...)
+		handle(backupPath, backupHandler)
+		backupDownloadsHandler = backupHandler
 		var controlBackupHandler dockwellv1connect.ControlBackupServiceHandler = dockwellv1connect.UnimplementedControlBackupServiceHandler{}
 		if cfg.ControlBackupKey != nil && cfg.Identity != nil && cfg.Auth != nil {
 			manager := controlbackup.New(controlbackup.Config{
@@ -1230,6 +1233,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 	}
 	if databasesHandler != nil {
 		streamDatabaseImports(mux, databasesHandler, guardREST, authorize)
+	}
+	if backupDownloadsHandler != nil {
+		streamBackupDownloads(mux, backupDownloadsHandler, guardREST, authorize)
 	}
 	mux.Handle("GET "+apidoc.Path, apidoc.Handler())
 

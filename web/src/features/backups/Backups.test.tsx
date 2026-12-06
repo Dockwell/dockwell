@@ -2337,3 +2337,41 @@ describe("the backups page, laid out as its mock (#793)", () => {
     expect(within(section).queryByText("dest-09")).toBeNull();
   });
 });
+
+describe("downloading a backup", () => {
+  it("prefers the open server copy on the detail page", async () => {
+    const backup = aBackup({ downloadableOnServer: true, downloadableOffSite: true });
+    renderAt("/backups/bkp_1", copies([backup], { getBackup: () => ({ backup }) }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Download (open)" }));
+    const sheet = await screen.findByRole("dialog", { name: "Download (open)" });
+    expect(within(sheet).getByRole("button", { name: "Confirm with passkey" })).toBeVisible();
+    expect(within(sheet).getByText("dockwell open-backup <file>")).toBeVisible();
+  });
+
+  it("offers a sealed off-site copy from the row menu and shows how to open it", async () => {
+    const backup = aBackup({
+      onServer: false,
+      copy: BackupCopy.STORED,
+      destination: "offsite",
+      downloadableOffSite: true,
+      sealedEarlier: true,
+    });
+    renderAt("/backups", copies([backup]));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Actions for this backup of orders/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Download (sealed)" }));
+    const sheet = await screen.findByRole("dialog", { name: "Download (sealed)" });
+    expect(within(sheet).getByText("dockwell open-backup <file>")).toBeVisible();
+    expect(within(sheet).getByText(/with the passphrase that sealed it/)).toBeVisible();
+  });
+
+  for (const state of [BackupState.DONE, BackupState.RUNNING, BackupState.FAILED]) {
+    it(`offers no download for a backup in state ${state} with no available copy`, async () => {
+      const backup = aBackup({ state, onServer: false });
+      renderAt("/backups/bkp_1", copies([backup], { getBackup: () => ({ backup }) }));
+      await screen.findByRole("heading", { name: "Backup of orders" });
+      expect(screen.queryByRole("button", { name: /^Download/ })).toBeNull();
+    });
+  }
+});

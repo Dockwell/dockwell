@@ -1131,6 +1131,9 @@ msgstr "已断开 {server} 上的 SSH 会话"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "已隐藏先前的控制平面备份目标"
 
+msgid "Downloaded a backup of {volume}"
+msgstr "已下载 {volume} 的备份"
+
 msgid "Downloaded a certificate's private key"
 msgstr "下载了证书私钥"
 
@@ -2031,6 +2034,9 @@ msgstr "接受部署密钥 {name} 已更改的 SSH 主机密钥"
 
 msgid "Add Dockwell's own catalog, following {branch}"
 msgstr "添加 Dockwell 自带的应用目录，跟随 {branch}"
+
+msgid "Add a free test address to {name}"
+msgstr "为 {name} 添加免费测试地址"
 
 msgid "Add a {engine} replica on {server}"
 msgstr "在 {server} 上添加 {engine} 副本"
@@ -4019,6 +4025,9 @@ msgstr "添加域名"
 msgid "Add a domain to {name}"
 msgstr "为 {name} 添加域名"
 
+msgid "Add a free test address"
+msgstr "添加免费测试地址"
+
 msgid "An app"
 msgstr "应用"
 
@@ -4031,6 +4040,9 @@ msgstr "其他代理"
 
 msgid "App"
 msgstr "应用"
+
+msgid "Automatic DNS and HTTPS"
+msgstr "自动配置 DNS 和 HTTPS"
 
 msgid "Believes"
 msgstr "信任"
@@ -4073,6 +4085,9 @@ msgstr "临时，保留路径"
 
 msgid "For a while, to the address as it is"
 msgstr "临时，原样发送到该地址"
+
+msgid "Free test address"
+msgstr "免费测试地址"
 
 msgid "Give the address it sends to, such as https://example.org."
 msgstr "请填写它发送到的地址，例如 https://example.org。"
@@ -4164,6 +4179,9 @@ msgstr "服务器上的端口"
 msgid "Port {port} is {portElsewhere}'s, which serves no web page"
 msgstr "端口 {port} 属于 {portElsewhere}，不提供网页"
 
+msgid "Public address unknown"
+msgstr "尚未获取公网地址"
+
 msgid "Reaches"
 msgstr "可访问"
 
@@ -4185,11 +4203,17 @@ msgstr "将 {wanted} 发送到 {name}"
 msgid "Send {wanted} to {name}, and point {followsApp} at it"
 msgstr "将 {wanted} 发送到 {name}，并让 {followsApp} 指向它"
 
+msgid "Set public address"
+msgstr "设置公网地址"
+
 msgid "Set {checkedZone} to Full (strict)"
 msgstr "将 {checkedZone} 设为完全（严格）"
 
 msgid "The tunnel on <0>127.0.0.1</0>, for who a visitor is"
 msgstr "<0>127.0.0.1</0> 上的隧道，用来识别访问者"
+
+msgid "Use your own domain"
+msgstr "使用自己的域名"
 
 msgid "Use {webPort}"
 msgstr "改用 {webPort}"
@@ -10587,6 +10611,48 @@ msgstr "将备份存放在对象存储桶中。"
 msgid "{0} backups, {1}"
 msgstr "{0} 份备份，{1}"
 
+msgid "Backup download"
+msgstr "备份下载"
+
+msgid "Command copied"
+msgstr "命令已复制"
+
+msgid "Confirm with passkey"
+msgstr "用通行密钥确认"
+
+msgid "Copy command"
+msgstr "复制命令"
+
+msgid "Download (open)"
+msgstr "下载（未加密）"
+
+msgid "Download (sealed)"
+msgstr "下载（已加密）"
+
+msgid "Download an unencrypted copy"
+msgstr "下载未加密的备份"
+
+msgid "Open a sealed copy"
+msgstr "解密备份"
+
+msgid "Passkey confirmation didn't finish. Try downloading the backup again."
+msgstr "通行密钥验证未完成。请重新下载备份。"
+
+msgid "The download couldn't start. Check the server or backup destination, then try again."
+msgstr "无法开始下载。请检查服务器或备份存储位置，然后重试。"
+
+msgid "The download couldn't start. Try again."
+msgstr "无法开始下载。请重试。"
+
+msgid "This backup has no copy available. Reconnect its server or choose another backup."
+msgstr "没有可下载的备份副本。请重新连接服务器，或选择其他备份。"
+
+msgid "This file contains the app's data."
+msgstr "此文件包含应用的数据。"
+
+msgid "Use <0>{openCommand}</0> with the passphrase that sealed it."
+msgstr "运行 <0>{openCommand}</0> 并输入备份的加密口令。"
+
 msgid "A backup you take by hand stays until you delete it."
 msgstr "手动备份会一直保留，直到你删除它。"
 
@@ -10798,9 +10864,6 @@ msgstr "更改 SSH 账号后，请填写新的登录信息。"
 
 msgid "Choose your own SSH private key to continue."
 msgstr "请选择自己的 SSH 私钥以继续。"
-
-msgid "Command copied"
-msgstr "命令已复制"
 
 msgid "Compare this fingerprint with the one from your SFTP server."
 msgstr "请将此指纹与 SFTP 服务器提供的指纹核对。"
@@ -24330,9 +24393,6 @@ msgstr "以 root 身份在新服务器上运行以下命令"
 msgid "Run this on the new server"
 msgstr "在新服务器上运行此命令"
 
-msgid "Set public address"
-msgstr "设置公网地址"
-
 msgid "Show the command"
 msgstr "显示命令"
 
@@ -30038,9 +30098,6 @@ msgstr "已复制命令"
 
 msgid "Copy as CLI command"
 msgstr "复制为 CLI 命令"
-
-msgid "Copy command"
-msgstr "复制命令"
 
 msgid "Hide it"
 msgstr "隐藏"

@@ -28,6 +28,7 @@ import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
 import { When } from "../shell/When";
 import { DrillLine, useBackupActions } from "./BackupsPage";
+import { backupDownloadCopy, useBackupDownload } from "./DownloadBackup";
 import { usePolicies } from "./PoliciesPanel";
 import { useBackupName, useVolumes } from "./useBackups";
 import { backupStatus, useMethodWord, useStateWord } from "./words";
@@ -45,6 +46,7 @@ export function BackupPage({ backupId }: { backupId: string }) {
   const named = useBackupName();
   const volumes = useVolumes();
   const phone = useMediaQuery(PHONE_QUERY);
+  const download = useBackupDownload();
   if (query.error) {
     return (
       <Page title={t`Backup`} back="/more">
@@ -91,13 +93,14 @@ export function BackupPage({ backupId }: { backupId: string }) {
       }
       lead={<Lead backup={backup} />}
       phoneSub={<Lead backup={backup} />}
-      actions={<Actions backup={backup} />}
+      actions={<Actions backup={backup} download={download} />}
     >
       <Facts backup={backup} />
+      {download.dialog}
       {/* A phone's header has no room for actions, so they come after what it is. */}
       {phone ? (
         <div className="backup-actionbar">
-          <Actions backup={backup} size="lg" />
+          <Actions backup={backup} download={download} size="lg" />
         </div>
       ) : null}
     </Page>
@@ -117,7 +120,15 @@ function Lead({ backup }: { backup: Backup }) {
 }
 
 /** What its actions are, each off, with why, where the person may not (ADR 0059). */
-function Actions({ backup, size }: { backup: Backup; size?: "lg" }) {
+function Actions({
+  backup,
+  download,
+  size,
+}: {
+  backup: Backup;
+  download: ReturnType<typeof useBackupDownload>;
+  size?: "lg";
+}) {
   const { t } = useLingui();
   const actions = useBackupActions();
   const may = useMay();
@@ -145,6 +156,17 @@ function Actions({ backup, size }: { backup: Backup; size?: "lg" }) {
           {...may(BackupService.method.drillBackup, at).off}
         >
           <Trans>Test restore</Trans>
+        </Button>
+      ) : null}
+      {backupDownloadCopy(backup) ? (
+        <Button
+          {...sized}
+          icon="download"
+          variant="secondary"
+          onClick={() => download.choose(backup)}
+          {...download.may.off}
+        >
+          {download.label(backup)}
         </Button>
       ) : null}
       {backup.copy === BackupCopy.STORED && !backup.onServer && backup.fetchOnto.length > 0 ? (

@@ -1996,7 +1996,12 @@ func (c *calls) download(ctx context.Context, call *agentv1.DownloadFileCall) *a
 		return stream.Send(m)
 	}
 	var out *agentv1.DownloadFileResult
-	if len(call.GetPaths()) > 0 {
+	if stored := call.GetBackup(); stored != nil {
+		if c.cfg.Backups == nil {
+			return fail(errors.New("this agent doesn't keep backups"))
+		}
+		out, err = c.cfg.Backups.Download(ctx, stored, send)
+	} else if len(call.GetPaths()) > 0 {
 		out, err = c.cfg.Files.DownloadMany(ctx, call.GetPaths(), send)
 	} else {
 		out, err = c.cfg.Files.Download(ctx, call.GetPath(), send)

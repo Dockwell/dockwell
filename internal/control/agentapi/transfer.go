@@ -281,6 +281,14 @@ func (s *Session) Download(ctx context.Context, path string, each func(*agentv1.
 	return s.downloadCall(ctx, &agentv1.DownloadFileCall{Path: path}, each)
 }
 
+// DownloadsBackups reports whether the agent recognizes backup downloads.
+func (s *Session) DownloadsBackups() bool { return s.transfersFiles && s.downloadsBackups }
+
+// DownloadBackup streams a backup by its store reference, with no arbitrary path.
+func (s *Session) DownloadBackup(ctx context.Context, in *agentv1.DownloadBackupFile, each func(*agentv1.SendFileRequest) error) (*agentv1.DownloadFileResult, error) {
+	return s.downloadCall(ctx, &agentv1.DownloadFileCall{Backup: in}, each)
+}
+
 // DownloadMany asks the agent for several paths packed into one zip archive,
 // streaming each part to each as it comes.
 func (s *Session) DownloadMany(ctx context.Context, paths []string, each func(*agentv1.SendFileRequest) error) (*agentv1.DownloadFileResult, error) {

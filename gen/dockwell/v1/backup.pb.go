@@ -11,6 +11,7 @@ package dockwellv1
 import (
 	v1alpha1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
+	httpbody "google.golang.org/genproto/googleapis/api/httpbody"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -283,6 +284,106 @@ func (BackupDestinationProblem) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{3}
 }
 
+// DownloadBackupRequest names a backup and the passkey proof for it.
+type DownloadBackupRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The backup's ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// A fresh STEP_UP_ACTION_DOWNLOAD_BACKUP proof for this backup's ID.
+	Proof         string `protobuf:"bytes,2,opt,name=proof,proto3" json:"proof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadBackupRequest) Reset() {
+	*x = DownloadBackupRequest{}
+	mi := &file_dockwell_v1_backup_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadBackupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadBackupRequest) ProtoMessage() {}
+
+func (x *DownloadBackupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_backup_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadBackupRequest.ProtoReflect.Descriptor instead.
+func (*DownloadBackupRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *DownloadBackupRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DownloadBackupRequest) GetProof() string {
+	if x != nil {
+		return x.Proof
+	}
+	return ""
+}
+
+// DownloadBackupResponse holds one frame of the backup archive.
+type DownloadBackupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Body          *httpbody.HttpBody     `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadBackupResponse) Reset() {
+	*x = DownloadBackupResponse{}
+	mi := &file_dockwell_v1_backup_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadBackupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadBackupResponse) ProtoMessage() {}
+
+func (x *DownloadBackupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_backup_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadBackupResponse.ProtoReflect.Descriptor instead.
+func (*DownloadBackupResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DownloadBackupResponse) GetBody() *httpbody.HttpBody {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
 // DrillBackupRequest names a backup to check.
 type DrillBackupRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -294,7 +395,7 @@ type DrillBackupRequest struct {
 
 func (x *DrillBackupRequest) Reset() {
 	*x = DrillBackupRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[0]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -306,7 +407,7 @@ func (x *DrillBackupRequest) String() string {
 func (*DrillBackupRequest) ProtoMessage() {}
 
 func (x *DrillBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[0]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -319,7 +420,7 @@ func (x *DrillBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrillBackupRequest.ProtoReflect.Descriptor instead.
 func (*DrillBackupRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{0}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DrillBackupRequest) GetId() string {
@@ -340,7 +441,7 @@ type DrillBackupResponse struct {
 
 func (x *DrillBackupResponse) Reset() {
 	*x = DrillBackupResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[1]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +453,7 @@ func (x *DrillBackupResponse) String() string {
 func (*DrillBackupResponse) ProtoMessage() {}
 
 func (x *DrillBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[1]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +466,7 @@ func (x *DrillBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrillBackupResponse.ProtoReflect.Descriptor instead.
 func (*DrillBackupResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{1}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *DrillBackupResponse) GetDrill() *BackupDrill {
@@ -406,7 +507,7 @@ type BackupDrill struct {
 
 func (x *BackupDrill) Reset() {
 	*x = BackupDrill{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[2]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -418,7 +519,7 @@ func (x *BackupDrill) String() string {
 func (*BackupDrill) ProtoMessage() {}
 
 func (x *BackupDrill) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[2]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -431,7 +532,7 @@ func (x *BackupDrill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupDrill.ProtoReflect.Descriptor instead.
 func (*BackupDrill) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{2}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *BackupDrill) GetId() string {
@@ -572,14 +673,18 @@ type Backup struct {
 	// The website's domain when this backup is of a website's folder.
 	WebsiteDomain string `protobuf:"bytes,82,opt,name=website_domain,json=websiteDomain,proto3" json:"website_domain,omitempty"`
 	// The folder path on the server when this backup is of a website's folder.
-	WebsitePath   string `protobuf:"bytes,83,opt,name=website_path,json=websitePath,proto3" json:"website_path,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WebsitePath string `protobuf:"bytes,83,opt,name=website_path,json=websitePath,proto3" json:"website_path,omitempty"`
+	// Whether a local copy is recorded on a connected agent that can stream it.
+	DownloadableOnServer bool `protobuf:"varint,84,opt,name=downloadable_on_server,json=downloadableOnServer,proto3" json:"downloadable_on_server,omitempty"`
+	// Whether a sealed copy is recorded at a configured destination.
+	DownloadableOffSite bool `protobuf:"varint,85,opt,name=downloadable_off_site,json=downloadableOffSite,proto3" json:"downloadable_off_site,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Backup) Reset() {
 	*x = Backup{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[3]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -591,7 +696,7 @@ func (x *Backup) String() string {
 func (*Backup) ProtoMessage() {}
 
 func (x *Backup) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[3]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -604,7 +709,7 @@ func (x *Backup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Backup.ProtoReflect.Descriptor instead.
 func (*Backup) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{3}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Backup) GetId() string {
@@ -817,6 +922,20 @@ func (x *Backup) GetWebsitePath() string {
 	return ""
 }
 
+func (x *Backup) GetDownloadableOnServer() bool {
+	if x != nil {
+		return x.DownloadableOnServer
+	}
+	return false
+}
+
+func (x *Backup) GetDownloadableOffSite() bool {
+	if x != nil {
+		return x.DownloadableOffSite
+	}
+	return false
+}
+
 // BackupDestinationInfo is off-site storage, with nothing that signs in to it.
 type BackupDestinationInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -852,7 +971,7 @@ type BackupDestinationInfo struct {
 
 func (x *BackupDestinationInfo) Reset() {
 	*x = BackupDestinationInfo{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[4]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -864,7 +983,7 @@ func (x *BackupDestinationInfo) String() string {
 func (*BackupDestinationInfo) ProtoMessage() {}
 
 func (x *BackupDestinationInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[4]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -877,7 +996,7 @@ func (x *BackupDestinationInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupDestinationInfo.ProtoReflect.Descriptor instead.
 func (*BackupDestinationInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{4}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BackupDestinationInfo) GetId() string {
@@ -981,7 +1100,7 @@ type BackupDestinationSftpInfo struct {
 
 func (x *BackupDestinationSftpInfo) Reset() {
 	*x = BackupDestinationSftpInfo{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[5]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -993,7 +1112,7 @@ func (x *BackupDestinationSftpInfo) String() string {
 func (*BackupDestinationSftpInfo) ProtoMessage() {}
 
 func (x *BackupDestinationSftpInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[5]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1006,7 +1125,7 @@ func (x *BackupDestinationSftpInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupDestinationSftpInfo.ProtoReflect.Descriptor instead.
 func (*BackupDestinationSftpInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{5}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *BackupDestinationSftpInfo) GetHost() string {
@@ -1076,7 +1195,7 @@ type UseDestinationAsConnectionRequest struct {
 
 func (x *UseDestinationAsConnectionRequest) Reset() {
 	*x = UseDestinationAsConnectionRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[6]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1088,7 +1207,7 @@ func (x *UseDestinationAsConnectionRequest) String() string {
 func (*UseDestinationAsConnectionRequest) ProtoMessage() {}
 
 func (x *UseDestinationAsConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[6]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1101,7 +1220,7 @@ func (x *UseDestinationAsConnectionRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use UseDestinationAsConnectionRequest.ProtoReflect.Descriptor instead.
 func (*UseDestinationAsConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{6}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *UseDestinationAsConnectionRequest) GetDestination() string {
@@ -1146,7 +1265,7 @@ type UseDestinationAsConnectionResponse struct {
 
 func (x *UseDestinationAsConnectionResponse) Reset() {
 	*x = UseDestinationAsConnectionResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[7]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1277,7 @@ func (x *UseDestinationAsConnectionResponse) String() string {
 func (*UseDestinationAsConnectionResponse) ProtoMessage() {}
 
 func (x *UseDestinationAsConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[7]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1290,7 @@ func (x *UseDestinationAsConnectionResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use UseDestinationAsConnectionResponse.ProtoReflect.Descriptor instead.
 func (*UseDestinationAsConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *UseDestinationAsConnectionResponse) GetChange() *Change {
@@ -1197,7 +1316,7 @@ type ListBackupDestinationsRequest struct {
 
 func (x *ListBackupDestinationsRequest) Reset() {
 	*x = ListBackupDestinationsRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[8]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1209,7 +1328,7 @@ func (x *ListBackupDestinationsRequest) String() string {
 func (*ListBackupDestinationsRequest) ProtoMessage() {}
 
 func (x *ListBackupDestinationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[8]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1222,7 +1341,7 @@ func (x *ListBackupDestinationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBackupDestinationsRequest.ProtoReflect.Descriptor instead.
 func (*ListBackupDestinationsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{10}
 }
 
 // ListBackupDestinationsResponse lists them.
@@ -1236,7 +1355,7 @@ type ListBackupDestinationsResponse struct {
 
 func (x *ListBackupDestinationsResponse) Reset() {
 	*x = ListBackupDestinationsResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[9]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1248,7 +1367,7 @@ func (x *ListBackupDestinationsResponse) String() string {
 func (*ListBackupDestinationsResponse) ProtoMessage() {}
 
 func (x *ListBackupDestinationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[9]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1261,7 +1380,7 @@ func (x *ListBackupDestinationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBackupDestinationsResponse.ProtoReflect.Descriptor instead.
 func (*ListBackupDestinationsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListBackupDestinationsResponse) GetDestinations() []*BackupDestinationInfo {
@@ -1284,7 +1403,7 @@ type FetchBackupRequest struct {
 
 func (x *FetchBackupRequest) Reset() {
 	*x = FetchBackupRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[10]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1296,7 +1415,7 @@ func (x *FetchBackupRequest) String() string {
 func (*FetchBackupRequest) ProtoMessage() {}
 
 func (x *FetchBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[10]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1309,7 +1428,7 @@ func (x *FetchBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchBackupRequest.ProtoReflect.Descriptor instead.
 func (*FetchBackupRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FetchBackupRequest) GetId() string {
@@ -1337,7 +1456,7 @@ type FetchBackupResponse struct {
 
 func (x *FetchBackupResponse) Reset() {
 	*x = FetchBackupResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[11]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1349,7 +1468,7 @@ func (x *FetchBackupResponse) String() string {
 func (*FetchBackupResponse) ProtoMessage() {}
 
 func (x *FetchBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[11]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1362,7 +1481,7 @@ func (x *FetchBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchBackupResponse.ProtoReflect.Descriptor instead.
 func (*FetchBackupResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FetchBackupResponse) GetBackup() *Backup {
@@ -1397,7 +1516,7 @@ type BackupPolicyInfo struct {
 
 func (x *BackupPolicyInfo) Reset() {
 	*x = BackupPolicyInfo{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[12]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1409,7 +1528,7 @@ func (x *BackupPolicyInfo) String() string {
 func (*BackupPolicyInfo) ProtoMessage() {}
 
 func (x *BackupPolicyInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[12]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1422,7 +1541,7 @@ func (x *BackupPolicyInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupPolicyInfo.ProtoReflect.Descriptor instead.
 func (*BackupPolicyInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *BackupPolicyInfo) GetId() string {
@@ -1490,7 +1609,7 @@ type ListBackupPoliciesRequest struct {
 
 func (x *ListBackupPoliciesRequest) Reset() {
 	*x = ListBackupPoliciesRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[13]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1502,7 +1621,7 @@ func (x *ListBackupPoliciesRequest) String() string {
 func (*ListBackupPoliciesRequest) ProtoMessage() {}
 
 func (x *ListBackupPoliciesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[13]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1515,7 +1634,7 @@ func (x *ListBackupPoliciesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBackupPoliciesRequest.ProtoReflect.Descriptor instead.
 func (*ListBackupPoliciesRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{15}
 }
 
 // ListBackupPoliciesResponse lists them.
@@ -1529,7 +1648,7 @@ type ListBackupPoliciesResponse struct {
 
 func (x *ListBackupPoliciesResponse) Reset() {
 	*x = ListBackupPoliciesResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[14]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1541,7 +1660,7 @@ func (x *ListBackupPoliciesResponse) String() string {
 func (*ListBackupPoliciesResponse) ProtoMessage() {}
 
 func (x *ListBackupPoliciesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[14]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1554,7 +1673,7 @@ func (x *ListBackupPoliciesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBackupPoliciesResponse.ProtoReflect.Descriptor instead.
 func (*ListBackupPoliciesResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListBackupPoliciesResponse) GetPolicies() []*BackupPolicyInfo {
@@ -1586,7 +1705,7 @@ type ListBackupsRequest struct {
 
 func (x *ListBackupsRequest) Reset() {
 	*x = ListBackupsRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[15]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1598,7 +1717,7 @@ func (x *ListBackupsRequest) String() string {
 func (*ListBackupsRequest) ProtoMessage() {}
 
 func (x *ListBackupsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[15]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1611,7 +1730,7 @@ func (x *ListBackupsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBackupsRequest.ProtoReflect.Descriptor instead.
 func (*ListBackupsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListBackupsRequest) GetPageSize() int32 {
@@ -1669,7 +1788,7 @@ type ListBackupsResponse struct {
 
 func (x *ListBackupsResponse) Reset() {
 	*x = ListBackupsResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[16]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1681,7 +1800,7 @@ func (x *ListBackupsResponse) String() string {
 func (*ListBackupsResponse) ProtoMessage() {}
 
 func (x *ListBackupsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[16]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1694,7 +1813,7 @@ func (x *ListBackupsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBackupsResponse.ProtoReflect.Descriptor instead.
 func (*ListBackupsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListBackupsResponse) GetBackups() []*Backup {
@@ -1722,7 +1841,7 @@ type GetBackupRequest struct {
 
 func (x *GetBackupRequest) Reset() {
 	*x = GetBackupRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[17]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1734,7 +1853,7 @@ func (x *GetBackupRequest) String() string {
 func (*GetBackupRequest) ProtoMessage() {}
 
 func (x *GetBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[17]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1747,7 +1866,7 @@ func (x *GetBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBackupRequest.ProtoReflect.Descriptor instead.
 func (*GetBackupRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetBackupRequest) GetId() string {
@@ -1768,7 +1887,7 @@ type GetBackupResponse struct {
 
 func (x *GetBackupResponse) Reset() {
 	*x = GetBackupResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[18]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1780,7 +1899,7 @@ func (x *GetBackupResponse) String() string {
 func (*GetBackupResponse) ProtoMessage() {}
 
 func (x *GetBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[18]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1793,7 +1912,7 @@ func (x *GetBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBackupResponse.ProtoReflect.Descriptor instead.
 func (*GetBackupResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{18}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetBackupResponse) GetBackup() *Backup {
@@ -1818,7 +1937,7 @@ type PreviewBackupRequest struct {
 
 func (x *PreviewBackupRequest) Reset() {
 	*x = PreviewBackupRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[19]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1830,7 +1949,7 @@ func (x *PreviewBackupRequest) String() string {
 func (*PreviewBackupRequest) ProtoMessage() {}
 
 func (x *PreviewBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[19]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1843,7 +1962,7 @@ func (x *PreviewBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewBackupRequest.ProtoReflect.Descriptor instead.
 func (*PreviewBackupRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{19}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PreviewBackupRequest) GetVolumeId() string {
@@ -1892,7 +2011,7 @@ type PreviewBackupResponse struct {
 
 func (x *PreviewBackupResponse) Reset() {
 	*x = PreviewBackupResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[20]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1904,7 +2023,7 @@ func (x *PreviewBackupResponse) String() string {
 func (*PreviewBackupResponse) ProtoMessage() {}
 
 func (x *PreviewBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[20]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1917,7 +2036,7 @@ func (x *PreviewBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewBackupResponse.ProtoReflect.Descriptor instead.
 func (*PreviewBackupResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{20}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PreviewBackupResponse) GetMethod() BackupMethod {
@@ -1982,7 +2101,7 @@ type CreateBackupRequest struct {
 
 func (x *CreateBackupRequest) Reset() {
 	*x = CreateBackupRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[21]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1994,7 +2113,7 @@ func (x *CreateBackupRequest) String() string {
 func (*CreateBackupRequest) ProtoMessage() {}
 
 func (x *CreateBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[21]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2007,7 +2126,7 @@ func (x *CreateBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBackupRequest.ProtoReflect.Descriptor instead.
 func (*CreateBackupRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{21}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CreateBackupRequest) GetVolumeId() string {
@@ -2056,7 +2175,7 @@ type CreateBackupResponse struct {
 
 func (x *CreateBackupResponse) Reset() {
 	*x = CreateBackupResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[22]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2068,7 +2187,7 @@ func (x *CreateBackupResponse) String() string {
 func (*CreateBackupResponse) ProtoMessage() {}
 
 func (x *CreateBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[22]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2081,7 +2200,7 @@ func (x *CreateBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBackupResponse.ProtoReflect.Descriptor instead.
 func (*CreateBackupResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CreateBackupResponse) GetBackup() *Backup {
@@ -2105,7 +2224,7 @@ type DeleteBackupRequest struct {
 
 func (x *DeleteBackupRequest) Reset() {
 	*x = DeleteBackupRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[23]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2117,7 +2236,7 @@ func (x *DeleteBackupRequest) String() string {
 func (*DeleteBackupRequest) ProtoMessage() {}
 
 func (x *DeleteBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[23]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2130,7 +2249,7 @@ func (x *DeleteBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteBackupRequest.ProtoReflect.Descriptor instead.
 func (*DeleteBackupRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{23}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *DeleteBackupRequest) GetId() string {
@@ -2156,7 +2275,7 @@ type DeleteBackupResponse struct {
 
 func (x *DeleteBackupResponse) Reset() {
 	*x = DeleteBackupResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[24]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2168,7 +2287,7 @@ func (x *DeleteBackupResponse) String() string {
 func (*DeleteBackupResponse) ProtoMessage() {}
 
 func (x *DeleteBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[24]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2181,7 +2300,7 @@ func (x *DeleteBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteBackupResponse.ProtoReflect.Descriptor instead.
 func (*DeleteBackupResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{24}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{26}
 }
 
 // RestoreBackupRequest asks to restore a backup.
@@ -2206,7 +2325,7 @@ type RestoreBackupRequest struct {
 
 func (x *RestoreBackupRequest) Reset() {
 	*x = RestoreBackupRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[25]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2218,7 +2337,7 @@ func (x *RestoreBackupRequest) String() string {
 func (*RestoreBackupRequest) ProtoMessage() {}
 
 func (x *RestoreBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[25]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2231,7 +2350,7 @@ func (x *RestoreBackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreBackupRequest.ProtoReflect.Descriptor instead.
 func (*RestoreBackupRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{25}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RestoreBackupRequest) GetId() string {
@@ -2273,7 +2392,7 @@ type RestoreBackupResponse struct {
 
 func (x *RestoreBackupResponse) Reset() {
 	*x = RestoreBackupResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[26]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2285,7 +2404,7 @@ func (x *RestoreBackupResponse) String() string {
 func (*RestoreBackupResponse) ProtoMessage() {}
 
 func (x *RestoreBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[26]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2298,7 +2417,7 @@ func (x *RestoreBackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreBackupResponse.ProtoReflect.Descriptor instead.
 func (*RestoreBackupResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{26}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *RestoreBackupResponse) GetChange() *Change {
@@ -2325,7 +2444,7 @@ type TestBackupDestinationRequest struct {
 
 func (x *TestBackupDestinationRequest) Reset() {
 	*x = TestBackupDestinationRequest{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[27]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2337,7 +2456,7 @@ func (x *TestBackupDestinationRequest) String() string {
 func (*TestBackupDestinationRequest) ProtoMessage() {}
 
 func (x *TestBackupDestinationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[27]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2350,7 +2469,7 @@ func (x *TestBackupDestinationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestBackupDestinationRequest.ProtoReflect.Descriptor instead.
 func (*TestBackupDestinationRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{27}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TestBackupDestinationRequest) GetDestination() *v1alpha1.BackupDestination {
@@ -2403,7 +2522,7 @@ type TestBackupDestinationResponse struct {
 
 func (x *TestBackupDestinationResponse) Reset() {
 	*x = TestBackupDestinationResponse{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[28]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2415,7 +2534,7 @@ func (x *TestBackupDestinationResponse) String() string {
 func (*TestBackupDestinationResponse) ProtoMessage() {}
 
 func (x *TestBackupDestinationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[28]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2428,7 +2547,7 @@ func (x *TestBackupDestinationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestBackupDestinationResponse.ProtoReflect.Descriptor instead.
 func (*TestBackupDestinationResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *TestBackupDestinationResponse) GetSignedIn() bool {
@@ -2516,7 +2635,7 @@ type BackupDestinationSftpChecks struct {
 
 func (x *BackupDestinationSftpChecks) Reset() {
 	*x = BackupDestinationSftpChecks{}
-	mi := &file_dockwell_v1_backup_proto_msgTypes[29]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2528,7 +2647,7 @@ func (x *BackupDestinationSftpChecks) String() string {
 func (*BackupDestinationSftpChecks) ProtoMessage() {}
 
 func (x *BackupDestinationSftpChecks) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_backup_proto_msgTypes[29]
+	mi := &file_dockwell_v1_backup_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2541,7 +2660,7 @@ func (x *BackupDestinationSftpChecks) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupDestinationSftpChecks.ProtoReflect.Descriptor instead.
 func (*BackupDestinationSftpChecks) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *BackupDestinationSftpChecks) GetReached() bool {
@@ -2618,7 +2737,12 @@ var File_dockwell_v1_backup_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_backup_proto_rawDesc = "" +
 	"\n" +
-	"\x18dockwell/v1/backup.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"$\n" +
+	"\x18dockwell/v1/backup.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x19google/api/httpbody.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"=\n" +
+	"\x15DownloadBackupRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05proof\x18\x02 \x01(\tR\x05proof\"B\n" +
+	"\x16DownloadBackupResponse\x12(\n" +
+	"\x04body\x18\x01 \x01(\v2\x14.google.api.HttpBodyR\x04body\"$\n" +
 	"\x12DrillBackupRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"E\n" +
 	"\x13DrillBackupResponse\x12.\n" +
@@ -2636,7 +2760,7 @@ const file_dockwell_v1_backup_proto_rawDesc = "" +
 	"\vfinished_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"finishedAt\x12(\n" +
 	"\x05actor\x18\n" +
-	" \x01(\v2\x12.dockwell.v1.ActorR\x05actor\"\xae\b\n" +
+	" \x01(\v2\x12.dockwell.v1.ActorR\x05actor\"\x98\t\n" +
 	"\x06Backup\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eenvironment_id\x18\x02 \x01(\tR\renvironmentId\x12\x16\n" +
@@ -2676,7 +2800,9 @@ const file_dockwell_v1_backup_proto_rawDesc = "" +
 	"\n" +
 	"website_id\x18Q \x01(\tR\twebsiteId\x12%\n" +
 	"\x0ewebsite_domain\x18R \x01(\tR\rwebsiteDomain\x12!\n" +
-	"\fwebsite_path\x18S \x01(\tR\vwebsitePath\"\xc6\x03\n" +
+	"\fwebsite_path\x18S \x01(\tR\vwebsitePath\x124\n" +
+	"\x16downloadable_on_server\x18T \x01(\bR\x14downloadableOnServer\x122\n" +
+	"\x15downloadable_off_site\x18U \x01(\bR\x13downloadableOffSite\"\xc6\x03\n" +
 	"\x15BackupDestinationInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -2850,10 +2976,11 @@ const file_dockwell_v1_backup_proto_rawDesc = "" +
 	"+BACKUP_DESTINATION_PROBLEM_CANT_OPEN_FOLDER\x10\n" +
 	"\x1a\x15\xa2\xbb\x18\x11Can't open folder\x128\n" +
 	"$BACKUP_DESTINATION_PROBLEM_CANT_READ\x10\v\x1a\x0e\xa2\xbb\x18\n" +
-	"Can't read2\xd3\x0e\n" +
+	"Can't read2\xf1\x0f\n" +
 	"\rBackupService\x12x\n" +
 	"\vListBackups\x12\x1f.dockwell.v1.ListBackupsRequest\x1a .dockwell.v1.ListBackupsResponse\"&\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\r\x12\v/v1/backups\x90\x02\x01\x12w\n" +
-	"\tGetBackup\x12\x1d.dockwell.v1.GetBackupRequest\x1a\x1e.dockwell.v1.GetBackupResponse\"+\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/backups/{id}\x90\x02\x01\x12\x86\x01\n" +
+	"\tGetBackup\x12\x1d.dockwell.v1.GetBackupRequest\x1a\x1e.dockwell.v1.GetBackupResponse\"+\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/backups/{id}\x90\x02\x01\x12\x9b\x01\n" +
+	"\x0eDownloadBackup\x12\".dockwell.v1.DownloadBackupRequest\x1a#.dockwell.v1.DownloadBackupResponse\">\xa0\xbb\x18\x01\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02$:\x01*b\x04body\"\x19/v1/backups/{id}/download0\x01\x12\x86\x01\n" +
 	"\rPreviewBackup\x12!.dockwell.v1.PreviewBackupRequest\x1a\".dockwell.v1.PreviewBackupResponse\".\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/backups:preview\x90\x02\x01\x12{\n" +
 	"\fCreateBackup\x12 .dockwell.v1.CreateBackupRequest\x1a!.dockwell.v1.CreateBackupResponse\"&\xa0\xbb\x18\x03\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x10:\x01*\"\v/v1/backups\x12\x81\x01\n" +
 	"\fDeleteBackup\x12 .dockwell.v1.DeleteBackupRequest\x1a!.dockwell.v1.DeleteBackupResponse\",\xa0\xbb\x18\x04\xb0\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x12*\x10/v1/backups/{id}\x12\xac\x01\n" +
@@ -2883,109 +3010,115 @@ func file_dockwell_v1_backup_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_backup_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_dockwell_v1_backup_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_dockwell_v1_backup_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_dockwell_v1_backup_proto_goTypes = []any{
 	(DrillResult)(0),                           // 0: dockwell.v1.DrillResult
 	(BackupState)(0),                           // 1: dockwell.v1.BackupState
 	(BackupCopy)(0),                            // 2: dockwell.v1.BackupCopy
 	(BackupDestinationProblem)(0),              // 3: dockwell.v1.BackupDestinationProblem
-	(*DrillBackupRequest)(nil),                 // 4: dockwell.v1.DrillBackupRequest
-	(*DrillBackupResponse)(nil),                // 5: dockwell.v1.DrillBackupResponse
-	(*BackupDrill)(nil),                        // 6: dockwell.v1.BackupDrill
-	(*Backup)(nil),                             // 7: dockwell.v1.Backup
-	(*BackupDestinationInfo)(nil),              // 8: dockwell.v1.BackupDestinationInfo
-	(*BackupDestinationSftpInfo)(nil),          // 9: dockwell.v1.BackupDestinationSftpInfo
-	(*UseDestinationAsConnectionRequest)(nil),  // 10: dockwell.v1.UseDestinationAsConnectionRequest
-	(*UseDestinationAsConnectionResponse)(nil), // 11: dockwell.v1.UseDestinationAsConnectionResponse
-	(*ListBackupDestinationsRequest)(nil),      // 12: dockwell.v1.ListBackupDestinationsRequest
-	(*ListBackupDestinationsResponse)(nil),     // 13: dockwell.v1.ListBackupDestinationsResponse
-	(*FetchBackupRequest)(nil),                 // 14: dockwell.v1.FetchBackupRequest
-	(*FetchBackupResponse)(nil),                // 15: dockwell.v1.FetchBackupResponse
-	(*BackupPolicyInfo)(nil),                   // 16: dockwell.v1.BackupPolicyInfo
-	(*ListBackupPoliciesRequest)(nil),          // 17: dockwell.v1.ListBackupPoliciesRequest
-	(*ListBackupPoliciesResponse)(nil),         // 18: dockwell.v1.ListBackupPoliciesResponse
-	(*ListBackupsRequest)(nil),                 // 19: dockwell.v1.ListBackupsRequest
-	(*ListBackupsResponse)(nil),                // 20: dockwell.v1.ListBackupsResponse
-	(*GetBackupRequest)(nil),                   // 21: dockwell.v1.GetBackupRequest
-	(*GetBackupResponse)(nil),                  // 22: dockwell.v1.GetBackupResponse
-	(*PreviewBackupRequest)(nil),               // 23: dockwell.v1.PreviewBackupRequest
-	(*PreviewBackupResponse)(nil),              // 24: dockwell.v1.PreviewBackupResponse
-	(*CreateBackupRequest)(nil),                // 25: dockwell.v1.CreateBackupRequest
-	(*CreateBackupResponse)(nil),               // 26: dockwell.v1.CreateBackupResponse
-	(*DeleteBackupRequest)(nil),                // 27: dockwell.v1.DeleteBackupRequest
-	(*DeleteBackupResponse)(nil),               // 28: dockwell.v1.DeleteBackupResponse
-	(*RestoreBackupRequest)(nil),               // 29: dockwell.v1.RestoreBackupRequest
-	(*RestoreBackupResponse)(nil),              // 30: dockwell.v1.RestoreBackupResponse
-	(*TestBackupDestinationRequest)(nil),       // 31: dockwell.v1.TestBackupDestinationRequest
-	(*TestBackupDestinationResponse)(nil),      // 32: dockwell.v1.TestBackupDestinationResponse
-	(*BackupDestinationSftpChecks)(nil),        // 33: dockwell.v1.BackupDestinationSftpChecks
-	(*timestamppb.Timestamp)(nil),              // 34: google.protobuf.Timestamp
-	(*Actor)(nil),                              // 35: dockwell.v1.Actor
-	(BackupMethod)(0),                          // 36: dockwell.v1.BackupMethod
-	(*Change)(nil),                             // 37: dockwell.v1.Change
-	(*v1alpha1.BackupPolicy)(nil),              // 38: dockwell.resource.v1alpha1.BackupPolicy
-	(*v1alpha1.BackupDestination)(nil),         // 39: dockwell.resource.v1alpha1.BackupDestination
+	(*DownloadBackupRequest)(nil),              // 4: dockwell.v1.DownloadBackupRequest
+	(*DownloadBackupResponse)(nil),             // 5: dockwell.v1.DownloadBackupResponse
+	(*DrillBackupRequest)(nil),                 // 6: dockwell.v1.DrillBackupRequest
+	(*DrillBackupResponse)(nil),                // 7: dockwell.v1.DrillBackupResponse
+	(*BackupDrill)(nil),                        // 8: dockwell.v1.BackupDrill
+	(*Backup)(nil),                             // 9: dockwell.v1.Backup
+	(*BackupDestinationInfo)(nil),              // 10: dockwell.v1.BackupDestinationInfo
+	(*BackupDestinationSftpInfo)(nil),          // 11: dockwell.v1.BackupDestinationSftpInfo
+	(*UseDestinationAsConnectionRequest)(nil),  // 12: dockwell.v1.UseDestinationAsConnectionRequest
+	(*UseDestinationAsConnectionResponse)(nil), // 13: dockwell.v1.UseDestinationAsConnectionResponse
+	(*ListBackupDestinationsRequest)(nil),      // 14: dockwell.v1.ListBackupDestinationsRequest
+	(*ListBackupDestinationsResponse)(nil),     // 15: dockwell.v1.ListBackupDestinationsResponse
+	(*FetchBackupRequest)(nil),                 // 16: dockwell.v1.FetchBackupRequest
+	(*FetchBackupResponse)(nil),                // 17: dockwell.v1.FetchBackupResponse
+	(*BackupPolicyInfo)(nil),                   // 18: dockwell.v1.BackupPolicyInfo
+	(*ListBackupPoliciesRequest)(nil),          // 19: dockwell.v1.ListBackupPoliciesRequest
+	(*ListBackupPoliciesResponse)(nil),         // 20: dockwell.v1.ListBackupPoliciesResponse
+	(*ListBackupsRequest)(nil),                 // 21: dockwell.v1.ListBackupsRequest
+	(*ListBackupsResponse)(nil),                // 22: dockwell.v1.ListBackupsResponse
+	(*GetBackupRequest)(nil),                   // 23: dockwell.v1.GetBackupRequest
+	(*GetBackupResponse)(nil),                  // 24: dockwell.v1.GetBackupResponse
+	(*PreviewBackupRequest)(nil),               // 25: dockwell.v1.PreviewBackupRequest
+	(*PreviewBackupResponse)(nil),              // 26: dockwell.v1.PreviewBackupResponse
+	(*CreateBackupRequest)(nil),                // 27: dockwell.v1.CreateBackupRequest
+	(*CreateBackupResponse)(nil),               // 28: dockwell.v1.CreateBackupResponse
+	(*DeleteBackupRequest)(nil),                // 29: dockwell.v1.DeleteBackupRequest
+	(*DeleteBackupResponse)(nil),               // 30: dockwell.v1.DeleteBackupResponse
+	(*RestoreBackupRequest)(nil),               // 31: dockwell.v1.RestoreBackupRequest
+	(*RestoreBackupResponse)(nil),              // 32: dockwell.v1.RestoreBackupResponse
+	(*TestBackupDestinationRequest)(nil),       // 33: dockwell.v1.TestBackupDestinationRequest
+	(*TestBackupDestinationResponse)(nil),      // 34: dockwell.v1.TestBackupDestinationResponse
+	(*BackupDestinationSftpChecks)(nil),        // 35: dockwell.v1.BackupDestinationSftpChecks
+	(*httpbody.HttpBody)(nil),                  // 36: google.api.HttpBody
+	(*timestamppb.Timestamp)(nil),              // 37: google.protobuf.Timestamp
+	(*Actor)(nil),                              // 38: dockwell.v1.Actor
+	(BackupMethod)(0),                          // 39: dockwell.v1.BackupMethod
+	(*Change)(nil),                             // 40: dockwell.v1.Change
+	(*v1alpha1.BackupPolicy)(nil),              // 41: dockwell.resource.v1alpha1.BackupPolicy
+	(*v1alpha1.BackupDestination)(nil),         // 42: dockwell.resource.v1alpha1.BackupDestination
 }
 var file_dockwell_v1_backup_proto_depIdxs = []int32{
-	6,  // 0: dockwell.v1.DrillBackupResponse.drill:type_name -> dockwell.v1.BackupDrill
-	0,  // 1: dockwell.v1.BackupDrill.result:type_name -> dockwell.v1.DrillResult
-	34, // 2: dockwell.v1.BackupDrill.started_at:type_name -> google.protobuf.Timestamp
-	34, // 3: dockwell.v1.BackupDrill.finished_at:type_name -> google.protobuf.Timestamp
-	35, // 4: dockwell.v1.BackupDrill.actor:type_name -> dockwell.v1.Actor
-	1,  // 5: dockwell.v1.Backup.state:type_name -> dockwell.v1.BackupState
-	36, // 6: dockwell.v1.Backup.method:type_name -> dockwell.v1.BackupMethod
-	34, // 7: dockwell.v1.Backup.started_at:type_name -> google.protobuf.Timestamp
-	34, // 8: dockwell.v1.Backup.finished_at:type_name -> google.protobuf.Timestamp
-	35, // 9: dockwell.v1.Backup.actor:type_name -> dockwell.v1.Actor
-	2,  // 10: dockwell.v1.Backup.copy:type_name -> dockwell.v1.BackupCopy
-	6,  // 11: dockwell.v1.Backup.drill:type_name -> dockwell.v1.BackupDrill
-	34, // 12: dockwell.v1.BackupDestinationInfo.last_upload:type_name -> google.protobuf.Timestamp
-	34, // 13: dockwell.v1.BackupDestinationInfo.last_failure:type_name -> google.protobuf.Timestamp
-	9,  // 14: dockwell.v1.BackupDestinationInfo.sftp:type_name -> dockwell.v1.BackupDestinationSftpInfo
-	37, // 15: dockwell.v1.UseDestinationAsConnectionResponse.change:type_name -> dockwell.v1.Change
-	8,  // 16: dockwell.v1.ListBackupDestinationsResponse.destinations:type_name -> dockwell.v1.BackupDestinationInfo
-	7,  // 17: dockwell.v1.FetchBackupResponse.backup:type_name -> dockwell.v1.Backup
-	38, // 18: dockwell.v1.BackupPolicyInfo.spec:type_name -> dockwell.resource.v1alpha1.BackupPolicy
-	34, // 19: dockwell.v1.BackupPolicyInfo.next_run:type_name -> google.protobuf.Timestamp
-	7,  // 20: dockwell.v1.BackupPolicyInfo.last:type_name -> dockwell.v1.Backup
-	16, // 21: dockwell.v1.ListBackupPoliciesResponse.policies:type_name -> dockwell.v1.BackupPolicyInfo
-	7,  // 22: dockwell.v1.ListBackupsResponse.backups:type_name -> dockwell.v1.Backup
-	7,  // 23: dockwell.v1.GetBackupResponse.backup:type_name -> dockwell.v1.Backup
-	36, // 24: dockwell.v1.PreviewBackupResponse.method:type_name -> dockwell.v1.BackupMethod
-	7,  // 25: dockwell.v1.CreateBackupResponse.backup:type_name -> dockwell.v1.Backup
-	37, // 26: dockwell.v1.RestoreBackupResponse.change:type_name -> dockwell.v1.Change
-	39, // 27: dockwell.v1.TestBackupDestinationRequest.destination:type_name -> dockwell.resource.v1alpha1.BackupDestination
-	3,  // 28: dockwell.v1.TestBackupDestinationResponse.problem:type_name -> dockwell.v1.BackupDestinationProblem
-	33, // 29: dockwell.v1.TestBackupDestinationResponse.sftp:type_name -> dockwell.v1.BackupDestinationSftpChecks
-	19, // 30: dockwell.v1.BackupService.ListBackups:input_type -> dockwell.v1.ListBackupsRequest
-	21, // 31: dockwell.v1.BackupService.GetBackup:input_type -> dockwell.v1.GetBackupRequest
-	23, // 32: dockwell.v1.BackupService.PreviewBackup:input_type -> dockwell.v1.PreviewBackupRequest
-	25, // 33: dockwell.v1.BackupService.CreateBackup:input_type -> dockwell.v1.CreateBackupRequest
-	27, // 34: dockwell.v1.BackupService.DeleteBackup:input_type -> dockwell.v1.DeleteBackupRequest
-	17, // 35: dockwell.v1.BackupService.ListBackupPolicies:input_type -> dockwell.v1.ListBackupPoliciesRequest
-	12, // 36: dockwell.v1.BackupService.ListBackupDestinations:input_type -> dockwell.v1.ListBackupDestinationsRequest
-	31, // 37: dockwell.v1.BackupService.TestBackupDestination:input_type -> dockwell.v1.TestBackupDestinationRequest
-	10, // 38: dockwell.v1.BackupService.UseDestinationAsConnection:input_type -> dockwell.v1.UseDestinationAsConnectionRequest
-	14, // 39: dockwell.v1.BackupService.FetchBackup:input_type -> dockwell.v1.FetchBackupRequest
-	29, // 40: dockwell.v1.BackupService.RestoreBackup:input_type -> dockwell.v1.RestoreBackupRequest
-	4,  // 41: dockwell.v1.BackupService.DrillBackup:input_type -> dockwell.v1.DrillBackupRequest
-	20, // 42: dockwell.v1.BackupService.ListBackups:output_type -> dockwell.v1.ListBackupsResponse
-	22, // 43: dockwell.v1.BackupService.GetBackup:output_type -> dockwell.v1.GetBackupResponse
-	24, // 44: dockwell.v1.BackupService.PreviewBackup:output_type -> dockwell.v1.PreviewBackupResponse
-	26, // 45: dockwell.v1.BackupService.CreateBackup:output_type -> dockwell.v1.CreateBackupResponse
-	28, // 46: dockwell.v1.BackupService.DeleteBackup:output_type -> dockwell.v1.DeleteBackupResponse
-	18, // 47: dockwell.v1.BackupService.ListBackupPolicies:output_type -> dockwell.v1.ListBackupPoliciesResponse
-	13, // 48: dockwell.v1.BackupService.ListBackupDestinations:output_type -> dockwell.v1.ListBackupDestinationsResponse
-	32, // 49: dockwell.v1.BackupService.TestBackupDestination:output_type -> dockwell.v1.TestBackupDestinationResponse
-	11, // 50: dockwell.v1.BackupService.UseDestinationAsConnection:output_type -> dockwell.v1.UseDestinationAsConnectionResponse
-	15, // 51: dockwell.v1.BackupService.FetchBackup:output_type -> dockwell.v1.FetchBackupResponse
-	30, // 52: dockwell.v1.BackupService.RestoreBackup:output_type -> dockwell.v1.RestoreBackupResponse
-	5,  // 53: dockwell.v1.BackupService.DrillBackup:output_type -> dockwell.v1.DrillBackupResponse
-	42, // [42:54] is the sub-list for method output_type
-	30, // [30:42] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	36, // 0: dockwell.v1.DownloadBackupResponse.body:type_name -> google.api.HttpBody
+	8,  // 1: dockwell.v1.DrillBackupResponse.drill:type_name -> dockwell.v1.BackupDrill
+	0,  // 2: dockwell.v1.BackupDrill.result:type_name -> dockwell.v1.DrillResult
+	37, // 3: dockwell.v1.BackupDrill.started_at:type_name -> google.protobuf.Timestamp
+	37, // 4: dockwell.v1.BackupDrill.finished_at:type_name -> google.protobuf.Timestamp
+	38, // 5: dockwell.v1.BackupDrill.actor:type_name -> dockwell.v1.Actor
+	1,  // 6: dockwell.v1.Backup.state:type_name -> dockwell.v1.BackupState
+	39, // 7: dockwell.v1.Backup.method:type_name -> dockwell.v1.BackupMethod
+	37, // 8: dockwell.v1.Backup.started_at:type_name -> google.protobuf.Timestamp
+	37, // 9: dockwell.v1.Backup.finished_at:type_name -> google.protobuf.Timestamp
+	38, // 10: dockwell.v1.Backup.actor:type_name -> dockwell.v1.Actor
+	2,  // 11: dockwell.v1.Backup.copy:type_name -> dockwell.v1.BackupCopy
+	8,  // 12: dockwell.v1.Backup.drill:type_name -> dockwell.v1.BackupDrill
+	37, // 13: dockwell.v1.BackupDestinationInfo.last_upload:type_name -> google.protobuf.Timestamp
+	37, // 14: dockwell.v1.BackupDestinationInfo.last_failure:type_name -> google.protobuf.Timestamp
+	11, // 15: dockwell.v1.BackupDestinationInfo.sftp:type_name -> dockwell.v1.BackupDestinationSftpInfo
+	40, // 16: dockwell.v1.UseDestinationAsConnectionResponse.change:type_name -> dockwell.v1.Change
+	10, // 17: dockwell.v1.ListBackupDestinationsResponse.destinations:type_name -> dockwell.v1.BackupDestinationInfo
+	9,  // 18: dockwell.v1.FetchBackupResponse.backup:type_name -> dockwell.v1.Backup
+	41, // 19: dockwell.v1.BackupPolicyInfo.spec:type_name -> dockwell.resource.v1alpha1.BackupPolicy
+	37, // 20: dockwell.v1.BackupPolicyInfo.next_run:type_name -> google.protobuf.Timestamp
+	9,  // 21: dockwell.v1.BackupPolicyInfo.last:type_name -> dockwell.v1.Backup
+	18, // 22: dockwell.v1.ListBackupPoliciesResponse.policies:type_name -> dockwell.v1.BackupPolicyInfo
+	9,  // 23: dockwell.v1.ListBackupsResponse.backups:type_name -> dockwell.v1.Backup
+	9,  // 24: dockwell.v1.GetBackupResponse.backup:type_name -> dockwell.v1.Backup
+	39, // 25: dockwell.v1.PreviewBackupResponse.method:type_name -> dockwell.v1.BackupMethod
+	9,  // 26: dockwell.v1.CreateBackupResponse.backup:type_name -> dockwell.v1.Backup
+	40, // 27: dockwell.v1.RestoreBackupResponse.change:type_name -> dockwell.v1.Change
+	42, // 28: dockwell.v1.TestBackupDestinationRequest.destination:type_name -> dockwell.resource.v1alpha1.BackupDestination
+	3,  // 29: dockwell.v1.TestBackupDestinationResponse.problem:type_name -> dockwell.v1.BackupDestinationProblem
+	35, // 30: dockwell.v1.TestBackupDestinationResponse.sftp:type_name -> dockwell.v1.BackupDestinationSftpChecks
+	21, // 31: dockwell.v1.BackupService.ListBackups:input_type -> dockwell.v1.ListBackupsRequest
+	23, // 32: dockwell.v1.BackupService.GetBackup:input_type -> dockwell.v1.GetBackupRequest
+	4,  // 33: dockwell.v1.BackupService.DownloadBackup:input_type -> dockwell.v1.DownloadBackupRequest
+	25, // 34: dockwell.v1.BackupService.PreviewBackup:input_type -> dockwell.v1.PreviewBackupRequest
+	27, // 35: dockwell.v1.BackupService.CreateBackup:input_type -> dockwell.v1.CreateBackupRequest
+	29, // 36: dockwell.v1.BackupService.DeleteBackup:input_type -> dockwell.v1.DeleteBackupRequest
+	19, // 37: dockwell.v1.BackupService.ListBackupPolicies:input_type -> dockwell.v1.ListBackupPoliciesRequest
+	14, // 38: dockwell.v1.BackupService.ListBackupDestinations:input_type -> dockwell.v1.ListBackupDestinationsRequest
+	33, // 39: dockwell.v1.BackupService.TestBackupDestination:input_type -> dockwell.v1.TestBackupDestinationRequest
+	12, // 40: dockwell.v1.BackupService.UseDestinationAsConnection:input_type -> dockwell.v1.UseDestinationAsConnectionRequest
+	16, // 41: dockwell.v1.BackupService.FetchBackup:input_type -> dockwell.v1.FetchBackupRequest
+	31, // 42: dockwell.v1.BackupService.RestoreBackup:input_type -> dockwell.v1.RestoreBackupRequest
+	6,  // 43: dockwell.v1.BackupService.DrillBackup:input_type -> dockwell.v1.DrillBackupRequest
+	22, // 44: dockwell.v1.BackupService.ListBackups:output_type -> dockwell.v1.ListBackupsResponse
+	24, // 45: dockwell.v1.BackupService.GetBackup:output_type -> dockwell.v1.GetBackupResponse
+	5,  // 46: dockwell.v1.BackupService.DownloadBackup:output_type -> dockwell.v1.DownloadBackupResponse
+	26, // 47: dockwell.v1.BackupService.PreviewBackup:output_type -> dockwell.v1.PreviewBackupResponse
+	28, // 48: dockwell.v1.BackupService.CreateBackup:output_type -> dockwell.v1.CreateBackupResponse
+	30, // 49: dockwell.v1.BackupService.DeleteBackup:output_type -> dockwell.v1.DeleteBackupResponse
+	20, // 50: dockwell.v1.BackupService.ListBackupPolicies:output_type -> dockwell.v1.ListBackupPoliciesResponse
+	15, // 51: dockwell.v1.BackupService.ListBackupDestinations:output_type -> dockwell.v1.ListBackupDestinationsResponse
+	34, // 52: dockwell.v1.BackupService.TestBackupDestination:output_type -> dockwell.v1.TestBackupDestinationResponse
+	13, // 53: dockwell.v1.BackupService.UseDestinationAsConnection:output_type -> dockwell.v1.UseDestinationAsConnectionResponse
+	17, // 54: dockwell.v1.BackupService.FetchBackup:output_type -> dockwell.v1.FetchBackupResponse
+	32, // 55: dockwell.v1.BackupService.RestoreBackup:output_type -> dockwell.v1.RestoreBackupResponse
+	7,  // 56: dockwell.v1.BackupService.DrillBackup:output_type -> dockwell.v1.DrillBackupResponse
+	44, // [44:57] is the sub-list for method output_type
+	31, // [31:44] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_backup_proto_init() }
@@ -2995,14 +3128,14 @@ func file_dockwell_v1_backup_proto_init() {
 	}
 	file_dockwell_v1_change_proto_init()
 	file_dockwell_v1_options_proto_init()
-	file_dockwell_v1_backup_proto_msgTypes[29].OneofWrappers = []any{}
+	file_dockwell_v1_backup_proto_msgTypes[31].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_backup_proto_rawDesc), len(file_dockwell_v1_backup_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   30,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

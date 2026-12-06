@@ -401,6 +401,8 @@ const (
 	StepUpAction_STEP_UP_ACTION_INVITE_TERMINAL_JOIN StepUpAction = 274
 	// Confirms accepting a join invitation, bound to "terminal_id:invitation_id".
 	StepUpAction_STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN StepUpAction = 275
+	// Downloading a backup with BackupService.DownloadBackup. The target is the backup ID.
+	StepUpAction_STEP_UP_ACTION_DOWNLOAD_BACKUP StepUpAction = 325
 )
 
 // Enum value maps for StepUpAction.
@@ -467,6 +469,7 @@ var (
 		273: "STEP_UP_ACTION_ACCEPT_GIT_HOST_KEY",
 		274: "STEP_UP_ACTION_INVITE_TERMINAL_JOIN",
 		275: "STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN",
+		325: "STEP_UP_ACTION_DOWNLOAD_BACKUP",
 	}
 	StepUpAction_value = map[string]int32{
 		"STEP_UP_ACTION_UNSPECIFIED":                           0,
@@ -530,6 +533,7 @@ var (
 		"STEP_UP_ACTION_ACCEPT_GIT_HOST_KEY":                   273,
 		"STEP_UP_ACTION_INVITE_TERMINAL_JOIN":                  274,
 		"STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN":                  275,
+		"STEP_UP_ACTION_DOWNLOAD_BACKUP":                       325,
 	}
 )
 
@@ -5195,7 +5199,7 @@ const file_dockwell_v1_auth_proto_rawDesc = "" +
 	"\x1fPROVIDER_LINK_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19PROVIDER_LINK_STATE_WORKS\x10\x01\x12$\n" +
 	" PROVIDER_LINK_STATE_PROVIDER_OFF\x10\x02\x12$\n" +
-	" PROVIDER_LINK_STATE_ISSUER_MOVED\x10\x03*\xe6\x12\n" +
+	" PROVIDER_LINK_STATE_ISSUER_MOVED\x10\x03*\x8b\x13\n" +
 	"\fStepUpAction\x12\x1e\n" +
 	"\x1aSTEP_UP_ACTION_UNSPECIFIED\x10\x00\x12.\n" +
 	")STEP_UP_ACTION_CONTROL_BACKUP_DESTINATION\x10\xbe\x01\x122\n" +
@@ -5258,7 +5262,8 @@ const file_dockwell_v1_auth_proto_rawDesc = "" +
 	"$STEP_UP_ACTION_DELETE_GIT_DEPLOY_KEY\x10\x90\x02\x12'\n" +
 	"\"STEP_UP_ACTION_ACCEPT_GIT_HOST_KEY\x10\x91\x02\x12(\n" +
 	"#STEP_UP_ACTION_INVITE_TERMINAL_JOIN\x10\x92\x02\x12(\n" +
-	"#STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN\x10\x93\x02*\x86\x01\n" +
+	"#STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN\x10\x93\x02\x12#\n" +
+	"\x1eSTEP_UP_ACTION_DOWNLOAD_BACKUP\x10\xc5\x02*\x86\x01\n" +
 	"\fStepUpPolicy\x12\x1e\n" +
 	"\x1aSTEP_UP_POLICY_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18STEP_UP_POLICY_EACH_TIME\x10\x01\x12\x19\n" +

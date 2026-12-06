@@ -544,6 +544,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	agents.OnConnect(func(server string) { go moves.EndWayBack(resumeCtx, server) })
 
 	srv, err := control.New(control.Config{
+		DNSLookup: resolverFor(stdio.Getenv),
 		// A test's Git server is on this machine, which a control plane's lookups
 		// otherwise never reach.
 		Sources:      &gitref.Resolver{Local: isSet(stdio.Getenv(envTest))},

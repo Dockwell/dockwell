@@ -179,6 +179,9 @@ func (h *Handler) ResolveDestination(ctx context.Context, tx *store.Tx, name str
 		if !s3c.GetPathStyle() {
 			values["virtual_host"] = "true"
 		}
+		if !connection.Private(c) {
+			values["public_only"] = "true"
+		}
 		return r.ID, values, nil
 	}
 	values := map[string]string{

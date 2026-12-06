@@ -733,6 +733,56 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/backups/{id}/download:
+        post:
+            tags:
+                - BackupService
+            description: |-
+                DownloadBackup streams the local copy, or the sealed copy from storage, after
+                 recording who downloaded it. No API token can download a backup.
+            operationId: BackupService_DownloadBackup
+            parameters:
+                - name: id
+                  in: path
+                  description: The backup's ID.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DownloadBackupRequest'
+                    application/x-www-form-urlencoded:
+                        schema:
+                            type: object
+                            properties:
+                                proof:
+                                    type: string
+                required: true
+            responses:
+                "200":
+                    description: The local archive or sealed off-site copy, streamed
+                        as an attachment.
+                    headers:
+                        Content-Disposition:
+                            schema:
+                                type: string
+                        Content-Length:
+                            schema:
+                                type: integer
+                    content:
+                        application/octet-stream:
+                            schema:
+                                type: string
+                                format: binary
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+            x-dockwell-stream: response
     /v1/backups/{id}:drill:
         post:
             tags:
@@ -5221,6 +5271,33 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/CheckDomainResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/domains:testAddress:
+        post:
+            tags:
+                - DomainService
+            description: |-
+                PlanTestAddress generates a public test hostname for an app and plans a
+                 normal HTTPS route from it to the app on the chosen server.
+            operationId: DomainService_PlanTestAddress
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanTestAddressRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanTestAddressResponse'
                 default:
                     description: Default error response
                     content:
@@ -14656,6 +14733,14 @@ components:
                     type: string
                     description: The folder path on the server when this backup is
                         of a website's folder.
+                downloadableOnServer:
+                    type: boolean
+                    description: Whether a local copy is recorded on a connected agent
+                        that can stream it.
+                downloadableOffSite:
+                    type: boolean
+                    description: Whether a sealed copy is recorded at a configured
+                        destination.
             description: Backup is one backup of one volume.
         BackupDestination:
             type: object
@@ -15389,6 +15474,7 @@ components:
                         - STEP_UP_ACTION_ACCEPT_GIT_HOST_KEY
                         - STEP_UP_ACTION_INVITE_TERMINAL_JOIN
                         - STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN
+                        - STEP_UP_ACTION_DOWNLOAD_BACKUP
                     type: string
                     description: The action.
                     format: enum
@@ -23849,6 +23935,24 @@ components:
                          as the server last asked them (ADR 0087).
             description: DomainStatus is where one domain's certificate and DNS stand
                 on a server.
+        DownloadBackupRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: The backup's ID.
+                proof:
+                    type: string
+                    description: A fresh STEP_UP_ACTION_DOWNLOAD_BACKUP proof for
+                        this backup's ID.
+            description: DownloadBackupRequest names a backup and the passkey proof
+                for it.
+        DownloadBackupResponse:
+            type: object
+            properties:
+                body:
+                    type: string
+            description: DownloadBackupResponse holds one frame of the backup archive.
         DownloadCertificateRequest:
             type: object
             properties:
@@ -34927,6 +35031,34 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanSystemServiceActionResponse carries the planned action.
+        PlanTestAddressRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: The app's ID.
+                serverId:
+                    type: string
+                    description: The server that already runs the app, by ID.
+                port:
+                    type: integer
+                    description: The port the app listens on.
+                    format: uint32
+                unwatched:
+                    type: boolean
+                    description: Leave out the automatic uptime check.
+                summary:
+                    type: string
+                    description: What the plan is for, in the caller's language.
+            description: PlanTestAddressRequest selects an app and the server that
+                will serve its test address.
+        PlanTestAddressResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanTestAddressResponse holds the proposed route change and
+                its plan.
         PlanUncordonServerRequest:
             type: object
             properties:
@@ -44715,8 +44847,8 @@ tags:
          with a plan, which says what it replaces and what stops, and which only a person
          can apply. See docs/adr/0033-backups-of-volumes-and-databases.md.
 
-         A backup holds what its app stored, secrets among them, so nothing here gives
-         anyone its bytes.
+         A backup can hold secrets. Only an installation admin with a fresh passkey
+         confirmation can download it.
     - name: BuildService
       description: |-
         BuildService says how the builds of services that build from Git went, and

@@ -41,6 +41,9 @@ const (
 	// DomainServiceCheckDomainProcedure is the fully-qualified name of the DomainService's CheckDomain
 	// RPC.
 	DomainServiceCheckDomainProcedure = "/dockwell.v1.DomainService/CheckDomain"
+	// DomainServicePlanTestAddressProcedure is the fully-qualified name of the DomainService's
+	// PlanTestAddress RPC.
+	DomainServicePlanTestAddressProcedure = "/dockwell.v1.DomainService/PlanTestAddress"
 	// DomainServiceListCertificatesProcedure is the fully-qualified name of the DomainService's
 	// ListCertificates RPC.
 	DomainServiceListCertificatesProcedure = "/dockwell.v1.DomainService/ListCertificates"
@@ -90,6 +93,9 @@ type DomainServiceClient interface {
 	// check 60 names a minute, and an answer that's a private address is only
 	// shown when it's the server's own.
 	CheckDomain(context.Context, *connect.Request[v1.CheckDomainRequest]) (*connect.Response[v1.CheckDomainResponse], error)
+	// PlanTestAddress generates a public test hostname for an app and plans a
+	// normal HTTPS route from it to the app on the chosen server.
+	PlanTestAddress(context.Context, *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error)
 	// ListCertificates returns the certificates the control plane proves by DNS-01,
 	// sorted by name, with where each stands: issued and until when, on its way, or
 	// failed in the provider's or the authority's own words, and when it's tried
@@ -176,6 +182,12 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		planTestAddress: connect.NewClient[v1.PlanTestAddressRequest, v1.PlanTestAddressResponse](
+			httpClient,
+			baseURL+DomainServicePlanTestAddressProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("PlanTestAddress")),
+			connect.WithClientOptions(opts...),
+		),
 		listCertificates: connect.NewClient[v1.ListCertificatesRequest, v1.ListCertificatesResponse](
 			httpClient,
 			baseURL+DomainServiceListCertificatesProcedure,
@@ -254,6 +266,7 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 type domainServiceClient struct {
 	listDomains          *connect.Client[v1.ListDomainsRequest, v1.ListDomainsResponse]
 	checkDomain          *connect.Client[v1.CheckDomainRequest, v1.CheckDomainResponse]
+	planTestAddress      *connect.Client[v1.PlanTestAddressRequest, v1.PlanTestAddressResponse]
 	listCertificates     *connect.Client[v1.ListCertificatesRequest, v1.ListCertificatesResponse]
 	listDnsProviders     *connect.Client[v1.ListDnsProvidersRequest, v1.ListDnsProvidersResponse]
 	syncDnsProvider      *connect.Client[v1.SyncDnsProviderRequest, v1.SyncDnsProviderResponse]
@@ -275,6 +288,11 @@ func (c *domainServiceClient) ListDomains(ctx context.Context, req *connect.Requ
 // CheckDomain calls dockwell.v1.DomainService.CheckDomain.
 func (c *domainServiceClient) CheckDomain(ctx context.Context, req *connect.Request[v1.CheckDomainRequest]) (*connect.Response[v1.CheckDomainResponse], error) {
 	return c.checkDomain.CallUnary(ctx, req)
+}
+
+// PlanTestAddress calls dockwell.v1.DomainService.PlanTestAddress.
+func (c *domainServiceClient) PlanTestAddress(ctx context.Context, req *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error) {
+	return c.planTestAddress.CallUnary(ctx, req)
 }
 
 // ListCertificates calls dockwell.v1.DomainService.ListCertificates.
@@ -346,6 +364,9 @@ type DomainServiceHandler interface {
 	// check 60 names a minute, and an answer that's a private address is only
 	// shown when it's the server's own.
 	CheckDomain(context.Context, *connect.Request[v1.CheckDomainRequest]) (*connect.Response[v1.CheckDomainResponse], error)
+	// PlanTestAddress generates a public test hostname for an app and plans a
+	// normal HTTPS route from it to the app on the chosen server.
+	PlanTestAddress(context.Context, *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error)
 	// ListCertificates returns the certificates the control plane proves by DNS-01,
 	// sorted by name, with where each stands: issued and until when, on its way, or
 	// failed in the provider's or the authority's own words, and when it's tried
@@ -428,6 +449,12 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServicePlanTestAddressHandler := connect.NewUnaryHandler(
+		DomainServicePlanTestAddressProcedure,
+		svc.PlanTestAddress,
+		connect.WithSchema(domainServiceMethods.ByName("PlanTestAddress")),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceListCertificatesHandler := connect.NewUnaryHandler(
 		DomainServiceListCertificatesProcedure,
 		svc.ListCertificates,
@@ -505,6 +532,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceListDomainsHandler.ServeHTTP(w, r)
 		case DomainServiceCheckDomainProcedure:
 			domainServiceCheckDomainHandler.ServeHTTP(w, r)
+		case DomainServicePlanTestAddressProcedure:
+			domainServicePlanTestAddressHandler.ServeHTTP(w, r)
 		case DomainServiceListCertificatesProcedure:
 			domainServiceListCertificatesHandler.ServeHTTP(w, r)
 		case DomainServiceListDnsProvidersProcedure:
@@ -542,6 +571,10 @@ func (UnimplementedDomainServiceHandler) ListDomains(context.Context, *connect.R
 
 func (UnimplementedDomainServiceHandler) CheckDomain(context.Context, *connect.Request[v1.CheckDomainRequest]) (*connect.Response[v1.CheckDomainResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.CheckDomain is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) PlanTestAddress(context.Context, *connect.Request[v1.PlanTestAddressRequest]) (*connect.Response[v1.PlanTestAddressResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.PlanTestAddress is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) ListCertificates(context.Context, *connect.Request[v1.ListCertificatesRequest]) (*connect.Response[v1.ListCertificatesResponse], error) {

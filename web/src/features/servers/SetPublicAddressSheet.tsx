@@ -46,11 +46,13 @@ export function SetPublicAddressSheet({
   server,
   current,
   onClose,
+  onSaved,
 }: {
   server: Server;
   /** The address it changes, or nothing for a first one. */
   current?: PublicAddress;
   onClose: () => void;
+  onSaved?: (server: Server) => void;
 }) {
   const { t } = useLingui();
   const transport = useTransport();
@@ -71,7 +73,8 @@ export function SetPublicAddressSheet({
     try {
       // With nothing to go by, clearing has to say which of the server's two it means.
       const ipv6 = wanted === "" && Boolean(current?.address.includes(":"));
-      await client.setServerPublicAddress({ id: server.id, address: wanted, ipv6 });
+      const { server: saved } = await client.setServerPublicAddress({ id: server.id, address: wanted, ipv6 });
+      if (saved) onSaved?.(saved);
       onClose();
     } catch (err) {
       if (reasonOf(err) === "invalid") {

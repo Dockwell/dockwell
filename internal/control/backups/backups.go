@@ -25,6 +25,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/auth"
 	"github.com/dockwell/dockwell/internal/control/actors"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/authapi"
@@ -58,6 +59,7 @@ const (
 	ActionDeleted    = "backup.deleted"
 	ActionCopyFailed = "backup.copy_failed"
 	ActionFetched    = "backup.fetched"
+	ActionDownloaded = "backup.downloaded"
 	// ActionFetchFailed is a backup that couldn't be brought back from its destination.
 	ActionFetchFailed = "backup.fetch_failed"
 	// ActionServerCopyRemoved is a backup gone from its server, and kept on its destination.
@@ -67,7 +69,7 @@ const (
 )
 
 // Actions are all of them.
-var Actions = []string{ActionTaken, ActionFailed, ActionDeleted, ActionCopyFailed, ActionFetched, ActionFetchFailed, ActionServerCopyRemoved, ActionCopyKept, ActionDrilled}
+var Actions = []string{ActionTaken, ActionFailed, ActionDeleted, ActionCopyFailed, ActionFetched, ActionFetchFailed, ActionServerCopyRemoved, ActionCopyKept, ActionDrilled, ActionDownloaded}
 
 // Told is what an audit event says of a backup, in its detail, which the timeline
 // reads. It holds no path and nothing of what's in the backup.
@@ -94,6 +96,7 @@ func ReadTold(detail string) (Told, bool) {
 
 // Handler implements BackupService.
 type Handler struct {
+	Auth    *auth.Service
 	changes *changes.Handler
 	engine  *revision.Engine
 	agents  *agentapi.Agents
@@ -116,6 +119,8 @@ type Handler struct {
 	turns    map[string]chan struct{} // whose turn it is on each server, for scheduled runs
 	// drilling is the backup each server's one restore drill checks, by server ID.
 	drilling map[string]string
+	// downloads bounds concurrent streams from storage to the control plane.
+	downloads chan struct{}
 	// install plans a catalog install, which a restore into a new database makes the
 	// new database with (InstallWith).
 	install func(context.Context, composeapi.Install) (*dockwellv1.Change, error)
@@ -128,7 +133,7 @@ func New(ch *changes.Handler, engine *revision.Engine, agents *agentapi.Agents, 
 	base, cancel := context.WithCancel(context.Background())
 	h := &Handler{
 		changes: ch, engine: engine, agents: agents, db: db, keeper: keeper, logger: logger, names: actors.New(),
-		base: base, cancel: cancel, progress: map[string]string{},
+		base: base, cancel: cancel, progress: map[string]string{}, downloads: make(chan struct{}, 4),
 	}
 	engine.OnBackup(h.recordStep)
 	return h
@@ -1069,6 +1074,12 @@ func (h *Handler) protoIn(ctx context.Context, tx *store.Tx, f *rowFacts, b *sto
 		State: states[b.State], Method: resourcepb.BackupMethod(b.Method), Database: b.Database, DatabaseName: b.OneDatabase, SizeBytes: b.SizeBytes, Sha256: b.SHA256,
 		StartedAt: timestamppb.New(b.StartedAt), Actor: f.look.Actor(b.Actor), Error: b.Error, FilesChanged: b.FilesChanged, PolicyId: b.PolicyID,
 		WebsiteId: b.WebsiteID, WebsiteDomain: f.websiteDomain(ctx, tx, h, b), WebsitePath: b.WebsitePath,
+	}
+	if b.State == store.BackupDone {
+		session, connected := h.agents.Session(b.ServerID)
+		out.DownloadableOnServer = !b.OffServer && connected && session.DownloadsBackups()
+		_, configured := f.sealing[b.Destination]
+		out.DownloadableOffSite = b.CopyKey != "" && b.CopyBytes > 0 && configured
 	}
 	if b.CopyKey != "" && !here {
 		if out.FetchOnto, err = f.onto(ctx, tx, b); err != nil {

@@ -6,7 +6,9 @@ import {
   type CheckDomainRequest,
   type CloudflareCheckSchema,
   CloudflareName,
+  type PlanTestAddressRequest,
   type ProposeChangeRequest,
+  PublicAddressSource,
   Role,
   RouteWay,
   type WatchChangeResponse,
@@ -492,5 +494,75 @@ describe("adding a domain in a connected zone (ADR 0104)", () => {
     expect(within(sheet).queryByRole("checkbox")).toBeNull();
     await user.click(within(sheet).getByRole("button", { name: "Change" }));
     expect(await within(sheet).findByRole("checkbox", {}, { timeout: 3000 })).toBeVisible();
+  });
+});
+
+describe("adding a free test address", () => {
+  const publicAddress = { address: "203.0.113.10", source: PublicAddressSource.SET_BY_PERSON };
+
+  function testAddressApi(known: boolean, planned: PlanTestAddressRequest[]): Api {
+    const fixture = publishApi(() => undefined, []);
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(
+        aServer({
+          id: SERVER,
+          name: "hz-1",
+          ...(known ? { network: { ipv4: publicAddress } } : {}),
+        }),
+      ),
+      snapshotComplete,
+    );
+    return {
+      ...fixture,
+      servers: {
+        watchServers: watch.stream,
+        setServerPublicAddress: (req) => ({
+          server: aServer({ id: req.id, name: "hz-1", network: { ipv4: { ...publicAddress, address: req.address } } }),
+        }),
+      },
+      domains: {
+        ...fixture.domains,
+        listDnsProviders: () => ({ providers: [] }),
+        planTestAddress: (req) => {
+          planned.push(req);
+          return { change: webPlanned() };
+        },
+      },
+    };
+  }
+
+  it("reviews the test address for the current app, server and port without asking for a domain", async () => {
+    const planned: PlanTestAddressRequest[] = [];
+    renderAt("/apps/svc_wordpress", testAddressApi(true, planned));
+    const { user, sheet } = await openSheet();
+    await user.click(await within(sheet).findByRole("button", { name: "Add a free test address" }));
+    expect(within(sheet).queryByRole("textbox", { name: "Domain" })).toBeNull();
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+    expect(planned[0]).toMatchObject({ id: wordpress.id, serverId: SERVER, port: 80 });
+  });
+
+  it("sets the public address in place and returns to the same domain sheet", async () => {
+    renderAt("/apps/svc_wordpress", testAddressApi(false, []));
+    const { user, sheet } = await openSheet();
+    expect(await within(sheet).findByText("Public address unknown")).toBeVisible();
+    expect(within(sheet).queryByRole("button", { name: "Add a free test address" })).toBeNull();
+    await user.click(within(sheet).getByRole("button", { name: "Set public address" }));
+    const address = await screen.findByRole("dialog", { name: "Set public address" });
+    await user.type(within(address).getByRole("textbox", { name: "Public address" }), publicAddress.address);
+    await user.click(within(address).getByRole("button", { name: "Set address" }));
+    const returned = await screen.findByRole("dialog", { name: "Add a domain to wordpress" });
+    expect(await within(returned).findByRole("button", { name: "Add a free test address" })).toBeVisible();
+  });
+
+  it("leaves the free test address out when a DNS provider is connected", async () => {
+    renderAt(
+      "/apps/svc_wordpress",
+      publishApi(() => free(), []),
+    );
+    const { sheet } = await openSheet();
+    expect(await within(sheet).findByRole("combobox", { name: "Zone" })).toBeVisible();
+    expect(within(sheet).queryByText("Free test address")).toBeNull();
   });
 });

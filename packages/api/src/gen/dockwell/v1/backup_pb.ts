@@ -12,6 +12,8 @@ import type { Actor, BackupMethod, Change } from "./change_pb";
 import { file_dockwell_v1_change } from "./change_pb";
 import { file_dockwell_v1_options } from "./options_pb";
 import { file_google_api_annotations } from "../../google/api/annotations_pb";
+import type { HttpBody } from "../../google/api/httpbody_pb";
+import { file_google_api_httpbody } from "../../google/api/httpbody_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -20,7 +22,54 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/backup.proto.
  */
 export const file_dockwell_v1_backup: GenFile = /*@__PURE__*/
-  fileDesc("Chhkb2Nrd2VsbC92MS9iYWNrdXAucHJvdG8SC2RvY2t3ZWxsLnYxIiAKEkRyaWxsQmFja3VwUmVxdWVzdBIKCgJpZBgBIAEoCSI+ChNEcmlsbEJhY2t1cFJlc3BvbnNlEicKBWRyaWxsGAEgASgLMhguZG9ja3dlbGwudjEuQmFja3VwRHJpbGwiowIKC0JhY2t1cERyaWxsEgoKAmlkGAEgASgJEigKBnJlc3VsdBgCIAEoDjIYLmRvY2t3ZWxsLnYxLkRyaWxsUmVzdWx0EgsKA3doeRgDIAEoCRIOCgZkZXRhaWwYBCABKAkSFgoOcmVzdG9yZWRfYnl0ZXMYBSABKAMSDgoGdGFibGVzGAYgASgFEhUKDXVucGFja2VkX29ubHkYByABKAgSLgoKc3RhcnRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLZmluaXNoZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiEKBWFjdG9yGAogASgLMhIuZG9ja3dlbGwudjEuQWN0b3Ii9gUKBkJhY2t1cBIKCgJpZBgBIAEoCRIWCg5lbnZpcm9ubWVudF9pZBgCIAEoCRIOCgZ2b2x1bWUYAyABKAkSEQoJdm9sdW1lX2lkGAQgASgJEhEKCXNlcnZlcl9pZBgFIAEoCRITCgtzZXJ2ZXJfbmFtZRgGIAEoCRInCgVzdGF0ZRgHIAEoDjIYLmRvY2t3ZWxsLnYxLkJhY2t1cFN0YXRlEikKBm1ldGhvZBgIIAEoDjIZLmRvY2t3ZWxsLnYxLkJhY2t1cE1ldGhvZBIQCghkYXRhYmFzZRgJIAEoCRISCgpzaXplX2J5dGVzGAogASgDEg4KBnNoYTI1NhgLIAEoCRIuCgpzdGFydGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtmaW5pc2hlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASIQoFYWN0b3IYDiABKAsyEi5kb2Nrd2VsbC52MS5BY3RvchINCgVlcnJvchgPIAEoCRIVCg1maWxlc19jaGFuZ2VkGBAgASgDEhAKCHByb2dyZXNzGBEgASgJEhEKCXBvbGljeV9pZBgSIAEoCRITCgtkZXN0aW5hdGlvbhgTIAEoCRIlCgRjb3B5GBQgASgOMhcuZG9ja3dlbGwudjEuQmFja3VwQ29weRISCgpjb3B5X2Vycm9yGBUgASgJEhEKCW9uX3NlcnZlchgWIAEoCBITCgtmZXRjaF9lcnJvchgXIAEoCRIWCg5zZWFsZWRfZWFybGllchgYIAEoCBISCgpmZXRjaF9vbnRvGBkgAygJEicKBWRyaWxsGBogASgLMhguZG9ja3dlbGwudjEuQmFja3VwRHJpbGwSFQoNZGF0YWJhc2VfbmFtZRhQIAEoCRISCgp3ZWJzaXRlX2lkGFEgASgJEhYKDndlYnNpdGVfZG9tYWluGFIgASgJEhQKDHdlYnNpdGVfcGF0aBhTIAEoCSLRAgoVQmFja3VwRGVzdGluYXRpb25JbmZvEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIZW5kcG9pbnQYAyABKAkSDgoGYnVja2V0GAQgASgJEg4KBnByZWZpeBgFIAEoCRIPCgdiYWNrdXBzGAYgASgFEhIKCnVzZWRfYnl0ZXMYByABKAMSLwoLbGFzdF91cGxvYWQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3RfZmFpbHVyZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGgoSbGFzdF9mYWlsdXJlX2Vycm9yGAogASgJEhIKCmNvbm5lY3Rpb24YCyABKAkSNAoEc2Z0cBgMIAEoCzImLmRvY2t3ZWxsLnYxLkJhY2t1cERlc3RpbmF0aW9uU2Z0cEluZm8ioQEKGUJhY2t1cERlc3RpbmF0aW9uU2Z0cEluZm8SDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgNEgwKBHVzZXIYAyABKAkSDAoEcGF0aBgEIAEoCRIcChRob3N0X2tleV9maW5nZXJwcmludBgFIAEoCRIaChJob3N0X2tleV9hbGdvcml0aG0YBiABKAkSEgoKcHVibGljX2tleRgHIAEoCSJzCiFVc2VEZXN0aW5hdGlvbkFzQ29ubmVjdGlvblJlcXVlc3QSEwoLZGVzdGluYXRpb24YASABKAkSEgoKY29ubmVjdGlvbhgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSDwoHc3VtbWFyeRgEIAEoCSJdCiJVc2VEZXN0aW5hdGlvbkFzQ29ubmVjdGlvblJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZRISCgpjb25uZWN0aW9uGAIgASgJIh8KHUxpc3RCYWNrdXBEZXN0aW5hdGlvbnNSZXF1ZXN0IloKHkxpc3RCYWNrdXBEZXN0aW5hdGlvbnNSZXNwb25zZRI4CgxkZXN0aW5hdGlvbnMYASADKAsyIi5kb2Nrd2VsbC52MS5CYWNrdXBEZXN0aW5hdGlvbkluZm8iMAoSRmV0Y2hCYWNrdXBSZXF1ZXN0EgoKAmlkGAEgASgJEg4KBnNlcnZlchgCIAEoCSI6ChNGZXRjaEJhY2t1cFJlc3BvbnNlEiMKBmJhY2t1cBgBIAEoCzITLmRvY2t3ZWxsLnYxLkJhY2t1cCLvAQoQQmFja3VwUG9saWN5SW5mbxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhYKDmVudmlyb25tZW50X2lkGAMgASgJEjYKBHNwZWMYBCABKAsyKC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5CYWNrdXBQb2xpY3kSLAoIbmV4dF9ydW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiEKBGxhc3QYBiABKAsyEy5kb2Nrd2VsbC52MS5CYWNrdXASDAoEa2VwdBgHIAEoBRISCgprZXB0X2J5dGVzGAggASgDIhsKGUxpc3RCYWNrdXBQb2xpY2llc1JlcXVlc3QiTQoaTGlzdEJhY2t1cFBvbGljaWVzUmVzcG9uc2USLwoIcG9saWNpZXMYASADKAsyHS5kb2Nrd2VsbC52MS5CYWNrdXBQb2xpY3lJbmZvIpEBChJMaXN0QmFja3Vwc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkSEQoJdm9sdW1lX2lkGAMgASgJEhYKDmVudmlyb25tZW50X2lkGAQgASgJEhUKDWRhdGFiYXNlX25hbWUYUCABKAkSEgoKd2Vic2l0ZV9pZBhRIAEoCSJUChNMaXN0QmFja3Vwc1Jlc3BvbnNlEiQKB2JhY2t1cHMYASADKAsyEy5kb2Nrd2VsbC52MS5CYWNrdXASFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIh4KEEdldEJhY2t1cFJlcXVlc3QSCgoCaWQYASABKAkiOAoRR2V0QmFja3VwUmVzcG9uc2USIwoGYmFja3VwGAEgASgLMhMuZG9ja3dlbGwudjEuQmFja3VwIk0KFFByZXZpZXdCYWNrdXBSZXF1ZXN0EhEKCXZvbHVtZV9pZBgBIAEoCRIOCgZzZXJ2ZXIYAiABKAkSEgoKd2Vic2l0ZV9pZBgDIAEoCSKoAQoVUHJldmlld0JhY2t1cFJlc3BvbnNlEikKBm1ldGhvZBgBIAEoDjIZLmRvY2t3ZWxsLnYxLkJhY2t1cE1ldGhvZBIQCghkYXRhYmFzZRgCIAEoCRIPCgdydW5uaW5nGAMgAygJEhYKDmVzdGltYXRlX2J5dGVzGAQgASgDEhIKCmZyZWVfYnl0ZXMYBSABKAMSFQoNcmVzZXJ2ZV9ieXRlcxgGIAEoAyJvChNDcmVhdGVCYWNrdXBSZXF1ZXN0EhEKCXZvbHVtZV9pZBgBIAEoCRIOCgZzZXJ2ZXIYAiABKAkSDAoEc3RvcBgDIAEoCBITCgtkZXN0aW5hdGlvbhgEIAEoCRISCgp3ZWJzaXRlX2lkGAUgASgJIjsKFENyZWF0ZUJhY2t1cFJlc3BvbnNlEiMKBmJhY2t1cBgBIAEoCzITLmRvY2t3ZWxsLnYxLkJhY2t1cCI2ChNEZWxldGVCYWNrdXBSZXF1ZXN0EgoKAmlkGAEgASgJEhMKC3NlcnZlcl9vbmx5GAIgASgIIhYKFERlbGV0ZUJhY2t1cFJlc3BvbnNlIlIKFFJlc3RvcmVCYWNrdXBSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3N1bW1hcnkYAiABKAkSDAoEaW50bxgDIAEoCRIPCgdjb25maXJtGFAgASgJIjwKFVJlc3RvcmVCYWNrdXBSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UikAEKHFRlc3RCYWNrdXBEZXN0aW5hdGlvblJlcXVlc3QSQgoLZGVzdGluYXRpb24YASABKAsyLS5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5CYWNrdXBEZXN0aW5hdGlvbhIOCgZzZXJ2ZXIYAiABKAkSHAoUZXhpc3RpbmdfZGVzdGluYXRpb24YAyABKAkigwIKHVRlc3RCYWNrdXBEZXN0aW5hdGlvblJlc3BvbnNlEhEKCXNpZ25lZF9pbhgBIAEoCBIPCgdidWNrZXRzGAIgAygJEg4KBmxpc3RlZBgDIAEoCBINCgV3cm90ZRgEIAEoCBI2Cgdwcm9ibGVtGAUgASgOMiUuZG9ja3dlbGwudjEuQmFja3VwRGVzdGluYXRpb25Qcm9ibGVtEgwKBHNhaWQYBiABKAkSDgoGcmVnaW9uGAcgASgJEhEKCXRlc3RfZmlsZRgIIAEoCRI2CgRzZnRwGAkgASgLMiguZG9ja3dlbGwudjEuQmFja3VwRGVzdGluYXRpb25TZnRwQ2hlY2tzIo0CChtCYWNrdXBEZXN0aW5hdGlvblNmdHBDaGVja3MSDwoHcmVhY2hlZBgBIAEoCBIcChRob3N0X2tleV9maW5nZXJwcmludBgCIAEoCRIZChFob3N0X2tleV92ZXJpZmllZBgDIAEoCBIUCgxmb2xkZXJfcmVhZHkYBCABKAgSEQoJcmVhZF9iYWNrGAUgASgIEg8KB2RlbGV0ZWQYBiABKAgSFwoKZnJlZV9ieXRlcxgHIAEoA0gAiAEBEhoKEmhvc3Rfa2V5X2FsZ29yaXRobRgIIAEoCRIRCglzZXJ2ZXJfaWQYCSABKAkSEwoLc2VydmVyX25hbWUYCiABKAlCDQoLX2ZyZWVfYnl0ZXMqlQEKC0RyaWxsUmVzdWx0EhwKGERSSUxMX1JFU1VMVF9VTlNQRUNJRklFRBAAEhgKFERSSUxMX1JFU1VMVF9SVU5OSU5HEAESFwoTRFJJTExfUkVTVUxUX1BBU1NFRBACEhcKE0RSSUxMX1JFU1VMVF9GQUlMRUQQAxIcChhEUklMTF9SRVNVTFRfTk9UX0NIRUNLRUQQBCqYAQoLQmFja3VwU3RhdGUSHAoYQkFDS1VQX1NUQVRFX1VOU1BFQ0lGSUVEEAASJQoUQkFDS1VQX1NUQVRFX1JVTk5JTkcQARoLorsYB1J1bm5pbmcSHwoRQkFDS1VQX1NUQVRFX0RPTkUQAhoIorsYBERvbmUSIwoTQkFDS1VQX1NUQVRFX0ZBSUxFRBADGgqiuxgGRmFpbGVkKpcBCgpCYWNrdXBDb3B5EhsKF0JBQ0tVUF9DT1BZX1VOU1BFQ0lGSUVEEAASJAoTQkFDS1VQX0NPUFlfUEVORElORxABGguiuxgHU2VuZGluZxIiChJCQUNLVVBfQ09QWV9TVE9SRUQQAhoKorsYBlN0b3JlZBIiChJCQUNLVVBfQ09QWV9GQUlMRUQQAxoKorsYBkZhaWxlZCqMBgoYQmFja3VwRGVzdGluYXRpb25Qcm9ibGVtEioKJkJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX1VOU1BFQ0lGSUVEEAASOwomQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fVU5SRUFDSEFCTEUQARoPorsYC1VucmVhY2hhYmxlEj0KJ0JBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0tFWVNfUkVGVVNFRBACGhCiuxgMS2V5cyByZWZ1c2VkEjwKJEJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX05PX0JVQ0tFVBADGhKiuxgOTm8gc3VjaCBidWNrZXQSOgolQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fQ0FOVF9XUklURRAEGg+iuxgLQ2FuJ3Qgd3JpdGUSPQonQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fV1JPTkdfUkVHSU9OEAUaEKK7GAxXcm9uZyByZWdpb24SPAomQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fQ0FOVF9ERUxFVEUQBhoQorsYDENhbid0IGRlbGV0ZRI/CihCQUNLVVBfREVTVElOQVRJT05fUFJPQkxFTV9TVE9SQUdFX0VSUk9SEAcaEaK7GA1TdG9yYWdlIGVycm9yEkcKLkJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0hPU1RfS0VZX1VOVkVSSUZJRUQQCBoTorsYD1ZlcmlmeSBob3N0IGtleRJFCitCQUNLVVBfREVTVElOQVRJT05fUFJPQkxFTV9IT1NUX0tFWV9DSEFOR0VEEAkaFKK7GBBIb3N0IGtleSBjaGFuZ2VkEkYKK0JBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0NBTlRfT1BFTl9GT0xERVIQChoVorsYEUNhbid0IG9wZW4gZm9sZGVyEjgKJEJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0NBTlRfUkVBRBALGg6iuxgKQ2FuJ3QgcmVhZDLTDgoNQmFja3VwU2VydmljZRJ4CgtMaXN0QmFja3VwcxIfLmRvY2t3ZWxsLnYxLkxpc3RCYWNrdXBzUmVxdWVzdBogLmRvY2t3ZWxsLnYxLkxpc3RCYWNrdXBzUmVzcG9uc2UiJpACAaC7GAHAuxgCyLsYAtC7GASC0+STAg0SCy92MS9iYWNrdXBzEncKCUdldEJhY2t1cBIdLmRvY2t3ZWxsLnYxLkdldEJhY2t1cFJlcXVlc3QaHi5kb2Nrd2VsbC52MS5HZXRCYWNrdXBSZXNwb25zZSIrkAIBoLsYAcC7GALIuxgC0LsYBILT5JMCEhIQL3YxL2JhY2t1cHMve2lkfRKGAQoNUHJldmlld0JhY2t1cBIhLmRvY2t3ZWxsLnYxLlByZXZpZXdCYWNrdXBSZXF1ZXN0GiIuZG9ja3dlbGwudjEuUHJldmlld0JhY2t1cFJlc3BvbnNlIi6QAgGguxgBwLsYAsi7GALQuxgEgtPkkwIVEhMvdjEvYmFja3VwczpwcmV2aWV3EnsKDENyZWF0ZUJhY2t1cBIgLmRvY2t3ZWxsLnYxLkNyZWF0ZUJhY2t1cFJlcXVlc3QaIS5kb2Nrd2VsbC52MS5DcmVhdGVCYWNrdXBSZXNwb25zZSImoLsYA8C7GAPIuxgE0LsYBILT5JMCEDoBKiILL3YxL2JhY2t1cHMSgQEKDERlbGV0ZUJhY2t1cBIgLmRvY2t3ZWxsLnYxLkRlbGV0ZUJhY2t1cFJlcXVlc3QaIS5kb2Nrd2VsbC52MS5EZWxldGVCYWNrdXBSZXNwb25zZSIsoLsYBLC7GAHAuxgDyLsYBNC7GASC0+STAhIqEC92MS9iYWNrdXBzL3tpZH0SrAEKEkxpc3RCYWNrdXBQb2xpY2llcxImLmRvY2t3ZWxsLnYxLkxpc3RCYWNrdXBQb2xpY2llc1JlcXVlc3QaJy5kb2Nrd2VsbC52MS5MaXN0QmFja3VwUG9saWNpZXNSZXNwb25zZSJFkAIBoLsYAaq7GBMKB2JhY2t1cHMSCHBvbGljaWVzwLsYAsi7GALQuxgEgtPkkwIVEhMvdjEvYmFja3VwLXBvbGljaWVzEsABChZMaXN0QmFja3VwRGVzdGluYXRpb25zEiouZG9ja3dlbGwudjEuTGlzdEJhY2t1cERlc3RpbmF0aW9uc1JlcXVlc3QaKy5kb2Nrd2VsbC52MS5MaXN0QmFja3VwRGVzdGluYXRpb25zUmVzcG9uc2UiTZACAaC7GAGquxgXCgdiYWNrdXBzEgxkZXN0aW5hdGlvbnPAuxgCyLsYAtC7GAWC0+STAhkSFy92MS9iYWNrdXAtZGVzdGluYXRpb25zEsYBChVUZXN0QmFja3VwRGVzdGluYXRpb24SKS5kb2Nrd2VsbC52MS5UZXN0QmFja3VwRGVzdGluYXRpb25SZXF1ZXN0GiouZG9ja3dlbGwudjEuVGVzdEJhY2t1cERlc3RpbmF0aW9uUmVzcG9uc2UiVqC7GAOquxgbCgdiYWNrdXBzEhB0ZXN0LWRlc3RpbmF0aW9uwLsYBMi7GATQuxgGgtPkkwIhOgEqIhwvdjEvYmFja3VwLWRlc3RpbmF0aW9uczp0ZXN0Eu8BChpVc2VEZXN0aW5hdGlvbkFzQ29ubmVjdGlvbhIuLmRvY2t3ZWxsLnYxLlVzZURlc3RpbmF0aW9uQXNDb25uZWN0aW9uUmVxdWVzdBovLmRvY2t3ZWxsLnYxLlVzZURlc3RpbmF0aW9uQXNDb25uZWN0aW9uUmVzcG9uc2UicKC7GAKquxgcCgdiYWNrdXBzEhF1c2UtYXMtY29ubmVjdGlvbsC7GATIuxgE0LsYBoLT5JMCOjoBKiI1L3YxL2JhY2t1cC1kZXN0aW5hdGlvbnMve2Rlc3RpbmF0aW9ufTp1c2VBc0Nvbm5lY3Rpb24SgwEKC0ZldGNoQmFja3VwEh8uZG9ja3dlbGwudjEuRmV0Y2hCYWNrdXBSZXF1ZXN0GiAuZG9ja3dlbGwudjEuRmV0Y2hCYWNrdXBSZXNwb25zZSIxoLsYA8C7GAPIuxgE0LsYBILT5JMCGzoBKiIWL3YxL2JhY2t1cHMve2lkfTpmZXRjaBKLAQoNUmVzdG9yZUJhY2t1cBIhLmRvY2t3ZWxsLnYxLlJlc3RvcmVCYWNrdXBSZXF1ZXN0GiIuZG9ja3dlbGwudjEuUmVzdG9yZUJhY2t1cFJlc3BvbnNlIjOguxgCwLsYA8i7GAPQuxgEgtPkkwIdOgEqIhgvdjEvYmFja3Vwcy97aWR9OnJlc3RvcmUSgwEKC0RyaWxsQmFja3VwEh8uZG9ja3dlbGwudjEuRHJpbGxCYWNrdXBSZXF1ZXN0GiAuZG9ja3dlbGwudjEuRHJpbGxCYWNrdXBSZXNwb25zZSIxoLsYA8C7GAPIuxgE0LsYBILT5JMCGzoBKiIWL3YxL2JhY2t1cHMve2lkfTpkcmlsbEKkAQoPY29tLmRvY2t3ZWxsLnYxQgtCYWNrdXBQcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chhkb2Nrd2VsbC92MS9iYWNrdXAucHJvdG8SC2RvY2t3ZWxsLnYxIjIKFURvd25sb2FkQmFja3VwUmVxdWVzdBIKCgJpZBgBIAEoCRINCgVwcm9vZhgCIAEoCSI8ChZEb3dubG9hZEJhY2t1cFJlc3BvbnNlEiIKBGJvZHkYASABKAsyFC5nb29nbGUuYXBpLkh0dHBCb2R5IiAKEkRyaWxsQmFja3VwUmVxdWVzdBIKCgJpZBgBIAEoCSI+ChNEcmlsbEJhY2t1cFJlc3BvbnNlEicKBWRyaWxsGAEgASgLMhguZG9ja3dlbGwudjEuQmFja3VwRHJpbGwiowIKC0JhY2t1cERyaWxsEgoKAmlkGAEgASgJEigKBnJlc3VsdBgCIAEoDjIYLmRvY2t3ZWxsLnYxLkRyaWxsUmVzdWx0EgsKA3doeRgDIAEoCRIOCgZkZXRhaWwYBCABKAkSFgoOcmVzdG9yZWRfYnl0ZXMYBSABKAMSDgoGdGFibGVzGAYgASgFEhUKDXVucGFja2VkX29ubHkYByABKAgSLgoKc3RhcnRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLZmluaXNoZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiEKBWFjdG9yGAogASgLMhIuZG9ja3dlbGwudjEuQWN0b3IitQYKBkJhY2t1cBIKCgJpZBgBIAEoCRIWCg5lbnZpcm9ubWVudF9pZBgCIAEoCRIOCgZ2b2x1bWUYAyABKAkSEQoJdm9sdW1lX2lkGAQgASgJEhEKCXNlcnZlcl9pZBgFIAEoCRITCgtzZXJ2ZXJfbmFtZRgGIAEoCRInCgVzdGF0ZRgHIAEoDjIYLmRvY2t3ZWxsLnYxLkJhY2t1cFN0YXRlEikKBm1ldGhvZBgIIAEoDjIZLmRvY2t3ZWxsLnYxLkJhY2t1cE1ldGhvZBIQCghkYXRhYmFzZRgJIAEoCRISCgpzaXplX2J5dGVzGAogASgDEg4KBnNoYTI1NhgLIAEoCRIuCgpzdGFydGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtmaW5pc2hlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASIQoFYWN0b3IYDiABKAsyEi5kb2Nrd2VsbC52MS5BY3RvchINCgVlcnJvchgPIAEoCRIVCg1maWxlc19jaGFuZ2VkGBAgASgDEhAKCHByb2dyZXNzGBEgASgJEhEKCXBvbGljeV9pZBgSIAEoCRITCgtkZXN0aW5hdGlvbhgTIAEoCRIlCgRjb3B5GBQgASgOMhcuZG9ja3dlbGwudjEuQmFja3VwQ29weRISCgpjb3B5X2Vycm9yGBUgASgJEhEKCW9uX3NlcnZlchgWIAEoCBITCgtmZXRjaF9lcnJvchgXIAEoCRIWCg5zZWFsZWRfZWFybGllchgYIAEoCBISCgpmZXRjaF9vbnRvGBkgAygJEicKBWRyaWxsGBogASgLMhguZG9ja3dlbGwudjEuQmFja3VwRHJpbGwSFQoNZGF0YWJhc2VfbmFtZRhQIAEoCRISCgp3ZWJzaXRlX2lkGFEgASgJEhYKDndlYnNpdGVfZG9tYWluGFIgASgJEhQKDHdlYnNpdGVfcGF0aBhTIAEoCRIeChZkb3dubG9hZGFibGVfb25fc2VydmVyGFQgASgIEh0KFWRvd25sb2FkYWJsZV9vZmZfc2l0ZRhVIAEoCCLRAgoVQmFja3VwRGVzdGluYXRpb25JbmZvEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIZW5kcG9pbnQYAyABKAkSDgoGYnVja2V0GAQgASgJEg4KBnByZWZpeBgFIAEoCRIPCgdiYWNrdXBzGAYgASgFEhIKCnVzZWRfYnl0ZXMYByABKAMSLwoLbGFzdF91cGxvYWQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3RfZmFpbHVyZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGgoSbGFzdF9mYWlsdXJlX2Vycm9yGAogASgJEhIKCmNvbm5lY3Rpb24YCyABKAkSNAoEc2Z0cBgMIAEoCzImLmRvY2t3ZWxsLnYxLkJhY2t1cERlc3RpbmF0aW9uU2Z0cEluZm8ioQEKGUJhY2t1cERlc3RpbmF0aW9uU2Z0cEluZm8SDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgNEgwKBHVzZXIYAyABKAkSDAoEcGF0aBgEIAEoCRIcChRob3N0X2tleV9maW5nZXJwcmludBgFIAEoCRIaChJob3N0X2tleV9hbGdvcml0aG0YBiABKAkSEgoKcHVibGljX2tleRgHIAEoCSJzCiFVc2VEZXN0aW5hdGlvbkFzQ29ubmVjdGlvblJlcXVlc3QSEwoLZGVzdGluYXRpb24YASABKAkSEgoKY29ubmVjdGlvbhgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSDwoHc3VtbWFyeRgEIAEoCSJdCiJVc2VEZXN0aW5hdGlvbkFzQ29ubmVjdGlvblJlc3BvbnNlEiMKBmNoYW5nZRgBIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZRISCgpjb25uZWN0aW9uGAIgASgJIh8KHUxpc3RCYWNrdXBEZXN0aW5hdGlvbnNSZXF1ZXN0IloKHkxpc3RCYWNrdXBEZXN0aW5hdGlvbnNSZXNwb25zZRI4CgxkZXN0aW5hdGlvbnMYASADKAsyIi5kb2Nrd2VsbC52MS5CYWNrdXBEZXN0aW5hdGlvbkluZm8iMAoSRmV0Y2hCYWNrdXBSZXF1ZXN0EgoKAmlkGAEgASgJEg4KBnNlcnZlchgCIAEoCSI6ChNGZXRjaEJhY2t1cFJlc3BvbnNlEiMKBmJhY2t1cBgBIAEoCzITLmRvY2t3ZWxsLnYxLkJhY2t1cCLvAQoQQmFja3VwUG9saWN5SW5mbxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhYKDmVudmlyb25tZW50X2lkGAMgASgJEjYKBHNwZWMYBCABKAsyKC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5CYWNrdXBQb2xpY3kSLAoIbmV4dF9ydW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiEKBGxhc3QYBiABKAsyEy5kb2Nrd2VsbC52MS5CYWNrdXASDAoEa2VwdBgHIAEoBRISCgprZXB0X2J5dGVzGAggASgDIhsKGUxpc3RCYWNrdXBQb2xpY2llc1JlcXVlc3QiTQoaTGlzdEJhY2t1cFBvbGljaWVzUmVzcG9uc2USLwoIcG9saWNpZXMYASADKAsyHS5kb2Nrd2VsbC52MS5CYWNrdXBQb2xpY3lJbmZvIpEBChJMaXN0QmFja3Vwc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkSEQoJdm9sdW1lX2lkGAMgASgJEhYKDmVudmlyb25tZW50X2lkGAQgASgJEhUKDWRhdGFiYXNlX25hbWUYUCABKAkSEgoKd2Vic2l0ZV9pZBhRIAEoCSJUChNMaXN0QmFja3Vwc1Jlc3BvbnNlEiQKB2JhY2t1cHMYASADKAsyEy5kb2Nrd2VsbC52MS5CYWNrdXASFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIh4KEEdldEJhY2t1cFJlcXVlc3QSCgoCaWQYASABKAkiOAoRR2V0QmFja3VwUmVzcG9uc2USIwoGYmFja3VwGAEgASgLMhMuZG9ja3dlbGwudjEuQmFja3VwIk0KFFByZXZpZXdCYWNrdXBSZXF1ZXN0EhEKCXZvbHVtZV9pZBgBIAEoCRIOCgZzZXJ2ZXIYAiABKAkSEgoKd2Vic2l0ZV9pZBgDIAEoCSKoAQoVUHJldmlld0JhY2t1cFJlc3BvbnNlEikKBm1ldGhvZBgBIAEoDjIZLmRvY2t3ZWxsLnYxLkJhY2t1cE1ldGhvZBIQCghkYXRhYmFzZRgCIAEoCRIPCgdydW5uaW5nGAMgAygJEhYKDmVzdGltYXRlX2J5dGVzGAQgASgDEhIKCmZyZWVfYnl0ZXMYBSABKAMSFQoNcmVzZXJ2ZV9ieXRlcxgGIAEoAyJvChNDcmVhdGVCYWNrdXBSZXF1ZXN0EhEKCXZvbHVtZV9pZBgBIAEoCRIOCgZzZXJ2ZXIYAiABKAkSDAoEc3RvcBgDIAEoCBITCgtkZXN0aW5hdGlvbhgEIAEoCRISCgp3ZWJzaXRlX2lkGAUgASgJIjsKFENyZWF0ZUJhY2t1cFJlc3BvbnNlEiMKBmJhY2t1cBgBIAEoCzITLmRvY2t3ZWxsLnYxLkJhY2t1cCI2ChNEZWxldGVCYWNrdXBSZXF1ZXN0EgoKAmlkGAEgASgJEhMKC3NlcnZlcl9vbmx5GAIgASgIIhYKFERlbGV0ZUJhY2t1cFJlc3BvbnNlIlIKFFJlc3RvcmVCYWNrdXBSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3N1bW1hcnkYAiABKAkSDAoEaW50bxgDIAEoCRIPCgdjb25maXJtGFAgASgJIjwKFVJlc3RvcmVCYWNrdXBSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UikAEKHFRlc3RCYWNrdXBEZXN0aW5hdGlvblJlcXVlc3QSQgoLZGVzdGluYXRpb24YASABKAsyLS5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5CYWNrdXBEZXN0aW5hdGlvbhIOCgZzZXJ2ZXIYAiABKAkSHAoUZXhpc3RpbmdfZGVzdGluYXRpb24YAyABKAkigwIKHVRlc3RCYWNrdXBEZXN0aW5hdGlvblJlc3BvbnNlEhEKCXNpZ25lZF9pbhgBIAEoCBIPCgdidWNrZXRzGAIgAygJEg4KBmxpc3RlZBgDIAEoCBINCgV3cm90ZRgEIAEoCBI2Cgdwcm9ibGVtGAUgASgOMiUuZG9ja3dlbGwudjEuQmFja3VwRGVzdGluYXRpb25Qcm9ibGVtEgwKBHNhaWQYBiABKAkSDgoGcmVnaW9uGAcgASgJEhEKCXRlc3RfZmlsZRgIIAEoCRI2CgRzZnRwGAkgASgLMiguZG9ja3dlbGwudjEuQmFja3VwRGVzdGluYXRpb25TZnRwQ2hlY2tzIo0CChtCYWNrdXBEZXN0aW5hdGlvblNmdHBDaGVja3MSDwoHcmVhY2hlZBgBIAEoCBIcChRob3N0X2tleV9maW5nZXJwcmludBgCIAEoCRIZChFob3N0X2tleV92ZXJpZmllZBgDIAEoCBIUCgxmb2xkZXJfcmVhZHkYBCABKAgSEQoJcmVhZF9iYWNrGAUgASgIEg8KB2RlbGV0ZWQYBiABKAgSFwoKZnJlZV9ieXRlcxgHIAEoA0gAiAEBEhoKEmhvc3Rfa2V5X2FsZ29yaXRobRgIIAEoCRIRCglzZXJ2ZXJfaWQYCSABKAkSEwoLc2VydmVyX25hbWUYCiABKAlCDQoLX2ZyZWVfYnl0ZXMqlQEKC0RyaWxsUmVzdWx0EhwKGERSSUxMX1JFU1VMVF9VTlNQRUNJRklFRBAAEhgKFERSSUxMX1JFU1VMVF9SVU5OSU5HEAESFwoTRFJJTExfUkVTVUxUX1BBU1NFRBACEhcKE0RSSUxMX1JFU1VMVF9GQUlMRUQQAxIcChhEUklMTF9SRVNVTFRfTk9UX0NIRUNLRUQQBCqYAQoLQmFja3VwU3RhdGUSHAoYQkFDS1VQX1NUQVRFX1VOU1BFQ0lGSUVEEAASJQoUQkFDS1VQX1NUQVRFX1JVTk5JTkcQARoLorsYB1J1bm5pbmcSHwoRQkFDS1VQX1NUQVRFX0RPTkUQAhoIorsYBERvbmUSIwoTQkFDS1VQX1NUQVRFX0ZBSUxFRBADGgqiuxgGRmFpbGVkKpcBCgpCYWNrdXBDb3B5EhsKF0JBQ0tVUF9DT1BZX1VOU1BFQ0lGSUVEEAASJAoTQkFDS1VQX0NPUFlfUEVORElORxABGguiuxgHU2VuZGluZxIiChJCQUNLVVBfQ09QWV9TVE9SRUQQAhoKorsYBlN0b3JlZBIiChJCQUNLVVBfQ09QWV9GQUlMRUQQAxoKorsYBkZhaWxlZCqMBgoYQmFja3VwRGVzdGluYXRpb25Qcm9ibGVtEioKJkJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX1VOU1BFQ0lGSUVEEAASOwomQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fVU5SRUFDSEFCTEUQARoPorsYC1VucmVhY2hhYmxlEj0KJ0JBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0tFWVNfUkVGVVNFRBACGhCiuxgMS2V5cyByZWZ1c2VkEjwKJEJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX05PX0JVQ0tFVBADGhKiuxgOTm8gc3VjaCBidWNrZXQSOgolQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fQ0FOVF9XUklURRAEGg+iuxgLQ2FuJ3Qgd3JpdGUSPQonQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fV1JPTkdfUkVHSU9OEAUaEKK7GAxXcm9uZyByZWdpb24SPAomQkFDS1VQX0RFU1RJTkFUSU9OX1BST0JMRU1fQ0FOVF9ERUxFVEUQBhoQorsYDENhbid0IGRlbGV0ZRI/CihCQUNLVVBfREVTVElOQVRJT05fUFJPQkxFTV9TVE9SQUdFX0VSUk9SEAcaEaK7GA1TdG9yYWdlIGVycm9yEkcKLkJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0hPU1RfS0VZX1VOVkVSSUZJRUQQCBoTorsYD1ZlcmlmeSBob3N0IGtleRJFCitCQUNLVVBfREVTVElOQVRJT05fUFJPQkxFTV9IT1NUX0tFWV9DSEFOR0VEEAkaFKK7GBBIb3N0IGtleSBjaGFuZ2VkEkYKK0JBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0NBTlRfT1BFTl9GT0xERVIQChoVorsYEUNhbid0IG9wZW4gZm9sZGVyEjgKJEJBQ0tVUF9ERVNUSU5BVElPTl9QUk9CTEVNX0NBTlRfUkVBRBALGg6iuxgKQ2FuJ3QgcmVhZDLxDwoNQmFja3VwU2VydmljZRJ4CgtMaXN0QmFja3VwcxIfLmRvY2t3ZWxsLnYxLkxpc3RCYWNrdXBzUmVxdWVzdBogLmRvY2t3ZWxsLnYxLkxpc3RCYWNrdXBzUmVzcG9uc2UiJpACAaC7GAHAuxgCyLsYAtC7GASC0+STAg0SCy92MS9iYWNrdXBzEncKCUdldEJhY2t1cBIdLmRvY2t3ZWxsLnYxLkdldEJhY2t1cFJlcXVlc3QaHi5kb2Nrd2VsbC52MS5HZXRCYWNrdXBSZXNwb25zZSIrkAIBoLsYAcC7GALIuxgC0LsYBILT5JMCEhIQL3YxL2JhY2t1cHMve2lkfRKbAQoORG93bmxvYWRCYWNrdXASIi5kb2Nrd2VsbC52MS5Eb3dubG9hZEJhY2t1cFJlcXVlc3QaIy5kb2Nrd2VsbC52MS5Eb3dubG9hZEJhY2t1cFJlc3BvbnNlIj6guxgBsLsYAcC7GATIuxgE0LsYBoLT5JMCJDoBKmIEYm9keSIZL3YxL2JhY2t1cHMve2lkfS9kb3dubG9hZDABEoYBCg1QcmV2aWV3QmFja3VwEiEuZG9ja3dlbGwudjEuUHJldmlld0JhY2t1cFJlcXVlc3QaIi5kb2Nrd2VsbC52MS5QcmV2aWV3QmFja3VwUmVzcG9uc2UiLpACAaC7GAHAuxgCyLsYAtC7GASC0+STAhUSEy92MS9iYWNrdXBzOnByZXZpZXcSewoMQ3JlYXRlQmFja3VwEiAuZG9ja3dlbGwudjEuQ3JlYXRlQmFja3VwUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkNyZWF0ZUJhY2t1cFJlc3BvbnNlIiaguxgDwLsYA8i7GATQuxgEgtPkkwIQOgEqIgsvdjEvYmFja3VwcxKBAQoMRGVsZXRlQmFja3VwEiAuZG9ja3dlbGwudjEuRGVsZXRlQmFja3VwUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkRlbGV0ZUJhY2t1cFJlc3BvbnNlIiyguxgEsLsYAcC7GAPIuxgE0LsYBILT5JMCEioQL3YxL2JhY2t1cHMve2lkfRKsAQoSTGlzdEJhY2t1cFBvbGljaWVzEiYuZG9ja3dlbGwudjEuTGlzdEJhY2t1cFBvbGljaWVzUmVxdWVzdBonLmRvY2t3ZWxsLnYxLkxpc3RCYWNrdXBQb2xpY2llc1Jlc3BvbnNlIkWQAgGguxgBqrsYEwoHYmFja3VwcxIIcG9saWNpZXPAuxgCyLsYAtC7GASC0+STAhUSEy92MS9iYWNrdXAtcG9saWNpZXMSwAEKFkxpc3RCYWNrdXBEZXN0aW5hdGlvbnMSKi5kb2Nrd2VsbC52MS5MaXN0QmFja3VwRGVzdGluYXRpb25zUmVxdWVzdBorLmRvY2t3ZWxsLnYxLkxpc3RCYWNrdXBEZXN0aW5hdGlvbnNSZXNwb25zZSJNkAIBoLsYAaq7GBcKB2JhY2t1cHMSDGRlc3RpbmF0aW9uc8C7GALIuxgC0LsYBYLT5JMCGRIXL3YxL2JhY2t1cC1kZXN0aW5hdGlvbnMSxgEKFVRlc3RCYWNrdXBEZXN0aW5hdGlvbhIpLmRvY2t3ZWxsLnYxLlRlc3RCYWNrdXBEZXN0aW5hdGlvblJlcXVlc3QaKi5kb2Nrd2VsbC52MS5UZXN0QmFja3VwRGVzdGluYXRpb25SZXNwb25zZSJWoLsYA6q7GBsKB2JhY2t1cHMSEHRlc3QtZGVzdGluYXRpb27AuxgEyLsYBNC7GAaC0+STAiE6ASoiHC92MS9iYWNrdXAtZGVzdGluYXRpb25zOnRlc3QS7wEKGlVzZURlc3RpbmF0aW9uQXNDb25uZWN0aW9uEi4uZG9ja3dlbGwudjEuVXNlRGVzdGluYXRpb25Bc0Nvbm5lY3Rpb25SZXF1ZXN0Gi8uZG9ja3dlbGwudjEuVXNlRGVzdGluYXRpb25Bc0Nvbm5lY3Rpb25SZXNwb25zZSJwoLsYAqq7GBwKB2JhY2t1cHMSEXVzZS1hcy1jb25uZWN0aW9uwLsYBMi7GATQuxgGgtPkkwI6OgEqIjUvdjEvYmFja3VwLWRlc3RpbmF0aW9ucy97ZGVzdGluYXRpb259OnVzZUFzQ29ubmVjdGlvbhKDAQoLRmV0Y2hCYWNrdXASHy5kb2Nrd2VsbC52MS5GZXRjaEJhY2t1cFJlcXVlc3QaIC5kb2Nrd2VsbC52MS5GZXRjaEJhY2t1cFJlc3BvbnNlIjGguxgDwLsYA8i7GATQuxgEgtPkkwIbOgEqIhYvdjEvYmFja3Vwcy97aWR9OmZldGNoEosBCg1SZXN0b3JlQmFja3VwEiEuZG9ja3dlbGwudjEuUmVzdG9yZUJhY2t1cFJlcXVlc3QaIi5kb2Nrd2VsbC52MS5SZXN0b3JlQmFja3VwUmVzcG9uc2UiM6C7GALAuxgDyLsYA9C7GASC0+STAh06ASoiGC92MS9iYWNrdXBzL3tpZH06cmVzdG9yZRKDAQoLRHJpbGxCYWNrdXASHy5kb2Nrd2VsbC52MS5EcmlsbEJhY2t1cFJlcXVlc3QaIC5kb2Nrd2VsbC52MS5EcmlsbEJhY2t1cFJlc3BvbnNlIjGguxgDwLsYA8i7GATQuxgEgtPkkwIbOgEqIhYvdjEvYmFja3Vwcy97aWR9OmRyaWxsQqQBCg9jb20uZG9ja3dlbGwudjFCC0JhY2t1cFByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_api_httpbody, file_google_protobuf_timestamp]);
+
+/**
+ * DownloadBackupRequest names a backup and the passkey proof for it.
+ *
+ * @generated from message dockwell.v1.DownloadBackupRequest
+ */
+export type DownloadBackupRequest = Message<"dockwell.v1.DownloadBackupRequest"> & {
+  /**
+   * The backup's ID.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * A fresh STEP_UP_ACTION_DOWNLOAD_BACKUP proof for this backup's ID.
+   *
+   * @generated from field: string proof = 2;
+   */
+  proof: string;
+};
+
+/**
+ * Describes the message dockwell.v1.DownloadBackupRequest.
+ * Use `create(DownloadBackupRequestSchema)` to create a new message.
+ */
+export const DownloadBackupRequestSchema: GenMessage<DownloadBackupRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_backup, 0);
+
+/**
+ * DownloadBackupResponse holds one frame of the backup archive.
+ *
+ * @generated from message dockwell.v1.DownloadBackupResponse
+ */
+export type DownloadBackupResponse = Message<"dockwell.v1.DownloadBackupResponse"> & {
+  /**
+   * @generated from field: google.api.HttpBody body = 1;
+   */
+  body?: HttpBody | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.DownloadBackupResponse.
+ * Use `create(DownloadBackupResponseSchema)` to create a new message.
+ */
+export const DownloadBackupResponseSchema: GenMessage<DownloadBackupResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_backup, 1);
 
 /**
  * DrillBackupRequest names a backup to check.
@@ -41,7 +90,7 @@ export type DrillBackupRequest = Message<"dockwell.v1.DrillBackupRequest"> & {
  * Use `create(DrillBackupRequestSchema)` to create a new message.
  */
 export const DrillBackupRequestSchema: GenMessage<DrillBackupRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 0);
+  messageDesc(file_dockwell_v1_backup, 2);
 
 /**
  * DrillBackupResponse is the drill, running.
@@ -62,7 +111,7 @@ export type DrillBackupResponse = Message<"dockwell.v1.DrillBackupResponse"> & {
  * Use `create(DrillBackupResponseSchema)` to create a new message.
  */
 export const DrillBackupResponseSchema: GenMessage<DrillBackupResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 1);
+  messageDesc(file_dockwell_v1_backup, 3);
 
 /**
  * BackupDrill is a check that a backup restores (ADR 0068).
@@ -147,7 +196,7 @@ export type BackupDrill = Message<"dockwell.v1.BackupDrill"> & {
  * Use `create(BackupDrillSchema)` to create a new message.
  */
 export const BackupDrillSchema: GenMessage<BackupDrill> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 2);
+  messageDesc(file_dockwell_v1_backup, 4);
 
 /**
  * Backup is one backup of one volume.
@@ -370,6 +419,20 @@ export type Backup = Message<"dockwell.v1.Backup"> & {
    * @generated from field: string website_path = 83;
    */
   websitePath: string;
+
+  /**
+   * Whether a local copy is recorded on a connected agent that can stream it.
+   *
+   * @generated from field: bool downloadable_on_server = 84;
+   */
+  downloadableOnServer: boolean;
+
+  /**
+   * Whether a sealed copy is recorded at a configured destination.
+   *
+   * @generated from field: bool downloadable_off_site = 85;
+   */
+  downloadableOffSite: boolean;
 };
 
 /**
@@ -377,7 +440,7 @@ export type Backup = Message<"dockwell.v1.Backup"> & {
  * Use `create(BackupSchema)` to create a new message.
  */
 export const BackupSchema: GenMessage<Backup> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 3);
+  messageDesc(file_dockwell_v1_backup, 5);
 
 /**
  * BackupDestinationInfo is off-site storage, with nothing that signs in to it.
@@ -475,7 +538,7 @@ export type BackupDestinationInfo = Message<"dockwell.v1.BackupDestinationInfo">
  * Use `create(BackupDestinationInfoSchema)` to create a new message.
  */
 export const BackupDestinationInfoSchema: GenMessage<BackupDestinationInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 4);
+  messageDesc(file_dockwell_v1_backup, 6);
 
 /**
  * BackupDestinationSftpInfo describes a destination without its credentials.
@@ -526,7 +589,7 @@ export type BackupDestinationSftpInfo = Message<"dockwell.v1.BackupDestinationSf
  * Use `create(BackupDestinationSftpInfoSchema)` to create a new message.
  */
 export const BackupDestinationSftpInfoSchema: GenMessage<BackupDestinationSftpInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 5);
+  messageDesc(file_dockwell_v1_backup, 7);
 
 /**
  * UseDestinationAsConnectionRequest asks to move an inline destination onto an
@@ -569,7 +632,7 @@ export type UseDestinationAsConnectionRequest = Message<"dockwell.v1.UseDestinat
  * Use `create(UseDestinationAsConnectionRequestSchema)` to create a new message.
  */
 export const UseDestinationAsConnectionRequestSchema: GenMessage<UseDestinationAsConnectionRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 6);
+  messageDesc(file_dockwell_v1_backup, 8);
 
 /**
  * UseDestinationAsConnectionResponse is the planned change and the connection name
@@ -598,7 +661,7 @@ export type UseDestinationAsConnectionResponse = Message<"dockwell.v1.UseDestina
  * Use `create(UseDestinationAsConnectionResponseSchema)` to create a new message.
  */
 export const UseDestinationAsConnectionResponseSchema: GenMessage<UseDestinationAsConnectionResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 7);
+  messageDesc(file_dockwell_v1_backup, 9);
 
 /**
  * ListBackupDestinationsRequest asks for the destinations.
@@ -613,7 +676,7 @@ export type ListBackupDestinationsRequest = Message<"dockwell.v1.ListBackupDesti
  * Use `create(ListBackupDestinationsRequestSchema)` to create a new message.
  */
 export const ListBackupDestinationsRequestSchema: GenMessage<ListBackupDestinationsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 8);
+  messageDesc(file_dockwell_v1_backup, 10);
 
 /**
  * ListBackupDestinationsResponse lists them.
@@ -634,7 +697,7 @@ export type ListBackupDestinationsResponse = Message<"dockwell.v1.ListBackupDest
  * Use `create(ListBackupDestinationsResponseSchema)` to create a new message.
  */
 export const ListBackupDestinationsResponseSchema: GenMessage<ListBackupDestinationsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 9);
+  messageDesc(file_dockwell_v1_backup, 11);
 
 /**
  * FetchBackupRequest asks to bring a backup back from its destination.
@@ -662,7 +725,7 @@ export type FetchBackupRequest = Message<"dockwell.v1.FetchBackupRequest"> & {
  * Use `create(FetchBackupRequestSchema)` to create a new message.
  */
 export const FetchBackupRequestSchema: GenMessage<FetchBackupRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 10);
+  messageDesc(file_dockwell_v1_backup, 12);
 
 /**
  * FetchBackupResponse is the backup, on a server again.
@@ -683,7 +746,7 @@ export type FetchBackupResponse = Message<"dockwell.v1.FetchBackupResponse"> & {
  * Use `create(FetchBackupResponseSchema)` to create a new message.
  */
 export const FetchBackupResponseSchema: GenMessage<FetchBackupResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 11);
+  messageDesc(file_dockwell_v1_backup, 13);
 
 /**
  * BackupPolicyInfo is a schedule of backups, as it stands.
@@ -753,7 +816,7 @@ export type BackupPolicyInfo = Message<"dockwell.v1.BackupPolicyInfo"> & {
  * Use `create(BackupPolicyInfoSchema)` to create a new message.
  */
 export const BackupPolicyInfoSchema: GenMessage<BackupPolicyInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 12);
+  messageDesc(file_dockwell_v1_backup, 14);
 
 /**
  * ListBackupPoliciesRequest asks for the schedules of backups.
@@ -768,7 +831,7 @@ export type ListBackupPoliciesRequest = Message<"dockwell.v1.ListBackupPoliciesR
  * Use `create(ListBackupPoliciesRequestSchema)` to create a new message.
  */
 export const ListBackupPoliciesRequestSchema: GenMessage<ListBackupPoliciesRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 13);
+  messageDesc(file_dockwell_v1_backup, 15);
 
 /**
  * ListBackupPoliciesResponse lists them.
@@ -789,7 +852,7 @@ export type ListBackupPoliciesResponse = Message<"dockwell.v1.ListBackupPolicies
  * Use `create(ListBackupPoliciesResponseSchema)` to create a new message.
  */
 export const ListBackupPoliciesResponseSchema: GenMessage<ListBackupPoliciesResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 14);
+  messageDesc(file_dockwell_v1_backup, 16);
 
 /**
  * ListBackupsRequest asks for a page of backups.
@@ -846,7 +909,7 @@ export type ListBackupsRequest = Message<"dockwell.v1.ListBackupsRequest"> & {
  * Use `create(ListBackupsRequestSchema)` to create a new message.
  */
 export const ListBackupsRequestSchema: GenMessage<ListBackupsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 15);
+  messageDesc(file_dockwell_v1_backup, 17);
 
 /**
  * ListBackupsResponse is a page of backups.
@@ -874,7 +937,7 @@ export type ListBackupsResponse = Message<"dockwell.v1.ListBackupsResponse"> & {
  * Use `create(ListBackupsResponseSchema)` to create a new message.
  */
 export const ListBackupsResponseSchema: GenMessage<ListBackupsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 16);
+  messageDesc(file_dockwell_v1_backup, 18);
 
 /**
  * GetBackupRequest names a backup.
@@ -895,7 +958,7 @@ export type GetBackupRequest = Message<"dockwell.v1.GetBackupRequest"> & {
  * Use `create(GetBackupRequestSchema)` to create a new message.
  */
 export const GetBackupRequestSchema: GenMessage<GetBackupRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 17);
+  messageDesc(file_dockwell_v1_backup, 19);
 
 /**
  * GetBackupResponse is one backup.
@@ -916,7 +979,7 @@ export type GetBackupResponse = Message<"dockwell.v1.GetBackupResponse"> & {
  * Use `create(GetBackupResponseSchema)` to create a new message.
  */
 export const GetBackupResponseSchema: GenMessage<GetBackupResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 18);
+  messageDesc(file_dockwell_v1_backup, 20);
 
 /**
  * PreviewBackupRequest names a volume or website folder.
@@ -951,7 +1014,7 @@ export type PreviewBackupRequest = Message<"dockwell.v1.PreviewBackupRequest"> &
  * Use `create(PreviewBackupRequestSchema)` to create a new message.
  */
 export const PreviewBackupRequestSchema: GenMessage<PreviewBackupRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 19);
+  messageDesc(file_dockwell_v1_backup, 21);
 
 /**
  * PreviewBackupResponse says what backing up a volume would do.
@@ -1011,7 +1074,7 @@ export type PreviewBackupResponse = Message<"dockwell.v1.PreviewBackupResponse">
  * Use `create(PreviewBackupResponseSchema)` to create a new message.
  */
 export const PreviewBackupResponseSchema: GenMessage<PreviewBackupResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 20);
+  messageDesc(file_dockwell_v1_backup, 22);
 
 /**
  * CreateBackupRequest asks to back up a volume or website folder.
@@ -1061,7 +1124,7 @@ export type CreateBackupRequest = Message<"dockwell.v1.CreateBackupRequest"> & {
  * Use `create(CreateBackupRequestSchema)` to create a new message.
  */
 export const CreateBackupRequestSchema: GenMessage<CreateBackupRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 21);
+  messageDesc(file_dockwell_v1_backup, 23);
 
 /**
  * CreateBackupResponse is the backup, running.
@@ -1082,7 +1145,7 @@ export type CreateBackupResponse = Message<"dockwell.v1.CreateBackupResponse"> &
  * Use `create(CreateBackupResponseSchema)` to create a new message.
  */
 export const CreateBackupResponseSchema: GenMessage<CreateBackupResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 22);
+  messageDesc(file_dockwell_v1_backup, 24);
 
 /**
  * DeleteBackupRequest names a backup.
@@ -1111,7 +1174,7 @@ export type DeleteBackupRequest = Message<"dockwell.v1.DeleteBackupRequest"> & {
  * Use `create(DeleteBackupRequestSchema)` to create a new message.
  */
 export const DeleteBackupRequestSchema: GenMessage<DeleteBackupRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 23);
+  messageDesc(file_dockwell_v1_backup, 25);
 
 /**
  * DeleteBackupResponse says it's gone.
@@ -1126,7 +1189,7 @@ export type DeleteBackupResponse = Message<"dockwell.v1.DeleteBackupResponse"> &
  * Use `create(DeleteBackupResponseSchema)` to create a new message.
  */
 export const DeleteBackupResponseSchema: GenMessage<DeleteBackupResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 24);
+  messageDesc(file_dockwell_v1_backup, 26);
 
 /**
  * RestoreBackupRequest asks to restore a backup.
@@ -1173,7 +1236,7 @@ export type RestoreBackupRequest = Message<"dockwell.v1.RestoreBackupRequest"> &
  * Use `create(RestoreBackupRequestSchema)` to create a new message.
  */
 export const RestoreBackupRequestSchema: GenMessage<RestoreBackupRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 25);
+  messageDesc(file_dockwell_v1_backup, 27);
 
 /**
  * RestoreBackupResponse is the change that restores it.
@@ -1194,7 +1257,7 @@ export type RestoreBackupResponse = Message<"dockwell.v1.RestoreBackupResponse">
  * Use `create(RestoreBackupResponseSchema)` to create a new message.
  */
 export const RestoreBackupResponseSchema: GenMessage<RestoreBackupResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 26);
+  messageDesc(file_dockwell_v1_backup, 28);
 
 /**
  * TestBackupDestinationRequest is what a destination form holds. The passphrase is
@@ -1231,7 +1294,7 @@ export type TestBackupDestinationRequest = Message<"dockwell.v1.TestBackupDestin
  * Use `create(TestBackupDestinationRequestSchema)` to create a new message.
  */
 export const TestBackupDestinationRequestSchema: GenMessage<TestBackupDestinationRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 27);
+  messageDesc(file_dockwell_v1_backup, 29);
 
 /**
  * TestBackupDestinationResponse says what the storage answered.
@@ -1310,7 +1373,7 @@ export type TestBackupDestinationResponse = Message<"dockwell.v1.TestBackupDesti
  * Use `create(TestBackupDestinationResponseSchema)` to create a new message.
  */
 export const TestBackupDestinationResponseSchema: GenMessage<TestBackupDestinationResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 28);
+  messageDesc(file_dockwell_v1_backup, 30);
 
 /**
  * BackupDestinationSftpChecks reports the checks that passed. A problem names
@@ -1379,7 +1442,7 @@ export type BackupDestinationSftpChecks = Message<"dockwell.v1.BackupDestination
  * Use `create(BackupDestinationSftpChecksSchema)` to create a new message.
  */
 export const BackupDestinationSftpChecksSchema: GenMessage<BackupDestinationSftpChecks> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_backup, 29);
+  messageDesc(file_dockwell_v1_backup, 31);
 
 /**
  * DrillResult says how a restore drill went.
@@ -1600,8 +1663,8 @@ export const BackupDestinationProblemSchema: GenEnum<BackupDestinationProblem> =
  * with a plan, which says what it replaces and what stops, and which only a person
  * can apply. See docs/adr/0033-backups-of-volumes-and-databases.md.
  *
- * A backup holds what its app stored, secrets among them, so nothing here gives
- * anyone its bytes.
+ * A backup can hold secrets. Only an installation admin with a fresh passkey
+ * confirmation can download it.
  *
  * @generated from service dockwell.v1.BackupService
  */
@@ -1626,6 +1689,17 @@ export const BackupService: GenService<{
     methodKind: "unary";
     input: typeof GetBackupRequestSchema;
     output: typeof GetBackupResponseSchema;
+  },
+  /**
+   * DownloadBackup streams the local copy, or the sealed copy from storage, after
+   * recording who downloaded it. No API token can download a backup.
+   *
+   * @generated from rpc dockwell.v1.BackupService.DownloadBackup
+   */
+  downloadBackup: {
+    methodKind: "server_streaming";
+    input: typeof DownloadBackupRequestSchema;
+    output: typeof DownloadBackupResponseSchema;
   },
   /**
    * PreviewBackup says what backing up a volume would do, asking its server, and

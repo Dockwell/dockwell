@@ -8,6 +8,7 @@ import "dockwell/resource/v1alpha1/specs.proto";
 import "dockwell/v1/change.proto";
 import "dockwell/v1/options.proto";
 import "google/api/annotations.proto";
+import "google/api/httpbody.proto";
 import "google/protobuf/timestamp.proto";
 
 // BackupService is an app's volumes and databases, backed up on the server that
@@ -16,8 +17,8 @@ import "google/protobuf/timestamp.proto";
 // with a plan, which says what it replaces and what stops, and which only a person
 // can apply. See docs/adr/0033-backups-of-volumes-and-databases.md.
 //
-// A backup holds what its app stored, secrets among them, so nothing here gives
-// anyone its bytes.
+// A backup can hold secrets. Only an installation admin with a fresh passkey
+// confirmation can download it.
 service BackupService {
   // ListBackups returns backups, newest first, a page at a time. It reads the
   // control plane's records, so it answers with a server offline.
@@ -38,6 +39,21 @@ service BackupService {
     option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
     option (dockwell.v1.reach) = REACH_PROJECT;
     option (google.api.http) = {get: "/v1/backups/{id}"};
+  }
+
+  // DownloadBackup streams the local copy, or the sealed copy from storage, after
+  // recording who downloaded it. No API token can download a backup.
+  rpc DownloadBackup(DownloadBackupRequest) returns (stream DownloadBackupResponse) {
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (google.api.http) = {
+      post: "/v1/backups/{id}/download"
+      body: "*"
+      response_body: "body"
+    };
   }
 
   // PreviewBackup says what backing up a volume would do, asking its server, and
@@ -210,6 +226,19 @@ service BackupService {
   }
 }
 
+// DownloadBackupRequest names a backup and the passkey proof for it.
+message DownloadBackupRequest {
+  // The backup's ID.
+  string id = 1;
+  // A fresh STEP_UP_ACTION_DOWNLOAD_BACKUP proof for this backup's ID.
+  string proof = 2;
+}
+
+// DownloadBackupResponse holds one frame of the backup archive.
+message DownloadBackupResponse {
+  google.api.HttpBody body = 1;
+}
+
 // DrillBackupRequest names a backup to check.
 message DrillBackupRequest {
   // The backup's ID.
@@ -341,6 +370,10 @@ message Backup {
   string website_domain = 82;
   // The folder path on the server when this backup is of a website's folder.
   string website_path = 83;
+  // Whether a local copy is recorded on a connected agent that can stream it.
+  bool downloadable_on_server = 84;
+  // Whether a sealed copy is recorded at a configured destination.
+  bool downloadable_off_site = 85;
 }
 
 // BackupCopy says where a backup stands on its destination.

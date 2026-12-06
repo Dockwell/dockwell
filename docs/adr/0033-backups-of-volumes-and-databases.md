@@ -80,11 +80,11 @@ What was settled already:
 | Plan a restore | No | Yes | Yes |
 | Apply a restore | No | No | Yes |
 | Delete a backup | No | No | Yes |
-| Download a backup | No | No | With a passkey, once downloads exist |
+| Download a backup | No | No | With a fresh passkey |
 
 - **A restore needs a person** because it replaces data, as ADR 0016 has it for every plan that destroys data. Where the volume reaches what's as good as root, such as a bind of `/etc`, or the backup's volume did, it takes a passkey too ([ADR 0032](0032-files-on-a-server.md)). An ordinary volume doesn't.
 - **Deleting a backup needs a person** too, as nothing brings one back, and it is what a person relies on after something goes wrong.
-- **A download will need what revealing a secret needs.** A backup holds an app's secrets in its data, with a database's password hashes and whatever the app stored. So a download will need a session and a passkey step-up for that backup, as `RevealSecret` does, no token will be able to make one, and each will be in the audit log. This slice has no download at all. You can fetch a file from the server as root.
+- **A download requires an administrator's session and a fresh passkey proof bound to the backup.** A backup can hold an app's secrets, including password hashes. The download goes on Activity before any bytes leave. The card and row menu show which copy is available. A local copy streams from the agent through the Files transfer path. If it is missing or unreachable, the control plane streams the destination's original ciphertext without staging it or using the current passphrase. Open it with `dockwell open-backup <file>` and the passphrase used to seal it. [File transfers](0045-a-file-manager-on-a-server.md)
 
 ### Schedules and retention
 

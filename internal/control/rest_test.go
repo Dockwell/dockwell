@@ -175,11 +175,13 @@ func TestEveryMethodHasARESTPath(t *testing.T) {
 					upload := md.IsStreamingClient() && !md.IsStreamingServer() && m.verb == http.MethodPut &&
 						md.Input().Fields().ByName(protoreflect.Name(m.body)) != nil &&
 						md.Input().Fields().ByName(protoreflect.Name(m.body)).Message().FullName() == "google.api.HttpBody"
-					download := md.IsStreamingServer() && !md.IsStreamingClient() && m.verb == http.MethodGet && m.body == "" &&
+					get := m.verb == http.MethodGet && m.body == "" && opts.GetIdempotencyLevel() == descriptorpb.MethodOptions_NO_SIDE_EFFECTS
+					// The backup's one-use passkey proof goes in a POST body, never in the URL.
+					backup := md.FullName() == "dockwell.v1.BackupService.DownloadBackup" && m.verb == http.MethodPost && m.body == "*"
+					download := md.IsStreamingServer() && !md.IsStreamingClient() && (get || backup) &&
 						md.Output().Fields().ByName(protoreflect.Name(m.responseBody)) != nil &&
 						md.Output().Fields().ByName(protoreflect.Name(m.responseBody)).Message().FullName() == "google.api.HttpBody" &&
-						effect == dockwellv1.Effect_EFFECT_READ &&
-						opts.GetIdempotencyLevel() == descriptorpb.MethodOptions_NO_SIDE_EFFECTS
+						effect == dockwellv1.Effect_EFFECT_READ
 					if !upload && !download {
 						t.Errorf("%s streams, so it can't have a REST path, but has %s %s: only a stream of google.api.HttpBody can, as a PUT or a read's GET", md.FullName(), m.verb, m.path)
 					}

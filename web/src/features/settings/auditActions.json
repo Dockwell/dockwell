@@ -26,6 +26,7 @@
   "backup.copy_failed",
   "backup.copy_kept",
   "backup.deleted",
+  "backup.downloaded",
   "backup.drill",
   "backup.failed",
   "backup.fetch_failed",
