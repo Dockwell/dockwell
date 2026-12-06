@@ -7004,5 +7004,16 @@ func Kinds() []*apicli.Kind {
 				{Path: "verified_at", Help: "Unix seconds when a connection test last succeeded, or 0 if never verified."},
 			},
 		},
+		{
+			Field: "automatic_update_schedule",
+			Noun:  "automatic-update-schedules",
+			Short: "The server's system package update schedule",
+			Long:  "AutomaticUpdateSchedule sets a daily update time and the optional time at which\nthe package updater may reboot the server. Both use the server's clock.",
+			Fields: []apicli.Field{
+				{Path: "update_time"},
+				{Path: "reboot_time", Help: "Empty disables automatic reboots from the package updater."},
+				{Path: "keep_native_reboot", Help: "Preserve the package updater's original reboot settings."},
+			},
+		},
 	}
 }

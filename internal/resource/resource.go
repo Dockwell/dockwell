@@ -176,12 +176,20 @@ type JailPlan struct {
 	IgnoresEverything  bool     `json:",omitempty"`
 }
 
+// TransitionJudge plans an edit against live state that includes settings
+// outside the managed spec, as with a distribution's package update timer.
+type TransitionJudge interface {
+	Transition(context.Context, Ref, proto.Message) (Step, error)
+}
+
 // Decision is a driver's judgement of one step.
 type Decision struct {
-	Toolbox           *ToolboxPlan          `json:",omitempty"`
-	SSHPortMove       *v1.SshPortMove       `json:",omitempty"`
-	DockerDaemon      *v1.DockerDaemonPlan  `json:",omitempty"`
-	DockerMaintenance *v1.DockerMaintenance `json:",omitempty"`
+	UpdateSchedule         *v1.UpdateScheduleReview `json:",omitempty"`
+	UpdateScheduleEvidence string                   `json:",omitempty"`
+	Toolbox                *ToolboxPlan             `json:",omitempty"`
+	SSHPortMove            *v1.SshPortMove          `json:",omitempty"`
+	DockerDaemon           *v1.DockerDaemonPlan     `json:",omitempty"`
+	DockerMaintenance      *v1.DockerMaintenance    `json:",omitempty"`
 	// KeepWorkloadImage is set locally for a log-policy-only replacement.
 	KeepWorkloadImage bool `json:"-"`
 	// PlannedLeads says where the server paths the resource mounts led when this

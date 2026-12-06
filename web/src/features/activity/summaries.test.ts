@@ -170,6 +170,7 @@ function titles(): { where: string; template: string; sample: string }[] {
     "Add the database user shop_app",
     "Change the server host web-1",
     "Change the docker daemon web-1",
+    "Change automatic updates on web-1",
     "Change the app owner shop",
     "Add the git deploy_key k1",
     "Change the database logical shop",

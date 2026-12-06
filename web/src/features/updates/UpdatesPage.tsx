@@ -40,6 +40,8 @@ import { ReadFailed, RoleRefused } from "../shell/ReadFailed";
 import { CopyButton as CopyAction } from "../system/CopyCommand";
 import { type Install, type InstallAsk, type RowState, useInstall } from "./install";
 import { RebootButton } from "./reboot";
+import { useScheduleWords } from "./scheduleWords";
+import { UpdateScheduleButton } from "./UpdateSchedule";
 import {
   installCommand,
   isDockerEngine,
@@ -201,7 +203,7 @@ function Updates({ server }: { server: Server }) {
         </div>
         <div className="updates-side">
           {/* How it updates on its own first, then what else runs here to update, as Server-Updates has them. */}
-          <HowItUpdates updates={updates} />
+          <HowItUpdates server={server} updates={updates} onChanged={() => void query.refetch()} />
           <DockerAndDockwell server={server} updates={updates} summary={summary} release={release} install={install} />
         </div>
       </div>
@@ -1003,14 +1005,56 @@ function SelectionBar({ server, install, selection }: { server: Server; install:
 }
 
 /** Whether the server updates itself, and how fresh its lists are. */
-function HowItUpdates({ updates }: { updates: ServerUpdates }) {
+function HowItUpdates({
+  server,
+  updates,
+  onChanged,
+}: {
+  server: Server;
+  updates: ServerUpdates;
+  onChanged: () => void;
+}) {
   const { t } = useLingui();
   const words = useTimeWords();
   const now = useControlPlaneNow();
   const auto = updates.automatic;
+  const clock = useScheduleWords();
+  let scheduleReason = auto?.scheduleReason ?? "";
+  switch (auto?.scheduleReasonCode) {
+    case "custom_timer_override": {
+      const timer = auto.scheduleReasonTimer;
+      scheduleReason = t`Remove the conflicting override for ${timer} to edit the update time in Dockwell.`;
+      break;
+    }
+    case "dnf_reboot_unsupported":
+      scheduleReason = t`This dnf-automatic configuration lacks reboot settings. Use a supported DNF 4 version to edit the time.`;
+      break;
+    case "updater_running":
+      scheduleReason = t`Automatic updates are running. Review the time again once they finish.`;
+      break;
+    case "schedule_drift":
+      scheduleReason = t`Put back Dockwell’s time or stop managing it.`;
+      break;
+    case "timer_drift":
+      scheduleReason = t`Start the original timer to put its time back, or stop managing it.`;
+      break;
+    case "apt_reboot_override":
+      scheduleReason = t`An apt setting overrides Dockwell’s reboot settings. Remove it before putting the time back.`;
+      break;
+    default:
+      if (scheduleReason)
+        scheduleReason = scheduleReason.charAt(0).toUpperCase() + scheduleReason.slice(1).replace(/\.?$/, ".");
+  }
   const tool = auto?.tool ?? "";
   return (
-    <Panel title={t`Automatic updates`}>
+    <Panel
+      title={t`Automatic updates`}
+      actions={
+        auto?.tool && (auto.on || auto.scheduleManaged || auto.scheduleReason) && !updates.reason ? (
+          <UpdateScheduleButton server={server} automatic={auto} onChanged={onChanged} />
+        ) : null
+      }
+    >
       <dl className="facts">
         <dt>{t`By itself`}</dt>
         <dd>
@@ -1028,6 +1072,30 @@ function HowItUpdates({ updates }: { updates: ServerUpdates }) {
             t`Nothing installs updates`
           )}
         </dd>
+        {auto?.updateTime || auto?.timerCalendar ? (
+          <>
+            <dt>{t`Update time`}</dt>
+            <dd>
+              {auto.updateTime ? clock(auto.updateTime, auto.serverTimeZone) : <code>{auto.timerCalendar}</code>}
+              {auto.timerDelay ? <span> · {t`delay up to ${auto.timerDelay}`}</span> : null}
+            </dd>
+            <dt>{t`Automatic reboot`}</dt>
+            <dd>
+              {clock(
+                auto.rebootTime || (auto.rebootSettingsUnknown ? "unknown" : auto.rebootEnabled ? "native" : "off"),
+                auto.serverTimeZone,
+              )}
+            </dd>
+          </>
+        ) : null}
+        {auto?.scheduleDrifted && auto.savedUpdateTime ? (
+          <>
+            <dt>{t`Dockwell’s saved update time`}</dt>
+            <dd>{clock(auto.savedUpdateTime, auto.serverTimeZone)}</dd>
+            <dt>{t`Dockwell’s saved reboot setting`}</dt>
+            <dd>{clock(auto.savedRebootTime || (auto.savedRebootEnabled ? "native" : "off"), auto.serverTimeZone)}</dd>
+          </>
+        ) : null}
         <dt>{t`Package lists`}</dt>
         <dd>
           {updates.listsTime ? t`Refreshed ${words.ago(timestampDate(updates.listsTime), now)}` : t`Never refreshed`}
@@ -1039,6 +1107,12 @@ function HowItUpdates({ updates }: { updates: ServerUpdates }) {
           <code>{managerName(updates.manager)}</code>
         </dd>
       </dl>
+      {auto?.scheduleDrifted ? (
+        <p className="updates-detail">
+          <Trans>Changed outside Dockwell</Trans>
+        </p>
+      ) : null}
+      {scheduleReason ? <p className="updates-detail">{scheduleReason}</p> : null}
     </Panel>
   );
 }

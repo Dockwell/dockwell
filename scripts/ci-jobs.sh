@@ -118,6 +118,7 @@ jobs_for() {
   internal/docker/lifecycle-signals.json) echo "$go $web" ;;
   # The fake Docker Engine is the tests', which reach no Swarm.
   internal/docker/dockertest/*) echo "$go" ;;
+  internal/agent/updates/*.go) echo "$go" ;;
   scripts/swarm-e2e.sh) echo "$swarm" ;;
   internal/agent/panels/*.go | internal/control/importapi/*.go | internal/control/composeapi/*.go | internal/docker/*.go | \
     internal/resource/container/*.go | internal/resource/panel.go | internal/resource/resourcepb/*.go | internal/resource/host/*.go | \

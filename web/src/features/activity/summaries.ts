@@ -228,6 +228,21 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, name = ""], i18n) => i18n._(msg`Remove the GitLab connection ${name}`),
   ],
   [/^Remove unused Docker networks$/, "", (_, i18n) => i18n._(msg`Remove unused Docker networks`)],
+  [
+    /^Change automatic updates on (.+?)$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Change automatic updates on ${name}`),
+  ],
+  [
+    /^Put back the update time on (.+?)$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Put back the update time on ${name}`),
+  ],
+  [
+    /^Stop managing update times on (.+?)$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Stop managing update times on ${name}`),
+  ],
   [/^Install security updates on (.+?)$/, "l", ([, on = ""], i18n) => i18n._(msg`Install security updates on ${on}`)],
   [
     /^Connect (\S+) to (\S+), taking on ([A-Za-z0-9][\w.-]*) on ([A-Za-z0-9][\w.-]*)$/,
@@ -675,6 +690,10 @@ const NOUNS: Readonly<Record<string, MessageDescriptor>> = {
   "ssh config": msg({ message: "SSH settings", context: "a kind of resource, in a change's title" }),
   "database user": msg({ message: "database user", context: "a kind of resource, in a change's title" }),
   "server host": msg({ message: "server host", context: "a kind of resource, in a change's title" }),
+  "automatic update schedule": msg({
+    message: "automatic update schedule",
+    context: "a kind of resource, in a change's title",
+  }),
   "docker daemon": msg({ message: "Docker daemon settings", context: "a kind of resource, in a change's title" }),
   "app owner": msg({ message: "app owner", context: "a kind of resource, in a change's title" }),
   "git deploy_key": msg({ message: "deploy key", context: "a kind of resource, in a change's title" }),

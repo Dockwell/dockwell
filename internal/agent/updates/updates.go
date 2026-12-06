@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -77,13 +78,16 @@ type Options struct {
 
 // Reader reads a server's package updates.
 type Reader struct {
-	root        string
-	unavailable string
-	liveRestore func(context.Context) bool
-	logger      *slog.Logger
-	now         func() time.Time
-	grace       time.Duration
-	stateDir    string
+	root            string
+	unavailable     string
+	liveRestore     func(context.Context) bool
+	logger          *slog.Logger
+	now             func() time.Time
+	grace           time.Duration
+	stateDir        string
+	scheduleMu      sync.Mutex
+	scheduleKeyOnce sync.Once
+	scheduleKey     [32]byte
 	// turn is held by the one run on the server at a time.
 	turn chan struct{}
 	// forced is when a person last had the lists refreshed, refreshed when the
@@ -241,6 +245,7 @@ func (r *Reader) Read(ctx context.Context, refresh, force bool) (*dockwellv1.Ser
 	}
 	out.RebootRequired, out.RebootPackages = needed, packages
 	out.Automatic = m.automatic(r)
+	r.showSchedule(ctx, out.Automatic)
 	out.ReadTime = timestamppb.New(r.now())
 	return out, nil
 }

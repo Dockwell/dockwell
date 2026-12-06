@@ -120,6 +120,7 @@ func FromChanges(fcs []*dockwellv1.FieldChange) []resource.Change {
 // Step converts a step. resourceID names the resource, when known.
 func Step(s resource.Step, resourceID string) *dockwellv1.PlanStep {
 	p := &dockwellv1.PlanStep{
+		UpdateScheduleEvidence: s.UpdateScheduleEvidence, UpdateSchedule: s.UpdateSchedule,
 		Toolbox: s.Toolbox.Proto(), DockerDaemon: s.DockerDaemon, DockerMaintenance: s.DockerMaintenance, DockerStorageGuard: s.DockerStorageGuard.Proto(), ResourceId: resourceID, Resource: Ref(s.Ref), Action: Action(s.Action), Effect: effects[s.Effect],
 		DestroysData: s.Destroys, Changes: Changes(s.Changes),
 	}
@@ -474,7 +475,7 @@ func FromStep(p *dockwellv1.PlanStep) (resource.Step, error) {
 	s := resource.Step{
 		Ref: FromRef(p.GetResource()), Changes: FromChanges(p.GetChanges()),
 		DockerStorageGuard: resource.DockerStorageGuardFrom(p.GetDockerStorageGuard()),
-		Decision:           resource.Decision{Toolbox: (*resource.ToolboxPlan)(p.GetToolbox()), Destroys: p.GetDestroysData(), DockerDaemon: p.GetDockerDaemon(), DockerMaintenance: p.GetDockerMaintenance()},
+		Decision:           resource.Decision{UpdateScheduleEvidence: p.GetUpdateScheduleEvidence(), UpdateSchedule: p.GetUpdateSchedule(), Toolbox: (*resource.ToolboxPlan)(p.GetToolbox()), Destroys: p.GetDestroysData(), DockerDaemon: p.GetDockerDaemon(), DockerMaintenance: p.GetDockerMaintenance()},
 	}
 	var ok bool
 	if s.Action, ok = from(actions, p.GetAction()); !ok {

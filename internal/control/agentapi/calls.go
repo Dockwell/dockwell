@@ -135,8 +135,8 @@ type Agents struct {
 	paceGen    uint64
 	runsHearer func(server string)
 	// installing names, for each server, the change whose install of updates runs
-	// there now, and installsEnded counts those that ended, so what was read of
-	// its updates before one ended is read again (ADR 0064).
+	// there now. installsEnded advances after a package install or automatic
+	// schedule change so cached update reads expire (ADR 0043).
 	installing    map[string]string
 	installsEnded map[string]uint64
 	// boots is the boot each server's agent last said it was on.
@@ -1898,6 +1898,9 @@ func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.M
 	}
 	if step.Install != nil {
 		defer s.agents.installStarts(s.server, call.GetDeploy().GetChangeId())()
+	}
+	if step.UpdateScheduleEvidence != "" {
+		defer s.agents.updateScheduleChanged(s.server)
 	}
 	// What a step waits on by design, such as a health check with a long start
 	// period, comes on top of the time any step gets.

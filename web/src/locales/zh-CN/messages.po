@@ -2050,6 +2050,9 @@ msgstr "构建 Docker 镜像"
 msgid "Build settings name {was} by its ID, for its rename to {now}"
 msgstr "构建设置改为按 ID 指向 {was}，以便将其重命名为 {now}"
 
+msgid "Change automatic updates on {name}"
+msgstr "更改 {name} 的自动更新时间安排"
+
 msgid "Change the build registry for {label}"
 msgstr "更改 {label} 的构建镜像仓库"
 
@@ -2289,6 +2292,9 @@ msgstr "在 {name} 上公开端口 {port}"
 msgid "Push Docker image"
 msgstr "推送 Docker 镜像"
 
+msgid "Put back the update time on {name}"
+msgstr "恢复 {name} 的更新时间"
+
 msgid "Put the record for {name} back at Cloudflare"
 msgstr "在 Cloudflare 恢复 {name} 的记录"
 
@@ -2488,6 +2494,9 @@ msgstr "停止按计划备份 {need} 的数据库"
 msgid "Stop backing up {volume} on a schedule"
 msgstr "停止按计划备份 {volume}"
 
+msgid "Stop managing update times on {name}"
+msgstr "停止管理 {name} 的更新时间"
+
 msgid "Stop sending backups to {name}"
 msgstr "停止将备份发送到 {name}"
 
@@ -2602,6 +2611,10 @@ msgstr "应用"
 msgctxt "a kind of resource, in a change's title"
 msgid "app owner"
 msgstr "应用所有者"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "automatic update schedule"
+msgstr "自动更新时间安排"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "backup destination"
@@ -14007,11 +14020,23 @@ msgstr "Dockwell 自己的隧道"
 msgid "Ends at Cloudflare"
 msgstr "在 Cloudflare 终止"
 
+msgid "Reboot command"
+msgstr "重启命令"
+
+msgid "Reboot policy"
+msgstr "重启策略"
+
+msgid "Reboot time"
+msgstr "重启时间"
+
 msgid "SELinux label"
 msgstr "SELinux 标签"
 
 msgid "Unknown domain"
 msgstr "域名未知"
+
+msgid "Update time"
+msgstr "更新时间"
 
 msgid "a sign-in lasts, in hours"
 msgstr "登录持续时间（小时）"
@@ -14036,6 +14061,9 @@ msgstr "允许 <0>{from}</0> 访问{match}"
 
 msgid "as the provider has them now"
 msgstr "与提供方当前的设置一致"
+
+msgid "automatic update schedule"
+msgstr "自动更新时间安排"
 
 msgid "block <0>{port}</0>, {proto}, from <1>{from}</1>"
 msgstr "阻止 <0>{port}</0>，{proto}，来源 <1>{from}</1>"
@@ -14563,6 +14591,9 @@ msgstr "更改 {server} 上的 Docker 守护进程设置"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "将防火墙规则 {rules} 的 TCP 端口从 {fromPort} 改为 {toPort}。"
 
+msgid "Changed outside Dockwell"
+msgstr "已在 Dockwell 外更改"
+
 msgid "Check a new replica on {destination} before removing the copy on {source}"
 msgstr "先检查 {destination} 上的新副本，再移除 {source} 上的副本"
 
@@ -14879,6 +14910,9 @@ msgstr "请保留一条允许隧道 UDP 端口的规则。"
 msgid "Keeps its identity and files."
 msgstr "保留容器标识和文件。"
 
+msgid "Keeps settings edited outside Dockwell"
+msgstr "保留在 Dockwell 外更改的设置"
+
 msgid "Kept logs for {names} become unreadable and expire in 7 days."
 msgstr "{names} 的保留日志将无法读取，并在 7 天后删除。"
 
@@ -14996,6 +15030,9 @@ msgstr "Railpack 提示：{warning}"
 msgid "Read it for the rest before you pass one a secret."
 msgstr "在向其中传入密钥之前，请先阅读文件中的其余部分。"
 
+msgid "Reboot may wait until the next day"
+msgstr "可能要等到次日才会重启"
+
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
 
@@ -15013,6 +15050,9 @@ msgstr "仅重启此服务器上的容器 {id}"
 
 msgid "Restore {which}, from {when}, from Backups after this."
 msgstr "完成后请在“备份”中恢复 {which}，创建于 {when}。"
+
+msgid "Restores the distribution’s catch-up and delay settings"
+msgstr "恢复发行版的补跑和延迟设置"
 
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "修订版本 {revision} 在各服务器上运行的 {image} 镜像不同，因此 {name} 将运行 {image} 当前指向的镜像"
@@ -15109,6 +15149,9 @@ msgstr "副本大小为 {size}，会在首次启动前解压到新卷中。如�
 msgid "The copy is {size}. The server keeps a copy of what's there now for 7 days, and undoing this puts it back."
 msgstr "副本大小为 {size}。服务器会把现有内容保留 7 天，撤销即可恢复。"
 
+msgid "The current update time stays in effect without Dockwell management"
+msgstr "当前更新时间继续生效，Dockwell 将停止管理"
+
 msgid "The data stays as it is now"
 msgstr "数据保持现状"
 
@@ -15133,14 +15176,23 @@ msgstr "它们的私有网络已关闭。"
 msgid "The registry can accept another write between the final check and publication."
 msgstr "从最后检查到发布期间，其他发布者仍可写入此标签。"
 
+msgid "The resulting reboot setting stays in effect without Dockwell management"
+msgstr "此重启设置继续生效，Dockwell 将停止管理"
+
 msgid "The server keeps that data for 7 days, and undoing this brings it back. After that it is gone."
 msgstr "服务器会将这些数据保留 7 天，撤销可以恢复。此后数据将被删除。"
+
+msgid "The server may reboot afterward."
+msgstr "服务器随后可能重启。"
 
 msgid "The server's security rests on what is there, so reaching it is as good as root."
 msgstr "服务器的安全取决于那里的内容，所以能访问它就相当于拥有 root。"
 
 msgid "The server's security rests on what that reaches, so it is as good as root."
 msgstr "服务器的安全取决于它能访问的内容，所以这相当于拥有 root。"
+
+msgid "The timer keeps its delay of up to {delay}"
+msgstr "保留定时器最长 {delay} 的延迟"
 
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "修订版本 {revision} 运行的 {image}（{digest}）已不在服务器上，其镜像仓库也不提供，因此 {name} 将运行 {image} 当前指向的镜像"
@@ -15223,6 +15275,9 @@ msgstr "要隐藏它，请把{where}写成列表，每个词使用各自的变�
 msgid "To keep it open from more, add a rule that allows port {ports} first."
 msgstr "要对更多地址开放，请先添加一条允许端口 {ports} 的规则。"
 
+msgid "Turns off automatic reboots after package updates"
+msgstr "关闭软件包更新后的自动重启"
+
 msgid "Two containers may write to {shared}, which can corrupt a database"
 msgstr "两个容器可能同时写入 {shared}，这可能损坏数据库"
 
@@ -15246,6 +15301,12 @@ msgstr "在每台已部署的服务器上取消暂停"
 
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "服务在目标服务器启动后，更新链接并重启 {apps}"
+
+msgid "Updates can run soon after applying"
+msgstr "应用后，更新可能很快运行"
+
+msgid "Updates can run within {delay} of applying"
+msgstr "应用后，更新可能在 {delay} 内运行"
 
 msgid "Upgrade each by running the install script on it once."
 msgstr "请在每台服务器上运行一次安装脚本来升级。"
@@ -15285,6 +15346,9 @@ msgstr "卷中现在的内容会存入服务器保留 7 天的副本。"
 
 msgid "What's in {target} now goes to a backup the server keeps for 7 days."
 msgstr "{target} 当前的数据会备份并在服务器上保留 7 天。"
+
+msgid "When updates need a reboot, the server goes offline at {when}"
+msgstr "如果更新需要重启，服务器将在 {when} 离线"
 
 msgid "Where SELinux is enforced, Docker relabels everything there as private to this app, so nothing else can use it."
 msgstr "在启用 SELinux 的服务器上，Docker 会把那里的所有内容重新标记为此应用私有，其他内容都无法再使用。"
@@ -31001,6 +31065,31 @@ msgstr "这个终端已停止"
 msgid "This terminal was closed"
 msgstr "这个终端已被关闭"
 
+msgid "Automatic reboot"
+msgstr "自动重启"
+
+msgid "Automatic update schedule"
+msgstr "自动更新时间安排"
+
+msgctxt "automatic package updates"
+msgid "Edit schedule"
+msgstr "编辑时间安排"
+
+msgid "Put back Dockwell’s time"
+msgstr "恢复 Dockwell 的时间安排"
+
+msgid "Reboot may wait until the next day."
+msgstr "可能要等到次日才会重启。"
+
+msgid "Reboots at the chosen time if updates require it."
+msgstr "如果更新需要重启，服务器将在所选时间重启。"
+
+msgid "Stop managing"
+msgstr "停止管理"
+
+msgid "Uses the package updater’s reboot settings"
+msgstr "使用软件包更新工具的重启设置"
+
 msgid "Agent and control plane"
 msgstr "代理与控制平面"
 
@@ -31079,6 +31168,9 @@ msgstr "<0>{tool}</0> 自动安装更新"
 msgid "Agent <0>{0}</0>, control plane <1>{1}</1>"
 msgstr "代理 <0>{0}</0>，控制平面 <1>{1}</1>"
 
+msgid "An apt setting overrides Dockwell’s reboot settings. Remove it before putting the time back."
+msgstr "一项 apt 设置覆盖了 Dockwell 的重启设置。请移除该设置后再恢复时间。"
+
 msgid "An install is running on {name}. Docker can update once it ends."
 msgstr "{name} 上正在安装更新。安装结束后才能更新 Docker。"
 
@@ -31088,6 +31180,9 @@ msgstr "{name} 上正在安装更新。安装结束后才能开始这些更新�
 #. placeholder {0}: server.name
 msgid "Asking {0} which updates wait"
 msgstr "正在询问 {0} 有哪些待装更新"
+
+msgid "Automatic updates are running. Review the time again once they finish."
+msgstr "正在运行自动更新，完成后可重新审查更新时间。"
 
 msgid "By itself"
 msgstr "自动安装"
@@ -31125,6 +31220,12 @@ msgstr "Dockwell 目前只用 apt 安装更新，请用 {name} 自己的包管�
 
 msgid "Dockwell installs updates with apt for now; the command installs every update waiting, not only these."
 msgstr "Dockwell 目前只用 apt 安装更新；这条命令会安装所有待装的更新，不只是这些。"
+
+msgid "Dockwell’s saved reboot setting"
+msgstr "Dockwell 保存的重启设置"
+
+msgid "Dockwell’s saved update time"
+msgstr "Dockwell 保存的更新时间"
 
 msgid "Downloading"
 msgstr "下载中"
@@ -31209,6 +31310,9 @@ msgstr "软件包列表"
 msgid "Package manager"
 msgstr "包管理器"
 
+msgid "Put back Dockwell’s time or stop managing it."
+msgstr "恢复 Dockwell 的更新时间，或停止管理。"
+
 msgid "Reboot command copied"
 msgstr "已复制重启命令"
 
@@ -31222,6 +31326,9 @@ msgstr "正在刷新列表"
 #. placeholder {0}: server.name
 msgid "Refreshing {0}'s package lists, then reading which updates wait"
 msgstr "正在刷新 {0} 的软件包列表，然后读取待装更新"
+
+msgid "Remove the conflicting override for {timer} to edit the update time in Dockwell."
+msgstr "移除 {timer} 的冲突覆盖设置，即可在 Dockwell 中编辑更新时间。"
 
 msgid "Restarts Docker"
 msgstr "重启 Docker"
@@ -31239,6 +31346,9 @@ msgstr "选择{caption}中的全部软件包"
 msgid "Show all"
 msgstr "显示全部"
 
+msgid "Start the original timer to put its time back, or stop managing it."
+msgstr "启动原定时器以恢复更新时间，或停止管理。"
+
 msgid "Started from somewhere else"
 msgstr "从别处发起"
 
@@ -31248,6 +31358,9 @@ msgstr "服务器重启后生效"
 #. placeholder {0}: updates.refreshError
 msgid "The package lists couldn't be refreshed, so this is what they said before: {0}"
 msgstr "软件包列表未能刷新，以下是之前的内容：{0}"
+
+msgid "This dnf-automatic configuration lacks reboot settings. Use a supported DNF 4 version to edit the time."
+msgstr "当前 dnf-automatic 配置没有重启设置。请使用支持的 DNF 4 版本编辑时间安排。"
 
 msgid "Update Docker"
 msgstr "更新 Docker"
@@ -31293,6 +31406,10 @@ msgstr "可用"
 #. placeholder {0}: words.ago(timestampDate(updates.listsTime), now)
 msgid "checked {0}"
 msgstr "{0}检查"
+
+#. placeholder {0}: auto.timerDelay
+msgid "delay up to {0}"
+msgstr "可延迟最多 {0}"
 
 msgctxt "the version of a package installed now"
 msgid "from <0>{installed}</0>"
@@ -31345,6 +31462,18 @@ msgstr "{reboots, plural, other {# 个需要重启}}"
 
 msgid "{reboots, plural, one {One needs a reboot: apps and websites go offline while {name} restarts.} other {# need a reboot: apps and websites go offline while {name} restarts.}}"
 msgstr "{reboots, plural, other {有 # 个需要重启：{name} 重启期间，应用和网站会下线。}}"
+
+msgid "Distribution settings"
+msgstr "发行版设置"
+
+msgid "{serverTime} · {comparison} for you"
+msgstr "{serverTime} · 你的时间为 {comparison}"
+
+msgid "{time} on the server"
+msgstr "服务器时间 {time}"
+
+msgid "{time} on the server ({serverZone})"
+msgstr "服务器时间 {time}（{serverZone}）"
 
 msgid "Dockwell can't read its updates until it's back."
 msgstr "它恢复连接前，Dockwell 无法读取它的更新。"

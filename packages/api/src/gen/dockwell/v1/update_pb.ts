@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/update.proto.
  */
 export const file_dockwell_v1_update: GenFile = /*@__PURE__*/
-  fileDesc("Chhkb2Nrd2VsbC92MS91cGRhdGUucHJvdG8SC2RvY2t3ZWxsLnYxIiUKF0dldFNlcnZlclVwZGF0ZXNSZXF1ZXN0EgoKAmlkGAEgASgJIncKGEdldFNlcnZlclVwZGF0ZXNSZXNwb25zZRIrCgd1cGRhdGVzGAEgASgLMhouZG9ja3dlbGwudjEuU2VydmVyVXBkYXRlcxIuCghkb2Nrd2VsbBgCIAEoCzIcLmRvY2t3ZWxsLnYxLkRvY2t3ZWxsUmVsZWFzZSInChlDaGVja1NlcnZlclVwZGF0ZXNSZXF1ZXN0EgoKAmlkGAEgASgJIkkKGkNoZWNrU2VydmVyVXBkYXRlc1Jlc3BvbnNlEisKB3VwZGF0ZXMYASABKAsyGi5kb2Nrd2VsbC52MS5TZXJ2ZXJVcGRhdGVzIpAECg1TZXJ2ZXJVcGRhdGVzEhEKCXNlcnZlcl9pZBgBIAEoCRIsCgdtYW5hZ2VyGAIgASgOMhsuZG9ja3dlbGwudjEuUGFja2FnZU1hbmFnZXISEwoLdW5hdmFpbGFibGUYAyABKAkSLAoIcGFja2FnZXMYBCADKAsyGi5kb2Nrd2VsbC52MS5QYWNrYWdlVXBkYXRlEgwKBGhlbGQYBSADKAkSFgoObWFya3Nfc2VjdXJpdHkYBiABKAgSFwoPcmVib290X3JlcXVpcmVkGAcgASgIEhcKD3JlYm9vdF9wYWNrYWdlcxgIIAMoCRIuCgpsaXN0c190aW1lGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglyZWFkX3RpbWUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCGNoZWNraW5nGAsgASgIEhIKCnJlZnJlc2hpbmcYDCABKAgSDQoFZXJyb3IYDSABKAkSFQoNcmVmcmVzaF9lcnJvchgOIAEoCRIwCglhdXRvbWF0aWMYDyABKAsyHS5kb2Nrd2VsbC52MS5BdXRvbWF0aWNVcGRhdGVzEhsKE2RvY2tlcl9saXZlX3Jlc3RvcmUYECABKAgSDgoGcmVhc29uGBEgASgJEhkKEWluc3RhbGxfY2hhbmdlX2lkGBIgASgJItwBCg1QYWNrYWdlVXBkYXRlEgwKBG5hbWUYASABKAkSFAoMYXJjaGl0ZWN0dXJlGAIgASgJEg8KB3N1bW1hcnkYAyABKAkSEQoJaW5zdGFsbGVkGAQgASgJEhEKCWF2YWlsYWJsZRgFIAEoCRIOCgZvcmlnaW4YBiABKAkSEAoIc2VjdXJpdHkYByABKAgSEAoIYWR2aXNvcnkYCCABKAkSEAoIc2V2ZXJpdHkYCSABKAkSKgoGZWZmZWN0GAogASgOMhouZG9ja3dlbGwudjEuUGFja2FnZUVmZmVjdCIsChBBdXRvbWF0aWNVcGRhdGVzEgwKBHRvb2wYASABKAkSCgoCb24YAiABKAgiigEKD0RvY2t3ZWxsUmVsZWFzZRINCgVhZ2VudBgBIAEoCRIVCg1jb250cm9sX3BsYW5lGAIgASgJEg4KBm5ld2VzdBgDIAEoCRIvCgtuZXdlc3RfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcmVsZWFzZXMYBSABKAkqlwEKDlBhY2thZ2VNYW5hZ2VyEh8KG1BBQ0tBR0VfTUFOQUdFUl9VTlNQRUNJRklFRBAAEiAKE1BBQ0tBR0VfTUFOQUdFUl9BUFQQARoHorsYA2FwdBIgChNQQUNLQUdFX01BTkFHRVJfRE5GEAIaB6K7GANkbmYSIAoTUEFDS0FHRV9NQU5BR0VSX0FQSxADGgeiuxgDYXBrKm0KDVBhY2thZ2VFZmZlY3QSHgoaUEFDS0FHRV9FRkZFQ1RfVU5TUEVDSUZJRUQQABIZChVQQUNLQUdFX0VGRkVDVF9SRUJPT1QQARIhCh1QQUNLQUdFX0VGRkVDVF9ET0NLRVJfUkVTVEFSVBACMvMCCg1VcGRhdGVTZXJ2aWNlEqYBChBHZXRTZXJ2ZXJVcGRhdGVzEiQuZG9ja3dlbGwudjEuR2V0U2VydmVyVXBkYXRlc1JlcXVlc3QaJS5kb2Nrd2VsbC52MS5HZXRTZXJ2ZXJVcGRhdGVzUmVzcG9uc2UiRZACAaC7GAGquxgOCgd1cGRhdGVzEgNnZXTAuxgEyLsYBNC7GAaC0+STAhoSGC92MS9zZXJ2ZXJzL3tpZH0vdXBkYXRlcxK4AQoSQ2hlY2tTZXJ2ZXJVcGRhdGVzEiYuZG9ja3dlbGwudjEuQ2hlY2tTZXJ2ZXJVcGRhdGVzUmVxdWVzdBonLmRvY2t3ZWxsLnYxLkNoZWNrU2VydmVyVXBkYXRlc1Jlc3BvbnNlIlGguxgBqrsYEAoHdXBkYXRlcxIFY2hlY2uwuxgBwLsYBMi7GATQuxgGgtPkkwIjOgEqIh4vdjEvc2VydmVycy97aWR9L3VwZGF0ZXM6Y2hlY2tCpAEKD2NvbS5kb2Nrd2VsbC52MUILVXBkYXRlUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chhkb2Nrd2VsbC92MS91cGRhdGUucHJvdG8SC2RvY2t3ZWxsLnYxIiUKF0dldFNlcnZlclVwZGF0ZXNSZXF1ZXN0EgoKAmlkGAEgASgJIncKGEdldFNlcnZlclVwZGF0ZXNSZXNwb25zZRIrCgd1cGRhdGVzGAEgASgLMhouZG9ja3dlbGwudjEuU2VydmVyVXBkYXRlcxIuCghkb2Nrd2VsbBgCIAEoCzIcLmRvY2t3ZWxsLnYxLkRvY2t3ZWxsUmVsZWFzZSInChlDaGVja1NlcnZlclVwZGF0ZXNSZXF1ZXN0EgoKAmlkGAEgASgJIkkKGkNoZWNrU2VydmVyVXBkYXRlc1Jlc3BvbnNlEisKB3VwZGF0ZXMYASABKAsyGi5kb2Nrd2VsbC52MS5TZXJ2ZXJVcGRhdGVzIpAECg1TZXJ2ZXJVcGRhdGVzEhEKCXNlcnZlcl9pZBgBIAEoCRIsCgdtYW5hZ2VyGAIgASgOMhsuZG9ja3dlbGwudjEuUGFja2FnZU1hbmFnZXISEwoLdW5hdmFpbGFibGUYAyABKAkSLAoIcGFja2FnZXMYBCADKAsyGi5kb2Nrd2VsbC52MS5QYWNrYWdlVXBkYXRlEgwKBGhlbGQYBSADKAkSFgoObWFya3Nfc2VjdXJpdHkYBiABKAgSFwoPcmVib290X3JlcXVpcmVkGAcgASgIEhcKD3JlYm9vdF9wYWNrYWdlcxgIIAMoCRIuCgpsaXN0c190aW1lGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglyZWFkX3RpbWUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCGNoZWNraW5nGAsgASgIEhIKCnJlZnJlc2hpbmcYDCABKAgSDQoFZXJyb3IYDSABKAkSFQoNcmVmcmVzaF9lcnJvchgOIAEoCRIwCglhdXRvbWF0aWMYDyABKAsyHS5kb2Nrd2VsbC52MS5BdXRvbWF0aWNVcGRhdGVzEhsKE2RvY2tlcl9saXZlX3Jlc3RvcmUYECABKAgSDgoGcmVhc29uGBEgASgJEhkKEWluc3RhbGxfY2hhbmdlX2lkGBIgASgJItwBCg1QYWNrYWdlVXBkYXRlEgwKBG5hbWUYASABKAkSFAoMYXJjaGl0ZWN0dXJlGAIgASgJEg8KB3N1bW1hcnkYAyABKAkSEQoJaW5zdGFsbGVkGAQgASgJEhEKCWF2YWlsYWJsZRgFIAEoCRIOCgZvcmlnaW4YBiABKAkSEAoIc2VjdXJpdHkYByABKAgSEAoIYWR2aXNvcnkYCCABKAkSEAoIc2V2ZXJpdHkYCSABKAkSKgoGZWZmZWN0GAogASgOMhouZG9ja3dlbGwudjEuUGFja2FnZUVmZmVjdCKsBAoQQXV0b21hdGljVXBkYXRlcxIMCgR0b29sGAEgASgJEgoKAm9uGAIgASgIEhkKEXNjaGVkdWxlX2VkaXRhYmxlGCggASgIEhMKC3VwZGF0ZV90aW1lGCkgASgJEhMKC3JlYm9vdF90aW1lGCogASgJEhgKEHNlcnZlcl90aW1lX3pvbmUYKyABKAkSFwoPc2NoZWR1bGVfcmVhc29uGCwgASgJEiEKGXNlcnZlcl91dGNfb2Zmc2V0X3NlY29uZHMYLSABKAUSFgoOcmVib290X2VuYWJsZWQYLiABKAgSGAoQc2NoZWR1bGVfZHJpZnRlZBgvIAEoCBIYChBzY2hlZHVsZV9tYW5hZ2VkGDAgASgIEhkKEXNhdmVkX3VwZGF0ZV90aW1lGDEgASgJEhkKEXNhdmVkX3JlYm9vdF90aW1lGDIgASgJEhsKE3NhdmVkX25hdGl2ZV9yZWJvb3QYMyABKAgSGwoTc2NoZWR1bGVfcmVwYWlyYWJsZRg0IAEoCBITCgt0aW1lcl9kZWxheRg1IAEoCRIWCg50aW1lcl9jYWxlbmRhchg2IAEoCRIfChdyZWJvb3Rfc2V0dGluZ3NfdW5rbm93bhg3IAEoCBIcChRzYXZlZF9yZWJvb3RfZW5hYmxlZBg4IAEoCBIcChRzY2hlZHVsZV9yZWFzb25fY29kZRg5IAEoCRIdChVzY2hlZHVsZV9yZWFzb25fdGltZXIYOiABKAkiigEKD0RvY2t3ZWxsUmVsZWFzZRINCgVhZ2VudBgBIAEoCRIVCg1jb250cm9sX3BsYW5lGAIgASgJEg4KBm5ld2VzdBgDIAEoCRIvCgtuZXdlc3RfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcmVsZWFzZXMYBSABKAkqlwEKDlBhY2thZ2VNYW5hZ2VyEh8KG1BBQ0tBR0VfTUFOQUdFUl9VTlNQRUNJRklFRBAAEiAKE1BBQ0tBR0VfTUFOQUdFUl9BUFQQARoHorsYA2FwdBIgChNQQUNLQUdFX01BTkFHRVJfRE5GEAIaB6K7GANkbmYSIAoTUEFDS0FHRV9NQU5BR0VSX0FQSxADGgeiuxgDYXBrKm0KDVBhY2thZ2VFZmZlY3QSHgoaUEFDS0FHRV9FRkZFQ1RfVU5TUEVDSUZJRUQQABIZChVQQUNLQUdFX0VGRkVDVF9SRUJPT1QQARIhCh1QQUNLQUdFX0VGRkVDVF9ET0NLRVJfUkVTVEFSVBACMvMCCg1VcGRhdGVTZXJ2aWNlEqYBChBHZXRTZXJ2ZXJVcGRhdGVzEiQuZG9ja3dlbGwudjEuR2V0U2VydmVyVXBkYXRlc1JlcXVlc3QaJS5kb2Nrd2VsbC52MS5HZXRTZXJ2ZXJVcGRhdGVzUmVzcG9uc2UiRZACAaC7GAGquxgOCgd1cGRhdGVzEgNnZXTAuxgEyLsYBNC7GAaC0+STAhoSGC92MS9zZXJ2ZXJzL3tpZH0vdXBkYXRlcxK4AQoSQ2hlY2tTZXJ2ZXJVcGRhdGVzEiYuZG9ja3dlbGwudjEuQ2hlY2tTZXJ2ZXJVcGRhdGVzUmVxdWVzdBonLmRvY2t3ZWxsLnYxLkNoZWNrU2VydmVyVXBkYXRlc1Jlc3BvbnNlIlGguxgBqrsYEAoHdXBkYXRlcxIFY2hlY2uwuxgBwLsYBMi7GATQuxgGgtPkkwIjOgEqIh4vdjEvc2VydmVycy97aWR9L3VwZGF0ZXM6Y2hlY2tCpAEKD2NvbS5kb2Nrd2VsbC52MUILVXBkYXRlUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * GetServerUpdatesRequest names a server.
@@ -371,6 +371,113 @@ export type AutomaticUpdates = Message<"dockwell.v1.AutomaticUpdates"> & {
    * @generated from field: bool on = 2;
    */
   on: boolean;
+
+  /**
+   * True when the agent can plan changes to the server's active update timer.
+   *
+   * @generated from field: bool schedule_editable = 40;
+   */
+  scheduleEditable: boolean;
+
+  /**
+   * The effective wall-clock times. An empty update time has no daily slot.
+   *
+   * @generated from field: string update_time = 41;
+   */
+  updateTime: string;
+
+  /**
+   * @generated from field: string reboot_time = 42;
+   */
+  rebootTime: string;
+
+  /**
+   * @generated from field: string server_time_zone = 43;
+   */
+  serverTimeZone: string;
+
+  /**
+   * @generated from field: string schedule_reason = 44;
+   */
+  scheduleReason: string;
+
+  /**
+   * @generated from field: int32 server_utc_offset_seconds = 45;
+   */
+  serverUtcOffsetSeconds: number;
+
+  /**
+   * @generated from field: bool reboot_enabled = 46;
+   */
+  rebootEnabled: boolean;
+
+  /**
+   * @generated from field: bool schedule_drifted = 47;
+   */
+  scheduleDrifted: boolean;
+
+  /**
+   * @generated from field: bool schedule_managed = 48;
+   */
+  scheduleManaged: boolean;
+
+  /**
+   * @generated from field: string saved_update_time = 49;
+   */
+  savedUpdateTime: string;
+
+  /**
+   * @generated from field: string saved_reboot_time = 50;
+   */
+  savedRebootTime: string;
+
+  /**
+   * @generated from field: bool saved_native_reboot = 51;
+   */
+  savedNativeReboot: boolean;
+
+  /**
+   * @generated from field: bool schedule_repairable = 52;
+   */
+  scheduleRepairable: boolean;
+
+  /**
+   * The effective maximum timer delay, as systemd reports it.
+   *
+   * @generated from field: string timer_delay = 53;
+   */
+  timerDelay: string;
+
+  /**
+   * The effective calendar expressions when there is no single daily slot.
+   *
+   * @generated from field: string timer_calendar = 54;
+   */
+  timerCalendar: string;
+
+  /**
+   * @generated from field: bool reboot_settings_unknown = 55;
+   */
+  rebootSettingsUnknown: boolean;
+
+  /**
+   * @generated from field: bool saved_reboot_enabled = 56;
+   */
+  savedRebootEnabled: boolean;
+
+  /**
+   * Stable code for the schedule refusal. The reason is the older-agent fallback.
+   *
+   * @generated from field: string schedule_reason_code = 57;
+   */
+  scheduleReasonCode: string;
+
+  /**
+   * Timer name when the refusal refers to a conflicting override.
+   *
+   * @generated from field: string schedule_reason_timer = 58;
+   */
+  scheduleReasonTimer: string;
 };
 
 /**

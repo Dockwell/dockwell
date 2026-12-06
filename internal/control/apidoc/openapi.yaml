@@ -14316,6 +14316,21 @@ components:
                  its health check fails, which alerts as any failed change does. A database's
                  major release, a version someone skipped, and an update whose plan needs a
                  person, such as one with two writers on a volume, are never taken on their own.
+        AutomaticUpdateSchedule:
+            type: object
+            properties:
+                updateTime:
+                    type: string
+                rebootTime:
+                    type: string
+                    description: Empty disables automatic reboots from the package
+                        updater.
+                keepNativeReboot:
+                    type: boolean
+                    description: Preserve the package updater's original reboot settings.
+            description: |-
+                AutomaticUpdateSchedule sets a daily update time and the optional time at
+                 which the package updater may reboot the server. Both use the server's clock.
         AutomaticUpdates:
             type: object
             properties:
@@ -14327,6 +14342,57 @@ components:
                 on:
                     type: boolean
                     description: True when it's on.
+                scheduleEditable:
+                    type: boolean
+                    description: True when the agent can plan changes to the server's
+                        active update timer.
+                updateTime:
+                    type: string
+                    description: The effective wall-clock times. An empty update time
+                        has no daily slot.
+                rebootTime:
+                    type: string
+                serverTimeZone:
+                    type: string
+                scheduleReason:
+                    type: string
+                serverUtcOffsetSeconds:
+                    type: integer
+                    format: int32
+                rebootEnabled:
+                    type: boolean
+                scheduleDrifted:
+                    type: boolean
+                scheduleManaged:
+                    type: boolean
+                savedUpdateTime:
+                    type: string
+                savedRebootTime:
+                    type: string
+                savedNativeReboot:
+                    type: boolean
+                scheduleRepairable:
+                    type: boolean
+                timerDelay:
+                    type: string
+                    description: The effective maximum timer delay, as systemd reports
+                        it.
+                timerCalendar:
+                    type: string
+                    description: The effective calendar expressions when there is
+                        no single daily slot.
+                rebootSettingsUnknown:
+                    type: boolean
+                savedRebootEnabled:
+                    type: boolean
+                scheduleReasonCode:
+                    type: string
+                    description: Stable code for the schedule refusal. The reason
+                        is the older-agent fallback.
+                scheduleReasonTimer:
+                    type: string
+                    description: Timer name when the refusal refers to a conflicting
+                        override.
             description: |-
                 AutomaticUpdates is whether a server installs updates by itself, as the
                  distribution's own tool for that is set.
@@ -34741,6 +34807,12 @@ components:
                          record, or a tunnel's rule. Its server is the route's, to say where it belongs;
                          nothing runs there. Cloudflare's steps run before the server's and come off after
                          them (ADR 0104). Numbered in the block ADR 0104 holds, 340 to 349.
+                updateScheduleEvidence:
+                    type: string
+                    description: The agent's opaque evidence of the local timer and
+                        settings it reviewed.
+                updateSchedule:
+                    $ref: '#/components/schemas/UpdateScheduleReview'
             description: PlanStep is what applying does to one resource on one server.
         PlanStopPanelRequest:
             type: object
@@ -34871,6 +34943,8 @@ components:
         PlannedResource:
             type: object
             properties:
+                updateSchedule:
+                    $ref: '#/components/schemas/UpdateScheduleReview'
                 toolbox:
                     $ref: '#/components/schemas/HostToolboxPlan'
                 dockerDaemon:
@@ -41302,6 +41376,10 @@ components:
                     description: |-
                         An SSH deploy key for a private Git repository, kind "git.deploy_key"
                          (ADR 0113). Project-scoped; private keys are sealed at rest (ADR 0022).
+                automaticUpdateSchedule:
+                    allOf:
+                        - $ref: '#/components/schemas/AutomaticUpdateSchedule'
+                    description: The server's system package update schedule.
             description: |-
                 Spec is the desired state of one resource, of any kind: the field that is
                  set says which. Edits in the API carry specs in it, so one message takes
@@ -43307,6 +43385,38 @@ components:
                 user:
                     $ref: '#/components/schemas/User'
             description: UpdateProfileResponse is your account as it now is.
+        UpdateScheduleReview:
+            type: object
+            properties:
+                serverTimeZone:
+                    type: string
+                serverUtcOffsetSeconds:
+                    type: integer
+                    format: int32
+                driftedFiles:
+                    type: array
+                    items:
+                        type: string
+                keptFiles:
+                    type: array
+                    items:
+                        type: string
+                timerDelay:
+                    type: string
+                rebootMayWaitUntilNextDay:
+                    type: boolean
+                restoresTimerDefaults:
+                    type: boolean
+                timerCatchesUp:
+                    type: boolean
+                catchUpMayReboot:
+                    type: boolean
+                unmanagedReboot:
+                    type: string
+                unmanagedUpdateTime:
+                    type: string
+            description: UpdateScheduleReview records how to read the schedule's field
+                changes.
         UpdateTerminalControlRequest:
             type: object
             properties:

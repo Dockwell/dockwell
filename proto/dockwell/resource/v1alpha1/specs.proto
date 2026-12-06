@@ -2199,7 +2199,19 @@ message Spec {
     // An SSH deploy key for a private Git repository, kind "git.deploy_key"
     // (ADR 0113). Project-scoped; private keys are sealed at rest (ADR 0022).
     GitDeployKey git_deploy_key = 135;
+    // The server's system package update schedule.
+    AutomaticUpdateSchedule automatic_update_schedule = 670;
   }
+}
+
+// AutomaticUpdateSchedule sets a daily update time and the optional time at
+// which the package updater may reboot the server. Both use the server's clock.
+message AutomaticUpdateSchedule {
+  string update_time = 1;
+  // Empty disables automatic reboots from the package updater.
+  string reboot_time = 2;
+  // Preserve the package updater's original reboot settings.
+  bool keep_native_reboot = 3;
 }
 
 // SshConfig is Dockwell's SSH daemon drop-in. Unset fields follow the server.

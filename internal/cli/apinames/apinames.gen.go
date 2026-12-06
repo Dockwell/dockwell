@@ -25,6 +25,7 @@ func Commands() []string {
 		"app-updates",
 		"audit-events",
 		"auth-state",
+		"automatic-update-schedules",
 		"backup-destinations",
 		"backup-policies",
 		"backups",

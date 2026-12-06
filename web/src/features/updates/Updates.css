@@ -629,3 +629,14 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+.updates-schedule-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.updates-schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

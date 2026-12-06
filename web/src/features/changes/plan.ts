@@ -318,6 +318,7 @@ export function diffResources(
         return route && routeDomain(route, side);
       },
       changes: resource.changes,
+      scheduleZone: resource.updateSchedule?.serverTimeZone,
       hostAccess: resource.hostAccess,
       keptPaths: [...new Set(steps.flatMap((s) => s.keptPaths))],
       destroysData: steps.some(losesData),
@@ -337,7 +338,13 @@ export function diffResources(
       id: resource.id,
       action: ACTIONS[resource.action as Exclude<PlanAction, PlanAction.NONE>],
       kind: diffKind(kind),
-      name: shownName(resource, options.serverName) || resource.id,
+      name:
+        kind === "updates.schedule"
+          ? (options.serverName?.(resource.resource?.scope ?? "") ??
+            plan?.servers.find((s) => s.serverId === resource.resource?.scope)?.serverName ??
+            resource.resource?.scope ??
+            resource.id)
+          : shownName(resource, options.serverName) || resource.id,
       changes,
     };
     if (diffKind(kind) === "resource") out.kindLabel = rows.kindWord?.(kind) ?? kindWord(kind);

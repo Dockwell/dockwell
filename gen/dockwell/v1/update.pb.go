@@ -680,9 +680,34 @@ type AutomaticUpdates struct {
 	// there's none.
 	Tool string `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
 	// True when it's on.
-	On            bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	On bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
+	// True when the agent can plan changes to the server's active update timer.
+	ScheduleEditable bool `protobuf:"varint,40,opt,name=schedule_editable,json=scheduleEditable,proto3" json:"schedule_editable,omitempty"`
+	// The effective wall-clock times. An empty update time has no daily slot.
+	UpdateTime             string `protobuf:"bytes,41,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
+	RebootTime             string `protobuf:"bytes,42,opt,name=reboot_time,json=rebootTime,proto3" json:"reboot_time,omitempty"`
+	ServerTimeZone         string `protobuf:"bytes,43,opt,name=server_time_zone,json=serverTimeZone,proto3" json:"server_time_zone,omitempty"`
+	ScheduleReason         string `protobuf:"bytes,44,opt,name=schedule_reason,json=scheduleReason,proto3" json:"schedule_reason,omitempty"`
+	ServerUtcOffsetSeconds int32  `protobuf:"varint,45,opt,name=server_utc_offset_seconds,json=serverUtcOffsetSeconds,proto3" json:"server_utc_offset_seconds,omitempty"`
+	RebootEnabled          bool   `protobuf:"varint,46,opt,name=reboot_enabled,json=rebootEnabled,proto3" json:"reboot_enabled,omitempty"`
+	ScheduleDrifted        bool   `protobuf:"varint,47,opt,name=schedule_drifted,json=scheduleDrifted,proto3" json:"schedule_drifted,omitempty"`
+	ScheduleManaged        bool   `protobuf:"varint,48,opt,name=schedule_managed,json=scheduleManaged,proto3" json:"schedule_managed,omitempty"`
+	SavedUpdateTime        string `protobuf:"bytes,49,opt,name=saved_update_time,json=savedUpdateTime,proto3" json:"saved_update_time,omitempty"`
+	SavedRebootTime        string `protobuf:"bytes,50,opt,name=saved_reboot_time,json=savedRebootTime,proto3" json:"saved_reboot_time,omitempty"`
+	SavedNativeReboot      bool   `protobuf:"varint,51,opt,name=saved_native_reboot,json=savedNativeReboot,proto3" json:"saved_native_reboot,omitempty"`
+	ScheduleRepairable     bool   `protobuf:"varint,52,opt,name=schedule_repairable,json=scheduleRepairable,proto3" json:"schedule_repairable,omitempty"`
+	// The effective maximum timer delay, as systemd reports it.
+	TimerDelay string `protobuf:"bytes,53,opt,name=timer_delay,json=timerDelay,proto3" json:"timer_delay,omitempty"`
+	// The effective calendar expressions when there is no single daily slot.
+	TimerCalendar         string `protobuf:"bytes,54,opt,name=timer_calendar,json=timerCalendar,proto3" json:"timer_calendar,omitempty"`
+	RebootSettingsUnknown bool   `protobuf:"varint,55,opt,name=reboot_settings_unknown,json=rebootSettingsUnknown,proto3" json:"reboot_settings_unknown,omitempty"`
+	SavedRebootEnabled    bool   `protobuf:"varint,56,opt,name=saved_reboot_enabled,json=savedRebootEnabled,proto3" json:"saved_reboot_enabled,omitempty"`
+	// Stable code for the schedule refusal. The reason is the older-agent fallback.
+	ScheduleReasonCode string `protobuf:"bytes,57,opt,name=schedule_reason_code,json=scheduleReasonCode,proto3" json:"schedule_reason_code,omitempty"`
+	// Timer name when the refusal refers to a conflicting override.
+	ScheduleReasonTimer string `protobuf:"bytes,58,opt,name=schedule_reason_timer,json=scheduleReasonTimer,proto3" json:"schedule_reason_timer,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *AutomaticUpdates) Reset() {
@@ -727,6 +752,139 @@ func (x *AutomaticUpdates) GetOn() bool {
 		return x.On
 	}
 	return false
+}
+
+func (x *AutomaticUpdates) GetScheduleEditable() bool {
+	if x != nil {
+		return x.ScheduleEditable
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetUpdateTime() string {
+	if x != nil {
+		return x.UpdateTime
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetRebootTime() string {
+	if x != nil {
+		return x.RebootTime
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetServerTimeZone() string {
+	if x != nil {
+		return x.ServerTimeZone
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetScheduleReason() string {
+	if x != nil {
+		return x.ScheduleReason
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetServerUtcOffsetSeconds() int32 {
+	if x != nil {
+		return x.ServerUtcOffsetSeconds
+	}
+	return 0
+}
+
+func (x *AutomaticUpdates) GetRebootEnabled() bool {
+	if x != nil {
+		return x.RebootEnabled
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetScheduleDrifted() bool {
+	if x != nil {
+		return x.ScheduleDrifted
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetScheduleManaged() bool {
+	if x != nil {
+		return x.ScheduleManaged
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetSavedUpdateTime() string {
+	if x != nil {
+		return x.SavedUpdateTime
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetSavedRebootTime() string {
+	if x != nil {
+		return x.SavedRebootTime
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetSavedNativeReboot() bool {
+	if x != nil {
+		return x.SavedNativeReboot
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetScheduleRepairable() bool {
+	if x != nil {
+		return x.ScheduleRepairable
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetTimerDelay() string {
+	if x != nil {
+		return x.TimerDelay
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetTimerCalendar() string {
+	if x != nil {
+		return x.TimerCalendar
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetRebootSettingsUnknown() bool {
+	if x != nil {
+		return x.RebootSettingsUnknown
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetSavedRebootEnabled() bool {
+	if x != nil {
+		return x.SavedRebootEnabled
+	}
+	return false
+}
+
+func (x *AutomaticUpdates) GetScheduleReasonCode() string {
+	if x != nil {
+		return x.ScheduleReasonCode
+	}
+	return ""
+}
+
+func (x *AutomaticUpdates) GetScheduleReasonTimer() string {
+	if x != nil {
+		return x.ScheduleReasonTimer
+	}
+	return ""
 }
 
 // DockwellRelease is Dockwell's version on a server and its control plane, and
@@ -862,10 +1020,32 @@ const file_dockwell_v1_update_proto_rawDesc = "" +
 	"\badvisory\x18\b \x01(\tR\badvisory\x12\x1a\n" +
 	"\bseverity\x18\t \x01(\tR\bseverity\x122\n" +
 	"\x06effect\x18\n" +
-	" \x01(\x0e2\x1a.dockwell.v1.PackageEffectR\x06effect\"6\n" +
+	" \x01(\x0e2\x1a.dockwell.v1.PackageEffectR\x06effect\"\x81\a\n" +
 	"\x10AutomaticUpdates\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x0e\n" +
-	"\x02on\x18\x02 \x01(\bR\x02on\"\xbd\x01\n" +
+	"\x02on\x18\x02 \x01(\bR\x02on\x12+\n" +
+	"\x11schedule_editable\x18( \x01(\bR\x10scheduleEditable\x12\x1f\n" +
+	"\vupdate_time\x18) \x01(\tR\n" +
+	"updateTime\x12\x1f\n" +
+	"\vreboot_time\x18* \x01(\tR\n" +
+	"rebootTime\x12(\n" +
+	"\x10server_time_zone\x18+ \x01(\tR\x0eserverTimeZone\x12'\n" +
+	"\x0fschedule_reason\x18, \x01(\tR\x0escheduleReason\x129\n" +
+	"\x19server_utc_offset_seconds\x18- \x01(\x05R\x16serverUtcOffsetSeconds\x12%\n" +
+	"\x0ereboot_enabled\x18. \x01(\bR\rrebootEnabled\x12)\n" +
+	"\x10schedule_drifted\x18/ \x01(\bR\x0fscheduleDrifted\x12)\n" +
+	"\x10schedule_managed\x180 \x01(\bR\x0fscheduleManaged\x12*\n" +
+	"\x11saved_update_time\x181 \x01(\tR\x0fsavedUpdateTime\x12*\n" +
+	"\x11saved_reboot_time\x182 \x01(\tR\x0fsavedRebootTime\x12.\n" +
+	"\x13saved_native_reboot\x183 \x01(\bR\x11savedNativeReboot\x12/\n" +
+	"\x13schedule_repairable\x184 \x01(\bR\x12scheduleRepairable\x12\x1f\n" +
+	"\vtimer_delay\x185 \x01(\tR\n" +
+	"timerDelay\x12%\n" +
+	"\x0etimer_calendar\x186 \x01(\tR\rtimerCalendar\x126\n" +
+	"\x17reboot_settings_unknown\x187 \x01(\bR\x15rebootSettingsUnknown\x120\n" +
+	"\x14saved_reboot_enabled\x188 \x01(\bR\x12savedRebootEnabled\x120\n" +
+	"\x14schedule_reason_code\x189 \x01(\tR\x12scheduleReasonCode\x122\n" +
+	"\x15schedule_reason_timer\x18: \x01(\tR\x13scheduleReasonTimer\"\xbd\x01\n" +
 	"\x0fDockwellRelease\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12#\n" +
 	"\rcontrol_plane\x18\x02 \x01(\tR\fcontrolPlane\x12\x16\n" +

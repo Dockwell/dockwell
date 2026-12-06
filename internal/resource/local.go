@@ -410,6 +410,14 @@ func (l Local) Plan(ctx context.Context, desired []Desired) ([]Step, error) {
 			steps = append(steps, step)
 			continue
 		}
+		if j, ok := d.(TransitionJudge); ok {
+			step, err := j.Transition(ctx, want.Ref, spec)
+			if err != nil {
+				return nil, fmt.Errorf("can't plan %s: %w", want.Ref, err)
+			}
+			steps = append(steps, step)
+			continue
+		}
 		actual, err := Observe(ctx, d, want.Ref)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s: %w", want.Ref, err)

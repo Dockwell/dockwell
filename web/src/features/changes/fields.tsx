@@ -17,11 +17,13 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { type ReactNode, useMemo } from "react";
 
 import { shownImage, shownRef } from "../../lib/built";
+import { useScheduleWords } from "../updates/scheduleWords";
 import { asGoodAsRoot } from "./plan";
 
 /** What the rows of a plan are read from: a resource's kind and what changes in it. */
 export interface FieldSource {
   kind: string;
+  scheduleZone?: string | undefined;
   /** The tunnel a route is published through, by name, as the plan's steps at Cloudflare say it (ADR 0104). */
   tunnel?: string;
   /** Domains of the route resources this plan describes. */
@@ -127,10 +129,15 @@ export function spacedDuration(value: string): string {
 }
 
 export function useFieldRows(): FieldRows {
+  const scheduleWords = useScheduleWords();
   const { t } = useLingui();
   return useMemo(() => {
     const labels: Readonly<Record<string, string>> = {
       image: t`image`,
+      update_time: t`Update time`,
+      reboot_time: t`Reboot time`,
+      reboot_policy: t`Reboot policy`,
+      reboot_command: t`Reboot command`,
       command: t`command`,
       entrypoint: t`entrypoint`,
       no_entrypoint: t`runs no entrypoint`,
@@ -199,6 +206,7 @@ export function useFieldRows(): FieldRows {
       "database.user": t`database user`,
       // A server's own record, which holds its labels (ADR 0091).
       "server.host": t`server`,
+      "updates.schedule": t`automatic update schedule`,
       // How one of an app's needs is met, such as its database (ADR 0084).
       link: t({ message: "link", context: "an app's need, met" }),
     };
@@ -633,6 +641,7 @@ export function useFieldRows(): FieldRows {
 
     const rows = ({
       kind,
+      scheduleZone,
       changes,
       hostAccess = [],
       keptPaths = [],
@@ -651,6 +660,13 @@ export function useFieldRows(): FieldRows {
       tunnel,
       routeName,
     }: FieldSource): PlanChange[] => {
+      if (kind === "updates.schedule") {
+        return changes.map((change) =>
+          plain(change.path, change, labels[change.path] ?? humanize(change.path), (value) =>
+            said(scheduleWords(value, scheduleZone ?? "")),
+          ),
+        );
+      }
       // What a route that signs people in has of its provider is the provider's, as
       // saved, which its own plan says: one row says the route takes it (ADR 0087).
       const fromProvider = changes.some((c) => c.path.startsWith(FILLED));
@@ -863,7 +879,7 @@ export function useFieldRows(): FieldRows {
         .map(({ row }) => row);
     };
     return Object.assign(rows, { kindWord: (kind: string) => kinds[kind] });
-  }, [t]);
+  }, [scheduleWords, t]);
 }
 
 /** Where a route keeps what it has of its sign-in provider, which the control plane fills in. */

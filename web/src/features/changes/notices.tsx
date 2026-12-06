@@ -21,7 +21,6 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-
 import { shownRef } from "../../lib/built";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
@@ -36,6 +35,7 @@ import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../se
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
+import { useScheduleWords } from "../updates/scheduleWords";
 import {
   asGoodAsRoot,
   changing,
@@ -158,6 +158,7 @@ export function needsPasskey(plan: Plan | undefined): boolean {
       accessOf(plan).some((a) => a.kind === HostAccessKind.CLOUDFLARE_TAKEOVER) ||
       installs(plan) ||
       reboots(plan) ||
+      plan.resources.some((r) => r.resource?.kind === "updates.schedule" && r.action !== PlanAction.NONE) ||
       // A removal cuts a server off and revokes what it holds (ADR 0090).
       plan.removes !== undefined ||
       (plan.meshNeedsPasskey ?? plan.resources.some((r) => r.resource?.kind === "fleet.mesh")) ||
@@ -1105,6 +1106,7 @@ export function useDataLeft(
  * so they translate, and leads with the fact of any it doesn't.
  */
 export function useWarnings(plan: Plan | undefined, applied = false, serving: readonly string[] = []): Notice[] {
+  const scheduleWords = useScheduleWords();
   const { t, i18n } = useLingui();
   const managed = useManagedElsewhere();
   const mesh = useMeshWords();
@@ -1128,6 +1130,51 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "automatic_update_catch_up": {
+        const [delay, reboot] = note.names;
+        return {
+          key,
+          title: delay ? t`Updates can run within ${delay} of applying` : t`Updates can run soon after applying`,
+          detail: reboot === "true" ? t`The server may reboot afterward.` : undefined,
+        };
+      }
+      case "automatic_update_unmanaged_time": {
+        const [slot, zone = ""] = note.names;
+        return {
+          key,
+          title: t`The current update time stays in effect without Dockwell management`,
+          detail: slot ? scheduleWords(slot, zone) : undefined,
+        };
+      }
+      case "automatic_update_unmanaged_reboot": {
+        const [setting, zone = ""] = note.names;
+        return {
+          key,
+          title: t`The resulting reboot setting stays in effect without Dockwell management`,
+          detail: setting ? scheduleWords(setting, zone) : undefined,
+        };
+      }
+      case "automatic_update_reboot_next_day":
+        return { key, title: t`Reboot may wait until the next day` };
+      case "automatic_update_drift":
+        return { key, title: t`Changed outside Dockwell`, detail: list(note.names) };
+      case "automatic_update_kept_files":
+        return { key, title: t`Keeps settings edited outside Dockwell`, detail: list(note.names) };
+      case "automatic_update_timer_defaults":
+        return { key, title: t`Restores the distribution’s catch-up and delay settings` };
+      case "automatic_update_delay": {
+        const delay = note.names[0];
+        if (!delay) break;
+        return { key, title: t`The timer keeps its delay of up to ${delay}` };
+      }
+      case "automatic_update_reboot_off":
+        return { key, title: t`Turns off automatic reboots after package updates` };
+      case "automatic_update_reboot": {
+        const [time, zone = ""] = note.names;
+        if (!time) break;
+        const when = scheduleWords(time, zone);
+        return { key, title: t`When updates need a reboot, the server goes offline at ${when}` };
+      }
       case "postgres_replica_wal_limit_lowered": {
         const [primary, current, limit] = note.names;
         if (!primary || !current || !limit) break;

@@ -62,10 +62,17 @@ type result struct {
 // decides. A run out of time gets SIGTERM, with everything it started, and
 // SIGKILL a grace later, if it hasn't ended by then.
 func (r *Reader) run(ctx context.Context, what, path string, timeout time.Duration, args ...string) (result, error) {
+	return r.runWithEnv(ctx, what, path, timeout, nil, args...)
+}
+
+func (r *Reader) runWithEnv(ctx context.Context, what, path string, timeout time.Duration, extraEnv []string, args ...string) (result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.path(path), args...) //nolint:gosec // a fixed path under the root, with arguments the tool listed itself
 	cmd.Env = env
+	if len(extraEnv) != 0 {
+		cmd.Env = append(append([]string(nil), env...), extraEnv...)
+	}
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out := &capped{max: maxOutput}

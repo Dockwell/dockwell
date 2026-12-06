@@ -209,7 +209,7 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 		return nil, err
 	}
 	summary := strings.TrimSpace(req.Msg.GetSummary())
-	if summary == "" {
+	if summary == "" && (len(req.Msg.GetEdits()) != 1 || req.Msg.GetEdits()[0].GetResource().GetKind() != "updates.schedule" || req.Msg.GetEdits()[0].GetSpec().GetAutomaticUpdateSchedule() == nil) {
 		return nil, authapi.ReasonError(connect.CodeInvalidArgument, errors.New("a change needs a summary that says what it is for, such as \"Add a staging environment\""), "invalid")
 	}
 	for _, e := range req.Msg.GetEdits() {
@@ -422,6 +422,17 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 			return nil, fail(err)
 		}
 		also.Notes = append(slices.Clip(also.Notes), notes...)
+	}
+	if summary == "" && len(edits) == 1 && edits[0].Ref.Kind == "updates.schedule" {
+		name := edits[0].Ref.Scope
+		_ = h.db.View(ctx, func(tx *store.Tx) error {
+			server, err := tx.GetServer(ctx, name)
+			if err == nil {
+				name = server.Name
+			}
+			return err
+		})
+		summary = "Change automatic updates on " + name
 	}
 	plan, err := h.engine.Propose(ctx, revision.Proposal{
 		Summary: summary, Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
@@ -2156,7 +2167,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 		ids[r.Ref] = r.ID
 		out.Resources = append(out.Resources, &dockwellv1.PlannedResource{
 			Id: r.ID, Resource: resourcepb.Ref(r.Ref), Action: resourcepb.Action(r.Action), BaseRevision: int64(r.Base),
-			Changes: resourcepb.Changes(r.Changes), Servers: r.Servers, PreviousServers: r.Previous,
+			Changes: resourcepb.Changes(r.Changes), Servers: r.Servers, PreviousServers: r.Previous, UpdateSchedule: r.UpdateSchedule,
 			HostAccess: resourcepb.HostAccess(r.HostAccess), Install: resourcepb.Install(r.Install), Reboot: resourcepb.Reboot(r.Reboot), Unit: resourcepb.Unit(r.Unit), Toolbox: r.Toolbox.Proto(), DockerDaemon: r.DockerDaemon, DockerMaintenance: r.DockerMaintenance, Panel: resourcepb.Panel(r.Panel),
 			AgentUpgrade:  resourcepb.AgentUpgrade(r.AgentUpgrade),
 			LetsGo:        r.Forget,
