@@ -216,10 +216,11 @@ function CopyCell({
         <span className="phone-copy-text">
           <span className="phone-copy-label">{label}</span>
           <span className="phone-copy-none">
-            {none}
+            <span>{none}</span>
             {onSet ? (
               <>
-                {" · "}
+                {" "}
+                <span aria-hidden="true">·</span>{" "}
                 <Button aria-label={t`Set public address`} variant="ghost" size="sm" onClick={onSet}>
                   <Trans>Set</Trans>
                 </Button>

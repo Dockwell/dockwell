@@ -349,7 +349,7 @@ func (g *gate) lock(ctx context.Context) error {
 	case g.held <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		said := "the ingress is busy with something else on this server, so this stopped waiting for it"
+		said := "the ingress is busy with another change, so this stopped waiting and nothing changed. Try the change again once the other one finishes"
 		return resource.PlainlyBecause(resource.ReasonIngressBusy, said, fmt.Errorf("%s: %w", said, ctx.Err()))
 	}
 }
@@ -1485,7 +1485,7 @@ func (m *Manager) Verify(ctx context.Context, ref resource.Ref) error {
 		return err
 	}
 	if !st.Running {
-		err := fmt.Errorf("%s isn't running on this server", m.Proxy.Name())
+		err := errors.New(StoppedMessage(m.Proxy.Name()))
 		return resource.PlainlyBecause(resource.ReasonIngressStopped, err.Error(), err)
 	}
 	routes, err := m.Proxy.Routes(ctx)
@@ -1508,6 +1508,14 @@ func (m *Manager) Verify(ctx context.Context, ref resource.Ref) error {
 
 // ContainerName is the name of the proxy's container.
 const ContainerName = "dockwell-ingress"
+
+// LogCommand reads Caddy's log on the named server.
+const LogCommand = "dockwell logs read " + ContainerName + " --server <server>"
+
+// StoppedMessage says what happens while the ingress is stopped and how to look.
+func StoppedMessage(proxy string) string {
+	return fmt.Sprintf("%s isn't running on this server, so its routes don't answer. The agent starts it again within a minute. If it doesn't, read its log with %s", proxy, LogCommand)
+}
 
 // PublicPort reports a port the proxy holds while the server has routes, so a
 // service can't publish it. A server whose routes take no certificate holds its

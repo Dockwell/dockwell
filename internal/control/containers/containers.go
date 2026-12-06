@@ -457,7 +457,7 @@ func (h *Handler) Find(ctx context.Context, serverName, name string) (Server, *d
 		return Server{}, nil, err
 	}
 	if found.GetIngress() > 0 {
-		return Server{}, nil, authapi.ReasonError(connect.CodeNotFound, fmt.Errorf("%s runs this server's ingress, which is Dockwell's own, so it isn't among the containers Dockwell didn't make. See what it prints with docker logs %s on the server", name, name), "not_found")
+		return Server{}, nil, authapi.ReasonError(connect.CodeNotFound, fmt.Errorf("%s belongs to Dockwell's ingress on %s, so it can't be managed as an external container. Read the ingress log with dockwell logs read %s --server %s", name, s.Name, ingress.ContainerName, s.Name), "not_found")
 	}
 	if len(found.GetContainers()) == 0 {
 		return Server{}, nil, authapi.ReasonError(connect.CodeNotFound, fmt.Errorf("there's no container %s on %s. See what's there with dockwell containers list --server %s", name, s.Name, s.Name), "not_found")

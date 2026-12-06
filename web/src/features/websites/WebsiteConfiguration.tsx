@@ -145,6 +145,7 @@ function ConfigurationForm({ site }: { site: WebsiteInfo }) {
                 was={was}
                 server={site.serverId}
                 serverName={site.serverName}
+                websiteId={site.id}
                 errors={{ [refusedAt || "none"]: refusal || undefined }}
                 onChange={setNow}
               />

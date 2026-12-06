@@ -598,6 +598,8 @@ message EventSubject {
   string stopped = 108;
   // Scheme and host of a URL download.
   string source_origin = 109;
+  // The numeric UID and GID of a website folder made through Files, as uid:gid.
+  string file_owner = 110;
   // For service.value_reveal, which of the service's own environment variables
   // was revealed, by name; never its value. Numbered apart, as open work adds to
   // this message.

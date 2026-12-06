@@ -2511,6 +2511,8 @@ type EventSubject struct {
 	Stopped        string `protobuf:"bytes,108,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	// Scheme and host of a URL download.
 	SourceOrigin string `protobuf:"bytes,109,opt,name=source_origin,json=sourceOrigin,proto3" json:"source_origin,omitempty"`
+	// The numeric UID and GID of a website folder made through Files, as uid:gid.
+	FileOwner string `protobuf:"bytes,110,opt,name=file_owner,json=fileOwner,proto3" json:"file_owner,omitempty"`
 	// For service.value_reveal, which of the service's own environment variables
 	// was revealed, by name; never its value. Numbered apart, as open work adds to
 	// this message.
@@ -2643,6 +2645,13 @@ func (x *EventSubject) GetStopped() string {
 func (x *EventSubject) GetSourceOrigin() string {
 	if x != nil {
 		return x.SourceOrigin
+	}
+	return ""
+}
+
+func (x *EventSubject) GetFileOwner() string {
+	if x != nil {
+		return x.FileOwner
 	}
 	return ""
 }
@@ -3069,7 +3078,7 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\bprevious\x18\x04 \x01(\x0e2\x18.dockwell.v1.HealthStateR\bprevious\x12\x16\n" +
 	"\x06output\x18\x05 \x01(\tR\x06output\x12\x14\n" +
 	"\x05flips\x18\x06 \x01(\x05R\x05flips\x120\n" +
-	"\x05since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\xb4\x03\n" +
+	"\x05since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\xd3\x03\n" +
 	"\fEventSubject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -3087,6 +3096,8 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x0fentries_skipped\x18k \x01(\x04R\x0eentriesSkipped\x12\x18\n" +
 	"\astopped\x18l \x01(\tR\astopped\x12#\n" +
 	"\rsource_origin\x18m \x01(\tR\fsourceOrigin\x12\x1d\n" +
+	"\n" +
+	"file_owner\x18n \x01(\tR\tfileOwner\x12\x1d\n" +
 	"\n" +
 	"value_name\x18< \x01(\tR\tvalueName\"\xf0\x02\n" +
 	"\vEventMember\x12\x14\n" +

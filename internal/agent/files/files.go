@@ -103,6 +103,8 @@ type Server struct {
 	// the folder. Nil hears nothing.
 	RootsSaved func()
 
+	chownOwnedFolder func(fd, uid, gid int) error // test stand-in for Fchown
+
 	dataDir    string
 	logger     *slog.Logger
 	dockerRoot func(context.Context) (string, error)

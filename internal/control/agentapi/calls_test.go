@@ -1704,13 +1704,25 @@ func TestAnOlderAgentIsToUpdate(t *testing.T) {
 		"firewall": {func() error { _, err := session.Firewall(t.Context()); return err }, func(c *agentv1.Call) bool { return c.GetFirewall() != nil }},
 		"ssh":      {func() error { _, err := session.SSH(t.Context()); return err }, func(c *agentv1.Call) bool { return c.GetSsh() != nil }},
 		"fail2ban": {func() error { _, err := session.Fail2ban(t.Context()); return err }, func(c *agentv1.Call) bool { return c.GetFail2Ban() != nil }},
+		"make owned folder": {
+			func() error {
+				out, err := session.MakeFile(t.Context(), "/srv/site", dockwellv1.FileType_FILE_TYPE_DIRECTORY, "", "82:82")
+				if out != nil {
+					return fmt.Errorf("older agent unexpectedly made a folder: %v", out)
+				}
+				return err
+			},
+			func(c *agentv1.Call) bool {
+				return c.GetMakeOwnedFolder().GetPath() == "/srv/site" && c.GetMakeOwnedFolder().GetOwner() == "82:82"
+			},
+		},
 	}
 	for name, r := range reads {
 		done := make(chan error, 1)
 		go func() { done <- r.read() }()
 		msg, err := nextCall(stream)
 		if err != nil || !r.is(msg.GetCall()) {
-			t.Fatalf("the control plane sent %v, %v, want a %s read", msg, err, name)
+			t.Fatalf("the control plane sent %v, %v, want a %s call", msg, err, name)
 		}
 		if err := stream.Send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Result{Result: &agentv1.CallResult{
 			Id: msg.GetCall().GetId(), Result: &agentv1.CallResult_Error{Error: &agentv1.CallError{Message: "this agent doesn't know that call; update it to the control plane's version"}},
@@ -1718,7 +1730,7 @@ func TestAnOlderAgentIsToUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := <-done; !errors.Is(err, agentapi.ErrAgentOutdated) {
-			t.Errorf("an older agent's answer to a %s read reads as %v", name, err)
+			t.Errorf("an older agent's answer to a %s call reads as %v", name, err)
 		}
 	}
 

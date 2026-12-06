@@ -7,6 +7,7 @@ import {
   type Domain,
   type DomainRoute,
   DomainService,
+  IngressProblem,
   type ListDomainsResponse,
   ResourceService,
   type ServiceInfo,
@@ -89,6 +90,8 @@ export interface DomainLook {
   message: string;
   /** It serves with no certificate here, as TLS ends before this server. */
   noCertificate?: boolean;
+  /** The server whose Caddy process stopped. */
+  ingressStopped?: { id: string; name: string };
   /** The server it's waiting to hear from, when there's nothing else to go on. */
   unreported?: { id: string; name: string };
   /** No server runs it any more, so nothing answers for it and nothing will say why. */
@@ -268,6 +271,13 @@ export function lookOf(domain: Domain, now = Date.now()): DomainLook {
 /** The worst of what a domain's servers say, as it needs them all. */
 function heardFrom(domain: Domain, now: number): DomainLook {
   for (const server of domain.servers) {
+    if (server.ingress?.problem === IngressProblem.NOT_RUNNING) {
+      return {
+        state: "failed",
+        message: server.ingress.message,
+        ingressStopped: { id: server.serverId, name: server.serverName },
+      };
+    }
     if (server.ingress?.message) return { state: "failed", message: server.ingress.message };
   }
   for (const server of domain.servers) {

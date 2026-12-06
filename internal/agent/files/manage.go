@@ -242,6 +242,9 @@ func (s *Server) MakeOwnedFolder(ctx context.Context, p, owner, confirmed string
 	if err != nil {
 		return nil, err
 	}
+	if uid == 0 || gid == 0 {
+		return nil, errors.New("a website folder needs a non-root user and group")
+	}
 	return s.makeFile(ctx, p, dockwellv1.FileType_FILE_TYPE_DIRECTORY, confirmed, &[2]uint32{uid, gid})
 }
 
@@ -291,7 +294,11 @@ func (s *Server) make(ctx context.Context, t *trail, p string, kind dockwellv1.F
 		return refuse(notAnswering(tg.where))
 	}
 	if owner != nil {
-		st, err := makeOwnedAt(tg.dir(), tg.name, *owner)
+		chown := s.chownOwnedFolder
+		if chown == nil {
+			chown = unix.Fchown
+		}
+		st, err := makeOwnedAt(tg.dir(), tg.name, *owner, chown)
 		switch {
 		case errors.Is(err, unix.EEXIST):
 			return refuse(exists(tg.where, "nothing was made"))
@@ -372,7 +379,7 @@ func makeAt(dir int, name string, kind dockwellv1.FileType) (int, error) {
 }
 
 // makeOwnedAt sets the owner and mode before the directory appears at name.
-func makeOwnedAt(dir int, name string, owner [2]uint32) (st unix.Stat_t, err error) {
+func makeOwnedAt(dir int, name string, owner [2]uint32, chown func(fd, uid, gid int) error) (st unix.Stat_t, err error) {
 	stage := ".dockwell-" + id.New("mkdir")
 	if err := unix.Mkdirat(dir, stage, 0o700); err != nil {
 		return st, err
@@ -397,7 +404,7 @@ func makeOwnedAt(dir int, name string, owner [2]uint32) (st unix.Stat_t, err err
 			_ = unix.Unlinkat(dir, stage, unix.AT_REMOVEDIR)
 		}
 	}()
-	if err := unix.Fchown(fd, int(owner[0]), int(owner[1])); err != nil {
+	if err := chown(fd, int(owner[0]), int(owner[1])); err != nil {
 		return st, fmt.Errorf("can't set the folder's owner: %w", err)
 	}
 	if err := unix.Fchmod(fd, madeDirMode); err != nil {

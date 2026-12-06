@@ -860,10 +860,11 @@ type MakeFileRequest struct {
 	// it's a way back onto the server. Call without it first: it checks
 	// everything else, then refuses with the reason needs_step_up. With it,
 	// path has to be where the server resolves it, as ListFiles gives a
-	// folder.
+	// folder. For a website, send its saved path and confirm the resolved path.
 	Proof string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
-	// Optional owner for a new directory, as numeric uid:gid. Empty inherits ownership.
-	FolderOwner   string `protobuf:"bytes,5,opt,name=folder_owner,json=folderOwner,proto3" json:"folder_owner,omitempty"`
+	// Optional website ID. The path and server must match its saved folder.
+	// The server takes the owner from the website.
+	WebsiteId     string `protobuf:"bytes,5,opt,name=website_id,json=websiteId,proto3" json:"website_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -926,9 +927,9 @@ func (x *MakeFileRequest) GetProof() string {
 	return ""
 }
 
-func (x *MakeFileRequest) GetFolderOwner() string {
+func (x *MakeFileRequest) GetWebsiteId() string {
 	if x != nil {
-		return x.FolderOwner
+		return x.WebsiteId
 	}
 	return ""
 }
@@ -4617,13 +4618,14 @@ const file_dockwell_v1_file_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12*\n" +
 	"\x04file\x18\x02 \x01(\v2\x16.dockwell.v1.FileEntryR\x04file\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x1e\n" +
-	"\vway_back_in\x18\x04 \x01(\bR\twayBackIn\"\xa6\x01\n" +
+	"\vway_back_in\x18\x04 \x01(\bR\twayBackIn\"\xa2\x01\n" +
 	"\x0fMakeFileRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12)\n" +
 	"\x04type\x18\x03 \x01(\x0e2\x15.dockwell.v1.FileTypeR\x04type\x12\x14\n" +
-	"\x05proof\x18\x04 \x01(\tR\x05proof\x12!\n" +
-	"\ffolder_owner\x18\x05 \x01(\tR\vfolderOwner\"r\n" +
+	"\x05proof\x18\x04 \x01(\tR\x05proof\x12\x1d\n" +
+	"\n" +
+	"website_id\x18\x05 \x01(\tR\twebsiteId\"r\n" +
 	"\x10MakeFileResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12*\n" +
 	"\x04file\x18\x02 \x01(\v2\x16.dockwell.v1.FileEntryR\x04file\x12\x1e\n" +
