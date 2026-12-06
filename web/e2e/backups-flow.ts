@@ -130,7 +130,7 @@ export async function backupsFlow(page: Page, { origin, step, shoot }: BackupsFl
   await planned.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
   await planned.getByRole("button", { name: "Done" }).click();
   await schedules
-    .getByText(/Keeps 14/)
+    .getByText(/^Keeps the newest 14 · /)
     .first()
     .waitFor({ timeout: 15_000 });
 
