@@ -27,6 +27,7 @@ import (
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/catalog/folder"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/compose"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
@@ -458,8 +459,11 @@ func (h *Handler) InstallCatalogEntry(ctx context.Context, req *connect.Request[
 		return nil, h.internal(ctx, err)
 	}
 	change, err := h.imports.PlanInstall(ctx, composeapi.Install{
-		Project:    project,
-		Summary:    fmt.Sprintf("Install %s %s as %s", entry.GetName(), entry.GetVersion(), project),
+		Project: project,
+		Summary: fmt.Sprintf("Install %s %s as %s", entry.GetName(), entry.GetVersion(), project),
+		SummaryMessage: changesummary.New(changesummary.InstallApp, map[string]string{
+			"app": entry.GetName(), "version": entry.GetVersion(), "project": project,
+		}),
 		Name:       entry.GetName(),
 		File:       []byte(chosen.GetCompose()),
 		Variables:  filled.Variables,
@@ -977,13 +981,18 @@ func (h *Handler) upgrade(ctx context.Context, m *dockwellv1.UpgradeCatalogInsta
 			}
 		}
 	}
+	var words *dockwellv1.ChangeSummary
+	if summary == "" {
+		summary, words = upgradeSummary(install.GetProject(), pin, entry)
+	}
 	return h.imports.PlanUpgrade(ctx, composeapi.Upgrade{
-		Architectures: &runs,
-		Project:       install.GetProjectId(),
-		Environment:   install.GetEnvironmentId(),
-		Summary:       cmp.Or(summary, upgradeSummary(install.GetProject(), pin, entry)),
-		FromRelease:   pin.GetVersion(),
-		Release:       entry.GetVersion(),
+		SummaryMessage: words,
+		Architectures:  &runs,
+		Project:        install.GetProjectId(),
+		Environment:    install.GetEnvironmentId(),
+		Summary:        summary,
+		FromRelease:    pin.GetVersion(),
+		Release:        entry.GetVersion(),
 
 		FromCatalogRelease: pin.GetRelease(),
 		CatalogRelease:     entry.GetRelease(),
@@ -1008,11 +1017,18 @@ func (h *Handler) upgrade(ctx context.Context, m *dockwellv1.UpgradeCatalogInsta
 // upgradeSummary says what upgrading an install does: from one version of its app to
 // another, or, for a release that keeps the version, to the entry's next release of
 // the same version, never a step from a version to itself.
-func upgradeSummary(project string, pin *resourcev1.CatalogPin, entry *catalogv1.Entry) string {
-	if pin.GetVersion() == entry.GetVersion() {
-		return fmt.Sprintf("Upgrade %s to release %d of %s, the same %s", project, entry.GetRelease(), entry.GetName(), entry.GetVersion())
+func upgradeSummary(project string, pin *resourcev1.CatalogPin, entry *catalogv1.Entry) (string, *dockwellv1.ChangeSummary) {
+	version := entry.GetVersion()
+	if pin.GetVersion() == version {
+		app, release := entry.GetName(), entry.GetRelease()
+		return fmt.Sprintf("Upgrade %s to release %d of %s, the same %s", project, release, app, version),
+			changesummary.New(changesummary.UpgradeCatalogRelease, map[string]string{
+				"project": project, "release": strconv.FormatUint(uint64(release), 10), "app": app, "version": version,
+			})
 	}
-	return fmt.Sprintf("Upgrade %s from %s to %s", project, pin.GetVersion(), entry.GetVersion())
+	from := pin.GetVersion()
+	return fmt.Sprintf("Upgrade %s from %s to %s", project, from, version),
+		changesummary.New(changesummary.UpgradeCatalogVersion, map[string]string{"project": project, "from": from, "version": version})
 }
 
 // SetCatalogCompanion plans adding one of an install's companions, or taking it away,
@@ -1126,19 +1142,23 @@ func (h *Handler) SetCatalogCompanion(ctx context.Context, req *connect.Request[
 		return nil, h.internal(ctx, err)
 	}
 	summary := fmt.Sprintf("Add %s to %s", companion.GetLabel(), install.GetProject())
+	kind := changesummary.AddCatalogCompanion
 	if !m.GetOn() {
+		kind = changesummary.RemoveCatalogCompanion
 		summary = fmt.Sprintf("Remove %s from %s", companion.GetLabel(), install.GetProject())
 	}
+	words := changesummary.New(kind, map[string]string{"app": companion.GetLabel(), "project": install.GetProject()})
 	change, err := h.imports.PlanUpgrade(ctx, composeapi.Upgrade{
-		Project:     install.GetProjectId(),
-		Environment: install.GetEnvironmentId(),
-		Summary:     summary,
-		Name:        found.display,
-		File:        []byte(file),
-		Variables:   variables,
-		Stands:      stands,
-		Pin:         newPin,
-		Companion:   true,
+		Project:        install.GetProjectId(),
+		Environment:    install.GetEnvironmentId(),
+		Summary:        summary,
+		SummaryMessage: words,
+		Name:           found.display,
+		File:           []byte(file),
+		Variables:      variables,
+		Stands:         stands,
+		Pin:            newPin,
+		Companion:      true,
 
 		Old:          old.GetFile(),
 		OldVariables: oldVariables,

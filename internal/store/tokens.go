@@ -52,6 +52,18 @@ type APIToken struct {
 // ErrTokenNotDeploy reports an attempt to set a deploy repository on a non-deploy token.
 var ErrTokenNotDeploy = errors.New("token is not a deploy token")
 
+// LocalHost identifies a token made for local access and gives its hostname,
+// extracted from the recorded shell account. The hostname may be absent.
+func (t APIToken) LocalHost() (string, bool) {
+	if t.LocalAccount == "" {
+		return "", false
+	}
+	if at := strings.LastIndexByte(t.LocalAccount, '@'); at >= 0 {
+		return t.LocalAccount[at+1:], true
+	}
+	return "", true
+}
+
 // Narrowed reports a token that acts in some projects or as a lower role than its
 // maker's (ADR 0071).
 func (t *APIToken) Narrowed() bool { return t.Projects != nil || t.Role != "" }

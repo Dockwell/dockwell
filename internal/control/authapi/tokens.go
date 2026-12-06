@@ -253,6 +253,9 @@ func tokenProto(t *store.APIToken) *dockwellv1.Token {
 	case store.ScopeReadWrite:
 		out.Scope = dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE
 	}
+	if host, ok := t.LocalHost(); ok {
+		out.LocalHost = &host
+	}
 	if t.DeployService != "" {
 		out.Scope = dockwellv1.TokenScope_TOKEN_SCOPE_DEPLOY
 		out.DeployService, out.DeployEnvironment, out.DeployRepository = t.DeployService, t.DeployEnvironment, t.DeployRepository

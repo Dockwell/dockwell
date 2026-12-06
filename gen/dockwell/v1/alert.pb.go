@@ -372,7 +372,14 @@ type Alert struct {
 	// Whether no channel took its newest message: each one it went to refused it,
 	// or couldn't be reached, at least once and never took it since. Unset while
 	// its first tries are still going, and where nothing went (sent_time unset).
-	Undelivered   bool `protobuf:"varint,23,opt,name=undelivered,proto3" json:"undelivered,omitempty"`
+	Undelivered bool `protobuf:"varint,23,opt,name=undelivered,proto3" json:"undelivered,omitempty"`
+	// The built-in rule's condition, or unset for a rule named by a person.
+	BuiltInRule v1alpha1.AlertRule_Condition `protobuf:"varint,40,opt,name=built_in_rule,json=builtInRule,proto3,enum=dockwell.resource.v1alpha1.AlertRule_Condition" json:"built_in_rule,omitempty"`
+	// The threshold used to word the built-in rule at the time of firing.
+	RuleThreshold uint32 `protobuf:"varint,41,opt,name=rule_threshold,json=ruleThreshold,proto3" json:"rule_threshold,omitempty"`
+	// Why the check failed, apart, when it timed out.
+	CheckTimeout  *durationpb.Duration `protobuf:"bytes,42,opt,name=check_timeout,json=checkTimeout,proto3" json:"check_timeout,omitempty"`
+	CheckFailures uint32               `protobuf:"varint,43,opt,name=check_failures,json=checkFailures,proto3" json:"check_failures,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -566,6 +573,34 @@ func (x *Alert) GetUndelivered() bool {
 		return x.Undelivered
 	}
 	return false
+}
+
+func (x *Alert) GetBuiltInRule() v1alpha1.AlertRule_Condition {
+	if x != nil {
+		return x.BuiltInRule
+	}
+	return v1alpha1.AlertRule_Condition(0)
+}
+
+func (x *Alert) GetRuleThreshold() uint32 {
+	if x != nil {
+		return x.RuleThreshold
+	}
+	return 0
+}
+
+func (x *Alert) GetCheckTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.CheckTimeout
+	}
+	return nil
+}
+
+func (x *Alert) GetCheckFailures() uint32 {
+	if x != nil {
+		return x.CheckFailures
+	}
+	return 0
 }
 
 // AcknowledgeAlertRequest names an open alert.
@@ -1186,9 +1221,10 @@ type IncidentChange struct {
 	// The revision on the app or server, if the change made one.
 	Revision int64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
 	// The name of the resource this revision belongs to.
-	ResourceName  string `protobuf:"bytes,6,opt,name=resource_name,json=resourceName,proto3" json:"resource_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ResourceName   string         `protobuf:"bytes,6,opt,name=resource_name,json=resourceName,proto3" json:"resource_name,omitempty"`
+	SummaryMessage *ChangeSummary `protobuf:"bytes,20,opt,name=summary_message,json=summaryMessage,proto3" json:"summary_message,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *IncidentChange) Reset() {
@@ -1261,6 +1297,13 @@ func (x *IncidentChange) GetResourceName() string {
 		return x.ResourceName
 	}
 	return ""
+}
+
+func (x *IncidentChange) GetSummaryMessage() *ChangeSummary {
+	if x != nil {
+		return x.SummaryMessage
+	}
+	return nil
 }
 
 // IncidentSuspect points to the most recent relevant change before firing.
@@ -1513,7 +1556,9 @@ type AlertRuleInfo struct {
 	// Until when a mute holds what it sends. Unset when none does.
 	MutedUntil *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=muted_until,json=mutedUntil,proto3" json:"muted_until,omitempty"`
 	// Whether Dockwell made it, as one of an install's first rules.
-	BuiltIn       bool `protobuf:"varint,9,opt,name=built_in,json=builtIn,proto3" json:"built_in,omitempty"`
+	BuiltIn bool `protobuf:"varint,9,opt,name=built_in,json=builtIn,proto3" json:"built_in,omitempty"`
+	// Message ID for the condition's title, independent of the rule's name.
+	TitleKind     v1alpha1.AlertRule_Condition `protobuf:"varint,20,opt,name=title_kind,json=titleKind,proto3,enum=dockwell.resource.v1alpha1.AlertRule_Condition" json:"title_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1609,6 +1654,13 @@ func (x *AlertRuleInfo) GetBuiltIn() bool {
 		return x.BuiltIn
 	}
 	return false
+}
+
+func (x *AlertRuleInfo) GetTitleKind() v1alpha1.AlertRule_Condition {
+	if x != nil {
+		return x.TitleKind
+	}
+	return v1alpha1.AlertRule_Condition(0)
 }
 
 // AlertCheckInfo is a check, how it stands, and its last runs.
@@ -1737,7 +1789,9 @@ type AlertCheckRun struct {
 	Said string `protobuf:"bytes,5,opt,name=said,proto3" json:"said,omitempty"`
 	// True for a run that didn't start, as every slot for runs was taken: it says
 	// nothing of the address, and counts neither as up nor as a failure.
-	Skipped       bool `protobuf:"varint,6,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	Skipped bool `protobuf:"varint,6,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	// Present when the failure was a timeout. The duration is the allowed wait.
+	Timeout       *durationpb.Duration `protobuf:"bytes,20,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1812,6 +1866,13 @@ func (x *AlertCheckRun) GetSkipped() bool {
 		return x.Skipped
 	}
 	return false
+}
+
+func (x *AlertCheckRun) GetTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.Timeout
+	}
+	return nil
 }
 
 // ListAlertChecksRequest asks for every check.
@@ -2942,7 +3003,7 @@ var File_dockwell_v1_alert_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x17dockwell/v1/alert.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8c\a\n" +
+	"\x17dockwell/v1/alert.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xef\b\n" +
 	"\x05Alert\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\arule_id\x18\x02 \x01(\tR\x06ruleId\x12\x1b\n" +
@@ -2969,7 +3030,11 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x05value\x18\x14 \x01(\x05R\x05value\x12E\n" +
 	"\x10acknowledge_time\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\x0facknowledgeTime\x12;\n" +
 	"\x0facknowledged_by\x18\x16 \x01(\v2\x12.dockwell.v1.ActorR\x0eacknowledgedBy\x12 \n" +
-	"\vundelivered\x18\x17 \x01(\bR\vundelivered\")\n" +
+	"\vundelivered\x18\x17 \x01(\bR\vundelivered\x12S\n" +
+	"\rbuilt_in_rule\x18( \x01(\x0e2/.dockwell.resource.v1alpha1.AlertRule.ConditionR\vbuiltInRule\x12%\n" +
+	"\x0erule_threshold\x18) \x01(\rR\rruleThreshold\x12>\n" +
+	"\rcheck_timeout\x18* \x01(\v2\x19.google.protobuf.DurationR\fcheckTimeout\x12%\n" +
+	"\x0echeck_failures\x18+ \x01(\rR\rcheckFailures\")\n" +
 	"\x17AcknowledgeAlertRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"D\n" +
 	"\x18AcknowledgeAlertResponse\x12(\n" +
@@ -3019,14 +3084,15 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\vserver_name\x18\x15 \x01(\tR\n" +
 	"serverName\x12)\n" +
 	"\x10unreadable_route\x18\x16 \x01(\tR\x0funreadableRoute\x12E\n" +
-	"\x1funreadable_route_environment_id\x18\x17 \x01(\tR\x1cunreadableRouteEnvironmentId\"\xe2\x01\n" +
+	"\x1funreadable_route_environment_id\x18\x17 \x01(\tR\x1cunreadableRouteEnvironmentId\"\xa7\x02\n" +
 	"\x0eIncidentChange\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12.\n" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12(\n" +
 	"\x05actor\x18\x03 \x01(\v2\x12.dockwell.v1.ActorR\x05actor\x12\x18\n" +
 	"\asummary\x18\x04 \x01(\tR\asummary\x12\x1a\n" +
 	"\brevision\x18\x05 \x01(\x03R\brevision\x12#\n" +
-	"\rresource_name\x18\x06 \x01(\tR\fresourceName\"\xaf\x01\n" +
+	"\rresource_name\x18\x06 \x01(\tR\fresourceName\x12C\n" +
+	"\x0fsummary_message\x18\x14 \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x0esummaryMessage\"\xaf\x01\n" +
 	"\x0fIncidentSuspect\x123\n" +
 	"\x06change\x18\x01 \x01(\v2\x1b.dockwell.v1.IncidentChangeR\x06change\x12:\n" +
 	"\x06reason\x18\x02 \x01(\x0e2\".dockwell.v1.IncidentSuspectReasonR\x06reason\x12+\n" +
@@ -3040,7 +3106,7 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x01R\x05value\"U\n" +
 	"\vIncidentLog\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12(\n" +
-	"\x04line\x18\x02 \x01(\v2\x14.dockwell.v1.LogLineR\x04line\"\xd8\x02\n" +
+	"\x04line\x18\x02 \x01(\v2\x14.dockwell.v1.LogLineR\x04line\"\xa8\x03\n" +
 	"\rAlertRuleInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x129\n" +
@@ -3053,7 +3119,9 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x0flast_fired_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\rlastFiredTime\x12;\n" +
 	"\vmuted_until\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"mutedUntil\x12\x19\n" +
-	"\bbuilt_in\x18\t \x01(\bR\abuiltIn\"\xb4\x02\n" +
+	"\bbuilt_in\x18\t \x01(\bR\abuiltIn\x12N\n" +
+	"\n" +
+	"title_kind\x18\x14 \x01(\x0e2/.dockwell.resource.v1alpha1.AlertRule.ConditionR\ttitleKind\"\xb4\x02\n" +
 	"\x0eAlertCheckInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12:\n" +
@@ -3062,14 +3130,15 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x05since\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12.\n" +
 	"\x04runs\x18\x06 \x03(\v2\x1a.dockwell.v1.AlertCheckRunR\x04runs\x12\x12\n" +
 	"\x04from\x18\a \x01(\tR\x04from\x12\x18\n" +
-	"\aproblem\x18\b \x01(\tR\aproblem\"\xc4\x01\n" +
+	"\aproblem\x18\b \x01(\tR\aproblem\"\xf9\x01\n" +
 	"\rAlertCheckRun\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\rR\x06status\x12-\n" +
 	"\x04took\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x04took\x12\x12\n" +
 	"\x04said\x18\x05 \x01(\tR\x04said\x12\x18\n" +
-	"\askipped\x18\x06 \x01(\bR\askipped\"\x18\n" +
+	"\askipped\x18\x06 \x01(\bR\askipped\x123\n" +
+	"\atimeout\x18\x14 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\x18\n" +
 	"\x16ListAlertChecksRequest\"N\n" +
 	"\x17ListAlertChecksResponse\x123\n" +
 	"\x06checks\x18\x01 \x03(\v2\x1b.dockwell.v1.AlertCheckInfoR\x06checks\"\x17\n" +
@@ -3262,12 +3331,13 @@ var file_dockwell_v1_alert_proto_goTypes = []any{
 	(v1alpha1.AlertRule_Severity)(0),    // 44: dockwell.resource.v1alpha1.AlertRule.Severity
 	(*timestamppb.Timestamp)(nil),       // 45: google.protobuf.Timestamp
 	(*Actor)(nil),                       // 46: dockwell.v1.Actor
-	(*Event)(nil),                       // 47: dockwell.v1.Event
-	(*LogLine)(nil),                     // 48: dockwell.v1.LogLine
-	(*v1alpha1.AlertRule)(nil),          // 49: dockwell.resource.v1alpha1.AlertRule
-	(*v1alpha1.AlertCheck)(nil),         // 50: dockwell.resource.v1alpha1.AlertCheck
-	(*durationpb.Duration)(nil),         // 51: google.protobuf.Duration
-	(*v1alpha1.AlertChannel)(nil),       // 52: dockwell.resource.v1alpha1.AlertChannel
+	(*durationpb.Duration)(nil),         // 47: google.protobuf.Duration
+	(*Event)(nil),                       // 48: dockwell.v1.Event
+	(*ChangeSummary)(nil),               // 49: dockwell.v1.ChangeSummary
+	(*LogLine)(nil),                     // 50: dockwell.v1.LogLine
+	(*v1alpha1.AlertRule)(nil),          // 51: dockwell.resource.v1alpha1.AlertRule
+	(*v1alpha1.AlertCheck)(nil),         // 52: dockwell.resource.v1alpha1.AlertCheck
+	(*v1alpha1.AlertChannel)(nil),       // 53: dockwell.resource.v1alpha1.AlertChannel
 }
 var file_dockwell_v1_alert_proto_depIdxs = []int32{
 	43, // 0: dockwell.v1.Alert.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
@@ -3278,80 +3348,85 @@ var file_dockwell_v1_alert_proto_depIdxs = []int32{
 	45, // 5: dockwell.v1.Alert.sent_time:type_name -> google.protobuf.Timestamp
 	45, // 6: dockwell.v1.Alert.acknowledge_time:type_name -> google.protobuf.Timestamp
 	46, // 7: dockwell.v1.Alert.acknowledged_by:type_name -> dockwell.v1.Actor
-	5,  // 8: dockwell.v1.AcknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
-	5,  // 9: dockwell.v1.UnacknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
-	5,  // 10: dockwell.v1.ListAlertsResponse.alerts:type_name -> dockwell.v1.Alert
-	5,  // 11: dockwell.v1.GetAlertIncidentResponse.alert:type_name -> dockwell.v1.Alert
-	45, // 12: dockwell.v1.GetAlertIncidentResponse.window_start:type_name -> google.protobuf.Timestamp
-	45, // 13: dockwell.v1.GetAlertIncidentResponse.window_end:type_name -> google.protobuf.Timestamp
-	14, // 14: dockwell.v1.GetAlertIncidentResponse.changes:type_name -> dockwell.v1.IncidentChange
-	15, // 15: dockwell.v1.GetAlertIncidentResponse.suspect:type_name -> dockwell.v1.IncidentSuspect
-	16, // 16: dockwell.v1.GetAlertIncidentResponse.metrics:type_name -> dockwell.v1.IncidentMetric
-	18, // 17: dockwell.v1.GetAlertIncidentResponse.logs:type_name -> dockwell.v1.IncidentLog
-	3,  // 18: dockwell.v1.GetAlertIncidentResponse.log_state:type_name -> dockwell.v1.IncidentLogState
-	47, // 19: dockwell.v1.GetAlertIncidentResponse.events:type_name -> dockwell.v1.Event
-	14, // 20: dockwell.v1.GetAlertIncidentResponse.changes_while_open:type_name -> dockwell.v1.IncidentChange
-	45, // 21: dockwell.v1.IncidentChange.time:type_name -> google.protobuf.Timestamp
-	46, // 22: dockwell.v1.IncidentChange.actor:type_name -> dockwell.v1.Actor
-	14, // 23: dockwell.v1.IncidentSuspect.change:type_name -> dockwell.v1.IncidentChange
-	1,  // 24: dockwell.v1.IncidentSuspect.reason:type_name -> dockwell.v1.IncidentSuspectReason
-	2,  // 25: dockwell.v1.IncidentMetric.kind:type_name -> dockwell.v1.IncidentMetricKind
-	17, // 26: dockwell.v1.IncidentMetric.points:type_name -> dockwell.v1.IncidentMetricPoint
-	45, // 27: dockwell.v1.IncidentMetricPoint.time:type_name -> google.protobuf.Timestamp
-	48, // 28: dockwell.v1.IncidentLog.line:type_name -> dockwell.v1.LogLine
-	49, // 29: dockwell.v1.AlertRuleInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertRule
-	45, // 30: dockwell.v1.AlertRuleInfo.last_fired_time:type_name -> google.protobuf.Timestamp
-	45, // 31: dockwell.v1.AlertRuleInfo.muted_until:type_name -> google.protobuf.Timestamp
-	50, // 32: dockwell.v1.AlertCheckInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertCheck
-	4,  // 33: dockwell.v1.AlertCheckInfo.state:type_name -> dockwell.v1.AlertCheckState
-	45, // 34: dockwell.v1.AlertCheckInfo.since:type_name -> google.protobuf.Timestamp
-	21, // 35: dockwell.v1.AlertCheckInfo.runs:type_name -> dockwell.v1.AlertCheckRun
-	45, // 36: dockwell.v1.AlertCheckRun.time:type_name -> google.protobuf.Timestamp
-	51, // 37: dockwell.v1.AlertCheckRun.took:type_name -> google.protobuf.Duration
-	20, // 38: dockwell.v1.ListAlertChecksResponse.checks:type_name -> dockwell.v1.AlertCheckInfo
-	19, // 39: dockwell.v1.ListAlertRulesResponse.rules:type_name -> dockwell.v1.AlertRuleInfo
-	45, // 40: dockwell.v1.AlertDelivery.time:type_name -> google.protobuf.Timestamp
-	26, // 41: dockwell.v1.AlertChannelInfo.last:type_name -> dockwell.v1.AlertDelivery
-	52, // 42: dockwell.v1.AlertChannelInfo.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
-	27, // 43: dockwell.v1.ListAlertChannelsResponse.channels:type_name -> dockwell.v1.AlertChannelInfo
-	26, // 44: dockwell.v1.ListAlertDeliveriesResponse.deliveries:type_name -> dockwell.v1.AlertDelivery
-	52, // 45: dockwell.v1.TestAlertChannelRequest.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
-	20, // 46: dockwell.v1.RunAlertCheckResponse.check:type_name -> dockwell.v1.AlertCheckInfo
-	26, // 47: dockwell.v1.TestAlertChannelResponse.delivery:type_name -> dockwell.v1.AlertDelivery
-	45, // 48: dockwell.v1.AlertMute.until:type_name -> google.protobuf.Timestamp
-	36, // 49: dockwell.v1.ListAlertMutesResponse.mutes:type_name -> dockwell.v1.AlertMute
-	36, // 50: dockwell.v1.MuteAlertsResponse.mute:type_name -> dockwell.v1.AlertMute
-	10, // 51: dockwell.v1.AlertService.ListAlerts:input_type -> dockwell.v1.ListAlertsRequest
-	12, // 52: dockwell.v1.AlertService.GetAlertIncident:input_type -> dockwell.v1.GetAlertIncidentRequest
-	24, // 53: dockwell.v1.AlertService.ListAlertRules:input_type -> dockwell.v1.ListAlertRulesRequest
-	22, // 54: dockwell.v1.AlertService.ListAlertChecks:input_type -> dockwell.v1.ListAlertChecksRequest
-	28, // 55: dockwell.v1.AlertService.ListAlertChannels:input_type -> dockwell.v1.ListAlertChannelsRequest
-	30, // 56: dockwell.v1.AlertService.ListAlertDeliveries:input_type -> dockwell.v1.ListAlertDeliveriesRequest
-	33, // 57: dockwell.v1.AlertService.RunAlertCheck:input_type -> dockwell.v1.RunAlertCheckRequest
-	32, // 58: dockwell.v1.AlertService.TestAlertChannel:input_type -> dockwell.v1.TestAlertChannelRequest
-	37, // 59: dockwell.v1.AlertService.ListAlertMutes:input_type -> dockwell.v1.ListAlertMutesRequest
-	39, // 60: dockwell.v1.AlertService.MuteAlerts:input_type -> dockwell.v1.MuteAlertsRequest
-	6,  // 61: dockwell.v1.AlertService.AcknowledgeAlert:input_type -> dockwell.v1.AcknowledgeAlertRequest
-	8,  // 62: dockwell.v1.AlertService.UnacknowledgeAlert:input_type -> dockwell.v1.UnacknowledgeAlertRequest
-	41, // 63: dockwell.v1.AlertService.UnmuteAlerts:input_type -> dockwell.v1.UnmuteAlertsRequest
-	11, // 64: dockwell.v1.AlertService.ListAlerts:output_type -> dockwell.v1.ListAlertsResponse
-	13, // 65: dockwell.v1.AlertService.GetAlertIncident:output_type -> dockwell.v1.GetAlertIncidentResponse
-	25, // 66: dockwell.v1.AlertService.ListAlertRules:output_type -> dockwell.v1.ListAlertRulesResponse
-	23, // 67: dockwell.v1.AlertService.ListAlertChecks:output_type -> dockwell.v1.ListAlertChecksResponse
-	29, // 68: dockwell.v1.AlertService.ListAlertChannels:output_type -> dockwell.v1.ListAlertChannelsResponse
-	31, // 69: dockwell.v1.AlertService.ListAlertDeliveries:output_type -> dockwell.v1.ListAlertDeliveriesResponse
-	34, // 70: dockwell.v1.AlertService.RunAlertCheck:output_type -> dockwell.v1.RunAlertCheckResponse
-	35, // 71: dockwell.v1.AlertService.TestAlertChannel:output_type -> dockwell.v1.TestAlertChannelResponse
-	38, // 72: dockwell.v1.AlertService.ListAlertMutes:output_type -> dockwell.v1.ListAlertMutesResponse
-	40, // 73: dockwell.v1.AlertService.MuteAlerts:output_type -> dockwell.v1.MuteAlertsResponse
-	7,  // 74: dockwell.v1.AlertService.AcknowledgeAlert:output_type -> dockwell.v1.AcknowledgeAlertResponse
-	9,  // 75: dockwell.v1.AlertService.UnacknowledgeAlert:output_type -> dockwell.v1.UnacknowledgeAlertResponse
-	42, // 76: dockwell.v1.AlertService.UnmuteAlerts:output_type -> dockwell.v1.UnmuteAlertsResponse
-	64, // [64:77] is the sub-list for method output_type
-	51, // [51:64] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	43, // 8: dockwell.v1.Alert.built_in_rule:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	47, // 9: dockwell.v1.Alert.check_timeout:type_name -> google.protobuf.Duration
+	5,  // 10: dockwell.v1.AcknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
+	5,  // 11: dockwell.v1.UnacknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
+	5,  // 12: dockwell.v1.ListAlertsResponse.alerts:type_name -> dockwell.v1.Alert
+	5,  // 13: dockwell.v1.GetAlertIncidentResponse.alert:type_name -> dockwell.v1.Alert
+	45, // 14: dockwell.v1.GetAlertIncidentResponse.window_start:type_name -> google.protobuf.Timestamp
+	45, // 15: dockwell.v1.GetAlertIncidentResponse.window_end:type_name -> google.protobuf.Timestamp
+	14, // 16: dockwell.v1.GetAlertIncidentResponse.changes:type_name -> dockwell.v1.IncidentChange
+	15, // 17: dockwell.v1.GetAlertIncidentResponse.suspect:type_name -> dockwell.v1.IncidentSuspect
+	16, // 18: dockwell.v1.GetAlertIncidentResponse.metrics:type_name -> dockwell.v1.IncidentMetric
+	18, // 19: dockwell.v1.GetAlertIncidentResponse.logs:type_name -> dockwell.v1.IncidentLog
+	3,  // 20: dockwell.v1.GetAlertIncidentResponse.log_state:type_name -> dockwell.v1.IncidentLogState
+	48, // 21: dockwell.v1.GetAlertIncidentResponse.events:type_name -> dockwell.v1.Event
+	14, // 22: dockwell.v1.GetAlertIncidentResponse.changes_while_open:type_name -> dockwell.v1.IncidentChange
+	45, // 23: dockwell.v1.IncidentChange.time:type_name -> google.protobuf.Timestamp
+	46, // 24: dockwell.v1.IncidentChange.actor:type_name -> dockwell.v1.Actor
+	49, // 25: dockwell.v1.IncidentChange.summary_message:type_name -> dockwell.v1.ChangeSummary
+	14, // 26: dockwell.v1.IncidentSuspect.change:type_name -> dockwell.v1.IncidentChange
+	1,  // 27: dockwell.v1.IncidentSuspect.reason:type_name -> dockwell.v1.IncidentSuspectReason
+	2,  // 28: dockwell.v1.IncidentMetric.kind:type_name -> dockwell.v1.IncidentMetricKind
+	17, // 29: dockwell.v1.IncidentMetric.points:type_name -> dockwell.v1.IncidentMetricPoint
+	45, // 30: dockwell.v1.IncidentMetricPoint.time:type_name -> google.protobuf.Timestamp
+	50, // 31: dockwell.v1.IncidentLog.line:type_name -> dockwell.v1.LogLine
+	51, // 32: dockwell.v1.AlertRuleInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertRule
+	45, // 33: dockwell.v1.AlertRuleInfo.last_fired_time:type_name -> google.protobuf.Timestamp
+	45, // 34: dockwell.v1.AlertRuleInfo.muted_until:type_name -> google.protobuf.Timestamp
+	43, // 35: dockwell.v1.AlertRuleInfo.title_kind:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	52, // 36: dockwell.v1.AlertCheckInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertCheck
+	4,  // 37: dockwell.v1.AlertCheckInfo.state:type_name -> dockwell.v1.AlertCheckState
+	45, // 38: dockwell.v1.AlertCheckInfo.since:type_name -> google.protobuf.Timestamp
+	21, // 39: dockwell.v1.AlertCheckInfo.runs:type_name -> dockwell.v1.AlertCheckRun
+	45, // 40: dockwell.v1.AlertCheckRun.time:type_name -> google.protobuf.Timestamp
+	47, // 41: dockwell.v1.AlertCheckRun.took:type_name -> google.protobuf.Duration
+	47, // 42: dockwell.v1.AlertCheckRun.timeout:type_name -> google.protobuf.Duration
+	20, // 43: dockwell.v1.ListAlertChecksResponse.checks:type_name -> dockwell.v1.AlertCheckInfo
+	19, // 44: dockwell.v1.ListAlertRulesResponse.rules:type_name -> dockwell.v1.AlertRuleInfo
+	45, // 45: dockwell.v1.AlertDelivery.time:type_name -> google.protobuf.Timestamp
+	26, // 46: dockwell.v1.AlertChannelInfo.last:type_name -> dockwell.v1.AlertDelivery
+	53, // 47: dockwell.v1.AlertChannelInfo.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
+	27, // 48: dockwell.v1.ListAlertChannelsResponse.channels:type_name -> dockwell.v1.AlertChannelInfo
+	26, // 49: dockwell.v1.ListAlertDeliveriesResponse.deliveries:type_name -> dockwell.v1.AlertDelivery
+	53, // 50: dockwell.v1.TestAlertChannelRequest.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
+	20, // 51: dockwell.v1.RunAlertCheckResponse.check:type_name -> dockwell.v1.AlertCheckInfo
+	26, // 52: dockwell.v1.TestAlertChannelResponse.delivery:type_name -> dockwell.v1.AlertDelivery
+	45, // 53: dockwell.v1.AlertMute.until:type_name -> google.protobuf.Timestamp
+	36, // 54: dockwell.v1.ListAlertMutesResponse.mutes:type_name -> dockwell.v1.AlertMute
+	36, // 55: dockwell.v1.MuteAlertsResponse.mute:type_name -> dockwell.v1.AlertMute
+	10, // 56: dockwell.v1.AlertService.ListAlerts:input_type -> dockwell.v1.ListAlertsRequest
+	12, // 57: dockwell.v1.AlertService.GetAlertIncident:input_type -> dockwell.v1.GetAlertIncidentRequest
+	24, // 58: dockwell.v1.AlertService.ListAlertRules:input_type -> dockwell.v1.ListAlertRulesRequest
+	22, // 59: dockwell.v1.AlertService.ListAlertChecks:input_type -> dockwell.v1.ListAlertChecksRequest
+	28, // 60: dockwell.v1.AlertService.ListAlertChannels:input_type -> dockwell.v1.ListAlertChannelsRequest
+	30, // 61: dockwell.v1.AlertService.ListAlertDeliveries:input_type -> dockwell.v1.ListAlertDeliveriesRequest
+	33, // 62: dockwell.v1.AlertService.RunAlertCheck:input_type -> dockwell.v1.RunAlertCheckRequest
+	32, // 63: dockwell.v1.AlertService.TestAlertChannel:input_type -> dockwell.v1.TestAlertChannelRequest
+	37, // 64: dockwell.v1.AlertService.ListAlertMutes:input_type -> dockwell.v1.ListAlertMutesRequest
+	39, // 65: dockwell.v1.AlertService.MuteAlerts:input_type -> dockwell.v1.MuteAlertsRequest
+	6,  // 66: dockwell.v1.AlertService.AcknowledgeAlert:input_type -> dockwell.v1.AcknowledgeAlertRequest
+	8,  // 67: dockwell.v1.AlertService.UnacknowledgeAlert:input_type -> dockwell.v1.UnacknowledgeAlertRequest
+	41, // 68: dockwell.v1.AlertService.UnmuteAlerts:input_type -> dockwell.v1.UnmuteAlertsRequest
+	11, // 69: dockwell.v1.AlertService.ListAlerts:output_type -> dockwell.v1.ListAlertsResponse
+	13, // 70: dockwell.v1.AlertService.GetAlertIncident:output_type -> dockwell.v1.GetAlertIncidentResponse
+	25, // 71: dockwell.v1.AlertService.ListAlertRules:output_type -> dockwell.v1.ListAlertRulesResponse
+	23, // 72: dockwell.v1.AlertService.ListAlertChecks:output_type -> dockwell.v1.ListAlertChecksResponse
+	29, // 73: dockwell.v1.AlertService.ListAlertChannels:output_type -> dockwell.v1.ListAlertChannelsResponse
+	31, // 74: dockwell.v1.AlertService.ListAlertDeliveries:output_type -> dockwell.v1.ListAlertDeliveriesResponse
+	34, // 75: dockwell.v1.AlertService.RunAlertCheck:output_type -> dockwell.v1.RunAlertCheckResponse
+	35, // 76: dockwell.v1.AlertService.TestAlertChannel:output_type -> dockwell.v1.TestAlertChannelResponse
+	38, // 77: dockwell.v1.AlertService.ListAlertMutes:output_type -> dockwell.v1.ListAlertMutesResponse
+	40, // 78: dockwell.v1.AlertService.MuteAlerts:output_type -> dockwell.v1.MuteAlertsResponse
+	7,  // 79: dockwell.v1.AlertService.AcknowledgeAlert:output_type -> dockwell.v1.AcknowledgeAlertResponse
+	9,  // 80: dockwell.v1.AlertService.UnacknowledgeAlert:output_type -> dockwell.v1.UnacknowledgeAlertResponse
+	42, // 81: dockwell.v1.AlertService.UnmuteAlerts:output_type -> dockwell.v1.UnmuteAlertsResponse
+	69, // [69:82] is the sub-list for method output_type
+	56, // [56:69] is the sub-list for method input_type
+	56, // [56:56] is the sub-list for extension type_name
+	56, // [56:56] is the sub-list for extension extendee
+	0,  // [0:56] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_alert_proto_init() }

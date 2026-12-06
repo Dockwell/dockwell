@@ -30,6 +30,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/auth"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/compose"
 	"github.com/dockwell/dockwell/internal/control/actors"
 	"github.com/dockwell/dockwell/internal/control/authapi"
@@ -229,7 +230,7 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 			return nil, authapi.Invalid(errors.New(how))
 		}
 	}
-	c, err := h.proposeAlso(ctx, who, summary, req.Msg.GetEdits(), nil, Also{SkipBackup: req.Msg.GetSkipBackup()})
+	c, err := h.proposeAlso(ctx, who, summary, req.Msg.GetEdits(), nil, Also{SkipBackup: req.Msg.GetSkipBackup(), SummaryMessage: req.Msg.GetSummaryMessage()})
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +241,7 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 // words for, as a project it brings to life with an ID its services take, and
 // what the plan should say beside its steps.
 type Also struct {
+	SummaryMessage *dockwellv1.ChangeSummary
 	// ExternalAccess permits managed rule names in SetDatabaseExternalAccess.
 	ExternalAccess bool
 	Edits          []revision.Edit
@@ -433,9 +435,10 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 			return err
 		})
 		summary = "Change automatic updates on " + name
+		also.SummaryMessage = changesummary.New(changesummary.ChangeAutoUpdates, map[string]string{"name": name})
 	}
 	plan, err := h.engine.Propose(ctx, revision.Proposal{
-		Summary: summary, Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
+		Summary: summary, SummaryMessage: also.SummaryMessage, Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
 		SkipBackup: also.SkipBackup, BackUp: also.BackUp, BackUpOne: also.BackUpOne, Empties: also.Empties, Records: also.Records,
 	})
 	if err != nil {
@@ -1922,7 +1925,7 @@ func rollbackProto(r *revision.Rollback) *dockwellv1.RollbackStatus {
 // it, and in brief otherwise. actor names each actor.
 func Proto(r *revision.Record, actor func(string) *dockwellv1.Actor) *dockwellv1.Change {
 	c := &dockwellv1.Change{
-		Id: r.ID, Summary: r.Summary, State: states[r.State], ProposedBy: actor(r.Actor), ProposedVia: Surfaces[r.ProposedVia],
+		Id: r.ID, Summary: r.Summary, SummaryMessage: r.Brief.SummaryMessage, State: states[r.State], ProposedBy: actor(r.Actor), ProposedVia: Surfaces[r.ProposedVia],
 		CreateTime: timestamppb.New(r.CreatedAt), Plan: planProto(r), Reverts: r.Reverts,
 		Rollback: revision.IsRollback(r.Change), AppliedBy: actor(r.AppliedBy), AppliedVia: Surfaces[r.AppliedVia],
 		Error: r.Error, RolledBackBy: r.RolledBackBy, UndoneBy: r.UndoneBy, RollbackStatus: rollbackProto(r.Rollback), Because: r.Brief.Because, Restart: r.Brief.Restart,

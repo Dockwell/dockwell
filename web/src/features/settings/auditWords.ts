@@ -5,7 +5,7 @@ import { useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
 
 import { formatDateTime } from "../../lib/format";
-import { type Described, useDescribe } from "../activity/describe";
+import { type Described, shownSummary, useDescribe } from "../activity/describe";
 
 const NO_SUMMARIES: ReadonlyMap<string, string> = new Map();
 
@@ -29,7 +29,7 @@ export function useAuditWords(): (event: AuditEvent) => Said {
       const event = e.event;
       const name = e.target?.name || event?.subject?.name || "";
       // A change's events record its summary, as its author wrote it.
-      const summary = event?.change?.summary || e.detail;
+      const summary = (event?.change && shownSummary(event.change, i18n)) || e.detail;
       switch (e.action) {
         case "cloud_entry.create":
           return { title: t`Created a Hetzner fleet entry` };

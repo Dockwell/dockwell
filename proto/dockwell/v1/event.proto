@@ -604,6 +604,8 @@ message EventSubject {
   // was revealed, by name; never its value. Numbered apart, as open work adds to
   // this message.
   string value_name = 60;
+  // Present when the subject is a token made for local CLI access.
+  LocalAccess local_access = 15;
 }
 
 // EventKind sorts events, for filtering.

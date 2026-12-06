@@ -14,6 +14,7 @@ import { useState } from "react";
 
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { ruleTitle } from "./alertWords";
 import { useChannels, useRules } from "./useAlerts";
 
 /** What a condition takes, as internal/resource/alert checks a rule. */
@@ -207,7 +208,7 @@ export function RuleSheet({ rule, onClose }: { rule?: AlertRuleInfo; onClose: ()
     <Sheet
       open
       onClose={onClose}
-      title={rule ? rule.title : t`New rule`}
+      title={rule ? ruleTitle(rule, i18n) : t`New rule`}
       subtitle={rule ? rule.expression : ruleName}
       footer={
         <>

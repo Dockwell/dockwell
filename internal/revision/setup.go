@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/scope"
@@ -67,6 +68,7 @@ func Setup(ctx context.Context, db *store.DB, logger *slog.Logger) (bool, error)
 			return err
 		}
 		plan.Change, plan.Summary = c.ID, c.Summary
+		plan.SummaryMessage = changesummary.New(changesummary.SetupDefaults, nil)
 		if c.Plan, err = json.Marshal(plan); err != nil {
 			return err
 		}

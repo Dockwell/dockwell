@@ -751,9 +751,44 @@ function nounTitle(summary: string, i18n: I18n): string | undefined {
   const m = NOUN.exec(summary);
   if (!m) return undefined;
   const [, verb = "", kind = "", name = ""] = m;
+  return nounPhrase(verb, kind, name, i18n);
+}
+
+const PRODUCT_NOUNS: Readonly<Record<string, string>> = {
+  service: "app",
+  route: "domain",
+  "updates.schedule": "automatic update schedule",
+  "alert.check": "uptime check",
+  "dns.provider": "DNS provider",
+};
+
+/** A generated resource action, named by its stable kind and verb. */
+export function resourceActionText(verb: string, kind: string, name: string, i18n: I18n): string | undefined {
+  const noun = PRODUCT_NOUNS[kind] ?? kind.replaceAll(".", " ");
+  switch (verb) {
+    case "create":
+      return nounPhrase("Add", noun, name, i18n);
+    case "update":
+      return nounPhrase("Change", noun, name, i18n);
+    case "delete":
+      if (kind === "service") return i18n._(msg`Delete ${name}`);
+      return nounPhrase(
+        ["task", "volume", "project", "environment"].includes(kind) ? "Delete" : "Remove",
+        noun,
+        name,
+        i18n,
+      );
+  }
+}
+
+function nounPhrase(verb: string, kind: string, name: string, i18n: I18n): string | undefined {
+  if (!Object.hasOwn(NOUNS, kind)) return undefined;
   const said = NOUNS[kind];
   if (!said) return undefined;
-  const noun = i18n._(said);
+  const word = i18n._(said);
+  // In Chinese the template joins a Han noun to the verb. An initial Latin
+  // word, as in DNS 服务商, needs a space at that boundary.
+  const noun = i18n.locale === "zh-CN" && /^\p{Script=Latin}/u.test(word) ? ` ${word}` : word;
   switch (verb) {
     case "Add":
       return i18n._(msg`Add the ${noun} ${name}`);

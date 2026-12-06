@@ -298,6 +298,13 @@ message Alert {
   // or couldn't be reached, at least once and never took it since. Unset while
   // its first tries are still going, and where nothing went (sent_time unset).
   bool undelivered = 23;
+  // The built-in rule's condition, or unset for a rule named by a person.
+  dockwell.resource.v1alpha1.AlertRule.Condition built_in_rule = 40;
+  // The threshold used to word the built-in rule at the time of firing.
+  uint32 rule_threshold = 41;
+  // Why the check failed, apart, when it timed out.
+  google.protobuf.Duration check_timeout = 42;
+  uint32 check_failures = 43;
 }
 
 // AcknowledgeAlertRequest names an open alert.
@@ -416,6 +423,7 @@ message IncidentChange {
   int64 revision = 5;
   // The name of the resource this revision belongs to.
   string resource_name = 6;
+  ChangeSummary summary_message = 20;
 }
 
 // IncidentSuspect points to the most recent relevant change before firing.
@@ -499,6 +507,8 @@ message AlertRuleInfo {
   google.protobuf.Timestamp muted_until = 8;
   // Whether Dockwell made it, as one of an install's first rules.
   bool built_in = 9;
+  // Message ID for the condition's title, independent of the rule's name.
+  dockwell.resource.v1alpha1.AlertRule.Condition title_kind = 20;
 }
 
 // AlertCheckInfo is a check, how it stands, and its last runs.
@@ -552,6 +562,8 @@ message AlertCheckRun {
   // True for a run that didn't start, as every slot for runs was taken: it says
   // nothing of the address, and counts neither as up nor as a failure.
   bool skipped = 6;
+  // Present when the failure was a timeout. The duration is the allowed wait.
+  google.protobuf.Duration timeout = 20;
 }
 
 // ListAlertChecksRequest asks for every check.

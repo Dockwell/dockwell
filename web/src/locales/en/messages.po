@@ -7,6 +7,9 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: en\n"
 
+msgid "Catalog stuck"
+msgstr "Catalog stuck"
+
 msgid "10k+ new lines"
 msgstr "10k+ new lines"
 
@@ -759,6 +762,18 @@ msgstr "Paths"
 
 msgid "CLI on {host}"
 msgstr "CLI on {host}"
+
+msgid "Local access on the control server, read-only"
+msgstr "Local access on the control server, read-only"
+
+msgid "Local access on the control server, read-write"
+msgstr "Local access on the control server, read-write"
+
+msgid "Local access on {host}, read-only"
+msgstr "Local access on {host}, read-only"
+
+msgid "Local access on {host}, read-write"
+msgstr "Local access on {host}, read-write"
 
 msgid "Local access token, read-only, {id}, made by {account}"
 msgstr "Local access token, read-only, {id}, made by {account}"
@@ -1992,6 +2007,9 @@ msgstr "{total, plural, one {{done} of # step done} other {{done} of # steps don
 msgid "{value, plural, one {{subject}'s certificate ends within a day} other {{subject}'s certificate ends in # days}}"
 msgstr "{value, plural, one {{subject}'s certificate ends within a day} other {{subject}'s certificate ends in # days}}"
 
+msgid "{where} is down"
+msgstr "{where} is down"
+
 msgid "{who} joined as {as}"
 msgstr "{who} joined as {as}"
 
@@ -2778,6 +2796,36 @@ msgstr "volume"
 msgid "without {keys}"
 msgstr "without {keys}"
 
+msgid "Add the DNS provider {name}"
+msgstr "Add the DNS provider {name}"
+
+msgid "Add {app} to {project}"
+msgstr "Add {app} to {project}"
+
+msgid "Build {repository} as {name}"
+msgstr "Build {repository} as {name}"
+
+msgid "Deploy {artifact} to {name}"
+msgstr "Deploy {artifact} to {name}"
+
+msgid "Move {name} to {destination}"
+msgstr "Move {name} to {destination}"
+
+msgid "Redirect {domain} to {target}"
+msgstr "Redirect {domain} to {target}"
+
+msgid "Remove {app} from {project}"
+msgstr "Remove {app} from {project}"
+
+msgid "Run {name} from {path}"
+msgstr "Run {name} from {path}"
+
+msgid "Send {domain} to {service}, and point {app} at it"
+msgstr "Send {domain} to {service}, and point {app} at it"
+
+msgid "Upgrade {project} from {from} to {version}"
+msgstr "Upgrade {project} from {from} to {version}"
+
 msgid "Cleanup retry requested"
 msgstr "Cleanup retry requested"
 
@@ -2927,6 +2975,9 @@ msgstr "Delivered"
 msgid "Failed"
 msgstr "Failed"
 
+msgid "Failed runs in a row"
+msgstr "Failed runs in a row"
+
 msgid "Fired"
 msgstr "Fired"
 
@@ -2936,6 +2987,9 @@ msgstr "In use when it fired"
 #. placeholder {0}: when(alert.resolveTime)
 msgid "It resolved {0}, after {lasted}."
 msgstr "It resolved {0}, after {lasted}."
+
+msgid "Last answer"
+msgstr "Last answer"
 
 msgid "Lasted"
 msgstr "Lasted"
@@ -3873,7 +3927,7 @@ msgstr "It answered {0} in {ms} ms."
 msgid "It answered {0}."
 msgstr "It answered {0}."
 
-#. placeholder {0}: run.said
+#. placeholder {0}: checkReason(run.timeout, run.said)
 msgid "It didn't answer as it should: {0}."
 msgstr "It didn't answer as it should: {0}."
 
@@ -3979,6 +4033,36 @@ msgstr "Server offline"
 
 msgid "Update available"
 msgstr "Update available"
+
+msgid "Address down"
+msgstr "Address down"
+
+msgid "Certificate expires within {threshold} days"
+msgstr "Certificate expires within {threshold} days"
+
+msgid "Certificate failed"
+msgstr "Certificate failed"
+
+msgid "Disk above {threshold}%"
+msgstr "Disk above {threshold}%"
+
+msgid "Major update available"
+msgstr "Major update available"
+
+msgid "Memory above {threshold}%"
+msgstr "Memory above {threshold}%"
+
+msgid "No answer within {waited}"
+msgstr "No answer within {waited}"
+
+msgid "Restore check failed"
+msgstr "Restore check failed"
+
+msgid "Restore check late"
+msgstr "Restore check late"
+
+msgid "Server unreachable"
+msgstr "Server unreachable"
 
 msgctxt "check state"
 msgid "Down"
@@ -7261,9 +7345,6 @@ msgstr "Build arguments"
 msgid "Build command"
 msgstr "Build command"
 
-msgid "Build {repository} as {name}"
-msgstr "Build {repository} as {name}"
-
 msgid "Builder"
 msgstr "Builder"
 
@@ -7505,9 +7586,6 @@ msgstr "Restarts on errors"
 
 msgid "Restarts unless stopped"
 msgstr "Restarts unless stopped"
-
-msgid "Run {name} from {path}"
-msgstr "Run {name} from {path}"
 
 msgid "Run {projectName} from a Compose file"
 msgstr "Run {projectName} from a Compose file"
@@ -12400,8 +12478,14 @@ msgctxt "catalog category"
 msgid "Other"
 msgstr "Other"
 
+msgid "Port on this server"
+msgstr "Port on this server"
+
 msgid "Storage"
 msgstr "Storage"
+
+msgid "{subject} port on this server"
+msgstr "{subject} port on this server"
 
 msgid "Caddy hasn't written any log lines."
 msgstr "Caddy hasn't written any log lines."

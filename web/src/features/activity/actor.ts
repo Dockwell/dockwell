@@ -2,6 +2,8 @@
 
 import { type Actor, ActorKind, TokenScope } from "@dockwell/api";
 import type { IconName } from "@dockwell/ui";
+import type { I18n } from "@lingui/core";
+import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
 
@@ -27,6 +29,22 @@ export function localHost(actor: Actor | undefined): string | undefined {
   if (!account) return undefined;
   const at = account.lastIndexOf("@");
   return at >= 0 ? account.slice(at + 1) : account;
+}
+
+/** The generated token name. A person-chosen name stays as they wrote it. */
+export function localAccessName(fallback: string, scope: TokenScope, host: string | undefined, i18n: I18n): string {
+  if (host === undefined) return fallback;
+  if (scope === TokenScope.READ_WRITE) {
+    return host
+      ? i18n._(msg`Local access on ${host}, read-write`)
+      : i18n._(msg`Local access on the control server, read-write`);
+  }
+  if (scope === TokenScope.READ_ONLY) {
+    return host
+      ? i18n._(msg`Local access on ${host}, read-only`)
+      : i18n._(msg`Local access on the control server, read-only`);
+  }
+  return fallback;
 }
 
 /** Says who an actor is, the same way on every screen. */

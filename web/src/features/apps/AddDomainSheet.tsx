@@ -7,6 +7,7 @@ import {
   type Change,
   ChangeService,
   ChangeState,
+  ChangeSummaryKind,
   CloudflareName,
   type Domain,
   type DomainRoute,
@@ -569,6 +570,16 @@ export function AddDomainSheet({
               : follows
                 ? t`Send ${wanted} to ${name}, and point ${followsApp} at it`
                 : t`Send ${wanted} to ${name}`,
+          summaryMessage: start
+            ? undefined
+            : redirecting
+              ? { kind: ChangeSummaryKind.REDIRECT_DOMAIN, parts: { domain: wanted, target: goesTo } }
+              : follows
+                ? {
+                    kind: ChangeSummaryKind.ROUTE_FOLLOWED_DOMAIN,
+                    parts: { domain: wanted, service: name, app: followsApp },
+                  }
+                : { kind: ChangeSummaryKind.ROUTE_DOMAIN, parts: { domain: wanted, service: name } },
           edits: start
             ? [
                 ...start.routes.map((route) => ({

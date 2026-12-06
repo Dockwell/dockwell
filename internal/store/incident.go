@@ -12,11 +12,12 @@ import (
 )
 
 // IncidentChange is the part of a timeline change about the affected resource.
-// It carries no plan, progress, or spec.
+// The plan is used to read the optional summary message. It is never sent.
 type IncidentChange struct {
 	ID, Summary, Actor, ResourceName string
 	At                               time.Time
 	Revision                         int
+	Plan                             []byte
 }
 
 // IncidentChangeScope identifies whose changes the incident should include.
@@ -85,7 +86,7 @@ func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, sin
 	args = append(append(args, keep.Limit+1), revisionArgs...)
 	rows, err := t.query(ctx, `WITH recent AS (`+union+` ORDER BY at `+order+`, id `+order+` LIMIT ?)
 		SELECT c.id, c.summary, COALESCE(NULLIF(c.applied_by, ''), c.actor), recent.at,
-			COALESCE(v.number, 0), COALESCE(resource.name, '')
+			COALESCE(v.number, 0), COALESCE(resource.name, ''), c.plan
 		FROM recent JOIN changes c ON c.id = recent.id
 		LEFT JOIN revisions v ON v.change_id = c.id AND (v.resource_id, v.number) = (
 			SELECT x.resource_id, x.number FROM revisions x JOIN resources r ON r.id = x.resource_id
@@ -100,7 +101,7 @@ func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, sin
 	for rows.Next() {
 		var c IncidentChange
 		var at int64
-		if err := rows.Scan(&c.ID, &c.Summary, &c.Actor, &at, &c.Revision, &c.ResourceName); err != nil {
+		if err := rows.Scan(&c.ID, &c.Summary, &c.Actor, &at, &c.Revision, &c.ResourceName, &c.Plan); err != nil {
 			return nil, false, fmt.Errorf("can't read an incident change: %w", err)
 		}
 		c.At = fromMillis(at)

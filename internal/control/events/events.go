@@ -1016,7 +1016,7 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		return e
 	}
 	if a.Target != "" {
-		e.Subject = &dockwellv1.EventSubject{Id: a.Target, Name: look.Name(a.Target), Scope: look.Scope(a.Target)}
+		e.Subject = &dockwellv1.EventSubject{Id: a.Target, Name: look.Name(a.Target), Scope: look.Scope(a.Target), LocalAccess: look.LocalAccess(a.Target)}
 	}
 	if strings.HasPrefix(a.Action, "member.") {
 		// Who, with what role, where (ADR 0049): only internal/auth writes these.

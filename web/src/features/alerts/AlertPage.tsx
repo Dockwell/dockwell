@@ -34,6 +34,7 @@ import { useTimeWords } from "../../lib/time";
 import { EventTimeline } from "../activity/ActivityPage";
 import { useActorWords } from "../activity/actor";
 import { alertTitle, fleetAlertDetail } from "../activity/describe";
+import { summaryMessageText } from "../activity/summaryMessage";
 import { useControlPlaneNow } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
@@ -42,6 +43,7 @@ import { When } from "../shell/When";
 import { AlertActions } from "./AlertActions";
 import { AlertAcknowledge, Sending } from "./AlertCards";
 import { useAlertKind } from "./alertKind";
+import { firedRuleName, useCheckReason } from "./alertWords";
 import { IncidentEvidence, incidentActivity } from "./IncidentEvidence";
 import { useRules } from "./useAlerts";
 import "./Alerts.css";
@@ -182,6 +184,7 @@ function Body({
   const actorWords = useActorWords();
   const now = useControlPlaneNow(30_000);
   const rule = useRules().data?.rules.find((r) => r.id === alert.ruleId);
+  const checkReason = useCheckReason();
   // Its own messages, as the control plane keeps them for it, each with how it went (#794).
   const deliveries = useQuery(AlertService.method.listAlertDeliveries, { alertId: alert.id });
 
@@ -194,7 +197,10 @@ function Body({
   const ago = (time: Timestamp | undefined, key: string) => (time ? <When key={key} at={timestampDate(time)} /> : "");
 
   const summaries = new Map(
-    [...incident.changes, ...incident.changesWhileOpen].map((change) => [change.changeId, change.summary]),
+    [...incident.changes, ...incident.changesWhileOpen].map((change) => [
+      change.changeId,
+      change.summaryMessage ? summaryMessageText(change.summaryMessage, change.summary, i18n) : change.summary,
+    ]),
   );
   const own = incident.events.filter((e) => e.kind === EventKind.ALERT);
   const further = incidentActivity(incident);
@@ -208,6 +214,10 @@ function Body({
     [open ? t`Open for` : t`Lasted`, lasted],
   ];
   if (!open) facts.push([t`Resolved`, ago(alert.resolveTime, "resolved")]);
+  if (alert.checkTimeout) {
+    facts.push([t`Last answer`, checkReason(alert.checkTimeout)]);
+    if (alert.checkFailures) facts.push([t`Failed runs in a row`, alert.checkFailures]);
+  }
   if (alert.condition === Condition.DISK_FULL && alert.where) {
     facts.push([t`Mount point`, <code key="mount">{alert.where}</code>]);
   }
@@ -218,7 +228,7 @@ function Body({
   facts.push([
     t`Rule`,
     <span key="rule">
-      {rule?.title || kind}
+      {firedRuleName(alert, i18n, rule) || kind}
       {rule?.expression ? (
         <>
           {" "}

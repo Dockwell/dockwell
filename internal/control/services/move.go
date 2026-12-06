@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/human"
@@ -78,6 +79,10 @@ func (h *Handler) MoveService(ctx context.Context, req *connect.Request[dockwell
 		return connect.NewResponse(res), nil
 	}
 	summary := cmp.Or(m.GetSummary(), fmt.Sprintf("Move %s to %s", r.Name, where))
+	var words *dockwellv1.ChangeSummary
+	if m.GetSummary() == "" {
+		words = changesummary.New(changesummary.MoveApp, map[string]string{"name": r.Name, "destination": where})
+	}
 	// A value what stays reads too stays, and the app takes a copy: the plan says so.
 	var notes []revision.Note
 	if len(report.Copies) > 0 {
@@ -98,7 +103,7 @@ func (h *Handler) MoveService(ctx context.Context, req *connect.Request[dockwell
 		})
 	}
 	res.Change, err = h.changes.Planned(ctx, func(who revision.By) (*revision.Plan, error) {
-		return h.engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: who.Actor, Via: who.Via, Edits: edits, Notes: notes})
+		return h.engine.Propose(ctx, revision.Proposal{Summary: summary, SummaryMessage: words, Actor: who.Actor, Via: who.Via, Edits: edits, Notes: notes})
 	})
 	if err != nil {
 		return nil, err

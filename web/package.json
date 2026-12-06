@@ -11,8 +11,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json",
     "test": "vitest run",
-    "i18n:extract": "lingui extract --clean",
-    "i18n:check": "lingui check sync && lingui check missing --mode catalog",
+    "i18n:extract": "lingui extract --clean && node scripts/zh-spacing.ts",
+    "i18n:check": "lingui check sync && lingui check missing --mode catalog && node scripts/zh-spacing.ts",
     "i18n:merge": "node scripts/merge-catalogs.ts"
   },
   "dependencies": {

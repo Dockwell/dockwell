@@ -43,7 +43,7 @@ func TestAChangeIsTitledInTheProductsWords(t *testing.T) {
 		{"delete", "alert.channel", "ops", nil, "Remove the alert channel ops"},
 		{"create", "dns.provider", "cloudflare", nil, "Add the DNS provider cloudflare"},
 	} {
-		if got := changeSummary(c.verb, c.kind, c.name, c.spec); got != c.want {
+		if got, _ := changeSummary(c.verb, c.kind, c.name, c.spec); got != c.want {
 			t.Errorf("%s %s %s: %q, want %q", c.verb, c.kind, c.name, got, c.want)
 		}
 	}

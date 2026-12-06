@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/compose"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -548,13 +550,14 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	LossMove  *LossMove
-	FleetMove *FleetMove
-	Summary   string // what it is for, in the actor's words
-	Actor     string
-	Via       string // where it comes from, such as ViaPanel
-	Edits     []Edit
-	Notes     []Note // what the plan should say beside its steps
+	LossMove       *LossMove
+	FleetMove      *FleetMove
+	Summary        string // what it is for, in the actor's words
+	SummaryMessage *dockwellv1.ChangeSummary
+	Actor          string
+	Via            string // where it comes from, such as ViaPanel
+	Edits          []Edit
+	Notes          []Note // what the plan should say beside its steps
 	// Removes is the server the change takes out of the fleet, if it does
 	// (ADR 0090).
 	Removes *Removal
@@ -667,12 +670,13 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
-	FleetBuilds []resource.FleetBuild `json:",omitempty"`
-	LossMove    *LossMove             `json:",omitempty"`
-	FleetMove   *FleetMove            `json:",omitempty"`
-	Change      string                // the planned change's ID, to apply or discard
-	Summary     string
-	Reverts     string // the change this undoes or rolls back, if any
+	FleetBuilds    []resource.FleetBuild `json:",omitempty"`
+	LossMove       *LossMove             `json:",omitempty"`
+	FleetMove      *FleetMove            `json:",omitempty"`
+	Change         string                // the planned change's ID, to apply or discard
+	Summary        string
+	SummaryMessage *dockwellv1.ChangeSummary `json:",omitempty"`
+	Reverts        string                    // the change this undoes or rolls back, if any
 	// Because says why Dockwell made this change on its own: for a rollback,
 	// what failed in the change it rolls back.
 	Because string `json:",omitempty"`
@@ -1598,6 +1602,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		return nil, err
 	}
 	plan.Change, plan.Summary, plan.Reverts, plan.Notes, plan.RollsBackTo, plan.Intent = changeID, p.Summary, reverts, p.Notes, p.RollsBackTo, p.Intent
+	plan.SummaryMessage = p.SummaryMessage
 	plan.Drains = slices.Clone(p.Drains)
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
@@ -8739,7 +8744,7 @@ func (e *Engine) Revert(ctx context.Context, d Drift, by By) (*Plan, error) {
 	summary := fmt.Sprintf("Revert %s to revision %d", d.Ref.Name, it.base)
 	// The latest revision's own values, which nobody chose now: no
 	// rotation, only what the server needs to match it again.
-	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: it.current}}}, "", false)
+	return e.propose(ctx, Proposal{Summary: summary, SummaryMessage: changesummary.New(changesummary.RevertToRevision, map[string]string{"name": d.Ref.Name, "revision": strconv.Itoa(it.base)}), Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: it.current}}}, "", false)
 }
 
 // Adopt plans keeping what a server has for a drifted resource: a new
@@ -8764,7 +8769,7 @@ func (e *Engine) Adopt(ctx context.Context, d Drift, by By) (*Plan, error) {
 	// What the server runs already, so nothing restarts, with what only the control
 	// plane keeps put back where it still holds.
 	kept := keepExternalTag(it.current, e.kinds.Readopted(d.Ref.Kind, it.current, d.Observed))
-	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: kept, Observed: true}}}, "", false)
+	return e.propose(ctx, Proposal{Summary: summary, SummaryMessage: changesummary.New(changesummary.KeepOutsideChanges, map[string]string{"name": d.Ref.Name}), Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: kept, Observed: true}}}, "", false)
 }
 
 // checkSameElsewhere refuses keeping what one server has of a kind that keeps

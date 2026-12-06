@@ -123,6 +123,10 @@ func testInstallingFromTheCatalog(t *testing.T, backend store.Backend) {
 	if want := "Install PostgreSQL 17.11 as postgres"; planned.GetSummary() != want {
 		t.Errorf("summary %q, want %q", planned.GetSummary(), want)
 	}
+	if msg := planned.GetSummaryMessage(); msg.GetKind() != dockwellv1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_INSTALL_APP ||
+		msg.GetParts()["app"] != "PostgreSQL" || msg.GetParts()["version"] != "17.11" || msg.GetParts()["project"] != "postgres" {
+		t.Errorf("install summary message = %v", msg)
+	}
 	var order []string
 	for _, r := range planned.GetPlan().GetResources() {
 		order = append(order, r.GetResource().GetKind()+" "+r.GetResource().GetName())

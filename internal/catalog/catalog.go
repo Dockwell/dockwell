@@ -153,6 +153,12 @@ func BuiltIn(commit string) (*Catalog, error) {
 	for i, e := range c.entries {
 		e = proto.CloneOf(e)
 		e.GetSource().Commit = cmp.Or(e.GetSource().GetCommit(), commit)
+		// Older snapshots use this label for Dockwell's standard port field.
+		for _, input := range e.GetInputs() {
+			if input.GetLabelKey() == "" && input.GetType() == catalogv1.InputType_INPUT_TYPE_PORT && input.GetLabel() == "Port on this server" {
+				input.LabelKey = PortLabelKey
+			}
+		}
 		out.entries[i] = e
 	}
 	return out, nil

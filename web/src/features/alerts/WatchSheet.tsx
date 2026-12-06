@@ -11,6 +11,7 @@ import { useAllDomains } from "../apps/domains";
 import { durationWords } from "../apps/specEdit";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { useCheckReason } from "./alertWords";
 import { CheckNow } from "./CheckNow";
 import {
   alertsTo,
@@ -289,6 +290,7 @@ export function WatchSheet({
 /** A new check's first answer, as the control plane gets it, a moment after it applies. */
 function FirstAnswer({ id, host, hold, onClose }: { id: string; host: string; hold: string; onClose: () => void }) {
   const { t, i18n } = useLingui();
+  const checkReason = useCheckReason();
   const check = useChecks({ poll: 1000 }).data?.checks.find((c) => c.id === id);
   const run = check?.runs[0];
   const waiting = !check || check.state === AlertCheckState.WAITING || !run;
@@ -325,7 +327,7 @@ function FirstAnswer({ id, host, hold, onClose }: { id: string; host: string; ho
                 ? ms === undefined
                   ? t`It answered ${run.status}.`
                   : t`It answered ${run.status} in ${ms} ms.`
-                : t`It didn't answer as it should: ${run.said}.`}
+                : t`It didn't answer as it should: ${checkReason(run.timeout, run.said)}.`}
             </p>
             <p className="alerts-muted">
               {plural(check.spec?.downAfter || CHECK_DEFAULTS.downAfter, {

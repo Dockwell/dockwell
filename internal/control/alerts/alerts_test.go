@@ -211,6 +211,21 @@ func TestAMessage(t *testing.T) {
 // A webhook gets JSON, signed with the channel's secret, and how it answered is
 // said in a line; one that fails is tried three times; and nothing goes to a
 // link-local address.
+func TestWebhookFactsKeepTheirExistingFields(t *testing.T) {
+	f := Facts{
+		Where: "shop.example.com", RuleKind: resourcev1.AlertRule_CONDITION_CHECK_DOWN,
+		RuleThreshold: 14, CheckTimeout: 5 * time.Second, CheckFailures: 2,
+	}
+	m := Message{Alerts: []store.Alert{{
+		ID: "alt_1", Title: "shop.example.com is down", Detail: "no answer within 5s", Facts: f.json(),
+	}}}
+	got := m.payload().Alerts[0]
+	if got.Facts == nil || *got.Facts != (Facts{Where: f.Where}) ||
+		got.Title != "shop.example.com is down" || got.Detail != "no answer within 5s" {
+		t.Errorf("webhook has %+v, with facts %+v", got, got.Facts)
+	}
+}
+
 func TestAWebhook(t *testing.T) {
 	var got payload
 	var signature string

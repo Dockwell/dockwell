@@ -177,8 +177,10 @@ type Token struct {
 	// status to. Empty disables commit/check-run reporting for deploys made by
 	// this token.
 	DeployRepository string `protobuf:"bytes,15,opt,name=deploy_repository,json=deployRepository,proto3" json:"deploy_repository,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Present for a token made for local CLI access.
+	LocalHost     *string `protobuf:"bytes,25,opt,name=local_host,json=localHost,proto3,oneof" json:"local_host,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Token) Reset() {
@@ -312,6 +314,13 @@ func (x *Token) GetDeployServiceName() string {
 func (x *Token) GetDeployRepository() string {
 	if x != nil {
 		return x.DeployRepository
+	}
+	return ""
+}
+
+func (x *Token) GetLocalHost() string {
+	if x != nil && x.LocalHost != nil {
+		return *x.LocalHost
 	}
 	return ""
 }
@@ -876,7 +885,7 @@ var File_dockwell_v1_token_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_token_proto_rawDesc = "" +
 	"\n" +
-	"\x17dockwell/v1/token.proto\x12\vdockwell.v1\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x94\x05\n" +
+	"\x17dockwell/v1/token.proto\x12\vdockwell.v1\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc7\x05\n" +
 	"\x05Token\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -895,7 +904,10 @@ const file_dockwell_v1_token_proto_rawDesc = "" +
 	"\x0edeploy_service\x18\f \x01(\tR\rdeployService\x12-\n" +
 	"\x12deploy_environment\x18\r \x01(\tR\x11deployEnvironment\x12.\n" +
 	"\x13deploy_service_name\x18\x0e \x01(\tR\x11deployServiceName\x12+\n" +
-	"\x11deploy_repository\x18\x0f \x01(\tR\x10deployRepository\"2\n" +
+	"\x11deploy_repository\x18\x0f \x01(\tR\x10deployRepository\x12\"\n" +
+	"\n" +
+	"local_host\x18\x19 \x01(\tH\x00R\tlocalHost\x88\x01\x01B\r\n" +
+	"\v_local_host\"2\n" +
 	"\fTokenProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"\xc3\x03\n" +
@@ -1026,6 +1038,7 @@ func file_dockwell_v1_token_proto_init() {
 		return
 	}
 	file_dockwell_v1_options_proto_init()
+	file_dockwell_v1_token_proto_msgTypes[0].OneofWrappers = []any{}
 	file_dockwell_v1_token_proto_msgTypes[2].OneofWrappers = []any{
 		(*CreateTokenRequest_ExpireTime)(nil),
 		(*CreateTokenRequest_Ttl)(nil),

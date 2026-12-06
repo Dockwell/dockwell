@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { create } from "@bufbuild/protobuf";
+import { clone, create } from "@bufbuild/protobuf";
 import {
   CatalogNeedOptionSchema,
   ChangeSchema,
@@ -15,12 +15,14 @@ import {
   NeedSchema,
   Part,
   RouteWay,
+  TranslationSchema,
   type WatchServersResponse,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
@@ -97,6 +99,25 @@ function api(needs = [ownMariaDB, catalogMySQL], more: Api["catalog"] = {}): Api
     },
   };
 }
+
+it("uses the catalog's Chinese summary and Dockwell's translated port label in the install sheet", async () => {
+  const entry = clone(EntrySchema, wordpress);
+  entry.translations["zh-CN"] = create(TranslationSchema, { summary: "使用主题和插件搭建网站与博客" });
+  for (const input of entry.inputs) {
+    if (input.type === InputType.PORT) input.labelKey = "port_on_server";
+  }
+  await activateLocale("zh-CN");
+  try {
+    renderAt(
+      "/catalog/wordpress/install",
+      api(undefined, { getCatalogEntry: () => ({ entry, project: "wordpress", values: { PORT: "8085" } }) }),
+    );
+    expect(await screen.findByText("使用主题和插件搭建网站与博客")).toBeVisible();
+    expect(await screen.findByText("此服务器上的端口")).toBeVisible();
+  } finally {
+    await activateLocale("en");
+  }
+});
 
 describe("An app's needs as it's installed", () => {
   it("meets each with a new one beside the app by default, a line with Change, and plans it", async () => {

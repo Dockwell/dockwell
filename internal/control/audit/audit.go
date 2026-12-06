@@ -182,7 +182,7 @@ func event(lookup actors.Lookup, e *store.Event, about map[string]*dockwellv1.Ch
 		out.Actor = lookup.Actor(e.Actor)
 	}
 	if e.Target != "" {
-		out.Target = &dockwellv1.EventSubject{Id: e.Target, Name: lookup.Name(e.Target)}
+		out.Target = &dockwellv1.EventSubject{Id: e.Target, Name: lookup.Name(e.Target), LocalAccess: lookup.LocalAccess(e.Target)}
 	}
 	return out
 }

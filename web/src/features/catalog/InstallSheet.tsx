@@ -91,7 +91,7 @@ import {
 } from "./needs";
 import { type OwnFault, ownFault, ownRule, strongValue } from "./ownSecret";
 import { isConnected, isMail, StorageNeed } from "./StorageNeed";
-import { stranger, useOrigins, useSourceNames } from "./useCatalog";
+import { inputLabel, stranger, useEntryWords, useOrigins, useSourceNames } from "./useCatalog";
 import "../apps/Apps.css";
 // Its lines and the engine picker, wherever the sheet opens: on the Databases page too, which loads no catalog page.
 import "./Catalog.css";
@@ -150,7 +150,7 @@ export function InstallSheet({
   /** Goes back to what it took the place of, such as the catalog's search in New app. */
   onBack?: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const hand = useHandOn();
   const words = useAppWords();
   // Installing makes a project of its own, which is an admin's (ADR 0049): off, with why, for anyone else.
@@ -182,6 +182,7 @@ export function InstallSheet({
   const listed = useQuery(CatalogService.method.listCatalogEntries, { ids: [...ENGINE_ENTRY_IDS] }).data?.entries;
   const catalogIds = useMemo(() => new Set((listed ?? []).map((e) => e.id)), [listed]);
   const entry = got.data?.entry;
+  const entryWords = useEntryWords()(entry);
   const email = useSignedInUser()?.email ?? "";
   // The services it may leave out, such as a database's admin tool (ADR 0076): each a
   // switch, off or on as its entry says until someone turns it, with its inputs and notes
@@ -192,8 +193,9 @@ export function InstallSheet({
   const companionInput = new Set(companions.flatMap((c) => c.inputs));
   const leftOut = new Set(companions.filter((c) => !isOn(c)).flatMap((c) => c.inputs));
   const offServices = new Set(companions.filter((c) => !isOn(c)).map((c) => c.service));
-  const inputs = (entry?.inputs ?? []).filter((input) => asked(input) && !leftOut.has(input.name));
-  const generated = (entry?.inputs ?? []).filter((input) => !asked(input));
+  const fields = (entry?.inputs ?? []).map((input) => ({ ...input, label: inputLabel(input, i18n) }));
+  const inputs = fields.filter((input) => asked(input) && !leftOut.has(input.name));
+  const generated = fields.filter((input) => !asked(input));
 
   // Kept apart from what the control plane suggests, so a value typed stays when it reads again.
   const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
@@ -689,7 +691,7 @@ export function InstallSheet({
       open
       over={plan ? <PlanView opening={plan} /> : undefined}
       title={engines ? t`New database` : t`Install ${app}`}
-      subtitle={engines ? undefined : entry?.summary}
+      subtitle={engines ? undefined : entryWords.summary}
       onClose={onClose}
       className={cx(
         "app-sheet",

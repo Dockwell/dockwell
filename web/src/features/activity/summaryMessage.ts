@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { type ChangeSummary, ChangeSummaryKind as Kind } from "@dockwell/api";
+import type { I18n } from "@lingui/core";
+import { msg } from "@lingui/core/macro";
+
+import { resourceActionText } from "./summaries";
+
+/** Words an explicit summary in the reader's language. Unknown or incomplete messages use the stored text. */
+export function summaryMessageText(message: ChangeSummary, fallback: string, i18n: I18n): string {
+  const {
+    app,
+    artifact,
+    destination,
+    domain,
+    from,
+    image,
+    kind,
+    name,
+    path,
+    project,
+    release,
+    repository,
+    revision,
+    service,
+    target,
+    verb,
+    version,
+  } = message.parts;
+  switch (message.kind) {
+    case Kind.BUILD_APP:
+      return repository && name ? i18n._(msg`Build ${repository} as ${name}`) : fallback;
+    case Kind.RUN_IMAGE:
+      return image && name ? i18n._(msg`Run ${image} as ${name}`) : fallback;
+    case Kind.RUN_FOLDER:
+      return name && path ? i18n._(msg`Run ${name} from ${path}`) : fallback;
+    case Kind.INSTALL_APP:
+      return app && version && project ? i18n._(msg`Install ${app} ${version} as ${project}`) : fallback;
+    case Kind.ROUTE_DOMAIN:
+      return domain && service ? i18n._(msg`Send ${domain} to ${service}`) : fallback;
+    case Kind.ROUTE_FOLLOWED_DOMAIN:
+      return domain && service && app ? i18n._(msg`Send ${domain} to ${service}, and point ${app} at it`) : fallback;
+    case Kind.REDIRECT_DOMAIN:
+      return domain && target ? i18n._(msg`Redirect ${domain} to ${target}`) : fallback;
+    case Kind.ADD_DNS_PROVIDER:
+      return name ? i18n._(msg`Add the DNS provider ${name}`) : fallback;
+    case Kind.RUN_COMPOSE:
+      return name ? i18n._(msg`Run ${name} from a Compose file`) : fallback;
+    case Kind.RUN_COMPOSE_FILE:
+      return i18n._(msg`Run a Compose file`);
+    case Kind.DEPLOY_APP:
+      return artifact && name ? i18n._(msg`Deploy ${artifact} to ${name}`) : fallback;
+    case Kind.RUN_SCHEDULED_TASK:
+      return name ? i18n._(msg`Run ${name} on a schedule`) : fallback;
+    case Kind.SETUP_DEFAULTS:
+      return i18n._(msg`Set up the default project and environment`);
+    case Kind.CHANGE_AUTOMATIC_UPDATES:
+      return name ? i18n._(msg`Change automatic updates on ${name}`) : fallback;
+    case Kind.REVERT_TO_REVISION:
+      return name && revision ? i18n._(msg`Revert ${name} to revision ${revision}`) : fallback;
+    case Kind.KEEP_OUTSIDE_CHANGES:
+      return name ? i18n._(msg`Keep the changes made to ${name} outside Dockwell`) : fallback;
+    case Kind.MOVE_APP:
+      return name && destination ? i18n._(msg`Move ${name} to ${destination}`) : fallback;
+    case Kind.ADD_CATALOG_COMPANION:
+      return app && project ? i18n._(msg`Add ${app} to ${project}`) : fallback;
+    case Kind.SETUP_ALERT_RULES:
+      return i18n._(msg`Set up the default alert rules`);
+    case Kind.RESOURCE_ACTION:
+      return verb && kind && name ? (resourceActionText(verb, kind, name, i18n) ?? fallback) : fallback;
+    case Kind.UPDATE_COMPOSE:
+      return name ? i18n._(msg`Update ${name} from a Compose file`) : fallback;
+    case Kind.REMOVE_CATALOG_COMPANION:
+      return app && project ? i18n._(msg`Remove ${app} from ${project}`) : fallback;
+    case Kind.UPGRADE_CATALOG_VERSION:
+      return project && from && version ? i18n._(msg`Upgrade ${project} from ${from} to ${version}`) : fallback;
+    case Kind.UPGRADE_CATALOG_RELEASE:
+      return project && release && app && version
+        ? i18n._(msg`Upgrade ${project} to release ${release} of ${app}, the same ${version}`)
+        : fallback;
+    default:
+      return fallback;
+  }
+}

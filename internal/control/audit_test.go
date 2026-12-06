@@ -156,14 +156,28 @@ func TestTheAuditLogSaysWhatHappened(t *testing.T) {
 			t.Fatal(err)
 		}
 		zones := map[string]*dockwellv1.AuditEvent{}
-		var discarded *dockwellv1.AuditEvent
+		var discarded, madeLocal, madeNamed *dockwellv1.AuditEvent
 		for _, e := range read.Msg.GetEvents() {
 			switch e.GetAction() {
 			case "settings.time_zone":
 				zones[e.GetEvent().GetSetting().GetValue()] = e
 			case "change.discarded":
 				discarded = e
+			case "token.create":
+				switch e.GetTarget().GetId() {
+				case local.Token.ID:
+					madeLocal = e
+				case res.Msg.GetToken().GetId():
+					madeNamed = e
+				}
 			}
+		}
+		if localAccess := madeLocal.GetTarget().GetLocalAccess(); localAccess.GetHost() != "web-1" || localAccess.GetAccount() != "" ||
+			localAccess.GetScope() != dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE {
+			t.Errorf("local token's audit target lacks its name data: %v", madeLocal.GetTarget())
+		}
+		if target := madeNamed.GetTarget(); target.GetLocalAccess() != nil || target.GetName() != "Local access on prod-1, read-write" {
+			t.Errorf("named token's audit target = %v", target)
 		}
 		byCLI := zones["Europe/Amsterdam"]
 		if l := byCLI.GetActor().GetLocalAccess(); l.GetAccount() != "mira@web-1" || l.GetScope() != dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE {

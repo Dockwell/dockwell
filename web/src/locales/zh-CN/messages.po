@@ -7,6 +7,9 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: zh-CN\n"
 
+msgid "Catalog stuck"
+msgstr "应用目录停止同步"
+
 msgid "10k+ new lines"
 msgstr "超过 1 万行新日志"
 
@@ -759,6 +762,18 @@ msgstr "路径"
 
 msgid "CLI on {host}"
 msgstr "{host} 上的 CLI"
+
+msgid "Local access on the control server, read-only"
+msgstr "控制服务器的本地访问令牌（只读）"
+
+msgid "Local access on the control server, read-write"
+msgstr "控制服务器的本地访问令牌（读写）"
+
+msgid "Local access on {host}, read-only"
+msgstr "{host} 的本地访问令牌（只读）"
+
+msgid "Local access on {host}, read-write"
+msgstr "{host} 的本地访问令牌（读写）"
 
 msgid "Local access token, read-only, {id}, made by {account}"
 msgstr "本地访问令牌，只读，{id}，由 {account} 创建"
@@ -1992,6 +2007,9 @@ msgstr "{total, plural, other {已完成 {done}/# 个步骤}}"
 msgid "{value, plural, one {{subject}'s certificate ends within a day} other {{subject}'s certificate ends in # days}}"
 msgstr "{value, plural, other {{subject} 的证书将在 # 天内过期}}"
 
+msgid "{where} is down"
+msgstr "{where} 无法访问"
+
 msgid "{who} joined as {as}"
 msgstr "{who} 已加入，成为 {as}"
 
@@ -2778,6 +2796,36 @@ msgstr "卷"
 msgid "without {keys}"
 msgstr "移除 {keys}"
 
+msgid "Add the DNS provider {name}"
+msgstr "添加 DNS 服务商 {name}"
+
+msgid "Add {app} to {project}"
+msgstr "为 {project} 添加 {app}"
+
+msgid "Build {repository} as {name}"
+msgstr "将 {repository} 构建为 {name}"
+
+msgid "Deploy {artifact} to {name}"
+msgstr "将 {artifact} 部署到 {name}"
+
+msgid "Move {name} to {destination}"
+msgstr "将 {name} 迁移到 {destination}"
+
+msgid "Redirect {domain} to {target}"
+msgstr "将 {domain} 重定向到 {target}"
+
+msgid "Remove {app} from {project}"
+msgstr "从 {project} 移除 {app}"
+
+msgid "Run {name} from {path}"
+msgstr "从 {path} 运行 {name}"
+
+msgid "Send {domain} to {service}, and point {app} at it"
+msgstr "将 {domain} 路由到 {service}，并让 {app} 指向该地址"
+
+msgid "Upgrade {project} from {from} to {version}"
+msgstr "将 {project} 从 {from} 升级到 {version}"
+
 msgid "Cleanup retry requested"
 msgstr "已请求重试清理"
 
@@ -2927,6 +2975,9 @@ msgstr "已送达"
 msgid "Failed"
 msgstr "失败"
 
+msgid "Failed runs in a row"
+msgstr "连续失败次数"
+
 msgid "Fired"
 msgstr "触发时间"
 
@@ -2936,6 +2987,9 @@ msgstr "触发时的使用率"
 #. placeholder {0}: when(alert.resolveTime)
 msgid "It resolved {0}, after {lasted}."
 msgstr "它已于 {0} 恢复，持续了 {lasted}。"
+
+msgid "Last answer"
+msgstr "上次响应"
 
 msgid "Lasted"
 msgstr "持续时间"
@@ -3873,7 +3927,7 @@ msgstr "它在 {ms} 毫秒内响应了 {0}。"
 msgid "It answered {0}."
 msgstr "它响应了 {0}。"
 
-#. placeholder {0}: run.said
+#. placeholder {0}: checkReason(run.timeout, run.said)
 msgid "It didn't answer as it should: {0}."
 msgstr "它的响应不符合预期：{0}。"
 
@@ -3979,6 +4033,36 @@ msgstr "服务器离线"
 
 msgid "Update available"
 msgstr "有可用更新"
+
+msgid "Address down"
+msgstr "地址无法访问"
+
+msgid "Certificate expires within {threshold} days"
+msgstr "证书将在 {threshold} 天内到期"
+
+msgid "Certificate failed"
+msgstr "证书签发失败"
+
+msgid "Disk above {threshold}%"
+msgstr "磁盘使用率超过 {threshold}%"
+
+msgid "Major update available"
+msgstr "有可用的主版本更新"
+
+msgid "Memory above {threshold}%"
+msgstr "内存使用率超过 {threshold}%"
+
+msgid "No answer within {waited}"
+msgstr "{waited} 内未收到响应"
+
+msgid "Restore check failed"
+msgstr "恢复检查失败"
+
+msgid "Restore check late"
+msgstr "恢复检查逾期"
+
+msgid "Server unreachable"
+msgstr "服务器无法连接"
 
 msgctxt "check state"
 msgid "Down"
@@ -7261,9 +7345,6 @@ msgstr "构建参数"
 msgid "Build command"
 msgstr "构建命令"
 
-msgid "Build {repository} as {name}"
-msgstr "将 {repository} 构建为 {name}"
-
 msgid "Builder"
 msgstr "构建工具"
 
@@ -7505,9 +7586,6 @@ msgstr "出错时重启"
 
 msgid "Restarts unless stopped"
 msgstr "除非手动停止否则重启"
-
-msgid "Run {name} from {path}"
-msgstr "从 {path} 运行 {name}"
 
 msgid "Run {projectName} from a Compose file"
 msgstr "通过 Compose 文件运行 {projectName}"
@@ -12400,8 +12478,14 @@ msgctxt "catalog category"
 msgid "Other"
 msgstr "其他"
 
+msgid "Port on this server"
+msgstr "此服务器上的端口"
+
 msgid "Storage"
 msgstr "存储"
+
+msgid "{subject} port on this server"
+msgstr "此服务器上的 {subject} 端口"
 
 msgid "Caddy hasn't written any log lines."
 msgstr "Caddy 暂无日志。"
@@ -24812,7 +24896,7 @@ msgid "Ban an address"
 msgstr "封禁一个地址"
 
 msgid "Ban {target} in the {jail} jail on {name}."
-msgstr "在 {name} 的 {jail} jail中封禁 {target}。"
+msgstr "在 {name} 的 {jail} jail 中封禁 {target}。"
 
 msgid "Banned for"
 msgstr "封禁时长"
@@ -24918,13 +25002,13 @@ msgid "Show fewer bans"
 msgstr "收起封禁列表"
 
 msgid "Start jail"
-msgstr "启动jail"
+msgstr "启动 jail"
 
 msgid "Start the {jailName} jail on {name}"
 msgstr "在 {name} 上启动 {jailName} jail"
 
 msgid "Stop jail"
-msgstr "停止jail"
+msgstr "停止 jail"
 
 msgid "Stop the {jailName} jail on {name}"
 msgstr "在 {name} 上停止 {jailName} jail"
@@ -24967,7 +25051,7 @@ msgid "Unban an address"
 msgstr "解除地址封禁"
 
 msgid "Unban {target} in the {jail} jail on {name}."
-msgstr "在 {name} 的 {jail} jail中解除对 {target} 的封禁。"
+msgstr "在 {name} 的 {jail} jail 中解除对 {target} 的封禁。"
 
 msgid "Until it reloads, it may still accept what this says is off."
 msgstr "重新加载之前，它可能仍接受此处显示为关闭的登录方式。"

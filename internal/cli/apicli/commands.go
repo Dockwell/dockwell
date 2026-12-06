@@ -18,6 +18,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/resource"
 	servicekind "github.com/dockwell/dockwell/internal/resource/service"
 )
@@ -420,29 +421,35 @@ var changeVerbs = map[string]string{"create": "Add", "update": "Change", "delete
 // way whichever made it (#796): "Run nginx:1.27 as web", "Send git.example.com to
 // gitea", "Run backup on a schedule", "Change the app web", "Delete the task backup",
 // "Remove the variable LOG_LEVEL".
-func changeSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) string {
+func changeSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) (string, *dockwellv1.ChangeSummary) {
 	if verb == "create" {
 		switch {
 		case spec.GetService().GetApp().GetImage() != "":
-			return "Run " + spec.GetService().GetApp().GetImage() + " as " + name
+			image := spec.GetService().GetApp().GetImage()
+			return "Run " + image + " as " + name, changesummary.New(changesummary.RunImage, map[string]string{"image": image, "name": name})
 		case spec.GetRoute().GetDomain() != "" && spec.GetRoute().GetService() != "":
-			return "Send " + spec.GetRoute().GetDomain() + " to " + spec.GetRoute().GetService()
+			domain, service := spec.GetRoute().GetDomain(), spec.GetRoute().GetService()
+			return "Send " + domain + " to " + service, changesummary.New(changesummary.RouteDomain, map[string]string{"domain": domain, "service": service})
 		case kind == "task":
-			return "Run " + name + " on a schedule"
+			return "Run " + name + " on a schedule", changesummary.New(changesummary.RunScheduledTask, map[string]string{"name": name})
+		case kind == "dns.provider":
+			return "Add the DNS provider " + name, changesummary.New(changesummary.AddDNSProvider, map[string]string{"name": name})
 		}
 	}
+	message := changesummary.New(changesummary.ResourceAction, map[string]string{"verb": verb, "kind": string(kind), "name": name})
 	start := cmp.Or(changeVerbs[verb], capitalize(verb))
 	if verb == "delete" && deletes[kind] {
 		start = "Delete"
 		if kind == "service" {
 			// As the panel's Delete says of an app: by its name alone.
-			return start + " " + name
+			return start + " " + name, message
 		}
 	}
 	if d := spec.GetRoute().GetDomain(); d != "" {
-		return start + " the domain " + d
+		message.Parts["name"] = d
+		return start + " the domain " + d, message
 	}
-	return start + " the " + ChangeNoun(kind) + " " + name
+	return start + " the " + ChangeNoun(kind) + " " + name, message
 }
 
 // ChangeNoun is what a change's title calls a kind, as changeSummary words it: the
@@ -505,7 +512,8 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 		}
 		where := scopeFlags(cmd, t.Level(), what, unplaced)
 		var summary string
-		cmd.Flags().StringVar(&summary, "summary", "", "what the change is for, in your words, for the timeline; defaults to what the command does, such as \""+changeSummary(v.verb, kind, "web", nil)+"\"")
+		example, _ := changeSummary(v.verb, kind, "web", nil)
+		cmd.Flags().StringVar(&summary, "summary", "", "what the change is for, in your words, for the timeline; defaults to what the command does, such as \""+example+"\"")
 		cmd.Flags().BoolVarP(&o.yes, "yes", "y", false, "apply without asking")
 		cmd.Flags().BoolVar(&o.planOnly, "plan-only", false, "show the plan and leave it planned, without applying it")
 		var b *binding
@@ -547,10 +555,12 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 				edit.Spec = spec
 			}
 			where.apply(edit)
-			if summary == "" && kind != "updates.schedule" {
-				summary = changeSummary(verb, kind, name, edit.GetSpec())
+			text := summary
+			var message *dockwellv1.ChangeSummary
+			if text == "" && kind != "updates.schedule" {
+				text, message = changeSummary(verb, kind, name, edit.GetSpec())
 			}
-			req := &dockwellv1.ProposeChangeRequest{Summary: summary, Edits: []*dockwellv1.Edit{edit}}
+			req := &dockwellv1.ProposeChangeRequest{Summary: text, SummaryMessage: message, Edits: []*dockwellv1.Edit{edit}}
 			r := &runner{env: env, opts: o, command: cmd.CommandPath(), choiceFlag: where.flagFor}
 			if keepsEnv {
 				if err := r.keepOwnEnv(cmd.Context(), edit, removeEnv); err != nil {

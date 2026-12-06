@@ -2516,7 +2516,9 @@ type EventSubject struct {
 	// For service.value_reveal, which of the service's own environment variables
 	// was revealed, by name; never its value. Numbered apart, as open work adds to
 	// this message.
-	ValueName     string `protobuf:"bytes,60,opt,name=value_name,json=valueName,proto3" json:"value_name,omitempty"`
+	ValueName string `protobuf:"bytes,60,opt,name=value_name,json=valueName,proto3" json:"value_name,omitempty"`
+	// Present when the subject is a token made for local CLI access.
+	LocalAccess   *LocalAccess `protobuf:"bytes,15,opt,name=local_access,json=localAccess,proto3" json:"local_access,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2661,6 +2663,13 @@ func (x *EventSubject) GetValueName() string {
 		return x.ValueName
 	}
 	return ""
+}
+
+func (x *EventSubject) GetLocalAccess() *LocalAccess {
+	if x != nil {
+		return x.LocalAccess
+	}
+	return nil
 }
 
 // EventMember is who a member's event is about, with what role, where.
@@ -3078,7 +3087,7 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\bprevious\x18\x04 \x01(\x0e2\x18.dockwell.v1.HealthStateR\bprevious\x12\x16\n" +
 	"\x06output\x18\x05 \x01(\tR\x06output\x12\x14\n" +
 	"\x05flips\x18\x06 \x01(\x05R\x05flips\x120\n" +
-	"\x05since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\xd3\x03\n" +
+	"\x05since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\x90\x04\n" +
 	"\fEventSubject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -3099,7 +3108,8 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\n" +
 	"file_owner\x18n \x01(\tR\tfileOwner\x12\x1d\n" +
 	"\n" +
-	"value_name\x18< \x01(\tR\tvalueName\"\xf0\x02\n" +
+	"value_name\x18< \x01(\tR\tvalueName\x12;\n" +
+	"\flocal_access\x18\x0f \x01(\v2\x18.dockwell.v1.LocalAccessR\vlocalAccess\"\xf0\x02\n" +
 	"\vEventMember\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
@@ -3201,7 +3211,8 @@ var file_dockwell_v1_event_proto_goTypes = []any{
 	(DrillResult)(0),                  // 41: dockwell.v1.DrillResult
 	(*GitHookDelivery)(nil),           // 42: dockwell.v1.GitHookDelivery
 	(HealthState)(0),                  // 43: dockwell.v1.HealthState
-	(Role)(0),                         // 44: dockwell.v1.Role
+	(*LocalAccess)(nil),               // 44: dockwell.v1.LocalAccess
+	(Role)(0),                         // 45: dockwell.v1.Role
 }
 var file_dockwell_v1_event_proto_depIdxs = []int32{
 	0,  // 0: dockwell.v1.ListEventsRequest.kinds:type_name -> dockwell.v1.EventKind
@@ -3261,19 +3272,20 @@ var file_dockwell_v1_event_proto_depIdxs = []int32{
 	43, // 54: dockwell.v1.EventHealth.state:type_name -> dockwell.v1.HealthState
 	43, // 55: dockwell.v1.EventHealth.previous:type_name -> dockwell.v1.HealthState
 	28, // 56: dockwell.v1.EventHealth.since:type_name -> google.protobuf.Timestamp
-	44, // 57: dockwell.v1.EventMember.role:type_name -> dockwell.v1.Role
-	44, // 58: dockwell.v1.EventMember.previous_role:type_name -> dockwell.v1.Role
-	1,  // 59: dockwell.v1.EventService.ListEvents:input_type -> dockwell.v1.ListEventsRequest
-	3,  // 60: dockwell.v1.EventService.CountEvents:input_type -> dockwell.v1.CountEventsRequest
-	6,  // 61: dockwell.v1.EventService.WatchEvents:input_type -> dockwell.v1.WatchEventsRequest
-	2,  // 62: dockwell.v1.EventService.ListEvents:output_type -> dockwell.v1.ListEventsResponse
-	4,  // 63: dockwell.v1.EventService.CountEvents:output_type -> dockwell.v1.CountEventsResponse
-	7,  // 64: dockwell.v1.EventService.WatchEvents:output_type -> dockwell.v1.WatchEventsResponse
-	62, // [62:65] is the sub-list for method output_type
-	59, // [59:62] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	44, // 57: dockwell.v1.EventSubject.local_access:type_name -> dockwell.v1.LocalAccess
+	45, // 58: dockwell.v1.EventMember.role:type_name -> dockwell.v1.Role
+	45, // 59: dockwell.v1.EventMember.previous_role:type_name -> dockwell.v1.Role
+	1,  // 60: dockwell.v1.EventService.ListEvents:input_type -> dockwell.v1.ListEventsRequest
+	3,  // 61: dockwell.v1.EventService.CountEvents:input_type -> dockwell.v1.CountEventsRequest
+	6,  // 62: dockwell.v1.EventService.WatchEvents:input_type -> dockwell.v1.WatchEventsRequest
+	2,  // 63: dockwell.v1.EventService.ListEvents:output_type -> dockwell.v1.ListEventsResponse
+	4,  // 64: dockwell.v1.EventService.CountEvents:output_type -> dockwell.v1.CountEventsResponse
+	7,  // 65: dockwell.v1.EventService.WatchEvents:output_type -> dockwell.v1.WatchEventsResponse
+	63, // [63:66] is the sub-list for method output_type
+	60, // [60:63] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_event_proto_init() }

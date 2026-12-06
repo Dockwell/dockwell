@@ -32,6 +32,7 @@ import { trend } from "../servers/history";
 import { useControlPlaneNow, useFleet } from "../servers/useFleet";
 import { AlertActions } from "./AlertActions";
 import { useAlertKind } from "./alertKind";
+import { firingRuleTitle } from "./alertWords";
 import { ChannelSheet } from "./ChannelSheet";
 import { useChannels } from "./useAlerts";
 
@@ -52,10 +53,6 @@ const MARK: Partial<Record<Condition, IconName>> = {
   [Condition.CATALOG_SOURCE_STUCK]: "branch",
   [Condition.DOMAIN_UNPUBLISHED]: "globe",
 };
-
-function ruleTitle(alert: Alert, rules: readonly AlertRuleInfo[] | undefined): string | undefined {
-  return rules?.find((rule) => rule.id === alert.ruleId)?.title;
-}
 
 const ms = (a: { seconds: bigint } | undefined) => (a ? Number(a.seconds) * 1000 : undefined);
 
@@ -124,7 +121,7 @@ export function OpenAlerts({
   alerts: readonly Alert[];
   rules: readonly AlertRuleInfo[] | undefined;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const fleet = useFleet();
   const servers = fleet.status === "connecting" ? [] : fleet.servers;
   const now = useControlPlaneNow(30_000);
@@ -153,7 +150,11 @@ export function OpenAlerts({
             <li key={alert.id}>
               <AlertCard
                 alert={alert}
-                rule={ruleTitle(alert, rules)}
+                rule={firingRuleTitle(
+                  alert,
+                  i18n,
+                  rules?.find((rule) => rule.id === alert.ruleId),
+                )}
                 server={servers.find((s) => s.id === alert.serverId)}
                 now={now}
                 acknowledge={acknowledge}
@@ -408,7 +409,16 @@ export function ResolvedAlerts({
               </Link>
               <ResolvedAt time={alert.resolveTime} now={now} />
               <span className="alerts-resolved-meta">
-                {[lasted, ruleTitle(alert, rules) || kind(alert.condition)].filter(Boolean).join(" · ")}
+                {[
+                  lasted,
+                  firingRuleTitle(
+                    alert,
+                    i18n,
+                    rules?.find((rule) => rule.id === alert.ruleId),
+                  ) || kind(alert.condition),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             </li>
           );

@@ -37,6 +37,7 @@ import { pagedRows, sortedRows } from "../shell/list";
 import { ReadFailed } from "../shell/ReadFailed";
 import { Lasting } from "../shell/When";
 import { AlertsPage } from "./AlertsPage";
+import { useCheckReason } from "./alertWords";
 import { CheckNow } from "./CheckNow";
 import { checkStatus, hostOf, tookMs, useChecks } from "./checks";
 import { WatchRouted } from "./WatchRouted";
@@ -45,8 +46,9 @@ import { WatchSheet } from "./WatchSheet";
 /** A run in a word: its status and how long it took, or why it failed. */
 function useRunWords() {
   const { t } = useLingui();
+  const reason = useCheckReason();
   return (run: AlertCheckRun) => {
-    if (!run.ok) return run.said;
+    if (!run.ok) return reason(run.timeout, run.said);
     const ms = tookMs(run);
     return ms === undefined ? String(run.status) : t`${run.status} in ${ms} ms`;
   };

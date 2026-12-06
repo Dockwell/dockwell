@@ -573,6 +573,25 @@ func (t *Tx) RevisionChange(ctx context.Context, resourceID string, number int) 
 	return change, nil
 }
 
+// ResourceCreatedBy reports whether the resource's current lifetime began in a
+// change by actor with summary. Recreating a deleted name starts a new lifetime.
+func (t *Tx) ResourceCreatedBy(ctx context.Context, resourceID, actor, summary string) (bool, error) {
+	var found bool
+	err := t.queryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM revisions r JOIN changes c ON c.id = r.change_id
+		WHERE r.resource_id = ? AND r.number = (
+			SELECT MIN(n.number) FROM revisions n
+			WHERE n.resource_id = r.resource_id AND n.number > COALESCE((
+				SELECT MAX(d.number) FROM revisions d WHERE d.resource_id = r.resource_id AND d.spec IS NULL
+			), 0)
+		) AND c.actor = ? AND c.summary = ?
+	)`, resourceID, actor, summary).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("can't read who created %s: %w", resourceID, err)
+	}
+	return found, nil
+}
+
 // DeletedSince returns resources of a kind with a revision that deleted them since a
 // time, at most limit, the most recently deleted first.
 func (t *Tx) DeletedSince(ctx context.Context, kind string, since time.Time, limit int) ([]string, error) {

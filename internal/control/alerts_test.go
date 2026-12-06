@@ -97,7 +97,7 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if len(rules) != len(alert.Defaults()) || !slices.ContainsFunc(rules, func(r *dockwellv1.AlertRuleInfo) bool {
-		return r.GetName() == "server-unreachable" && r.GetBuiltIn() && r.GetTitle() == "Server unreachable" && r.GetExpression() == "server.connected == false"
+		return r.GetName() == "server-unreachable" && r.GetBuiltIn() && r.GetTitleKind() == resourcev1.AlertRule_CONDITION_SERVER_UNREACHABLE && r.GetTitle() == "Server unreachable" && r.GetExpression() == "server.connected == false"
 	}) {
 		t.Fatalf("an install starts with the rules %v", rules)
 	}
@@ -174,7 +174,7 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 			down = a
 		}
 	}
-	if down == nil || down.GetTitle() != "hz-1 can't be reached" || down.GetSeverity() != resourcev1.AlertRule_SEVERITY_CRITICAL || down.GetServerName() != "hz-1" || down.GetSentTime() != nil {
+	if down == nil || down.GetTitle() != "hz-1 can't be reached" || down.GetBuiltInRule() != resourcev1.AlertRule_CONDITION_SERVER_UNREACHABLE || down.GetSeverity() != resourcev1.AlertRule_SEVERITY_CRITICAL || down.GetServerName() != "hz-1" || down.GetSentTime() != nil {
 		t.Fatalf("what's firing is %v", firing.Msg.GetAlerts())
 	}
 	if got := h.of("server-unreachable"); len(got) != 0 {

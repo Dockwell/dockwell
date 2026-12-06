@@ -204,10 +204,10 @@ func TestAConvertedEntryKeepsTheRulesEveryEntryKeeps(t *testing.T) {
 			}
 		}))
 	}
-	if p := inputs["PORT"]; p.GetType() != catalogv1.InputType_INPUT_TYPE_PORT || p.GetLabel() != "Port on this server" || p.GetDefaultValue() != "8080" {
+	if p := inputs["PORT"]; p.GetType() != catalogv1.InputType_INPUT_TYPE_PORT || p.GetLabel() != "Port on this server" || p.GetLabelKey() != "port_on_server" || p.GetDefaultValue() != "8080" {
 		t.Errorf("PORT is %v", p)
 	}
-	if p := inputs["SYNC_PORT"]; p.GetLabel() != "Sync port on this server" || strings.Contains(p.GetHint(), "domain") {
+	if p := inputs["SYNC_PORT"]; p.GetLabel() != "Sync port on this server" || p.GetLabelKey() != "named_port_on_server" || p.GetLabelSubject() != "Sync" || strings.Contains(p.GetHint(), "domain") {
 		t.Errorf("SYNC_PORT is %v", p)
 	}
 	if s := inputs["ADMIN_PASSWORD"]; s.GetType() != catalogv1.InputType_INPUT_TYPE_SECRET || s.GetGenerate() != 32 || s.GetDefaultValue() != "" {

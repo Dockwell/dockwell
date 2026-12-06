@@ -373,6 +373,10 @@ func (s *signals) checksDown() []finding {
 			for _, r := range c.Runs {
 				if !r.GetSkipped() && !r.GetOk() && r.GetSaid() != "" {
 					said = r.GetSaid()
+					if timeout := r.GetTimeout(); timeout != nil {
+						f.facts.CheckTimeout = timeout.AsDuration()
+						f.facts.CheckFailures = max(c.Spec.GetDownAfter(), 1)
+					}
 					break
 				}
 			}

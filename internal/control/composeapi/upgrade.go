@@ -34,11 +34,12 @@ import (
 
 // Upgrade is an install to move to a newer release of its entry.
 type Upgrade struct {
-	Project     string // by ID
-	Environment string // by ID
-	Summary     string
-	Name        string // how the project shows
-	File        []byte
+	Project        string // by ID
+	Environment    string // by ID
+	Summary        string
+	SummaryMessage *dockwellv1.ChangeSummary
+	Name           string // how the project shows
+	File           []byte
 	// Variables are values for what the file uses.
 	Variables map[string]string
 	// Secrets are new secrets to keep, by name.
@@ -177,7 +178,7 @@ func (h *Handler) PlanUpgrade(ctx context.Context, in Upgrade) (*dockwellv1.Chan
 	}
 	switch {
 	case in.Companion:
-		return h.plan(ctx, req, next, place, planning{needs: in.Needs, secrets: in.Secrets, public: in.Public, setsArchitectures: in.Architectures != nil, upgrade: true, deletes: deletes, notes: notes, empties: in.Empties})
+		return h.plan(ctx, req, next, place, planning{summaryMessage: in.SummaryMessage, needs: in.Needs, secrets: in.Secrets, public: in.Public, setsArchitectures: in.Architectures != nil, upgrade: true, deletes: deletes, notes: notes, empties: in.Empties})
 	case in.SkipBackup:
 		backUp = nil
 		say = revision.Note{
@@ -186,9 +187,9 @@ func (h *Handler) PlanUpgrade(ctx context.Context, in Upgrade) (*dockwellv1.Chan
 			Ref:     project,
 		}
 	case len(backUp) == 0 && len(ones) == 0:
-		return h.plan(ctx, req, next, place, planning{needs: in.Needs, secrets: in.Secrets, public: in.Public, setsArchitectures: in.Architectures != nil, upgrade: true, deletes: deletes, notes: notes, intent: intent, empties: in.Empties})
+		return h.plan(ctx, req, next, place, planning{summaryMessage: in.SummaryMessage, needs: in.Needs, secrets: in.Secrets, public: in.Public, setsArchitectures: in.Architectures != nil, upgrade: true, deletes: deletes, notes: notes, intent: intent, empties: in.Empties})
 	}
-	return h.plan(ctx, req, next, place, planning{needs: in.Needs, secrets: in.Secrets, public: in.Public, setsArchitectures: in.Architectures != nil, upgrade: true, deletes: deletes, backUp: backUp, backUpOne: ones, skipBackup: in.SkipBackup, notes: append([]revision.Note{say}, notes...), intent: intent, empties: in.Empties})
+	return h.plan(ctx, req, next, place, planning{summaryMessage: in.SummaryMessage, needs: in.Needs, secrets: in.Secrets, public: in.Public, setsArchitectures: in.Architectures != nil, upgrade: true, deletes: deletes, backUp: backUp, backUpOne: ones, skipBackup: in.SkipBackup, notes: append([]revision.Note{say}, notes...), intent: intent, empties: in.Empties})
 }
 
 // linkedDatabases are the databases an app in env has alone on servers other

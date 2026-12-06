@@ -41,7 +41,7 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { dayKey, fileDay, formatClock, formatMoment, formatWeekday, sameDay } from "../../lib/format";
-import { useActorWords } from "../activity/actor";
+import { localAccessName, useActorWords } from "../activity/actor";
 import { RecordedPlan } from "../activity/RecordedPlan";
 import { usePlaces } from "../apps/useServices";
 import { useFieldRows } from "../changes/fields";
@@ -437,6 +437,7 @@ function useChangeWhere(): (change: Change | undefined) => string {
  * the ID only where none is known (#801).
  */
 function TargetCell({ event }: { event: AuditEvent }) {
+  const { i18n } = useLingui();
   const where = useChangeWhere()(event.event?.change);
   const named = useTargetNames();
   if (where)
@@ -447,12 +448,16 @@ function TargetCell({ event }: { event: AuditEvent }) {
     );
   const target = event.target;
   const id = target?.id || event.subject;
-  if (target?.name)
+  if (target?.name) {
+    const name = target.localAccess
+      ? localAccessName(target.name, target.localAccess.scope, target.localAccess.host, i18n)
+      : target.name;
     return (
-      <span className="audit-target" title={target.name}>
-        {target.name}
+      <span className="audit-target" title={name}>
+        {name}
       </span>
     );
+  }
   if (!id) return <span className="settings-muted">–</span>;
   // The name the server read for it, which a removed person keeps, as Members no longer lists them (#801's review, L3).
   const said = event.event?.subject?.id === id ? event.event.subject.name : "";
