@@ -108,11 +108,9 @@ func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockw
 	if m.GetSealed() {
 		told.Destination, told.Size = b.Destination, b.CopyBytes
 	}
-	record := func(ctx context.Context, event, action string, detail Told) error {
-		return h.sayWithID(ctx, &b, event, action, detail, p.Actor(), client.Surface(p), nil)
-	}
 	eventID := downloadEventID(p.Session.ID, b.ID, m.GetDownloadId())
-	if err := record(ctx, eventID+"_start", ActionDownloadStarted, told); err != nil {
+	// Said straight to sayWithID, not through a closure, so the audit list's scan sees each action.
+	if err := h.sayWithID(ctx, &b, eventID+"_start", ActionDownloadStarted, told, p.Actor(), client.Surface(p), nil); err != nil {
 		giveBack()
 		return h.fail(ctx, err)
 	}
@@ -131,7 +129,7 @@ func (h *Handler) DownloadBackup(ctx context.Context, req *connect.Request[dockw
 		}
 		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
-		if err := record(finish, eventID, action, told); err != nil {
+		if err := h.sayWithID(finish, &b, eventID, action, told, p.Actor(), client.Surface(p), nil); err != nil {
 			h.logger.ErrorContext(finish, "can't record how a backup download ended", slog.String("backup", b.ID), slog.Any("error", err))
 		}
 	}()
