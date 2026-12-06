@@ -108,7 +108,24 @@ export async function backupsFlow(page: Page, { origin, step, shoot }: BackupsFl
   // Its install planned it, a line of its own, kept on the server as no storage is connected yet (#793).
   const daily = schedules.getByRole("listitem").filter({ hasText: "Daily at 03:00" }).first();
   await daily.waitFor({ timeout: 15_000 });
-  await page.getByText("On each server's disk alone, unencrypted", { exact: true }).waitFor();
+  // Where backups stay is said once, in Destinations; no schedule repeats it (#1073, C3). Earlier flows (the fleet
+  // mesh's) leave more than one server on this stand, so it may be each server's disk; the unit tests pin naming
+  // the one server.
+  await page
+    .getByRole("region", { name: "Destinations" })
+    .getByText(/^Only on .+'s disk, unencrypted/)
+    .waitFor();
+  if ((await schedules.getByText(/Kept only on the server/).count()) > 0) {
+    fail("a schedule repeats Destinations' one-disk line");
+  }
+  // What a schedule holds is only what it took (#1073, C2): the flow's backups so far were taken by hand, so
+  // while the schedule hasn't run it holds none of them. Its first run is at 03:00 in its zone, which a long run
+  // can cross; then it may hold its own, and the unit tests pin those states.
+  if ((await daily.getByText("Hasn't run yet").count()) > 0) {
+    await daily.getByText(/^Keeps the newest \d+ · none from this schedule yet/).waitFor();
+  } else {
+    await daily.getByText(/^Keeps the newest \d+ · (holding \d+ |none on the server now)/).waitFor();
+  }
   await daily.getByRole("button", { name: "Edit this schedule" }).click();
   const schedule = page.getByRole("dialog", { name: "Change the schedule" });
   await schedule.getByText(/takes about/).waitFor({ timeout: 20_000 });
@@ -121,7 +138,7 @@ export async function backupsFlow(page: Page, { origin, step, shoot }: BackupsFl
   await planned.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
   await planned.getByRole("button", { name: "Done" }).click();
   await schedules
-    .getByText(/Keeps 14/)
+    .getByText(/^Keeps the newest 14 · /)
     .first()
     .waitFor({ timeout: 15_000 });
 

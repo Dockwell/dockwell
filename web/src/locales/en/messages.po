@@ -10087,12 +10087,6 @@ msgstr "Not tested: {why}"
 msgid "Nothing to back up yet"
 msgstr "Nothing to back up yet"
 
-msgid "On each server's disk alone, unencrypted"
-msgstr "On each server's disk alone, unencrypted"
-
-msgid "On each server's disk, and sealed off it where a schedule says"
-msgstr "On each server's disk, and sealed off it where a schedule says"
-
 #. placeholder {0}: b.destination
 #. placeholder {0}: server.name
 #. placeholder {0}: where.server ?? ""
@@ -10178,6 +10172,10 @@ msgstr "{0, plural, one {# file changed while it copied} other {# files changed 
 msgid "{0, plural, one {# schedule never tests a restore} other {# schedules never test a restore}}"
 msgstr "{0, plural, one {# schedule never tests a restore} other {# schedules never test a restore}}"
 
+#. placeholder {0}: policies.length
+msgid "{0, plural, one {# schedule} other {# schedules}}"
+msgstr "{0, plural, one {# schedule} other {# schedules}}"
+
 #. placeholder {0}: unchecked.length
 msgid "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
 msgstr "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
@@ -10193,6 +10191,9 @@ msgstr "{shown, plural, one {Sorted within the newest # backup.} other {Sorted w
 
 msgid "{shown} newest"
 msgstr "{shown} newest"
+
+msgid "{shown}+ backups"
+msgstr "{shown}+ backups"
 
 msgid "Access key ID"
 msgstr "Access key ID"
@@ -10503,6 +10504,9 @@ msgstr "No destinations match"
 msgid "Only on each server's disk, unencrypted"
 msgstr "Only on each server's disk, unencrypted"
 
+msgid "Only on {only}'s disk, unencrypted"
+msgstr "Only on {only}'s disk, unencrypted"
+
 msgid "Public key copied"
 msgstr "Public key copied"
 
@@ -10545,11 +10549,16 @@ msgstr "Hasn't run yet"
 msgid "Its app's database alone"
 msgstr "Its app's database alone"
 
-#. placeholder {0}: policy.spec?.keep ?? 0
-#. placeholder {1}: policy.kept
-#. placeholder {2}: formatBytes(policy.keptBytes, i18n.locale)
-msgid "Keeps {0}, holding {1} now ({2})"
-msgstr "Keeps {0}, holding {1} now ({2})"
+#. placeholder {0}: policy.kept
+#. placeholder {1}: formatBytes(policy.keptBytes, i18n.locale)
+msgid "Keeps the newest {keep} · holding {0} ({1})"
+msgstr "Keeps the newest {keep} · holding {0} ({1})"
+
+msgid "Keeps the newest {keep} · none from this schedule yet"
+msgstr "Keeps the newest {keep} · none from this schedule yet"
+
+msgid "Keeps the newest {keep} · none on the server now"
+msgstr "Keeps the newest {keep} · none on the server now"
 
 msgid "Kept only on the server, unencrypted"
 msgstr "Kept only on the server, unencrypted"

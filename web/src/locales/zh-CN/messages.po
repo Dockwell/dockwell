@@ -10087,12 +10087,6 @@ msgstr "未测试：{why}"
 msgid "Nothing to back up yet"
 msgstr "还没有可备份的内容"
 
-msgid "On each server's disk alone, unencrypted"
-msgstr "仅在各服务器的磁盘上，未加密"
-
-msgid "On each server's disk, and sealed off it where a schedule says"
-msgstr "在各服务器的磁盘上，按计划另存加密副本到服务器之外"
-
 #. placeholder {0}: b.destination
 #. placeholder {0}: server.name
 #. placeholder {0}: where.server ?? ""
@@ -10178,6 +10172,10 @@ msgstr "{0, plural, other {# 个文件在复制时发生了变化}}"
 msgid "{0, plural, one {# schedule never tests a restore} other {# schedules never test a restore}}"
 msgstr "{0, plural, other {# 个计划从不测试恢复}}"
 
+#. placeholder {0}: policies.length
+msgid "{0, plural, one {# schedule} other {# schedules}}"
+msgstr "{0, plural, other {# 个备份计划}}"
+
 #. placeholder {0}: unchecked.length
 msgid "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
 msgstr "{0, plural, other {每周测试 # 个计划的备份能否恢复}}"
@@ -10193,6 +10191,9 @@ msgstr "{shown, plural, other {仅在最新的 # 个备份内排序。}}"
 
 msgid "{shown} newest"
 msgstr "最新的 {shown} 个"
+
+msgid "{shown}+ backups"
+msgstr "{shown}+ 个备份"
 
 msgid "Access key ID"
 msgstr "访问密钥 ID"
@@ -10503,6 +10504,9 @@ msgstr "没有匹配的目的地"
 msgid "Only on each server's disk, unencrypted"
 msgstr "仅在各服务器的磁盘上，未加密"
 
+msgid "Only on {only}'s disk, unencrypted"
+msgstr "仅在 {only} 的磁盘上，未加密"
+
 msgid "Public key copied"
 msgstr "已复制公钥"
 
@@ -10545,11 +10549,16 @@ msgstr "尚未运行"
 msgid "Its app's database alone"
 msgstr "只有它的应用的数据库"
 
-#. placeholder {0}: policy.spec?.keep ?? 0
-#. placeholder {1}: policy.kept
-#. placeholder {2}: formatBytes(policy.keptBytes, i18n.locale)
-msgid "Keeps {0}, holding {1} now ({2})"
-msgstr "保留 {0} 份，当前有 {1} 份（{2}）"
+#. placeholder {0}: policy.kept
+#. placeholder {1}: formatBytes(policy.keptBytes, i18n.locale)
+msgid "Keeps the newest {keep} · holding {0} ({1})"
+msgstr "保留最新 {keep} 份 · 现有 {0} 份（{1}）"
+
+msgid "Keeps the newest {keep} · none from this schedule yet"
+msgstr "保留最新 {keep} 份 · 此计划尚无备份"
+
+msgid "Keeps the newest {keep} · none on the server now"
+msgstr "保留最新 {keep} 份 · 服务器上暂无备份"
 
 msgid "Kept only on the server, unencrypted"
 msgstr "仅保存在服务器上，未加密"

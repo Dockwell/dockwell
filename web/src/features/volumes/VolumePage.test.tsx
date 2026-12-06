@@ -96,6 +96,27 @@ describe("a volume's page", () => {
     await expectAccessible(container);
   });
 
+  it("keeps a schedule's own disk line, as no Destinations sits beside it here (#1073, C3)", async () => {
+    const routes = api(aVolume());
+    routes.backups = {
+      ...routes.backups,
+      listBackupPolicies: () => ({
+        policies: [
+          {
+            id: "bpl_1",
+            name: "orders-daily",
+            environmentId: "env_1",
+            spec: { volume: "orders", at: "03:00", keep: 7 },
+          },
+        ],
+      }),
+    };
+    renderAt("/volumes/vol_1", routes);
+    const panel = await screen.findByRole("region", { name: "Schedules" });
+    expect(await within(panel).findByText(/^Kept only on the server, unencrypted/)).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "Send copies off the server" })).toBeVisible();
+  });
+
   it("keeps the files link while measuring and then shows a measured zero", async () => {
     const initial = aVolume();
     const pending = aVolume({ servers: initial.servers.map((server) => ({ ...server, sizeBytes: -1n })) });
