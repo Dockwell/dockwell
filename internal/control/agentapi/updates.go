@@ -17,9 +17,9 @@ import (
 // own deadline and its grace, and a minute more (ADR 0043).
 const UpdatesTimeout = updates.RefreshTimeout + 4*updates.ReadTimeout + 5*updates.KillGrace + time.Minute
 
-// Installing names the change installing updates on a server now, empty when
-// none is, and how many installs there have ended since the control plane
-// started: a read of its updates from before one ended is out of date.
+// Installing names the active package installation, if any, and the version of
+// the update cache. Finishing an installation or editing its automatic schedule
+// expires earlier reads.
 func (a *Agents) Installing(server string) (change string, ended uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -40,6 +40,13 @@ func (a *Agents) installStarts(server, change string) func() {
 		}
 		a.installsEnded[server]++
 	}
+}
+
+// updateScheduleChanged expires the cached package update settings for this server.
+func (a *Agents) updateScheduleChanged(server string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.installsEnded[server]++
 }
 
 // BootID is the boot the agent said it's on, or "" from an agent that doesn't

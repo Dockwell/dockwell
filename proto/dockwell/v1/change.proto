@@ -2004,6 +2004,7 @@ enum IntentKind {
 
 // PlannedResource is what a plan does to one resource as a whole.
 message PlannedResource {
+  UpdateScheduleReview update_schedule = 671;
   HostToolboxPlan toolbox = 403;
   DockerDaemonPlan docker_daemon = 401;
   DockerMaintenance docker_maintenance = 400;
@@ -2473,6 +2474,24 @@ message PlanStep {
   // nothing runs there. Cloudflare's steps run before the server's and come off after
   // them (ADR 0104). Numbered in the block ADR 0104 holds, 340 to 349.
   ProviderStep provider = 340;
+  // The agent's opaque evidence of the local timer and settings it reviewed.
+  string update_schedule_evidence = 670;
+  UpdateScheduleReview update_schedule = 671;
+}
+
+// UpdateScheduleReview records how to read the schedule's field changes.
+message UpdateScheduleReview {
+  string server_time_zone = 1;
+  int32 server_utc_offset_seconds = 2;
+  repeated string drifted_files = 3;
+  repeated string kept_files = 4;
+  string timer_delay = 5;
+  bool reboot_may_wait_until_next_day = 6;
+  bool restores_timer_defaults = 7;
+  bool timer_catches_up = 8;
+  bool catch_up_may_reboot = 9;
+  string unmanaged_reboot = 10;
+  string unmanaged_update_time = 11;
 }
 
 // SshPortMove describes the firewall rules and jail that follow a new listener.

@@ -77,3 +77,26 @@ The control plane reads the newest release at most daily, and only when someone 
 - A server that refreshes its own lists is never refreshed for Dockwell, and one that doesn't is refreshed at most once a day when someone looks. What the tab shows is as old as the lists, and it says when they were refreshed.
 - What a library update restarts isn't shown, as only the install can tell. The plan says what's known: a reboot, and Docker.
 - Rebooting from the panel takes the panel down with the server when the control plane runs there. Its plan says so.
+
+## Amendment, 2026-12-05
+
+Editing automatic update times through the Updates tab is a separate reviewed
+revision. A signed-in admin confirms it with a passkey. The agent reports the
+effective distribution or managed times and the server's IANA time zone. A
+change to the zone or the local configuration requires a new review.
+
+The override changes the timer's calendar slot and preserves the distribution's
+catch-up, accuracy and random-delay policy. The updater's reboot settings can
+stay as they were, be switched off, or let the native updater reboot at a
+chosen server time. If updates finish after that time, the reboot may wait
+until the next day. Debian and Ubuntu use an apt configuration fragment.
+DNF 4 uses `automatic.conf` on hosts with both native reboot keys. The file
+is package-owned, so `rpm -V` reports the edit. Editing the clock leaves DNF's
+selection policy and random sleep intact.
+
+The agent journals each write and restores the previous files and timer if
+activation fails or is interrupted. Outside edits remain visible alongside
+the last saved times. A reviewed restore can put back Dockwell's files. A
+reviewed release restores originals where the current files still match
+Dockwell's last write and leaves outside edits in place. Undo of a drifted
+revision requires settling those edits first.

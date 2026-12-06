@@ -557,6 +557,9 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		Control: jails.ControlAddresses(controlURL, nil), Sessions: sessions, Logger: logger,
 	}
 	packages := serverUpdates(stdio, logger, dir.Agent())
+	if err := packages.RecoverSchedule(ctx); err != nil {
+		logger.Warn("could not restore the automatic update schedule", slog.Any("error", err))
+	}
 	// A server's host installs its updates in a unit of systemd's own (ADR 0064).
 	installs := &updates.Installer{Reader: packages, Units: updates.Systemd{Reader: packages}, Dir: filepath.Join(dir.Agent(), "install")}
 	// It upgrades the agent by the install script a change carries, kept in a folder
@@ -590,7 +593,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	daemon := &dockerdaemon.Driver{Client: client, Dir: filepath.Join(dir.Agent(), "docker-settings")}
 	cfg := agent.Config{
 		DockerSettings: daemon,
-		Drivers: resource.NewRegistry(daemon, &containers, &service.Driver{Containers: containers, Builds: builder, Passwords: &database.FirstPasswords{Client: client}, Movers: backups, Restores: backups},
+		Drivers: resource.NewRegistry(daemon, &updates.ScheduleDriver{Reader: packages}, &containers, &service.Driver{Containers: containers, Builds: builder, Passwords: &database.FirstPasswords{Client: client}, Movers: backups, Restores: backups},
 			&volume.Driver{Runtime: volumes, Restores: backups, BacksUp: backups, Moves: backups}, networks, &route.Driver{Ingress: routes, Reserved: reserved},
 			users, logicals, tasks,
 			&firewall.Driver{Backend: firewalls}, &firewall.PolicyDriver{Backend: firewalls}, &sshconfig.Driver{Backend: firewalls},

@@ -198,6 +198,31 @@ message AutomaticUpdates {
   string tool = 1;
   // True when it's on.
   bool on = 2;
+  // True when the agent can plan changes to the server's active update timer.
+  bool schedule_editable = 40;
+  // The effective wall-clock times. An empty update time has no daily slot.
+  string update_time = 41;
+  string reboot_time = 42;
+  string server_time_zone = 43;
+  string schedule_reason = 44;
+  int32 server_utc_offset_seconds = 45;
+  bool reboot_enabled = 46;
+  bool schedule_drifted = 47;
+  bool schedule_managed = 48;
+  string saved_update_time = 49;
+  string saved_reboot_time = 50;
+  bool saved_native_reboot = 51;
+  bool schedule_repairable = 52;
+  // The effective maximum timer delay, as systemd reports it.
+  string timer_delay = 53;
+  // The effective calendar expressions when there is no single daily slot.
+  string timer_calendar = 54;
+  bool reboot_settings_unknown = 55;
+  bool saved_reboot_enabled = 56;
+  // Stable code for the schedule refusal. The reason is the older-agent fallback.
+  string schedule_reason_code = 57;
+  // Timer name when the refusal refers to a conflicting override.
+  string schedule_reason_timer = 58;
 }
 
 // DockwellRelease is Dockwell's version on a server and its control plane, and

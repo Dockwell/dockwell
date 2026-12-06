@@ -2050,6 +2050,9 @@ msgstr "Build Docker image"
 msgid "Build settings name {was} by its ID, for its rename to {now}"
 msgstr "Build settings name {was} by its ID, for its rename to {now}"
 
+msgid "Change automatic updates on {name}"
+msgstr "Change automatic updates on {name}"
+
 msgid "Change the build registry for {label}"
 msgstr "Change the build registry for {label}"
 
@@ -2289,6 +2292,9 @@ msgstr "Publish port {port} on {name}"
 msgid "Push Docker image"
 msgstr "Push Docker image"
 
+msgid "Put back the update time on {name}"
+msgstr "Put back the update time on {name}"
+
 msgid "Put the record for {name} back at Cloudflare"
 msgstr "Put the record for {name} back at Cloudflare"
 
@@ -2488,6 +2494,9 @@ msgstr "Stop backing up {need}'s database on a schedule"
 msgid "Stop backing up {volume} on a schedule"
 msgstr "Stop backing up {volume} on a schedule"
 
+msgid "Stop managing update times on {name}"
+msgstr "Stop managing update times on {name}"
+
 msgid "Stop sending backups to {name}"
 msgstr "Stop sending backups to {name}"
 
@@ -2602,6 +2611,10 @@ msgstr "app"
 msgctxt "a kind of resource, in a change's title"
 msgid "app owner"
 msgstr "app owner"
+
+msgctxt "a kind of resource, in a change's title"
+msgid "automatic update schedule"
+msgstr "automatic update schedule"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "backup destination"
@@ -14007,11 +14020,23 @@ msgstr "Dockwell's own tunnel"
 msgid "Ends at Cloudflare"
 msgstr "Ends at Cloudflare"
 
+msgid "Reboot command"
+msgstr "Reboot command"
+
+msgid "Reboot policy"
+msgstr "Reboot policy"
+
+msgid "Reboot time"
+msgstr "Reboot time"
+
 msgid "SELinux label"
 msgstr "SELinux label"
 
 msgid "Unknown domain"
 msgstr "Unknown domain"
+
+msgid "Update time"
+msgstr "Update time"
 
 msgid "a sign-in lasts, in hours"
 msgstr "a sign-in lasts, in hours"
@@ -14036,6 +14061,9 @@ msgstr "allow {match} from <0>{from}</0>"
 
 msgid "as the provider has them now"
 msgstr "as the provider has them now"
+
+msgid "automatic update schedule"
+msgstr "automatic update schedule"
 
 msgid "block <0>{port}</0>, {proto}, from <1>{from}</1>"
 msgstr "block <0>{port}</0>, {proto}, from <1>{from}</1>"
@@ -14563,6 +14591,9 @@ msgstr "Change Docker daemon settings on {server}"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 
+msgid "Changed outside Dockwell"
+msgstr "Changed outside Dockwell"
+
 msgid "Check a new replica on {destination} before removing the copy on {source}"
 msgstr "Check a new replica on {destination} before removing the copy on {source}"
 
@@ -14879,6 +14910,9 @@ msgstr "Keep a rule that allows the tunnel's UDP port."
 msgid "Keeps its identity and files."
 msgstr "Keeps its identity and files."
 
+msgid "Keeps settings edited outside Dockwell"
+msgstr "Keeps settings edited outside Dockwell"
+
 msgid "Kept logs for {names} become unreadable and expire in 7 days."
 msgstr "Kept logs for {names} become unreadable and expire in 7 days."
 
@@ -14996,6 +15030,9 @@ msgstr "Railpack says: {warning}"
 msgid "Read it for the rest before you pass one a secret."
 msgstr "Read it for the rest before you pass one a secret."
 
+msgid "Reboot may wait until the next day"
+msgstr "Reboot may wait until the next day"
+
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "Recovery waits for the control plane to reach the same bound"
 
@@ -15013,6 +15050,9 @@ msgstr "Restarts only container {id} on this server"
 
 msgid "Restore {which}, from {when}, from Backups after this."
 msgstr "Restore {which}, from {when}, from Backups after this."
+
+msgid "Restores the distribution’s catch-up and delay settings"
+msgstr "Restores the distribution’s catch-up and delay settings"
 
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
@@ -15109,6 +15149,9 @@ msgstr "The copy is {size}, unpacked into the new volume before it first starts.
 msgid "The copy is {size}. The server keeps a copy of what's there now for 7 days, and undoing this puts it back."
 msgstr "The copy is {size}. The server keeps a copy of what's there now for 7 days, and undoing this puts it back."
 
+msgid "The current update time stays in effect without Dockwell management"
+msgstr "The current update time stays in effect without Dockwell management"
+
 msgid "The data stays as it is now"
 msgstr "The data stays as it is now"
 
@@ -15133,14 +15176,23 @@ msgstr "The private network is off on them."
 msgid "The registry can accept another write between the final check and publication."
 msgstr "The registry can accept another write between the final check and publication."
 
+msgid "The resulting reboot setting stays in effect without Dockwell management"
+msgstr "The resulting reboot setting stays in effect without Dockwell management"
+
 msgid "The server keeps that data for 7 days, and undoing this brings it back. After that it is gone."
 msgstr "The server keeps that data for 7 days, and undoing this brings it back. After that it is gone."
+
+msgid "The server may reboot afterward."
+msgstr "The server may reboot afterward."
 
 msgid "The server's security rests on what is there, so reaching it is as good as root."
 msgstr "The server's security rests on what is there, so reaching it is as good as root."
 
 msgid "The server's security rests on what that reaches, so it is as good as root."
 msgstr "The server's security rests on what that reaches, so it is as good as root."
+
+msgid "The timer keeps its delay of up to {delay}"
+msgstr "The timer keeps its delay of up to {delay}"
 
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
@@ -15223,6 +15275,9 @@ msgstr "To keep it hidden, write the {where} as a list, with each word its own v
 msgid "To keep it open from more, add a rule that allows port {ports} first."
 msgstr "To keep it open from more, add a rule that allows port {ports} first."
 
+msgid "Turns off automatic reboots after package updates"
+msgstr "Turns off automatic reboots after package updates"
+
 msgid "Two containers may write to {shared}, which can corrupt a database"
 msgstr "Two containers may write to {shared}, which can corrupt a database"
 
@@ -15246,6 +15301,12 @@ msgstr "Unpauses on every placed server"
 
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "Update links and restart {apps} after the service starts on its destination"
+
+msgid "Updates can run soon after applying"
+msgstr "Updates can run soon after applying"
+
+msgid "Updates can run within {delay} of applying"
+msgstr "Updates can run within {delay} of applying"
 
 msgid "Upgrade each by running the install script on it once."
 msgstr "Upgrade each by running the install script on it once."
@@ -15285,6 +15346,9 @@ msgstr "What's in the volume now goes to a copy the server keeps for 7 days."
 
 msgid "What's in {target} now goes to a backup the server keeps for 7 days."
 msgstr "What's in {target} now goes to a backup the server keeps for 7 days."
+
+msgid "When updates need a reboot, the server goes offline at {when}"
+msgstr "When updates need a reboot, the server goes offline at {when}"
 
 msgid "Where SELinux is enforced, Docker relabels everything there as private to this app, so nothing else can use it."
 msgstr "Where SELinux is enforced, Docker relabels everything there as private to this app, so nothing else can use it."
@@ -31001,6 +31065,31 @@ msgstr "This terminal stopped"
 msgid "This terminal was closed"
 msgstr "This terminal was closed"
 
+msgid "Automatic reboot"
+msgstr "Automatic reboot"
+
+msgid "Automatic update schedule"
+msgstr "Automatic update schedule"
+
+msgctxt "automatic package updates"
+msgid "Edit schedule"
+msgstr "Edit schedule"
+
+msgid "Put back Dockwell’s time"
+msgstr "Put back Dockwell’s time"
+
+msgid "Reboot may wait until the next day."
+msgstr "Reboot may wait until the next day."
+
+msgid "Reboots at the chosen time if updates require it."
+msgstr "Reboots at the chosen time if updates require it."
+
+msgid "Stop managing"
+msgstr "Stop managing"
+
+msgid "Uses the package updater’s reboot settings"
+msgstr "Uses the package updater’s reboot settings"
+
 msgid "Agent and control plane"
 msgstr "Agent and control plane"
 
@@ -31079,6 +31168,9 @@ msgstr "<0>{tool}</0> installs updates"
 msgid "Agent <0>{0}</0>, control plane <1>{1}</1>"
 msgstr "Agent <0>{0}</0>, control plane <1>{1}</1>"
 
+msgid "An apt setting overrides Dockwell’s reboot settings. Remove it before putting the time back."
+msgstr "An apt setting overrides Dockwell’s reboot settings. Remove it before putting the time back."
+
 msgid "An install is running on {name}. Docker can update once it ends."
 msgstr "An install is running on {name}. Docker can update once it ends."
 
@@ -31088,6 +31180,9 @@ msgstr "An install is running on {name}. These can start once it ends."
 #. placeholder {0}: server.name
 msgid "Asking {0} which updates wait"
 msgstr "Asking {0} which updates wait"
+
+msgid "Automatic updates are running. Review the time again once they finish."
+msgstr "Automatic updates are running. Review the time again once they finish."
 
 msgid "By itself"
 msgstr "By itself"
@@ -31125,6 +31220,12 @@ msgstr "Dockwell installs updates with apt for now, so install these with {name}
 
 msgid "Dockwell installs updates with apt for now; the command installs every update waiting, not only these."
 msgstr "Dockwell installs updates with apt for now; the command installs every update waiting, not only these."
+
+msgid "Dockwell’s saved reboot setting"
+msgstr "Dockwell’s saved reboot setting"
+
+msgid "Dockwell’s saved update time"
+msgstr "Dockwell’s saved update time"
 
 msgid "Downloading"
 msgstr "Downloading"
@@ -31209,6 +31310,9 @@ msgstr "Package lists"
 msgid "Package manager"
 msgstr "Package manager"
 
+msgid "Put back Dockwell’s time or stop managing it."
+msgstr "Put back Dockwell’s time or stop managing it."
+
 msgid "Reboot command copied"
 msgstr "Reboot command copied"
 
@@ -31222,6 +31326,9 @@ msgstr "Refreshing lists"
 #. placeholder {0}: server.name
 msgid "Refreshing {0}'s package lists, then reading which updates wait"
 msgstr "Refreshing {0}'s package lists, then reading which updates wait"
+
+msgid "Remove the conflicting override for {timer} to edit the update time in Dockwell."
+msgstr "Remove the conflicting override for {timer} to edit the update time in Dockwell."
 
 msgid "Restarts Docker"
 msgstr "Restarts Docker"
@@ -31239,6 +31346,9 @@ msgstr "Select every package in {caption}"
 msgid "Show all"
 msgstr "Show all"
 
+msgid "Start the original timer to put its time back, or stop managing it."
+msgstr "Start the original timer to put its time back, or stop managing it."
+
 msgid "Started from somewhere else"
 msgstr "Started from somewhere else"
 
@@ -31248,6 +31358,9 @@ msgstr "Takes effect once the server restarts"
 #. placeholder {0}: updates.refreshError
 msgid "The package lists couldn't be refreshed, so this is what they said before: {0}"
 msgstr "The package lists couldn't be refreshed, so this is what they said before: {0}"
+
+msgid "This dnf-automatic configuration lacks reboot settings. Use a supported DNF 4 version to edit the time."
+msgstr "This dnf-automatic configuration lacks reboot settings. Use a supported DNF 4 version to edit the time."
 
 msgid "Update Docker"
 msgstr "Update Docker"
@@ -31293,6 +31406,10 @@ msgstr "available"
 #. placeholder {0}: words.ago(timestampDate(updates.listsTime), now)
 msgid "checked {0}"
 msgstr "checked {0}"
+
+#. placeholder {0}: auto.timerDelay
+msgid "delay up to {0}"
+msgstr "delay up to {0}"
 
 msgctxt "the version of a package installed now"
 msgid "from <0>{installed}</0>"
@@ -31345,6 +31462,18 @@ msgstr "{reboots, plural, one {# needs a reboot} other {# need a reboot}}"
 
 msgid "{reboots, plural, one {One needs a reboot: apps and websites go offline while {name} restarts.} other {# need a reboot: apps and websites go offline while {name} restarts.}}"
 msgstr "{reboots, plural, one {One needs a reboot: apps and websites go offline while {name} restarts.} other {# need a reboot: apps and websites go offline while {name} restarts.}}"
+
+msgid "Distribution settings"
+msgstr "Distribution settings"
+
+msgid "{serverTime} · {comparison} for you"
+msgstr "{serverTime} · {comparison} for you"
+
+msgid "{time} on the server"
+msgstr "{time} on the server"
+
+msgid "{time} on the server ({serverZone})"
+msgstr "{time} on the server ({serverZone})"
 
 msgid "Dockwell can't read its updates until it's back."
 msgstr "Dockwell can't read its updates until it's back."

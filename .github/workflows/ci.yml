@@ -336,6 +336,8 @@ jobs:
           export DOCKWELL_TEST_MYSQLBINLOG="$RUNNER_TEMP/mysql-server-core/usr/bin/mysqlbinlog"
           go test -timeout 25m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestReviewedImagePushOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestAptAutomaticUpdateScheduleOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestDNFAutomaticUpdateScheduleOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestABridgeMovesOutOfTheFleetRangeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for test in TestSQLReplicasStreamAndFenceOnRealDocker TestKeyValueReplicasStreamAndFenceOnRealDocker; do

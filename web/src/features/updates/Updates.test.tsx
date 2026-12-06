@@ -10,12 +10,14 @@ import {
   ChangeSchema,
   ChangeState,
   DockwellReleaseSchema,
+  FieldOp,
   GetServerUpdatesResponseSchema,
   PackageEffect,
   PackageManager,
   PackageUpdateSchema,
   PlanAction,
   type PlanInstallUpdatesRequest,
+  type ProposeChangeRequest,
   ServerInventorySchema,
   ServerUpdatesSchema,
   StepState,
@@ -23,13 +25,13 @@ import {
   type WatchChangeResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
-import { authError } from "../../test/auth";
+import { authError, authState, mira } from "../../test/auth";
 import { type Api, feed, onPhone, renderAt, untilAborted } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { lastLine, packageLine } from "./install";
@@ -171,6 +173,199 @@ async function callout(text: string | RegExp) {
   if (!(found instanceof HTMLElement)) throw new Error(`no callout says ${String(text)}`);
   return found;
 }
+
+describe("automatic update schedule", () => {
+  it("reviews a UTC schedule against the viewer’s Los Angeles clock", async () => {
+    vi.setSystemTime(new Date("2026-12-05T12:00:00Z"));
+    const user = userEvent.setup();
+    const propose = vi.fn((request: ProposeChangeRequest) => {
+      const ref = request.edits[0]?.resource;
+      return {
+        change: create(ChangeSchema, {
+          id: "chg_schedule",
+          state: ChangeState.PLANNED,
+          proposedVia: Surface.PANEL,
+          summary: request.summary,
+          plan: {
+            fingerprint: "schedule-fingerprint",
+            resources: [
+              {
+                resource: ref,
+                action: PlanAction.UPDATE,
+                servers: ["srv_1"],
+                updateSchedule: { serverTimeZone: "UTC" },
+                changes: [{ path: "reboot_time", op: FieldOp.MODIFIED, from: "06:00", to: "off" }],
+              },
+            ],
+          },
+        }),
+      };
+    });
+    await renderUpdates(
+      () =>
+        answer({
+          automatic: {
+            tool: "dnf-automatic",
+            on: true,
+            scheduleEditable: true,
+            serverTimeZone: "UTC",
+            updateTime: "03:00",
+            rebootTime: "06:00",
+          },
+        }),
+      undefined,
+      undefined,
+      {
+        auth: { getAuthState: () => authState({ user: { ...mira, timeZone: "America/Los_Angeles" } }) },
+        changes: { proposeChange: propose },
+      },
+    );
+    const automatic = await screen.findByRole("region", { name: "Automatic updates" });
+    expect(within(automatic).getByText("03:00 on the server (UTC) · 19:00 for you")).toBeVisible();
+    expect(within(automatic).getByText("06:00 on the server (UTC) · 22:00 for you")).toBeVisible();
+    await user.click(within(automatic).getByRole("button", { name: "Edit schedule" }));
+    const edit = await screen.findByRole("dialog", { name: "Automatic update schedule" });
+    const review = within(edit).getByRole("button", { name: "Review plan" });
+    expect(review).toBeDisabled();
+    expect(within(edit).getByLabelText("Update time")).toHaveValue("03:00");
+    expect(within(edit).getByLabelText("Reboot time")).toHaveValue("06:00");
+    await user.click(within(edit).getByRole("switch", { name: "Automatic reboot" }));
+    expect(within(edit).queryByLabelText("Reboot time")).toBeNull();
+    await user.click(review);
+    expect(await screen.findByText("Applying this asks for your passkey")).toBeVisible();
+    const plan = screen.getByRole("dialog", { name: "Review plan" });
+    expect(within(plan).getByText("06:00 on the server (UTC) · 22:00 for you")).toBeVisible();
+    expect(within(plan).getByText("Off")).toBeVisible();
+    expect(propose.mock.calls[0]?.[0].edits).toMatchObject([
+      {
+        resource: { kind: "updates.schedule", scope: "srv_1", name: "default" },
+        spec: { kind: { case: "automaticUpdateSchedule", value: { updateTime: "03:00", rebootTime: "" } } },
+      },
+    ]);
+  });
+
+  it("keeps live and saved times visible after an outside edit", async () => {
+    const user = userEvent.setup();
+    const propose = vi.fn((request: ProposeChangeRequest) => ({
+      change: create(ChangeSchema, {
+        id: "chg_schedule_release",
+        state: ChangeState.PLANNED,
+        proposedVia: Surface.PANEL,
+        summary: request.summary,
+      }),
+    }));
+    await renderUpdates(
+      () =>
+        answer({
+          automatic: {
+            tool: "dnf-automatic",
+            on: true,
+            scheduleDrifted: true,
+            scheduleManaged: true,
+            scheduleRepairable: true,
+            serverTimeZone: "UTC",
+            updateTime: "02:15",
+            savedUpdateTime: "03:15",
+            rebootTime: "05:00",
+            rebootEnabled: true,
+            savedRebootTime: "06:00",
+            savedRebootEnabled: true,
+            scheduleReason: "put back Dockwell's time or stop managing it.",
+            scheduleReasonCode: "schedule_drift",
+          },
+        }),
+      undefined,
+      undefined,
+      { changes: { proposeChange: propose } },
+    );
+    const card = await screen.findByRole("region", { name: "Automatic updates" });
+    expect(within(card).getByText(/02:15 on the server/)).toBeVisible();
+    expect(within(card).getByText(/03:15 on the server/)).toBeVisible();
+    expect(within(card).getByText(/05:00 on the server/)).toBeVisible();
+    expect(within(card).getByText(/06:00 on the server/)).toBeVisible();
+    expect(within(card).getByText("Changed outside Dockwell")).toBeVisible();
+    expect(within(card).getByText("Put back Dockwell’s time or stop managing it.")).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Put back Dockwell’s time" })).toBeEnabled();
+    await user.click(within(card).getByRole("button", { name: "Stop managing" }));
+    await waitFor(() => expect(propose).toHaveBeenCalledOnce());
+    expect(propose.mock.calls[0]?.[0].edits).toMatchObject([
+      { resource: { kind: "updates.schedule", scope: "srv_1", name: "default" }, delete: true },
+    ]);
+  });
+
+  it("keeps native reboot settings when only the update time changes", async () => {
+    const user = userEvent.setup();
+    const propose = vi.fn((request: ProposeChangeRequest) => ({
+      change: create(ChangeSchema, { id: "chg_native_reboot", state: ChangeState.PLANNED, summary: request.summary }),
+    }));
+    await renderUpdates(
+      () =>
+        answer({
+          automatic: {
+            tool: "dnf-automatic",
+            on: true,
+            scheduleEditable: true,
+            serverTimeZone: "UTC",
+            updateTime: "06:00",
+            rebootEnabled: true,
+          },
+        }),
+      undefined,
+      undefined,
+      { changes: { proposeChange: propose } },
+    );
+    await user.click(await screen.findByRole("button", { name: "Edit schedule" }));
+    const form = within(await screen.findByRole("dialog", { name: "Automatic update schedule" }));
+    const review = form.getByRole("button", { name: "Review plan" });
+    expect(review).toBeDisabled();
+    fireEvent.change(form.getByLabelText("Update time"), { target: { value: "07:00" } });
+    await user.click(review);
+    await waitFor(() => expect(propose).toHaveBeenCalledOnce());
+    expect(propose.mock.calls[0]?.[0].edits[0]?.spec?.kind).toMatchObject({
+      case: "automaticUpdateSchedule",
+      value: { updateTime: "07:00", rebootTime: "", keepNativeReboot: true },
+    });
+  });
+
+  it.each([
+    [
+      "custom_timer_override",
+      "the updater already has a custom override. Remove the conflicting override for apt-daily-upgrade.timer to edit its time in Dockwell.",
+      "移除 apt-daily-upgrade.timer 的冲突覆盖设置，即可在 Dockwell 中编辑更新时间。",
+    ],
+    [
+      "dnf_reboot_unsupported",
+      "this dnf-automatic configuration lacks native reboot settings. Use a supported DNF 4 version to edit the time.",
+      "当前 dnf-automatic 配置没有重启设置。请使用支持的 DNF 4 版本编辑时间安排。",
+    ],
+  ])("translates the agent’s %s refusal by code", async (scheduleReasonCode, scheduleReason, translated) => {
+    activateLocale("zh-CN");
+    await renderUpdates(() =>
+      answer({
+        automatic: {
+          tool: "dnf-automatic",
+          on: true,
+          scheduleReason,
+          scheduleReasonCode,
+          scheduleReasonTimer: "apt-daily-upgrade.timer",
+        },
+      }),
+    );
+    expect(await screen.findByText(translated)).toBeVisible();
+    expect(screen.queryByText(scheduleReason)).toBeNull();
+  });
+
+  it("explains why the server's time cannot be edited", async () => {
+    await renderUpdates(() =>
+      answer({
+        automatic: { tool: "dnf-automatic", on: true, scheduleReason: "The DNF reboot policy is unknown." },
+      }),
+    );
+    const automatic = await screen.findByRole("region", { name: "Automatic updates" });
+    expect(within(automatic).getByRole("button", { name: "Edit schedule" })).toBeDisabled();
+    expect(within(automatic).getByText("The DNF reboot policy is unknown.")).toBeVisible();
+  });
+});
 
 describe("summarize", () => {
   it("sorts what waits into security fixes, the rest, and Docker's engine", () => {

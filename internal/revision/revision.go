@@ -741,6 +741,7 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
+	UpdateSchedule *dockwellv1.UpdateScheduleReview `json:",omitempty"`
 	// MeshPathsOnly identifies path changes covered by existing endpoint approval.
 	MeshPathsOnly bool `json:",omitempty"`
 	// FleetIngress is "on" for a route that serves from every server and didn't, new
@@ -948,7 +949,7 @@ func (p *Plan) HasDockerImageAction() bool {
 func (p *Plan) HostAccess() bool {
 	// An install of updates reaches the whole server, as root, which a person approves.
 	return slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
-		return r.Toolbox != nil || len(r.HostAccess) > 0 || r.Install != nil || r.Reboot != nil || r.Unit != nil || r.Panel != nil || r.AgentUpgrade != nil || r.DockerMaintenance != nil
+		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || len(r.HostAccess) > 0 || r.Install != nil || r.Reboot != nil || r.Unit != nil || r.Panel != nil || r.AgentUpgrade != nil || r.DockerMaintenance != nil
 	})
 }
 
@@ -962,7 +963,7 @@ func (p *Plan) AsGoodAsRoot() bool {
 		// install script as root (ADR 0094).
 		// An action on a system service is when its guard says so, as restarting SSH
 		// or Docker is (ADR 0082).
-		return r.Toolbox != nil || r.Install != nil || r.Reboot != nil || r.AgentUpgrade != nil || r.Unit != nil && r.Unit.Passkey() || slices.ContainsFunc(r.HostAccess, resource.Access.AsGoodAsRoot)
+		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || r.Install != nil || r.Reboot != nil || r.AgentUpgrade != nil || r.Unit != nil && r.Unit.Passkey() || slices.ContainsFunc(r.HostAccess, resource.Access.AsGoodAsRoot)
 	})
 }
 
@@ -3842,6 +3843,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			if move := s.SSHPortMove; move != nil {
 				fmt.Fprintf(fp, "ssh port move %s|%d|%d|%q|%t\n", server, move.GetFromPort(), move.GetToPort(), move.GetFirewallRules(), move.GetFail2Ban())
 			}
+			if s.UpdateScheduleEvidence != "" {
+				fmt.Fprintf(fp, "  automatic update schedule %s\n", s.UpdateScheduleEvidence)
+			}
 			s.HostAccess = gained
 			sp.Steps = append(sp.Steps, *s)
 			sp.Downtime += s.Downtime
@@ -3990,6 +3994,18 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			was, _ := items[i].current.(*resourcev1.PostgresReplica)
 			rp.PromotesPostgres = !was.GetPromoted()
 			rp.StalePostgresPromotion = rp.PromotesPostgres && next.GetStaleConfirm()
+		}
+		if rp.Ref.Kind == "updates.schedule" {
+			rp.Changes = nil
+			for _, server := range plan.Servers {
+				for j := range server.Steps {
+					step := &server.Steps[j]
+					if step.Ref == rp.Ref && step.UpdateSchedule != nil {
+						rp.UpdateSchedule, rp.Changes = step.UpdateSchedule, step.Changes
+					}
+				}
+			}
+			plan.Notes = append(plan.Notes, scheduleNotes(rp)...)
 		}
 		if rp.Action != resource.ActionNone {
 			rp.NoUndo = e.kinds.ActsElsewhere(items[i].ref.Kind, items[i].current, items[i].spec)

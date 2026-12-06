@@ -24,6 +24,7 @@ import { type Browser, chromium, type Page } from "playwright-core";
 
 import { describePages, watchBrowser } from "./report.ts";
 import { atWidth, LONG_HOSTNAME, onTop } from "./sheets.ts";
+import { flow as automaticSchedule } from "./updates/schedule-flow.ts";
 
 // A real binary asks nothing beyond this machine in a test.
 process.env["DOCKWELL_TEST"] = "1";
@@ -144,6 +145,8 @@ function makeStand() {
   // systemd, whose transient units run in the background with their output in the file
   // they name, and say how they ended (ADR 0064).
   put("run/systemd/system/.keep", "");
+  put("etc/timezone", "UTC\n");
+  put("apt-timer-state", "active\n");
   put(
     "usr/bin/systemd-run",
     `${head}unit=; log=\nfor a in "$@"; do case "$a" in --unit=*) unit="\${a#--unit=}" ;; --property=StandardOutput=append:*) log="\${a#--property=StandardOutput=append:}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift\nmkdir -p "$ROOT/units"; touch "$ROOT/units/$unit.active"\n( "$@" >> "$log" 2>&1; echo $? > "$ROOT/units/$unit.status"; rm -f "$ROOT/units/$unit.active" ) > /dev/null 2>&1 &\n`,
@@ -151,7 +154,29 @@ function makeStand() {
   );
   put(
     "usr/bin/systemctl",
-    `${head}for u; do :; done\ncase "$*" in\n*"ActiveState"*) if [ -e "$ROOT/units/$u.active" ]; then echo active; else echo inactive; fi ;;\n*"ExecMainStatus"*) cat "$ROOT/units/$u.status" 2>/dev/null || echo 0 ;;\nreboot) touch "$ROOT/reboot-asked" ;;\nesac\n`,
+    head +
+      String.raw`for u; do :; done
+drop="$ROOT/etc/systemd/system/apt-daily-upgrade.timer.d/90-dockwell-schedule.conf"
+case "$*" in
+*"ActiveState"*) if [ "$u" = "apt-daily-upgrade.timer" ]; then cat "$ROOT/apt-timer-state"; elif [ -e "$ROOT/units/$u.active" ]; then echo active; else echo inactive; fi ;;
+*"DropInPaths"*) [ ! -f "$drop" ] || echo "/etc/systemd/system/apt-daily-upgrade.timer.d/90-dockwell-schedule.conf" ;;
+*"TimersCalendar"*) if [ -f "$drop" ]; then grep '^OnCalendar=\*' "$drop" | sed 's/$/ ; next_elapse=tomorrow/'; else echo 'OnCalendar=*-*-* 06:00:00 ; next_elapse=tomorrow'; fi ;;
+*"RandomizedDelayUSec"*) echo 1h ;;
+"stop -- apt-daily-upgrade.timer") echo inactive > "$ROOT/apt-timer-state" ;;
+"start -- apt-daily-upgrade.timer"|"restart -- apt-daily-upgrade.timer") echo active > "$ROOT/apt-timer-state" ;;
+*"ExecMainStatus"*) cat "$ROOT/units/$u.status" 2>/dev/null || echo 0 ;;
+reboot) touch "$ROOT/reboot-asked" ;;
+esac
+`,
+    0o755,
+  );
+  put(
+    "usr/bin/apt-config",
+    head +
+      String.raw`f="$ROOT/etc/apt/apt.conf.d/99dockwell-automatic-reboot"
+if [ ! -f "$f" ]; then echo "REBOOT='false'"; exit 0; fi
+sed -n "s/^Unattended-Upgrade::Automatic-Reboot \"\(.*\)\";$/REBOOT='\1'/p; s/^Unattended-Upgrade::Automatic-Reboot-Time \"\(.*\)\";$/REBOOT_TIME='\1'/p" "$ROOT/etc/apt/apt.conf.d/99dockwell-automatic-reboot"
+`,
     0o755,
   );
 }
@@ -270,7 +295,11 @@ async function main() {
     args: ["--disable-dev-shm-usage"],
   });
   watchBrowser(browser);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 970 }, colorScheme: "light" });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 970 },
+    colorScheme: "light",
+    timezoneId: "America/Los_Angeles",
+  });
   const page = await context.newPage();
   lastPage = page;
   // A throw in a listener would end the process and skip the report and the cleaning up.
@@ -400,7 +429,16 @@ async function main() {
   await zhPage.getByRole("heading", { name: "安全更新" }).waitFor();
   await zhPage.getByText("6 个安全更新可以安装").waitFor();
   await shoot(zhPage, "zh-CN");
+  await zhPage.getByRole("button", { name: "编辑时间安排", exact: true }).click();
+  await zhPage.getByRole("dialog", { name: "自动更新时间安排" }).waitFor();
+  if (shots) {
+    await sleep(250);
+    await zhPage.screenshot({ path: join(shots, "update-schedule-zh-CN-1440-light.png"), fullPage: true });
+  }
   await zh.close();
+
+  step("edit the automatic update time and reboot time through one reviewed change");
+  await automaticSchedule.run(page, shoot);
 
   step("the CLI reads them too");
   execFileSync(bin, ["login", "--local"], { encoding: "utf8", env: env() });

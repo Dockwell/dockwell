@@ -398,12 +398,13 @@ func holdsOthers(kind resource.Kind) bool {
 // productNouns are what the panel calls a kind, where that isn't its own name, so a
 // change's title reads as the rail does: an app, not a service (#796).
 var productNouns = map[resource.Kind]string{
-	"service":       "app",
-	"route":         "domain",
-	"alert.check":   "uptime check",
-	"alert.rule":    "alert rule",
-	"alert.channel": "alert channel",
-	"dns.provider":  "DNS provider",
+	"updates.schedule": "automatic update schedule",
+	"service":          "app",
+	"route":            "domain",
+	"alert.check":      "uptime check",
+	"alert.rule":       "alert rule",
+	"alert.channel":    "alert channel",
+	"dns.provider":     "DNS provider",
 }
 
 // deletes are the kinds the panel deletes, as it says of an app, a task, a volume or
@@ -545,7 +546,7 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 				edit.Spec = spec
 			}
 			where.apply(edit)
-			if summary == "" {
+			if summary == "" && kind != "updates.schedule" {
 				summary = changeSummary(verb, kind, name, edit.GetSpec())
 			}
 			req := &dockwellv1.ProposeChangeRequest{Summary: summary, Edits: []*dockwellv1.Edit{edit}}
