@@ -88,7 +88,7 @@ import { ExportSheet } from "./ExportSheet";
 import { envCountWords } from "./envCounts";
 import { HealthBadge, RunsOnServers, resolveHealthCheck, useHealthWords, useRunsNow } from "./Health";
 import { type AppHealth, type RunsOnServer, runsAsFarAsAnyoneKnows, useHealth } from "./health";
-import { ImageName, WholeImage } from "./ImageName";
+import { BuiltImageLabel, builtSourceParts, WhatRuns, WholeImage } from "./ImageName";
 import { useImageConfig } from "./imageConfig";
 import { isPrivate, type OpenWay, openWaysOf, PrivateButton, PrivateFact, PrivateSheet } from "./PrivateSheet";
 import { ReplicasPanel } from "./Replicas";
@@ -538,6 +538,15 @@ function RunningPanel() {
   // While a rollback runs or waits, what is there is what nobody can say yet.
   const rollingBack = (moving && service.rolledBackChangeId !== "") || state.kind === "rollback-failed";
   const running = rollingBack ? "" : moving ? bareImage(before?.image ?? "") : image;
+  const runningBuild = rollingBack
+    ? undefined
+    : moving
+      ? (before?.gitSource ??
+        (before?.build ? { url: before.build.url, ref: before.build.ref, commit: before.build.commit } : undefined))
+      : service.spec?.build?.source.case === "git"
+        ? service.spec.build.source.value
+        : undefined;
+  const builtParts = builtSourceParts(runningBuild, nameOf(service));
   const away = state.servers.join(", ");
   return (
     <Panel
@@ -608,7 +617,13 @@ function RunningPanel() {
             <span className="app-running-label">
               <Trans>Image</Trans>
             </span>
-            <WholeImage image={running} />
+            {builtParts ? (
+              <span className="app-running-built" title={running}>
+                <BuiltImageLabel parts={builtParts} />
+              </span>
+            ) : (
+              <WholeImage image={running} />
+            )}
             <CopyButton text={running} label={t`Copy the image`} />
           </>
         ) : rollingBack ? (
@@ -1586,7 +1601,7 @@ function RunsWithPanel() {
               <Link to="/apps/$serviceId" params={{ serviceId: other.id }} className="app-companion">
                 <span className="app-companion-text">
                   <span className="app-companion-name">{nameOf(other)}</span>
-                  <ImageName image={imageOf(other)} className="app-companion-image" />
+                  <WhatRuns service={other} className="app-companion-image" />
                 </span>
                 <HealthBadge health={health.of(other)} />
               </Link>

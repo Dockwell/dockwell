@@ -26,7 +26,7 @@ import { type AppGroup, groupApps, groupDeployedAt, imageOf, nameOf, shortImage,
 import { useDomainNames } from "../apps/domains";
 import { HealthBadge, phoneWordClass, useHealthWords } from "../apps/Health";
 import { type AppHealth, type HealthView, useHealth, worstHealth } from "../apps/health";
-import { WhatRuns } from "../apps/ImageName";
+import { builtSourceOf, WhatRuns } from "../apps/ImageName";
 import { runtimeOf, runtimeWords } from "../apps/runtime";
 import { updateCount } from "../apps/updates";
 import { useApps, usePlaces } from "../apps/useServices";
@@ -272,7 +272,9 @@ function PhoneRows({ rows, health }: { rows: readonly Row[]; health: HealthView 
   // An app from a folder says what it runs on and where, as Apps lists it (ADR 0058).
   const whatRuns = (service: ServiceInfo): string => {
     const runtime = runtimeOf(service);
-    return runtime ? `${runtimeWords(runtime, runtimes)} · ${runtime.folder}` : shortImage(imageOf(service));
+    if (runtime) return `${runtimeWords(runtime, runtimes)} · ${runtime.folder}`;
+    const built = builtSourceOf(service);
+    return built ? built.list : shortImage(imageOf(service));
   };
   return (
     <Panel flush className="apps-phone">

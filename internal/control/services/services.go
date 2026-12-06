@@ -402,6 +402,9 @@ func (h *Handler) ListServiceRevisions(ctx context.Context, req *connect.Request
 					return err
 				}
 				rev.Image = spec.GetApp().GetImage()
+				if git := spec.GetBuild().GetGit(); git != nil {
+					rev.GitSource = git
+				}
 			}
 			var err error
 			if rev.Deployments, err = names.deployments(ctx, r.Deployments); err != nil {

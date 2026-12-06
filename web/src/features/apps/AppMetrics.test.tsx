@@ -6,6 +6,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import {
   Connection,
   ContainerUsageSchema,
+  ContainerUsageUnread,
   DeploymentState,
   type ServerStats,
   ServerStatsSchema,
@@ -100,16 +101,18 @@ describe("an app's Metrics card (#797)", () => {
     expect(metrics).toHaveTextContent("Memory300 MBof 768 MB");
   });
 
-  it("goes once its app stops, rather than show its last figures as now (#848's review, M1)", async () => {
+  it("holds its place with No usage reported yet once its app stops, rather than show its last figures (#848, #1073 I3)", async () => {
     renderAt("/apps/svc_web", api([theirs(10, 100), theirs(25, 200), theirs(0, 0, false)], { cpus: "0.5" }));
-    await screen.findByRole("region", { name: "Configuration" });
-    expect(screen.queryByRole("region", { name: "Metrics" })).toBeNull();
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics).toHaveTextContent("No usage reported yet");
+    expect(metrics).not.toHaveTextContent("200 MB");
   });
 
-  it("goes once its server is unreachable, rather than show its last sample as now (#852)", async () => {
+  it("holds its place with No usage reported yet once its server is unreachable (#852, #1073 I3)", async () => {
     renderAt("/apps/svc_web", api([theirs(10, 100), theirs(25, 200)], { cpus: "0.5" }, Connection.UNREACHABLE));
-    await screen.findByRole("region", { name: "Configuration" });
-    expect(screen.queryByRole("region", { name: "Metrics" })).toBeNull();
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics).toHaveTextContent("No usage reported yet");
+    expect(metrics).not.toHaveTextContent("200 MB");
   });
 
   it("leaves an unreachable server's use out of Settings' Resources (#852)", async () => {
@@ -119,10 +122,27 @@ describe("an app's Metrics card (#797)", () => {
     expect(cpu).not.toHaveAccessibleDescription(/Uses/);
   });
 
-  it("isn't there until its servers' samples say what it uses", async () => {
-    renderAt("/apps/svc_web", api([sample(40)]));
-    await screen.findByRole("region", { name: "Configuration" });
-    expect(screen.queryByRole("region", { name: "Metrics" })).toBeNull();
+  it("holds its place with No usage reported yet until samples say what it uses (#1073 I3)", async () => {
+    const { container } = renderAt("/apps/svc_web", api([sample(40)]));
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics).toHaveTextContent("No usage reported yet");
+    await expectAccessible(container);
+  });
+
+  it.each([
+    [ContainerUsageUnread.NO_CGROUP_V2, "The agent on hz-1 can't read cgroup v2", "systemd.unified_cgroup_hierarchy=1"],
+    [ContainerUsageUnread.PERMISSION_DENIED, "permission was denied", "/sys/fs/cgroup"],
+    [ContainerUsageUnread.CONTROLLERS_MISSING, "memory controller isn't enabled on hz-1", "cgroup_enable=memory"],
+    [ContainerUsageUnread.CGROUP_NOT_FOUND, "can't find this container's cgroup", "host's cgroup namespace"],
+  ])("explains why the agent can't read cgroups (%i) with its fix (#1073 I3)", async (reason, fact, fix) => {
+    const unreadSample = sample(40);
+    unreadSample.containersUnread = reason;
+    const { container } = renderAt("/apps/svc_web", api([unreadSample]));
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics).toHaveTextContent(fact);
+    expect(metrics).toHaveTextContent(fix);
+    expect(metrics).not.toHaveTextContent("No usage reported yet");
+    await expectAccessible(container);
   });
 
   it("says what it uses beside its limits in Settings", async () => {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Connection, type ServiceInfo } from "@dockwell/api";
+import { Connection, ContainerUsageUnread, type ServiceInfo } from "@dockwell/api";
 
 import { useFleet, useFleetUnread } from "../servers/useFleet";
 
@@ -93,4 +93,31 @@ export function useAppUsage(service: ServiceInfo): AppUsageSeries | undefined {
     missing: on.length - servers.length,
     current: fleet.status === "live" && unread === undefined,
   };
+}
+
+/** Why a connected server the app is placed on can't read container cgroups, as its agent reported it. */
+export interface AppUsageProblem {
+  serverName: string;
+  reason: Exclude<ContainerUsageUnread, ContainerUsageUnread.UNSPECIFIED>;
+}
+
+/**
+ * Reads the agent's own cgroup-read problem from the newest sample of each
+ * connected server the app is placed on, so the Metrics panel can state the
+ * real cause and fix instead of guessing.
+ */
+export function useAppUsageProblem(service: ServiceInfo): AppUsageProblem | undefined {
+  const fleet = useFleet();
+  if (fleet.status === "connecting" || !fleet.usage) return undefined;
+  const byId = new Map(fleet.servers.map((s) => [s.id, s]));
+  for (const id of new Set(service.deployments.map((d) => d.serverId))) {
+    const server = byId.get(id);
+    if (!server || server.connection !== Connection.CONNECTED) continue;
+    const newest = fleet.usage.get(id)?.at(-1);
+    const reason = newest?.containersUnread;
+    if (reason !== undefined && reason !== ContainerUsageUnread.UNSPECIFIED) {
+      return { serverName: server.name, reason };
+    }
+  }
+  return undefined;
 }

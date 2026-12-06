@@ -39498,6 +39498,19 @@ components:
                         How many running containers on this server were left out of containers by
                          the 128-container history cap. 0 when every running container fit.
                     format: uint32
+                containersUnread:
+                    enum:
+                        - CONTAINER_USAGE_UNREAD_UNSPECIFIED
+                        - CONTAINER_USAGE_UNREAD_NO_CGROUP_V2
+                        - CONTAINER_USAGE_UNREAD_PERMISSION_DENIED
+                        - CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING
+                        - CONTAINER_USAGE_UNREAD_CGROUP_NOT_FOUND
+                    type: string
+                    description: |-
+                        Why the agent couldn't read container usage from cgroups for this sample.
+                         Unspecified when usage was read, when no running container was missing its
+                         cgroup, or from an older agent.
+                    format: enum
             description: ServerStats is one sample of a server's resource use.
         ServerUpdates:
             type: object
@@ -40016,6 +40029,13 @@ components:
                          Git whose change built one. Unset for any other: an undo or a rollback runs
                          the image an earlier revision built. Numbered apart, as open work adds to
                          this message.
+                gitSource:
+                    allOf:
+                        - $ref: '#/components/schemas/GitSource'
+                    description: |-
+                        The Git build source recorded in this revision's spec (repository, branch
+                         or tag, and pinned commit), set even on rollbacks or config-only revisions
+                         where build is unset.
             description: ServiceRevision is one immutable revision of a service.
         ServiceUpdate:
             type: object

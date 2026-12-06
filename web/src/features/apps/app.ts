@@ -418,11 +418,16 @@ export function sortGroups(
   });
 }
 
-/** Whether a service matches what someone typed: part of its name, or of its image. */
+/** Whether a service matches what someone typed: part of its name, image, or Git build source. */
 export function matches(service: ServiceInfo, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q === "") return true;
-  return nameOf(service).toLowerCase().includes(q) || imageOf(service).toLowerCase().includes(q);
+  if (nameOf(service).toLowerCase().includes(q) || imageOf(service).toLowerCase().includes(q)) return true;
+  const git = service.spec?.build?.source.case === "git" ? service.spec.build.source.value : undefined;
+  return Boolean(
+    git &&
+      (git.url.toLowerCase().includes(q) || git.ref.toLowerCase().includes(q) || git.commit.toLowerCase().includes(q)),
+  );
 }
 
 /** A revision's number, as the panel writes it. */

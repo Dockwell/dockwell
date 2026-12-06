@@ -26,7 +26,7 @@ import {
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 
 import { formatBytes } from "../../lib/format";
 import { useMay } from "../auth/may";
@@ -79,6 +79,11 @@ function Toolbox({ serverId, status, refresh }: { serverId: string; status: Host
   const changeSheet = useChangeSheet();
   const readAgain = useReadAgainOnceOver(refresh);
   const [editor, setEditor] = useState<Editor>();
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+    if (!hash) return;
+    document.getElementById(hash)?.scrollIntoView({ block: "start" });
+  }, []);
   const onPlan: PlanOperation = (operation) => {
     setEditor(undefined);
     const client = createClient(ChangeService, transport);
@@ -106,6 +111,7 @@ function Toolbox({ serverId, status, refresh }: { serverId: string; status: Host
       </h2>
       <div className="toolbox-grid">
         <Panel
+          id="swap"
           title={t`Swap`}
           actions={
             !status.swapUnavailable || status.managedSwapMib > 0n ? (
@@ -148,7 +154,7 @@ function Toolbox({ serverId, status, refresh }: { serverId: string; status: Host
             </Button>
           )}
         </Panel>
-        <Panel title={t`Identity and time`}>
+        <Panel id="identity" title={t`Identity and time`}>
           <div className="toolbox-line">
             <div className="toolbox-fact">
               <span>
@@ -205,7 +211,7 @@ function Toolbox({ serverId, status, refresh }: { serverId: string; status: Host
             ) : null}
           </div>
         </Panel>
-        <Panel title={t`DNS and hosts`}>
+        <Panel id="dns" title={t`DNS and hosts`}>
           <div className="toolbox-line">
             <div className="toolbox-fact">
               <span>
@@ -267,6 +273,7 @@ function Toolbox({ serverId, status, refresh }: { serverId: string; status: Host
           )}
         </Panel>
         <Panel
+          id="cleanup"
           title={t`Host cleanup`}
           actions={
             <Button variant="secondary" size="sm" onClick={() => setEditor("cleanup")}>
@@ -282,6 +289,7 @@ function Toolbox({ serverId, status, refresh }: { serverId: string; status: Host
           </Link>
         </Panel>
         <Panel
+          id="services"
           title={t`Background services`}
           actions={
             status.systemd ? (
