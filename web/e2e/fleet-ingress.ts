@@ -10,6 +10,7 @@
 
 import type { Page, Route } from "playwright-core";
 
+import { checkTouchTargets } from "./phone-zh.ts";
 import { atWidth, onTop } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
 
@@ -183,14 +184,15 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     step("fleet ingress: on a phone, the traffic path fits, one step under another");
     await atWidth(page, { width: 390, height: 844 });
     await run.fitsPhone(page, "The traffic path");
-    // Each server's and app's name opens its page, so a finger has 44 px of it.
-    for (const link of await sheet.locator("a.traffic-server, a.traffic-name").all()) {
-      const box = await link.boundingBox();
-      if (!box || box.width < 44 || box.height < 44) {
-        throw new Error(
-          `"${await link.innerText()}" in the traffic path takes taps over ${box?.width}x${box?.height} px (< 44x44)`,
-        );
-      }
+    // Each server's and app's name opens its page, so a finger has 44 px of it: where taps land,
+    // as the phone check measures it, so a target drawn around a name counts, and a name in a
+    // sentence is a word of it, not a line of its own height (#1060's review, L1).
+    if ((await sheet.locator("a.traffic-server, a.traffic-name").count()) === 0) {
+      throw new Error("the traffic path links no server or app names");
+    }
+    const small = (await checkTouchTargets(page)).filter((found) => /a\.traffic-(server|name)/.test(found.detail));
+    if (small.length > 0) {
+      throw new Error(`in the traffic path, ${small.map((found) => found.detail).join("; ")}`);
     }
     await shoot(page, "fleet-ingress-phone");
     await sheet.getByRole("button", { name: "Close" }).click();

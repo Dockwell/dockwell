@@ -531,6 +531,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
 			FleetAddressProblem: problem.text, FleetAddressReason: problem.reason, RangeConflict: shownConflict(problem.conflict, mayOpenNetworks),
 			ReplicaNetworks: problem.networks,
+			EnvironmentId:   b.envID,
 			AgentOutdated:   problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED,
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]

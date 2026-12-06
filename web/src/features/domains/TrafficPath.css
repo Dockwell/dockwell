@@ -245,6 +245,7 @@ a.traffic-name:hover {
 
 /* What stands in a healthy replica's way: the warning's mark and the fact. */
 .traffic-problem {
+  margin: 0;
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -273,14 +274,24 @@ a.traffic-name:hover {
     grid-template-rows: auto;
   }
 
-  /* A finger's target: each name takes 44 px, as everything a phone taps does. */
+  /* A finger's target: each name takes 44 px, as everything a phone taps does. A badge's label
+     clips what overflows it, so the box itself is the target there, with the name at its start,
+     beside the words after it (#1060's review, L1). */
   .traffic-server,
   a.traffic-name {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
     min-width: var(--touch-target);
     min-height: var(--touch-target);
+  }
+
+  /* In a sentence, a name is a word of it, a link in running text: it sets no line's height and
+     leaves no space after it. A target drawn around it would cover the buttons stacked beside
+     the sentence. */
+  .traffic-problem .traffic-server {
+    display: inline;
+    min-width: 0;
+    min-height: 0;
   }
 
   .traffic-group + .traffic-group {

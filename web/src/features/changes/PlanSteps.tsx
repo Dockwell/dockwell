@@ -836,9 +836,14 @@ function NetworkMoveStep({
       <span>
         {move.remove ? (
           <Trans>Nothing uses it. Dockwell makes it again outside the fleet range when an app needs it</Trans>
+        ) : move.containers.some((c) => c.restarts) ? (
+          <Trans>
+            From <code>{subnet}</code> to a free subnet. Connections over it drop while its containers come off and go
+            back on, and the running ones restart with new addresses
+          </Trans>
         ) : (
           <Trans>
-            From <code>{subnet}</code> to a free subnet. Its containers come off it and go back on, and keep running
+            From <code>{subnet}</code> to a free subnet. Its containers come off it and go back on, with new addresses
           </Trans>
         )}
       </span>
@@ -851,6 +856,11 @@ function NetworkMoveStep({
               </dt>
               <dd className="plan-docker-target">
                 <code title={container.containerId}>{container.containerId.slice(0, 12)}</code>
+                {container.restarts ? (
+                  <Tag icon="refresh">
+                    <Trans context="a container a network move restarts">Restarts</Trans>
+                  </Tag>
+                ) : null}
               </dd>
             </div>
           ))}

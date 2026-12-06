@@ -13099,10 +13099,11 @@ func (x *DockerMaintenance) GetNetworkMove() *DockerNetworkMove {
 // DockerNetworkMove moves a bridge that Dockwell's private network gave a subnet
 // in its server's fleet range, from before the range was reserved, to a free
 // subnet outside it (#1060). The agent takes the reviewed containers off it, makes
-// it again with the same name, labels and options, and puts them back with the
-// names they answer to there; they keep running. An environment's own bridge that
-// nothing uses goes instead, and Dockwell makes it again outside the range when an
-// app needs it.
+// it again with the same name, labels and options, puts them back with the names
+// they answer to there, and restarts the running ones, which have new addresses.
+// It journals each step, so a move cut short finishes or goes back as the agent
+// starts. An environment's own bridge that nothing uses goes instead, and Dockwell
+// makes it again outside the range when an app needs it.
 type DockerNetworkMove struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The network as reviewed: its Engine ID and name.
@@ -13187,9 +13188,12 @@ func (x *DockerNetworkMove) GetRemove() bool {
 // DockerNetworkMoveContainer is a container a network move takes off the network
 // and puts back.
 type DockerNetworkMoveContainer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ContainerId   string                 `protobuf:"bytes,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ContainerId string                 `protobuf:"bytes,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// It runs, so it restarts once it's back on the network, as it gets a new
+	// address there and what reaches it looks it up again.
+	Restarts      bool `protobuf:"varint,3,opt,name=restarts,proto3" json:"restarts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13236,6 +13240,13 @@ func (x *DockerNetworkMoveContainer) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *DockerNetworkMoveContainer) GetRestarts() bool {
+	if x != nil {
+		return x.Restarts
+	}
+	return false
 }
 
 // DockerReceipt reports one approved target's outcome.
@@ -17914,10 +17925,11 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\n" +
 	"containers\x18\x04 \x03(\v2'.dockwell.v1.DockerNetworkMoveContainerR\n" +
 	"containers\x12\x16\n" +
-	"\x06remove\x18\x05 \x01(\bR\x06remove\"S\n" +
+	"\x06remove\x18\x05 \x01(\bR\x06remove\"o\n" +
 	"\x1aDockerNetworkMoveContainer\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\xb6\x03\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\brestarts\x18\x03 \x01(\bR\brestarts\"\xb6\x03\n" +
 	"\rDockerReceipt\x128\n" +
 	"\x06target\x18\x01 \x01(\v2 .dockwell.v1.DockerCleanupTargetR\x06target\x125\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1f.dockwell.v1.DockerReceiptStateR\x05state\x12&\n" +

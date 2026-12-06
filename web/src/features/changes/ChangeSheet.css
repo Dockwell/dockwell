@@ -1131,3 +1131,9 @@ code.plan-server-chip .middle-name-head {
   border-radius: var(--radius-sm);
   overflow-x: auto;
 }
+
+/* A change's title names things, such as a network whose name has an x between digits, which
+   the sans font's contextual alternates draw as a times sign (#1060's review, L2). */
+.plan-sheet .dw-sheet-sub {
+  font-variant-ligatures: no-contextual;
+}

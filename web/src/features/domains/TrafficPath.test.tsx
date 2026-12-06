@@ -481,18 +481,23 @@ describe("a fleet domain's traffic path", () => {
       expect(within(replicas).getByText("3 of 3 healthy · 2 need attention")).toBeInTheDocument();
     });
 
-    // A replica on no Docker bridge says what it's on, with its app, where its networks change (#1060).
+    // A replica on no Docker bridge says what it's on and what that costs, and opens where its
+    // networks are set: its environment's Compose file for an admin, its app for anyone else
+    // (#1060, and its review's M3).
     describe("on no Docker bridge", () => {
-      const renderOn = (replicaNetworks: { name: string; driver: string }[]) => {
+      const compose = "/servers/srv_2/docker/composes/env_01SHOP?view=file";
+      const renderOn = (replicaNetworks: { name: string; driver: string }[], auth = authState()) => {
         const replica = {
           ...kept.replicas[1],
           fleetAddressProblem: "the fleet replica has no suitable Docker bridge",
           fleetAddressReason: FleetAddressReason.NO_BRIDGE,
           replicaNetworks,
+          environmentId: "env_01SHOP",
         };
         const path = { ...kept, replicas: [kept.replicas[0], replica] } as typeof kept;
         renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
           domains: { getTrafficPath: () => ({ path }) },
+          auth: { getAuthState: () => auth },
           system: { getVersion: version },
         });
       };
@@ -501,7 +506,7 @@ describe("a fleet domain's traffic path", () => {
         return within(replicas).getByRole("link", { name: "web-2" }).closest("li") as HTMLElement;
       };
 
-      it("names the networks it's on, with Open app", async () => {
+      it("names the networks it's on, with its Compose file", async () => {
         renderOn([
           { name: "lan", driver: "macvlan" },
           { name: "swarm", driver: "overlay" },
@@ -509,21 +514,21 @@ describe("a fleet domain's traffic path", () => {
         const row = await rowOf();
         expect(
           within(row).getByText(
-            "It's on no Docker bridge, only lan (macvlan) and swarm (overlay), so it's reached by its Docker address. Put the app on a bridge network",
+            "It's on no Docker bridge, only lan (macvlan) and swarm (overlay), so it's reached by its Docker address",
           ),
         ).toBeInTheDocument();
-        expect(within(row).getByRole("link", { name: "Open app" })).toHaveAttribute("href", "/apps/svc_1");
+        expect(within(row).getByRole("link", { name: "Open Compose file" })).toHaveAttribute("href", compose);
         expect(within(row).queryByText(/no suitable Docker bridge/)).not.toBeInTheDocument();
       });
 
-      it("says it without names where the agent gave none", async () => {
-        renderOn([]);
+      it("opens its app for someone who can't open the server's stacks", async () => {
+        renderOn([], authState({ user: { ...mira, role: Role.DEVELOPER } }));
         const row = await rowOf();
         expect(
-          within(row).getByText(
-            "It's on no Docker bridge, so it's reached by its Docker address. Put the app on a bridge network",
-          ),
+          within(row).getByText("It's on no Docker bridge, so it's reached by its Docker address"),
         ).toBeInTheDocument();
+        expect(await within(row).findByRole("link", { name: "Open app" })).toHaveAttribute("href", "/apps/svc_1");
+        expect(within(row).queryByRole("link", { name: "Open Compose file" })).not.toBeInTheDocument();
       });
 
       it("says it in zh-CN", async () => {
@@ -532,11 +537,9 @@ describe("a fleet domain's traffic path", () => {
           renderOn([{ name: "lan", driver: "macvlan" }]);
           const row = await rowOf("副本");
           expect(
-            within(row).getByText(
-              "它不在任何 Docker 网桥上，只在 lan (macvlan) 上，因此通过 Docker 地址访问它。请把应用加入一个网桥网络",
-            ),
+            within(row).getByText("它不在任何 Docker 网桥上，只在 lan (macvlan) 上，因此通过 Docker 地址访问它"),
           ).toBeInTheDocument();
-          expect(within(row).getByRole("link", { name: "打开应用" })).toHaveAttribute("href", "/apps/svc_1");
+          expect(within(row).getByRole("link", { name: "打开 Compose 文件" })).toHaveAttribute("href", compose);
         } finally {
           await activateLocale("en");
         }
@@ -714,7 +717,10 @@ describe("a fleet domain's traffic path", () => {
         engineId: network,
         name: bridge,
         subnet: "10.233.255.192/26",
-        containers: [{ containerId: "c".repeat(64), name: "env_01jshop-shop-1" }],
+        containers: [
+          { containerId: "c".repeat(64), name: "env_01jshop-shop-1", restarts: true },
+          { containerId: "d".repeat(64), name: "env_01jshop-jobs-1" },
+        ],
       };
       const planned = () =>
         create(ChangeSchema, {
@@ -778,6 +784,8 @@ describe("a fleet domain's traffic path", () => {
         expect(problems(replicas)).toEqual([
           `web-2's fleet range 10.233.255.192/26 is held by private network bridge ${bridge}${then}`,
         ]);
+        // In code, where an x between digits stays an x (#1060's review, L2).
+        expect(within(replicas).getByText(bridge, { selector: "code" })).toBeVisible();
         expect(within(replicas).queryByRole("link", { name: "Open network" })).not.toBeInTheDocument();
         await userEvent.click(within(replicas).getByRole("button", { name: "Move network" }));
         await waitFor(() => expect(plan).toHaveBeenCalledOnce());
@@ -788,8 +796,15 @@ describe("a fleet domain's traffic path", () => {
         const sheet = await screen.findByRole("dialog", { name: "Review plan" });
         expect(sheet).toHaveTextContent(`Move network ${bridge} on web-2 out of the fleet range`);
         expect(sheet).toHaveTextContent(
-          "From 10.233.255.192/26 to a free subnet. Its containers come off it and go back on, and keep running",
+          "From 10.233.255.192/26 to a free subnet. Connections over it drop while its containers come off and go back on, and the running ones restart with new addresses",
         );
+        // What the interruption is, never "no downtime" (#1060's review, H2).
+        expect(sheet).toHaveTextContent("connections over it drop, and 1 container restarts");
+        expect(sheet).not.toHaveTextContent(/no downtime/i);
+        const shop = within(sheet).getByText("env_01jshop-shop-1").closest("div") as HTMLElement;
+        expect(within(shop).getByText("Restarts")).toBeVisible();
+        const jobs = within(sheet).getByText("env_01jshop-jobs-1").closest("div") as HTMLElement;
+        expect(within(jobs).queryByText("Restarts")).not.toBeInTheDocument();
         expect(within(sheet).getByText("env_01jshop-shop-1")).toBeVisible();
         expect(sheet).toHaveTextContent("No undo");
       });

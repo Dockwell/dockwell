@@ -35,7 +35,9 @@ export type ReplicaAction =
   | { kind: "app"; serviceId: string }
   | { kind: "network"; serverId: string; networkId: string }
   /** The reviewed plan that moves a bridge the private network leased out of the fleet range (#1060). */
-  | { kind: "move"; serverId: string; networkId: string };
+  | { kind: "move"; serverId: string; networkId: string }
+  /** An environment's Compose file, where its apps' networks are set (#1060's review, M3). */
+  | { kind: "compose"; serverId: string; environmentId: string };
 
 /**
  * The codes that come from a server's agent as it connects, so they hold for every replica on
@@ -263,15 +265,19 @@ function useRangeConflict(): (conflict: FleetRangeConflict, serverId: string, se
       case FleetRangeConflictKind.DOCKER_NETWORK:
         // A bridge the private network leased there before the range was reserved: Dockwell's
         // own, which its plan moves (#1060), not one to remove by hand.
+        // The name is code: a sans font draws an x between digits as a times sign (#1060's review, L2).
         if (conflict.leased)
           return {
             words: server ? (
               <Trans>
-                {server}'s fleet range {range} is held by private network bridge {name}, so its replicas are reached by
-                their Docker addresses
+                {server}'s fleet range {range} is held by private network bridge <code>{name}</code>, so its replicas
+                are reached by their Docker addresses
               </Trans>
             ) : (
-              t`This server's fleet range ${range} is held by private network bridge ${name}, so its replicas are reached by their Docker addresses`
+              <Trans>
+                This server's fleet range {range} is held by private network bridge <code>{name}</code>, so its replicas
+                are reached by their Docker addresses
+              </Trans>
             ),
             action: networkId && mayMove ? { kind: "move", serverId, networkId } : howTo,
           };
@@ -360,6 +366,8 @@ export function useReplicaProblem(): (
   where: { serviceId?: string },
 ) => ReplicaProblem | undefined {
   const { t, i18n } = useLingui();
+  // A stack's page reads it as Docker does, which is an install admin's.
+  const mayOpenStacks = useMay()(DockerService.method.getDockerObject).allowed;
   // The networks a replica on no bridge is on, each with its driver: "lan (macvlan)".
   const networksWords = (networks: readonly FleetReplicaNetwork[]) =>
     networks.length === 0
@@ -391,13 +399,19 @@ export function useReplicaProblem(): (
           words: t`Its Docker endpoints changed during the drain. The drain goes on once the fence catches up`,
         };
       case FleetAddressReason.NO_BRIDGE: {
-        // Opening the app is where its fix is, not the fix, so the words still say it (#1060).
+        // The fact and what it costs; the action opens where its networks are set, its environment's
+        // Compose file, for who may edit it, else its app, else the docs (#1060's review, M3).
         const on = networksWords(replica.replicaNetworks);
         return {
           words: on
-            ? t`It's on no Docker bridge, only ${on}, so it's reached by its Docker address. Put the app on a bridge network`
-            : t`It's on no Docker bridge, so it's reached by its Docker address. Put the app on a bridge network`,
-          action: serviceId ? { kind: "app", serviceId } : docs(NO_BRIDGE_DOCS, t`How to put it on a bridge`),
+            ? t`It's on no Docker bridge, only ${on}, so it's reached by its Docker address`
+            : t`It's on no Docker bridge, so it's reached by its Docker address`,
+          action:
+            replica.environmentId && mayOpenStacks
+              ? { kind: "compose", serverId: replica.serverId, environmentId: replica.environmentId }
+              : serviceId
+                ? { kind: "app", serviceId }
+                : docs(NO_BRIDGE_DOCS, t`How to put it on a bridge`),
         };
       }
       case FleetAddressReason.RANGE_CONFLICT:
@@ -443,6 +457,18 @@ export function ReplicaActionButton({ action }: { action: ReplicaAction }) {
       );
     case "move":
       return <MoveNetworkButton serverId={action.serverId} networkId={action.networkId} />;
+    case "compose":
+      return (
+        <RouterButtonLink
+          to="/servers/$serverId/docker/composes/$composeId"
+          params={{ serverId: action.serverId, composeId: action.environmentId }}
+          search={{ view: "file" }}
+          variant="secondary"
+          size="sm"
+        >
+          <Trans>Open Compose file</Trans>
+        </RouterButtonLink>
+      );
     case "docs":
       return (
         <ButtonLink href={action.href} target="_blank" rel="noreferrer" icon="external" variant="secondary" size="sm">

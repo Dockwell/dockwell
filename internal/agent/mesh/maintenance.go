@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -135,11 +136,17 @@ func (m *Manager) Maintain(ctx context.Context) {
 	// no mesh wakes no more often than repair needs (#996). The time, not a
 	// count of ticks, keeps that pace when a repair outlasts its tick.
 	probed := time.Now()
+	// A network move the agent journaled and didn't see through, as when it
+	// restarted mid-move, is finished or put back as it starts, then retried
+	// while it stays unfinished (#1060's review, H1).
+	var resumed time.Time
+	m.resumeMoveIfDue(ctx, &resumed)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
+			m.resumeMoveIfDue(ctx, &resumed)
 			m.repair(ctx)
 			if now.Sub(probed) >= probeInterval-repairInterval/2 {
 				probed = now
@@ -149,6 +156,20 @@ func (m *Manager) Maintain(ctx context.Context) {
 				}
 			}
 		}
+	}
+}
+
+// resumeMoveIfDue finishes a journaled network move, at most every moveRetry.
+func (m *Manager) resumeMoveIfDue(ctx context.Context, last *time.Time) {
+	if time.Since(*last) < moveRetry {
+		return
+	}
+	if _, err := os.Stat(m.file(moveJournalFile)); err != nil {
+		return
+	}
+	*last = time.Now()
+	if err := m.ResumeFleetRangeMove(ctx); err != nil && m.Log != nil {
+		m.Log.WarnContext(ctx, "can't finish moving a network out of the fleet range yet; the agent tries again", "error", err)
 	}
 }
 

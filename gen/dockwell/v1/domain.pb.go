@@ -4948,8 +4948,11 @@ type TrafficReplica struct {
 	// For FLEET_ADDRESS_REASON_NO_BRIDGE, the networks the replica is on, none of
 	// them a Docker bridge (#1060).
 	ReplicaNetworks []*FleetReplicaNetwork `protobuf:"bytes,13,rep,name=replica_networks,json=replicaNetworks,proto3" json:"replica_networks,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The replica's environment, whose Compose file says what networks it joins
+	// (#1060's review, M3).
+	EnvironmentId string `protobuf:"bytes,14,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TrafficReplica) Reset() {
@@ -5071,6 +5074,13 @@ func (x *TrafficReplica) GetReplicaNetworks() []*FleetReplicaNetwork {
 		return x.ReplicaNetworks
 	}
 	return nil
+}
+
+func (x *TrafficReplica) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
 }
 
 // FleetReplicaNetwork is a Docker network a replica is on, by its name and driver
@@ -6013,7 +6023,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"service_id\x18\x03 \x01(\tR\tserviceId\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\x12\x18\n" +
 	"\aproject\x18\x05 \x01(\tR\aproject\x12\x16\n" +
-	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\xc5\x04\n" +
+	"\x06sticky\x18\x06 \x01(\bR\x06sticky\"\xec\x04\n" +
 	"\x0eTrafficReplica\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1f\n" +
@@ -6029,7 +6039,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	" \x01(\bR\ragentOutdated\x12Q\n" +
 	"\x14fleet_address_reason\x18\v \x01(\x0e2\x1f.dockwell.v1.FleetAddressReasonR\x12fleetAddressReason\x12F\n" +
 	"\x0erange_conflict\x18\f \x01(\v2\x1f.dockwell.v1.FleetRangeConflictR\rrangeConflict\x12K\n" +
-	"\x10replica_networks\x18\r \x03(\v2 .dockwell.v1.FleetReplicaNetworkR\x0freplicaNetworks\"A\n" +
+	"\x10replica_networks\x18\r \x03(\v2 .dockwell.v1.FleetReplicaNetworkR\x0freplicaNetworks\x12%\n" +
+	"\x0eenvironment_id\x18\x0e \x01(\tR\renvironmentId\"A\n" +
 	"\x13FleetReplicaNetwork\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06driver\x18\x02 \x01(\tR\x06driver\"\xc4\x01\n" +

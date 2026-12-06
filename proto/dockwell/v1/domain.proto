@@ -1233,6 +1233,9 @@ message TrafficReplica {
   // For FLEET_ADDRESS_REASON_NO_BRIDGE, the networks the replica is on, none of
   // them a Docker bridge (#1060).
   repeated FleetReplicaNetwork replica_networks = 13;
+  // The replica's environment, whose Compose file says what networks it joins
+  // (#1060's review, M3).
+  string environment_id = 14;
 }
 
 // FleetReplicaNetwork is a Docker network a replica is on, by its name and driver

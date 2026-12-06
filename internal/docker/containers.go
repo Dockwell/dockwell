@@ -200,6 +200,11 @@ type EndpointSettings struct {
 	IPAddress         string `json:"IPAddress,omitempty"`
 	MACAddress        string `json:"MacAddress,omitempty"`
 	GlobalIPv6Address string `json:"GlobalIPv6Address,omitempty"`
+	// DriverOpts, Links and GwPriority are what a container asks of a network
+	// beyond its place there, which Dockwell's specs never set.
+	DriverOpts map[string]string `json:"DriverOpts,omitempty"`
+	Links      []string          `json:"Links,omitempty"`
+	GwPriority int               `json:"GwPriority,omitempty"`
 }
 
 // EndpointIPAM is the address a container asks for on a network.

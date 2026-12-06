@@ -99,7 +99,8 @@ func TestABridgeInTheFleetRangeMovesByAReviewedPlan(t *testing.T) {
 		}
 	}
 	if move.GetEngineId() != held.ID || move.GetName() != name || move.GetSubnet() != subnet || move.GetRemove() ||
-		len(move.GetContainers()) != 1 || move.GetContainers()[0].GetContainerId() != web.ID || move.GetContainers()[0].GetName() != "env_01jshop-web-1" {
+		len(move.GetContainers()) != 1 || move.GetContainers()[0].GetContainerId() != web.ID || move.GetContainers()[0].GetName() != "env_01jshop-web-1" ||
+		!move.GetContainers()[0].GetRestarts() {
 		t.Fatalf("the plan moves %v", move)
 	}
 	if checked, _ := lease.asked(); len(checked) != 1 || checked[0].GetEngineId() != held.ID {
@@ -116,6 +117,14 @@ func TestABridgeInTheFleetRangeMovesByAReviewedPlan(t *testing.T) {
 	lease.refuse = errors.New("what's on network " + name + " changed since the plan was made. Review the move again")
 	if _, err := plan(); err == nil || !strings.Contains(err.Error(), "changed since the plan was made") {
 		t.Errorf("a changed network planned: %v", err)
+	}
+
+	// A container that keeps restarting refuses the plan by name, before a passkey
+	// is asked for (#1060's review, M1).
+	lease.refuse = nil
+	f.engine.SetRestarting("env_01jshop-web-1", 1)
+	if _, err := plan(); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "env_01jshop-web-1 keeps restarting") {
+		t.Errorf("a restarting container planned: %v", err)
 	}
 }
 

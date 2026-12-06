@@ -2224,7 +2224,19 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   const startsWorkload = plan?.notes.some((note) => note.reason === "workload_starts");
   const pausesWorkload = plan?.notes.some((note) => note.reason === "workload_pauses");
   const unpausesWorkload = plan?.notes.some((note) => note.reason === "workload_unpauses");
-  const running = stopsWorkload ? (
+  // A network that moves out of the fleet range drops what's open over it, and its running
+  // containers restart with new addresses (#1060's review, H2).
+  const networkMove = dockerNetworkMove(plan);
+  const restarting = networkMove?.containers.filter((c) => c.restarts).length ?? 0;
+  const running = networkMove?.remove ? (
+    <Trans>nothing uses it, so nothing stops</Trans>
+  ) : networkMove && restarting > 0 ? (
+    <Trans>
+      connections over it drop, and {plural(restarting, { one: "# container restarts", other: "# containers restart" })}
+    </Trans>
+  ) : networkMove ? (
+    <Trans>connections over it drop while its containers move</Trans>
+  ) : stopsWorkload ? (
     <Trans>stays stopped until started</Trans>
   ) : startsWorkload ? (
     <Trans>starts and verifies health</Trans>
