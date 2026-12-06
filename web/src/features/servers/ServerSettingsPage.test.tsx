@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { create } from "@bufbuild/protobuf";
 import {
+  ChangeSchema,
   ChangeState,
   Connection,
   type PlanHostToolboxRequest,
   PublicAddressSource,
   type RenameServerRequest,
+  Role,
+  type WatchChangeResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
 import { PHONE_QUERY } from "@dockwell/ui";
@@ -14,6 +18,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { expectAccessible } from "../../test/a11y";
+import { authState, mira } from "../../test/auth";
+import { watched } from "../../test/changes";
 import { feed, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 
@@ -151,11 +157,12 @@ describe("Server Settings tab (#1073, I2)", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Server labels" })).toBeNull());
 
-    // 4. Time zone lazily loads timeZones from GetHostToolbox and submits PlanHostToolbox.
+    // 4. Time zone lazily loads timeZones from GetHostToolbox, shows the shared hint and submits PlanHostToolbox.
     expect(getHostToolbox).not.toHaveBeenCalled();
     await user.click(within(settingsPanel).getByRole("button", { name: "Change time zone" }));
     const tzDialog = await screen.findByRole("dialog", { name: "Time zone" });
     const select = await within(tzDialog).findByRole("combobox", { name: "Time zone" });
+    expect(tzDialog).toHaveTextContent("Times on this server, its logs and its schedules use it.");
     expect(getHostToolbox).toHaveBeenCalledTimes(1);
     await user.selectOptions(select, "Asia/Shanghai");
     await user.click(within(tzDialog).getByRole("button", { name: "Review plan" }));
@@ -205,11 +212,131 @@ describe("Server Settings tab (#1073, I2)", () => {
     expect(within(bar).getByRole("option", { name: "Reboot hz-1" })).toBeVisible();
   });
 
-  it("disables time zone change when the server is unreachable", async () => {
+  it("disables time zone change when the server is unreachable and marks the zone as last known (#1073 L5)", async () => {
     const servers = feed<WatchServersResponse>();
     servers.push(changed(aServer({ ...hz2, connection: Connection.UNREACHABLE })), snapshotComplete);
-    renderAt("/servers/srv_2/settings", { servers: { watchServers: servers.stream } });
+    renderAt("/servers/srv_2/settings", {
+      servers: { watchServers: servers.stream },
+      updates: {
+        getServerUpdates: () => ({
+          updates: { automatic: { serverTimeZone: "Europe/Amsterdam", serverUtcOffsetSeconds: 3600 } },
+        }),
+      },
+    });
     const settingsPanel = await screen.findByRole("region", { name: "Server settings" });
+    await within(settingsPanel).findByText("Europe/Amsterdam");
+    expect(settingsPanel).toHaveTextContent("Last known · hz-2 is down");
+    expect(settingsPanel).not.toHaveTextContent("on this server");
     expect(within(settingsPanel).getByRole("button", { name: "Change time zone" })).toBeDisabled();
+  });
+
+  it("explains when the time zone can't be read on a connected server while keeping Change available (#1073 L5)", async () => {
+    const servers = feed<WatchServersResponse>();
+    servers.push(changed(hz2), snapshotComplete);
+    renderAt("/servers/srv_2/settings", {
+      servers: {
+        watchServers: servers.stream,
+        getHostToolbox: () => ({ status: { timeZone: "", timeZones: [] } }),
+      },
+      updates: { getServerUpdates: () => ({ updates: {} }) },
+    });
+    const settingsPanel = await screen.findByRole("region", { name: "Server settings" });
+    await within(settingsPanel).findByText("Unknown");
+    expect(settingsPanel).toHaveTextContent("Dockwell can't read it now");
+    expect(within(settingsPanel).getByRole("button", { name: "Change time zone" })).toBeEnabled();
+  });
+
+  it.each([
+    ["developer", Role.DEVELOPER],
+    ["viewer", Role.VIEWER],
+  ])("leaves out the Time zone row with no skeleton for a %s (#1073 H1)", async (_label, role) => {
+    const servers = feed<WatchServersResponse>();
+    servers.push(changed(hz2), snapshotComplete);
+    const getHostToolbox = vi.fn();
+    const getServerUpdates = vi.fn();
+    const { container } = renderAt("/servers/srv_2/settings", {
+      auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
+      servers: { watchServers: servers.stream, getHostToolbox },
+      updates: { getServerUpdates },
+    });
+
+    const settingsPanel = await screen.findByRole("region", { name: "Server settings" });
+    const terms = Array.from(settingsPanel.querySelectorAll("dt")).map((el) => el.textContent);
+    expect(terms).toEqual(["Name", "Public address", "Labels"]);
+    expect(settingsPanel.querySelector(".dw-skeleton")).toBeNull();
+    expect(getHostToolbox).not.toHaveBeenCalled();
+    expect(getServerUpdates).not.toHaveBeenCalled();
+    await expectAccessible(container);
+  });
+
+  it("shows the new time zone immediately after a change even while updates holds the old snapshot, and lets you change back (#1073 H2)", async () => {
+    const user = userEvent.setup();
+    const servers = feed<WatchServersResponse>();
+    servers.push(changed(hz2), snapshotComplete);
+    let liveTimeZone = "Europe/Amsterdam";
+    const getHostToolbox = vi.fn(() => ({
+      status: { timeZone: liveTimeZone, timeZones: ["UTC", "Europe/Amsterdam", "Asia/Shanghai"] },
+    }));
+    const watchChange = feed<WatchChangeResponse>();
+    const planHostToolbox = vi.fn(() => ({
+      change: {
+        id: "chg_tz_1",
+        summary: "Change time zone on hz-2",
+        state: ChangeState.PLANNED,
+      },
+    }));
+    const applyChange = vi.fn(() => {
+      liveTimeZone = "Asia/Shanghai";
+      const applied = create(ChangeSchema, {
+        id: "chg_tz_1",
+        summary: "Change time zone on hz-2",
+        state: ChangeState.APPLIED,
+      });
+      watchChange.push(watched(applied));
+      return { change: applied };
+    });
+
+    renderAt("/servers/srv_2/settings", {
+      servers: { watchServers: servers.stream, getHostToolbox },
+      // Updates snapshot stays stale for 10 minutes with the old zone.
+      updates: {
+        getServerUpdates: () => ({
+          updates: { automatic: { serverTimeZone: "Europe/Amsterdam", serverUtcOffsetSeconds: 3600 } },
+        }),
+      },
+      changes: {
+        planHostToolbox,
+        applyChange,
+        watchChange: watchChange.stream,
+        getChange: () => ({
+          change: { id: "chg_tz_1", summary: "Change time zone on hz-2", state: ChangeState.APPLIED },
+        }),
+      },
+    });
+
+    const settingsPanel = await screen.findByRole("region", { name: "Server settings" });
+    await within(settingsPanel).findByText("Europe/Amsterdam");
+
+    await user.click(within(settingsPanel).getByRole("button", { name: "Change time zone" }));
+    const tzDialog = await screen.findByRole("dialog", { name: "Time zone" });
+    await user.selectOptions(await within(tzDialog).findByRole("combobox", { name: "Time zone" }), "Asia/Shanghai");
+    await user.click(within(tzDialog).getByRole("button", { name: "Review plan" }));
+
+    const planDialog = await screen.findByRole("dialog", { name: "Review plan" });
+    await user.click(within(planDialog).getByRole("button", { name: /^Apply plan/ }));
+    const doneBtn = await screen.findByRole("button", { name: "Done" });
+    await user.click(doneBtn);
+
+    // The row must immediately switch to Asia/Shanghai even though GetServerUpdates still returns Europe/Amsterdam.
+    await within(settingsPanel).findByText("Asia/Shanghai");
+    expect(settingsPanel).not.toHaveTextContent("Europe/Amsterdam");
+
+    // Reopening the sheet uses Asia/Shanghai as currentZone, so switching back to Europe/Amsterdam is enabled.
+    await user.click(within(settingsPanel).getByRole("button", { name: "Change time zone" }));
+    const reopened = await screen.findByRole("dialog", { name: "Time zone" });
+    const reopenedSelect = await within(reopened).findByRole("combobox", { name: "Time zone" });
+    expect(reopenedSelect).toHaveValue("Asia/Shanghai");
+    await user.selectOptions(reopenedSelect, "Europe/Amsterdam");
+    expect(within(reopened).getByRole("button", { name: "Review plan" })).toBeEnabled();
   });
 });

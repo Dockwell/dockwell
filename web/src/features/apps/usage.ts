@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Connection, ContainerUsageUnread, type ServiceInfo } from "@dockwell/api";
+import {
+  Connection,
+  ContainerUsageUnread,
+  DesiredRunState,
+  ServerService,
+  type ServiceInfo,
+  UpdateService,
+} from "@dockwell/api";
 
+import { useMay } from "../auth/may";
 import { useFleet, useFleetUnread } from "../servers/useFleet";
+import { appOf } from "./app";
+import { useHealth } from "./health";
 
 /** What an app used over its servers' recent samples, every replica together (#797). */
 export interface AppUsageSeries {
@@ -120,4 +130,78 @@ export function useAppUsageProblem(service: ServiceInfo): AppUsageProblem | unde
     }
   }
   return undefined;
+}
+
+/** Why an app currently has no CPU/memory series to plot (#1073 M2, M3). */
+export type AppUsageAbsence =
+  | { kind: "loading" }
+  | { kind: "stopped" }
+  | { kind: "disconnected"; serverName?: string }
+  | { kind: "problem"; problem: AppUsageProblem }
+  | { kind: "role" }
+  | { kind: "empty" };
+
+/**
+ * Classifies why an app has no current usage figures so each state gets its own
+ * honest wording instead of promising figures that won't arrive (#1073 M2).
+ */
+export function useAppUsageAbsence(service: ServiceInfo): AppUsageAbsence {
+  const fleet = useFleet();
+  const may = useMay();
+  const health = useHealth().of(service);
+  const problem = useAppUsageProblem(service);
+
+  if (fleet.status === "connecting") {
+    return { kind: "loading" };
+  }
+
+  const desiredStopped = appOf(service)?.desiredRunState === DesiredRunState.STOPPED;
+  const healthStopped = health?.read === "read" && (health.kind === "not-running" || health.kind === "finished");
+
+  const byId = new Map(fleet.servers.map((s) => [s.id, s]));
+  const placedIds = [...new Set(service.deployments.map((d) => d.serverId))];
+  const connectedIds = placedIds.filter((id) => byId.get(id)?.connection === Connection.CONNECTED);
+
+  // An earlier sample on a connected server had usage for this app, and the newest has none: it stopped.
+  let hadUsageBefore = false;
+  if (fleet.usage) {
+    for (const id of connectedIds) {
+      const samples = fleet.usage.get(id) ?? [];
+      if (samples.length > 1) {
+        const newestHas = samples.at(-1)?.containers.some((c) => c.serviceId === service.id) ?? false;
+        const earlierHad = samples.slice(0, -1).some((s) => s.containers.some((c) => c.serviceId === service.id));
+        if (earlierHad && !newestHas) {
+          hadUsageBefore = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (desiredStopped || healthStopped || hadUsageBefore) {
+    return { kind: "stopped" };
+  }
+
+  if (placedIds.length > 0 && connectedIds.length === 0) {
+    const names = [
+      ...new Set(
+        service.deployments
+          .map((d) => byId.get(d.serverId)?.name || d.serverName)
+          .filter((name): name is string => Boolean(name)),
+      ),
+    ];
+    return names.length === 1 ? { kind: "disconnected", serverName: names[0] } : { kind: "disconnected" };
+  }
+
+  if (problem) {
+    return { kind: "problem", problem };
+  }
+
+  const mayHostDiagnostics =
+    may(UpdateService.method.getServerUpdates).allowed || may(ServerService.method.getHostToolbox).allowed;
+  if (!mayHostDiagnostics) {
+    return { kind: "role" };
+  }
+
+  return { kind: "empty" };
 }

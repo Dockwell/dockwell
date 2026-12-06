@@ -4831,14 +4831,14 @@ msgstr "% 单核 CPU"
 msgid "% of limit"
 msgstr "% 的上限"
 
-msgid "Enable cgroup v2 (<0>systemd.unified_cgroup_hierarchy=1</0>) on {serverName} and reboot."
-msgstr "请在 {serverName} 上启用 cgroup v2（<0>systemd.unified_cgroup_hierarchy=1</0>）并重启。"
+msgid "Add <0>cgroup_enable=memory</0> to its kernel command line, then reboot it."
+msgstr "请在内核启动参数中加入 <0>cgroup_enable=memory</0>，然后重启。"
 
-msgid "Enable the memory controller (<0>cgroup_enable=memory</0>) on {serverName} and reboot."
-msgstr "请在 {serverName} 上启用内存控制器（<0>cgroup_enable=memory</0>）并重启。"
+msgid "Add <0>systemd.unified_cgroup_hierarchy=1</0> to its kernel command line, or set <1>rc_cgroup_mode=\"unified\"</1> on OpenRC, then reboot it."
+msgstr "请在内核启动参数中加入 <0>systemd.unified_cgroup_hierarchy=1</0>（OpenRC 则设置 <1>rc_cgroup_mode=\"unified\"</1>），然后重启。"
 
-msgid "Give the agent read access to <0>/sys/fs/cgroup</0> and <1>/proc</1>, then restart it."
-msgstr "请为代理授予 <0>/sys/fs/cgroup</0> 和 <1>/proc</1> 的读取权限，然后重启代理。"
+msgid "Allow it to read <0>/sys/fs/cgroup</0> and <1>/proc</1> in AppArmor or SELinux, then restart the agent."
+msgstr "请在 AppArmor 或 SELinux 中允许代理读取 <0>/sys/fs/cgroup</0> 和 <1>/proc</1>，然后重启代理。"
 
 msgid "Last 5 minutes, all replicas"
 msgstr "最近 5 分钟，所有副本"
@@ -4849,26 +4849,42 @@ msgstr "指标"
 msgid "No usage reported yet"
 msgstr "尚无资源用量数据"
 
-msgid "Run the agent in the host's cgroup namespace with <0>/sys/fs/cgroup</0> mounted."
-msgstr "请在主机的 cgroup 命名空间中运行代理，并挂载 <0>/sys/fs/cgroup</0>。"
+msgid "No usage while it's stopped"
+msgstr "已停止，没有资源用量"
 
-msgid "The agent on {serverName} can't find this container's cgroup under <0>/sys/fs/cgroup</0>."
-msgstr "{serverName} 上的代理在 <0>/sys/fs/cgroup</0> 下找不到此容器的 cgroup。"
+msgid "None of its servers are connected, so its usage isn't read"
+msgstr "应用所在的服务器均未连接，暂时无法读取用量"
 
-msgid "The agent on {serverName} can't read cgroup v2, so app CPU and memory aren't measured."
-msgstr "{serverName} 上的代理无法读取 cgroup v2，因此无法采集应用的 CPU 和内存用量。"
+msgid "Reading app usage"
+msgstr "正在读取应用资源用量"
 
-msgid "The agent on {serverName} can't read container cgroups because permission was denied."
-msgstr "{serverName} 上的代理没有权限读取容器 cgroup。"
+msgid "Run Docker with its default cgroup parent, as rootful Docker does."
+msgstr "请使用 Docker 默认的 cgroup 父目录运行（与 rootful Docker 一致）。"
 
-msgid "The cgroup v2 memory controller isn't enabled on {serverName}, so app usage isn't measured."
-msgstr "{serverName} 未启用 cgroup v2 内存控制器，因此无法采集应用用量。"
+msgid "The agent on {serverName} can't find its containers' cgroups, so app CPU and memory aren't measured."
+msgstr "{serverName} 上的代理找不到容器的 cgroup，因此无法采集应用的 CPU 和内存用量。"
+
+msgid "The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured."
+msgstr "{serverName} 上的代理无权读取容器 cgroup，因此无法采集应用的 CPU 和内存用量。"
+
+msgid "Usage isn't shown to your role"
+msgstr "当前角色不显示资源用量"
 
 msgid "of {limit}"
 msgstr "/ {limit}"
 
+#. placeholder {0}: absence.serverName
+msgid "{0} isn't connected, so its usage isn't read"
+msgstr "{0} 未连接，暂时无法读取用量"
+
 msgid "{missing, plural, one {# server not reporting} other {# servers not reporting}}"
 msgstr "{missing, plural, other {# 台服务器没有上报数据}}"
+
+msgid "{serverName} doesn't run cgroup v2, so app CPU and memory aren't measured."
+msgstr "{serverName} 未启用 cgroup v2，因此无法采集应用的 CPU 和内存用量。"
+
+msgid "{serverName}'s kernel has the memory controller off, so app CPU and memory aren't measured."
+msgstr "{serverName} 的内核未启用内存控制器，因此无法采集应用的 CPU 和内存用量。"
 
 msgid "<0>{from}</0> redirects here"
 msgstr "<0>{from}</0> 重定向到这里"
@@ -26651,12 +26667,6 @@ msgstr "后台服务"
 msgid "Change time zone"
 msgstr "更改时区"
 
-msgid "Changes this server's clock."
-msgstr "更改此服务器的系统时钟。"
-
-msgid "Checking the server"
-msgstr "正在检查服务器"
-
 #. placeholder {0}: address.address
 msgid "Copy {0}"
 msgstr "复制 {0}"
@@ -26667,9 +26677,8 @@ msgstr "DNS 和 hosts"
 msgid "DNS resolvers and /etc/hosts entries"
 msgstr "DNS 服务器与 /etc/hosts 条目"
 
-#. placeholder {0}: server.name
-msgid "Dockwell can't read {0}'s time zones"
-msgstr "Dockwell 无法读取 {0} 的时区列表"
+msgid "Dockwell can't read it now"
+msgstr "Dockwell 暂时无法读取"
 
 msgid "Host cleanup"
 msgstr "主机清理"
@@ -26683,11 +26692,12 @@ msgstr "主机名 <0>{hostname}</0>"
 msgid "Hostname and time sync"
 msgstr "主机名与时间同步"
 
+#. placeholder {0}: serverState.title
+msgid "Last known · {0}"
+msgstr "上次已知 · {0}"
+
 msgid "Package cache, archived journals and rotated logs"
 msgstr "软件包缓存、归档日志与轮转日志"
-
-msgid "Reading time zones"
-msgstr "正在读取时区列表"
 
 msgid "SSH settings, authorized keys and sessions"
 msgstr "SSH 设置、授权密钥与会话"
@@ -26704,17 +26714,30 @@ msgstr "系统主机名与 NTP 时间同步"
 msgid "Systemd services created in Dockwell"
 msgstr "在 Dockwell 中创建的 systemd 服务"
 
+msgid "This server's clock"
+msgstr "此服务器的系统时钟"
+
+msgid "{clockTime} on this server"
+msgstr "服务器当地时间 {clockTime}"
+
+msgid "Checking the server"
+msgstr "正在检查服务器"
+
+#. placeholder {0}: server.name
+msgid "Dockwell can't read {0}'s time zones"
+msgstr "Dockwell 无法读取 {0} 的时区列表"
+
+msgid "Reading time zones"
+msgstr "正在读取时区列表"
+
 msgid "This agent needs an update to change the time zone."
 msgstr "更新此代理后即可更改时区。"
 
 msgid "This server didn't list any installed time zones."
 msgstr "此服务器未列出任何已安装的时区。"
 
-msgid "This server's clock"
-msgstr "此服务器的系统时钟"
-
-msgid "{clockTime} on this server"
-msgstr "服务器当地时间 {clockTime}"
+msgid "Times on this server, its logs and its schedules use it."
+msgstr "此服务器的时间、日志和计划任务都按此时区。"
 
 msgid "Agent {version}"
 msgstr "代理 {version}"

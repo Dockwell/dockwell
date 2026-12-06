@@ -1080,9 +1080,12 @@
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
+  color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: 12px;
+  line-height: 16px;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .apps-phone-sub > .update-mark {

@@ -160,9 +160,17 @@ export function WhatRuns({ service, className }: { service: ServiceInfo; classNa
   }
   const built = builtSourceOf(service);
   if (built) {
+    const head = built.name && built.branch ? `${built.name}@${built.branch}` : built.name || built.branch;
     return (
       <code className={cx("image-name", className)} title={imageOf(service) || built.list}>
-        <span className="image-name-end">{built.list}</span>
+        {head && built.commit ? (
+          <>
+            <span className="image-name-path">{head} · </span>
+            <span className="image-name-end">{built.commit}</span>
+          </>
+        ) : (
+          <span className="image-name-end">{built.list}</span>
+        )}
       </code>
     );
   }

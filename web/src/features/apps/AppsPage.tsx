@@ -1536,11 +1536,10 @@ function PhoneList({
                 ) : null}
                 <span aria-hidden="true">·</span>
                 <code className="apps-phone-rev">{revisionName(service.revision)}</code>
-                <span aria-hidden="true">·</span>
-                <span className="apps-phone-image" title={fleet ? where : built ? imageOf(service) || image : image}>
-                  {fleet ? where : runtime || built ? image : shortImage(image)}
-                </span>
                 {marksItsUpdate(row, service) ? <UpdateMark service={service} now={now} /> : null}
+              </span>
+              <span className="apps-phone-image" title={fleet ? where : built ? imageOf(service) || image : image}>
+                {fleet ? where : runtime || built ? image : shortImage(image)}
               </span>
             </span>
             <Icon name="chevron-right" size={16} className="apps-phone-chevron" />

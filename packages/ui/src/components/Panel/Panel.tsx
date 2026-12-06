@@ -28,11 +28,16 @@ export function Panel({ id, title, actions, flush = false, children, className }
   const hasTitle = hasContent(title);
   const hasActions = hasContent(actions);
   return (
-    <section id={id} className={cx("dw-panel", className)} aria-labelledby={hasTitle ? titleId : undefined}>
+    <section
+      id={id}
+      tabIndex={id && !hasTitle ? -1 : undefined}
+      className={cx("dw-panel", className)}
+      aria-labelledby={hasTitle ? titleId : undefined}
+    >
       {hasTitle || hasActions ? (
         <div className="dw-panel-head">
           {hasTitle ? (
-            <h2 className="dw-panel-title" id={titleId}>
+            <h2 className="dw-panel-title" id={titleId} tabIndex={id ? -1 : undefined}>
               {title}
             </h2>
           ) : (

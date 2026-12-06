@@ -4831,14 +4831,14 @@ msgstr "% of a CPU"
 msgid "% of limit"
 msgstr "% of limit"
 
-msgid "Enable cgroup v2 (<0>systemd.unified_cgroup_hierarchy=1</0>) on {serverName} and reboot."
-msgstr "Enable cgroup v2 (<0>systemd.unified_cgroup_hierarchy=1</0>) on {serverName} and reboot."
+msgid "Add <0>cgroup_enable=memory</0> to its kernel command line, then reboot it."
+msgstr "Add <0>cgroup_enable=memory</0> to its kernel command line, then reboot it."
 
-msgid "Enable the memory controller (<0>cgroup_enable=memory</0>) on {serverName} and reboot."
-msgstr "Enable the memory controller (<0>cgroup_enable=memory</0>) on {serverName} and reboot."
+msgid "Add <0>systemd.unified_cgroup_hierarchy=1</0> to its kernel command line, or set <1>rc_cgroup_mode=\"unified\"</1> on OpenRC, then reboot it."
+msgstr "Add <0>systemd.unified_cgroup_hierarchy=1</0> to its kernel command line, or set <1>rc_cgroup_mode=\"unified\"</1> on OpenRC, then reboot it."
 
-msgid "Give the agent read access to <0>/sys/fs/cgroup</0> and <1>/proc</1>, then restart it."
-msgstr "Give the agent read access to <0>/sys/fs/cgroup</0> and <1>/proc</1>, then restart it."
+msgid "Allow it to read <0>/sys/fs/cgroup</0> and <1>/proc</1> in AppArmor or SELinux, then restart the agent."
+msgstr "Allow it to read <0>/sys/fs/cgroup</0> and <1>/proc</1> in AppArmor or SELinux, then restart the agent."
 
 msgid "Last 5 minutes, all replicas"
 msgstr "Last 5 minutes, all replicas"
@@ -4849,26 +4849,42 @@ msgstr "Metrics"
 msgid "No usage reported yet"
 msgstr "No usage reported yet"
 
-msgid "Run the agent in the host's cgroup namespace with <0>/sys/fs/cgroup</0> mounted."
-msgstr "Run the agent in the host's cgroup namespace with <0>/sys/fs/cgroup</0> mounted."
+msgid "No usage while it's stopped"
+msgstr "No usage while it's stopped"
 
-msgid "The agent on {serverName} can't find this container's cgroup under <0>/sys/fs/cgroup</0>."
-msgstr "The agent on {serverName} can't find this container's cgroup under <0>/sys/fs/cgroup</0>."
+msgid "None of its servers are connected, so its usage isn't read"
+msgstr "None of its servers are connected, so its usage isn't read"
 
-msgid "The agent on {serverName} can't read cgroup v2, so app CPU and memory aren't measured."
-msgstr "The agent on {serverName} can't read cgroup v2, so app CPU and memory aren't measured."
+msgid "Reading app usage"
+msgstr "Reading app usage"
 
-msgid "The agent on {serverName} can't read container cgroups because permission was denied."
-msgstr "The agent on {serverName} can't read container cgroups because permission was denied."
+msgid "Run Docker with its default cgroup parent, as rootful Docker does."
+msgstr "Run Docker with its default cgroup parent, as rootful Docker does."
 
-msgid "The cgroup v2 memory controller isn't enabled on {serverName}, so app usage isn't measured."
-msgstr "The cgroup v2 memory controller isn't enabled on {serverName}, so app usage isn't measured."
+msgid "The agent on {serverName} can't find its containers' cgroups, so app CPU and memory aren't measured."
+msgstr "The agent on {serverName} can't find its containers' cgroups, so app CPU and memory aren't measured."
+
+msgid "The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured."
+msgstr "The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured."
+
+msgid "Usage isn't shown to your role"
+msgstr "Usage isn't shown to your role"
 
 msgid "of {limit}"
 msgstr "of {limit}"
 
+#. placeholder {0}: absence.serverName
+msgid "{0} isn't connected, so its usage isn't read"
+msgstr "{0} isn't connected, so its usage isn't read"
+
 msgid "{missing, plural, one {# server not reporting} other {# servers not reporting}}"
 msgstr "{missing, plural, one {# server not reporting} other {# servers not reporting}}"
+
+msgid "{serverName} doesn't run cgroup v2, so app CPU and memory aren't measured."
+msgstr "{serverName} doesn't run cgroup v2, so app CPU and memory aren't measured."
+
+msgid "{serverName}'s kernel has the memory controller off, so app CPU and memory aren't measured."
+msgstr "{serverName}'s kernel has the memory controller off, so app CPU and memory aren't measured."
 
 msgid "<0>{from}</0> redirects here"
 msgstr "<0>{from}</0> redirects here"
@@ -26651,12 +26667,6 @@ msgstr "Background services"
 msgid "Change time zone"
 msgstr "Change time zone"
 
-msgid "Changes this server's clock."
-msgstr "Changes this server's clock."
-
-msgid "Checking the server"
-msgstr "Checking the server"
-
 #. placeholder {0}: address.address
 msgid "Copy {0}"
 msgstr "Copy {0}"
@@ -26667,9 +26677,8 @@ msgstr "DNS and hosts"
 msgid "DNS resolvers and /etc/hosts entries"
 msgstr "DNS resolvers and /etc/hosts entries"
 
-#. placeholder {0}: server.name
-msgid "Dockwell can't read {0}'s time zones"
-msgstr "Dockwell can't read {0}'s time zones"
+msgid "Dockwell can't read it now"
+msgstr "Dockwell can't read it now"
 
 msgid "Host cleanup"
 msgstr "Host cleanup"
@@ -26683,11 +26692,12 @@ msgstr "Hostname <0>{hostname}</0>"
 msgid "Hostname and time sync"
 msgstr "Hostname and time sync"
 
+#. placeholder {0}: serverState.title
+msgid "Last known · {0}"
+msgstr "Last known · {0}"
+
 msgid "Package cache, archived journals and rotated logs"
 msgstr "Package cache, archived journals and rotated logs"
-
-msgid "Reading time zones"
-msgstr "Reading time zones"
 
 msgid "SSH settings, authorized keys and sessions"
 msgstr "SSH settings, authorized keys and sessions"
@@ -26704,17 +26714,30 @@ msgstr "System hostname and NTP synchronization"
 msgid "Systemd services created in Dockwell"
 msgstr "Systemd services created in Dockwell"
 
+msgid "This server's clock"
+msgstr "This server's clock"
+
+msgid "{clockTime} on this server"
+msgstr "{clockTime} on this server"
+
+msgid "Checking the server"
+msgstr "Checking the server"
+
+#. placeholder {0}: server.name
+msgid "Dockwell can't read {0}'s time zones"
+msgstr "Dockwell can't read {0}'s time zones"
+
+msgid "Reading time zones"
+msgstr "Reading time zones"
+
 msgid "This agent needs an update to change the time zone."
 msgstr "This agent needs an update to change the time zone."
 
 msgid "This server didn't list any installed time zones."
 msgstr "This server didn't list any installed time zones."
 
-msgid "This server's clock"
-msgstr "This server's clock"
-
-msgid "{clockTime} on this server"
-msgstr "{clockTime} on this server"
+msgid "Times on this server, its logs and its schedules use it."
+msgstr "Times on this server, its logs and its schedules use it."
 
 msgid "Agent {version}"
 msgstr "Agent {version}"

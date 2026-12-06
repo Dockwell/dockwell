@@ -53,6 +53,7 @@ type pidCgroup struct {
 	dir     string
 	fails   int
 	retryAt time.Time
+	denied  bool
 }
 
 // MaxTrackedContainers bounds how many running containers are reported in one
@@ -162,13 +163,10 @@ func (c *Collector) cgroupUnreadReason(hadRunning, sawPermErr bool) dockwellv1.C
 		if errors.Is(err, fs.ErrPermission) {
 			return dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_PERMISSION_DENIED
 		}
-		controllers, err = c.cgroupFileErr("unified/cgroup.controllers")
-		if err != nil {
-			if errors.Is(err, fs.ErrPermission) {
-				return dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_PERMISSION_DENIED
-			}
-			return dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2
-		}
+		// Without root cgroup.controllers, the host runs cgroup v1 or a hybrid
+		// layout (v1 controllers alongside /sys/fs/cgroup/unified). Docker puts
+		// containers in v1 on hybrid hosts, so unified cgroup v2 is required.
+		return dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2
 	}
 	if !slices.Contains(strings.Fields(string(controllers)), "memory") {
 		return dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING
@@ -238,7 +236,7 @@ func (c *Collector) cgroupByPID(ctx context.Context, id string, now time.Time, a
 		c.byPID[id] = known
 	}
 	if now.Before(known.retryAt) || *asks >= pidAsksPerSample || ctx.Err() != nil {
-		return "", nil, permErr, false
+		return "", nil, permErr || known.denied, false
 	}
 	*asks++
 	if pid, err := c.ContainerPID(ctx, id); err == nil && pid > 0 {
@@ -251,7 +249,11 @@ func (c *Collector) cgroupByPID(ctx context.Context, id string, now time.Time, a
 			}
 		}
 	}
-	c.byPID[id] = pidCgroup{fails: known.fails + 1, retryAt: now.Add(min(pidRetryFirst<<min(known.fails, 6), pidRetryMost))}
+	c.byPID[id] = pidCgroup{
+		fails:   known.fails + 1,
+		retryAt: now.Add(min(pidRetryFirst<<min(known.fails, 6), pidRetryMost)),
+		denied:  permErr,
+	}
 	return "", nil, permErr, false
 }
 
@@ -263,8 +265,9 @@ func (c *Collector) cgroupAt(id string, pid int) (string, []byte, bool, bool) {
 	if !ok {
 		return "", nil, permErr, false
 	}
-	if !c.dockersFolder(dir) {
-		return "", nil, false, false
+	owned, perm := c.dockersFolder(dir)
+	if !owned {
+		return "", nil, perm, false
 	}
 	current, err := c.cgroupFileErr(dir + "/memory.current")
 	if err != nil {
@@ -277,24 +280,24 @@ func (c *Collector) cgroupAt(id string, pid int) (string, []byte, bool, bool) {
 // the Docker daemon runs as, the owner of its socket: a rootful daemon's
 // cgroups are root's, and a rootless one's are its user's. One whose owner
 // can't be read isn't.
-func (c *Collector) dockersFolder(dir string) bool {
+func (c *Collector) dockersFolder(dir string) (bool, bool) {
 	tree := c.cgroupTree()
 	if tree == nil {
-		return false
+		return false, false
 	}
 	fi, err := fs.Stat(tree, dir)
 	if err != nil {
-		return false
+		return false, errors.Is(err, fs.ErrPermission)
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return false
+		return false, false
 	}
 	if st.Uid == 0 {
-		return true
+		return true, false
 	}
 	uid, ok := c.daemonUID()
-	return ok && st.Uid == uid
+	return ok && st.Uid == uid, false
 }
 
 // daemonUID is the user the Docker daemon runs as: DaemonUID's, or the owner of

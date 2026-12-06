@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createClient } from "@connectrpc/connect";
-import { useQuery, useTransport } from "@connectrpc/connect-query";
+import { useQuery } from "@connectrpc/connect-query";
 import {
   ChangeService,
   Connection,
@@ -11,24 +10,20 @@ import {
   ServerService,
   UpdateService,
 } from "@dockwell/api";
-import { Button, Callout, Icon, type IconName, Loading, Panel, SelectField, Sheet, Skeleton, Tag } from "@dockwell/ui";
+import { Button, Icon, type IconName, Panel, Skeleton, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { dateLocale } from "../../lib/format";
 import { useMay } from "../auth/may";
-import { useChangeSheet } from "../changes/ChangeSheet";
-import { useReadAgainOnceOver } from "../changes/follow";
-import { ReadFailed } from "../shell/ReadFailed";
 import { useServerUpdates } from "../updates/updates";
-import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { CopyButton } from "./CopyButton";
 import { EditLabelsSheet } from "./EditLabelsSheet";
 import { publicAddressesOf, useNetworkWords } from "./network";
 import { RenameServerSheet } from "./RenameServerSheet";
 import { ServerFrame } from "./ServerFrame";
-import { ServerSheetName } from "./ServerSheetName";
+import { ServerTimeZoneSheet } from "./ServerTimeZoneSheet";
 import { SetPublicAddressSheet } from "./SetPublicAddressSheet";
 import { useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
@@ -93,6 +88,7 @@ function ServerSettings({ server }: { server: Server }) {
   const serverState = useServerState()(server);
   const now = useControlPlaneNow(30_000);
   const [open, setOpen] = useState<SheetKind>();
+  const [toolboxAsked, setToolboxAsked] = useState(false);
 
   const mayRename = may(ServerService.method.renameServer);
   const maySetAddress = may(ServerService.method.setServerPublicAddress);
@@ -102,6 +98,9 @@ function ServerSettings({ server }: { server: Server }) {
   const mayFirewall = may(FirewallService.method.getServerFirewall);
 
   const connected = server.connection === Connection.CONNECTED;
+  // Time zone is server inventory, kept for admins (ADR 0049): leave the row out
+  // when the caller can read neither updates nor toolbox.
+  const canReadTimeZone = mayUpdates.allowed || mayToolbox.allowed;
 
   // Reuse what automatic update scheduling (#857) already reads via ServerFrame's
   // cached GetServerUpdates query so the server's clock isn't read twice.
@@ -109,19 +108,27 @@ function ServerSettings({ server }: { server: Server }) {
   const updatesZone = updates.data?.updates?.automatic?.serverTimeZone ?? "";
   const updatesOffset = updates.data?.updates?.automatic?.serverUtcOffsetSeconds;
 
-  // Ask GetHostToolbox only when the user opens the time zone picker, or when
-  // updates didn't report a time zone (for example on an unsupported package manager).
+  // Ask GetHostToolbox only when the user opens the time zone picker, after they've
+  // opened it (so post-change live reads stay active), or when updates didn't report
+  // a time zone (for example on an unsupported package manager).
   const needsToolboxForRead =
-    connected && mayToolbox.allowed && !updatesZone && (!mayUpdates.allowed || !updates.isPending);
+    connected && mayToolbox.allowed && !updatesZone && (!mayUpdates.allowed || !updates.isLoading);
+  const toolboxEnabled = mayToolbox.allowed && (open === "timeZone" || toolboxAsked || needsToolboxForRead);
   const toolbox = useQuery(
     ServerService.method.getHostToolbox,
     { serverId: server.id },
-    { enabled: (open === "timeZone" && mayToolbox.allowed) || needsToolboxForRead, retry: false },
+    { enabled: toolboxEnabled, retry: false },
   );
 
-  const zone = updatesZone || toolbox.data?.status?.timeZone || "";
-  const clockTime = zone ? formatServerClock(now, zone, updatesOffset, i18n.locale) : "";
-  const readingZone = !zone && connected && ((mayUpdates.allowed && updates.isPending) || toolbox.isPending);
+  // Prefer the live HostToolbox read whenever present so a newly applied time zone
+  // shows immediately even while GetServerUpdates serves its 10-minute snapshot.
+  const liveZone = toolbox.data?.status?.timeZone ?? "";
+  const zone = liveZone || updatesZone || "";
+  const clockOffset = zone === updatesZone ? updatesOffset : undefined;
+  const clockTime = zone && connected ? formatServerClock(now, zone, clockOffset, i18n.locale) : "";
+  // Use isLoading (enabled and fetching), never isPending, so a disabled query never
+  // leaves an endless skeleton behind.
+  const readingZone = !zone && connected && ((mayUpdates.allowed && updates.isLoading) || toolbox.isLoading);
 
   const inv = server.inventory;
   const hostname = inv?.hostname && inv.hostname !== server.name ? inv.hostname : "";
@@ -280,49 +287,54 @@ function ServerSettings({ server }: { server: Server }) {
               </dd>
             </div>
 
-            <div className="server-settings-row">
-              <dt className="server-settings-term">
-                <Trans>Time zone</Trans>
-              </dt>
-              <dd className="server-settings-value">
-                {readingZone ? (
-                  <Skeleton width={160} height={18} />
-                ) : zone ? (
-                  <>
-                    <span className="server-settings-clock-line">
-                      <code>{zone}</code>
-                      {clockTime ? (
-                        <span className="server-settings-clock">{t`${clockTime} on this server`}</span>
-                      ) : null}
-                    </span>
-                    <span className="server-settings-note">
-                      <Trans>This server's clock</Trans>
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="server-settings-muted">
-                      <Trans>Unknown</Trans>
-                    </span>
-                    <span className="server-settings-note">
-                      <Trans>This server's clock</Trans>
-                    </span>
-                  </>
-                )}
-              </dd>
-              <dd className="server-settings-action">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setOpen("timeZone")}
-                  disabled={timeZoneDisabled}
-                  title={timeZoneTitle}
-                  aria-label={t`Change time zone`}
-                >
-                  <Trans>Change</Trans>
-                </Button>
-              </dd>
-            </div>
+            {canReadTimeZone ? (
+              <div className="server-settings-row">
+                <dt className="server-settings-term">
+                  <Trans>Time zone</Trans>
+                </dt>
+                <dd className="server-settings-value">
+                  {readingZone ? (
+                    <Skeleton width={160} height={18} />
+                  ) : zone ? (
+                    <>
+                      <span className="server-settings-clock-line">
+                        <code>{zone}</code>
+                        {clockTime ? (
+                          <span className="server-settings-clock">{t`${clockTime} on this server`}</span>
+                        ) : null}
+                      </span>
+                      <span className="server-settings-note">
+                        {connected ? <Trans>This server's clock</Trans> : t`Last known · ${serverState.title}`}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="server-settings-muted">
+                        <Trans>Unknown</Trans>
+                      </span>
+                      <span className="server-settings-note">
+                        {connected ? <Trans>Dockwell can't read it now</Trans> : serverState.title}
+                      </span>
+                    </>
+                  )}
+                </dd>
+                <dd className="server-settings-action">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setToolboxAsked(true);
+                      setOpen("timeZone");
+                    }}
+                    disabled={timeZoneDisabled}
+                    title={timeZoneTitle}
+                    aria-label={t`Change time zone`}
+                  >
+                    <Trans>Change</Trans>
+                  </Button>
+                </dd>
+              </div>
+            ) : null}
           </dl>
         </Panel>
 
@@ -356,117 +368,17 @@ function ServerSettings({ server }: { server: Server }) {
           server={server}
           currentZone={zone}
           timeZones={toolbox.data?.status?.timeZones}
-          loading={toolbox.isPending}
+          loading={toolbox.isLoading}
           error={toolbox.error}
           onRetry={() => void toolbox.refetch()}
           retrying={toolbox.isFetching}
           onClose={() => setOpen(undefined)}
           onChanged={() => {
-            void updates.refetch();
             void toolbox.refetch();
+            void updates.refetch();
           }}
         />
       ) : null}
     </div>
-  );
-}
-
-function ServerTimeZoneSheet({
-  server,
-  currentZone,
-  timeZones,
-  loading,
-  error,
-  onRetry,
-  retrying,
-  onClose,
-  onChanged,
-}: {
-  server: Server;
-  currentZone: string;
-  timeZones: readonly string[] | undefined;
-  loading: boolean;
-  error: unknown;
-  onRetry: () => void;
-  retrying: boolean;
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const { t } = useLingui();
-  const form = useId();
-  const transport = useTransport();
-  const changeSheet = useChangeSheet();
-  const readAgain = useReadAgainOnceOver(onChanged);
-  const [selected, setSelected] = useState<string>();
-  const value = selected ?? (currentZone || timeZones?.[0] || "UTC");
-  const options = useMemo(() => {
-    const list = timeZones && timeZones.length > 0 ? timeZones : value ? [value] : ["UTC"];
-    const unique = list.includes(value) ? list : [value, ...list];
-    return unique.map((z) => ({ value: z, label: z }));
-  }, [timeZones, value]);
-  const ready = !loading && !error && Boolean(timeZones?.length) && value !== "" && value !== currentZone;
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!ready) return;
-    onClose();
-    const client = createClient(ChangeService, transport);
-    changeSheet.open({
-      kind: "plan",
-      planningLabel: t`Checking the server`,
-      make: () =>
-        client.planHostToolbox({
-          serverId: server.id,
-          operation: { operation: { case: "timeZone", value } },
-        }),
-      onClose: readAgain,
-    });
-  };
-
-  return (
-    <Sheet
-      open
-      compact
-      title={t`Time zone`}
-      subtitle={<ServerSheetName name={server.name} />}
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            <Trans>Cancel</Trans>
-          </Button>
-          <Button variant="primary" icon="commit" type="submit" form={form} disabled={!ready}>
-            <Trans>Review plan</Trans>
-          </Button>
-        </>
-      }
-    >
-      {isAgentOutdated(error) ? (
-        <AgentOutdated server={server}>{t`This agent needs an update to change the time zone.`}</AgentOutdated>
-      ) : error ? (
-        <ReadFailed
-          error={error}
-          title={t`Dockwell can't read ${server.name}'s time zones`}
-          onRetry={onRetry}
-          retrying={retrying}
-        />
-      ) : loading ? (
-        <Loading label={t`Reading time zones`} />
-      ) : !timeZones?.length ? (
-        <Callout tone="warning">
-          <Trans>This server didn't list any installed time zones.</Trans>
-        </Callout>
-      ) : (
-        <form id={form} onSubmit={submit}>
-          <SelectField
-            label={t`Time zone`}
-            hint={t`Changes this server's clock.`}
-            value={value}
-            onChange={(event) => setSelected(event.target.value)}
-            options={options}
-          />
-        </form>
-      )}
-    </Sheet>
   );
 }

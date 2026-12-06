@@ -153,7 +153,7 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
     if (!el || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       const width = el.getBoundingClientRect().width;
-      setMeasuredNarrow(width > 0 ? width < 1020 : undefined);
+      setMeasuredNarrow(width > 0 ? width < 960 : undefined);
     };
     measure();
     const observer = new ResizeObserver(measure);

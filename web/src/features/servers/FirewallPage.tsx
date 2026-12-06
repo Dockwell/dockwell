@@ -30,7 +30,7 @@ import {
 } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
 import { useMay } from "../auth/may";
@@ -39,6 +39,7 @@ import { useReadAgainOnceOver } from "../changes/follow";
 import { type ListRouteProps, ListSectionTable, ListToolbar, useListPlace } from "../shell/ListTools";
 import { ReadFailed } from "../shell/ReadFailed";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
+import { scrollToAnchorPanel } from "./anchor";
 import { Fail2banPanel, SshPanel } from "./FirewallAccess";
 import { DockwellRules, policyEdit, usePortUser } from "./FirewallRules";
 import { ServerFrame } from "./ServerFrame";
@@ -83,10 +84,18 @@ function Firewall({ server, search, onSearch }: { server: Server } & ListRoutePr
   const connected = server.connection === Connection.CONNECTED;
   const read = useFirewallRead(server, connected);
   const [retryNonce, setRetryNonce] = useState(0);
+  const fw = read.data?.firewall;
+  const landed = fw !== undefined || read.error !== null;
+  const scrolledRef = useRef(false);
+  useEffect(() => {
+    if (!connected || !landed || scrolledRef.current) return;
+    if (scrollToAnchorPanel(window.location.hash)) {
+      scrolledRef.current = true;
+    }
+  }, [connected, landed]);
   if (!connected) {
     return <Callout tone="info">{t`${title}, so what filters its traffic can't be read now.`}</Callout>;
   }
-  const fw = read.data?.firewall;
   const suppressedError = read.error ? sentence(read.error) : undefined;
   const suppressedOutdated = isAgentOutdated(read.error);
   const retryAll = () => {

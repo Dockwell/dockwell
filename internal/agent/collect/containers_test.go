@@ -447,19 +447,88 @@ func TestContainerUsageUnreadReasons(t *testing.T) {
 	at := time.Unix(1_800_000_000, 0)
 	noDisk := func(string) (uint64, uint64, error) { return 0, 0, nil }
 
-	t.Run("no cgroup v2 mounted", func(t *testing.T) {
-		tree := fstest.MapFS{"memory/memory.usage_in_bytes": {Data: []byte("1\n")}}
-		c := &Collector{Root: fstest.MapFS{}, Cgroups: tree, Statfs: noDisk, Containers: func() []string { return []string{id} }}
+	t.Run("cgroup v1 host layout from /proc/self/cgroup and /sys/fs/cgroup", func(t *testing.T) {
+		root := fstest.MapFS{
+			"proc/self/cgroup": {Data: []byte(
+				"12:memory:/system.slice/dockwell.service\n" +
+					"11:cpu,cpuacct:/system.slice/dockwell.service\n" +
+					"1:name=systemd:/system.slice/dockwell.service\n",
+			)},
+			"sys/fs/cgroup/memory/memory.usage_in_bytes": {Data: []byte("1048576\n")},
+			"sys/fs/cgroup/cpu,cpuacct/cpuacct.usage":    {Data: []byte("5000\n")},
+			"sys/fs/cgroup/systemd/cgroup.procs":         {Data: []byte("1\n")},
+		}
+		c := &Collector{Root: root, Statfs: noDisk, Containers: func() []string { return []string{id} }}
 		if got := c.Stats(t.Context(), at).GetContainersUnread(); got != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2 {
 			t.Errorf("containers_unread = %v, want NO_CGROUP_V2", got)
 		}
 	})
 
-	t.Run("memory controller missing", func(t *testing.T) {
-		tree := fstest.MapFS{"cgroup.controllers": {Data: []byte("cpuset cpu io pids\n")}}
-		c := &Collector{Root: fstest.MapFS{}, Cgroups: tree, Statfs: noDisk, Containers: func() []string { return []string{id} }}
+	t.Run("hybrid cgroup host (systemd/OpenRC with unified/ and v1 controllers) reports NO_CGROUP_V2", func(t *testing.T) {
+		root := fstest.MapFS{
+			"proc/self/cgroup": {Data: []byte(
+				"12:memory:/system.slice/dockwell.service\n" +
+					"11:cpu,cpuacct:/system.slice/dockwell.service\n" +
+					"0::/system.slice/dockwell.service\n",
+			)},
+			"sys/fs/cgroup/memory/docker/" + id + "/memory.usage_in_bytes": {Data: []byte("1048576\n")},
+			"sys/fs/cgroup/unified/cgroup.controllers":                     {Data: []byte("\n")},
+			"sys/fs/cgroup/unified/cgroup.procs":                           {Data: []byte("1\n")},
+		}
+		c := &Collector{Root: root, Statfs: noDisk, Containers: func() []string { return []string{id} }}
+		if got := c.Stats(t.Context(), at).GetContainersUnread(); got != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_NO_CGROUP_V2 {
+			t.Errorf("hybrid host containers_unread = %v, want NO_CGROUP_V2", got)
+		}
+	})
+
+	t.Run("cgroup v2 host layout reads container and clears unread reason", func(t *testing.T) {
+		root := fstest.MapFS{
+			"proc/self/cgroup":                 {Data: []byte("0::/system.slice/dockwell.service\n")},
+			"sys/fs/cgroup/cgroup.controllers": {Data: []byte("cpuset cpu io memory hugetlb pids rdma misc\n")},
+		}
+		cgroup(root, "sys/fs/cgroup/system.slice/docker-"+id+".scope", "100")
+		c := &Collector{Root: root, Statfs: noDisk, Containers: func() []string { return []string{id} }}
+		st := c.Stats(t.Context(), at)
+		if len(st.GetContainers()) != 1 || st.GetContainersUnread() != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED {
+			t.Errorf("v2 host got %d containers and unread=%v, want 1 and UNSPECIFIED", len(st.GetContainers()), st.GetContainersUnread())
+		}
+	})
+
+	t.Run("memory controller missing on cgroup v2 host", func(t *testing.T) {
+		root := fstest.MapFS{
+			"proc/self/cgroup":                 {Data: []byte("0::/system.slice/dockwell.service\n")},
+			"sys/fs/cgroup/cgroup.controllers": {Data: []byte("cpuset cpu io pids\n")},
+		}
+		c := &Collector{Root: root, Statfs: noDisk, Containers: func() []string { return []string{id} }}
 		if got := c.Stats(t.Context(), at).GetContainersUnread(); got != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_CONTROLLERS_MISSING {
 			t.Errorf("containers_unread = %v, want CONTROLLERS_MISSING", got)
+		}
+	})
+
+	t.Run("permission denied on /proc/<pid>/cgroup stays stable across PID backoff samples", func(t *testing.T) {
+		tree := fstest.MapFS{"cgroup.controllers": {Data: []byte("cpu memory\n")}}
+		root := permDeniedFS{base: fstest.MapFS{}, deny: "proc/201/cgroup"}
+		docker := &pids{of: map[string]int{id: 201}}
+		c := &Collector{
+			Root:         root,
+			Cgroups:      tree,
+			Statfs:       noDisk,
+			Containers:   func() []string { return []string{id} },
+			ContainerPID: docker.pid,
+		}
+		first := c.Stats(t.Context(), at).GetContainersUnread()
+		if first != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_PERMISSION_DENIED {
+			t.Fatalf("first sample containers_unread = %v, want PERMISSION_DENIED", first)
+		}
+		askedAfterFirst := docker.asked
+		// Inside the 1-minute PID backoff window, the reason must stay PERMISSION_DENIED
+		// rather than flipping to CGROUP_NOT_FOUND.
+		second := c.Stats(t.Context(), at.Add(10*time.Second)).GetContainersUnread()
+		if second != dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_PERMISSION_DENIED {
+			t.Errorf("backoff sample containers_unread = %v, want PERMISSION_DENIED", second)
+		}
+		if docker.asked != askedAfterFirst {
+			t.Errorf("Docker was asked again during backoff: %d vs %d", docker.asked, askedAfterFirst)
 		}
 	})
 

@@ -116,4 +116,18 @@ describe("Built app image display (#1073, I5)", () => {
     expect(link).not.toHaveTextContent("dockwell.invalid/");
     await expectAccessible(container);
   });
+
+  it("keeps the short commit in .image-name-end so long repo and branch names truncate first (#1073 L1)", async () => {
+    const longApp = builtApp({
+      url: "https://github.com/acme/order-service-backend.git",
+      ref: "refs/heads/feature/add-order-export-endpoint",
+    });
+    renderAt("/apps", api([longApp]));
+    const table = await screen.findByRole("table", { name: "Apps" });
+    const row = within(table).getByRole("row", { name: /order-api/ });
+    expect(row.querySelector(".image-name-path")).toHaveTextContent(
+      "order-service-backend@feature/add-order-export-endpoint ·",
+    );
+    expect(row.querySelector(".image-name-end")).toHaveTextContent("ecff3d2");
+  });
 });

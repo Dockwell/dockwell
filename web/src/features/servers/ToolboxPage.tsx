@@ -8,6 +8,7 @@ import {
   type HostToolboxOperationSchema,
   type HostToolboxStatus,
   ResourceService,
+  type Server,
   ServerService,
   ToolboxCleanupKind,
 } from "@dockwell/api";
@@ -26,7 +27,7 @@ import {
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import { formatBytes } from "../../lib/format";
 import { useMay } from "../auth/may";
@@ -35,7 +36,9 @@ import { useReadAgainOnceOver } from "../changes/follow";
 import { ReadFailed } from "../shell/ReadFailed";
 import { useAllVariables } from "../variables/VariablesPage";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
+import { scrollToAnchorPanel } from "./anchor";
 import { ServerFrame } from "./ServerFrame";
+import { ServerTimeZoneSheet } from "./ServerTimeZoneSheet";
 import "./ToolboxPage.css";
 
 const MIB = 1024n * 1024n;
@@ -64,7 +67,7 @@ export function ToolboxPage({ serverId }: { serverId: string }) {
             retrying={status.isFetching}
           />
         ) : status.data?.status ? (
-          <Toolbox serverId={serverId} status={status.data.status} refresh={() => void status.refetch()} />
+          <Toolbox server={server} status={status.data.status} refresh={() => void status.refetch()} />
         ) : (
           <Loading label={t`Reading host settings`} />
         )
@@ -73,16 +76,19 @@ export function ToolboxPage({ serverId }: { serverId: string }) {
   );
 }
 
-function Toolbox({ serverId, status, refresh }: { serverId: string; status: HostToolboxStatus; refresh: () => void }) {
+function Toolbox({ server, status, refresh }: { server: Server; status: HostToolboxStatus; refresh: () => void }) {
+  const serverId = server.id;
   const { t, i18n } = useLingui();
   const transport = useTransport();
   const changeSheet = useChangeSheet();
   const readAgain = useReadAgainOnceOver(refresh);
   const [editor, setEditor] = useState<Editor>();
+  const scrolledRef = useRef(false);
   useEffect(() => {
-    const hash = window.location.hash.slice(1);
-    if (!hash) return;
-    document.getElementById(hash)?.scrollIntoView({ block: "start" });
+    if (scrolledRef.current) return;
+    if (scrollToAnchorPanel(window.location.hash)) {
+      scrolledRef.current = true;
+    }
   }, []);
   const onPlan: PlanOperation = (operation) => {
     setEditor(undefined);
@@ -343,6 +349,14 @@ function Toolbox({ serverId, status, refresh }: { serverId: string; status: Host
       </div>
       {editor === "service" ? (
         <ServiceEditor close={() => setEditor(undefined)} plan={onPlan} />
+      ) : editor === "timeZone" ? (
+        <ServerTimeZoneSheet
+          server={server}
+          currentZone={status.timeZone}
+          timeZones={status.timeZones}
+          onClose={() => setEditor(undefined)}
+          onPlan={(zone) => onPlan({ case: "timeZone", value: zone })}
+        />
       ) : editor ? (
         <SettingsEditor key={editor} editor={editor} status={status} close={() => setEditor(undefined)} plan={onPlan} />
       ) : null}
@@ -357,7 +371,7 @@ function SettingsEditor({
   status,
   close,
   plan,
-}: FormProps & { editor: Exclude<Editor, "service">; status: HostToolboxStatus }) {
+}: FormProps & { editor: Exclude<Editor, "service" | "timeZone">; status: HostToolboxStatus }) {
   const { t, i18n } = useLingui();
   const form = useId();
   const [value, setValue] = useState(
@@ -366,7 +380,6 @@ function SettingsEditor({
         swap: String(status.managedSwapMib || status.recommendedSwapMib || 256n),
         swappiness: String(status.swappiness),
         hostname: status.hostname,
-        timeZone: status.timeZone || "UTC",
         dns: (status.dnsOwner === "netplan" ? status.linkDnsServers : status.dnsServers).join(", "),
         hosts: "",
         cleanup: "7",
@@ -387,7 +400,6 @@ function SettingsEditor({
     swap: t`Swap size`,
     swappiness: t`Swappiness`,
     hostname: t`Hostname`,
-    timeZone: t`Time zone`,
     dns: t`DNS servers`,
     hosts: t`Add hosts entry`,
     cleanup: t`Scan host files`,
@@ -402,8 +414,6 @@ function SettingsEditor({
         return plan({ case: "swappiness", value: Number(value) });
       case "hostname":
         return plan({ case: "hostname", value: value.trim() });
-      case "timeZone":
-        return plan({ case: "timeZone", value });
       case "dns":
         return plan({ case: "dns", value: { servers: value.split(/[\s,]+/).filter(Boolean) } });
       case "hosts":
@@ -468,13 +478,6 @@ function SettingsEditor({
             required
             value={value}
             onChange={(e) => setValue(e.target.value)}
-          />
-        ) : editor === "timeZone" ? (
-          <SelectField
-            label={title}
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            options={status.timeZones.map((zone) => ({ value: zone, label: zone }))}
           />
         ) : editor === "cleanup" ? (
           <>

@@ -141,11 +141,6 @@ export function SshPanel({
   useEffect(() => {
     if (retryNonce > 0) void refetch();
   }, [retryNonce, refetch]);
-  useEffect(() => {
-    if (window.location.hash === "#ssh") {
-      document.getElementById("ssh")?.scrollIntoView({ block: "start" });
-    }
-  }, []);
   const ssh = read.data?.ssh;
   const name = server.name;
   if (read.error) {
@@ -464,11 +459,6 @@ export function Fail2banPanel({
   useEffect(() => {
     if (retryNonce > 0) void refetch();
   }, [retryNonce, refetch]);
-  useEffect(() => {
-    if (window.location.hash === "#ssh") {
-      document.getElementById("ssh")?.scrollIntoView({ block: "start" });
-    }
-  }, []);
   const f2b = read.data?.fail2ban;
   // SSH's ports, for the jail that closes them; the SSH card reads the same.
   const ssh = useQuery(

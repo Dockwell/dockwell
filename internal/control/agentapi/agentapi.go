@@ -471,15 +471,15 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				if !hello.GetFollowsPace() {
 					stats.Interval = durationpb.New(told)
 				}
+				if _, known := dockwellv1.ContainerUsageUnread_name[int32(stats.GetContainersUnread())]; !known {
+					stats.ContainersUnread = dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED
+				}
 				// Record raw per-container, per-disk and per-interface stats before
 				// placeContainers folds managed containers into service-level totals.
 				if h.history != nil {
 					h.history.Sample(peer.ServerID, stats)
 				}
 				stats.Containers = h.placeContainers(ctx, peer.ServerID, stats.GetContainers())
-				if _, known := dockwellv1.ContainerUsageUnread_name[int32(stats.GetContainersUnread())]; !known {
-					stats.ContainersUnread = dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED
-				}
 				if detach == nil {
 					heldStats = stats
 				} else {

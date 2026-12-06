@@ -5,6 +5,13 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
 }
+.dw-panel[id] {
+  scroll-margin-top: calc(var(--topbar-height, 52px) + var(--space-3));
+}
+.dw-panel[tabindex="-1"]:focus,
+.dw-panel-title[tabindex="-1"]:focus {
+  outline: none;
+}
 .dw-panel-head {
   display: flex;
   align-items: center;
@@ -35,6 +42,9 @@
   padding: 0;
 }
 @media (max-width: 639.98px) {
+  .dw-panel[id] {
+    scroll-margin-top: calc(56px + var(--space-3));
+  }
   .dw-panel-head {
     flex-wrap: wrap;
   }

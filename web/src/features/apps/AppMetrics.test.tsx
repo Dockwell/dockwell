@@ -8,6 +8,8 @@ import {
   ContainerUsageSchema,
   ContainerUsageUnread,
   DeploymentState,
+  DesiredRunState,
+  Role,
   type ServerStats,
   ServerStatsSchema,
   type WatchChangeResponse,
@@ -18,6 +20,7 @@ import { describe, expect, it } from "vitest";
 
 import { expectAccessible } from "../../test/a11y";
 import { anApp, places, SERVER } from "../../test/apps";
+import { authState, mira } from "../../test/auth";
 import { type Api, feed, renderAt } from "../../test/render";
 import { aServer, changed, sample, snapshotComplete } from "../../test/servers";
 import { mergeUsage, ownOnly } from "../servers/useFleet";
@@ -101,18 +104,62 @@ describe("an app's Metrics card (#797)", () => {
     expect(metrics).toHaveTextContent("Memory300 MBof 768 MB");
   });
 
-  it("holds its place with No usage reported yet once its app stops, rather than show its last figures (#848, #1073 I3)", async () => {
+  it("says No usage while it's stopped once its app stops, rather than show its last figures (#848, #1073 M2)", async () => {
     renderAt("/apps/svc_web", api([theirs(10, 100), theirs(25, 200), theirs(0, 0, false)], { cpus: "0.5" }));
     const metrics = await screen.findByRole("region", { name: "Metrics" });
-    expect(metrics).toHaveTextContent("No usage reported yet");
+    expect(metrics).toHaveTextContent("No usage while it's stopped");
     expect(metrics).not.toHaveTextContent("200 MB");
   });
 
-  it("holds its place with No usage reported yet once its server is unreachable (#852, #1073 I3)", async () => {
+  it("says No usage while it's stopped when the app's desired run state is stopped (#1073 M2)", async () => {
+    const stopped = anApp("web", "nginx:1.27", { desiredRunState: DesiredRunState.STOPPED });
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: SERVER, name: "hz-1", history: [sample(40)], stats: sample(40) })),
+      snapshotComplete,
+    );
+    renderAt("/apps/svc_web", {
+      resources: places(),
+      services: { listServices: () => ({ services: [stopped] }), listServiceRevisions: () => ({ revisions: [] }) },
+      servers: { watchServers: watch.stream },
+    });
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics).toHaveTextContent("No usage while it's stopped");
+  });
+
+  it("says the server isn't connected once its server is unreachable (#852, #1073 M2)", async () => {
     renderAt("/apps/svc_web", api([theirs(10, 100), theirs(25, 200)], { cpus: "0.5" }, Connection.UNREACHABLE));
     const metrics = await screen.findByRole("region", { name: "Metrics" });
-    expect(metrics).toHaveTextContent("No usage reported yet");
+    expect(metrics).toHaveTextContent("hz-1 isn't connected, so its usage isn't read");
     expect(metrics).not.toHaveTextContent("200 MB");
+  });
+
+  it("renders two metric skeletons while the fleet stream is still connecting (#1073 M2)", async () => {
+    const watch = feed<WatchServersResponse>();
+    const web = anApp("web", "nginx:1.27");
+    renderAt("/apps/svc_web", {
+      resources: places(),
+      services: { listServices: () => ({ services: [web] }), listServiceRevisions: () => ({ revisions: [] }) },
+      servers: { watchServers: watch.stream },
+    });
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics.querySelectorAll(".app-metric-skeleton")).toHaveLength(2);
+    expect(metrics).not.toHaveTextContent("No usage reported yet");
+  });
+
+  it("says usage isn't shown to your role for a non-admin with no reported usage (#1073 M2)", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: SERVER, name: "hz-1" })), snapshotComplete);
+    const web = anApp("web", "nginx:1.27");
+    renderAt("/apps/svc_web", {
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.DEVELOPER } }) },
+      resources: places(),
+      services: { listServices: () => ({ services: [web] }), listServiceRevisions: () => ({ revisions: [] }) },
+      servers: { watchServers: watch.stream },
+    });
+    const metrics = await screen.findByRole("region", { name: "Metrics" });
+    expect(metrics).toHaveTextContent("Usage isn't shown to your role");
+    expect(metrics).not.toHaveTextContent("No usage reported yet");
   });
 
   it("leaves an unreachable server's use out of Settings' Resources (#852)", async () => {
@@ -130,19 +177,46 @@ describe("an app's Metrics card (#797)", () => {
   });
 
   it.each([
-    [ContainerUsageUnread.NO_CGROUP_V2, "The agent on hz-1 can't read cgroup v2", "systemd.unified_cgroup_hierarchy=1"],
-    [ContainerUsageUnread.PERMISSION_DENIED, "permission was denied", "/sys/fs/cgroup"],
-    [ContainerUsageUnread.CONTROLLERS_MISSING, "memory controller isn't enabled on hz-1", "cgroup_enable=memory"],
-    [ContainerUsageUnread.CGROUP_NOT_FOUND, "can't find this container's cgroup", "host's cgroup namespace"],
-  ])("explains why the agent can't read cgroups (%i) with its fix (#1073 I3)", async (reason, fact, fix) => {
+    [
+      ContainerUsageUnread.NO_CGROUP_V2,
+      "hz-1 doesn't run cgroup v2, so app CPU and memory aren't measured.",
+      'rc_cgroup_mode="unified"',
+    ],
+    [
+      ContainerUsageUnread.CONTROLLERS_MISSING,
+      "hz-1's kernel has the memory controller off, so app CPU and memory aren't measured.",
+      "cgroup_enable=memory",
+    ],
+    [
+      ContainerUsageUnread.PERMISSION_DENIED,
+      "The agent on hz-1 isn't allowed to read container cgroups, so app CPU and memory aren't measured.",
+      "AppArmor or SELinux",
+    ],
+    [
+      ContainerUsageUnread.CGROUP_NOT_FOUND,
+      "The agent on hz-1 can't find its containers' cgroups, so app CPU and memory aren't measured.",
+      "default cgroup parent",
+    ],
+  ])(
+    "explains why the agent can't read cgroups (%i) with fact, consequence and fix (#1073 I3, M3)",
+    async (reason, fact, fix) => {
+      const unreadSample = sample(40);
+      unreadSample.containersUnread = reason;
+      const { container } = renderAt("/apps/svc_web", api([unreadSample]));
+      const metrics = await screen.findByRole("region", { name: "Metrics" });
+      expect(metrics).toHaveTextContent(fact);
+      expect(metrics).toHaveTextContent(fix);
+      expect(metrics).not.toHaveTextContent("No usage reported yet");
+      await expectAccessible(container);
+    },
+  );
+
+  it("falls back to No usage reported yet on an unknown unread enum value (#1073 L6)", async () => {
     const unreadSample = sample(40);
-    unreadSample.containersUnread = reason;
-    const { container } = renderAt("/apps/svc_web", api([unreadSample]));
+    unreadSample.containersUnread = 99 as ContainerUsageUnread;
+    renderAt("/apps/svc_web", api([unreadSample]));
     const metrics = await screen.findByRole("region", { name: "Metrics" });
-    expect(metrics).toHaveTextContent(fact);
-    expect(metrics).toHaveTextContent(fix);
-    expect(metrics).not.toHaveTextContent("No usage reported yet");
-    await expectAccessible(container);
+    expect(metrics).toHaveTextContent("No usage reported yet");
   });
 
   it("says what it uses beside its limits in Settings", async () => {

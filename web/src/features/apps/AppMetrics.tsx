@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { ContainerUsageUnread, type ServiceInfo } from "@dockwell/api";
-import { cx, Metric, Panel } from "@dockwell/ui";
+import { cx, Loading, Metric, Panel, Skeleton } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 
 import { formatBytes } from "../../lib/format";
 import { appOf } from "./app";
-import { type AppUsageProblem, type AppUsageSeries, useAppUsage, useAppUsageProblem } from "./usage";
+import {
+  type AppUsageAbsence,
+  type AppUsageProblem,
+  type AppUsageSeries,
+  useAppUsage,
+  useAppUsageAbsence,
+} from "./usage";
 
 /** A share as a person reads it: whole from 10 up, to one place below, so 0.4 isn't 0. */
 export function shareWords(percent: number): string {
@@ -36,17 +42,11 @@ export function cpuOfLimit(service: ServiceInfo, usage: AppUsageSeries): { value
 export function AppMetrics({ service }: { service: ServiceInfo }) {
   const { t, i18n } = useLingui();
   const usage = useAppUsage(service);
-  const problem = useAppUsageProblem(service);
+  const absence = useAppUsageAbsence(service);
   if (!usage) {
     return (
       <Panel title={t`Metrics`}>
-        {problem ? (
-          <UsageProblem problem={problem} />
-        ) : (
-          <p className="app-muted app-metrics-empty">
-            <Trans>No usage reported yet</Trans>
-          </p>
-        )}
+        <UsageAbsent absence={absence} />
       </Panel>
     );
   }
@@ -86,6 +86,64 @@ export function AppMetrics({ service }: { service: ServiceInfo }) {
   );
 }
 
+function UsageAbsent({ absence }: { absence: AppUsageAbsence }) {
+  const { t } = useLingui();
+  switch (absence.kind) {
+    case "loading":
+      return (
+        <Loading label={t`Reading app usage`}>
+          <div className="app-metrics">
+            <MetricSkeleton label={t`CPU`} />
+            <MetricSkeleton label={t`Memory`} />
+          </div>
+        </Loading>
+      );
+    case "stopped":
+      return (
+        <p className="app-muted app-metrics-empty">
+          <Trans>No usage while it's stopped</Trans>
+        </p>
+      );
+    case "disconnected":
+      return (
+        <p className="app-muted app-metrics-empty">
+          {absence.serverName ? (
+            t`${absence.serverName} isn't connected, so its usage isn't read`
+          ) : (
+            <Trans>None of its servers are connected, so its usage isn't read</Trans>
+          )}
+        </p>
+      );
+    case "problem":
+      return <UsageProblem problem={absence.problem} />;
+    case "role":
+      return (
+        <p className="app-muted app-metrics-empty">
+          <Trans>Usage isn't shown to your role</Trans>
+        </p>
+      );
+    case "empty":
+      return (
+        <p className="app-muted app-metrics-empty">
+          <Trans>No usage reported yet</Trans>
+        </p>
+      );
+  }
+}
+
+/** Matches a live Metric tile's structure and height so nothing below jumps when samples arrive. */
+function MetricSkeleton({ label }: { label: string }) {
+  return (
+    <div className="dw-metric app-metric-skeleton" aria-hidden="true">
+      <div className="dw-metric-label">{label}</div>
+      <div className="dw-metric-row">
+        <Skeleton width={76} height={28} />
+      </div>
+      <Skeleton width="100%" height={36} />
+    </div>
+  );
+}
+
 function UsageProblem({ problem }: { problem: AppUsageProblem }) {
   const { serverName, reason } = problem;
   switch (reason) {
@@ -93,24 +151,12 @@ function UsageProblem({ problem }: { problem: AppUsageProblem }) {
       return (
         <div className="app-metrics-problem">
           <p className="app-metrics-problem-fact">
-            <Trans>The agent on {serverName} can't read cgroup v2, so app CPU and memory aren't measured.</Trans>
+            <Trans>{serverName} doesn't run cgroup v2, so app CPU and memory aren't measured.</Trans>
           </p>
           <p className="app-muted">
             <Trans>
-              Enable cgroup v2 (<code>systemd.unified_cgroup_hierarchy=1</code>) on {serverName} and reboot.
-            </Trans>
-          </p>
-        </div>
-      );
-    case ContainerUsageUnread.PERMISSION_DENIED:
-      return (
-        <div className="app-metrics-problem">
-          <p className="app-metrics-problem-fact">
-            <Trans>The agent on {serverName} can't read container cgroups because permission was denied.</Trans>
-          </p>
-          <p className="app-muted">
-            <Trans>
-              Give the agent read access to <code>/sys/fs/cgroup</code> and <code>/proc</code>, then restart it.
+              Add <code>systemd.unified_cgroup_hierarchy=1</code> to its kernel command line, or set{" "}
+              <code>rc_cgroup_mode="unified"</code> on OpenRC, then reboot it.
             </Trans>
           </p>
         </div>
@@ -119,11 +165,27 @@ function UsageProblem({ problem }: { problem: AppUsageProblem }) {
       return (
         <div className="app-metrics-problem">
           <p className="app-metrics-problem-fact">
-            <Trans>The cgroup v2 memory controller isn't enabled on {serverName}, so app usage isn't measured.</Trans>
+            <Trans>{serverName}'s kernel has the memory controller off, so app CPU and memory aren't measured.</Trans>
           </p>
           <p className="app-muted">
             <Trans>
-              Enable the memory controller (<code>cgroup_enable=memory</code>) on {serverName} and reboot.
+              Add <code>cgroup_enable=memory</code> to its kernel command line, then reboot it.
+            </Trans>
+          </p>
+        </div>
+      );
+    case ContainerUsageUnread.PERMISSION_DENIED:
+      return (
+        <div className="app-metrics-problem">
+          <p className="app-metrics-problem-fact">
+            <Trans>
+              The agent on {serverName} isn't allowed to read container cgroups, so app CPU and memory aren't measured.
+            </Trans>
+          </p>
+          <p className="app-muted">
+            <Trans>
+              Allow it to read <code>/sys/fs/cgroup</code> and <code>/proc</code> in AppArmor or SELinux, then restart
+              the agent.
             </Trans>
           </p>
         </div>
@@ -133,15 +195,19 @@ function UsageProblem({ problem }: { problem: AppUsageProblem }) {
         <div className="app-metrics-problem">
           <p className="app-metrics-problem-fact">
             <Trans>
-              The agent on {serverName} can't find this container's cgroup under <code>/sys/fs/cgroup</code>.
+              The agent on {serverName} can't find its containers' cgroups, so app CPU and memory aren't measured.
             </Trans>
           </p>
           <p className="app-muted">
-            <Trans>
-              Run the agent in the host's cgroup namespace with <code>/sys/fs/cgroup</code> mounted.
-            </Trans>
+            <Trans>Run Docker with its default cgroup parent, as rootful Docker does.</Trans>
           </p>
         </div>
+      );
+    default:
+      return (
+        <p className="app-muted app-metrics-empty">
+          <Trans>No usage reported yet</Trans>
+        </p>
       );
   }
 }
