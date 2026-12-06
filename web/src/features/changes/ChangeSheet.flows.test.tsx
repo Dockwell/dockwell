@@ -1265,6 +1265,53 @@ describe("a change that failed", () => {
     expect(sheet.querySelector(".plan-because")).toBeNull();
   });
 
+  it("opens Caddy's log and names the port holder on the failed step's server", async () => {
+    const user = userEvent.setup();
+    const base = aDeploy();
+    const server = base.plan?.servers[0];
+    if (!server) throw new Error("missing server in fixture");
+    const readLogs = vi.fn(() => ({ chunks: [{ sourceId: "caddy", lines: [{ text: "admin endpoint failed" }] }] }));
+    const listSockets = vi.fn(() => ({
+      connections: [
+        { localPort: 443, localAddress: "0.0.0.0", protocol: "tcp", state: "LISTEN", processName: "nginx", pid: 42 },
+        { localPort: 80, localAddress: "0.0.0.0", protocol: "tcp", state: "TIME_WAIT", processName: "curl" },
+      ],
+    }));
+    show(
+      moved(base, {
+        state: ChangeState.FAILED,
+        error: "opaque agent failure",
+        steps: [
+          create(StepProgressSchema, {
+            serverId: server.serverId,
+            state: StepState.FAILED,
+            reason: "ingress_admin_timeout",
+          }),
+        ],
+      }),
+      {},
+      feed<WatchChangeResponse>(),
+      { logs: { readLogs }, processes: { listSockets } },
+    );
+    const sheet = await screen.findByRole("dialog");
+    const scope = within(sheet);
+    expect(await scope.findByText("Caddy didn't start on")).toHaveTextContent(
+      `Caddy didn't start on ${server.serverName}`,
+    );
+    expect(scope.getByText("Its admin API didn't answer within 30 s, so nothing changed.")).toBeVisible();
+    await user.click(scope.getByRole("button", { name: "Show Caddy's log" }));
+    expect(await scope.findByText("admin endpoint failed")).toBeVisible();
+    expect(readLogs).toHaveBeenCalledWith(
+      expect.objectContaining({ server: server.serverId, id: "dockwell-ingress" }),
+      expect.anything(),
+    );
+    await user.click(scope.getByRole("button", { name: "Check ports 80 and 443" }));
+    expect(await scope.findByText("nginx")).toBeVisible();
+    expect(scope.getByText("No listener")).toBeVisible();
+    expect(listSockets).toHaveBeenCalledWith(expect.objectContaining({ serverId: server.serverId }), expect.anything());
+    expect(scope.queryByText("curl")).not.toBeInTheDocument();
+  });
+
   it("leaves the server's words when the form has nothing better", async () => {
     show(failing(), { fix: () => undefined });
     const sheet = await screen.findByRole("dialog", { name: "Couldn't deploy nginx:1.28" });

@@ -61,13 +61,13 @@ async function renderPhone(server = hz1, api: Api = {}) {
   const events = feed<WatchEventsResponse>();
   events.push(joined);
   const rendered = renderAt("/servers/srv_1", {
-    servers: { watchServers: servers.stream, getServerDiskUse: () => ({}) },
+    ...api,
+    servers: { watchServers: servers.stream, getServerDiskUse: () => ({}), ...api.servers },
     events: {
       watchEvents: events.stream,
       // A timeline of one server reads its own page, which the control plane filters.
       listEvents: (req) => (req.serverId === server.id ? { events: joined.events } : {}),
     },
-    ...api,
   });
   await screen.findByRole("heading", { level: 1, name: "hz-1" });
   return rendered;
@@ -103,6 +103,31 @@ describe("a server on a phone", () => {
     expect(writeText).toHaveBeenCalledWith("203.0.113.7");
     expect(await within(status).findByRole("button", { name: "Copied 203.0.113.7" })).toBeVisible();
     expect(within(status).getByRole("button", { name: "Copy Private IP 10.0.0.2" })).toBeVisible();
+  });
+
+  it("sets an unknown public IP directly from the phone status card", async () => {
+    const user = userEvent.setup();
+    const setServerPublicAddress = vi.fn(() => ({}));
+    await renderPhone(
+      aServer({
+        id: "srv_1",
+        name: "hz-1",
+        inventory: { addresses: ["10.0.0.2"], outboundAddress: "10.0.0.2" },
+      }),
+      { servers: { setServerPublicAddress } },
+    );
+    const status = screen.getByRole("region", { name: "Status" });
+    expect(status).toHaveTextContent("Not known · Set");
+    await user.click(within(status).getByRole("button", { name: "Set public address" }));
+    const sheet = await screen.findByRole("dialog", { name: "Set public address" });
+    await user.type(within(sheet).getByRole("textbox", { name: "Public address" }), "203.0.113.8");
+    await user.click(within(sheet).getByRole("button", { name: "Set address" }));
+    await waitFor(() =>
+      expect(setServerPublicAddress).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "srv_1", address: "203.0.113.8" }),
+        expect.anything(),
+      ),
+    );
   });
 
   it("says a cordoned server is cordoned in a row of its status card, with Uncordon beside it, as a phone has no menu", async () => {

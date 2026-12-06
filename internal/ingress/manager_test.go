@@ -447,11 +447,11 @@ func TestPortsTakenAreRefusedAtPlanAndOnApply(t *testing.T) {
 	// Taken after the plan, before applying: the check there catches it.
 	s.proc.listen("tcp", 443, "0A", "51")
 	s.proc.process(77, "nginx", "0::/system.slice/nginx.service", "51")
-	if err := s.Check(t.Context(), ref, desired); err == nil || !strings.Contains(err.Error(), "held by nginx") {
+	if err := s.Check(t.Context(), ref, desired); resource.ReasonOf(err) != resource.ReasonIngressPorts || !strings.Contains(err.Error(), "held by nginx") {
 		t.Fatalf("Check = %v, want it naming nginx", err)
 	}
 	err := s.Apply(t.Context(), ref, r, nil)
-	if err == nil || !strings.Contains(err.Error(), "held by nginx") {
+	if resource.ReasonOf(err) != resource.ReasonIngressPorts || !strings.Contains(err.Error(), "held by nginx") {
 		t.Fatalf("Apply = %v, want it naming nginx", err)
 	}
 	if slices.Contains(s.proxy.log, "start") {
@@ -646,7 +646,7 @@ func TestAPortTakenAfterTheCheckIsStillNamed(t *testing.T) {
 		}
 	}
 	err := s.Apply(t.Context(), routeRef("www"), spec("app.example.com", "", "web", 80), nil)
-	if err == nil || !strings.Contains(err.Error(), "held by haproxy") || !strings.Contains(err.Error(), "point that proxy at it") {
+	if resource.ReasonOf(err) != resource.ReasonIngressPorts || !strings.Contains(err.Error(), "held by haproxy") || !strings.Contains(err.Error(), "point that proxy at it") {
 		t.Errorf("Apply = %v, want it naming haproxy", err)
 	}
 }
@@ -794,8 +794,8 @@ func TestAHungProxyDoesntHoldUpPlans(t *testing.T) {
 	go func() { done <- s.Check(plan, routeRef("www"), nil) }()
 	select {
 	case err := <-done:
-		if err == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "docker logs dockwell-ingress") {
-			t.Errorf("Check = %v, want it to say it stopped waiting, and how to look", err)
+		if !errors.Is(err, context.DeadlineExceeded) || resource.ReasonOf(err) != resource.ReasonIngressBusy {
+			t.Errorf("Check = %v, want an ingress-busy deadline error", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("a plan with a 200 ms deadline is still waiting after 5 s, on a lock Reconcile holds")

@@ -30,6 +30,7 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/service"
@@ -470,6 +471,30 @@ func (h *Handler) Find(ctx context.Context, serverName, name string) (Server, *d
 		return Server{}, nil, authapi.ReasonError(connect.CodeNotFound, fmt.Errorf("%s is the container of %s, which Dockwell runs. Read its logs with dockwell logs read %s", c.GetName(), c.GetComposeService(), c.GetComposeService()), "not_found")
 	}
 	return s, others[0], nil
+}
+
+// FindIngressLog resolves only Dockwell's own ingress container, for LogService.
+func (h *Handler) FindIngressLog(ctx context.Context, serverName string) (Server, string, error) {
+	s, err := h.server(ctx, serverName)
+	if err != nil {
+		return Server{}, "", err
+	}
+	found, err := h.read(ctx, s, ingress.ContainerName)
+	if err != nil {
+		return Server{}, "", err
+	}
+	if found.GetIngressId() == "" {
+		if len(found.GetContainers()) != 0 {
+			return s, "", nil // an ordinary container happens to have the ingress name
+		}
+		if found.GetIngress() > 0 {
+			return Server{}, "", authapi.ReasonError(connect.CodeFailedPrecondition,
+				fmt.Errorf("%s's agent needs an update before it can show the ingress log", s.Name), "agent_outdated")
+		}
+		return Server{}, "", authapi.ReasonError(connect.CodeNotFound,
+			fmt.Errorf("there's no ingress container on %s yet", s.Name), "not_found")
+	}
+	return s, found.GetIngressId(), nil
 }
 
 // server finds the server a request names, or the only one there is.

@@ -520,6 +520,23 @@ describe("Alert channels", () => {
 });
 
 describe("Alerts and rules", () => {
+  it("adds a channel in place from an open alert that has nowhere to send", async () => {
+    const user = userEvent.setup();
+    renderAt(
+      "/alerts",
+      api([], {
+        alerts: {
+          listAlerts: () => ({
+            alerts: [{ id: "alt_missing_channel", title: "Web is down", state: AlertState.FIRING }],
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("Nothing sent: no channel yet")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Add a channel" }));
+    expect(await screen.findByRole("dialog", { name: "Add a channel" })).toBeVisible();
+  });
+
   it("lists what fired, firing first, and each rule with where it sends", async () => {
     renderAt(
       "/alerts",

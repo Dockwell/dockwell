@@ -31,6 +31,7 @@ import { serviceCommands } from "./commands";
 import { forwardToOf, isSharedAddress, publicAddressOf } from "./network";
 import { SchedulingState } from "./Scheduling";
 import { ServerLabels } from "./ServerLabels";
+import { useSetPublicAddress } from "./SetPublicAddressSheet";
 import { HIGH_USE as HIGH, isPrivateAddress, useServerWords } from "./server";
 import { ServerStateFixButton, useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
@@ -124,6 +125,7 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
   // What a meter last heard says how long ago, once it can't be taken as now.
   const stale = (text: string) => (heard ? t`${text}, as last heard ${words.ago(heard, now)}` : text);
   const publicIp = publicAddressOf(server);
+  const setAddress = useSetPublicAddress(server);
   const privateIp = privateAddressOf(server);
 
   return (
@@ -152,7 +154,7 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
         </div>
       </div>
       <div className="phone-status-grid">
-        <CopyCell label={t`Public IP`} address={publicIp} none={t`Not known`} />
+        <CopyCell label={t`Public IP`} address={publicIp} none={t`Not known`} onSet={setAddress.action?.onSelect} />
         <CopyCell
           label={t`Private IP`}
           address={privateIp === "unknown" ? undefined : privateIp}
@@ -167,6 +169,7 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
           <SchedulingState server={server} withAction />
         </div>
       ) : null}
+      {setAddress.sheet}
     </section>
   );
 }
@@ -194,7 +197,17 @@ function Meter({ label, share: value, text }: { label: string; share: number; te
  * browser that won't copy, as one on plain HTTP has no clipboard, leaves the
  * address on screen to select.
  */
-function CopyCell({ label, address, none }: { label: string; address: string | undefined; none: string }) {
+function CopyCell({
+  label,
+  address,
+  none,
+  onSet,
+}: {
+  label: string;
+  address: string | undefined;
+  none: string;
+  onSet?: () => void;
+}) {
   const { t } = useLingui();
   const { copied, copy } = useCopy(address ?? "");
   if (!address) {
@@ -202,7 +215,17 @@ function CopyCell({ label, address, none }: { label: string; address: string | u
       <div className="phone-copy is-empty">
         <span className="phone-copy-text">
           <span className="phone-copy-label">{label}</span>
-          <span className="phone-copy-none">{none}</span>
+          <span className="phone-copy-none">
+            {none}
+            {onSet ? (
+              <>
+                {" · "}
+                <Button aria-label={t`Set public address`} variant="ghost" size="sm" onClick={onSet}>
+                  <Trans>Set</Trans>
+                </Button>
+              </>
+            ) : null}
+          </span>
         </span>
       </div>
     );

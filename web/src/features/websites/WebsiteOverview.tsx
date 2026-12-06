@@ -5,14 +5,16 @@ import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
+  BackupService,
   BackupState,
+  ChangeService,
   type ServiceInfo,
   UpdateProblem,
   WebsitePauseMode,
   WebsiteSchema,
   WebsiteService,
 } from "@dockwell/api";
-import { Button, Callout, Panel, StatusBadge } from "@dockwell/ui";
+import { Button, Callout, Loading, Panel, Skeleton, StatusBadge } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
@@ -25,7 +27,10 @@ import { visitorUrl } from "../apps/domains";
 import { useHealthWords } from "../apps/Health";
 import { useMay } from "../auth/may";
 import { BackUpSheet } from "../backups/BackUpSheet";
-import { useWebsiteBackups } from "../backups/useBackups";
+import { usePolicies } from "../backups/PoliciesPanel";
+import { PolicySheet } from "../backups/PolicySheet";
+import { useWebsiteBackups, type VolumeChoice } from "../backups/useBackups";
+import { useScheduleWords } from "../backups/words";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { RefLink } from "../shell/RefLink";
 import { useWhenWords, When } from "../shell/When";
@@ -128,59 +133,97 @@ export function WebsiteOverview() {
 }
 
 function WebsiteBackupsCard() {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const { row } = useWebsiteValue();
   const { site } = row;
-  const [backingUp, setBackingUp] = useState(false);
+  const may = useMay();
+  const mayBackUp = may(BackupService.method.createBackup, { environment: site.environmentId });
+  const maySchedule = may(ChangeService.method.proposeChange, { environment: site.environmentId });
+  const [opening, setOpening] = useState<"backup" | "schedule">();
   const backups = useWebsiteBackups(site.id);
-  const latest = backups.data?.backups[0];
-  const root = targetOf(site.spec);
-  // When it was taken, as every time a person reads is said (#1206 audit's re-check, N7).
+  const policies = usePolicies();
+  const scheduleWords = useScheduleWords();
   const whenWords = useWhenWords();
-  const when = latest?.startedAt ? whenWords(timestampDate(latest.startedAt)) : "";
-  const size = latest ? formatBytes(latest.sizeBytes, i18n.locale) : "";
+  const latest = backups.data?.backups[0];
+  const completed = backups.data?.backups.find((backup) => backup.state === BackupState.DONE);
+  const schedules = policies.data?.policies.flatMap((policy) =>
+    policy.environmentId === site.environmentId && policy.spec?.websiteFolder ? [scheduleWords(policy.spec)] : [],
+  );
+  const volume: VolumeChoice = {
+    id: site.id,
+    name: site.domain || site.name,
+    environment: site.environmentId,
+    websiteId: site.id,
+    websitePath: targetOf(site.spec),
+  };
+  const summary = [
+    completed?.startedAt ? t`Newest ${whenWords(timestampDate(completed.startedAt))}` : undefined,
+    ...(schedules ?? []),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <Panel
-      title={<Trans>Backups</Trans>}
-      actions={
-        <Button size="sm" variant="secondary" icon="archive" onClick={() => setBackingUp(true)}>
-          <Trans>Back up now</Trans>
-        </Button>
-      }
-    >
+    <Panel title={<Trans>Backups</Trans>}>
       <div className="website-fields">
-        {latest ? (
-          <p className="websites-muted">
-            {latest.state === BackupState.DONE && latest.startedAt
-              ? t`Latest folder backup: ${when} (${size}).`
-              : latest.state === BackupState.RUNNING
-                ? t`A folder backup is running now.`
-                : t`Latest folder backup failed.`}
-          </p>
+        {backups.isPending ? (
+          <Loading label={t`Loading backups`}>
+            <Skeleton />
+          </Loading>
+        ) : !backups.data ? (
+          <Callout
+            tone="warning"
+            actions={
+              <Button size="sm" loading={backups.isFetching} onClick={() => void backups.refetch()}>
+                <Trans>Retry</Trans>
+              </Button>
+            }
+          >
+            <Trans>Couldn't read this website's backups.</Trans>
+          </Callout>
         ) : (
-          <p className="websites-muted">
-            <Trans>Back up this website's folder on demand or on a schedule in Backups.</Trans>
-          </p>
+          <>
+            {!latest ? (
+              <p className="websites-muted">
+                <Trans>Not backed up yet</Trans>
+              </p>
+            ) : null}
+            {summary ? <p className="websites-muted">{summary}</p> : null}
+            {latest?.state === BackupState.RUNNING ? (
+              <p className="websites-muted">
+                <Trans>A folder backup is running now.</Trans>
+              </p>
+            ) : latest?.state === BackupState.FAILED ? (
+              <p className="websites-muted">
+                <Trans>Latest folder backup failed.</Trans>
+              </p>
+            ) : null}
+          </>
         )}
-        <RouterButtonLink to="/backups" size="sm" variant="ghost" className="website-backups-link">
-          <Trans>Open backups</Trans>
-        </RouterButtonLink>
+        <div className="website-backup-actions">
+          <Button size="sm" variant="secondary" icon="archive" onClick={() => setOpening("backup")} {...mayBackUp.off}>
+            <Trans>Back up now</Trans>
+          </Button>
+          {schedules?.length === 0 ? (
+            <Button size="sm" variant="ghost" icon="plus" onClick={() => setOpening("schedule")} {...maySchedule.off}>
+              <Trans>Add a schedule</Trans>
+            </Button>
+          ) : null}
+          {latest ? (
+            <RouterButtonLink to="/backups" size="sm" variant="ghost">
+              <Trans>Open backups</Trans>
+            </RouterButtonLink>
+          ) : null}
+        </div>
       </div>
-      {backingUp ? (
+      {opening === "backup" ? (
         <BackUpSheet
-          volumes={[
-            {
-              id: site.id,
-              name: site.domain || site.name,
-              environment: site.environmentId,
-              websiteId: site.id,
-              websitePath: root,
-            },
-          ]}
+          volumes={[volume]}
           chosen={site.id}
           serverId={site.serverId}
-          onClose={() => setBackingUp(false)}
+          onClose={() => setOpening(undefined)}
         />
+      ) : opening === "schedule" ? (
+        <PolicySheet volumes={[volume]} onClose={() => setOpening(undefined)} />
       ) : null}
     </Panel>
   );

@@ -861,7 +861,9 @@ type MakeFileRequest struct {
 	// everything else, then refuses with the reason needs_step_up. With it,
 	// path has to be where the server resolves it, as ListFiles gives a
 	// folder.
-	Proof         string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
+	Proof string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
+	// Optional owner for a new directory, as numeric uid:gid. Empty inherits ownership.
+	FolderOwner   string `protobuf:"bytes,5,opt,name=folder_owner,json=folderOwner,proto3" json:"folder_owner,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -920,6 +922,13 @@ func (x *MakeFileRequest) GetType() FileType {
 func (x *MakeFileRequest) GetProof() string {
 	if x != nil {
 		return x.Proof
+	}
+	return ""
+}
+
+func (x *MakeFileRequest) GetFolderOwner() string {
+	if x != nil {
+		return x.FolderOwner
 	}
 	return ""
 }
@@ -4608,12 +4617,13 @@ const file_dockwell_v1_file_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12*\n" +
 	"\x04file\x18\x02 \x01(\v2\x16.dockwell.v1.FileEntryR\x04file\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x1e\n" +
-	"\vway_back_in\x18\x04 \x01(\bR\twayBackIn\"\x83\x01\n" +
+	"\vway_back_in\x18\x04 \x01(\bR\twayBackIn\"\xa6\x01\n" +
 	"\x0fMakeFileRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12)\n" +
 	"\x04type\x18\x03 \x01(\x0e2\x15.dockwell.v1.FileTypeR\x04type\x12\x14\n" +
-	"\x05proof\x18\x04 \x01(\tR\x05proof\"r\n" +
+	"\x05proof\x18\x04 \x01(\tR\x05proof\x12!\n" +
+	"\ffolder_owner\x18\x05 \x01(\tR\vfolderOwner\"r\n" +
 	"\x10MakeFileResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12*\n" +
 	"\x04file\x18\x02 \x01(\v2\x16.dockwell.v1.FileEntryR\x04file\x12\x1e\n" +

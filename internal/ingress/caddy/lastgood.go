@@ -14,7 +14,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dockwell/dockwell/internal/ingress"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // Caddy saves its config with a truncating write, so a full disk or a power cut
@@ -326,7 +326,8 @@ func (c *Caddy) loadCopyFirst(ctx context.Context, servers map[string]json.RawMe
 		return false, nil
 	}
 	if _, _, err := c.call(ctx, http.MethodPost, "/load", good, nil); err != nil {
-		return false, fmt.Errorf("caddy is running without the routes the agent last gave it, and won't load the agent's copy of them, so this change wasn't made, as it would replace them. The copy stays, and the agent tries to load it again within a minute. Read why with docker logs %s, then apply this again: %w", ingress.ContainerName, err)
+		said := "caddy is running without the routes the agent last gave it, and won't load the agent's copy of them, so this change wasn't made, as it would replace them. The copy stays, and the agent tries to load it again within a minute"
+		return false, resource.PlainlyBecause(resource.ReasonIngressConfig, said, fmt.Errorf("%s: %w", said, err))
 	}
 	return true, nil
 }

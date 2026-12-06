@@ -349,7 +349,8 @@ func (g *gate) lock(ctx context.Context) error {
 	case g.held <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("the ingress is busy with something else on this server, so this stopped waiting for it. Try again; if it goes on, check that its container answers with docker logs %s: %w", ContainerName, ctx.Err())
+		said := "the ingress is busy with something else on this server, so this stopped waiting for it"
+		return resource.PlainlyBecause(resource.ReasonIngressBusy, said, fmt.Errorf("%s: %w", said, ctx.Err()))
 	}
 }
 
@@ -1001,8 +1002,9 @@ func findWords(held []Holder) string {
 // certificate, as it runs for routes that didn't. They go on, and the route may not
 // need one at all.
 func portsWanted(held []Holder, proxy string) error {
-	return fmt.Errorf("%s, so %s, which runs for this server's other routes, can't take it for this route's certificate. What it serves goes on.%s Free that port, or if TLS ends before this server, as at a tunnel or a proxy in front of it, set tls to off on this route",
+	err := fmt.Errorf("%s, so %s, which runs for this server's other routes, can't take it for this route's certificate. What it serves goes on.%s Free that port, or if TLS ends before this server, as at a tunnel or a proxy in front of it, set tls to off on this route",
 		holdersWords(held), proxy, findWords(held))
+	return resource.PlainlyBecause(resource.ReasonIngressPorts, err.Error(), err)
 }
 
 // holderNames are the names to act on, each once: a container's, or else what the
@@ -1063,9 +1065,10 @@ func portsHeldNow(held []Holder, proxy, panelDomain string) error {
 
 // portsTaken says who holds what, what follows, and how to fix it.
 func portsTaken(held []Holder, proxy string) error {
-	return fmt.Errorf("%s, so %s can't start on this server and this route can't serve traffic. What runs there keeps running.%s "+
+	err := fmt.Errorf("%s, so %s can't start on this server and this route can't serve traffic. What runs there keeps running.%s "+
 		"Stop that proxy, or publish the service's port and point that proxy at it",
 		holdersWords(held), proxy, findWords(held))
+	return resource.PlainlyBecause(resource.ReasonIngressPorts, err.Error(), err)
 }
 
 // Ready says why routes can't run on this server now.
@@ -1402,7 +1405,12 @@ func (m *Manager) named(ctx context.Context, want []Port, startErr error) error 
 	if len(held) == 0 {
 		return startErr
 	}
-	return fmt.Errorf("%w. %s said: %w", portsTaken(held, m.Proxy.Name()), m.Proxy.Name(), startErr)
+	taken := portsTaken(held, m.Proxy.Name())
+	return &resource.Failure{
+		Reason: resource.ReasonIngressPorts,
+		Plain:  taken.Error(),
+		Err:    fmt.Errorf("%w. %s said: %w", taken, m.Proxy.Name(), startErr),
+	}
 }
 
 // remove stops serving a route, and stops the proxy if it was the last. It
@@ -1477,7 +1485,8 @@ func (m *Manager) Verify(ctx context.Context, ref resource.Ref) error {
 		return err
 	}
 	if !st.Running {
-		return fmt.Errorf("%s isn't running on this server. See why with docker logs %s", m.Proxy.Name(), ContainerName)
+		err := fmt.Errorf("%s isn't running on this server", m.Proxy.Name())
+		return resource.PlainlyBecause(resource.ReasonIngressStopped, err.Error(), err)
 	}
 	routes, err := m.Proxy.Routes(ctx)
 	if err != nil {

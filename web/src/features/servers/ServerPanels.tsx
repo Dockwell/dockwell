@@ -114,6 +114,9 @@ export function NetworkPanel({ server, stale = false }: { server: Server; stale?
           <Fact term={t`Public address`}>
             <span className="fact-copy">
               <Muted>{t`Not known`}</Muted>
+              <span aria-hidden="true" className="fact-note">
+                ·
+              </span>
               <Button variant="ghost" size="sm" onClick={() => setSetting(null)} {...maySet.off}>
                 <Trans>Set</Trans>
               </Button>
