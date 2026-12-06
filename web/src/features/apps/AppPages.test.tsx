@@ -4127,24 +4127,24 @@ describe("an app's overview", () => {
     expect(name.querySelectorAll("wbr")).toHaveLength(3);
   });
 
-  it("puts Shell on its server's line, and says once under the rows that it has no health check (#797, #1049)", async () => {
+  it("puts Shell on its server's line, and keeps no-health-check in the Health check panel alone (#797, #1049, E3)", async () => {
     const app = anApp("web", "nginx:1.4");
     renderAt("/apps/svc_web", api([app], { health: running(app) }));
     const running_ = await screen.findByRole("region", { name: "What runs" });
     const shell = await within(running_).findByRole("link", { name: /^Open a shell in env_1-svc_web-1/ });
     expect(shell.closest(".app-runs-row")).not.toBeNull();
-    // Running with no check: not a line on each row, but one under them all, with the way to add a check (D4).
+    // What runs does not duplicate the health check note; the Health check panel is the one place on Overview.
     expect(running_.querySelector(".app-runs-said")).toBeNull();
-    const unchecked = running_.querySelector(".app-runs-unchecked") as HTMLElement;
-    expect(unchecked).toHaveTextContent("No health check, so Running only means it started.");
-    expect(within(unchecked).getByRole("link", { name: "Add a health check" })).toHaveAttribute(
+    expect(within(running_).queryByText(/No health check/)).toBeNull();
+    const healthPanel = screen.getByRole("region", { name: "Health check" });
+    expect(healthPanel).toHaveTextContent("No health check · Add one");
+    expect(within(healthPanel).getByRole("link", { name: "Add one" })).toHaveAttribute(
       "href",
       "/apps/svc_web/settings#health",
     );
-    expect(within(running_).getAllByText(/No health check/)).toHaveLength(1);
   });
 
-  it("says no health check to a viewer too, without a way to a form they can't save (#1049's review, L4)", async () => {
+  it("says no health check to a viewer too, without a way to a form they can't save (#1049's review, L4, E3)", async () => {
     const app = anApp("web", "nginx:1.4");
     renderAt(
       "/apps/svc_web",
@@ -4153,11 +4153,11 @@ describe("an app's overview", () => {
         auth: { getAuthState: () => authState({ user: { ...mira, role: Role.VIEWER } }) },
       }),
     );
-    const running_ = await screen.findByRole("region", { name: "What runs" });
-    expect(await within(running_).findByText("No health check, so Running only means it started.")).toBeVisible();
+    const healthPanel = await screen.findByRole("region", { name: "Health check" });
+    expect(await within(healthPanel).findByText("No health check")).toBeVisible();
     // Once who's signed in is read, the way to the form isn't offered.
-    await waitFor(() => expect(within(running_).queryByRole("link", { name: "Add a health check" })).toBeNull());
-    expect(within(running_).getByText("No health check, so Running only means it started.")).toBeVisible();
+    await waitFor(() => expect(within(healthPanel).queryByRole("link", { name: "Add one" })).toBeNull());
+    expect(within(healthPanel).getByText("No health check")).toBeVisible();
   });
 
   it("names it one thing, a deployment, from its tab to its heading and its log link (#797)", async () => {

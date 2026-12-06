@@ -558,14 +558,35 @@ msgstr "Loading the plan"
 msgid "New cache"
 msgstr "New cache"
 
+msgid "No access events yet"
+msgstr "No access events yet"
+
+msgid "No alert events yet"
+msgstr "No alert events yet"
+
+msgid "No backup events yet"
+msgstr "No backup events yet"
+
+msgid "No changes yet"
+msgstr "No changes yet"
+
+msgid "No fleet events yet"
+msgstr "No fleet events yet"
+
+msgid "No health changes yet"
+msgstr "No health changes yet"
+
+msgid "No server events yet"
+msgstr "No server events yet"
+
 msgid "Not on record"
 msgstr "Not on record"
 
 msgid "Nothing here yet"
 msgstr "Nothing here yet"
 
-msgid "Nothing matches these filters."
-msgstr "Nothing matches these filters."
+msgid "Nothing matches these filters"
+msgstr "Nothing matches these filters"
 
 msgid "Now"
 msgstr "Now"
@@ -2962,8 +2983,8 @@ msgstr "Send test"
 msgid "Uptime checks"
 msgstr "Uptime checks"
 
-msgid "no channel yet, so nothing is sent"
-msgstr "no channel yet, so nothing is sent"
+msgid "no channel yet"
+msgstr "no channel yet"
 
 msgid "reaching no channel"
 msgstr "reaching no channel"
@@ -2977,14 +2998,20 @@ msgid "{0, plural, one {# channel failing} other {# channels failing}}"
 msgstr "{0, plural, one {# channel failing} other {# channels failing}}"
 
 #. placeholder {0}: c.rules
+#. placeholder {0}: counts.total
 #. placeholder {0}: r.rules
-#. placeholder {0}: rules.length
 msgid "{0, plural, one {# rule} other {# rules}}"
 msgstr "{0, plural, one {# rule} other {# rules}}"
 
 #. placeholder {0}: channels.length
 msgid "{0, plural, one {sent to # channel} other {sent to # channels}}"
 msgstr "{0, plural, one {sent to # channel} other {sent to # channels}}"
+
+#. placeholder {0}: counts.total
+#. placeholder {1}: counts.on
+#. placeholder {2}: counts.on
+msgid "{0, plural, one {{1} of # rule on} other {{2} of # rules on}}"
+msgstr "{0, plural, one {{1} of # rule on} other {{2} of # rules on}}"
 
 msgid "{firing} open"
 msgstr "{firing} open"
@@ -3561,12 +3588,6 @@ msgstr "See the rules"
 msgid "Severity"
 msgstr "Severity"
 
-msgid "{watching, plural, one {# rule watching · nowhere to send yet} other {# rules watching · nowhere to send yet}}"
-msgstr "{watching, plural, one {# rule watching · nowhere to send yet} other {# rules watching · nowhere to send yet}}"
-
-msgid "{watching, plural, one {# rule watching} other {# rules watching}}"
-msgstr "{watching, plural, one {# rule watching} other {# rules watching}}"
-
 msgid "An app received this connection's password"
 msgstr "An app received this connection's password"
 
@@ -3873,6 +3894,9 @@ msgstr "alerts {names}"
 
 msgid "inside the network"
 msgstr "inside the network"
+
+msgid "no channel yet, so nothing is sent"
+msgstr "no channel yet, so nothing is sent"
 
 msgid "the uptime check rule is off, so nothing is sent"
 msgstr "the uptime check rule is off, so nothing is sent"
@@ -4181,6 +4205,9 @@ msgstr "{name} on port {port}"
 
 msgid "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
 msgstr "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
+
+msgid "{typed} is the website's address now. Going on moves it to this app."
+msgstr "{typed} is the website's address now. Going on moves it to this app."
 
 msgid "Add a port to {name}"
 msgstr "Add a port to {name}"
@@ -4798,8 +4825,7 @@ msgstr "{missing, plural, one {# server not reporting} other {# servers not repo
 msgid "<0>{from}</0> redirects here"
 msgstr "<0>{from}</0> redirects here"
 
-#. placeholder {0}: check.tcp.port
-#. placeholder {0}: check?.tcp?.port
+#. placeholder {0}: resolved.port
 msgid "A connection to port {0}"
 msgstr "A connection to port {0}"
 
@@ -4940,14 +4966,14 @@ msgstr "Make it private"
 msgid "Networks"
 msgstr "Networks"
 
+msgid "No health check"
+msgstr "No health check"
+
 msgid "Nobody can say how {name} runs"
 msgstr "Nobody can say how {name} runs"
 
 msgid "None set"
 msgstr "None set"
-
-msgid "None."
-msgstr "None."
 
 msgid "Nothing"
 msgstr "Nothing"
@@ -5051,8 +5077,12 @@ msgstr "The deploy carries on once its agent reconnects."
 msgid "The image's own"
 msgstr "The image's own"
 
-msgid "The image's own, if it has one."
-msgstr "The image's own, if it has one."
+msgid "The image's own, if it has one"
+msgstr "The image's own, if it has one"
+
+#. placeholder {0}: resolved.test
+msgid "The image's own: <0>{0}</0>"
+msgstr "The image's own: <0>{0}</0>"
 
 msgid "The last deploy failed, so Dockwell rolled it back"
 msgstr "The last deploy failed, so Dockwell rolled it back"
@@ -5067,8 +5097,8 @@ msgstr "The newest is {0}. They were proposed with API tokens, and their plans a
 msgid "Turn it on"
 msgstr "Turn it on"
 
-msgid "Turned off."
-msgstr "Turned off."
+msgid "Turned off"
+msgstr "Turned off"
 
 msgid "Unknown until this is put back"
 msgstr "Unknown until this is put back"
@@ -5100,8 +5130,7 @@ msgstr "What the control plane stores for it was changed, or sealed with keys th
 msgid "Who gets in"
 msgstr "Who gets in"
 
-#. placeholder {0}: check.http.port
-#. placeholder {0}: check?.http?.port
+#. placeholder {0}: resolved.port
 msgid "on port {0}"
 msgstr "on port {0}"
 
@@ -5385,6 +5414,9 @@ msgstr "None. Only what shares a network with it can reach it."
 msgid "None. What it writes goes when its container is replaced."
 msgstr "None. What it writes goes when its container is replaced."
 
+msgid "None: <0>{imageName}</0> has none"
+msgstr "None: <0>{imageName}</0> has none"
+
 msgid "Nothing has changed yet."
 msgstr "Nothing has changed yet."
 
@@ -5473,14 +5505,8 @@ msgstr "TCP"
 msgid "Takes"
 msgstr "Takes"
 
-msgid "The image has none, so Running only means it started"
-msgstr "The image has none, so Running only means it started"
-
 msgid "The image's"
 msgstr "The image's"
-
-msgid "The image's own, if it has one"
-msgstr "The image's own, if it has one"
 
 msgid "This reaches <0>{source}</0> on the server. You approve this in the plan; API tokens can't."
 msgstr "This reaches <0>{source}</0> on the server. You approve this in the plan; API tokens can't."
@@ -5490,9 +5516,6 @@ msgstr "Timeout"
 
 msgid "Timing"
 msgstr "Timing"
-
-msgid "Turned off, so Running only means it started"
-msgstr "Turned off, so Running only means it started"
 
 msgid "Undo won't bring back what an update changes in its data"
 msgstr "Undo won't bring back what an update changes in its data"
@@ -6506,8 +6529,8 @@ msgstr "A rule made in Cloudflare in {tunnelName} sends it to {service}"
 msgid "A tunnel only Dockwell writes, about 20 MB on the server"
 msgstr "A tunnel only Dockwell writes, about 20 MB on the server"
 
-#. placeholder {0}: picked.addsRule
-#. placeholder {1}: picked.tunnelName
+#. placeholder {0}: w.addsRule
+#. placeholder {1}: w.tunnelName
 msgid "Adds {0} to {1}, once"
 msgstr "Adds {0} to {1}, once"
 
@@ -6602,11 +6625,11 @@ msgstr "This server's own HTTPS"
 msgid "Through Cloudflare's proxy"
 msgstr "Through Cloudflare's proxy"
 
-msgid "Through the tunnel on {server}"
-msgstr "Through the tunnel on {server}"
-
 msgid "Through the tunnel {tunnel} on {server}"
 msgstr "Through the tunnel {tunnel} on {server}"
+
+msgid "Through {server}'s Cloudflare tunnel"
+msgstr "Through {server}'s Cloudflare tunnel"
 
 msgid "Use Full (strict)"
 msgstr "Use Full (strict)"
@@ -6841,9 +6864,6 @@ msgstr "You name what connects to this server."
 
 msgid "A connection to port {port} was taken."
 msgstr "A connection to port {port} was taken."
-
-msgid "Add a health check"
-msgstr "Add a health check"
 
 msgid "Checking"
 msgstr "Checking"
@@ -7287,9 +7307,6 @@ msgstr "Near lines {0}–{1}: {2}"
 
 msgid "Never restarts"
 msgstr "Never restarts"
-
-msgid "No health check"
-msgstr "No health check"
 
 msgid "No limits"
 msgstr "No limits"
@@ -9795,6 +9812,14 @@ msgstr "A MyISAM table written to during the dump may not come out consistent."
 msgid "A copy of a running app's files can hold half a write, and the app may not start from it."
 msgstr "A copy of a running app's files can hold half a write, and the app may not start from it."
 
+#. placeholder {0}: formatBytes(said.estimateBytes, i18n.locale)
+#. placeholder {1}: formatBytes(said.freeBytes, i18n.locale)
+msgid "About {0}, {1} free"
+msgstr "About {0}, {1} free"
+
+msgid "Add storage"
+msgstr "Add storage"
+
 msgid "Asking the server what this takes"
 msgstr "Asking the server what this takes"
 
@@ -9806,14 +9831,6 @@ msgstr "Back up {name}"
 
 msgid "Dockwell can't reach what this would back up"
 msgstr "Dockwell can't reach what this would back up"
-
-msgid "It stays on the server's own disk, with owners and permissions as they are, so it goes if the server does."
-msgstr "It stays on the server's own disk, with owners and permissions as they are, so it goes if the server does."
-
-#. placeholder {0}: formatBytes(said.estimateBytes, i18n.locale)
-#. placeholder {1}: formatBytes(said.freeBytes, i18n.locale)
-msgid "It takes about {0}, and the disk has {1} free."
-msgstr "It takes about {0}, and the disk has {1} free."
 
 msgid "Nothing runs on this volume, so the copy is exact."
 msgstr "Nothing runs on this volume, so the copy is exact."
@@ -9827,8 +9844,17 @@ msgstr "Review plan and back up"
 msgid "Send backups to {destName}"
 msgstr "Send backups to {destName}"
 
+msgid "Stays on the server's disk"
+msgstr "Stays on the server's disk"
+
 msgid "Stays on the server's own disk, unencrypted"
 msgstr "Stays on the server's own disk, unencrypted"
+
+msgid "Stays on {serverName}'s disk"
+msgstr "Stays on {serverName}'s disk"
+
+msgid "Stays on {serverName}'s disk, unencrypted"
+msgstr "Stays on {serverName}'s disk, unencrypted"
 
 msgid "Stop {list} while it copies"
 msgstr "Stop {list} while it copies"
@@ -9845,6 +9871,11 @@ msgstr "What runs keeps running, and the backup says it was copied running."
 
 msgid "What stops starts again once the copy ends, however that goes. The copy is exact."
 msgstr "What stops starts again once the copy ends, however that goes. The copy is exact."
+
+#. placeholder {0}: formatBytes(said.estimateBytes, i18n.locale)
+#. placeholder {1}: formatBytes(said.freeBytes, i18n.locale)
+msgid "about {0}, {1} free"
+msgstr "about {0}, {1} free"
 
 #. placeholder {0}: running.length
 msgid "{0, plural, one {{list} runs on this volume} other {{list} run on this volume}}"
@@ -10400,9 +10431,6 @@ msgstr "Use your own"
 
 msgid "Add backup storage"
 msgstr "Add backup storage"
-
-msgid "Add storage"
-msgstr "Add storage"
 
 msgid "Connection · pick in a schedule or Back up now"
 msgstr "Connection · pick in a schedule or Back up now"
@@ -21104,6 +21132,9 @@ msgstr "Traffic path"
 
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "Until then, a domain doesn't lead to its app, and you can't add one here."
+
+msgid "Website · {site}"
+msgstr "Website · {site}"
 
 msgid "What your domains serve isn't affected."
 msgstr "What your domains serve isn't affected."
@@ -32044,6 +32075,12 @@ msgstr "<0>{name}</0> runs an older build of {0}"
 msgid "<0>{name}</0> runs an older build of {version}"
 msgstr "<0>{name}</0> runs an older build of {version}"
 
+msgid "Another language"
+msgstr "Another language"
+
+msgid "Another language · New app"
+msgstr "Another language · New app"
+
 #. placeholder {0}: newest.version
 msgid "New app on {language} {0}"
 msgstr "New app on {language} {0}"
@@ -32063,8 +32100,8 @@ msgstr "No website yet"
 msgid "Not in use"
 msgstr "Not in use"
 
-msgid "Other languages run as apps from an image, or from the <0>Catalog</0>, with a domain of their own."
-msgstr "Other languages run as apps from an image, or from the <0>Catalog</0>, with a domain of their own."
+msgid "Other languages"
+msgstr "Other languages"
 
 msgid "Pick one to start a website or an app on it"
 msgstr "Pick one to start a website or an app on it"
@@ -32173,6 +32210,9 @@ msgstr "Forced renewals count against certificate authority duplicate-certificat
 
 msgid "From Let's Encrypt once DNS points here, and renewed by itself."
 msgstr "From Let's Encrypt once DNS points here, and renewed by itself."
+
+msgid "From Let's Encrypt · renews by itself 30 days before"
+msgstr "From Let's Encrypt · renews by itself 30 days before"
 
 msgid "Issued"
 msgstr "Issued"

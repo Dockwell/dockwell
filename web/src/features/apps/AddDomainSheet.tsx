@@ -201,7 +201,8 @@ export function AddDomainSheet({
         : matchedZone || (domain.includes(".") ? "" : (zones[0]?.zone ?? ""));
   // A website's other domains are reached as its own is (ADR 0070): moving the site's
   // domain behind what's in front, or out, moves the redirects its list wrote with it.
-  const websiteOf = useWebsiteOfEnvironment(start !== undefined);
+  // Also read on add so a taken website domain names the website, not its internal "web" service.
+  const websiteOf = useWebsiteOfEnvironment();
   const site = start && environment ? websiteOf?.(environment) : undefined;
   const followers =
     site && site.domain === start?.domain
@@ -303,8 +304,16 @@ export function AddDomainSheet({
   const publishes = publishing && cf.check !== undefined && wayTakeable && way.way !== RouteWay.FRONT;
   const behind = publishing ? way.way === RouteWay.FRONT : noCertificate;
   const serverName = serverOf(fleetServers, server)?.name ?? "";
-  const held = known.data?.domains.find((d) => d.name === typed)?.routes.find((route) => route.path === "");
-  const leaves = !start && !redirecting && held && held.service !== name ? held : undefined;
+  const heldDomain = known.data?.domains.find((d) => d.name === typed);
+  const held = heldDomain?.routes.find((route) => route.path === "");
+  const leaves =
+    !start &&
+    !redirecting &&
+    held &&
+    (held.service !== name || (heldDomain?.environmentId !== "" && heldDomain?.environmentId !== environment))
+      ? held
+      : undefined;
+  const leavesWebsite = leaves && heldDomain?.environmentId ? websiteOf?.(heldDomain.environmentId) : undefined;
   // www for a bare domain, or the bare domain for www, redirecting to it, on by what DNS
   // says (ADR 0070). Not for a domain that redirects, or one moving behind what's in front.
   const companion = useCompanion(
@@ -868,9 +877,13 @@ export function AddDomainSheet({
         ) : null}
         {leaves ? (
           <Callout tone="warning">
-            <Trans>
-              {typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}.
-            </Trans>
+            {leavesWebsite ? (
+              <Trans>{typed} is the website's address now. Going on moves it to this app.</Trans>
+            ) : (
+              <Trans>
+                {typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}.
+              </Trans>
+            )}
           </Callout>
         ) : null}
         {redirecting ? null : publishing &&

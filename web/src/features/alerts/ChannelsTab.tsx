@@ -50,6 +50,7 @@ import {
   channelStatus,
   isChannelType,
   routing,
+  ruleCounts,
   useChannels,
   useDeliveries,
   useRules,
@@ -130,7 +131,7 @@ export function ChannelsTab({ search, onSearch }: ListRouteProps<ChannelsSearch>
     onSearch({ ...search, edit: undefined });
   }, [named, onSearch, search]);
   // The rules on, which send to every channel once there is one.
-  const waiting = (useRules().data?.rules ?? []).filter((r) => !r.spec?.disabled).length;
+  const waiting = ruleCounts(useRules().data?.rules ?? []).on;
 
   const place = useListPlace(search, onSearch, SORT_KEYS);
   const context = useRowMenu<AlertChannelInfo>();

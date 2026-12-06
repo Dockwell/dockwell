@@ -86,9 +86,10 @@ import { DomainFacts, DomainNote, useSilent } from "./DomainNote";
 import { type DomainRead, lookOf, mayBeBehind, routeWhere, useAppDomains, visitorUrl } from "./domains";
 import { ExportSheet } from "./ExportSheet";
 import { envCountWords } from "./envCounts";
-import { HealthBadge, RunsOnServers, useHealthWords, useRunsNow } from "./Health";
+import { HealthBadge, RunsOnServers, resolveHealthCheck, useHealthWords, useRunsNow } from "./Health";
 import { type AppHealth, type RunsOnServer, runsAsFarAsAnyoneKnows, useHealth } from "./health";
 import { ImageName, WholeImage } from "./ImageName";
+import { useImageConfig } from "./imageConfig";
 import { isPrivate, type OpenWay, openWaysOf, PrivateButton, PrivateFact, PrivateSheet } from "./PrivateSheet";
 import { ReplicasPanel } from "./Replicas";
 import { RuntimeSheet } from "./RuntimeSheet";
@@ -575,7 +576,7 @@ function RunningPanel() {
           ))}
         </ul>
       ) : (
-        <RunsOnServers health={health} fleet={fleet} serviceId={service.id} environment={environmentOf(service)} />
+        <RunsOnServers health={health} fleet={fleet} />
       )}
       {phone ? (
         <p className="app-running-now">
@@ -1142,19 +1143,20 @@ function HealthCheckPanel() {
   const words = useHealthWords();
   const time = useTimeWords();
   const now = useControlPlaneNow(15_000);
+  const mayPlan = useMay()(ChangeService.method.proposeChange, { environment: environmentOf(service) }).allowed;
   const app = appOf(service);
   const check = app?.healthcheck;
-  const test = check?.test ?? [];
+  const image = useImageConfig(service, app?.image ?? "");
+  const resolved = resolveHealthCheck(check, health, image);
   const read = health.read === "read";
-  // Whether anything checks it: what its spec sets, or what the servers say the image has.
+  // Whether anything checks it: what its spec sets, or what the image/servers say it has.
   const hasCheck =
-    test[0] !== "NONE" &&
-    (check?.http !== undefined ||
-      check?.tcp !== undefined ||
-      test.length > 0 ||
-      health.check === HealthCheckKind.COMMAND ||
-      health.check === HealthCheckKind.HTTP ||
-      health.check === HealthCheckKind.TCP);
+    resolved.kind === "http" ||
+    resolved.kind === "tcp" ||
+    resolved.kind === "command" ||
+    resolved.kind === "image" ||
+    health.check === HealthCheckKind.HTTP ||
+    health.check === HealthCheckKind.TCP;
   // Every server it's placed on counts, whether or not it has answered.
   const placed = [
     ...new Set([...service.deployments.map((d) => d.serverId), ...health.servers.map((s) => s.serverId)]),
@@ -1211,41 +1213,61 @@ function HealthCheckPanel() {
     heard.every((s) => !(s.newest ?? s).last && (s.kind === "healthy" || s.kind === "starting"));
   const said = !about || !hasCheck ? "" : waiting ? t`Waiting for its first result.` : words.says(about, now);
   // Where a check is set: Settings, at its section.
-  const setCheck = (label: string) => (
-    <Link to="/apps/$serviceId/settings" params={{ serviceId: service.id }} hash="health">
-      {label}
-    </Link>
-  );
+  const setCheck = (label: string) =>
+    mayPlan ? (
+      <>
+        {" · "}
+        <Link to="/apps/$serviceId/settings" params={{ serviceId: service.id }} hash="health">
+          {label}
+        </Link>
+      </>
+    ) : null;
+  if (resolved.kind === "none") {
+    return (
+      <Panel title={t`Health check`} actions={badge}>
+        <p className="app-health-none">
+          <span className="app-muted">{t`No health check`}</span>
+          {setCheck(t`Add one`)}
+        </p>
+      </Panel>
+    );
+  }
   return (
     <Panel title={t`Health check`} actions={badge}>
       <dl className="app-facts">
         <dt>{t`Checks`}</dt>
         <dd className="app-health-check">
-          {check?.http ? (
+          {resolved.kind === "http" ? (
             <span>
-              <code>GET {check.http.path || "/"}</code> <Trans>on port {check.http.port}</Trans>
+              <code>GET {resolved.path}</code> <Trans>on port {resolved.port}</Trans>
             </span>
-          ) : check?.tcp ? (
+          ) : resolved.kind === "tcp" ? (
             <span>
-              <Trans>A connection to port {check.tcp.port}</Trans>
+              <Trans>A connection to port {resolved.port}</Trans>
             </span>
-          ) : test[0] === "NONE" ? (
+          ) : resolved.kind === "off" ? (
             <span>
-              <span className="app-muted">{t`Turned off.`}</span> {setCheck(t`Turn it on`)}
+              <span className="app-muted">{t`Turned off`}</span>
+              {setCheck(t`Turn it on`)}
             </span>
-          ) : test.length > 0 ? (
-            <code>{test.filter((part) => part !== "CMD" && part !== "CMD-SHELL").join(" ")}</code>
-          ) : health.check === HealthCheckKind.COMMAND ? (
-            <span>
-              <Trans>The image's own</Trans>
-            </span>
-          ) : health.check === HealthCheckKind.NONE ? (
-            <span>
-              <span className="app-muted">{t`None.`}</span> {setCheck(t`Add one`)}
-            </span>
+          ) : resolved.kind === "command" ? (
+            <code>{resolved.command}</code>
+          ) : resolved.kind === "image" ? (
+            resolved.test ? (
+              <span>
+                <Trans>
+                  The image's own: <code>{resolved.test}</code>
+                </Trans>
+              </span>
+            ) : (
+              <span>
+                <Trans>The image's own</Trans>
+              </span>
+            )
           ) : (
             <span>
-              <span className="app-muted">{t`The image's own, if it has one.`}</span> {setCheck(t`Set one`)}
+              <span className="app-muted">{t`The image's own, if it has one`}</span>
+              {setCheck(t`Set one`)}
             </span>
           )}
         </dd>

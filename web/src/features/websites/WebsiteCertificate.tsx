@@ -69,6 +69,8 @@ function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
   const tlsOff = domain.routes[0]?.tls === "off";
   const isCustom = Boolean(primaryCert?.custom);
   const isIssued = primaryCert?.state === CertificateState.ISSUED;
+  const allIssued =
+    domain.servers.length > 0 && domain.servers.every((s) => s.status?.certificate?.state === CertificateState.ISSUED);
   const coveredNames = primaryCert?.sans?.length ? primaryCert.sans : [domain.name];
   const isSharedOrMultiName =
     Boolean(primaryCert?.byDns) ||
@@ -260,7 +262,9 @@ function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
               ? t`TLS ends at a tunnel or a proxy in front, so there's no certificate here.`
               : isCustom
                 ? t`Served with your uploaded certificate. Private keys stay sealed at rest and require a passkey to download.`
-                : t`From Let's Encrypt once DNS points here, and renewed by itself.`}
+                : allIssued
+                  ? t`From Let's Encrypt · renews by itself 30 days before`
+                  : t`From Let's Encrypt once DNS points here, and renewed by itself.`}
           </p>
         </div>
       </Panel>

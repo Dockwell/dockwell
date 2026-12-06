@@ -29,6 +29,7 @@ import {
   type RestorePlanSchema,
   Role,
   type WatchChangeResponse,
+  type WatchServersResponse,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,6 +41,7 @@ import { places, SERVER } from "../../test/apps";
 import { authState, mira } from "../../test/auth";
 import { openHowItWorks } from "../../test/changes";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 
 function aBackup(init: MessageInitShape<typeof BackupSchema> = {}): Backup {
   return create(BackupSchema, {
@@ -296,6 +298,37 @@ describe("the backups page", () => {
     await user.click(screen.getByRole("button", { name: "Back up" }));
     await waitFor(() => expect(made).toHaveBeenCalled());
     expect(made.mock.calls[0]?.[0]).toMatchObject({ stop: false });
+  });
+
+  it("summarizes disk placement, size and Add storage in one line without the owners paragraph (F2)", async () => {
+    const user = userEvent.setup();
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: SERVER, name: "web-1" })), snapshotComplete);
+    renderAt(
+      "/backups",
+      api([aBackup()], {
+        servers: { watchServers: watch.stream },
+        backups: {
+          listBackups: () => ({ backups: [aBackup()] }),
+          previewBackup: () =>
+            create(PreviewBackupResponseSchema, {
+              method: BackupMethod.DUMP,
+              database: "PostgreSQL",
+              running: ["db"],
+              estimateBytes: 71n,
+              freeBytes: 248n * 1024n * 1024n * 1024n,
+            }),
+        },
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Back up now" }));
+    const sheet = await screen.findByRole("dialog", { name: /^Back up/ });
+    await waitFor(() =>
+      expect(sheet).toHaveTextContent("Stays on web-1's disk · about 71 B, 248 GB free · Add storage"),
+    );
+    expect(sheet).not.toHaveTextContent(/owners and permissions/);
+    await user.click(within(sheet).getByRole("button", { name: "Add storage" }));
+    expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeVisible();
   });
 
   it("says MyISAM tables may not come out consistent in MySQL's dump", async () => {

@@ -104,8 +104,9 @@ export const flow: Flow = {
       await sheet.getByText("Free in Dockwell and at Cloudflare").waitFor({ timeout: 30_000 });
 
       step("adding a domain through Cloudflare: the server's tunnel, found and proved, is the way in");
+      const tunnelWay = /^Through (the tunnel web-1 on |web-1's Cloudflare tunnel)/;
       try {
-        await sheet.getByText(/^Through the tunnel web-1 on /).waitFor({ timeout: 30_000 });
+        await sheet.getByText(tunnelWay).waitFor({ timeout: 30_000 });
       } catch {
         // What the check said, so a failure here says why the tunnel wasn't the way in.
         const { servers } = (await (await page.request.get(`${origin}/v1/servers`)).json()) as {
@@ -123,7 +124,6 @@ export const flow: Flow = {
         );
         fail(`the server's tunnel isn't the way in: ${said.join(" | ")}`);
       }
-      await sheet.getByText("Adds *.example.com to web-1, once").waitFor();
       if ((await sheet.getByText(/Make this record|Point an A record/).count()) > 0) {
         fail("a name in a connected zone still asks for a record made by hand");
       }
@@ -133,12 +133,13 @@ export const flow: Flow = {
       await sheet.getByRole("button", { name: "Change the way in" }).click();
       const ways = sheet.getByRole("radiogroup", { name: "Way in" });
       await ways.waitFor();
-      if (!(await ways.getByRole("radio", { name: /Through the tunnel web-1/ }).isChecked())) {
+      if (!(await ways.getByRole("radio", { name: tunnelWay }).isChecked())) {
         fail("the tunnel isn't the way picked");
       }
+      await ways.getByText(/Adds \*\.example\.com to web-1, once/).waitFor();
       await ways.getByRole("radio", { name: /Something else in front/ }).waitFor();
       await shoot(page, "publish-domain-ways");
-      await ways.getByRole("radio", { name: /Through the tunnel web-1/ }).click();
+      await ways.getByRole("radio", { name: tunnelWay }).click();
 
       step("adding a domain through Cloudflare: the plan says what it writes at Cloudflare, before the server's steps");
       await sheet.getByRole("button", { name: /Review plan/ }).click();
@@ -182,7 +183,7 @@ export const flow: Flow = {
       step("adding a domain through Cloudflare: the sheet on a phone, the name over the zone");
       // (The app's page path follows, once its project is the provider's.)
       await sub.fill("docs");
-      await sheet.getByText(/^Through the tunnel web-1 on /).waitFor({ timeout: 30_000 });
+      await sheet.getByText(tunnelWay).waitFor({ timeout: 30_000 });
       await atWidth(page, { width: 390, height: 844 });
       await shoot(page, "publish-domain-phone");
       await atWidth(page, { width: 1440, height: 1000 });
@@ -259,7 +260,7 @@ export const flow: Flow = {
       await add.getByRole("combobox", { name: "Zone" }).waitFor({ timeout: 20_000 });
       const addSub = add.getByRole("textbox", { name: "Subdomain" });
       await addSub.fill("blog");
-      await add.getByText(/^Through the tunnel web-1 on /).waitFor({ timeout: 30_000 });
+      await add.getByText(tunnelWay).waitFor({ timeout: 30_000 });
       await add
         .getByText(/^Reaches/)
         .first()
@@ -294,10 +295,7 @@ export const flow: Flow = {
       ).result as { id: string };
       try {
         await add.getByRole("button", { name: "Change the way in" }).click();
-        await add
-          .getByRole("radiogroup", { name: "Way in" })
-          .getByRole("radio", { name: /Through the tunnel web-1/ })
-          .click();
+        await add.getByRole("radiogroup", { name: "Way in" }).getByRole("radio", { name: tunnelWay }).click();
         await addSub.fill("vpn");
         await add.getByText("A record exists: A 203.0.113.9, made in Cloudflare").waitFor({ timeout: 30_000 });
         await add.getByRole("button", { name: "Replace it" }).click();

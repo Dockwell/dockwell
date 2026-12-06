@@ -33,6 +33,7 @@ import { formatBytes } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
+import { useFleetView } from "../servers/useFleet";
 import { BackupSealFields, useBackupSeal } from "./BackupSealFields";
 import { StoragePicker } from "./StoragePicker";
 import { freeDestinationName, pickerStatus, useStorage } from "./storage";
@@ -71,6 +72,10 @@ export function BackUpSheet({
   const client = useMemo(() => createClient(BackupService, transport), [transport]);
   const may = useMay();
   const mayPlanInstall = may(ChangeService.method.proposeChange, { install: true });
+  const { servers } = useFleetView();
+  const serverName =
+    (serverId ? servers?.find((s) => s.id === serverId)?.name : servers?.length === 1 ? servers[0]?.name : undefined) ??
+    "";
   const storage = useStorage(destinations);
   const seal = useBackupSeal();
   const [volumeId, setVolumeId] = useState(chosen ?? volumes[0]?.id ?? "");
@@ -110,6 +115,12 @@ export function BackUpSheet({
     selectedStatus.state !== "ready" &&
     selectedStatus.state !== "available";
   const storageReady = !storageBlocked && (!needsDestination || (seal.ready && mayPlanInstall.allowed));
+  const stayingOnDisk = pickedStorage === "";
+  const canAddStorage = !storage.isPending && storage.items.length === 0 && mayPlanInstall.allowed;
+  const estimate =
+    said && said.estimateBytes > 0n
+      ? t`about ${formatBytes(said.estimateBytes, i18n.locale)}, ${formatBytes(said.freeBytes, i18n.locale)} free`
+      : "";
 
   const startBackup = async (destinationName: string) => {
     setBusy(true);
@@ -257,7 +268,11 @@ export function BackUpSheet({
             value={pickedStorage}
             onChange={setPickedStorage}
             noneLabel={t`Nowhere else`}
-            noneHint={t`Stays on the server's own disk, unencrypted`}
+            noneHint={
+              serverName
+                ? t`Stays on ${serverName}'s disk, unencrypted`
+                : t`Stays on the server's own disk, unencrypted`
+            }
             mayPlanInstall={mayPlanInstall}
             onAdd={() => setConnModal({ mode: "add" })}
             onNewFrom={(connection) => setConnModal({ mode: "from", connection })}
@@ -265,14 +280,24 @@ export function BackUpSheet({
           />
         ) : null}
         {needsDestination ? <BackupSealFields seal={seal} /> : null}
-        <p className="backup-sheet-note">
-          <Trans>
-            It stays on the server's own disk, with owners and permissions as they are, so it goes if the server does.
-          </Trans>{" "}
-          {said && said.estimateBytes > 0n
-            ? t`It takes about ${formatBytes(said.estimateBytes, i18n.locale)}, and the disk has ${formatBytes(said.freeBytes, i18n.locale)} free.`
-            : null}
-        </p>
+        {stayingOnDisk ? (
+          <p className="backup-sheet-note">
+            {serverName ? t`Stays on ${serverName}'s disk` : t`Stays on the server's disk`}
+            {estimate ? ` · ${estimate}` : null}
+            {canAddStorage ? (
+              <>
+                {" · "}
+                <button type="button" className="backup-sheet-action" onClick={() => setConnModal({ mode: "add" })}>
+                  <Trans>Add storage</Trans>
+                </button>
+              </>
+            ) : null}
+          </p>
+        ) : said && said.estimateBytes > 0n ? (
+          <p className="backup-sheet-note">
+            {t`About ${formatBytes(said.estimateBytes, i18n.locale)}, ${formatBytes(said.freeBytes, i18n.locale)} free`}
+          </p>
+        ) : null}
         {failure ? (
           <Callout tone="critical" title={t`This didn't start`}>
             {failure}

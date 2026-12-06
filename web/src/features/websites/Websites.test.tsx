@@ -1071,7 +1071,9 @@ describe("A PHP website", () => {
       }),
     );
     const runtimes = await screen.findByRole("region", { name: "Runtimes" });
-    expect(within(runtimes).getByText(/Other languages run as apps from an image/)).toBeVisible();
+    expect(within(runtimes).queryByText(/Other languages run as apps from an image/)).toBeNull();
+    const otherTile = within(runtimes).getByRole("link", { name: "Another language · New app" });
+    expect(otherTile).toHaveAttribute("href", "/apps/new");
     const card = within(runtimes).getAllByRole("article")[0] as HTMLElement;
     expect(card).toHaveTextContent("shop.example.com runs an older build of 8.3");
     await user.click(within(card).getByRole("button", { name: "Update to 8.3.36" }));
@@ -1670,10 +1672,40 @@ describe("A PHP website", () => {
     );
   });
 
-  it("says where its certificate stands", async () => {
+  it("says where its certificate stands, and that an issued one renews automatically (F3)", async () => {
     renderAt("/websites/prj_blog/certificate", api([blog]));
     expect(await screen.findByText("Issued")).toBeVisible();
     expect(screen.getByText("Expires")).toBeVisible();
+    expect(screen.getByText("From Let's Encrypt · renews by itself 30 days before")).toBeVisible();
+    expect(screen.queryByText(/once DNS points here/)).toBeNull();
+  });
+
+  it("says how a pending certificate will be issued once DNS points here (F3)", async () => {
+    renderAt(
+      "/websites/prj_blog/certificate",
+      api([blog], {
+        domains: {
+          listDomains: () => ({
+            domains: [
+              {
+                name: "blog.example.com",
+                environmentId: SITE_ENV,
+                url: "https://blog.example.com",
+                routes: [{ id: "rte_blog", name: "site", service: "web", port: 8080 }],
+                servers: [
+                  {
+                    serverId: SERVER,
+                    serverName: "hz-1",
+                    status: { domain: "blog.example.com", certificate: { state: CertificateState.PENDING } },
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("From Let's Encrypt once DNS points here, and renewed by itself.")).toBeVisible();
   });
 });
 

@@ -784,6 +784,44 @@ describe("the list of domains", () => {
         plainForAnyone: false,
       });
     });
+
+    it("names the website rather than its internal web service, and warns the same way in Add a domain (E2)", async () => {
+      const user = userEvent.setup();
+      const siteDomain = aDomain({
+        name: "blog.example.com",
+        environment: "env_site",
+        route: { name: "blog", service: "web", port: 8080 },
+      });
+      const blogSite = {
+        ...site(),
+        id: "prj_blog",
+        name: "blog-example-com",
+        domain: "blog.example.com",
+        environmentId: "env_site",
+      };
+      const otherApp = anApp("storefront", "nginx:1.27", {}, { id: "svc_store" });
+      renderAt(
+        "/domains",
+        api([siteDomain], {
+          services: [otherApp],
+          more: { websites: { listWebsites: () => ({ websites: [blogSite] }) } },
+        }),
+      );
+      const row = await rowOf(/^blog\.example\.com/);
+      const link = within(row).getByRole("link", { name: "Website · blog.example.com" });
+      expect(link).toHaveAttribute("href", "/websites/prj_blog");
+      expect(within(row).queryByText(/^web$/)).toBeNull();
+
+      const add = await screen.findByRole("button", { name: "Add a domain" });
+      await waitFor(() => expect(add).not.toHaveAttribute("aria-disabled", "true"));
+      await user.click(add);
+      const sheet = await screen.findByRole("dialog", { name: /^Add a domain/ });
+      await user.type(within(sheet).getByLabelText("Domain"), "blog.example.com");
+      expect(
+        await within(sheet).findByText("blog.example.com is the website's address now. Going on moves it to this app."),
+      ).toBeVisible();
+      expect(sheet).not.toHaveTextContent(/goes to web now/);
+    });
   });
 
   it("moves a private route behind what's in front with who gets in, and held, as they are", async () => {
@@ -1863,7 +1901,7 @@ describe("adding a domain from the list", () => {
     const open = async (user: ReturnType<typeof userEvent.setup>) => {
       await screen.findByRole("row", { name: /shop\.example\.com/ });
       await user.click(await screen.findByRole("button", { name: "Add a domain" }));
-      const sheet = await screen.findByRole("dialog", { name: "Add a domain" });
+      const sheet = await screen.findByRole("dialog", { name: /^Add a domain/ });
       await user.selectOptions(within(sheet).getByRole("combobox", { name: "App" }), "api");
       await user.type(within(sheet).getByRole("textbox", { name: "Domain" }), "example.org");
       return sheet;

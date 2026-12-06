@@ -441,7 +441,7 @@
 
 .websites-runtimes-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: var(--space-3);
   margin: 0;
   padding: var(--space-4);
@@ -509,14 +509,9 @@
   white-space: nowrap;
 }
 
-.websites-runtimes-elsewhere {
-  font-size: 13px;
+.websites-runtime-tile-sub {
+  font-size: 12px;
   line-height: 18px;
-  color: var(--ink-muted);
-}
-
-.websites-runtimes-elsewhere a {
-  color: var(--link);
 }
 
 .websites-runtime-older {

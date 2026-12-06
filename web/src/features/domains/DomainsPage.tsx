@@ -2,7 +2,14 @@
 
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { ChangeService, type Domain, type DomainRoute, DomainService, type ServiceInfo } from "@dockwell/api";
+import {
+  ChangeService,
+  type Domain,
+  type DomainRoute,
+  DomainService,
+  type ServiceInfo,
+  type WebsiteInfo,
+} from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -116,8 +123,8 @@ interface Row {
   silent: boolean;
   /** The app it reaches, by its environment, as a name means something only in one. */
   service: ServiceInfo | undefined;
-  /** The website it is, by its ID, when what it reaches is a website's own (ADR 0039). */
-  website: string | undefined;
+  /** The website it is, when what it reaches is a website's own (ADR 0039). */
+  website: WebsiteInfo | undefined;
   /** The first of its domain here, which says once what's wrong with all of them. */
   first: boolean;
   /** The ways into its app around it, when it keeps strangers out. */
@@ -296,16 +303,16 @@ export function DomainsPage({
     const folded = folds.get(domain.name) ?? [];
     let first = true;
     for (const route of domain.routes) {
+      const website = websiteOf?.(domain.environmentId);
       const said = [
         routeWhere(domain, route),
-        route.service,
+        website ? `${t`Website`} ${website.domain}` : route.service,
         ...domain.servers.map((s) => s.serverName),
         places.label(domain.environmentId),
         ...folded.map((one) => one.domain.name),
       ];
       if (!said.join(" ").toLowerCase().includes(wanted)) continue;
       const service = byName.get(appKey(domain.environmentId, route.service));
-      const website = websiteOf?.(domain.environmentId)?.id;
       rows.push({
         id: route.id,
         domain,
@@ -337,7 +344,7 @@ export function DomainsPage({
   const onPrivate = (row: Row) => choosePrivate(row.route.id);
 
   const open = (row: Row) => {
-    if (row.website) void navigate({ to: "/websites/$websiteId", params: { websiteId: row.website } });
+    if (row.website) void navigate({ to: "/websites/$websiteId", params: { websiteId: row.website.id } });
     else if (row.service) void navigate({ to: "/apps/$serviceId", params: { serviceId: row.service.id } });
   };
   const actionsFor = (row: Row): MenuAction[] => {
@@ -715,14 +722,20 @@ function redirectWhere(to: string): string {
   return to.replace(/^https?:\/\//i, "").replace(/\/$/, "");
 }
 
-/** What a route reaches, as a row says it: where it redirects, or the app or the port on the server it sends to (ADR 0070). */
-function useTargetWords(): (route: DomainRoute) => string {
+/** What a route reaches, as a row says it: where it redirects, its website, or the app or port on the server it sends to (ADR 0070). */
+function useTargetWords(): (route: DomainRoute, website?: WebsiteInfo, domain?: string) => string {
   const { t } = useLingui();
   const target = useRouteTarget();
-  return (route) => {
-    if (!route.redirect) return target(route);
-    const where = redirectWhere(route.redirect.to);
-    return t`Redirects to ${where}`;
+  return (route, website, domain) => {
+    if (route.redirect) {
+      const where = redirectWhere(route.redirect.to);
+      return t`Redirects to ${where}`;
+    }
+    if (website) {
+      const site = website.domain || domain || website.name;
+      return site ? t`Website · ${site}` : t`Website`;
+    }
+    return target(route);
   };
 }
 
@@ -873,23 +886,26 @@ function Reaches({
   fleet: boolean;
   environment: ((id: string) => string) | undefined;
 }) {
-  const target = useTargetWords()(row.route);
+  const target = useTargetWords()(row.route, row.website, row.domain.name);
   const says = fleet || environment?.(row.domain.environmentId);
   const redirects = row.route.redirect !== undefined;
   return (
     <span className="domains-reaches">
-      {/* What it reaches, as Domains-List marks it: an app, or a port on the server itself, by the route, whether or not the app has loaded. */}
+      {/* What it reaches, as Domains-List marks it: a redirect, a website, an app, or a port on the server itself. */}
       <Icon
-        name={redirects ? "arrow-right" : row.route.service ? "service" : "server"}
+        name={redirects ? "arrow-right" : row.website ? "browser" : row.route.service ? "service" : "server"}
         size={16}
-        className={cx("domains-reaches-mark", redirects ? "is-redirect" : row.route.service ? "is-app" : "is-server")}
+        className={cx(
+          "domains-reaches-mark",
+          redirects ? "is-redirect" : row.website || row.route.service ? "is-app" : "is-server",
+        )}
       />
       <span className="dw-cell">
         {row.website ? (
           // The row takes the keyboard; the link is for a new tab, and for screen readers' lists of links.
           <Link
             to="/websites/$websiteId"
-            params={{ websiteId: row.website }}
+            params={{ websiteId: row.website.id }}
             className="dw-cell-title apps-name domains-target"
             tabIndex={-1}
           >
@@ -1225,7 +1241,7 @@ function PhoneRow({
 }) {
   const { t } = useLingui();
   const [status, word] = useDomainState(row.domain, row.look, row.silent, read);
-  const target = useTargetWords()(row.route);
+  const target = useTargetWords()(row.route, row.website, row.domain.name);
   // Where its DNS leads, as the wide list's column says it, once a server has read it and the list can be believed.
   const check = useDnsOf()(row.domain);
   const dns = useDnsWord()(check);
@@ -1266,7 +1282,7 @@ function PhoneRow({
     <div>
       <div className="domains-phone-row">
         {row.website ? (
-          <Link to="/websites/$websiteId" params={{ websiteId: row.website }} className="apps-phone-row">
+          <Link to="/websites/$websiteId" params={{ websiteId: row.website.id }} className="apps-phone-row">
             {body}
           </Link>
         ) : row.service ? (

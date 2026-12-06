@@ -116,7 +116,7 @@ describe("an app's settings", () => {
     expect(general).toHaveTextContent("root the image's");
     expect(general).toHaveTextContent("/usr/share/nginx the image's");
     expect(screen.getByRole("region", { name: "Health check" })).toHaveTextContent(
-      "curl -f http://localhost/ the image's",
+      "The image's own: curl -f http://localhost/",
     );
     const form = screen.getByRole("form", { name: "Edit Resources" });
     const memory = within(form).getByRole("combobox", { name: "Memory limit" });

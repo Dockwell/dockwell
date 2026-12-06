@@ -1449,13 +1449,21 @@
   font: 400 12px / 20px var(--font-mono);
 }
 
-.app-facts a {
+.app-facts a,
+.app-health-none a {
   color: var(--link);
   text-decoration: none;
 }
 
-.app-facts a:hover {
+.app-facts a:hover,
+.app-health-none a:hover {
   text-decoration: underline;
+}
+
+.app-health-none {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* What a check last said, then where and when, on a line under it. */
@@ -2540,7 +2548,8 @@
     height: 44px;
   }
 
-  .app-facts a {
+  .app-facts a,
+  .app-health-none a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
@@ -3381,17 +3390,4 @@
 
 .deploy-phone > li > .ci-deploy-source {
   padding: 0 var(--space-3) var(--space-3);
-}
-
-/* No health check, said once under the rows, with the way to add one (#1049, D4). */
-.app-runs-unchecked {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  margin: 0;
-  padding: var(--space-2) var(--space-4);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--ink-muted);
 }

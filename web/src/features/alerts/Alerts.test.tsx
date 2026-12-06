@@ -184,9 +184,58 @@ describe("Alert channels", () => {
     const user = userEvent.setup();
     renderAt("/alerts/channels", api([]));
     expect(await screen.findByText("Nowhere to send alerts yet")).toBeVisible();
-    expect(screen.getByText(/no channel yet, so nothing is sent/)).toBeVisible();
+    expect(screen.getByText(/no channel yet/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Add channel" }));
     expect(await screen.findByRole("dialog", { name: "Add a channel" })).toBeVisible();
+  });
+
+  it("reads the same rule count across the Alerts head, Rules tab badge, empty state and Channels tab (E1)", async () => {
+    const mixed = [
+      ...Array.from({ length: 15 }, (_, i) =>
+        create(AlertRuleInfoSchema, {
+          id: `alr_on_${i}`,
+          name: `rule-${i}`,
+          title: `Rule ${i}`,
+          expression: "cpu > 90",
+          spec: { condition: Condition.DISK_FULL, severity: Severity.WARNING, disabled: false },
+        }),
+      ),
+      create(AlertRuleInfoSchema, {
+        id: "alr_off",
+        name: "rule-off",
+        title: "Off rule",
+        expression: "disk > 95",
+        spec: { condition: Condition.DISK_FULL, severity: Severity.WARNING, disabled: true },
+      }),
+    ];
+    const alertsView = renderAt(
+      "/alerts",
+      api([], {
+        alerts: {
+          listAlerts: () => ({ alerts: [], firing: 0 }),
+          listAlertRules: () => ({ rules: mixed }),
+        },
+      }),
+    );
+    expect(await screen.findByText("Nothing open · 15 of 16 rules on · no channel yet")).toBeVisible();
+    expect(screen.getByRole("link", { name: /Rules\s*16/ })).toBeVisible();
+    expect(screen.getByText("Nothing has fired")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Add a channel" })).toBeVisible();
+    // Empty state carries no competing count.
+    expect(screen.queryByText(/rules watching/)).toBeNull();
+    alertsView.unmount();
+
+    renderAt(
+      "/alerts/channels",
+      api([], {
+        alerts: {
+          listAlerts: () => ({ alerts: [], firing: 0 }),
+          listAlertRules: () => ({ rules: mixed }),
+        },
+      }),
+    );
+    expect(await screen.findByText("Nothing open · 15 of 16 rules on · no channel yet")).toBeVisible();
+    expect(screen.getByText("15 rules send to it once there's one.")).toBeVisible();
   });
 
   it("leaves Add channel off, with why, for someone who can't plan the install's channels", async () => {

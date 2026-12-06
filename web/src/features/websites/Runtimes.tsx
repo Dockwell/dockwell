@@ -3,7 +3,7 @@
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type ServiceInfo, ServiceService, type WebsiteRuntime, WebsiteService } from "@dockwell/api";
-import { type BrandId, BrandMark, Button, Icon, StatusBadge, useOff } from "@dockwell/ui";
+import { type BrandId, BrandMark, Button, cx, Icon, type IconName, StatusBadge, useOff } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, type LinkProps } from "@tanstack/react-router";
@@ -79,62 +79,64 @@ export function Runtimes({ rows, health }: { rows: readonly Row[]; health: Healt
           ))}
         </div>
       ) : null}
-      {phpNewest || languagesFree.length > 0 ? (
-        <div className="dw-panel websites-runtimes-free">
-          <div className="websites-runtimes-free-head">
-            <h3>
-              <Trans>Not in use</Trans>
-            </h3>
-            {/* What a tile does, for whoever may use one: neither, and they're there to read, each saying why. */}
-            {mayWebsite.allowed || mayApp.allowed ? (
-              <span className="websites-muted">
-                <Trans>Pick one to start a website or an app on it</Trans>
-              </span>
-            ) : null}
-          </div>
-          <ul className="websites-runtimes-tiles">
-            {phpNewest ? (
-              <li>
+      <div className="dw-panel websites-runtimes-free">
+        <div className="websites-runtimes-free-head">
+          <h3>{phpNewest || languagesFree.length > 0 ? <Trans>Not in use</Trans> : <Trans>Other languages</Trans>}</h3>
+          {/* What a tile does, for whoever may use one: neither, and they're there to read, each saying why. */}
+          {mayWebsite.allowed || mayApp.allowed ? (
+            <span className="websites-muted">
+              <Trans>Pick one to start a website or an app on it</Trans>
+            </span>
+          ) : null}
+        </div>
+        <ul className="websites-runtimes-tiles">
+          {phpNewest ? (
+            <li>
+              <RuntimeTile
+                link={{ to: "/websites/new", search: { php: phpNewest.version } }}
+                mark="php"
+                name={phpNewest.language}
+                versions={phpFree.map((r) => r.version).join(", ")}
+                label={t`New website on ${phpNewest.language} ${phpNewest.version}`}
+                off={mayWebsite.off.off}
+              />
+            </li>
+          ) : null}
+          {languagesFree.map((id) => {
+            const versions = versionsOf(id, runtimes.data);
+            const [newest] = versions;
+            if (!newest) return null;
+            const language = newest.language;
+            return (
+              <li key={id}>
                 <RuntimeTile
-                  link={{ to: "/websites/new", search: { php: phpNewest.version } }}
-                  mark="php"
-                  name={phpNewest.language}
-                  versions={phpFree.map((r) => r.version).join(", ")}
-                  label={t`New website on ${phpNewest.language} ${phpNewest.version}`}
-                  off={mayWebsite.off.off}
+                  link={{
+                    to: "/apps/new",
+                    search: { source: "folder", language: newest.id, version: newest.version },
+                  }}
+                  mark={LANGUAGE_MARKS[newest.id]}
+                  name={language}
+                  versions={versions.map((v) => v.version).join(", ")}
+                  label={t`New app on ${language} ${newest.version}`}
+                  off={mayApp.off.off}
                 />
               </li>
-            ) : null}
-            {languagesFree.map((id) => {
-              const versions = versionsOf(id, runtimes.data);
-              const [newest] = versions;
-              if (!newest) return null;
-              const language = newest.language;
-              return (
-                <li key={id}>
-                  <RuntimeTile
-                    link={{
-                      to: "/apps/new",
-                      search: { source: "folder", language: newest.id, version: newest.version },
-                    }}
-                    mark={LANGUAGE_MARKS[newest.id]}
-                    name={language}
-                    versions={versions.map((v) => v.version).join(", ")}
-                    label={t`New app on ${language} ${newest.version}`}
-                    off={mayApp.off.off}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ) : null}
-      <p className="websites-runtimes-elsewhere">
-        <Trans>
-          Other languages run as apps from an image, or from the <Link to="/catalog">Catalog</Link>, with a domain of
-          their own.
-        </Trans>
-      </p>
+            );
+          })}
+          <li>
+            <RuntimeTile
+              link={{ to: "/apps/new" }}
+              mark={undefined}
+              icon="service"
+              name={t`Another language`}
+              versions={t`New app`}
+              mono={false}
+              label={t`Another language · New app`}
+              off={mayApp.off.off}
+            />
+          </li>
+        </ul>
+      </div>
     </section>
   );
 }
@@ -146,15 +148,19 @@ export function Runtimes({ rows, health }: { rows: readonly Row[]; health: Healt
 function RuntimeTile({
   link,
   mark,
+  icon = "terminal",
   name,
   versions,
+  mono = true,
   label,
   off,
 }: {
   link: Pick<LinkProps, "to" | "search">;
   mark: BrandId | undefined;
+  icon?: IconName;
   name: string;
   versions: string;
+  mono?: boolean;
   label: string;
   off: string | undefined;
 }) {
@@ -163,10 +169,10 @@ function RuntimeTile({
   const described = [id, offed.props["aria-describedby"]].filter(Boolean).join(" ");
   return (
     <Link {...link} className="websites-runtime-tile" aria-label={label} {...offed.props} aria-describedby={described}>
-      <BrandMark brand={mark} icon="terminal" />
+      <BrandMark brand={mark} icon={icon} />
       <span className="websites-runtime-tile-text">
         <span className="websites-runtime-tile-name">{name}</span>
-        <span id={id} className="code-sm websites-muted">
+        <span id={id} className={cx(mono ? "code-sm" : "websites-runtime-tile-sub", "websites-muted")}>
           {versions}
         </span>
       </span>
