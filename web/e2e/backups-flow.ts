@@ -108,10 +108,12 @@ export async function backupsFlow(page: Page, { origin, step, shoot }: BackupsFl
   // Its install planned it, a line of its own, kept on the server as no storage is connected yet (#793).
   const daily = schedules.getByRole("listitem").filter({ hasText: "Daily at 03:00" }).first();
   await daily.waitFor({ timeout: 15_000 });
-  // Where backups stay is said once, in Destinations, naming the one server; no schedule repeats it (#1073, C3).
+  // Where backups stay is said once, in Destinations; no schedule repeats it (#1073, C3). Earlier flows (the fleet
+  // mesh's) leave more than one server on this stand, so it may be each server's disk; the unit tests pin naming
+  // the one server.
   await page
     .getByRole("region", { name: "Destinations" })
-    .getByText(/^Only on (?!each server's).+'s disk, unencrypted/)
+    .getByText(/^Only on .+'s disk, unencrypted/)
     .waitFor();
   if ((await schedules.getByText(/Kept only on the server/).count()) > 0) {
     fail("a schedule repeats Destinations' one-disk line");
