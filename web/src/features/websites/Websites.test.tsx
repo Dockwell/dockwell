@@ -1723,6 +1723,18 @@ describe("A PHP website", () => {
     expect(await screen.findByText("From ZeroSSL RSA Domain Secure Site CA · renews by itself")).toBeVisible();
     otherCa.unmount();
 
+    // Let's Encrypt's intermediates are a closed list: another CA's "R1" stays as it is (N3).
+    const lookAlike = renderAt(
+      "/websites/prj_blog/certificate",
+      api([blog], {
+        domains: {
+          listDomains: () => certDomains({ state: CertificateState.ISSUED, expireTime: days(61), issuer: "R1" }),
+        },
+      }),
+    );
+    expect(await screen.findByText("From R1 · renews by itself")).toBeVisible();
+    lookAlike.unmount();
+
     // An issued certificate with a renewal problem says renewal is failing instead of claiming it renews by itself.
     const failing = renderAt(
       "/websites/prj_blog/certificate",

@@ -4206,8 +4206,8 @@ msgstr "What's in front"
 msgid "{name} on port {port}"
 msgstr "{name} on port {port}"
 
-msgid "{typed} goes to {leavesApp} in another project. Remove it there first."
-msgstr "{typed} goes to {leavesApp} in another project. Remove it there first."
+msgid "{typed} goes to {leavesApp} now, so moving it changes {leavesApp} too."
+msgstr "{typed} goes to {leavesApp} now, so moving it changes {leavesApp} too."
 
 msgid "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
 msgstr "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
@@ -4215,8 +4215,8 @@ msgstr "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {
 msgid "{typed} is the website's address now. Going on moves it to this app."
 msgstr "{typed} is the website's address now. Going on moves it to this app."
 
-msgid "{typed} is the website's address. Remove it there first."
-msgstr "{typed} is the website's address. Remove it there first."
+msgid "{typed} is the website's address, so moving it changes the website too."
+msgstr "{typed} is the website's address, so moving it changes the website too."
 
 msgid "Add a port to {name}"
 msgstr "Add a port to {name}"

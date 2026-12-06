@@ -982,14 +982,13 @@ describe("a fleet domain's traffic path", () => {
       },
     });
     const route = await screen.findByRole("listitem", { name: "Route" });
-    expect(within(route).getByRole("link", { name: "Website · blog.example.com" })).toHaveAttribute(
-      "href",
-      "/websites/prj_blog",
-    );
+    // The site's own domain is already on the line, so the link says "Website" alone (N2).
+    expect(within(route).getByRole("link", { name: "Website" })).toHaveAttribute("href", "/websites/prj_blog");
     expect(within(route).queryByRole("link", { name: "web" })).not.toBeInTheDocument();
     expect(route).not.toHaveTextContent(/in blog-example-com/);
+    expect(route).not.toHaveTextContent(/Website · /);
     const replicas = screen.getByRole("listitem", { name: "Replicas" });
-    expect(within(replicas).getByRole("region", { name: "Website · blog.example.com" })).toBeInTheDocument();
-    expect(within(replicas).getByRole("heading", { name: "Website · blog.example.com" })).toBeInTheDocument();
+    expect(within(replicas).getByRole("region", { name: "Website" })).toBeInTheDocument();
+    expect(within(replicas).getByRole("heading", { name: "Website" })).toBeInTheDocument();
   });
 });

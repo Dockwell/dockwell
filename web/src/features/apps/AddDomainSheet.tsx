@@ -322,7 +322,8 @@ export function AddDomainSheet({
     ChangeService.method.proposeChange,
     leavesOtherEnv && leavesDomain?.environmentId ? { environment: leavesDomain.environmentId } : undefined,
   );
-  const blockedByHolder = leavesOtherEnv && !mayMoveFrom.allowed;
+  // While roles are still loading, nothing is blocked yet: the server's claim check is the backstop.
+  const blockedByHolder = leavesOtherEnv && !mayMoveFrom.allowed && mayMoveFrom.why !== "pending";
   // www for a bare domain, or the bare domain for www, redirecting to it, on by what DNS
   // says (ADR 0070). Not for a domain that redirects, or one moving behind what's in front.
   const companion = useCompanion(
@@ -919,14 +920,20 @@ export function AddDomainSheet({
           >
             {leavesWebsite ? (
               blockedByHolder ? (
-                <Trans>{typed} is the website's address. Remove it there first.</Trans>
+                <>
+                  <Trans>{typed} is the website's address, so moving it changes the website too.</Trans>{" "}
+                  {mayMoveFrom.reason}
+                </>
               ) : (
                 <Trans>{typed} is the website's address now. Going on moves it to this app.</Trans>
               )
             ) : blockedByHolder ? (
-              <Trans>
-                {typed} goes to {leavesApp} in another project. Remove it there first.
-              </Trans>
+              <>
+                <Trans>
+                  {typed} goes to {leavesApp} now, so moving it changes {leavesApp} too.
+                </Trans>{" "}
+                {mayMoveFrom.reason}
+              </>
             ) : (
               <Trans>
                 {typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}.

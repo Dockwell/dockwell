@@ -62,12 +62,30 @@ export function WebsiteCertificate() {
   return <Certificates domain={row.domain} look={row.look} />;
 }
 
-/** Let's Encrypt's intermediate CNs (e.g. R3, R10..R14, E5..E9, YR1, YE1) and org name map to "Let's Encrypt". */
-const LETS_ENCRYPT_INTERMEDIATE = /^([ER]\d{1,2}|Y[ER]\d{1,2})$/;
+/**
+ * The issuer CNs of Let's Encrypt's intermediates, as it publishes them at
+ * letsencrypt.org/certificates. A closed list: another CA's "R1" stays as it is.
+ */
+const LETS_ENCRYPT_INTERMEDIATES = new Set([
+  "R3",
+  "R4",
+  "R10",
+  "R11",
+  "R12",
+  "R13",
+  "R14",
+  "E1",
+  "E2",
+  "E5",
+  "E6",
+  "E7",
+  "E8",
+  "E9",
+]);
 
 function issuerName(raw: string | undefined): string {
   const trimmed = (raw ?? "").trim();
-  if (!trimmed || LETS_ENCRYPT_INTERMEDIATE.test(trimmed) || /let's encrypt/i.test(trimmed)) {
+  if (!trimmed || LETS_ENCRYPT_INTERMEDIATES.has(trimmed) || /let's encrypt/i.test(trimmed)) {
     return "Let's Encrypt";
   }
   return trimmed;

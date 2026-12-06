@@ -141,8 +141,7 @@ export function useHealthWords(): HealthWords {
             return said ? asSentence(said) : t`Its check passed.`;
           }
           case "running": {
-            const resolved = resolveHealthCheck(undefined, { check: server.check }, undefined);
-            return resolved.kind === "none" || resolved.kind === "unknown" ? t`No health check` : t`No health check`;
+            return t`No health check`;
           }
           case "starting":
             return said ? t`Its check hasn't passed yet: ${said}.` : t`Its check hasn't finished yet.`;

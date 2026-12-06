@@ -4206,8 +4206,8 @@ msgstr "前面是什么"
 msgid "{name} on port {port}"
 msgstr "{name} 的端口 {port}"
 
-msgid "{typed} goes to {leavesApp} in another project. Remove it there first."
-msgstr "{typed} 目前指向另一个项目中的 {leavesApp}。请先在那里移除它。"
+msgid "{typed} goes to {leavesApp} now, so moving it changes {leavesApp} too."
+msgstr "{typed} 目前指向 {leavesApp}，移过来也会改动 {leavesApp}。"
 
 msgid "{typed} goes to {leavesApp} now. Going on moves it here, and it leaves {leavesApp}."
 msgstr "{typed} 目前指向 {leavesApp}。继续操作会将它移到这里，并离开 {leavesApp}。"
@@ -4215,8 +4215,8 @@ msgstr "{typed} 目前指向 {leavesApp}。继续操作会将它移到这里，�
 msgid "{typed} is the website's address now. Going on moves it to this app."
 msgstr "{typed} 当前是该网站的地址。继续操作会将其移至此应用。"
 
-msgid "{typed} is the website's address. Remove it there first."
-msgstr "{typed} 是该网站的地址。请先在那里移除它。"
+msgid "{typed} is the website's address, so moving it changes the website too."
+msgstr "{typed} 是该网站的地址，移过来也会改动该网站。"
 
 msgid "Add a port to {name}"
 msgstr "为 {name} 添加端口"

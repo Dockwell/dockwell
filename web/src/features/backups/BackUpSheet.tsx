@@ -315,7 +315,7 @@ export function BackUpSheet({
         {stayingOnDisk ? (
           <p className="backup-sheet-note">
             <span>{serverName ? t`Stays on ${serverName}'s disk` : t`Stays on the server's disk`}</span>
-            {!said && !preview.error ? (
+            {preview.isLoading ? (
               <>
                 {" "}
                 <span className="backup-sheet-part">
@@ -341,7 +341,7 @@ export function BackUpSheet({
               </>
             ) : null}
           </p>
-        ) : !said && !preview.error ? (
+        ) : preview.isLoading ? (
           <p className="backup-sheet-note">
             <Skeleton width={140} height={14} className="backup-sheet-skeleton" />
           </p>

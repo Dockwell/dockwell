@@ -180,7 +180,9 @@ export function TrafficPathView({ path }: { path: Path }) {
     }
     return route.project ? websites.find((w) => w.name === route.project) : undefined;
   };
-  const websiteTitle = (site: WebsiteInfo) => (site.domain ? t`Website · ${site.domain}` : t`Website`);
+  // The site's own domain is already in the line, so it isn't said twice; an alias names the site (as Domains does).
+  const websiteTitle = (site: WebsiteInfo) =>
+    site.domain && site.domain !== path.domain ? t`Website · ${site.domain}` : t`Website`;
   // A domain whose routes reach more than one app names each app above its replicas.
   const byService: [string, TrafficReplica[]][] = [];
   for (const r of path.replicas) {

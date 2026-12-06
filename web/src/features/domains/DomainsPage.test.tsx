@@ -924,7 +924,9 @@ describe("the list of domains", () => {
       const blockedSheet = await screen.findByRole("dialog", { name: /^Add a domain/ });
       await user.type(within(blockedSheet).getByLabelText("Domain"), "blog.example.com");
       expect(
-        await within(blockedSheet).findByText("blog.example.com is the website's address. Remove it there first."),
+        await within(blockedSheet).findByText(
+          "blog.example.com is the website's address, so moving it changes the website too. Only a developer or more can do this. Ask an admin to change your role.",
+        ),
       ).toBeVisible();
       expect(within(blockedSheet).getByRole("link", { name: "Open the website" })).toHaveAttribute(
         "href",
