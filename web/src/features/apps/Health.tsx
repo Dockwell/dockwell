@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { ChangeService, Connection, HealthCheckKind, TerminalService } from "@dockwell/api";
+import { Connection, HealthCheckKind, type Healthcheck, type ImageConfig, TerminalService } from "@dockwell/api";
 import { Loading, SkeletonRows, StatusBadge } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
@@ -12,6 +12,49 @@ import { MachineWords } from "../changes/FailureNotice";
 import { useAgoNow, useFleetView } from "../servers/useFleet";
 import { RefLink } from "../shell/RefLink";
 import type { AppHealth, HealthKind, RunsOnServer, Unread } from "./health";
+import { checkCommand, joinWords } from "./specEdit";
+
+/** An image's HEALTHCHECK test as it's written, such as curl -f http://localhost/, or "" for none. */
+export function imageCheckWords(test: readonly string[]): string {
+  const [form, ...rest] = test;
+  switch (form) {
+    case "CMD-SHELL":
+      return rest.join(" ");
+    case "CMD":
+      return joinWords(rest);
+  }
+  return "";
+}
+
+/** What checks an app, resolved from its spec, its live agent reading, and its image config. */
+export type ResolvedHealthCheck =
+  | { kind: "http"; path: string; port: number }
+  | { kind: "tcp"; port: number }
+  | { kind: "command"; command: string }
+  | { kind: "off" }
+  | { kind: "image"; test: string }
+  | { kind: "none" }
+  | { kind: "unknown" };
+
+/** One source for what checks an app, shared by Overview, Settings and tooltips so they never drift. */
+export function resolveHealthCheck(
+  check: Healthcheck | undefined,
+  health: Pick<AppHealth, "check">,
+  image: ImageConfig | undefined,
+): ResolvedHealthCheck {
+  if (check?.http) return { kind: "http", path: check.http.path || "/", port: check.http.port };
+  if (check?.tcp) return { kind: "tcp", port: check.tcp.port };
+  const test = check?.test ?? [];
+  if (test[0] === "NONE") return { kind: "off" };
+  if (test.length > 0) return { kind: "command", command: checkCommand(check) };
+  const imageTest = image ? imageCheckWords(image.healthcheck) : "";
+  // Trust the running container's live reading over the registry's current tag (L4).
+  if (health.check === HealthCheckKind.NONE) return { kind: "none" };
+  if (health.check === HealthCheckKind.COMMAND) return { kind: "image", test: imageTest };
+  if (imageTest) return { kind: "image", test: imageTest };
+  if (image !== undefined) return { kind: "none" };
+  return { kind: "unknown" };
+}
 
 /** What a check said, as a sentence: the agent writes it to go inside one. */
 function asSentence(said: string): string {
@@ -30,8 +73,6 @@ export interface HealthWords {
   unread(health: Pick<AppHealth, "why" | "heard">, now: number): string;
   /** The same, of every app at once, for a list to say once above it. */
   unreadAll(why: Unread, heard: Date | undefined, now: number): string;
-  /** What nothing checking it comes to. */
-  noCheck: string;
 }
 
 export function useHealthWords(): HealthWords {
@@ -65,10 +106,8 @@ export function useHealthWords(): HealthWords {
           return t`Finished`;
       }
     };
-    const noCheck = t`No health check, so Running only means it started.`;
     return {
       kind,
-      noCheck,
       unread(health, now) {
         const ago = health.heard ? time.ago(health.heard, now) : "";
         if (health.why === "offline") {
@@ -101,8 +140,9 @@ export function useHealthWords(): HealthWords {
             if (port) return t`A connection to port ${port} was taken.`;
             return said ? asSentence(said) : t`Its check passed.`;
           }
-          case "running":
-            return noCheck;
+          case "running": {
+            return t`No health check`;
+          }
           case "starting":
             return said ? t`Its check hasn't passed yet: ${said}.` : t`Its check hasn't finished yet.`;
           case "unhealthy":
@@ -205,21 +245,9 @@ export function useHealthTitle(health: AppHealth): string {
  * How it runs on each server: what it reads as and for how long, what its check last
  * said and when. With more than one server, each says for itself.
  */
-export function RunsOnServers({
-  health,
-  fleet,
-  serviceId,
-  environment,
-}: {
-  health: AppHealth;
-  fleet: boolean;
-  /** The app, and its environment, for the way to add a health check where it has none. */
-  serviceId?: string;
-  environment?: string;
-}) {
+export function RunsOnServers({ health, fleet }: { health: AppHealth; fleet: boolean }) {
   const may = useMay();
   const mayShell = may(TerminalService.method.listTerminals).allowed;
-  const mayPlan = may(ChangeService.method.proposeChange, environment ? { environment } : undefined).allowed;
   const { t } = useLingui();
   const words = useHealthWords();
   const time = useTimeWords();
@@ -241,73 +269,52 @@ export function RunsOnServers({
   if (health.servers.length === 0) {
     return <p className="app-runs-unread">{t`It isn't placed on a server.`}</p>;
   }
-  // With no check, Running only means it started: said once under the rows, with the way to add one (#1049, D4),
-  // for whoever may plan a change to the app; anyone else gets the line alone (the review's L4).
-  const unchecked = health.servers.some((server) => server.kind === "running");
   return (
-    <>
-      <ul className="app-runs">
-        {health.servers.map((server) => {
-          const span = server.since ? time.span(Math.max(now - server.since.getTime(), 0)) : "";
-          const checked = server.last?.at && server.check !== HealthCheckKind.NONE ? time.ago(server.last.at, now) : "";
-          const showTime = server.kind !== "not-running" && server.kind !== "paused" && server.kind !== "unknown";
-          return (
-            <li key={server.serverId} className="app-runs-row">
-              {fleet ? (
-                <code className="app-runs-server">
-                  <RefLink kind="server" id={server.serverId} look="plain">
-                    {server.serverName}
-                  </RefLink>
-                </code>
-              ) : null}
-              <StatusBadge
-                status={server.status}
-                label={words.kind(server.kind)}
-                labelIsState
-                {...(span ? { meta: t`for ${span}` } : {})}
-              />
-              {/* On the server's line, at its end (#797). A shell is a way to a place only an admin reads, so it's left out for anyone else (ADR 0059). */}
-              {server.container && showTime && mayShell ? (
-                <RouterButtonLink
-                  to="/servers/$serverId/terminal"
-                  params={{ serverId: server.serverId }}
-                  search={{ container: server.container }}
-                  variant="ghost"
-                  size="sm"
-                  icon="terminal"
-                  className="app-runs-shell"
-                  aria-label={t`Open a shell in ${server.container} on ${server.serverName}`}
-                >
-                  <Trans context="the button that opens a terminal in an app's container">Shell</Trans>
-                </RouterButtonLink>
-              ) : null}
-              {server.kind === "running" ? null : (
-                <p className="app-runs-said">
-                  <MachineWords names={[server.container, server.serverName]}>{words.says(server, now)}</MachineWords>
-                  {checked && showTime ? <span className="app-muted"> {checked}</span> : null}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {unchecked ? (
-        <p className="app-runs-unchecked">
-          <span>{words.noCheck}</span>
-          {serviceId && mayPlan ? (
-            <RouterButtonLink
-              to="/apps/$serviceId/settings"
-              params={{ serviceId }}
-              hash="health"
-              variant="ghost"
-              size="sm"
-            >
-              <Trans>Add a health check</Trans>
-            </RouterButtonLink>
-          ) : null}
-        </p>
-      ) : null}
-    </>
+    <ul className="app-runs">
+      {health.servers.map((server) => {
+        const span = server.since ? time.span(Math.max(now - server.since.getTime(), 0)) : "";
+        const checked = server.last?.at && server.check !== HealthCheckKind.NONE ? time.ago(server.last.at, now) : "";
+        const showTime = server.kind !== "not-running" && server.kind !== "paused" && server.kind !== "unknown";
+        return (
+          <li key={server.serverId} className="app-runs-row">
+            {fleet ? (
+              <code className="app-runs-server">
+                <RefLink kind="server" id={server.serverId} look="plain">
+                  {server.serverName}
+                </RefLink>
+              </code>
+            ) : null}
+            <StatusBadge
+              status={server.status}
+              label={words.kind(server.kind)}
+              labelIsState
+              {...(span ? { meta: t`for ${span}` } : {})}
+            />
+            {/* On the server's line, at its end (#797). A shell is a way to a place only an admin reads, so it's left out for anyone else (ADR 0059). */}
+            {server.container && showTime && mayShell ? (
+              <RouterButtonLink
+                to="/servers/$serverId/terminal"
+                params={{ serverId: server.serverId }}
+                search={{ container: server.container }}
+                variant="ghost"
+                size="sm"
+                icon="terminal"
+                className="app-runs-shell"
+                aria-label={t`Open a shell in ${server.container} on ${server.serverName}`}
+              >
+                <Trans context="the button that opens a terminal in an app's container">Shell</Trans>
+              </RouterButtonLink>
+            ) : null}
+            {server.kind === "running" ? null : (
+              <p className="app-runs-said">
+                <MachineWords names={[server.container, server.serverName]}>{words.says(server, now)}</MachineWords>
+                {checked && showTime ? <span className="app-muted"> {checked}</span> : null}
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

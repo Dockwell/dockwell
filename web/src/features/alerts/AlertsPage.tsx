@@ -10,7 +10,7 @@ import { sentence } from "../../lib/errors";
 import { RouterButtonLink, RouterTabLink } from "../../lib/links";
 import { Page } from "../shell/Page";
 import { useChecks } from "./checks";
-import { useAlerts, useChannels, useRules, useSendTest } from "./useAlerts";
+import { ruleCounts, useAlerts, useChannels, useRules, useSendTest } from "./useAlerts";
 import "./Alerts.css";
 
 /**
@@ -30,6 +30,7 @@ export function AlertsPage({
   const { t } = useLingui();
   const firing = useAlerts().data?.firing ?? 0;
   const rules = useRules().data?.rules;
+  const counts = rules ? ruleCounts(rules) : undefined;
   const channels = useChannels().data?.channels;
   // Checks are an admin's: the tab is there for whoever may list them.
   const checks = useChecks();
@@ -37,12 +38,14 @@ export function AlertsPage({
   const failing = channels?.filter((c) => c.last && !c.last.ok) ?? [];
   const reaching = (channels?.length ?? 0) - failing.length;
   const lead =
-    rules && channels
+    counts && channels
       ? [
           firing > 0 ? t`${firing} open` : t`Nothing open`,
-          plural(rules.length, { one: "# rule", other: "# rules" }),
+          counts.on === counts.total
+            ? plural(counts.total, { one: "# rule", other: "# rules" })
+            : plural(counts.total, { one: `${counts.on} of # rule on`, other: `${counts.on} of # rules on` }),
           channels.length === 0
-            ? t`no channel yet, so nothing is sent`
+            ? t`no channel yet`
             : failing.length === 0
               ? plural(channels.length, { one: "sent to # channel", other: "sent to # channels" })
               : reaching === 0
@@ -69,7 +72,7 @@ export function AlertsPage({
             <Trans>Uptime checks</Trans>
           </RouterTabLink>
         ) : null}
-        <RouterTabLink to="/alerts/rules" count={rules?.length}>
+        <RouterTabLink to="/alerts/rules" count={counts?.total}>
           <Trans>Rules</Trans>
         </RouterTabLink>
         <RouterTabLink to="/alerts/channels" count={channels?.length}>

@@ -282,25 +282,29 @@ export function ActivityPage({
       <ActivitySkeleton phone={phone} />
     );
   } else if (events.length === 0) {
+    const isFiltered = hasFilters(search);
+    const emptyTitle = isFiltered
+      ? t`Nothing matches these filters`
+      : search.kind
+        ? i18n._(EMPTY_KIND_TITLE[search.kind])
+        : t`Nothing here yet`;
     body = (
       <Panel>
         <EmptyState
           icon="activity"
-          title={t`Nothing here yet`}
+          title={emptyTitle}
           action={
             // Filters that leave nothing are cleared in a press, not by hand, one at a time.
-            filtered(search) ? (
+            isFiltered ? (
               <Button icon="x" onClick={() => onSearch({})}>
                 <Trans>Clear filters</Trans>
               </Button>
             ) : undefined
           }
         >
-          {filtered(search) ? (
-            <Trans>Nothing matches these filters.</Trans>
-          ) : (
+          {!isFiltered && !search.kind ? (
             <Trans>Changes, servers joining and sign-ins show up here as they happen.</Trans>
-          )}
+          ) : null}
         </EmptyState>
       </Panel>
     );
@@ -451,9 +455,21 @@ export function searchWithout(search: ActivitySearch): ActivitySearch {
   return Object.fromEntries(Object.entries(search).filter(([, v]) => v !== undefined)) as ActivitySearch;
 }
 
-function filtered(search: ActivitySearch): boolean {
-  return Boolean(search.kind || search.actor || search.server || search.resource || search.from || search.to);
+/** Whether any filter beyond the chosen tab is set. */
+export function hasFilters(search: ActivitySearch): boolean {
+  return Boolean(search.actor || search.server || search.resource || search.from || search.to);
 }
+
+/** Empty-state title for each Activity tab with no extra filters active. */
+const EMPTY_KIND_TITLE = {
+  changes: msg`No changes yet`,
+  servers: msg`No server events yet`,
+  fleet: msg`No fleet events yet`,
+  access: msg`No access events yet`,
+  health: msg`No health changes yet`,
+  backups: msg`No backup events yet`,
+  alerts: msg`No alert events yet`,
+} as const;
 
 interface Day {
   key: string;

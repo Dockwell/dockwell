@@ -325,7 +325,9 @@ function useWayWords(server: string, address: string) {
       const tunnel = w?.tunnelName || w?.tunnel || "";
       switch (way) {
         case RouteWay.SERVER_TUNNEL:
-          return tunnel ? t`Through the tunnel ${tunnel} on ${server}` : t`Through the tunnel on ${server}`;
+          return !tunnel || tunnel.toLowerCase() === server.toLowerCase()
+            ? t`Through ${server}'s Cloudflare tunnel`
+            : t`Through the tunnel ${tunnel} on ${server}`;
         case RouteWay.OWN_TUNNEL:
           return t`Dockwell's own tunnel on ${server}`;
         case RouteWay.PROXY:
@@ -471,6 +473,7 @@ export function WayIn({
                 <span className="domain-step-card-name">{words.name(w, w.way)}</span>
                 <span className="domain-step-card-hint">
                   {off ? w.off : words.does(w, w.way, flexible)}
+                  {!off && w.addsRule ? ` · ${t`Adds ${w.addsRule} to ${w.tunnelName}, once`}` : null}
                   {off && w.action ? (
                     <>
                       {" · "}
@@ -493,10 +496,6 @@ export function WayIn({
       </dt>
       <dd className="domain-step-way">
         <span>{takeable ? words.name(picked, way) : t`None yet`}</span>
-        {takeable ? <span className="domain-step-muted">{words.does(picked, way, flexible)}</span> : null}
-        {takeable && picked.addsRule ? (
-          <StateLine status="unknown">{t`Adds ${picked.addsRule} to ${picked.tunnelName}, once`}</StateLine>
-        ) : null}
         {!takeable && picked ? (
           <StateLine status="down" action={picked.action ? <OffAction option={picked} onLeave={onLeave} /> : undefined}>
             {picked.off}

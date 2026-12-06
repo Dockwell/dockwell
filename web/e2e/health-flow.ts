@@ -242,14 +242,10 @@ services:
     .first()
     .click();
   await everywhere("plain", "Running", "running");
-  // Said once under the rows, with the way to add one (#1049, D4).
-  const runs = page.getByRole("region", { name: "What runs" });
-  await runs.getByText("No health check, so Running only means it started.").waitFor();
-  await runs.getByRole("link", { name: "Add a health check" }).waitFor();
-  await page
-    .getByRole("region", { name: "Health check" })
-    .getByText(/^None\./)
-    .waitFor();
+  // Kept in the Health check panel alone, not duplicated under What runs (E3).
+  const check = page.getByRole("region", { name: "Health check" });
+  await check.getByText("No health check").waitFor();
+  await check.getByRole("link", { name: "Add one" }).waitFor();
 
   step("health: killed, it reads as not running, and says how it went");
   const plain = await only("plain");

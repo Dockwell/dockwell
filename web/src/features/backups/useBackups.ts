@@ -248,6 +248,9 @@ export interface VolumeChoice {
   /** Set when this target is a website's folder rather than a Docker volume. */
   websiteId?: string;
   websitePath?: string;
+  /** Where this target lives, when known up front (such as a website's or a volume's server). */
+  serverId?: string;
+  serverName?: string;
 }
 
 /** Every volume and folder/PHP website there is, by name, with whether that's known yet and why not. */
@@ -277,6 +280,8 @@ export function useVolumesRead(): {
         environment: w.environmentId,
         websiteId: w.id,
         websitePath: targetOf(w.spec),
+        ...(w.serverId ? { serverId: w.serverId } : {}),
+        ...(w.serverName ? { serverName: w.serverName } : {}),
       });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));

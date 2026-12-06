@@ -53,6 +53,8 @@ import { shareWords } from "./AppMetrics";
 import { appOf, environmentOf, isMoving, nameOf } from "./app";
 import { DangerZone } from "./DangerZone";
 import { isServerPath, pathReach, validPort } from "./form";
+import { resolveHealthCheck } from "./Health";
+import type { AppHealth } from "./health";
 import { useImageConfig } from "./imageConfig";
 import { MoveApp } from "./MoveSheet";
 import {
@@ -85,7 +87,7 @@ type Edits = MessageInitShape<typeof EditSchema>[];
  */
 export function AppSettings() {
   const { t } = useLingui();
-  const { service, state } = useApp();
+  const { service, state, health } = useApp();
   const phone = useMediaQuery(PHONE_QUERY);
   const sheet = useChangeSheet();
   // The section being edited, with the app as it was when Edit was pressed: the edit is
@@ -271,10 +273,10 @@ export function AppSettings() {
           {section(
             "health",
             (a) => (
-              <HealthFacts app={a} image={image} />
+              <HealthFacts app={a} health={health} image={image} />
             ),
             (props) => (
-              <HealthForm {...props} />
+              <HealthForm {...props} health={health} />
             ),
           )}
           {section(
@@ -665,29 +667,38 @@ function GeneralForm({ service, app, image, name, root, moving, plan, onCancel }
 
 // Health check: how Dockwell and Docker tell it works.
 
-function HealthFacts({ app, image }: { app: Container; image: ImageConfig | undefined }) {
+function HealthFacts({
+  app,
+  health,
+  image,
+}: {
+  app: Container;
+  health: Pick<AppHealth, "check">;
+  image: ImageConfig | undefined;
+}) {
   const { t } = useLingui();
   const check = app.healthcheck;
-  const kind = checkKindOf(check);
+  const resolved = resolveHealthCheck(check, health, image);
   const retries = check?.retries ?? 0;
+  const imageName = app.image && !app.image.startsWith("dockwell.invalid/") ? app.image : "";
   return (
     <Facts>
       <Fact term={t`Check`}>
-        {kind === "http" ? (
+        {resolved.kind === "http" ? (
           <span>
-            <code>GET {check?.http?.path || "/"}</code> <Trans>on port {check?.http?.port}</Trans>
+            <code>GET {resolved.path}</code> <Trans>on port {resolved.port}</Trans>
           </span>
-        ) : kind === "tcp" ? (
-          <Trans>A connection to port {check?.tcp?.port}</Trans>
-        ) : kind === "command" ? (
-          <code>{checkCommand(check)}</code>
-        ) : kind === "none" ? (
-          <Muted>{t`Turned off, so Running only means it started`}</Muted>
+        ) : resolved.kind === "tcp" ? (
+          <Trans>A connection to port {resolved.port}</Trans>
+        ) : resolved.kind === "command" ? (
+          <code>{resolved.command}</code>
+        ) : resolved.kind === "off" ? (
+          <Muted>{t`Turned off`}</Muted>
         ) : (
-          <ImagesCheck image={image} />
+          <ImagesCheck image={image} health={health} imageName={imageName} />
         )}
       </Fact>
-      {check && kind !== "none" ? (
+      {check && resolved.kind !== "off" ? (
         <>
           <Fact term={t`Every`}>
             {check.interval ? durationWords(check.interval) : <Muted>{t`Docker's default`}</Muted>}
@@ -709,35 +720,61 @@ function HealthFacts({ app, image }: { app: Container; image: ImageConfig | unde
   );
 }
 
-/** The image's own check, as its HEALTHCHECK says, once read. */
-function ImagesCheck({ image }: { image: ImageConfig | undefined }) {
+/** The image's own check, as its HEALTHCHECK or the running container says. */
+function ImagesCheck({
+  image,
+  health,
+  imageName,
+}: {
+  image: ImageConfig | undefined;
+  health: Pick<AppHealth, "check">;
+  imageName: string;
+}) {
   const { t } = useLingui();
-  if (!image) return <Muted>{t`The image's own, if it has one`}</Muted>;
-  const test = imageCheckWords(image.healthcheck);
-  if (!test) return <Muted>{t`The image has none, so Running only means it started`}</Muted>;
-  return (
-    <span>
-      <code>{test}</code> <Muted>{t({ message: "the image's", context: "a setting the image makes" })}</Muted>
-    </span>
-  );
-}
-
-/** An image's HEALTHCHECK test as it's written, such as curl -f http://localhost/, or "" for none. */
-function imageCheckWords(test: readonly string[]): string {
-  const [form, ...rest] = test;
-  switch (form) {
-    case "CMD-SHELL":
-      return rest.join(" ");
-    case "CMD":
-      return joinWords(rest);
+  const resolved = resolveHealthCheck(undefined, health, image);
+  if (resolved.kind === "none") {
+    return (
+      <Muted>
+        {imageName ? (
+          <Trans>
+            None: <code>{imageName}</code> has none
+          </Trans>
+        ) : (
+          t`No health check`
+        )}
+      </Muted>
+    );
   }
-  return "";
+  if (resolved.kind === "image") {
+    return resolved.test ? (
+      <span>
+        <Trans>
+          The image's own: <code>{resolved.test}</code>
+        </Trans>
+      </span>
+    ) : (
+      <span>
+        <Trans>The image's own</Trans>
+      </span>
+    );
+  }
+  return <Muted>{t`The image's own, if it has one`}</Muted>;
 }
 
 /** Paths an app's health is often read at, offered as it's typed. */
 const HEALTH_PATHS = ["/", "/health", "/healthz", "/api/health", "/status", "/ping"];
 
-function HealthForm({ service, app, image, name, root, moving, plan, onCancel }: FormProps) {
+function HealthForm({
+  service,
+  app,
+  image,
+  health,
+  name,
+  root,
+  moving,
+  plan,
+  onCancel,
+}: FormProps & { health: Pick<AppHealth, "check"> }) {
   const { t } = useLingui();
   const phone = useMediaQuery(PHONE_QUERY);
   const runtime = service.spec?.runtime !== undefined;
@@ -887,7 +924,11 @@ function HealthForm({ service, app, image, name, root, moving, plan, onCancel }:
         ) : kind === "command" ? (
           t`It passes when it exits with 0.`
         ) : kind === "image" ? (
-          <ImagesCheck image={image} />
+          <ImagesCheck
+            image={image}
+            health={health}
+            imageName={app.image && !app.image.startsWith("dockwell.invalid/") ? app.image : ""}
+          />
         ) : (
           t`Running only means it started.`
         )}

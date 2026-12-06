@@ -943,4 +943,52 @@ describe("a fleet domain's traffic path", () => {
     expect(within(ingress).getByText("Back · its private network is off")).toBeInTheDocument();
     expect(within(ingress).getByRole("button", { name: "Set up private network" })).toBeInTheDocument();
   });
+
+  it("links a website route to the website rather than its internal web service (M1)", async () => {
+    const sitePath = {
+      ...kept,
+      domain: "blog.example.com",
+      routes: [
+        { path: "", service: "web", serviceId: "svc_blogweb", environment: "production", project: "blog-example-com" },
+        { path: "/api", service: "api", serviceId: "svc_api", environment: "production", project: "default" },
+      ],
+      replicas: [
+        { ...kept.replicas[0], service: "web" },
+        { ...kept.replicas[1], service: "api" },
+      ],
+    };
+    renderWithApi(<TrafficPathSheet domain="blog.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path: sitePath }) },
+      websites: {
+        listWebsites: () => ({
+          websites: [
+            {
+              id: "prj_blog",
+              name: "blog-example-com",
+              domain: "blog.example.com",
+              environmentId: "env_blog",
+              serviceId: "svc_blogweb",
+            },
+          ],
+        }),
+      },
+      services: {
+        listServices: () => ({
+          services: [
+            { id: "svc_blogweb", resource: { kind: "service", scope: "env_blog", name: "web" } },
+            { id: "svc_api", resource: { kind: "service", scope: "env_1", name: "api" } },
+          ],
+        }),
+      },
+    });
+    const route = await screen.findByRole("listitem", { name: "Route" });
+    // The site's own domain is already on the line, so the link says "Website" alone (N2).
+    expect(within(route).getByRole("link", { name: "Website" })).toHaveAttribute("href", "/websites/prj_blog");
+    expect(within(route).queryByRole("link", { name: "web" })).not.toBeInTheDocument();
+    expect(route).not.toHaveTextContent(/in blog-example-com/);
+    expect(route).not.toHaveTextContent(/Website · /);
+    const replicas = screen.getByRole("listitem", { name: "Replicas" });
+    expect(within(replicas).getByRole("region", { name: "Website" })).toBeInTheDocument();
+    expect(within(replicas).getByRole("heading", { name: "Website" })).toBeInTheDocument();
+  });
 });

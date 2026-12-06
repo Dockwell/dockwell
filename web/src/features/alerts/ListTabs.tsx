@@ -16,7 +16,6 @@ import {
   Tag,
   useMediaQuery,
 } from "@dockwell/ui";
-import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
@@ -72,7 +71,6 @@ export function AlertsTab({ search, onSearch }: ListRouteProps<AlertsSearch>) {
   );
   const channels = useChannels().data?.channels ?? [];
   const rules = useRules().data?.rules;
-  const watching = (rules ?? []).filter((r) => !r.spec?.disabled).length;
   return (
     <AlertsPage>
       {list.length > 0 ? (
@@ -124,16 +122,7 @@ export function AlertsTab({ search, onSearch }: ListRouteProps<AlertsSearch>) {
               </RouterButtonLink>
             )
           }
-        >
-          {watching > 0
-            ? channels.length === 0
-              ? plural(watching, {
-                  one: "# rule watching · nowhere to send yet",
-                  other: "# rules watching · nowhere to send yet",
-                })
-              : plural(watching, { one: "# rule watching", other: "# rules watching" })
-            : null}
-        </EmptyState>
+        />
       ) : page.total === 0 ? (
         <ListNoMatch
           clear={() => {

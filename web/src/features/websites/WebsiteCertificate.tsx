@@ -3,7 +3,14 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { CertificateState, type Domain, type DomainServer, DomainService, StepUpAction } from "@dockwell/api";
+import {
+  CertificateProblem,
+  CertificateState,
+  type Domain,
+  type DomainServer,
+  DomainService,
+  StepUpAction,
+} from "@dockwell/api";
 import { Button, Callout, Panel, Sheet, StatusBadge, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
@@ -55,6 +62,35 @@ export function WebsiteCertificate() {
   return <Certificates domain={row.domain} look={row.look} />;
 }
 
+/**
+ * The issuer CNs of Let's Encrypt's intermediates, as it publishes them at
+ * letsencrypt.org/certificates. A closed list: another CA's "R1" stays as it is.
+ */
+const LETS_ENCRYPT_INTERMEDIATES = new Set([
+  "R3",
+  "R4",
+  "R10",
+  "R11",
+  "R12",
+  "R13",
+  "R14",
+  "E1",
+  "E2",
+  "E5",
+  "E6",
+  "E7",
+  "E8",
+  "E9",
+]);
+
+function issuerName(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || LETS_ENCRYPT_INTERMEDIATES.has(trimmed) || /let's encrypt/i.test(trimmed)) {
+    return "Let's Encrypt";
+  }
+  return trimmed;
+}
+
 function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
   const { t } = useLingui();
   const { read, row } = useWebsiteValue();
@@ -69,6 +105,15 @@ function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
   const tlsOff = domain.routes[0]?.tls === "off";
   const isCustom = Boolean(primaryCert?.custom);
   const isIssued = primaryCert?.state === CertificateState.ISSUED;
+  const allIssued =
+    domain.servers.length > 0 && domain.servers.every((s) => s.status?.certificate?.state === CertificateState.ISSUED);
+  const renewalFailing =
+    Boolean(look.warning || look.said?.warning) ||
+    domain.servers.some(
+      (s) =>
+        s.status?.certificate?.problem !== undefined && s.status.certificate.problem !== CertificateProblem.UNSPECIFIED,
+    );
+  const issuer = issuerName(domain.servers.find((s) => s.status?.certificate?.issuer)?.status?.certificate?.issuer);
   const coveredNames = primaryCert?.sans?.length ? primaryCert.sans : [domain.name];
   const isSharedOrMultiName =
     Boolean(primaryCert?.byDns) ||
@@ -260,7 +305,11 @@ function Certificates({ domain, look }: { domain: Domain; look: DomainLook }) {
               ? t`TLS ends at a tunnel or a proxy in front, so there's no certificate here.`
               : isCustom
                 ? t`Served with your uploaded certificate. Private keys stay sealed at rest and require a passkey to download.`
-                : t`From Let's Encrypt once DNS points here, and renewed by itself.`}
+                : allIssued
+                  ? renewalFailing
+                    ? t`From ${issuer} · renewal is failing`
+                    : t`From ${issuer} · renews by itself`
+                  : t`From Let's Encrypt once DNS points here, and renewed by itself.`}
           </p>
         </div>
       </Panel>

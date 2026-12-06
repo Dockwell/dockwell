@@ -1527,10 +1527,25 @@ describe("Activity", () => {
         listEvents: () => ({ events: [] }),
       },
     });
-    expect(await screen.findByText("Nothing matches these filters.")).toBeVisible();
+    expect(await screen.findByText("Nothing matches these filters")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     expect(await screen.findByRole("row", { name: /Signed in/ })).toBeVisible();
+  });
+
+  it("shows a calm empty state without Clear filters on an empty tab with no extra filter (E4)", async () => {
+    renderAt("/activity?kind=health", {
+      events: {
+        async *watchEvents(_req, ctx) {
+          yield snapshot([]);
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+        },
+        listEvents: () => ({ events: [] }),
+      },
+    });
+    expect(await screen.findByText("No health changes yet")).toBeVisible();
+    expect(screen.queryByText(/Nothing matches these filters/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 
   it("shows earlier events from the page after the snapshot", async () => {

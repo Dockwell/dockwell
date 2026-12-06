@@ -113,7 +113,9 @@ describe("adding a domain in a connected zone (ADR 0104)", () => {
     expect(await within(sheet).findByText("Free in Dockwell and at Cloudflare", {}, { timeout: 3000 })).toBeVisible();
     expect(asked.at(-1)).toMatchObject({ serverId: SERVER, domain: "wiki.example.com", projectId: "prj_1" });
     expect(sheet).toHaveTextContent("Through the tunnel web-1 on hz-1");
-    expect(sheet).toHaveTextContent("Adds *.example.com to web-1, once");
+    // Collapsed Way in stays one line: no prose description or wildcard note until Change is opened (F1).
+    expect(sheet).not.toHaveTextContent(/Cloudflare ends HTTPS/);
+    expect(sheet).not.toHaveTextContent("Adds *.example.com to web-1, once");
     expect(sheet).toHaveTextContent("Reacheswordpress on port 80");
     // Nothing to point by hand: no record to make, and no switch for HTTPS.
     expect(sheet).not.toHaveTextContent(/Make this record|Point an A record/);
@@ -199,11 +201,13 @@ describe("adding a domain in a connected zone (ADR 0104)", () => {
     await user.click(within(sheet).getByRole("button", { name: "Change the way in" }));
     const ways = within(sheet).getByRole("radiogroup", { name: "Way in" });
     expect(within(ways).getByRole("radio", { name: /Through the tunnel web-1 on hz-1/ })).toBeChecked();
+    expect(ways).toHaveTextContent("Adds *.example.com to web-1, once");
     const own = within(ways).getByRole("radio", { name: /This server's own HTTPS/ });
     expect(own).toBeDisabled();
     expect(ways).toHaveTextContent("Port 443 on hz-1 is held by nginx");
     await user.click(within(ways).getByRole("radio", { name: /Through Cloudflare's proxy/ }));
-    expect(sheet).toHaveTextContent("A proxied record to hz-1, and a certificate by DNS");
+    expect(sheet).toHaveTextContent("Through Cloudflare's proxy");
+    expect(sheet).not.toHaveTextContent("A proxied record to hz-1, and a certificate by DNS");
     await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
     await screen.findByRole("dialog", { name: "Review plan" });
     const route = edits[0]?.spec?.kind.value as { publish?: { tunnel?: string } };
@@ -215,6 +219,24 @@ describe("adding a domain in a connected zone (ADR 0104)", () => {
       publish: { way: RouteWay.PROXY, provider: "cloudflare" },
     });
     expect(route.publish?.tunnel ?? "").toBe("");
+  });
+
+  it("avoids repeating the server name when the tunnel takes its server's name (E5)", async () => {
+    const sameName = publishApi(
+      () =>
+        free({
+          ways: [
+            { way: RouteWay.SERVER_TUNNEL, tunnel: TUNNEL, tunnelName: "hz-1", addsRule: "*.example.com" },
+            ...throughWebOne.slice(1),
+          ],
+        }),
+      [],
+    );
+    renderAt("/apps/svc_wordpress", sameName);
+    const { user, sheet } = await openSheet();
+    await user.type(within(sheet).getByRole("textbox", { name: "Subdomain" }), "wiki");
+    expect(await within(sheet).findByText("Through hz-1's Cloudflare tunnel", {}, { timeout: 3000 })).toBeVisible();
+    expect(sheet).not.toHaveTextContent(/hz-1 on hz-1/);
   });
 
   it("replaces a record made in Cloudflare only once an admin says so", async () => {

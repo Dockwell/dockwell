@@ -340,7 +340,7 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     await page.goto(`${origin}/activity?resource=${serviceId}&kind=changes&from=${to + 1}`);
     await remove.waitFor();
     // Once the narrowed list has loaded, whether or not anything changed after firing.
-    await page.getByText("Nothing matches these filters.").or(page.getByRole("table")).first().waitFor();
+    await page.getByText("Nothing matches these filters").or(page.getByRole("table")).first().waitFor();
     if (await page.getByRole("row", { name: new RegExp(summary) }).count()) {
       fail("Activity from after firing lists the deploy from before it");
     }

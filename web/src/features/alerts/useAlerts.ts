@@ -93,13 +93,25 @@ export function channelStatus(c: AlertChannelInfo): { status: Status; word: Mess
   return c.last.ok ? { status: "healthy", word: msg`Delivered` } : { status: "down", word: msg`Failing` };
 }
 
+/** Whether an alert rule is on (not disabled). */
+export function isRuleOn(rule: AlertRuleInfo): boolean {
+  return !rule.spec?.disabled;
+}
+
+/** How many alert rules exist and how many are on: one source for every count on Alerts. */
+export function ruleCounts(rules: readonly AlertRuleInfo[]): { on: number; total: number } {
+  let on = 0;
+  for (const r of rules) if (isRuleOn(r)) on++;
+  return { on, total: rules.length };
+}
+
 /** The channels each severity's rules send to: a rule that names none sends to every one. */
 export function routing(
   rules: readonly AlertRuleInfo[],
   channels: readonly AlertChannelInfo[],
 ): { severity: Severity; channels: string[]; rules: number }[] {
   return [Severity.CRITICAL, Severity.WARNING].map((severity) => {
-    const mine = rules.filter((r) => r.spec?.severity === severity && !r.spec?.disabled);
+    const mine = rules.filter((r) => r.spec?.severity === severity && isRuleOn(r));
     const names = new Set<string>();
     for (const r of mine) {
       const named = r.spec?.channels ?? [];

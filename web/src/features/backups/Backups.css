@@ -61,6 +61,45 @@
   line-height: 18px;
 }
 
+.backup-sheet-part {
+  white-space: nowrap;
+}
+
+.backup-sheet-skeleton {
+  display: inline-block;
+  vertical-align: -2px;
+}
+
+.backup-sheet-action {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  text-decoration: none;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.backup-sheet-action:hover,
+.backup-sheet-action:focus-visible {
+  text-decoration: underline;
+}
+
+.backup-sheet-action:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--focus-ring);
+}
+
+.is-phone .backup-sheet-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -13px;
+}
+
 .backup-state {
   display: flex;
   flex-direction: column;

@@ -13,6 +13,8 @@ import {
   type TrafficIngress,
   TrafficProblem,
   type TrafficReplica,
+  type TrafficRoute,
+  type WebsiteInfo,
 } from "@dockwell/api";
 import { Button, Callout, CopyButton, Glyph, Loading, Sheet, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
@@ -21,12 +23,15 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
+import { environmentOf } from "../apps/app";
+import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
+import { useWebsites } from "../websites/website";
 import {
   ReplicaActionButton,
   ServerProblemActions,
@@ -163,6 +168,21 @@ export function TrafficPathView({ path }: { path: Path }) {
     if (problem && !serverWide.some((w) => w.serverId === r.serverId && sameServerWide(w.problem, problem)))
       serverWide.push({ serverId: r.serverId, serverName: r.serverName, problem });
   }
+  const websites = useWebsites().data;
+  const services = useServices().data;
+  // Resolve a route's website via its service's environment, falling back to its project name (M1).
+  const websiteOfRoute = (route: TrafficRoute | undefined): WebsiteInfo | undefined => {
+    if (!route || !websites) return undefined;
+    const svc = route.serviceId ? services?.find((s) => s.id === route.serviceId) : undefined;
+    if (svc) {
+      const byEnv = websites.find((w) => w.environmentId === environmentOf(svc));
+      if (byEnv) return byEnv;
+    }
+    return route.project ? websites.find((w) => w.name === route.project) : undefined;
+  };
+  // The site's own domain is already in the line, so it isn't said twice; an alias names the site (as Domains does).
+  const websiteTitle = (site: WebsiteInfo) =>
+    site.domain && site.domain !== path.domain ? t`Website · ${site.domain}` : t`Website`;
   // A domain whose routes reach more than one app names each app above its replicas.
   const byService: [string, TrafficReplica[]][] = [];
   for (const r of path.replicas) {
@@ -223,25 +243,32 @@ export function TrafficPathView({ path }: { path: Path }) {
             <Trans>Route</Trans>
           </h3>
           <ul className="traffic-list">
-            {path.routes.map((r) => (
-              <li key={r.path || "/"} className="traffic-item">
-                <span className="traffic-mono">
-                  {path.domain}
-                  {r.path || "/"}
-                </span>
-                <span className="traffic-meta">
-                  {/* The app, as a name in the line, which opens its page; where it is, after it. */}
-                  {r.serviceId ? (
-                    <Link to="/apps/$serviceId" params={{ serviceId: r.serviceId }} className="traffic-name">
-                      {r.service}
-                    </Link>
-                  ) : (
-                    <span className="traffic-name">{r.service}</span>
-                  )}{" "}
-                  {r.project ? t`in ${r.project} / ${r.environment}` : null}
-                </span>
-              </li>
-            ))}
+            {path.routes.map((r) => {
+              const site = websiteOfRoute(r);
+              return (
+                <li key={r.path || "/"} className="traffic-item">
+                  <span className="traffic-mono">
+                    {path.domain}
+                    {r.path || "/"}
+                  </span>
+                  <span className="traffic-meta">
+                    {/* The website or app, as a name in the line, which opens its page; where it is, after it. */}
+                    {site ? (
+                      <Link to="/websites/$websiteId" params={{ websiteId: site.id }} className="traffic-name">
+                        {websiteTitle(site)}
+                      </Link>
+                    ) : r.serviceId ? (
+                      <Link to="/apps/$serviceId" params={{ serviceId: r.serviceId }} className="traffic-name">
+                        {r.service}
+                      </Link>
+                    ) : (
+                      <span className="traffic-name">{r.service}</span>
+                    )}{" "}
+                    {!site && r.project ? t`in ${r.project} / ${r.environment}` : null}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </li>
         <li className="traffic-step" aria-labelledby="traffic-replicas">
@@ -271,21 +298,26 @@ export function TrafficPathView({ path }: { path: Path }) {
           ) : null}
           {byService.length > 1 ? (
             <div className="traffic-groups">
-              {byService.map(([service, replicas]) => (
-                <section key={service} className="traffic-group" aria-label={service}>
-                  <h4 className="traffic-group-title">{service}</h4>
-                  <ul className="traffic-list">
-                    {replicas.map((r) => (
-                      <ReplicaRow
-                        key={`${r.service}@${r.serverId}`}
-                        replica={r}
-                        mesh={path.mesh}
-                        serviceId={path.routes.find((route) => route.service === r.service)?.serviceId}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              ))}
+              {byService.map(([service, replicas]) => {
+                const route = path.routes.find((rt) => rt.service === service);
+                const site = websiteOfRoute(route);
+                const heading = site ? websiteTitle(site) : service;
+                return (
+                  <section key={service} className="traffic-group" aria-label={heading}>
+                    <h4 className="traffic-group-title">{heading}</h4>
+                    <ul className="traffic-list">
+                      {replicas.map((r) => (
+                        <ReplicaRow
+                          key={`${r.service}@${r.serverId}`}
+                          replica={r}
+                          mesh={path.mesh}
+                          serviceId={site ? undefined : route?.serviceId}
+                        />
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
             </div>
           ) : (
             <ul className="traffic-list traffic-replicas">

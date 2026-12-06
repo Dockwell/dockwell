@@ -30,9 +30,12 @@ import { useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { formatBytes } from "../../lib/format";
+import { appOf, environmentOf, nameOf } from "../apps/app";
+import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
+import { useFleetView } from "../servers/useFleet";
 import { BackupSealFields, useBackupSeal } from "./BackupSealFields";
 import { StoragePicker } from "./StoragePicker";
 import { freeDestinationName, pickerStatus, useStorage } from "./storage";
@@ -71,6 +74,8 @@ export function BackUpSheet({
   const client = useMemo(() => createClient(BackupService, transport), [transport]);
   const may = useMay();
   const mayPlanInstall = may(ChangeService.method.proposeChange, { install: true });
+  const { servers } = useFleetView();
+  const services = useServices().data;
   const storage = useStorage(destinations);
   const seal = useBackupSeal();
   const [volumeId, setVolumeId] = useState(chosen ?? volumes[0]?.id ?? "");
@@ -89,6 +94,24 @@ export function BackUpSheet({
   );
   const said = preview.data;
   const running = said?.running ?? [];
+  // Resolve the server name from the explicit prop, the chosen volume/website, services mounting it, or a single-server fleet (L3).
+  const volumeServerName = useMemo(() => {
+    if (serverId) return servers?.find((s) => s.id === serverId)?.name ?? "";
+    if (choice?.serverName) return choice.serverName;
+    if (choice?.serverId) return servers?.find((s) => s.id === choice.serverId)?.name ?? "";
+    if (choice && !choice.websiteId && services) {
+      const mounters = services.filter(
+        (s) =>
+          environmentOf(s) === choice.environment &&
+          (appOf(s)?.mounts.some((m) => m.source.case === "volume" && m.source.value === choice.name) ||
+            (said?.running ?? []).includes(nameOf(s))),
+      );
+      const names = [...new Set(mounters.flatMap((s) => s.deployments.map((d) => d.serverName)).filter(Boolean))];
+      if (names.length === 1) return names[0] ?? "";
+    }
+    return servers?.length === 1 ? (servers[0]?.name ?? "") : "";
+  }, [serverId, servers, choice, services, said?.running]);
+  const serverName = volumeServerName;
   const list = new Intl.ListFormat(undefined, { style: "long", type: "conjunction" }).format(running);
   const name = choice?.name ?? "";
   // Backing up is a developer's, and an admin's in a protected environment (ADR 0049): off, with why, otherwise.
@@ -110,6 +133,26 @@ export function BackUpSheet({
     selectedStatus.state !== "ready" &&
     selectedStatus.state !== "available";
   const storageReady = !storageBlocked && (!needsDestination || (seal.ready && mayPlanInstall.allowed));
+  const stayingOnDisk = pickedStorage === "";
+  const canAddStorage = !storage.isPending && storage.items.length === 0 && mayPlanInstall.allowed;
+  const hasEstimate = said !== undefined && said.estimateBytes > 0n;
+  const hasFree = said !== undefined && said.freeBytes > 0n;
+  const estFormatted = hasEstimate ? formatBytes(said.estimateBytes, i18n.locale) : "";
+  const freeFormatted = hasFree ? formatBytes(said.freeBytes, i18n.locale) : "";
+  // On disk alone, size and free space share the same disk; when copying to storage, name the server for free space (M3, L3).
+  const diskSize =
+    hasEstimate && hasFree
+      ? t`about ${estFormatted}, ${freeFormatted} free`
+      : hasEstimate
+        ? t`about ${estFormatted}`
+        : hasFree
+          ? t`${freeFormatted} free`
+          : "";
+  const serverFree = hasFree
+    ? serverName
+      ? t`${serverName} has ${freeFormatted} free`
+      : t`${freeFormatted} free on the server`
+    : "";
 
   const startBackup = async (destinationName: string) => {
     setBusy(true);
@@ -257,7 +300,11 @@ export function BackUpSheet({
             value={pickedStorage}
             onChange={setPickedStorage}
             noneLabel={t`Nowhere else`}
-            noneHint={t`Stays on the server's own disk, unencrypted`}
+            noneHint={
+              serverName
+                ? t`Stays on ${serverName}'s disk, unencrypted`
+                : t`Stays on the server's own disk, unencrypted`
+            }
             mayPlanInstall={mayPlanInstall}
             onAdd={() => setConnModal({ mode: "add" })}
             onNewFrom={(connection) => setConnModal({ mode: "from", connection })}
@@ -265,14 +312,52 @@ export function BackUpSheet({
           />
         ) : null}
         {needsDestination ? <BackupSealFields seal={seal} /> : null}
-        <p className="backup-sheet-note">
-          <Trans>
-            It stays on the server's own disk, with owners and permissions as they are, so it goes if the server does.
-          </Trans>{" "}
-          {said && said.estimateBytes > 0n
-            ? t`It takes about ${formatBytes(said.estimateBytes, i18n.locale)}, and the disk has ${formatBytes(said.freeBytes, i18n.locale)} free.`
-            : null}
-        </p>
+        {stayingOnDisk ? (
+          <p className="backup-sheet-note">
+            <span>{serverName ? t`Stays on ${serverName}'s disk` : t`Stays on the server's disk`}</span>
+            {preview.isLoading ? (
+              <>
+                {" "}
+                <span className="backup-sheet-part">
+                  {"· "}
+                  <Skeleton width={110} height={14} className="backup-sheet-skeleton" />
+                </span>
+              </>
+            ) : diskSize ? (
+              <>
+                {" "}
+                <span className="backup-sheet-part">{`· ${diskSize}`}</span>
+              </>
+            ) : null}
+            {canAddStorage ? (
+              <>
+                {" "}
+                <span className="backup-sheet-part">
+                  {"· "}
+                  <button type="button" className="backup-sheet-action" onClick={() => setConnModal({ mode: "add" })}>
+                    <Trans>Add storage</Trans>
+                  </button>
+                </span>
+              </>
+            ) : null}
+          </p>
+        ) : preview.isLoading ? (
+          <p className="backup-sheet-note">
+            <Skeleton width={140} height={14} className="backup-sheet-skeleton" />
+          </p>
+        ) : hasEstimate || serverFree ? (
+          <p className="backup-sheet-note">
+            {hasEstimate ? <span>{t`About ${estFormatted}`}</span> : null}
+            {hasEstimate && serverFree ? (
+              <>
+                {" "}
+                <span className="backup-sheet-part">{`· ${serverFree}`}</span>
+              </>
+            ) : serverFree ? (
+              <span>{serverFree}</span>
+            ) : null}
+          </p>
+        ) : null}
         {failure ? (
           <Callout tone="critical" title={t`This didn't start`}>
             {failure}
