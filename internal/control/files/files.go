@@ -491,6 +491,8 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		return cerr
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, err)
+	case errors.Is(err, agentapi.ErrAgentOutdated):
+		return authapi.ReasonError(connect.CodeFailedPrecondition, err, "agent_outdated")
 	case errors.Is(err, resource.ErrLost), errors.Is(err, resource.ErrNotConnected):
 		return authapi.ReasonError(connect.CodeUnavailable, err, "server_offline")
 	case errors.Is(err, context.DeadlineExceeded):

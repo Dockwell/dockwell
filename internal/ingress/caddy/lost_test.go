@@ -142,8 +142,8 @@ func TestARouteStepLeavesACopyCaddyWontLoadOnRealCaddy(t *testing.T) {
 	m := &ingress.Manager{Client: dockertest.New(t).Client(), Proxy: c.Caddy, Dir: c.Dir, Logger: slog.New(slog.DiscardHandler)}
 	leftAlone := func(step string, err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "wasn't made") || !strings.Contains(err.Error(), "docker logs") {
-			t.Errorf("%s = %v, want it to say it didn't, why, and what to do", step, err)
+		if resource.ReasonOf(err) != resource.ReasonIngressConfig || !strings.Contains(err.Error(), "wasn't made") {
+			t.Errorf("%s = %v, want an ingress configuration failure", step, err)
 		}
 		if st, err := c.Status(t.Context()); err != nil || !st.Running {
 			t.Fatalf("after %s, Status = %+v, %v, want Caddy left running", step, st, err)

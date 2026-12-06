@@ -22,6 +22,7 @@ import (
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/store"
@@ -133,6 +134,34 @@ func (r *reader) waitCaughtUp() {
 		defer r.mu.Unlock()
 		return r.caught > 0
 	})
+}
+
+func TestReadStoppedIngressLog(t *testing.T) {
+	t.Parallel()
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	e := f.addDockerServer(t)
+	e.AddContainer(docker.Container{
+		Name:   "/" + ingress.ContainerName,
+		Config: docker.Config{Labels: map[string]string{docker.LabelIngress: "caddy"}},
+	})
+	e.Print(ingress.ContainerName, docker.Stderr, "admin endpoint did not start")
+	lc := logClient(b, b.origin)
+	logs, err := lc.ReadLogs(t.Context(), connect.NewRequest(&dockwellv1.ReadLogsRequest{
+		Id: ingress.ContainerName, Server: "hz-1",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, chunk := range logs.Msg.GetChunks() {
+		for _, line := range chunk.GetLines() {
+			lines = append(lines, line.GetText())
+		}
+	}
+	if !slices.Equal(lines, []string{"admin endpoint did not start"}) {
+		t.Errorf("ingress log = %q, statuses %v", lines, logs.Msg.GetServers())
+	}
 }
 
 // A service's logs follow it through a deploy. A deploy that fails and is rolled

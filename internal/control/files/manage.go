@@ -24,6 +24,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	ids "github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -267,9 +268,18 @@ func checkWrite(path string) error {
 // MakeFile makes an empty file or a folder on a server.
 func (h *Handler) MakeFile(ctx context.Context, req *connect.Request[dockwellv1.MakeFileRequest]) (*connect.Response[dockwellv1.MakeFileResponse], error) {
 	path, kind, proof := req.Msg.GetPath(), req.Msg.GetType(), req.Msg.GetProof()
+	owner := req.Msg.GetFolderOwner()
 	w, err := h.start(ctx, req.Msg.GetServerId(), opMake, path, func() error {
 		if kind != dockwellv1.FileType_FILE_TYPE_FILE && kind != dockwellv1.FileType_FILE_TYPE_DIRECTORY {
 			return errors.New("say what to make: FILE_TYPE_FILE or FILE_TYPE_DIRECTORY")
+		}
+		if owner != "" {
+			if kind != dockwellv1.FileType_FILE_TYPE_DIRECTORY {
+				return errors.New("an explicit owner can only be set when making a folder")
+			}
+			if _, _, err := resource.ParseOwner(owner); err != nil {
+				return err
+			}
 		}
 		return checkWrite(path)
 	})
@@ -284,9 +294,9 @@ func (h *Handler) MakeFile(ctx context.Context, req *connect.Request[dockwellv1.
 	if proof != "" {
 		confirmed = path
 	}
-	out, err := w.session.MakeFile(ctx, path, kind, confirmed)
+	out, err := w.session.MakeFile(ctx, path, kind, confirmed, owner)
 	if err == nil && w.covered(ctx, proof, path, out.GetRefusal()) {
-		out, err = w.session.MakeFile(ctx, path, kind, path)
+		out, err = w.session.MakeFile(ctx, path, kind, path, owner)
 	}
 	if err != nil {
 		return nil, w.called(ctx, path, err)

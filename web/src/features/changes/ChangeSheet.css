@@ -1140,3 +1140,40 @@ code.plan-server-chip .middle-name-head {
 .plan-sheet .dw-sheet-sub {
   font-variant-ligatures: no-contextual;
 }
+
+.plan-ingress-diagnostic {
+  min-width: 0;
+}
+
+.plan-ingress-log {
+  max-block-size: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font: var(--text-code-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plan-ingress-ports {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.plan-ingress-port {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.plan-ingress-ports dd,
+.plan-ingress-ports ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}

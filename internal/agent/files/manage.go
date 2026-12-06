@@ -17,7 +17,9 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/mounts"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // What a person makes, moves and deletes on a server, for FileService (ADR 0045).
@@ -230,6 +232,20 @@ func leftBehind(r *agentv1.FileRefusal, began *atomic.Bool, doing string) *agent
 // Make makes an empty file or a folder at p, never over what's there. confirmed is
 // the path a passkey confirmed, if any, where p is a way back in.
 func (s *Server) Make(ctx context.Context, p string, kind dockwellv1.FileType, confirmed string) (*agentv1.MakeFileResult, error) {
+	return s.makeFile(ctx, p, kind, confirmed, nil)
+}
+
+// MakeOwnedFolder makes a directory for a website's web server using the same
+// path checks and passkey requirement as Make.
+func (s *Server) MakeOwnedFolder(ctx context.Context, p, owner, confirmed string) (*agentv1.MakeFileResult, error) {
+	uid, gid, err := resource.ParseOwner(owner)
+	if err != nil {
+		return nil, err
+	}
+	return s.makeFile(ctx, p, dockwellv1.FileType_FILE_TYPE_DIRECTORY, confirmed, &[2]uint32{uid, gid})
+}
+
+func (s *Server) makeFile(ctx context.Context, p string, kind dockwellv1.FileType, confirmed string, owner *[2]uint32) (*agentv1.MakeFileResult, error) {
 	if err := CheckPath(p); err != nil {
 		return nil, err
 	}
@@ -241,13 +257,13 @@ func (s *Server) Make(ctx context.Context, p string, kind dockwellv1.FileType, c
 	}
 	var began atomic.Bool
 	return attempt(ctx, s, p, func(ctx context.Context, t *trail) (*agentv1.MakeFileResult, error) {
-		return s.make(ctx, t, p, kind, confirmed, &began), nil
+		return s.make(ctx, t, p, kind, confirmed, owner, &began), nil
 	}, func(r *agentv1.FileRefusal) *agentv1.MakeFileResult {
 		return &agentv1.MakeFileResult{Refusal: leftBehind(r, &began, "making it")}
 	})
 }
 
-func (s *Server) make(ctx context.Context, t *trail, p string, kind dockwellv1.FileType, confirmed string, began *atomic.Bool) *agentv1.MakeFileResult {
+func (s *Server) make(ctx context.Context, t *trail, p string, kind dockwellv1.FileType, confirmed string, owner *[2]uint32, began *atomic.Bool) *agentv1.MakeFileResult {
 	refuse := func(r *agentv1.FileRefusal) *agentv1.MakeFileResult { return &agentv1.MakeFileResult{Refusal: r} }
 	tg, refusal := s.targetOf(t, s.guard(ctx), p)
 	if refusal != nil {
@@ -273,6 +289,21 @@ func (s *Server) make(ctx context.Context, t *trail, p string, kind dockwellv1.F
 	began.Store(true)
 	if ctx.Err() != nil {
 		return refuse(notAnswering(tg.where))
+	}
+	if owner != nil {
+		st, err := makeOwnedAt(tg.dir(), tg.name, *owner)
+		switch {
+		case errors.Is(err, unix.EEXIST):
+			return refuse(exists(tg.where, "nothing was made"))
+		case err != nil:
+			return refuse(&agentv1.FileRefusal{
+				Kind: agentv1.FileRefusal_KIND_DENIED, Path: tg.where,
+				Message: fmt.Sprintf("the agent can't make %s as requested: %v. %s", tg.where, err, fixFor(err)),
+			})
+		}
+		return &agentv1.MakeFileResult{Made: &dockwellv1.MakeFileResponse{
+			Path: tg.where, File: entry(tg.name, &st, owners{}), WayBackIn: wayIn,
+		}}
 	}
 	fd, err := makeAt(tg.dir(), tg.name, kind)
 	if errors.Is(err, unix.EEXIST) {
@@ -338,6 +369,53 @@ func makeAt(dir int, name string, kind dockwellv1.FileType) (int, error) {
 		return -1, err
 	}
 	return unix.Openat(dir, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+}
+
+// makeOwnedAt sets the owner and mode before the directory appears at name.
+func makeOwnedAt(dir int, name string, owner [2]uint32) (st unix.Stat_t, err error) {
+	stage := ".dockwell-" + id.New("mkdir")
+	if err := unix.Mkdirat(dir, stage, 0o700); err != nil {
+		return st, err
+	}
+	fd, err := unix.Openat(dir, stage, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return st, err
+	}
+	defer unix.Close(fd)
+	if err := unix.Fstat(fd, &st); err != nil {
+		return st, err
+	}
+	if st.Uid != uint32(unix.Geteuid()) || !emptyDir(fd) { //nolint:gosec // a user ID fits
+		return st, errors.New("the folder changed before the agent could set its owner")
+	}
+	same := func(at string) bool {
+		var got unix.Stat_t
+		return unix.Fstatat(dir, at, &got, unix.AT_SYMLINK_NOFOLLOW) == nil && got.Dev == st.Dev && got.Ino == st.Ino
+	}
+	defer func() {
+		if err != nil && same(stage) {
+			_ = unix.Unlinkat(dir, stage, unix.AT_REMOVEDIR)
+		}
+	}()
+	if err := unix.Fchown(fd, int(owner[0]), int(owner[1])); err != nil {
+		return st, fmt.Errorf("can't set the folder's owner: %w", err)
+	}
+	if err := unix.Fchmod(fd, madeDirMode); err != nil {
+		return st, err
+	}
+	if err := unix.Fstat(fd, &st); err != nil {
+		return st, err
+	}
+	if !same(stage) {
+		return st, errors.New("the folder changed before the agent could put it in place")
+	}
+	if err := unix.Renameat2(dir, stage, dir, name, unix.RENAME_NOREPLACE); err != nil {
+		return st, err
+	}
+	if !same(name) {
+		return st, errors.New("the folder changed as the agent put it in place")
+	}
+	return st, nil
 }
 
 // ownLike gives what fd is open on its folder's owner and group, as what's made in a

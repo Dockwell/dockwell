@@ -134,7 +134,7 @@ export function PolicySheet({
   onClose,
 }: {
   volumes: readonly VolumeChoice[];
-  destinations: readonly BackupDestinationInfo[];
+  destinations?: readonly BackupDestinationInfo[];
   /** A schedule to change, as it is now; unset makes a new one (#793). */
   editing?: BackupPolicyInfo;
   onClose: () => void;

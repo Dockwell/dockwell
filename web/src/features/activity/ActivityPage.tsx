@@ -56,6 +56,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { DeploySource } from "../changes/DeploySource";
 import { BecauseNotice, FailureNotice, MachineWords } from "../changes/FailureNotice";
 import { useFieldRows } from "../changes/fields";
+import { IngressFailure, isIngressFailure } from "../changes/IngressFailure";
 import { PlanSteps } from "../changes/PlanSteps";
 import { canUndo, cleansDocker, failedStep, shortFingerprint, wentOffline } from "../changes/plan";
 import { RollbackLine, rollbackSubject, useRollbackWord } from "../changes/RollbackLine";
@@ -1222,7 +1223,7 @@ function Detail({
         <RollbackLine change={change} subject={rollbackSubject(full.data?.change?.plan ?? change.plan)} />
       ) : null}
       {change?.state === ChangeState.FAILED && change.error && !wentOffline(change) ? (
-        <FailureNotice message={change.error} detail={failedStep(change)?.detail} />
+        <ActivityFailure change={full.data?.change ?? change} />
       ) : null}
       {change &&
       ((change.state === ChangeState.FAILED && !wentOffline(change)) ||
@@ -1634,5 +1635,14 @@ function ActivitySkeleton({ phone }: { phone: boolean }) {
         <Table columns={columns} rows={[]} loading loadingRows={6} loadingLabel={t`Loading activity`} />
       )}
     </section>
+  );
+}
+
+function ActivityFailure({ change }: { change: Change }) {
+  const failed = failedStep(change);
+  return isIngressFailure(failed) ? (
+    <IngressFailure key={change.id} change={change} step={failed} />
+  ) : (
+    <FailureNotice message={change.error} detail={failed?.detail} />
   );
 }

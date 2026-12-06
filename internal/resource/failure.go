@@ -54,6 +54,13 @@ const (
 	ReasonSSHRefused = "ssh_refused"
 	// ReasonHostKeyChanged means a pinned SFTP identity did not match.
 	ReasonHostKeyChanged = "host_key_changed"
+	// The ingress's startup and port failures have actions in change progress.
+	ReasonIngressTimeout = "ingress_admin_timeout"
+	ReasonIngressStart   = "ingress_start"
+	ReasonIngressStopped = "ingress_stopped"
+	ReasonIngressPorts   = "ingress_ports"
+	ReasonIngressBusy    = "ingress_busy"
+	ReasonIngressConfig  = "ingress_config"
 )
 
 func (f *Failure) Error() string { return f.Err.Error() }

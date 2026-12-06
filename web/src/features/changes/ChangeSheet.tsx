@@ -100,6 +100,7 @@ import { ConfirmAccess } from "./ConfirmAccess";
 import { BecauseNotice, FailureNotice, MachineWords } from "./FailureNotice";
 import { useFieldRows } from "./fields";
 import { followChange } from "./follow";
+import { IngressFailure, isIngressFailure } from "./IngressFailure";
 import { MiddleName, NamedLine } from "./MiddleName";
 import {
   type Notice,
@@ -1840,6 +1841,8 @@ function PlanBody({
             <>
               {failed && isBuildMemoryFailure(failed.reason) ? (
                 <ChangeBuildMemoryNotice step={failed} changeId={change.id} onLeave={onLeave} />
+              ) : isIngressFailure(failed) ? (
+                <IngressFailure key={change.id} change={change} step={failed} />
               ) : (
                 <FailureNotice
                   message={change.error || t`A step failed, so the change stopped there.`}
@@ -2228,12 +2231,11 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   // containers restart with new addresses (#1060's review, H2).
   const networkMove = dockerNetworkMove(plan);
   const restarting = networkMove?.containers.filter((c) => c.restarts).length ?? 0;
+  const restartSummary = plural(restarting, { one: "# container restarts", other: "# containers restart" });
   const running = networkMove?.remove ? (
     <Trans>nothing uses it, so nothing stops</Trans>
   ) : networkMove && restarting > 0 ? (
-    <Trans>
-      connections over it drop, and {plural(restarting, { one: "# container restarts", other: "# containers restart" })}
-    </Trans>
+    <Trans>connections over it drop, and {restartSummary}</Trans>
   ) : networkMove ? (
     <Trans>connections over it drop while its containers move</Trans>
   ) : stopsWorkload ? (

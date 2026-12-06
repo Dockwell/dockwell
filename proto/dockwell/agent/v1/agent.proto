@@ -1223,6 +1223,7 @@ message Call {
     SearchFilesCall search_files = 494;
     DownloadFileFromURLCall download_file_from_url = 495;
     CancelFileDownloadCall cancel_file_download = 496;
+    MakeOwnedFolderCall make_owned_folder = 497;
     // Live sockets and process details take 430 to 439.
     ListSocketsCall list_sockets = 430;
     ProcessDetailCall process_detail = 431;
@@ -2404,6 +2405,14 @@ message MakeFileCall {
   string confirmed_path = 3;
 }
 
+// MakeOwnedFolderCall makes a directory with an explicit owner and answers with
+// MakeFileResult. A separate call ensures older agents refuse before writing.
+message MakeOwnedFolderCall {
+  string path = 1;
+  string owner = 2;
+  string confirmed_path = 3;
+}
+
 // MakeFileResult answers a MakeFileCall.
 message MakeFileResult {
   // What was made. Unset when the agent refused.
@@ -3500,6 +3509,8 @@ message ContainersResult {
   int32 ingress = 2;
   // How many more Docker has that didn't fit.
   int32 unlisted = 3;
+  // The full ID of Dockwell's ingress, only for an exact lookup of its name.
+  string ingress_id = 4;
 }
 
 // LogSourcesResult lists the containers a service has logs from.

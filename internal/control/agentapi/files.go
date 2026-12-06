@@ -114,8 +114,17 @@ func (s *Session) Version() string { return s.version }
 
 // MakeFile asks the agent to make an empty file or a folder. confirmed is the path a
 // passkey confirmed, if any.
-func (s *Session) MakeFile(ctx context.Context, path string, kind dockwellv1.FileType, confirmed string) (*agentv1.MakeFileResult, error) {
-	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_MakeFile{MakeFile: &agentv1.MakeFileCall{Path: path, Type: kind, ConfirmedPath: confirmed}}}, FileTimeout, nil)
+func (s *Session) MakeFile(ctx context.Context, path string, kind dockwellv1.FileType, confirmed, owner string) (*agentv1.MakeFileResult, error) {
+	call := &agentv1.Call{Call: &agentv1.Call_MakeFile{MakeFile: &agentv1.MakeFileCall{Path: path, Type: kind, ConfirmedPath: confirmed}}}
+	if owner != "" {
+		call.Call = &agentv1.Call_MakeOwnedFolder{MakeOwnedFolder: &agentv1.MakeOwnedFolderCall{
+			Path: path, Owner: owner, ConfirmedPath: confirmed,
+		}}
+	}
+	r, err := s.call(ctx, call, FileTimeout, nil)
+	if owner != "" && unknownCall(err) {
+		return nil, ErrAgentOutdated
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -114,6 +115,47 @@ func testAPersonManagesAServersFiles(t *testing.T, backend store.Backend) {
 			t.Errorf("what a file holds is on record: %v", events[i])
 		}
 	}
+}
+
+func TestMakeOwnedWebsiteFolderUsesFilesStepUp(t *testing.T) {
+	t.Parallel()
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	id := f.addServer(t, false).id.ServerID
+	c := fileClient(b, b.origin)
+	parent := filepath.Join(t.TempDir(), ".ssh")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(parent, "new")
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	if uid == 0 {
+		uid, gid = 82, 82
+	}
+	makeDir := func(proof string) (*connect.Response[dockwellv1.MakeFileResponse], error) {
+		return c.MakeFile(t.Context(), connect.NewRequest(&dockwellv1.MakeFileRequest{
+			ServerId: id, Path: path, Type: dockwellv1.FileType_FILE_TYPE_DIRECTORY,
+			FolderOwner: resource.FormatOwner(uid, gid), Proof: proof,
+		}))
+	}
+	if _, err := makeDir(""); reasonOf(err) != "needs_step_up" {
+		t.Fatalf("making an owned folder in .ssh without proof = %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the agent changed the path before approval: %v", err)
+	}
+	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_MAKE_WAY_BACK_IN, id+":"+path)
+	out, err := makeDir(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := out.Msg.GetFile(); e.GetUid() != uid || e.GetGid() != gid || e.GetMode() != "drwxr-xr-x" || !out.Msg.GetWayBackIn() {
+		t.Errorf("made folder = %v, want owner %d:%d, mode 0755 and step-up", e, uid, gid)
+	}
+	if _, err := makeDir(""); reasonOf(err) != "file_exists" {
+		t.Errorf("retry over an existing folder = %v", err)
+	}
+	waitForFileEvent(t, b, id, "file.make", path)
 }
 
 // No token makes, moves or deletes anything on a server, whatever its scope.

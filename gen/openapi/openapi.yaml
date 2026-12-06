@@ -8382,7 +8382,7 @@ paths:
             description: |-
                 MakeFile makes an empty file, or a folder with nothing in it, never over
                  what's there, which fails with the reason "file_exists". It takes its
-                 folder's owner and group. No API token can call it. Each one is on the
+                 folder's owner and group unless a folder's owner is supplied. No API token can call it. Each one is on the
                  timeline. See docs/adr/0045-a-file-manager-on-a-server.md.
             operationId: FileService_MakeFile
             parameters:
@@ -31287,6 +31287,10 @@ components:
                          everything else, then refuses with the reason needs_step_up. With it,
                          path has to be where the server resolves it, as ListFiles gives a
                          folder.
+                folderOwner:
+                    type: string
+                    description: Optional owner for a new directory, as numeric uid:gid.
+                        Empty inherits ownership.
             description: MakeFileRequest makes an empty file or a folder.
         MakeFileResponse:
             type: object

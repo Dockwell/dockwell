@@ -38,6 +38,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/paging"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/service"
@@ -240,6 +241,7 @@ type target struct {
 	// forgotten is what a deletion put out of reach.
 	forgotten revision.Forgotten
 	servers   []server
+	ingress   bool
 }
 
 func (t *target) proto() *dockwellv1.LoggedService {
@@ -259,7 +261,7 @@ func (t *target) subject() string {
 // containerName is the name a container target goes by, which a follow reads whatever
 // holds. A service has none.
 func (t *target) containerName() string {
-	if t.container == "" {
+	if t.container == "" || t.ingress {
 		return ""
 	}
 	return t.ref.Name
@@ -284,6 +286,19 @@ func (h *Handler) resolveAny(ctx context.Context, name, project, environment, on
 	}
 	if project != "" || environment != "" {
 		return nil, authapi.ReasonError(connect.CodeInvalidArgument, errors.New("a server names a container, which lives in no project or environment, so leave those out"), "invalid")
+	}
+	if name == ingress.ContainerName {
+		s, containerID, err := h.containers.FindIngressLog(ctx, onServer)
+		if err != nil {
+			return nil, err
+		}
+		if containerID != "" {
+			return &target{
+				id: containerID, container: containerID, ingress: true,
+				ref:     resource.Ref{Kind: container.Kind, Scope: s.ID, Name: name},
+				servers: []server{{id: s.ID, name: s.Name, placed: true}},
+			}, nil
+		}
 	}
 	s, c, err := h.containers.Find(ctx, onServer, name)
 	if err != nil {
