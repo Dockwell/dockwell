@@ -15,7 +15,7 @@ import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import { createPasskey, passkeysAvailable } from "../../lib/webauthn";
 import { shortVersion } from "../shell/version";
 import { CopyCommand } from "../system/CopyCommand";
-import { StandalonePage } from "../system/StandalonePage";
+import { AuthLayout } from "./AuthLayout";
 import { useDeviceName } from "./device";
 import { useAuthError } from "./messages";
 import { useAuthState, useClaimCommand, useRefreshAuth } from "./useAuthState";
@@ -434,28 +434,42 @@ function AlreadyClaimed({ signedIn }: { signedIn: boolean }) {
   const { t } = useLingui();
   const navigate = useNavigate();
   return (
-    <StandalonePage title={t`Already claimed`}>
-      <header className="standalone-head">
-        <h1 className="dw-text-title">
-          <Trans>This install already has an owner</Trans>
-        </h1>
-        <p className="standalone-lead">
-          <Trans>A claim link works only until someone claims the install. Sign in instead.</Trans>
-        </p>
-      </header>
-      <div className="auth-actions">
-        <Button
-          variant="primary"
-          icon={signedIn ? "home" : "key"}
-          onClick={() => void navigate({ to: signedIn ? "/" : "/sign-in" })}
-        >
-          {signedIn ? <Trans>Go to the overview</Trans> : <Trans>Sign in</Trans>}
-        </Button>
-      </div>
-      <p className="auth-small">
-        <Trans>Lost your passkey? Run this on the server over SSH. It prints a sign-in link that works once.</Trans>
-      </p>
-      <CopyCommand command="dockwell recover" />
-    </StandalonePage>
+    <AuthLayout
+      title={t`Already claimed`}
+      after={
+        <section className="signin-recover" aria-labelledby="claim-recover-title">
+          <div className="signin-recover-text">
+            <h2 id="claim-recover-title">
+              <Trans>Lost your passkey?</Trans>
+            </h2>
+            <p>
+              <Trans>Run this on the server over SSH. It prints a sign-in link that works once.</Trans>
+            </p>
+          </div>
+          <CopyCommand command="dockwell recover" />
+        </section>
+      }
+    >
+      <section className="dw-panel signin-panel" aria-labelledby="already-claimed-title">
+        <div className="signin-head">
+          <h1 id="already-claimed-title" className="dw-text-title">
+            <Trans>This install already has an owner</Trans>
+          </h1>
+          <p>
+            <Trans>A claim link works only until someone claims the install. Sign in instead.</Trans>
+          </p>
+        </div>
+        <div className="signin-buttons">
+          <Button
+            variant="primary"
+            size="lg"
+            icon={signedIn ? "home" : "key"}
+            onClick={() => void navigate({ to: signedIn ? "/" : "/sign-in" })}
+          >
+            {signedIn ? <Trans>Go to the overview</Trans> : <Trans>Sign in</Trans>}
+          </Button>
+        </div>
+      </section>
+    </AuthLayout>
   );
 }

@@ -94,11 +94,13 @@ describe("AcceptInvitePage", () => {
     ).toBeVisible();
   });
 
-  it("asks for the whole link when the part after # is missing", async () => {
-    renderAt("/invite", api());
+  it("asks for the whole link when the part after # is missing, in the shared centred auth card (#1073, G7)", async () => {
+    const { container } = renderAt("/invite", api());
     expect(
       await screen.findByRole("heading", { level: 1, name: "This page needs the whole link from your invite" }),
     ).toBeVisible();
+    expect(container.querySelector(".signin .signin-logo")).not.toBeNull();
+    expect(container.querySelector(".dw-panel.signin-panel")).not.toBeNull();
   });
 
   it("speaks Simplified Chinese", async () => {

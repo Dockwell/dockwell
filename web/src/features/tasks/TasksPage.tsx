@@ -265,14 +265,18 @@ export function TasksPage({ search, onSearch }: { search: TasksSearch; onSearch:
   const where =
     servers.length === 1 ? (servers[0] ?? "") : plural(servers.length, { one: "# server", other: "# servers" });
   const lead =
-    count === 0
-      ? t`Run a shell command, a command in an app or an HTTP request on a schedule`
-      : [
-          plural(count, { one: `# task on ${where}`, other: `# tasks on ${where}` }),
-          failedLately === 0
-            ? t`no failures in the last 24 h`
-            : plural(failedLately, { one: "# failed in the last 24 h", other: "# failed in the last 24 h" }),
-        ].join(" · ");
+    query.isPending || (query.error && count === 0)
+      ? undefined
+      : count === 0
+        ? servers.length > 0
+          ? plural(0, { one: `# task on ${where}`, other: `# tasks on ${where}` })
+          : plural(0, { one: "# task", other: "# tasks" })
+        : [
+            plural(count, { one: `# task on ${where}`, other: `# tasks on ${where}` }),
+            failedLately === 0
+              ? t`no failures in the last 24 h`
+              : plural(failedLately, { one: "# failed in the last 24 h", other: "# failed in the last 24 h" }),
+          ].join(" · ");
 
   const columns: TableColumn<TaskInfo>[] = [
     {

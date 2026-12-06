@@ -240,6 +240,7 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
   const who = useWhoWords();
   const places = usePlaces();
   const phone = useMediaQuery(PHONE_QUERY);
+  const onOverview = useMatch({ from: "/_shell/apps/$serviceId/", shouldThrow: false }) !== undefined;
   const onLogs = useMatch({ from: "/_shell/apps/$serviceId/logs", shouldThrow: false }) !== undefined;
   const now = useAgoNow(deployedAt(service));
   const [deploying, setDeploying] = useState(false);
@@ -395,7 +396,25 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
   ]);
   const deployLabel = runtime ? t`Change version` : t`Deploy`;
   const menuActions: MenuAction[] = [];
-  if (changeable && (opensAt || startable || resume)) {
+  // On a phone, the sticky primary bar shows on Overview only; on the other tabs its action moves here (#1073, G6).
+  const primaryInMenu = phone && !onOverview;
+  if (primaryInMenu && opensAt) {
+    menuActions.push({
+      id: "open",
+      icon: "external",
+      label: t({ message: "Open", context: "open an app at its domain" }),
+      href: opensAt,
+    });
+  } else if (primaryInMenu && (startable || resume)) {
+    menuActions.push({
+      id: resume ? "unpause" : "start",
+      icon: "play",
+      label: resume ? t`Unpause` : !isStopped && ranToEnd ? t`Run again` : t`Start`,
+      ...(resume ? mayEditRunState.off : mayStart.off),
+      onSelect: resume ? pause : start,
+    });
+  }
+  if (changeable && (opensAt || startable || resume || primaryInMenu)) {
     menuActions.push({ id: "deploy", icon: "deploy", label: deployLabel, ...mayChange.off, onSelect: deploy });
   }
   if (pausable) {
@@ -596,8 +615,8 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
           {children}
         </AppDeployAction.Provider>
       </LogsSearchButton>
-      {/* The logs tab has a bar of its own on a phone: Download and Copy. */}
-      {phone && !onLogs && changeable ? <div className="app-actionbar">{primary("lg")}</div> : null}
+      {/* On a phone, the sticky primary bar shows on Overview only; other tabs carry it in the header's menu (#1073, G6). */}
+      {phone && onOverview && changeable ? <div className="app-actionbar">{primary("lg")}</div> : null}
       {deploying && runtime ? <RuntimeSheet service={service} onClose={() => setDeploying(false)} /> : null}
       {deploying && !runtime ? <DeploySheet service={service} onClose={() => setDeploying(false)} /> : null}
     </Page>

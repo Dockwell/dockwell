@@ -1381,6 +1381,7 @@ table.audit-table,
   --cols: 1;
   display: grid;
   grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  align-items: start;
   gap: var(--space-6) var(--space-3);
 }
 

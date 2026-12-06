@@ -865,15 +865,15 @@ describe("a database's page", () => {
     );
   });
 
-  it("lists who can sign in and the databases in it, leaving out what the server made for itself", async () => {
-    renderAt("/databases/svc_db/users", api([aDatabase()]));
+  it("lists who can sign in and what each user owns without repeating the Databases table (#1073, G10)", async () => {
+    const db = aDatabase();
+    renderAt("/databases/svc_db/users", api([db]));
     const users = await screen.findByRole("table", { name: "Users of db" });
     const rows = within(users).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent(/^postgresCan do anythingpostgres/);
     expect(rows[1]).toHaveTextContent(/^shopSigns inshop/);
-    const schemas = screen.getByRole("table", { name: "Databases in db" });
-    expect(within(schemas).getAllByRole("row")[1]).toHaveTextContent("postgresIts own");
+    expect(screen.queryByRole("table", { name: "Databases in db" })).toBeNull();
     expect(screen.getByRole("link", { name: /Users/ })).toHaveTextContent("2");
   });
 

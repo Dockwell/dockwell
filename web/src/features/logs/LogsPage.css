@@ -216,6 +216,15 @@
   cursor: pointer;
 }
 
+/* On a phone a native select keeps a 44 px tap target and 16 px text so iOS never zooms (#1073, G9). */
+@media (pointer: coarse), (max-width: 639.98px) {
+  .logs-select select {
+    height: auto;
+    min-height: var(--touch-target);
+    font-size: 16px;
+  }
+}
+
 .logs-select-icon {
   position: absolute;
   top: 50%;

@@ -452,6 +452,15 @@ a.databases-engine:hover .databases-engine-plus {
   cursor: not-allowed;
 }
 
+@media (max-width: 639.98px) {
+  .databases-inline-act {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
 /* The list on a phone, as M-Apps draws a list. */
 .databases-phone .dw-panel-body {
   display: flex;

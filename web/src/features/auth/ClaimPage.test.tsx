@@ -258,10 +258,12 @@ describe("ClaimPage", () => {
     expect(screen.getByRole("button", { name: "Create passkey" })).toBeDisabled();
   });
 
-  it("points an install that has an owner to sign-in", async () => {
-    renderAt(`/claim#${TOKEN}`, api({ getAuthState: () => authState({ user: undefined }) }));
+  it("points an install that has an owner to sign-in, in the shared centred auth card (#1073, G7)", async () => {
+    const { container } = renderAt(`/claim#${TOKEN}`, api({ getAuthState: () => authState({ user: undefined }) }));
     expect(await screen.findByRole("heading", { level: 1, name: "This install already has an owner" })).toBeVisible();
     expect(screen.getByText("dockwell recover")).toBeVisible();
+    expect(container.querySelector(".signin .signin-logo")).not.toBeNull();
+    expect(container.querySelector(".dw-panel.signin-panel")).not.toBeNull();
   });
 
   it("takes a pasted link as well as a code", () => {

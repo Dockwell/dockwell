@@ -43,10 +43,12 @@ export function DatabaseUsers() {
       </Callout>
     );
   }
+  const hasDatabasesTab = makesUsers(db.engine) || db.engine === DatabaseEngine.CLICKHOUSE;
   return (
     <div className="database-overview">
-      <UsersSection db={db} read={read} />
-      <SchemasSection db={db} read={read} />
+      <UsersSection db={db} read={read} showUnlisted={hasDatabasesTab} />
+      {/* Engines with their own Databases tab don't repeat the Databases table here (#1073, G10). */}
+      {hasDatabasesTab ? null : <SchemasSection db={db} read={read} />}
     </div>
   );
 }
@@ -80,7 +82,15 @@ function Section({
 }
 
 /** Its users, and whether each can sign in, leaving out those the server made for itself. */
-export function UsersSection({ db, read }: { db: Database; read: DatabaseReading }) {
+export function UsersSection({
+  db,
+  read,
+  showUnlisted = false,
+}: {
+  db: Database;
+  read: DatabaseReading;
+  showUnlisted?: boolean;
+}) {
   const { t } = useLingui();
   const phone = useMediaQuery(PHONE_QUERY);
   const [adding, setAdding] = useState(false);
@@ -104,16 +114,27 @@ export function UsersSection({ db, read }: { db: Database; read: DatabaseReading
   const name = useShownName()(db, "database").title;
   const role = (u: DatabaseAccount) =>
     u.superuser ? t`Can do anything` : u.canSignIn ? t`Signs in` : t`Can't sign in`;
-  const theirs = (u: DatabaseAccount): ReactNode =>
-    u.databases.length > 0 ? (
+  const ownedBy = (u: DatabaseAccount): string[] => {
+    const owned = new Set(u.databases);
+    if (db.engine === DatabaseEngine.POSTGRESQL) {
+      for (const d of read.databases) {
+        if (d.owner === u.name) owned.add(d.name);
+      }
+    }
+    return [...owned];
+  };
+  const theirs = (u: DatabaseAccount): ReactNode => {
+    const databases = ownedBy(u);
+    return databases.length > 0 ? (
       <span className="databases-tags">
-        {u.databases.map((d) => (
+        {databases.map((d) => (
           <Tag key={d}>{d}</Tag>
         ))}
       </span>
     ) : (
       <span className="databases-muted">{t`None of their own`}</span>
     );
+  };
   const columns: TableColumn<DatabaseAccount & { id: string }>[] = [
     { key: "name", primary: true, header: t`User`, render: (u) => <span className="databases-name">{u.name}</span> },
     ...(mysql
@@ -285,7 +306,7 @@ export function UsersSection({ db, read }: { db: Database; read: DatabaseReading
             sub: [
               mysql ? u.host : mongo ? u.authDatabase : "",
               role(u),
-              u.databases.join(", "),
+              ownedBy(u).join(", "),
               u.secret,
               u.usedBy.join(", "),
             ]
@@ -310,6 +331,14 @@ export function UsersSection({ db, read }: { db: Database; read: DatabaseReading
           <Trans>
             Dockwell can't add a MongoDB user yet. Add one with <code>db.createUser</code> in <code>mongosh</code>.
           </Trans>
+        </p>
+      ) : null}
+      {showUnlisted && read.unlisted > 0 ? (
+        <p className="databases-muted database-more">
+          {plural(read.unlisted, {
+            one: "# more database or user isn't listed here",
+            other: "# more databases and users aren't listed here",
+          })}
         </p>
       ) : null}
       {adding ? <AddUserSheet db={db} onClose={() => setAdding(false)} /> : null}

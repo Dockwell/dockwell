@@ -360,6 +360,13 @@ button.files-tree-toggle:hover {
   text-align: center;
 }
 
+.files-select-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
 .files-checkbox {
   width: 15px;
   height: 15px;
@@ -369,8 +376,8 @@ button.files-tree-toggle:hover {
   cursor: pointer;
 }
 
-/* Checkboxes stay quiet until a row is hovered/focused, and stay visible while anything is selected. */
-@media (hover: hover) {
+/* Checkboxes stay quiet on wide pointer screens until a row is hovered/focused, and stay visible on phones or while anything is selected. */
+@media (hover: hover) and (min-width: 640px) {
   .files-table-wrap:not(.has-selection) .files-table tbody tr:not(:hover, :focus-within) .files-checkbox {
     opacity: 0;
   }
@@ -1130,13 +1137,16 @@ button.files-tree-toggle:hover {
 
   .files-places nav {
     flex-direction: row;
-    overflow-x: auto;
+    flex-wrap: wrap;
+    gap: var(--space-1);
     padding: var(--space-1);
   }
 
   .files-places-group {
-    flex: none;
+    flex: 0 1 auto;
     flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--space-1);
   }
 
   .files-places-head,
@@ -1184,18 +1194,40 @@ button.files-tree-toggle:hover {
     height: 48px;
   }
 
-  .files-checkbox {
-    position: relative;
+  .files-crumbs {
+    flex-wrap: nowrap;
+    max-width: 100%;
   }
 
-  .files-checkbox::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
+  .files-crumb .dw-btn,
+  .files-crumb-menu-btn {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
+  .files-crumb-here {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .files-places .dw-btn {
+    min-height: var(--touch-target);
+  }
+
+  .files-table th.files-col-select:first-child,
+  .files-table td.files-col-select:first-child,
+  .files-table th.is-num:last-child,
+  .files-table td.is-num:last-child {
     width: var(--touch-target);
-    height: var(--touch-target);
+    padding: 0;
+  }
+
+  .files-select-hit {
+    display: flex;
+    width: 100%;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 
   /* A row's buttons end the table that scrolls sideways, so their ring is drawn inside them, as the edge would cut one outside (#975). */
@@ -1227,7 +1259,7 @@ button.files-tree-toggle:hover {
   color: var(--ink-muted);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (min-width: 640px) {
   .files-list tr:not(:hover, :focus-within, .is-selected) .files-row-actions .dw-btn {
     opacity: 0;
   }

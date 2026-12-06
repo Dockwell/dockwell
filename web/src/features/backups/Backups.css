@@ -100,6 +100,15 @@
   margin-block: -13px;
 }
 
+@media (max-width: 639.98px) {
+  .backup-sheet-action {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
 .backup-state {
   display: flex;
   flex-direction: column;
@@ -174,6 +183,15 @@ code.backup-owner {
   outline: none;
   border-radius: var(--radius-xs);
   box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 639.98px) {
+  .backup-drill .backup-drill-action {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
 }
 
 .backup-actions {
@@ -371,27 +389,72 @@ code.backup-owner {
   align-items: center;
 }
 
-/* A backup's own page: its facts, a label and a value a row. */
+/* A backup's own page: its facts in two balanced columns where there's room, beside its copies and restore tests (#1073, G3). */
+.backup-facts-panel > .dw-panel-body {
+  container-type: inline-size;
+}
+
 .backup-facts {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-2) var(--space-5);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3) var(--space-6);
   margin: 0;
 }
 
+@container (min-width: 480px) {
+  .backup-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .backup-fact {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .backup-fact dt {
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .backup-fact dd {
   margin: 0;
   min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
   overflow-wrap: anywhere;
+}
+
+.backup-copies {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.backup-copies > p {
+  margin: 0;
+}
+
+.backup-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.backup-copy-place {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.backup-why.is-failed {
+  color: var(--critical);
 }
 
 .backup-hash {

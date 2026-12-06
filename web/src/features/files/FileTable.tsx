@@ -329,19 +329,21 @@ export function FileTable({
           {caption && !waiting ? <caption className="dw-sr">{caption}</caption> : null}
           <thead>
             <tr>
-              <th scope="col" className="files-col-select" style={{ width: 36 }}>
-                <input
-                  ref={selectAllRef}
-                  type="checkbox"
-                  className="files-checkbox"
-                  checked={allSelected}
-                  disabled={rows.length === 0}
-                  aria-label={allSelected ? t`Deselect all` : t`Select all`}
-                  onChange={() => {
-                    if (allSelected) onSelectChange(new Set(), undefined);
-                    else onSelectChange(new Set(rows.map((r) => r.name)), rows[0]?.name);
-                  }}
-                />
+              <th scope="col" className="files-col-select" style={{ width: phone ? 44 : 36 }}>
+                <label className="files-select-hit">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    className="files-checkbox"
+                    checked={allSelected}
+                    disabled={rows.length === 0}
+                    aria-label={allSelected ? t`Deselect all` : t`Select all`}
+                    onChange={() => {
+                      if (allSelected) onSelectChange(new Set(), undefined);
+                      else onSelectChange(new Set(rows.map((r) => r.name)), rows[0]?.name);
+                    }}
+                  />
+                </label>
               </th>
               {renderHeader("name", t`Name`)}
               {renderHeader("size", t`Size`, "right")}
@@ -421,20 +423,29 @@ export function FileTable({
                     }}
                   >
                     <td className="files-col-select">
-                      <input
-                        type="checkbox"
-                        className="files-checkbox"
-                        checked={isSelected}
-                        aria-label={t`Select ${row.name}`}
+                      {/* biome-ignore lint/a11y/noStaticElementInteractions: label forwards taps to the checkbox while keeping the 44px leading cell from opening the row (#1073, G8) */}
+                      {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard interaction is on the nested checkbox input */}
+                      <label
+                        className="files-select-hit"
                         onClick={(event) => {
                           event.stopPropagation();
-                          if (event.shiftKey) {
-                            event.preventDefault();
-                            toggleCheckbox(row, true);
-                          }
                         }}
-                        onChange={() => toggleCheckbox(row, false)}
-                      />
+                      >
+                        <input
+                          type="checkbox"
+                          className="files-checkbox"
+                          checked={isSelected}
+                          aria-label={t`Select ${row.name}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (event.shiftKey) {
+                              event.preventDefault();
+                              toggleCheckbox(row, true);
+                            }
+                          }}
+                          onChange={() => toggleCheckbox(row, false)}
+                        />
+                      </label>
                     </td>
                     <td>
                       {isRenaming ? (

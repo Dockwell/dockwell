@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import type { HandlerContext } from "@connectrpc/connect";
@@ -2163,7 +2165,7 @@ describe("what a backup is of (#1206 audit, C1)", () => {
 });
 
 describe("a backup's own page", () => {
-  it("says what it's of and where it's kept, each name a link, with its actions", async () => {
+  it("says what it's of and where it's kept, with copies and restore tests in the aside (#1073, G3)", async () => {
     const backup = aBackup({ actor: { kind: 1, id: "usr_1", name: "Mira Chen" } });
     const { container } = renderAt("/backups/bkp_1", copies([backup], { getBackup: () => ({ backup }) }));
     expect(await screen.findByRole("heading", { level: 1, name: "Backup of orders" }, { timeout: 5000 })).toBeVisible();
@@ -2171,10 +2173,23 @@ describe("a backup's own page", () => {
     expect(within(facts).getByRole("link", { name: "orders" })).toHaveAttribute("href", "/volumes/vol_1");
     expect(within(facts).getByRole("link", { name: "hz-1" })).toHaveAttribute("href", `/servers/${SERVER}`);
     expect(within(facts).getByText("Mira Chen")).toBeVisible();
-    expect(within(facts).getByText("The server's disk")).toBeVisible();
+    expect(facts.closest(".backups-main")).not.toBeNull();
+    const where = screen.getByRole("region", { name: "Where copies are" });
+    expect(where.closest(".backups-side")).not.toBeNull();
+    expect(within(where).getByText("The server's disk")).toBeVisible();
+    expect(within(where).getByText("On hz-1")).toBeVisible();
+    const tests = screen.getByRole("region", { name: "Restore tests" });
+    expect(tests.closest(".backups-side")).not.toBeNull();
+    expect(within(tests).getByText("Not tested yet")).toBeVisible();
     expect(screen.getByRole("button", { name: "Restore" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete this backup" })).toBeVisible();
     await expectAccessible(container);
+  });
+
+  it("shows a count subtitle on Backups when there are no backups or schedules yet (#1073, G5)", async () => {
+    const { container } = renderAt("/backups", copies([]));
+    await screen.findByRole("heading", { name: "No backups yet" });
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 backups");
   });
 
   it("is a step away from the list: its volume and its time are links", async () => {
@@ -2337,6 +2352,12 @@ describe("the backups page, laid out as its mock (#793)", () => {
     await user.type(within(section).getByRole("searchbox", { name: "Filter destinations" }), "dest-03");
     expect(await within(section).findByText("dest-03")).toBeVisible();
     expect(within(section).queryByText("dest-09")).toBeNull();
+  });
+
+  it("keeps restore test and sheet action buttons at 44 px tap targets on phones (#1073, G9)", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "Backups.css"), "utf8");
+    expect(css).toMatch(/\.backup-drill\s+\.backup-drill-action[\s\S]*?min-height:\s*var\(--touch-target\)/);
+    expect(css).toMatch(/\.backup-sheet-action[\s\S]*?min-height:\s*var\(--touch-target\)/);
   });
 });
 

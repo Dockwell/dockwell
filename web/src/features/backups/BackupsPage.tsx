@@ -181,13 +181,22 @@ export function BackupsPage({
   ]
     .filter(Boolean)
     .join(" · ");
-  // What's here, counted; where backups are kept is said once, in Destinations (#1073, C3).
-  const where = [
-    policies.length > 0 ? plural(policies.length, { one: "# schedule", other: "# schedules" }) : "",
-    shown > 0 ? (hasNextPage ? t`${shown}+ backups` : plural(shown, { one: "# backup", other: "# backups" })) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // What's here, counted; where backups are kept is said once, in Destinations (#1073, C3, G5).
+  const where =
+    query.isPending || (query.error && shown === 0 && policies.length === 0)
+      ? ""
+      : policies.length === 0 && shown === 0
+        ? plural(0, { one: "# backup", other: "# backups" })
+        : [
+            policies.length > 0 ? plural(policies.length, { one: "# schedule", other: "# schedules" }) : "",
+            shown > 0
+              ? hasNextPage
+                ? t`${shown}+ backups`
+                : plural(shown, { one: "# backup", other: "# backups" })
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
   const recent = (
     <section className="backups-runs" aria-labelledby="backups-runs">
       <div className="backups-runs-head">

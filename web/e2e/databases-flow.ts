@@ -152,12 +152,13 @@ export async function databasesFlow(page: Page, { origin, step, shoot, catalogDi
 
   step("databases: its users have a tab of their own, where its first user's password is Connect's secret");
   await page.getByRole("link", { name: "Open users" }).click();
-  await page.getByRole("table", { name: "Databases in postgres" }).getByText("app", { exact: true }).first().waitFor();
-  const first = page
-    .getByRole("table", { name: "Users of postgres" })
-    .getByRole("row")
-    .filter({ hasText: "Can do anything" });
+  const usersTable = page.getByRole("table", { name: "Users of postgres" });
+  await usersTable.getByText("app", { exact: true }).first().waitFor();
+  const first = usersTable.getByRole("row").filter({ hasText: "Can do anything" });
   await first.getByText("POSTGRES_PASSWORD").waitFor();
+  if ((await page.getByRole("table", { name: "Databases in postgres" }).count()) !== 0) {
+    fail("the Users tab repeated the Databases table");
+  }
   await first.getByRole("button", { name: /^Actions for / }).click();
   await page
     .getByRole("menuitem", { name: /Use in an app/ })
@@ -191,11 +192,7 @@ export async function databasesFlow(page: Page, { origin, step, shoot, catalogDi
     .getByRole("row")
     .filter({ hasText: "ORDERS_DATABASE_PASSWORD" });
   await orders.waitFor({ timeout: 30_000 });
-  await page
-    .getByRole("table", { name: "Databases in postgres" })
-    .getByText("orders", { exact: true })
-    .first()
-    .waitFor();
+  await orders.getByText("orders", { exact: true }).first().waitFor();
   await shoot(page, "database-user-added");
 
   step("databases: its backups are a tab, where one is taken and one restores through a plan");

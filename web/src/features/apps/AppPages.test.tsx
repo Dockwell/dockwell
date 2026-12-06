@@ -485,6 +485,51 @@ describe("an app's frame", () => {
     await expectAccessible(container);
   });
 
+  it("keeps the sticky action bar on Overview only on a phone and moves Open and Deploy to the menu on other tabs (#1073, G6)", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const domain = {
+      name: "web.example.com",
+      url: "https://web.example.com",
+      environmentId: ENV,
+      routes: [{ id: "res_1", name: "web-example-com", service: "web", port: 80 }],
+      servers: [
+        {
+          serverId: SERVER,
+          serverName: "hz-1",
+          status: { domain: "web.example.com", certificate: { state: CertificateState.ISSUED } },
+        },
+      ],
+    };
+    const withDomain = api([web], {
+      health: running(web),
+      domains: { listDomains: () => ({ domains: [domain] }) },
+    });
+
+    const overview = renderAt("/apps/svc_web", withDomain);
+    expect(await screen.findByRole("heading", { level: 1, name: "web" })).toBeVisible();
+    const open = await screen.findByRole("link", { name: "Open" });
+    const bar = overview.container.querySelector(".app-actionbar") as HTMLElement;
+    expect(bar).toContainElement(open);
+    expect(open).toHaveAttribute("href", "https://web.example.com");
+    overview.unmount();
+
+    const deployments = renderAt("/apps/svc_web/deployments", withDomain);
+    expect(await screen.findByRole("heading", { level: 2, name: "Deployments" })).toBeVisible();
+    expect(deployments.container.querySelector(".app-actionbar")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Actions for web" }));
+    const depMenu = screen.getByRole("menu");
+    expect(within(depMenu).getByRole("menuitem", { name: "Open" })).toHaveAttribute("href", "https://web.example.com");
+    deployments.unmount();
+
+    const env = renderAt("/apps/svc_web/environment", withDomain);
+    expect(await screen.findByRole("heading", { level: 1, name: "web" })).toBeVisible();
+    expect(env.container.querySelector(".app-actionbar")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Actions for web" }));
+    const envMenu = screen.getByRole("menu");
+    expect(within(envMenu).getByRole("menuitem", { name: "Open" })).toHaveAttribute("href", "https://web.example.com");
+  });
+
   it("keeps the app menu alongside Deploy and takes you to logs from the tab", async () => {
     const user = userEvent.setup();
     renderAt("/apps/svc_web", api());

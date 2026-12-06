@@ -376,10 +376,10 @@ describe("The websites", () => {
     expect(screen.getByRole("link", { name: "New website" })).toHaveAttribute("href", "/websites/new");
   });
 
-  it("holds no empty line under the title once it knows there are none", async () => {
+  it("shows a count subtitle under the title even when there are no websites yet (#1073, G5)", async () => {
     const { container } = renderAt("/websites", api([]));
     await screen.findByRole("heading", { name: "No websites yet" });
-    expect(container.querySelector(".page-lead")).toBeNull();
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 sites on hz-1");
   });
 
   it("says when it can't read them, and tries again", async () => {
@@ -1479,6 +1479,13 @@ describe("A PHP website", () => {
     const serves = screen.getByRole("region", { name: "What it serves" });
     expect(serves).toHaveTextContent("Runs as1000");
     expect(serves).toHaveTextContent("Upload limit64 MB");
+    // G2: What it serves and Domain lead in the main column; How it serves and Backups sit in the aside.
+    const main = container.querySelector(".website-main");
+    const aside = container.querySelector(".website-aside");
+    expect(main).toContainElement(serves);
+    expect(main).toContainElement(screen.getByRole("region", { name: "Domain" }));
+    expect(aside).toContainElement(parts);
+    expect(aside).toContainElement(screen.getByRole("region", { name: "Backups" }));
     expect(screen.getByRole("link", { name: "Files" })).toHaveAttribute("href", "/websites/prj_shop/files");
     await expectAccessible(container);
   });

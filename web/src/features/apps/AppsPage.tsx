@@ -739,7 +739,7 @@ export function AppsPage({
       title={t`Apps`}
       // The line is held while they load, so the list doesn't move when it lands.
       lead={
-        pending || count === 0 ? (
+        pending || all === undefined ? (
           <span aria-hidden="true">&nbsp;</span>
         ) : (
           <>

@@ -1119,4 +1119,15 @@ describe("a connection used by backups (#831)", () => {
     expect(remove).toHaveAttribute("aria-disabled", "true");
     expect(remove).toHaveTextContent("Used by alpha, bravo, charlie and 2 more. Disconnect it there first.");
   });
+
+  it("shows a count subtitle and rests the empty state inside a panel when there are no connections (#1073, G5)", async () => {
+    const { container } = renderAt("/connections", {
+      ...fleet(),
+      resources: places(),
+      connections: { listConnections: () => ({ connections: [] }) },
+    });
+    expect(await screen.findByRole("heading", { name: "No connections yet" })).toBeVisible();
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 connections");
+    expect(container.querySelector(".dw-empty-state")).not.toBeNull();
+  });
 });

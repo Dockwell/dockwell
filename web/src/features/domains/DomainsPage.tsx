@@ -575,12 +575,11 @@ export function DomainsPage({
           <Page
             title={t`Domains`}
             back="/more"
-            // The line is held while they load, so the list doesn't move when it lands; with none, nothing will,
-            // and the empty state sits under the title as Websites' does.
+            // The line is held while they load, and counts the list even when empty (#1073, G5).
             lead={
               pending ? (
                 <span aria-hidden="true">&nbsp;</span>
-              ) : count === 0 ? undefined : (
+              ) : all === undefined ? undefined : (
                 <>
                   {[total, trouble].filter(Boolean).join(" · ")}
                   {showFirst ? <> {showFirst}</> : null}

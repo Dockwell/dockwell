@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { Code } from "@connectrpc/connect";
@@ -169,6 +171,13 @@ describe("SystemLogPage", () => {
     });
     await screen.findByRole("heading", { level: 1, name: "hz-1" });
     expect(screen.queryByRole("link", { name: "System log" })).toBeNull();
+  });
+
+  it("keeps service and log selects at 44 px tap targets on phones (#1073, G9)", () => {
+    const syslogCss = readFileSync(resolve(import.meta.dirname, "SystemLogPage.css"), "utf8");
+    expect(syslogCss).toMatch(/\.syslog-unit\s+select\s*\{[^}]*min-height:\s*var\(--touch-target\)/);
+    const logsCss = readFileSync(resolve(import.meta.dirname, "../logs/LogsPage.css"), "utf8");
+    expect(logsCss).toMatch(/\.logs-select\s+select\s*\{[^}]*min-height:\s*var\(--touch-target\)/);
   });
 
   it("reads in Chinese", async () => {

@@ -130,9 +130,11 @@ describe("scheduled tasks", () => {
     ]);
   });
 
-  it("says what a task is before there's one", async () => {
-    renderAt("/scheduled-tasks", api([]));
+  it("says what a task is before there's one, with a count subtitle in a resting panel (#1073, G5)", async () => {
+    const { container } = renderAt("/scheduled-tasks", api([]));
     expect(await screen.findByRole("heading", { level: 2, name: "No scheduled tasks yet" })).toBeVisible();
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 tasks");
+    expect(container.querySelector(".dw-empty-state")).not.toBeNull();
     expect(screen.getAllByRole("button", { name: /New task/ }).length).toBeGreaterThan(0);
   });
 

@@ -23,6 +23,25 @@
   min-width: 0;
 }
 
+/* Control plane backup, Backups and Updates share one balanced row under Apps and Recent changes (#1073, G1). */
+.overview-lower {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: var(--space-4);
+  align-items: stretch;
+}
+
+.overview-lower > .dw-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.overview-lower > .dw-panel > .dw-panel-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
 .overview-section {
   display: flex;
   flex-direction: column;

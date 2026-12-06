@@ -174,7 +174,12 @@ export function ConnectionsPage({
             : connections.length > 0
               ? t`no app uses them yet`
               : "";
-  const lead = query.isPending || totalRows === 0 ? undefined : [...countParts, usage].filter(Boolean).join(" · ");
+  const lead =
+    query.isPending || (query.error && totalRows === 0)
+      ? undefined
+      : totalRows === 0
+        ? plural(0, { one: "# connection", other: "# connections" })
+        : [...countParts, usage].filter(Boolean).join(" · ");
   const rows: ListRow[] = [
     ...connections.map((connection): ListRow => ({ kind: "connection", id: connection.id, connection })),
     ...standaloneDests.map(

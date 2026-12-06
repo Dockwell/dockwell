@@ -322,9 +322,8 @@ export function WebsitesPage({
   return (
     <Page
       title={t`Websites`}
-      // The line is held while they load, so the list doesn't move when it lands. With none, there is no line
-      // to hold, and Files stands level with the title rather than under an empty one.
-      lead={pending ? <Skeleton width={96} inline /> : count === 0 ? undefined : lead}
+      // The line is held while they load, so the list doesn't move when it lands (#1073, G5).
+      lead={pending ? <Skeleton width={96} inline /> : websites.data ? lead : undefined}
       className="websites-page"
       actions={
         <>

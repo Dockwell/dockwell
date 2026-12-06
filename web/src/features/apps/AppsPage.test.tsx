@@ -1042,6 +1042,13 @@ describe("the apps list", () => {
     ]);
   });
 
+  it("shows a count subtitle and rests the empty state inside a panel when there are no apps (#1073, G5)", async () => {
+    const { container } = renderAt("/apps", api([]));
+    expect(await screen.findByRole("heading", { name: "No apps yet" })).toBeVisible();
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 apps");
+    expect(container.querySelector(".dw-empty-state")).not.toBeNull();
+  });
+
   it("speaks Chinese", async () => {
     await activateLocale("zh-CN");
     const web = anApp("web", "nginx");

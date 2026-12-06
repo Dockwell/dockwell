@@ -184,7 +184,7 @@ export function ProjectsPage({ search, onSearch }: { search: ProjectsSearch; onS
     <Page
       title={t`Projects`}
       back="/more"
-      lead={projects && count > 0 ? lead : <span aria-hidden="true">&nbsp;</span>}
+      lead={projects ? lead : <span aria-hidden="true">&nbsp;</span>}
       className="projects-page"
       actions={projects && count > 0 ? newProject() : null}
     >
