@@ -14,6 +14,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { ConnectionMark, DestinationMark } from "../connections/ProviderMark";
+import { useSharedFleetView } from "../servers/useFleet";
 import { ListPager } from "../shell/ListTools";
 import { pagedRows } from "../shell/list";
 import { When } from "../shell/When";
@@ -47,6 +48,8 @@ export function DestinationsPanel({
   const { t, i18n } = useLingui();
   const sheet = useChangeSheet();
   const storage = useStorage(destinations);
+  // One server is named, as it's the only place a backup can be; a fleet's are each server's (#1073, C3).
+  const only = useSharedFleetView()?.only?.name ?? "";
   const [adding, setAdding] = useState<"choose" | "s3" | "sftp">();
   const [editing, setEditing] = useState<BackupDestinationInfo>();
   const add = () => setAdding(offerSFTP ? "choose" : "s3");
@@ -108,7 +111,7 @@ export function DestinationsPanel({
               </button>
             }
           >
-            {t`Only on each server's disk, unencrypted`}
+            {only ? t`Only on ${only}'s disk, unencrypted` : t`Only on each server's disk, unencrypted`}
           </StateLine>
         </div>
       ) : (

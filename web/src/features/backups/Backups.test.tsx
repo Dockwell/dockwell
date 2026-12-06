@@ -245,12 +245,24 @@ describe("the backups page", () => {
     // With the count of what it took, as New app sits with the count on Apps.
     const runs = screen.getByRole("region", { name: "Recent runs" });
     expect(within(runs).getByRole("button", { name: "Back up now" })).toBeVisible();
-    expect(screen.getByText(/On each server's disk alone, unencrypted/)).toBeVisible();
+    expect(await screen.findByText(/^Only on each server's disk, unencrypted/)).toBeVisible();
   });
 
-  it("says a backup on a server's disk isn't encrypted", async () => {
+  it("says once, in Destinations, that a backup on a server's disk isn't encrypted (#1073, C3)", async () => {
     renderAt("/backups", api([aBackup()]));
-    expect(await screen.findByText(/On each server's disk alone, unencrypted/)).toBeVisible();
+    const destinations = await screen.findByRole("region", { name: "Destinations" });
+    expect(await within(destinations).findByText(/^Only on each server's disk, unencrypted/)).toBeVisible();
+    expect(screen.getAllByText(/unencrypted/)).toHaveLength(1);
+    expect(screen.queryByText(/On each server's disk/)).toBeNull();
+  });
+
+  it("names the one server as where backups stay, and counts what's here in the lead (#1073, C3)", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: SERVER, name: "web-1" })), snapshotComplete);
+    renderAt("/backups", api([aBackup()], { servers: { watchServers: watch.stream } }));
+    const destinations = await screen.findByRole("region", { name: "Destinations" });
+    expect(await within(destinations).findByText(/^Only on web-1's disk, unencrypted/)).toBeVisible();
+    expect(screen.queryByText(/each server's disk/)).toBeNull();
   });
 
   it("says a word before a copy of a running app, and stops it unless told not to", async () => {
@@ -1195,14 +1207,15 @@ describe("the backups page", () => {
     expect(await within(panel).findByText("Daily at 03:00, Asia/Shanghai")).toBeVisible();
     // In the schedule's zone, as its time is: 03:00 UTC is 11:00 there.
     expect(within(panel).getByText(/Next run .*11:00/)).toBeVisible();
-    expect(within(panel).getByText("Keeps 7, holding 3 now (936 MB)")).toBeVisible();
+    // What it holds is what it took (#1073, C2).
+    expect(within(panel).getByText("Keeps the newest 7 · holding 3 (936 MB)")).toBeVisible();
     expect(within(panel).getByText("Never tests a restore")).toBeVisible();
     expect(within(panel).getByText("Last run failed")).toBeVisible();
     expect(within(panel).getByText("The disk is full.")).toBeVisible();
   });
 
   it.each([false, true])(
-    "offers an off-server action on each local schedule when storage exists: %s",
+    "offers an off-server action on each local schedule when storage exists, and Destinations' alone when none: %s",
     async (hasStorage) => {
       const user = userEvent.setup();
       const fixture = copies([aBackup()], {
@@ -1236,9 +1249,21 @@ describe("the backups page", () => {
       fixture.connections = { listConnections: () => ({}) };
       renderAt("/backups", fixture);
       const panel = await screen.findByRole("region", { name: "Schedules" });
+      if (!hasStorage) {
+        // Destinations says it once, with Add storage, so no schedule repeats it (#1073, C3).
+        expect(await within(panel).findByText("orders-local")).toBeVisible();
+        expect(within(panel).queryByText(/Kept only on the server/)).toBeNull();
+        // Backups taken by hand beside it aren't its own (#1073, C2).
+        expect(within(panel).getByText("Keeps the newest 7 · none from this schedule yet")).toBeVisible();
+        expect(within(panel).queryByRole("button", { name: "Send copies off the server" })).toBeNull();
+        const destinations = screen.getByRole("region", { name: "Destinations" });
+        await user.click(await within(destinations).findByRole("button", { name: "Add storage" }));
+        expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeVisible();
+        return;
+      }
       const local = await within(panel).findByText(/^Kept only on the server, unencrypted/);
       expect(local).toBeVisible();
-      if (hasStorage) expect(within(panel).getByText("Copies sent to offsite, encrypted")).toBeVisible();
+      expect(within(panel).getByText("Copies sent to offsite, encrypted")).toBeVisible();
       await user.click(within(panel).getByRole("button", { name: "Send copies off the server" }));
       expect(
         await screen.findByRole("dialog", { name: hasStorage ? "Change the schedule" : "Add a connection" }),
