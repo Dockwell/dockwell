@@ -371,8 +371,8 @@ func (m *Manager) settledNetwork(ctx context.Context, j *moveJournal) (string, *
 }
 
 // putBack puts c on network target as it was on the old one, unless it's there
-// with what it had there, or gone, and then reads it back: on the network, with
-// its aliases and MAC address. One that came back on its own, as a container whose
+// with what it had there, or gone, and then reads it back: on the network,
+// answering to its aliases. One that came back on its own, as a container whose
 // restart policy started it with no network brings back its network mode bare,
 // comes off and goes on again with what it had. A stopped container that names a
 // network that's gone, the old one, goes on as Docker replaces that.
@@ -412,7 +412,7 @@ func (m *Manager) putBack(ctx context.Context, target string, j *moveJournal, c 
 		}
 		tries++
 		if tries >= 4 {
-			return fmt.Errorf("docker couldn't put %s back on network %s with what it had there: %w", c.Name, j.Name, cmp.Or(last, errors.New("its aliases didn't take")))
+			return fmt.Errorf("docker couldn't put %s back on network %s with what it had there: %w", c.Name, j.Name, cmp.Or(last, errors.New("docker doesn't report the aliases it was given")))
 		}
 		if last != nil {
 			select {
@@ -424,15 +424,20 @@ func (m *Manager) putBack(ctx context.Context, target string, j *moveJournal, c 
 	}
 }
 
-// holds says the endpoint on the network has what the container had there: each
-// alias, and its MAC address where it had one.
+// holds says the endpoint on the network answers to each alias the container had
+// there. That's what Docker guarantees of a connect: from API 1.45 Aliases holds
+// exactly the aliases asked for, and before, the short container ID too; from 1.44
+// DNSNames holds every name it answers to, those aliases among them, with its name
+// and short ID, in no order Docker promises (its API changelog, v1.44 and v1.45).
+// A container that came back with none of them, as one that rejoined bare, fails it.
+// A MAC address isn't compared: Docker gives a reconnected endpoint a new one.
 func holds(ep *docker.EndpointSettings, want docker.EndpointSettings) bool {
 	for _, a := range want.Aliases {
-		if !slices.Contains(ep.Aliases, a) {
+		if !slices.Contains(ep.Aliases, a) && !slices.Contains(ep.DNSNames, a) {
 			return false
 		}
 	}
-	return want.MACAddress == "" || ep.MACAddress == "" || strings.EqualFold(ep.MACAddress, want.MACAddress)
+	return true
 }
 
 // networkGone says the network id names is no more.
@@ -676,16 +681,22 @@ func (m *Manager) readMoved(ctx context.Context, n *docker.Network, id, name str
 			name, strings.Join(fixed, " and "), n.Name)
 	}
 	keep := docker.EndpointSettings{Aliases: ownAliases(c, ep)}
-	// Since API 1.44 an endpoint takes its MAC address on connect, so it keeps it;
-	// before, a MAC set for the container goes on its first network alone.
-	if m.Docker.AtLeast("1.44") {
+	// Docker takes an endpoint's MAC address on connect from API 1.54 alone: before,
+	// it accepts the field and ignores it, and gives the endpoint a new one, as it
+	// does on any reconnect (its API changelog, v1.44 and v1.54). So a MAC address
+	// set for the container can't come with it, and refuses the move by name.
+	if m.Docker.AtLeast("1.54") {
 		keep.MACAddress = ep.MACAddress
-	} else if !isZeroRaw(o.Config["MacAddress"]) {
-		return movedContainer{}, fmt.Errorf("%s keeps a fixed MAC address, which this Docker can't carry to the moved network, so the network can't move with it on. Update Docker to 25 or later, then review the move again", name)
+	} else if configuredMAC(o) {
+		return movedContainer{}, fmt.Errorf("%s keeps a fixed MAC address, which Docker can't carry to a network made again, so network %s can't move with it on. Take the MAC address off it, then review the move again", name, n.Name)
 	}
 	running := c.State.Running && !c.State.Paused
 	return movedContainer{ID: id, Name: name, Endpoint: keep, Running: running, StopTimeout: c.Config.StopTimeout}, nil
 }
+
+// configuredMAC says a container was made with a MAC address of its own, which
+// Docker reports in its Config.
+func configuredMAC(o *docker.Options) bool { return !isZeroRaw(o.Config["MacAddress"]) }
 
 // fixedOn names what a container's endpoint asks of its network that the moved
 // network can't give it: a fixed address, driver options, a gateway priority or

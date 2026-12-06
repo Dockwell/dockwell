@@ -1610,6 +1610,14 @@ func (e *Engine) attach(c *container) {
 	for name, ep := range c.NetworkSettings.Networks {
 		if ep != nil && c.State.Running {
 			ep.IPAddress = cmp.Or(c.img.Address, e.addressOn(name, ep))
+			// As the engine gives a running endpoint a MAC address and, from API
+			// 1.44, the names it answers to: its name, its aliases and short ID.
+			if ep.MACAddress == "" {
+				ep.MACAddress = generatedMAC(ep.IPAddress)
+			}
+			if !older(e.APIVersion, "1.44") {
+				ep.DNSNames = slices.Compact(append(append([]string{strings.TrimPrefix(c.Name, "/")}, ep.Aliases...), c.ID[:min(12, len(c.ID))]))
+			}
 		}
 		if n := e.networks[name]; n != nil {
 			if n.Containers == nil {
@@ -1626,9 +1634,32 @@ func (e *Engine) detach(c *container) {
 	}
 	for _, ep := range c.NetworkSettings.Networks {
 		if ep != nil {
-			ep.IPAddress = ""
+			// A MAC address the engine gave goes as it stops; one it was asked for stays.
+			if ep.MACAddress == generatedMAC(ep.IPAddress) {
+				ep.MACAddress = ""
+			}
+			ep.IPAddress, ep.DNSNames = "", nil
 		}
 	}
+}
+
+// generatedMAC is the MAC address the engine gives an endpoint at address, as
+// Docker 25 and before derive it: 02:42 and the address's four bytes.
+func generatedMAC(address string) string {
+	a, err := netip.ParseAddr(address)
+	if err != nil || !a.Is4() {
+		return "02:42:00:00:00:00"
+	}
+	b := a.As4()
+	return fmt.Sprintf("02:42:%02x:%02x:%02x:%02x", b[0], b[1], b[2], b[3])
+}
+
+// older says API version a comes before b, as "1.43" before "1.44".
+func older(a, b string) bool {
+	var aMajor, aMinor, bMajor, bMinor int
+	_, _ = fmt.Sscanf(a, "%d.%d", &aMajor, &aMinor)
+	_, _ = fmt.Sscanf(b, "%d.%d", &bMajor, &bMinor)
+	return aMajor < bMajor || aMajor == bMajor && aMinor < bMinor
 }
 
 // addressOn is the address a running container gets on a network: the one it
@@ -2129,6 +2160,12 @@ func (e *Engine) serveNetworks(w http.ResponseWriter, r *http.Request, parts []s
 			return
 		}
 		s := req.EndpointConfig
+		// Before API 1.54 the engine accepts an endpoint's MacAddress on connect and
+		// ignores it, so the endpoint gets one of its own (its API changelog, v1.54).
+		if older(e.APIVersion, "1.54") {
+			s.MACAddress = ""
+		}
+		s.DNSNames = nil
 		if a := s.IPAMConfig; a != nil && a.IPv4Address != "" {
 			if len(n.IPAM.Config) == 0 || n.IPAM.Config[0].Subnet == "" {
 				fail(w, http.StatusForbidden, "user specified IP address is supported only when connecting to networks with user configured subnets")

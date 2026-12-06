@@ -297,19 +297,34 @@ func TestAMoveRefusesWhatItCantCarry(t *testing.T) {
 		s.engine.SetRestarting("env_01jshop-loop-1", 1)
 		refused(t, s, s.move(false, loop), "env_01jshop-loop-1 keeps restarting")
 	})
-	t.Run("a MAC address", func(t *testing.T) {
+	// Docker gives a reconnected endpoint a MAC address of its own: it ignores the
+	// one a connect asks for before API 1.54. A running container moves all the
+	// same, put back by its aliases (#1069's first real-Docker run).
+	t.Run("a MAC address Docker gave", func(t *testing.T) {
 		s := newLeasedStand(t, "dockwell-mesh-env_01jshop")
-		nic := s.on("env_01jshop-nic-1", docker.EndpointSettings{MACAddress: "02:42:0a:70:0f:c5"})
-		if _, err := s.m.MoveOutOfFleetRange(t.Context(), s.move(false, nic)); err != nil {
+		nic := s.on("env_01jshop-nic-1", docker.EndpointSettings{Aliases: []string{"nic"}})
+		before, err := s.m.Docker.InspectContainer(t.Context(), nic.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.m.MoveOutOfFleetRange(t.Context(), s.move(false, before)); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.m.Docker.InspectContainer(t.Context(), nic.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ep := got.NetworkSettings.Networks[s.name]; ep == nil || ep.MACAddress != "02:42:0a:70:0f:c5" {
-			t.Errorf("the MAC address came back as %+v", ep)
+		was, ep := before.NetworkSettings.Networks[s.name], got.NetworkSettings.Networks[s.name]
+		if ep == nil || !slices.Contains(ep.Aliases, "nic") || ep.MACAddress == was.MACAddress {
+			t.Errorf("it came back as %+v, from %+v", ep, was)
 		}
+	})
+	// One made with a MAC address of its own can't keep it, so it refuses the move.
+	t.Run("a MAC address of its own", func(t *testing.T) {
+		s := newLeasedStand(t, "dockwell-mesh-env_01jshop")
+		nic := s.on("env_01jshop-nic-1", docker.EndpointSettings{})
+		s.engine.Reports("env_01jshop-nic-1", "Config", map[string]any{"MacAddress": "02:42:ac:11:00:99"})
+		refused(t, s, s.move(false, nic), "env_01jshop-nic-1 keeps a fixed MAC address")
 	})
 }
 
@@ -317,10 +332,13 @@ func TestAMoveRefusesWhatItCantCarry(t *testing.T) {
 // address; a stopped one stays stopped (#1060's review, H2).
 func TestAMoveRestartsWhatRuns(t *testing.T) {
 	s, f, move, containers := threeOn(t)
+	var mu sync.Mutex
 	var restarted []string
 	f.after = func(r *http.Request, _ string) {
 		if _, rest, ok := strings.Cut(r.URL.Path, "/containers/"); ok && strings.HasSuffix(rest, "/restart") {
+			mu.Lock() // they restart side by side
 			restarted = append(restarted, strings.TrimSuffix(rest, "/restart"))
+			mu.Unlock()
 		}
 	}
 	if _, err := s.m.MoveOutOfFleetRange(t.Context(), move); err != nil {

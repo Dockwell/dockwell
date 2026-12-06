@@ -246,10 +246,13 @@ func TestARolledBackMoveRestartsOnlyWhatCameOff(t *testing.T) {
 	move := s.move(false, web, api)
 	f := &faults{list: []*fault{{method: http.MethodPost, path: "/disconnect", skip: 1, times: 1}}}
 	s.engine.Intercept(f.check)
+	var mu sync.Mutex
 	var restarted []string
 	f.after = func(r *http.Request, _ string) {
 		if _, rest, ok := strings.Cut(r.URL.Path, "/containers/"); ok && strings.HasSuffix(rest, "/restart") {
+			mu.Lock()
 			restarted = append(restarted, strings.TrimSuffix(rest, "/restart"))
+			mu.Unlock()
 		}
 	}
 	if next, err := s.m.MoveOutOfFleetRange(t.Context(), move); err == nil || next.IsValid() {
@@ -297,4 +300,27 @@ func TestAMoveRefusesABridgeWithIPv6(t *testing.T) {
 	n := s.engine.Network(s.name)
 	s.engine.AddNetwork(docker.Network{ID: n.ID, Name: n.Name, Driver: n.Driver, Scope: n.Scope, Labels: n.Labels, Options: n.Options, IPAM: n.IPAM, EnableIPv6: true})
 	refused(t, s, s.move(false), "Move the apps on it to another server")
+}
+
+// A put-back holds when each alias asked for is reported, in whichever field and
+// order a Docker version reports it, and never on the MAC address, which Docker
+// changes on a reconnect (#1069's first real-Docker run).
+func TestAPutBackHoldsByItsAliasesAsDockerReportsThem(t *testing.T) {
+	want := docker.EndpointSettings{Aliases: []string{"web", "shop"}, MACAddress: "02:42:0a:70:0f:c5"}
+	for _, c := range []struct {
+		name string
+		ep   docker.EndpointSettings
+		ok   bool
+	}{
+		{name: "API 1.45 and later: exactly what was asked", ep: docker.EndpointSettings{Aliases: []string{"shop", "web"}, MACAddress: "02:42:0a:70:00:09"}, ok: true},
+		{name: "before 1.45: the short ID too", ep: docker.EndpointSettings{Aliases: []string{"web", "c3f1a9e2b7d4", "shop"}}, ok: true},
+		{name: "in DNSNames alone", ep: docker.EndpointSettings{DNSNames: []string{"env-web-1", "web", "shop", "c3f1a9e2b7d4"}}, ok: true},
+		{name: "split between the two", ep: docker.EndpointSettings{Aliases: []string{"web"}, DNSNames: []string{"shop"}}, ok: true},
+		{name: "rejoined bare", ep: docker.EndpointSettings{DNSNames: []string{"env-web-1", "c3f1a9e2b7d4"}}},
+		{name: "one alias missing", ep: docker.EndpointSettings{Aliases: []string{"web"}}},
+	} {
+		if got := holds(&c.ep, want); got != c.ok {
+			t.Errorf("%s: holds said %v", c.name, got)
+		}
+	}
 }

@@ -205,6 +205,10 @@ type EndpointSettings struct {
 	DriverOpts map[string]string `json:"DriverOpts,omitempty"`
 	Links      []string          `json:"Links,omitempty"`
 	GwPriority int               `json:"GwPriority,omitempty"`
+	// DNSNames are every name the container answers to on the network, as the
+	// engine reports them from API 1.44: its name, its aliases and its short ID.
+	// The engine takes no such thing in a request.
+	DNSNames []string `json:"DNSNames,omitempty"`
 }
 
 // EndpointIPAM is the address a container asks for on a network.
