@@ -281,9 +281,11 @@ sample_backup_rss() {
 backup_downloads() {
   local scenario=$1 sealed=$2 expected=$3 limit=$4
   local -a proofs=() jobs=()
-  local i proof job sampler agent_peak control_peak budget_peak
+  local i proof job sampler agent_peak control_peak budget_peak target=$backup_id
+  # A proof is for the backup and the copy: the sealed copy's target ends in #sealed.
+  [ "$sealed" = true ] && target="$backup_id#sealed"
   for i in 1 2 3 4; do
-    proof=$("$work/stepup" "$origin" "$work/cookie" "$work/passkey" STEP_UP_ACTION_DOWNLOAD_BACKUP "$backup_id") ||
+    proof=$("$work/stepup" "$origin" "$work/cookie" "$work/passkey" STEP_UP_ACTION_DOWNLOAD_BACKUP "$target") ||
       fail "can't confirm the backup download"
     proofs+=("$proof")
   done
