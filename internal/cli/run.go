@@ -172,6 +172,9 @@ func runAgentAlone(ctx context.Context, stdio IO, g *globalFlags, logger *slog.L
 	defer collectAsAnAgent(stdio)()
 	defer runOnAgentCPUs(stdio)()
 	pageout.Enable()
+	// Reclaim pages touched during process initialization before starting the
+	// agent's services and their first reads. The later pass reclaims startup code.
+	pageout.Executable()
 	startup := time.AfterFunc(10*time.Second, pageout.Executable)
 	defer startup.Stop()
 	return runAgent(ctx, stdio, g, logger, dir, id, build, nil, nil, nil)
