@@ -145,7 +145,9 @@ func Demux(r io.Reader, stdout, stderr io.Writer) error {
 		stderr = io.Discard
 	}
 	var head [8]byte
-	var system []byte
+	var system bytes.Buffer
+	var scratch []byte
+	frame := io.LimitedReader{R: r}
 	for {
 		if n, err := io.ReadFull(r, head[:]); err != nil {
 			// The engine closes the connection when the process ends. If the
@@ -165,27 +167,40 @@ func Demux(r io.Reader, stdout, stderr io.Writer) error {
 		}
 		size := int64(binary.BigEndian.Uint32(head[4:]))
 		var to io.Writer
-		var buf bytes.Buffer
 		switch head[0] {
 		case 0, 1:
 			to = stdout
 		case 2:
 			to = stderr
 		case frameSystem:
-			to = &buf
+			to = &system
 		default:
 			return fmt.Errorf("docker's stream has a frame of an unknown kind (%d)", head[0])
 		}
-		if n, err := io.CopyN(to, r, size); err != nil {
+		// CopyN allocates fresh scratch for each frame when the writer does
+		// not implement ReaderFrom. Reuse it for the whole Docker stream.
+		if _, ok := to.(io.ReaderFrom); !ok {
+			if need := min(32<<10, max(4<<10, size)); int64(len(scratch)) < need {
+				scratch = make([]byte, need)
+			}
+		}
+		frame.N = size
+		n, err := io.CopyBuffer(to, &frame, scratch)
+		if n == size {
+			continue
+		}
+		if n < size && err == nil {
+			err = io.EOF
+		}
+		if err != nil {
 			if n < size && !errors.Is(err, io.EOF) {
 				return err
 			}
 			return fmt.Errorf("docker's stream ended partway through a frame: %w", err)
 		}
-		system = append(system, buf.Bytes()...)
 	}
-	if len(system) > 0 {
-		return errors.New(strings.TrimSpace(string(system)))
+	if system.Len() > 0 {
+		return errors.New(strings.TrimSpace(system.String()))
 	}
 	return nil
 }

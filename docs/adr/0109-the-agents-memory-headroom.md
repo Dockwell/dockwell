@@ -114,3 +114,26 @@ In two follow-up forwarding pairs, total agent CPU was 6.67 and 9.61 s with page
 [SFTP backups](0112-sealed-backups-to-sftp.md) also request pageout when the standalone agent finishes sending or fetching an archive, before it releases transfer admission. The same five-second limit applies. In three alternating pairs, both SFTP phases topped out at 36.0 MB. Whole-run peaks were 36.0, 35.7 and 35.8 MB with SFTP, and 35.9, 35.9 and 36.3 MB on the pageout baseline.
 
 Fleet transfers (an image publication or pull between servers, and each step of a volume move) hold pageout off while they run, so paging out never takes code a transfer is still running (#996). Three seconds after the last one ends, unless another has started since, the agent pages out what they ran, under the same five-second limit.
+
+## Startup readahead and Docker stream scratch
+
+The standalone agent keeps instruction readahead during startup. It runs the existing executable pageout pass before starting services and again after ten seconds. The original random-read hint on instructions plus extra file-cache eviction lowered the native container gate from 35.3 to 28.5 MiB in review. It added roughly 1,000 major faults before connect.
+
+The slow-storage experiment used the 500-container fixture and verified an empty cache for each executable before launch. The runner had no delegated block I/O controller. A userspace simulation paced the agent up to connect at 2 MB/s of observed read I/O plus 5 ms per observed major fault. The container gate values use MiB.
+
+| Startup behavior | Time to connect (s) | Container gate peak (MiB) |
+| --- | ---: | ---: |
+| Main at `2dcead7fe`, existing pageout | 42.2, 43.3 | 33.2, 33.7 |
+| Random-read hint on instructions plus whole-file eviction | 45.2, 44.6 | 33.0, 32.8 |
+| Normal instruction readahead plus whole-file eviction | 44.9, 44.4 | 34.0, 33.8 |
+| Normal instruction readahead plus read-only data eviction | 43.7, 43.9 | 33.1, 33.3 |
+| Instruction hint limited to 250 ms plus whole-file eviction | 44.0, 44.4 | 33.2, 33.9 |
+| Existing pageout plus Docker stream scratch reuse | 42.8, 43.9 | 33.9, 34.0 |
+
+The extra eviction options added 1.0 to 2.2 seconds at the median compared with main. Direct RSS samples showed little container improvement under the simulation. The 250 ms limit reached a 28.8 MiB gate peak and connected in 0.15 s in one cold run on native storage. It added 1.46 s at the median in the slow-storage simulation and remains a measured option. The selected build keeps instruction readahead during startup and had fewer major faults before connect in both runs.
+
+The eviction trials used `FADV_DONTNEED`, which reaches the binary's shared page cache, including other processes that run the same file. Linux skips pages still mapped or dirty. Other processes can fault evicted pages back transparently.
+
+Docker's demultiplexer reuses up to 32 KiB of scratch space for the life of an attached stream. Writers with `ReadFrom` still read from a frame-limited reader. A 128-frame allocation test went from 387 allocations to six. In the transfer profile, the old per-frame copying accounted for roughly 512 MB of allocations while staging a 512 MiB backup.
+
+The whole-run transfer peak is unchanged within run-to-run variation, and the 30 MB target stays open. Median agent CPU time for the SFTP send stage fell from 7.53 to 6.56 seconds in the three original combined runs.
